@@ -184,16 +184,18 @@ def test_provider_mismatch_stops_without_fallback(route, runtime, monkeypatch, t
 
 
 @pytest.mark.parametrize("role", ["lookup", "research"])
-def test_readonly_packet_task_is_not_counted_as_review(route, tmp_path, runtime, monkeypatch, role):
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_readonly_packet_task_is_not_counted_as_review(route, tmp_path, runtime, monkeypatch, role, newline):
     packet = tmp_path / "sources.md"
-    packet.write_text("Where is validation called?\nsrc/view.ts:7 verify(input)")
+    packet_bytes = f"Where is validation called?{newline}src/view.ts:7 verify(input)".encode("utf-8")
+    packet.write_bytes(packet_bytes)
     report = tmp_path / "analysis.json"
     monkeypatch.setenv("XAI_API_KEY", "synthetic")
 
     def request(provider, model, instruction, body, *args):
         assert provider == "grok" and model == "read-only"
         assert "Do not" in instruction and "lookup" in instruction and "No findings" not in instruction
-        assert body == packet.read_text()
+        assert body.encode("utf-8") == packet_bytes
         return {"returncode": 0, "timed_out": False, "seconds": .2,
                 "stdout": json.dumps({"status": "completed", "model": model, "output": [
                     {"type": "message", "role": "assistant", "status": "completed",

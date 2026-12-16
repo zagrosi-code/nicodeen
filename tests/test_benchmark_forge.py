@@ -19,7 +19,7 @@ def test_fixture_sets_metadata_without_changing_original(tmp_path, depth):
     source = ROOT / "examples/saas/01-authentication"
     before = benchmark.fixture_identity(source)
     planning, target = benchmark.fixture(source, tmp_path, depth)
-    metadata = json.loads(benchmark.META.search((planning / "codex-plan.md").read_text())[2])
+    metadata = json.loads(benchmark.META.search((planning / "codex-plan.md").read_text(encoding="utf-8"))[2])
     assert metadata["depth_mode"] == depth
     assert benchmark.fixture_identity(source) == before
     assert (target / "src/auth/oauth.py").is_file()
@@ -65,10 +65,26 @@ def test_load_scenarios_exclude_archived_protocol_and_deduplicate_references():
         paths = scenario["paths"]
         assert len(paths) == len(set(paths))
         assert not any("detached-protocol.md" in path for path in paths)
-        assert scenario["words"] == sum(len((ROOT / "skills" / path).read_text().split()) for path in paths)
+        assert scenario["words"] == sum(len((ROOT / "skills" / path).read_text(encoding="utf-8").split()) for path in paths)
     frozen = benchmark.plugin_layout.skills(ROOT)["implement"] + "/references/detached-frozen.md"
     assert frozen in loads["scenarios"]["implement_detached"]["paths"]
     assert frozen not in loads["scenarios"]["implement_mutable"]["paths"]
+
+
+def test_skill_loads_read_utf8_with_a_legacy_default(tmp_path, monkeypatch):
+    plan = tmp_path / "skills" / benchmark.plugin_layout.skills(tmp_path)["plan"]
+    (plan / "references").mkdir(parents=True)
+    (plan / "SKILL.md").write_text("Read “this”", encoding="utf-8")
+    (plan / "references/plan-format.md").write_text("Write “that”", encoding="utf-8")
+    read_text = Path.read_text
+
+    def read_legacy(path, encoding=None, *args, **kwargs):
+        return read_text(path, encoding or "cp1252", *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_legacy)
+    loads = benchmark.skill_loads(tmp_path)
+    assert loads["entry_words"] == 2
+    assert loads["scenarios"]["plan_lean"]["words"] == 4
 
 
 def test_existing_config_cannot_silently_override_benchmark_metadata(tmp_path):
