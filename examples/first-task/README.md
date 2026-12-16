@@ -27,8 +27,18 @@ the function, preserve its public contract, and capture successful verification.
 The supplied tests pass when done; `normalize(' Ada  Lovelace ')` returns
 `'Ada  Lovelace'`. No dependency or framework is needed.
 
-Lean runs skip sealed acceptance tests and the mutation gate. For those, as in the
-[README sample](../../README.md#what-it-looks-like), ask for standard depth, for example in Claude Code:
+Lean runs skip sealed acceptance tests and the mutation gate. To reproduce the
+[standard run](../../README.md#what-it-looks-like), start from a fresh copy
+outside any existing Git repository. With your Git identity configured, commit
+the starter before requesting the change. This gives the checks a baseline.
+
+```bash
+git init
+git add labels.py requirements.md tests/test_labels.py
+git commit -m "test: capture the original label behaviour"
+```
+
+Then ask for standard depth. In Claude Code, use this prompt.
 
 ```text
 /nicodeen:nicodeen Implement @requirements.md in this repository. Use standard depth with sealed acceptance tests, and finish verification through the mutation gate and the review map.
@@ -76,9 +86,12 @@ expected `TypeError` looks plausible, but accepts a non-string object with its
 own `strip()` method. In this constructed example, that patch passes the original
 three tests. REQ-002 forbids calling that method at all.
 
-`test_non_string_methods_are_not_called` uses such an object, records method
-calls, and requires the exact error with no calls. Keep the existing type guard
-and change the string result to `return value.strip()`. Inspect the diff for
-that boundary, then rerun the tests: the adjacent cases preserve case, internal
-whitespace, empty input and the public error. Passing these checks establishes
-the tested normalization behavior.
+`test_non_string_methods_are_not_called` records those calls and requires the
+exact error with no calls. Changing only the return to `value.strip()` passes
+all four tests. Try `unittest.mock.Mock(spec=str)` to see what they miss. It
+passes the starter's `isinstance` check and records a call to `strip()`.
+
+Check the actual type with `issubclass(type(value), str)` and preserve the
+public error. Use `str.strip(value)` for strings, including subclasses that
+override `strip`. Add a regression test for the mock's empty call log and one
+for a genuine string subclass, then rerun the suite.

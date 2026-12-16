@@ -1,0 +1,70 @@
+---
+title: Fix one failing test
+description: Run the supplied Python example, reproduce a whitespace bug and verify the input type contract.
+---
+
+This exercise uses the standard library. Set [the plugin root and helper](/) in
+your shell. Work in a copy so the installed example stays intact.
+
+## Reproduce the failure
+
+```bash
+work=$(mktemp -d)
+cp -R "$plugin_root/examples/first-task" "$work/labels"
+cd "$work/labels"
+python3 -m unittest discover -s tests
+```
+
+Expect four tests and one failure in `test_surrounding_whitespace_only`.
+The starter returns its input unchanged. The two non-string checks already pass.
+Run them separately to see what the fix must preserve.
+
+```bash
+python3 -m unittest discover -s tests -k test_non_string
+```
+
+## Ask for the change
+
+Open the copied `labels` directory in your host. Pick one prompt.
+
+**Codex**
+
+```text
+Use $nicodeen:nicodeen to implement @requirements.md. Keep it lean, preserve the public error and finish verification.
+```
+
+**Claude Code**
+
+```text
+/nicodeen:nicodeen Implement @requirements.md. Keep it lean, preserve the public error and finish verification.
+```
+
+## Inspect the boundary
+
+The requirement covers what happens before an error is raised. An object can
+define a `strip()` method that changes state. Calling it and catching an
+`AttributeError` can run arbitrary behaviour or even accept the wrong input.
+
+Changing only the return to `value.strip()` passes all four tests. Try
+`unittest.mock.Mock(spec=str)` as the input. It passes `isinstance(value, str)`
+and records a call to `strip()`, violating REQ-002. Check the actual type and
+use the built-in string operation so genuine subclasses still work.
+
+```python
+def normalize(value):
+    if not issubclass(type(value), str):
+        raise TypeError("label must be a string")
+    return str.strip(value)
+```
+
+```bash
+python3 -m unittest discover -s tests
+python3 -c "from labels import normalize; print(repr(normalize('  Ada  Lovelace  ')))"
+```
+
+All four tests should pass. The printed value is `'Ada  Lovelace'` with both
+internal spaces. Read `test_non_string_methods_are_not_called` to see how it
+checks the public error and the empty call log.
+
+For an independent acceptance check, start from another unmodified copy and
+[set up a Git baseline](/verification) before requesting standard depth.

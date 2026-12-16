@@ -18,6 +18,9 @@ from . import (
 
 # Match the more specific questions before a broad word like "test" or "change".
 TOPICS = {
+    "updates": (r"auto(?:matic(?:ally)?)?[- ]?updat\w*|updat\w* nicodeen|nicodeen updates?|launchagent",
+                ["auto-update status", "auto-update install", "auto-update check", "auto-update uninstall"],
+                "On this Mac, set up nicodeen's daily stable updates for Codex and Claude Code and verify the job."),
     "resume": (r"resume|continue|next step|left off|progress|existing plan", ["status", "next-section"],
                "Show me where I left off and which check comes next."),
     "routing": (r"models?|delegat\w*|routing|providers?|tokens?|cost", ["route-model", "provider-status"],
@@ -164,6 +167,9 @@ def _guidance(topic: str, plans: list[dict], packages: list[dict], tools: dict[s
         needs.append("Git is missing from PATH. Local repository checks need Git.")
     if topic == "delivery" and not tools["gh"]:
         needs.append("GitHub CLI is missing from PATH. A remote status refresh requires an authorised connection.")
+    if topic == "updates":
+        needs.append("See docs/automatic-updates.md. Setup requires macOS, Git, curl and an enabled official "
+                     "installation. Only install the per-user 09:00 LaunchAgent on explicit request.")
     if topic == "routing":
         needs.append("Use the host's available models. External packet review needs an approved provider and exact model.")
     if topic == "performance":

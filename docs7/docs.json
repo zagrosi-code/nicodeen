@@ -1,0 +1,22 @@
+{
+  "$schema": "https://context7.com/schema/docs7.json",
+  "name": "nicodeen",
+  "description": "Install nicodeen, finish a tested change, and verify what reached production.",
+  "theme": "mint",
+  "public": true,
+  "colors": { "primary": "#A63A13", "light": "#FF9969", "dark": "#993511" },
+  "favicon": "/icon.svg",
+  "navbar": {
+    "links": [
+      { "label": "Releases", "href": "https://github.com/zagrosi-code/nicodeen/releases" },
+      { "type": "github", "href": "https://github.com/zagrosi-code/nicodeen" }
+    ]
+  },
+  "navigation": {
+    "groups": [
+      { "group": "Get started", "pages": ["index", "first-task", "resume"] },
+      { "group": "Check a change", "pages": ["review", "verification", "models"] },
+      { "group": "Work together", "pages": ["team", "delivery"] }
+    ]
+  }
+}

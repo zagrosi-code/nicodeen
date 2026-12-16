@@ -1,8 +1,8 @@
 {
   "$schema": "https://context7.com/schema/context7.json",
   "projectTitle": "nicodeen",
-  "description": "Habit-forming project decomposition, planning and test-first implementation.",
-  "folders": ["docs", "skills", "examples/first-task"],
+  "description": "nicodeen is a coding agent plugin for Codex, Claude Code and other workflow hosts. Plan work, verify changes with tests and mutation checks, coordinate file ownership and review pull requests.",
+  "folders": ["docs7", "docs", "skills", "examples/first-task"],
   "excludeFolders": ["docs/development", "docs/proposals", "tests"],
   "excludeFiles": ["releases.md"],
   "rules": [
@@ -12,6 +12,8 @@
     "Start with `/nicodeen:nicodeen` in Claude Code or `$nicodeen:nicodeen` in Codex; the router picks the project, plan and implement phases.",
     "Run helper commands as `python3 \"{plugin_root}/scripts/zagrosi_skills.py\" <command>`, where plugin_root is the installed plugin directory, never the target repository.",
     "Plans and records are plain files in the planning directory; resume in any host with `status` or `next-section`.",
+    "Use `help --topic verify` for prerequisites and `review-diff` for read-only change inspection. A successful inspection means a report was generated. Check the findings, readiness and next action before claiming a pass.",
+    "The first-task example has four tests. For standard depth with sealed tests, start in a separate Git worktree and commit the starter as a baseline before requesting the fix.",
     "In other coding CLIs, follow docs/provider-workflows.md to set up that host, then run `python3 \"{plugin_root}/scripts/run_workflow.py\" <host> --model <id> --target-dir <project> \"<task>\"`."
   ]
 }

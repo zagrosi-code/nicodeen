@@ -1,0 +1,63 @@
+---
+title: Verify behaviour
+description: Choose a verification depth, check prerequisites and find boundary cases the current tests miss.
+---
+
+For a small fix, lean depth records a failing check, the repair and the final
+suite. Use standard depth when you need separate acceptance tests and a mutation
+check. A cleanup also needs a baseline that passes before any edits.
+
+## Prepare the starter for standard depth
+
+Start in a fresh copy of the [Python exercise](/first-task) outside any other
+Git repository. Ensure Git has a name and email configured. Commit the original
+files **before** implementing the fix.
+
+```bash
+git init
+git add labels.py requirements.md tests/test_labels.py
+git commit -m "test: capture the original label behaviour"
+```
+
+Run the [helper](/) from that copy.
+
+```bash
+python3 "$helper" mutation-plan --file labels.py
+```
+
+Expect `ready: true` and the built-in Python tool. This inspects prerequisites.
+The test runner still needs to exercise the actual file.
+
+```text
+Implement requirements.md with nicodeen at standard depth. Use sealed acceptance tests. Run python3 -m unittest discover -s tests and finish through the mutation gate and review map.
+```
+
+Check that the failing test went green, the original non-string checks still
+pass and the final integration result refers to the latest source. Strengthen
+ordinary tests when a mutant survives. Keep sealed acceptance tests independent.
+
+## Check a mixed Python and TypeScript change
+
+From the project root, pass every affected source file, including planned files.
+
+```bash
+python3 "$helper" mutation-plan \
+  --file api/price.py --file web/src/fee.ts
+```
+
+Read the package entries separately. If Vitest or Stryker is unavailable, check
+the reported runner and version requirements. Review any proposed temporary
+npm download before approving it. A successful inventory can still list
+missing tools.
+
+For a fee charged only **above** 10 units, tests at 9 and 11 miss the difference
+between `>` and `>=`. A Vitest assertion at exactly 10 distinguishes them.
+
+```ts
+expect(fee(10)).toBe(0)
+```
+
+Rerun the gate and check that this particular change is detected. A high
+aggregate score can hide a missing boundary case. See the
+[mutation guide](https://github.com/zagrosi-code/nicodeen/blob/main/docs/mutation.md)
+for how changed packages and final evidence are checked.

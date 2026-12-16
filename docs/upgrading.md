@@ -7,6 +7,8 @@ and evidence carry over: Forge-era `.forge/`, `FORGE_META` and
 `forge-progress.json` still load, and new runs write `.nicodeen/`, `NICODEEN_META`
 and `nicodeen-progress.json`.
 
+Once upgraded, Mac users can [enable automatic updates](automatic-updates.md) for both clients.
+
 ## Let your agent do it
 
 Paste this into Claude Code or Codex. It checks what you have installed, runs

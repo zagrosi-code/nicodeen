@@ -1,0 +1,69 @@
+---
+title: Coordinate a change
+description: Check the shared board, reserve files and hand work to another engineer without overwriting their changes.
+---
+
+The team board uses a dedicated Git branch. Linked worktrees share a connection
+and each has its own checkout identity. Set [the helper path](/) and inspect
+the project before starting another session.
+
+```bash
+python3 "$helper" team status --target-dir "$PWD" --pretty
+```
+
+An unconfigured board gives you no reservation. For solo work, continue without
+a board. To collaborate, agree which Git remote the team will use.
+
+## Set up one shared board
+
+An authorised maintainer runs the first command once. It creates the
+`nicodeen/team` metadata branch and `.nicodeen/team.json`. Review and commit
+that marker through your normal process.
+
+```bash
+python3 "$helper" team init --target-dir "$PWD" --remote origin --name Alex
+```
+
+Once the marker is in another engineer's clone, that engineer joins with
+their own display name.
+
+```bash
+python3 "$helper" team join --target-dir "$PWD" --remote origin --name Sam
+```
+
+## Check a reservation
+
+Normal nicodeen workflows coordinate automatically. For manual work, reserve
+the implementation and tests together. Replace the example paths and task.
+
+```bash
+python3 "$helper" team start --target-dir "$PWD" \
+  --task "Improve sign-in errors" --host codex \
+  --path src/auth --path tests/auth
+```
+
+Set `session` and `generation` to the full values returned by this call.
+Check both before editing and again if your scope changes.
+
+```bash
+python3 "$helper" team check --target-dir "$PWD" \
+  --session "$session" --generation "$generation" \
+  --path src/auth --path tests/auth
+python3 "$helper" team inbox --target-dir "$PWD" \
+  --session "$session" --generation "$generation"
+```
+
+If a path is reserved, pause that edit and coordinate with its owner. A handoff
+note alone does not transfer editing rights. With `team update`, supplying paths
+replaces the entire reservation, so include every path you still need.
+
+When ownership can be released, describe what actually passed and what remains.
+
+```bash
+python3 "$helper" team finish --target-dir "$PWD" \
+  --session "$session" --generation "$generation" \
+  --note "Local sign-in tests passed. PR review pending."
+```
+
+See [team coordination](https://github.com/zagrosi-code/nicodeen/blob/main/docs/collaboration.md)
+for recovery and handoffs.

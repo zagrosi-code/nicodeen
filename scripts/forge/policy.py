@@ -719,6 +719,13 @@ COMMAND_CATALOG = [
         "examples": ["python3 scripts/zagrosi_skills.py install --plugin-root . --dry-run"],
     },
     {
+        "name": "auto-update",
+        "phase": "release",
+        "summary": "Schedule macOS updates",
+        "aliases": [],
+        "examples": ["python3 scripts/zagrosi_skills.py auto-update status"],
+    },
+    {
         "name": "update-check",
         "phase": "utility",
         "summary": "Check version",
