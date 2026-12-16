@@ -52,6 +52,20 @@ def _claude_result(event):
             "cached_input_tokens": counts["cacheReadInputTokens"], "output_tokens": counts["outputTokens"]}
 
 
+def provider_usage(report: dict) -> dict:
+    """Normalise packet statistics. An absent count on any model leaves that total unknown."""
+    provider = report.get("provider")
+    usage = report.get("usage")
+    if provider == "claude":
+        return _claude_result(report)
+    if provider == "gemini" and isinstance(usage, dict) and isinstance(usage.get("models"), dict):
+        rows = [item.get("tokens") if isinstance(item, dict) else None for item in usage["models"].values()]
+        # Prompt includes cache hits. Gemini's 'input' field excludes them.
+        return {name: _sum(_integer(row.get(key)) if isinstance(row, dict) else None for row in rows)
+                for name, key in zip(TOKENS, ("prompt", "cached", "candidates"), strict=True)}
+    return _usage(provider, usage)
+
+
 def _events(path):
     with path.open(encoding="utf-8") as stream:
         if path.suffix.lower() == ".jsonl":
@@ -68,7 +82,7 @@ def _events(path):
             yield item
 
 
-def _telemetry(path):
+def _telemetry(path, *, review=False):
     """Read one explicit provider result or native session, retaining only counts and identity."""
     identity = None
     provider = None
@@ -84,7 +98,9 @@ def _telemetry(path):
         kind = event.get("type")
         payload = event.get("payload")
         payload = payload if isinstance(payload, dict) else {}
-        if event.get("schema") == "forge-provider-review-v1":
+        if event.get("schema") in ("forge-provider-review-v1", "nicodeen-provider-analysis-v1"):
+            if review and event["schema"] == "nicodeen-provider-analysis-v1":
+                raise ValueError("A lookup or research packet contributes usage only. Pass --usage instead.")
             if type(event.get("returncode")) is not int:
                 raise ValueError("The provider report does not record a review execution.")
             provider = event.get("provider")
@@ -92,7 +108,7 @@ def _telemetry(path):
             observed = native or event.get("review_id")
             identified = isinstance(observed, str) and bool(observed)
             identity = observed if identified else hashlib.sha256(json.dumps(event, sort_keys=True).encode()).hexdigest()
-            counts = _claude_result(event) if provider == "claude" else _usage(provider, event.get("usage"))
+            counts = provider_usage(event)
             return (provider if native else "review", identity), counts, event.get("success") is True, identified
         if kind == "session_meta" or kind == "thread.started":
             current = payload.get("id") if kind == "session_meta" else event.get("thread_id")
@@ -311,7 +327,7 @@ class Observations:
         self.runs[run_id] = measurement
 
     def observe(self, scope, path, review):
-        key, counts, complete, identified = _telemetry(path)
+        key, counts, complete, identified = _telemetry(path, review=review)
         previous = self.telemetry.get(key)
         incoming = Session(scope, counts, complete, review, identified)
         if previous:

@@ -35,10 +35,14 @@ def status() -> dict:
             "cloud_disabled": "unchecked"}
 
 
-def request(provider: str, model: str | None, instruction: str, packet: str,
-            workspace: Path, timeout: float, output_limit: int, execute) -> dict:
+def validate_model(model: str | None) -> None:
     if not model or not re.fullmatch(r"[^:\s/]+:[^:\s/]+", model.rsplit("/", 1)[-1]):
         raise ValueError("Select an exact local Ollama --model including its tag")
+
+
+def request(provider: str, model: str | None, instruction: str, packet: str,
+            workspace: Path, timeout: float, output_limit: int, execute) -> dict:
+    validate_model(model)
     host, port = address()
     env = {"OLLAMA_HOST": f"[::1]:{port}" if host == "::1" else f"{host}:{port}"}
     body = {"model": model, "stream": False, "truncate": False, "shift": False, "messages": [

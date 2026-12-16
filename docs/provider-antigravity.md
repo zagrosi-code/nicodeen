@@ -4,7 +4,7 @@ Install Google’s Antigravity CLI (`agy`) and configure its model provider. Run
 
 ## Register the skills in a project
 
-Set `plugin_root` to the absolute path of the nicodeen installation and `TARGET` to your project. Run this once to link all seven skills into Antigravity’s project discovery directory. Check existing entries with the same names before linking. The links refer to paths on this machine. [Antigravity skill discovery](https://antigravity.google/docs/skills?tab=cli)
+Set `plugin_root` to the absolute path of the nicodeen installation and `TARGET` to your project. Run this once to link all nine skills into Antigravity’s project discovery directory. Check existing entries with the same names before linking. The links refer to paths on this machine. [Antigravity skill discovery](https://antigravity.google/docs/skills?tab=cli)
 
 ```sh
 mkdir -p "$TARGET/.agents/skills"

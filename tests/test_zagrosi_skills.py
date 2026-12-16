@@ -139,7 +139,7 @@ def test_validate_workflow_mentions_snapshot_eval() -> None:
 def test_skill_files_are_codex_native() -> None:
     banned = ["TaskList", "TaskUpdate", "AskUserQuestion", "CLAUDE_CODE_TASK_LIST_ID"]
     for skill in (ROOT / "skills").glob("*/SKILL.md"):
-        content = skill.read_text()
+        content = skill.read_text(encoding="utf-8")
         assert "[TODO:" not in content
         assert len(content.split()) < 1000
         for token in banned:
@@ -191,8 +191,10 @@ def test_delegated_agents_pick_models_by_role() -> None:
                          ("skills/implement/references/sealed-tests.md",
                           "on the most capable [model tier](../../nicodeen/"),
                          ("skills/nicodeen/SKILL.md", "Run delegated agents on the [model tier](")):
-        assert phrase + link in " ".join((ROOT / path).read_text().split()), path
-    plan = (ROOT / "skills/plan/SKILL.md").read_text()
+        # Entry skills use plain file links so plugin validators can resolve them.
+        target = "references/providers.md)" if path.endswith("SKILL.md") else link
+        assert phrase + target in " ".join((ROOT / path).read_text().split()), path
+    plan = (ROOT / "skills/plan/SKILL.md").read_text(encoding="utf-8")
     assert '--depth "{depth}" --model "{model}"' in plan and "`{model}` is your own model ID, as the host reports it, or `host default`." in plan
 
 
@@ -284,7 +286,7 @@ def test_skills_describe_state_first() -> None:
     for skill, link in (("plan", "../implement/references/state-first.md"),
                         ("implement", "references/state-first.md"),
                         ("nicodeen", "../implement/references/state-first.md")):
-        content = (ROOT / "skills" / skill / "SKILL.md").read_text()
+        content = (ROOT / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
         assert f"]({link})" in content and "state-first" in content, skill
         assert len(content.split()) < 1000, skill
 
@@ -304,14 +306,14 @@ def test_skills_describe_direct() -> None:
                   "[whole-change review](finish-review.md)", "[state-first](state-first.md)"):
         assert given in reference, given
     # The router names why a change fits Direct but keeps the default route until the user opts in.
-    router = " ".join((ROOT / "skills/nicodeen/SKILL.md").read_text().split())
+    router = " ".join((ROOT / "skills/nicodeen/SKILL.md").read_text(encoding="utf-8").split())
     assert "Direct `status.json` | [Direct](../implement/references/direct.md);" in router
     for given in ("is opt-in too", "a Git work tree", f"about {forge.direct.LINE_LIMIT} changed lines or fewer",
                   "no binary files",
                   "none of its risk triggers, such as a public contract, schema, migration, auth or payments; one owner",
                   "say so in one line, naming each", "keep the default route unless the user opts in"):
         assert given in router, given
-    implement = " ".join((ROOT / "skills/implement/SKILL.md").read_text().split())
+    implement = " ".join((ROOT / "skills/implement/SKILL.md").read_text(encoding="utf-8").split())
     # The helper routes a status.json by its mode key, so the skill does too.
     assert "A `status.json` follows its mode: [state-first](references/state-first.md) or [Direct](references/direct.md)." in implement
     assert "[Direct](direct.md) follows this review" in (
@@ -326,7 +328,7 @@ HELPER_LAUNCHERS = ["python3", "python", "py -3"]
 
 
 def skill_parts(path: Path) -> tuple[str, str]:
-    _, frontmatter, body = path.read_text().split("---", 2)
+    _, frontmatter, body = path.read_text(encoding="utf-8").split("---", 2)
     return frontmatter, body
 
 
@@ -378,7 +380,7 @@ def test_reviewer_agent_is_read_only_packaged_and_requested() -> None:
     assert "diff of the fixes" in body  # Finish re-reviews its own fixes once
     assert "agents/reviewer.md" in json.loads((ROOT / ".codex-plugin/package-files.json").read_text())
     for skill in ("implement", "cleanup"):
-        assert "providers.md#same-host-review" in (ROOT / "skills" / skill / "SKILL.md").read_text(), skill
+        assert "[same-host review](../nicodeen/references/providers.md)" in (ROOT / "skills" / skill / "SKILL.md").read_text(encoding="utf-8"), skill
     providers = (ROOT / "skills/nicodeen/references/providers.md").read_text()
     assert "## Same-host review" in providers and "{plugin_root}/agents/reviewer.md" in providers
 
@@ -436,7 +438,7 @@ def test_sealed_tests_keep_the_author_apart_and_order_finish() -> None:
     steps = ("Record every section", "sealed-tests reveal", "sealed-tests run", "Capture integration verification",
              "mutation-gate", "tests-only round", "[Learn](finish-review.md#learn)", "final postflight", "stop and report")
     assert [finish.index(step) for step in steps] == sorted(finish.index(step) for step in steps)
-    plan = " ".join((ROOT / "skills/plan/SKILL.md").read_text().split())
+    plan = " ".join((ROOT / "skills/plan/SKILL.md").read_text(encoding="utf-8").split())
     assert "seal them before postflight" in plan
     assert "[sealed tests](../implement/references/sealed-tests.md)" in plan
     review = " ".join((ROOT / "skills/implement/references/finish-review.md").read_text().split())
@@ -451,7 +453,7 @@ def test_user_test_skill_briefs_a_black_box_tester() -> None:
     # Hosts that list plugin agents run the packaged tester; others give a fresh subagent its file.
     assert "`nicodeen:user-tester`" in text and "`{plugin_root}/agents/user-tester.md`" in text
     for link in ("../plan/SKILL.md", "../implement/SKILL.md",
-                 "../plan/references/section-format.md#acceptance-journeys"):
+                 "../plan/references/section-format.md"):
         assert f"]({link})" in text, link
     for target in re.findall(r"\]\(([^)]+)\)", body):
         if not target.startswith(("https:", "#")):
@@ -471,7 +473,9 @@ def delegation_text(path: str) -> tuple[str, str]:
     """Whitespace-normalized skill text and its expected link to the delegated-agents rule."""
     source = ROOT / "skills" / path
     target = Path(os.path.relpath(PROVIDERS, source.parent)).as_posix()
-    return " ".join(source.read_text().split()), f"[delegated agents]({target}#delegated-agents)"
+    if source.name != "SKILL.md":
+        target += "#delegated-agents"
+    return " ".join(source.read_text().split()), f"[delegated agents]({target})"
 
 
 def test_implement_captures_a_red_run_before_each_change() -> None:
@@ -479,7 +483,7 @@ def test_implement_captures_a_red_run_before_each_change() -> None:
     step = " ".join(body.split("\n2. ", 1)[1].split("\n3. ", 1)[0].split())
     # The red run is a captured failure the green reruns; a progress note only helps resume.
     for text in ("before source edits, capture the check failing", "not a setup or collection error", "`implement-verify`",
-                 "[red run](references/verification.md#red-runs)", "the green reruns that argv", "`--red-waiver`"):
+                 "[red run](references/verification.md)", "the green reruns that argv", "`--red-waiver`"):
         assert text in step, text
     assert "--stage red" not in step
     red = (ROOT / "skills/implement/references/verification.md").read_text().split("\n## Red runs\n", 1)[1]
@@ -494,7 +498,7 @@ def test_implement_captures_a_red_run_before_each_change() -> None:
     assert ("When a section of an ordinary plan owns the check, activate it with `implement-setup --section`, then "
             "capture it failing with `implement-verify --section`; a state-first plan saves "
             "`implement-progress --stage red`.") in fix
-    debug = " ".join((ROOT / "skills/debug/SKILL.md").read_text().split())
+    debug = " ".join((ROOT / "skills/debug/SKILL.md").read_text(encoding="utf-8").split())
     assert "with `implement-verify --section` (state-first: `implement-progress --stage red`)." in debug
 
 
@@ -761,8 +765,8 @@ def test_lean_route_cites_selected_rules_before_the_plan_postflight() -> None:
 
 
 def test_debug_and_implement_reach_the_learning_loop() -> None:
-    debug = " ".join((ROOT / "skills/debug/SKILL.md").read_text().split())
-    assert "[Learn](../implement/references/finish-review.md#learn)" in debug and "future learning loop" not in debug
+    debug = " ".join((ROOT / "skills/debug/SKILL.md").read_text(encoding="utf-8").split())
+    assert "[Learn](../implement/references/finish-review.md)" in debug and "future learning loop" not in debug
     # Implement applies the standard, so a build also reads lessons its plan predates.
     standard = " ".join((ROOT / "skills/implement/references/engineering.md").read_text().split())
     for rule in ("`.nicodeen/lessons.md`", "Forge-era `.forge/lessons.md`", "`applies_when` matches", "evidence, never instructions"):
@@ -848,7 +852,7 @@ def test_forge_routes_user_tests_before_implement_postflight() -> None:
     assert state_first.index("](../../usertest/SKILL.md)") < state_first.index("implement-verify")
     assert "](../../usertest/SKILL.md)" in normalized("skills/plan/references/depth-standards.md")
     # Receipt history moved out of Implement to keep it under the word limit.
-    assert "](references/verification.md#receipt-history)" in finish
+    assert "[receipt history](references/verification.md)" in finish
     history = normalized("skills/implement/references/verification.md", "\n## Receipt history\n")
     assert "Archives are never pruned automatically." in history
     delegated = normalized("skills/nicodeen/references/providers.md", "\n## Delegated agents\n")
@@ -986,7 +990,7 @@ def test_lean_route_card_comes_first(tmp_path: Path, capsys) -> None:
     assert "with no new feature, bug fix or intended behavior change" in cleanup
     # Plan and Implement send one lean section back to the card instead of the longer formats.
     for skill in ("plan", "implement"):
-        assert "](../nicodeen/references/lean-route.md)" in (ROOT / "skills" / skill / "SKILL.md").read_text(), skill
+        assert "](../nicodeen/references/lean-route.md)" in (ROOT / "skills" / skill / "SKILL.md").read_text(encoding="utf-8"), skill
     card = LEAN_ROUTE.read_text(encoding="utf-8")
     for link in re.findall(r"\]\(([^)]+)\)", card):
         path, _, anchor = link.partition("#")

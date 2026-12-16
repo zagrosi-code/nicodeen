@@ -419,6 +419,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("review-packet", help="Write the one-page human review packet from the plan's saved records.")
     p.add_argument("--planning-dir", required=True, help=PLAN_FOLDER_HELP)
     p.add_argument("--target-dir", help="Repository the plan built; default: the plan's target.")
+    p.add_argument("--performance-report", help="Include a local performance comparison in the packet.")
     p.add_argument("--bundle", help="New or empty folder outside the repository for a shareable copy with its exhibits; nothing is uploaded.")
     p.set_defaults(func=invoke_command, handler=("review_packet", "build"))
 
@@ -570,12 +571,18 @@ def add_sealed_commands(sub: argparse._SubParsersAction) -> None:
             p.add_argument("command_argv", nargs=argparse.REMAINDER, help="Sealed-test command after --; it must name every sealed file.")
         if action == "run":
             p.add_argument("--timeout", type=float, default=540)
+    p = sub.add_parser("mutation-plan", help="Check planned packages, test runners and mutation tools without running them.")
+    p.add_argument("--target-dir", default=".")
+    p.add_argument("--file", dest="planned_files", action="append", help="Planned source path, relative to the target. Repeat for more.")
+    p.set_defaults(func=invoke_command, handler=("mutation_plan", "run"))
     p = sub.add_parser("mutation-gate", help="Mutate changed lines in a copy of the target; gate the score at the sealed threshold.")
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--target-dir")
     p.add_argument("--report", help="Report the command writes, relative to the target: Stryker JSON, PIT mutations.xml or cosmic-ray dump.")
     p.add_argument("--timeout", type=float, default=540, help="Seconds for the baseline or the tool run.")
     p.add_argument("--estimate", action="store_true", help="Count mutants and project the time without writing a record.")
+    p.add_argument("--allow-download", action="store_true",
+                   help="Allow a temporary npm install of compatible stable Stryker tools for Vitest after approval.")
     p.add_argument("--keep-env", action="append", default=[], metavar="NAME",
                    help="Pass this variable to the copy although its name looks secret; repeat for more (recorded by name).")
     p.add_argument("command_argv", nargs=argparse.REMAINDER, help="Test command, or the mutation tool's with --report, after --.")
@@ -592,6 +599,40 @@ def add_sealed_commands(sub: argparse._SubParsersAction) -> None:
 
 
 def add_utility_commands(sub: argparse._SubParsersAction) -> None:
+    from .routing import add_command as add_route_model
+
+    add_route_model(sub, invoke_command)
+    p = sub.add_parser("help", help="Explore workflows, missing tools and saved work without starting a task.")
+    p.add_argument("--target-dir", default=".")
+    p.add_argument("--planning-dir", dest="plan_path", help="Inspect this plan instead of discovering candidates.")
+    p.add_argument("--question", default="", help="Describe the help you need in your own words.")
+    p.add_argument("--topic", help="Select a topic from a previous answer.")
+    p.set_defaults(func=invoke_command, handler=('help_project', 'run'))
+
+    p = sub.add_parser("impact", help=command_help("impact"))
+    p.add_argument("--target-dir", default=".")
+    p.add_argument("--file", required=True)
+    p.add_argument("--symbol", required=True)
+    p.set_defaults(func=invoke_command, handler=("review_diff", "impact_command"))
+
+    for name, module in (("review-diff", "review_diff"), ("performance", "performance")):
+        p = sub.add_parser(name, help=command_help(name))
+        p.add_argument("--target-dir", default=".")
+        p.add_argument("--base", required=name == "performance", help="Baseline revision or PR target branch.")
+        p.add_argument("--timeout", type=float, default=60, help="Seconds per check.")
+        revisions = p.add_mutually_exclusive_group()
+        revisions.add_argument("--head", help="Candidate revision. Defaults to the working tree.")
+        if name == "review-diff":
+            revisions.add_argument("--pr", type=int, help="Read a remote pull request. Requires --base.")
+            p.add_argument("--remote", default="origin")
+        else:
+            p.add_argument("--runs", type=int, default=3)
+            p.add_argument("--max-queries", type=int)
+            p.add_argument("--max-network-calls", type=int)
+            p.add_argument("--max-slowdown-pct", type=float)
+        p.add_argument("argv", nargs=argparse.REMAINDER, help="Explicit trusted probe after --, run in copies.")
+        p.set_defaults(func=invoke_command, handler=(module, "run"))
+
     p = sub.add_parser("provider-status", help="Show optional reviewer availability without making model requests.")
     p.add_argument("--check-cli", action="store_true", help="Check native CLI version and review flags using bounded offline help probes.")
     p.add_argument("--check-auth", action="store_true", help="Ask native Codex/Claude CLIs for login status; never read credential stores.")

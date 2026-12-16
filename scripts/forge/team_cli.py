@@ -10,6 +10,10 @@ def add_team_commands(sub, invoke_command):
     parser = sub.add_parser("team", help="Coordinate work with engineers using the same Git repository.")
     actions = parser.add_subparsers(dest="team_action", required=True)
     descriptions = {
+        "request": "Ask a specific task to check a commit or section.",
+        "inbox": "Show outstanding requests and sent results.",
+        "ack": "Accept one addressed request.",
+        "result": "Return one result for an accepted request.",
         "init": "Create a shared work board and discovery file.",
         "join": "Opt this clone into an existing board.",
         "status": "Read active tasks and visibility freshness.",
@@ -35,7 +39,20 @@ def add_team_commands(sub, invoke_command):
             command.add_argument("--offline", action="store_true")
         if action == "leave":
             command.add_argument("--abandon", action="store_true", help="Forget local participation without releasing remote claims.")
-        if action in {"update", "check", "finish", "recover"}:
+        if action == "request":
+            command.add_argument("--to", required=True, help="Recipient session ID.")
+            command.add_argument("--to-generation", required=True, help="Recipient generation from team status.")
+            command.add_argument("--key", required=True, help="Stable request key for retries.")
+            link = command.add_mutually_exclusive_group(required=True)
+            link.add_argument("--commit")
+            link.add_argument("--section")
+            command.add_argument("--enable-inbox", action="store_true")
+            command.add_argument("--expect", help="Reviewed board revision for the first request.")
+        if action in {"request", "result"}:
+            command.add_argument("--text", required=True)
+        if action in {"ack", "result"}:
+            command.add_argument("--request", required=True)
+        if action in {"update", "check", "finish", "recover", "inbox", "request", "ack", "result"}:
             command.add_argument("--session", required=True)
             command.add_argument("--generation", required=action != "recover")
         if action in {"start", "update", "check"}:
@@ -87,9 +104,14 @@ def _dispatch(args):
             return team.roster(observed)
         if observed is None:
             raise TeamError("team-not-configured", "Initialize or join a team board before publishing work.")
-        if context.get("reconciled") and action in {"start", "update", "finish", "recover", "retry", "migrate"}:
+        if context.get("reconciled") and action in {"start", "update", "finish", "recover", "retry", "migrate", "request", "ack", "result"}:
             return {**team._result(context, context["reconciled"]), "recovered_operation": True,
                     "next_action": "Previous publication confirmed. Review its result before starting another operation."}
+        if action == "inbox":
+            team._owned(context, args.session, args.generation, check_checkout=True)
+            return {"inbox": [], "outbox": [], **team.roster(context, session_id=args.session)}
+        if action in {"request", "ack", "result"}:
+            return team.mutate(context, action, identity=args.session, generation=args.generation, inbox=args)
         if action == "retry":
             return team.retry(context)
         if action == "migrate":
@@ -124,7 +146,7 @@ def _dispatch(args):
                               for value in bindings.values())
                 if bound is None and (grouped or isinstance(selected, list)):
                     raise TeamError("team-plan-binding", "The requested sections are outside the bound group.")
-            if contracts and result["protocol_version"] == 2:
+            if contracts and result["protocol_version"] in (2, 4):
                 from . import actions
 
                 if selected is not None and selected != bound_section:
@@ -145,7 +167,7 @@ def _dispatch(args):
             snapshot = context["snapshot"]
             upgrading = (getattr(args, "upgrade_protocol", False) and snapshot.board["version"] == 1
                          and getattr(args, "expect", None) == snapshot.revision)
-            if snapshot.board["version"] == 2 or upgrading:
+            if snapshot.board["version"] in (2, 4) or upgrading:
                 plan_fields["dependencies"] = _declared_dependencies(
                     contracts, Path(args.target_dir), context["repo"].root)
         fields = {key: getattr(args, key) for key in ("generation", "task", "host", "state", "note", "expect", "reason", "upgrade_protocol")
@@ -182,11 +204,18 @@ def run(args):
             lines.append(f"  Generation: {row['generation']}")
             if plan := row.get("plan"):
                 lines.append(f"  Plan: {plan['path']} · {plan['digest'][:12]} · {plan['section'] or 'whole plan'}")
+        for box in ("inbox", "outbox"):
+            for item in result.get(box, ()):
+                link = item["commit"] or item["section"]
+                lines.append(f"{box} {item['id']} · {item['state']} · {link} · {item['author']} → "
+                             f"{item['accepted_by'] or item['recipient']}: {item['text']}")
+                if item["result"]:
+                    lines.append(f"  Result: {item['result']}")
         lines.extend(output.format_dependency_awareness(result))
         lines.extend(output.format_actions(result))
         if result.get("note"):
             lines.append(result["note"])
         lines.append("Editing clearance: " + ("current reservation checked" if result.get("clearance") else "not established"))
-        print("\n".join(lines))
+        output.print_pretty("\n".join(lines))
         return 0 if result["success"] else 1
     return output.print_json(result, 0 if result["success"] else 1)

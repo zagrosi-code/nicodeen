@@ -80,10 +80,8 @@ def status() -> list[dict]:
     return rows
 
 
-def request(provider: str, model: str | None, instruction: str, packet: str,
-            workspace: Path, timeout: float, output_limit: int, execute) -> dict:
-    if not model or not model.strip():
-        raise ValueError("Select an exact --model for an API review")
+def request_environment(provider: str) -> dict[str, str]:
+    """Validate provider settings locally before a request or a retry reservation."""
     endpoint = ENDPOINTS[provider]
     key = os.environ.get(endpoint.credential_env, "").strip()
     if not key:
@@ -92,17 +90,26 @@ def request(provider: str, model: str | None, instruction: str, packet: str,
     if not key.isascii() or not key.isprintable() or any(c.isspace() for c in key):
         raise RequestFailure("authentication", "The selected API credential is malformed.",
                              f"Check the value of {endpoint.credential_env} before retrying.")
+    env = {endpoint.credential_env: key}
+    if provider == "qwen":
+        if qwen_host() is None:
+            raise ValueError(f"Set {QWEN_BASE_URL} to the official Model Studio base URL for your workspace and region.")
+        env[QWEN_BASE_URL] = os.environ[QWEN_BASE_URL]
+    return env
+
+
+def request(provider: str, model: str | None, instruction: str, packet: str,
+            workspace: Path, timeout: float, output_limit: int, execute) -> dict:
+    if not model or not model.strip():
+        raise ValueError("Select an exact --model for an API review")
+    env = request_environment(provider)
     messages = [{"role": "system", "content": instruction}, {"role": "user", "content": packet}]
     body = {"model": model, "stream": False}
     if provider == "grok":
         body.update(input=messages, store=False, tools=[])
     else:
         body["messages"] = messages
-    env = {endpoint.credential_env: key}
     if provider == "qwen":
-        if qwen_host() is None:
-            raise ValueError(f"Set {QWEN_BASE_URL} to the official Model Studio base URL for your workspace and region.")
-        env[QWEN_BASE_URL] = os.environ[QWEN_BASE_URL]
         body["enable_search"] = False
     return run_worker(provider, body, env, workspace, timeout, output_limit, execute)
 

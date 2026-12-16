@@ -1,0 +1,123 @@
+"""Real branch combinations, including changes that only fail together."""
+import sys
+
+import test_delivery
+from test_delivery import git
+
+stack = test_delivery.stack
+
+BASE = ("--base-ref", "refs/heads/main")
+PAIR = (*BASE, "--pr", "1", "--pr", "4")
+CHECK = ("--", sys.executable, "consumer.py")
+
+
+def save(repo, file, content):
+    (repo / file).write_text(content)
+    git(repo, "add", file)
+    git(repo, "commit", "-m", file)
+    return git(repo, "rev-parse", "HEAD")
+
+
+def test_two_green_branches_fail_together_without_touching_real_work(stack):
+    repo, call, *_ = stack
+    git(repo, "checkout", "main")
+    save(repo, "api.py", "row = {'old': 1, 'new': 2}\n")
+    base = save(repo, "consumer.py", "from api import row\nassert row['new'] == 2\n")
+    git(repo, "checkout", "-B", "parent", base)
+    head1 = save(repo, "api.py", "row = {'new': 2}\n")
+    git(repo, "checkout", "-B", "stable", base)
+    head4 = save(repo, "consumer.py", "from api import row\nassert row['old'] == 1\n")
+    (repo / "api.py").write_text("uncommitted")
+    git(repo, "add", "api.py")
+    (repo / "api.py").write_text("local edits")
+    (repo / "private").write_text("leave me")
+
+    def state():
+        return (git(repo, "show-ref"), git(repo, "worktree", "list"), git(repo, "status", "--porcelain"),
+                git(repo, "diff"), git(repo, "diff", "--cached"), (repo / "private").read_bytes())
+
+    before = state()
+    for pr in ("1", "4"):
+        assert call("rehearse", *BASE, "--pr", pr, *CHECK)["status"] == "passed"
+    failed = call("rehearse", *PAIR, *CHECK, ok=False)
+    assert failed["status"] == "failed"
+    assert "KeyError" in failed["check"]["stderr"]
+    assert failed["basis"]["base_sha"] == base
+    assert [head["head_sha"] for head in failed["basis"]["heads"]] == [head1, head4]
+    assert failed["tree_sha"]
+    assert state() == before
+    saved = call("rehearsal-status", *PAIR, ok=False)
+    assert saved["status"] == "failed" and saved["tree_sha"] == failed["tree_sha"]
+    assert "KeyError" not in (repo / ".git/forge-delivery.json").read_text()
+    assert call("status")["prs"]["1"]["verification"]["status"] == "untested"
+
+
+def test_rehearsal_status_checks_order_base_and_head(stack):
+    repo, call, base, parent, child, _ = stack
+    result = call("rehearse", *PAIR, "--", sys.executable, "-c", "print('ok')")
+    assert result["status"] == "passed"
+    assert call("rehearsal-status", *PAIR)["status"] == "passed"
+    reverse = call("rehearsal-status", *BASE, "--pr", "4", "--pr", "1", ok=False)
+    assert reverse["status"] == "untested"
+    git(repo, "branch", "-f", "parent", child)
+    moved = call("rehearsal-status", *PAIR, ok=False)
+    assert moved["status"] == "stale" and moved["basis"]["heads"][0]["head_sha"] == parent
+    assert moved["current"]["heads"][0]["head_sha"] == child
+    git(repo, "branch", "-f", "parent", parent)
+    git(repo, "branch", "-f", "main", child)
+    assert call("rehearsal-status", *PAIR, ok=False)["status"] == "stale"
+    git(repo, "branch", "-f", "main", base)
+    git(repo, "branch", "-D", "parent")
+    assert call("rehearsal-status", *PAIR, ok=False)["status"] == "stale"
+    assert call("rehearse", *PAIR, *CHECK, ok=False)["error"]
+
+
+def test_conflict_never_executes_check_or_changes_source_refs(stack, tmp_path):
+    repo, call, *_ = stack
+    for name in ("stable", "parent"):
+        git(repo, "checkout", name)
+        save(repo, "config", name)
+    marker = tmp_path / "ran"
+    before = git(repo, "show-ref")
+    result = call("rehearse", *PAIR, "--", sys.executable, "-c",
+                  "import pathlib, sys; pathlib.Path(sys.argv[1]).touch()", str(marker), ok=False)
+    assert result["status"] == "conflict" and result["conflicts"] == ["config"]
+    assert not marker.exists()
+    assert git(repo, "show-ref") == before
+
+
+def test_explicit_bounded_command_and_ref_changes_during_check(stack):
+    repo, call, _, _, child, _ = stack
+    assert call("rehearse", *PAIR, ok=False)["error"]
+    assert call("rehearse", *PAIR, "--pr", "1", *CHECK, ok=False)["error"]
+    timeout = call("rehearse", *PAIR, "--timeout", "0.1", "--", sys.executable, "-c",
+                   "import time; time.sleep(10)", ok=False)
+    assert timeout["status"] == "timed_out"
+    changed = call("rehearse", *PAIR, "--", "git", "-C", str(repo), "branch", "-f", "parent", child, ok=False)
+    assert changed["status"] == "stale" and changed["outcome"] == "passed"
+
+
+def test_changed_checkout_and_already_landed_pr_cannot_pass(stack):
+    from test_delivery import observe
+
+    repo, call, _, head, *_ = stack
+    changed = call("rehearse", *PAIR, "--", sys.executable, "-c",
+                   "from pathlib import Path; Path('base').write_text('changed')", ok=False)
+    assert changed["status"] == "failed" and changed["check"]["snapshot_error"]
+    assert (repo / "base").read_text() == "base"
+    git(repo, "branch", "-f", "main", head)
+    observe(call, "1", "merge", "merged", head, "--head-sha", head)
+    assert "landed" in call("rehearse", *PAIR, *CHECK, ok=False)["error"]
+
+
+def test_rehearsal_imports_only_the_merged_source(stack, monkeypatch):
+    repo, call, *_ = stack
+    git(repo, "checkout", "parent")
+    (repo / "src").mkdir()
+    save(repo, "src/shop.py", "release = 'merged'")
+    (repo / "src/shop.py").write_text("release = 'uncommitted'")
+    monkeypatch.setenv("PYTHONPATH", str(repo / "src"))
+    monkeypatch.setenv("PWD", str(repo))
+    probe = ("import os, pathlib, shop; assert pathlib.Path(os.environ['PWD']).samefile('.'); "
+             "assert shop.release == 'merged'")
+    assert call("rehearse", *PAIR, "--", sys.executable, "-c", probe)["success"]

@@ -58,6 +58,10 @@ def _stages(row, actions):
     for stage, label in STAGE_LABELS.items():
         observed = row["stages"][stage]
         lines.append(f"- {label} — {observed['outcome']}")
+        if observed["outcome"] != "stale":
+            for detail in ("reviewers", "checks"):
+                for item in observed.get(detail, ()):
+                    lines.append(f"  - {_literal(item['name'])} — {item['outcome']}")
         for name, evidence in observed.get("requirements", {}).items():
             outcome = evidence["outcome"]
             lines.append(f"  - {_literal(name)} — {outcome}")

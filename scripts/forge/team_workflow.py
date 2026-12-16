@@ -243,7 +243,7 @@ def guard(planning: Path, target: Path, section: str | list[str] | None = None, 
             raise
         if prepared is not None and checked['session'].get('plan') != {**prepared, 'section': board_section(bound_section)}:
             raise team_state.TeamError('team-plan-binding', 'Update the team session to bind this prepared contract and section before working.')
-        if checked.get('protocol_version') == 2:
+        if checked.get('protocol_version') in (2, 4):
             _check_dependencies(checked['session'], _declared_dependencies(contracts, target, repo.root))
         return {'success': True, 'session_id': session_id, 'generation': generation,
                 'revision': snapshot.revision, 'paths': required,

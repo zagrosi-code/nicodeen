@@ -438,6 +438,8 @@ def render(data: dict, links: dict[str, str] | None = None) -> str:
                else "no measured lines." if summary else f"{MAP_STATES[data['map_state']]}."))
     out = ["# Review packet", "", head, "", "## Needs human eyes", "", *_needs_eyes(data, links), "",
            "## Machines verified", "", *_verified(data), "", "## Requirements", "", *_requirements(data), ""]
+    if data.get("performance"):
+        out.extend(["## Application performance", "", data["performance"], ""])
     if data["exhibits"]:
         out += ["## Runtime exhibits (non-verifying)", "", *_exhibit_rows(data, digest, links), ""]
     records = "/".join((data["planning"], *review_map.RECORDS))
@@ -568,6 +570,10 @@ def build(args) -> int:
         bundle = storage.absolute_path_no_follow(args.bundle) if args.bundle is not None else None
         with verification._verification_lock(planning):
             data = gather(planning, target)
+            if getattr(args, "performance_report", None):
+                from . import performance
+
+                data["performance"] = performance.packet(Path(args.performance_report), target)
             destination = planning.joinpath(*review_map.RECORDS, NAME)
             verification._check_managed_path(planning, destination, single_link=True)
             links = _bundle(bundle, target, data) if bundle else None

@@ -1,0 +1,107 @@
+"""Matched workloads require identical results and reproducible counters."""
+import json
+import sys
+
+import pytest
+from forge_test_helpers import git_out, load_zagrosi_module, run_raw
+
+
+@pytest.fixture
+def page(tmp_path):
+    repo = tmp_path / "shop"
+    repo.mkdir()
+    git_out(repo, "init", "-q")
+    git_out(repo, "config", "user.name", "Test")
+    git_out(repo, "config", "user.email", "test@example.invalid")
+    script = repo / "page.py"
+    script.write_text("""import json
+from pathlib import Path
+Path('ran').touch()
+print(json.dumps(dict(workload="page-100", result=list(range(100)), queries=2, network_calls=1, elapsed_ms=50)))
+""")
+    git_out(repo, "add", ".")
+    git_out(repo, "-c", "commit.gpgsign=false", "commit", "-qm", "base")
+
+    def measure(*args):
+        command = run_raw("performance", "--target-dir", str(repo), "--base", "HEAD", *args,
+                          "--", sys.executable, "page.py")
+        assert not (repo / "ran").exists()
+        result = json.loads(command.stdout)
+        assert result["success"] == (command.returncode == 0)
+        return result
+
+    return repo, script, measure
+
+
+def test_query_budget_and_packet_are_bound_to_the_candidate(page, tmp_path):
+    repo, script, measure = page
+    script.write_text(script.read_text().replace("queries=2", "queries=102"))
+    report = measure("--max-queries", "2", "--max-network-calls", "1")
+    assert report["status"] == "regression"
+    assert report["counters"]["queries"] == {"before": 2, "after": 102, "limit": 2, "status": "regression"}
+    assert report["counters"]["network_calls"]["status"] == "passed"
+    assert "page-100" not in str(report)
+    path = tmp_path / "cost.json"
+    path.write_text(json.dumps(report))
+    packet = load_zagrosi_module().performance.packet(path, repo)
+    assert "102" in packet and "regression" in packet
+    nested = repo / "web"
+    nested.mkdir()
+    assert load_zagrosi_module().performance.packet(path, nested) == packet
+    path.write_text(json.dumps({**report, "counters": None}))
+    with pytest.raises(ValueError):
+        load_zagrosi_module().performance.packet(path, repo)
+    path.write_text(json.dumps(report))
+    script.write_text("pass")
+    assert "stale" in load_zagrosi_module().performance.packet(path, repo)
+
+
+@pytest.mark.parametrize("change", ["range(99)", "range(101)"])
+def test_cheaper_incorrect_result_cannot_pass(page, change):
+    _, script, measure = page
+    script.write_text(script.read_text().replace("range(100)", change).replace("queries=2", "queries=1"))
+    assert measure("--max-queries", "2")["status"] == "mismatch"
+
+
+def test_noisy_timing_cannot_prove_a_budget(page):
+    _, script, measure = page
+    script.write_text(script.read_text().replace("elapsed_ms=50", "elapsed_ms=500 if Path('odd').exists() else 1")
+                      + "\nPath('odd').touch()\n")
+    assert measure("--max-slowdown-pct", "5")["status"] == "inconclusive"
+
+
+def test_stable_counts_and_failure_paths(page):
+    _, script, measure = page
+    assert measure("--max-network-calls", "1", "--max-slowdown-pct", "0")["success"]
+    for value in ("True", "None", "-1", "1.5"):
+        script.write_text(f'print(\'{{"workload":"test","result":true,"queries":{value}}}\')')
+        assert not measure("--max-queries", "2")["success"]
+    script.write_text("raise SystemExit(42)")
+    assert not measure("--max-queries", "2")["success"]
+
+
+def test_sqlite_workload_counts_queries_and_reaches_the_human_packet(tmp_path):
+    from test_review_packet import body, finished, packet
+
+    forge = load_zagrosi_module()
+    repo = finished(forge, tmp_path)
+    workload = """import json, sqlite3
+with sqlite3.connect(':memory:') as db:
+    db.execute('CREATE TABLE orders (id INT)')
+    db.executemany('INSERT INTO orders VALUES (?)', [(n,) for n in range(100)])
+    statements = []
+    db.set_trace_callback(statements.append)
+    count = db.execute('SELECT COUNT(*) FROM orders').fetchone()[0]
+    rows = db.execute('SELECT id FROM orders ORDER BY id').fetchall()
+    if __import__('pathlib').Path('src/labels.py').exists():
+        rows = [db.execute('SELECT id FROM orders WHERE id=?', row).fetchone() for row in rows]
+    print(json.dumps(dict(workload='orders', result=[count, rows], queries=len(statements))))
+"""
+    run = run_raw("performance", "--target-dir", str(repo), "--base", "HEAD^",
+                  "--max-queries", "2", "--", sys.executable, "-c", workload)
+    assert run.returncode == 1 and json.loads(run.stdout)["status"] == "regression", run.stdout
+    report = tmp_path / "page.json"
+    report.write_text(run.stdout)
+    code, result = packet(forge, repo, "--performance-report", str(report))
+    assert code == 0, result
+    assert "queries 2 → 102 (limit 2, regression)" in body(repo)

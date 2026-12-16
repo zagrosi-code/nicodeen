@@ -34,7 +34,7 @@ def fixture(source: Path, destination: Path, depth: str) -> tuple[Path, Path]:
     shutil.copytree(source, planning)
     changed = 0
     for path in planning.rglob("*.md"):
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         def update(match):
             nonlocal changed
             metadata = json.loads(match[2])
@@ -42,7 +42,7 @@ def fixture(source: Path, destination: Path, depth: str) -> tuple[Path, Path]:
             changed += 1
             return (match[1].replace("NICODEEN", "FORGE") + json.dumps(metadata, sort_keys=True)
                     + match[3].replace("NICODEEN", "FORGE"))
-        path.write_text(META.sub(update, text))
+        path.write_text(META.sub(update, text), encoding="utf-8")
     if not changed:
         raise ValueError("Benchmark fixture needs explicit NICODEEN_META or FORGE_META depth metadata")
     if any((planning / name).exists() for name in ("zagrosi_plan_config.json", "deep_plan_config.json")):
@@ -106,6 +106,10 @@ def measure(root: Path, source: Path, name: str, depth: str) -> dict:
                 "gates": [gate["name"] for gate in payload.get("gates", [])]}
 
 
+def _word_count(path: Path) -> int:
+    return len(path.read_text(encoding="utf-8").split())
+
+
 def skill_loads(root: Path) -> dict:
     """Explicit reading scenarios, not model telemetry or all stored Markdown."""
     skills = root / "skills"
@@ -127,9 +131,9 @@ def skill_loads(root: Path) -> dict:
     loads = {}
     for name, candidates in scenarios.items():
         paths = sorted({relative for relative in candidates if (skills / relative).exists()})
-        loads[name] = {"words": sum(len((skills / path).read_text().split()) for path in paths), "paths": paths}
+        loads[name] = {"words": sum(_word_count(skills / path) for path in paths), "paths": paths}
     return {"method": "Modeled core reference loads, deduplicated per scenario; optional packs/interviews and diagnostic-only detached-protocol.md excluded. Extra source/code/plan context is workload-dependent.",
-            "entry_words": sum(len(path.read_text().split()) for path in skills.glob("*/SKILL.md")), "scenarios": loads}
+            "entry_words": sum(_word_count(path) for path in skills.glob("*/SKILL.md")), "scenarios": loads}
 
 
 def source_identity(root: Path) -> dict:

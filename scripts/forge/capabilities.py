@@ -186,8 +186,12 @@ def workflow_options(args: argparse.Namespace) -> int:
             return _output.print_json({"success": False, "gate": "workflow-options", "error": f"Spec file not found: {spec_path}"}, 1)
         brief_parts.append(_storage.read_text(spec_path))
     text = "\n".join(part for part in brief_parts if part)
+    return _output.print_json(workflow_advice(text, args.depth))
+
+
+def workflow_advice(text: str, explicit_depth: str | None = None) -> dict[str, Any]:
+    """Share the same default depth, risk terms and autonomy rules with project help."""
     matched = matched_workflow_terms(text)
-    explicit_depth = args.depth
     recommended_depth = explicit_depth or _policy.DEFAULT_DEPTH
     depth_available = [
         {"value": "lean", "description": "Default: compact artifacts, semantic gates, minimal turns."},
@@ -239,7 +243,7 @@ def workflow_options(args: argparse.Namespace) -> int:
             else []
         ),
     }
-    return _output.print_json(payload)
+    return payload
 
 
 def review_capabilities(args: argparse.Namespace) -> int:

@@ -25,8 +25,11 @@ TOKEN = "abcdefghijklmnopqrstuvwxyz012345"
 
 @pytest.fixture
 def forge():
-    from runtime_support import load_runtime
-    return load_runtime(ROOT / "scripts/zagrosi_skills.py")
+    from runtime_support import load_runtime, runtime_scope
+
+    # Each case loads a fresh source snapshot. Release it before the next case starts.
+    with runtime_scope():
+        yield load_runtime(ROOT / "scripts/zagrosi_skills.py")
 
 
 @pytest.fixture
