@@ -44,13 +44,17 @@ Use $nicodeen:nicodeen to implement @requirements.md. Keep it lean, preserve the
 The requirement covers what happens before an error is raised. An object can
 define a `strip()` method that changes state. Calling it and catching an
 `AttributeError` can run arbitrary behaviour or even accept the wrong input.
-Keep the existing guard and change the string return.
+
+Changing only the return to `value.strip()` passes all four tests. Try
+`unittest.mock.Mock(spec=str)` as the input. It passes `isinstance(value, str)`
+and records a call to `strip()`, violating REQ-002. Check the actual type and
+use the built-in string operation so genuine subclasses still work.
 
 ```python
 def normalize(value):
-    if not isinstance(value, str):
+    if not issubclass(type(value), str):
         raise TypeError("label must be a string")
-    return value.strip()
+    return str.strip(value)
 ```
 
 ```bash

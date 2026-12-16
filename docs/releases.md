@@ -1,9 +1,10 @@
 # Releases
 
-## 0.9.1 — automatic updates on macOS
+## 0.9.1 — automatic updates on macOS and eight new guides
 
 - [Set up daily stable updates](automatic-updates.md) for Codex and Claude Code with one prompt. The optional LaunchAgent catches up after sleep or login and skips repeat checks that day.
 - Verify the installed files against the release and repair stale Claude Code project registrations in linked worktrees. Check the schedule, update now or uninstall the job with `auto-update`.
+- Follow the [eight guides on Docs7](https://zagrosi-code-nicodeen.docs7.io/) from [fixing one failing test](https://zagrosi-code-nicodeen.docs7.io/first-task) to [verifying a pull request stack](https://zagrosi-code-nicodeen.docs7.io/delivery). The Context7 configuration now includes the guides alongside the existing reference docs.
 
 ## 0.9.0 — review a change from its callers to its landing commit
 

@@ -86,9 +86,12 @@ expected `TypeError` looks plausible, but accepts a non-string object with its
 own `strip()` method. In this constructed example, that patch passes the original
 three tests. REQ-002 forbids calling that method at all.
 
-`test_non_string_methods_are_not_called` uses such an object, records method
-calls, and requires the exact error with no calls. Keep the existing type guard
-and change the string result to `return value.strip()`. Inspect the diff for
-that boundary, then rerun the tests: the adjacent cases preserve case, internal
-whitespace, empty input and the public error. Passing these checks establishes
-the tested normalization behavior.
+`test_non_string_methods_are_not_called` records those calls and requires the
+exact error with no calls. Changing only the return to `value.strip()` passes
+all four tests. Try `unittest.mock.Mock(spec=str)` to see what they miss. It
+passes the starter's `isinstance` check and records a call to `strip()`.
+
+Check the actual type with `issubclass(type(value), str)` and preserve the
+public error. Use `str.strip(value)` for strings, including subclasses that
+override `strip`. Add a regression test for the mock's empty call log and one
+for a genuine string subclass, then rerun the suite.

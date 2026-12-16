@@ -3,6 +3,7 @@
 
 import json
 import re
+import runpy
 import shlex
 import shutil
 import subprocess
@@ -10,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "docs7"
@@ -84,10 +86,24 @@ class PublicDocs(unittest.TestCase):
             self.assertIn("failures=1", failed.stderr)
             source = project / "labels.py"
             original = source.read_text(encoding="utf-8")
-            fixed = original.replace("return value\n", "return value.strip()\n")
+            fixed = original.replace("isinstance(value, str)", "issubclass(type(value), str)").replace(
+                "return value\n", "return str.strip(value)\n"
+            )
             self.assertIn(f"```python\n{fixed}```", page)
             source.write_text(fixed, encoding="utf-8")
             subprocess.run(command, cwd=project, capture_output=True, check=True)
+
+            class Label(str):
+                def strip(self, chars=None):
+                    raise AssertionError("called overridden strip")
+
+            normalize = runpy.run_path(str(source))["normalize"]
+            self.assertEqual(normalize(Label("  Ada  Lovelace  ")), "Ada  Lovelace")
+            fake = Mock(spec=str)
+            with self.assertRaises(TypeError) as error:
+                normalize(fake)
+            self.assertEqual(str(error.exception), "label must be a string")
+            self.assertEqual(fake.mock_calls, [])
 
     def test_helper_examples(self):
         def example(page, *args):
