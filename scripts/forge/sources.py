@@ -162,7 +162,7 @@ TEST_MANIFEST = {
     "test_review_map_scope.py": "2fbf0b5b2db67309cc349c8f5f83d9e87701a89f5891bfb365653b5b08265039",
     "test_review_packet.py": "bfeb1dcaeb20b87ddb385b5e9d321852f9b99e6534db832967df31f0830547a5",
     "test_risk_terms.py": "c584ee6c3d5c842ebf3089584cc4e9a425a650bbedbfffc2e69c6d6f9484542d",
-    "test_routing.py": "905d9686b1bf5d31c64172aeb064b198c2c69edfa5c6bb77b62e198d75c0c83c",
+    "test_routing.py": "c64068a24ae7098e5db5a86a7fb3c15c8f1f22bd53fda576e4802480becd2c8b",
     "test_rules.py": "f1138e9921ec3293e77799c00f573acd3bcc15cc2ea7bb5db18236354a61c95e",
     "test_runtime_binding.py": "833ff518ccb72a12c6d18dd9b2f9c22f192e95a9110f741edc1f03b33f9b558f",
     "test_runtime_lifecycle.py": "ffd28bc6c15c09565afe3deb4fc89405598d925886bb7be659c52a7065dc4f08",
