@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -23,6 +25,43 @@ def forge():
 def invoke(forge, capsys, *args):
     code = forge.entrypoint.main(list(args))
     return code, capsys.readouterr().out
+
+
+def redirected(forge, encoding, *args):
+    with io.TextIOWrapper(io.BytesIO(), encoding=encoding, write_through=True) as stream:
+        with redirect_stdout(stream):
+            code = forge.entrypoint.main(list(args))
+        return code, stream.buffer.getvalue().decode(encoding)
+
+
+@pytest.mark.parametrize("encoding, arrow", [("utf-8", "→"), ("cp1252", "->"), ("ascii", "->")])
+def test_redirected_pretty_preserves_results_and_exit_codes(forge, monkeypatch, encoding, arrow):
+    review = {"success": True, "base": "before", "head": "after", "page": "café/東京.py"}
+    monkeypatch.setattr(forge.review_diff, "_review", lambda args: review)
+    code, text = redirected(forge, encoding, "review-diff", "--pretty")
+    assert code == 0 and f"before {arrow} after" in text
+    assert ("東京" if encoding == "utf-8" else r"\u6771\u4eac") in text
+    if encoding != "ascii":
+        assert "café" in text
+    code, raw = redirected(forge, encoding, "review-diff")
+    assert code == 0 and json.loads(raw) == review
+
+    comparison = {
+        "status": "regression", "equivalent": True, "base": "before", "head": "after",
+        "counters": {"queries": {"before": 2, "after": 102, "limit": 2, "status": "regression"}},
+        "timing": {"before_ms": 20, "after_ms": 25, "status": "observed"},
+    }
+    monkeypatch.setattr(forge.performance, "_compare", lambda args: comparison)
+    code, text = redirected(forge, encoding, "performance", "--base", "HEAD", "--pretty")
+    assert code == 1 and f"queries: 2 {arrow} 102" in text and "regression" in text
+
+
+def test_redirected_inbox_preserves_recipient_and_message(forge, monkeypatch):
+    request = {"id": "1", "state": "requested", "commit": "abc", "author": "Alex",
+               "accepted_by": None, "recipient": "Sam", "text": "Check café.py", "result": None}
+    monkeypatch.setattr(forge.team_cli, "_dispatch", lambda args: {"success": True, "inbox": [request]})
+    code, text = redirected(forge, "cp1252", "team", "inbox", "--session", "s", "--generation", "g", "--pretty")
+    assert code == 0 and "Alex -> Sam: Check café.py" in text
 
 
 @pytest.mark.parametrize("command,flag,exit_code", [

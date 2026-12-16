@@ -8,6 +8,7 @@ from typing import Any
 import json
 import os
 import shlex
+import sys
 
 from . import policy as _policy
 from . import session as _session
@@ -919,6 +920,16 @@ def agent_view(payload: dict[str, Any], *, repeat_packet: bool = False) -> dict[
     return _agent_entry(payload, roots, repeat_packet=repeat_packet)
 
 
+def print_pretty(value: str) -> None:
+    """Keep readable output usable on redirected streams with a legacy encoding."""
+    try:
+        print(value)
+    except UnicodeEncodeError:
+        encoding = getattr(sys.stdout, "encoding", None) or "ascii"
+        plain = value.replace(" → ", " -> ").replace(" · ", " | ").replace(" — ", " - ")
+        print(plain.encode(encoding, errors="backslashreplace").decode(encoding))
+
+
 def print_json(payload: dict[str, Any], exit_code: int = 0,
                text: Callable[[dict[str, Any]], list[str]] | None = None) -> int:
     """Print JSON, or text with --pretty: `text` renders a payload `format_pretty` does not know."""
@@ -935,7 +946,7 @@ def print_json(payload: dict[str, Any], exit_code: int = 0,
     elif streams is None and view is not None and payload.get("success") is True:
         payload = agent_view(payload, repeat_packet=view["repeat_packet"])
     if streams is None and pretty:
-        print("\n".join(text(payload)) if text else format_pretty(payload))
+        print_pretty("\n".join(text(payload)) if text else format_pretty(payload))
     else:
         print(json.dumps(payload, sort_keys=True, separators=(",", ":")), file=streams[0] if streams else None)
     return exit_code

@@ -216,6 +216,6 @@ def run(args):
         if result.get("note"):
             lines.append(result["note"])
         lines.append("Editing clearance: " + ("current reservation checked" if result.get("clearance") else "not established"))
-        print("\n".join(lines))
+        output.print_pretty("\n".join(lines))
         return 0 if result["success"] else 1
     return output.print_json(result, 0 if result["success"] else 1)
