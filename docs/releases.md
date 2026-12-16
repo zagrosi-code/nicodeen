@@ -1,5 +1,10 @@
 # Releases
 
+## 0.9.1 — automatic updates on macOS
+
+- [Set up daily stable updates](automatic-updates.md) for Codex and Claude Code with one prompt. The optional LaunchAgent catches up after sleep or login and skips repeat checks that day.
+- Verify the installed files against the release and repair stale Claude Code project registrations in linked worktrees. Check the schedule, update now or uninstall the job with `auto-update`.
+
 ## 0.9.0 — review a change from its callers to its landing commit
 
 - Ask [help](../skills/help/SKILL.md) what works in this checkout. Choose models for delegated roles with [routing preferences](routing.md) and distinguish a selection from actual usage.

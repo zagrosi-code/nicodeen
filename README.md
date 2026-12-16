@@ -41,6 +41,8 @@ Requires Python 3.11+; Windows uses `python` or `py -3` for `python3`.
 Install the plugin, then restart; skill-only installs like `npx skills add`
 lack the helper the skills run.
 
+On macOS, [enable automatic updates](docs/automatic-updates.md) with one prompt.
+
 ### Claude Code
 
 ```bash

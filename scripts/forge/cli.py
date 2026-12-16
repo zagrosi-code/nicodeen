@@ -725,6 +725,10 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     add_quality_args(p)
     p.set_defaults(func=invoke_command, handler=('projects', 'lint_interview'))
 
+    p = sub.add_parser("auto-update", help=command_help("auto-update"))
+    p.add_argument("action", choices=("install", "status", "check", "uninstall"))
+    p.set_defaults(func=invoke_command, handler=('automatic_updates', 'run'))
+
     p = sub.add_parser("update-check", help=command_help("update-check"))
     p.add_argument("--plugin-root", default=".")
     p.add_argument("--config")
