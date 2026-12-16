@@ -1,0 +1,63 @@
+---
+title: Writers and reviewers
+description: Select a workflow host, check a model choice locally and decide what an external reviewer can see.
+---
+
+The host running the workflow writes the change. Delegated roles and external
+reviewers are separate choices. For example, a Gemini CLI session can write a
+change and an approved reviewer can inspect a packet from that change.
+
+## Run a workflow in Gemini CLI
+
+Use a complete [nicodeen installation](/) at a stable path. Sign in to Gemini
+CLI and choose a model available to your account. Set `GEMINI_MODEL` to its
+exact ID. Review the nine skill names when prompted and check their paths for
+conflicts with existing skills.
+
+```bash
+gemini skills link "$plugin_root/skills" --scope user
+gemini skills list
+python3 "$plugin_root/scripts/run_workflow.py" gemini \
+  --model "$GEMINI_MODEL" --target-dir "$PWD" \
+  "Find and fix the failing tests."
+```
+
+Look for `nicodeen [Enabled]`. The launcher starts an interactive session.
+Keep the linked installation available. For Grok Build, OpenCode, Qwen, Kimi,
+Copilot, Mistral Vibe and Antigravity, use the
+[host-specific commands](https://github.com/zagrosi-code/nicodeen/blob/main/docs/provider-workflows.md).
+
+## Test an explicit model choice
+
+This example uses `exact` as an illustrative identifier. The command resolves
+a preference locally without calling a model or checking credentials.
+
+```bash
+python3 "$helper" route-model --role section-review --risk high \
+  --model exact --available-model exact
+```
+
+Expect `selected_model` to be `exact` and `origin` to be `explicit request`.
+Now request a model outside the supplied list.
+
+```bash
+python3 "$helper" route-model --role lookup \
+  --model missing --available-model quick
+```
+
+This should fail. Replace the example IDs with the actual available models.
+Repeat `--available-model` for each allowed ID. A selected model still needs
+host confirmation before you can say it ran.
+
+## Request another review
+
+```bash
+python3 "$helper" provider-status --pretty
+```
+
+Check the provider, exact model and credentials before requesting a review.
+Inspect the packet and confirm which files or excerpts may leave your machine.
+Choosing a routing policy alone gives no permission to send a packet.
+
+See [routing policies](https://github.com/zagrosi-code/nicodeen/blob/main/docs/routing.md)
+and [reviewer setup](https://github.com/zagrosi-code/nicodeen/blob/main/skills/nicodeen/references/providers.md).

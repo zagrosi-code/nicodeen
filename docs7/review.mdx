@@ -1,0 +1,63 @@
+---
+title: Review a diff
+description: Trace callers, compare revisions and reproduce a specific finding without changing the working tree.
+---
+
+Ask for a review when you already have code. You can review a change made by
+someone who never used nicodeen.
+
+```text
+Use $nicodeen:review to review this diff without editing files. Trace callers, show the failing input for each defect and flag unverified assumptions.
+```
+
+In Claude Code start the same request with `/nicodeen:review`. To inspect
+evidence yourself, set [the helper path](/) and work in the Git repository root.
+
+## Find affected callers
+
+For a function named `normalize` in `src/labels.py`, run the following with the
+repository-relative file and exact symbol.
+
+```bash
+python3 "$helper" impact --file src/labels.py --symbol normalize
+python3 "$helper" review-diff
+```
+
+The first command finds static references. Follow re-exports to consumers and
+inspect dynamic imports manually. The second compares the working tree to HEAD,
+including nonignored untracked files. Check excerpts for private data before
+sharing a report. A generated report can still contain findings.
+
+## Review a branch or pull request
+
+Choose the comparison that matches your change. For two local revisions, replace
+`main` and `topic` with the actual base and head. For a GitHub pull request, check
+the target branch first and substitute its number for `42`.
+
+```bash
+python3 "$helper" review-diff --base main --head topic
+python3 "$helper" review-diff --pr 42 --base main
+```
+
+The PR form reads remote refs in a disposable repository. It does not post
+comments. A remote review cannot run the local test probe below.
+
+## Reproduce a caller regression
+
+In a Git copy of the [starter](/first-task) with the original files committed,
+imagine a proposed fix that calls `value.strip()` before checking the type.
+Compare the one test concerned with non-string methods on both revisions.
+
+```bash
+python3 "$helper" review-diff -- \
+  python3 -m unittest discover -s tests -k test_non_string_methods_are_not_called
+```
+
+The original guard should pass this check even with the whitespace bug.
+A failure only on the changed copy points to a regression. Inspect the error
+and call log before attributing it to the patch.
+
+Only probe trusted code. The probe runs in two copies without Git metadata or
+ignored dependencies, with your account's permissions. If both fail, check
+their prerequisites first. See [change review](https://github.com/zagrosi-code/nicodeen/blob/main/docs/change-review.md)
+for snapshot limits and unresolved references.

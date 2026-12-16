@@ -46,6 +46,8 @@ jobs:
         run: python tools/update_runtime_manifest.py --check
       - name: Check package membership
         run: python tools/update_package_manifest.py --check
+      - name: Check documentation examples
+        run: python tools/check_docs7.py
       - name: Run tests
         run: uv run --with pytest --with pytest-xdist python -m pytest -n auto --dist loadgroup --durations=20 --durations-min=1
       - name: Run strict example gates

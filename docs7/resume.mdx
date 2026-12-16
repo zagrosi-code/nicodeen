@@ -1,0 +1,48 @@
+---
+title: Resume a saved plan
+description: Move from Codex to Claude Code or back, locate the right plan and decide whether its evidence is current.
+---
+
+Open the **same checkout** in the next host. A branch name alone cannot restore
+local planning files. Leave the previous writer idle while the new host checks
+the saved work.
+
+## Locate the plan
+
+Set the [installed helper path](/) in the new shell and run from the project root.
+
+```bash
+python3 "$helper" help --topic resume
+```
+
+Read `plans[].planning_dir` and pick the directory matching your task. Discovery
+is bounded. If a plan lives elsewhere, supply its path directly. When several
+plans match, use the brief and the owned files to distinguish them.
+
+```bash
+plan="/absolute/path/to/the/saved/plan"
+python3 "$helper" status --path "$plan" --pretty
+```
+
+If the plan uses `status.json`, follow the reported next action. For a plan
+with `sections/index.md`, inspect the short brief and next section as well.
+
+```bash
+python3 "$helper" resume --planning-dir "$plan"
+python3 "$helper" next-section --planning-dir "$plan" --target-dir "$PWD" --pretty
+```
+
+## Decide whether to continue
+
+A successful status read means the helper could describe the plan. Check
+admission and `next_action` before editing. A missing baseline, changed source
+or an active reservation may require a different step. Reading the next
+section does not start it.
+
+```text
+Continue the existing nicodeen plan in this checkout. Check status and file reservations, resume the first unfinished section and rerun any checks made stale by my edits.
+```
+
+If the first host already finished a section, compare its saved evidence to
+the current tree before repeating work. For parallel changes, check the
+[team board](/team) first.

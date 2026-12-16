@@ -1,0 +1,59 @@
+---
+title: Verify a pull request stack
+description: Track two dependent branches, test their merge order and report CI, deployment and acceptance separately.
+---
+
+Suppose PR 71 adds a product model and PR 72 uses it in a warehouse service.
+Each branch passes alone. Check whether the pair works with the current base
+before asking someone to merge it.
+
+## Record the dependency
+
+From the Git root, check the actual pull request targets and update your
+remote-tracking refs through your normal Git workflow. Set the [helper path](/).
+Substitute your branch names and PR numbers. Register the parent first.
+
+```bash
+python3 "$helper" delivery track --pr 71 \
+  --head-ref refs/remotes/origin/products \
+  --base-ref refs/remotes/origin/main
+python3 "$helper" delivery track --pr 72 --parent 71 \
+  --head-ref refs/remotes/origin/warehouse \
+  --base-ref refs/remotes/origin/products
+```
+
+Linked worktrees share the local delivery record in the Git common directory.
+Separate clones keep separate records.
+
+## Test the merge order
+
+Use trusted revisions and a test command suitable for your project. The helper
+merges the pinned heads in a disposable checkout. The test still runs with
+your permissions.
+
+```bash
+python3 "$helper" delivery rehearse --base-ref refs/remotes/origin/main \
+  --pr 71 --pr 72 -- python3 -m pytest tests/integration
+python3 "$helper" delivery rehearsal-status \
+  --base-ref refs/remotes/origin/main --pr 71 --pr 72
+```
+
+A conflict stops the rehearsal. Check the base, both heads and the tested tree.
+If a head or base moves, repeat the rehearsal. The result covers that local
+combination only.
+
+## Report what landed
+
+To read GitHub evidence, replace `OWNER/REPO` and explicitly request a sync.
+Then generate a Markdown handoff for the relevant environment.
+
+```bash
+python3 "$helper" delivery sync --repo OWNER/REPO --pr 71
+python3 "$helper" delivery status --pr 71 \
+  --environment production --format markdown
+```
+
+Separate approval, merge, CI on the landing commit, deployment, live checks
+and acceptance. If evidence for one stage is missing, leave it open.
+See [delivery records](https://github.com/zagrosi-code/nicodeen/blob/main/docs/delivery.md)
+and [release artifacts](https://github.com/zagrosi-code/nicodeen/blob/main/docs/delivery-artifacts.md).

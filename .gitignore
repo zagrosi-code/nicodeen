@@ -23,3 +23,6 @@ tools/node_modules/
 
 # Trigger eval results from claude plugin eval
 evals/results/
+
+# Local Docs7 deployment identity
+docs7/.docs7/
