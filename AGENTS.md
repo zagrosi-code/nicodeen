@@ -6,10 +6,10 @@ this file directly; Claude Code also loads it through
 
 ## Layout
 
-- `skills/`: the seven skills. Each has a `SKILL.md`, a Codex listing in
-  `agents/openai.yaml` and, except `usertest`, a `references/` folder read on
+- `skills/`: the nine skills. Each has a `SKILL.md`, a Codex listing in
+  `agents/openai.yaml` and, except `usertest`, `help` and `review`, a `references/` folder read on
   demand. `nicodeen` routes a request through `project`, `plan` and `implement`;
-  `cleanup`, `usertest` and `debug` also run on their own.
+  `help`, `review`, `cleanup`, `usertest` and `debug` also run on their own.
 - `agents/`: the Claude Code subagents `reviewer`, `test-author` and `user-tester`.
 - `scripts/zagrosi_skills.py`: the helper every skill runs, with its modules in
   `scripts/forge/`. It uses only the Python 3.11 standard library; add no

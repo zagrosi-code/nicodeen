@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: review-fires-on-existing-diff
+description: Review a diff that has no nicodeen plan.
+tags: [triggers]
+execution:
+  max_turns: 6
+  allowed_tools: [Read, Glob, Grep, Skill]
+  prompt: |
+    Review the current local diff without making edits. There is no plan for this change.
+    Check the callers, give me the file and line for each finding and say what you could not verify.
+graders:
+  - name: review-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:nicodeen:)?review"'

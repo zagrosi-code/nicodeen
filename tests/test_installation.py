@@ -39,7 +39,7 @@ def test_install_codex_updates_config(tmp_path: Path) -> None:
     assert "[marketplaces.zagrosi]" not in config.read_text()
     assert dry_run["cache"]["changed"] is True
     assert not Path(dry_run["cache"]["path"]).exists()
-    skills = [f"nicodeen:{name}" for name in ("nicodeen", "project", "plan", "implement", "cleanup", "usertest", "debug")]
+    skills = [f"nicodeen:{name}" for name in ("nicodeen", "project", "plan", "implement", "cleanup", "usertest", "debug", "help", "review")]
     assert dry_run["verification"]["required_skills"] == skills
     assert all(f"${skill}" in " ".join(dry_run["next_steps"]) for skill in skills)
 
@@ -210,7 +210,7 @@ def test_install_codex_verifies_prompt_input_with_cached_plugin(tmp_path: Path) 
         "if [ \"$1\" = \"debug\" ] && [ \"$2\" = \"prompt-input\" ]; then\n"
         "  printf '%s\\n' 'nicodeen:nicodeen' 'nicodeen:project' "
         "'nicodeen:plan' 'nicodeen:implement' 'nicodeen:cleanup' "
-        "'nicodeen:usertest' 'nicodeen:debug'\n"
+        "'nicodeen:usertest' 'nicodeen:debug' 'nicodeen:help' 'nicodeen:review'\n"
         "  exit 0\n"
         "fi\n"
         "exit 2\n",

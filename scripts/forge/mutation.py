@@ -1,4 +1,4 @@
-"""Mutation gate over changed lines: built-in Python mutants or an existing tool's report.
+"""Mutation gate over changed lines: Python, Stryker for Vitest, or an existing tool's report.
 
 The plan's verified seal supplies the base commit and threshold, never the gate's command
 line. Every run uses a copy of the target, so mutants never touch the real tree; the record
@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from xml.etree import ElementTree
 
-from . import gates, markdown, mutable_inputs, sealed, storage, verification, wrong_versions
+from . import gates, markdown, mutable_inputs, mutation_plan, mutation_stryker, sealed, storage, verification, wrong_versions
 from .child_process import execute
 from .mutants import BUILTIN, STATEMENT_OPERATORS, build, mutants, split_lines
 from .policy import ENV_PREFIXES, PRODUCT
@@ -38,6 +38,7 @@ IGNORED_COPY_BYTES = 256 << 20
 DETECTED, UNDETECTED = ("killed", "timeout"), ("survived", "no_coverage")
 STATUSES = frozenset({*DETECTED, *UNDETECTED, "error", "skipped"})
 PASSING = frozenset({"passed", "unscored"})
+AUTOMATIC = frozenset({"python+stryker", "stryker-vitest"})
 SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSW|_PASS$|PWD$|CREDENTIAL|PRIVATE|API_?KEY|ACCESS_?KEY|AUTH(?!OR)|(^|_)KEY$|DSN$",
                          re.IGNORECASE)
 URL_CREDENTIALS = re.compile(r"://[^/\s:@]+:[^/\s@]+@")
@@ -568,7 +569,7 @@ def _report_path(copy: Path, report: Path) -> None:
 
 
 def _external(copy: Path, env: dict[str, str], argv: list[str], report_name: str, changed: dict[str, set[int]],
-              timeout: float, estimate: bool) -> dict:
+              timeout: float, estimate: bool, *, stryker: bool = False) -> dict:
     relative = Path(report_name)
     if relative.anchor or ".." in relative.parts:
         raise ValueError("Name the report relative to the target, inside it.")
@@ -588,6 +589,8 @@ def _external(copy: Path, env: dict[str, str], argv: list[str], report_name: str
     if result["timed_out"]:
         raise SealError("mutation-tool-timeout", f"The mutation command was stopped at the {timeout:g}-second timeout, so "
                         "its report may be partial and is not scored. Raise --timeout or narrow the run.", **_tails(result))
+    if stryker and not _passed(result):
+        raise SealError("mutation-tool-failed", "Stryker failed. Its report cannot be scored.", **_tails(result))
     _report_path(copy, report)
     if not report.is_file():
         raise SealError("mutation-report-missing", f"The mutation command did not write {report_name} in the copy. If the "
@@ -595,12 +598,16 @@ def _external(copy: Path, env: dict[str, str], argv: list[str], report_name: str
                         "in the copy, so suites that check source bytes fail.", **_tails(result))
     try:
         tool, rows = _report_rows(report)
+        if stryker and tool != "stryker":
+            raise ValueError("expected a Stryker JSON report")
         records, seen = [], set()
         for row in rows:
             status = REPORT_STATUSES.get(str(row["status"]).lower().replace(" ", "_"))
             if status is None:
                 raise ValueError(f"unknown mutant status {row['status']!r}")
-            name = _match(row["path"], copy, changed)
+            name = row["path"].replace("\\", "/") if stryker else _match(row["path"], copy, changed)
+            if stryker and (name not in changed or not 1 <= row["line"] <= row["end_line"]):
+                raise ValueError("unexpected Stryker source or line range")
             if name is None:
                 continue
             seen.add(name)
@@ -643,8 +650,83 @@ def _score(records: list[dict], threshold: float, unmutated: list[str]) -> dict:
     return {"counts": dict(sorted(counts.items())), "score": score, "outcome": outcome}
 
 
+def _package_results(packages: list[dict], records: list[dict], unmutated: list[str], threshold: float) -> dict:
+    """Score each package independently as well as together. Good results cannot mask an untested package."""
+    overall = _score(records, threshold, unmutated)
+    summaries = []
+    for row in packages:
+        files = set(row["files"])
+        missed = sorted(files.intersection(unmutated))
+        mutants = [item for item in records if item["path"] in files]
+        summary = _score(mutants, threshold, missed)
+        if row["language"] == "typescript":
+            # NoCoverage counts against the score, but a file with only these rows never exercised its mutants.
+            uncovered = {item["path"] for item in mutants if item["status"] == "no_coverage"}
+            exercised = {item["path"] for item in mutants if item["status"] in (*DETECTED, "survived")
+                         and item.get("origin") != HAND_WRITTEN}
+            summary["uncovered"] = sorted(uncovered - exercised)
+            if missed or summary["uncovered"]:
+                summary["outcome"] = "untested"
+        summaries.append({**{key: row[key] for key in ("package", "language", "files", "tool")},
+                          **summary, "unmutated": missed})
+    outcomes = {row["outcome"] for row in summaries}
+    if "untested" in outcomes:
+        overall["outcome"] = "untested"
+    elif "failed" in outcomes:
+        overall["outcome"] = "failed"
+    return {**overall, "packages": summaries}
+
+
+def _automatic(copy: Path, target: Path, env: dict[str, str], argv: list[str], changed: dict[str, set[int]],
+               args, wrong: list[dict], threshold: float) -> dict:
+    if not any(Path(name).suffix.lower() in mutation_plan.TYPESCRIPT for name in changed):
+        return _builtin(copy, env, argv, changed, args.timeout, args.estimate, wrong)
+    plan = mutation_plan.inspect_project(target, list(changed))
+    packages = [row for row in plan["packages"] if row["language"] == "typescript"]
+    if args.estimate:
+        # No download, node or npm invocation, even if --allow-download is present.
+        selection = _selection(copy, changed)
+        return {**plan, "python_mutants": len(selection.chosen), "wrong_versions": len(wrong),
+                "projected_seconds": None}
+    mutation_stryker.link_packages(target, copy, packages)
+    prepared = mutation_stryker.prepare(copy, packages, env, args.timeout, args.allow_download)
+    # Preserve the caller's explicit baseline and the exact Python sample and wrong versions.
+    result = _builtin(copy, env, argv, changed, args.timeout, False, wrong)
+    result["tool"] = "python+stryker" if any(name.endswith(".py") for name in changed) else "stryker-vitest"
+    result["stryker"] = []
+    unmutated = set(result["unmutated"])
+    for row in prepared:
+        package = Path(row["package"])
+        folder = copy / package
+        local = {Path(name).relative_to(package).as_posix(): changed[name] for name in row["files"]}
+        ranges = [f"{name}:{start}-{end}" for name, lines in local.items() for start, end in _ranges(lines)]
+        for name in row["files"]:
+            path = copy / name
+            if (not verification._check_managed_path(copy, path, single_link=True)
+                    or path.read_bytes() != (target / name).read_bytes()):
+                raise SealError("mutation-stale", f"{name} changed in the copy before Stryker ran.")
+        command, report = mutation_stryker.command(folder, row["command"], ranges)
+        try:
+            found = _external(folder, {**env, "PWD": str(folder)}, command, report, local, args.timeout, False,
+                              stryker=True)
+        except SealError as exc:
+            exc.details["package"] = row["package"]
+            raise
+        for mutant in found["mutants"]:
+            name = (package / mutant["path"]).as_posix()
+            if mutant["status"] in DETECTED + UNDETECTED:
+                unmutated.discard(name)
+            result["mutants"].append({**mutant, "path": name, "id": f"S{len(result['mutants']) + 1:03d}"})
+        result["available"] += found["available"]
+        result["stryker"].append({key: row[key] for key in (
+            "package", "source", "node_version", "vitest_version", "stryker_version", "runner_version")})
+    result["unmutated"] = sorted(unmutated)
+    return {**result, **_package_results(plan["packages"], result["mutants"], result["unmutated"], threshold)}
+
+
 def _survivors(records: list[dict]) -> list[dict]:
     return [{**{key: record[key] for key in ("path", "line", "description")},
+             **({"status": "no_coverage"} if record["status"] == "no_coverage" else {}),
              **({"origin": record["origin"]} if record.get("origin") else {})}
             for record in records if record["status"] in UNDETECTED][:SURVIVOR_LIMIT]
 
@@ -652,6 +734,14 @@ def _survivors(records: list[dict]) -> list[dict]:
 def _failure(receipt: dict) -> SealError:
     score, threshold = receipt["score"], receipt["threshold"]
     hand = any(record.get("origin") == HAND_WRITTEN for record in receipt["mutants"])
+    if receipt.get("tool") in AUTOMATIC:
+        if receipt["outcome"] == "untested":
+            return SealError("mutation-untested", "Some changed files have no scored mutants or no test coverage. "
+                             "Check unmutated and uncovered files in each package.", packages=receipt["packages"],
+                             unmutated=receipt["unmutated"])
+        return SealError("mutation-score-low", f"The combined or a package score is below the sealed threshold {threshold}.",
+                         packages=receipt["packages"], score=score, threshold=threshold,
+                         survivors=_survivors(receipt["mutants"]))
     if receipt["outcome"] == "untested":
         return SealError("mutation-untested", f"No {'built-in ' if hand else ''}mutant was scored and {PRODUCT} could not mutate "
                          "some changed files (another language, or syntax this Python cannot parse); "
@@ -673,6 +763,8 @@ def run(args) -> int:
         argv = args.command_argv[1:] if args.command_argv[:1] == ["--"] else args.command_argv
         if not argv or not all(argv):
             raise ValueError("Pass the explicit test command (or mutation-tool command with --report) after --.")
+        if args.report and args.allow_download:
+            raise ValueError("--allow-download applies only to automatic Vitest runs, not --report.")
         if not 0 < args.timeout <= 86400:
             raise ValueError("Use a timeout from 1 to 86400 seconds.")
         _check_keep(args.keep_env)
@@ -693,7 +785,7 @@ def run(args) -> int:
             command = _program(argv, copy, target)
             try:
                 found = (_external(copy, env, command, args.report, changed, args.timeout, args.estimate) if args.report
-                         else _builtin(copy, env, command, changed, args.timeout, args.estimate, wrong))
+                         else _automatic(copy, target, env, command, changed, args, wrong, archive.threshold))
             except SealError as exc:
                 exc.details.update({**({"copy_notes": notes} if notes else {}), **({"dropped_env": dropped} if dropped else {})})
                 raise
@@ -702,9 +794,10 @@ def run(args) -> int:
         if args.estimate:
             return {"success": True, "estimate": True, "base_commit": archive.base, "changed_files": list(changed),
                     **found, **listed}
+        score = {} if found["tool"] in AUTOMATIC else _score(found["mutants"], archive.threshold, found["unmutated"])
         receipt: dict = {"version": 1, "kind": KIND, "command": argv, **found, "commitment": record["commitment"],
                          "base_commit": archive.base, "threshold": archive.threshold,
-                         **_score(found["mutants"], archive.threshold, found["unmutated"]), "started_at": started_at,
+                         **score, "started_at": started_at,
                          "completed_at": storage.now_iso(), "seconds": round(time.monotonic() - started, 3),
                          **({"generated": generated} if generated else {}), **({"kept_env": kept} if kept else {}),
                          "snapshot": before}
@@ -717,6 +810,7 @@ def run(args) -> int:
         hand = Counter(row["status"] for row in receipt["mutants"] if row.get("origin") == HAND_WRITTEN)
         summary = {"receipt_path": str(path), **{key: receipt[key] for key in (
             "tool", "outcome", "score", "threshold", "counts", "available", "unmutated")},
+            **{key: receipt[key] for key in ("packages", "stryker") if key in receipt},
             **({"hand_written": dict(sorted(hand.items()))} if hand else {}),
             "survivors": _survivors(receipt["mutants"]), **listed}
         if receipt["outcome"] not in PASSING:
@@ -741,7 +835,8 @@ def _checked(receipt, record: dict, archive: Archive) -> dict:
     records, unmutated = receipt.get("mutants"), receipt.get("unmutated")
     if (not isinstance(records, list) or not all(map(row, records)) or not isinstance(receipt.get("tool"), str)
             or not isinstance(unmutated, list) or not all(isinstance(name, str) for name in unmutated)
-            or any(receipt.get(key) != value for key, value in _score(records, archive.threshold, unmutated).items())):
+            or receipt["tool"] not in AUTOMATIC and any(
+                receipt.get(key) != value for key, value in _score(records, archive.threshold, unmutated).items())):
         raise SealError("mutation-record-invalid", "The mutation record's mutants, counts, score or outcome do not agree.")
     return receipt
 
@@ -755,7 +850,27 @@ def _bound(receipt: dict, changed: dict[str, set[int]], target: Path, planning: 
     versions regenerate; tool rows sit on changed lines, claim no file or line without a mutant and stand in for no
     wrong version."""
     records = receipt["mutants"]
-    if receipt["tool"] == BUILTIN:
+    if receipt["tool"] in AUTOMATIC:
+        packages = mutation_plan.inspect_project(target, list(changed))["packages"]
+        typescript = {name for row in packages if row["language"] == "typescript" for name in row["files"]}
+        rows = [item for item in records if item["path"] in typescript and "origin" not in item]
+        others = [item for item in records if item["path"] not in typescript or "origin" in item]
+        scored = {item["path"] for item in rows if item["status"] in DETECTED + UNDETECTED}
+        missed = sorted(set(receipt["unmutated"]) - typescript)
+        expected = _package_results(packages, records, receipt["unmutated"], receipt["threshold"])
+        if not typescript or records != others + rows or any(
+                not 1 <= item["line"] <= item["end_line"]
+                or not changed[item["path"]].intersection(range(item["line"], item["end_line"] + 1)) for item in rows):
+            problem = "its TypeScript rows do not match the changed lines"
+        elif receipt["unmutated"] != sorted([*missed, *(typescript - scored)]):
+            problem = "its untested TypeScript files differ"
+        elif any(receipt.get(key) != value for key, value in expected.items()):
+            problem = "its per-package scores or outcomes differ"
+        else:
+            # The Python selection deliberately lists every TypeScript file as unmutated.
+            return _bound({**receipt, "tool": BUILTIN, "mutants": others, "unmutated": sorted([*missed, *typescript])},
+                          changed, target, planning)
+    elif receipt["tool"] == BUILTIN:
         try:
             wrong = [(_hand_written(index, version), version["compiles"])
                      for index, version in enumerate(wrong_versions.load(planning, target, changed), 1)]
@@ -806,7 +921,10 @@ def gate(planning: Path, target_dir=None) -> dict | None:
         receipt = _checked(storage.load_json(path), record, archive)
         if receipt.get("snapshot") != mutable_inputs.verification_snapshot(planning, target):
             raise SealError("mutation-stale", "Code or plan changed after the mutation gate; run it again.")
-        _bound(receipt, changed_lines(planning, target, archive)[0], target, planning)
+        changed, _ = changed_lines(planning, target, archive)
+        if receipt["tool"] == BUILTIN and any(Path(name).suffix.lower() in mutation_plan.TYPESCRIPT for name in changed):
+            raise SealError("mutation-stale", "This Python-only record omitted TypeScript. Run mutation-gate again.")
+        _bound(receipt, changed, target, planning)
         if receipt["outcome"] not in PASSING:
             raise _failure(receipt)
         payload = {"success": True, "outcome": receipt["outcome"], "score": receipt["score"],

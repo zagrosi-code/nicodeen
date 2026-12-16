@@ -6,7 +6,7 @@ from pathlib import Path
 import time
 import uuid
 
-from . import hosts, policy, session as command_session, team_dependencies
+from . import hosts, policy, session as command_session, team_dependencies, team_inbox
 from .team_config import LocalTeam, marker_file
 from .team_git import GitBoard, Repository, Snapshot, _run
 from .team_state import (TeamError, new_board, normalize_paths, paths_cover,
@@ -212,6 +212,7 @@ def roster(context, *, session_id=None):
     return {"success": True, "status": "offline" if context.get("offline") else "fresh",
             "clearance": False, "revision": snapshot.revision, "sessions": rows,
             "protocol_version": snapshot.board["version"] if snapshot.board is not None else None,
+            **team_inbox.project(snapshot.board, session_id),
             "dependency_awareness": team_dependencies.project(
                 snapshot.board, session_id, root=context["repo"].root, now=now,
                 offline=context.get("offline", False)),
@@ -258,12 +259,12 @@ def _result(context, pending):
     except TeamError as exc:
         raise TeamError(exc.code, str(exc), published=True, session_id=identity) from exc
     return {**result, "session": {"id": identity, **row},
-            "clearance": bool(row["paths"]) and row["state"] not in {"planning", "handoff"}}
+            "clearance": pending["action"] not in team_inbox.ACTIONS and bool(row["paths"]) and row["state"] not in {"planning", "handoff"}}
 
 
 def mutate(context, action, *, identity=None, generation=None, paths=None, binding=None,
            task=None, host=None, state=None, note=None, expect=None, reason=None, plan=_KEEP_PLAN,
-           upgrade_protocol=False, dependencies=_KEEP_DEPENDENCIES, binding_sections=None):
+           upgrade_protocol=False, dependencies=_KEEP_DEPENDENCIES, binding_sections=None, inbox=None):
     if context["checkout"].get("pending"):
         raise TeamError("team-pending-write", "A previous publication is unresolved; run team retry before another mutation.")
     if upgrade_protocol or (action in {"start", "update"} and expect is not None):
@@ -287,6 +288,9 @@ def mutate(context, action, *, identity=None, generation=None, paths=None, bindi
                    "name": context["state"]["connection"]["name"], "host": host or hosts.detect_host(), "task": task,
                    "state": "working" if paths else "planning", "paths": paths or [],
                    "branch": repo.branch, "head": repo.head, "updated_at": time.time(), "note": note or ""}
+        elif inbox is not None:
+            row = _owned(context, identity, generation, check_checkout=True)
+            token = row["generation"]
         elif action == "recover":
             if not expect or snapshot.revision != expect:
                 raise TeamError("team-recovery-changed", "The board changed; review current work before consenting to recovery again.")
@@ -326,9 +330,19 @@ def mutate(context, action, *, identity=None, generation=None, paths=None, bindi
         if paths is None and action != "finish" and normalize_paths(row["paths"], repo.root) != row["paths"]:
             raise TeamError("team-scope-changed", "A reserved alias changed; inspect it and explicitly update the paths before continuing.")
         base = {**snapshot.board, "version": 2} if upgrade_protocol else snapshot.board
-        board = (without_session(base, identity) if action == "finish"
-                 else with_session(base, identity, row, root=repo.root,
-                                   normalize_dependencies=dependencies is not _KEEP_DEPENDENCIES))
+        if inbox is not None:
+            from .team_state import validate_board
+
+            board, request_id = team_inbox.change(snapshot, inbox, row)
+            if board == base:
+                return {**roster(context, session_id=identity), "published": False,
+                        "operation": action, "request_id": request_id}
+            board = validate_board(board)
+        elif action == "finish":
+            board = without_session(base, identity)
+        else:
+            board = with_session(base, identity, row, root=repo.root,
+                                 normalize_dependencies=dependencies is not _KEEP_DEPENDENCIES)
         if action != "finish":
             context["local"].require_capacity(context["checkout"], identity, binding)
         pending = {"action": action, "session_id": identity, "generation": token, "binding": binding}
@@ -358,7 +372,10 @@ def mutate(context, action, *, identity=None, generation=None, paths=None, bindi
                 raise TeamError("team-contention", "The team protocol changed; repeat the same planned command to refresh its declared inputs.")
             continue
         accepted = _accept_pending(context, published)
-        return _result(context, accepted)
+        result = _result(context, accepted)
+        if inbox is not None:
+            result["request_id"] = request_id
+        return result
     raise AssertionError("Bounded publication loop must return or raise")
 
 

@@ -1,107 +1,82 @@
-## Plan commands other than review-findings check wait on a capture
-applies_when: running review-map, review-packet, review-findings confirm, implement-record-section or another command that writes plan state during a background implement-verify capture
-retire_when: those commands report a running capture at once instead of waiting on its lock
-`review-findings check` no longer waits; the others hold the plan's verification lock, which a capture holds for its whole run, so run them after it ends.
+## Plan commands can wait on a verification capture
+applies_when: running plan commands during implement-verify
+retire_when: all commands immediately report a running capture
+`review-findings check` returns at once. Run review-map, review-packet, review-findings confirm, implement-record-section and other state writers after capture releases its verification lock.
 
-## Codex sandboxes keep .git read-only
-applies_when: a command writes under the Git common dir, such as the usage link store or a ledger
-retire_when: Codex sandboxes allow writes under .git
-The usage link falls back to the plan's self-ignoring `implementation/verification/usage/` folder on a permission or read-only error, and readers merge both stores.
+## Usage links need a fallback on read-only Git and Windows
+applies_when: storing usage links or writing shared JSON while unlocked readers are active
+retire_when: the Git common directory is writable everywhere and readers take the store lock
+Codex sandboxes can deny writes to .git. Windows readers can block replacement, so retry there for up to 2 s. On permission or read-only errors, store usage in the plan's self-ignoring `implementation/verification/usage/`. Readers merge both stores.
 
 ## Read-only commands must not need a temporary file
-applies_when: running Git or another child process from status, next-section, Finish or another viewer
+applies_when: starting child processes in status, next-section, Finish or other viewers
 retire_when: child_process.execute passes stdin without a temporary file
-Sandboxes can refuse the temporary directory; `provenance.git` uses pipes only. A store lookup through `team_git._run` was reverted for this.
+Sandboxes can deny temp access. Use pipes as in `provenance.git`. A store lookup through `team_git._run` had to be reverted.
 
 ## JSON nested too deep raises RecursionError before Python 3.14
-applies_when: parsing JSON nicodeen did not write, such as transcripts, telemetry, receipts or configs
+applies_when: parsing external JSON, including transcripts, telemetry, receipts and config
 retire_when: requires-python is 3.14 or later
-Catch it beside ValueError; Python 3.14 raises ValueError instead, so a 3.14-only run never shows the gap.
+Catch it alongside ValueError. Python 3.14 raises ValueError for both cases.
 
 ## Find paths in JSON files by parsed value
-applies_when: a test looks for a path inside a JSON file
-retire_when: the suite stops running on Windows
-Windows paths are escaped in JSON text, so a raw-text search never matches there.
+applies_when: checking paths in saved JSON
+retire_when: tests no longer run on Windows
+Raw text misses escaped Windows paths.
 
-## On Windows a replace fails while a reader holds the file
-applies_when: writing a shared JSON store that commands read without its lock, such as nicodeen-usage.json
-retire_when: readers take the store lock too
-A write retries the replace there for up to 2 s; past that, the usage link lands in the plan's ignored folder, which readers also read.
-
-## Sealed release tests pin a version main may take first
-applies_when: sealing tests for a requirement that names a release version
-retire_when: sealed release tests derive the version from main and the version policy
-Main took 0.8.4 and then 0.8.5 first, so this plan resealed its release test twice; the last one checks the policy, not a number.
+## Sealed release tests can lose a version to main
+applies_when: sealing tests for a named release
+retire_when: sealed tests derive the release from main and version policy
+Main took 0.8.4 and 0.8.5 before a plan landed. Test the policy to avoid resealing for each bump.
 
 ## Git before 2.31 echoes --path-format
-applies_when: running `git rev-parse` with `--path-format`, as delivery.py and tests still do
+applies_when: using git rev-parse in delivery or store lookups
 retire_when: nicodeen requires Git 2.31 or later
-Older Git prints the unknown option ahead of its answer and exits 0. The usage store lookup asks without it and anchors a relative answer at the folder it ran in.
+Older Git echoes the unknown option before its answer and exits 0. Omit it and resolve relative paths against Git's working directory.
 
-## Errored wrong versions lack an ignored-count test
-applies_when: changing review_map._index_mutants counts for hand-written rows
-retire_when: a test covers an errored wrong version counted only on the changed lines it edits
-Tests cover the cap of 20 wrong versions and its refusal without a receipt, not this count.
+## Wrong versions can overstate changed-line coverage
+applies_when: editing wrong_versions or review_map._index_mutants for handwritten rows
+retire_when: kills are isolated to changed lines, errored rows have a count test and rows has a distinct name
+A mutation on an unchanged line can kill a pair and credit its changed partner. The 20-row cap and missing receipt have tests. Counting only edited changed lines for errored rows still needs one. In `_hunk` and `apply`, local lists shadow the `rows()` helper.
 
-## wrong_versions.rows shares its name with local lists
-applies_when: editing wrong_versions._hunk or wrong_versions.apply
-retire_when: the display helper is renamed, such as to diff_rows
-Calling rows() inside those functions would hit the local list.
+## Other-language wrong versions can miss the no-op control
+applies_when: changing mutation._commented or non-Python controls
+retire_when: every file gets a no-op control or the gate refuses unmarkable files
+Without comment syntax a suite that checks file bytes could kill every mutation unnoticed.
 
-## A wrong version may pair a changed line with an unchanged one
-applies_when: changing which lines wrong_versions.load accepts or how the review map credits hand-written rows
-retire_when: load refuses edits away from the changed lines, or the map credits only edits killed on their own
-Its kill can come from the unchanged line while the changed line reads proven.
-
-## Other-language wrong versions without comment syntax skip the no-op control
-applies_when: changing mutation._commented or the controls for non-Python wrong versions
-retire_when: every non-Python file a wrong version edits gets a no-op control, or the gate refuses one it cannot mark
-A suite that reads such a file's bytes would kill its wrong versions unnoticed.
-
-## Native process tests fail under heavy machine load
-applies_when: capturing the full suite while other sessions load the machine far beyond its cores
-retire_when: the test_native_process reaping tests pass under that load
-Two reaping tests failed at a load average near 100 and passed alone; capture again when the load drops.
+## Native process and team tests are sensitive to machine load
+applies_when: reaping, team or mutation termination tests fail during concurrent suite runs
+retire_when: these tests reliably pass under concurrent xdist load
+Failures at load averages near 100 to 180 on 18 cores passed alone. Check `uptime`, isolate the failure and repeat the capture after load falls.
 
 ## Keep large parameters out of pytest test IDs
-applies_when: parametrizing a test with a long string or another large value
-retire_when: the suite requires pytest 9 or later, which shortens long string IDs
-pytest 8 puts a string parameter whole into the test ID, and PYTEST_CURRENT_TEST hands that ID to every child process; past 128 KiB Linux refuses to start them (E2BIG). Give such a case `pytest.param(..., id=...)`.
+applies_when: parametrizing tests with large values
+retire_when: pytest 9 or later is required and shortens string IDs
+pytest 8 puts whole strings into PYTEST_CURRENT_TEST. Above 128 KiB, Linux refuses child processes with E2BIG. Use `pytest.param(..., id=...)`.
 
-## Timing-bound tests can fail while another full suite runs
-applies_when: a full-suite capture fails only in tests/test_team_*.py or a process-termination test, such as tests/test_mutation_gate.py::test_termination_stops_the_run_and_removes_the_copy, while another session runs its own suite on the same machine
-retire_when: those tests pass under xdist on a machine already busy with another suite
-Nineteen team tests failed at a load near 180 on 18 cores, and the termination test at a load near 100, then passed rerun alone and in the next captures; check `uptime` and capture again before suspecting the change.
+## Sealed checks match unittest by spelling and words
+applies_when: changing sealed.py discovery or nested run warnings
+retire_when: discovery compares folder identity and inspects spawned commands
+After resolve(), case still matters. `-s Tests` can be refused or warned about on macOS and Windows. Word and skip matching can miss a loop or flag a narrowed nested run.
 
-## Sealed checks match unittest runs by spelling and words
-applies_when: changing sealed.py discovery or its warning about a sealed test that starts the project's command again
-retire_when: seal compares start folders by filesystem identity and runs a spawned command through discovery
-Start folders compare by spelling after `resolve()`, so `-s Tests` on macOS or Windows is refused or warned about, never passed. The rerun warning matches a file's words and any skip in it, so it can miss a loop or flag a narrowed nested run.
+## implement-setup activates before checking context size
+applies_when: running implement-setup --section near the word cap
+retire_when: setup checks packet size before activating the compatibility pair
+Leave headroom. Trimming after an oversized packet fails setup needs `implement-progress --stage amended`.
 
-## implement-setup --section activates before it checks context size
-applies_when: running `implement-setup --section` on a section near the context word cap
-retire_when: setup checks the context packet before it activates the compatibility pair
-A packet over the cap fails setup after activation, so trimming the section is then a contract change that needs `implement-progress --stage amended`; keep sections well under the cap.
+## Push rules use the initial HEAD and repository
+applies_when: changing force-push-default or Git variable handling
+retire_when: push checks track failed and successful switches, both Codex call readings and the destination repo's default
+Keep moved GIT_DIR and HOME as guard errors. With push-remote off, a default other than main or master could be missed. A failed `git checkout -b tmp` followed by a separate force push of HEAD may still target the default. `git checkout main --` switches branches.
 
-## The push rules read HEAD when the call starts
-applies_when: changing force-push-default or how the guard finds the branch a push sends
-retire_when: pushes follow branch switches in the same call, failed switches and both readings of one Codex call included
-A fix that followed switches was reverted: a failed `git checkout -b tmp` joined by `;` or a newline let `git push -f origin HEAD` force the default branch, and `git checkout main --` switches branches.
+## Shell syntax must never hide later commands
+applies_when: extending guard_shell with conditionals, arrays or arithmetic
+retire_when: the parser matches bash and dash under sh
+A quoted or redirected `[[` once swallowed later commands. Process substitution runs in tests and arrays. Dash reads `[[` and `((` as commands and subshells. Compare new forms with previous denials.
 
-## Shell syntax the guard reads must never hide later commands
-applies_when: teaching guard_shell new syntax such as `[[ ]]`, `NAME=( )` or `(( ))`
-retire_when: the parser reads those as bash does, and as dash does under `sh`
-A reverted test mode started at a quoted `[[` or one after a redirect and swallowed the commands after it; process substitution inside `[[ ]]` and arrays runs, and dash runs `[[` and `((` as commands and subshells. Check each new form against the old reading's denials.
-
-## A moved Git variable stays a guard-error for Git commands
-applies_when: relaxing variables such as GIT_DIR or HOME for Git commands
-retire_when: force-push-default reads the default branch of the repository a moved variable names
-With push-remote disabled, a force push under a moved GIT_DIR to a default other than main or master passed, so that part of a fix was reverted.
-
-## Clean filters can store a file's bytes as they are
-applies_when: changing binary-commit for files with a `filter` attribute
+## Clean filters may store original bytes
+applies_when: changing binary-commit for filtered files
 retire_when: only pointer drivers such as Git LFS count as stored small
-A driver like `cat` or git-crypt still commits the large binary.
+Drivers like cat or git-crypt still commit large binaries.
 
 ## Guard gaps left open by the whole-change re-review
 applies_when: changing the delete, push, secret or tamper rules of the guard
@@ -113,15 +88,15 @@ applies_when: running mutation-gate or another mutant run over scripts/forge mod
 retire_when: the helper's runtime integrity check ignores mutation copies
 The helper refuses modules whose hashes no longer match, so mutants die for that reason alone and the score overstates the tests. Start the test command with `python3 tools/update_runtime_manifest.py`.
 
-## A folder or variable two outcomes disagree on is unknown
-applies_when: changing how guard_shell joins state, or adding or changing a rule that resolves paths
-retire_when: guard_shell carries every value a folder or variable may hold, and each rule judges each one
-Every path rule must deny what an unknown folder or value may reach: marking states unknown first let secret-read and guard-tamper pass reads and writes the old reading denied, such as `[ -d ~/.aws ] && cd ~/.aws; cat credentials`. The cost is friction: after `source` or `.` of anything but a virtual environment's activate script, an unread `eval` or a `.ps1` script, relative deletes and reads and every Git command are denied, while a value naming no secret or guarded file still passes both rules.
+## Diverging folders and variables have unknown values
+applies_when: changing guard_shell state joins or rules resolving paths
+retire_when: every rule checks all possible paths and values
+Deny any protected path an unknown value could reach. Earlier secret-read and guard-tamper checks missed paths after conditional directory changes. After sourcing anything except a virtual environment activation script, an unread eval or a .ps1 script, deny relative deletes, reads and Git commands. Values that cannot name guarded files or secrets still pass.
 
-## v1 statements may carry any extra section field
-applies_when: changing attestation time checks or reading optional v2 section fields such as `reanchors`
-retire_when: the v1 section schema closes additional properties or v1 statements are no longer verified
-The v1 `section` schema leaves extra fields open, so code reading `reanchors` must check for v2 first. The calendar check of `reanchored_at` reads v2 statements only: an earlier attempt read it on v1 too and raised KeyError on a crafted statement.
+## v1 attestations allow extra section fields
+applies_when: checking timestamps or reading v2 fields such as reanchors
+retire_when: v1 verification ends or its section schema closes extra properties
+Check for v2 before reading reanchored_at. A v1 section may include unrelated reanchors data that once caused KeyError.
 
 ## Re-anchor bases need Git 2.41 for --attr-source
 applies_when: changing how `implement-reanchor --base` reads a base, or the Git versions tests and CI run
@@ -133,42 +108,32 @@ applies_when: a test asserts how a count reads, such as `in 1 file` or `1 requir
 retire_when: output tests compare whole rendered lines by default
 `"in 1 file" in text` also passes on `in 1 files`; compare a whole line from `text.splitlines()`.
 
-## A killed command can leave atomic-write temp files in a plan
-applies_when: committing a plan after a nicodeen command was killed mid-write, or changing storage._atomic_write
-retire_when: temp files a killed command leaves in a plan folder stay out of `git add -A` with no rule that could hide a user's file
-They sit beside the state file as `.<name>.<random>`; delete them before committing. A pattern for them could hide a user's file, and writes outside `implementation/` have no ignore file.
+## A killed command can leave atomic-write temp files
+applies_when: staging plans after an interrupted write or changing storage._atomic_write
+retire_when: leftover temp files stay out of git add -A without hiding user files
+Inspect `.<name>.<random>` beside the state file before committing. Outside implementation/ there is no ignore file. Broad patterns can hide user files.
 
-## Refused commands may add only lock machinery to a plan
-applies_when: adding a file that taking a plan lock writes, or changing lock files under `implementation/`
-retire_when: one shared test helper defines lock machinery for every no-mutation check
-`test_team_workflows.files()` skips lock files and the lock ignore file; run tests/test_team_workflows.py in the section that changes locking, not only at Finish.
+## Plan lock changes need caller and workflow tests
+applies_when: changing plan lock files or adding callers of review_findings._state_lock or scheduling._save_amendment
+retire_when: tests discover every caller and share one definition of lock machinery
+Add a command reaching each new caller to plan_run_locks. The path passed by confirm or review-packet could otherwise change unnoticed. Refused commands may leave only locks and their ignore file. Check `test_team_workflows.files()` and run tests/test_team_workflows.py in the affected section.
 
-## Name a mutation survivor by its receipt entry
-applies_when: proving that a test kills a mutation-gate survivor, or applying a survivor by hand
-retire_when: the mutation gate's output lists each survivor's id and mutated line
-The gate's survivor list gives only path, line and description, and one line can hold several mutants with the same description, such as two `or -> and` edits. Take the survivor's `id` and `mutated` line from the receipt's `mutants` and apply exactly that edit.
-
-## A new caller of a lock site that takes a path needs a command in plan_run_locks
-applies_when: adding a call to `review_findings._state_lock` or `scheduling._save_amendment`
-retire_when: test_every_plan_lock_is_listed finds every caller of those sites itself
-Those sites lock the path their caller passes, and the guard in tests/test_mutable_state_safety.py sees only the calls its run makes, so a caller no command in plan_run_locks reaches can rename a plan lock unnoticed, as confirm and review-packet could until they joined the run.
+## Identify mutation survivors from the receipt
+applies_when: reproducing a survivor or proving a new test kills it
+retire_when: the survivor list includes IDs and mutated lines
+Several edits on one line may share a description, such as two or-to-and replacements. Use the exact `id` and `mutated` line from the receipt's `mutants`.
 
 ## Git timeouts stop git, not the filters it starts
 applies_when: changing `attestation._run_git`, or a Git call that runs filters, such as the re-anchor base checkout
 retire_when: `_run_git` stops the whole process tree when its timeout passes
 On timeout `subprocess.run` kills git alone; on Windows it then waits on pipes a stuck smudge filter still holds, so the base checkout can outlast its ten-minute cap there. `child_process.execute` stops the tree, but tests fake Git through `subprocess.run`.
 
-## Resume and status name no restore for a re-anchored baseline
-applies_when: changing what resume, status or the Stop hook say about a re-anchored section
-retire_when: resume or status name the save, restore and return the re-anchor's `next_action` gives
-Only `implement-reanchor` prints them, so a session resumed after the restore sees the base's source, with the work in a WIP commit at HEAD, and nothing says so.
+## Re-anchor restores depend on WIP commits and local hooks
+applies_when: changing re-anchor save and restore, resume, status or Stop hints
+retire_when: restores no longer commit and resume or status shows the save, restore and return steps
+Only implement-reanchor prints these steps in next_action. A resumed session can see base sources and a WIP commit at HEAD. Hooks may reformat or reject the commit. On rejection next_action undoes the save and asks the user. A scratch index with git add -A and git write-tree would need to preserve sparse checkout skip-worktree marks to avoid saving absent files as deleted.
 
-## A re-anchor's WIP commit meets the user's hooks
-applies_when: changing the restore the re-anchor's `next_action` names, or how it saves the work
-retire_when: the restore saves the work without a commit
-Hooks can refuse or reformat the WIP commit, so the work can come back reformatted; `next_action` undoes a refused commit's save and sends it to the user. A scratch index (`GIT_INDEX_FILE`, `git add -A`, `git write-tree`) would need no commit, but must keep the skip-worktree marks a sparse checkout sets on files the work tree lacks, or it saves them as deleted.
-
-## Runs save a hand-edited change's pair copy again
-applies_when: changing how `progress_steps`, `lost_amendments` or `lost_reanchors` match saved events
-retire_when: amendment chain positions admit an event that names no step
-Runs match amendment steps by chain position, counting each amended event that keeps a compatibility object. When a hand edit strips it from the last such event, a later run saves that step again, and Finish drops the saved copy by the notes runs give it; when it strips an earlier one, later amendment and re-anchor runs refuse with `amendment-conflict`. Re-anchors match by superseded receipt, so a run saves again one whose event names none.
+## Edited amendment histories may save a pair twice
+applies_when: changing progress_steps, lost_amendments or lost_reanchors
+retire_when: chain positions admit events without a step
+Runs count amended events with compatibility objects by chain position. Stripping the last object causes another save, whose copy Finish drops by its run notes. Stripping an earlier one causes amendment-conflict on later amendments and re-anchors. Re-anchors match superseded receipts and repeat saves when that field is absent.

@@ -295,7 +295,7 @@ def _index_mutants(mutations: dict | None, texts: dict[str, list[str]], changed:
     listed = {item["path"] for item in mutations["mutants"]}
     evidence["listed"] = listed | set(spans)
     evidence["tested"] = listed if mutations["paths"] is None else mutations["paths"]
-    evidence["builtin"] = mutations["tool"] == BUILTIN
+    evidence["builtin"] = mutations["tool"] in (BUILTIN, "python+stryker")
     if digest is not None and digest == current_digest:
         evidence["credited"] = evidence["tested"] - edited
         evidence["credited_lines"] = {(path, number) for path, ranges in spans.items() if path not in edited

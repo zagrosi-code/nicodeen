@@ -93,6 +93,8 @@ def project_postflight_report(planning_dir: Path, args: argparse.Namespace) -> d
 
 
 def plan_preflight_report(spec_file: Path, args: argparse.Namespace) -> dict[str, Any]:
+    from . import mutation_plan
+
     mode = _gates.effective_flight_mode(args)
     if mode == "off":
         return _gates.flight_payload(phase="plan", stage="preflight", mode=mode, gates=[])
@@ -118,7 +120,8 @@ def plan_preflight_report(spec_file: Path, args: argparse.Namespace) -> dict[str
         stage="preflight",
         mode=mode,
         gates=gates,
-        extras={"planning_dir": str(planning_dir), "plugin_root": str(plugin_root), "target_dir": str(target_dir)},
+        extras={"planning_dir": str(planning_dir), "plugin_root": str(plugin_root), "target_dir": str(target_dir),
+                "mutation_plan": mutation_plan.preflight(target_dir, [spec_file])},
     )
 
 
@@ -275,12 +278,17 @@ def implement_preflight_report(
         git_payload["dirty_files"] = dirty_files[:12]
     if len(dirty_files) > 12:
         git_payload["dirty_files_truncated"] = True
+    extras = {"planning_dir": str(planning_dir), "target_dir": str(target_dir), "git": git_payload, "warnings": warnings}
+    if not getattr(args, "implementation_root", None):
+        from . import mutation_plan
+
+        extras["mutation_plan"] = mutation_plan.preflight(target_dir, sections_dir.glob("section-*.md"))
     return _gates.flight_payload(
         phase="implement",
         stage="preflight",
         mode=mode,
         gates=gates,
-        extras={"planning_dir": str(planning_dir), "target_dir": str(target_dir), "git": git_payload, "warnings": warnings},
+        extras=extras,
     )
 
 

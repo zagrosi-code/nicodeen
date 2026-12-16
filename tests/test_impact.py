@@ -1,0 +1,127 @@
+"""Static consumers stay distinct from runtime or compilation evidence."""
+import json
+import shutil
+import subprocess
+
+import pytest
+from forge_test_helpers import ROOT, load_zagrosi_module
+
+
+def test_python_aliases_facades_consumers_tests_and_reserved_paths():
+    files = {
+        "src/store/items.py": "def load(): return 5",
+        "src/store/__init__.py": "from .items import load as fetch",
+        "api.py": "from store import fetch as get",
+        "service.py": "import api as svc\nprint(svc.get())",
+        "tests/test_service.py": "from api import get\nassert get() == 5",
+        "other.py": "def load(): return 8",
+        "unrelated.py": "from other import load\nload()",
+        "storefront.py": "from store import items as inventory\ninventory.load()",
+    }
+    peer = {"id": "abc", "name": "Sam", "paths": ["tests"], "stale": True, "note": "private"}
+    result = load_zagrosi_module().impact.analyze(files, "src/store/items.py", "load", [peer])
+    by_path = {row["path"]: row for row in result["callers"]}
+    assert set(by_path) == {"api.py", "src/store/__init__.py", "service.py", "storefront.py", "tests/test_service.py"}
+    assert by_path["service.py"]["line"] == 2
+    assert by_path["storefront.py"]["line"] == 2
+    assert result["tests"] == ["tests/test_service.py"]
+    assert by_path["tests/test_service.py"]["peers"] == [{"name": "Sam", "id": "abc", "stale": True}]
+    assert not by_path["service.py"]["peers"]
+    assert "private" not in str(result)
+
+
+def test_python_unresolved_and_dynamic_edges_do_not_establish_certainty():
+    files = {"model.py": "def read(): pass",
+             "facade.py": "from model import *",
+             "x.py": "from facade import read",
+             "unknown.py": "from missing import read",
+             "dynamic.py": "import model\ngetattr(model, 'read')()",
+             "broken.py": "from model import ("}
+    result = load_zagrosi_module().impact.analyze(files, "model.py", "read", [])
+    assert all(row["confidence"] == "uncertain" for row in result["callers"])
+    assert {"facade.py", "x.py", "unknown.py", "dynamic.py"} <= {row["path"] for row in result["callers"]}
+    assert any("broken.py" in gap for gap in result["gaps"])
+
+
+def workspace():
+    return {
+        "packages/lib/package.json": '{"name":"@demo/lib","exports":{".":"./src/index.ts"}}',
+        "packages/lib/src/model.ts": "export type User = { id: string }\nexport const value = 1",
+        "packages/lib/src/index.ts": "export type {\n  User as Member,\n} from './model.js'",
+        "packages/lib/src/value.test.ts": "import {value} from './model.ts'\nif(value !== 1) throw Error()",
+        "packages/ui/screen.tsx": "import type { Member as Row } from '@demo/lib'\nexport const user: Row = {id:'a'}",
+        "packages/ui/screen.test.ts": "import * as api from '@demo/lib'\nconst value: api.Member = {id:'b'}",
+        "packages/ui/mock.ts": "// import {Member} from '@demo/lib'\nconst label = 'Member'",
+        "packages/ui/tsconfig.json": '{"compilerOptions":{"paths":{"@local/*":["../lib/src/*"]}}}',
+        "packages/ui/helper.ts": "import type { User } from '@local/model'\nexport type { User as Customer }",
+        "packages/ui/drawer.ts": "import type {Customer} from './helper'",
+    }
+
+
+def test_typescript_tracks_export_aliases_namespaces_path_aliases_and_test_consumers():
+    files = workspace()
+    result = load_zagrosi_module().impact.analyze(files, "packages/lib/src/model.ts", "User", [])
+    rows = {row["path"]: row for row in result["callers"]}
+    assert set(rows) == {"packages/lib/src/index.ts", "packages/ui/screen.tsx", "packages/ui/screen.test.ts",
+                         "packages/ui/helper.ts", "packages/ui/drawer.ts"}
+    assert rows["packages/ui/screen.test.ts"]["line"] == 2
+    assert result["tests"] == ["packages/ui/screen.test.ts"]
+    assert all(row["confidence"] == "static" for row in rows.values())
+
+
+def test_cycles_and_ambiguous_matches_terminate_and_report_gaps():
+    files = {"a.ts": "export const count = 0; export * from './b'",
+             "b.ts": "export * from './a'",
+             "lazy.ts": "const x = import('./b')",
+             "other.ts": "import { count } from '@external/missing'"}
+    result = load_zagrosi_module().impact.analyze(files, "a.ts", "count", [])
+    uncertain = [row["path"] for row in result["callers"] if row["confidence"] == "uncertain"]
+    assert "other.ts" in uncertain and "lazy.ts" in uncertain
+    assert result["gaps"]
+
+
+def test_direct_local_export_aliases_default_import_and_alias_false_positives():
+    files = {"model.ts": "type User = string; export { User as Member }; export default function make() {}",
+             "use.ts": "import create, {Member} from './model.js'",
+             "fake.ts": """const example = "import {Member} from './model.js'";""",
+             "generated.ts": "a" * 1_000_001}
+    index = load_zagrosi_module().impact.Index(files, [])
+    for name in ("User", "make"):
+        result = index.analyze("model.ts", name)
+        assert [item["path"] for item in result["callers"]] == ["use.ts"]
+        assert any("generated.ts" in gap for gap in result["gaps"])
+
+
+def test_consumer_compilation_detects_removal_missed_by_library_check(tmp_path):
+    compiler = ROOT / "tools/node_modules/typescript/bin/tsc"
+    if not compiler.exists() or not shutil.which("node"):
+        pytest.skip("Install tools dependencies to run the TypeScript consumer demonstration.")
+    files = workspace()
+    files["tsconfig.json"] = json.dumps({"compilerOptions": {
+        "module": "esnext", "moduleResolution": "bundler", "noEmit": True,
+        "paths": {"@demo/lib": ["./packages/lib/src/index.ts"]}}, "files": ["packages/ui/screen.tsx"]})
+    for path, content in files.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(content)
+
+    def compile_ui():
+        return subprocess.run(["node", str(compiler), "-p", "."], cwd=tmp_path,
+                              text=True, capture_output=True, timeout=30, check=False)
+
+    assert compile_ui().returncode == 0
+    impacted = load_zagrosi_module().impact.analyze(files, "packages/lib/src/model.ts", "User", [])
+    assert any(row["path"] == "packages/ui/screen.tsx" for row in impacted["callers"])
+    (tmp_path / "packages/lib/src/model.ts").write_text("export const value = 1")
+    (tmp_path / "packages/lib/src/index.ts").write_text("export {value} from './model.js'")
+    subprocess.run(["node", "--test", "packages/lib/src/value.test.ts"], cwd=tmp_path, timeout=30, check=True)
+    failed = compile_ui()
+    assert failed.returncode and "screen.tsx" in failed.stdout and "Member" in failed.stdout
+
+
+def test_standard_library_import_is_not_a_project_caller():
+    files = {"types_extra.py": "class Any: pass",
+             "real.py": "from types_extra import Any",
+             "noise.py": "from typing import Any",
+             "ambiguous.py": "from missing_module import Any"}
+    rows = load_zagrosi_module().impact.analyze(files, "types_extra.py", "Any", [])["callers"]
+    assert {row["path"]: row["confidence"] for row in rows} == {"real.py": "static", "ambiguous.py": "uncertain"}

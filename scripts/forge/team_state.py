@@ -147,7 +147,7 @@ def _branch(value) -> bool:
 
 
 def validate_session(value, *, version: int = VERSION) -> dict:
-    optional = {"plan", "dependencies"} if version == 2 else {"plan"}
+    optional = {"plan", "dependencies"} if version >= 2 else {"plan"}
     if not isinstance(value, dict) or not _FIELDS <= set(value) <= _FIELDS | optional:
         _invalid("Session fields do not match the collaboration schema.")
     if not all(_token(value[key]) for key in ("participant_id", "checkout_id", "generation")):
@@ -266,9 +266,13 @@ def validate_board(value) -> dict:
     moved = stop_marker(value)
     if moved is not None:
         raise TeamError("team-board-moved", "This team board moved; its old ref keeps only a stop marker.", **moved)
-    if not isinstance(value, dict) or set(value) != {"version", "board_id", "sessions"}:
+    from . import team_inbox
+
+    inbox = isinstance(value, dict) and value.get("version") == team_inbox.PROTOCOL
+    fields = {"version", "board_id", "sessions"} | ({"requests"} if inbox else set())
+    if not isinstance(value, dict) or set(value) != fields:
         _invalid("Board fields do not match the collaboration schema.")
-    if type(value["version"]) is not int or value["version"] not in (1, VERSION) or not _token(value["board_id"]):
+    if type(value["version"]) is not int or value["version"] not in (1, VERSION, team_inbox.PROTOCOL) or not _token(value["board_id"]):
         _invalid("Unsupported collaboration schema or invalid board identity.")
     sessions = value["sessions"]
     if not isinstance(sessions, dict) or len(sessions) > MAX_SESSIONS or not all(_token(key) for key in sessions):
@@ -276,6 +280,8 @@ def validate_board(value) -> dict:
     result = {"version": value["version"], "board_id": value["board_id"],
               "sessions": {key: validate_session(entry, version=value["version"])
                            for key, entry in sessions.items()}}
+    if inbox:
+        result["requests"] = team_inbox.validate(value["requests"])
     if len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > MAX_BOARD_BYTES:
         _invalid("Collaboration board exceeds its 1 MiB size limit.")
     _assert_claims(result["sessions"])
@@ -312,6 +318,8 @@ def with_session(board: dict, session_id: str, session: dict, root: Path | None 
     result["sessions"].pop(session_id, None)
     result["sessions"][session_id] = entry
     _assert_claims(result["sessions"], root)
+    from . import team_inbox
+    team_inbox.prune(result)
     return validate_board(result)
 
 
@@ -320,4 +328,6 @@ def without_session(board: dict, session_id: str) -> dict:
     if session_id not in result["sessions"]:
         raise TeamError("team-session-missing", "Task is no longer present on the shared board.")
     del result["sessions"][session_id]
+    from . import team_inbox
+    team_inbox.prune(result)
     return result

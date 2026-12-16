@@ -1,5 +1,13 @@
 # Releases
 
+## 0.9.0 — review a change from its callers to its landing commit
+
+- Ask [help](../skills/help/SKILL.md) what works in this checkout. Choose models for delegated roles with [routing preferences](routing.md) and distinguish a selection from actual usage.
+- Check [mutation prerequisites](mutation.md) by package during planning. Run Python and TypeScript with Vitest and Stryker in the same gate, with explicit consent for temporary downloads.
+- [Review a diff or PR](change-review.md) without a plan, trace exported symbols to callers and compare application query, network and timing budgets on equivalent results.
+- [Rehearse merges and refresh GitHub evidence](delivery.md) against exact commits. Review, CI, deployment and acceptance stay separate.
+- [Send an addressed request](collaboration.md#task-inbox) to another active task and track its acknowledgement and result. Upgrade participants before enabling the inbox.
+
 ## 0.8.20 — opt-in safety guardrails
 
 - `hooks install --guardrails` adds a `guard` hook to Claude Code or Codex. Before a call runs, it denies recursive or forced deletes of the home folder, a root, the project or anything outside it; `git push` to a remote the allowlist doesn't name, and forcing or deleting the default branch; reads of `.env*` files, private keys and credential files; commits of new screenshots and large binaries; and agent edits to the guard's config, its install or removal, or the hosts' hook settings, including Git commands that would discard uncommitted changes to them. Plain rules decide, never a model, and each reason tells the user how to allow the call.

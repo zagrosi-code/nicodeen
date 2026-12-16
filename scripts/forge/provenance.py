@@ -62,7 +62,7 @@ DECISION_COLUMNS = {"id": ("id", "decision id"), "req": ("req", "reqs", "req ids
                     "reason": ("reason", "rationale")}
 
 
-def git_bytes(root: Path, *args: str, check: bool = True, timeout: float = GIT_TIMEOUT_SECONDS) -> bytes | None:
+def git_bytes(root: Path, *args: str, data: bytes | None = None, check: bool = True, timeout: float = GIT_TIMEOUT_SECONDS) -> bytes | None:
     """Raw stdout of git in root; None when check is False and git exits nonzero.
 
     Inherited repository variables are dropped, and git never prompts or fetches missing objects.
@@ -70,7 +70,7 @@ def git_bytes(root: Path, *args: str, check: bool = True, timeout: float = GIT_T
     environment = {key: value for key, value in os.environ.items() if key not in _REPOSITORY_ENV}
     environment.update(GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
     try:
-        result = subprocess.run(["git", "--no-optional-locks", *args], cwd=root, env=environment,
+        result = subprocess.run(["git", "--no-optional-locks", *args], cwd=root, env=environment, input=data,
                                 capture_output=True, timeout=timeout, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
         raise ValueError(f"Git is unavailable: {exc}") from exc

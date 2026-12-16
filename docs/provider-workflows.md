@@ -1,10 +1,15 @@
 # Run nicodeen in a coding CLI
 
-Each host loads the same seven skills and runs the packaged Python 3.11+ helper in your project. Gemini CLI and Grok Build use their own model IDs. OpenCode runs the workflow on any provider/model enabled in your OpenCode installation. Sign in with the host and choose an available model there first.
+Each host loads the same nine skills and runs the packaged Python 3.11+ helper in your project. Gemini CLI and Grok Build use their own model IDs. OpenCode runs the workflow on any provider/model enabled in your OpenCode installation. Sign in with the host and choose an available model there first.
 
 The examples use a POSIX shell. Set `plugin_root` to the absolute path of a complete nicodeen checkout or installation and `TARGET` to the project you want to work on. Set each model variable to the exact ID you selected in that host. In PowerShell use `py -3` and pass the same arguments to the launcher.
 
 For Qwen Code and Kimi Code CLI, see [Qwen and Kimi setup](provider-qwen-kimi.md). For GitHub Copilot CLI and Mistral Vibe, see [Copilot and Vibe setup](provider-copilot-vibe.md).
+
+Ask “How can I check this change?” or “Review this diff without editing it” in any host.
+Where short names collide, ask the host to load `skills/help/SKILL.md` or
+`skills/review/SKILL.md` from the selected installation. See the
+[review walkthrough](change-review.md) and [model routing guide](routing.md).
 
 ## Choose a writer and reviewers
 
@@ -18,7 +23,7 @@ See [Antigravity setup](provider-antigravity.md) to run the skills through Googl
 
 ## Gemini CLI
 
-Link the checkout’s skills once. Review the seven names at the confirmation prompt. Gemini uses unqualified skill names, so check their listed locations if you already have a skill called `plan` or `debug`. The links track changes in this checkout. [Gemini agent skills](https://geminicli.com/docs/cli/skills/)
+Link the checkout’s skills once. Review the nine names at the confirmation prompt. Gemini uses unqualified skill names, so check their listed locations if you already have a skill called `plan` or `debug`. The links track changes in this checkout. [Gemini agent skills](https://geminicli.com/docs/cli/skills/)
 
 ```sh
 gemini skills link "$plugin_root/skills" --scope user

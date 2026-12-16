@@ -75,7 +75,7 @@ def _checkout_valid(value):
             return False
     pending = value["pending"]
     if pending is not None and (not _receipt(pending) or not isinstance(pending.get("action"), str)
-            or pending.get("action") not in {"start", "update", "finish", "recover"}
+            or pending.get("action") not in {"start", "update", "finish", "recover", "request", "ack", "result"}
             or not _hex(pending.get("session_id")) or not _hex(pending.get("generation"))
             or not _valid_group(pending) or "binding" not in pending or (pending["binding"] is not None and not _hex(pending["binding"], 64))):
         return False

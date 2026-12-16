@@ -1,6 +1,8 @@
 """Command arguments for repository-local PR and delivery evidence."""
 from __future__ import annotations
 
+import argparse
+
 
 ARTIFACT_STAGES = ("build", "ci", "deploy", "live", "acceptance")
 
@@ -31,6 +33,24 @@ def add_delivery_commands(sub, invoke_command):
     parser = sub.add_parser("delivery", help="Track PR stacks, tested commits and delivery evidence locally.")
     actions = parser.add_subparsers(dest="delivery_action", required=True)
     add_artifact_commands(actions, invoke_command)
+    sync = actions.add_parser("sync", help="Read GitHub review, merge and CI evidence into a local PR record.")
+    sync.set_defaults(func=invoke_command, handler=("delivery_sync", "run"))
+    sync.add_argument("--target-dir", default=".")
+    sync.add_argument("--pr", required=True, help="Previously tracked GitHub PR number.")
+    sync.add_argument("--repo", required=True, help="Explicit GitHub.com OWNER/REPOSITORY.")
+    sync.add_argument("--environment", help="Show existing observations for this environment.")
+    for name, help_text in (
+        ("rehearse", "Merge tracked heads in order on a disposable checkout and run a local check."),
+        ("rehearsal-status", "Check whether the last rehearsal still matches the selected revisions."),
+    ):
+        command = actions.add_parser(name, help=help_text)
+        command.set_defaults(func=invoke_command, handler=("rehearsal", "run"))
+        command.add_argument("--target-dir", default=".")
+        command.add_argument("--base-ref", required=True, help="Full branch or remote-tracking ref.")
+        command.add_argument("--pr", action="append", required=True, help="Repeat in merge order.")
+        if name == "rehearse":
+            command.add_argument("--timeout", type=float, default=540, help="Check deadline in seconds.")
+            command.add_argument("argv", nargs=argparse.REMAINDER, help="Local integration command after --.")
     for name, help_text in (
         ("track", "Register or retarget a PR and its expected base."),
         ("require", "Set the required CI checks or environment sign-offs."),

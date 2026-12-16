@@ -381,6 +381,13 @@ def _format_diagnostics(payload: dict[str, Any], label: str, *, actions_shown: b
     return [f"{label}:", *pretty_findings(display, limit=limit)]
 
 
+def _mutation_lines(plan, indent=""):
+    if plan.get("error"):
+        return [f"{indent}Mutation prerequisites unknown: {plan['error']}"]
+    return [f"{indent}Mutation tools · {row['package']} ({row['language']}) · {row['status']}: "
+            f"{row.get('action') or row['tool']}" for row in plan.get("packages", ())]
+
+
 def format_flight(payload: dict[str, Any], indent: str = "") -> list[str]:
     title = f"{_policy.PRODUCT} {payload.get('stage', 'flight').upper()}: {str(payload.get('phase', 'workflow')).upper()}"
     lines = [
@@ -399,6 +406,7 @@ def format_flight(payload: dict[str, Any], indent: str = "") -> list[str]:
     if warnings:
         lines.append(f"{indent}Warnings:")
         lines.extend(f"{indent}  - {warning}" for warning in warnings)
+    lines.extend(_mutation_lines(payload.get("mutation_plan", {}), indent))
     gates = payload.get("gates") or []
     if gates:
         lines.append(f"{indent}Gates:")
@@ -505,6 +513,8 @@ def format_pretty(payload: dict[str, Any]) -> str:
     diagnostic_label = "Diagnostics"
     if {"phase", "stage", "gates"}.issubset(payload):
         lines = format_flight(payload)
+    elif "packages" in payload and "ready" in payload:
+        lines = _mutation_lines(payload) or ["No supported source packages found."]
     elif isinstance(payload.get("providers"), list):
         lines = [f"{_policy.PRODUCT} REVIEWERS"]
         for provider in payload["providers"]:
@@ -864,6 +874,12 @@ def _agent_entry(value: dict[str, Any], roots: tuple[str, ...], *, repeat_packet
             item = PACKET_SENT if sent else {"content": item.get("content")}
         elif key in _FLIGHTS and isinstance(item, dict):
             item = _agent_entry(item, roots, repeat_packet=False)
+            mutation = item.get("mutation_plan") or {}
+            if not mutation.get("ready") and (mutation.get("packages") or mutation.get("error")):
+                if item.get("success") and not item.get("gates") and not item.get("warnings"):
+                    item = {"success": True, "mutation_plan": mutation}
+                view[key] = item
+                continue
             if (item.get("success") is True and not item.get("gates")
                     and all(warning in (value.get("warnings") or []) for warning in item.get("warnings", []))):
                 continue
