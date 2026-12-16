@@ -401,6 +401,20 @@ def test_disabled_first_project_blocks_native_update(claude, worktrees):
     assert not claude.updates
 
 
+def test_abandoned_disabled_project_does_not_block_unrelated_update(claude, worktrees, home):
+    abandoned = home / "abandoned"
+    abandoned.mkdir()
+    (abandoned / ".git").write_text("gitdir: ../removed/worktrees/old\n", encoding="utf-8")
+    claude.disabled.add(abandoned)
+    claude.apply_native = True
+    disabled = claude.row(abandoned)
+    claude.seed(disabled, claude.row(worktrees.tree))
+
+    assert claude.update().verified
+    assert claude.updates == [("project", worktrees.tree)]
+    assert claude.read()["plugins"][PLUGIN] == [disabled, claude.row(worktrees.tree, True)]
+
+
 def test_concurrent_claude_registration_change_preserved(claude, worktrees, monkeypatch):
     target, source = claude.row(worktrees.tree), claude.row(worktrees.root, True)
     claude.seed(target, source)

@@ -22,10 +22,12 @@ On this Mac, use the latest stable GitHub release of https://github.com/zagrosi-
    and disabled installs. If the zagrosi source points at a local checkout or a
    different repository, stop and ask before replacing it. For the old plugin
    name, follow the [migration guide](upgrading.md) first.
-3. For **missing** installations only, use the matching commands below. Skip the
-   marketplace command if already registered. Use the Git commit and tag from
-   step 1 in place of the placeholders. Run Claude commands outside a project
-   to avoid changing shared settings.
+3. For **missing** installations only, use the matching commands below. Use
+   the Git commit and tag from step 1 in place of the placeholders. If the
+   official marketplace is already registered, skip the marketplace command
+   only after verifying its checkout matches the release commit. If you cannot
+   confirm that revision, stop before installing. Run Claude commands outside
+   a project to avoid changing shared settings.
 
    ```sh
    codex plugin marketplace add zagrosi-code/nicodeen --ref "<commit>"
@@ -75,6 +77,9 @@ Run the helper from a trusted installed plugin root or a verified release.
 | `auto-update check` | Update now, even if checked today, without creating a schedule. |
 | `auto-update install` | Check now and install or refresh the standalone updater. Repeat after moving Python, a CLI or a profile. |
 | `auto-update uninstall` | Unload the job and remove its plist and runner. Keep plugins, release pins, history and logs. |
+
+Plugin updates leave the standalone runner in place. Run `auto-update install`
+from a newer verified release to pick up changes to the runner itself.
 
 The runner and last successful check live under
 `~/.local/share/nicodeen-stable-update/`. The job is

@@ -126,6 +126,13 @@ def active_installation(cwd, entry):
     return matches[0] if matches and matches[0].get("enabled") else None
 
 
+def worktree_roots(cwd):
+    listing = run("git", "-C", str(cwd), "worktree", "list", "--porcelain", "-z")
+    return {
+        Path(line.removeprefix("worktree ")) for line in listing.split("\0") if line.startswith("worktree ")
+    }
+
+
 def worktree_family(cwd):
     """Return the common Git directory only for a registered, existing checkout root."""
     if not (cwd / ".git").exists():
@@ -139,25 +146,27 @@ def worktree_family(cwd):
         "--show-toplevel",
         "--git-common-dir",
     ).splitlines()
-    if Path(root) != cwd:
-        return None
-    listing = run("git", "-C", str(cwd), "worktree", "list", "--porcelain", "-z")
-    roots = (
-        Path(line.removeprefix("worktree ")) for line in listing.split("\0") if line.startswith("worktree ")
-    )
-    if cwd not in roots:
+    if Path(root) != cwd or cwd not in worktree_roots(cwd):
         return None
     return Path(common).resolve()
 
 
 def check_project_targets(projects, release):
     """Claude can write to the first registered checkout even when invoked from a sibling."""
-    if all(projects.values()) or not any(
-        row and row["version"] != release.version for row in projects.values()
-    ):
+    if all(projects.values()):
         return
+
+    # Unrelated disabled checkouts can outlive their Git metadata. Probe only
+    # families with a pending upgrade, preserving Claude's registration order.
+    candidates = set()
+    for cwd, active in projects.items():
+        if active and active["version"] != release.version and (cwd / ".git").exists():
+            candidates.update(worktree_roots(cwd))
+
     first = {}
     for cwd, active in projects.items():
+        if cwd not in candidates:
+            continue
         family = worktree_family(cwd)
         if family is None:
             continue
