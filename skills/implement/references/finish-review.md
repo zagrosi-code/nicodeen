@@ -314,13 +314,17 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" review-packet --planning-dir "
 It refuses without a current integration receipt; capture again only when that
 receipt is stale. Build it before the commit, so a committed planning folder
 carries it and the attestation covers it, and link it from a PR body you write
-under existing authorization. User-test exhibits it lists verify nothing; share
-them only through its opt-in `--bundle`.
+under existing authorization. When the commit leaves the planning folder out,
+give the user the packet's path instead; for a plan outside the target, first
+build the packet again after that commit, which it then names. Removing a linked
+worktree deletes a team plan prepared in it, packet included. User-test exhibits
+it lists verify nothing; share them only through its opt-in `--bundle`.
 
 ## Attest
 
-Compact plans only. Once the final postflight succeeds and the user has
-authorized commits, commit the change, then build and verify its
+Compact plans below the target root only, where verifiers reread their records;
+`attest-build` refuses one kept elsewhere. Once the final postflight succeeds and
+the user has authorized commits, commit the change, then build and verify its
 [attestation](../../../docs/attestations.md) and commit the statement it writes:
 
 ```bash

@@ -157,10 +157,10 @@ def source_tree(target: Path) -> str:
 
 
 def dirty_paths(target: Path) -> list[str]:
-    """Changed, untracked or status-hidden paths other than statements and untracked `__pycache__` bytecode; a rename
-    names both of its paths."""
+    """Changed, untracked or status-hidden paths in `target` other than statements and untracked `__pycache__` bytecode;
+    a rename names both of its paths."""
     status = _git(target, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all",
-                  "--ignore-submodules=none")
+                  "--ignore-submodules=none", "--", ".")
     entries = [(entry[:2], os.fsdecode(entry[3:])) for entry in status.split(b"\0") if entry]
     # A clean checkout lacks the bytecode a test run caches, which Python loads only for the source beside it.
     paths = [path for state, path in entries if not (state == b"??" and mutable_inputs.cached_bytecode(path))]

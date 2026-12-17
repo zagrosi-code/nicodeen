@@ -252,6 +252,12 @@ def resolve_path(raw: str) -> Path:
     return Path(raw).expanduser().resolve()
 
 
+def holds(folder: Path, path: Path) -> bool:
+    """Whether `path` is `folder` or lies below it, even when they spell it in different letter cases, which macOS keeps
+    as given. Either may be missing."""
+    return folder.exists() and any(part.samefile(folder) for part in (path, *path.parents) if part.exists())
+
+
 def git(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
 

@@ -53,7 +53,10 @@ so integration must be captured again. Use Python 3.11 or later.
 Build after Finish, once the integration receipt is current, the rulings are saved as a
 `Whole-change rulings:` note and every change is committed. Build in the checkout where the run
 happened: records bind its paths, so a clone reports `incomplete-sections`. Compact plans only;
-state-first plans keep their own evidence.
+state-first plans keep their own evidence. The planning folder must lie below the repository root:
+a statement names each record by its path there, and verify rereads it there. The records of a plan
+kept elsewhere have no such path, so it gets a
+[review packet](review-packet.md#plans-kept-outside-the-target) but no statement.
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-build --planning-dir planning/feature --target-dir .
