@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 
 from . import (actions, attestation, attestation_records, exhibits, integrity, mutable_inputs, output, provenance,
-               review_findings, review_map, state, state_first, storage, verification)
+               review_findings, review_map, state, state_first, storage, usage, verification)
 from .attestation_records import EvidenceError
 from .ownership import extract_section_owned_paths
 from .review_map import _cell, _code, _place, _plural, _why
@@ -152,6 +152,43 @@ def _exhibit_file(item: dict) -> tuple[Path, str]:
     return path, "here" if hashlib.sha256(data).hexdigest() == item["sha256"] else "changed"
 
 
+def _at(commit: str, dirty: bool | None) -> str:
+    return f"`{commit[:12]}`" + (" with uncommitted edits" if dirty else "")
+
+
+def _plan_name(planning: Path, target: Path) -> str:
+    """The plan folder from the target or, kept outside it, from the home folder; a path elsewhere may name an account,
+    so there only the folder's own name."""
+    if planning.is_relative_to(target):
+        return planning.relative_to(target).as_posix()
+    shown = exhibits.home_relative(planning)
+    return shown if shown.startswith("~") else planning.name
+
+
+def _folder_name(path: Path) -> str:
+    """A folder's own name, or `~` for the home folder, whose name is the account's."""
+    return "~" if exhibits.home_relative(path) == "~" else path.name
+
+
+def _built_for(target: Path) -> str:
+    """The repository, folder and commit a plan kept outside its target was built in, as the commit that holds the
+    change may not hold the packet. A linked worktree's own folder need not carry the repository's name; the one holding
+    its Git data does."""
+    try:
+        common = usage._common_dir(target)
+        if common is None:  # outside Git
+            return _code(_folder_name(target))
+        holder = common.parent if common.name in (".git", ".bare") else common  # `app/.git`, or a bare `app.git`
+        inside = (provenance.git(target, "rev-parse", "--show-prefix") or "").rstrip("/\n")
+        name = _code("/".join(filter(None, (_folder_name(holder).removesuffix(".git"), inside))))
+        commit = provenance.commit_id(target, "HEAD")
+        if commit is None:  # nothing committed yet
+            return name
+        return f"{name} at commit {_at(commit, bool(attestation.dirty_paths(target)))}"
+    except ValueError:  # no Git here, or a repository it cannot read: the line informs, so the packet still builds
+        return f"{_code(_folder_name(target))}, whose commit Git could not read"
+
+
 def gather(planning: Path, target: Path) -> dict:
     """Everything the packet shows, read from saved records; EvidenceError when there is nothing current to show."""
     if state_first.active(planning):
@@ -160,11 +197,12 @@ def gather(planning: Path, target: Path) -> dict:
     current = verification.integration_report(planning, target)
     if not current["success"]:
         raise _integration_error(current)
-    collected = attestation_records.collect(planning, target)
+    collected = attestation_records.collect(planning, target, external=True)
     names = collected["plan"]["sections"]
     saved_map, map_state = _map(planning, target)
     found = _findings(planning)
-    return {"planning": planning.relative_to(target).as_posix(), "target": target, "collected": collected,
+    return {"planning": _plan_name(planning, target), "target": target, "collected": collected,
+            "built_for": None if planning.is_relative_to(target) else _built_for(target),
             "current": state.completed_sections(planning, target_dir=target), "map": saved_map,
             "map_state": map_state, "files": _section_files(planning, target, names), "findings": found,
             "unchecked": _unchecked(planning, found),
@@ -411,15 +449,35 @@ def _exhibit_rows(data: dict, integration_digest: str | None, links: dict[str, s
     for item, _, presence in data["exhibits"]:
         sources = ("commit only" if item["source_digest"] is None else "not compared" if integration_digest is None
                    else "same sources" if item["source_digest"] == integration_digest else "other sources")
-        commit = f"`{item['commit'][:12]}`" + (" with uncommitted edits" if item["dirty"] else "")
         if presence != "here":
             place = presence
         else:
             place = f"[here]({links[item['id']]})" if links is not None else f"here: {_location(item, links)}"
         rows.append("| " + " | ".join(_cell(cell) for cell in (
-            f"{item['id']} {_code(item['name'])}", item["kind"], ", ".join(item["requirements"]), commit,
+            f"{item['id']} {_code(item['name'])}", item["kind"], ", ".join(item["requirements"]),
+            _at(item["commit"], item["dirty"]),
             f"`{item['sha256'][:12]}`", sources, "scanned" if item["scanned"] else "not scanned", place)) + " |")
     return rows
+
+
+def _evidence_links(data: dict) -> list[str]:
+    """Where the packet's evidence is. Attestations and certificates reread the plan from below the target root, so a
+    plan kept outside it has neither."""
+    saved_map = "/".join((data["planning"], *review_map.RECORDS, review_map.SAVED["markdown"]))
+    shown_map = "- Review map: " + (f"{_code(saved_map)}." if data["map"] else f"{MAP_STATES[data['map_state']]}.")
+    if data.get("built_for"):
+        return ["Paths are in the plan folder, outside the target.", "", shown_map,
+                ("- Attestation statement and delivery certificate: none, as both reread the plan from below the "
+                 "target root."),
+                ("- Requirement history: `why REQ-ID --planning-dir PLAN`, where PLAN is the plan folder, explains a "
+                 "requirement from these records.")]
+    statement = attestation.statement_name(data["planning"])
+    verify = f"attest-verify --statement {statement}"
+    return ["Paths are in the repository.", "", shown_map,
+            (f"- Attestation statement: {_code(statement)}, once attest-build runs after the commit that holds this "
+             f"packet; check it offline with {_code(verify)}."),
+            "- Delivery certificate: `certificate build` writes it beside the checkout.",
+            "- Requirement history: `why REQ-ID` explains a requirement from these records."]
 
 
 def render(data: dict, links: dict[str, str] | None = None) -> str:
@@ -429,7 +487,9 @@ def render(data: dict, links: dict[str, str] | None = None) -> str:
     digest = integration.get("source_digest") if integration["kind"] == "captured" else None
     recorded = len(collected["sections"])
     summary = data["map"]["summary"] if data["map"] else None
-    head = (f"Plan {_code(data['planning'])}: {_plural(len(collected['plan']['requirements']), 'requirement')}, "
+    built_for = f" for {data['built_for']}" if data.get("built_for") else ""
+    head = (f"Plan {_code(data['planning'])}{built_for}: "
+            f"{_plural(len(collected['plan']['requirements']), 'requirement')}, "
             f"{_plural(len(collected['plan']['sections']), 'section')} ({recorded} recorded). Integration "
             f"{_run(integration, data['target'])}" + (f" on sources `{digest[:12]}`" if digest else "")
             + ". Review map: "
@@ -442,17 +502,7 @@ def render(data: dict, links: dict[str, str] | None = None) -> str:
         out.extend(["## Application performance", "", data["performance"], ""])
     if data["exhibits"]:
         out += ["## Runtime exhibits (non-verifying)", "", *_exhibit_rows(data, digest, links), ""]
-    records = "/".join((data["planning"], *review_map.RECORDS))
-    saved_map = f"{records}/{review_map.SAVED['markdown']}"
-    statement = attestation.statement_name(data["planning"])
-    verify = f"attest-verify --statement {statement}"
-    out += ["## Evidence links", "", "Paths are in the repository.", "",
-            "- Review map: " + (f"{_code(saved_map)}." if data["map"] else f"{MAP_STATES[data['map_state']]}."),
-            (f"- Attestation statement: {_code(statement)}, once attest-build runs after the commit that holds this "
-             f"packet; check it offline with {_code(verify)}."),
-            "- Delivery certificate: `certificate build` writes it beside the checkout.",
-            "- Requirement history: `why REQ-ID` explains a requirement from these records.", ""]
-    return "\n".join(out)
+    return "\n".join([*out, "## Evidence links", "", *_evidence_links(data), ""])
 
 
 def _temp_folders() -> list[Path]:
@@ -496,10 +546,21 @@ def _private(text: str, target: Path) -> str:
     return verification.redact(_pytest_account(text, flags))
 
 
-def _bundle(folder: Path, target: Path, data: dict) -> dict[str, str]:
+def _in_repository(folder: Path, place: Path) -> bool:
+    """Whether a commit or receipt of the repository holding `place` could take `folder` in: it lies in that work tree,
+    in another checkout of the repository or, outside Git, in `place` itself."""
+    if storage.holds(exhibits.repository(place), folder):
+        return True
+    checkout = usage._common_dir(next((part for part in (folder, *folder.parents) if part.is_dir()), None))
+    common = usage._common_dir(place)
+    return checkout is not None and common is not None and checkout.samefile(common)
+
+
+def _bundle(folder: Path, planning: Path, target: Path, data: dict) -> dict[str, str]:
     """Each present exhibit's copy in the bundle, once the folder is checked; missing or changed ones stay out."""
-    if folder.resolve().is_relative_to(exhibits.repository(target)):
-        raise EvidenceError("invalid-bundle", "Write the bundle outside the repository, where it is neither "
+    if any(_in_repository(folder.resolve(), place) for place in (target, planning)):
+        raise EvidenceError("invalid-bundle", "Write the bundle outside the repository, its other checkouts and the "
+                                              "folder or repository that holds the plan, where it is neither "
                                               "committed nor read by receipts.")
     if folder.is_symlink() or (os.path.lexists(folder) and not folder.is_dir()):
         raise EvidenceError("invalid-bundle", f"{folder} is a link or a file; bundle into a new or empty folder.")
@@ -576,7 +637,7 @@ def build(args) -> int:
                 data["performance"] = performance.packet(Path(args.performance_report), target)
             destination = planning.joinpath(*review_map.RECORDS, NAME)
             verification._check_managed_path(planning, destination, single_link=True)
-            links = _bundle(bundle, target, data) if bundle else None
+            links = _bundle(bundle, planning, target, data) if bundle else None
             storage.write_bytes(destination, _private(render(data), target).encode("utf-8"))
             if bundle:  # after the packet, so a bundle that fails leaves the packet current and nothing else
                 _write_bundle(bundle, data, links, _private(render(data, links), target))

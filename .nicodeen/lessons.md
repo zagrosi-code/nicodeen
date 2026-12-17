@@ -137,3 +137,8 @@ Only implement-reanchor prints these steps in next_action. A resumed session can
 applies_when: changing progress_steps, lost_amendments or lost_reanchors
 retire_when: chain positions admit events without a step
 Runs count amended events with compatibility objects by chain position. Stripping the last object causes another save, whose copy Finish drops by its run notes. Stripping an earlier one causes amendment-conflict on later amendments and re-anchors. Re-anchors match superseded receipts and repeat saves when that field is absent.
+
+## A plan may lie outside the target, and one folder can be spelled two ways
+applies_when: adding a command or page that reads a plan, prints its paths or checks whether one folder holds another
+retire_when: command tests run on both layouts by default and every such check goes through `storage.holds`
+Plans often sit beside several repositories or in a worktree's Git data. Try both, as `tests/test_external_plans.py` does, and show no path that could name an account. On macOS `resolve()` keeps the letter case a path was given, so `is_relative_to` may refuse a path but never vouch that it lies outside.

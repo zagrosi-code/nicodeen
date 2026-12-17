@@ -56,18 +56,18 @@ def moment(value) -> datetime:
 
 
 class Records:
-    """Digest every file the predicate is lifted from, keyed by its repository-relative path."""
+    """Digest every file the predicate is lifted from, keyed by its path below `root`."""
 
-    def __init__(self, target: Path):
-        self.target = target.resolve()
+    def __init__(self, root: Path):
+        self.root = root.resolve()
         self.digests: dict[str, str] = {}
 
     def read(self, path: Path) -> bytes:
-        """Bytes of a regular file inside the target; anything else is refused before it is read."""
+        """Bytes of a regular file below the root; anything else is refused before it is read."""
         try:
             resolved = path.resolve()
-            if not resolved.is_relative_to(self.target):
-                raise EvidenceError("external-plan-file", f"Planning file lies outside the target repository: {path}")
+            if not resolved.is_relative_to(self.root):
+                raise EvidenceError("external-plan-file", f"Planning file lies outside {self.root}: {path}")
             info = resolved.stat()
             if not stat.S_ISREG(info.st_mode) or info.st_size > RECORD_LIMIT:
                 raise EvidenceError("invalid-record", f"Expected a regular file of at most {RECORD_LIMIT} bytes: {path}")
@@ -77,7 +77,7 @@ class Records:
 
     def keep(self, path: Path, data: bytes) -> bytes:
         """Digest bytes that `read` returned for `path`."""
-        self.digests[path.resolve().relative_to(self.target).as_posix()] = hashlib.sha256(data).hexdigest()
+        self.digests[path.resolve().relative_to(self.root).as_posix()] = hashlib.sha256(data).hexdigest()
         return data
 
     def text(self, path: Path) -> str:
@@ -125,16 +125,33 @@ def _unsafe_links(folder: Path, root: Path) -> list[str]:
     return found
 
 
-def plan_files(planning: Path, target: Path) -> tuple[list[str], list[Path]]:
-    """Return manifest sections and plan files after confining every read to the target."""
+def plan_root(planning: Path, target: Path, *, external: bool = False) -> Path:
+    """The folder a plan's records must stay in and are named from: the target or, when `external` accepts a planning
+    folder kept outside it, that folder."""
     root, folder = target.resolve(), planning.resolve()
-    if folder == root or not folder.is_relative_to(root):
-        raise EvidenceError("external-plan-file", f"The planning folder must lie below the target root: {planning}")
+    if root.is_relative_to(folder):
+        raise EvidenceError("external-plan-file", "The planning folder must not be the target root or a folder that "
+                                                  f"holds it: {planning}")
+    if folder.is_relative_to(root):
+        return root
+    if not external:
+        raise EvidenceError("external-plan-file", "The planning folder must lie below the target root, where verifiers "
+                                                  f"reread its records: {planning}. A plan kept elsewhere gets a "
+                                                  "review-packet, not a statement.")
+    if storage.holds(root, folder) or storage.holds(folder, root):
+        raise EvidenceError("external-plan-file", f"The planning folder {planning} and the target root {root} overlap, "
+                                                  "but spell the folder they share differently. Spell it one way.")
+    return folder
+
+
+def plan_files(planning: Path, target: Path, *, external: bool = False) -> tuple[list[str], list[Path]]:
+    """Return manifest sections and plan files after confining every read to the plan's root."""
+    root = plan_root(planning, target, external=external)
     if not planning.is_dir():
         raise EvidenceError("unsupported-plan", f"No planning folder at {planning}")
     if unsafe := _unsafe_links(planning, root):
-        raise EvidenceError("external-plan-file", "Planning folders may hold only file links that stay in the "
-                                                  f"repository: {', '.join(unsafe)}")
+        raise EvidenceError("external-plan-file", f"Planning folders may hold only file links that stay in {root}: "
+                                                  f"{', '.join(unsafe)}")
     if state_first.active(planning):
         raise EvidenceError("unsupported-plan", "State-first plans keep their own evidence format.")
     compact = artifacts.compact_plan_descriptor(planning)
@@ -145,7 +162,7 @@ def plan_files(planning: Path, target: Path) -> tuple[list[str], list[Path]]:
     files = [compact["source"], compact["path"], planning / "sections" / "index.md",
              *(planning / "sections" / f"{name}.md" for name in names)]
     if outside := [str(path) for path in files if not path.resolve().is_relative_to(root)]:
-        raise EvidenceError("external-plan-file", f"Plan files lie outside the target repository: {', '.join(outside)}")
+        raise EvidenceError("external-plan-file", f"Plan files lie outside {root}: {', '.join(outside)}")
     if findings := artifacts.compact_plan_findings(planning):
         raise EvidenceError("unsupported-plan", "The compact plan fails its checks: "
                                                 + "; ".join(finding.message for finding in findings))
@@ -275,12 +292,13 @@ def reanchor_summary(item: dict, code) -> str:
     return "; ".join(parts) or "no declared path changed"
 
 
-def collect(planning: Path, target: Path) -> dict:
-    """Lift the recollectable predicate fields; completion and freshness are the caller's checks."""
+def collect(planning: Path, target: Path, *, external: bool = False) -> dict:
+    """Lift the recollectable predicate fields; completion and freshness are the caller's checks. `external` also
+    accepts a planning folder outside the target, for a caller that makes no statement."""
     from .verification import receipt_path
 
-    records = Records(target)
-    names, files = plan_files(planning, target)
+    records = Records(plan_root(planning, target, external=external))
+    names, files = plan_files(planning, target, external=external)
     texts = {path.resolve(): records.text(path) for path in files}
     try:
         requirements = planning_contract.requirements(planning)[0]

@@ -1,5 +1,11 @@
 # Releases
 
+## 0.9.2 — review packets for plans kept outside the repository
+
+- `review-packet` builds for a compact plan whose folder lies outside the target, such as one folder holding the plans of several repositories, where it refused `external-plan-file`. The packet stays in that plan folder, names the repository and commit it was built at, and promises no attestation statement or delivery certificate. A brief, section or link that leaves that folder is refused. [Plans kept outside the target](review-packet.md#plans-kept-outside-the-target) gives the rules.
+- `attest-build` still refuses such a plan, and its error now says why: verifiers reread a plan's records from below the target root.
+- `review-packet --bundle` also refuses a folder in another checkout of the repository, or in the folder or repository that holds the plan, where a commit could take the exhibit copies in.
+
 ## 0.9.1 — automatic updates on macOS and eight new guides
 
 - [Set up daily stable updates](automatic-updates.md) for Codex and Claude Code with one prompt. The optional LaunchAgent catches up after sleep or login and skips repeat checks that day.

@@ -362,6 +362,7 @@
   "tests/test_evidence_discovery.py",
   "tests/test_example_rounds.py",
   "tests/test_example_rulings.py",
+  "tests/test_external_plans.py",
   "tests/test_gate_diagnostics.py",
   "tests/test_gate_reports.py",
   "tests/test_group_binding.py",

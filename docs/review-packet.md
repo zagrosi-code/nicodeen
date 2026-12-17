@@ -1,11 +1,12 @@
 # Human review packet
 
-One page for the person who approves a nicodeen change: what the run checked, what it could not, and
-where to look first. `review-packet` composes it from records the run already saved, with no model
-call and no network, so the same records give the same bytes, built with the same home and temp
-folders, which the packet names by alias. Compact section plans only, as for
-[attestations](attestations.md); state-first runs keep their checks in `status.json`. Commands below
-run the helper in `{plugin_root}`, the installed plugin folder that holds
+One page for the person who approves a nicodeen change: what the run checked, what it could not,
+and where to look first. `review-packet` composes it from records the run already saved, with no
+model call and no network, so the same records give the same bytes, built with the same home and
+temp folders, which the packet names by alias, and, for a [plan kept outside the
+target](#plans-kept-outside-the-target), at the same commit. Compact section plans only, as for
+[attestations](attestations.md); state-first runs keep their checks in `status.json`. Commands
+below run the helper in `{plugin_root}`, the installed plugin folder that holds
 `scripts/zagrosi_skills.py`, and read relative paths from the current folder. A plan folder that
 holds neither `sections/index.md` nor `status.json`, such as a mistyped one, is refused as
 `missing-plan` before anything is written.
@@ -22,12 +23,12 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" review-packet --planning-dir p
 It writes `review-packet.md` beside `review-map.md` in `planning/feature/implementation/code_review/`.
 It needs a current integration run and refuses with an `error_code`: `no-integration` (also for a
 receipt it cannot read, named in the error), `failed-integration`, `stale-integration` (capture
-integration again), `state-first`, `unsupported-plan` or `external-plan-file` (a plan that is not a
-compact plan below the target root), or `invalid-record` (a record it cannot read, named in the
-error). It holds the plan's verification lock, as a capture does for its whole run, and reads each
-findings record under that record's lock, as a check holds it; when either stays held past 60
-seconds it refuses `plan-busy`, so build it once any capture or check running in the background
-ends.
+integration again), `state-first`, `unsupported-plan` (not a complete compact plan),
+`external-plan-file` ([a plan folder or file it must not read](#plans-kept-outside-the-target)), or
+`invalid-record` (a record it cannot read, named in the error). It holds the plan's verification
+lock, as a capture does for its whole run, and reads each findings record under that record's lock,
+as a check holds it; when either stays held past 60 seconds it refuses `plan-busy`, so build it once
+any capture or check running in the background ends.
 
 The packet has five parts:
 
@@ -57,7 +58,8 @@ The packet has five parts:
   secrets and where its file is.
 - **Evidence links**, as paths in the repository: the review map; the attestation statement's path
   and the command that checks it offline; `certificate build` for the delivery certificate; and
-  [`why REQ-ID`](intent-blame.md) for a requirement's history.
+  [`why REQ-ID`](intent-blame.md) for a requirement's history. A plan kept outside the target has its
+  own [evidence links](#plans-kept-outside-the-target).
 
 Paths under the checkout appear as `.`, paths under your home folder as `~`, and paths under the
 system temp folder as `$TMPDIR`, each written with either slash, also escaped as a Python repr or
@@ -75,16 +77,40 @@ Machine-verified lines restate receipts: they show which recorded commands exite
 sources, not that the tests are good ([what a statement
 proves](attestations.md#what-a-statement-proves)).
 
+## Plans kept outside the target
+
+The plan folder may lie outside the target, such as in a folder that holds the plans of several
+repositories. The packet is then written in that plan folder, never in the target. The commit that
+holds the change may not hold the packet, so its first line names the repository, by the folder
+that holds its Git data, the target's place in it and the current commit. It adds
+`with uncommitted edits` when the target is not clean, as
+[`attest-build`](attestations.md#build-and-verify-locally) judges it. When the commit that holds
+the change leaves the plan folder out, build the packet again after it, so the first line names
+that commit. The plan folder shows under `~`, or only by its own name when it lies outside your
+home folder.
+
+Give the approver that file, or a [bundle](#share-exhibits-with-a-reviewer). Its evidence links are
+paths in the plan folder, and they name no attestation statement or delivery certificate: both
+reread the plan [from below the target root](attestations.md#build-and-verify-locally), so such a
+plan has neither. `why REQ-ID` finds its records with `--planning-dir`. A [prepared team
+plan](collaboration.md#bind-a-nicodeen-plan) in a linked worktree lies in that worktree's Git data,
+which `git worktree remove` deletes, so share its packet first.
+
+A plan's files stay in one root: the target for a plan below it, or the plan folder for one kept
+outside. A brief, section or link that leaves that root is refused as `external-plan-file`, as are
+a link to a folder, a plan folder that is the target root or holds it, and one that overlaps the
+target but spells the folder they share in another letter case.
+
 ## Findings that carry evidence
 
 The [reviewer](../agents/reviewer.md) numbers each finding, cites `path:line` or `path:start-end`
 in the code (in a code span, a path may hold brackets, parentheses and spaces), and backs it with a
 `- Quote:` copied from the cited file (at least 8 non-space characters; a fenced block right after
 `- Quote:` quotes several lines) or a `- Receipt:` naming a captured run under
-`implementation/verification/`, as a path from the checkout root. Quote the file as it now reads:
-a quote copied from a diff with every line marked `+` also matches without the markers, and
-removed code is backed by the nearest line that remains. A bullet that says `none` or `n/a`, even
-with a note such as `none (quote only)`, cites nothing. Save each review verbatim in
+`implementation/verification/`, as a path from the checkout root or an absolute one. Quote the file
+as it now reads: a quote copied from a diff with every line marked `+` also matches without the
+markers, and removed code is backed by the nearest line that remains. A bullet that says `none` or
+`n/a`, even with a note such as `none (quote only)`, cites nothing. Save each review verbatim in
 `planning/feature/implementation/code_review/` as `NAME-review.md`, or `NAME-review.json` for a
 saved provider-review result, which works as is. The packet lists each one there, in any letter
 case, that no findings record covers, such as one check refused. Then check it:
@@ -203,16 +229,16 @@ reviewer copies, bundle them with the packet into a new or empty folder outside 
 python3 "{plugin_root}/scripts/zagrosi_skills.py" review-packet --planning-dir planning/feature --target-dir . --bundle ~/review-bundles/feature
 ```
 
-A bundle folder inside the repository, not empty, a link or left blank is refused as
-`invalid-bundle`, as is a bundle it cannot write. Exhibits that are missing or changed since they
-were recorded are left out, listed in `exhibits_not_here` and marked in the packet. It copies each
-other exhibit to `exhibits/`, named by its ID and its file name with characters other than letters,
-digits, `.`, `_` and `-` replaced, after checking the bytes against the recorded digest
-(`exhibit-changed` when a file changes while it is bundled) and scanning transcripts and responses
-again. It writes the copies and a packet that links them into a hidden folder beside the bundle, then
-moves it into place, so a refusal or failure leaves no bundle and no folder it made; the packet in
-the repository is written first. Like the packet's records, the folder and
-its files are readable only by you. Screenshots and clips are never
-scanned: the result lists them as `unscanned`, and the packet marks them `not scanned`, so look at
-each one for tokens, personal data and other secrets before you share the folder. Nothing is
-uploaded; how you share it is up to you.
+A bundle folder inside the repository, another checkout of it, or the folder or repository that
+holds the plan is refused as `invalid-bundle`, as are one that is not empty, is a link or is left
+blank and a bundle it cannot write. Exhibits that are missing or changed since they were recorded
+are left out, listed in `exhibits_not_here` and marked in the packet. It copies each other exhibit
+to `exhibits/`, named by its ID and its file name with characters other than letters, digits, `.`,
+`_` and `-` replaced, after checking the bytes against the recorded digest (`exhibit-changed` when
+a file changes while it is bundled) and scanning transcripts and responses again. It writes the
+copies and a packet that links them into a hidden folder beside the bundle, then moves it into
+place, so a refusal or failure leaves no bundle and no folder it made; the packet in the plan
+folder is written first. Like the packet's records, the folder and its files are readable only by
+you. Screenshots and clips are never scanned: the result lists them as `unscanned`, and the packet
+marks them `not scanned`, so look at each one for tokens, personal data and other secrets before
+you share the folder. Nothing is uploaded; how you share it is up to you.
