@@ -284,7 +284,7 @@ RUNTIME_MANIFEST = {
     "forge/team_inbox.py": "1af61db39498803c56ec459c20581cae4472070aea9a343ad4e6ea66189715d0",
     "forge/team_plans.py": "05214a7af53f2cb9d1ff4043601bbdea3dd57a227a1b21df4e66efd9530cab54",
     "forge/team_state.py": "d8b558b05472e775be7b5b53b9c44e44e003a8e07cac912c3ac6971a98193a39",
-    "forge/team_workflow.py": "be983d12fdcecb8650614d05a881d7450cbbec90a296a369e1127392b80ce387",
+    "forge/team_workflow.py": "2c6d92b3ceeee015bbe2897317d6031bd5134090cb85a60538787f7bf69520ea",
     "forge/traceability.py": "30a9d61f074921d7cd900952405739081771b5218703293baba044c8ac2e7ea4",
     "forge/transaction_io.py": "1dad8fe6dab8d7d59b4bd12f9bbbd44200d7f661d8d1cc58c43b7cf93524a467",
     "forge/transaction_state.py": "1ee1194d0816d63b3c4afae1ffd21408ed6251a013a50eea934f894a87fc3c8b",
