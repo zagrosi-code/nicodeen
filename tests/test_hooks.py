@@ -340,11 +340,11 @@ def test_claude_install_merges_reinstalls_and_uninstalls_only_forge_entries(forg
     assert handler["args"] == ["-I", "-c", forge.hooks.LAUNCHER, str(forge.package.CLI_PATH), "hooks", "run",
                                "compact", "--planning-dir", str(planning)]
     code, again = install(forge, capsys, root, planning, "claude", "--stop-gate")
-    assert again["replaced_forge_entries"] == 3
+    assert again["replaced_entries"] == 0  # The three context hooks stay as they were; the Stop gate is new.
     hooks = json.loads(settings.read_text(encoding="utf-8"))["hooks"]
     assert [len(hooks[event]) for event in ("PermissionRequest", "SessionStart", "UserPromptSubmit", "Stop")] == [2, 1, 1, 1]
     code, out, _ = cli(forge, capsys, "hooks", "uninstall", "--host", "claude", "--target-dir", str(root))
-    assert code == 0 and json.loads(out)["removed_forge_entries"] == 4
+    assert code == 0 and json.loads(out)["removed_entries"] == 4
     assert json.loads(settings.read_text(encoding="utf-8")) == original
 
 
@@ -358,9 +358,108 @@ def test_install_and_uninstall_replace_entries_a_forge_era_install_wrote(forge, 
            "args": ["-I", "-c", forge.hooks.LAUNCHER, helper, "hooks", "run", "scope", "--planning-dir", str(planning)]}
     settings.write_text(json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [old]}]}}), encoding="utf-8")
     code, payload = install(forge, capsys, root, planning, "claude")
-    assert code == 0 and payload["replaced_forge_entries"] == 1 and helper not in payload["content"], payload
+    assert code == 0 and payload["replaced_entries"] == 1 and helper not in payload["content"], payload
     code, out, _ = cli(forge, capsys, "hooks", "uninstall", "--host", "claude", "--target-dir", str(root))
-    assert code == 0 and json.loads(out)["removed_forge_entries"] == 3
+    assert code == 0 and json.loads(out)["removed_entries"] == 3
+
+
+def test_install_counts_only_entries_it_changes(forge, project, capsys):
+    """`replaced_entries` counts the entries of the kinds an install writes that it changed or dropped, and
+    `removed_entries` those an uninstall removed; the Forge-era key names are gone."""
+    root, planning = project
+    code, first = install(forge, capsys, root, planning, "claude")
+    assert code == 0 and first["replaced_entries"] == 0 and first["written"]
+    code, again = install(forge, capsys, root, planning, "claude")
+    assert code == 0 and again["replaced_entries"] == 0 and not again["written"]
+    settings = root / ".claude/settings.json"
+    document = json.loads(settings.read_text(encoding="utf-8"))
+    document["hooks"]["UserPromptSubmit"] *= 2
+    settings.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    code, deduped = install(forge, capsys, root, planning, "claude")  # One of two equal entries goes.
+    assert code == 0 and deduped["replaced_entries"] == 1 and deduped["written"], deduped
+    assert json.loads(deduped["content"])["hooks"]["UserPromptSubmit"] == document["hooks"]["UserPromptSubmit"][:1]
+    code, gate = install(forge, capsys, root, planning, "claude", "--stop-gate")
+    assert code == 0 and gate["replaced_entries"] == 0 and gate["written"]
+    code, dropped = install(forge, capsys, root, planning, "claude")  # Without --stop-gate the gate goes.
+    assert code == 0 and dropped["replaced_entries"] == 1 and dropped["written"]
+    code, out, _ = cli(forge, capsys, "hooks", "uninstall", "--host", "claude", "--target-dir", str(root))
+    removed = json.loads(out)
+    assert code == 0 and removed["removed_entries"] == 3
+    assert not any(key.endswith("_forge_entries") for payload in (first, again, gate, dropped, removed) for key in payload)
+
+
+def test_reinstall_keeps_each_entry_in_place(forge, project, capsys):
+    """An entry keeps its place among the others of its event, so reinstalling the context hooks after the rule
+    briefs, which share SessionStart with them, leaves the file as it was."""
+    root, planning = project
+    settings = root / ".claude/settings.json"
+    assert install(forge, capsys, root, planning, "claude")[0] == 0
+    code, out, _ = cli(forge, capsys, "hooks", "install", "--host", "claude", "--target-dir", str(root),
+                       "--rule-briefs")
+    assert code == 0 and json.loads(out)["written"]
+    before = settings.read_bytes()
+    assert len(json.loads(before)["hooks"]["SessionStart"]) == 2
+    code, payload = install(forge, capsys, root, planning, "claude")
+    assert code == 0 and not payload["written"] and payload["replaced_entries"] == 0, payload
+    assert settings.read_bytes() == before
+
+
+def test_reinstall_puts_a_changed_entry_where_the_old_one_was(forge, project, capsys):
+    """An install that rewrites an entry puts it where the entry it replaces stood, ahead of the user's own hook that
+    followed it, and appends only kinds the event did not hold."""
+    root, planning = project
+    settings = root / ".claude/settings.json"
+    settings.parent.mkdir()
+    helper = "/home/u/.claude/plugins/cache/zagrosi/zagrosi-forge/0.7.34/scripts/zagrosi_skills.py"
+    old = {"type": "command", "command": "python3",
+           "args": ["-I", "-c", forge.hooks.LAUNCHER, helper, "hooks", "run", "scope", "--planning-dir", str(planning)]}
+    mine = {"hooks": [{"type": "command", "command": "echo mine"}]}
+    settings.write_text(json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [old]}, mine]}}), encoding="utf-8")
+    code, payload = install(forge, capsys, root, planning, "claude")
+    groups = json.loads(payload["content"])["hooks"]["UserPromptSubmit"]
+    assert code == 0 and payload["replaced_entries"] == 1 and groups[1] == mine and len(groups) == 2, payload
+    assert forge.hooks._hook_name(groups[0]["hooks"][0]) == "scope" and helper not in json.dumps(groups[0])
+
+
+def test_pretty_install_shows_what_changes_and_what_to_do_next(forge, project, capsys):
+    """Readable install and uninstall output keeps the counts and next steps beside the file's text, and asks for
+    the review in /hooks only when the file changes."""
+    root, planning = project
+    (root / ".codex").mkdir()  # The user's own hook, whose command holds a line separator.
+    (root / ".codex/hooks.json").write_text(json.dumps({"hooks": {"Stop": [{"hooks": [
+        {"type": "command", "command": "echo a\u2028b"}]}]}}, ensure_ascii=False), encoding="utf-8")
+    args = ("hooks", "install", "--host", "codex", "--target-dir", str(root), "--planning-dir", str(planning))
+    dry = json.loads(cli(forge, capsys, *args, "--dry-run")[1])
+    assert dry["changes"] and not dry["written"], dry
+    code, out, _ = cli(forge, capsys, "--pretty", *args, "--dry-run")
+    lines = out.split("\n")
+    assert code == 0 and "Written: no (dry run; the file would change)" in lines and "Replaced entries: 0" in lines
+    assert "Hooks: permission on PermissionRequest, compact on SessionStart, scope on UserPromptSubmit" in lines, out
+    assert any(line.startswith("Next: Codex skips new or changed hooks") for line in lines), out
+    assert any(line.startswith("Next: Prove the hooks answer: ") for line in lines), out
+    text = [line if line.isprintable() else repr(line) for line in dry["content"].removesuffix("\n").split("\n")]
+    assert lines[lines.index("") + 1:-1] == text and any("\\u2028" in line for line in text), out
+    assert cli(forge, capsys, *args)[0] == 0
+    code, out, _ = cli(forge, capsys, "--pretty", *args)
+    assert code == 0 and "Written: no (no change)" in out.split("\n") and "Codex skips" not in out, out
+    code, out, _ = cli(forge, capsys, "--pretty", "hooks", "uninstall", "--host", "codex", "--target-dir", str(root))
+    assert code == 0 and "Written: yes" in out.split("\n") and "Removed entries: 3" in out.split("\n"), out
+
+
+def test_pretty_self_test_lists_each_hook(forge, project, capsys):
+    """Readable self-test output names each installed hook with its event and checks, as the JSON does."""
+    root, planning = project
+    assert install(forge, capsys, root, planning, "codex")[0] == 0
+    code, out, _ = cli(forge, capsys, "--pretty", "hooks", "self-test", "--host", "codex", "--target-dir", str(root))
+    assert code == 0, out
+    assert "Status: PASS" in out and str(root / ".codex/hooks.json") in out
+    for hook, event in (("permission", "PermissionRequest"), ("compact", "SessionStart"),
+                        ("scope", "UserPromptSubmit")):
+        assert any(line.startswith(f"[PASS] {hook} on {event}") and "check" in line for line in out.splitlines()), out
+    (root / ".codex/hooks.json").write_text('{"hooks": {}}', encoding="utf-8")
+    code, out, _ = cli(forge, capsys, "--pretty", "hooks", "self-test", "--host", "codex", "--target-dir", str(root))
+    assert code == 1 and "Status: FAIL" in out and "Missing: compact, permission, scope" in out, out
+    assert "Next action: no nicodeen hooks are installed" in out, out
 
 
 def test_codex_install_writes_project_hooks_json_with_regex_matchers(forge, project, capsys):

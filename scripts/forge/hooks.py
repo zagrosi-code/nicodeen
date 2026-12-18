@@ -13,6 +13,7 @@ import re
 import shlex
 import sys
 import tempfile
+from collections import Counter
 from collections.abc import Callable, Collection, Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -530,26 +531,50 @@ def _forge_entries(document: dict[str, Any]) -> list[tuple[str, Any, dict[str, A
             for handler in group["hooks"] if (name := _hook_name(handler))]
 
 
-def _without_forge(document: dict[str, Any], names: Collection[str] = tuple(HOOKS)) -> dict[str, Any]:
-    """The document without Forge's entries for the named hooks; groups and events they emptied go too."""
-    if "hooks" not in document:
+_SLOT = object()  # Where a replaced kind's first group stood in its event, until a fresh group of that kind takes it.
+
+
+def _replaced(document: dict[str, Any], kinds: Collection[str],
+              fresh: Collection[tuple[str, str, dict[str, Any]]] = ()) -> dict[str, Any]:
+    """The document without nicodeen's entries of `kinds`, Forge-era ones included, and the groups and events they
+    emptied, plus each fresh `(event, kind, group)` where the first group holding that kind in its event stood, or
+    last in its event when none did. Every other group and event keeps its place, so reinstalling unchanged entries
+    leaves the file as it was."""
+    if "hooks" not in document and not fresh:
         return document
-    hooks: dict[str, list] = {}
-    for event, groups in document["hooks"].items():
-        kept = []
+    original = document.get("hooks", {})
+    hooks: dict[str, list[Any]] = {}
+    slots: dict[tuple[str, str], int] = {}
+    for event, groups in original.items():
+        kept: list[Any] = []
         for group in groups:
             handlers = group.get("hooks") if isinstance(group, dict) else None
-            others = ([handler for handler in handlers if _hook_name(handler) not in names]
-                      if isinstance(handlers, list) else None)
-            if others is None or len(others) == len(handlers):
+            names = [_hook_name(handler) for handler in handlers] if isinstance(handlers, list) else []
+            for name in dict.fromkeys(name for name in names if name in kinds):
+                if (event, name) not in slots:
+                    slots[event, name] = len(kept)
+                    kept.append(_SLOT)
+            others = [handler for handler, name in zip(handlers, names) if name not in kinds] if names else []
+            if len(others) == len(names):
                 kept.append(group)
             elif others:
                 kept.append({**group, "hooks": others})
-        if kept or not groups:
-            hooks[event] = kept
-    if hooks or not document["hooks"]:
+        hooks[event] = kept
+    for event, kind, group in fresh:
+        if (spot := slots.pop((event, kind), None)) is not None:
+            hooks[event][spot] = group
+        else:
+            hooks.setdefault(event, []).append(group)
+    left = {event: [group for group in groups if group is not _SLOT] for event, groups in hooks.items()}
+    hooks = {event: groups for event, groups in left.items() if groups or not original.get(event)}
+    if hooks or not original:
         return {**document, "hooks": hooks}
     return {key: value for key, value in document.items() if key != "hooks"}
+
+
+def _entry_counts(document: dict[str, Any], kinds: Collection[str]) -> Counter[str]:
+    """How often each entry of `kinds` appears in the document, by its event, matcher and handler."""
+    return Counter(json.dumps(entry[:3], sort_keys=True) for entry in _forge_entries(document) if entry[3] in kinds)
 
 
 def hook_argv(hook: str, where: Path, host: str | None = None, session_limit: int = BRIEF_SESSION_LIMIT) -> list[str]:
@@ -588,24 +613,57 @@ def _group(host: str, hook: str, where: Path, session_limit: int = BRIEF_SESSION
 
 
 def _publish(args: argparse.Namespace, path: Path, original: str | None, document: dict[str, Any],
-             summary: dict[str, Any], then: Callable[[], None] | None = None) -> int:
-    """Write the settings file unless this is a dry run, then `then`, then print what changed."""
+             summary: dict[str, Any], then: Callable[[], None] | None = None, review: str | None = None,
+             steps: tuple[str, ...] = ()) -> int:
+    """Write the settings file unless this is a dry run, then `then`, then print what changed. `content` is the file's
+    text after the command, a dry run's included, and None only with no file and nothing to write; `changes` says
+    whether the command changes the file, or would without --dry-run. `next_steps` holds `steps` after `review`, the
+    check of the hooks in the host, which it holds only when the file changes."""
     content = json.dumps(document, indent=2, ensure_ascii=False) + "\n"
-    changed = content != original and not (original is None and not document)
+    absent = original is None and not document
+    changed = content != original and not absent
     if changed and not args.dry_run:
         _storage.write_bytes(path, content.encode("utf-8"))
     if then is not None and not args.dry_run:
         then()
+    if review or steps:
+        summary = {**summary, "next_steps": [*([review] if review and changed else []), *steps]}
     return _output.print_json({"success": True, "host": args.host, "path": str(path), "dry_run": args.dry_run,
-                               "written": changed and not args.dry_run, "content": content if changed else None,
-                               **summary})
+                               "changes": changed, "written": changed and not args.dry_run,
+                               "content": None if absent else content, **summary}, text=_publish_text)
+
+
+def _publish_text(payload: dict[str, Any]) -> list[str]:
+    """Readable install and uninstall output: what the call wrote and what to do next, then the file's text."""
+    written = ("yes" if payload["written"] else "no (no change)" if not payload["changes"] else
+               "no (dry run; the file would change)")
+    lines = [f"{_policy.PRODUCT} HOOKS", f"Status: {_output.plain_status(payload['success'])}",
+             f"Path: {payload['path']}", f"Written: {written}"]
+    if hooks := [f"{item['hook']} on {item['event']}" for item in payload.get("hooks", [])]:
+        lines.append(f"Hooks: {', '.join(hooks)}")
+    for key, label in (("replaced_entries", "Replaced entries"), ("removed_entries", "Removed entries"),
+                       ("brief_session_limit", "Brief session limit"), ("guardrails_config", "Guard config")):
+        if key in payload:
+            lines.append(f"{label}: {payload[key]}")
+    if "push_allow" in payload:
+        lines.append(f"Pushes allowed to: {', '.join(payload['push_allow']) or 'none'}")
+    if payload.get("push_allow_unlisted"):
+        lines.append(f"Origin's push URLs it lacks: {', '.join(payload['push_allow_unlisted'])}")
+    if "push_allow_skipped" in payload:
+        lines.append(f"Push URLs not read: {payload['push_allow_skipped']}")
+    lines.extend(f"Next: {step}" for step in payload.get("next_steps", []))
+    if payload["content"] is not None:
+        lines += ["", *payload["content"].removesuffix("\n").split("\n")]
+    return _output.printable_lines(lines)
 
 
 def _seed(target: Path, settings: Path) -> tuple[dict[str, Any], Callable[[], None] | None]:
     """The guard's config as install reports it and, while the config is absent, the write that creates it with
-    `origin`'s push URLs, so the guard does not deny every push. An existing config is never rewritten, so neither a
-    later install nor an agent changes what the user allows; the report names the `origin` URLs it lacks instead.
-    Install runs the write after `settings` holds the guard, so a failed install never leaves a config alone."""
+    `origin`'s push URLs, so the guard does not deny every push. When Git cannot read them, as without a repository
+    or `origin`, it allows no push, as a missing config does, and the file the guard's denials name exists for the
+    user to fill. An existing config is never rewritten, so neither a later install nor an agent changes what the
+    user allows; the report names the `origin` URLs it lacks instead. Install runs the write after `settings` holds
+    the guard, so a failed install never leaves a config alone."""
     from . import guardrails
 
     config = guardrails.load_config(target)
@@ -615,7 +673,7 @@ def _seed(target: Path, settings: Path) -> tuple[dict[str, Any], Callable[[], No
     try:
         urls = guardrails.unlisted_origin_urls(target)
     except guardrails.GuardError as exc:
-        return {**report, "push_allow_skipped": f"origin's push URLs could not be read: {exc}"}, None
+        urls, report = [], {**report, "push_allow_skipped": f"origin's push URLs could not be read: {exc}"}
     if os.path.lexists(config.path):
         return {**report, **({"push_allow_unlisted": urls} if urls else {})}, None
     content = json.dumps({"version": 1, "rules": {guardrails.RULES[1]: {"allow": urls}}}, indent=2,
@@ -659,34 +717,33 @@ def install(args: argparse.Namespace) -> int:
     # Only the kinds this install writes are replaced; each other kind keeps its entries.
     replaced = {*(CONTEXT if args.planning_dir else ()), *(("guard",) if args.guardrails else ()),
                 *(BRIEFS if args.rule_briefs else ())}
-    merged = _without_forge(document, replaced)
-    events = dict(merged.get("hooks", {}))
     session_limit = args.brief_session_limit
     if session_limit is None:  # A reinstall keeps the limit the installed brief carries.
         session_limit = next((_installed_limit(handler) for *_, handler, hook in _forge_entries(document)
                               if hook == "brief"), BRIEF_SESSION_LIMIT)
-    for hook, where in chosen:
-        events[HOOKS[hook][0]] = [*events.get(HOOKS[hook][0], []), _group(args.host, hook, where, session_limit)]
+    installed = _replaced(document, replaced, [(HOOKS[hook][0], hook, _group(args.host, hook, where, session_limit))
+                                               for hook, where in chosen])
     seeded, create_config = _seed(target, path) if args.guardrails else ({}, None)
     review = ("Claude Code runs project hooks once the folder is trusted; check them with /hooks."
               if args.host == "claude" else
               "Codex skips new or changed hooks until you trust them by hash: open /hooks to review them.")
     self_test = _output.shell_command(_command_args.command("hooks", "self-test", "--host", args.host,
                                                             "--target-dir", str(target)))
-    return _publish(args, path, original, {**merged, "hooks": events}, {
+    return _publish(args, path, original, installed, {
         "hooks": [{"hook": hook, "event": HOOKS[hook][0], "matcher": HOOKS[hook][1 if args.host == "claude" else 2]}
                   for hook, _ in chosen],
-        "replaced_forge_entries": sum(entry[3] in replaced for entry in _forge_entries(document)),
+        # The entries of the kinds written, Forge-era ones included, that this install changed or dropped.
+        "replaced_entries": (_entry_counts(document, replaced) - _entry_counts(installed, replaced)).total(),
         **({"brief_session_limit": session_limit} if args.rule_briefs else {}),
-        **seeded, "next_steps": [review, f"Prove the hooks answer: {self_test}"]}, create_config)
+        **seeded}, create_config, review, (f"Prove the hooks answer: {self_test}",))
 
 
 def uninstall(args: argparse.Namespace) -> int:
     path = _settings_path(args)
     document, original = _load(path, args.host)
     names = (*(("guard",) if args.guardrails else ()), *(BRIEFS if args.rule_briefs else ())) or tuple(HOOKS)
-    return _publish(args, path, original, _without_forge(document, names),
-                    {"removed_forge_entries": sum(entry[3] in names for entry in _forge_entries(document))})
+    return _publish(args, path, original, _replaced(document, names),
+                    {"removed_entries": sum(entry[3] in names for entry in _forge_entries(document))})
 
 
 def _installed_value(handler: dict[str, Any], option: str) -> str | None:
@@ -860,7 +917,46 @@ def self_test(args: argparse.Namespace) -> int:
         payload["rules"] = sorted({rule for report in guards for rule in report["rules"]})
     if not success:
         payload["next_action"] = _repair(path, reports, missing)
-    return _output.print_json(payload, 0 if success else 1)
+    return _output.print_json(payload, 0 if success else 1, text=_self_test_text)
+
+
+def _problem_text(problem: str | dict[str, Any]) -> str:
+    """A self-test problem on one line: a registration problem as written, or a probe the installed command answered
+    wrongly, with its input, exit code and last line of errors."""
+    if isinstance(problem, str):
+        return problem
+    probe = json.dumps(problem["input"], ensure_ascii=False, sort_keys=True)
+    outcome = f"exited {problem['exit_code']}" if problem["exit_code"] else "answered differently"
+    errors = problem["stderr"].strip().splitlines()
+    return f"probe {probe} {outcome}" + (f": {errors[-1]}" if errors else "")
+
+
+def _self_test_text(payload: dict[str, Any]) -> list[str]:
+    """Readable self-test output: each installed hook with its checks or problems, then what is missing and the
+    repair."""
+    lines = [f"{_policy.PRODUCT} HOOKS SELF-TEST", f"Status: {_output.plain_status(payload['success'])}",
+             f"Path: {payload['path']}"]
+    for report in payload["hooks"]:
+        where = f"{report['event']} {report['matcher']!r}" if report["matcher"] else report["event"]
+        if "checks" in report:
+            differ, checks = sum(isinstance(item, dict) for item in report["problems"]), report["checks"]
+            found = f"{differ} of {_output.plural(checks, 'check')} differ" if differ else (
+                f"{_output.plural(checks, 'check')} agree")
+        else:  # The entry differs from a fresh install, so its probes did not run.
+            found = "not probed"
+        lines.append(f"[{_output.plain_status(report['passed'])}] {report['hook']} on {where}: {found}")
+        lines.extend(f"  {_problem_text(problem)}" for problem in report["problems"])
+        if report.get("config_error"):
+            lines.append(f"  {report['config_error']}")
+        if report.get("silent"):
+            lines.append(f"  Rules that denied none of their probes: {', '.join(report['silent'])}")
+    if payload["missing"]:
+        lines.append(f"Missing: {', '.join(payload['missing'])}")
+    if payload.get("rules"):
+        lines.append(f"Guard rules that denied their probes: {', '.join(payload['rules'])}")
+    if payload.get("next_action"):
+        lines.append(f"Next action: {payload['next_action']}")
+    return _output.printable_lines(lines)
 
 
 def _missing(names: set[str]) -> list[str]:

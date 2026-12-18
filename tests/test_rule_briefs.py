@@ -882,19 +882,19 @@ def test_install_and_uninstall_rule_briefs_beside_the_other_kinds(forge, capsys,
 
     code, payload = hooks(forge, capsys, "install", *target, "--rule-briefs", "--brief-session-limit", "0")
     after = document(repo, host)
-    assert code == 0 and payload["replaced_forge_entries"] == 2 and others(after) == others(before)
+    assert code == 0 and payload["replaced_entries"] == 1 and others(after) == others(before)
     assert entry(forge, "brief", host, repo, 0) in after["hooks"]["PostToolUse"]
     assert entry(forge, "brief", host, repo) not in after["hooks"]["PostToolUse"]
     code, payload = hooks(forge, capsys, "uninstall", *target, "--rule-briefs")
-    assert code == 0 and payload["removed_forge_entries"] == 2 and document(repo, host)["hooks"] == others(before)
+    assert code == 0 and payload["removed_entries"] == 2 and document(repo, host)["hooks"] == others(before)
     assert hooks(forge, capsys, "install", *target, "--rule-briefs")[0] == 0
     code, payload = hooks(forge, capsys, "uninstall", *target, "--rule-briefs", "--guardrails")
     left = document(repo, host)["hooks"]
-    assert code == 0 and payload["removed_forge_entries"] == 3 and left["PostToolUse"] == [other]
+    assert code == 0 and payload["removed_entries"] == 3 and left["PostToolUse"] == [other]
     assert sorted(name for name, groups in left.items() for _ in groups) == [
         "PermissionRequest", "PostToolUse", "SessionStart", "UserPromptSubmit"]
     code, payload = hooks(forge, capsys, "uninstall", *target)
-    assert code == 0 and payload["removed_forge_entries"] == 3 and path.read_text(encoding="utf-8") == original
+    assert code == 0 and payload["removed_entries"] == 3 and path.read_text(encoding="utf-8") == original
 
 
 @pytest.mark.parametrize("host", ["claude", "codex"])

@@ -1,7 +1,12 @@
-"""CI runs every test module on each platform, bounds every job and cancels superseded PR runs."""
+"""CI runs every test module on each platform, bounds every job, gates the required check on every job and cancels
+superseded PR runs."""
 from collections import Counter
+import json
+import os
 import re
 import shlex
+import subprocess
+import sys
 
 import pytest
 
@@ -100,8 +105,8 @@ def runs(condition, row):
 
 def test_every_test_module_runs_once_on_each_platform():
     text = WORKFLOW.read_text()
-    assert pytest_steps(job(text, "validate"), VALIDATE_PREFIX) == {"Run tests": (None, [])}, (
-        "validate must run the full suite")
+    assert pytest_steps(job(text, "checks"), VALIDATE_PREFIX) == {"Run tests": (None, [])}, (
+        "checks must run the full suite")
     rows = matrix_rows(text)
     platforms = Counter((row["os"], row["python"]) for row in rows)
     assert platforms == {("ubuntu-latest", "3.11"): 1, ("macos-latest", "3.12"): 4, ("windows-latest", "3.12"): 5}
@@ -136,12 +141,40 @@ def test_every_test_module_runs_once_on_each_platform():
 def test_jobs_are_bounded_and_superseded_pull_requests_cancel():
     text = WORKFLOW.read_text()
     jobs = re.findall(r"^  ([A-Za-z0-9_-]+):\n", text.split("\njobs:\n", 1)[1], re.M)
-    assert jobs == ["validate", "compatibility", "native-plugins", "latest-runtimes"]
+    assert jobs == ["checks", "compatibility", "native-plugins", "latest-runtimes", "validate"]
     for name in jobs:
         assert re.search(r"^    timeout-minutes: \d+$", job(text, name), re.M), f"{name} needs timeout-minutes"
     assert ("concurrency:\n"
             "  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}\n"
             "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n") in text
+
+
+def test_validate_gate_needs_every_job():
+    """Branch protection requires only `validate`, so it needs every other job and fails unless each passed. It runs
+    after a failure or cancellation too: GitHub counts a skipped required check as passing."""
+    text = WORKFLOW.read_text()
+    jobs = re.findall(r"^  ([A-Za-z0-9_-]+):\n", text.split("\njobs:\n", 1)[1], re.M)
+    others = [name for name in jobs if name != "validate"]
+    gate = job(text, "validate")
+    assert re.findall(r"^    needs: \[(.*)\]$", gate, re.M) == [", ".join(others)]
+    assert re.findall(r"^    if: (.*)$", gate, re.M) == ["always()"]
+    step, = job_steps(gate)
+    assert "          NEEDS: ${{ toJSON(needs) }}\n" in step
+    lines = step.splitlines()
+    start = lines.index("          python3 - <<'EOF'") + 1
+    script = "\n".join(line.removeprefix(" " * 10) for line in lines[start:lines.index("          EOF", start)])
+
+    def gate_run(results: list[str]) -> subprocess.CompletedProcess:
+        needs = {name: {"result": result, "outputs": {}} for name, result in zip(others, results, strict=True)}
+        return subprocess.run([sys.executable, "-I", "-c", script], env={**os.environ, "NEEDS": json.dumps(needs)},
+                              capture_output=True, text=True, timeout=60)
+
+    passed = gate_run(["success"] * len(others))
+    assert passed.returncode == 0, passed.stdout + passed.stderr
+    for result in ("failure", "cancelled", "skipped"):
+        failed = gate_run(["success"] * (len(others) - 1) + [result])
+        assert failed.returncode == 1 and f"::error::{others[-1]} finished as {result}." in failed.stdout, (
+            failed.stdout + failed.stderr)
 
 
 def test_native_ci_pins_component_validating_claude():
@@ -152,7 +185,7 @@ def test_native_ci_pins_component_validating_claude():
 
 def test_type_contract_compiler_is_installed_for_full_and_compatibility_tests():
     text = WORKFLOW.read_text()
-    for name in ("validate", "compatibility", "latest-runtimes"):
+    for name in ("checks", "compatibility", "latest-runtimes"):
         body = job(text, name)
         install = re.search(r"^      - name: Install trial compiler\n        run: npm ci --prefix tools$", body, re.M)
         assert install, f"{name} must install the pinned compiler without a partition guard"

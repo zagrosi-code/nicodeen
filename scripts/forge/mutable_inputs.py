@@ -384,8 +384,9 @@ def plan_scope(planning_dir: Path, target_dir: Path) -> set[Path]:
 
 
 def covered(path: Path, paths: set[Path]) -> bool:
-    """Whether `path` is one of `paths` or inside one of them."""
-    return any(path == item or path.is_relative_to(item) for item in paths)
+    """Whether `path` is one of `paths` or inside one of them: a lookup for it and each of its parents, never a scan
+    of `paths`, which can hold every record of a plan."""
+    return path in paths or not paths.isdisjoint(path.parents)
 
 
 def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | None = None) -> dict:

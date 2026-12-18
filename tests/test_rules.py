@@ -804,6 +804,26 @@ def ids(payload, key="rules"):
     return [rule["id"] for rule in payload[key]]
 
 
+def test_pretty_rules_select_lists_each_rule(forge, capsys, tmp_path):
+    """Readable output shows each selected rule with why it matched and its text, and why none matched otherwise."""
+    write(tmp_path, ".nicodeen/lessons.md", lesson("Wide", "wide", "src/**") + lesson("Jobs", "jobs", "src/jobs/**"))
+    write(tmp_path, "docs/adr/0001-use-postgresql.md", MADR2)
+
+    def pretty(*args):
+        code = forge.entrypoint.main(["--pretty", "rules", "select", "--target-dir", str(tmp_path), *args])
+        return code, capsys.readouterr().out
+
+    code, out = pretty("--touched", "src/jobs/a.py", "--words", "PostgreSQL persistence", "--limit", "2")
+    assert code == 0 and "Status: PASS" in out and "Touched: src/jobs/a.py" in out, out
+    assert "MUST jobs (.nicodeen/lessons.md:7) by path src/jobs/** on src/jobs/a.py: Jobs" in out, out
+    assert "MUST wide (.nicodeen/lessons.md:1) by path src/** on src/jobs/a.py: Wide" in out, out
+    assert "Omitted: 1; --limit all lists every match." in out and "postgresql" not in out.split("Omitted")[0], out
+    code, out = pretty("--words", "PostgreSQL persistence")
+    assert code == 0 and "by title words persistence, postgresql: Use PostgreSQL for persistence" in out, out
+    code, out = pretty("--touched", "docs/readme.md")
+    assert code == 0 and "Rules: none, as no rule matches the touched files or words" in out, out
+
+
 def test_deeper_paths_rank_first_and_roots_and_excludes_are_hard_limits(forge, capsys, tmp_path):
     write(tmp_path, ".nicodeen/lessons.md", lesson("Wide", "wide", "src/**") + lesson("Jobs", "jobs", "src/jobs/**")
           + lesson("Keep legacy", "not-legacy", "src/**, !src/jobs/legacy/**"))
