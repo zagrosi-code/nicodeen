@@ -581,7 +581,8 @@ def test_binding_lessons_load_before_advisory_ones_wherever_they_come_from(forge
     write(tmp_path, ".nicodeen/lessons.md", notes + entry("Never commit secrets", "id: secrets\nlevel: MUST NOT\n",
                                                           when="committing work")
           + entry("Pin versions", "id: pins\nlevel: SHOULD\n", when="adding a dependency"))
-    write(tmp_path, ".nicodeen/lessons/src.md", "".join(sized(f"Source lesson {index}", "src/**") for index in range(30)))
+    write(tmp_path, ".nicodeen/lessons/src.md",
+          "".join(sized(f"Source lesson {index}", "src/**") for index in range(30)))
     code, payload = select_lessons(forge, capsys, tmp_path, "--touched", "src/app.py")
     assert code == 0 and payload["status"] == "selected" and payload["used"] <= 12_000, payload["status"]
     # A MUST or MUST NOT lesson that applies across the project never gives way to advisory lessons, even those
@@ -632,7 +633,8 @@ def test_a_lesson_of_exactly_the_budget_loads_without_a_warning(forge, capsys, t
     assert code == 0 and [lesson["title"] for lesson in payload["lessons"]] == ["Full lesson"], payload["lessons"]
     assert payload["used"] == 12_000 and payload["omitted"] == 0 and payload["warnings"] == [], payload
     code, rules = rule_tests.select(forge, capsys, tmp_path, "--touched", "full/a.py")
-    assert code == 0 and [(rule["source"], rule["line"]) for rule in rules["rules"]] == [(".nicodeen/lessons.md", 1)]
+    assert code == 0 and [(rule["source"], rule["line"]) for rule in rules["rules"]] == [
+        (".nicodeen/lessons.md", 1)], rules
     assert rules["warnings"] == [], rules
 
 def test_lessons_select_explains_its_options(forge, capsys):
@@ -661,8 +663,18 @@ def test_pretty_output_shows_each_lesson_loaded(forge, capsys, tmp_path):
     text = capsys.readouterr().out
     assert code == 0 and "Planning dir" not in text, text
     assert text.startswith(f"Lessons: {len(payload['lessons'])} of 304 loaded (selected), {payload['used']:,} of "
-                           "12,000 bytes\n\n.nicodeen/lessons/area-03.md:1 (path)\nArea 3 lesson 0\npaths: area03/**\n"), text
+                           "12,000 bytes\n\n.nicodeen/lessons/area-03.md:1 (path)\nArea 3 lesson 0\n"
+                           "paths: area03/**\n"), text
     assert text.endswith(f"\nNext: {payload['next_action']}\n"), text
+
+
+def test_pretty_output_never_prints_a_control_character(forge, capsys, tmp_path):
+    write(tmp_path, ".nicodeen/lessons.md", entry("Color the log", when="printing \x1b[31mred\x1b[0m text")
+          + "\tIndent with tabs.\n")
+    code = forge.entrypoint.main(["--pretty", "lessons", "select", "--target-dir", str(tmp_path)])
+    text = capsys.readouterr().out
+    assert code == 0 and "\x1b" not in text and "\n        Indent with tabs.\n" in text, text
+    assert f"\n{repr('applies_when: printing ' + chr(27) + '[31mred' + chr(27) + '[0m text')}\n" in text, text
 
 
 def test_a_field_name_written_another_way_warns_on_its_line(forge, tmp_path):

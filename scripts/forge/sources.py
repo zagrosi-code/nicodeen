@@ -110,7 +110,7 @@ TEST_MANIFEST = {
     "test_interview.py": "1a42006678a45d36068c8e5743340c11df3526b8a540f124b274ec84978884f6",
     "test_invoice_contract.py": "2e3ca21e6dd00c8efd134e66658cd2efe1816b32cc95ac41f78dcf3632832f23",
     "test_lessons.py": "a2c1fa7984bdbfbbab9b27268939aaf5ab2a30887dc828f09b2087d122648458",
-    "test_lessons_store.py": "089fdf808704208ef6893c0a40087a99f0591dd86fef75b5d48522b47f626b07",
+    "test_lessons_store.py": "250e83b49b3051a06e70ddb9266e1f514a6f7ae4d9838a6cb9b7e0b9f775d5d6",
     "test_lock_files.py": "5693f84d11f31f7c9793c9691d1b9f87983fc61782a52d72e42f6c78064b9d65",
     "test_mutable_state.py": "6bf468cc3ac60819ad5a80d2de1120b826a7009390e4042b32b8722cd064f664",
     "test_mutable_state_safety.py": "47bead47c0816f972843ddfd00443a3f1659c4da4102dd3751bdae5f26c5e156",

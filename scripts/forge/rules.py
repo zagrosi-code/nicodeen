@@ -820,13 +820,16 @@ def _omitted(count: int, binding: int) -> str:
 
 
 def _lessons_text(report: dict[str, Any]) -> list[str]:
-    """`lessons select --pretty`: each lesson loaded under its file and line, then the warnings and next action."""
+    """`lessons select --pretty`: each lesson loaded under its file and line, then the warnings and next action. Tabs
+    become spaces, and a line holding another control character shows as its repr, as a lesson's text is the
+    repository's."""
     lines = [f"Lessons: {len(report['lessons'])} of {report['store']['lessons']} loaded ({report['status']}), "
              f"{report['used']:,} of {report['budget']:,} bytes"]
     for item in report["lessons"]:
-        lines += ["", f"{item['source']}:{item['line']} ({item['match']['by']})", item["text"]]
+        lines += ["", f"{item['source']}:{item['line']} ({item['match']['by']})",
+                  *item["text"].expandtabs().split("\n")]
     lines += [f"Warning: {warning}" for warning in report["warnings"]]
-    return lines + ([f"Next: {report['next_action']}"] if "next_action" in report else [])
+    return _output.printable_lines(lines + ([f"Next: {report['next_action']}"] if "next_action" in report else []))
 
 
 def lessons_command(args: argparse.Namespace) -> int:
