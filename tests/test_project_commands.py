@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import argparse
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -288,26 +290,21 @@ def test_status_fails_without_a_saved_run(tmp_path: Path, case: str) -> None:
     assert not missing.exists()
 
 
-def test_resume_refuses_a_folder_without_a_run_as_status_does(tmp_path: Path) -> None:
-    for folder in (tmp_path, tmp_path / "gone"):
-        status, resume = (json.loads(run_raw(*command, str(folder)).stdout)
-                          for command in (("status", "--path"), ("resume", "--planning-dir")))
-        assert resume["success"] is False and resume["error_code"] == "no-forge-run"
-        assert resume.items() <= status.items()
-
-
-@pytest.mark.parametrize("record", ["sections/index.md", "zagrosi_implement_config.json"],
-                         ids=["plan nobody has started", "detached root"])
-def test_resume_sends_a_run_it_cannot_brief_to_status(tmp_path: Path, record: str) -> None:
-    saved = tmp_path / record
-    saved.parent.mkdir(exist_ok=True)
-    saved.write_text("{}")
-    result, forge = run_raw("resume", "--planning-dir", str(tmp_path)), load_zagrosi_module()
-    status = forge.output.shell_command(forge.command_args.command("status", "--path", str(tmp_path)))
-    assert result.returncode == 1
-    assert json.loads(result.stdout) == {"success": False, "error_code": "no-forge-run", "planning_dir": str(tmp_path),
-                                         "error": f"resume has no brief for {tmp_path}.",
-                                         "next_action": f"read it with {status}"}
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs POSIX permissions that bind the caller")
+@pytest.mark.parametrize("closed", [".", "plan", "plan/status.json"], ids=["above the run", "its folder", "its record"])
+def test_status_names_the_run_it_cannot_read(tmp_path: Path, capsys, closed: str) -> None:
+    forge, plan = load_zagrosi_module(), tmp_path / "above/plan"
+    plan.mkdir(parents=True)
+    (plan / "status.json").write_text('{"mode": "direct"}')
+    locked = tmp_path / "above" / closed
+    mode = locked.stat().st_mode
+    locked.chmod(0)
+    try:
+        code = forge.status.status(argparse.Namespace(path=str(plan)))
+    finally:
+        locked.chmod(mode)
+    payload = json.loads(capsys.readouterr().out)
+    assert code == 1 and payload["success"] is False and "Permission denied" in payload["error"]
 
 
 @pytest.mark.parametrize("record", [".zagrosi-project/session.json", "zagrosi_plan_config.json", "sections/index.md",

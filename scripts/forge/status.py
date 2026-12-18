@@ -5,7 +5,9 @@ from __future__ import annotations
 from typing import Any
 from pathlib import Path
 import argparse
+import os
 import shlex
+import stat
 import sys
 
 from . import artifacts as _artifacts
@@ -109,9 +111,20 @@ def _status(args: argparse.Namespace) -> int:
                               text=ledger.text if payload.get("mode") == ledger.MODE else None)
 
 
-def no_run(planning_dir: Path) -> dict[str, Any]:
-    """What `status` and `resume` answer where no run is saved, such as a repository root whose plans lie deeper."""
-    return {"success": False, "error_code": "no-forge-run", "planning_dir": str(planning_dir),
+def _no_run(planning_dir: Path) -> dict[str, Any]:
+    """Why a folder holds no run, such as a repository root whose plans lie deeper. An error reading the folder or its
+    `status.json` is the answer instead: a run may be saved there, though the checks before this read it as missing."""
+    from . import state_first
+
+    record = planning_dir / state_first.STATUS
+    try:
+        if stat.S_ISREG(os.stat(record).st_mode):
+            record.open("rb").close()
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    except OSError as exc:
+        return {"error": str(exc)}
+    return {"error_code": "no-forge-run",
             "error": (f"No saved {_policy.PRODUCT} run in {planning_dir}." if planning_dir.exists()
                       else f"{planning_dir} does not exist."),
             "next_action": f"pass the folder that holds the saved run, or {START}"}
@@ -130,7 +143,7 @@ def with_usage(payload: dict[str, Any], planning_dir: Path, *, link: bool = Fals
 
 
 def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any]:
-    """The mutable, state-first, Direct or project status of a planning path, or `no_run`'s answer; the caller rules
+    """The mutable, state-first, Direct or project status of a planning path, or why it has none; the caller rules
     out detached roots. `check_fresh=False` is for callers that show no next action: it skips hashing the source tree
     for a started section's next action, and a project's ledger, which reads every unit's records."""
     mutable_root = _locate(path_text)[2]
@@ -168,7 +181,7 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
     files = {key: value for key, value in files.items() if value}
     has_plan = plan_config.exists() or section_progress["state"] != "no_index"
     if not (has_plan or files or _debugging.record_path(planning_dir).exists()):
-        return {**no_run(planning_dir), "path": str(path)}
+        return {"success": False, "path": str(path), "planning_dir": str(planning_dir), **_no_run(planning_dir)}
     if not has_plan and "project_manifest" in files:
         from . import ledger
 
