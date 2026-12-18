@@ -13,6 +13,7 @@ import pytest
 from attestation_support import (PLAN, STATEMENT, commit, finish, forge as load_forge, git, new_repository,
                                  record_section, run)
 from forge_test_helpers import ROOT
+from test_project_commands import link_to_itself
 
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(24))
 TOKEN = "Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789"
@@ -150,6 +151,13 @@ def test_a_name_readers_refuse_is_never_saved(forge, repo, evidence):
     code, result = exhibit(forge, repo, evidence, "screen\\shot.png", "REQ-001")
     assert code == 1 and result["error_code"] == "invalid-name" and "Rename the file" in result["error"], result
     assert [item["name"] for item in forge.exhibits.load(repo / PLAN)] == ["home.png"]
+
+
+def test_a_file_of_the_same_name_in_the_working_directory_is_never_read(forge, repo, evidence, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    link_to_itself(tmp_path / "home.png")
+    code, result = exhibit(forge, repo, evidence, "home.png", "REQ-001")
+    assert code == 0, result
 
 
 def test_a_mistyped_plan_folder_is_refused_before_anything_is_written(forge, repo, evidence):

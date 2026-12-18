@@ -151,12 +151,41 @@ def resume(args: argparse.Namespace) -> int:
     planning = _storage.absolute_path_no_follow(args.planning_dir)
     try:
         view = run_view(planning)
+        answer = {"success": True, **view, "brief": brief_text(view)} if view else _no_brief(planning)
     except (OSError, ValueError) as exc:
-        return _output.print_json({"success": False, "error_code": "resume-failed", "error": str(exc)}, 1)
-    if view is None:
-        return _output.print_json({"success": False, "error_code": "no-forge-run",
-                                   "error": f"No {_policy.PRODUCT} records in {planning}."}, 1)
-    return _output.print_json({"success": True, **view, "brief": brief_text(view)})
+        answer = {"success": False, "error_code": "resume-failed", "error": str(exc)}
+    return _output.print_json(answer, 0 if answer["success"] else 1)
+
+
+def _no_brief(planning: Path) -> dict[str, Any]:
+    """What `resume` answers where `run_view` finds no brief: for a file in a run, `resume` on the run's folder; else
+    the `status` command, named only once it has read the run. Where `status` cannot, its refusal is the answer."""
+    from . import gates
+
+    answer = {"success": False, "error_code": "no-resume-brief", "error": f"No resume brief for {planning}."}
+    run = _run_folder(planning)
+    if run != planning and run_view(run):
+        hint, command = "Pass its run's folder.", ["resume", "--planning-dir", str(run)]
+    else:
+        hint, command = "Read its run with status.", ["status", "--path", str(run)]
+        gate = gates.run_internal_gate("status", command)
+        if not gate["success"]:
+            return answer | gate["payload"]
+    return answer | {"error": f"{answer['error']} {hint}",
+                     "next_command": _output.shell_command(_command_args.command(*command))}
+
+
+def _run_folder(path: Path) -> Path:
+    """The folder of the run a file lies in, the nearest one, even where its records cannot be read; else the path."""
+    from . import status
+
+    for folder in path.parents if path.is_file() else ():
+        if status.detached(str(folder)):
+            return folder
+        payload = status.status_payload(str(folder), check_fresh=False)
+        if payload.get("error_code") != "no-forge-run":
+            return Path(payload["planning_dir"])
+    return path
 
 
 # Permission allowlist.

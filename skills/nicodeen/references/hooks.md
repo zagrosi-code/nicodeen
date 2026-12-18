@@ -25,8 +25,9 @@ user asks.
 - **Compaction brief.** After compaction, it adds the section, its stage, the next action,
   owned files, open rulings (unproven sections included) and the `status` command, in at most
   4,000 characters (about 1k tokens). `resume --planning-dir "{planning_dir}"` prints the same
-  brief. PostCompact hooks can't add context on either host, so the brief uses
-  `SessionStart(compact)`.
+  brief. For a run without one, such as a plan folder that holds only Markdown or a detached root,
+  `resume` gives the `status` command that reads it, and for a file in a run, the folder to pass.
+  PostCompact hooks can't add context on either host, so the brief uses `SessionStart(compact)`.
 - **Scope line.** Each prompt gets `nicodeen scope: <section> owns <files> (run <planning_dir>).`
   A blocked or disputed section adds that it is unproven until the user rules. The line is
   omitted when no section is active.

@@ -9,6 +9,7 @@ import pytest
 from forge_test_helpers import load_zagrosi_module
 from test_compact_plan import SECTION, make_plan
 from test_compatibility_checks import block, contract
+from test_project_commands import BOUND_BY_PERMISSIONS
 from test_team_git import git
 from test_team_workflows import call, configure, record, repositories, reserve, setup, team, verify
 
@@ -87,6 +88,25 @@ def test_prepared_authoring_helpers_reject_without_mutation(committed_prepared, 
     assert code == 0 and result['planning_dir'] == str(planning), result
 
 
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize('beside', [False, True], ids=['itself', 'beside it'])
+def test_closed_prepared_workspace_is_refused_with_its_cause(committed_prepared, capsys, tmp_path, beside):
+    forge, _, planning, _ = committed_prepared
+    before = inventory(planning)
+    closed = tmp_path / 'closed' if beside else planning
+    closed.mkdir(exist_ok=True)
+    mode = closed.stat().st_mode
+    closed.chmod(0)
+    try:
+        code, result = call(forge, capsys, 'preflight', '--phase', 'implement', '--planning-dir', planning,
+                            '--sections-dir', closed / 'sections')
+    finally:
+        closed.chmod(mode)
+    assert code == 1 and result['error_code'] == 'planning-unreadable', result
+    assert result['error'] == f"Cannot read {closed / 'sections' if beside else planning}: Permission denied."
+    assert inventory(planning) == before
+
+
 @pytest.mark.parametrize('command', ['write-governance-stubs', 'migrate'])
 def test_ordinary_authoring_helpers_remain_available(tmp_path, capsys, command):
     forge = load_zagrosi_module()
@@ -160,11 +180,15 @@ def test_quality_export_preserves_shared_and_private_contracts(prepared, capsys,
     assert source.read_bytes() == before
 
 
-def test_prepared_plan_authoring_is_rejected_without_new_config(prepared, capsys):
-    forge, planning, target, _ = prepared
+@pytest.mark.parametrize('command', [
+    ['plan-setup', '--target-dir', 'repo'],
+    ['project-setup', '--planning-dir', 'ordinary'],
+], ids=['named first', 'named second'])
+def test_prepared_plan_authoring_is_rejected_without_new_config(prepared, capsys, tmp_path, command):
+    forge, planning, _, _ = prepared
     before = inventory(planning)
-    code, result = call(forge, capsys, 'plan-setup', '--file', planning / 'spec.md',
-                        '--target-dir', target, '--flight', 'off')
+    name, option, folder = command
+    code, result = call(forge, capsys, name, option, tmp_path / folder, '--file', planning / 'spec.md', '--flight', 'off')
     assert code == 1 and result['error_code'] == 'team-plan-readonly', result
     assert inventory(planning) == before
 

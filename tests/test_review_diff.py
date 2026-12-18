@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from forge_test_helpers import ROOT, git_out, load_zagrosi_module, run_raw
+from test_project_commands import link_to_itself
 
 
 def test_windows_snapshot_paths_on_every_python_version(monkeypatch):
@@ -79,6 +80,12 @@ def test_impact_reads_reexports_and_flags_untracked_consumer(project):
     result = run_raw("impact", "--target-dir", str(project), "--file", "labels.py", "--symbol", "normalize")
     assert result.returncode == 0, result.stderr
     assert "caller.py" in {row["path"] for row in json.loads(result.stdout)["callers"]}
+
+
+def test_impact_never_reads_a_file_of_the_same_name_in_the_working_directory(project, tmp_path):
+    link_to_itself(tmp_path / "labels.py")
+    result = run_raw("impact", "--target-dir", str(project), "--file", "labels.py", "--symbol", "normalize", cwd=tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_removed_reexports_and_non_code_changes_are_reviewable(project):
