@@ -6,6 +6,7 @@ import inspect
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 
@@ -424,6 +425,14 @@ def test_lock_ignore_file_leaves_other_files_alone(runtime, tmp_path):
     assert not [*(tmp_path / "loose").rglob(".gitignore")]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps no POSIX permission bits")
+def test_a_new_lock_ignore_file_is_readable_by_git_run_as_another_user(runtime, tmp_path):
+    """As over a container's mounted checkout, where Git that cannot read it lists the plan's lock files."""
+    implementation = tmp_path / "plan/implementation"
+    lock(runtime, implementation / ".mutable-state")
+    assert stat.S_IMODE((implementation / ".gitignore").stat().st_mode) == 0o644
+
+
 def test_lock_ignore_file_keeps_a_linked_one(runtime, tmp_path):
     implementation = tmp_path / "plan/implementation"
     implementation.mkdir(parents=True)
@@ -460,7 +469,7 @@ def test_a_failed_ignore_write_never_stops_a_plan_lock(runtime, tmp_path, monkey
     if before:
         ignore.write_bytes(before)
 
-    def disk_full(path, _content):
+    def disk_full(path, _content, **_options):
         raise OSError(errno.ENOSPC, "No space left on device", str(path))
 
     monkeypatch.setattr(runtime.storage, "write_bytes", disk_full)

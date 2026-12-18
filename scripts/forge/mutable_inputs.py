@@ -244,10 +244,10 @@ def filesystem_paths(target_dir: Path) -> list[Path]:
 def _filesystem_paths(target_dir: Path, *, include_directories: bool) -> list[Path]:
     paths = []
     for directory, directories, files in os.walk(target_dir):
-        # A state folder's `guardrails` holds the guard's denial log, which a deny appends to at any time.
-        guarded = os.path.basename(directory) in policy.STATE_DIRS
+        # A state folder's hook folders hold the guard's denial log and the briefs' records, written at any time.
+        in_state_folder = os.path.basename(directory) in policy.STATE_DIRS
         directories[:] = [name for name in directories if name not in _IGNORED_SOURCE_DIRECTORIES
-                          and not (guarded and name == "guardrails")]
+                          and not (in_state_folder and name in policy.HOOK_FOLDERS)]
         paths.extend(Path(directory) / name for name in directories
                      if include_directories or (Path(directory) / name).is_symlink())
         paths.extend(Path(directory) / name for name in files if not name.endswith(BYTECODE_SUFFIXES))
@@ -343,7 +343,7 @@ def written_records(planning_dir: Path, names: list[str]) -> set[Path]:
     records = {planning_dir / name for name in (".zagrosi-project", ".deep-project", "implementation/verification",
                                                "implementation/code_review")}
     records.update(planning_dir / state / name for state in policy.STATE_DIRS
-                   for name in ("scores", "report.html", "guardrails"))
+                   for name in ("scores", "report.html", *policy.HOOK_FOLDERS))
     records.update(planning_dir / "sections" / f"{name}.md" for name in ["index", *names])
     records.update(planning_dir / "implementation" / name for name in (
         "zagrosi_implement_config.json", "deep_implement_config.json", "zagrosi_implement_state.json",

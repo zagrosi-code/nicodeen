@@ -140,51 +140,6 @@ def test_learn_shows_lesson_fields_and_when_to_supply_paths_and_rule_ids():
 
 
 # nicodeen-req: REQ-006
-def test_file_read_hooks_omit_governing_lesson_and_adr(forge_runtime, capsys, tmp_path):
-    from sealed_rule_support import setup_run
-
-    target = tmp_path / "repo"
-    relative = "src/parcel/handoff.py"
-    contents = "def dispatch():\n    pass\n"
-    path = write(target, relative, contents)
-    lesson_id, lesson_title = "manifest-revision", "Track manifest revisions"
-    lesson_statement = "Record the revision before assigning a parcel."
-    write(target, ".nicodeen/lessons.md",
-          f"## {lesson_title}\nid: {lesson_id}\nlevel: MUST\npaths: src/parcel/**\n"
-          "applies_when: assigning parcels\nretire_when: manifests are retired\n\n"
-          f"{lesson_statement}\n")
-    adr_id, adr_title = "ADR-0047", "Parcel handoff policy"
-    adr_statement = "Confirm the seal before transferring custody."
-    write(target, "docs/adr/0047-handoff.md",
-          f"# {adr_title}\n\n## Status\nAccepted\n\n## Decision\n{adr_statement}\n")
-    rule_text = (lesson_id, lesson_title, lesson_statement, adr_id, adr_title, adr_statement)
-
-    command = ["python3", str(ROOT / "scripts/zagrosi_skills.py"), "hooks", "run"]
-    help_text = subprocess.run([*command, "--help"], cwd=target, capture_output=True,
-                               text=True, check=True, timeout=30).stdout
-    choices = re.search(r"(?m)^[ \t]*\{([^{}\n]+)\}", help_text)
-    assert choices, help_text
-    for with_plan in (False, True):
-        plan_args = []
-        if with_plan:
-            plan = make_plan(target, scopes=(relative,))
-            setup_run(forge_runtime, capsys, target, plan)
-            plan_args = ["--planning-dir", str(plan)]
-        for event_name in ("PreToolUse", "PostToolUse"):
-            event = {"session_id": "s", "cwd": str(target), "hook_event_name": event_name,
-                     "tool_name": "Read", "tool_input": {"file_path": str(path)}}
-            if event_name == "PostToolUse":
-                event["tool_response"] = {"type": "text", "file": {"filePath": str(path), "content": contents}}
-            for hook in choices.group(1).split(","):
-                output = subprocess.run([*command, hook.strip(), *plan_args], cwd=target,
-                                        input=json.dumps(event), capture_output=True, text=True, timeout=30).stdout
-                if output.strip():
-                    answer = json.dumps(json.loads(output)).casefold()
-                    for fragment in rule_text:
-                        assert fragment.casefold() not in answer, (hook, event_name, with_plan, fragment)
-
-
-# nicodeen-req: REQ-006
 def test_plan_rule_review_runs_with_an_empty_home_and_no_network_or_child_process(forge_runtime, capsys, tmp_path, monkeypatch):
     home = tmp_path / "empty-home"
     home.mkdir()

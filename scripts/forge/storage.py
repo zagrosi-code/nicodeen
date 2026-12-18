@@ -21,6 +21,66 @@ from . import models as _models
 from . import policy as _policy
 from . import session as _session
 
+JUNCTION = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT; the stat module names it only on Windows.
+
+
+def linked(path: str | os.PathLike[str]) -> bool:
+    """A symbolic link, or a Windows junction; either would send a write outside the named tree."""
+    try:
+        info = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) == JUNCTION
+
+
+def read_no_follow(path: str, limit: int) -> bytes:
+    """A regular file's bytes, refusing a link at the file or its folder; a FIFO never blocks the read."""
+    for part in (path, os.path.dirname(path)):
+        if linked(part):
+            raise ValueError(f"{part} is a symbolic link or junction")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    descriptor = os.open(path, flags)
+    with os.fdopen(descriptor, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise ValueError(f"{path} is not a regular file")
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"{path} is larger than {limit} bytes")
+    return data
+
+
+IGNORE_ALL = b"*\n"
+IGNORES_ALL = (b"*", IGNORE_ALL, b"*\r\n")  # Git reads each as one `*` line.
+
+
+def ignored_folder(state: str, name: str) -> str:
+    """`state/name`, made when missing, holding a `.gitignore` of `*` so Git never lists it; a link or a non-folder at
+    either level, or a `.gitignore` that is a link, not a file of its own or holds anything but that line, is
+    refused."""
+    folder = os.path.join(state, name)
+    for part in (state, folder):
+        if linked(part):
+            raise ValueError(f"{part} is a symbolic link or junction")
+        try:
+            os.mkdir(part)
+        except FileExistsError:
+            pass
+        if linked(part) or not os.path.isdir(part):
+            raise ValueError(f"{part} is not a folder")
+    ignore = os.path.join(folder, ".gitignore")
+    if not os.path.lexists(ignore):  # Renamed into place whole, so another run never reads it empty, and readable
+        write_bytes(Path(ignore), IGNORE_ALL, new_mode=0o644)  # by all, so Git run as another user still reads it.
+    if linked(ignore):
+        raise ValueError(f"{ignore} is a symbolic link or junction")
+    info = os.lstat(ignore)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise ValueError(f"{ignore} is not a regular file or has another hard link")
+    longest = max(map(len, IGNORES_ALL))
+    if info.st_size > longest or read_no_follow(ignore, longest) not in IGNORES_ALL:
+        raise ValueError(f"{ignore} does not hold just the line *; delete it to have it written again")
+    return folder
+
+
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -57,7 +117,8 @@ REPLACE_WAIT_SECONDS = 2.0 if os.name == "nt" else 0.0
 
 
 @contextmanager
-def _atomic_write(path: Path, mode: str, **options):
+def _atomic_write(path: Path, mode: str, *, new_mode: int | None = None, **options):
+    """Publish a file whole. A file that replaces another keeps its mode; a new one gets `new_mode`, else 0600."""
     descriptor, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     temporary = Path(name)
     try:
@@ -67,6 +128,8 @@ def _atomic_write(path: Path, mode: str, **options):
             os.fsync(handle.fileno())
         if path.exists():
             temporary.chmod(path.stat().st_mode & 0o777)
+        elif new_mode is not None:
+            temporary.chmod(new_mode)
         _retry(lambda: os.replace(temporary, path), REPLACE_WAIT_SECONDS,
                lambda exc: isinstance(exc, PermissionError))
     finally:
@@ -81,9 +144,9 @@ def write_json(path: Path, payload: dict[str, Any]) -> None:
         handle.write(content)
 
 
-def write_bytes(path: Path, content: bytes) -> None:
+def write_bytes(path: Path, content: bytes, *, new_mode: int | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with _atomic_write(path, "wb") as handle:
+    with _atomic_write(path, "wb", new_mode=new_mode) as handle:
         handle.write(content)
 
 
@@ -223,7 +286,7 @@ def _ignore_plan_locks(lock_path: Path) -> None:
     try:
         if os.path.lexists(ignore) and (not owns_plan_ignore(ignore) or ignore.read_bytes() == body):
             return  # the user's, or nicodeen's and already current
-        write_bytes(ignore, body)
+        write_bytes(ignore, body, new_mode=0o644)  # Readable by all, so Git run as another user still reads it.
     except OSError as exc:
         print(f"{_policy.PRODUCT}: lock ignore file skipped: {exc}", file=sys.stderr)
 

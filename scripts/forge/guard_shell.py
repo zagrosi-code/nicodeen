@@ -668,6 +668,7 @@ class _Pwsh(_Parser):
         if match := re.compile(r"@\w+").match(text, self.pos):
             self.pos = match.end()
             return Word([("dyn", match.group())])  # Splatting: arguments only running it knows.
+        lead = self.pos if text[self.pos:self.pos + 1] in ("'", '"') else -1
         if text[self.pos:self.pos + 1] in ("–", "—", "―"):
             parts.append(("raw", "-"))  # PowerShell reads an en dash, em dash or bar as a parameter's dash.
             self.pos += 1
@@ -675,6 +676,14 @@ class _Pwsh(_Parser):
             char = text[self.pos]
             if char in self.BREAK:
                 break
+            if 0 <= lead < self.pos:
+                # A word that starts with a quote ends at its closing quote, so `'a'b` is two words. A member access,
+                # static member or index there, as in `'a'.Length`, `'a'::b` or `'a'[0]`, makes an expression whose
+                # value only running it knows.
+                if char not in ".[" and not text.startswith("::", self.pos):
+                    break
+                parts.append(("dyn", ""))
+                lead = -1
             if char == "`":
                 if self.pos + 1 < len(text) and text[self.pos + 1] != "\n":
                     parts.append(("lit", self._escaped()))
@@ -1400,6 +1409,28 @@ _FIND_NON_TESTS = frozenset({"-delete", "-print", "-print0", "-printf", "-ls", "
                              "-xdev", "-mount", "-x", "-follow", "-noleaf", "-ignore_readdir_race",
                              "-noignore_readdir_race", "-warn", "-nowarn", "-daystart", "-not", "-a", "-and", "-o",
                              "-or", "-true"})
+
+
+PATTERN_READERS = {  # A pattern or script comes first unless an option gives it; letters take a value.
+    "grep": ("efmABCdD", {"--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context",
+                          "--devices", "--directories", "--label", "--exclude-dir", "--binary-files", "--include",
+                          "--exclude", "--exclude-from"}),
+    "rg": ("efgtTmABCjMrE", {"--regexp", "--file", "--glob", "--iglob", "--type", "--type-not", "--max-count",
+                             "--after-context", "--before-context", "--context", "--threads", "--max-columns",
+                             "--replace", "--encoding", "--max-depth", "--max-filesize", "--type-add", "--sort",
+                             "--sortr", "--pre", "--pre-glob"}),
+    "sed": ("efl", {"--expression", "--file", "--line-length"}),
+    "awk": ("fvF", {"--file", "--assign", "--field-separator"}),
+    "jq": ("fL", {"--from-file", "--arg", "--argjson", "--indent", "--slurpfile", "--rawfile"}),
+    "yq": ("", set()),
+}
+PATTERN_READERS.update(egrep=PATTERN_READERS["grep"], fgrep=PATTERN_READERS["grep"], ugrep=PATTERN_READERS["grep"],
+                       gawk=PATTERN_READERS["awk"], nawk=PATTERN_READERS["awk"], mawk=PATTERN_READERS["awk"],
+                       ag=("GmABC", set()))
+PATTERN_OPTIONS = frozenset({"-e", "--regexp", "--expression"})
+FILE_OPTIONS = frozenset({"-f", "--file", "--from-file", "--slurpfile", "--rawfile"})
+# The kind and path each file line of an `apply_patch` patch names, read without parsing its hunks.
+PATCH_FILES = re.compile(r"^\*\*\* ((?:Add|Delete|Update) File|Move to):[ \t]*(.+?)\s*$", re.MULTILINE)
 
 
 def option_pairs(args: list[list[Value] | None], *, short: str = "", optional: str = "",

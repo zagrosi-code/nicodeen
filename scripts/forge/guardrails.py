@@ -30,31 +30,22 @@ from typing import Any
 from urllib.parse import unquote
 
 from . import policy as _policy
-from .guard_shell import (GIT_ENVIRONMENT, GLOB_LIMIT, NESTING_LIMIT, GuardError, Shell, ShellReader, Target,
-                          Value, abbreviation, braces, find_parts, option_pairs, wild)
+from .guard_shell import (FILE_OPTIONS, GIT_ENVIRONMENT, GLOB_LIMIT, NESTING_LIMIT, PATCH_FILES, PATTERN_OPTIONS,
+                          PATTERN_READERS, GuardError, Shell, ShellReader, Target, Value, abbreviation, braces,
+                          find_parts, option_pairs, wild)
 
 RULES = ("delete-outside-project", "push-remote", "force-push-default", "secret-read", "binary-commit",
          "guard-tamper")
 ERROR_RULE = "guard-error"
-SELF_TEST_SESSION = f"{_policy.PRODUCT}-self-test"
+SELF_TEST_SESSION = _policy.SELF_TEST_SESSION
 DEADLINE = 20.0  # Seconds, under the 30 s hook timeout install sets: a host timeout lets the call through.
 INPUT_LIMIT = 32 * 1024 * 1024
 CONFIG_LIMIT = 1024 * 1024
 GIT_TIMEOUT = 10.0
 LOGGED_INPUT = 2000
 MAX_BYTES = 5 * 1024 * 1024
-JUNCTION = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT; the stat module names it only on Windows.
 # Paths stay strings here: pathlib picks its flavor from `os.name` per call, and tests patch it to simulate Windows.
 _HELPER = Path(__file__).resolve().parents[1] / "zagrosi_skills.py"
-
-
-def linked(path: str | os.PathLike[str]) -> bool:
-    """A symbolic link, or a Windows junction; either would send a write outside the named tree."""
-    try:
-        info = os.lstat(path)
-    except (FileNotFoundError, NotADirectoryError):
-        return False
-    return stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) == JUNCTION
 
 
 def _runtime(name: str) -> ModuleType:
@@ -95,22 +86,6 @@ def config_path(target_dir: str | os.PathLike[str]) -> str:
     return os.path.join(os.fspath(target_dir), _policy.STATE_DIRS[0], "guardrails.json")
 
 
-def _read_no_follow(path: str, limit: int) -> bytes:
-    """A regular file's bytes, refusing a link at the file or its folder; a FIFO never blocks the read."""
-    for part in (path, os.path.dirname(path)):
-        if linked(part):
-            raise ValueError(f"{part} is a symbolic link or junction")
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
-    descriptor = os.open(path, flags)
-    with os.fdopen(descriptor, "rb") as handle:
-        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-            raise ValueError(f"{path} is not a regular file")
-        data = handle.read(limit + 1)
-    if len(data) > limit:
-        raise ValueError(f"{path} is larger than {limit} bytes")
-    return data
-
-
 def _validated(document: Any) -> dict[str, dict[str, Any]]:
     if not isinstance(document, dict):
         raise ValueError("the file must hold a JSON object")
@@ -144,7 +119,7 @@ def load_config(target_dir: str | os.PathLike[str]) -> Config:
     """`C`, read on every call. An invalid file is ignored whole: every rule stays on, with nothing allowed."""
     path = config_path(target_dir)
     try:
-        raw = _read_no_follow(path, CONFIG_LIMIT)
+        raw = _runtime("storage").read_no_follow(path, CONFIG_LIMIT)
     except FileNotFoundError:
         return Config(path)
     except (OSError, ValueError) as exc:
@@ -202,28 +177,11 @@ def _deny(reason: str) -> dict[str, Any]:
 
 def _append(state: str, line: bytes) -> str:
     """One append to `<state>/guardrails/denials.jsonl`, refusing links on every component below the run or project."""
-    folder = os.path.join(state, "guardrails")
-    path = os.path.join(folder, "denials.jsonl")
-    no_follow = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-    for part in (state, folder):
-        if linked(part):
-            raise ValueError(f"{part} is a symbolic link or junction")
-        try:
-            os.mkdir(part)
-        except FileExistsError:
-            pass
-        if linked(part) or not os.path.isdir(part):
-            raise ValueError(f"{part} is not a folder")
-    try:  # The folder ignores itself, so Git never lists the log.
-        descriptor = os.open(os.path.join(folder, ".gitignore"), os.O_WRONLY | os.O_CREAT | os.O_EXCL | no_follow,
-                             0o644)
-    except FileExistsError:
-        pass
-    else:
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(b"*\n")
-    if linked(path):
+    storage = _runtime("storage")
+    path = os.path.join(storage.ignored_folder(state, "guardrails"), "denials.jsonl")  # Git never lists the log.
+    if storage.linked(path):
         raise ValueError(f"{path} is a symbolic link or junction")
+    no_follow = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | no_follow | getattr(os, "O_NONBLOCK", 0),
                          0o600)
     try:
@@ -1606,25 +1564,7 @@ _SSH_PUBLIC = re.compile(r".*\.pub|known_hosts.*|config|authorized_keys.*", re.I
 _READERS = frozenset({"cat", "tac", "nl", "bat", "batcat", "less", "more", "most", "head", "tail", "strings", "xxd",
                       "hexdump", "od", "vi", "vim", "nvim", "view", "nano", "emacs", "ed", "ex", "base64", "base32",
                       "openssl", "gpg", "7z", "type", "diff", "cmp", "sort", "cut", "uniq", "comm", "paste"})
-_PATTERN_READERS = {  # A pattern or script comes first unless an option gives it; letters take a value.
-    "grep": ("efmABCdD", {"--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context",
-                          "--devices", "--directories", "--label", "--exclude-dir", "--binary-files", "--include",
-                          "--exclude", "--exclude-from"}),
-    "rg": ("efgtTmABCjMrE", {"--regexp", "--file", "--glob", "--iglob", "--type", "--type-not", "--max-count",
-                             "--after-context", "--before-context", "--context", "--threads", "--max-columns",
-                             "--replace", "--encoding", "--max-depth", "--max-filesize", "--type-add", "--sort",
-                             "--sortr", "--pre", "--pre-glob"}),
-    "sed": ("efl", {"--expression", "--file", "--line-length"}),
-    "awk": ("fvF", {"--file", "--assign", "--field-separator"}),
-    "jq": ("fL", {"--from-file", "--arg", "--argjson", "--indent", "--slurpfile", "--rawfile"}),
-    "yq": ("", set()),
-}
-_PATTERN_READERS.update(egrep=_PATTERN_READERS["grep"], fgrep=_PATTERN_READERS["grep"], ugrep=_PATTERN_READERS["grep"],
-                        gawk=_PATTERN_READERS["awk"], nawk=_PATTERN_READERS["awk"], mawk=_PATTERN_READERS["awk"],
-                        ag=("GmABC", set()))
 _SEARCH_GLOBS = frozenset({"-g", "--glob", "--iglob", "--include"})  # rg and grep options that pick files by glob.
-_PATTERN_OPTIONS = frozenset({"-e", "--regexp", "--expression"})
-_FILE_OPTIONS = frozenset({"-f", "--file", "--from-file", "--slurpfile", "--rawfile"})
 _COPIERS = {  # Short and long options that take a value.
     "cp": ("tS", frozenset({"--target-directory", "--suffix", "--sparse", "--no-preserve"})),
     "scp": ("cFiJlPoSDX", frozenset()), "rsync": ("efBTM", _RSYNC_VALUES)}
@@ -1815,13 +1755,13 @@ def _reader_values(context: _Context, shell: Shell) -> Iterator[list[Value] | No
     """The arguments a reading command may read as files."""
     name = shell.program
     windows_alias = shell.dialect == "pwsh" and context.nt  # PowerShell on Windows aliases cat, cp and mv.
-    if name in _PATTERN_READERS:
-        short, long = _PATTERN_READERS[name]
+    if name in PATTERN_READERS:
+        short, long = PATTERN_READERS[name]
         pairs = list(option_pairs(shell.argv, short=short, long=frozenset(long), start=1))
-        given = any(option in _PATTERN_OPTIONS or option in _FILE_OPTIONS for option, _ in pairs)
+        given = any(option in PATTERN_OPTIONS or option in FILE_OPTIONS for option, _ in pairs)
         operands = [values for option, values in pairs if option is None]
         yield from operands[0 if given else 1:]
-        yield from (values for option, values in pairs if option in _FILE_OPTIONS)
+        yield from (values for option, values in pairs if option in FILE_OPTIONS)
     elif name in ("select-string", "sls"):
         named, positional = _pwsh_arguments(context, shell, _SELECT_STRING, _SELECT_STRING_VALUES)
         yield from (values for key in _PWSH_PATHS for values in named.get(key, []))
@@ -2626,8 +2566,8 @@ def _uri_paths(text: str) -> list[str]:
 
 def _search_globs(shell: Shell) -> Iterator[str]:
     """The globs a search command picks files by: rg -g, --glob and --iglob, grep --include."""
-    if shell.program in _PATTERN_READERS:
-        short, long = _PATTERN_READERS[shell.program]
+    if shell.program in PATTERN_READERS:
+        short, long = PATTERN_READERS[shell.program]
         for option, values in option_pairs(shell.argv, short=short, long=frozenset(long), start=1):
             if option in _SEARCH_GLOBS:  # Only a program's value-taking options come with values.
                 yield from (value.text for value in values or [] if value.feed is None)
@@ -3164,7 +3104,8 @@ _PLAIN_VARIABLES = re.compile(r"LC_\w+|LANG|LANGUAGE|TZ|TERM|COLUMNS|LINES|NO_CO
 _READER_PROGRAMS = {"rg": ("--pre",), "bat": ("--pager",), "batcat": ("--pager",), "less": ("+",)}  # Options that do.
 _CLI_FLAGS = ("--pretty", "--full-output")  # The helper's CLI drops them wherever they stand.
 _HOOKS_ACTION = r"\bhooks(?:\W+--(?:pretty|full-output))*\W+{}\b"
-_INSTALL_VALUES = ("--host", "--target-dir", "--planning-dir")  # The hooks install options that take a value.
+# The hooks install options that take a value.
+_INSTALL_VALUES = ("--host", "--target-dir", "--planning-dir", "--brief-session-limit")
 _PATHEXT = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"  # Windows' default.
 
 
@@ -3454,8 +3395,7 @@ def _tool_writes(context: _Context) -> list[tuple[str, tuple[str, Any]]]:
     try:
         operations = _patch(patch)
     except ValueError as exc:  # Codex may read a patch this parser does not: every file it names counts.
-        named = re.findall(r"^\*\*\* (?:(?:Add|Delete|Update) File|Move to):[ \t]*(.+?)\s*$", patch, re.MULTILINE)
-        return [(raw, ("unreadable", f"the patch could not be read: {exc}")) for raw in named]
+        return [(raw, ("unreadable", f"the patch could not be read: {exc}")) for _, raw in PATCH_FILES.findall(patch)]
     writes: list[tuple[str, tuple[str, Any]]] = []
     for kind, raw, moved, hunks in operations:
         if kind == "Add":

@@ -438,7 +438,7 @@ def test_a_stopped_reveal_finishes_on_the_next(forge, capsys, project, monkeypat
     assert seal(forge, capsys, project)[0] == 0
     record(forge, capsys, project)
 
-    def stopped(path, _data):
+    def stopped(path, _data, **_options):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         raise OSError("disk full")
 

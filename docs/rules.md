@@ -183,6 +183,10 @@ model and no network, and the same inputs print the same JSON. Refusals print an
 without a stage. At Finish, the integrity scan's own codes pass through when Git
 cannot read the change.
 
+The opt-in [rule briefs](../skills/nicodeen/references/hooks.md#rule-briefs) run this
+selection for each file the agent reads, and for each file a Codex patch adds or updates,
+and add the rules to the agent's context.
+
 ## Checking verdicts
 
 ```bash
