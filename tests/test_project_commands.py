@@ -3,12 +3,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from forge_test_helpers import (
     ROOT,
     load_zagrosi_module,
     run_cmd,
     run_raw,
     run_text,
+    save_run,
 )
 
 
@@ -263,6 +265,53 @@ def test_status_directs_unfinished_scaffold_to_draft_completion(tmp_path: Path) 
     resumed = run_cmd("plan-setup", "--file", str(spec), "--plugin-root", str(ROOT), "--flight", "off")
     assert resumed["scaffold"] == {"created": [], "unfinished": True}
     assert resumed["resume_label"] == "write_plan"
+
+
+@pytest.mark.parametrize("case", ["repository root", "file in it", "missing path"])
+def test_status_fails_without_a_saved_run(tmp_path: Path, case: str) -> None:
+    readme, missing = tmp_path / "README.md", tmp_path / "docs/gone"
+    readme.write_text("# Labels\n")
+    save_run(tmp_path / "docs")  # A run saved below the root is not the root's.
+    path, error = {"repository root": (tmp_path, f"No nicodeen records in {tmp_path}."),
+                   "file in it": (readme, f"No nicodeen records in {tmp_path}."),
+                   "missing path": (missing, f"{missing} does not exist.")}[case]
+    result = run_raw("status", "--path", str(path))
+    payload = json.loads(result.stdout)
+    assert result.returncode == 1 and payload["success"] is False and payload["error"] == error
+    assert load_zagrosi_module().policy.skill_ref("plan") in payload["next_action"]
+    pretty = run_raw("--pretty", "status", "--path", str(path))
+    assert pretty.returncode == 1 and "Status: FAIL" in pretty.stdout and error in pretty.stdout
+    assert not missing.exists()
+
+
+def test_resume_refuses_a_folder_without_a_run_as_status_does(tmp_path: Path) -> None:
+    for folder in (tmp_path, tmp_path / "gone"):
+        status, resume = (json.loads(run_raw(*command, str(folder)).stdout)
+                          for command in (("status", "--path"), ("resume", "--planning-dir")))
+        assert resume["success"] is False and resume["error_code"] == "no-forge-run"
+        assert resume.items() <= status.items()
+
+
+@pytest.mark.parametrize("record", [".zagrosi-project/session.json", "zagrosi_plan_config.json", "sections/index.md",
+                                    "implementation/zagrosi_implement_state.json"])
+def test_status_reads_a_folder_holding_one_record(tmp_path: Path, record: str) -> None:
+    saved = tmp_path / record
+    saved.parent.mkdir(exist_ok=True)
+    saved.write_text("{}")
+    assert run_cmd("status", "--path", str(tmp_path))["success"] is True
+
+
+def test_project_preflight_checks_status_once_a_session_is_saved(tmp_path: Path) -> None:
+    requirements = tmp_path / "requirements.md"
+    requirements.write_text("# Labels\n\nTrim labels.\n")
+
+    def gates() -> dict[str, bool]:
+        report = run_cmd("preflight", "--phase", "project", "--file", str(requirements))
+        return {gate["name"]: gate["success"] for gate in report["gates"]}
+
+    assert gates() == {"requirements-file": True, "doctor": True}
+    run_cmd("project-setup", "--file", str(requirements))
+    assert gates() == {"requirements-file": True, "doctor": True, "status": True}
 
 
 def test_commands_catalog_outputs_grouped_json_and_pretty_text() -> None:

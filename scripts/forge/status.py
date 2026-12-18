@@ -21,6 +21,8 @@ from . import sections as _sections
 from . import state as _state
 from . import storage as _storage
 
+START = f"start {_policy.skill_ref('project')} or {_policy.skill_ref('plan')}"
+
 
 def detached_status(path: Path, implementation_root: Path) -> int:
     """Locate the next authority check without performing recovery."""
@@ -103,8 +105,16 @@ def _status(args: argparse.Namespace) -> int:
     payload = status_payload(args.path)
     from . import ledger
 
-    return _output.print_json(with_usage(payload, Path(payload["planning_dir"])),
+    return _output.print_json(with_usage(payload, Path(payload["planning_dir"])), 0 if payload["success"] else 1,
                               text=ledger.text if payload.get("mode") == ledger.MODE else None)
+
+
+def no_run(planning_dir: Path) -> dict[str, Any]:
+    """What `status` and `resume` answer where no run is saved, such as a repository root whose plans lie deeper."""
+    return {"success": False, "error_code": "no-forge-run", "planning_dir": str(planning_dir),
+            "error": (f"No {_policy.PRODUCT} records in {planning_dir}." if planning_dir.exists()
+                      else f"{planning_dir} does not exist."),
+            "next_action": f"pass the folder that holds the plan or project, or {START}"}
 
 
 def with_usage(payload: dict[str, Any], planning_dir: Path, *, link: bool = False) -> dict[str, Any]:
@@ -120,9 +130,9 @@ def with_usage(payload: dict[str, Any], planning_dir: Path, *, link: bool = Fals
 
 
 def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any]:
-    """The mutable, state-first, Direct or project status of a planning path; the caller rules out detached roots.
-    `check_fresh=False` is for callers that show no next action: it skips hashing the source tree for a started
-    section's next action, and a project's ledger, which reads every unit's records."""
+    """The mutable, state-first, Direct or project status of a planning path, or `no_run`'s answer; the caller rules
+    out detached roots. `check_fresh=False` is for callers that show no next action: it skips hashing the source tree
+    for a started section's next action, and a project's ledger, which reads every unit's records."""
     mutable_root = _locate(path_text)[2]
     path = _storage.resolve_path(path_text)
     if mutable_root is not None:
@@ -157,6 +167,8 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
     }
     files = {key: value for key, value in files.items() if value}
     has_plan = plan_config.exists() or section_progress["state"] != "no_index"
+    if not (has_plan or files or _debugging.record_path(planning_dir).exists()):
+        return {**no_run(planning_dir), "path": str(path)}
     if not has_plan and "project_manifest" in files:
         from . import ledger
 
@@ -168,7 +180,7 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
     plan_config_payload = _storage.load_json(plan_config) if plan_config.exists() else {}
     if not isinstance(plan_config_payload, dict):
         raise ValueError(f"Planning configuration must be an object: {plan_config}")
-    next_action = f"start {_policy.skill_ref('project')} or {_policy.skill_ref('plan')}"
+    next_action = START
     details: dict[str, Any] = {}
     if has_plan:
         next_action = _artifacts.next_plan_action(plan_artifacts or {}, section_progress, plan_config_payload)

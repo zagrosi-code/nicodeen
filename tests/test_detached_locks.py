@@ -21,10 +21,12 @@ from detached_test_support import (
     write_test_admission_pinner,
 )
 from fault_injection_support import (
+    CHILD_SECONDS,
     await_pause,
     instrument_record_crashpoints,
     instrument_root_lifecycle_points,
     paused_children,
+    start_refused,
 )
 from forge_test_helpers import (
     DETACHED_LOCK_ANCHOR_ENV,
@@ -98,15 +100,10 @@ def test_global_anchor_serializes_concurrent_setup_processes(tmp_path: Path) -> 
                 fcntl.flock(anchor_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         finally:
             os.close(anchor_fd)
-        second = start(
-            arguments,
-            cwd=plugin_root,
-        )
-        time.sleep(0.2)
-        assert second.poll() is None
+        second = start_refused(start, arguments, release, cwd=plugin_root)
         release.write_text("release\n")
-        first_stdout, first_stderr = first.communicate(timeout=10)
-        second_stdout, second_stderr = second.communicate(timeout=10)
+        first_stdout, first_stderr = first.communicate(timeout=CHILD_SECONDS)
+        second_stdout, second_stderr = second.communicate(timeout=CHILD_SECONDS)
     assert first.returncode == 0, first_stderr + first_stdout
     assert second.returncode == 0, second_stderr + second_stdout
     assert json.loads(first_stdout)["planning_tree_sha256"] == json.loads(second_stdout)["planning_tree_sha256"]
@@ -114,7 +111,8 @@ def test_global_anchor_serializes_concurrent_setup_processes(tmp_path: Path) -> 
 
 def test_u_root_flock_hides_candidate_window_from_concurrent_reader(tmp_path: Path) -> None:
     plugin_root = copy_implementation_plugin(tmp_path / "concurrent-candidate")
-    script = instrument_record_crashpoints(plugin_root)
+    instrument_record_crashpoints(plugin_root)
+    script = instrument_root_lifecycle_points(plugin_root)
     fixture = make_detached_record_fixture(tmp_path / "fixture-concurrent", plugin_root=plugin_root)
     ready = tmp_path / "candidate-ready"
     release = tmp_path / "candidate-release"
@@ -133,7 +131,8 @@ def test_u_root_flock_hides_candidate_window_from_concurrent_reader(tmp_path: Pa
             env=environment,
         )
         await_pause(ready, writer)
-        reader = start(
+        reader = start_refused(
+            start,
             [
                 sys.executable,
                 str(script),
@@ -143,13 +142,12 @@ def test_u_root_flock_hides_candidate_window_from_concurrent_reader(tmp_path: Pa
                 "--implementation-root",
                 str(fixture.implementation_root),
             ],
+            release,
             cwd=plugin_root,
         )
-        time.sleep(0.2)
-        assert reader.poll() is None
         release.write_text("release\n")
-        writer_stdout, writer_stderr = writer.communicate(timeout=10)
-        reader_stdout, reader_stderr = reader.communicate(timeout=10)
+        writer_stdout, writer_stderr = writer.communicate(timeout=CHILD_SECONDS)
+        reader_stdout, reader_stderr = reader.communicate(timeout=CHILD_SECONDS)
     assert writer.returncode == 0, writer_stderr + writer_stdout
     assert reader.returncode == 0, reader_stderr + reader_stdout
     assert json.loads(reader_stdout)["completed_sections"] == [fixture.section]
@@ -183,7 +181,7 @@ def test_late_commit_reopens_staged_and_final_pinner_before_journal_removal(tmp_
         final_path.write_bytes(b'{"schema":"mutated-after-validation"}\n')
         release.write_text("release\n")
 
-        writer_stdout, writer_stderr = writer.communicate(timeout=10)
+        writer_stdout, writer_stderr = writer.communicate(timeout=CHILD_SECONDS)
     assert writer.returncode == 1, writer_stderr + writer_stdout
     assert json.loads(writer_stdout)["error_code"] == "section-record-recovery-required"
     assert (transaction_dir / "transaction.json").is_file()
@@ -209,7 +207,7 @@ def test_unreleased_pausepoint_exits_after_its_deadline(tmp_path: Path) -> None:
         env=environment,
         text=True,
         capture_output=True,
-        timeout=60,
+        timeout=CHILD_SECONDS,
     )
     assert ready.exists()
     assert writer.returncode == 124, writer.stderr + writer.stdout
@@ -243,7 +241,8 @@ def test_global_anchor_blocks_replacement_u_contender_until_original_holder_clos
         replacement = fixture.implementation_root
         replacement.rename(displaced)
         replacement.mkdir(mode=0o700)
-        reader = start(
+        reader = start_refused(
+            start,
             [
                 sys.executable,
                 str(script),
@@ -253,16 +252,15 @@ def test_global_anchor_blocks_replacement_u_contender_until_original_holder_clos
                 "--implementation-root",
                 str(replacement),
             ],
+            release,
             cwd=plugin_root,
         )
-        time.sleep(0.2)
-        assert reader.poll() is None
         replacement.rmdir()
         displaced.rename(replacement)
         release.write_text("release\n")
 
-        writer_stdout, writer_stderr = writer.communicate(timeout=10)
-        reader_stdout, reader_stderr = reader.communicate(timeout=10)
+        writer_stdout, writer_stderr = writer.communicate(timeout=CHILD_SECONDS)
+        reader_stdout, reader_stderr = reader.communicate(timeout=CHILD_SECONDS)
     assert writer.returncode == 0, writer_stderr + writer_stdout
     assert reader.returncode == 0, reader_stderr + reader_stdout
     assert json.loads(reader_stdout)["completed_sections"] == [fixture.section]

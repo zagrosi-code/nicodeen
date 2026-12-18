@@ -492,7 +492,8 @@ def test_debug_record_is_cataloged_with_parsable_examples(debug):
 
 
 def test_status_resumes_the_case_and_survives_a_damaged_record(debug):
-    assert "debug" not in debug.status()
+    code, view = debug.run("status", "--path", str(debug.planning))
+    assert code == 1 and "debug" not in view  # Nothing is saved yet.
     investigated(debug)
     view = debug.status()
     assert view["debug"]["state"] == "investigating" and view["debug"]["symptom"]["id"] == "S1"

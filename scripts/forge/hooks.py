@@ -148,14 +148,15 @@ def run(args: argparse.Namespace) -> int:
 
 
 def resume(args: argparse.Namespace) -> int:
+    from . import status
+
     planning = _storage.absolute_path_no_follow(args.planning_dir)
     try:
         view = run_view(planning)
     except (OSError, ValueError) as exc:
         return _output.print_json({"success": False, "error_code": "resume-failed", "error": str(exc)}, 1)
     if view is None:
-        return _output.print_json({"success": False, "error_code": "no-forge-run",
-                                   "error": f"No {_policy.PRODUCT} records in {planning}."}, 1)
+        return _output.print_json(status.no_run(planning), 1)
     return _output.print_json({"success": True, **view, "brief": brief_text(view)})
 
 

@@ -74,8 +74,9 @@ SENSITIVE = {
                        r"|credentials?|tokens?|jwts?|acls?|rbac|permissions?|secrets?|csrf"
                        r"|(?:en|de|b|s)?crypt(?:o|ed|ion|ions|ing|s|ograph\w*)?"
                        r"|sso|saml|mfa|t?otp"),
+    # Not "ledger": one can record evidence or requirements, and code that moves money names amounts or balances too.
     "money": re.compile(r"pay(?:ments?|outs?|ees?|ers?|able|roll)?|billing|bills?|invoices?|pric(?:e|es|ing)"
-                        r"|amounts?|currenc(?:y|ies)|refunds?|charges?|ledgers?|wallets?|balances?|tax(?:es)?"
+                        r"|amounts?|currenc(?:y|ies)|refunds?|charges?|wallets?|balances?|tax(?:es)?"
                         r"|fees?|money|cash|checkout|subscriptions?|stripe|paypal|cents|discounts?|coupons?"
                         r"|salar(?:y|ies)"),
     "migrations": re.compile(r"migrat\w*|alembic|flyway|liquibase|ddl"),

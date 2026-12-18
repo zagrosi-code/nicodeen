@@ -53,15 +53,10 @@ def project_preflight_report(project_input: _models.ProjectInput, args: argparse
             {"path": str(input_file) if input_file else None, "error": error if error else None},
         )
 
-    gates = [
-        input_gate,
-        *_gates.run_internal_gate_batch(
-            [
-                ("doctor", _gates.append_strict(["doctor", "--plugin-root", str(plugin_root)], mode), True),
-                ("status", ["status", "--path", str(planning_dir)], False),
-            ]
-        ),
-    ]
+    jobs = [("doctor", _gates.append_strict(["doctor", "--plugin-root", str(plugin_root)], mode), True)]
+    if any((planning_dir / name).exists() for name in _artifacts.PROJECT_SESSION_FILES):  # Else no run to read yet.
+        jobs.append(("status", ["status", "--path", str(planning_dir)], False))
+    gates = [input_gate, *_gates.run_internal_gate_batch(jobs)]
     return _gates.flight_payload(
         phase="project",
         stage="preflight",
