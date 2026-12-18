@@ -3269,19 +3269,19 @@ def test_install_seeds_only_an_absent_config(forge, guard, repo, capsys, tmp_pat
     assert rules_of(denied(guard, repo, bash("git push origin main", repo))) == ["push-remote"]
     write_bytes = forge.storage.write_bytes
 
-    def full_disk(path: Path, content: bytes) -> None:
+    def full_disk(path: Path, content: bytes, **options: int | None) -> None:
         if path.name == "settings.json":
             raise OSError("disk full")
-        write_bytes(path, content)
+        write_bytes(path, content, **options)
 
     monkeypatch.setattr(forge.storage, "write_bytes", full_disk)
     code, payload = hooks(forge, capsys, *install)
     assert (code, payload["error"]) == (1, "disk full") and not config.exists()
 
-    def config_disk_full(path: Path, content: bytes) -> None:
+    def config_disk_full(path: Path, content: bytes, **options: int | None) -> None:
         if path.name == "guardrails.json":
             raise OSError("disk full")
-        write_bytes(path, content)
+        write_bytes(path, content, **options)
 
     monkeypatch.setattr(forge.storage, "write_bytes", config_disk_full)
     code, payload = hooks(forge, capsys, *install)
