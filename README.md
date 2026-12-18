@@ -146,7 +146,7 @@ stacked PRs and deployment; [`why`](docs/intent-blame.md) traces requirements.
 
 Start at the phase you need:
 
-- `project`: brief → specs (`project-manifest.md`, one `spec.md` each)
+- `project`: brief → specs (`project-manifest.md`, one `spec.md` each), [ledger](docs/project-ledger.md)
 - `plan`: spec → contract (`sections/index.md`, ordered tested sections)
 - `implement`: contract → code, tests, section records, [review map](skills/implement/references/review-map.md), [review packet](docs/review-packet.md)
 - `usertest` (standard and deep): task outcomes and findings

@@ -1,12 +1,18 @@
 # Releases
 
-## 0.9.6 — lessons that grow with the project
+## 0.9.7 — lessons that grow with the project
 
 - The [lessons store](lessons.md) grows past one file: add `*.md` files directly in `.nicodeen/lessons/` (Forge-era `.forge/lessons/`), such as one per area, beside `lessons.md`. Each file keeps the 30-entry and 12,000-byte caps, ids stay unique across the store, and the store has no total cap.
 - `lessons select` loads the lessons a change needs within 12,000 bytes of lesson text per call: every lesson when all fit, otherwise the lessons that apply, MUST and MUST NOT ones first: those scoped to the touched files or sharing their words, ranked as `rules select` ranks rules, then the project-wide lessons of `lessons.md`. Plan research, Implement and Learn call it once at each start instead of reading a lessons file whole, and reviewers get the lessons it returns for the changed files.
 - `rules select` lists every MUST and MUST NOT lesson that matches, as each needs a verdict, and other lessons only while the lessons' text stays within the same 12,000 bytes. Warnings count the lessons it left out and say when the binding ones alone pass the budget.
 - Receipts, user-test exhibits and the rules check's change skip exactly the store's files; any other file in `lessons/`, dot-named ones included, still counts. The `lessons` gate checks every file, names the folder file a problem comes from, warns about a field name written another way, such as `levle:`, with its line, and says where to move entries when a file is full.
 - An existing `lessons.md` needs no migration, and older releases keep reading and gating it; they ignore the folder's files. Learn keeps project-wide lessons there and moves area lessons into the folder.
+
+## 0.9.6 — project ledger
+
+- `status --path` on a project folder lists each `REQ-*` with its owning unit, its state and its evidence receipt, and marks it `stale`, naming the files, once files its evidence hashed change. A unit reads done once its whole-change review and a passing integration run cover every section record. The [project ledger](project-ledger.md) guide explains each state and the order of the next action.
+- `project-reverify` lists a unit's recorded checks, then reruns the approved list and keeps the result beside the unit's receipts, in a folder Git never lists, never in its records: a pass clears `stale`, a failure reads `failing` until a later rerun passes, and a check that could not run or files that moved during the run keep nothing.
+- The nicodeen route and the project skill resume a project from its ledger: failing and stale evidence first, then the unit it names.
 
 ## 0.9.5 — a required check that waits for every job, and clearer hook output
 

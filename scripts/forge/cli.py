@@ -46,14 +46,14 @@ def invoke_command(args: argparse.Namespace) -> int:
 def command_catalog(args: argparse.Namespace) -> int:
     phase = getattr(args, "phase", None)
     commands = []
+    verbose = getattr(args, "verbose", False)
     for item in _policy.COMMAND_CATALOG:
         if phase and item["phase"] != phase and item["phase"] not in {"all", "quality", "utility"}:
             continue
-        commands.append(
-            dict(item)
-            if getattr(args, "verbose", False)
-            else {key: item[key] for key in ("name", "phase", "summary")}
-        )
+        if verbose:
+            commands.append({key: value for key, value in item.items() if key != "verbose_only"})
+        elif not item.get("verbose_only"):
+            commands.append({key: item[key] for key in ("name", "phase", "summary")})
     return _output.print_json({"success": True, "phase_filter": phase, "commands": commands})
 
 
@@ -149,6 +149,16 @@ def add_project_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--planning-dir", required=True)
     add_quality_args(p)
     p.set_defaults(func=invoke_command, handler=('projects', 'lint_project_manifest'))
+
+    p = sub.add_parser("project-reverify", help=command_help("project-reverify"))
+    p.add_argument("--planning-dir", required=True, help="The project directory, which holds project-manifest.md.")
+    p.add_argument("--unit", required=True, help="The unit to re-verify, as the manifest names it.")
+    p.add_argument("--section", action="append", default=[],
+                   help="A recorded section to rerun; repeat for more. Default: the unit's failing sections, and its "
+                        "stale ones that a rerun can settle.")
+    p.add_argument("--timeout", type=float, default=540, help="Seconds before each check stops, from 1 to 86400 (default 540).")
+    p.add_argument("--approve", metavar="SHA256", help="The checks_sha256 of the listing these reruns match.")
+    p.set_defaults(func=invoke_command, handler=('ledger', 'reverify'))
 
 
 def add_plan_commands(sub: argparse._SubParsersAction) -> None:
@@ -693,7 +703,8 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p.set_defaults(func=invoke_command, handler=('state', 'lint_implementation_state'))
 
     p = sub.add_parser("status", help=command_help("status"))
-    p.add_argument("--path", "--planning-dir", dest="path", required=True)
+    p.add_argument("--path", "--planning-dir", dest="path", required=True,
+                   help="A plan's planning directory, or a project's folder holding project-manifest.md for its ledger.")
     p.set_defaults(func=invoke_command, handler=('status', 'status'))
 
     p = sub.add_parser("commands", aliases=["help-commands"], help=command_help("commands"))
