@@ -292,6 +292,9 @@ def test_weak_ranks_below_equal_unproven(forge):
     ("src/views.py", "def signIn(user):", ["auth"]),
     ("src/views.py", "log_in(user)", ["auth"]),
     ("src/fmt.py", "cryptic = 1", []),
+    ("src/evidence_ledger.py", "x = 1", []),
+    ("src/report.py", "rows = ledger.read(path)", []),
+    ("src/ledger.py", "balance += amount", ["money"]),
 ])
 def test_sensitive_tags_use_whole_tokens(forge, path, line, tags):
     assert forge.review_map.sensitive_tags(path, [line]) == tags

@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import argparse
 import json
+import os
 from pathlib import Path
 
+import pytest
 from forge_test_helpers import (
     ROOT,
     load_zagrosi_module,
     run_cmd,
     run_raw,
     run_text,
+    save_run,
 )
 
 
@@ -263,6 +267,66 @@ def test_status_directs_unfinished_scaffold_to_draft_completion(tmp_path: Path) 
     resumed = run_cmd("plan-setup", "--file", str(spec), "--plugin-root", str(ROOT), "--flight", "off")
     assert resumed["scaffold"] == {"created": [], "unfinished": True}
     assert resumed["resume_label"] == "write_plan"
+
+
+@pytest.mark.parametrize("case", ["repository root", "file in it", "loose plan files", "missing path"])
+def test_status_fails_without_a_saved_run(tmp_path: Path, case: str) -> None:
+    readme, loose, missing = tmp_path / "README.md", tmp_path / "loose", tmp_path / "docs/gone"
+    readme.write_text("# Labels\n")
+    save_run(tmp_path / "docs")  # A run saved below the root is not the root's.
+    (loose / "implementation").mkdir(parents=True)
+    for name in ("codex-plan.md", "implementation/nicodeen-progress.json"):
+        (loose / name).write_text("{}")
+    path, error = {"repository root": (tmp_path, f"No saved nicodeen run in {tmp_path}."),
+                   "file in it": (readme, f"No saved nicodeen run in {tmp_path}."),
+                   "loose plan files": (loose, f"No saved nicodeen run in {loose}."),
+                   "missing path": (missing, f"{missing} does not exist.")}[case]
+    result = run_raw("status", "--path", str(path))
+    payload = json.loads(result.stdout)
+    assert result.returncode == 1 and payload["success"] is False and payload["error"] == error
+    assert load_zagrosi_module().policy.skill_ref("plan") in payload["next_action"]
+    pretty = run_raw("--pretty", "status", "--path", str(path))
+    assert pretty.returncode == 1 and "Status: FAIL" in pretty.stdout and error in pretty.stdout
+    assert not missing.exists()
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs POSIX permissions that bind the caller")
+@pytest.mark.parametrize("closed", [".", "plan", "plan/status.json"], ids=["above the run", "its folder", "its record"])
+def test_status_names_the_run_it_cannot_read(tmp_path: Path, capsys, closed: str) -> None:
+    forge, plan = load_zagrosi_module(), tmp_path / "above/plan"
+    plan.mkdir(parents=True)
+    (plan / "status.json").write_text('{"mode": "direct"}')
+    locked = tmp_path / "above" / closed
+    mode = locked.stat().st_mode
+    locked.chmod(0)
+    try:
+        code = forge.status.status(argparse.Namespace(path=str(plan)))
+    finally:
+        locked.chmod(mode)
+    payload = json.loads(capsys.readouterr().out)
+    assert code == 1 and payload["success"] is False and "Permission denied" in payload["error"]
+
+
+@pytest.mark.parametrize("record", [".zagrosi-project/session.json", "zagrosi_plan_config.json", "sections/index.md",
+                                    "implementation/zagrosi_implement_state.json"])
+def test_status_reads_a_folder_holding_one_record(tmp_path: Path, record: str) -> None:
+    saved = tmp_path / record
+    saved.parent.mkdir(exist_ok=True)
+    saved.write_text("{}")
+    assert run_cmd("status", "--path", str(tmp_path))["success"] is True
+
+
+def test_project_preflight_checks_status_once_a_session_is_saved(tmp_path: Path) -> None:
+    requirements = tmp_path / "requirements.md"
+    requirements.write_text("# Labels\n\nTrim labels.\n")
+
+    def gates() -> dict[str, bool]:
+        report = run_cmd("preflight", "--phase", "project", "--file", str(requirements))
+        return {gate["name"]: gate["success"] for gate in report["gates"]}
+
+    assert gates() == {"requirements-file": True, "doctor": True}
+    run_cmd("project-setup", "--file", str(requirements))
+    assert gates() == {"requirements-file": True, "doctor": True, "status": True}
 
 
 def test_commands_catalog_outputs_grouped_json_and_pretty_text() -> None:

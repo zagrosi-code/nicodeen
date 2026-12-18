@@ -19,7 +19,7 @@ from detached_test_support import (
     make_detached_record_fixture,
     planning_tree_snapshot,
 )
-from forge_test_helpers import DETACHED_POSIX_ONLY, ROOT, run_script_raw
+from forge_test_helpers import DETACHED_POSIX_ONLY, ROOT, run_script_raw, save_run
 from runtime_support import load_entrypoint, load_runtime
 
 
@@ -50,7 +50,7 @@ def alias_script(bundle, tmp_path, kind):
 def test_ordinary_cli_accepts_symlink_aliases_and_preserves_lexical_identity(bundle, tmp_path, capsys, kind):
     script = alias_script(bundle, tmp_path, kind)
     entrypoint = load_entrypoint(script)
-    assert entrypoint.main(["status", "--path", str(tmp_path)]) == 0
+    assert entrypoint.main(["status", "--path", str(save_run(tmp_path))]) == 0
     assert json.loads(capsys.readouterr().out)["success"]
     package = entrypoint.load_runtime()
     assert package.CLI_PATH == script.absolute()
@@ -74,7 +74,7 @@ def test_ordinary_cli_accepts_macos_tmp_directory_alias(capsys):
         script = bundle / "scripts/zagrosi_skills.py"
         assert script != script.resolve()
         entrypoint = load_entrypoint(script)
-        assert entrypoint.main(["status", "--path", temporary]) == 0
+        assert entrypoint.main(["status", "--path", str(save_run(Path(temporary)))]) == 0
         assert json.loads(capsys.readouterr().out)["success"]
         assert entrypoint.load_runtime().CLI_PATH == script
 
@@ -144,7 +144,7 @@ def test_lazy_import_executes_verified_snapshot_and_recheck_detects_drift(bundle
     source = bundle / "scripts/forge/status.py"
     source.write_text("raise AssertionError('unverified replacement executed')\n")
     status = importlib.import_module(package.MODULE_NAMES["forge/status.py"])
-    assert status.status(SimpleNamespace(path=str(tmp_path))) == 0
+    assert status.status(SimpleNamespace(path=str(save_run(tmp_path)))) == 0
     assert json.loads(capsys.readouterr().out)["success"]
     with pytest.raises(ImportError, match="Source digest mismatch"):
         package.verify_sources()

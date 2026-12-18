@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import os
 import re
 import subprocess
 import textwrap
@@ -17,10 +18,12 @@ from forge_test_helpers import (
 )
 
 
+# The one bound on every wait for a runtime child: a busy machine can stall one for many seconds.
+CHILD_SECONDS = 60.0
 # A paused runtime child exits on its own when a failed test never releases it.
 PAUSE_UNTIL_RELEASED = (
     '        ready.write_text("ready\\n")\n'
-    '        deadline = time.monotonic() + float(os.environ.get("ZAGROSI_TEST_PAUSE_SECONDS", "60"))\n'
+    f'        deadline = time.monotonic() + float(os.environ.get("ZAGROSI_TEST_PAUSE_SECONDS", "{CHILD_SECONDS}"))\n'
     '        while not release.exists():\n'
     '            if time.monotonic() >= deadline:\n'
     '                os.write(2, b"Test pausepoint was never released\\n")\n'
@@ -51,7 +54,7 @@ def paused_children(release: Path):
 
 
 
-def await_pause(ready: Path, child: subprocess.Popen[str], seconds: float = 60.0) -> None:
+def await_pause(ready: Path, child: subprocess.Popen[str], seconds: float = CHILD_SECONDS) -> None:
     """Wait for a paused child's ready file; a child that exits first fails with its output."""
     deadline = time.monotonic() + seconds
     while not ready.exists():
@@ -60,6 +63,17 @@ def await_pause(ready: Path, child: subprocess.Popen[str], seconds: float = 60.0
             raise AssertionError(f"Child exited {child.returncode} before its pausepoint: {stderr}{stdout}")
         assert time.monotonic() < deadline, f"Child did not reach its pausepoint within {seconds} seconds"
         time.sleep(0.01)
+
+
+def start_refused(start, argv: list[str], release: Path, **options) -> subprocess.Popen[str]:
+    """Start a child of `paused_children` and wait until the held global lock has refused it; it tries again once
+    `release` exists. The runtime needs `instrument_root_lifecycle_points`."""
+    refused = release.with_name("global-lock-refused")
+    child = start(argv, env={**os.environ, "ZAGROSI_TEST_ROOT_PAUSEPOINT": "global-lock-busy",
+                             "ZAGROSI_TEST_ROOT_READY": str(refused), "ZAGROSI_TEST_ROOT_RELEASE": str(release)},
+                  **options)
+    await_pause(refused, child)
+    return child
 
 
 def instrument_runtime_modules(
@@ -307,5 +321,20 @@ def instrument_root_lifecycle_points(plugin_root: Path) -> Path:
             '        _test_root_lifecycle_point("setup-global-acquired")\n'
             '        requested_root = absolute_path_no_follow(args.implementation_root)\n'
         ),
+        '            except BlockingIOError:\n'
+        '                if time.monotonic() >= deadline:\n'
+        '                    raise _models.DetachedImplementationError(\n'
+        '                        "detached-lock-timeout",\n'
+        '                        "Timed out waiting for the fixed global detached lifecycle lock.",\n': (
+            '            except BlockingIOError:\n'
+            '                _test_root_lifecycle_point("global-lock-busy")\n'
+            '                if time.monotonic() >= deadline:\n'
+            '                    raise _models.DetachedImplementationError(\n'
+            '                        "detached-lock-timeout",\n'
+            '                        "Timed out waiting for the fixed global detached lifecycle lock.",\n'
+        ),
+        # The copies prove who gets the lock, not how soon: a stalled holder can keep it past the product's 5 seconds.
+        'DETACHED_LOCK_TIMEOUT_SECONDS = 5.0\n': f'DETACHED_LOCK_TIMEOUT_SECONDS = {CHILD_SECONDS}\n',
     }
-    return instrument_runtime_modules(plugin_root, ("secure_io", "detached_state", "detached_setup"), insertion, replacements)
+    modules = ("secure_io", "detached_state", "detached_setup", "locks", "detached_contract")
+    return instrument_runtime_modules(plugin_root, modules, insertion, replacements)

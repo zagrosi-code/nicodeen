@@ -318,13 +318,15 @@ def run(args: argparse.Namespace) -> int:
 
 
 def _start(args: argparse.Namespace, planning_dir: Path) -> int:
-    from . import team
+    from . import gates, team
 
     request = args.request.strip()
     target = storage.resolve_path(args.target_dir or os.getcwd())
     if existing := state_first._existing_plan(planning_dir):
+        # Loose plan files or a damaged record block Direct too, but give status no run to read.
+        reads = gates.run_internal_gate("status", ["status", "--path", str(planning_dir)])["success"]
         return state_first.failure(planning_dir, "direct-existing-plan", f"{planning_dir} already holds {existing}; "
-                                   "resume with status, or start Direct in a new planning directory.")
+                                   f"{'resume with status, or ' if reads else ''}start Direct in a new planning directory.")
     try:
         inside = _git(target, "rev-parse", "--is-inside-work-tree").strip()
     except (OSError, ValueError, subprocess.SubprocessError) as exc:

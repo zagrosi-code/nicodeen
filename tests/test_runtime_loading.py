@@ -3,6 +3,7 @@ import json
 import sys
 from pathlib import Path, PureWindowsPath
 
+from forge_test_helpers import save_run
 from runtime_support import load_entrypoint, load_runtime
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/zagrosi_skills.py"
@@ -16,7 +17,7 @@ def test_runtime_manifest_keys_and_cli_dispatch_ignore_native_path_separators(tm
     entrypoint = load_entrypoint(SCRIPT)
     monkeypatch.setattr(entrypoint, "Path", WindowsRelativePath)
     assert str(WindowsRelativePath(SCRIPT.parent / "forge/cli.py").relative_to(SCRIPT.parent)) == "forge\\cli.py"
-    assert entrypoint.main(["status", "--path", str(tmp_path)]) == 0
+    assert entrypoint.main(["status", "--path", str(save_run(tmp_path))]) == 0
     assert json.loads(capsys.readouterr().out)["success"]
     assert set(entrypoint.load_runtime().MODULE_NAMES) == set(entrypoint.RUNTIME_MANIFEST)
 
@@ -40,6 +41,7 @@ def test_fixture_patches_cannot_leak_between_runtimes(monkeypatch):
 def test_handoff_name_as_option_value_runs_selected_command(tmp_path, monkeypatch, capsys):
     entrypoint = load_entrypoint(SCRIPT)
     monkeypatch.chdir(tmp_path)
+    save_run(Path("implement-evidence-handoff"))
     assert entrypoint.main(["status", "--path", "implement-evidence-handoff"]) == 0
     assert json.loads(capsys.readouterr().out)["success"]
     # Global options and `--` still select the privileged handoff, so its exact shape still applies.

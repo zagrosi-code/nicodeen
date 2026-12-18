@@ -173,6 +173,13 @@ def hold_lock_for(monkeypatch, storage, seconds: float) -> list[float]:
     return elapsed
 
 
+def save_run(folder: Path) -> Path:
+    """Write the least record `status` reads as a run, for a test that only needs the command to succeed."""
+    folder.mkdir(exist_ok=True)
+    (folder / "zagrosi_plan_config.json").write_text("{}")
+    return folder
+
+
 def write_test_command(planning_dir: Path, declared: str) -> None:
     """Make declared, as a planner types it, the plan's test_command."""
     index = planning_dir / "sections" / "index.md"
