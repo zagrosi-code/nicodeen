@@ -153,10 +153,15 @@ def resume(args: argparse.Namespace) -> int:
     planning = _storage.absolute_path_no_follow(args.planning_dir)
     try:
         view = run_view(planning)
+        if view is None:
+            refusal = status.no_run(planning)
+            # `status` still reads a detached root and a section index nobody has started.
+            if status.detached(str(planning)) or status.status_payload(str(planning))["success"]:
+                refusal.update(error=f"resume has no brief for {planning}.",
+                               next_action=f"read it with {_status_command(planning)}")
+            return _output.print_json(refusal, 1)
     except (OSError, ValueError) as exc:
         return _output.print_json({"success": False, "error_code": "resume-failed", "error": str(exc)}, 1)
-    if view is None:
-        return _output.print_json(status.no_run(planning), 1)
     return _output.print_json({"success": True, **view, "brief": brief_text(view)})
 
 
@@ -293,11 +298,15 @@ def _listed(items: list[str], limit: int) -> str:
     return ", ".join(items[:limit]) + (f", +{len(items) - limit} more" if len(items) > limit else "")
 
 
+def _status_command(planning: Path | str) -> str:
+    return _output.shell_command(_command_args.command("status", "--path", str(planning)))
+
+
 def brief_text(view: dict[str, Any]) -> str:
     section = view["section"] or ("Direct change" if view["mode"] == "direct" else "none active")
     stage = f" (stage {view['stage']})" if view["stage"] else ""
     rulings = [ruling if len(ruling) <= 600 else ruling[:597] + "..." for ruling in view["open_rulings"][:5]]
-    status = _output.shell_command(_command_args.command("status", "--path", view["planning_dir"]))
+    status = _status_command(view["planning_dir"])
     lines = [f"{_policy.PRODUCT} records for {view['planning_dir']} ({view['mode']}):",
              f"- Section: {section}{stage}",
              f"- Next action: {view['next_action']}",

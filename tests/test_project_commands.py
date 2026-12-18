@@ -267,13 +267,17 @@ def test_status_directs_unfinished_scaffold_to_draft_completion(tmp_path: Path) 
     assert resumed["resume_label"] == "write_plan"
 
 
-@pytest.mark.parametrize("case", ["repository root", "file in it", "missing path"])
+@pytest.mark.parametrize("case", ["repository root", "file in it", "loose plan files", "missing path"])
 def test_status_fails_without_a_saved_run(tmp_path: Path, case: str) -> None:
-    readme, missing = tmp_path / "README.md", tmp_path / "docs/gone"
+    readme, loose, missing = tmp_path / "README.md", tmp_path / "loose", tmp_path / "docs/gone"
     readme.write_text("# Labels\n")
     save_run(tmp_path / "docs")  # A run saved below the root is not the root's.
-    path, error = {"repository root": (tmp_path, f"No nicodeen records in {tmp_path}."),
-                   "file in it": (readme, f"No nicodeen records in {tmp_path}."),
+    (loose / "implementation").mkdir(parents=True)
+    for name in ("codex-plan.md", "implementation/nicodeen-progress.json"):
+        (loose / name).write_text("{}")
+    path, error = {"repository root": (tmp_path, f"No saved nicodeen run in {tmp_path}."),
+                   "file in it": (readme, f"No saved nicodeen run in {tmp_path}."),
+                   "loose plan files": (loose, f"No saved nicodeen run in {loose}."),
                    "missing path": (missing, f"{missing} does not exist.")}[case]
     result = run_raw("status", "--path", str(path))
     payload = json.loads(result.stdout)
@@ -290,6 +294,20 @@ def test_resume_refuses_a_folder_without_a_run_as_status_does(tmp_path: Path) ->
                           for command in (("status", "--path"), ("resume", "--planning-dir")))
         assert resume["success"] is False and resume["error_code"] == "no-forge-run"
         assert resume.items() <= status.items()
+
+
+@pytest.mark.parametrize("record", ["sections/index.md", "zagrosi_implement_config.json"],
+                         ids=["plan nobody has started", "detached root"])
+def test_resume_sends_a_run_it_cannot_brief_to_status(tmp_path: Path, record: str) -> None:
+    saved = tmp_path / record
+    saved.parent.mkdir(exist_ok=True)
+    saved.write_text("{}")
+    result, forge = run_raw("resume", "--planning-dir", str(tmp_path)), load_zagrosi_module()
+    status = forge.output.shell_command(forge.command_args.command("status", "--path", str(tmp_path)))
+    assert result.returncode == 1
+    assert json.loads(result.stdout) == {"success": False, "error_code": "no-forge-run", "planning_dir": str(tmp_path),
+                                         "error": f"resume has no brief for {tmp_path}.",
+                                         "next_action": f"read it with {status}"}
 
 
 @pytest.mark.parametrize("record", [".zagrosi-project/session.json", "zagrosi_plan_config.json", "sections/index.md",

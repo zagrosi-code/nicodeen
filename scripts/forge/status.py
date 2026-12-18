@@ -112,9 +112,9 @@ def _status(args: argparse.Namespace) -> int:
 def no_run(planning_dir: Path) -> dict[str, Any]:
     """What `status` and `resume` answer where no run is saved, such as a repository root whose plans lie deeper."""
     return {"success": False, "error_code": "no-forge-run", "planning_dir": str(planning_dir),
-            "error": (f"No {_policy.PRODUCT} records in {planning_dir}." if planning_dir.exists()
+            "error": (f"No saved {_policy.PRODUCT} run in {planning_dir}." if planning_dir.exists()
                       else f"{planning_dir} does not exist."),
-            "next_action": f"pass the folder that holds the plan or project, or {START}"}
+            "next_action": f"pass the folder that holds the saved run, or {START}"}
 
 
 def with_usage(payload: dict[str, Any], planning_dir: Path, *, link: bool = False) -> dict[str, Any]:
