@@ -12,8 +12,9 @@ whose `retire_when` now holds so Finish can retire them.
 
 Whether or not a lessons file exists, run `rules select` with one `--touched`
 per file the change will likely touch and the request's key words. It reads
-lessons, ADRs in `docs/adr/`, `doc/adr/` and `docs/decisions/`, and
-`.actual/rules/*.md` files, and never writes them:
+lessons, ADRs in `docs/adr/`, `doc/adr/` and `docs/decisions/`,
+`.actual/rules/*.md` files and the `.nicodeen/rules/*.md` files project writes,
+and never writes them:
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" rules select --target-dir "{target_dir}" --touched "{path}" --words "{key words}"

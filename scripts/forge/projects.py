@@ -280,6 +280,13 @@ def project_requirement_source(planning_dir: Path, meta: dict[str, Any] | None) 
     return next((path.resolve() for path in candidates if path.exists() and path.is_file()), None)
 
 
+def requirement_source(planning_dir: Path) -> Path | None:
+    """The project's requirements file, as its sessions and its manifest's metadata name it."""
+    manifest = planning_dir / "project-manifest.md"
+    meta = _markdown.parse_forge_meta(_storage.read_text(manifest))[0] if manifest.is_file() else None
+    return project_requirement_source(planning_dir, meta)
+
+
 def compact_project_session(planning_dir: Path) -> bool:
     sessions = _artifacts.project_sessions(planning_dir)
     return bool(sessions and sessions[0][1].get("contract_version") == _policy.PROJECT_CONTRACT_VERSION)

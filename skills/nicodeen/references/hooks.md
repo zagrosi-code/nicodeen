@@ -406,10 +406,10 @@ The guard is best effort. It never gives full protection:
 ## Rule briefs
 
 The opt-in `brief` hook adds the [rules](../../../docs/rules.md) that govern each file the agent
-reads, so lessons and rule files scoped to a path reach the model while it works there, and so does
-an ADR or other unscoped rule when two of its title words, or its only one, are words of the file's
-path, as [selection](../../../docs/rules.md#selecting-rules) matches them. It only adds context: it
-never denies, blocks or changes a tool's output.
+reads, so lessons, rule files and ADRs scoped to a path reach the model while it works there, and so
+does an unscoped rule, such as an ADR without `paths:`, when two of its title words, or its only
+one, are words of the file's path, as [selection](../../../docs/rules.md#selecting-rules) matches
+them. It only adds context: it never denies, blocks or changes a tool's output.
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" hooks install --host <host> --target-dir "{target_dir}" --rule-briefs

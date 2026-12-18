@@ -8,6 +8,7 @@ import os
 import re
 
 from . import actions as _actions
+from . import architecture as _architecture
 from . import artifacts as _artifacts
 from . import flights as _flights
 from . import gates as _gates
@@ -54,7 +55,7 @@ def deep_project_setup(args: argparse.Namespace) -> int:
         sessions = _artifacts.project_sessions(planning_dir)
     except ValueError as exc:
         return _output.print_json({"success": False, "error": str(exc)}, 1)
-    state_path, state = sessions[0] if sessions else (planning_dir / ".zagrosi-project" / "session.json", {})
+    state_path, state = sessions[0] if sessions else (planning_dir / _artifacts.PROJECT_SESSION_FILES[0], {})
     state_dir = state_path.parent
     mode = "resume" if sessions else "new"
 
@@ -66,6 +67,7 @@ def deep_project_setup(args: argparse.Namespace) -> int:
             "depth_mode": args.depth,
             "contract_version": _policy.PROJECT_CONTRACT_VERSION,
             "workflow": "zagrosi-project",
+            _architecture.SESSION_KEY: True,
         }
         _storage.write_json(state_path, state)
 

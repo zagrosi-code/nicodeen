@@ -140,8 +140,7 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
         return _with_debug(direct.status_payload(planning_dir), planning_dir, True)
     if state_first.active(planning_dir):
         return _with_debug(state_first.status_payload(planning_dir), planning_dir, True)
-    project_state = planning_dir / ".zagrosi-project" / "session.json"
-    legacy_project_state = planning_dir / ".deep-project" / "session.json"
+    project_state, legacy_project_state = (planning_dir / name for name in _artifacts.PROJECT_SESSION_FILES)
     if not project_state.exists() and legacy_project_state.exists():
         project_state = legacy_project_state
     plan_config = planning_dir / "zagrosi_plan_config.json"

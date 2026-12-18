@@ -1,10 +1,17 @@
 # Releases
 
-## 0.9.4 — project ledger
+## 0.9.5 — project ledger
 
 - `status --path` on a project folder lists each `REQ-*` with its owning unit, its state and its evidence receipt, and marks it `stale`, naming the files, once files its evidence hashed change. A unit reads done once its whole-change review and a passing integration run cover every section record. The [project ledger](project-ledger.md) guide explains each state and the order of the next action.
 - `project-reverify` lists a unit's recorded checks, then reruns the approved list and keeps the result beside the unit's receipts, in a folder Git never lists, never in its records: a pass clears `stale`, a failure reads `failing` until a later rerun passes, and a check that could not run or files that moved during the run keep nothing.
 - The nicodeen route and the project skill resume a project from its ledger: failing and stale evidence first, then the unit it names.
+
+## 0.9.4 — the architecture a brief settles becomes rules
+
+- Project records each architectural decision a brief settles in `project-architecture.md`, linked to the brief lines that state it, and writes the path-scoped `MUST` or `SHOULD` rules that enforce it in `.nicodeen/rules/`. [Architecture rules](../skills/project/references/architecture-rules.md) describe both files.
+- Project postflight's new `architecture` gate fails when a decision has neither a rule nor a reason why none can enforce it, when a brief link names no brief line, or when a named rule is missing, advisory or unscoped. `--target-dir` names the repository the units build, by default the current folder. Rule sources the gate cannot read outside `.nicodeen/rules/` are listed under `warnings`, as they fail later units' rules gates. Projects set up before this release pass without the record, with a warning.
+- Every later unit's plan review and Finish select these rules as they select any other, so a `MUST` conflict blocks until the user rules on it. Plan, Implement and Learn never edit them.
+- `.nicodeen/rules/*.md` files read as `.actual/rules/*.md` files do, and an ADR whose front matter lists `paths:` governs only those paths. On a shared id, a rule file nicodeen only reads wins.
 
 ## 0.9.3 — rule briefs at read time
 
