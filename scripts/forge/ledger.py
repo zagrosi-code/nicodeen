@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import datetime, timedelta
-import os
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from . import (actions, journeys, markdown, models, mutable_inputs, output, policy, projects, sections, state,
-               state_first, storage, usage, verification)
+from . import (actions, journeys, markdown, models, mutable_inputs, output, projects, sections, state, state_first,
+               storage, usage, verification)
 from .command_args import command
 
 MODE = "project"
@@ -28,10 +27,6 @@ APPROVAL = "reverify-approval-needed"
 RERUN_OUTCOMES = ("passed", "failed", "timed_out")  # The outcomes a kept re-verification record holds.
 TAIL_LINES = 5  # Of each output stream of a check that did not pass, in --pretty.
 SECOND = timedelta(seconds=1)  # How long a time saved in whole seconds may run on.
-# Re-verification records stay out of Git: another unit's snapshot of a shared work tree would read them and stale its
-# receipts. The rule ignores the file that holds it too.
-LEDGER_IGNORE = (f"# Written by {policy.PRODUCT}: re-verification records stay out of commits and out of other units' "
-                 "snapshots.\n*\n").encode()
 
 
 class Unit(NamedTuple):
@@ -144,8 +139,8 @@ def _baselines(records: dict[str, Any], valid: list[str],
 
 
 def _ledger_folder(unit_dir: Path) -> Path:
-    """Where re-verification records go: beside the unit's receipts, which its own snapshots never read, under an
-    ignore file that keeps them from other units' snapshots."""
+    """Where re-verification records go: beside the unit's receipts, which its own snapshots never read, in a folder
+    Git never lists, so other units' snapshots of a shared work tree never read them either."""
     return verification.receipt_path(unit_dir).parent / "ledger"
 
 
@@ -520,13 +515,11 @@ def _observed(unit_dir: Path, runs: list[dict[str, Any]], records: dict[str, Any
 
 
 def _prepare(unit_dir: Path, names: list[str]) -> None:
-    """Before any check runs: the ledger folder's ignore file, unless one stands there, the user's own included, and a
-    copy in history of each record the rerun may replace. Whatever stops either stops the rerun before it starts."""
-    ignore = _ledger_folder(unit_dir) / ".gitignore"
+    """Before any check runs: the ledger folder, which Git never lists, and a copy in history of each record the rerun
+    may replace. Whatever stops either stops the rerun before it starts."""
+    folder = _ledger_folder(unit_dir)
     try:
-        if not os.path.lexists(ignore):
-            verification._check_managed_path(unit_dir, ignore)
-            storage.write_bytes(ignore, LEDGER_IGNORE)
+        storage.ignored_folder(str(folder.parent), folder.name)
         verification._archive_receipts(unit_dir, [reverification_path(unit_dir, name) for name in names])
     except (OSError, ValueError) as exc:
         raise ValueError(f"Re-verification records cannot be kept, so nothing ran: {exc}") from None

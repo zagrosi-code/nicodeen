@@ -215,7 +215,7 @@ RUNTIME_MANIFEST = {
     "forge/integrity.py": "7dd421f775f2336a5774bd6a7a54a89067f5850c1ec310652d26fe7e81fa07db",
     "forge/journeys.py": "62672e06793efae842f4ef3aa91998097f21125f232ade1bf7a6ee179b3f6d26",
     "forge/json_schema.py": "757717230e0640caab7832260b31a5f0f5ccb8f77215aded9eed8437b0f74971",
-    "forge/ledger.py": "c47ff6e02468cba00f2ab0b2d6f3e8a340ef1b43ecabab18233c81a6323d97ab",
+    "forge/ledger.py": "bda73b2059c3790170b0d8c4938536294ef31f000717e465d532167ffa6cdefe",
     "forge/lessons.py": "19acf34c09d1dd021c0884531754ed62e967cab5f8483987cfe75f2bc64bc408",
     "forge/locks.py": "6e397a9f89373971dcac166c0fb71b14f8e736acac26d49ad99903fbcc9c7ff1",
     "forge/markdown.py": "4142cde8376145fe43c3ad8b31fec40706c98bcc68bd65366fcaea4af02d65a9",
