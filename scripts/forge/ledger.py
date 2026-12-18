@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
+import re
 from typing import Any, NamedTuple
 
 from . import (actions, journeys, markdown, models, mutable_inputs, output, projects, sections, state, state_first,
@@ -25,7 +26,8 @@ RECEIPT_FIELDS = ("source", "outcome", "command", "run_id", "completed_at")
 EVIDENCE_ORDER = ("failing", "stale", "invalid", "blocked", "unchecked")
 DONE_ONLY = {"stale", "unchecked"}  # A unit still building or finishing reaches these through its own Finish.
 APPROVAL = "reverify-approval-needed"
-RERUN_OUTCOMES = ("passed", "failed", "timed_out")  # The outcomes a kept re-verification record holds.
+RERUN_OUTCOMES = ("passed", "failed", "timed_out")
+DIGEST = re.compile(r"[0-9a-f]{64}")  # The outcomes a kept re-verification record holds.
 TAIL_LINES = 5  # Of each output stream of a check that did not pass, in --pretty.
 SECOND = timedelta(seconds=1)  # How long a time saved in whole seconds may run on.
 
@@ -176,7 +178,8 @@ def _reverification(unit_dir: Path, name: str, record: dict[str, Any]) -> dict[s
     except ValueError as exc:
         raise ValueError(f"Re-verification record is unreadable: {path}: {exc}") from None
     if not (isinstance(saved, dict) and saved.get("section") == name and saved.get("outcome") in RERUN_OUTCOMES
-            and isinstance(saved.get("code"), dict) and isinstance(saved.get("completed_at"), str)):
+            and isinstance(saved.get("code"), dict) and isinstance(saved.get("completed_at"), str)
+            and isinstance(saved.get("checks"), list) and all(isinstance(check, dict) for check in saved["checks"])):
         raise ValueError(f"Re-verification record is malformed: {path}")
     return saved if saved.get("record_digest") == mutable_inputs.digest(record) else None
 
@@ -227,8 +230,11 @@ def _section(name: str, unit: _Records) -> dict[str, Any]:
             return {**entry, "state": "stale", "reverification": {"error": str(exc)}}
         if rerun is not None:
             entry["reverification"] = {key: rerun[key] for key in ("outcome", "completed_at")}
-            if rerun["outcome"] != "passed":
-                return {**entry, "state": "failing"}  # Until a later rerun passes or the section is recorded again.
+            if rerun["outcome"] != "passed":  # Failing until a later rerun passes or the section is recorded again.
+                failed = [{key: check.get(key) for key in ("command", "outcome", "exit_code")}
+                          for check in rerun["checks"] if check.get("outcome") != "passed"]
+                entry["reverification"].update(checks=failed, record=str(reverification_path(unit.unit_dir, name)))
+                return {**entry, "state": "failing"}
         return {**entry, **_evidence(record, unit.baselines, name in recording["changed_code_sections"], rerun)}
     if name in recording["unproven_sections"]:  # A ruling the user owes outranks the record it stopped.
         status = recording["unproven_sections"][name]["outcome"]
@@ -385,7 +391,7 @@ def _evidence_action(project_dir: Path,
                 continue
             listed = ", ".join(names)
             if wanted == "failing":
-                return _failing(project_dir, split, listed), None
+                return _failing(project_dir, split, listed), row["commands"]["reverify"]
             if wanted == "stale":
                 if rerun := [name for name in names if _rerunnable(unit.sections[name])]:
                     files = sorted({path for name in rerun for path in unit.sections[name].get("stale_files", [])})
@@ -613,9 +619,13 @@ def _approval(args, project_dir: Path, unit: Unit, runs: list[dict[str, Any]], d
     argv = command("project-reverify", "--planning-dir", str(project_dir), "--unit", split,
                    *(part for name in dict.fromkeys(args.section) for part in ("--section", name)),
                    "--timeout", f"{args.timeout:g}", "--approve", digest)
-    error = ("The approved digest does not match these checks: they changed since that listing, or the digest was "
-             "mistyped. Check this listing, then run next_command." if args.approve else
-             "Recorded checks never run unseen: check what these run, then run next_command.")
+    if not args.approve:
+        error = "Recorded checks never run unseen: check what these run, then run next_command."
+    elif not DIGEST.fullmatch(args.approve.lower()):
+        error = "--approve takes a listing's checks_sha256, 64 hex digits: check this listing, then run next_command."
+    else:
+        error = ("The approved digest does not match these checks: they changed since that listing, or the digest was "
+                 "mistyped. Check this listing, then run next_command.")
     reasons = {run["section"]: {key: unit.sections[run["section"]][key] for key in ("state", "stale_files")
                                 if key in unit.sections[run["section"]]} for run in runs}
     return {"success": False, "mode": MODE, "error_code": APPROVAL, "error": error, "unit": split,
@@ -634,9 +644,9 @@ def _rerun_action(project_dir: Path, split: str, reported: list[dict[str, Any]],
     again = output.shell_command(command("project-reverify", "--planning-dir", str(project_dir), "--unit", split))
     if not reported:
         after = f"; next, {ledger['next_action']}" if ledger.get("next_action") else ""
-        return f"nothing to re-verify: {split}'s evidence still matches its records{after}", ledger.get("next_command")
+        return f"nothing to re-verify: no section of {split} is failing or stale{after}", ledger.get("next_command")
     if failed := named("failed", "timed_out"):
-        return _failing(project_dir, split, listed(failed)), None
+        return _failing(project_dir, split, listed(failed)), again
     if changed := named("changed"):
         files = sorted({path for entry in changed for path in entry["changed_files"]})
         moved = f"files changed while the checks ran ({', '.join(files)})" if files else "their records changed"
@@ -671,9 +681,14 @@ def _reverify(args) -> tuple[dict[str, Any], int]:
         unit = _eligible(project, split)
         recorded = [name for name, entry in unit.sections.items() if entry["status"] == "recorded"]
         for name in args.section:
-            if name not in recorded:
-                raise ValueError(f"{name} is not a recorded section of {split}: only valid section records re-verify; "
-                                 f"its recorded sections: {', '.join(recorded) or 'none'}.")
+            if name in recorded:
+                continue
+            entry = unit.sections.get(name)
+            reason = (f"{name} is not a section of {split}" if entry is None else
+                      f"{name}'s record no longer validates: record it again" if entry["status"] == "invalid" else
+                      f"{name} has no section record yet ({entry['state']})")
+            raise ValueError(f"{reason}. Only valid section records re-verify; {split}'s recorded sections: "
+                             f"{', '.join(recorded) or 'none'}.")
         names = list(dict.fromkeys(args.section)) or [name for name, entry in unit.sections.items()
                                                       if _rerunnable(entry)]
         if not names and (unreadable := [name for name, entry in unit.sections.items() if entry["state"] == "stale"]):
@@ -717,8 +732,10 @@ def text(payload: dict[str, Any]) -> list[str]:
     for row in ledger["requirements"]:
         errors = [error for entry in row["sections"]
                   if (error := entry.get("error") or entry.get("reverification", {}).get("error"))]
+        failed = [f"{entry['section']} {_verdict(check)}" for entry in row["sections"]
+                  for check in entry.get("reverification", {}).get("checks", [])]
         detail = (f" · changed: {', '.join(row['stale_files'])}" if row.get("stale_files")
-                  else f" · {'; '.join(errors)}" if errors else "")
+                  else f" · {'; '.join(errors)}" if errors else f" · {'; '.join(failed)}" if failed else "")
         lines.append(f"{row['id']} · {row['unit'] or 'no unit'} · {row['state']}{detail}")
     lines.extend(f"Finding: {item['severity']} {item['code']} · {item['message']}" for item in ledger["findings"])
     return _closing(lines, payload)
@@ -753,7 +770,7 @@ def rerun_text(payload: dict[str, Any]) -> list[str]:
     if approval:
         lines.append(f"Checks digest: {payload['checks_sha256']}")
     if payload.get("error"):
-        lines.append(f"Error: {payload['error']}")
+        lines.append(f"{'Approval' if approval else 'Error'}: {payload['error']}")
     return _closing(lines, payload)
 
 

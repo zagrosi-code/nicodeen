@@ -156,7 +156,7 @@ def add_project_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--section", action="append", default=[],
                    help="A recorded section to rerun; repeat for more. Default: the unit's failing sections, and its "
                         "stale ones that a rerun can settle.")
-    p.add_argument("--timeout", type=float, default=540, help="Seconds before each check stops.")
+    p.add_argument("--timeout", type=float, default=540, help="Seconds before each check stops, from 1 to 86400 (default 540).")
     p.add_argument("--approve", metavar="SHA256", help="The checks_sha256 of the listing these reruns match.")
     p.set_defaults(func=invoke_command, handler=('ledger', 'reverify'))
 
@@ -703,7 +703,8 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p.set_defaults(func=invoke_command, handler=('state', 'lint_implementation_state'))
 
     p = sub.add_parser("status", help=command_help("status"))
-    p.add_argument("--path", "--planning-dir", dest="path", required=True)
+    p.add_argument("--path", "--planning-dir", dest="path", required=True,
+                   help="A plan's planning directory, or a project's folder holding project-manifest.md for its ledger.")
     p.set_defaults(func=invoke_command, handler=('status', 'status'))
 
     p = sub.add_parser("commands", aliases=["help-commands"], help=command_help("commands"))

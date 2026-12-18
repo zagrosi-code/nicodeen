@@ -17,17 +17,17 @@ Without `--pretty`, the JSON has `mode: "project"` and a `ledger` with three lis
 - `summary`: an object counting the requirements in each state.
 - `findings`: the manifest's format and ownership problems.
 
-`next_action` names one step, and `next_command` its helper call when there is one. Status only reads: it hashes the files the units' records name, and writes nothing. A directory with a plan of its own keeps its usual status, which judges that plan as its Finish does: after a later edit it asks for fresh receipts, where the ledger re-verifies.
+`next_action` names one step, and `next_command` its helper call when there is one. Status only reads: it hashes the files the units' records name, and writes nothing. A directory with a plan of its own keeps its usual status, which judges that plan as its Finish does and never reads re-verification: after a later edit it asks for fresh receipts, and a failing rerun does not show there. Use the project's ledger for both.
 
 ## States
 
 A unit is `missing` (no spec yet), `unplanned`, `planning` (a plan, no implementation yet), `building` (from implement setup on), `finishing`, `done`, `untracked` or `unreadable`. A unit is `done` once every section is recorded, the whole-change review's rulings are recorded and cover each deferred section review, and its passing integration run started once the evidence each section record cites was taken, or ran on the very tree that evidence saw. A last section captured with `--integration` shares its run with Finish, so it counts. Until then a unit with every section recorded is `finishing`. An `untracked` unit also gives `finished`: whether its own record holds a captured final suite that passed and started after each of its sections was done, with, for Direct, its review.
 
-Until its unit is building, a requirement reads `unplanned` (for a missing or unplanned unit), `planning`, `untracked` or `unreadable`. After that, a requirement no section names reads `uncovered`. Otherwise it takes the first of these states any of its sections reaches:
+A unit's state says how far its build got; its requirements say whether that evidence still holds, so a `done` unit can hold `stale` or `failing` requirements. Until its unit is building, a requirement reads `unplanned` (for a missing or unplanned unit), `planning`, `untracked` or `unreadable`. After that, a requirement no section names reads `uncovered`. Otherwise it takes the first of these states any of its sections reaches:
 
 | State | Meaning |
 |---|---|
-| `failing` | Its last re-verification failed or timed out. |
+| `failing` | Its last re-verification failed or timed out; `reverification` names each failed check, its exit code and the `record` holding its output. |
 | `invalid` | Its record no longer validates, for example after a contract change. Record the section again. |
 | `blocked` | A section ended blocked or disputed and waits for the user's ruling. |
 | `pending` | Completion checks must be retried. |
@@ -57,7 +57,7 @@ A path that cannot be read, such as one that became a named pipe, reads `stale` 
 `next_action` takes the first of these:
 
 1. Repair the project manifest when a finding blocks it.
-2. Find why a failing re-verification failed, with the [debug skill](../skills/debug/SKILL.md) in the unit's folder, whose plan holds the requirement.
+2. Find why a failing re-verification failed, with the [debug skill](../skills/debug/SKILL.md) in the unit's folder, whose plan holds the requirement; once it is fixed, `next_command` lists the unit's checks again.
 3. Re-verify a `done` unit whose evidence changed, or repair evidence no rerun can settle. A unit still building or finishing reaches changed evidence through its own Finish.
 4. Record again a section whose record no longer validates.
 5. Ask the user to rule on a blocked or disputed section.
@@ -69,13 +69,13 @@ When none applies, the project is complete. Direct and state-first units count o
 
 ## Re-verify a unit
 
-`project-reverify` reruns the recorded checks of a unit's failing sections and of the stale ones a rerun can settle, or of the recorded sections you name with `--section`. The checks are the captured command of each section's completion receipt and each acceptance journey it recorded.
+`project-reverify` reruns the recorded checks of a unit's failing sections and of the stale ones a rerun can settle, or of the recorded sections you name with `--section`. The checks are the captured command each section's completion record saved from its receipt, and each acceptance journey it recorded. The record, in the unit's implementation state, is what counts: editing the receipt file afterwards changes neither the rerun nor the ledger.
 
 ```bash
 python3 scripts/zagrosi_skills.py project-reverify --planning-dir planning/shop --unit 01-auth
 ```
 
-Records are editable files, so recorded commands never run unseen: the first call runs nothing. It lists every section's checks in full, why each section reruns (`reasons`: its state and changed files) and their digest, and returns `next_command`, the same call with `--approve` and that digest. The listing exits 1 with `error_code: "reverify-approval-needed"`, as other approval-gated helpers do; a digest that no longer matches gets a new listing that says so. Check that each is a test command the unit's plan or journeys name, then run `next_command`. A changed record or a new stale section needs a new approval; `--timeout` is not part of the digest. Give that call a host timeout above `--timeout` times its checks, or run it in the background: a call the host stops keeps no record.
+Records are editable files, so recorded commands never run unseen: the first call runs nothing. It lists every section's checks in full, why each section reruns (`reasons`: its state and changed files) and their digest, and returns `next_command`, the same call with `--approve` and that digest. The listing exits 1 with `error_code: "reverify-approval-needed"`, as other approval-gated helpers do; a digest that no longer matches gets a new listing that says so. Check that each is a test command the unit's plan or journeys name, then run `next_command`. A changed record or a new stale section needs a new approval; `--timeout` is not part of the digest. The digest binds what runs, not why: the same checks keep the same digest, so read `reasons` on each listing. Give that call a host timeout above `--timeout` times its checks, or run it in the background: a call the host stops keeps no record.
 
 Approved, it runs each distinct command once in the unit's target directory under the unit's verification lock, `--timeout` seconds each (540 by default). It hashes each section's evidence before and after:
 
