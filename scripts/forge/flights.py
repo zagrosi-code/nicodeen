@@ -8,6 +8,7 @@ from typing import Any
 import argparse
 import os
 
+from . import architecture as _architecture
 from . import artifacts as _artifacts
 from . import gates as _gates
 from . import markdown as _markdown
@@ -89,7 +90,11 @@ def project_postflight_report(planning_dir: Path, args: argparse.Namespace) -> d
         ]
     )
     gates = _gates.run_internal_gate_batch(jobs)
-    return _gates.flight_payload(phase="project", stage="postflight", mode=mode, gates=gates, extras={"planning_dir": str(planning_dir)})
+    target_dir = _storage.resolve_path(getattr(args, "target_dir", None) or ".")
+    architecture, warnings = _architecture.gate(planning_dir, target_dir)
+    gates.append(architecture)
+    extras = {"planning_dir": str(planning_dir), **({"warnings": warnings} if warnings else {})}
+    return _gates.flight_payload(phase="project", stage="postflight", mode=mode, gates=gates, extras=extras)
 
 
 def plan_preflight_report(spec_file: Path, args: argparse.Namespace) -> dict[str, Any]:

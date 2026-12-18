@@ -1,5 +1,12 @@
 # Releases
 
+## 0.9.4 — the architecture a brief settles becomes rules
+
+- Project records each architectural decision a brief settles in `project-architecture.md`, linked to the brief lines that state it, and writes the path-scoped `MUST` or `SHOULD` rules that enforce it in `.nicodeen/rules/`. [Architecture rules](../skills/project/references/architecture-rules.md) describe both files.
+- Project postflight's new `architecture` gate fails when a decision has neither a rule nor a reason why none can enforce it, when a brief link names no brief line, or when a named rule is missing, advisory or unscoped. `--target-dir` names the repository the units build, by default the current folder. Rule sources the gate cannot read outside `.nicodeen/rules/` are listed under `warnings`, as they fail later units' rules gates. Projects set up before this release pass without the record, with a warning.
+- Every later unit's plan review and Finish select these rules as they select any other, so a `MUST` conflict blocks until the user rules on it. Plan, Implement and Learn never edit them.
+- `.nicodeen/rules/*.md` files read as `.actual/rules/*.md` files do, and an ADR whose front matter lists `paths:` governs only those paths. On a shared id, a rule file nicodeen only reads wins.
+
 ## 0.9.2 — review packets for plans kept outside the repository
 
 - `review-packet` builds for a compact plan whose folder lies outside the target, such as one folder holding the plans of several repositories, where it refused `external-plan-file`. The packet stays in that plan folder, names the repository and commit it was built at, and promises no attestation statement or delivery certificate. A brief, section or link that leaves that folder is refused. [Plans kept outside the target](review-packet.md#plans-kept-outside-the-target) gives the rules.
