@@ -1,5 +1,13 @@
 # Releases
 
+## 0.9.4 — lessons that grow with the project
+
+- The [lessons store](lessons.md) grows past one file: add `*.md` files directly in `.nicodeen/lessons/` (Forge-era `.forge/lessons/`), such as one per area, beside `lessons.md`. Each file keeps the 30-entry and 12,000-byte caps, ids stay unique across the store, and the store has no total cap.
+- `lessons select` loads the lessons a change needs within 12,000 bytes of lesson text per call: every lesson when all fit, otherwise those scoped to the touched files or sharing their words, ranked as `rules select` ranks rules, then the project-wide lessons of `lessons.md`, MUST and MUST NOT ones first. Plan research, Implement and Learn call it once at each start instead of reading a lessons file whole, and reviewers get what it returned.
+- `rules select` keeps every MUST and MUST NOT lesson and other lessons within the same 12,000 bytes, and warns how many it left out, so plan review and Finish never load a whole store either.
+- Receipts, user-test exhibits and the rules check's change skip exactly the store's files; any other file in `lessons/` still counts. The `lessons` gate checks every file, names the folder file a problem comes from, and says where to move entries when a file is full.
+- An existing `lessons.md` needs no migration, and older releases keep reading and gating it; they ignore the folder's files. Learn keeps project-wide lessons there and moves area lessons into the folder.
+
 ## 0.9.2 — review packets for plans kept outside the repository
 
 - `review-packet` builds for a compact plan whose folder lies outside the target, such as one folder holding the plans of several repositories, where it refused `external-plan-file`. The packet stays in that plan folder, names the repository and commit it was built at, and promises no attestation statement or delivery certificate. A brief, section or link that leaves that folder is refused. [Plans kept outside the target](review-packet.md#plans-kept-outside-the-target) gives the rules.

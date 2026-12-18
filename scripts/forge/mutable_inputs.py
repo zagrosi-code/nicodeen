@@ -407,8 +407,6 @@ def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | N
     contracts["artifacts"] = authoritative
     contracts["planning_config"] = artifacts.planning_config(planning_dir)
     excluded = planning_records(planning_dir, names)
-    # Finish's learning step may add lessons after the integration capture.
-    excluded.update(target_dir / name for name in lessons.PATHS)
     paths = source_paths(target_dir)
     for name in sorted(owned):
         relative = Path(name)
@@ -431,7 +429,8 @@ def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | N
     containers = {planning_dir / "implementation", *(planning_dir / state for state in policy.STATE_DIRS)}
     observed = [path.relative_to(target_dir).as_posix() for path in paths
                 if path not in containers and not covered(path, excluded)]
-    observed = [name for name in observed if not is_statement(name)]
+    # Finish's learning step may add lessons after the integration capture; other files beside them still count.
+    observed = [name for name in observed if not is_statement(name) and not lessons.is_lesson_path(name)]
     identities = source_identities(target_dir, paths, observed)
     return {"version": 1, "planning_dir": str(planning_dir), "target_dir": str(target_dir),
             "section": section, "contract_digest": digest(contracts), "source_digest": digest(identities),

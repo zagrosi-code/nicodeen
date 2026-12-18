@@ -19,8 +19,8 @@ second CLI sign-in and reads the repository itself. Use nicodeen's read-only
 `nicodeen:reviewer` agent when the host lists it, as Claude Code does;
 otherwise give a fresh subagent `{plugin_root}/agents/reviewer.md` as its
 instructions, read-only where the host allows. Pass the original request, the
-section or plan contract, or cleanup scope, the changed files with their diff, and the
-checks run with their results. It returns findings with `path:line`, a `Quote:`
+section or plan contract, or cleanup scope, the changed files with their diff, the
+lessons your `lessons select` call returned, and the checks run with their results. It returns findings with `path:line`, a `Quote:`
 of the cited code or a `Receipt:` of a saved run, and a distinguishing check.
 Without subagent support, use a packet reviewer for the active model's provider
 when one is configured. OpenCode's `provider/model` names belong to the workflow

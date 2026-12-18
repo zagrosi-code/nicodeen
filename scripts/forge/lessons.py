@@ -1,12 +1,15 @@
-"""Check the learning loop's lessons file: `.nicodeen/lessons.md` in the target, or a Forge-era `.forge/lessons.md`.
+"""Check the learning loop's lessons store: `.nicodeen/lessons.md` in the target, or a Forge-era `.forge/lessons.md`,
+and each `*.md` file directly in that state folder's `lessons/` folder.
 
-An entry may open with `id:`, `level:`, `paths:` and `superseded_by:` lines that make it a rule; one without
-`level` stays advisory."""
+Each file keeps its caps and the store grows by adding files. An entry may open with `id:`, `level:`, `paths:` and
+`superseded_by:` lines that make it a rule; one without `level` stays advisory."""
 
 from __future__ import annotations
 
 import codecs
+import os
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -14,11 +17,14 @@ from . import markdown as _markdown
 from . import policy as _policy
 from . import rule_sources as _rule_sources
 
-# DEC-003: a Forge-era target keeps its lessons in `.forge`; receipts ignore either file.
+# DEC-003: a Forge-era target keeps its lessons in `.forge`; receipts ignore the store's files.
 PATHS = tuple(f"{state}/lessons.md" for state in _policy.STATE_DIRS)
-# Plan research reads the file each run, so it stays small: retire or merge entries before adding.
+FOLDERS = tuple(f"{state}/lessons" for state in _policy.STATE_DIRS)
+# Each file stays small enough to read and edit whole: retire, merge or move entries before adding to a full one.
 MAX_ENTRIES = 30
 MAX_BYTES = 12_000
+# DEC-002: the most `lessons select` loads at once, what one full file holds.
+BUDGET = MAX_BYTES
 FIELDS = ("applies_when", "retire_when")
 # Rule fields count only in the `name: value` lines directly under the title, so prose further down never parses
 # as one.
@@ -26,26 +32,96 @@ RULE_FIELDS = ("id", "level", "paths", "superseded_by")
 FIELD_LINE = re.compile(r"([a-z_]+):(.*)")
 # A rule field written another way never counts, so it warns.
 LOOSE_FIELD = re.compile(r"[ \t]*([A-Za-z_]+)[ \t]*:")
+WHEN = re.compile(r"applies_when:[ \t]*(\S.*)")
+FULL = ("Move whole entries from each file over a cap into another .md file directly in {folder}/, such as one named "
+        "for the area their paths cover, and retire entries whose retire_when holds; the store has no total cap.")
 
 
-def _read(target_dir: Path) -> tuple[dict[str, Any], str | None] | None:
-    """The report so far with the file's text, or with None when the text cannot be used, its last problem saying
-    why; None without the file."""
-    found = [name for name in PATHS if (target_dir / name).is_file()]
-    if not found:
-        return None
-    name, path = found[0], target_dir / found[0]
-    report: dict[str, Any] = {"path": name, "entries": 0, "bytes": 0}
-    # Plan research reads one file, so a second would hide its entries.
-    if len(found) > 1:
-        return {**report, "problems": [f"{found[1]} and {name} both exist; merge them into {name}."]}, None
-    # A link, as the file or as the folder holding it, could read outside the target.
-    if path.is_symlink() or path.parent.is_symlink():
-        return {**report, "problems": [f"{name} is reached through a symbolic link."]}, None
+def is_lesson_path(relative: str) -> bool:
+    """Whether a target-relative POSIX path names a file the store reads: a `lessons.md`, or a `*.md` file directly
+    in a `lessons/` folder, of either state folder. The store lists its files by this test, so receipts skip exactly
+    what it reads."""
+    folder, _, name = relative.rpartition("/")
+    return relative in PATHS or (folder in FOLDERS and name.lower().endswith(".md"))
+
+
+@dataclass
+class _File:
+    """One file of the store: its path, its size as the cap counts it, why it fails, its text (None when it cannot
+    be used, its last problem saying why), its entries and its own warnings."""
+    path: str
+    size: int
+    problems: list[str]
+    text: str | None
+    entries: list[dict[str, Any]]
+    warnings: list[str]
+
+
+@dataclass
+class _Store:
+    """What reports name (`lessons.md`, else the folder), the state folder's `lessons/`, each file in reading order,
+    what could not be read with the problem saying why, and warnings about the folder."""
+    name: str
+    folder: str
+    files: list[_File]
+    unread: list[tuple[str, str]]
+    warnings: list[str]
+
+
+def _kept(path: Path, folder: bool) -> bool:
+    """Whether a state folder keeps this part of the store. A linked folder counts without being followed, so
+    reading it reports the link, and so does a path that cannot be checked, so reading it reports why."""
     try:
+        return (path.is_symlink() or path.is_dir()) if folder else path.is_file()
+    except OSError:
+        return True
+
+
+def _held(target_dir: Path) -> list[tuple[str, str, list[str]]]:
+    """Each state folder keeping `lessons.md` or `lessons/`, with its `lessons/` folder and what it keeps of the
+    two."""
+    found = []
+    for state, file, folder in zip(_policy.STATE_DIRS, PATHS, FOLDERS):
+        if items := [name for name, kind in ((file, False), (folder, True)) if _kept(target_dir / name, kind)]:
+            found.append((state, folder, items))
+    return found
+
+
+def _listed(target_dir: Path, folder: str) -> tuple[list[str], list[tuple[str, str]], list[str]]:
+    """The store's files in the folder by name, links included so each is refused on its own; the folder itself when
+    it cannot be read, with why; and a warning for each subfolder, whose files are never read. Nothing in the folder
+    is followed."""
+    try:
+        if _rule_sources._linked(target_dir, folder):
+            return [], [(folder, f"{folder} is reached through a symbolic link.")], []
+        with os.scandir(target_dir / folder) as listing:
+            children = sorted((f"{folder}/{entry.name}", entry.is_dir(follow_symlinks=False)) for entry in listing)
+    except OSError as error:
+        return [], [(folder, f"{folder} cannot be read: {error.strerror or error}.")], []
+    return ([relative for relative, subfolder in children if not subfolder and is_lesson_path(relative)], [],
+            [f"{relative} is a folder inside {folder}, so its lessons are not read; move its files directly into "
+             f"{folder}." for relative, subfolder in children if subfolder])
+
+
+def _read(target_dir: Path, name: str, most: int | None = None) -> _File:
+    """One file of the store, never read when it is over `most` bytes on disk."""
+    def refused(problem: str) -> _File:
+        return _File(name, 0, [problem], None, [], [])
+
+    path = target_dir / name
+    try:
+        # A link, as the file or as a folder holding it, could read outside the target.
+        if _rule_sources._linked(target_dir, name):
+            return refused(f"{name} is reached through a symbolic link.")
+        # A pipe or device could block the read or never end it.
+        if not path.is_file():
+            return refused(f"{name} is not a regular file.")
+        # As with other rule sources, rules skip a file this large without reading it.
+        if most is not None and (size := path.stat().st_size) > most:
+            return _File(name, size, [f"it is over {most // 1024} KiB."], None, [], [])
         data = path.read_bytes()
     except OSError as error:
-        return {**report, "problems": [f"{name} cannot be read: {error.strerror or error}."]}, None
+        return refused(f"{name} cannot be read: {error.strerror or error}.")
     # Count the bytes every checkout shares: no byte order mark, LF line endings.
     data = data.removeprefix(codecs.BOM_UTF8).replace(b"\r\n", b"\n")
     problems = []
@@ -56,7 +132,30 @@ def _read(target_dir: Path) -> tuple[dict[str, Any], str | None] | None:
     except UnicodeDecodeError:
         text = None
         problems.append(f"{name} is not UTF-8 text.")
-    return {**report, "bytes": len(data), "problems": problems}, text
+    return _File(name, len(data), problems, text, [], [])
+
+
+def _store(target_dir: Path, most: int | None = None) -> _Store | None:
+    """Every file of the store not over `most` bytes, read and parsed with entry ids unique across it; None when no
+    state folder keeps `lessons.md` or `lessons/`."""
+    held = _held(target_dir)
+    if not held:
+        return None
+    (state, folder, items), *others = held
+    name = items[0]
+    if others:
+        # Only one state folder's lessons are read, so the other's would be hidden.
+        other_state, _, (other, *_) = others[0]
+        problem = (f"{other} and {name} both exist; merge them into {name}." if other in PATHS and name in PATHS
+                   else f"{other} and {name} both exist; move the lessons in {other_state} into {state}.")
+        return _Store(name, folder, [], [(name, problem)], [])
+    names, unread, warnings = _listed(target_dir, folder) if folder in items else ([], [], [])
+    files = [_read(target_dir, file, most) for file in ([name] if name in PATHS else []) + names]
+    owners: dict[str, tuple[str, str]] = {}
+    for file in files:
+        if file.text is not None:
+            file.entries, file.warnings = _entries(file.text, file.path, owners)
+    return _Store(name, folder, files, unread, warnings)
 
 
 def _fields(title: str, lines: list[str], title_line: int) -> tuple[dict[str, str], list[str], list[str]]:
@@ -106,14 +205,15 @@ def _patterns(fields: dict[str, str]) -> list[str]:
     return [item.strip() for item in fields["paths"].split(",")] if fields.get("paths") else []
 
 
-def _entries(text: str, name: str) -> tuple[list[dict[str, Any]], list[str]]:
+def _entries(text: str, name: str, owners: dict[str, tuple[str, str]]) -> tuple[list[dict[str, Any]], list[str]]:
     """Each entry under a `##` heading: its title, title line, text, rule fields, problems, the defects among them
-    and warnings; and the file's own warnings.
+    and warnings; and the file's own warnings. `owners` maps each id the store has read to its lesson and file.
 
     HTML comments and fenced or indented code never start an entry or give one a field; an entry's text keeps its
-    code examples and leaves out comments, which hold disabled text."""
+    code examples and leaves out comments, which hold disabled text. What is said about an entry of a folder file
+    starts with that file's name."""
     entries: list[dict[str, Any]] = []
-    owners: dict[str, str] = {}
+    prefix = "" if name in PATHS else f"{name}: "
     shown = [line.rstrip() for line in _markdown.LINE_ENDING.split(_markdown.visible_markdown(text))]
     visible, warnings = _rule_sources.visible_lines(name, text)
     headings = [(index, heading[1]) for index, line in enumerate(visible)
@@ -122,56 +222,89 @@ def _entries(text: str, name: str) -> tuple[list[dict[str, Any]], list[str]]:
         rest = visible[start + 1:end]
         fields, defects, notes = _fields(title, rest, start + 1)
         if (identifier := fields.get("id")) and identifier in owners:
-            defects.append(f"Lesson '{title}' repeats the id {identifier!r} of lesson '{owners[identifier]}'.")
+            owner, source = owners[identifier]
+            defects.append(f"Lesson '{title}' repeats the id {identifier!r} of lesson '{owner}'"
+                           f"{'' if source == name else f' in {source}'}.")
         elif identifier:
-            owners[identifier] = title
-        missing = [f"Lesson '{title}' lacks {field}." for field in FIELDS
-                   if not any(re.match(rf"{field}:[ \t]*\S", line) for line in rest)]
+            owners[identifier] = (title, name)
+        lacks = [field for field in FIELDS if not any(re.match(rf"{field}:[ \t]*\S", line) for line in rest)]
+        missing = [f"Lesson '{title}' lacks {field}." for field in lacks]
+        when = next((match[1].strip() for line in rest if (match := WHEN.match(line))), "")
         entries.append({"title": title, "line": start + 1, "text": "\n".join([title, *shown[start + 1:end]]).strip(),
-                        "fields": fields, "problems": missing + defects, "defects": defects, "warnings": notes})
+                        "fields": fields, "when": when, "lacks": lacks,
+                        "problems": [prefix + problem for problem in missing + defects],
+                        "defects": defects, "warnings": [prefix + note for note in notes]})
     return entries, warnings
 
 
 def check(target_dir: Path) -> dict[str, Any] | None:
-    """Report each entry's problems and each exceeded cap; None when the target keeps no lessons file."""
-    read = _read(target_dir)
-    if read is None:
+    """Report each file's and entry's problems and each exceeded cap; None when the target keeps no lessons file or
+    folder. A store of `lessons.md` alone gives the report it always has; one with folder files adds `files`."""
+    store = _store(target_dir)
+    if store is None:
         return None
-    report, text = read
-    if text is None:
-        return {**report, "success": False}
-    entries, warnings = _entries(text, report["path"])
-    problems = report["problems"]
-    if len(entries) > MAX_ENTRIES:
-        problems.append(f"{report['path']} has {len(entries)} entries; the cap is {MAX_ENTRIES}. "
-                        "Retire or merge entries.")
-    warnings += [warning for entry in entries for warning in entry["warnings"]]
-    problems.extend(problem for entry in entries for problem in entry["problems"])
-    return {**report, "entries": len(entries), "problems": problems, "success": not problems,
-            **({"warnings": warnings} if warnings else {})}
+    problems = [problem for _, problem in store.unread]
+    warnings: list[str] = []
+    listed, full = [], False
+    for file in store.files:
+        problems.extend(file.problems)
+        if len(file.entries) > MAX_ENTRIES:
+            problems.append(f"{file.path} has {len(file.entries)} entries; the cap is {MAX_ENTRIES}. "
+                            "Retire or merge entries.")
+        full = full or len(file.entries) > MAX_ENTRIES or file.size > MAX_BYTES
+        warnings += [*file.warnings, *(warning for entry in file.entries for warning in entry["warnings"])]
+        problems.extend(problem for entry in file.entries for problem in entry["problems"])
+        listed.append({"path": file.path, "entries": len(file.entries), "bytes": file.size})
+    warnings += store.warnings
+    return {"path": store.name, "entries": sum(item["entries"] for item in listed),
+            "bytes": sum(item["bytes"] for item in listed),
+            **({"files": listed} if any(item["path"] not in PATHS for item in listed) else {}),
+            "problems": problems, "success": not problems, **({"warnings": warnings} if warnings else {}),
+            **({"next_action": FULL.format(folder=store.folder)} if full else {})}
+
+
+def _governing(target_dir: Path) -> tuple[list[tuple[dict[str, Any], dict[str, Any]]], list[str], int]:
+    """Each entry that governs, advisory ones included, as rule sources describe rules and as parsed; why any file or
+    entry was skipped; and how many files were read. A subfolder of `lessons/` is the lessons gate's warning alone:
+    it holds no lesson either reads."""
+    store = _store(target_dir, _rule_sources.MAX_BYTES)
+    if store is None:
+        return [], [], 0
+    found: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    warnings = [f"{name} is skipped: {problem}" for name, problem in store.unread]
+    read = 0
+    for file in store.files:
+        if file.text is None:
+            warnings.append(f"{file.path} is skipped: {file.problems[-1]}")
+            continue
+        read += 1
+        warnings.extend(file.warnings)
+        for entry in file.entries:
+            warnings.extend(entry["warnings"])
+            fields = entry["fields"]
+            if entry["defects"]:
+                warnings.append(f"{file.path}: lesson '{entry['title']}' is skipped until the lessons gate's "
+                                "problems with it are fixed.")
+            elif "superseded_by" not in fields:
+                paths = _patterns(fields)
+                found.append(({"id": fields.get("id"), "level": fields.get("level"), "title": entry["title"],
+                               "text": entry["text"], "source": file.path, "line": entry["line"],
+                               "root": "" if paths else None, "paths": paths}, entry))
+    return found, warnings, read
 
 
 def rules(target_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
     """The entries that govern, advisory ones included, as rule sources describe rules; and why any was skipped."""
-    read = _read(target_dir)
-    if read is None:
-        return [], []
-    report, text = read
-    if text is None:
-        return [], [f"{report['path']} is skipped: {report['problems'][-1]}"]
-    if report["bytes"] > _rule_sources.MAX_BYTES:
-        return [], [f"{report['path']} is skipped: it is over {_rule_sources.MAX_BYTES // 1024} KiB."]
-    found: list[dict[str, Any]] = []
-    entries, warnings = _entries(text, report["path"])
-    for entry in entries:
-        warnings.extend(entry["warnings"])
-        fields = entry["fields"]
-        if entry["defects"]:
-            warnings.append(f"{report['path']}: lesson '{entry['title']}' is skipped until the lessons gate's "
-                            "problems with it are fixed.")
-        elif "superseded_by" not in fields:
-            paths = _patterns(fields)
-            found.append({"id": fields.get("id"), "level": fields.get("level"), "title": entry["title"],
-                          "text": entry["text"], "source": report["path"], "line": entry["line"],
-                          "root": "" if paths else None, "paths": paths})
-    return found, warnings
+    governing, warnings, _ = _governing(target_dir)
+    return [rule for rule, _ in governing], warnings
+
+
+def loadable(target_dir: Path) -> tuple[list[dict[str, Any]], list[str], int]:
+    """The lessons `lessons select` may load, in reading order: each governing entry as `rules` gives it, with its
+    `applies_when`; why any file or entry was skipped; and how many files were read. An entry that lacks
+    `applies_when` or `retire_when` still governs as a rule, as it always has, but never loads as a lesson."""
+    governing, warnings, read = _governing(target_dir)
+    warnings += [f"{rule['source']}: lesson '{rule['title']}' never loads: it lacks {' and '.join(entry['lacks'])}."
+                 for rule, entry in governing if entry["lacks"]]
+    return ([{**rule, "applies_when": entry["when"]} for rule, entry in governing if not entry["lacks"]],
+            warnings, read)

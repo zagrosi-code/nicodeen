@@ -158,11 +158,14 @@ def _edited(planning: Path, target: Path, root: Path) -> bool:
     listed = provenance.git(target, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", check=False)
     if listed is None:
         raise EvidenceError("unknown-commit", f"git status failed in {target}.")
-    records = mutable_inputs.plan_scope(planning, target) | {target / name for name in lessons.PATHS}
+    records = mutable_inputs.plan_scope(planning, target)
     for entry in filter(None, listed.split("\0")):
         path = root / entry[3:]  # porcelain paths are relative to the repository root
-        if (path.is_relative_to(target) and not mutable_inputs.is_statement(path.relative_to(target).as_posix())
-                and not mutable_inputs.covered(path, records)):
+        if not path.is_relative_to(target):
+            continue
+        relative = path.relative_to(target).as_posix()
+        if not (mutable_inputs.is_statement(relative) or lessons.is_lesson_path(relative)
+                or mutable_inputs.covered(path, records)):
             return True
     return False
 

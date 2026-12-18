@@ -7,9 +7,10 @@ the target folder, usually the repository root.
 
 ## Where rules come from
 
-**Lessons.** An entry in `.nicodeen/lessons.md`, or a Forge-era `.forge/lessons.md`,
-may open with rule lines directly under its title, before the first blank line or
-other text:
+**Lessons.** An entry in the [lessons store](lessons.md), `.nicodeen/lessons.md`
+and the `*.md` files directly in `.nicodeen/lessons/` (Forge-era `.forge/`), may
+open with rule lines directly under its title, before the first blank line or other
+text:
 
 ```markdown
 ## Retry jobs must be idempotent
@@ -20,7 +21,7 @@ applies_when: changing jobs/ or the retry queue
 retire_when: the queue deduplicates deliveries itself
 ```
 
-- `id`: up to 64 letters, digits, `.`, `_` or `-`, unique in the file.
+- `id`: up to 64 letters, digits, `.`, `_` or `-`, unique across the store.
 - `level`: `MUST`, `MUST NOT`, `SHOULD` or `SHOULD NOT`, in any case; it needs an
   `id`. An entry without `level` stays advisory, as every entry was before.
 - `paths`: comma-separated globs; `!` excludes.
@@ -28,8 +29,8 @@ retire_when: the queue deduplicates deliveries itself
 
 The `lessons` gate fails on a repeated or empty line, a malformed `id`, `level` or
 path, or an `id` two entries share. A rule line further down an entry, or one
-written in another case or indented, counts for nothing and warns. The 30-entry
-and 12,000-byte caps are unchanged.
+written in another case or indented, counts for nothing and warns. Each file keeps
+the 30-entry and 12,000-byte caps, and the store has no total cap.
 
 **ADRs.** The `*.md` files directly in `docs/adr/`, `doc/adr/` and
 `docs/decisions/`, except README and index files and templates: `template.md`,
@@ -143,7 +144,7 @@ planning directory, `--stage plan` adds every section's owned files and
 `--stage finish` the change since implement setup: both sides of a rename, or only
 the side outside the plan when a file moves into or out of it, and untracked files
 Git does not ignore, but not edits or files already there at setup, which setup
-snapshots, the lessons file, the plan's own files when the plan sits at the target
+snapshots, the lessons store, the plan's own files when the plan sits at the target
 root, or nested repositories and the commits they record. Once
 `integrity-scan --base` saves another base, as after a rebase, the change runs from
 that commit instead. A file over 256 KiB counts by its path, without lines to quote;
@@ -170,13 +171,15 @@ words it begins.
 Rules rank MUST and MUST NOT first, then path matches before title matches, deeper
 paths and more shared words first, then by level and source. `--limit` (1 to 50,
 default 8) caps the list; the rest are under `omitted`, and `--limit all` lists
-every match, so any number of MUST rules can take verdicts. Selection runs no
-model and no network, and the same inputs print the same JSON. Refusals print an
-`error_code`: `rules-path-outside`, `rules-bad-limit`, `rules-no-plan`,
-`rules-bad-config` when the plan's implementation config cannot be read, and
-`rules-bad-arguments` for a target that is not a folder or a planning directory
-without a stage. At Finish, the integrity scan's own codes pass through when Git
-cannot read the change.
+every match, so any number of MUST rules can take verdicts. Before the cut, lessons
+that need no verdict count against the [lessons
+budget](lessons.md#loading-a-bounded-part): those past 12,000 bytes of lesson text
+are left out of both lists, and a warning counts them. Selection runs no model and
+no network, and the same inputs print the same JSON. Refusals print an `error_code`:
+`rules-path-outside`, `rules-bad-limit`, `rules-no-plan`, `rules-bad-config` when
+the plan's implementation config cannot be read, and `rules-bad-arguments` for a
+target that is not a folder or a planning directory without a stage. At Finish, the
+integrity scan's own codes pass through when Git cannot read the change.
 
 ## Checking verdicts
 
