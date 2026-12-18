@@ -39,7 +39,10 @@ def command_guard(args) -> None:
     from . import team_plans
 
     target = getattr(args, 'target_dir', None)
-    target = storage.resolve_path(target) if target else None
+    try:
+        target = storage.resolve_path(target) if target else None
+    except (OSError, RuntimeError):  # a link that loops, before Python 3.13; the command itself reports its target
+        target = storage.absolute_path_no_follow(target)
     # Nested contract files may also have ordinary directories named forge-plans.
     # Only validation can identify the actual prepared ancestor.
     candidates = [planning, *(path for path in planning.parents if path.parent.name == 'forge-plans')]
