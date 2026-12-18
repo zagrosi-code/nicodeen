@@ -1,5 +1,11 @@
 # Releases
 
+## 0.9.8 — status says when no run is saved
+
+- `status --path` fails with exit code 1 when its path does not exist or holds no saved run, as a repository root does not, and says which; it reported success before. `resume` names a missing folder too, and a project preflight checks `status` only once a session is saved.
+- The review map no longer tags a path or a line as money for the word `ledger`, which also names records of requirements or evidence. Amounts, balances and every other money word still count.
+- The detached lock tests wait until the held lock refuses the second process, instead of sleeping 0.2 seconds, and let it wait a minute for its turn, so they pass on a busy machine.
+
 ## 0.9.6 — project ledger
 
 - `status --path` on a project folder lists each `REQ-*` with its owning unit, its state and its evidence receipt, and marks it `stale`, naming the files, once files its evidence hashed change. A unit reads done once its whole-change review and a passing integration run cover every section record. The [project ledger](project-ledger.md) guide explains each state and the order of the next action.
