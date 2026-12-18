@@ -471,7 +471,8 @@ def test_denial_log_keeps_git_status_clean_and_skips_self_tests(guard, root, mon
     assert text.endswith("Not logged: self-test probe.") and len(log_records(root / ".nicodeen/guardrails/denials.jsonl")) == 1
 
 
-@pytest.mark.parametrize("link", [".nicodeen", ".nicodeen/guardrails", ".nicodeen/guardrails/denials.jsonl"])
+@pytest.mark.parametrize("link", [".nicodeen", ".nicodeen/guardrails", ".nicodeen/guardrails/denials.jsonl",
+                                  ".nicodeen/guardrails/.gitignore"])
 def test_denial_log_refuses_links_and_still_denies(guard, root, monkeypatch, tmp_path, link):
     real = tmp_path / "elsewhere"
     real.mkdir()
@@ -489,6 +490,20 @@ def test_denial_log_refuses_links_and_still_denies(guard, root, monkeypatch, tmp
     assert lines[1].startswith("- delete-outside-project: ")
     assert lines[-1] == f"Not logged: {path} is a symbolic link or junction."
     assert list(real.iterdir()) == []
+
+
+@pytest.mark.parametrize("content", [b"!denials.jsonl\n", b"", b"*\n!denials.jsonl\n"])
+def test_denial_log_refuses_a_gitignore_other_than_the_star_line(guard, root, monkeypatch, content):
+    """Git would list the log beside any other `.gitignore`, so nothing is logged and the deny still stands."""
+    ignore = root / ".nicodeen/guardrails/.gitignore"
+    ignore.parent.mkdir(parents=True)
+    ignore.write_bytes(content)
+    stub(guard, monkeypatch)
+    text = denied(guard, root, bash("echo hi", root))
+    assert text.splitlines()[1].startswith("- delete-outside-project: ")
+    assert text.splitlines()[-1] == (f"Not logged: {ignore} does not hold just the line *; delete it to have it "
+                                     "written again.")
+    assert not (root / ".nicodeen/guardrails/denials.jsonl").exists() and ignore.read_bytes() == content
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFOs need POSIX")
@@ -1815,6 +1830,26 @@ def test_secret_read_passes_excludes_and_literal_values(guard, secrets, tool, co
 def test_secret_read_reads_powershell_parameters(guard, secrets, command):
     """A comma lists more elements of the argument before it."""
     assert rules_of(denied(guard, secrets, event("PowerShell", {"command": command}, secrets))) == ["secret-read"]
+
+
+@pytest.mark.parametrize("quote", ["'", '"'])
+def test_secret_read_ends_a_powershell_word_at_its_leading_quote(forge, guard, secrets, tmp_path, quote):
+    """PowerShell passes `'a'b` as two arguments, so the first copy puts the private key in `x.pub`; a member
+    access, static member or index right after the quote makes a value only running it knows."""
+    for key in (tmp_path / "home/.ssh/id_ed25519", "~/.ssh/id_ed25519"):
+        for command in (f"Copy-Item {quote}{key}{quote}x.pub", f"Copy-Item {quote}{key}{quote}.Trim() x"):
+            assert rules_of(denied(guard, secrets, event("PowerShell", {"command": command}, secrets))) == [
+                "secret-read"], command
+    pipeline, = forge.guard_shell.parse(f"Write-Output {quote}a{quote}b {quote}c{quote}.Length {quote}d{quote}[0] "
+                                        f"{quote}e{quote}::f g{quote}h{quote}i", "pwsh", 0)
+    assert [word.plain() for word in pipeline[0].words] == ["Write-Output", "a", "b", None, None, None, "ghi"]
+
+
+@pytest.mark.parametrize("command", ["Remove-Item 'x~'[1] -Recurse -Force", 'Remove-Item "x."[1] -Recurse',
+                                     "Remove-Item 'Environment'::CurrentDirectory -Recurse"])
+def test_delete_rule_denies_a_powershell_expression_after_a_quote(guard, tree, command):
+    """To PowerShell `'x~'[1]` is `~`, the home folder, and `"x."[1]` is `.`, the project, not paths inside it."""
+    assert rules_of(denied(guard, tree, event("PowerShell", {"command": command}, tree))) == ["delete-outside-project"]
 
 
 def test_secret_read_covers_tools_links_and_allow_entries(guard, secrets, tmp_path):
@@ -3234,19 +3269,19 @@ def test_install_seeds_only_an_absent_config(forge, guard, repo, capsys, tmp_pat
     assert rules_of(denied(guard, repo, bash("git push origin main", repo))) == ["push-remote"]
     write_bytes = forge.storage.write_bytes
 
-    def full_disk(path: Path, content: bytes) -> None:
+    def full_disk(path: Path, content: bytes, **options: int | None) -> None:
         if path.name == "settings.json":
             raise OSError("disk full")
-        write_bytes(path, content)
+        write_bytes(path, content, **options)
 
     monkeypatch.setattr(forge.storage, "write_bytes", full_disk)
     code, payload = hooks(forge, capsys, *install)
     assert (code, payload["error"]) == (1, "disk full") and not config.exists()
 
-    def config_disk_full(path: Path, content: bytes) -> None:
+    def config_disk_full(path: Path, content: bytes, **options: int | None) -> None:
         if path.name == "guardrails.json":
             raise OSError("disk full")
-        write_bytes(path, content)
+        write_bytes(path, content, **options)
 
     monkeypatch.setattr(forge.storage, "write_bytes", config_disk_full)
     code, payload = hooks(forge, capsys, *install)

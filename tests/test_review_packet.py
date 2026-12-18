@@ -692,12 +692,12 @@ def test_bundle_refusals_and_failures_leave_nothing_behind(forge, tmp_path, monk
     assert code == 1 and result["error_code"] == "exhibit-changed", result
     write, staged = forge.storage.write_bytes, []
 
-    def full_disk(path, content):
+    def full_disk(path, content, **options):
         if path.is_relative_to(tmp_path) and path.relative_to(tmp_path).parts[0].startswith(".full."):
             staged.append(path)
             if len(staged) == 2:
                 raise OSError(28, "No space left on device")
-        write(path, content)
+        write(path, content, **options)
 
     (evidence / "home2.png").write_bytes(PNG)
     record_exhibits(forge, repo, evidence, "home2.png")
