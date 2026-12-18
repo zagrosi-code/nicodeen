@@ -178,13 +178,15 @@ paths and more shared words first, then by level and source. `--limit` (1 to 50,
 default 8) caps the list; the rest are under `omitted`, and `--limit all` lists
 every match, so any number of MUST rules can take verdicts. Before the cut, the
 text of the lessons listed counts against the [lessons
-budget](lessons.md#loading-a-bounded-part): MUST and MUST NOT lessons always stay,
-as each needs a verdict, and other lessons past 12,000 bytes are left out of both
-lists with a warning that counts them. Selection runs no model and
-no network, and the same inputs print the same JSON. Refusals print an `error_code`:
-`rules-path-outside`, `rules-bad-limit`, `rules-no-plan`, `rules-bad-config` when
-the plan's implementation config cannot be read, and `rules-bad-arguments` for a
-target that is not a folder or a planning directory without a stage. At Finish, the
+budget](lessons.md#loading-a-bounded-part): MUST and MUST NOT lessons always
+stay, as each needs a verdict, and other lessons past 12,000 bytes are left out
+of both lists with a warning that counts them. Selection runs no model and no
+network, and the same inputs print the same JSON. `--pretty` before `rules`
+prints each selected rule on a line instead: its level, id, source line, what
+matched and its text. Refusals print an `error_code`: `rules-path-outside`,
+`rules-bad-limit`, `rules-no-plan`, `rules-bad-config` when the plan's
+implementation config cannot be read, and `rules-bad-arguments` for a target
+that is not a folder or a planning directory without a stage. At Finish, the
 integrity scan's own codes pass through when Git cannot read the change.
 
 The opt-in [rule briefs](../skills/nicodeen/references/hooks.md#rule-briefs) run this

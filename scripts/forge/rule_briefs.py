@@ -82,11 +82,11 @@ def _paths(event: dict[str, Any], host: str) -> list[str] | str:
     if name is None:
         return "the event has no hook_event_name"
     if name != "PostToolUse":
-        return f"{_shown(name)} is not PostToolUse"
+        return f"{_output.printable_text(name)} is not PostToolUse"
     if tool is None:
         return "the event has no tool_name"
     if tool not in TOOLS[host]:
-        return f"{_shown(tool)} is not a tool {host} briefs"
+        return f"{_output.printable_text(tool)} is not a tool {host} briefs"
     if event.get("tool_target_is_remote") is True:
         return "the call ran on a remote target"
     tool_input = event.get("tool_input")
@@ -133,28 +133,16 @@ def _digest(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
 
 
-def _text(rule: dict[str, Any]) -> str:
-    return " ".join(str(rule["text"]).split())
-
-
 def _key(rule: dict[str, Any]) -> str:
     """A rule as the record knows it: every field a brief shows, so an edited or id-less rule is a rule of its own."""
-    return _digest([rule["id"], rule["level"], rule["source"], rule["line"], _text(rule)])
-
-
-def _shown(value: Any) -> str:
-    """A rule's id, level or source as one printable line: the repository names its files and fields."""
-    text = str(value)
-    return text if text.isprintable() else ascii(text)
+    return _digest([rule["id"], rule["level"], rule["source"], rule["line"], _rules.one_line(rule)])
 
 
 def _rule_line(rule: dict[str, Any], quoted: bool) -> str:
-    name = f"{_shown(rule['id'])} " if rule["id"] else ""
-    head = f"- {_shown(rule['level'] or 'advisory')} {name}({_shown(rule['source'])}:{rule['line']}):"
+    head = f"- {_rules.label(rule)}:"
     if quoted:
         return f"{head} quoted above."
-    text = _text(rule)
-    return f"{head} {text[:TEXT_LIMIT]}"
+    return f"{head} {_rules.one_line(rule)[:TEXT_LIMIT]}"
 
 
 def _select_command(target: Path, touched: str) -> str:

@@ -3204,10 +3204,10 @@ def test_install_writes_guard_entries_for_both_hosts(forge, repo, capsys, host):
     for name in ("first", "second"):
         planning = make_run(repo / name, repo)
         code, payload = hooks(forge, capsys, "install", *target, "--planning-dir", str(planning))
-        assert code == 0 and payload["replaced_forge_entries"] == (0 if name == "first" else 3), payload
+        assert code == 0 and payload["replaced_entries"] == (0 if name == "first" else 2), payload
         assert json.dumps(guard_group(repo, host)) == guard_text
     code, payload = hooks(forge, capsys, "install", *target, "--guardrails")
-    assert code == 0 and payload["replaced_forge_entries"] == 1 and json.dumps(guard_group(repo, host)) == guard_text
+    assert code == 0 and payload["replaced_entries"] == 0 and json.dumps(guard_group(repo, host)) == guard_text
 
 
 def test_install_spells_the_target_as_the_disk_does(forge, repo, capsys):
@@ -3309,7 +3309,50 @@ def test_install_seeds_only_an_absent_config(forge, guard, repo, capsys, tmp_pat
     plain.mkdir()
     code, payload = hooks(forge, capsys, "install", "--host", "claude", "--target-dir", str(plain), "--guardrails")
     assert code == 0 and payload["push_allow"] == [] and "could not be read" in payload["push_allow_skipped"]
-    assert not (plain / ".nicodeen").exists()
+    assert json.loads((plain / ".nicodeen/guardrails.json").read_bytes()) == {
+        "version": 1, "rules": {"push-remote": {"allow": []}}}
+
+
+def test_install_creates_the_config_without_origin(forge, guard, repo, capsys):
+    """Without `origin` there is no push URL to seed, but install still creates the config the guard's denials name,
+    allowing no push, as a missing config does."""
+    git(repo, "remote", "remove", "origin")
+    config = repo / ".nicodeen/guardrails.json"
+    install = ("install", "--host", "claude", "--target-dir", str(repo), "--guardrails")
+    code, payload = hooks(forge, capsys, *install, "--dry-run")
+    assert code == 0 and payload["guardrails_config"] == str(config) and not config.exists()
+    code, payload = hooks(forge, capsys, *install)
+    assert code == 0 and payload["push_allow"] == [] and "could not be read" in payload["push_allow_skipped"]
+    assert json.loads(config.read_bytes()) == {"version": 1, "rules": {"push-remote": {"allow": []}}}
+    reason = denied(guard, repo, bash("git push https://github.com/acme/other.git main", repo))
+    assert str(config) in reason and "push-remote" in reason
+
+
+@pytest.mark.parametrize("host", ["claude", "codex"])
+def test_unchanged_reinstall_leaves_the_file(forge, repo, capsys, tmp_path, host):
+    """A reinstall keeps each event where the file had it, so unchanged entries leave the file as it was. Every run
+    shows the file's text, and only one that changes it asks for a review in /hooks."""
+    target = ("--host", host, "--target-dir", str(repo))
+    code, first = hooks(forge, capsys, "install", *target, "--guardrails")
+    assert code == 0 and first["written"] and any("/hooks" in step for step in first["next_steps"])
+    assert hooks(forge, capsys, "install", *target, "--rule-briefs")[0] == 0
+    path = settings_file(repo, host)
+    before = path.read_bytes()
+    for flags in (("--guardrails",), ("--rule-briefs",), ("--guardrails", "--rule-briefs")):
+        code, dry = hooks(forge, capsys, "install", *target, *flags, "--dry-run")
+        assert code == 0 and dry["content"] == before.decode("utf-8") and not dry["written"], (flags, dry)
+        assert not dry["changes"]
+        assert not any("/hooks" in step for step in dry["next_steps"]) and dry["replaced_entries"] == 0
+        code, payload = hooks(forge, capsys, "install", *target, *flags)
+        assert code == 0 and not payload["written"] and path.read_bytes() == before, (flags, payload)
+    code, payload = hooks(forge, capsys, "uninstall", *target, "--rule-briefs", "--dry-run")
+    assert code == 0 and payload["content"] != before.decode("utf-8") and payload["removed_entries"] == 2
+    assert payload["changes"] and not payload["written"]
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    code, payload = hooks(forge, capsys, "uninstall", "--host", host, "--target-dir", str(empty))
+    assert (code, payload["content"], payload["written"], payload["removed_entries"]) == (0, None, False, 0)
+    assert not settings_file(empty, host).exists()
 
 
 def run_installed(host: str, group: dict, payload: dict, cwd: Path) -> subprocess.CompletedProcess:
@@ -3436,10 +3479,10 @@ def test_uninstall_and_self_test_cover_the_guard(forge, guard, repo, capsys, hos
     path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
     code, payload = hooks(forge, capsys, "uninstall", *target, "--guardrails")
     events = json.loads(path.read_text(encoding="utf-8"))["hooks"]
-    assert code == 0 and payload["removed_forge_entries"] == 1 and events["PreToolUse"] == [other]
+    assert code == 0 and payload["removed_entries"] == 1 and events["PreToolUse"] == [other]
     assert [len(events[name]) for name in ("PermissionRequest", "SessionStart", "UserPromptSubmit")] == [1, 1, 1]
     code, payload = hooks(forge, capsys, "uninstall", *target)
-    assert code == 0 and payload["removed_forge_entries"] == 3 and path.read_text(encoding="utf-8") == original
+    assert code == 0 and payload["removed_entries"] == 3 and path.read_text(encoding="utf-8") == original
     assert config.read_bytes() == seeded
     code, report = hooks(forge, capsys, "self-test", *target)
     assert code == 1 and "no nicodeen hooks are installed" in report["next_action"]
@@ -3507,6 +3550,28 @@ def test_self_test_counts_rules_that_deny_when_the_installed_command_fails(forge
     item, = report["hooks"]
     assert code == 1 and len(item["problems"]) == item["checks"] and item["silent"] == [], report
     assert item["rules"] == sorted(forge.guardrails.RULES) and "denied none" not in report["next_action"]
+
+
+def test_pretty_self_test_shows_each_probe_that_answered_wrongly(forge, repo, capsys, monkeypatch):
+    """Readable self-test output counts the probes the installed command answered wrongly and shows each one with
+    its exit code and last error line."""
+    target = ("--host", "claude", "--target-dir", str(repo))
+    assert hooks(forge, capsys, "install", *target, "--guardrails")[0] == 0
+    execute = forge.child_process.execute
+
+    def failing(argv, *args, **options):
+        return ({"returncode": 1, "stdout": "", "stderr": "Traceback\nSyntaxError: invalid syntax\n"}
+                if "guard" in argv else execute(argv, *args, **options))
+
+    monkeypatch.setattr(forge.child_process, "execute", failing)
+    code = forge.entrypoint.main(["--pretty", "hooks", "self-test", *target])
+    out = capsys.readouterr().out
+    lines = out.splitlines()
+    assert code == 1 and "Status: FAIL" in lines, out
+    assert any(line.startswith("[FAIL] guard on PreToolUse ") and line.endswith(": 7 of 7 checks differ")
+               for line in lines), out
+    probes = [line for line in lines if line.startswith("  probe {")]
+    assert len(probes) == 7 and all(line.endswith(" exited 1: SyntaxError: invalid syntax") for line in probes), out
 
 
 # Docs.

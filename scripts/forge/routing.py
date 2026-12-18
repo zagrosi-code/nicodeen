@@ -248,7 +248,7 @@ def _text(route: dict) -> list[str]:
         lines.append(route["error"])
     if "output" in route:
         lines.append(route["output"])
-    return [line if line.isprintable() else repr(line) for line in lines]
+    return output.printable_lines(lines)
 
 
 def _reserve_retry(first: Path, identity: str) -> None:

@@ -51,6 +51,8 @@ command regenerates the runtime manifest first, such as
 `sh -c 'python3 tools/update_runtime_manifest.py >/dev/null && exec uv run --with pytest python -m pytest -q tests/test_red_runs.py'`.
 Leave out tests that read this checkout's Git, such as
 `tests/test_release_identity.py`: the gate's copy has no `.git`.
+A full-suite `implement-verify --integration` capture can take 20 minutes on a
+busy machine, longer than the helper's default timeout, so pass `--timeout 1800`.
 
 ## Releases
 

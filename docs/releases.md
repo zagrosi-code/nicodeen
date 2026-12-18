@@ -1,12 +1,20 @@
 # Releases
 
-## 0.9.5 — lessons that grow with the project
+## 0.9.6 — lessons that grow with the project
 
 - The [lessons store](lessons.md) grows past one file: add `*.md` files directly in `.nicodeen/lessons/` (Forge-era `.forge/lessons/`), such as one per area, beside `lessons.md`. Each file keeps the 30-entry and 12,000-byte caps, ids stay unique across the store, and the store has no total cap.
 - `lessons select` loads the lessons a change needs within 12,000 bytes of lesson text per call: every lesson when all fit, otherwise the lessons that apply, MUST and MUST NOT ones first: those scoped to the touched files or sharing their words, ranked as `rules select` ranks rules, then the project-wide lessons of `lessons.md`. Plan research, Implement and Learn call it once at each start instead of reading a lessons file whole, and reviewers get the lessons it returns for the changed files.
 - `rules select` lists every MUST and MUST NOT lesson that matches, as each needs a verdict, and other lessons only while the lessons' text stays within the same 12,000 bytes. Warnings count the lessons it left out and say when the binding ones alone pass the budget.
 - Receipts, user-test exhibits and the rules check's change skip exactly the store's files; any other file in `lessons/`, dot-named ones included, still counts. The `lessons` gate checks every file, names the folder file a problem comes from, warns about a field name written another way, such as `levle:`, with its line, and says where to move entries when a file is full.
 - An existing `lessons.md` needs no migration, and older releases keep reading and gating it; they ignore the folder's files. Learn keeps project-wide lessons there and moves area lessons into the folder.
+
+## 0.9.5 — a required check that waits for every job, and clearer hook output
+
+- The required `validate` check now waits for every CI job and fails unless each one passed, so a pull request can no longer merge while the macOS, Windows, native or latest-runtime jobs fail. The full Linux run is now the `checks` job.
+- `hooks install --guardrails` creates `.nicodeen/guardrails.json` when Git can't read `origin`'s push URLs too, as without a repository or `origin`, allowing no push until you add one, so the file the guard's denials name exists.
+- `--pretty rules select` lists each rule with its level, source, match and text, and `--pretty hooks self-test` lists each hook with its checks, or each probe it answered wrongly; both printed only a status before. `--pretty hooks install` and `uninstall` show the counts and next steps beside the file text.
+- Install and uninstall print the file text as `content` whenever the file exists, and `changes` says whether a dry run's real run would change it. A reinstall puts each entry where the one it replaces stood, so unchanged entries leave the file as it was, and only a change asks for a review in `/hooks`. `replaced_entries` and `removed_entries` replace `replaced_forge_entries` and `removed_forge_entries` and count only entries that changed or went.
+- Matching a plan's records against its edited files looks each path's folders up instead of scanning every record.
 
 ## 0.9.4 — the architecture a brief settles becomes rules
 
