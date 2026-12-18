@@ -254,10 +254,14 @@ def planning_depth(planning_dir: Path, fallback: str = _policy.DEFAULT_DEPTH) ->
     return fallback
 
 
+# A project's session files: the authoritative one, then the legacy one.
+PROJECT_SESSION_FILES = (".zagrosi-project/session.json", ".deep-project/session.json")
+
+
 def project_sessions(planning_dir: Path) -> list[tuple[Path, dict[str, Any]]]:
     """Validate the authoritative session; retain valid legacy source fallbacks."""
     sessions = []
-    for path in (planning_dir / ".zagrosi-project" / "session.json", planning_dir / ".deep-project" / "session.json"):
+    for path in (planning_dir / name for name in PROJECT_SESSION_FILES):
         if not path.exists() and not path.is_symlink():
             continue
         try:

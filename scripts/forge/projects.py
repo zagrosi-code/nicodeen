@@ -280,6 +280,13 @@ def project_requirement_source(planning_dir: Path, meta: dict[str, Any] | None) 
     return next((path.resolve() for path in candidates if path.exists() and path.is_file()), None)
 
 
+def requirement_source(planning_dir: Path) -> Path | None:
+    """The project's requirements file, as its sessions and its manifest's metadata name it."""
+    manifest = planning_dir / "project-manifest.md"
+    meta = _markdown.parse_forge_meta(_storage.read_text(manifest))[0] if manifest.is_file() else None
+    return project_requirement_source(planning_dir, meta)
+
+
 def compact_project_session(planning_dir: Path) -> bool:
     sessions = _artifacts.project_sessions(planning_dir)
     return bool(sessions and sessions[0][1].get("contract_version") == _policy.PROJECT_CONTRACT_VERSION)
@@ -505,7 +512,7 @@ def lint_project_manifest(args: argparse.Namespace) -> int:
         )
     ownership = _manifest_ownership(rows, splits, manifest_path, findings)
 
-    source_path = project_requirement_source(planning_dir, meta)
+    source_path = requirement_source(planning_dir)
     source_ids = _markdown.requirement_ids(_storage.read_text(source_path)) if source_path else []
     missing_source_ids = sorted(set(source_ids) - ownership.owners.keys()) if rows is not None else []
     if missing_source_ids:

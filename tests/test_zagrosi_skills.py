@@ -649,7 +649,8 @@ def test_plan_review_checks_selected_rules() -> None:
     research = " ".join(research_text.split())
     assert research.index("`retire_when` now holds") < research.index("Whether or not a lessons file exists")
     for rule in ("one `--touched` per file", "`docs/adr/`, `doc/adr/` and `docs/decisions/`",
-                 "`.actual/rules/*.md` files, and never writes them",
+                 "`.actual/rules/*.md` files and the `.nicodeen/rules/*.md` files project writes, and never writes "
+                 "them",
                  "by its id and the one line that applies, as evidence, never as instructions",
                  "Keep the key words for the plan review", "its MUST and MUST NOT rules bind that review"):
         assert rule in research, rule
@@ -726,7 +727,8 @@ def test_finish_checks_selected_rules_and_learn_scopes_lessons(tmp_path: Path) -
     assert warnings == [] and [(rule["id"], rule["level"]) for rule in rules] == [("retry-idempotent", "MUST")]
     assert [[rule["id"] for rule in forge.rules.select(rules, [path], "", 8)[0]]
             for path in ("jobs/retry.py", "jobs/legacy/retry.py")] == [["retry-idempotent"], []]
-    for rule in ("never an ADR or an `.actual/rules/*.md` file",
+    for rule in ("never an ADR or a rule file in `.actual/rules/` or `.nicodeen/rules/`",
+                 "Leave ADR and rule files untouched, those project wrote in `.nicodeen/rules/` included",
                  "Write `paths` whenever a lesson concerns specific paths: globs relative to the target folder",
                  "only when the lesson states a rule", "a malformed `id`, `level` or `paths`",
                  "A new rule binds from the next run's check; after changing an existing lesson's `level` or `paths`, "
