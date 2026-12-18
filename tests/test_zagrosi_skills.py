@@ -796,18 +796,22 @@ def test_lessons_load_through_lessons_select() -> None:
     assert (guide.parent / link).resolve().is_file()
     review = " ".join((ROOT / "skills/implement/references/finish-review.md").read_text().split())
     learn = review.split("## Learn", 1)[1].split("## Review map", 1)[0]
-    for rule in ("for a lesson that applies across the project; one whose `paths` name an area goes in a file directly "
-                 "in the same state folder's `lessons/` folder, never a subfolder",
+    for rule in ("or in the Forge-era `.forge/lessons.md` when the target keeps its lessons in `.forge/`, as "
+                 "`lessons.md` or `lessons/`",
+                 "for a lesson that applies across the project; one whose `paths` name an area goes in a file directly "
+                 "in that state folder's `lessons/` folder, never a subfolder",
                  "run `lessons select` once for the files the new lessons concern",
                  "When one is full, move whole entries out of it: path-scoped ones to the file for their area, then "
                  "unscoped ones on one topic", "Keep project-wide lessons in `lessons.md`, which older releases read",
                  "The store has no total cap"):
         assert rule in learn, rule
-    # Reviewers cannot select lessons themselves, so every handoff carries the writer's selection.
+    # Reviewers cannot select lessons themselves, so every handoff carries a selection for the changed files, which
+    # a resumed Finish can make again.
     handoff = review.split("Give the reviewer:", 1)[1].split("Withhold your own claims", 1)[0]
-    assert "the lessons `lessons select` returned when implementation started" in handoff
+    assert ("the lessons `lessons select` returns with one `--touched` per changed file and the plan review's key words"
+            in handoff)
     providers = " ".join((ROOT / "skills/nicodeen/references/providers.md").read_text().split())
-    assert "the lessons your `lessons select` call returned" in providers.split("## Same-host review", 1)[1]
+    assert "the lessons `lessons select` returns for those files" in providers.split("## Same-host review", 1)[1]
     reviewer = " ".join((ROOT / "agents/reviewer.md").read_text().split())
     assert "checks run and the lessons loaded." in reviewer.split("---", 2)[1]
     assert "Apply the lessons the plan quotes and those the request gives; never read a lessons file whole." in reviewer

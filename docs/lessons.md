@@ -15,10 +15,12 @@ A target keeps its lessons in its state folder, `.nicodeen/` (Forge-era
   `.nicodeen/lessons/jobs.md` for lessons whose `paths` cover `jobs/`.
 
 nicodeen reads `lessons.md` first, then the folder's files by name. It never
-reads a subfolder of `lessons/`, and the `lessons` gate warns about each one. A
-file or folder reached through a symbolic link is a problem, since it could read
-outside the target. Lessons kept in both `.nicodeen/` and `.forge/` are one
-problem: move the `.forge/` lessons into `.nicodeen/`.
+reads a subfolder of `lessons/`, which the `lessons` gate warns about, or a file
+whose name starts with a dot, such as an editor's lock file. A file or folder
+reached through a symbolic link is a problem, since it could read outside the
+target. Lessons kept in both `.nicodeen/` and `.forge/` are one problem: move
+the `.forge/` lessons into `.nicodeen/`. A `lessons/` folder holding no lesson
+file, such as one emptied by that move, keeps nothing.
 
 ## Entries and caps
 
@@ -34,8 +36,11 @@ retire_when: the queue deduplicates deliveries itself
 ```
 
 Every entry needs `applies_when` and `retire_when`; the [rule fields](rules.md)
-are optional. Each file holds at most 30 entries and 12,000 bytes, counted
-without a byte order mark and with LF line endings. The store has no total cap:
+are optional. A field counts only in lowercase at the start of its line; one
+written another way, such as `Level:`, `applies-when:` or the misspelled
+`levle:`, never counts, and a warning names its line. Each file holds at most 30
+entries and 12,000 bytes, counted without a byte order mark and with LF line
+endings. The store has no total cap:
 it grows by adding files. An `id` is unique across every file of the store.
 
 The final postflight's `lessons` gate checks each file. A problem or warning
@@ -46,35 +51,42 @@ file passes a cap, the gate says to move whole entries into another file in
 
 ## Loading a bounded part
 
-No step loads the whole store. Plan research, Implement and Learn load lessons
-with `lessons select`, once at each start:
+Plan research, Implement and Learn load lessons with `lessons select`, once at
+each start, never by reading a lessons file whole:
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" lessons select --target-dir "{target_dir}" --touched "{path}" --words "{key words}"
 ```
 
-It prints JSON and returns at most 12,000 bytes of lesson text, counted as
-UTF-8, what one full file holds. Each start selects once, so what a session
-loads never grows with the store:
+It prints JSON, or text with `--pretty`, and returns at most 12,000 bytes of
+lesson text, counted as UTF-8, what one full file holds, however large the store
+grows:
 
 - When every lesson fits, `status` is `all` and it returns them all, those that
-  match first.
+  apply first.
 - Otherwise `status` is `selected`. It returns, while each fits, the lessons
-  whose `paths` cover a touched file, and unscoped lessons whose title and
-  `applies_when` share at least two words, or their only word, with the touched
-  paths and words, ranked as [`rules select`](rules.md#selecting-rules) ranks
-  rules: MUST and MUST NOT lessons first, then path matches by depth, then
-  shared words. Then come the remaining unscoped lessons of `lessons.md`, MUST
-  and MUST NOT ones first, each in file order. A scoped lesson loads only
-  through its paths.
-- `omitted` counts the lessons that apply but did not fit. Work from the lessons
-  returned: a later start whose touched files and words match fewer lessons can
-  load the rest.
+  that apply: those whose `paths` cover a touched file, unscoped lessons whose
+  title and `applies_when` share at least two words, or their only word, with
+  the touched paths and words, then the other unscoped lessons of `lessons.md`,
+  which apply across the project. MUST and MUST NOT lessons come first, so an
+  advisory lesson never takes a binding one's place. Within each kind, matches
+  rank as [`rules select`](rules.md#selecting-rules) ranks rules, path matches
+  by depth, then shared words, and the other unscoped lessons follow in file
+  order. A scoped lesson loads only through its paths.
+- When the store does not fit whole and no lesson applies, or it holds none that
+  can load, `status` is `none`.
+- `omitted` counts the lessons that apply but did not fit, and `next_action`
+  says how many of them are MUST or MUST NOT. Work from the lessons returned: a
+  later start whose touched files and words match fewer lessons can load the
+  rest.
 
-`rules select` lists lessons too, as rules. It always keeps MUST and MUST NOT
-lessons, since each needs a verdict, and keeps other lessons while the text of
-the lessons it lists stays within the same 12,000 bytes, leaving the rest out
-with a warning, so a growing store never floods plan review or Finish either.
+`rules select` lists lessons too, as rules, for plan review and Finish. A MUST
+or MUST NOT lesson that matches is a rule that needs a verdict, so it lists
+every one, whatever their size. Other lessons count against the same 12,000
+bytes as the binding ones listed, and those past it are left out with a warning
+that counts them. When the binding lessons that match pass the budget alone, a
+warning says so: merge, shorten or retire some, or narrow their `paths`, so
+reviews stay within it.
 
 Each returned lesson names its `source` file, its `line` and how it matched:
 `path`, `words`, `root` for a project-wide lesson, or `store` when it loaded

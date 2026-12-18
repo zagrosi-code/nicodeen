@@ -7,8 +7,10 @@ Each file keeps its caps and the store grows by adding files. An entry may open 
 from __future__ import annotations
 
 import codecs
+import difflib
 import os
 import re
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -29,9 +31,10 @@ FIELDS = ("applies_when", "retire_when")
 # Rule fields count only in the `name: value` lines directly under the title, so prose further down never parses
 # as one.
 RULE_FIELDS = ("id", "level", "paths", "superseded_by")
+FIELD_NAMES = (*RULE_FIELDS, *FIELDS)
 FIELD_LINE = re.compile(r"([a-z_]+):(.*)")
-# A rule field written another way never counts, so it warns.
-LOOSE_FIELD = re.compile(r"[ \t]*([A-Za-z_]+)[ \t]*:")
+# A field written another way, in capitals, with hyphens or misspelled, never counts, so it warns.
+LOOSE_FIELD = re.compile(r"[ \t]*([A-Za-z][A-Za-z_-]*)[ \t]*:")
 WHEN = re.compile(r"applies_when:[ \t]*(\S.*)")
 FULL = ("Move whole entries from each file over a cap into another .md file directly in {folder}/, such as one named "
         "for the area their paths cover, and retire entries whose retire_when holds; the store has no total cap.")
@@ -39,10 +42,11 @@ FULL = ("Move whole entries from each file over a cap into another .md file dire
 
 def is_lesson_path(relative: str) -> bool:
     """Whether a target-relative POSIX path names a file the store reads: a `lessons.md`, or a `*.md` file directly
-    in a `lessons/` folder, of either state folder. The store lists its files by this test, so receipts skip exactly
-    what it reads."""
+    in a `lessons/` folder, of either state folder, whose name does not start with a dot, as an editor's lock file's
+    or a copied file's metadata does. The store lists its files by this test, so receipts skip exactly what it
+    reads."""
     folder, _, name = relative.rpartition("/")
-    return relative in PATHS or (folder in FOLDERS and name.lower().endswith(".md"))
+    return relative in PATHS or (folder in FOLDERS and name.lower().endswith(".md") and not name.startswith("."))
 
 
 @dataclass
@@ -68,21 +72,35 @@ class _Store:
     warnings: list[str]
 
 
-def _kept(path: Path, folder: bool) -> bool:
-    """Whether a state folder keeps this part of the store. A linked folder counts without being followed, so
-    reading it reports the link, and so does a path that cannot be checked, so reading it reports why."""
+def _kept(target_dir: Path, name: str, folder: bool) -> bool:
+    """Whether a state folder keeps this part of the store: `lessons.md` as a file, or a `lessons/` folder holding a
+    lesson file, so an empty folder, or one left with other files, keeps nothing. A link counts without being
+    followed, so reading it reports the link, and so does a path that cannot be checked, so reading it reports why
+    on every Python version."""
+    path = target_dir / name
     try:
-        return (path.is_symlink() or path.is_dir()) if folder else path.is_file()
+        mode = path.lstat().st_mode
+        if stat.S_ISLNK(mode):
+            return True
+        if not folder:
+            return stat.S_ISREG(mode)
+        if not stat.S_ISDIR(mode):
+            return False
+        with os.scandir(path) as listing:
+            return any(is_lesson_path(f"{name}/{entry.name}") and not entry.is_dir(follow_symlinks=False)
+                       for entry in listing)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
     except OSError:
         return True
 
 
 def _held(target_dir: Path) -> list[tuple[str, str, list[str]]]:
-    """Each state folder keeping `lessons.md` or `lessons/`, with its `lessons/` folder and what it keeps of the
-    two."""
+    """Each state folder keeping `lessons.md` or a `lessons/` folder with a lesson file, with its `lessons/` folder
+    and what it keeps of the two."""
     found = []
     for state, file, folder in zip(_policy.STATE_DIRS, PATHS, FOLDERS):
-        if items := [name for name, kind in ((file, False), (folder, True)) if _kept(target_dir / name, kind)]:
+        if items := [name for name, kind in ((file, False), (folder, True)) if _kept(target_dir, name, kind)]:
             found.append((state, folder, items))
     return found
 
@@ -99,8 +117,8 @@ def _listed(target_dir: Path, folder: str) -> tuple[list[str], list[tuple[str, s
     except OSError as error:
         return [], [(folder, f"{folder} cannot be read: {error.strerror or error}.")], []
     return ([relative for relative, subfolder in children if not subfolder and is_lesson_path(relative)], [],
-            [f"{relative} is a folder inside {folder}, so its lessons are not read; move its files directly into "
-             f"{folder}." for relative, subfolder in children if subfolder])
+            [f"{relative} is a folder inside {folder}, so its files are never read; move each lesson that should "
+             f"load directly into {folder}." for relative, subfolder in children if subfolder])
 
 
 def _read(target_dir: Path, name: str, most: int | None = None) -> _File:
@@ -113,12 +131,13 @@ def _read(target_dir: Path, name: str, most: int | None = None) -> _File:
         # A link, as the file or as a folder holding it, could read outside the target.
         if _rule_sources._linked(target_dir, name):
             return refused(f"{name} is reached through a symbolic link.")
+        info = path.stat()
         # A pipe or device could block the read or never end it.
-        if not path.is_file():
+        if not stat.S_ISREG(info.st_mode):
             return refused(f"{name} is not a regular file.")
         # As with other rule sources, rules skip a file this large without reading it.
-        if most is not None and (size := path.stat().st_size) > most:
-            return _File(name, size, [f"it is over {most // 1024} KiB."], None, [], [])
+        if most is not None and info.st_size > most:
+            return _File(name, info.st_size, [f"it is over {most // 1024} KiB."], None, [], [])
         data = path.read_bytes()
     except OSError as error:
         return refused(f"{name} cannot be read: {error.strerror or error}.")
@@ -158,6 +177,20 @@ def _store(target_dir: Path, most: int | None = None) -> _Store | None:
     return _Store(name, folder, files, unread, warnings)
 
 
+def _meant(name: str) -> str | None:
+    """The field a name written another way stands for, in capitals, with hyphens or misspelled; None for prose."""
+    plain = name.casefold().replace("-", "_")
+    return plain if plain in FIELD_NAMES else next(iter(difflib.get_close_matches(plain, FIELD_NAMES, 1, 0.8)), None)
+
+
+def _misnamed(title: str, name: str, line: int, meant: str) -> str:
+    if name.casefold() == meant:
+        return (f"Lesson '{title}' has {name}: on line {line}, which does not count; write {meant}: in lowercase at "
+                "the start of the line.")
+    return (f"Lesson '{title}' has {name}: on line {line}, which does not count; if it means {meant}:, write that "
+            "in lowercase at the start of the line.")
+
+
 def _fields(title: str, lines: list[str], title_line: int) -> tuple[dict[str, str], list[str], list[str]]:
     """An entry's rule fields, the defects that make them unusable, and warnings for field lines too far down."""
     fields: dict[str, str] = {}
@@ -166,12 +199,13 @@ def _fields(title: str, lines: list[str], title_line: int) -> tuple[dict[str, st
     leading = True
     for offset, line in enumerate(lines, 1):
         match = FIELD_LINE.fullmatch(line)
-        leading = leading and match is not None
-        if match is None:
+        if match is None or match[1] not in FIELD_NAMES:
             loose = LOOSE_FIELD.match(line)
-            if loose and loose[1].casefold() in RULE_FIELDS:
-                warnings.append(f"Lesson '{title}' has {loose[1]}: on line {title_line + offset}, which does not "
-                                f"count; write {loose[1].casefold()}: in lowercase at the start of the line.")
+            meant = _meant(loose[1]) if loose else None
+            if loose and meant:
+                warnings.append(_misnamed(title, loose[1], title_line + offset, meant))
+            # A field written another way still reads as one, so the fields after it stay directly under the title.
+            leading = leading and (match is not None or meant is not None)
             continue
         if match[1] not in RULE_FIELDS:
             continue

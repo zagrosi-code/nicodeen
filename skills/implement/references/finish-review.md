@@ -93,7 +93,8 @@ Give the reviewer:
   section's compatibility pair as well as progress, so a lost event hides neither
 - the saved diff, the new-file list and any edits left out
 - the checks run, with results
-- the lessons `lessons select` returned when implementation started
+- the lessons `lessons select` returns with one `--touched` per changed file and
+  the plan review's key words
 - the integrity scan's flags
 - the rules that `rules select --planning-dir "{planning_dir}" --target-dir "{target_dir}" --stage finish --words "{key words}"`
   selects with the plan review's key words, and its larger `--limit` if it
@@ -254,9 +255,10 @@ what an existing check already catches. Take the first form that fits:
 3. one line in a standards file the repository already keeps, such as `AGENTS.md`,
    never an ADR or an `.actual/rules/*.md` file
 4. an entry in `{target_dir}/.nicodeen/lessons.md`, or in the Forge-era
-   `.forge/lessons.md` when the target already keeps one, for a lesson that
-   applies across the project; one whose `paths` name an area goes in a file
-   directly in the same state folder's `lessons/` folder, never a subfolder,
+   `.forge/lessons.md` when the target keeps its lessons in `.forge/`, as
+   `lessons.md` or `lessons/`, for a lesson that applies across the project;
+   one whose `paths` name an area goes in a file directly in that state
+   folder's `lessons/` folder, never a subfolder,
    named for that area, such as `.nicodeen/lessons/jobs.md` for `jobs/**` or
    `.nicodeen/lessons/src-api.md` for `src/api/**`:
 

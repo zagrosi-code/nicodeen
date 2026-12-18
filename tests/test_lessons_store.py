@@ -17,6 +17,8 @@ from forge_test_helpers import ROOT, load_zagrosi_module
 from test_compact_plan import make_plan
 
 ENTRY = lesson_tests.ENTRY
+# Root reads past any file mode, and Windows has no POSIX modes.
+PERMISSIONS = "file modes bind only a POSIX user other than root"
 NEXT = ("Move whole entries from each file over a cap into another .md file directly in {folder}/, such as one named "
         "for the area their paths cover, and retire entries whose retire_when holds; the store has no total cap.")
 
@@ -74,9 +76,12 @@ def test_a_store_of_lessons_md_alone_keeps_todays_report(forge, tmp_path):
     (tmp_path / ".nicodeen/lessons").mkdir()  # an empty folder adds no file
     assert forge.lessons.check(tmp_path) == {"path": ".nicodeen/lessons.md", "entries": 1, "bytes": len(ENTRY),
                                              "problems": [], "success": True}
-    own = write(tmp_path / "own", ".nicodeen/lessons.md", (ROOT / ".nicodeen/lessons.md").read_bytes())
+    data = (ROOT / ".nicodeen/lessons.md").read_bytes()
+    own = write(tmp_path / "own", ".nicodeen/lessons.md", data)
     report = forge.lessons.check(own.parent.parent)
     assert report["success"] and "files" not in report and report["path"] == ".nicodeen/lessons.md", report
+    headings = sum(line.startswith("## ") for line in data.decode().splitlines())
+    assert (report["entries"], report["bytes"]) == (headings, len(data.replace(b"\r\n", b"\n"))), report
 
 
 @pytest.mark.parametrize("name", [".nicodeen/lessons.md", ".nicodeen/lessons/jobs.md", ".forge/lessons/jobs.md"])
@@ -132,8 +137,8 @@ def test_a_subfolder_warns_that_its_lessons_are_not_read(forge, tmp_path):
     write(tmp_path, ".nicodeen/lessons/jobs.md", ENTRY)
     write(tmp_path, ".nicodeen/lessons/old/jobs.md", ENTRY)
     write(tmp_path, ".nicodeen/lessons/notes.txt", "Not a lesson.\n")
-    warning = (".nicodeen/lessons/old is a folder inside .nicodeen/lessons, so its lessons are not read; move its "
-               "files directly into .nicodeen/lessons.")
+    warning = (".nicodeen/lessons/old is a folder inside .nicodeen/lessons, so its files are never read; move each "
+               "lesson that should load directly into .nicodeen/lessons.")
     report = forge.lessons.check(tmp_path)
     assert report["success"] and report["entries"] == 1 and report["warnings"] == [warning], report
     # Only the lessons gate warns; rules read the folder's own file and repeat nothing.
@@ -190,13 +195,14 @@ def test_a_pipe_named_like_a_lesson_is_never_read(forge, tmp_path):
     assert report["entries"] == 1 and report["problems"] == [".nicodeen/lessons/pipe.md is not a regular file."]
 
 
-@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a POSIX user permissions bind")
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason=PERMISSIONS)
 def test_folders_out_of_reach_are_problems_never_crashes(forge, tmp_path):
     locked = write(tmp_path, "outside/locked/dir/a.md", ENTRY).parent.parent
-    linked, beside, closed = (tmp_path / name for name in ("linked", "beside", "closed"))
+    linked, beside, closed, hidden = (tmp_path / name for name in ("linked", "beside", "closed", "hidden"))
     write(linked, ".nicodeen/lessons.md", ENTRY)
     write(beside, ".nicodeen/lessons/jobs.md", ENTRY)
     write(closed, ".nicodeen/lessons/jobs.md", ENTRY)
+    write(hidden, ".nicodeen/lessons.md", ENTRY)
     try:
         (linked / ".nicodeen/lessons").symlink_to(locked / "dir")
         (beside / ".nicodeen/lessons/shared").symlink_to(locked / "dir")
@@ -204,6 +210,7 @@ def test_folders_out_of_reach_are_problems_never_crashes(forge, tmp_path):
         pytest.skip(f"symlinks unavailable: {error}")
     locked.chmod(0)
     (closed / ".nicodeen/lessons").chmod(0)
+    (hidden / ".nicodeen").chmod(0)
     try:
         report = forge.lessons.check(linked)
         assert report["entries"] == 1, report
@@ -216,9 +223,15 @@ def test_folders_out_of_reach_are_problems_never_crashes(forge, tmp_path):
         assert report["problems"] == [".nicodeen/lessons cannot be read: Permission denied."], report
         assert forge.lessons.rules(closed) == ([], [".nicodeen/lessons is skipped: .nicodeen/lessons cannot be read: "
                                                     "Permission denied."])
+        # A state folder that cannot be searched hides whether it keeps lessons, so it is a problem on every Python
+        # version, never a store that seems absent.
+        assert forge.lessons.check(hidden)["problems"] == [
+            ".nicodeen/lessons cannot be read: Permission denied.",
+            ".nicodeen/lessons.md cannot be read: Permission denied."]
     finally:
         locked.chmod(0o755)
         (closed / ".nicodeen/lessons").chmod(0o755)
+        (hidden / ".nicodeen").chmod(0o755)
 
 
 def test_rules_never_read_a_file_too_large_to_use(forge, tmp_path, monkeypatch):
@@ -246,10 +259,34 @@ def test_lessons_in_both_state_folders_are_one_problem(forge, tmp_path):
     assert forge.lessons.rules(tmp_path) == ([], [f".nicodeen/lessons.md is skipped: {problem}"])
 
 
+# nicodeen-req: REQ-004
+@pytest.mark.parametrize("left", ["", ".gitkeep", "archive/old.md", "notes.txt", "._old.md"])
+def test_a_lessons_folder_holding_no_lesson_keeps_nothing(forge, capsys, tmp_path, left):
+    write(tmp_path, ".nicodeen/lessons.md", rule_tests.lesson("Keep sources pure", "pure", "src/**"))
+    (tmp_path / ".forge/lessons").mkdir(parents=True)
+    if left:
+        write(tmp_path / ".forge/lessons", left, ENTRY)
+    # A folder emptied by moving its lessons into .nicodeen hides nothing, so the binding lesson still binds.
+    report = forge.lessons.check(tmp_path)
+    assert report["success"] and report["path"] == ".nicodeen/lessons.md", report
+    code, payload = rule_tests.select(forge, capsys, tmp_path, "--touched", "src/app.py")
+    assert code == 0 and rule_tests.ids(payload) == ["pure"] and payload["warnings"] == [], payload
+
+
+def test_dot_named_files_beside_lessons_are_not_lessons(forge, tmp_path):
+    write(tmp_path, ".nicodeen/lessons/jobs.md", ENTRY)
+    # A copy's metadata, such as a macOS AppleDouble file, is binary and never a lesson.
+    (tmp_path / ".nicodeen/lessons/._jobs.md").write_bytes(b"\x00\x05\x16\x07" + bytes(80))
+    assert forge.lessons.check(tmp_path) == {"path": ".nicodeen/lessons", "entries": 1, "bytes": len(ENTRY),
+                                             "files": [{"path": ".nicodeen/lessons/jobs.md", "entries": 1,
+                                                        "bytes": len(ENTRY)}], "problems": [], "success": True}
+
+
 @pytest.mark.parametrize(("relative", "stored"), [
     (".nicodeen/lessons.md", True), (".forge/lessons.md", True), (".nicodeen/lessons/jobs.md", True),
     (".forge/lessons/Jobs.MD", True), (".nicodeen/lessons/jobs.py", False), (".nicodeen/lessons/old/jobs.md", False),
-    (".nicodeen/notes.md", False), ("lessons/jobs.md", False), ("src/.nicodeen/lessons/jobs.md", False)])
+    (".nicodeen/notes.md", False), ("lessons/jobs.md", False), ("src/.nicodeen/lessons/jobs.md", False),
+    (".nicodeen/lessons/._jobs.md", False), (".forge/lessons/.#jobs.md", False)])
 def test_store_paths_are_exactly_its_files(forge, relative, stored):
     assert forge.lessons.is_lesson_path(relative) is stored
 
@@ -266,7 +303,8 @@ def test_receipts_skip_folder_lessons(forge, capsys, tmp_path, target):
     assert code == 0 and "lessons" in lesson_tests.gate_names(payload), payload["blocking_gates"]
 
 
-@pytest.mark.parametrize("stray", [".nicodeen/lessons/jobs.py", ".nicodeen/lessons/old/jobs.md"])
+@pytest.mark.parametrize("stray", [".nicodeen/lessons/jobs.py", ".nicodeen/lessons/old/jobs.md",
+                                   ".nicodeen/lessons/._jobs.md"])
 def test_other_files_in_the_lessons_folder_still_stale_receipts(forge, capsys, tmp_path, target, stray):
     planning = make_plan(tmp_path / "plan")
     assert lesson_tests.finish(forge, capsys, planning, target)[0] == 0
@@ -317,8 +355,8 @@ def test_rules_select_keeps_lessons_that_need_no_verdict_within_the_budget(forge
                                                             *[".nicodeen/lessons/area-04.md"] * (fit - 30),
                                                             "R-AREA-001"], rows
     assert must + 360 * fit <= 12_000 < must + 360 * (fit + 1)
-    assert complete["warnings"][-1] == (f"{60 - fit} more lessons match here but are left out past the 12,000-byte "
-                                        "lessons budget, which never drops a MUST or MUST NOT lesson.")
+    assert complete["warnings"][-1] == (f"{60 - fit} more lessons that need no verdict match here but are left out "
+                                        "past the 12,000-byte lessons budget.")
     code, limited = rule_tests.select(forge, capsys, tmp_path, *touched)
     assert limited["rules"] == rows[:8] and limited["omitted"] == rows[8:]
 
@@ -328,8 +366,20 @@ def test_rules_select_never_leaves_out_a_must_lesson(forge, capsys, tmp_path):
           + entry("Labels stay pure", "paths: src/**\n"))
     code, payload = rule_tests.select(forge, capsys, tmp_path, "--touched", "src/labels.py")
     assert code == 0 and rule_tests.ids(payload) == ["huge-must"], payload
-    assert payload["warnings"] == ["1 more lesson matches here but is left out past the 12,000-byte lessons budget, "
-                                   "which never drops a MUST or MUST NOT lesson."]
+    size = len(payload["rules"][0]["text"].encode())
+    assert payload["warnings"] == [
+        "1 more lesson that needs no verdict matches here but is left out past the 12,000-byte lessons budget.",
+        f"The MUST or MUST NOT lesson that matches here holds {size:,} bytes, past the 12,000-byte lessons budget; "
+        "it is listed, as it needs a verdict. Shorten it to keep reviews within the budget."]
+
+
+def test_rules_select_says_when_every_lesson_that_matches_is_too_large(forge, capsys, tmp_path):
+    write(tmp_path, ".nicodeen/lessons.md", sized("Huge note", "src/**", 13_000))
+    code, payload = rule_tests.select(forge, capsys, tmp_path, "--touched", "src/labels.py")
+    assert code == 0 and payload["status"] == "none" and payload["rules"] == payload["omitted"] == [], payload
+    assert payload["reason"] == "the lessons that match are left out past the 12,000-byte lessons budget"
+    assert payload["warnings"] == [".nicodeen/lessons.md: the lesson on line 1 is left out: its 13,000 bytes exceed "
+                                   "the 12,000-byte lessons budget; split it into smaller lessons."]
 
 
 def test_a_binding_folder_lesson_written_after_the_check_waits_for_the_next_run(forge, capsys, tmp_path):
@@ -352,9 +402,11 @@ def select_lessons(forge, capsys, target, *args):
     return lesson_tests.invoke(forge, capsys, "lessons", "select", "--target-dir", str(target), *args)
 
 
-def sized(title, paths, size=360):
-    """A lesson scoped to `paths` whose text, as `lessons select` loads it, takes `size` bytes."""
-    head = f"{title}\npaths: {paths}\napplies_when: changing {paths}\nretire_when: the code under it is removed\n"
+def sized(title, paths, size=360, fields=""):
+    """A lesson scoped to `paths`, after any rule `fields` lines, whose text, as `lessons select` loads it, takes
+    `size` bytes."""
+    head = (f"{title}\n{fields}paths: {paths}\napplies_when: changing {paths}\n"
+            "retire_when: the code under it is removed\n")
     return f"## {head}{'x' * (size - len(head))}\n"
 
 
@@ -481,20 +533,45 @@ def test_lessons_that_fill_the_budget_to_the_byte_all_load(forge, capsys, tmp_pa
         "selected", 12_000, 30, 0)
 
 
-def test_binding_project_wide_lessons_fill_before_advisory_ones(forge, capsys, tmp_path):
-    notes = "".join(entry(f"Project note {index}", when="changing anything") + "x" * 300 + "\n" for index in range(40))
+# nicodeen-req: REQ-002
+def test_binding_lessons_load_before_advisory_ones_wherever_they_come_from(forge, capsys, tmp_path):
+    notes = "".join(entry(f"Project note {index}", when="changing anything") + "x" * 300 + "\n" for index in range(10))
     write(tmp_path, ".nicodeen/lessons.md", notes + entry("Never commit secrets", "id: secrets\nlevel: MUST NOT\n",
                                                           when="committing work")
           + entry("Pin versions", "id: pins\nlevel: SHOULD\n", when="adding a dependency"))
+    write(tmp_path, ".nicodeen/lessons/src.md", "".join(sized(f"Source lesson {index}", "src/**") for index in range(30)))
     code, payload = select_lessons(forge, capsys, tmp_path, "--touched", "src/app.py")
     assert code == 0 and payload["status"] == "selected" and payload["used"] <= 12_000, payload["status"]
-    # A MUST or MUST NOT lesson that applies everywhere comes before the advisory ones, which keep file order; the
-    # smaller lesson after them still fits.
-    titles = [title for title, by in loaded(payload) if by == "root"]
-    notes = [title for title in titles if title.startswith("Project note")]
-    assert titles == ["Never commit secrets", *notes, "Pin versions"]
-    assert notes == [f"Project note {index}" for index in range(len(notes))] and len(notes) < 40
-    assert payload["omitted"] == 42 - len(titles) > 0
+    # A MUST or MUST NOT lesson that applies across the project never gives way to advisory lessons, even those
+    # whose paths match; the advisory project-wide lessons then fill what is left in file order.
+    titles = loaded(payload)
+    notes = [title for title, by in titles if title.startswith("Project note")]
+    assert titles == [("Never commit secrets", "root"), *((f"Source lesson {index}", "path") for index in range(30)),
+                      *((title, "root") for title in notes), ("Pin versions", "root")]
+    assert notes == [f"Project note {index}" for index in range(len(notes))] and len(notes) < 10
+    assert payload["omitted"] == 10 - len(notes) and "MUST" not in payload["next_action"]
+
+
+# nicodeen-req: REQ-002
+def test_binding_lessons_that_do_not_fit_are_counted_apart(forge, capsys, tmp_path):
+    write(tmp_path, ".nicodeen/lessons.md", "".join(entry(f"Project note {index}", when="changing anything")
+                                                    + "x" * 300 + "\n" for index in range(2)))
+    for part in range(2):
+        write(tmp_path, f".nicodeen/lessons/src-{part}.md",
+              "".join(sized(f"Source rule {part}-{index}", "src/**", fields=f"id: src-{part}-{index}\nlevel: MUST\n")
+                      for index in range(20)))
+    code, payload = select_lessons(forge, capsys, tmp_path, "--touched", "src/app.py")
+    assert code == 0 and payload["status"] == "selected" and payload["used"] == 33 * 360, payload["status"]
+    assert [by for _, by in loaded(payload)] == ["path"] * 33 and payload["omitted"] == 9
+    assert payload["next_action"] == ("9 lessons that apply here (7 MUST or MUST NOT) did not fit the 12,000-byte "
+                                      "budget; work from the lessons returned and select once per start: a later start "
+                                      "whose touched files and words match fewer lessons can load them.")
+    # The rules check needs a verdict for each of them, so rules select lists all 40 and says they pass the budget.
+    code, rules = rule_tests.select(forge, capsys, tmp_path, "--touched", "src/app.py", "--limit", "all")
+    assert code == 0 and len(rules["rules"]) == 40 and rules["warnings"] == [
+        "The 40 MUST or MUST NOT lessons that match here hold 14,400 bytes, past the 12,000-byte lessons budget; all "
+        "are listed, as each needs a verdict. Merge, shorten or retire some, or narrow their paths, to keep reviews "
+        "within the budget."], rules["warnings"]
 
 
 def test_a_lesson_larger_than_the_budget_never_loads_and_says_so(forge, capsys, tmp_path):
@@ -511,9 +588,50 @@ def test_lessons_select_explains_its_options(forge, capsys):
     with pytest.raises(SystemExit):
         forge.entrypoint.main(["lessons", "select", "--help"])
     usage = " ".join(capsys.readouterr().out.split())
-    for option in ("--target-dir TARGET_DIR The project folder that keeps the lessons; the current folder by default.",
+    for option in ("Print, as JSON, the lessons that apply to the touched files and words, MUST and MUST NOT ones "
+                   "first, within 12,000 bytes of lesson text.",
+                   "--target-dir TARGET_DIR The project folder that keeps the lessons; the current folder by default.",
                    "--touched TOUCHED A touched path; repeatable.", "--words WORDS Text whose words"):
         assert option in usage, usage
+    with pytest.raises(SystemExit):
+        forge.entrypoint.main(["rules", "select", "--help"])
+    usage = " ".join(capsys.readouterr().out.split())
+    for option in ("Print, as JSON, the rules, ADRs and lessons that cover the touched files and words",
+                   "--planning-dir PLANNING_DIR The plan's folder", "--stage {plan,finish} plan adds the files",
+                   "--target-dir TARGET_DIR The project folder; the plan's target, else the current folder"):
+        assert option in usage, usage
+
+
+def test_pretty_output_shows_each_lesson_loaded(forge, capsys, tmp_path):
+    large_store(tmp_path)
+    touched = ("--touched", "area03/a.py", "--touched", "area04/a.py")
+    _, payload = select_lessons(forge, capsys, tmp_path, *touched)
+    code = forge.entrypoint.main(["--pretty", "lessons", "select", "--target-dir", str(tmp_path), *touched])
+    text = capsys.readouterr().out
+    assert code == 0 and "Planning dir" not in text, text
+    assert text.startswith(f"Lessons: {len(payload['lessons'])} of 304 loaded (selected), {payload['used']:,} of "
+                           "12,000 bytes\n\n.nicodeen/lessons/area-03.md:1 (path)\nArea 3 lesson 0\npaths: area03/**\n"), text
+    assert text.endswith(f"\nNext: {payload['next_action']}\n"), text
+
+
+def test_a_field_name_written_another_way_warns_on_its_line(forge, tmp_path):
+    write(tmp_path, ".nicodeen/lessons/jobs.md",
+          "## Add jitter\nid: retry-jitter\nlevle: MUST\npath: jobs/retry/**\napplies-when: changing retry delays\n"
+          "retire_whn: never\n\n## Keep jobs small\nLevel: must\npaths: jobs/**\napplies_when: adding a job\n"
+          "retire_when: the queue caps jobs itself\n\nNote: prose like this stays prose.\n")
+    prefix = ".nicodeen/lessons/jobs.md: Lesson"
+    meant = "which does not count; if it means {}:, write that in lowercase at the start of the line."
+    assert forge.lessons.check(tmp_path)["warnings"] == [
+        f"{prefix} 'Add jitter' has levle: on line 3, " + meant.format("level"),
+        f"{prefix} 'Add jitter' has path: on line 4, " + meant.format("paths"),
+        f"{prefix} 'Add jitter' has applies-when: on line 5, " + meant.format("applies_when"),
+        f"{prefix} 'Add jitter' has retire_whn: on line 6, " + meant.format("retire_when"),
+        f"{prefix} 'Keep jobs small' has Level: on line 9, which does not count; write level: in lowercase at the "
+        "start of the line."]
+    # Misnamed lines never count, and the fields after one still read as opening lines.
+    rules, _ = forge.lessons.rules(tmp_path)
+    assert [(rule["title"], rule["level"], rule["paths"]) for rule in rules] == [("Add jitter", None, []),
+                                                                                 ("Keep jobs small", None, ["jobs/**"])]
 
 
 def test_binding_lessons_rank_first_as_rules_select_ranks_them(forge, capsys, tmp_path):
@@ -545,9 +663,13 @@ def test_a_target_whose_link_loops_is_refused(forge, capsys, tmp_path):
         pytest.skip(f"symlinks unavailable: {error}")
     code, payload = select_lessons(forge, capsys, loop)
     assert code == 1 and payload["error_code"] == "rules-bad-arguments", payload
+    # With a plan, the target given is still the one at fault, not the plan's config.
+    code, payload = rule_tests.select(forge, capsys, loop, "--planning-dir", str(make_plan(tmp_path / "plan")),
+                                      "--stage", "plan")
+    assert code == 1 and payload["error_code"] == "rules-bad-arguments", payload
 
 
-@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs POSIX user permissions")
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason=PERMISSIONS)
 def test_a_touched_path_in_a_folder_out_of_reach_still_selects(forge, capsys, tmp_path):
     write(tmp_path, ".nicodeen/lessons/locked.md", entry("Locked lesson", "paths: locked/**\n"))
     (tmp_path / "locked").mkdir()
