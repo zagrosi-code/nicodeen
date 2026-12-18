@@ -471,7 +471,8 @@ def test_denial_log_keeps_git_status_clean_and_skips_self_tests(guard, root, mon
     assert text.endswith("Not logged: self-test probe.") and len(log_records(root / ".nicodeen/guardrails/denials.jsonl")) == 1
 
 
-@pytest.mark.parametrize("link", [".nicodeen", ".nicodeen/guardrails", ".nicodeen/guardrails/denials.jsonl"])
+@pytest.mark.parametrize("link", [".nicodeen", ".nicodeen/guardrails", ".nicodeen/guardrails/denials.jsonl",
+                                  ".nicodeen/guardrails/.gitignore"])
 def test_denial_log_refuses_links_and_still_denies(guard, root, monkeypatch, tmp_path, link):
     real = tmp_path / "elsewhere"
     real.mkdir()

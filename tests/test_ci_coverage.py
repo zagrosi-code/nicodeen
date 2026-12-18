@@ -10,9 +10,17 @@ from forge_test_helpers import ROOT
 WORKFLOW = ROOT / ".github/workflows/validate.yml"
 # Modules that cannot run on macOS or Windows; the Linux full-suite jobs still run them.
 LINUX_ONLY: dict[str, str] = {}
+# Modules that cannot run on Windows; macOS runs them in POSIX_STEP and Linux in the full suite.
+_SEALED_POSIX = ("Sealed acceptance tests: they run python3, split Codex hook commands as POSIX shells do and make "
+                 "symbolic links, and a sealed test never gains a Windows skip.")
+POSIX_ONLY: dict[str, str] = {
+    "tests/sealed_briefs/test_rule_briefs_helper_sealed.py": _SEALED_POSIX,
+    "tests/sealed_briefs/test_rule_briefs_sealed.py": _SEALED_POSIX,
+}
 NATIVE = "tests/test_native_process.py"
 NATIVE_STEP = "Check native processes on macOS"
 NATIVE_CONDITION = "runner.os == 'macOS' && matrix.shard == 'portable'"
+POSIX_STEP = "Check POSIX-only modules on macOS"
 FULL_SUITE_STEP = "Run full suite"
 RUNNER_OS = {"ubuntu-latest": "Linux", "macos-latest": "macOS", "windows-latest": "Windows"}
 REPORTING = ("--durations=20", "--durations-min=1")
@@ -103,6 +111,9 @@ def test_every_test_module_runs_once_on_each_platform():
     modules = {path.relative_to(ROOT).as_posix() for path in (ROOT / "tests").rglob("test_*.py")}
     assert LINUX_ONLY.keys() <= modules and all(reason.strip() for reason in LINUX_ONLY.values()), (
         "LINUX_ONLY names existing modules with a reason")
+    assert POSIX_ONLY.keys() <= modules - LINUX_ONLY.keys(), "POSIX_ONLY names existing modules outside LINUX_ONLY"
+    assert all(reason.strip() for reason in POSIX_ONLY.values()), "POSIX_ONLY gives each module a reason"
+    assert steps[POSIX_STEP] == (NATIVE_CONDITION, sorted(POSIX_ONLY)), "macOS runs POSIX-only modules in their step"
     selected = {"macOS": Counter(), "Windows": Counter()}
     for row in rows:
         running = {name: selectors for name, (condition, selectors) in steps.items() if runs(condition, row)}
@@ -114,8 +125,8 @@ def test_every_test_module_runs_once_on_each_platform():
         for selectors in running.values():
             selected[platform].update(selectors)
     assert set(selected["macOS"]) == modules - LINUX_ONLY.keys(), "Run every module on macOS or explain it in LINUX_ONLY"
-    assert set(selected["Windows"]) == modules - LINUX_ONLY.keys() - {NATIVE}, (
-        "Run every module on Windows or explain it in LINUX_ONLY")
+    assert set(selected["Windows"]) == modules - LINUX_ONLY.keys() - POSIX_ONLY.keys() - {NATIVE}, (
+        "Run every module on Windows or explain it in LINUX_ONLY or POSIX_ONLY")
     assert all(count == 1 for counts in selected.values() for count in counts.values()), (
         "Run each module once per platform")
 
@@ -231,6 +242,7 @@ def test_ci_reporting_pair_keeps_current_commands_and_selectors(ci_guard_workflo
     (_SHARED, " tests/test_installation.py::test_update_check_invalid_package_returns_json_without_mutation"),
     ("Run tests", " -k test_cross_host_resume"),
     (NATIVE_STEP, " -k test_native_process"),
+    (POSIX_STEP, " -k test_rule_briefs_sealed"),
 ])
 def test_ci_guard_rejects_selection_options(ci_guard_workflow, step, suffix):
     original, check = ci_guard_workflow
@@ -310,7 +322,8 @@ def test_ci_guard_requires_native_process_selection(ci_guard_workflow):
 
 
 @pytest.mark.parametrize(("old", "new"), [
-    ("        if: runner.os == 'macOS' && matrix.shard == 'portable'", "        if: runner.os == 'macOS'"),
+    *((f"      - name: {step}\n        if: {NATIVE_CONDITION}",
+       f"      - name: {step}\n        if: runner.os == 'macOS'") for step in (NATIVE_STEP, POSIX_STEP)),
     ("        if: matrix.shard == 'shared-1'", "        if: matrix.shard != 'shared-1'"),
     ("        if: matrix.shard == 'shared-1'", "        if: contains(matrix.shard, 'shared')"),
     ("        if: matrix.shard == 'all'", "        if: matrix.shard == 'all' || matrix.shard == 'shared-1'"),

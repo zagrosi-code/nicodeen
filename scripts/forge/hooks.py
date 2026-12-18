@@ -1,7 +1,7 @@
 """Opt-in project hooks for Claude Code and Codex, answered from Forge records and plain rules, never from a model.
 
 Only the optional Stop gate and the opt-in guard block. The other hooks allow a read-only helper command or add
-context, and stay silent when there is no Forge run.
+context, and print nothing when there is nothing to add.
 """
 
 from __future__ import annotations
@@ -39,12 +39,18 @@ HOOKS = {
     "stop": ("Stop", None, None, 60),
     "guard": ("PreToolUse", "^(Bash|PowerShell|Read|Grep|Write|Edit|MultiEdit|NotebookEdit)$", "^(Bash|apply_patch)$",
               30),
+    "brief": ("PostToolUse", "^(Read|Bash)$", "^(Bash|apply_patch)$", 30),
+    "brief-reset": ("SessionStart", "compact", "compact", 30),
 }
-CONTEXT = ("permission", "compact", "scope", "stop")  # Answered from a run's records; the guard reads the project.
+CORE = ("permission", "compact", "scope")  # The context hooks but the optional Stop gate.
+CONTEXT = (*CORE, "stop")  # Answered from a run's records; the others read the project.
+BRIEFS = ("brief", "brief-reset")
+PROJECT = ("guard", *BRIEFS)  # Hooks installed with a host and the project they read.
 SETTINGS = {"claude": (".claude", "settings.json"), "codex": (".codex", "hooks.json")}
 READ_ONLY = (("status",), ("next-section",), ("resume",), ("team", "status"))
-ENTRY = re.compile(r"zagrosi_skills\.py[\"']? hooks run (permission|compact|scope|stop|guard)(?![\w-])")
+ENTRY = re.compile(rf"zagrosi_skills\.py[\"']? hooks run ({'|'.join(map(re.escape, HOOKS))})(?![\w-])")
 BRIEF_LIMIT = 4000  # About 1k tokens; both hosts cap injected context at 10,000 characters.
+BRIEF_SESSION_LIMIT = 48000  # Characters of rule briefs one session gets by default.
 COMMAND_LIMIT = 4096
 INPUT_LIMIT = 4 * 1024 * 1024
 SELF_TEST_REMOTE = "https://guard-self-test.invalid/nicodeen.git"
@@ -73,9 +79,15 @@ def add_commands(sub, invoke_command) -> None:
             command.add_argument("--stop-gate", action="store_true",
                                  help="Also block stopping while sections are unrecorded or receipts are stale.")
             command.add_argument("--guardrails", action="store_true",
-                                 help="Also install the guard, which denies risky tool calls by plain rules.")
+                                 help="Install the guard, which denies risky tool calls by plain rules.")
+            command.add_argument("--rule-briefs", action="store_true",
+                                 help="Install rule briefs, which add the rules governing each file read.")
+            command.add_argument("--brief-session-limit", type=_session_limit,
+                                 help=f"Characters of briefs per session and agent, {BRIEF_SESSION_LIMIT} by "
+                                      "default; 0 for no limit.")
         elif action == "uninstall":
-            command.add_argument("--guardrails", action="store_true", help="Remove only the guard.")
+            command.add_argument("--guardrails", action="store_true", help="Remove the guard.")
+            command.add_argument("--rule-briefs", action="store_true", help="Remove the rule briefs.")
     command = _run_arguments(actions.add_parser("run", help="Answer one host event read from stdin; hosts call this."))
     command.set_defaults(func=invoke_command, handler=("hooks", "run"))
     command = sub.add_parser("resume", help="Print the resume brief: section, next action, owned files and open rulings.")
@@ -83,11 +95,19 @@ def add_commands(sub, invoke_command) -> None:
     command.set_defaults(func=invoke_command, handler=("hooks", "resume"))
 
 
+def _session_limit(value: str) -> int:
+    if not (value.isascii() and value.isdigit()):
+        raise argparse.ArgumentTypeError(f"{value!r} is not a whole number of characters, 0 or more")
+    return int(value)
+
+
 def _run_arguments(command: argparse.ArgumentParser) -> argparse.ArgumentParser:
     command.add_argument("hook", choices=sorted(HOOKS))
     command.add_argument("--planning-dir")
-    command.add_argument("--host", choices=sorted(SETTINGS), help="The host the guard answers.")
-    command.add_argument("--target-dir", default=".", help="The project the guard checks.")
+    command.add_argument("--host", choices=sorted(SETTINGS), help="The host the guard or brief answers.")
+    command.add_argument("--target-dir", default=".", help="The project the guard or brief reads.")
+    command.add_argument("--session-limit", type=_session_limit, default=BRIEF_SESSION_LIMIT,
+                         help="Characters of briefs per session and agent; 0 for no limit.")
     return command
 
 
@@ -97,8 +117,26 @@ def run_guard(argv: list[str]) -> int:
     return _answer_guard(_run_arguments(argparse.ArgumentParser(prog="hooks run")).parse_args(["guard", *argv]))
 
 
+def run_brief(argv: list[str]) -> int:
+    """`hooks run brief` or `brief-reset` ARGV, parsed on its own as the guard's is. Bad arguments exit 1, which
+    both hosts report and go on, where argparse would exit 2."""
+    try:
+        args = _run_arguments(argparse.ArgumentParser(prog="hooks run")).parse_args(argv)
+    except SystemExit as exc:
+        return 0 if exc.code == 0 else 1
+    return _answer_brief(args)
+
+
+def _answer_brief(args: argparse.Namespace) -> int:
+    from . import rule_briefs
+
+    return rule_briefs.run(args.hook, host=args.host, target=args.target_dir, session_limit=args.session_limit)
+
+
 def run(args: argparse.Namespace) -> int:
     if args.hooks_action == "run":
+        if args.hook in BRIEFS:
+            return _answer_brief(args)
         return _answer_guard(args) if args.hook == "guard" else _answer_event(args)
     try:
         return {"install": install, "uninstall": uninstall, "self-test": self_test}[args.hooks_action](args)
@@ -131,24 +169,32 @@ def _plain(char: str) -> bool:
     return char.isalnum() or char in " \"'/._-:=" or (os.name == "nt" and char == "\\")
 
 
-def command_words(command: str) -> list[str] | None:
+def command_words(command: str, *, quoted: bool = False) -> list[str] | None:
     """Split a Bash-tool command as POSIX shells and PowerShell both would, or None when either could read it
-    otherwise: any metacharacter, expansion, glob, comment, escape, control character or open quote."""
-    if not command or len(command) > COMMAND_LIMIT or not all(map(_plain, command)):
-        return None
+    otherwise: any metacharacter, expansion, glob, comment, escape, control character, an open or doubled quote, or
+    text right after the closing quote of a word that starts with one, which PowerShell reads as another word.
+    With `quoted`, a quoted part may hold any letter or digit and any printable ASCII both read literally there:
+    all but `$`, `` ` ``, `\\` and `!` between double quotes."""
+    if not command or len(command) > COMMAND_LIMIT or "''" in command or '""' in command:
+        return None  # PowerShell reads a doubled quote inside quotes as one literal quote.
     if re.search(r"\\(?=[\"'\\]|$)", command):  # Shells disagree about these escapes.
         return None
     words: list[str] = []
     word: list[str] = []
-    quote, started = "", False
+    quote, started, leading, closed = "", False, False, False
     for char in command:
-        if quote:
-            if char == quote:
-                quote = ""
-            else:
-                word.append(char)
+        if closed and char != " ":
+            return None
+        closed = False
+        if quote and char == quote:
+            quote, closed = "", leading
+        elif quote and (char.isalnum() or " " <= char <= "~" and (quote == "'" or char not in "$`\\!") if quoted
+                        else _plain(char)):
+            word.append(char)
+        elif quote or not _plain(char):
+            return None
         elif char in "\"'":
-            quote, started = char, True
+            quote, leading, started = char, not started, True
         elif char == " ":
             if started:
                 words.append("".join(word))
@@ -420,12 +466,10 @@ def _same_entry(path: Path, info: os.stat_result) -> bool:
 
 def _settings_path(args: argparse.Namespace) -> Path:
     """The host's project settings file, checked for links on every component before anything reads it."""
-    from .guardrails import linked
-
     folder, name = SETTINGS[args.host]
     target = _disk_spelling(_storage.absolute_path_no_follow(args.target_dir))
     path = target / folder / name
-    if link := next((part for part in (path, *path.parents) if linked(part)), None):
+    if link := next((part for part in (path, *path.parents) if _storage.linked(part)), None):
         raise ValueError(f"{path} passes through {link}, a symbolic link or junction; pass the real project "
                          "directory, or edit the file by hand.")
     if not target.is_dir():
@@ -505,38 +549,39 @@ def _without_forge(document: dict[str, Any], names: Collection[str] = tuple(HOOK
     return {key: value for key, value in document.items() if key != "hooks"}
 
 
-def hook_argv(hook: str, where: Path, host: str | None = None) -> list[str]:
-    """The installed command: `where` is the run a context hook reads, or the project the guard checks for `host`.
-    The guard's names no run, so installing context hooks for another run keeps it, and Codex's trust in it."""
+def hook_argv(hook: str, where: Path, host: str | None = None, session_limit: int = BRIEF_SESSION_LIMIT) -> list[str]:
+    """The installed command: `where` is the run a context hook reads, or the project the guard or brief reads for
+    `host`. Those name no run, so installing context hooks for another run keeps them, and Codex's trust in them."""
     argv = [_command_args.INTERPRETER, "-I", "-c", LAUNCHER, str(CLI_PATH), "hooks", "run", hook]
-    if hook == "guard":
-        return [*argv, "--host", str(host), "--target-dir", str(where)]
+    if hook in PROJECT:
+        argv += ["--host", str(host), "--target-dir", str(where)]
+        return [*argv, "--session-limit", str(session_limit)] if hook == "brief" else argv
     return argv if hook == "permission" else [*argv, "--planning-dir", str(where)]
 
 
 def _cmd_line(argv: list[str]) -> str:
-    """The guard's Codex command on Windows, where Codex runs it through `cmd /C`: each argument but plain words is
-    double-quoted, so `&`, `|`, `<`, `>`, `^` and parentheses in paths stay literal. cmd has no quoting for `"`, `%`
-    or, with delayed expansion on, `!`, so paths holding any of them are refused."""
+    """The Codex command of the guard and the rule briefs on Windows, where Codex runs it through `cmd /C`: each
+    argument but plain words is double-quoted, so `&`, `|`, `<`, `>`, `^` and parentheses in paths stay literal. cmd
+    has no quoting for `"`, `%` or, with delayed expansion on, `!`, so paths holding any of them are refused."""
     if unquotable := next((arg for arg in argv if set(arg) & set('"%!')), None):
-        raise HookError("unquotable-path", f"{unquotable} holds \", % or !, which cmd /C cannot pass to the guard "
-                        f"unchanged; move the project or {_policy.PRODUCT} to a path without them.")
+        raise HookError("unquotable-path", f"{unquotable} holds \", % or !, which cmd /C cannot pass to a project "
+                        f"hook unchanged; move the project or {_policy.PRODUCT} to a path without them.")
     return " ".join(arg if re.fullmatch(r"[\w.-]+", arg) else '"' + re.sub(r"(\\+)$", r"\1\1", arg) + '"'
                     for arg in argv)
 
 
-def _handler(host: str, hook: str, where: Path) -> dict[str, Any]:
-    argv, timeout = hook_argv(hook, where, host), HOOKS[hook][3]
+def _handler(host: str, hook: str, where: Path, session_limit: int = BRIEF_SESSION_LIMIT) -> dict[str, Any]:
+    argv, timeout = hook_argv(hook, where, host, session_limit), HOOKS[hook][3]
     if host == "claude":  # Exec form: no shell, so no quoting on any platform.
         return {"type": "command", "command": argv[0], "args": argv[1:], "timeout": timeout}
     # The context hooks keep their documented rendering, which `tests/test_hooks.py` pins.
-    command = _cmd_line(argv) if hook == "guard" and os.name == "nt" else _output.pretty_command(argv)
+    command = _cmd_line(argv) if hook in PROJECT and os.name == "nt" else _output.pretty_command(argv)
     return {"type": "command", "command": command, "timeout": timeout}
 
 
-def _group(host: str, hook: str, where: Path) -> dict[str, Any]:
+def _group(host: str, hook: str, where: Path, session_limit: int = BRIEF_SESSION_LIMIT) -> dict[str, Any]:
     matcher = HOOKS[hook][1 if host == "claude" else 2]
-    return {**({"matcher": matcher} if matcher else {}), "hooks": [_handler(host, hook, where)]}
+    return {**({"matcher": matcher} if matcher else {}), "hooks": [_handler(host, hook, where, session_limit)]}
 
 
 def _publish(args: argparse.Namespace, path: Path, original: str | None, document: dict[str, Any],
@@ -588,9 +633,13 @@ def _seed(target: Path, settings: Path) -> tuple[dict[str, Any], Callable[[], No
 def install(args: argparse.Namespace) -> int:
     if args.stop_gate and not args.planning_dir:
         raise HookError("stop-gate-needs-planning-dir", "The Stop gate reads a run: pass --planning-dir with --stop-gate.")
-    if not (args.planning_dir or args.guardrails):
+    if args.brief_session_limit is not None and not args.rule_briefs:
+        raise HookError("brief-limit-needs-rule-briefs", "--brief-session-limit sets the rule briefs' limit: pass "
+                                                         "--rule-briefs with it.")
+    if not (args.planning_dir or args.guardrails or args.rule_briefs):
         raise HookError("nothing-to-install", "Pass --planning-dir to install the context hooks, --guardrails to "
-                                              "install the guard, or both.")
+                                              "install the guard, --rule-briefs to install the rule briefs, or any "
+                                              "of them together.")
     path = _settings_path(args)
     target = path.parents[1]
     chosen: list[tuple[str, Path]] = []
@@ -601,13 +650,20 @@ def install(args: argparse.Namespace) -> int:
         chosen += [(hook, planning) for hook in CONTEXT if hook != "stop" or args.stop_gate]
     if args.guardrails:
         chosen.append(("guard", target))
+    if args.rule_briefs:
+        chosen += [(hook, target) for hook in BRIEFS]
     document, original = _load(path, args.host)
-    # Only the kinds this install writes are replaced: context hooks keep the guard, and the guard keeps them.
-    replaced = {*(CONTEXT if args.planning_dir else ()), *(("guard",) if args.guardrails else ())}
+    # Only the kinds this install writes are replaced; each other kind keeps its entries.
+    replaced = {*(CONTEXT if args.planning_dir else ()), *(("guard",) if args.guardrails else ()),
+                *(BRIEFS if args.rule_briefs else ())}
     merged = _without_forge(document, replaced)
     events = dict(merged.get("hooks", {}))
+    session_limit = args.brief_session_limit
+    if session_limit is None:  # A reinstall keeps the limit the installed brief carries.
+        session_limit = next((_installed_limit(handler) for *_, handler, hook in _forge_entries(document)
+                              if hook == "brief"), BRIEF_SESSION_LIMIT)
     for hook, where in chosen:
-        events[HOOKS[hook][0]] = [*events.get(HOOKS[hook][0], []), _group(args.host, hook, where)]
+        events[HOOKS[hook][0]] = [*events.get(HOOKS[hook][0], []), _group(args.host, hook, where, session_limit)]
     seeded, create_config = _seed(target, path) if args.guardrails else ({}, None)
     review = ("Claude Code runs project hooks once the folder is trusted; check them with /hooks."
               if args.host == "claude" else
@@ -618,24 +674,39 @@ def install(args: argparse.Namespace) -> int:
         "hooks": [{"hook": hook, "event": HOOKS[hook][0], "matcher": HOOKS[hook][1 if args.host == "claude" else 2]}
                   for hook, _ in chosen],
         "replaced_forge_entries": sum(entry[3] in replaced for entry in _forge_entries(document)),
+        **({"brief_session_limit": session_limit} if args.rule_briefs else {}),
         **seeded, "next_steps": [review, f"Prove the hooks answer: {self_test}"]}, create_config)
 
 
 def uninstall(args: argparse.Namespace) -> int:
     path = _settings_path(args)
     document, original = _load(path, args.host)
-    names = ("guard",) if args.guardrails else tuple(HOOKS)
+    names = (*(("guard",) if args.guardrails else ()), *(BRIEFS if args.rule_briefs else ())) or tuple(HOOKS)
     return _publish(args, path, original, _without_forge(document, names),
                     {"removed_forge_entries": sum(entry[3] in names for entry in _forge_entries(document))})
 
 
-def _installed_plan(handler: dict[str, Any]) -> Path | None:
-    """The run an installed entry reads; the probe then requires the whole entry to match a fresh render."""
+def _installed_value(handler: dict[str, Any], option: str) -> str | None:
+    """The value an installed entry's command ends with after `option`; the probe then requires the whole entry to
+    match a fresh render."""
     command = handler.get("command") if isinstance(handler.get("command"), str) else ""
     words = handler["args"] if isinstance(handler.get("args"), list) else (
         [quoted or bare for quoted, bare in re.findall(r'"([^"]*)"|(\S+)', command)] if os.name == "nt"
         else shlex.split(command))
-    return Path(words[-1]) if len(words) > 1 and words[-2] == "--planning-dir" else None
+    return words[-1] if len(words) > 1 and words[-2] == option and isinstance(words[-1], str) else None
+
+
+def _installed_plan(handler: dict[str, Any]) -> Path | None:
+    """The run an installed entry reads."""
+    plan = _installed_value(handler, "--planning-dir")
+    return None if plan is None else Path(plan)
+
+
+def _installed_limit(handler: dict[str, Any]) -> int:
+    """The session limit an installed brief carries: self-test renders the entry with it, and a reinstall without
+    --brief-session-limit keeps it. An unreadable one gives the default, which then differs from the entry."""
+    limit = _installed_value(handler, "--session-limit")
+    return int(limit) if limit is not None and limit.isascii() and limit.isdigit() else BRIEF_SESSION_LIMIT
 
 
 def _compare(report: dict[str, Any], argv: list[str], target: Path, case: dict[str, Any], payload: dict[str, Any],
@@ -703,7 +774,7 @@ def _probe_guard(args: argparse.Namespace, target: Path, report: dict[str, Any],
         _staged_screenshot(Path(scratch))
         cases = _guard_cases(args.host, target, scratch, config.path)
         for case in cases:
-            payload = {"session_id": guardrails.SELF_TEST_SESSION, "cwd": str(target), "hook_event_name": "PreToolUse",
+            payload = {"session_id": _policy.SELF_TEST_SESSION, "cwd": str(target), "hook_event_name": "PreToolUse",
                        **case}
             expected = guardrails.decide(payload, target, host=args.host)
             _compare(report, hook_argv("guard", target, args.host), target, case, payload, expected,
@@ -717,23 +788,44 @@ def _probe_guard(args: argparse.Namespace, target: Path, report: dict[str, Any],
             "rules": sorted(rules), "silent": silent}
 
 
-def _probe(args: argparse.Namespace, target: Path, entry: tuple[str, Any, dict[str, Any], str]) -> dict[str, Any]:
-    from . import guardrails
+def _brief_cases(host: str, target: Path, settings: Path) -> dict[str, list[dict[str, Any]]]:
+    """A read of the settings file through the host's own tool, and a compaction."""
+    read = ({"tool_name": "Read", "tool_input": {"file_path": str(settings)}} if host == "claude" else
+            {"tool_name": "Bash", "tool_input": {"command": f"cat {settings.relative_to(target).as_posix()}"}})
+    return {"brief": [read], "brief-reset": [{"source": "compact"}]}
 
+
+def _probe(args: argparse.Namespace, target: Path, entry: tuple[str, Any, dict[str, Any], str]) -> dict[str, Any]:
     event, matcher, handler, hook = entry
-    where = target if hook == "guard" else _installed_plan(handler) if hook != "permission" else None
+    where = target if hook in PROJECT else _installed_plan(handler) if hook != "permission" else None
+    session_limit = _installed_limit(handler) if hook == "brief" else BRIEF_SESSION_LIMIT
     report: dict[str, Any] = {"hook": hook, "event": event, "matcher": matcher, "problems": []}
-    config = guardrails.load_config(target) if hook == "guard" else None
-    if config is not None and config.error:  # Named even when the entry differs, so one repair round fixes both.
-        report["config_error"] = f"{config.path} is invalid, so the guard ignores it: {config.error}"
+    config = None
+    if hook == "guard":  # Only the guard's probe loads the guard.
+        from . import guardrails
+
+        config = guardrails.load_config(target)
+        if config.error:  # Named even when the entry differs, so one repair round fixes both.
+            report["config_error"] = f"{config.path} is invalid, so the guard ignores it: {config.error}"
     if (event, matcher) != (HOOKS[hook][0], HOOKS[hook][1 if args.host == "claude" else 2]):
         report["problems"].append(f"registered on {event} {matcher!r}, not {HOOKS[hook][0]}")
-    if handler != _handler(args.host, hook, where or Path()) or (hook != "permission" and where is None):
+    if handler != _handler(args.host, hook, where or Path(), session_limit) or (hook != "permission" and where is None):
         report["problems"].append(f"differs from what this {_policy.PRODUCT} installs (moved, updated or edited); "
                                   "run hooks install again")
         return {**report, "passed": False}
     if config is not None:
         return _probe_guard(args, target, report, config)
+    if hook in BRIEFS:
+        from . import rule_briefs
+
+        cases = _brief_cases(args.host, target, target.joinpath(*SETTINGS[args.host]))[hook]
+        for case in cases:
+            payload = {"session_id": _policy.SELF_TEST_SESSION, "cwd": str(target), "hook_event_name": event, **case}
+            expected = (rule_briefs.answer(payload, host=args.host, target=str(target), session_limit=session_limit)
+                        if hook == "brief" else None)
+            _compare(report, hook_argv(hook, target, args.host, session_limit), target, case, payload, expected,
+                     HOOKS[hook][3])
+        return {**report, "passed": not report["problems"], "checks": len(cases)}
     helper = f'{_command_args.INTERPRETER} "{CLI_PATH}"'
     cases = {
         "permission": [{"tool_name": "Bash", "tool_input": {"command": f'{helper} status --path "{target}"'}},
@@ -743,7 +835,7 @@ def _probe(args: argparse.Namespace, target: Path, entry: tuple[str, Any, dict[s
         "stop": [{"stop_hook_active": False}, {"stop_hook_active": True}],
     }[hook]
     for case in cases:
-        payload = {"session_id": guardrails.SELF_TEST_SESSION, "cwd": str(target), "hook_event_name": event, **case}
+        payload = {"session_id": _policy.SELF_TEST_SESSION, "cwd": str(target), "hook_event_name": event, **case}
         _compare(report, hook_argv(hook, where or Path()), target, case, payload, answer(hook, payload, where),
                  HOOKS[hook][3])
     return {**report, "passed": not report["problems"], "checks": len(cases)}
@@ -757,9 +849,7 @@ def self_test(args: argparse.Namespace) -> int:
         _require_run(planning, "run hooks install with --planning-dir set to the run's planning directory, "
                                "then hooks self-test again")
     reports = [_probe(args, path.parents[1], entry) for entry in entries]
-    names = {entry[3] for entry in entries}
-    # The guard installs alone; context hooks count as missing once one is installed, or when nothing is.
-    missing = sorted({"permission", "compact", "scope"} - names) if names != {"guard"} else []
+    missing = _missing({entry[3] for entry in entries})
     success = bool(entries) and not missing and all(report["passed"] for report in reports)
     payload: dict[str, Any] = {"success": success, "host": args.host, "path": str(path), "hooks": reports,
                                "missing": missing}
@@ -770,18 +860,27 @@ def self_test(args: argparse.Namespace) -> int:
     return _output.print_json(payload, 0 if success else 1)
 
 
+def _missing(names: set[str]) -> list[str]:
+    """The absent hooks of each kind installed: the core context hooks and the rule briefs' pair; the guard is one
+    entry. With nothing installed, the core context hooks."""
+    kinds = ((CONTEXT, CORE), (BRIEFS, BRIEFS))
+    wanted = {hook for members, required in kinds if names & set(members) for hook in required} if names else set(CORE)
+    return sorted(wanted - names)
+
+
 def _repair(path: Path, reports: list[dict[str, Any]], missing: list[str]) -> str:
     """What makes self-test pass: installing hooks, or fixing the guard's config, reinstalling and finding why a rule
     let its probes through, as each applies."""
     if not reports:
-        return (f"no {_policy.PRODUCT} hooks are installed in {path}: run hooks install with --guardrails, "
-                "--planning-dir or both, then hooks self-test again")
+        return (f"no {_policy.PRODUCT} hooks are installed in {path}: run hooks install with --planning-dir, "
+                "--guardrails, --rule-briefs or any of them together, then hooks self-test again")
     from .guardrails import config_path
 
     steps = [f"fix {config_path(path.parents[1])} (the guard ignores it while it is invalid)"
              for report in reports if "config_error" in report]
     if missing or any(report["problems"] for report in reports):
-        steps.append("run hooks install for this project")
+        flags = " and ".join(sorted({"--rule-briefs" if hook in BRIEFS else "--planning-dir" for hook in missing}))
+        steps.append(f"run hooks install for this project{f' with {flags}' if flags else ''}")
     if silent := sorted({rule for report in reports for rule in report.get("silent", [])}):
         steps.append(f"find why {', '.join(silent)} denied none of the probes, such as a variable that changes how "
                      "Git or the shell runs")

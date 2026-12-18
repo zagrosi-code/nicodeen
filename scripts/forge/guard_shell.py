@@ -1402,6 +1402,28 @@ _FIND_NON_TESTS = frozenset({"-delete", "-print", "-print0", "-printf", "-ls", "
                              "-or", "-true"})
 
 
+PATTERN_READERS = {  # A pattern or script comes first unless an option gives it; letters take a value.
+    "grep": ("efmABCdD", {"--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context",
+                          "--devices", "--directories", "--label", "--exclude-dir", "--binary-files", "--include",
+                          "--exclude", "--exclude-from"}),
+    "rg": ("efgtTmABCjMrE", {"--regexp", "--file", "--glob", "--iglob", "--type", "--type-not", "--max-count",
+                             "--after-context", "--before-context", "--context", "--threads", "--max-columns",
+                             "--replace", "--encoding", "--max-depth", "--max-filesize", "--type-add", "--sort",
+                             "--sortr", "--pre", "--pre-glob"}),
+    "sed": ("efl", {"--expression", "--file", "--line-length"}),
+    "awk": ("fvF", {"--file", "--assign", "--field-separator"}),
+    "jq": ("fL", {"--from-file", "--arg", "--argjson", "--indent", "--slurpfile", "--rawfile"}),
+    "yq": ("", set()),
+}
+PATTERN_READERS.update(egrep=PATTERN_READERS["grep"], fgrep=PATTERN_READERS["grep"], ugrep=PATTERN_READERS["grep"],
+                       gawk=PATTERN_READERS["awk"], nawk=PATTERN_READERS["awk"], mawk=PATTERN_READERS["awk"],
+                       ag=("GmABC", set()))
+PATTERN_OPTIONS = frozenset({"-e", "--regexp", "--expression"})
+FILE_OPTIONS = frozenset({"-f", "--file", "--from-file", "--slurpfile", "--rawfile"})
+# The kind and path each file line of an `apply_patch` patch names, read without parsing its hunks.
+PATCH_FILES = re.compile(r"^\*\*\* ((?:Add|Delete|Update) File|Move to):[ \t]*(.+?)\s*$", re.MULTILINE)
+
+
 def option_pairs(args: list[list[Value] | None], *, short: str = "", optional: str = "",
                  long: Collection[str] = frozenset(), names: Collection[str] = (),
                  start: int = 0) -> Iterator[tuple[str | None, list[Value] | None]]:

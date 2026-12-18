@@ -21,6 +21,63 @@ from . import models as _models
 from . import policy as _policy
 from . import session as _session
 
+JUNCTION = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT; the stat module names it only on Windows.
+
+
+def linked(path: str | os.PathLike[str]) -> bool:
+    """A symbolic link, or a Windows junction; either would send a write outside the named tree."""
+    try:
+        info = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) == JUNCTION
+
+
+def read_no_follow(path: str, limit: int) -> bytes:
+    """A regular file's bytes, refusing a link at the file or its folder; a FIFO never blocks the read."""
+    for part in (path, os.path.dirname(path)):
+        if linked(part):
+            raise ValueError(f"{part} is a symbolic link or junction")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    descriptor = os.open(path, flags)
+    with os.fdopen(descriptor, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise ValueError(f"{path} is not a regular file")
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"{path} is larger than {limit} bytes")
+    return data
+
+
+def ignored_folder(state: str, name: str) -> str:
+    """`state/name`, made when missing, holding a `.gitignore` of `*` so Git never lists it; a link or a non-folder at
+    either level, or a `.gitignore` that is not a file of its own, which Git would not read as `*`, is refused."""
+    folder = os.path.join(state, name)
+    for part in (state, folder):
+        if linked(part):
+            raise ValueError(f"{part} is a symbolic link or junction")
+        try:
+            os.mkdir(part)
+        except FileExistsError:
+            pass
+        if linked(part) or not os.path.isdir(part):
+            raise ValueError(f"{part} is not a folder")
+    no_follow = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    ignore = os.path.join(folder, ".gitignore")
+    try:
+        descriptor = os.open(ignore, os.O_WRONLY | os.O_CREAT | os.O_EXCL | no_follow, 0o644)
+    except FileExistsError:
+        if linked(ignore):
+            raise ValueError(f"{ignore} is a symbolic link or junction") from None
+        info = os.lstat(ignore)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError(f"{ignore} is not a regular file or has another hard link") from None
+    else:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(b"*\n")
+    return folder
+
+
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 

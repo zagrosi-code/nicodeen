@@ -1,5 +1,11 @@
 # Releases
 
+## 0.9.3 — rule briefs at read time
+
+- Install the opt-in [rule briefs](../skills/nicodeen/references/hooks.md#rule-briefs) with `hooks install --rule-briefs`. When the agent reads a file in Claude Code or Codex, or a Codex patch adds or updates one, the lessons, rule files and ADRs that govern it reach the model as context, with one short line for the user.
+- Each file gets at most 8 rules, and a brief stays within 4,000 characters; a session briefs each file and quotes each rule once, and again after compaction. `--brief-session-limit` caps each agent in a session at 48,000 characters by default, and 0 lifts the cap. Briefs never block a call, and self-test runs both entries.
+- The permission hook no longer allows commands with doubled quotes, such as `''`, or a word that starts with a quote and goes on after the closing one, such as `'a'/b`, which PowerShell reads as two words. Receipts and team plans skip the briefs' records as they skip the guard's log, and the guard no longer logs through a `.gitignore` that is a link or has another hard link.
+
 ## 0.9.2 — review packets for plans kept outside the repository
 
 - `review-packet` builds for a compact plan whose folder lies outside the target, such as one folder holding the plans of several repositories, where it refused `external-plan-file`. The packet stays in that plan folder, names the repository and commit it was built at, and promises no attestation statement or delivery certificate. A brief, section or link that leaves that folder is refused. [Plans kept outside the target](review-packet.md#plans-kept-outside-the-target) gives the rules.
