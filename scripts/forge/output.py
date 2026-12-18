@@ -24,6 +24,19 @@ def plural(count: float, noun: str) -> str:
     return f"{shown} {noun}{'' if shown == '1' else 's'}"
 
 
+def printable_text(value: Any) -> str:
+    """A value as one printable line: its text, or the text's ascii() form when it holds a character that isn't
+    printable, as names a repository chose can."""
+    text = str(value)
+    return text if text.isprintable() else ascii(text)
+
+
+def printable_lines(lines: list[str]) -> list[str]:
+    """Readable output's lines, each holding a control character shown as its repr, so text a repository or a
+    command chose cannot rewrite the terminal."""
+    return [line if line.isprintable() else repr(line) for line in lines]
+
+
 def pretty_command(command: str | list[str]) -> str:
     if isinstance(command, str):
         return command

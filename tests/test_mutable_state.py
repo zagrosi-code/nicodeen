@@ -264,3 +264,24 @@ raise SystemExit(forge.entrypoint.main([
         assert process.returncode == 0, stdout + stderr
     state = json.loads((planning / "implementation/zagrosi_implement_state.json").read_text())
     assert set(state["completed_sections"]) == {SECTION, second}
+
+
+class _Unscannable(set):
+    """A set that refuses iteration, so an answer that scans it fails."""
+
+    def __iter__(self):
+        raise AssertionError("covered scanned the set")
+
+
+def test_covered_looks_up_parents(forge, tmp_path):
+    """Each path costs a lookup per parent, not a scan of every root, and the answers stay as before."""
+    covered = forge.mutable_inputs.covered
+    plan, notes = tmp_path / "plan", tmp_path / "notes.md"
+    roots = _Unscannable({plan, notes})
+    assert covered(plan, roots) and covered(plan / "sections" / "a.md", roots) and covered(notes, roots)
+    assert not covered(tmp_path / "planning" / "a.md", roots)  # Shares the root's name as a prefix only.
+    assert not covered(tmp_path, roots) and not covered(notes.with_suffix(".txt"), roots)
+    assert not covered(plan, _Unscannable())
+    relative = _Unscannable({type(plan)("a")})
+    assert covered(type(plan)("a/b"), relative) and not covered(type(plan)("b/a"), relative)
+    assert not covered(tmp_path / "a" / "b", relative)  # A relative root never covers an absolute path.

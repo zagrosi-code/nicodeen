@@ -188,7 +188,7 @@ def _text(result: dict) -> list[str]:
         lines.append(f"Saved {plan['planning_dir']!r} · {plan['next_action']}{section}. Verify with status.")
     lines.extend(result["warnings"])
     lines.extend([f"Topics: {', '.join(result['topics'])}", result["follow_up"]])
-    return [line if line.isprintable() else repr(line) for line in lines]
+    return output.printable_lines(lines)
 
 
 def run(args) -> int:

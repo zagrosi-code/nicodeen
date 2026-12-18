@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 from . import lessons as _lessons
 from . import markdown as _markdown
 from . import output as _output
+from . import policy as _policy
 from . import rule_sources as _rule_sources
 from . import storage as _storage
 
@@ -186,6 +187,18 @@ class Scope:
     sections: list[Path] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     folders: set[str] = field(default_factory=set)
+
+
+def one_line(rule: dict[str, Any]) -> str:
+    """A rule's text on one line, as briefs and readable output show it."""
+    return " ".join(str(rule["text"]).split())
+
+
+def label(rule: dict[str, Any]) -> str:
+    """A rule as briefs and readable output name it: its level, or advisory, its id when it has one and its source
+    line, each part printable."""
+    name = f"{_output.printable_text(rule['id'])} " if rule["id"] else ""
+    return f"{_output.printable_text(rule['level'] or 'advisory')} {name}({_output.printable_text(rule['source'])}:{rule['line']})"
 
 
 def _limit(value: str) -> int | None:
@@ -557,7 +570,26 @@ def select_command(args: argparse.Namespace) -> int:
                                   else "no governing rule exists in the target"}
     return _output.print_json({"success": True, "status": "selected" if selected else "none", **reason,
                                "touched": current.touched, "rules": selected, "omitted": omitted,
-                               "warnings": [*warnings, *current.warnings]})
+                               "warnings": [*warnings, *current.warnings]}, text=_select_text)
+
+
+def _select_text(payload: dict[str, Any]) -> list[str]:
+    """Readable `rules select` output: each selected rule with its level, id, source, why it matched and its text,
+    or why none matched."""
+    lines = [f"{_policy.PRODUCT} RULES", f"Status: {_output.plain_status(payload['success'])}"]
+    if payload["touched"]:
+        lines.append(f"Touched: {', '.join(payload['touched'])}")
+    for rule in payload["rules"]:
+        match = rule["match"]
+        why = (f"by path {match['pattern']} on {match['file']}" if match["by"] == "path"
+               else f"by title words {', '.join(match['words'])}")
+        lines.append(f"{label(rule)} {why}: {one_line(rule)}")
+    if not payload["rules"]:
+        lines.append(f"Rules: none, as {payload['reason']}")
+    if payload["omitted"]:
+        lines.append(f"Omitted: {len(payload['omitted'])}; --limit all lists every match.")
+    lines.extend(f"Warning: {warning}" for warning in payload["warnings"])
+    return _output.printable_lines(lines)
 
 
 def check_command(args: argparse.Namespace) -> int:
