@@ -1,12 +1,19 @@
 # Releases
 
-## 0.9.4 — a required check that waits for every job, and clearer hook output
+## 0.9.5 — a required check that waits for every job, and clearer hook output
 
 - The required `validate` check now waits for every CI job and fails unless each one passed, so a pull request can no longer merge while the macOS, Windows, native or latest-runtime jobs fail. The full Linux run is now the `checks` job.
 - `hooks install --guardrails` creates `.nicodeen/guardrails.json` when Git can't read `origin`'s push URLs too, as without a repository or `origin`, allowing no push until you add one, so the file the guard's denials name exists.
 - `--pretty rules select` lists each rule with its level, source, match and text, and `--pretty hooks self-test` lists each hook with its checks, or each probe it answered wrongly; both printed only a status before. `--pretty hooks install` and `uninstall` show the counts and next steps beside the file text.
 - Install and uninstall print the file text as `content` whenever the file exists, and `changes` says whether a dry run's real run would change it. A reinstall puts each entry where the one it replaces stood, so unchanged entries leave the file as it was, and only a change asks for a review in `/hooks`. `replaced_entries` and `removed_entries` replace `replaced_forge_entries` and `removed_forge_entries` and count only entries that changed or went.
 - Matching a plan's records against its edited files looks each path's folders up instead of scanning every record.
+
+## 0.9.4 — the architecture a brief settles becomes rules
+
+- Project records each architectural decision a brief settles in `project-architecture.md`, linked to the brief lines that state it, and writes the path-scoped `MUST` or `SHOULD` rules that enforce it in `.nicodeen/rules/`. [Architecture rules](../skills/project/references/architecture-rules.md) describe both files.
+- Project postflight's new `architecture` gate fails when a decision has neither a rule nor a reason why none can enforce it, when a brief link names no brief line, or when a named rule is missing, advisory or unscoped. `--target-dir` names the repository the units build, by default the current folder. Rule sources the gate cannot read outside `.nicodeen/rules/` are listed under `warnings`, as they fail later units' rules gates. Projects set up before this release pass without the record, with a warning.
+- Every later unit's plan review and Finish select these rules as they select any other, so a `MUST` conflict blocks until the user rules on it. Plan, Implement and Learn never edit them.
+- `.nicodeen/rules/*.md` files read as `.actual/rules/*.md` files do, and an ADR whose front matter lists `paths:` governs only those paths. On a shared id, a rule file nicodeen only reads wins.
 
 ## 0.9.3 — rule briefs at read time
 

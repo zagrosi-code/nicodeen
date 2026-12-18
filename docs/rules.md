@@ -2,8 +2,10 @@
 
 nicodeen reads the rules a repository already keeps, selects those that cover the
 files a change touches, and asks plan review and Finish for one verdict per binding
-rule. It reads rule sources and never writes them. Every path below is relative to
-the target folder, usually the repository root.
+rule. It never edits a rule source; project only adds a rule file for each
+architectural decision a brief settles, as [architecture rules](../skills/project/references/architecture-rules.md)
+describe. Every path below is relative to the target folder, usually the repository
+root.
 
 ## Where rules come from
 
@@ -47,7 +49,9 @@ the former, and so does a status naming neither. The text of a Markdown link in 
 status, such as the title of the ADR that replaced it, does not count, unless the
 status is only links, as a badge is; a link's address never counts.
 
-A governing ADR is one unscoped `MUST` rule. Its id is `ADR-` and the file name's
+A governing ADR is one `MUST` rule. A `paths:` key in its front matter, in any
+case, scopes it to those globs from the target folder, as a rule file's are;
+without one it is unscoped. Its id is `ADR-` and the file name's
 leading digits (`0007-use-postgresql.md` gives `ADR-0007`). ADRs without leading
 digits, or sharing them as date-named ones can, take `ADR-` and the file name, with
 each run of other characters than letters, digits, `.`, `_` and `-` made one `-`.
@@ -55,7 +59,8 @@ Its text is its title and up to 500 characters of its `## Decision` or
 `## Decision Outcome` section, else of its body; `source` names the file to read
 in full.
 
-**Rule files.** Each `.actual/rules/*.md` file may open with a YAML header:
+**Rule files.** Each `.actual/rules/*.md` file, and each `.nicodeen/rules/*.md` file
+project writes, may open with a YAML header:
 
 ```markdown
 ---
@@ -88,9 +93,9 @@ is over 256 KiB, has a header outside the subset or nested over 32 levels, or na
 a bad root or path is skipped with a warning naming it, as is an ADR or rules folder
 that is a link or cannot be listed, each list item under `### Rules` that is not a
 rule, unless it is nested in another item, and each one in a block quote. When
-rules share an id, the first of rule files, then ADRs, then lessons keeps it, so a
-lesson never hides a rule nicodeen only reads; each later one is skipped with a
-warning.
+rules share an id, the first of `.actual/rules` files, then ADRs, then
+`.nicodeen/rules` files, then lessons keeps it, so neither a rule nicodeen wrote nor
+a lesson hides one it only reads; each later one is skipped with a warning.
 
 Headings are read as CommonMark reads them: up to three spaces may come before the
 `#`s, which a space, a tab or the line's end must follow, and closing `#`s are not
@@ -156,16 +161,16 @@ paths matches and no `!` path does. Roots and excludes are hard limits. Its dept
 the root's segments plus the path's segments before its first wildcard, so
 `src/jobs/**` outranks `src/**` for `src/jobs/retry.py`.
 
-An unscoped rule, such as an ADR, matches when two of its title words, or its only
-one, are among the words of the touched paths, `--words` and the plan's section
-titles, each its first `#` heading outside comments and code. Words are case-folded
-runs of letters. A title keeps its runs whole, so `PostgreSQL` there needs
-`postgresql`; the words it is matched against also split each run where a lowercase
-letter meets an uppercase one, so `userProfile` gives `userprofile`, `user` and
-`profile`. Words under three letters and stopwords such as `use`, `add`, `for` and
-`the` never count, a trailing `s` is dropped from words of four letters or more
-unless another `s` precedes it, and a word of five letters or more also matches the
-words it begins.
+An unscoped rule, such as an ADR without `paths:`, matches when two of its title
+words, or its only one, are among the words of the touched paths, `--words` and the
+plan's section titles, each its first `#` heading outside comments and code. Words
+are case-folded runs of letters. A title keeps its runs whole, so `PostgreSQL` there
+needs `postgresql`; the words it is matched against also split each run where a
+lowercase letter meets an uppercase one, so `userProfile` gives `userprofile`,
+`user` and `profile`. Words under three letters and stopwords such as `use`, `add`,
+`for` and `the` never count, a trailing `s` is dropped from words of four letters or
+more unless another `s` precedes it, and a word of five letters or more also matches
+the words it begins.
 
 Rules rank MUST and MUST NOT first, then path matches before title matches, deeper
 paths and more shared words first, then by level and source. `--limit` (1 to 50,
@@ -263,9 +268,9 @@ passing gate shows only its state, so the postflight lists the `lessons` and
 `rules` gates' warnings, such as a lesson's field that does not count or a waiting
 lesson, under `warnings`.
 
-Learn never edits an ADR or rule file. When the user accepts a supersession, Learn
-retires the lesson or marks it `superseded_by:` and names each ADR or rule file the
-user should update.
+Learn never edits an ADR or rule file, those project wrote included. When the user
+accepts a supersession, Learn retires the lesson or marks it `superseded_by:` and
+names each ADR or rule file the user should update.
 
 ## Limits
 

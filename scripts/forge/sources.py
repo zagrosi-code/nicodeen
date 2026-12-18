@@ -30,6 +30,7 @@ TEST_MANIFEST = {
     "test_additional_hosts.py": "61fec93432dab4f89b3019aaffc5953468e179735ce1ca006ea4754fa6f92851",
     "test_antigravity_host.py": "f65f1d5e0d195e4a08dfc5d5d8cdc1a5261730bd692bb0c4b543cbff19f2d1c5",
     "test_antigravity_reviewer.py": "b8f838a80ff5673decdf47da605a74d51d376fdab6b3c3162bc70771dd0bc9a9",
+    "test_architecture_rules.py": "a51b63e21511d8934377285e7c679d794adddcb397e641a77bf558d6ce0734d1",
     "test_attestation_records.py": "bc70a519e8dc148ad5ebcd75fa9f6aba56dde7c13367b963f3b92a17c9ee7740",
     "test_attestations.py": "ae092e1d8d1402ef80f83d5bbca5af3fdda0f54cc780d595e69aaa0b4ad4ffe1",
     "test_automatic_updates.py": "b0192b44c44b943629b47a63f54d0c83edc14eaff81b18e72fa9e49eb1246cb0",
@@ -219,7 +220,7 @@ TEST_MANIFEST = {
     "test_workflow_handoff.py": "a2b1b718471be6968dbbe260ef795a191e456f95266f3bc6ea25c597de157017",
     "test_workflow_providers.py": "53183fe751c3b1271e00f2a5672893e8f040f2f486bdb560381e186ea3c85d48",
     "test_workflow_sequences.py": "9a32ad1ddcd8981c2f4731c4cc8852de4a21c070c214da176b232cbe9a4605df",
-    "test_zagrosi_skills.py": "273a6116bf51507569a79e9ac99924e02de1b08faae5f23c0977799a6148d2c0"
+    "test_zagrosi_skills.py": "bbc47ebc8bfc365dc45c9c91e2d76cebb875702e8261ab52512e8b961e807656"
 }
 # END TEST MANIFEST
 

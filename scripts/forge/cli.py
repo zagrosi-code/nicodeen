@@ -141,6 +141,7 @@ def add_project_commands(sub: argparse._SubParsersAction) -> None:
 
     p = sub.add_parser("project-create-dirs", aliases=["zagrosi-project-create-dirs", "deep-project-create-dirs"], help=command_help("project-create-dirs"))
     p.add_argument("--planning-dir", required=True)
+    p.add_argument("--target-dir")
     add_flight_args(p)
     p.set_defaults(func=invoke_command, handler=('workflows', 'deep_project_create_dirs'))
 
