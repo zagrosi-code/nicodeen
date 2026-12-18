@@ -1,5 +1,11 @@
 # Releases
 
+## 0.9.6 — project ledger
+
+- `status --path` on a project folder lists each `REQ-*` with its owning unit, its state and its evidence receipt, and marks it `stale`, naming the files, once files its evidence hashed change. A unit reads done once its whole-change review and a passing integration run cover every section record. The [project ledger](project-ledger.md) guide explains each state and the order of the next action.
+- `project-reverify` lists a unit's recorded checks, then reruns the approved list and keeps the result beside the unit's receipts, in a folder Git never lists, never in its records: a pass clears `stale`, a failure reads `failing` until a later rerun passes, and a check that could not run or files that moved during the run keep nothing.
+- The nicodeen route and the project skill resume a project from its ledger: failing and stale evidence first, then the unit it names.
+
 ## 0.9.5 — a required check that waits for every job, and clearer hook output
 
 - The required `validate` check now waits for every CI job and fails unless each one passed, so a pull request can no longer merge while the macOS, Windows, native or latest-runtime jobs fail. The full Linux run is now the `checks` job.
