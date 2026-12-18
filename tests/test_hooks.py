@@ -70,8 +70,9 @@ def helper_command(forge, tail: str, interpreter: str = "python3") -> str:
                                   "status"])
 def test_permission_allows_exactly_the_read_only_helper_commands(forge, tail):
     assert forge.hooks.allows(helper_command(forge, tail))
-    if " " not in str(forge.package.CLI_PATH):
-        assert forge.hooks.allows(f"python3 {forge.package.CLI_PATH} {tail}")
+    unquoted = f"python3 {forge.package.CLI_PATH} {tail}"
+    if " " not in str(forge.package.CLI_PATH):  # A backslash counts only inside quotes.
+        assert forge.hooks.allows(unquoted) is ("\\" not in str(forge.package.CLI_PATH))
 
 
 @pytest.mark.parametrize("command", [
@@ -111,6 +112,25 @@ def test_posix_accepts_only_python3_and_no_backslashes(forge, monkeypatch):
     monkeypatch.setattr(forge.hooks.os, "name", "posix")
     for command in ("python {helper} status", "py -3 {helper} status", "python3 {helper} status --path x\\ y"):
         assert not forge.hooks.allows(command.format(helper=forge.package.CLI_PATH))
+
+
+def test_windows_takes_backslashes_only_inside_quotes(forge, monkeypatch):
+    """Claude Code runs Bash through Git Bash on Windows, which drops an unquoted backslash, so the helper path
+    `C:\\work\\x.py` would reach Python as the drive-relative `C:workx.py`."""
+    helper, words = "C:\\work\\scripts\\zagrosi_skills.py", forge.hooks.command_words
+    monkeypatch.setattr(forge.hooks.os, "name", "nt")
+    for quote in ('"', "'"):
+        assert words(f"python3 {quote}{helper}{quote} status") == ["python3", helper, "status"]
+    for command in (f"python3 {helper} status", f'python3 "{helper}" status --path C:\\work'):
+        assert words(command) is None and words(command, quoted=True) is None, command
+    monkeypatch.setattr(forge.hooks.os, "name", "posix")
+    assert words(f'python3 "{helper}" status') is None
+
+
+def test_a_quoted_first_word_is_no_command_powershell_runs(forge):
+    """PowerShell reads a quoted first word as a string, so `'python3' x` runs nothing there."""
+    assert not forge.hooks.allows(f"'python3' \"{forge.package.CLI_PATH}\" status")
+    assert not forge.hooks.allows(f"\"python3\" \"{forge.package.CLI_PATH}\" status")
 
 
 def test_windows_launchers_follow_the_documented_prefixes(forge, monkeypatch):
