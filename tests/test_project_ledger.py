@@ -1009,6 +1009,13 @@ def test_a_damaged_rerun_record_names_its_path_and_a_rerun_replaces_it(tmp_path,
     assert ledger(runtime, project)[1]["REQ-001"]["state"] == "verified"
 
 
+def test_pretty_output_escapes_text_that_would_not_print_as_itself():
+    ledger_module = forge().ledger
+    lines = ledger_module.rerun_text({"unit": AUTH, "error": "moved \x1b[2J", "next_action": "rerun"})
+    assert "Error: moved \x1b[2J" not in lines and repr("Error: moved \x1b[2J") in lines
+    assert "Next action: rerun" in lines  # Printable lines print as they are.
+
+
 def test_pretty_reruns_show_each_outcome_with_its_output_and_record(tmp_path, monkeypatch):
     runtime = forge()
     repo, project = project_repo(tmp_path)

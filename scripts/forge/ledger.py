@@ -814,4 +814,4 @@ def _closing(lines: list[str], payload: dict[str, Any]) -> list[str]:
     if payload.get("next_command"):
         lines.append(f"Next command: {payload['next_command']}")
     lines.extend(output.format_usage(payload.get("usage")))
-    return [line if line.isprintable() else repr(line) for line in lines]
+    return output.printable_lines(lines)
