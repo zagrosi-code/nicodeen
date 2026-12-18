@@ -308,6 +308,13 @@ def test_a_lessons_folder_holding_no_lesson_keeps_nothing(forge, capsys, tmp_pat
     assert code == 0 and rule_tests.ids(payload) == ["pure"] and payload["warnings"] == [], payload
 
 
+@pytest.mark.parametrize("state", [".nicodeen", ".forge"])
+def test_a_file_named_lessons_is_no_lessons_folder(forge, tmp_path, state):
+    write(tmp_path, ".nicodeen/lessons.md", ENTRY)
+    write(tmp_path, f"{state}/lessons", "Not a folder.\n")
+    assert forge.lessons.check(tmp_path) == {"path": ".nicodeen/lessons.md", "entries": 1, "bytes": len(ENTRY),
+                                             "problems": [], "success": True}
+
 def test_dot_named_files_beside_lessons_are_not_lessons(forge, tmp_path):
     write(tmp_path, ".nicodeen/lessons/jobs.md", ENTRY)
     # A copy's metadata, such as a macOS AppleDouble file, is binary and never a lesson.
@@ -624,6 +631,9 @@ def test_a_lesson_of_exactly_the_budget_loads_without_a_warning(forge, capsys, t
     code, payload = select_lessons(forge, capsys, tmp_path, "--touched", "full/a.py")
     assert code == 0 and [lesson["title"] for lesson in payload["lessons"]] == ["Full lesson"], payload["lessons"]
     assert payload["used"] == 12_000 and payload["omitted"] == 0 and payload["warnings"] == [], payload
+    code, rules = rule_tests.select(forge, capsys, tmp_path, "--touched", "full/a.py")
+    assert code == 0 and [(rule["source"], rule["line"]) for rule in rules["rules"]] == [(".nicodeen/lessons.md", 1)]
+    assert rules["warnings"] == [], rules
 
 def test_lessons_select_explains_its_options(forge, capsys):
     with pytest.raises(SystemExit):
@@ -709,6 +719,20 @@ def test_a_target_whose_link_loops_is_refused(forge, capsys, tmp_path):
                                       "--stage", "plan")
     assert code == 1 and payload["error_code"] == "rules-bad-arguments", payload
 
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason=PERMISSIONS)
+def test_a_target_that_cannot_be_checked_is_refused(forge, capsys, tmp_path):
+    locked = write(tmp_path, "locked/repo/.nicodeen/lessons.md", ENTRY).parents[2]
+    target = locked.resolve() / "repo"
+    locked.chmod(0)
+    try:
+        # Before Python 3.14 checking the folder raises; the target is refused as later versions refuse it.
+        for command in (("lessons", "select"), ("rules", "select")):
+            code, payload = lesson_tests.invoke(forge, capsys, *command, "--target-dir", str(target))
+            assert code == 1 and payload == {"success": False, "error_code": "rules-bad-arguments",
+                                             "error": f"The target {target} is not a folder."}, payload
+    finally:
+        locked.chmod(0o755)
 
 @pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason=PERMISSIONS)
 def test_a_touched_path_in_a_folder_out_of_reach_still_selects(forge, capsys, tmp_path):
