@@ -46,8 +46,8 @@ def decision_findings(
     seen: dict[str, set[tuple[str, ...]]] = {}
     for path, text in records:
         for names, rows, _ in _logs(_markdown.markdown_visible_lines(text)[0]):
-            columns = _columns(names)
-            missing = [name for name, index in columns.items() if index < 0]
+            indexes = columns(names)
+            missing = [name for name, index in indexes.items() if index < 0]
             if missing:
                 findings.append(_quality.finding(
                     "medium", "decision-log-columns",
@@ -55,7 +55,7 @@ def decision_findings(
                     f"Use the decision log from the {_policy.PRODUCT} elicitation reference.",
                 ))
             for row in rows:
-                cells = _row_cells(row, columns)
+                cells = row_cells(row, indexes)
                 if missing:
                     # A malformed log still surfaces its costly defaults but claims no IDs.
                     findings.extend(item for item in _row_findings(path, cells, {}, requirement_ids) if item.severity == "high")
@@ -73,10 +73,10 @@ def logged_rows(records: Iterable[tuple[Path, str]], requirement_ids: Collection
     seen: dict[str, set[tuple[str, ...]]] = {}
     for path, text in records:
         for names, rows, _ in _logs(_markdown.markdown_visible_lines(text)[0]):
-            columns = _columns(names)
-            missing = [name for name, index in columns.items() if index < 0]
+            indexes = columns(names)
+            missing = [name for name, index in indexes.items() if index < 0]
             for row in rows:
-                cells = _row_cells(row, columns)
+                cells = row_cells(row, indexes)
                 if not DECISION_ID_RE.fullmatch(cells["ID"]):
                     continue
                 problems = ([f"{path.name} decision log lacks the columns {', '.join(missing)}."] if missing
@@ -138,33 +138,39 @@ def _row_findings(
     return findings
 
 
-def _columns(names: list[str]) -> dict[str, int]:
-    """Each column's index in a log's normalized header, or -1 when the header lacks it."""
+def header_names(header: list[str]) -> list[str]:
+    """A table header's cells, lowercased, with each run of characters other than letters made one space."""
+    return [re.sub(r"[^a-z]+", " ", cell.lower()).strip() for cell in header]
+
+
+def columns(names: list[str], wanted: dict[str, set[str]] = COLUMNS) -> dict[str, int]:
+    """Each wanted column's index in a normalized header, by its aliases, or -1 when the header lacks it."""
     return {name: next((index for index, cell in enumerate(names) if cell in aliases), -1)
-            for name, aliases in COLUMNS.items()}
+            for name, aliases in wanted.items()}
 
 
-def _row_cells(row: list[str], columns: dict[str, int]) -> dict[str, str]:
-    return {name: _clean(row[index]) if 0 <= index < len(row) else "" for name, index in columns.items()}
+def row_cells(row: list[str], indexes: dict[str, int]) -> dict[str, str]:
+    """A row's cleaned cells by column name; a column the header or the row lacks is empty."""
+    return {name: clean(row[index]) if 0 <= index < len(row) else "" for name, index in indexes.items()}
 
 
 def _logs(lines: list[str]) -> list[tuple[list[str], list[list[str]], slice]]:
     """Tables whose header names both Reversibility and Decided by: normalized header, rows and lines spanned."""
     logs: list[tuple[list[str], list[list[str]], slice]] = []
-    for header, rows, span in _tables(lines):
-        names = [re.sub(r"[^a-z]+", " ", cell.lower()).strip() for cell in header]
+    for header, rows, span in tables(lines):
+        names = header_names(header)
         if LOG_MARKERS <= set(names):
             logs.append((names, rows, span))
     return logs
 
 
-def _tables(lines: list[str]) -> list[tuple[list[str], list[list[str]], slice]]:
+def tables(lines: list[str]) -> list[tuple[list[str], list[list[str]], slice]]:
     """GitHub-style tables in visible lines, with the lines each spans: optional outer pipes, escaped `\\|` in cells.
 
     Unlike `markdown.markdown_tables`, a row missing an outer pipe or a pipe-less line
-    stays in its table, so a log cannot hide a row from these checks.
+    stays in its table, so a log or record cannot hide a row from these checks.
     """
-    tables: list[tuple[list[str], list[list[str]], slice]] = []
+    found: list[tuple[list[str], list[list[str]], slice]] = []
     number = 0
     while number < len(lines) - 1:
         line, delimiter = lines[number], lines[number + 1].strip()
@@ -176,9 +182,9 @@ def _tables(lines: list[str]) -> list[tuple[list[str], list[list[str]], slice]]:
             if not row.strip() or _markdown.atx_heading(row) or BLOCK_START_RE.match(row):
                 break
             rows.append(_cells(row))
-        tables.append((_cells(line), rows, slice(number - 1, number + 1 + len(rows))))
+        found.append((_cells(line), rows, slice(number - 1, number + 1 + len(rows))))
         number += 1 + len(rows)
-    return tables
+    return found
 
 
 def _cells(line: str) -> list[str]:
@@ -190,7 +196,7 @@ def _cells(line: str) -> list[str]:
     return [cell.strip().replace("\\|", "|") for cell in cells]
 
 
-def _clean(cell: str) -> str:
+def clean(cell: str) -> str:
     return cell.strip().strip("`*_ ")
 
 

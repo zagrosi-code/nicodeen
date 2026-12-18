@@ -1,4 +1,5 @@
-"""Read-only rule sources: lesson entries, ADRs and `.actual/rules` files, as rules with ids, levels and scopes.
+"""Read-only rule sources: lesson entries, ADRs, `.actual/rules` files and nicodeen's own `.nicodeen/rules` files, as
+rules with ids, levels and scopes.
 
 A rule is a dict: `id`, `level` (MUST, MUST NOT, SHOULD, SHOULD NOT, or None when advisory), `title`, `text`,
 `source` (a target-relative path), `line`, `root` (a target-relative folder, "" for the whole target, or None when
@@ -23,6 +24,8 @@ ADR_FOLDERS = ("docs/adr", "doc/adr", "docs/decisions")
 # templates still governs.
 TEMPLATE = re.compile(r"(?:\d+[-_.])?(?:template|(?:adr|decision)[-_.]template(?:[-_.].*)?)")
 RULE_FOLDER = ".actual/rules"
+# The rule files nicodeen writes, as project does for the architecture a brief settles; read as RULE_FOLDER's are.
+OWN_RULE_FOLDER = ".nicodeen/rules"
 MAX_BYTES = 256 * 1024
 MAX_DEPTH = 32
 DECISION_CHARS = 500
@@ -389,10 +392,14 @@ def _clip(text: str, limit: int) -> str:
     return (cut.rsplit(" ", 1)[0] if " " in cut else cut) + "…"
 
 
+def _header_value(header: dict[str, Any], name: str) -> Any:
+    """The first front-matter value that is not null under a key that case-folds to `name`, or None."""
+    return next((value for key, value in header.items() if key.casefold() == name and value is not None), None)
+
+
 def _adr_status(header: dict[str, Any], lines: list[str]) -> Any:
-    for key, value in header.items():
-        if key.casefold() == "status" and value is not None:
-            return value
+    if (status := _header_value(header, "status")) is not None:
+        return status
     for line in lines:
         heading = _markdown.atx_heading(line)
         if heading and heading[0] >= 2:
@@ -445,16 +452,18 @@ def _adr_id(relative: str, numbered: bool) -> str:
 
 
 def _adr(target_dir: Path, relative: str, numbered: bool) -> tuple[dict[str, Any] | None, list[str]]:
-    """One governing ADR as an unscoped MUST rule, or None, with the warnings its status or text deserves."""
+    """One governing ADR as a MUST rule, or None, with the warnings its status or text deserves. The rule is
+    unscoped unless the front matter lists `paths:`, globs from the target root."""
     header, body, offset = front_matter(read_source(target_dir, relative))
     if not isinstance(header, dict):
         raise SourceError("has a YAML header that is not a mapping")
     lines, warnings = visible_lines(relative, body, offset)
     governing, warning = _standing(relative, _adr_status(header, lines))
     # A comment or fence hiding the status leaves it missing, which governs; after a retiring status, it hides
-    # nothing that counts.
+    # nothing that counts, its paths included.
     if not governing:
         return None, [warning] if warning else []
+    paths = _paths(_header_value(header, "paths"), "paths")
     stem = _stem(relative)
     found = next(((index, heading[1]) for index, line in enumerate(lines)
                   if (heading := _markdown.atx_heading(line)) and heading[0] == 1), None)
@@ -464,7 +473,7 @@ def _adr(target_dir: Path, relative: str, numbered: bool) -> tuple[dict[str, Any
     decision = _clip(decision, DECISION_CHARS)
     return {"id": _adr_id(relative, numbered), "level": "MUST", "title": title,
             "text": f"{title}: {decision}" if decision else title, "source": relative,
-            "line": offset + (found[0] if found else 0) + 1, "root": None, "paths": []}, warnings
+            "line": offset + (found[0] if found else 0) + 1, "root": "" if paths else None, "paths": paths}, warnings
 
 
 def _root(value: Any) -> str:
@@ -481,12 +490,12 @@ def _root(value: Any) -> str:
     return root
 
 
-def _paths(value: Any) -> list[str]:
+def _paths(value: Any, key: str = "metadata.scope.paths") -> list[str]:
     if value is None:
         return []
     items = [value] if isinstance(value, str) else value
     if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
-        raise SourceError("has metadata.scope.paths that are not a list of globs")
+        raise SourceError(f"has {key} that are not a list of globs")
     for item in items:
         if problem := pattern_problem(item.strip()):
             raise SourceError(f"has a path {item!r} that {problem}")
@@ -552,11 +561,12 @@ def _rule_file(target_dir: Path, relative: str) -> tuple[list[dict[str, Any]] | 
 
 
 def scan(target_dir: Path) -> tuple[list[dict[str, Any]], list[str], list[str]]:
-    """Governing rules in source order (lessons, rule files, ADRs), why any source or rule was skipped, and those
-    warnings that name text which may hold a rule but was not read: a rule file, ADR or folder that cannot be read,
-    a comment or fence in one that never closes, a list item under Rules that yields no rule, or a rule skipped for
-    a repeated id. A status that does not govern and a template's name are read, not missed, and the lessons
-    reader's warnings stay out, as no lessons file written before rule fields may start failing the rules gate."""
+    """Governing rules in source order (lessons, rule files, ADRs, nicodeen's rule files), why any source or rule was
+    skipped, and those warnings that name text which may hold a rule but was not read: a rule file, ADR or folder
+    that cannot be read, a comment or fence in one that never closes, a list item under Rules that yields no rule,
+    or a rule skipped for a repeated id. A status that does not govern and a template's name are read, not missed,
+    and the lessons reader's warnings stay out, as no lessons file written before rule fields may start failing the
+    rules gate."""
     from . import lessons
 
     rules, warnings = lessons.rules(target_dir)
@@ -574,18 +584,21 @@ def scan(target_dir: Path) -> tuple[list[dict[str, Any]], list[str], list[str]]:
             skip(f"{folder} is skipped: it {error}.")
             return []
 
-    for relative in listed(RULE_FOLDER):
-        try:
-            found, notes = _rule_file(target_dir, relative)
-        except SourceError as error:
-            skip(f"{relative} is skipped: it {error}.")
-            continue
-        # A file whose status does not let it govern is read no further, so its note drops nothing.
-        if found is None:
-            warnings.extend(notes)
-        else:
-            rules.extend(found)
-            skip(*notes)
+    def rule_files(folder: str) -> None:
+        for relative in listed(folder):
+            try:
+                found, notes = _rule_file(target_dir, relative)
+            except SourceError as error:
+                skip(f"{relative} is skipped: it {error}.")
+                continue
+            # A file whose status does not let it govern is read no further, so its note drops nothing.
+            if found is None:
+                warnings.extend(notes)
+            else:
+                rules.extend(found)
+                skip(*notes)
+
+    rule_files(RULE_FOLDER)
     records = [relative for folder in ADR_FOLDERS for relative in listed(folder) if _decision_record(relative)]
     templates = [relative for relative in records if _template(relative)]
     adrs = [relative for relative in records if relative not in templates]
@@ -604,7 +617,9 @@ def scan(target_dir: Path) -> tuple[list[dict[str, Any]], list[str], list[str]]:
         else:
             rules.append(rule)
             skip(*notes)
-    # A lesson never hides a rule from a file nicodeen only reads: on a shared id the lesson is the one skipped.
+    rule_files(OWN_RULE_FOLDER)
+    # A rule nicodeen wrote never hides one from a file nicodeen only reads, and a lesson never hides either: on a
+    # shared id the later source is the one skipped.
     owners: dict[str, str] = {}
     skipped: set[int] = set()
     for index in (*range(lesson_count, len(rules)), *range(lesson_count)):
@@ -621,6 +636,7 @@ def scan(target_dir: Path) -> tuple[list[dict[str, Any]], list[str], list[str]]:
 
 
 def load(target_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
-    """Governing rules in source order (lessons, rule files, ADRs) and why any source or rule was skipped."""
+    """Governing rules in source order (lessons, rule files, ADRs, nicodeen's rule files) and why any source or rule
+    was skipped."""
     rules, warnings, _ = scan(target_dir)
     return rules, warnings

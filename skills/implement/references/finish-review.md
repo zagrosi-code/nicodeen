@@ -253,7 +253,7 @@ what an existing check already catches. Take the first form that fits:
 1. a regression test; a fixed finding's red check usually is one already
 2. a rule in a lint or static check the repository already runs; rerun that check
 3. one line in a standards file the repository already keeps, such as `AGENTS.md`,
-   never an ADR or an `.actual/rules/*.md` file
+   never an ADR or a rule file in `.actual/rules/` or `.nicodeen/rules/`
 4. an entry in `{target_dir}/.nicodeen/lessons.md`, or in the Forge-era
    `.forge/lessons.md` when the target keeps its lessons in `.forge/`, as
    `lessons.md` or `lessons/`, for a lesson that applies across the project;
@@ -302,8 +302,8 @@ added, moved and retired with the Finish summary.
 
 Once the user accepts a supersession, retire the lesson it supersedes or add
 `superseded_by:` directly under its title, naming what replaces it. Leave ADR
-and rule files untouched: name each one the user should update in the Finish
-summary.
+and rule files untouched, those project wrote in `.nicodeen/rules/` included:
+name each one the user should update in the Finish summary.
 
 ## Review map
 

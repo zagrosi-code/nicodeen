@@ -1,12 +1,19 @@
 # Releases
 
-## 0.9.4 — lessons that grow with the project
+## 0.9.5 — lessons that grow with the project
 
 - The [lessons store](lessons.md) grows past one file: add `*.md` files directly in `.nicodeen/lessons/` (Forge-era `.forge/lessons/`), such as one per area, beside `lessons.md`. Each file keeps the 30-entry and 12,000-byte caps, ids stay unique across the store, and the store has no total cap.
 - `lessons select` loads the lessons a change needs within 12,000 bytes of lesson text per call: every lesson when all fit, otherwise the lessons that apply, MUST and MUST NOT ones first: those scoped to the touched files or sharing their words, ranked as `rules select` ranks rules, then the project-wide lessons of `lessons.md`. Plan research, Implement and Learn call it once at each start instead of reading a lessons file whole, and reviewers get the lessons it returns for the changed files.
 - `rules select` lists every MUST and MUST NOT lesson that matches, as each needs a verdict, and other lessons only while the lessons' text stays within the same 12,000 bytes. Warnings count the lessons it left out and say when the binding ones alone pass the budget.
 - Receipts, user-test exhibits and the rules check's change skip exactly the store's files; any other file in `lessons/`, dot-named ones included, still counts. The `lessons` gate checks every file, names the folder file a problem comes from, warns about a field name written another way, such as `levle:`, with its line, and says where to move entries when a file is full.
 - An existing `lessons.md` needs no migration, and older releases keep reading and gating it; they ignore the folder's files. Learn keeps project-wide lessons there and moves area lessons into the folder.
+
+## 0.9.4 — the architecture a brief settles becomes rules
+
+- Project records each architectural decision a brief settles in `project-architecture.md`, linked to the brief lines that state it, and writes the path-scoped `MUST` or `SHOULD` rules that enforce it in `.nicodeen/rules/`. [Architecture rules](../skills/project/references/architecture-rules.md) describe both files.
+- Project postflight's new `architecture` gate fails when a decision has neither a rule nor a reason why none can enforce it, when a brief link names no brief line, or when a named rule is missing, advisory or unscoped. `--target-dir` names the repository the units build, by default the current folder. Rule sources the gate cannot read outside `.nicodeen/rules/` are listed under `warnings`, as they fail later units' rules gates. Projects set up before this release pass without the record, with a warning.
+- Every later unit's plan review and Finish select these rules as they select any other, so a `MUST` conflict blocks until the user rules on it. Plan, Implement and Learn never edit them.
+- `.nicodeen/rules/*.md` files read as `.actual/rules/*.md` files do, and an ADR whose front matter lists `paths:` governs only those paths. On a shared id, a rule file nicodeen only reads wins.
 
 ## 0.9.3 — rule briefs at read time
 

@@ -39,6 +39,16 @@ def visible_source(text: str) -> tuple[list[str], dict[str, set[int]]]:
     return lines, requirements
 
 
+def meaningful_lines(lines: list[str]) -> set[int]:
+    """The brief line numbers a link may cover: neither blank nor a fence's opening line."""
+    return {number for number, line in enumerate(lines, 1) if line.strip() and not _markdown.markdown_fence_opening(line)}
+
+
+def links_brief(planning_dir: Path, path: str, source: Path) -> bool:
+    """Whether a link's path, read from the planning directory, names the brief itself."""
+    return not Path(path).is_absolute() and (planning_dir / path).resolve() == source.resolve()
+
+
 def analyze_contract(source: Path, text: str, planning_dir: Path) -> dict | None:
     headings = _markdown.markdown_h2_sections(_markdown.visible_markdown(text))
     contracts = [body for title, body in headings if title.casefold() == "contract"]
@@ -55,7 +65,7 @@ def analyze_contract(source: Path, text: str, planning_dir: Path) -> dict | None
         elif rows:
             rows[-1][1].append(line)
     source_lines, source_ids = visible_source(_storage.read_text(source))
-    meaningful = {number for number, line in enumerate(source_lines, 1) if line.strip() and not _markdown.markdown_fence_opening(line)}
+    meaningful = meaningful_lines(source_lines)
     covered: set[int] = set()
     ids: list[str] = []
     source_spans: dict[str, tuple[int, int]] = {}
@@ -69,9 +79,8 @@ def analyze_contract(source: Path, text: str, planning_dir: Path) -> dict | None
         if link:
             path, start, end = link.groups()
             first, last = int(start), int(end or start)
-            valid = not Path(path).is_absolute() and (planning_dir / path).resolve() == source.resolve()
             span = set(range(first, last + 1)) if first <= last <= len(source_lines) else set()
-            if not valid or not span.intersection(meaningful):
+            if not links_brief(planning_dir, path, source) or not span.intersection(meaningful):
                 link = None
             elif source_ids and not span.intersection(source_ids.get(req_id, set())):
                 errors.append(f"{req_id} Source must include its visible, unfenced requirement ID.")
