@@ -64,7 +64,7 @@ class _File:
 @dataclass
 class _Store:
     """What reports name (`lessons.md`, else the folder), the state folder's `lessons/`, each file in reading order,
-    what could not be read with the problem saying why, and warnings about the folder."""
+    what could not be read with the problem saying why, and a warning for each subfolder whose lessons never load."""
     name: str
     folder: str
     files: list[_File]
@@ -107,8 +107,7 @@ def _held(target_dir: Path) -> list[tuple[str, str, list[str]]]:
 
 def _listed(target_dir: Path, folder: str) -> tuple[list[str], list[tuple[str, str]], list[str]]:
     """The store's files in the folder by name, links included so each is refused on its own; the folder itself when
-    it cannot be read, with why; and a warning for each subfolder, whose files are never read. Nothing in the folder
-    is followed."""
+    it cannot be read, with why; and each subfolder, whose files are never read. Nothing in the folder is followed."""
     try:
         if _rule_sources._linked(target_dir, folder):
             return [], [(folder, f"{folder} is reached through a symbolic link.")], []
@@ -117,8 +116,18 @@ def _listed(target_dir: Path, folder: str) -> tuple[list[str], list[tuple[str, s
     except OSError as error:
         return [], [(folder, f"{folder} cannot be read: {error.strerror or error}.")], []
     return ([relative for relative, subfolder in children if not subfolder and is_lesson_path(relative)], [],
-            [f"{relative} is a folder inside {folder}, so its files are never read; move each lesson that should "
-             f"load directly into {folder}." for relative, subfolder in children if subfolder])
+            [relative for relative, subfolder in children if subfolder])
+
+
+def _subfolders(target_dir: Path, folder: str) -> list[str]:
+    """The subfolders of a `lessons/` folder the store does not list, as it lists none holding no lesson file; none
+    when the path is missing or is not a folder."""
+    try:
+        if not stat.S_ISDIR((target_dir / folder).lstat().st_mode):
+            return []
+    except OSError:
+        return []
+    return _listed(target_dir, folder)[2]
 
 
 def _read(target_dir: Path, name: str, most: int | None = None) -> _File:
@@ -155,12 +164,18 @@ def _read(target_dir: Path, name: str, most: int | None = None) -> _File:
 
 
 def _store(target_dir: Path, most: int | None = None) -> _Store | None:
-    """Every file of the store not over `most` bytes, read and parsed with entry ids unique across it; None when no
-    state folder keeps `lessons.md` or `lessons/`."""
+    """Every file of the store not over `most` bytes, read and parsed with entry ids unique across it, and a warning
+    for each subfolder of either state folder's `lessons/`; None when neither keeps `lessons.md`, a lesson file in
+    `lessons/` or a subfolder there."""
     held = _held(target_dir)
-    if not held:
-        return None
-    (state, folder, items), *others = held
+    if held:
+        (state, folder, items), *others = held
+    else:
+        # No lesson loads, yet the lessons gate still says why a subfolder's lessons never do.
+        folder = next((folder for folder in FOLDERS if _subfolders(target_dir, folder)), "")
+        if not folder:
+            return None
+        state, items, others = "", [folder], []
     name = items[0]
     if others:
         # Only one state folder's lessons are read, so the other's would be hidden.
@@ -168,7 +183,10 @@ def _store(target_dir: Path, most: int | None = None) -> _Store | None:
         problem = (f"{other} and {name} both exist; merge them into {name}." if other in PATHS and name in PATHS
                    else f"{other} and {name} both exist; move the lessons in {other_state} into {state}.")
         return _Store(name, folder, [], [(name, problem)], [])
-    names, unread, warnings = _listed(target_dir, folder) if folder in items else ([], [], [])
+    names, unread, nested = _listed(target_dir, folder) if folder in items else ([], [], [])
+    nested += [relative for other in FOLDERS if other not in items for relative in _subfolders(target_dir, other)]
+    warnings = [f"{relative} is a folder inside {relative.rpartition('/')[0]}, so its files are never read; move each "
+                f"lesson that should load directly into {folder}." for relative in nested]
     files = [_read(target_dir, file, most) for file in ([name] if name in PATHS else []) + names]
     owners: dict[str, tuple[str, str]] = {}
     for file in files:
@@ -272,8 +290,9 @@ def _entries(text: str, name: str, owners: dict[str, tuple[str, str]]) -> tuple[
 
 
 def check(target_dir: Path) -> dict[str, Any] | None:
-    """Report each file's and entry's problems and each exceeded cap; None when the target keeps no lessons file or
-    folder. A store of `lessons.md` alone gives the report it always has; one with folder files adds `files`."""
+    """Report each file's and entry's problems and each exceeded cap; None when the target keeps no lessons file and
+    no `lessons/` folder holding a lesson file or a subfolder. A store of `lessons.md` alone gives the report it
+    always has; one with folder files adds `files`."""
     store = _store(target_dir)
     if store is None:
         return None

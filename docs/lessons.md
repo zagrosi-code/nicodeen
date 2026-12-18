@@ -15,12 +15,13 @@ A target keeps its lessons in its state folder, `.nicodeen/` (Forge-era
   `.nicodeen/lessons/jobs.md` for lessons whose `paths` cover `jobs/`.
 
 nicodeen reads `lessons.md` first, then the folder's files by name. It never
-reads a subfolder of `lessons/`, which the `lessons` gate warns about, or a file
-whose name starts with a dot, such as an editor's lock file. A file or folder
-reached through a symbolic link is a problem, since it could read outside the
-target. Lessons kept in both `.nicodeen/` and `.forge/` are one problem: move
-the `.forge/` lessons into `.nicodeen/`. A `lessons/` folder holding no lesson
-file, such as one emptied by that move, keeps nothing.
+reads a subfolder of `lessons/`, which the `lessons` gate warns about even when
+the folder holds nothing else, or a file whose name starts with a dot, such as
+an editor's lock file. A file or folder reached through a symbolic link is a
+problem, since it could read outside the target. Lessons kept in both
+`.nicodeen/` and `.forge/` are one problem: move the `.forge/` lessons into
+`.nicodeen/`. A `lessons/` folder holding no lesson file, such as one emptied by
+that move, keeps no lessons, so it is no such problem.
 
 ## Entries and caps
 
@@ -102,8 +103,9 @@ Learn may add lessons after the integration capture. Receipts, user-test
 exhibits and the rules check's change ignore exactly the store's files:
 `lessons.md` and the `*.md` files directly in `lessons/`. Any other file there,
 and every file in a subfolder, still counts. The `lessons` gate runs whenever
-the target keeps `lessons.md` or a `lessons/` folder, and a binding lesson
-written after the rules check waits for the next run.
+the target keeps `lessons.md`, a lesson file in `lessons/` or a subfolder
+there, and a binding lesson written after the rules check waits for the next
+run.
 
 ## Existing stores and older releases
 

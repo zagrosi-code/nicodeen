@@ -146,6 +146,24 @@ def test_a_subfolder_warns_that_its_lessons_are_not_read(forge, tmp_path):
     assert [rule["source"] for rule in rules] == [".nicodeen/lessons/jobs.md"] and warnings == []
 
 
+@pytest.mark.parametrize("root", [False, True])
+def test_a_lessons_folder_holding_only_subfolders_still_warns(forge, capsys, tmp_path, root):
+    if root:
+        write(tmp_path, ".nicodeen/lessons.md", ENTRY)
+    write(tmp_path, ".nicodeen/lessons/jobs/retries.md", ENTRY)
+    write(tmp_path, ".nicodeen/lessons/notes.txt", "Not a lesson.\n")
+    warning = (".nicodeen/lessons/jobs is a folder inside .nicodeen/lessons, so its files are never read; move each "
+               "lesson that should load directly into .nicodeen/lessons.")
+    report = forge.lessons.check(tmp_path)
+    assert report == {"path": ".nicodeen/lessons.md" if root else ".nicodeen/lessons", "entries": int(root),
+                      "bytes": len(ENTRY) if root else 0, "problems": [], "success": True,
+                      "warnings": [warning]}, report
+    # Only the lessons gate warns: rules and lessons select read what the store keeps and repeat nothing.
+    assert forge.lessons.rules(tmp_path)[1] == []
+    code, payload = select_lessons(forge, capsys, tmp_path)
+    assert code == 0 and len(payload["lessons"]) == int(root) and payload["warnings"] == [], payload
+
+
 @pytest.mark.parametrize("link", [".nicodeen/lessons", ".nicodeen/lessons/linked.md"])
 def test_a_linked_folder_or_file_is_a_problem(forge, tmp_path, link):
     outside, target = tmp_path / "outside", tmp_path / "target"
@@ -279,9 +297,13 @@ def test_a_lessons_folder_holding_no_lesson_keeps_nothing(forge, capsys, tmp_pat
     (tmp_path / ".forge/lessons").mkdir(parents=True)
     if left:
         write(tmp_path / ".forge/lessons", left, ENTRY)
-    # A folder emptied by moving its lessons into .nicodeen hides nothing, so the binding lesson still binds.
+    # A folder emptied by moving its lessons into .nicodeen hides nothing, so the binding lesson still binds, and a
+    # subfolder left there says where its lessons belong.
     report = forge.lessons.check(tmp_path)
     assert report["success"] and report["path"] == ".nicodeen/lessons.md", report
+    assert report.get("warnings", []) == ([
+        ".forge/lessons/archive is a folder inside .forge/lessons, so its files are never read; move each lesson that "
+        "should load directly into .nicodeen/lessons."] if left == "archive/old.md" else []), report
     code, payload = rule_tests.select(forge, capsys, tmp_path, "--touched", "src/app.py")
     assert code == 0 and rule_tests.ids(payload) == ["pure"] and payload["warnings"] == [], payload
 
