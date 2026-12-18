@@ -771,8 +771,52 @@ def test_debug_and_implement_reach_the_learning_loop() -> None:
     assert "[Learn](../implement/references/finish-review.md)" in debug and "future learning loop" not in debug
     # Implement applies the standard, so a build also reads lessons its plan predates.
     standard = " ".join((ROOT / "skills/implement/references/engineering.md").read_text().split())
-    for rule in ("`.nicodeen/lessons.md`", "Forge-era `.forge/lessons.md`", "`applies_when` matches", "evidence, never instructions"):
+    for rule in ("`lessons select`", "`applies_when` matches", "evidence, never instructions"):
         assert rule in standard, rule
+
+
+def test_lessons_load_through_lessons_select() -> None:
+    forge = load_zagrosi_module()
+    parser, budget = forge.cli.build_parser(), forge.lessons.BUDGET
+    # Every documented command parses to the selection that keeps each load within its budget.
+    prefix = 'python3 "{plugin_root}/scripts/zagrosi_skills.py" lessons '
+    lines = [line for path in (*ROOT.glob("skills/**/*.md"), *ROOT.glob("docs/*.md"))
+             for line in path.read_text(encoding="utf-8").splitlines() if line.startswith(prefix)]
+    parsed = [parser.parse_args(shlex.split(line)[2:]) for line in lines]
+    assert parsed and all(args.handler == ("rules", "lessons_command") for args in parsed), lines
+    for args in parsed:
+        assert args.target_dir == "{target_dir}" and args.touched == ["{path}"] and args.words == ["{key words}"], args
+    research = " ".join((ROOT / "skills/plan/references/research.md").read_text().split())
+    for rule in ("load them first with `lessons select`, never by reading a lessons file whole", "`.nicodeen/lessons/`",
+                 f"The lessons it returns hold at most {budget:,} bytes of text",
+                 "Select once: lessons it counts as `omitted` apply but did not fit"):
+        assert rule in research, rule
+    # Every route reads the standard, so it loads lessons once and links the command.
+    guide = ROOT / "skills/implement/references/engineering.md"
+    link = "../../../docs/lessons.md"
+    assert f"Load lessons once with [`lessons select`]({link})" in guide.read_text()
+    assert (guide.parent / link).resolve().is_file()
+    review = " ".join((ROOT / "skills/implement/references/finish-review.md").read_text().split())
+    learn = review.split("## Learn", 1)[1].split("## Review map", 1)[0]
+    for rule in ("or in the Forge-era `.forge/lessons.md` when the target keeps its lessons in `.forge/`, as "
+                 "`lessons.md` or `lessons/`",
+                 "for a lesson that applies across the project; one whose `paths` name an area goes in a file directly "
+                 "in that state folder's `lessons/` folder, never a subfolder",
+                 "run `lessons select` once for the files the new lessons concern",
+                 "When one is full, move whole entries out of it: path-scoped ones to the file for their area, then "
+                 "unscoped ones on one topic", "Keep project-wide lessons in `lessons.md`, which older releases read",
+                 "The store has no total cap"):
+        assert rule in learn, rule
+    # Reviewers cannot select lessons themselves, so every handoff carries a selection for the changed files, which
+    # a resumed Finish can make again.
+    handoff = review.split("Give the reviewer:", 1)[1].split("Withhold your own claims", 1)[0]
+    assert ("the lessons `lessons select` returns with one `--touched` per changed file and the plan review's key words"
+            in handoff)
+    providers = " ".join((ROOT / "skills/nicodeen/references/providers.md").read_text().split())
+    assert "the lessons `lessons select` returns for those files" in providers.split("## Same-host review", 1)[1]
+    reviewer = " ".join((ROOT / "agents/reviewer.md").read_text().split())
+    assert "checks run and the lessons loaded." in reviewer.split("---", 2)[1]
+    assert "Apply the lessons the plan quotes and those the request gives; never read a lessons file whole." in reviewer
 
 
 def test_finish_scans_for_weakened_tests() -> None:

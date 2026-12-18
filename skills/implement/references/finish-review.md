@@ -93,6 +93,8 @@ Give the reviewer:
   section's compatibility pair as well as progress, so a lost event hides neither
 - the saved diff, the new-file list and any edits left out
 - the checks run, with results
+- the lessons `lessons select` returns with one `--touched` per changed file and
+  the plan review's key words
 - the integrity scan's flags
 - the rules that `rules select --planning-dir "{planning_dir}" --target-dir "{target_dir}" --stage finish --words "{key words}"`
   selects with the plan review's key words, and its larger `--limit` if it
@@ -253,7 +255,12 @@ what an existing check already catches. Take the first form that fits:
 3. one line in a standards file the repository already keeps, such as `AGENTS.md`,
    never an ADR or a rule file in `.actual/rules/` or `.nicodeen/rules/`
 4. an entry in `{target_dir}/.nicodeen/lessons.md`, or in the Forge-era
-   `.forge/lessons.md` when the target already keeps one:
+   `.forge/lessons.md` when the target keeps its lessons in `.forge/`, as
+   `lessons.md` or `lessons/`, for a lesson that applies across the project;
+   one whose `paths` name an area goes in a file directly in that state
+   folder's `lessons/` folder, never a subfolder,
+   named for that area, such as `.nicodeen/lessons/jobs.md` for `jobs/**` or
+   `.nicodeen/lessons/src-api.md` for `src/api/**`:
 
    ```markdown
    ## Retry jobs must be idempotent
@@ -276,15 +283,22 @@ allowance cannot cover one more capture take only an entry: a check for an open
 defect fails the suite. The first three forms change the target, so capture
 integration again after them, then run the rules check again; the final
 postflight rejects a stale receipt.
-Receipts ignore the lessons file, so an entry needs no capture. Under
+Receipts ignore the lessons file and the `*.md` files directly in `lessons/`,
+so an entry needs no capture. Under
 [team coordination](../../nicodeen/references/collaboration.md), expand
-your reservation to each file Learn edits, the lessons file included.
+your reservation to each file Learn edits, the lessons files included.
 
-Retire each entry whose `retire_when` holds, and merge overlapping entries
-before adding: keep the file to 30 entries and 12,000 bytes. The final
+Before adding, run `lessons select` once for the files the new lessons concern
+and their key words to find overlapping entries. Retire each entry whose
+`retire_when` holds, among those and the entries the plan noted, and merge
+overlapping entries before adding: keep each file to 30 entries and 12,000
+bytes. When one is full, move whole entries out of it: path-scoped ones to the
+file for their area, then unscoped ones on one topic to a file named for it,
+whose title and `applies_when` words select them. Keep project-wide lessons in
+`lessons.md`, which older releases read. The store has no total cap. The final
 postflight's `lessons` gate fails on a missing field, a malformed `id`, `level`
-or `paths`, or an exceeded cap. Report what you added and retired with the
-Finish summary.
+or `paths`, an `id` two entries share, or an exceeded cap. Report what you
+added, moved and retired with the Finish summary.
 
 Once the user accepts a supersession, retire the lesson it supersedes or add
 `superseded_by:` directly under its title, naming what replaces it. Leave ADR

@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Read-only, fresh-context reviewer for nicodeen. Use when a nicodeen skill asks for same-host independent review of a section, cleanup change, whole change or its fixes; pass the request, contract or scope, diff, and checks run.
+description: Read-only, fresh-context reviewer for nicodeen. Use when a nicodeen skill asks for same-host independent review of a section, cleanup change, whole change or its fixes; pass the request, contract or scope, diff, checks run and the lessons loaded.
 tools: Read, Grep, Glob
 ---
 
@@ -62,7 +62,8 @@ If an input is missing, review what you can and name the gap under Limits.
 
 Apply the [engineering standard](../skills/implement/references/engineering.md);
 for a refactor, a change to existing behavior, performance or a dependency, read
-the guidance it links.
+the guidance it links. Apply the lessons the plan quotes and those the request
+gives; never read a lessons file whole.
 
 Ground each finding in a concrete input, call sequence, failure path or likely
 maintenance change. Cite the affected code and explain the consequence.
