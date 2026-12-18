@@ -58,9 +58,11 @@ def _hashed(record: Any) -> tuple[str, dict[str, Any]] | None:
 
 
 class _Integration(NamedTuple):
-    """The unit's passing integration run: when it started, and the source and contract digests of its tree."""
+    """The unit's passing integration run: when it started, the source and contract digests of its tree, and whether
+    it was captured, as only a captured run stands in for the checks of the records it tested."""
     started: datetime
     tree: tuple[str, str]
+    captured: bool
 
 
 def _moment(value: Any) -> datetime | None:
@@ -96,7 +98,7 @@ def _integration(unit_dir: Path) -> _Integration | None:
             return None
     except (OSError, ValueError):
         return None
-    return _Integration(started, tree)
+    return _Integration(started, tree, receipt["source"] == "captured")
 
 
 def _saved_at(record: dict[str, Any]) -> str:
@@ -133,6 +135,8 @@ def _baselines(records: dict[str, Any], valid: list[str],
     what such a record saw, so where a later section's record hashed an earlier section's file, its hash holds as
     evidence for both; a file no later record hashed answers to the earlier record alone."""
     latest: dict[tuple[str, str], tuple[str, Any]] = {}
+    if integration is None or not integration.captured:  # Evidence given by hand ran no check here.
+        return latest
     for name in sorted(valid, key=lambda name: _saved_at(records[name])):
         if _integration_tested(records[name], integration) and (hashed := _hashed(records[name])):
             target, code = hashed
@@ -718,15 +722,17 @@ def _reverify(args) -> tuple[dict[str, Any], int]:
         if before:
             _prepare(unit_dir, list(before))
         reported = _rerun(unit_dir, runs, before, args.timeout) if runs else []
-    from . import status  # Status reads this module's ledger.
-
-    ledger = status.status_payload(str(project))
+    ledger = project_ledger(project)
     action, shown = _rerun_action(project, split, reported, ledger)
     unproven = [f"{entry['section']} {entry['outcome']}" for entry in reported if entry["outcome"] != "passed"]
-    return {"success": not unproven, "mode": MODE, "planning_dir": str(project), "unit": split, "sections": reported,
-            "requirements": [row for row in ledger["ledger"]["requirements"] if row["unit"] == split],
-            **({"error": f"Re-verification of {split} did not pass: {', '.join(unproven)}."} if unproven else {}),
-            "next_action": action, **({"next_command": shown} if shown else {})}, 1 if unproven else 0
+    payload = {"success": not unproven, "mode": MODE, "planning_dir": str(project), "unit": split,
+               "sections": reported, "requirements": [row for row in ledger["ledger"]["requirements"]
+                                                      if row["unit"] == split],
+               **({"error": f"Re-verification of {split} did not pass: {', '.join(unproven)}."} if unproven else {}),
+               "next_action": action, **({"next_command": shown} if shown else {})}
+    from .status import _with_debug  # Status reads this module's ledger; its debug case leads here as there.
+
+    return _with_debug(payload, project, True), 1 if unproven else 0
 
 
 def reverify(args) -> int:

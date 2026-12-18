@@ -301,6 +301,19 @@ def test_pretty_ledger_prints_a_line_per_unit_and_requirement(tmp_path):
     assert lines[4] == "Approval: Recorded checks never run unseen: check what these run, then run next_command."
 
 
+def test_a_project_folder_holding_a_plan_still_reruns_its_units(tmp_path, monkeypatch):
+    runtime = forge()
+    repo, project = project_repo(tmp_path)
+    build_auth(runtime, repo, project)
+    (project / "zagrosi_plan_config.json").write_text("{}")  # Status now reads the plan here, not the ledger.
+    (repo / "src/auth.py").write_text("changed = True\n")
+    monkeypatch.setenv("NICODEEN_TEST_EXIT", "0")
+    code, result = approve(runtime, project)
+    assert code == 0 and [(row["id"], row["state"]) for row in result["requirements"]] == [("REQ-001", "verified")]
+    code, idle = reverify(runtime, project)
+    assert code == 0 and idle["sections"] == [] and idle["next_action"].startswith("nothing to re-verify: ")
+
+
 def test_plan_directories_keep_their_status(tmp_path):
     runtime = forge()
     repo, project = project_repo(tmp_path)
@@ -388,6 +401,38 @@ def test_a_section_with_journeys_takes_no_later_records_hash(tmp_path, monkeypat
     assert code == 0 and [entry["section"] for entry in result["sections"]] == [SECTION], result
     assert [check["command"] for check in result["sections"][0]["checks"]] == [list(CHECK), JOURNEY["argv"]]
     assert ledger(runtime, project)[1]["REQ-001"]["state"] == "verified"
+
+
+def test_attested_evidence_takes_no_later_records_hash(tmp_path):
+    runtime = forge()
+    repo, project = project_repo(tmp_path)
+    unit = plan_auth(repo, project, SECOND)
+    edit(repo, "def sign_in():\n    return True\n")
+    code, result = run(runtime, "implement-record-section", "--sections-dir", str(unit / "sections"),
+                       "--target-dir", str(repo), "--section", SECTION, "--review-status", "pass", "--flight", "off",
+                       "--verification-outcome", "passed", "--verification-source", "attestation",
+                       "--verification", "pytest tests/test_auth.py", *MANUAL_WAIVER)
+    assert code == 0, result
+    time.sleep(1)  # Evidence given by hand saves whole seconds; a run proves it once its second is over.
+    record(runtime, repo, unit, SECOND, "def sign_in():\n    return 1\n")
+    finish(runtime, repo, unit)
+    payload, rows = ledger(runtime, project)
+    first, later = rows["REQ-001"]["sections"]
+    assert payload["ledger"]["units"][0]["state"] == "done" and later["state"] == "verified"
+    assert (first["state"], first["stale_files"]) == ("stale", ["src/auth.py"])  # No suite re-attests it.
+    code, result = reverify(runtime, project)
+    assert code == 1 and [(entry["section"], entry["outcome"]) for entry in result["sections"]] == [(SECTION, "manual")]
+
+
+def test_hand_given_integration_evidence_moves_no_baseline():
+    ledger_module = forge().ledger
+    started = datetime.fromisoformat("2026-12-18T12:00:05+00:00")
+    record = {"verification_result": {"finished_at": "2026-12-18T12:00:01+00:00"},
+              "input_snapshot": {"target_dir": "/repo", "code": {"src/auth.py": "sha256:1"}},
+              "completed_at": "2026-12-18T12:00:01+00:00"}
+    for captured, expected in ((True, {("/repo", "src/auth.py")}), (False, set())):
+        integration = ledger_module._Integration(started, ("source", "contract"), captured)
+        assert set(ledger_module._baselines({SECTION: record}, [SECTION], integration)) == expected
 
 
 def test_a_unit_finishes_on_the_suite_run_its_last_capture_shared(tmp_path):
@@ -598,6 +643,12 @@ def test_an_active_debug_case_leads_without_the_ledgers_command(tmp_path, monkey
     assert code == 0 and result["requirements"][0]["state"] == "verified"
     assert result["next_action"] == payload["debug"]["next_action"] and "next_command" not in result
     (repo / "src/auth.py").write_text("changed = 2\n")
+    monkeypatch.setenv("NICODEEN_TEST_EXIT", "1")
+    code, result = approve(runtime, project)  # A failing rerun gives the step status gives too.
+    assert code == 1 and result["next_action"] == payload["debug"]["next_action"] and "next_command" not in result
+    monkeypatch.setenv("NICODEEN_TEST_EXIT", "0")
+    assert approve(runtime, project)[0] == 0
+    (repo / "src/auth.py").write_text("changed = 3\n")
     code, result = run(runtime, "debug-record", "--planning-dir", str(project), "--target-dir", str(repo),
                        "--escalation", "The user narrows the failure first", "--route", "user")
     assert code == 0 and result["debug"]["state"] == "awaiting_user", result
@@ -994,7 +1045,7 @@ def test_pretty_reruns_show_each_outcome_with_its_output_and_record(tmp_path, mo
 def test_a_suite_run_tests_a_record_once_its_evidence_was_taken():
     ledger_module = forge().ledger
     started = datetime.fromisoformat("2026-12-18T12:00:05.500000+00:00")
-    integration = ledger_module._Integration(started, ("source", "contract"))
+    integration = ledger_module._Integration(started, ("source", "contract"), True)
 
     def tested(saved: str = "2026-12-18T12:00:09+00:00", **result) -> bool:
         return ledger_module._integration_tested({"completed_at": saved, "verification_result": result}, integration)

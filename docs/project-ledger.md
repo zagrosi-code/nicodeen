@@ -43,12 +43,12 @@ Source IDs no unit owns read `unowned`. With a split table, the manifest finding
 A section's evidence is the files its completion record hashed: its owned paths, plus any `--file` and `--test-file` given when it was recorded. A path reads changed when it differs from its latest evidence:
 
 - the section's own record;
-- a later section record in the same unit that hashed the same path, because it owned it or named it with `--file` or `--test-file`, once the unit's integration run tested that record. This holds only for a section whose evidence is a captured check, which the suite runs: no suite runs a journey, so a section that recorded journeys, or whose evidence was attested or inspected, answers to its own record alone;
+- a later section record in the same unit that hashed the same path, because it owned it or named it with `--file` or `--test-file`, once the unit's captured integration run tested that record. This holds only for a section whose evidence is a captured check, which the suite runs: no suite runs a journey, so a section that recorded journeys, or whose evidence was attested or inspected, answers to its own records alone, and so does every section when the integration evidence was given by hand;
 - the section's latest passing re-verification.
 
 Editing, deleting or creating one of those files marks the section and each requirement it covers `stale`, naming the files. Edits elsewhere leave it `verified`.
 
-A suite run hashes nothing itself: it only lets a later record it tested count for the files that record hashed. So an earlier section reads `stale` after Finish when a later section edited its file without hashing it, when a later section edited a file inside a folder it owns, and when a Finish fix edited its file after it was recorded, until `project-reverify` reruns the section's own checks. Recording the later section with `--file` for a file it edits avoids the first case.
+A suite run hashes nothing itself: it only lets a later record it tested count for the files that record hashed. So an earlier section reads `stale` after Finish when a later section edited its file without hashing it, when a later section edited a file inside a folder it owns, and when a Finish fix edited its file after it was recorded, until `project-reverify` reruns the section's own checks, or, for attested or inspected evidence, until the section is inspected and recorded again. For a section whose evidence is a captured check without journeys, recording the later section with `--file` for a file it edits avoids the first case.
 
 A path that cannot be read, such as one that became a named pipe, reads `stale` with the error. So does a section whose re-verification record path holds a folder or a link instead of a file. Neither a rerun nor a new record settles either: repair the path the error names. A re-verification record that cannot be read is replaced by the next rerun instead.
 
