@@ -162,6 +162,19 @@ def test_a_linked_folder_or_file_is_a_problem(forge, tmp_path, link):
     assert [rule["source"] for rule in rules] == ([".nicodeen/lessons/jobs.md"] if link.endswith(".md") else [])
 
 
+def test_a_lessons_folder_holding_only_a_link_to_a_folder_reports_the_link(forge, tmp_path):
+    outside, target = tmp_path / "outside", tmp_path / "target"
+    write(outside, "linked.md", ENTRY)
+    (target / ".nicodeen/lessons").mkdir(parents=True)
+    try:
+        (target / ".nicodeen/lessons/old.md").symlink_to(outside, target_is_directory=True)
+    except OSError as error:
+        pytest.skip(f"symlinks unavailable: {error}")
+    # The link keeps the folder in the store, so reading reports it rather than finding no lessons at all.
+    report = forge.lessons.check(target)
+    assert report is not None and not report["success"] and report["problems"] == [
+        ".nicodeen/lessons/old.md is reached through a symbolic link."], report
+
 def test_the_store_reads_exactly_the_files_receipts_skip(forge, tmp_path):
     folder = ".nicodeen/lessons"
     for name in ("a.md", "B.MD", "c.py", "old/d.md"):
@@ -583,6 +596,12 @@ def test_a_lesson_larger_than_the_budget_never_loads_and_says_so(forge, capsys, 
     assert payload["warnings"] == [".nicodeen/lessons.md: lesson 'Huge lesson' never loads: its 13,000 bytes exceed "
                                    "the 12,000-byte budget; split it into smaller lessons."]
 
+
+def test_a_lesson_of_exactly_the_budget_loads_without_a_warning(forge, capsys, tmp_path):
+    write(tmp_path, ".nicodeen/lessons.md", sized("Full lesson", "full/**", 12_000))
+    code, payload = select_lessons(forge, capsys, tmp_path, "--touched", "full/a.py")
+    assert code == 0 and [lesson["title"] for lesson in payload["lessons"]] == ["Full lesson"], payload["lessons"]
+    assert payload["used"] == 12_000 and payload["omitted"] == 0 and payload["warnings"] == [], payload
 
 def test_lessons_select_explains_its_options(forge, capsys):
     with pytest.raises(SystemExit):
