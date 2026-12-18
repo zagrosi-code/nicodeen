@@ -66,3 +66,10 @@ Fix blockers; diagnose narrowly. For a decomposition-only request, return paths
 and dependency-ordered next commands. When the user already authorized delivery,
 continue into Plan and Implement in dependency order, preserving their
 depth, preferences and permissions. Ask only for a new material decision.
+
+Resume with `status --path "{planning_dir}"` and follow the `next_action` each
+call returns, which takes failing and stale evidence first. `project-reverify`
+first lists a unit's recorded checks: approve only test commands the unit's plan
+or journeys name, asking the user about any other, by running its `next_command`
+with a host timeout above `--timeout` times its checks, or in the background.
+Debug a failing rerun in that unit's folder.

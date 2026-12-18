@@ -16,7 +16,7 @@ import time
 import pytest
 
 from attestation_support import RULINGS, commit, forge, git, new_repository, run
-from forge_test_helpers import MANUAL_WAIVER, declare_test_command, seed_red
+from forge_test_helpers import MANUAL_WAIVER, ROOT, declare_test_command, seed_red
 from test_compact_plan import SECTION, make_plan
 
 AUTH, BILLING = "01-auth", "02-billing"
@@ -947,3 +947,18 @@ def test_the_catalog_describes_the_rerun_where_verbose_listings_show_it():
     assert "verbose_only" not in verbose["project-reverify"]
     assert "project-reverify" not in {row["name"] for row in run(runtime, "commands")[1]["commands"]}
     assert verbose["project-reverify"]["summary"] in " ".join(parser.format_help().split())
+
+
+def test_the_nicodeen_route_and_the_project_skill_resume_from_the_ledger():
+    rerun = ("`project-reverify` first lists a unit's recorded checks: approve only test commands the unit's plan or "
+             "journeys name, asking the user about any other, by running its `next_command` with a host timeout above "
+             "`--timeout` times its checks, or in the background. Debug a failing rerun in that unit's folder.")
+    assert forge().ledger.EVIDENCE_ORDER[:2] == ("failing", "stale")  # What both skills say comes first.
+    for skill, folder in (("nicodeen", "project_dir"), ("project", "planning_dir")):
+        text = " ".join((ROOT / "skills" / skill / "SKILL.md").read_text(encoding="utf-8").split())
+        assert f'status --path "{{{folder}}}"' in text, skill
+        assert "follow the `next_action` each call returns, which takes failing and stale evidence first" in text, skill
+        assert rerun in text, skill
+    assert "then each ready unit; resume from its ledger" in (ROOT / "skills/nicodeen/SKILL.md").read_text(encoding="utf-8")
+    project = (ROOT / "skills/project/SKILL.md").read_text(encoding="utf-8")
+    assert project.index("postflight --phase project") < project.index("Resume with `status --path")
