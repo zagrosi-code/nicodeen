@@ -50,6 +50,7 @@ def read_no_follow(path: str, limit: int) -> bytes:
 
 
 IGNORE_ALL = b"*\n"
+IGNORES_ALL = (b"*", IGNORE_ALL, b"*\r\n")  # Git reads each as one `*` line.
 
 
 def ignored_folder(state: str, name: str) -> str:
@@ -67,15 +68,16 @@ def ignored_folder(state: str, name: str) -> str:
         if linked(part) or not os.path.isdir(part):
             raise ValueError(f"{part} is not a folder")
     ignore = os.path.join(folder, ".gitignore")
-    if not os.path.lexists(ignore):  # Renamed into place whole, so another run never reads it empty.
-        write_bytes(Path(ignore), IGNORE_ALL)
+    if not os.path.lexists(ignore):  # Renamed into place whole, so another run never reads it empty, and readable
+        write_bytes(Path(ignore), IGNORE_ALL, new_mode=0o644)  # by all, so Git run as another user still reads it.
     if linked(ignore):
         raise ValueError(f"{ignore} is a symbolic link or junction")
     info = os.lstat(ignore)
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
         raise ValueError(f"{ignore} is not a regular file or has another hard link")
-    if info.st_size != len(IGNORE_ALL) or read_no_follow(ignore, len(IGNORE_ALL)) != IGNORE_ALL:
-        raise ValueError(f"{ignore} does not hold just the line *, so Git could list the folder")
+    longest = max(map(len, IGNORES_ALL))
+    if info.st_size > longest or read_no_follow(ignore, longest) not in IGNORES_ALL:
+        raise ValueError(f"{ignore} does not hold just the line *; delete it to have it written again")
     return folder
 
 
@@ -115,7 +117,8 @@ REPLACE_WAIT_SECONDS = 2.0 if os.name == "nt" else 0.0
 
 
 @contextmanager
-def _atomic_write(path: Path, mode: str, **options):
+def _atomic_write(path: Path, mode: str, *, new_mode: int | None = None, **options):
+    """Publish a file whole. A file that replaces another keeps its mode; a new one gets `new_mode`, else 0600."""
     descriptor, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     temporary = Path(name)
     try:
@@ -125,6 +128,8 @@ def _atomic_write(path: Path, mode: str, **options):
             os.fsync(handle.fileno())
         if path.exists():
             temporary.chmod(path.stat().st_mode & 0o777)
+        elif new_mode is not None:
+            temporary.chmod(new_mode)
         _retry(lambda: os.replace(temporary, path), REPLACE_WAIT_SECONDS,
                lambda exc: isinstance(exc, PermissionError))
     finally:
@@ -139,9 +144,9 @@ def write_json(path: Path, payload: dict[str, Any]) -> None:
         handle.write(content)
 
 
-def write_bytes(path: Path, content: bytes) -> None:
+def write_bytes(path: Path, content: bytes, *, new_mode: int | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with _atomic_write(path, "wb") as handle:
+    with _atomic_write(path, "wb", new_mode=new_mode) as handle:
         handle.write(content)
 
 

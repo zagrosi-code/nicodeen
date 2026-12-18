@@ -262,10 +262,11 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" hooks self-test --host claude 
 
 Each denial appends one JSON line to `guardrails/denials.jsonl`. The line holds the time, host,
 session, tool, folder, rules, and the redacted input cut to 2,000 characters. The file sits in the
-state folder of the run the context hooks read, or else in the project's `.nicodeen/`. The folder
-ignores itself in Git, is never a receipt input, and refuses symbolic links, junctions, and a
-`.gitignore` with another hard link or anything but the line `*`. When the guard can't log, the
-reason ends `Not logged: <why>.` Self-test probes aren't logged.
+state folder of the run the context hooks read, or else in the project's `.nicodeen/`. The
+`guardrails/` folder ignores itself in Git, is never a receipt input, and refuses symbolic links,
+junctions, and a `.gitignore` with another hard link or anything but the line `*`; delete such a
+`.gitignore` to have it written again. When the guard can't log, the reason ends
+`Not logged: <why>.` Self-test probes aren't logged.
 
 ### Limits
 
@@ -348,8 +349,9 @@ The guard is best effort. It never gives full protection:
   translation holds, and zsh and dash as `$` and a quote. It denies the PowerShell escapes `` `e ``
   and `` `u{…} ``, which Windows PowerShell reads as letters and PowerShell 7 as an escape and a
   code point, and one that makes a NUL. A PowerShell word that starts with a quote ends at the
-  closing quote, as PowerShell reads it, so `'a'b` is two arguments; a member access or index
-  right after the quote, as in `'a'.Length`, stays part of the word.
+  closing quote, as PowerShell reads it, so `'a'b` is two arguments. A member access, static
+  member or index right after the quote, as in `'a'.Length`, `'a'::b` or `'x~'[1]`, which is `~`,
+  makes a value the guard cannot resolve, as a variable does.
 - A glob matches what bash before 5.2, such as macOS's bash 3.2, matches too: a part that starts
   with a dot, such as `.?`, `.*` or `.[.]`, also matches `.` and `..`, so `rm -rf .?/x` counts as
   deleting `../x`. A glob with more such parts than the guard reads denies the call. Brackets read
@@ -446,7 +448,8 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" hooks self-test --host <host> 
 - Records sit in `.nicodeen/briefs/`, one small JSON file per session and agent, keeping the newest
   256, so a session whose record was dropped starts afresh. The folder ignores itself in Git, is
   never a receipt input, and refuses symbolic links, junctions, a record, lock or `.gitignore`
-  with another hard link, and a `.gitignore` holding anything but the line `*`.
+  with another hard link, and a `.gitignore` holding anything but the line `*`; delete such a
+  `.gitignore` to have it written again.
 - On an error, such as input that is not a JSON object in UTF-8, a linked records folder or a lock
   held past 5 seconds, the hook prints the reason and exits 1, on every call until the cause is
   gone. An event of another kind, such as one that is not PostToolUse, gets no brief. Set

@@ -317,6 +317,11 @@ def test_posix_only_entries_must_be_real_explained_and_run_on_macos(ci_guard_wor
     with pytest.raises(AssertionError, match="POSIX_ONLY gives each module a reason"):
         check(original)
     monkeypatch.setitem(POSIX_ONLY, module, reason)
+    line = _ci_run_line(original, POSIX_STEP)
+    first, second = sorted(POSIX_ONLY)
+    swapped = line.replace(f"{first} {second}", f"{second} {first}", 1)
+    assert swapped != line
+    check(_ci_replace_run(original, POSIX_STEP, swapped))
     monkeypatch.setitem(POSIX_ONLY, "tests/test_ci_coverage.py", "Listed for Windows too")
     with pytest.raises(AssertionError, match="macOS runs POSIX-only modules"):
         check(original)

@@ -11,6 +11,7 @@ import re
 import shlex
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -558,23 +559,44 @@ def test_linked_state_exits_one_and_writes_nothing_outside(forge, capsys, monkey
     assert sorted(path.relative_to(outside) for path in outside.rglob("*")) == before
 
 
-def test_a_linked_gitignore_reads_as_a_link_whatever_the_create_raises(forge, monkeypatch, repo):
-    """Windows opens no folder link for writing, so the exclusive create there fails with PermissionError."""
-    outside = repo.parent / "outside"
-    outside.mkdir()
+def test_a_gitignore_link_made_after_the_check_is_replaced_not_written_through(forge, monkeypatch, repo):
+    """A link that appears between the existence check and the rename goes whole, since a rename never follows the
+    name it replaces, so the file it led to keeps its bytes."""
+    outside = repo.parent / "outside.txt"
+    outside.write_bytes(b"keep\n")
+    symlink(outside, repo.parent / "probe")
     (repo / ".nicodeen/briefs").mkdir()
     ignore = repo / ".nicodeen/briefs/.gitignore"
-    symlink(outside, ignore, folder=True)
-    create = os.open
+    exists = os.path.lexists
 
-    def refuse(path, flags, *args, **kwargs):
-        if os.fspath(path) == str(ignore):
-            raise PermissionError(13, "Permission denied", str(ignore))
-        return create(path, flags, *args, **kwargs)
+    def appear(path):
+        if os.fspath(path) == str(ignore) and not exists(ignore):
+            os.symlink(outside, ignore)
+            return False
+        return exists(path)
 
-    monkeypatch.setattr(forge.storage.os, "open", refuse)
-    with pytest.raises(ValueError, match="symbolic link or junction"):
-        forge.storage.ignored_folder(str(repo / ".nicodeen"), "briefs")
+    monkeypatch.setattr(forge.storage.os.path, "lexists", appear)
+    assert forge.storage.ignored_folder(str(repo / ".nicodeen"), "briefs") == os.path.join(repo / ".nicodeen", "briefs")
+    assert outside.read_bytes() == b"keep\n"
+    assert not ignore.is_symlink() and ignore.read_bytes() == b"*\n"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps no POSIX permission bits")
+def test_a_new_gitignore_is_readable_by_git_run_as_another_user(forge, capsys, monkeypatch, repo):
+    """As over a container's mounted checkout, where Git that cannot read the `.gitignore` lists the folder."""
+    assert briefed(forge, capsys, monkeypatch, repo, read(repo, HANDOFF)) == [HANDOFF]
+    assert stat.S_IMODE((repo / ".nicodeen/briefs/.gitignore").stat().st_mode) == 0o644
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_every_star_line_git_reads_alike_is_kept_wherever_it_is_listed(forge, monkeypatch, tmp_path, reverse):
+    forms = forge.storage.IGNORES_ALL[::-1] if reverse else forge.storage.IGNORES_ALL
+    monkeypatch.setattr(forge.storage, "IGNORES_ALL", forms)
+    for index, content in enumerate(forms):
+        state = tmp_path / str(index)
+        (state / "briefs").mkdir(parents=True)
+        (state / "briefs/.gitignore").write_bytes(content)
+        assert forge.storage.ignored_folder(str(state), "briefs") == os.path.join(state, "briefs"), content
 
 
 def test_a_gitignore_is_never_left_empty_or_half_written(forge, capsys, monkeypatch, repo):
@@ -597,13 +619,22 @@ def test_a_gitignore_is_never_left_empty_or_half_written(forge, capsys, monkeypa
     assert (repo / ".nicodeen/briefs/.gitignore").read_bytes() == b"*\n"
 
 
-@pytest.mark.parametrize("content", [b"# keep\n", b"", b"*\n!records.lock\n", b"*"])
+@pytest.mark.parametrize("content", [b"# keep\n", b"", b"*\n!records.lock\n", b"**\n", b"\n*\n"])
 def test_a_records_gitignore_other_than_the_star_line_exits_one(forge, capsys, monkeypatch, repo, content):
     (repo / ".nicodeen/briefs").mkdir()
     (repo / ".nicodeen/briefs/.gitignore").write_bytes(content)
     code, answer, err = run(forge, capsys, monkeypatch, repo, read(repo, HANDOFF))
-    assert (code, answer) == (1, None) and ".gitignore" in err, err
+    assert (code, answer) == (1, None) and "delete it to have it written again" in err, err
     assert not records(repo)
+
+
+@pytest.mark.parametrize("content", [b"*", b"*\r\n"])
+def test_a_records_gitignore_git_reads_as_the_star_line_is_kept(forge, capsys, monkeypatch, repo, content):
+    """Git reads `*` without a line end, or with a Windows one, as the same line, as Notepad may save it."""
+    (repo / ".nicodeen/briefs").mkdir()
+    (repo / ".nicodeen/briefs/.gitignore").write_bytes(content)
+    assert briefed(forge, capsys, monkeypatch, repo, read(repo, HANDOFF)) == [HANDOFF]
+    assert (repo / ".nicodeen/briefs/.gitignore").read_bytes() == content
 
 
 @pytest.mark.parametrize("linked", ["records.lock", "record", ".gitignore"])

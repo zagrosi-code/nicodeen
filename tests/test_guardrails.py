@@ -501,7 +501,8 @@ def test_denial_log_refuses_a_gitignore_other_than_the_star_line(guard, root, mo
     stub(guard, monkeypatch)
     text = denied(guard, root, bash("echo hi", root))
     assert text.splitlines()[1].startswith("- delete-outside-project: ")
-    assert text.splitlines()[-1] == f"Not logged: {ignore} does not hold just the line *, so Git could list the folder."
+    assert text.splitlines()[-1] == (f"Not logged: {ignore} does not hold just the line *; delete it to have it "
+                                     "written again.")
     assert not (root / ".nicodeen/guardrails/denials.jsonl").exists() and ignore.read_bytes() == content
 
 
@@ -1833,15 +1834,22 @@ def test_secret_read_reads_powershell_parameters(guard, secrets, command):
 
 @pytest.mark.parametrize("quote", ["'", '"'])
 def test_secret_read_ends_a_powershell_word_at_its_leading_quote(forge, guard, secrets, tmp_path, quote):
-    """PowerShell passes `'a'b` as two arguments, so this copies the private key to `x.pub`; a member access or an
-    index right after the quote stays part of the word."""
+    """PowerShell passes `'a'b` as two arguments, so the first copy puts the private key in `x.pub`; a member
+    access, static member or index right after the quote makes a value only running it knows."""
     for key in (tmp_path / "home/.ssh/id_ed25519", "~/.ssh/id_ed25519"):
-        command = f"Copy-Item {quote}{key}{quote}x.pub"
-        assert rules_of(denied(guard, secrets, event("PowerShell", {"command": command}, secrets))) == [
-            "secret-read"], command
+        for command in (f"Copy-Item {quote}{key}{quote}x.pub", f"Copy-Item {quote}{key}{quote}.Trim() x"):
+            assert rules_of(denied(guard, secrets, event("PowerShell", {"command": command}, secrets))) == [
+                "secret-read"], command
     pipeline, = forge.guard_shell.parse(f"Write-Output {quote}a{quote}b {quote}c{quote}.Length {quote}d{quote}[0] "
-                                        f"e{quote}f{quote}g", "pwsh", 0)
-    assert [word.plain() for word in pipeline[0].words] == ["Write-Output", "a", "b", "c.Length", "d[0]", "efg"]
+                                        f"{quote}e{quote}::f g{quote}h{quote}i", "pwsh", 0)
+    assert [word.plain() for word in pipeline[0].words] == ["Write-Output", "a", "b", None, None, None, "ghi"]
+
+
+@pytest.mark.parametrize("command", ["Remove-Item 'x~'[1] -Recurse -Force", 'Remove-Item "x."[1] -Recurse',
+                                     "Remove-Item 'Environment'::CurrentDirectory -Recurse"])
+def test_delete_rule_denies_a_powershell_expression_after_a_quote(guard, tree, command):
+    """To PowerShell `'x~'[1]` is `~`, the home folder, and `"x."[1]` is `.`, the project, not paths inside it."""
+    assert rules_of(denied(guard, tree, event("PowerShell", {"command": command}, tree))) == ["delete-outside-project"]
 
 
 def test_secret_read_covers_tools_links_and_allow_entries(guard, secrets, tmp_path):

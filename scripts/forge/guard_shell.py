@@ -677,10 +677,12 @@ class _Pwsh(_Parser):
             if char in self.BREAK:
                 break
             if 0 <= lead < self.pos:
-                # A word that starts with a quote ends at its closing quote, so `'a'b` is two words, unless a member
-                # access or an index follows, as in `'a'.Length`.
-                if char not in ".[":
+                # A word that starts with a quote ends at its closing quote, so `'a'b` is two words. A member access,
+                # static member or index there, as in `'a'.Length`, `'a'::b` or `'a'[0]`, makes an expression whose
+                # value only running it knows.
+                if char not in ".[" and not text.startswith("::", self.pos):
                     break
+                parts.append(("dyn", ""))
                 lead = -1
             if char == "`":
                 if self.pos + 1 < len(text) and text[self.pos + 1] != "\n":
