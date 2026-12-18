@@ -1,5 +1,13 @@
 # Releases
 
+## 0.9.4 — a required check that waits for every job, and clearer hook output
+
+- The required `validate` check now waits for every CI job and fails unless each one passed, so a pull request can no longer merge while the macOS, Windows, native or latest-runtime jobs fail. The full Linux run is now the `checks` job.
+- `hooks install --guardrails` creates `.nicodeen/guardrails.json` when Git can't read `origin`'s push URLs too, as without a repository or `origin`, allowing no push until you add one, so the file the guard's denials name exists.
+- `--pretty rules select` lists each rule with its level, source, match and text, and `--pretty hooks self-test` lists each hook with its checks, or each probe it answered wrongly; both printed only a status before. `--pretty hooks install` and `uninstall` show the counts and next steps beside the file text.
+- Install and uninstall print the file text as `content` whenever the file exists, and `changes` says whether a dry run's real run would change it. A reinstall puts each entry where the one it replaces stood, so unchanged entries leave the file as it was, and only a change asks for a review in `/hooks`. `replaced_entries` and `removed_entries` replace `replaced_forge_entries` and `removed_forge_entries` and count only entries that changed or went.
+- Matching a plan's records against its edited files looks each path's folders up instead of scanning every record.
+
 ## 0.9.3 — rule briefs at read time
 
 - Install the opt-in [rule briefs](../skills/nicodeen/references/hooks.md#rule-briefs) with `hooks install --rule-briefs`. When the agent reads a file in Claude Code or Codex, or a Codex patch adds or updates one, the lessons, rule files and ADRs that govern it reach the model as context, with one short line for the user.

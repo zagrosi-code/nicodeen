@@ -53,18 +53,23 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" hooks install --host claude --
 python3 "{plugin_root}/scripts/zagrosi_skills.py" hooks self-test --host claude --target-dir "{target_dir}"
 ```
 
-- Show the user the `--dry-run` content first. It's the exact file text, and `--dry-run` writes
-  nothing.
+- Show the user the `--dry-run` `content` first. It's the exact file text, and `--dry-run` writes
+  nothing. `--pretty` before `hooks` prints it as text, after the counts and next steps. Install
+  and uninstall print `content` whenever the file exists or will. `changes` says whether the call
+  changes the file, or would without `--dry-run`, and `written` whether it did. Only a change
+  needs the review in `/hooks`, so only then is it the first of `next_steps`.
 - `--host claude` merges into `.claude/settings.json`; `--host codex` writes `.codex/hooks.json`.
   Other settings and hooks stay as they were. A reinstall replaces only nicodeen's entries,
-  Forge-era ones included.
+  Forge-era ones included. Each new entry takes the place of the one it replaces, and other
+  entries and events keep theirs, so unchanged entries leave the file as it was.
+  `replaced_entries` counts the entries of the kinds it installs that it changed or dropped.
 - Add `--stop-gate` to include the Stop gate, `--guardrails` to include the [guard](#guardrails),
   and `--rule-briefs` to include [rule briefs](#rule-briefs). The Stop gate needs `--planning-dir`
   (`stop-gate-needs-planning-dir`), `--brief-session-limit` needs `--rule-briefs`
   (`brief-limit-needs-rule-briefs`), and install needs `--planning-dir`, `--guardrails`,
   `--rule-briefs` or any of them together (`nothing-to-install`).
 - `hooks uninstall --host <host> --target-dir "{target_dir}"` removes only nicodeen's entries,
-  Forge-era ones included.
+  Forge-era ones included, and counts them as `removed_entries`.
 - Install refuses user configuration (`~/.claude`, `$CLAUDE_CONFIG_DIR`, `~/.codex`,
   `$CODEX_HOME`), a symbolic link or junction anywhere on the settings path, a planning directory
   without a run (`no-forge-run`), and files that aren't a JSON object of hook lists.
@@ -74,6 +79,8 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" hooks self-test --host claude 
   the answer nicodeen computes from the same records. It refuses entries whose run is gone
   (`no-forge-run`), and fails when an entry differs from a fresh install or a hook of a kind it
   finds is missing: a core hook, or half of the rule briefs' pair. The guard installs alone.
+  `--pretty` before `hooks` lists each hook with its checks or problems, then what is missing
+  and the next action.
 
 ## Trust and updates
 
@@ -238,14 +245,16 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" hooks self-test --host claude 
   the guard through `cmd /C`, so install refuses a project or helper path holding `"`, `%` or `!`
   (`unquotable-path`).
 - Install creates the config while it is absent, naming it in `guardrails_config`, with `origin`'s
-  push URLs in `push-remote`'s `allow`, because an empty list would deny every push. Install never
-  changes an existing config. Commit it, or ignore it in Git: while it is untracked, `git clean` and
-  `git stash -u` that reach it are denied. It reports what the config allows as `push_allow`, and
-  `origin` URLs it lacks as `push_allow_unlisted`, for you to add. `push_allow_skipped` says why
-  install read no URLs: an invalid config, which stays as it is, or no Git repository or `origin`.
-  `--dry-run` writes nothing. If the settings file holds the guard but the config can't be created,
-  install fails with `guardrails-config-failed`, and the guard denies every push until an install
-  with `--guardrails` creates it.
+  push URLs in `push-remote`'s `allow`, because an empty list would deny every push. When Git
+  can't read them, as without a repository or `origin`, the list starts empty, as a missing
+  config's is, for you to fill. Install never changes an existing config.
+  Commit it, or ignore it in Git: while it is untracked, `git clean` and `git stash -u` that reach
+  it are denied. It reports what the config allows as `push_allow`, and `origin` URLs it lacks as
+  `push_allow_unlisted`, for you to add. `push_allow_skipped` says why install read no URLs: an
+  invalid config, which stays as it is, or Git failing to read them. `--dry-run` writes nothing.
+  If the settings file holds the guard but the config can't be created, install fails with
+  `guardrails-config-failed`, and the guard denies every push until an install with
+  `--guardrails` creates it.
 - `hooks uninstall --host <host> --target-dir "{target_dir}" --guardrails` removes only the
   guard. Without the flag, uninstall removes every nicodeen entry. The config and logs stay.
 - `hooks self-test` runs the installed guard on 7 checks, one probe per rule and one call it must

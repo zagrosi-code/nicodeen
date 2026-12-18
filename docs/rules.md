@@ -171,7 +171,9 @@ Rules rank MUST and MUST NOT first, then path matches before title matches, deep
 paths and more shared words first, then by level and source. `--limit` (1 to 50,
 default 8) caps the list; the rest are under `omitted`, and `--limit all` lists
 every match, so any number of MUST rules can take verdicts. Selection runs no
-model and no network, and the same inputs print the same JSON. Refusals print an
+model and no network, and the same inputs print the same JSON. `--pretty` before
+`rules` prints each selected rule on a line instead: its level, id, source line,
+what matched and its text. Refusals print an
 `error_code`: `rules-path-outside`, `rules-bad-limit`, `rules-no-plan`,
 `rules-bad-config` when the plan's implementation config cannot be read, and
 `rules-bad-arguments` for a target that is not a folder or a planning directory
