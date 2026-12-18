@@ -230,8 +230,10 @@ def test_changed_contract_reads_invalid_and_unbound_records_unchecked(tmp_path):
     del saved["completed_sections"][SECTION]["input_snapshot"]
     (project / STATE).write_text(json.dumps(saved))
     (repo / "src/auth.py").write_text("changed = True\n")
-    rows = ledger(runtime, project)[1]
+    payload, rows = ledger(runtime, project)
     assert rows["REQ-001"]["state"] == "unchecked" and "stale_files" not in rows["REQ-001"]
+    assert payload["next_action"] == (f"record {AUTH}'s {SECTION} again: its record hashed no files, so the ledger "
+                                      "cannot see its evidence change")
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a named pipe")
@@ -246,7 +248,7 @@ def test_unobservable_evidence_reads_stale_with_its_error(tmp_path):
     assert entry["state"] == "stale"
     assert "not a regular file: src/auth.py" in entry["sections"][0]["error"]
     assert "reverify" not in payload["ledger"]["units"][0]["commands"]  # No rerun can hash it.
-    repair = f"repair what {AUTH}'s {SECTION} cannot read or write, or record it again: "
+    repair = f"repair what {AUTH}'s {SECTION} cannot read or write: "
     assert payload["next_action"].startswith(repair)
     assert payload["next_command"] == runtime.output.shell_command(payload["ledger"]["units"][0]["commands"]["status"])
     code, result = reverify(runtime, project)
@@ -274,7 +276,8 @@ def test_pretty_ledger_prints_a_line_per_unit_and_requirement(tmp_path):
         assert runtime.entrypoint.main(["project-reverify", "--planning-dir", str(project), "--unit", AUTH,
                                         "--pretty"]) == 1
     lines = buffer.getvalue().splitlines()
-    assert lines[:3] == [f"Project re-verification · {AUTH} · approval needed", f"{SECTION} · in {repo}",
+    assert lines[:3] == [f"Project re-verification · {AUTH} · approval needed",
+                         f"{SECTION} · stale: src/auth.py · in {repo}",
                          f"  {runtime.output.pretty_command(list(CHECK))}"]
     assert lines[3].startswith("Checks digest: ") and lines[-1].startswith("Next command: ")
 
@@ -533,8 +536,9 @@ def test_direct_and_state_first_units_lead_until_their_final_suite_passed(tmp_pa
     manifest.write_text(manifest.read_text().replace("REQ-001, REQ-004", "REQ-001"))
     (project / "requirements.md").write_text(SOURCE)
     payload = ledger(runtime, project)[0]
-    assert payload["next_action"] == (f"check {BILLING} with their own status: Direct and state-first records do not "
-                                      "prove each requirement")
+    assert payload["next_action"] == (f"project complete: every other unit is done and {BILLING} passed its own final "
+                                      "suite; Direct and state-first records prove the tree, not each requirement")
+    assert "next_command" not in payload  # A finished project asks for nothing more.
 
 
 def test_an_active_debug_case_leads_without_the_ledgers_command(tmp_path):
@@ -626,7 +630,9 @@ def test_reverify_lists_recorded_checks_then_reruns_them_on_approval(tmp_path, m
     unit = build_auth(runtime, repo, project)
     code, idle = reverify(runtime, project)
     assert code == 0 and idle["success"] and idle["sections"] == []
-    assert idle["next_action"] == f"nothing to re-verify: {AUTH}'s evidence still matches its records"
+    assert idle["next_action"] == (f"nothing to re-verify: {AUTH}'s evidence still matches its records; next, plan unit "
+                                   f"{BILLING}: /nicodeen:plan {BILLING}/spec.md")
+    assert "next_command" not in idle
 
     (repo / "src/auth.py").write_text("changed = True\n")
     before = kept(unit)
@@ -641,9 +647,10 @@ def test_reverify_lists_recorded_checks_then_reruns_them_on_approval(tmp_path, m
     approval = runtime.command_args.command("project-reverify", "--planning-dir", str(project), "--unit", AUTH,
                                             "--timeout", "540", "--approve", listing["checks_sha256"])
     assert listing["next_command"] == runtime.output.shell_command(approval)
+    assert listing["reasons"] == {SECTION: {"state": "stale", "stale_files": ["src/auth.py"]}}
     assert not (unit / "implementation/verification/ledger").exists()
 
-    code, result = reverify(runtime, project, "--approve", listing["checks_sha256"])
+    code, result = reverify(runtime, project, "--approve", listing["checks_sha256"].upper())  # Hex reads either case.
     assert code == 0 and result["success"], result
     [section] = result["sections"]
     assert section["outcome"] == "passed" and [check["command"] for check in section["checks"]] == [list(CHECK)]
@@ -671,7 +678,8 @@ def test_a_failing_rerun_reads_failing_until_a_rerun_passes(tmp_path, monkeypatc
     (repo / "src/auth.py").write_text("changed = True\n")
     monkeypatch.setenv("NICODEEN_TEST_EXIT", "1")
     code, result = approve(runtime, project)
-    failed = f"find why the re-verification of {AUTH}'s {SECTION} failed with the Debug skill, fix it, then rerun project-reverify"
+    failed = (f"find why the re-verification of {AUTH}'s {SECTION} failed with the Debug skill in {project / AUTH}, fix "
+              "it, then rerun project-reverify")
     assert code == 1 and result["sections"][0]["outcome"] == "failed" and result["next_action"] == failed
     assert result["error"] == f"Re-verification of {AUTH} did not pass: {SECTION} failed."
     payload, rows = ledger(runtime, project)
@@ -723,6 +731,7 @@ def test_reverification_keeps_no_record_when_evidence_or_its_record_moves(tmp_pa
     (project / STATE).write_text(json.dumps(saved))
     code, refused = reverify(runtime, project, "--approve", listing["checks_sha256"])
     assert code == 1 and refused["error_code"] == "reverify-approval-needed"
+    assert refused["error"].startswith("The approved digest does not match these checks: they changed since that listing")
     assert refused["checks_sha256"] != listing["checks_sha256"]
     assert not reruns(unit)
 
@@ -770,6 +779,7 @@ def test_reverify_refuses_unknown_units_other_workflows_and_unrecorded_sections(
     repo, project = project_repo(tmp_path)
     code, result = run(runtime, "project-reverify", "--planning-dir", str(project), "--unit", "03-nope")
     assert code == 1 and "03-nope is not a unit of" in result["error"]
+    assert result["error"].endswith(f"; its units: {AUTH}, {BILLING}.")
     code, result = run(runtime, "project-reverify", "--planning-dir", str(project / AUTH), "--unit", AUTH)
     assert code == 1 and "project-manifest.md" in result["error"]
     code, result = run(runtime, "project-reverify", "--planning-dir", str(project), "--unit", BILLING)
@@ -783,6 +793,7 @@ def test_reverify_refuses_unknown_units_other_workflows_and_unrecorded_sections(
     record(runtime, repo, unit)
     code, result = reverify(runtime, project, "--section", SECOND)
     assert code == 1 and f"{SECOND} is not a recorded section of {AUTH}" in result["error"]
+    assert result["error"].endswith(f"; its recorded sections: {SECTION}.")
     code, result = reverify(runtime, project, "--timeout", "0")
     assert code == 1 and "timeout" in result["error"]
 
@@ -796,7 +807,8 @@ def test_a_check_that_never_ran_gives_no_verdict(tmp_path, monkeypatch):
     code, result = approve(runtime, project)
     [section] = result["sections"]
     assert code == 1 and (section["outcome"], section["record_path"]) == ("no_verdict", None)
-    assert result["next_action"] == (f"rerun project-reverify once {AUTH}'s checks can run: {SECTION} gave no verdict "
+    assert result["next_action"] == (f"rerun project-reverify once {AUTH}'s checks can run, or record {SECTION} again "
+                                     f"with checks that do: {SECTION} gave no verdict "
                                      "(the command never started)")
     assert ledger(runtime, project)[1]["REQ-001"]["state"] == "stale"
     assert not reruns(unit)
@@ -874,6 +886,21 @@ def test_pretty_reruns_show_each_outcome_with_its_output_and_record(tmp_path, mo
                          f"  Record: {unit / 'implementation/verification/ledger' / f'{SECTION}.json'}"]
     assert "REQ-001 · failing" in lines and f"Error: Re-verification of {AUTH} did not pass: {SECTION} failed." in lines
 
+    (repo / "src/auth.py").write_text("changed = 2\n")
+    monkeypatch.setenv("NICODEEN_TEST_EXIT", "127")
+    buffer = io.StringIO()
+    with redirect_stdout(buffer):
+        assert runtime.entrypoint.main(["project-reverify", "--planning-dir", str(project), "--unit", AUTH,
+                                        "--pretty"]) == 1
+    assert buffer.getvalue().splitlines()[1] == f"{SECTION} · failing · in {repo}"  # Why it reruns.
+    approved = reverify(runtime, project)[1]["checks_sha256"]
+    buffer = io.StringIO()
+    with redirect_stdout(buffer):
+        runtime.entrypoint.main(["project-reverify", "--planning-dir", str(project), "--unit", AUTH, "--approve",
+                                 approved, "--pretty"])
+    assert (f"  {runtime.output.pretty_command(list(CHECK))} · no verdict (exit 127: the command never started)"
+            in buffer.getvalue().splitlines())
+
 
 def test_a_suite_run_tests_a_record_once_its_evidence_was_taken():
     ledger_module = forge().ledger
@@ -926,7 +953,7 @@ def test_a_record_path_no_rerun_can_write_asks_for_repair_and_runs_nothing(tmp_p
     entry = rows["REQ-001"]["sections"][0]
     assert entry["state"] == "stale" and entry["error"] == f"Unsafe verification path: {path}"
     assert "reverify" not in payload["ledger"]["units"][0]["commands"]
-    repair = f"repair what {AUTH}'s {SECTION} cannot read or write, or record it again: "
+    repair = f"repair what {AUTH}'s {SECTION} cannot read or write: "
     assert payload["next_action"] == repair + entry["error"]
     code, result = reverify(runtime, project)
     assert code == 1 and result["error"] == f"Nothing can re-verify {AUTH}: {repair}{entry['error']}."

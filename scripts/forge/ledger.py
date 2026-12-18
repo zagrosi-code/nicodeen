@@ -22,7 +22,8 @@ SECTION_READS = {"pending": "pending", "invalid": "invalid", "blocked": "blocked
                  "unrecorded": "in-progress"}
 RECEIPT_FIELDS = ("source", "outcome", "command", "run_id", "completed_at")
 # The section states that lead the next action, in the order it takes them.
-EVIDENCE_ORDER = ("failing", "stale", "invalid", "blocked")
+EVIDENCE_ORDER = ("failing", "stale", "invalid", "blocked", "unchecked")
+DONE_ONLY = {"stale", "unchecked"}  # A unit still building or finishing reaches these through its own Finish.
 APPROVAL = "reverify-approval-needed"
 RERUN_OUTCOMES = ("passed", "failed", "timed_out")  # The outcomes a kept re-verification record holds.
 TAIL_LINES = 5  # Of each output stream of a check that did not pass, in --pretty.
@@ -357,31 +358,34 @@ def _unit_row(project_dir: Path, split: str, unit: Unit, manifest: projects.Mani
     return row
 
 
-def _failing(split: str, listed: str) -> str:
-    return f"find why the re-verification of {split}'s {listed} failed with the Debug skill, fix it, then rerun project-reverify"
+def _failing(project_dir: Path, split: str, listed: str) -> str:
+    """The step for a failing rerun: a Debug case in the unit's own folder, whose plan holds the requirement."""
+    return (f"find why the re-verification of {split}'s {listed} failed with the Debug skill in {project_dir / split}, "
+            "fix it, then rerun project-reverify")
 
 
 def _restore(split: str, names: list[str], error: str) -> str:
-    """The step for evidence no rerun can settle: files it cannot read, or a record path it cannot write."""
-    them = "it" if len(names) == 1 else "them"
-    return f"repair what {split}'s {', '.join(names)} cannot read or write, or record {them} again: {error}"
+    """The step for evidence no rerun or new record can settle: files it cannot read, or a record path it cannot
+    write."""
+    return f"repair what {split}'s {', '.join(names)} cannot read or write: {error}"
 
 
-def _evidence_action(units: list[tuple[str, Unit, dict[str, Any]]]) -> tuple[str, list[str] | None] | None:
+def _evidence_action(project_dir: Path,
+                     units: list[tuple[str, Unit, dict[str, Any]]]) -> tuple[str, list[str] | None] | None:
     """The first step section evidence asks for, across units in manifest order: a failing rerun, changed evidence
-    of a done unit, a record that no longer validates, then a section waiting for the user's ruling. A unit still
-    building or finishing reaches changed evidence through its own Finish, whose integration run follows its last
-    record."""
+    of a done unit, a record that no longer validates, a section waiting for the user's ruling, then a done unit's
+    record that hashed no files. A unit still building or finishing reaches changed evidence through its own Finish,
+    whose integration run follows its last record."""
     for wanted in EVIDENCE_ORDER:
         for split, unit, row in units:
-            if wanted == "stale" and unit.state != "done":
+            if wanted in DONE_ONLY and unit.state != "done":
                 continue
             names = [name for name, entry in unit.sections.items() if entry["state"] == wanted]
             if not names:
                 continue
             listed = ", ".join(names)
             if wanted == "failing":
-                return _failing(split, listed), None
+                return _failing(project_dir, split, listed), None
             if wanted == "stale":
                 if rerun := [name for name in names if _rerunnable(unit.sections[name])]:
                     files = sorted({path for name in rerun for path in unit.sections[name].get("stale_files", [])})
@@ -392,13 +396,18 @@ def _evidence_action(units: list[tuple[str, Unit, dict[str, Any]]]) -> tuple[str
             if wanted == "invalid":
                 reason = "its record no longer validates" if len(names) == 1 else "their records no longer validate"
                 return f"record {split}'s {listed} again: {reason}", row["commands"]["status"]
-            return f"ask the user to rule on {split}'s blocked or disputed {listed}", row["commands"]["status"]
+            if wanted == "blocked":
+                return f"ask the user to rule on {split}'s blocked or disputed {listed}", row["commands"]["status"]
+            its, their = ("its record", "its") if len(names) == 1 else ("their records", "their")
+            return (f"record {split}'s {listed} again: {its} hashed no files, so the ledger cannot see {their} evidence "
+                    "change"), row["commands"]["status"]
     return None
 
 
 def _unit_action(units: list[dict[str, Any]], requirements: list[dict[str, Any]]) -> tuple[str, list[str] | None]:
     """The first unit not done in manifest order. Once every unit is, a requirement no section covers, then one no
-    unit owns, then Direct and state-first units, whose records do not prove each requirement."""
+    unit owns. A Direct or state-first unit counts as done once its own final suite passed, though its records do not
+    prove each requirement."""
     waiting = next((unit for unit in units if unit["state"] != "done" and not unit.get("finished")), None)
     if waiting is None:
         if uncovered := [row for row in requirements if row["state"] == "uncovered"]:
@@ -410,10 +419,10 @@ def _unit_action(units: list[dict[str, Any]], requirements: list[dict[str, Any]]
         if unowned := [row["id"] for row in requirements if row["state"] == "unowned"]:
             return (f"give {', '.join(unowned)} an owning unit in the project manifest's split table: no unit owns "
                     f"{'it' if len(unowned) == 1 else 'them'}"), None
-        if untracked := [unit for unit in units if unit["state"] == "untracked"]:
-            names = ", ".join(unit["unit"] for unit in untracked)
-            return ((f"check {names} with their own status: Direct and state-first records do not prove each "
-                     "requirement"), untracked[0]["commands"]["status"])
+        if untracked := [unit["unit"] for unit in units if unit["state"] == "untracked"]:
+            suites = "its own final suite" if len(untracked) == 1 else "their own final suites"
+            return (f"project complete: every other unit is done and {', '.join(untracked)} passed {suites}; Direct and "
+                    "state-first records prove the tree, not each requirement"), None
         return "project complete: every unit is done and no recorded evidence changed", None
     split, unit_state = waiting["unit"], waiting["state"]
     if unit_state == "missing":
@@ -447,7 +456,7 @@ def project_ledger(project_dir: Path) -> dict[str, Any]:
         action, argv = (f"repair the project manifest: {blocking[0].message}",
                         command("lint-project-manifest", "--planning-dir", str(project_dir)))
     else:
-        action, argv = _evidence_action(units) or _unit_action(rows, requirements)
+        action, argv = _evidence_action(project_dir, units) or _unit_action(rows, requirements)
     return {"mode": MODE,
             "ledger": {"requirements": requirements, "units": rows,
                        "summary": dict(Counter(row["state"] for row in requirements)),
@@ -509,8 +518,7 @@ def _observed(unit_dir: Path, runs: list[dict[str, Any]], records: dict[str, Any
             _replaceable(unit_dir, name)
             before[name] = mutable_inputs.code_observations(Path(run["target_dir"]), recorded)
         except (OSError, ValueError) as exc:
-            raise ValueError(f"{name} cannot be re-verified, so nothing ran: {exc}. Repair it, or record {name} "
-                             "again.") from None
+            raise ValueError(f"{name} cannot be re-verified, so nothing ran: {exc}. Repair that first.") from None
     return before
 
 
@@ -599,14 +607,19 @@ def _rerun(unit_dir: Path, runs: list[dict[str, Any]], before: dict[str, dict[st
     return reported
 
 
-def _approval(args, project_dir: Path, split: str, runs: list[dict[str, Any]], digest: str) -> dict[str, Any]:
-    """What the rerun would run, and the command that approves exactly these checks by their digest."""
+def _approval(args, project_dir: Path, unit: Unit, runs: list[dict[str, Any]], digest: str) -> dict[str, Any]:
+    """What the rerun would run and why, and the command that approves exactly these checks by their digest."""
+    split = args.unit
     argv = command("project-reverify", "--planning-dir", str(project_dir), "--unit", split,
                    *(part for name in dict.fromkeys(args.section) for part in ("--section", name)),
                    "--timeout", f"{args.timeout:g}", "--approve", digest)
-    return {"success": False, "mode": MODE, "error_code": APPROVAL,
-            "error": "Recorded checks never run unseen: check what these run, then run next_command.",
-            "unit": split, "checks_sha256": digest, "runs": runs, "next_command": output.shell_command(argv)}
+    error = ("The approved digest does not match these checks: they changed since that listing, or the digest was "
+             "mistyped. Check this listing, then run next_command." if args.approve else
+             "Recorded checks never run unseen: check what these run, then run next_command.")
+    reasons = {run["section"]: {key: unit.sections[run["section"]][key] for key in ("state", "stale_files")
+                                if key in unit.sections[run["section"]]} for run in runs}
+    return {"success": False, "mode": MODE, "error_code": APPROVAL, "error": error, "unit": split,
+            "checks_sha256": digest, "runs": runs, "reasons": reasons, "next_command": output.shell_command(argv)}
 
 
 def _rerun_action(project_dir: Path, split: str, reported: list[dict[str, Any]],
@@ -620,9 +633,10 @@ def _rerun_action(project_dir: Path, split: str, reported: list[dict[str, Any]],
     status = output.shell_command(command("status", "--path", str(project_dir / split)))
     again = output.shell_command(command("project-reverify", "--planning-dir", str(project_dir), "--unit", split))
     if not reported:
-        return f"nothing to re-verify: {split}'s evidence still matches its records", status
+        after = f"; next, {ledger['next_action']}" if ledger.get("next_action") else ""
+        return f"nothing to re-verify: {split}'s evidence still matches its records{after}", ledger.get("next_command")
     if failed := named("failed", "timed_out"):
-        return _failing(split, listed(failed)), None
+        return _failing(project_dir, split, listed(failed)), None
     if changed := named("changed"):
         files = sorted({path for entry in changed for path in entry["changed_files"]})
         moved = f"files changed while the checks ran ({', '.join(files)})" if files else "their records changed"
@@ -631,8 +645,8 @@ def _rerun_action(project_dir: Path, split: str, reported: list[dict[str, Any]],
     if blind := named("no_verdict"):
         reasons = sorted({verification.NO_VERDICT[check["exit_code"]] for entry in blind for check in entry["checks"]
                           if check["outcome"] != "passed" and check.get("exit_code") in verification.NO_VERDICT})
-        return (f"rerun project-reverify once {split}'s checks can run: {listed(blind)} gave no verdict "
-                f"({'; '.join(reasons)})"), again
+        return (f"rerun project-reverify once {split}'s checks can run, or record {listed(blind)} again with checks "
+                f"that do: {listed(blind)} gave no verdict ({'; '.join(reasons)})"), again
     if manual := named("manual"):
         record, its = ("it", "its") if len(manual) == 1 else ("them", "their")
         return ((f"inspect {split}'s {listed(manual)} again and record {record}: {its} evidence was attested or "
@@ -651,13 +665,15 @@ def _reverify(args) -> tuple[dict[str, Any], int]:
     manifest = projects.read_manifest(project, [])
     split, unit_dir = args.unit, project / args.unit
     if split not in manifest.splits:
-        raise ValueError(f"{split} is not a unit of {manifest.path}.")
+        raise ValueError(f"{split} is not a unit of {manifest.path}; its units: {', '.join(manifest.splits) or 'none'}.")
     _eligible(project, split)  # Before the lock, which writes into the unit's implementation folder.
     with verification._verification_lock(unit_dir):
         unit = _eligible(project, split)
+        recorded = [name for name, entry in unit.sections.items() if entry["status"] == "recorded"]
         for name in args.section:
-            if unit.sections.get(name, {}).get("status") != "recorded":
-                raise ValueError(f"{name} is not a recorded section of {split}: only valid section records re-verify.")
+            if name not in recorded:
+                raise ValueError(f"{name} is not a recorded section of {split}: only valid section records re-verify; "
+                                 f"its recorded sections: {', '.join(recorded) or 'none'}.")
         names = list(dict.fromkeys(args.section)) or [name for name, entry in unit.sections.items()
                                                       if _rerunnable(entry)]
         if not names and (unreadable := [name for name, entry in unit.sections.items() if entry["state"] == "stale"]):
@@ -667,8 +683,8 @@ def _reverify(args) -> tuple[dict[str, Any], int]:
         runs = _runs(unit_dir, names, records)
         before = _observed(unit_dir, runs, records)
         digest = mutable_inputs.digest({"unit": split, "runs": runs})
-        if any(run["checks"] for run in runs) and args.approve != digest:
-            return _approval(args, project, split, runs, digest), 1
+        if any(run["checks"] for run in runs) and (args.approve or "").lower() != digest:
+            return _approval(args, project, unit, runs, digest), 1
         if before:
             _prepare(unit_dir, list(before))
         reported = _rerun(unit_dir, runs, before, args.timeout) if runs else []
@@ -713,7 +729,10 @@ def rerun_text(payload: dict[str, Any]) -> list[str]:
     approval = payload.get("error_code") == APPROVAL
     lines = [f"Project re-verification · {payload['unit']}" + (" · approval needed" if approval else "")]
     for run in payload.get("runs", []):
-        lines.append(f"{run['section']} · in {run['target_dir']}" + ("" if run["checks"] else " · nothing reruns"))
+        reason = payload.get("reasons", {}).get(run["section"], {})
+        files = f": {', '.join(reason['stale_files'])}" if reason.get("stale_files") else ""
+        why = f" · {reason['state']}{files}" if reason.get("state") else ""
+        lines.append(f"{run['section']}{why} · in {run['target_dir']}" + ("" if run["checks"] else " · nothing reruns"))
         lines.extend(f"  {output.pretty_command(argv)}" for argv in run["checks"])
     for entry in payload.get("sections", []):
         changed = f" · changed: {', '.join(entry['changed_files'])}" if entry.get("changed_files") else ""
@@ -725,8 +744,7 @@ def rerun_text(payload: dict[str, Any]) -> list[str]:
         if entry.get("error"):
             lines.append(f"  {entry['error']}")
         for check in entry["checks"]:
-            code = "" if check["outcome"] == "passed" else f" (exit {check.get('exit_code')})"
-            lines.append(f"  {output.pretty_command(check['command'])} · {check['outcome']}{code}")
+            lines.append(f"  {output.pretty_command(check['command'])} · {_verdict(check)}")
             lines.extend(f"    {line}" for key in ("stderr_tail", "stdout_tail")
                          for line in str(check.get(key) or "").splitlines()[-TAIL_LINES:])
         if entry.get("record_path"):
@@ -737,6 +755,16 @@ def rerun_text(payload: dict[str, Any]) -> list[str]:
     if payload.get("error"):
         lines.append(f"Error: {payload['error']}")
     return _closing(lines, payload)
+
+
+def _verdict(check: dict[str, Any]) -> str:
+    """A rerun check's outcome as --pretty shows it: an exit code that is no verdict is named as such."""
+    code = check.get("exit_code")
+    if check["outcome"] == "passed":
+        return "passed"
+    if code in verification.NO_VERDICT:
+        return f"no verdict (exit {code}: {verification.NO_VERDICT[code]})"
+    return check["outcome"] if code is None else f"{check['outcome']} (exit {code})"
 
 
 def _closing(lines: list[str], payload: dict[str, Any]) -> list[str]:
