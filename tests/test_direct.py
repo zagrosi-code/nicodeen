@@ -123,12 +123,31 @@ def test_start_needs_one_owner_git_and_a_fresh_planning_dir(run, workspace, tmp_
     assert code == 1 and payload["error_code"] == "direct-git"
     started(run, workspace)
     _, code, payload = start(run, workspace)
-    assert code == 1 and payload["error_code"] == "direct-existing-plan"
+    assert code == 1 and payload["error_code"] == "direct-existing-plan" and "resume with status" in payload["error"]
     code, payload = step(run, tmp_path / "missing", "red", *CHECK)
     assert code == 1 and payload["error_code"] == "direct-record" and not (tmp_path / "missing").exists()
     code, payload = run("direct", "--planning-dir", str(tmp_path / "inside"), "--stage", "start",
                         "--request", REQUEST, "--target-dir", str(workspace / ".git"))
     assert code == 1 and payload["error_code"] == "direct-git" and not (tmp_path / "inside").exists()
+
+
+@pytest.mark.parametrize(("name", "text", "reads"), [
+    ("status.json", '{"mode": "direct", "sections": {}}', False),  # a damaged record
+    ("status.json", '{"mode": "fast"}', False),  # another tool's file
+    ("codex-plan.md", "# Plan\n", False),
+    ("sections/notes.md", "# Notes\n", False),
+    ("sections/index.md", "# Sections\n", True),
+    ("zagrosi_plan_config.json", "{}", True),
+])
+def test_start_names_status_only_where_status_reads_the_folder(run, workspace, name, text, reads):
+    saved = workspace / ".planning/direct" / name
+    saved.parent.mkdir(parents=True)
+    saved.write_text(text)
+    planning, code, payload = start(run, workspace)
+    assert code == 1 and payload["error_code"] == "direct-existing-plan"
+    way = "resume with status, or start" if reads else "start"
+    assert payload["error"].endswith(f" already holds {name.split('/')[0]}; {way} Direct in a new planning directory.")
+    assert run("status", "--path", str(planning))[0] == (0 if reads else 1)
 
 
 def test_red_green_integration_review_complete_one_record(run, workspace):
