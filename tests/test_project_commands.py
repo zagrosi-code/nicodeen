@@ -322,6 +322,7 @@ def assert_refused_unread(root: Path, command: str, name: str) -> None:
     """The command stops at the path it ends with, before its handler runs, with the reason the system gives."""
     path = root / name
     with pytest.raises(OSError) as system:
+        os.stat(path)  # Raises for a loop on every system; a closed folder only refuses what it holds.
         os.lstat(path / "entry")
     result = run_raw(*command.split(), str(path), cwd=root)
     assert result.returncode == 1 and result.stdout, result.stderr

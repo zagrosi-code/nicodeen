@@ -347,6 +347,7 @@ def _workspace_files(planning, files):
 def _validate(planning, target, *, recover_legacy=False):
     marker = planning / MARKER
     try:
+        planning.stat()  # On Windows only a looping link itself reports the loop; a path below it reads as missing.
         marker.lstat()
     except (FileNotFoundError, NotADirectoryError):
         if planning.parent.name != 'forge-plans':
