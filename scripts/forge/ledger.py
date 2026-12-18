@@ -23,11 +23,10 @@ SECTION_READS = {"pending": "pending", "invalid": "invalid", "blocked": "blocked
                  "unrecorded": "in-progress"}
 RECEIPT_FIELDS = ("source", "outcome", "command", "run_id", "completed_at")
 # The section states that lead the next action, in the order it takes them.
-EVIDENCE_ORDER = ("failing", "stale", "invalid", "blocked", "unchecked")
-DONE_ONLY = {"stale", "unchecked"}  # A unit still building or finishing reaches these through its own Finish.
+EVIDENCE_ORDER = ("failing", "stale", "invalid", "blocked")
 APPROVAL = "reverify-approval-needed"
-RERUN_OUTCOMES = ("passed", "failed", "timed_out")
-DIGEST = re.compile(r"[0-9a-f]{64}")  # The outcomes a kept re-verification record holds.
+RERUN_OUTCOMES = ("passed", "failed", "timed_out")  # The outcomes a kept re-verification record holds.
+DIGEST = re.compile(r"[0-9a-f]{64}")  # A listing's checks_sha256.
 TAIL_LINES = 5  # Of each output stream of a check that did not pass, in --pretty.
 SECOND = timedelta(seconds=1)  # How long a time saved in whole seconds may run on.
 
@@ -141,6 +140,14 @@ def _baselines(records: dict[str, Any], valid: list[str],
     return latest
 
 
+def _suite_covers(record: dict[str, Any]) -> bool:
+    """Whether the unit's passing integration run stands in for a record's checks, so a later record's hash can hold
+    as its evidence: a captured check, which the unit's suite runs, and no acceptance journey, which no suite runs.
+    Attested or inspected evidence answers to its section alone."""
+    result = record.get("verification_result")
+    return isinstance(result, dict) and result.get("source") == "captured" and not record.get("journeys")
+
+
 def _ledger_folder(unit_dir: Path) -> Path:
     """Where re-verification records go: beside the unit's receipts, which its own snapshots never read, in a folder
     Git never lists, so other units' snapshots of a shared work tree never read them either."""
@@ -235,7 +242,8 @@ def _section(name: str, unit: _Records) -> dict[str, Any]:
                           for check in rerun["checks"] if check.get("outcome") != "passed"]
                 entry["reverification"].update(checks=failed, record=str(reverification_path(unit.unit_dir, name)))
                 return {**entry, "state": "failing"}
-        return {**entry, **_evidence(record, unit.baselines, name in recording["changed_code_sections"], rerun)}
+        baselines = unit.baselines if _suite_covers(record) else {}
+        return {**entry, **_evidence(record, baselines, name in recording["changed_code_sections"], rerun)}
     if name in recording["unproven_sections"]:  # A ruling the user owes outranks the record it stopped.
         status = recording["unproven_sections"][name]["outcome"]
     elif name in recording["pending_sections"]:
@@ -379,12 +387,12 @@ def _restore(split: str, names: list[str], error: str) -> str:
 def _evidence_action(project_dir: Path,
                      units: list[tuple[str, Unit, dict[str, Any]]]) -> tuple[str, list[str] | None] | None:
     """The first step section evidence asks for, across units in manifest order: a failing rerun, changed evidence
-    of a done unit, a record that no longer validates, a section waiting for the user's ruling, then a done unit's
-    record that hashed no files. A unit still building or finishing reaches changed evidence through its own Finish,
-    whose integration run follows its last record."""
+    of a done unit, a record that no longer validates, then a section waiting for the user's ruling. A unit still
+    building or finishing reaches changed evidence through its own Finish, whose integration run follows its last
+    record."""
     for wanted in EVIDENCE_ORDER:
         for split, unit, row in units:
-            if wanted in DONE_ONLY and unit.state != "done":
+            if wanted == "stale" and unit.state != "done":
                 continue
             names = [name for name, entry in unit.sections.items() if entry["state"] == wanted]
             if not names:
@@ -402,34 +410,38 @@ def _evidence_action(project_dir: Path,
             if wanted == "invalid":
                 reason = "its record no longer validates" if len(names) == 1 else "their records no longer validate"
                 return f"record {split}'s {listed} again: {reason}", row["commands"]["status"]
-            if wanted == "blocked":
-                return f"ask the user to rule on {split}'s blocked or disputed {listed}", row["commands"]["status"]
-            its, their = ("its record", "its") if len(names) == 1 else ("their records", "their")
-            return (f"record {split}'s {listed} again: {its} hashed no files, so the ledger cannot see {their} evidence "
-                    "change"), row["commands"]["status"]
+            return f"ask the user to rule on {split}'s blocked or disputed {listed}", row["commands"]["status"]
     return None
 
 
-def _unit_action(units: list[dict[str, Any]], requirements: list[dict[str, Any]]) -> tuple[str, list[str] | None]:
+def _unit_action(units: list[dict[str, Any]], requirements: list[dict[str, Any]],
+                 unchecked: list[str]) -> tuple[str, list[str] | None]:
     """The first unit not done in manifest order. Once every unit is, a requirement no section covers, then one no
     unit owns. A Direct or state-first unit counts as done once its own final suite passed, though its records do not
-    prove each requirement."""
+    prove each requirement; `unchecked` names done units' sections whose records hashed no files."""
     waiting = next((unit for unit in units if unit["state"] != "done" and not unit.get("finished")), None)
     if waiting is None:
         if uncovered := [row for row in requirements if row["state"] == "uncovered"]:
             split = uncovered[0]["unit"]
-            ids = ", ".join(row["id"] for row in uncovered if row["unit"] == split)
+            ids = [row["id"] for row in uncovered if row["unit"] == split]
             owner = next(unit for unit in units if unit["unit"] == split)
-            them = "them" if len(uncovered) > 1 else "it"
-            return f"cover {ids} in {split}'s plan: no section names {them}", owner["commands"]["status"]
+            them = "them" if len(ids) > 1 else "it"
+            return f"cover {', '.join(ids)} in {split}'s plan: no section names {them}", owner["commands"]["status"]
         if unowned := [row["id"] for row in requirements if row["state"] == "unowned"]:
             return (f"give {', '.join(unowned)} an owning unit in the project manifest's split table: no unit owns "
                     f"{'it' if len(unowned) == 1 else 'them'}"), None
+        notes = []
         if untracked := [unit["unit"] for unit in units if unit["state"] == "untracked"]:
             suites = "its own final suite" if len(untracked) == 1 else "their own final suites"
-            return (f"project complete: every other unit is done and {', '.join(untracked)} passed {suites}; Direct and "
-                    "state-first records prove the tree, not each requirement"), None
-        return "project complete: every unit is done and no recorded evidence changed", None
+            head = f"project complete: every other unit is done and {', '.join(untracked)} passed {suites}"
+            notes.append("Direct and state-first records prove the tree, not each requirement")
+        else:
+            head = "project complete: every unit is done"
+        if unchecked:
+            it, rests = ("it", "it rests") if len(unchecked) == 1 else ("them", "they rest")
+            notes.append(f"{', '.join(unchecked)} hashed no files, so the ledger cannot see that evidence change: "
+                         f"record {it} again with --file for each file {rests} on")
+        return ("; ".join([head, *notes]) if notes else f"{head} and no recorded evidence changed"), None
     split, unit_state = waiting["unit"], waiting["state"]
     if unit_state == "missing":
         return f"write {split}/spec.md: the project's unit specs are unfinished", None
@@ -459,10 +471,13 @@ def project_ledger(project_dir: Path) -> dict[str, Any]:
                             for req_id in manifest.source_ids if req_id not in manifest.ownership.owners)
     rows = [row for _, _, row in units]
     if blocking := [item for item in findings if item.severity in {"critical", "high"}]:
-        action, argv = (f"repair the project manifest: {blocking[0].message}",
+        broken = "session" if blocking[0].code == "invalid-project-session" else "manifest"
+        action, argv = (f"repair the project {broken}: {blocking[0].message}",
                         command("lint-project-manifest", "--planning-dir", str(project_dir)))
     else:
-        action, argv = _evidence_action(project_dir, units) or _unit_action(rows, requirements)
+        unchecked = [f"{split}'s {name}" for split, unit, row in units if row["state"] == "done"
+                     for name, entry in unit.sections.items() if entry["state"] == "unchecked"]
+        action, argv = _evidence_action(project_dir, units) or _unit_action(rows, requirements, unchecked)
     return {"mode": MODE,
             "ledger": {"requirements": requirements, "units": rows,
                        "summary": dict(Counter(row["state"] for row in requirements)),
@@ -703,7 +718,9 @@ def _reverify(args) -> tuple[dict[str, Any], int]:
         if before:
             _prepare(unit_dir, list(before))
         reported = _rerun(unit_dir, runs, before, args.timeout) if runs else []
-    ledger = project_ledger(project)
+    from . import status  # Status reads this module's ledger.
+
+    ledger = status.status_payload(str(project))
     action, shown = _rerun_action(project, split, reported, ledger)
     unproven = [f"{entry['section']} {entry['outcome']}" for entry in reported if entry["outcome"] != "passed"]
     return {"success": not unproven, "mode": MODE, "planning_dir": str(project), "unit": split, "sections": reported,
@@ -734,8 +751,8 @@ def text(payload: dict[str, Any]) -> list[str]:
                   if (error := entry.get("error") or entry.get("reverification", {}).get("error"))]
         failed = [f"{entry['section']} {_verdict(check)}" for entry in row["sections"]
                   for check in entry.get("reverification", {}).get("checks", [])]
-        detail = (f" · changed: {', '.join(row['stale_files'])}" if row.get("stale_files")
-                  else f" · {'; '.join(errors)}" if errors else f" · {'; '.join(failed)}" if failed else "")
+        changed = [f"changed: {', '.join(row['stale_files'])}"] if row.get("stale_files") else []
+        detail = "".join(f" · {part}" for part in ("; ".join(failed), *changed, "; ".join(errors)) if part)
         lines.append(f"{row['id']} · {row['unit'] or 'no unit'} · {row['state']}{detail}")
     lines.extend(f"Finding: {item['severity']} {item['code']} · {item['message']}" for item in ledger["findings"])
     return _closing(lines, payload)

@@ -33,7 +33,7 @@ A unit's state says how far its build got; its requirements say whether that evi
 | `pending` | Completion checks must be retried. |
 | `in-progress` | A section is not recorded yet, or its record waits for an earlier section to be recorded again. |
 | `stale` | Files its evidence hashed changed since; `stale_files` names them. |
-| `unchecked` | Its record hashed no files, as records saved before input snapshots did, so nothing reruns it. Record the section again. |
+| `unchecked` | Its record hashed no files: it was saved before input snapshots, or its section owned no path and named none with `--file`. Nothing reruns it; record it again with `--file` for each file its evidence rests on. |
 | `verified` | Every section's evidence still matches. |
 
 Source IDs no unit owns read `unowned`. With a split table, the manifest finding that lists them leads the next action; a manifest saved before split tables keeps the project open until each has an owner.
@@ -43,7 +43,7 @@ Source IDs no unit owns read `unowned`. With a split table, the manifest finding
 A section's evidence is the files its completion record hashed: its owned paths, plus any `--file` and `--test-file` given when it was recorded. A path reads changed when it differs from its latest evidence:
 
 - the section's own record;
-- a later section record in the same unit that hashed the same path, because it owned it or named it with `--file` or `--test-file`, once the unit's integration run tested that record;
+- a later section record in the same unit that hashed the same path, because it owned it or named it with `--file` or `--test-file`, once the unit's integration run tested that record. This holds only for a section whose evidence is a captured check, which the suite runs: no suite runs a journey, so a section that recorded journeys, or whose evidence was attested or inspected, answers to its own record alone;
 - the section's latest passing re-verification.
 
 Editing, deleting or creating one of those files marks the section and each requirement it covers `stale`, naming the files. Edits elsewhere leave it `verified`.
@@ -56,16 +56,15 @@ A path that cannot be read, such as one that became a named pipe, reads `stale` 
 
 `next_action` takes the first of these:
 
-1. Repair the project manifest when a finding blocks it.
+1. Repair the project manifest, or the project's session record, when a finding blocks it.
 2. Find why a failing re-verification failed, with the [debug skill](../skills/debug/SKILL.md) in the unit's folder, whose plan holds the requirement; once it is fixed, `next_command` lists the unit's checks again.
 3. Re-verify a `done` unit whose evidence changed, or repair evidence no rerun can settle. A unit still building or finishing reaches changed evidence through its own Finish.
 4. Record again a section whose record no longer validates.
 5. Ask the user to rule on a blocked or disputed section.
-6. Record again a `done` unit's section whose record hashed no files.
-7. Write, plan or continue the first unit, in manifest order, that is not done.
-8. Cover a requirement no section names, then give an owner to one no unit owns.
+6. Write, plan or continue the first unit, in manifest order, that is not done.
+7. Cover a requirement no section names, then give an owner to one no unit owns.
 
-When none applies, the project is complete. Direct and state-first units count once each passed its own final suite, though their records prove the tree, not each requirement. A debug case saved in the project folder that is still investigating, escalated or damaged leads, as it does in a plan's status; a case in a unit's folder shows in that unit's status.
+When none applies, the project is complete. Direct and state-first units count once each passed its own final suite, though their records prove the tree, not each requirement, and the action says so; it also names each done unit's section whose record hashed no files. A debug case saved in the project folder that is still investigating, escalated or damaged leads, as it does in a plan's status, and `project-reverify` ends on that same step; a case in a unit's folder shows in that unit's status.
 
 ## Re-verify a unit
 
@@ -95,6 +94,8 @@ The [project skill](../skills/project/SKILL.md) and the nicodeen route resume a 
 
 - Direct and state-first units read `untracked`: their evidence covers the whole tree, not each requirement. Check them with their own status; they count toward completion once their own final suite passed.
 - Compatibility pairs and red runs are not rerun; only the completion receipt's command and recorded journeys are.
+- Taking a later record's hash assumes the unit's integration suite runs each section's captured check, as a targeted subset of it. A section whose check runs outside that suite can read `verified` after a later section edits its files; rerun it with `project-reverify --section`.
+- A unit built detached (`--implementation-root`) keeps its records in that root, which its planning folder does not name, so the ledger reads it `planning`: check it with its detached status.
 - A unit's verification time allowance does not apply to re-verification: each check gets `--timeout`.
 - Captured runs save their start and finish to the microsecond. Evidence given by hand, and section marks of state-first units, save whole seconds, so a run proves them only once their second is over.
 - Outside Git, that `.gitignore` does not apply: a re-verification record changes other units' snapshots of a shared tree, so capture again any receipt they took before it.

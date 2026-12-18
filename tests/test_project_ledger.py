@@ -235,8 +235,23 @@ def test_changed_contract_reads_invalid_and_unbound_records_unchecked(tmp_path):
     (repo / "src/auth.py").write_text("changed = True\n")
     payload, rows = ledger(runtime, project)
     assert rows["REQ-001"]["state"] == "unchecked" and "stale_files" not in rows["REQ-001"]
-    assert payload["next_action"] == (f"record {AUTH}'s {SECTION} again: its record hashed no files, so the ledger "
-                                      "cannot see its evidence change")
+    assert payload["next_action"] == f"plan unit {BILLING}: /nicodeen:plan {BILLING}/spec.md"  # It never blocks.
+
+
+def test_a_finished_project_names_evidence_that_hashed_no_files(tmp_path):
+    runtime = forge()
+    repo, project = project_repo(tmp_path, UNITS[:1], "# Requirements\n\nREQ-001: Sign users in.\n")
+    build_auth(runtime, repo, project)
+    assert ledger(runtime, project)[0]["next_action"] == (
+        "project complete: every unit is done and no recorded evidence changed")
+    saved = json.loads((project / STATE).read_text())
+    saved["completed_sections"][SECTION]["input_snapshot"]["code"] = {}  # A section that owned and named no file.
+    (project / STATE).write_text(json.dumps(saved))
+    payload, rows = ledger(runtime, project)
+    assert rows["REQ-001"]["state"] == "unchecked" and "next_command" not in payload
+    assert payload["next_action"] == (f"project complete: every unit is done; {AUTH}'s {SECTION} hashed no files, so "
+                                      "the ledger cannot see that evidence change: record it again with --file for "
+                                      "each file it rests on")
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a named pipe")
@@ -352,6 +367,27 @@ def test_a_later_section_of_a_unit_rebaselines_the_files_it_shares(tmp_path):
     payload, rows = ledger(runtime, project)
     assert payload["ledger"]["units"][0]["state"] == "done"
     assert [entry["state"] for entry in rows["REQ-001"]["sections"]] == ["verified", "verified"]
+
+
+def test_a_section_with_journeys_takes_no_later_records_hash(tmp_path, monkeypatch):
+    runtime = forge()
+    repo, project = project_repo(tmp_path)
+    unit = plan_auth(repo, project, SECOND)
+    path = unit / "sections" / f"{SECTION}.md"
+    path.write_text(path.read_text() + "\n## Acceptance journeys\n\n```json\n" + json.dumps([JOURNEY]) + "\n```\n")
+    commit(repo, "journey")
+    record(runtime, repo, unit, SECTION, "def sign_in():\n    return True\n", "pass", JOURNEY)
+    record(runtime, repo, unit, SECOND, "def sign_in():\n    return 1\n")
+    finish(runtime, repo, unit)
+    payload, rows = ledger(runtime, project)
+    first, later = rows["REQ-001"]["sections"]
+    assert payload["ledger"]["units"][0]["state"] == "done" and later["state"] == "verified"
+    assert (first["state"], first["stale_files"]) == ("stale", ["src/auth.py"])  # The suite never ran its journey.
+    monkeypatch.setenv("NICODEEN_TEST_EXIT", "0")
+    code, result = approve(runtime, project)
+    assert code == 0 and [entry["section"] for entry in result["sections"]] == [SECTION], result
+    assert [check["command"] for check in result["sections"][0]["checks"]] == [list(CHECK), JOURNEY["argv"]]
+    assert ledger(runtime, project)[1]["REQ-001"]["state"] == "verified"
 
 
 def test_a_unit_finishes_on_the_suite_run_its_last_capture_shared(tmp_path):
@@ -545,7 +581,7 @@ def test_direct_and_state_first_units_lead_until_their_final_suite_passed(tmp_pa
     assert "next_command" not in payload  # A finished project asks for nothing more.
 
 
-def test_an_active_debug_case_leads_without_the_ledgers_command(tmp_path):
+def test_an_active_debug_case_leads_without_the_ledgers_command(tmp_path, monkeypatch):
     runtime = forge()
     repo, project = project_repo(tmp_path)
     build_auth(runtime, repo, project)
@@ -557,6 +593,11 @@ def test_an_active_debug_case_leads_without_the_ledgers_command(tmp_path):
     payload = ledger(runtime, project)[0]
     assert payload["next_action"] == payload["debug"]["next_action"] and "next_command" not in payload
     assert payload["ledger"]["requirements"][0]["state"] == "stale"
+    monkeypatch.setenv("NICODEEN_TEST_EXIT", "0")
+    code, result = approve(runtime, project)
+    assert code == 0 and result["requirements"][0]["state"] == "verified"
+    assert result["next_action"] == payload["debug"]["next_action"] and "next_command" not in result
+    (repo / "src/auth.py").write_text("changed = 2\n")
     code, result = run(runtime, "debug-record", "--planning-dir", str(project), "--target-dir", str(repo),
                        "--escalation", "The user narrows the failure first", "--route", "user")
     assert code == 0 and result["debug"]["state"] == "awaiting_user", result
@@ -564,6 +605,16 @@ def test_an_active_debug_case_leads_without_the_ledgers_command(tmp_path):
     assert payload["next_action"] == f"re-verify {AUTH}: files its evidence hashed changed (src/auth.py)"
     assert "next_command" in payload and payload["debug"]["state"] == "awaiting_user"
 
+
+
+def test_an_unreadable_session_asks_for_its_repair(tmp_path):
+    runtime = forge()
+    project = project_repo(tmp_path)[1]
+    (project / ".zagrosi-project").mkdir()
+    (project / ".zagrosi-project/session.json").write_text("[]")
+    payload = ledger(runtime, project)[0]
+    assert payload["next_action"].startswith("repair the project session: ")
+    assert [item["code"] for item in payload["ledger"]["findings"]] == ["invalid-project-session"]
 
 
 def test_requirements_no_unit_owns_keep_a_project_open(tmp_path):
@@ -705,6 +756,23 @@ def test_a_failing_rerun_reads_failing_until_a_rerun_passes(tmp_path, monkeypatc
     code, result = approve(runtime, project)
     assert code == 0 and ledger(runtime, project)[1]["REQ-001"]["state"] == "verified"
     assert len(list((unit / "implementation/verification/ledger/history" / SECTION).glob("*.json"))) == 1
+
+
+def test_a_requirement_shows_each_reason_it_holds(tmp_path, monkeypatch):
+    runtime = forge()
+    repo, project = project_repo(tmp_path)
+    unit = plan_auth(repo, project, SECOND)
+    record(runtime, repo, unit)
+    record(runtime, repo, unit, SECOND, "def sign_in():\n    return 1\n")
+    finish(runtime, repo, unit)
+    (repo / "src/auth.py").write_text("changed = True\n")
+    monkeypatch.setenv("NICODEEN_TEST_EXIT", "1")
+    assert approve(runtime, project, "--section", SECTION)[0] == 1
+    buffer = io.StringIO()
+    with redirect_stdout(buffer):
+        assert runtime.entrypoint.main(["status", "--path", str(project), "--pretty"]) == 0
+    assert (f"REQ-001 · {AUTH} · failing · {SECTION} failed (exit 1) · changed: src/auth.py"
+            in buffer.getvalue().splitlines())
 
 
 def test_reverification_keeps_no_record_when_evidence_or_its_record_moves(tmp_path, monkeypatch):
@@ -939,6 +1007,14 @@ def test_a_suite_run_tests_a_record_once_its_evidence_was_taken():
     assert tested("2026-12-18T12:00:03+00:00") and not tested()  # Evidence given by hand: the record's own time.
     assert not tested("2026-12-18T12:00:03")  # A time without its zone orders nothing.
     assert not ledger_module._integration_tested({"completed_at": "2026-12-18T12:00:03+00:00"}, None)
+
+
+def test_uncovered_requirements_are_named_one_unit_at_a_time():
+    action = forge().ledger._unit_action
+    units = [{"unit": name, "state": "done", "commands": {"status": ["status", name]}} for name in (AUTH, BILLING)]
+    rows = [{"id": req_id, "unit": split, "state": "uncovered"}
+            for req_id, split in (("REQ-001", AUTH), ("REQ-002", BILLING))]
+    assert action(units, rows, []) == (f"cover REQ-001 in {AUTH}'s plan: no section names it", ["status", AUTH])
 
 
 def test_a_check_that_failed_outranks_one_that_gave_no_verdict():
