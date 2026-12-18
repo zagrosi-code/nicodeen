@@ -726,7 +726,7 @@ def reruns(unit: Path) -> list[str]:
 def kept(unit: Path) -> dict[str, bytes]:
     """Every receipt and record but re-verification's own, which it never writes."""
     root = unit / "implementation"
-    return {str(path.relative_to(root)): path.read_bytes() for path in sorted(root.rglob("*.json"))
+    return {path.relative_to(root).as_posix(): path.read_bytes() for path in sorted(root.rglob("*.json"))
             if "ledger" not in path.relative_to(root).parts}
 
 
