@@ -286,7 +286,7 @@ def _ignore_plan_locks(lock_path: Path) -> None:
     try:
         if os.path.lexists(ignore) and (not owns_plan_ignore(ignore) or ignore.read_bytes() == body):
             return  # the user's, or nicodeen's and already current
-        write_bytes(ignore, body)
+        write_bytes(ignore, body, new_mode=0o644)  # Readable by all, so Git run as another user still reads it.
     except OSError as exc:
         print(f"{_policy.PRODUCT}: lock ignore file skipped: {exc}", file=sys.stderr)
 

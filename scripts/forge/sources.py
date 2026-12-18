@@ -111,7 +111,7 @@ TEST_MANIFEST = {
     "test_lessons.py": "a2c1fa7984bdbfbbab9b27268939aaf5ab2a30887dc828f09b2087d122648458",
     "test_lock_files.py": "5693f84d11f31f7c9793c9691d1b9f87983fc61782a52d72e42f6c78064b9d65",
     "test_mutable_state.py": "43535357d7f842c74012644a575928f33cef84f4c1df7bf8b4858f2269205b51",
-    "test_mutable_state_safety.py": "4e1f3d275913bcbcd60f962eb06fed7971caac47878fead618de6a64643de3db",
+    "test_mutable_state_safety.py": "47bead47c0816f972843ddfd00443a3f1659c4da4102dd3751bdae5f26c5e156",
     "test_mutation_gate.py": "37d3cc3dc3ca06d6f38ea40c7f00c795d16f63b2acfd927b6e20707c28529a20",
     "test_mutation_plan.py": "ba0d5bf73c0fd4eaf8eab2e303865c997ed55b511b3ec569ad4d3a256da940fa",
     "test_name_migration.py": "b81a20d4e2d6e60b26fa9f2a54e6d193ca4b570c1415651ce4c48808691b4e1d",
