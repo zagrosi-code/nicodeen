@@ -2,7 +2,7 @@
 
 ## 0.9.8 — status says when no run is saved
 
-- `status --path` fails with exit code 1 when its path does not exist or holds no saved run, such as a repository root whose plans lie deeper, and says which; it reported success before. For a folder or `status.json` it cannot read, it gives that error. A project preflight checks `status` only once a session is saved.
+- `status --path` fails with exit code 1 when its path does not exist or holds no saved run, such as a repository root whose plans lie deeper, and says which; it reported success before. For a `status.json` it cannot read, it gives that error. A project preflight checks `status` only once a session is saved.
 - `direct --stage start`, when it refuses a folder that already holds a plan, points to `status` only if `status` can read that folder; elsewhere, such as beside a loose `codex-plan.md`, it names only a new planning directory.
 - The review map no longer tags a path or a line as money for the word `ledger`, which also names records of requirements or evidence. Amounts, balances and every other money word still count, so accounting code keeps its tag where it uses one.
 - The detached lock tests wait until the held lock refuses the second process, instead of sleeping 0.2 seconds, and let it wait a minute for its turn, so they pass on a busy machine.
