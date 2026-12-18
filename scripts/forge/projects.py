@@ -308,6 +308,7 @@ class _ProjectOwnership(NamedTuple):
     owners: dict[str, set[str]]
     dependencies: dict[str, list[str]]
     boundaries: dict[str, str]
+    commands: dict[str, str]
 
 
 def _manifest_ownership(rows, splits, manifest_path, findings) -> _ProjectOwnership:
@@ -316,9 +317,10 @@ def _manifest_ownership(rows, splits, manifest_path, findings) -> _ProjectOwners
     requirement_owners: dict[str, set[str]] = {}
     dependencies: dict[str, list[str]] = {split: [] for split in splits}
     boundaries: dict[str, str] = {}
+    commands: dict[str, str] = {}
     boundary_owners: dict[str, set[str]] = {}
     if rows is None:
-        return _ProjectOwnership(owned_requirements, requirement_owners, dependencies, boundaries)
+        return _ProjectOwnership(owned_requirements, requirement_owners, dependencies, boundaries, commands)
     seen_rows: set[str] = set()
     for row in rows:
         row_splits = _policy.SPLIT_TOKEN_RE.findall(row["split"])
@@ -343,6 +345,7 @@ def _manifest_ownership(rows, splits, manifest_path, findings) -> _ProjectOwners
         deps = _policy.SPLIT_TOKEN_RE.findall(row["dependencies"])
         dependencies[split] = deps
         boundaries[split] = row["boundary"]
+        commands[split] = row["command"]
         unknown = sorted(set(deps) - owned_requirements.keys())
         if unknown:
             findings.append(
@@ -386,7 +389,79 @@ def _manifest_ownership(rows, splits, manifest_path, findings) -> _ProjectOwners
                 manifest_path,
             )
         )
-    return _ProjectOwnership(owned_requirements, requirement_owners, dependencies, boundaries)
+    return _ProjectOwnership(owned_requirements, requirement_owners, dependencies, boundaries, commands)
+
+
+class Manifest(NamedTuple):
+    """A project manifest parsed once, for its lint and its ledger."""
+    path: Path
+    text: str
+    splits: list[str]
+    rows: list[dict[str, str]] | None
+    modern_contract: bool
+    depth: str
+    budgets: dict[str, int]
+    ownership: _ProjectOwnership
+    source: Path | None
+    source_ids: list[str]
+
+
+def session_finding(planning_dir: Path) -> _models.Finding | None:
+    """An unreadable project session: manifest lint stops at it, and so does the project ledger."""
+    try:
+        _artifacts.project_sessions(planning_dir)
+    except ValueError as exc:
+        return _quality.finding("critical", "invalid-project-session", str(exc), planning_dir)
+    return None
+
+
+def read_manifest(planning_dir: Path, findings: list[_models.Finding]) -> Manifest:
+    """Parse the manifest's metadata, splits, ownership table and source IDs, adding their findings in lint's order.
+    The caller has ruled out an unreadable session with `session_finding`."""
+    path = planning_dir / "project-manifest.md"
+    text = _storage.read_text(path)
+    meta: dict[str, Any] | None = None
+    if _markdown.has_meta_marker(text):
+        meta, meta_errors = _markdown.parse_forge_meta(text)
+        for error in meta_errors:
+            findings.append(_quality.finding("low", "metadata", error, path))
+    if meta and meta.get("artifact_type") != "project_manifest":
+        findings.append(_quality.finding("medium", "metadata-type", f"{_policy.META_BLOCKS[0][0]} artifact_type should be project_manifest.", path))
+
+    splits, manifest_errors = _markdown.parse_numbered_manifest(text, "SPLIT_MANIFEST", _policy.SPLIT_RE)
+    for error in manifest_errors:
+        findings.append(_quality.finding("critical", "manifest-format", error, path))
+    rows = project_manifest_rows(text)
+    compact_session = compact_project_session(planning_dir)
+    modern_contract = rows is not None or compact_session
+    depth = project_artifact_depth(planning_dir, meta)
+    budgets = _policy.PROJECT_WORD_BUDGETS[depth]
+    if modern_contract:
+        _quality.add_budget_finding(findings, text, budgets["manifest"], "Project manifest", "project-manifest-too-large", path)
+    if rows is None and compact_session:
+        findings.append(
+            _quality.finding(
+                "high",
+                "missing-ownership-table",
+                "Manifest lacks the compact Split/REQ/Depends on/Owns boundary/Next command table.",
+                path,
+            )
+        )
+    ownership = _manifest_ownership(rows, splits, path, findings)
+
+    source = project_requirement_source(planning_dir, meta)
+    source_ids = _markdown.requirement_ids(_storage.read_text(source)) if source else []
+    unowned = sorted(set(source_ids) - ownership.owners.keys()) if rows is not None else []
+    if unowned:
+        findings.append(
+            _quality.finding(
+                "high",
+                "unowned-source-requirements",
+                f"Source requirements lack split owners: {', '.join(unowned)}.",
+                source or path,
+            )
+        )
+    return Manifest(path, text, splits, rows, modern_contract, depth, budgets, ownership, source, source_ids)
 
 
 def _lint_spec_declarations(text, path, split, ownership, findings):
@@ -459,10 +534,8 @@ def lint_project_manifest(args: argparse.Namespace) -> int:
     planning_dir = _storage.resolve_path(args.planning_dir)
     manifest_path = planning_dir / "project-manifest.md"
     findings: list[_models.Finding] = []
-    try:
-        _artifacts.project_sessions(planning_dir)
-    except ValueError as exc:
-        findings.append(_quality.finding("critical", "invalid-project-session", str(exc), planning_dir))
+    if session := session_finding(planning_dir):
+        findings.append(session)
         return _quality.emit_quality("project-manifest", findings, args)
 
     if not manifest_path.exists():
@@ -474,55 +547,14 @@ def lint_project_manifest(args: argparse.Namespace) -> int:
         interview_gate_findings, interview_extras = interview_findings(planning_dir, "project")
         findings.extend(interview_gate_findings)
 
-    text = _storage.read_text(manifest_path)
-    meta: dict[str, Any] | None = None
-    if _markdown.has_meta_marker(text):
-        meta, meta_errors = _markdown.parse_forge_meta(text)
-        for error in meta_errors:
-            findings.append(_quality.finding("low", "metadata", error, manifest_path))
-    if meta and meta.get("artifact_type") != "project_manifest":
-        findings.append(_quality.finding("medium", "metadata-type", f"{_policy.META_BLOCKS[0][0]} artifact_type should be project_manifest.", manifest_path))
+    manifest = read_manifest(planning_dir, findings)
+    ownership = manifest.ownership
+    _quality.add_term_findings(findings, manifest.text, _policy.PROJECT_MANIFEST_TERMS, manifest_path)
 
-    splits, manifest_errors = _markdown.parse_numbered_manifest(text, "SPLIT_MANIFEST", _policy.SPLIT_RE)
-    for error in manifest_errors:
-        findings.append(_quality.finding("critical", "manifest-format", error, manifest_path))
-
-    rows = project_manifest_rows(text)
-    compact_session = compact_project_session(planning_dir)
-    modern_contract = rows is not None or compact_session
-    depth = project_artifact_depth(planning_dir, meta)
-    budgets = _policy.PROJECT_WORD_BUDGETS[depth]
-    if modern_contract:
-        _quality.add_budget_finding(findings, text, budgets["manifest"], "Project manifest", "project-manifest-too-large", manifest_path)
-    if rows is None and compact_session:
-        findings.append(
-            _quality.finding(
-                "high",
-                "missing-ownership-table",
-                "Manifest lacks the compact Split/REQ/Depends on/Owns boundary/Next command table.",
-                manifest_path,
-            )
-        )
-    ownership = _manifest_ownership(rows, splits, manifest_path, findings)
-
-    source_path = project_requirement_source(planning_dir, meta)
-    source_ids = _markdown.requirement_ids(_storage.read_text(source_path)) if source_path else []
-    missing_source_ids = sorted(set(source_ids) - ownership.owners.keys()) if rows is not None else []
-    if missing_source_ids:
-        findings.append(
-            _quality.finding(
-                "high",
-                "unowned-source-requirements",
-                f"Source requirements lack split owners: {', '.join(missing_source_ids)}.",
-                source_path or manifest_path,
-            )
-        )
-
-    _quality.add_term_findings(findings, text, _policy.PROJECT_MANIFEST_TERMS, manifest_path)
-
-    records = [record for split in splits
-               if (record := _lint_split_spec(planning_dir, split, ownership, rows is not None, modern_contract, budgets, findings))]
-    findings.extend(_decisions.decision_findings(records, set(ownership.owners) | set(source_ids) or None))
+    records = [record for split in manifest.splits
+               if (record := _lint_split_spec(planning_dir, split, ownership, manifest.rows is not None,
+                                              manifest.modern_contract, manifest.budgets, findings))]
+    findings.extend(_decisions.decision_findings(records, set(ownership.owners) | set(manifest.source_ids) or None))
 
     payload = _quality.quality_from_args(
         "project-manifest",
@@ -531,12 +563,12 @@ def lint_project_manifest(args: argparse.Namespace) -> int:
         {
             "planning_dir": str(planning_dir),
             "manifest": str(manifest_path),
-            "source": str(source_path) if source_path else None,
-            "splits": splits,
+            "source": str(manifest.source) if manifest.source else None,
+            "splits": manifest.splits,
             "requirement_owners": {req_id: sorted(owners) for req_id, owners in sorted(ownership.owners.items())},
             "dependencies": ownership.dependencies,
-            "depth_mode": depth,
-            "word_budgets": budgets,
+            "depth_mode": manifest.depth,
+            "word_budgets": manifest.budgets,
             "interview": interview_extras,
         },
     )

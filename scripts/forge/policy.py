@@ -664,7 +664,19 @@ COMMAND_CATALOG = [
         "phase": "all",
         "summary": "Show next step",
         "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py status --path planning/01-auth"],
+        "examples": [
+            "python3 scripts/zagrosi_skills.py status --path planning/01-auth",
+            "python3 scripts/zagrosi_skills.py status --path planning",
+        ],
+    },
+    {
+        # Reached through a project ledger's next_command, so only --verbose lists it.
+        "name": "project-reverify",
+        "phase": "project",
+        "summary": "Rerun changed evidence",
+        "aliases": [],
+        "examples": ["python3 scripts/zagrosi_skills.py project-reverify --planning-dir planning --unit 01-auth"],
+        "verbose_only": True,
     },
     {
         "name": "commands",

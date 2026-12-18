@@ -59,8 +59,9 @@ def status(args: argparse.Namespace) -> int:
         return _output.print_json({"success": False, "path": str(args.path), "error": str(exc)}, 1)
 
 
-def _with_debug(payload: dict[str, Any], planning_dir: Path, has_plan: bool) -> dict[str, Any]:
-    """Add the saved debug case; it leads without a plan, while its cause is unknown, when fixes must stop, or once damaged."""
+def _with_debug(payload: dict[str, Any], planning_dir: Path, own_action: bool) -> dict[str, Any]:
+    """Add the saved debug case; it leads where the payload has no next step of its own (no plan or project ledger),
+    while its cause is unknown, when fixes must stop, or once damaged, and then the payload's own command goes."""
     try:
         debug = _debugging.view(planning_dir)
     except (OSError, ValueError) as exc:
@@ -70,8 +71,9 @@ def _with_debug(payload: dict[str, Any], planning_dir: Path, has_plan: bool) -> 
     if debug is not None:
         payload["debug"] = debug
         # A damaged record refuses every later entry, and fails traceability with a plan, so its remedy leads.
-        if not has_plan or debug["state"] in {"investigating", "escalate", "damaged"}:
+        if not own_action or debug["state"] in {"investigating", "escalate", "damaged"}:
             payload["next_action"] = debug["next_action"]
+            payload.pop("next_command", None)
     return payload
 
 
@@ -99,7 +101,10 @@ def _status(args: argparse.Namespace) -> int:
     if _detached(candidate, mutable_root):
         return detached_status(raw_path, candidate)
     payload = status_payload(args.path)
-    return _output.print_json(with_usage(payload, Path(payload["planning_dir"])))
+    from . import ledger
+
+    return _output.print_json(with_usage(payload, Path(payload["planning_dir"])),
+                              text=ledger.text if payload.get("mode") == ledger.MODE else None)
 
 
 def with_usage(payload: dict[str, Any], planning_dir: Path, *, link: bool = False) -> dict[str, Any]:
@@ -115,9 +120,9 @@ def with_usage(payload: dict[str, Any], planning_dir: Path, *, link: bool = Fals
 
 
 def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any]:
-    """The mutable, state-first or Direct status of a planning path; the caller rules out detached roots.
-    `check_fresh=False` skips hashing the source tree for a started section's next action, for callers that show
-    none."""
+    """The mutable, state-first, Direct or project status of a planning path; the caller rules out detached roots.
+    `check_fresh=False` is for callers that show no next action: it skips hashing the source tree for a started
+    section's next action, and a project's ledger, which reads every unit's records."""
     mutable_root = _locate(path_text)[2]
     path = _storage.resolve_path(path_text)
     if mutable_root is not None:
@@ -153,6 +158,13 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
     }
     files = {key: value for key, value in files.items() if value}
     has_plan = plan_config.exists() or section_progress["state"] != "no_index"
+    if not has_plan and "project_manifest" in files:
+        from . import ledger
+
+        view = (ledger.project_ledger(planning_dir) if check_fresh
+                else {"mode": ledger.MODE, "next_action": "read the project's ledger with status"})
+        return _with_debug({"success": True, "path": str(path), "planning_dir": str(planning_dir), "files": files,
+                            **view}, planning_dir, True)
     plan_artifacts = _artifacts.plan_artifact_state(planning_dir) if has_plan else None
     plan_config_payload = _storage.load_json(plan_config) if plan_config.exists() else {}
     if not isinstance(plan_config_payload, dict):

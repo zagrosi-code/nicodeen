@@ -813,7 +813,7 @@ _NEXT_COMMANDS = ("retry_context", "activate", "amend", "reanchor", "verify_base
                   "verify_section", "verify_integration", "verify_plan", "postflight")
 _WORKFLOW_COMMANDS = frozenset({*_NEXT_COMMANDS, "record", "implement_after_pass"})
 _FLIGHTS = ("preflight", "postflight", "admission")
-_OWN_FORMATS = frozenset({"direct", "state-first", "detached-frozen"})
+_OWN_FORMATS = frozenset({"direct", "state-first", "detached-frozen", "project"})
 PACKET_SENT = "sent with the previous setup or record entry; next-section repeats it"
 
 
@@ -907,7 +907,7 @@ def _agent_entry(value: dict[str, Any], roots: tuple[str, ...], *, repeat_packet
 def agent_view(payload: dict[str, Any], *, repeat_packet: bool = False) -> dict[str, Any]:
     """Successful workflow JSON for agent hosts: decisions, blocking findings and one next command."""
     commands = payload.get("commands")
-    # Direct, state-first, detached and team payloads keep the fields their own references document.
+    # Direct, state-first, detached, project and team payloads keep the fields their own references document.
     if (payload.get("mode") in _OWN_FORMATS or payload.get("workflow") in _OWN_FORMATS
             or isinstance(commands, dict) and not set(commands) <= _WORKFLOW_COMMANDS):
         return payload
