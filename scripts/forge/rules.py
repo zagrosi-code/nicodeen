@@ -522,7 +522,7 @@ def evaluate(planning_dir: Path, target_dir: Path, stage: str, current: Scope, r
 # Commands and the gate ------------------------------------------------------------------------------------------------
 
 def _is_folder(path: Path) -> bool:
-    """Whether a path is a folder; one that cannot be checked is not, as Python 3.13 and later answer too."""
+    """Whether a path is a folder; one that cannot be checked is not, as Python 3.14 and later answer too."""
     try:
         return path.is_dir()
     except OSError:
