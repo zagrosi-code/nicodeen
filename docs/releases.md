@@ -3,8 +3,9 @@
 ## 0.9.3 — rule briefs at read time
 
 - Install the opt-in [rule briefs](../skills/nicodeen/references/hooks.md#rule-briefs) with `hooks install --rule-briefs`. When the agent reads a file in Claude Code or Codex, or a Codex patch adds or updates one, the lessons, rule files and ADRs that govern it reach the model as context, with one short line for the user.
-- Each file gets at most 8 rules, and a brief stays within 4,000 characters; a session briefs each file and quotes each rule once, and again after compaction. `--brief-session-limit` caps each agent in a session at 48,000 characters by default, and 0 lifts the cap. Briefs never block a call, and self-test runs both entries.
-- The permission hook no longer allows commands with doubled quotes, such as `''`, or a word that starts with a quote and goes on after the closing one, such as `'a'/b`, which PowerShell reads as two words. Receipts and team plans skip the briefs' records as they skip the guard's log, and the guard no longer logs through a `.gitignore` that is a link or has another hard link.
+- Each file gets at most 8 rules, and a brief stays within 4,000 characters; the main agent and each subagent brief a file and quote a rule once per session, and again after compaction. `--brief-session-limit` caps each of them at 48,000 characters per session by default, and 0 lifts the cap. Briefs never block a call, and self-test runs both entries.
+- The permission hook no longer allows commands with doubled quotes, such as `''`, a quoted first word, a word that starts with a quote and goes on after the closing one, such as `'a'/b`, which PowerShell reads as two words, or an unquoted backslash, which Git Bash on Windows drops. The guard reads such a PowerShell word as two too, so copying `'~/.ssh/id_ed25519'x.pub` meets the secrets rule.
+- Receipts and team plans skip the briefs' records as they skip the guard's log. The guard no longer logs through a `.gitignore` that is a link, has another hard link or holds anything but `*`, and on Windows a linked one now reads as a link, not as access denied.
 
 ## 0.9.2 — review packets for plans kept outside the repository
 

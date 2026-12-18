@@ -492,6 +492,19 @@ def test_denial_log_refuses_links_and_still_denies(guard, root, monkeypatch, tmp
     assert list(real.iterdir()) == []
 
 
+@pytest.mark.parametrize("content", [b"!denials.jsonl\n", b"", b"*\n!denials.jsonl\n"])
+def test_denial_log_refuses_a_gitignore_other_than_the_star_line(guard, root, monkeypatch, content):
+    """Git would list the log beside any other `.gitignore`, so nothing is logged and the deny still stands."""
+    ignore = root / ".nicodeen/guardrails/.gitignore"
+    ignore.parent.mkdir(parents=True)
+    ignore.write_bytes(content)
+    stub(guard, monkeypatch)
+    text = denied(guard, root, bash("echo hi", root))
+    assert text.splitlines()[1].startswith("- delete-outside-project: ")
+    assert text.splitlines()[-1] == f"Not logged: {ignore} does not hold just the line *, so Git could list the folder."
+    assert not (root / ".nicodeen/guardrails/denials.jsonl").exists() and ignore.read_bytes() == content
+
+
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFOs need POSIX")
 def test_denial_not_logged_into_a_fifo_and_still_denied(guard, root, monkeypatch):
     (root / ".nicodeen/guardrails").mkdir(parents=True)
@@ -1816,6 +1829,19 @@ def test_secret_read_passes_excludes_and_literal_values(guard, secrets, tool, co
 def test_secret_read_reads_powershell_parameters(guard, secrets, command):
     """A comma lists more elements of the argument before it."""
     assert rules_of(denied(guard, secrets, event("PowerShell", {"command": command}, secrets))) == ["secret-read"]
+
+
+@pytest.mark.parametrize("quote", ["'", '"'])
+def test_secret_read_ends_a_powershell_word_at_its_leading_quote(forge, guard, secrets, tmp_path, quote):
+    """PowerShell passes `'a'b` as two arguments, so this copies the private key to `x.pub`; a member access or an
+    index right after the quote stays part of the word."""
+    for key in (tmp_path / "home/.ssh/id_ed25519", "~/.ssh/id_ed25519"):
+        command = f"Copy-Item {quote}{key}{quote}x.pub"
+        assert rules_of(denied(guard, secrets, event("PowerShell", {"command": command}, secrets))) == [
+            "secret-read"], command
+    pipeline, = forge.guard_shell.parse(f"Write-Output {quote}a{quote}b {quote}c{quote}.Length {quote}d{quote}[0] "
+                                        f"e{quote}f{quote}g", "pwsh", 0)
+    assert [word.plain() for word in pipeline[0].words] == ["Write-Output", "a", "b", "c.Length", "d[0]", "efg"]
 
 
 def test_secret_read_covers_tools_links_and_allow_entries(guard, secrets, tmp_path):

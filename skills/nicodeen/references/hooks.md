@@ -16,10 +16,12 @@ user asks.
 
 - **Permission.** Allows a command only when its words are exactly `python3`, the helper path
   this hook runs, and `status`, `next-section`, `team status` or `resume`, then any arguments.
-  On Windows, `python` and `py -3` also count. Any shell metacharacter, expansion, glob,
-  comment, redirection, chaining, control character or unbalanced quote means no decision,
-  and so does any other subcommand or helper. The hook never denies, and deny rules still
-  apply. It runs only when the host would otherwise ask.
+  On Windows, `python` and `py -3` also count, and a backslash only inside quotes, as Git Bash
+  drops an unquoted one. Any shell metacharacter, expansion, glob, comment, redirection,
+  chaining, control character, unquoted backslash, doubled or unbalanced quote, quoted first
+  word, or text right after the closing quote of a word that starts with one, which PowerShell
+  reads as another word, means no decision, and so does any other subcommand or helper. The
+  hook never denies, and deny rules still apply. It runs only when the host would otherwise ask.
 - **Compaction brief.** After compaction, it adds the section, its stage, the next action,
   owned files, open rulings (unproven sections included) and the `status` command, in at most
   4,000 characters (about 1k tokens). `resume --planning-dir "{planning_dir}"` prints the same
@@ -261,8 +263,9 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" hooks self-test --host claude 
 Each denial appends one JSON line to `guardrails/denials.jsonl`. The line holds the time, host,
 session, tool, folder, rules, and the redacted input cut to 2,000 characters. The file sits in the
 state folder of the run the context hooks read, or else in the project's `.nicodeen/`. The folder
-ignores itself in Git, is never a receipt input, and refuses symbolic links and junctions. When the
-guard can't log, the reason ends `Not logged: <why>.` Self-test probes aren't logged.
+ignores itself in Git, is never a receipt input, and refuses symbolic links, junctions, and a
+`.gitignore` with another hard link or anything but the line `*`. When the guard can't log, the
+reason ends `Not logged: <why>.` Self-test probes aren't logged.
 
 ### Limits
 
@@ -344,7 +347,9 @@ The guard is best effort. It never gives full protection:
   `$"…"` quote, which bash reads as the locale's translation of its text, expanding what the
   translation holds, and zsh and dash as `$` and a quote. It denies the PowerShell escapes `` `e ``
   and `` `u{…} ``, which Windows PowerShell reads as letters and PowerShell 7 as an escape and a
-  code point, and one that makes a NUL.
+  code point, and one that makes a NUL. A PowerShell word that starts with a quote ends at the
+  closing quote, as PowerShell reads it, so `'a'b` is two arguments; a member access or index
+  right after the quote, as in `'a'.Length`, stays part of the word.
 - A glob matches what bash before 5.2, such as macOS's bash 3.2, matches too: a part that starts
   with a dot, such as `.?`, `.*` or `.[.]`, also matches `.` and `..`, so `rm -rf .?/x` counts as
   deleting `../x`. A glob with more such parts than the guard reads denies the call. Brackets read
@@ -422,10 +427,11 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" hooks self-test --host <host> 
   adds or updates, a moved file under its new name. A Codex `Read` and a call on a remote target
   get none.
 - A command with an expansion, glob, chaining, pipe, redirection, comment, escape or doubled quote
-  gets no brief, nor one with a word that starts with a quote and goes on after the closing one,
-  such as `'src/'a.py`, or an unquoted character other than letters, digits, `/`, `.`, `_`, `-`, `:`
-  and `=`, or `\` on Windows, which POSIX shells and PowerShell could read differently:
-  `sed -n 1,20p FILE` gets none, `sed -n '1,20p' FILE` gets one. Neither does a folder, a missing
+  gets no brief, nor one over 4,096 characters, one whose first word is quoted, which PowerShell
+  reads as a string, one with a word that starts with a quote and goes on after the closing one,
+  such as `'src/'a.py`, or one with an unquoted character other than letters, digits, `/`, `.`,
+  `_`, `-`, `:` and `=`, which POSIX shells and PowerShell could read differently, such as `\`,
+  which Git Bash on Windows drops: `sed -n 1,20p FILE` gets none, `sed -n '1,20p' FILE` gets one. Neither does a folder, a missing
   file, a name with a control character, a call that ran in no local folder, or a path that leaves
   the project, by name or link. A link inside the project counts as the file it reaches.
 - Each file gets the rules `rules select --target-dir . --touched <file>` selects, in that order: at
@@ -439,8 +445,8 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" hooks self-test --host <host> 
   limit, one notice names `rules select`, then briefs stop for that session.
 - Records sit in `.nicodeen/briefs/`, one small JSON file per session and agent, keeping the newest
   256, so a session whose record was dropped starts afresh. The folder ignores itself in Git, is
-  never a receipt input, and refuses symbolic links, junctions, and a record, lock or `.gitignore`
-  with another hard link.
+  never a receipt input, and refuses symbolic links, junctions, a record, lock or `.gitignore`
+  with another hard link, and a `.gitignore` holding anything but the line `*`.
 - On an error, such as input that is not a JSON object in UTF-8, a linked records folder or a lock
   held past 5 seconds, the hook prints the reason and exits 1, on every call until the cause is
   gone. An event of another kind, such as one that is not PostToolUse, gets no brief. Set
@@ -451,7 +457,7 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" hooks self-test --host <host> 
 - It runs no model, network or other program. Each matched call starts the helper, which takes
   about 0.1 to 0.15 seconds; other `Bash` calls stop before any rule loads.
 - `hooks self-test` runs both entries in its own session, which keeps no record, so it does not
-  check the records folder; a read reports a broken one.
+  check the records folder; a read of a file some rule governs reports a broken one.
 
 PostToolUse carries the brief because both hosts give its `additionalContext` to the model with the
 tool's result and show its `systemMessage` to the user. Claude Code runs it only after a call

@@ -166,17 +166,20 @@ def _interpreters() -> tuple[tuple[str, ...], ...]:
 
 
 def _plain(char: str) -> bool:
-    return char.isalnum() or char in " \"'/._-:=" or (os.name == "nt" and char == "\\")
+    return char.isalnum() or char in " \"'/._-:="
 
 
 def command_words(command: str, *, quoted: bool = False) -> list[str] | None:
     """Split a Bash-tool command as POSIX shells and PowerShell both would, or None when either could read it
-    otherwise: any metacharacter, expansion, glob, comment, escape, control character, an open or doubled quote, or
+    otherwise: any metacharacter, expansion, glob, comment, escape, control character, an unquoted backslash, which
+    Git Bash drops on Windows, a quoted first word, which PowerShell reads as a string, an open or doubled quote, or
     text right after the closing quote of a word that starts with one, which PowerShell reads as another word.
-    With `quoted`, a quoted part may hold any letter or digit and any printable ASCII both read literally there:
-    all but `$`, `` ` ``, `\\` and `!` between double quotes."""
+    A Windows backslash counts only inside quotes. With `quoted`, a quoted part may hold any letter or digit and
+    any printable ASCII both read literally there: all but `$`, `` ` ``, `\\` and `!` between double quotes."""
     if not command or len(command) > COMMAND_LIMIT or "''" in command or '""' in command:
         return None  # PowerShell reads a doubled quote inside quotes as one literal quote.
+    if command.lstrip(" ")[:1] in ("'", '"'):
+        return None
     if re.search(r"\\(?=[\"'\\]|$)", command):  # Shells disagree about these escapes.
         return None
     words: list[str] = []
@@ -189,7 +192,7 @@ def command_words(command: str, *, quoted: bool = False) -> list[str] | None:
         if quote and char == quote:
             quote, closed = "", leading
         elif quote and (char.isalnum() or " " <= char <= "~" and (quote == "'" or char not in "$`\\!") if quoted
-                        else _plain(char)):
+                        else _plain(char) or char == "\\" and os.name == "nt"):
             word.append(char)
         elif quote or not _plain(char):
             return None

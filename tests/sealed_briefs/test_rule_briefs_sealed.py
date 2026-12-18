@@ -923,6 +923,9 @@ def session_lock(project):
     if len(candidates) == 1:
         path, operation = candidates[0]
         return path, getattr(fcntl, operation.split(".")[-1])
+    if os.path.isdir("/proc/self/fd") or hasattr(fcntl, "F_GETPATH"):
+        seen = [(str(path), operation) for path, operation in sorted(candidates)] or "none"
+        pytest.fail(f"Expected the brief to take exactly one file lock under the project; observed {seen}.")
     pytest.skip("This platform did not expose the brief's lock through POSIX file-lock audit events.")
 
 
@@ -1088,4 +1091,4 @@ def test_enabled_installed_entry_quotes_both_sources_only_after_a_supported_tool
     assert json.loads(success(direct)) == json.loads(success(actual))
     silent(installed(parcel, host, reset_entry, reset))
     assert context(installed(parcel, host, entry, payload), count=2) == text
-# nicodeen-sealed: nicodeen-canary-8c4e22ccc8787a12226a72bb609e9b4d
+# nicodeen-sealed: nicodeen-canary-49da426b8b77858ac0cd686776429de1

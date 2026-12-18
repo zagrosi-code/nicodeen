@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import json
@@ -131,6 +132,8 @@ def briefed(forge, capsys, monkeypatch, root, payload, **options) -> list[str]:
     (f"rg --regexp=x -- {HANDOFF}", [HANDOFF]),
     ("cat 'src/parcel/my file.py'", ["src/parcel/my file.py"]),
     ('head "src/parcel/my file.py"', ["src/parcel/my file.py"]),
+    ("cat src/parcel/'my file'.py", ["src/parcel/my file.py"]),
+    ('cat src/parcel/"my file".py', ["src/parcel/my file.py"]),
 ])
 def test_plain_reads_brief_their_files(forge, capsys, monkeypatch, repo, command, files):
     assert briefed(forge, capsys, monkeypatch, repo, shell(repo, command)) == files
@@ -197,6 +200,14 @@ def test_a_word_that_starts_quoted_ends_at_its_closing_quote(forge, capsys, monk
     assert not forge.hooks.allows(f"python3 '{helper.parent}/x'/../{helper.name} status")
     assert forge.hooks.allows(f"python3 '{helper}' status")
     assert briefed(forge, capsys, monkeypatch, repo, shell(repo, "cat 'src/parcel/'handoff.py")) == []
+
+
+def test_a_quoted_first_word_gets_no_brief(forge, capsys, monkeypatch, repo):
+    """PowerShell reads a quoted first word as a string and stops at the next word, so nothing is read there."""
+    for quoted in (False, True):
+        for command in (f"'cat' {HANDOFF}", f'"cat" {HANDOFF}', f"  'cat' {HANDOFF}"):
+            assert forge.hooks.command_words(command, quoted=quoted) is None, (command, quoted)
+    assert briefed(forge, capsys, monkeypatch, repo, shell(repo, f"'cat' {HANDOFF}"), host="codex") == []
 
 
 @pytest.mark.parametrize("name", ["src/parcel/a\x00b.py", "src/parcel/\ud800.py"])
@@ -508,9 +519,16 @@ def test_compact_reset_without_session_exits_one(forge, capsys, monkeypatch, rep
     assert code == 1 and "session_id" in err
 
 
-@pytest.mark.skipif(os.name == "nt", reason="symbolic links need privileges on Windows")
+def symlink(target: Path | str, link: Path, *, folder: bool = False) -> None:
+    """A symbolic link, or a skip where the system makes none, as Windows without Developer Mode or admin rights."""
+    try:
+        os.symlink(target, link, target_is_directory=folder)
+    except OSError as exc:
+        pytest.skip(f"Symbolic links unavailable: {exc}")
+
+
 @pytest.mark.parametrize("linked", [".nicodeen", ".nicodeen/briefs", ".nicodeen/briefs/records.lock", "record",
-                                    ".nicodeen/briefs/.gitignore"])
+                                    ".nicodeen/briefs/.gitignore", "folder .gitignore", "junction"])
 def test_linked_state_exits_one_and_writes_nothing_outside(forge, capsys, monkeypatch, repo, linked):
     outside = repo.parent / "outside"
     outside.mkdir()
@@ -519,16 +537,73 @@ def test_linked_state_exits_one_and_writes_nothing_outside(forge, capsys, monkey
     if linked == ".nicodeen":
         shutil.copytree(repo / ".nicodeen", outside / "state")
         shutil.rmtree(repo / ".nicodeen")
-        os.symlink(outside / "state", repo / relative, target_is_directory=True)
+        symlink(outside / "state", repo / relative, folder=True)
     elif linked == ".nicodeen/briefs":
         (repo / relative).rmdir()
-        os.symlink(outside, repo / relative, target_is_directory=True)
+        symlink(outside, repo / relative, folder=True)
+    elif linked == "folder .gitignore":  # Windows opens no folder link for writing, so the create fails otherwise.
+        symlink(outside, repo / ".nicodeen/briefs/.gitignore", folder=True)
+    elif linked == "junction":
+        if os.name != "nt":
+            pytest.skip("Junctions are Windows folder links")
+        (repo / ".nicodeen/briefs").rmdir()
+        made = subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(repo / ".nicodeen/briefs"), str(outside)],
+                              capture_output=True, text=True, timeout=10, check=False)
+        assert made.returncode == 0, made.stdout + made.stderr
     else:
-        os.symlink(outside / "file", repo / relative)
+        symlink(outside / "file", repo / relative)
     before = sorted(path.relative_to(outside) for path in outside.rglob("*"))
     code, answer, err = run(forge, capsys, monkeypatch, repo, read(repo, HANDOFF))
-    assert (code, answer) == (1, None) and "symbolic link" in err
+    assert (code, answer) == (1, None) and "symbolic link or junction" in err
     assert sorted(path.relative_to(outside) for path in outside.rglob("*")) == before
+
+
+def test_a_linked_gitignore_reads_as_a_link_whatever_the_create_raises(forge, monkeypatch, repo):
+    """Windows opens no folder link for writing, so the exclusive create there fails with PermissionError."""
+    outside = repo.parent / "outside"
+    outside.mkdir()
+    (repo / ".nicodeen/briefs").mkdir()
+    ignore = repo / ".nicodeen/briefs/.gitignore"
+    symlink(outside, ignore, folder=True)
+    create = os.open
+
+    def refuse(path, flags, *args, **kwargs):
+        if os.fspath(path) == str(ignore):
+            raise PermissionError(13, "Permission denied", str(ignore))
+        return create(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(forge.storage.os, "open", refuse)
+    with pytest.raises(ValueError, match="symbolic link or junction"):
+        forge.storage.ignored_folder(str(repo / ".nicodeen"), "briefs")
+
+
+def test_a_gitignore_is_never_left_empty_or_half_written(forge, capsys, monkeypatch, repo):
+    """Another run may read the `.gitignore` at any moment, so it appears whole or not at all: a write that fails
+    leaves none, and the next read makes it."""
+    real = os.fdopen
+
+    def full(descriptor, mode="r", *args, **kwargs):
+        if "w" in mode:
+            os.close(descriptor)
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(descriptor, mode, *args, **kwargs)
+
+    monkeypatch.setattr(forge.storage.os, "fdopen", full)
+    with pytest.raises(OSError, match="No space left"):
+        forge.storage.ignored_folder(str(repo / ".nicodeen"), "briefs")
+    monkeypatch.setattr(forge.storage.os, "fdopen", real)
+    assert sorted(path.name for path in (repo / ".nicodeen/briefs").iterdir()) == []
+    assert briefed(forge, capsys, monkeypatch, repo, read(repo, HANDOFF)) == [HANDOFF]
+    assert (repo / ".nicodeen/briefs/.gitignore").read_bytes() == b"*\n"
+
+
+@pytest.mark.parametrize("content", [b"# keep\n", b"", b"*\n!records.lock\n", b"*"])
+def test_a_records_gitignore_other_than_the_star_line_exits_one(forge, capsys, monkeypatch, repo, content):
+    (repo / ".nicodeen/briefs").mkdir()
+    (repo / ".nicodeen/briefs/.gitignore").write_bytes(content)
+    code, answer, err = run(forge, capsys, monkeypatch, repo, read(repo, HANDOFF))
+    assert (code, answer) == (1, None) and ".gitignore" in err, err
+    assert not records(repo)
 
 
 @pytest.mark.parametrize("linked", ["records.lock", "record", ".gitignore"])
@@ -686,6 +761,8 @@ UNSPLIT = ("silent: the command holds a pipe, chaining, redirection, expansion, 
     (lambda root: shell(root, f"tail -n +1 {HANDOFF}"), UNSPLIT),
     (lambda root: shell(root, f"cat {HANDOFF} | head"), UNSPLIT),
     (lambda root: shell(root, f"less {HANDOFF}"), "silent: the command is not one cat, head, tail, sed -n, grep or rg call"),
+    (lambda root: shell(root, ""), "silent: the command is empty"),
+    (lambda root: shell(root, "cat " + " ".join([HANDOFF] * 300)), "silent: the command is longer than 4096 characters"),
     (lambda root: {"session_id": "s1", "cwd": str(root)}, "silent: the event has no hook_event_name"),
     (lambda root: event(root, None, {}), "silent: the event has no tool_name"),
     (lambda root: read(root, "src/parcel/missing.py"), "src/parcel/missing.py: skipped: no such file"),

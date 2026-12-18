@@ -50,6 +50,10 @@ def _shell_paths(command: Any) -> list[str] | str:
     if isinstance(command, list) and all(isinstance(word, str) for word in command):
         words: list[str] | None = command
     elif isinstance(command, str):
+        if not command.strip():
+            return "the command is empty"
+        if len(command) > _hooks.COMMAND_LIMIT:
+            return f"the command is longer than {_hooks.COMMAND_LIMIT} characters"
         words = _hooks.command_words(command, quoted=True)
         if words is None:
             return ("the command holds a pipe, chaining, redirection, expansion, glob, comment, escape, quote or "

@@ -184,4 +184,4 @@ def test_installed_command_exits_one_with_no_output_or_brief_on_each_invalid_cal
         silent(run(project, as_installed(host, brief), read(project, host, "delivery")))
         silent(run(project, as_installed(host, entry), payload))
         assert STATEMENT in quoted(run(project, as_installed(host, brief), read(project, host, "delivery")))
-# nicodeen-sealed: nicodeen-canary-8c4e22ccc8787a12226a72bb609e9b4d
+# nicodeen-sealed: nicodeen-canary-49da426b8b77858ac0cd686776429de1

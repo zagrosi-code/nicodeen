@@ -94,8 +94,8 @@ Linux runs the whole suite. macOS and Windows run the modules listed in the
 balanced by duration. `tests/test_ci_coverage.py` fails when a module runs twice
 or never on either system; one that cannot run there needs a `LINUX_ONLY` entry
 with a reason. Of the two, only macOS runs `tests/test_native_process.py`, in its
-own step, and the `POSIX_ONLY` modules, such as sealed tests written for POSIX
-shells, in the `Check POSIX-only modules on macOS` step.
+own step, and the `POSIX_ONLY` modules, each listed with a reason, such as sealed
+tests written for POSIX shells, in the `Check POSIX-only modules on macOS` step.
 
 ## Writing rules
 

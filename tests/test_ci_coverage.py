@@ -113,7 +113,9 @@ def test_every_test_module_runs_once_on_each_platform():
         "LINUX_ONLY names existing modules with a reason")
     assert POSIX_ONLY.keys() <= modules - LINUX_ONLY.keys(), "POSIX_ONLY names existing modules outside LINUX_ONLY"
     assert all(reason.strip() for reason in POSIX_ONLY.values()), "POSIX_ONLY gives each module a reason"
-    assert steps[POSIX_STEP] == (NATIVE_CONDITION, sorted(POSIX_ONLY)), "macOS runs POSIX-only modules in their step"
+    condition, selectors = steps[POSIX_STEP]
+    assert (condition, sorted(selectors)) == (NATIVE_CONDITION, sorted(POSIX_ONLY)), (
+        "macOS runs POSIX-only modules in their step")
     selected = {"macOS": Counter(), "Windows": Counter()}
     for row in rows:
         running = {name: selectors for name, (condition, selectors) in steps.items() if runs(condition, row)}
@@ -301,6 +303,22 @@ def test_linux_only_entries_must_be_real_explained_and_unlisted(ci_guard_workflo
         check(original)
     monkeypatch.setitem(LINUX_ONLY, "tests/test_ci_coverage.py", "Listed and excused at once")
     with pytest.raises(AssertionError, match="Run every module on macOS"):
+        check(original)
+
+
+def test_posix_only_entries_must_be_real_explained_and_run_on_macos(ci_guard_workflow, monkeypatch):
+    original, check = ci_guard_workflow
+    monkeypatch.setitem(POSIX_ONLY, "tests/test_missing_module.py", "Removed module")
+    with pytest.raises(AssertionError, match="POSIX_ONLY names existing modules"):
+        check(original)
+    monkeypatch.delitem(POSIX_ONLY, "tests/test_missing_module.py")
+    module, reason = next(iter(POSIX_ONLY.items()))
+    monkeypatch.setitem(POSIX_ONLY, module, " ")
+    with pytest.raises(AssertionError, match="POSIX_ONLY gives each module a reason"):
+        check(original)
+    monkeypatch.setitem(POSIX_ONLY, module, reason)
+    monkeypatch.setitem(POSIX_ONLY, "tests/test_ci_coverage.py", "Listed for Windows too")
+    with pytest.raises(AssertionError, match="macOS runs POSIX-only modules"):
         check(original)
 
 

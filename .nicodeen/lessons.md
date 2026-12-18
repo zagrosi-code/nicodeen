@@ -78,10 +78,10 @@ applies_when: changing binary-commit for filtered files
 retire_when: only pointer drivers such as Git LFS count as stored small
 Drivers like cat or git-crypt still commit large binaries.
 
-## Guard and shell-split gaps left open by whole-change re-reviews
-applies_when: changing the delete, push, secret or tamper rules of the guard, or how hooks or the guard split shell words
+## Guard gaps left open by the whole-change re-review
+applies_when: changing the delete, push, secret or tamper rules of the guard
 retire_when: each item below is fixed with a test
-Remove-Item pipelines judge only the first operand of a feeding Get-ChildItem or Get-Item; URL push destinations compare remote URLs without insteadOf; wrappers with their own write options, such as `time -o`, are skipped; brace alternatives past the candidate cap go untested; `_GET_ITEM_VALUES` repeats `_REMOVE_ITEM_VALUES`; hooks.md still words the self-ignoring log folder loosely; the drift answer exits 1, so the call passes, on RecursionError or OSError while reading stdin; on Windows `hooks.command_words` keeps unquoted backslashes, which Git Bash drops, so the permission hook can allow a drive-relative helper path, and it accepts a quoted first word, which PowerShell refuses; the guard's PowerShell reader joins a word that starts with a quote and the text after its closing quote, as in `'a'x.pub`, which PowerShell reads as two.
+Remove-Item pipelines judge only the first operand of a feeding Get-ChildItem or Get-Item; URL push destinations compare remote URLs without insteadOf; wrappers with their own write options, such as `time -o`, are skipped; brace alternatives past the candidate cap go untested; `_GET_ITEM_VALUES` repeats `_REMOVE_ITEM_VALUES`; hooks.md still words the self-ignoring log folder loosely; the drift answer exits 1, so the call passes, on RecursionError or OSError while reading stdin.
 
 ## Diverging folders and variables have unknown values
 applies_when: changing guard_shell state joins or rules resolving paths

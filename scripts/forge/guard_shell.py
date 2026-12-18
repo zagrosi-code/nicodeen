@@ -668,6 +668,7 @@ class _Pwsh(_Parser):
         if match := re.compile(r"@\w+").match(text, self.pos):
             self.pos = match.end()
             return Word([("dyn", match.group())])  # Splatting: arguments only running it knows.
+        lead = self.pos if text[self.pos:self.pos + 1] in ("'", '"') else -1
         if text[self.pos:self.pos + 1] in ("–", "—", "―"):
             parts.append(("raw", "-"))  # PowerShell reads an en dash, em dash or bar as a parameter's dash.
             self.pos += 1
@@ -675,6 +676,12 @@ class _Pwsh(_Parser):
             char = text[self.pos]
             if char in self.BREAK:
                 break
+            if 0 <= lead < self.pos:
+                # A word that starts with a quote ends at its closing quote, so `'a'b` is two words, unless a member
+                # access or an index follows, as in `'a'.Length`.
+                if char not in ".[":
+                    break
+                lead = -1
             if char == "`":
                 if self.pos + 1 < len(text) and text[self.pos + 1] != "\n":
                     parts.append(("lit", self._escaped()))
