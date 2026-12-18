@@ -72,6 +72,11 @@ EVIDENCE_DIRS = tuple(f"{name}/evidence" for name in STATE_DIRS)
 PLAN_OUTPUTS = ("packets", "tdd-skeletons", "scores", "report.html", "trials")
 
 
+# Folders inside a state folder that hooks write at any time: the guard's log and the briefs' records. Receipts and
+# team plans skip them.
+HOOK_FOLDERS = ("guardrails", "briefs")
+
+
 PROGRESS_FILES = ("nicodeen-progress.json", "forge-progress.json")
 
 
@@ -106,6 +111,7 @@ ENV_PREFIXES = ("NICODEEN", "FORGE")
 
 # Product identity: plugin, marketplace, repository and skill names live only here.
 PRODUCT = "nicodeen"
+SELF_TEST_SESSION = f"{PRODUCT}-self-test"  # Hook probes in this session leave no record.
 
 
 PLUGIN = "nicodeen"

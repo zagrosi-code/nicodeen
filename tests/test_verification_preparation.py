@@ -37,10 +37,10 @@ def test_ordinary_preparation_failure_releases_only_new_allocation(workspace, ca
         if phase == "archive":
             write = forge.storage.write_bytes
 
-            def refuse_archive(destination, raw):
+            def refuse_archive(destination, raw, **options):
                 if Path(destination).parent == path.parent / "history" / path.stem:
                     raise OSError(message)
-                return write(destination, raw)
+                return write(destination, raw, **options)
 
             failure.setattr(forge.storage, "write_bytes", refuse_archive)
         elif phase == "pending":
