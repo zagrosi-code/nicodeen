@@ -51,6 +51,10 @@ On this Mac, use the latest stable GitHub release of https://github.com/zagrosi-
    skipped. Confirm the enabled versions with each host's plugin list. Start
    fresh sessions to pick up new skills. You can remove the temporary checkout.
 
+An installation that follows the `main` branch can be newer than the latest
+release. The updater reports that copy as ahead, lists it in `state.ahead` and
+leaves it as it is until a release catches up with it.
+
 ## What runs
 
 Installation checks for updates immediately. The per-user LaunchAgent checks
@@ -60,12 +64,16 @@ checks that day. After a scheduled failure it retries once after a minute, then
 requests a macOS notification if that fails too.
 
 The updater contacts GitHub for the latest published stable release, resolves
-its tag and checks the packaged files against that commit. It refuses downgrades.
-It pins Codex's zagrosi marketplace to the commit and Claude Code's to the tag,
-turning off Claude's separate auto-update for that marketplace. It updates
-enabled registrations and only repairs stale Claude project records when a
-verified linked worktree provides the matching version. It leaves your project
-settings and team boards alone.
+its tag and checks the packaged files against that commit. It never downgrades: a
+copy ahead of that release, or left from a release withdrawn since, stays as it is.
+Claude Code's copies share one marketplace, so while one of them is ahead, the
+others stay as they are too.
+
+Where no copy is ahead, it pins Codex's zagrosi marketplace to the commit and
+Claude Code's to the tag, turning off Claude's separate auto-update for that
+marketplace. It updates enabled registrations and only repairs stale Claude
+project records when a verified linked worktree provides the matching version. It
+leaves your project settings and team boards alone.
 
 ## Manage the job
 
@@ -73,13 +81,16 @@ Run the helper from a trusted installed plugin root or a verified release.
 
 | Command after `python3 scripts/zagrosi_skills.py` | Effect |
 | --- | --- |
-| `auto-update status --pretty` | Show the job and last successful check without contacting GitHub. |
+| `auto-update status --pretty` | Show the job, the last successful check and the copies it found ahead, without contacting GitHub. |
 | `auto-update check` | Update now, even if checked today, without creating a schedule. |
 | `auto-update install` | Check now and install or refresh the standalone updater. Repeat after moving Python, a CLI or a profile. |
 | `auto-update uninstall` | Unload the job and remove its plist and runner. Keep plugins, release pins, history and logs. |
 
 Plugin updates leave the standalone runner in place. Run `auto-update install`
-from a newer verified release to pick up changes to the runner itself.
+from a newer verified release to pick up changes to the runner itself. If the
+daily job fails with `Refusing a downgrade`, it has an older runner that stops at a
+copy ahead of the latest release. Update that copy, then run
+`auto-update install` from it.
 
 The runner and last successful check live under
 `~/.local/share/nicodeen-stable-update/`. The job is
