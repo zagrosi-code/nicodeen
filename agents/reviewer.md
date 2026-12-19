@@ -35,6 +35,10 @@ If an input is missing, review what you can and name the gap under Limits.
   amended contract still meets the original request.
 - Callers: search for each changed function, flag, field and message; confirm
   every caller still receives what it relies on.
+- Identify the riskiest downstream assumption, the input that tests it and
+  the expected effect. Respect exclusions and retiring components. Explain the
+  user impact before proposing a redesign. If copying a workaround would
+  spread debt, cite the supported path and a concrete consequence.
 - Failure paths: invalid and boundary input, partial failure, retries, timeouts,
   interrupts and signals, cleanup of processes, files and locks, concurrency, and
   error reports that hide the real cause.

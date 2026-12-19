@@ -583,6 +583,20 @@ def test_login_catches_up_after_nine_once_per_local_day(schedule):
     }
 
 
+def test_same_day_number_next_month_triggers_one_new_lookup(schedule, capsys):
+    assert schedule.check(15) == "checked"
+    update = schedule.update
+    update.datetime.now.return_value = datetime(2027, 1, 15, 9)
+    assert update.main(scheduled=True) == 0
+    assert json.loads(capsys.readouterr().out)["outcome"] == "checked"
+    assert update.latest_release.call_count == 2
+
+    update.datetime.now.return_value = datetime(2027, 1, 15, 15)
+    assert update.main(scheduled=True) == 0
+    assert json.loads(capsys.readouterr().out)["outcome"] == "already_checked"
+    assert update.latest_release.call_count == 2
+
+
 def test_partial_failure_preserves_last_success_for_retry(schedule):
     assert schedule.check(15) == "checked"
     previous = schedule.state.read_bytes()

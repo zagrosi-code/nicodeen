@@ -14,8 +14,9 @@ import shutil
 import subprocess
 import tempfile
 
-from . import (actions, attestation, attestation_records, exhibits, integrity, mutable_inputs, output, provenance,
-               review_findings, review_map, state, state_first, storage, usage, verification)
+from . import (actions, artifacts, attestation, attestation_records, exhibits, integrity, journeys, markdown,
+               mutable_inputs, output, prevention, provenance, review_findings, review_map, state, state_first,
+               storage, usage, verification)
 from .attestation_records import EvidenceError
 from .ownership import extract_section_owned_paths
 from .review_map import _cell, _code, _place, _plural, _why
@@ -24,6 +25,7 @@ NAME = "review-packet.md"
 HOTSPOTS = 5
 RULINGS = 600
 SUMMARY = 160
+DIRECTION = ("Decision", "User impact", "Exclusions", "Retirements")
 SPOT_FIELDS = ("path", "start", "end", "status", "tags", "complexity", "lines", "score")
 MAP_STATES = {"missing": "not built", "stale": "stale", "malformed": "malformed"}
 COPIES = "exhibits"  # the bundle's folder of exhibit copies
@@ -87,8 +89,9 @@ def _section_files(planning: Path, target: Path, names: list[str]) -> dict[str, 
     return files
 
 
-def _findings(planning: Path) -> list[dict]:
-    """Every findings record beside its report, with whether the report changed since its check."""
+def _findings(planning: Path, target: Path) -> list[dict]:
+    """Only show findings checked for this checkout and this version of the report."""
+    target_digest = mutable_inputs.digest(str(target))
     folder = planning.joinpath(*review_map.RECORDS)
     found = []
     # By name, as POSIX orders paths: Windows orders them ignoring case, so the packet's bytes would differ there.
@@ -99,8 +102,11 @@ def _findings(planning: Path) -> list[dict]:
             try:
                 record = review_findings.load_record(path)
                 report = planning / record["report"]
-                stale = (not report.is_file()
-                         or hashlib.sha256(report.read_bytes()).hexdigest() != record["report_sha256"])
+                stale = None
+                if record.get("target_digest") != target_digest:
+                    stale = "was not checked in this checkout"
+                elif not report.is_file() or hashlib.sha256(report.read_bytes()).hexdigest() != record["report_sha256"]:
+                    stale = "changed since its check"
             except (OSError, ValueError):
                 found.append({"name": path.name, "record": None, "stale": False})
                 continue
@@ -189,6 +195,39 @@ def _built_for(target: Path) -> str:
         return f"{_code(_folder_name(target))}, whose commit Git could not read"
 
 
+def _direction(planning: Path) -> dict[str, str]:
+    """Only single, explicit lines in the canonical plan. Examples and conflicting entries cannot set direction."""
+    plan = artifacts.implementation_plan_path(planning)
+    if plan is None:
+        return {}
+    visible, _ = markdown.markdown_visible_lines(storage.read_text(plan))
+    bodies = [body for heading, body in markdown.markdown_h2_sections("\n".join(visible))
+              if heading.casefold() == "product direction"]
+    if len(bodies) != 1:
+        return {}
+    values = {}
+    for line in bodies[0].splitlines():
+        label, _, value = line.partition(":")
+        key = label.strip().casefold()
+        values[key] = value.strip() if key not in values else ""
+    return {label: value for label in DIRECTION if (value := values.get(label.casefold()))
+            and value.casefold() not in {"unknown", "pending", "tbd", "todo"}}
+
+
+def _cases(planning: Path, target: Path, names: list[str]) -> list[dict]:
+    """Show even a failed, pending or missing journey, before its section can be recorded."""
+    coverage = None
+    rows = []
+    for name in names:
+        cases = journeys.declarations(storage.read_text(planning / "sections" / f"{name}.md"))
+        if cases:
+            if coverage is None:
+                coverage = journeys.source_coverage(planning, target)
+            for row in journeys.observed(planning, target, name, cases, coverage=coverage):
+                rows.append({"section": name, **row})
+    return rows
+
+
 def gather(planning: Path, target: Path) -> dict:
     """Everything the packet shows, read from saved records; EvidenceError when there is nothing current to show."""
     if state_first.active(planning):
@@ -200,22 +239,29 @@ def gather(planning: Path, target: Path) -> dict:
     collected = attestation_records.collect(planning, target, external=True)
     names = collected["plan"]["sections"]
     saved_map, map_state = _map(planning, target)
-    found = _findings(planning)
+    found = _findings(planning, target)
     return {"planning": _plan_name(planning, target), "target": target, "collected": collected,
+            "direction": _direction(planning), "cases": _cases(planning, target, names),
             "built_for": None if planning.is_relative_to(target) else _built_for(target),
             "current": state.completed_sections(planning, target_dir=target), "map": saved_map,
             "map_state": map_state, "files": _section_files(planning, target, names), "findings": found,
-            "unchecked": _unchecked(planning, found),
+            "unchecked": _unchecked(planning, found), "prevention": prevention.inspect(planning, target),
             "integrity": integrity.postflight_report(planning, target),
             "amendments": actions.whole_change_review(planning).get("amendments", []),
             "exhibits": [(item, *_exhibit_file(item)) for item in exhibits.load(planning)]}
 
 
-def _run(run: dict | None, target: Path) -> str:
+def _shown_command(argv: list[str], data: dict) -> str:
+    """Respect the journey's replay limits wherever the same command appears."""
+    case = next((row for row in data.get("cases", []) if row["argv"] == argv), None)
+    return _replay(case, data["target"]) if case else _command(argv, data["target"])
+
+
+def _run(run: dict | None, data: dict) -> str:
     if run is None:
         return "none"
     if run["kind"] == "captured":
-        return f"{_command(run['command'], target)} exited {run['exit_code']}"
+        return f"{_shown_command(run['command'], data)} exited {run['exit_code']}"
     return f"{run['kind']} evidence ({run['outcome']})"
 
 
@@ -276,15 +322,11 @@ def _command(argv: list[str], target: Path) -> str:
     return _shorten(" ".join(map(quoted, argv)), target, SUMMARY)
 
 
-def _confirmed_by(item: dict, target: Path) -> str:
-    """The run that confirmed a finding and the last line it printed, so a failure for another reason shows."""
-    if not item["confirmations"]:
-        return "confirmed"
+def _confirmed_by(item: dict, data: dict) -> str:
+    """Show the matched diagnostic, even when the check printed a summary afterwards."""
     run = item["confirmations"][-1]
-    ended = "timed out" if run.get("outcome") == "timed_out" else f"exited {run['exit_code']}"
-    printed = review_findings.tail_lines(run)
-    return (f"confirmed by {_command(run['command'], target)}, which {ended}"
-            + (f" after printing {_summary(printed[-1], target)}" if printed else ""))
+    return (f"confirmed by {_shown_command(run['command'], data)}, which exited {run['exit_code']} "
+            f"after printing {_summary(run['expect_failure'], data['target'])}")
 
 
 def _location(item: dict, links: dict[str, str] | None) -> str:
@@ -304,15 +346,15 @@ def _needs_eyes(data: dict, links: dict[str, str] | None) -> list[str]:
     for entry in data["findings"]:
         if entry["record"] is None:
             eyes.append(f"- Findings record {_code(entry['name'])} is malformed; check its review again.")
-        elif entry["stale"]:  # its findings describe another version of the review
-            eyes.append(f"- The review {_code(entry['name'])} changed since its check; check it again.")
+        elif entry["stale"]:
+            eyes.append(f"- The review {_code(entry['name'])} {entry['stale']}; check it again.")
         else:
             for item in entry["record"]["findings"]:
                 if item["status"] == "supported":
                     continue
                 where = _code(_place(item["location"])) if item["location"] else "no location"
                 what = ("unsupported: " + ", ".join(item["reasons"]) if item["status"] == "unsupported"
-                        else _confirmed_by(item, target))
+                        else _confirmed_by(item, data))
                 eyes.append(f"- Finding {item['id']} of {_code(entry['name'])} ({item['severity'] or 'no severity'}, "
                             f"{where}) {what}: {_summary(item['summary'], target)}")
     for name in data["unchecked"]:
@@ -388,12 +430,15 @@ def _verified(data: dict) -> list[str]:
     passing = sum(entry["green"]["kind"] == "captured" and entry["green"]["outcome"] == "passed"
                   for entry in entries.values())
     red = sum(any(run["kind"] == "captured" for run in _verdicts(entry["red"])) for entry in entries.values())
-    lines = ([f"- Integration: {_run(integration, data['target'])} on sources `{integration['source_digest'][:12]}`."]
+    lines = ([f"- Integration: {_run(integration, data)} on sources `{integration['source_digest'][:12]}`."]
              if integration["kind"] == "captured" else [])
     lines += [f"- Sections passing on a captured run: {passing} of {len(names)}.",
               f"- Sections with a captured failing run before passing: {red} of {len(names)}."]
-    if journeys := sorted(f"{name}: {journey}" for name, entry in entries.items() for journey in entry["journeys"]):
-        lines.append(f"- Acceptance journeys: {', '.join(map(_code, journeys))}.")
+    recorded = {(name, case) for name, entry in entries.items() for case in entry["journeys"]}
+    verified = sorted(f"{case['section']}: {case['id']}" for case in data.get("cases", [])
+                      if case["status"] == "passed" and (case["section"], case["id"]) in recorded)
+    if verified:
+        lines.append(f"- Acceptance journeys: {', '.join(map(_code, verified))}.")
     if saved := data["map"]:
         summary, mutation, coverage = saved["summary"], saved["mutation"], saved["coverage"]["source"]
         lines.append(f"- Review map: {summary['proven']} of {_plural(summary['measured'], 'changed line')} proven "
@@ -436,7 +481,7 @@ def _requirements(data: dict) -> list[str]:
         entries = {name: collected["sections"][name] for name in covering}
         rows.append("| " + " | ".join(_cell(cell) for cell in (
             requirement, ", ".join(covering), ", ".join(shown) or "none",
-            _each(entries, lambda entry: _run(entry["green"], data["target"])),
+            _each(entries, lambda entry: _run(entry["green"], data)),
             _each(entries, lambda entry: _reds(entry["red"], _waiver(entry, data["target"]))),
             _each(entries, lambda entry: _reds(entry["late_red"])),
             _each(entries, lambda entry: ", ".join(map(_code, entry["journeys"])) or "none"))) + " |")
@@ -458,6 +503,68 @@ def _exhibit_rows(data: dict, integration_digest: str | None, links: dict[str, s
             _at(item["commit"], item["dirty"]),
             f"`{item['sha256'][:12]}`", sources, "scanned" if item["scanned"] else "not scanned", place)) + " |")
     return rows
+
+
+def _product(data: dict) -> str:
+    fields, target = data.get("direction", {}), data["target"]
+    lines = [f"{label}: " + (_summary(fields[label], target) if label in fields else "unknown")
+             for label in DIRECTION]
+    return "**Product direction** · " + " · ".join(lines)
+
+
+def _private_option(arg: str) -> bool:
+    # Unknown switches can take inline programs as values, including combined flags like sh -lc.
+    if arg in {"-q", "-v", "-B", "-m", "--quiet", "--verbose"}:
+        return False
+    return arg.startswith("-") or arg.casefold() in {"/c", "/k"} or verification._secret_name(arg)
+
+
+def _replay(case: dict, target: Path) -> str:
+    """Show a short check directly. Keep inline programs, credentials and long commands in the plan."""
+    argv, selector = case["argv"], case["check"]
+    if (len(shlex.join(argv)) <= SUMMARY
+            and all(re.fullmatch(r"[\w./:-]+", arg) and not _private_option(arg) for arg in argv[1:])):
+        return _command(argv, target)
+    private = any(value == selector and _private_option(flag) for flag, value in zip(argv, argv[1:]))
+    show = not private and re.fullmatch(r"[\w./:-]+", selector) and not _private_option(selector)
+    prefix = f"{_summary(selector, target)} using the " if show else "See the "
+    return (f"{prefix}declared argv for {_code(case['id'])} "
+            f"in {_code('sections/' + case['section'] + '.md')}")
+
+
+def _journey_rows(data: dict) -> list[str]:
+    target = data["target"]
+    rows = ["The driver reports observations and causes. Check the declared command before replaying it.", ""]
+    for case in data["cases"]:
+        identity = _code(f"{case['section']}: {case['id']}")
+        status = case["status"]
+        if "exit_code" in case:
+            status += f", exited {case['exit_code']}"
+        observed = _summary(case["observed"], target) if "observed" in case else "no observation"
+        cause = f" · Reported cause: {case['cause']}" if "cause" in case else ""
+        rows.extend([f"- {identity} ({case['requirement']}, {status}) · Actor: {_summary(case['actor'], target)}",
+                     f"  - Start: {_summary(case['starting_state'], target)} · Action: {_summary(case['action'], target)}",
+                     f"  - Expected: {_summary(case['expected'], target)} · Observed: {observed}{cause}",
+                     f"  - Replay: {_replay(case, target)}"])
+    return rows
+
+
+def _prevention(data: dict) -> list[str]:
+    target = data["target"]
+    lines = ["These links add no verification credit. Check the counterexample and control against the finding.", ""]
+    for note in data["prevention"]:
+        reference = f"{note['report']}#{note['finding']}"
+        decision = note["method"] if note["state"] == note["method"] else f"{note['method']}, {note['state']}"
+        lines.append(f"- {_code(reference)} ({decision}) in {_summary(note['area'], target)}. "
+                     f"Cause {_summary(note['cause'], target)}. Owner {_summary(note['owner'], target)}. "
+                     f"Gap {_summary(note['gap'], target)}.")
+        if note["state"] == "stale":
+            lines.append(f"  - {_summary(note['reason'], target)}")
+        else:
+            lines.append(f"  - Counterexample {_summary(note['expect_failure'], target)}.")
+            if note["state"] == "paired":
+                lines.append(f"  - Control {_summary(note['expect_pass'], target)} in {_code(note['receipt'])}.")
+    return lines
 
 
 def _evidence_links(data: dict) -> list[str]:
@@ -491,13 +598,21 @@ def render(data: dict, links: dict[str, str] | None = None) -> str:
     head = (f"Plan {_code(data['planning'])}{built_for}: "
             f"{_plural(len(collected['plan']['requirements']), 'requirement')}, "
             f"{_plural(len(collected['plan']['sections']), 'section')} ({recorded} recorded). Integration "
-            f"{_run(integration, data['target'])}" + (f" on sources `{digest[:12]}`" if digest else "")
+            f"{_run(integration, data)}" + (f" on sources `{digest[:12]}`" if digest else "")
             + ". Review map: "
             + (f"{summary['score']}% proven ({summary['proven']} proven, {summary['weak']} weak, "
                f"{_plural(summary['unproven'], 'unproven line')})." if summary and summary["measured"]
                else "no measured lines." if summary else f"{MAP_STATES[data['map_state']]}."))
-    out = ["# Review packet", "", head, "", "## Needs human eyes", "", *_needs_eyes(data, links), "",
+    out = ["# Review packet", "", head, "", _product(data), "", "## Needs human eyes", "", *_needs_eyes(data, links), "",
            "## Machines verified", "", *_verified(data), "", "## Requirements", "", *_requirements(data), ""]
+    if data.get("cases"):
+        out.extend(["## Journey replay", "", *_journey_rows(data), ""])
+    if data.get("prevention"):
+        out.extend(["## Prevention (non-verifying)", "", *_prevention(data), ""])
+    if data.get("properties"):
+        out.extend(["## Property checks (non-verifying)", "", data["properties"], ""])
+    if data.get("outcomes"):
+        out.extend(["## Outcomes (non-verifying)", "", data["outcomes"], ""])
     if data.get("performance"):
         out.extend(["## Application performance", "", data["performance"], ""])
     if data["exhibits"]:
@@ -631,6 +746,14 @@ def build(args) -> int:
         bundle = storage.absolute_path_no_follow(args.bundle) if args.bundle is not None else None
         with verification._verification_lock(planning):
             data = gather(planning, target)
+            if getattr(args, "property_report", None):
+                from . import properties
+
+                data["properties"] = properties.packet(Path(args.property_report), target)
+            if getattr(args, "outcome_report", None):
+                from . import outcomes
+
+                data["outcomes"] = outcomes.packet(Path(args.outcome_report), target)
             if getattr(args, "performance_report", None):
                 from . import performance
 

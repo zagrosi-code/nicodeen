@@ -42,15 +42,14 @@ disputed as unsupported, with the check's reasons, and never fix it unless one
 fresh check confirms it:
 
 ```bash
-python3 "{plugin_root}/scripts/zagrosi_skills.py" review-findings confirm --report "{report}" --planning-dir "{planning_dir}" --target-dir "{target_dir}" --finding "{id}" -- {check argv}
+python3 "{plugin_root}/scripts/zagrosi_skills.py" review-findings confirm --report "{report}" --planning-dir "{planning_dir}" --target-dir "{target_dir}" --finding "{id}" --expect-failure "{expected product failure line}" -- {check argv}
 ```
 
-Only the check's own nonzero exit or a timeout confirms a finding; a pass, a
-command that could not run or never started, a cancelled run or a check that
-edits source files does not. The check must fail for the reason the finding names, such as a test of
-the cited behavior: rule an unrelated failure, such as a usage or import error,
-disputed: its `output_tail` shows why it failed, and the latest check for a
-finding decides. A review the check refuses as `unparsed-report`, or a provider review that
+Predict the exact diagnostic line before running a permitted probe. Only a
+completed failing check with that line can confirm. A timeout, setup error
+or source edit leaves the finding unconfirmed. Check `output_tail` against
+the reported input and consequence. Dispute unrelated failures. The latest
+check for a finding decides. A review the check refuses as `unparsed-report`, or a provider review that
 did not succeed, is ruled the same way: its findings disputed as unsupported, never fixed.
 After `capture-running`, check it again once the capture or other plan command running ends; after
 other refusals, save the review where and as the error says and check it again.

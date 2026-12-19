@@ -282,7 +282,7 @@ def _open_rulings(payload: dict[str, Any]) -> list[str]:
         gates = ", ".join(map(str, resume.get("blocking_gates") or [])) or "none named"
         rulings.append(f"{resume.get('section')}: completion pending verification; blocking gates: {gates}")
     debug = payload.get("debug") or {}
-    if debug.get("state") in {"escalate", "awaiting_user", "damaged"}:
+    if debug.get("probe_required") or debug.get("state") in {"escalate", "awaiting_user", "damaged"}:
         rulings.append(f"debug case {debug['state']}: {debug.get('next_action')}")
     rulings.extend(f"unproven {_output.unproven_summary(section, entry)}"
                    for section, entry in (payload.get("unproven_sections") or {}).items())
