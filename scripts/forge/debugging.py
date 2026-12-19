@@ -233,7 +233,8 @@ def _challenge(case: list[dict[str, Any]]) -> str | None:
     symptom = case[0]["run"]
     for item in case:
         if item["kind"] == "evidence":
-            if "about" in item:
+            # A cause can cite both its supporting evidence and alternatives it ruled out.
+            if "about" in item and item.get("verdict") == "supports":
                 about[item["id"]] = item["about"]
             if pending and pending.answered_by(item, symptom):
                 previous = pending = None

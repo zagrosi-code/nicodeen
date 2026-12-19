@@ -251,14 +251,17 @@ def gather(planning: Path, target: Path) -> dict:
             "exhibits": [(item, *_exhibit_file(item)) for item in exhibits.load(planning)]}
 
 
+def _shown_command(argv: list[str], data: dict) -> str:
+    """Respect the journey's replay limits wherever the same command appears."""
+    case = next((row for row in data.get("cases", []) if row["argv"] == argv), None)
+    return _replay(case, data["target"]) if case else _command(argv, data["target"])
+
+
 def _run(run: dict | None, data: dict) -> str:
     if run is None:
         return "none"
     if run["kind"] == "captured":
-        # A journey may double as a section's passing run. Don't expose a withheld replay elsewhere.
-        case = next((row for row in data.get("cases", []) if row["argv"] == run["command"]), None)
-        shown = _replay(case, data["target"]) if case else _command(run["command"], data["target"])
-        return f"{shown} exited {run['exit_code']}"
+        return f"{_shown_command(run['command'], data)} exited {run['exit_code']}"
     return f"{run['kind']} evidence ({run['outcome']})"
 
 
@@ -319,11 +322,11 @@ def _command(argv: list[str], target: Path) -> str:
     return _shorten(" ".join(map(quoted, argv)), target, SUMMARY)
 
 
-def _confirmed_by(item: dict, target: Path) -> str:
+def _confirmed_by(item: dict, data: dict) -> str:
     """Show the matched diagnostic, even when the check printed a summary afterwards."""
     run = item["confirmations"][-1]
-    return (f"confirmed by {_command(run['command'], target)}, which exited {run['exit_code']} "
-            f"after printing {_summary(run['expect_failure'], target)}")
+    return (f"confirmed by {_shown_command(run['command'], data)}, which exited {run['exit_code']} "
+            f"after printing {_summary(run['expect_failure'], data['target'])}")
 
 
 def _location(item: dict, links: dict[str, str] | None) -> str:
@@ -351,7 +354,7 @@ def _needs_eyes(data: dict, links: dict[str, str] | None) -> list[str]:
                     continue
                 where = _code(_place(item["location"])) if item["location"] else "no location"
                 what = ("unsupported: " + ", ".join(item["reasons"]) if item["status"] == "unsupported"
-                        else _confirmed_by(item, target))
+                        else _confirmed_by(item, data))
                 eyes.append(f"- Finding {item['id']} of {_code(entry['name'])} ({item['severity'] or 'no severity'}, "
                             f"{where}) {what}: {_summary(item['summary'], target)}")
     for name in data["unchecked"]:
@@ -509,17 +512,21 @@ def _product(data: dict) -> str:
     return "**Product direction** · " + " · ".join(lines)
 
 
+def _private_option(arg: str) -> bool:
+    # Unknown switches can take inline programs as values, including combined flags like sh -lc.
+    if arg in {"-q", "-v", "-B", "-m", "--quiet", "--verbose"}:
+        return False
+    return arg.startswith("-") or arg.casefold() in {"/c", "/k"} or verification._secret_name(arg)
+
+
 def _replay(case: dict, target: Path) -> str:
     """Show a short check directly. Keep inline programs, credentials and long commands in the plan."""
     argv, selector = case["argv"], case["check"]
-    inline = {"-c", "-e", "--eval", "--command"}
     if (len(shlex.join(argv)) <= SUMMARY
-            and all(re.fullmatch(r"[\w./:-]+", arg) and arg not in inline
-                    and not verification._secret_name(arg) for arg in argv[1:])):
+            and all(re.fullmatch(r"[\w./:-]+", arg) and not _private_option(arg) for arg in argv[1:])):
         return _command(argv, target)
-    private = any((flag in inline or verification._secret_name(flag)) and value == selector
-                  for flag, value in zip(argv, argv[1:]))
-    show = not private and re.fullmatch(r"[\w./:-]+", selector) and not verification._secret_name(selector)
+    private = any(value == selector and _private_option(flag) for flag, value in zip(argv, argv[1:]))
+    show = not private and re.fullmatch(r"[\w./:-]+", selector) and not _private_option(selector)
     prefix = f"{_summary(selector, target)} using the " if show else "See the "
     return (f"{prefix}declared argv for {_code(case['id'])} "
             f"in {_code('sections/' + case['section'] + '.md')}")

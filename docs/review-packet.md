@@ -282,6 +282,7 @@ or response. Stale receipts supply no observation or cause. Treat the driver's
 diagnosis as a lead that adds no verification credit.
 
 Read the case in `sections/SECTION.md` and check its setup and command before
-running it from the target root. The packet quotes short commands and points
-back to the declaration for inline programs, sensitive arguments or long
-commands. Keep secrets out of declarations. Recheck privately before sharing.
+running it from the target root. The packet quotes simple checks. For inline
+programs, unfamiliar options, sensitive arguments or long commands it points
+back to the declaration. This also applies when the same command confirms
+a finding. Keep secrets out of declarations. Recheck privately before sharing.

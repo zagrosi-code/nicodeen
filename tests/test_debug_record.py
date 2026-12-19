@@ -1326,6 +1326,33 @@ def test_repeated_failed_premise_blocks_a_third_fix_before_capture(debug):
     assert view["failed_fixes"] == 3 and view["state"] == "escalate"
 
 
+def test_refuting_an_alternative_cannot_answer_a_challenge_about_the_supported_cause(debug):
+    investigated(debug)
+    ok(debug, "--hypothesis", "A stale total is cached", "--falsifier", "Fresh cart still fails")
+    ok(debug, "--evidence", "A fresh cart still fails", "--about", "H2", "--verdict", "refutes")
+    ok(debug, "--cause", "Coupon applied twice", "--cites", "E1", "--cites", "E2")
+    ok(debug, "--fix", "Deduplicate", "--failed")
+    ok(debug, "--fix", "Apply once", "--failed")
+    probe = [sys.executable, "-c", "print('cache empty')"]
+    state = ok(debug, "--evidence", "Cache empty", "--about", "H2", "--verdict", "refutes", argv=probe)["debug"]
+    assert state.get("probe_required")
+    assert "shared premise" in refused(debug, "--fix", "Try again", "--failed")
+    assert not distinguish(debug)["debug"].get("probe_required")
+
+
+def test_ruling_out_the_previous_cause_does_not_make_it_a_shared_premise(debug):
+    investigated(debug)
+    ok(debug, "--cause", "Coupon applied twice", "--cites", "E1")
+    ok(debug, "--fix", "Deduplicate", "--failed")
+    distinguish(debug)  # E2 refutes H1
+    ok(debug, "--hypothesis", "Tax rounding drops the amount", "--falsifier", "No tax still fails")
+    ok(debug, "--evidence", "Only taxed carts fail", "--about", "H2", "--verdict", "supports")
+    ok(debug, "--cause", "Tax rounding", "--cites", "E2", "--cites", "E3")
+    view = ok(debug, "--fix", "Round at the end", "--failed")["debug"]
+    assert view["failed_fixes"] == 2 and not view.get("probe_required")
+    assert ok(debug, "--fix", "Change rounding", "--failed")["debug"]["state"] == "escalate"
+
+
 def test_a_passing_check_cannot_hide_a_repeated_failure_of_the_reproduction(debug):
     make_plan(debug.planning)
     investigated(debug)

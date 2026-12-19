@@ -228,6 +228,34 @@ def test_missing_launcher_remains_a_failed_check_without_product_evidence(worksp
     assert "return` (REQ-001, failed, exited 127)" in text and "Reported cause: unknown" in text
 
 
+def test_confirming_a_finding_respects_the_journey_replay_boundary(workspace, capsys):
+    _, planning, target = workspace
+    row = case("return", argv=[sys.executable, "-c",
+                               "print('fixture-only detail'); raise SystemExit('expected 5, got 4')", "test_return"])
+    declare(workspace, [row])
+    assert capture(workspace, capsys, row)[0] == 1
+    report = planning / "implementation/code_review/review.md"
+    report.parent.mkdir(exist_ok=True)
+    report.write_text("1. high source.py:1: wrong item count\n")
+    args = ("--report", str(report), "--planning-dir", str(planning), "--target-dir", str(target))
+    assert invoke(workspace, capsys, "review-findings", "check", *args)[0] == 0
+    code, result = invoke(workspace, capsys, "review-findings", "confirm", *args, "--finding", "F1",
+                          "--expect-failure", "expected 5, got 4", "--", *row["argv"])
+    assert code == 0 and result["status"] == "confirmed", result
+    text = packet(workspace, capsys)
+    line = next(line for line in text.splitlines() if line.startswith("- Finding F1 "))
+    assert "fixture-only detail" not in text
+    assert "confirmed by" in line and "sections/" + SECTION + ".md" in line and "expected 5, got 4" in line
+
+
+@pytest.mark.parametrize("prefix", [["sh", "-lc"], ["cmd", "/C"], ["pwsh", "-Command"]])
+def test_unknown_option_values_stay_in_the_journey_declaration(workspace, capsys, prefix):
+    selector = "internal_task"
+    declare(workspace, [case("return", check=selector, argv=[*prefix, selector])])
+    text = packet(workspace, capsys)
+    assert selector not in text and "sections/" + SECTION + ".md" in text
+
+
 @pytest.mark.parametrize("selector", ["print('internal fixture details')", "sensitive_program"])
 def test_replay_never_uses_an_inline_program_as_a_public_selector(workspace, capsys, selector):
     row = case("return", check=selector, argv=[sys.executable, "-c", selector])
