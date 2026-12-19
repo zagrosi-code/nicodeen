@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep native host releases aligned with pyproject.toml."""
+"""Keep native host and npm releases aligned with pyproject.toml."""
 import argparse
 import json
 from pathlib import Path
@@ -85,7 +85,7 @@ def unreleased_changes(root: Path, base: str) -> list[str]:
 def synchronize(root: Path, check: bool = False) -> list[str]:
     version = project_version((root / "pyproject.toml").read_text())
     changed = []
-    for name in (".codex-plugin/plugin.json", ".claude-plugin/plugin.json"):
+    for name in (".codex-plugin/plugin.json", ".claude-plugin/plugin.json", "package.json"):
         path = root / name
         metadata = json.loads(path.read_text())
         if not isinstance(metadata, dict):
