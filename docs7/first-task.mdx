@@ -3,12 +3,14 @@ title: Fix one failing test
 description: Run the supplied Python example, reproduce a whitespace bug and verify the input type contract.
 ---
 
-This exercise uses the standard library. Set [the plugin root and helper](/) in
-your shell. Work in a copy so the installed example stays intact.
+This exercise uses the standard library and an example that comes with the plugin.
+[Install nicodeen](/) first. Work in a copy so the installed example stays intact.
 
 ## Reproduce the failure
 
 ```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+plugin_root=${helper%/scripts/*}
 work=$(mktemp -d)
 cp -R "$plugin_root/examples/first-task" "$work/labels"
 cd "$work/labels"

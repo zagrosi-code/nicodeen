@@ -1,0 +1,139 @@
+---
+title: Run helper commands
+description: Copy the right nicodeen command, read its output, check an installation and trace a line back to its requirement.
+---
+
+The skills run these commands for you. Run them yourself to inspect a project or a
+saved plan without starting any work.
+
+## Copy a command
+
+Work from the project root. The first line finds the copy of nicodeen that Codex or
+Claude Code installed last. Replace the sample files and plan with yours.
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+plan="/absolute/path/to/the/saved/plan"
+
+# What can I do in this project?
+python3 "$helper" help --pretty
+# Where did the saved plan stop?
+python3 "$helper" status --path "$plan" --pretty
+# Who calls this function?
+python3 "$helper" impact --file src/labels.py --symbol normalize --pretty
+# What does my uncommitted change affect?
+python3 "$helper" review-diff --pretty
+# Can I run mutation checks on this file?
+python3 "$helper" mutation-plan --file src/labels.py --pretty
+# Which reviewers can I use?
+python3 "$helper" provider-status --pretty
+# Who else is editing files here?
+python3 "$helper" team status --target-dir "$PWD" --pretty
+# Did the daily update run?
+python3 "$helper" auto-update status --pretty
+```
+
+To read the results, see the guides on [plans](/resume), [reviews](/review),
+[mutation checks](/verification), [reviewers](/models), [teams](/team) and
+[updates](/update).
+
+## List the commands
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" commands --pretty
+python3 "$helper" commands --phase quality --verbose --pretty
+```
+
+`commands` lists the main ones, and `--verbose` adds an example for each. The phases
+are `project`, `plan`, `implement`, `debug`, `quality`, `release` and `utility`.
+`python3 "$helper" --help` names every command. Add `--help` after a command's name
+to see its options.
+
+## Read the output
+
+Commands print JSON for scripts and agents. Add `--pretty` to read most results as
+text. `build-report` has only JSON, and `delivery status` takes `--format markdown`.
+A failed command exits with a nonzero code. Read `error` or `findings` for the cause
+and `next_action`, when present, for the fix.
+
+## Check the installation
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" --version
+python3 "$helper" doctor --plugin-root "${helper%/scripts/*}" --pretty
+```
+
+A healthy installation prints the version that your host lists, then:
+
+```text
+nicodeen GATE: DOCTOR
+Status: PASS   Score: 100   Strict: False
+Path: /Users/you/.claude/plugins/cache/zagrosi/nicodeen/0.9.8
+Host: claude
+Claude Code plugin: 0.9.8 (user)   Current: True
+Findings: none
+```
+
+`Current: False` means that Claude Code has a different version, and `Next` gives the
+command to fix it. For Codex, compare with `codex plugin list --marketplace zagrosi`.
+If the status is not `PASS`, read `Findings` first. To repair missing or changed
+files, run `codex plugin add nicodeen@zagrosi` again. In Claude Code, run
+`claude plugin uninstall nicodeen@zagrosi`, then install it.
+
+## Trace a line to its requirement
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+plan="/absolute/path/to/the/saved/plan"
+python3 "$helper" why src/labels.py:12 --pretty
+python3 "$helper" why REQ-002 --planning-dir "$plan" --pretty
+```
+
+For a line that a finished plan wrote, the first command names the section,
+requirement, checks and tests behind it. Shortened, the answer looks like this:
+
+```text
+src/labels.py:12: nicodeen provenance; plain git blame: 2b17536b2313 Alex 2026-12-18 "feat: trim labels"
+  section-01-labels: exact, high confidence
+    REQ-002 (current): Behavior: A label keeps its inner spaces.
+    red run: exit 1 `python3 -m unittest discover -s tests` at 2026-12-18T10:56:06+00:00
+    receipt: passed `python3 -m unittest discover -s tests` at 2026-12-18T12:05:11+00:00
+    test: tests/test_labels.py:20-31 present -> 20-31 exact (high)
+```
+
+`exact` means that the line is unchanged, `moved` that it now sits in another file
+and `edited` that someone changed it since. The confidence says how much evidence
+supports the match. For any other line, the answer is `no nicodeen provenance` with
+plain `git blame`. The second command lists the code and tests behind one
+requirement. See
+[intent blame](https://github.com/zagrosi-code/nicodeen/blob/main/docs/intent-blame.md).
+
+## Find the rules for a file
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" rules select --touched src/labels.py --pretty
+python3 "$helper" lessons select --touched src/labels.py --words "label format" --pretty
+```
+
+The first lists the project rules, decision records and lessons that cover the
+file, binding ones first. The second prints the lessons that earlier work recorded,
+narrowed to the file and words once they exceed 12,000 bytes. Both read files in the
+repository and change nothing. See
+[path-scoped rules](https://github.com/zagrosi-code/nicodeen/blob/main/docs/rules.md)
+and [lessons](https://github.com/zagrosi-code/nicodeen/blob/main/docs/lessons.md).
+
+## Measure a finished plan
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+plan="/absolute/path/to/the/saved/plan"
+python3 "$helper" build-report --planning-dir "$plan"
+```
+
+This reports the checks a plan ran, how long they took and which ones repeated. It
+runs nothing again. A total of `null` means that a record is missing. The field
+beginning with `observed_` then shows what was recorded. See
+[build measurements](https://github.com/zagrosi-code/nicodeen/blob/main/docs/build-measurements.md).
