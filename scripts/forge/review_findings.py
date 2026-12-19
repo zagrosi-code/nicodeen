@@ -17,7 +17,8 @@ from .review_map import RECORDS, _plural
 
 # A diagnostic echoed by a traceback or a usage message is not an observed product failure.
 SETUP = re.compile(
-    r"(?im)^\s*(?:(?:E\s+)?(?:ModuleNotFoundError|ImportError|SyntaxError|FileNotFoundError):"
+    r"(?im)^\s*(?:(?:E\s+)?(?:ModuleNotFoundError|ImportError|SyntaxError|FileNotFoundError|PermissionError"
+    r"|NotADirectoryError|IsADirectoryError):"
     r"|usage:|error collecting |command not found\b|error: (?:file or directory not found|cannot find module)"
     r"|(?:\S+:\s+)?no tests (?:ran|found)\b)"
     r"|can't open file\b|no such file or directory\b|no module named\b|cannot find module\b"
@@ -352,15 +353,14 @@ def _diagnostic_error(run: dict, expected: str | None) -> str | None:
             or run.get("termination_error")):
         why = verification.NO_VERDICT.get(code, "the check did not finish with its own failure")
         return f"Exit code {code}: {why}, which confirms nothing."
+    if run.get("stdout_truncated") or run.get("stderr_truncated"):
+        return "The output was truncated. Narrow the check so its diagnostic and any setup errors are visible."
     if setup_error(run):
         return "The check reported a setup error. Verify the command and prerequisites before retrying."
     if not expected:
         return "Give --expect-failure with the exact product failure line before running the check."
     for stream in ("stdout", "stderr"):
         lines = (run.get(f"{stream}_tail") or "").splitlines()
-        # A tail can begin inside a longer line. That fragment cannot establish an exact match.
-        if run.get(f"{stream}_truncated"):
-            lines = lines[1:]
         if any(line.strip() == expected for line in lines):
             return None
     return "The captured output did not contain the exact --expect-failure line."

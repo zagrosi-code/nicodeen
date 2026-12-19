@@ -97,10 +97,27 @@ def _diagnostic(receipt: dict) -> dict:
     return result
 
 
+def _outcome(receipt: dict) -> str:
+    """A launcher failure remains visible even though it cannot count as a failing product check."""
+    from . import verification
+
+    outcome, code = receipt.get("outcome"), receipt.get("exit_code")
+    if type(receipt.get("version")) is not int or receipt["version"] != 1:
+        return "invalid"
+    if outcome == "pending":
+        return "pending" if code is None else "invalid"
+    if outcome == "failed":
+        return "failed" if type(code) is int and code != 0 else "invalid"
+    if outcome == "timed_out":
+        return "invalid" if verification._failure_error(receipt) else "timed_out"
+    return "invalid" if verification.result_error(receipt) else "passed"
+
+
 def observed(planning: Path, target: Path, section: str, cases: dict, *,
-             required_sources: tuple[str, ...] = (), integration_snapshot: dict | None = None) -> list[dict]:
+             required_sources: tuple[str, ...] = (), integration_snapshot: dict | None = None,
+             uncovered_cases: frozenset[str] = frozenset()) -> list[dict]:
     """The packet can share one freshly observed tree across all sections without rescanning it per case."""
-    from .verification import _check_managed_path, result_error
+    from .verification import _check_managed_path
 
     rows = []
     current = {**integration_snapshot, "section": section} if integration_snapshot and not required_sources else None
@@ -118,12 +135,10 @@ def observed(planning: Path, target: Path, section: str, cases: dict, *,
                     current, uncovered = mutable_inputs.verification_coverage(planning, target, section, required_sources)
                 if receipt.get("snapshot") != current:
                     state = "stale"
-                elif uncovered:
+                elif uncovered or name in uncovered_cases:
                     state = "uncovered"
-                elif receipt.get("outcome") in ("pending", "timed_out", "failed"):
-                    state = receipt["outcome"]
                 else:
-                    state = "invalid" if result_error(receipt) else "passed"
+                    state = _outcome(receipt)
         rows.append({**case, "status": state, "receipt_path": str(path),
                      "receipt_digest": mutable_inputs.digest(receipt) if isinstance(receipt, dict) else None})
         if state in ("failed", "timed_out", "passed"):

@@ -134,12 +134,15 @@ def test_ablation_is_paired_and_detects_missing_runs_and_overtriggering(forge, t
 
 def alert_reproduction(forge, tmp_path):
     repo = new_repository(tmp_path / "repo", ignore=".private\n")
+    # An operator script staged as driver.py must not shadow the project's own driver.
+    (repo / "driver.py").write_text("from source import value\n")
+    commit(repo)
     (repo / ".private").touch()
     calls = tmp_path / "calls"
     driver = tmp_path / "check.py"
     driver.write_text(f"""import sys
 from pathlib import Path
-from source import value
+from driver import value
 
 assert not Path('.git').exists() and not Path('.private').exists()
 Path('temporary').touch(exist_ok=False)
@@ -216,7 +219,7 @@ def test_reproduction_requires_the_same_clean_build_and_intact_receipt(forge, tm
     assert code == 0, report
     receipt = repo / ".git" / "nicodeen-reproductions" / (report["fingerprint"] + ".json")
     original = receipt.read_bytes()
-    assert all(term not in original for term in (b"private-id", b"secret", b"untrusted", b"from source"))
+    assert all(term not in original for term in (b"private-id", b"secret", b"untrusted", b"from driver"))
     receipt.write_text("{}", encoding="utf-8")
     assert run(forge, *command, "--status")[0] == 1
     assert run(forge, *command)[0] == 1

@@ -751,6 +751,9 @@ def test_unbound_failure_never_promotes_a_finding(forge, repo, argv):
     (sys.executable, "-c", "raise SystemExit(1)"),
     (sys.executable, "-c", "raise SystemExit('unexpected 5, got 4')"),
     (sys.executable, "-c", "print('expected 5, got 4'); import no_such_module_here"),
+    (sys.executable, "-c", "print('expected 5, got 4'); open('.')"),
+    (sys.executable, "-c", "import sys, atexit; print('expected 5, got 4'); "
+                           "atexit.register(print, 'x' * 2800, file=sys.stderr); import no_such_module_here"),
     (sys.executable, "-c", "print('expected 5, got 4'); raise SystemExit('usage: check ARG')"),
     (sys.executable, "-c", "print('expected 5, got 4'); raise SystemExit(\"python: can't open file 'miss.py'\")"),
 ])

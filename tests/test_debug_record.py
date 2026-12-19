@@ -1358,6 +1358,7 @@ def test_a_new_cause_unrelated_probe_or_setup_error_cannot_clear_the_challenge(d
     ok(debug, "--cause", "It might be tax", "--cites", "E1")
     for hypothesis, probe in (("H2", [sys.executable, "-c", "print('no tax')"]),
                               ("H1", PASS), ("H1", [sys.executable, "absent.py"]),
+                              ("H1", [sys.executable, "-c", "print('x' * 2800); print('1 coupon')"]),
                               ("H1", [sys.executable, "-c", "print('1 coupon'); import no_such_module_here"])):
         result = ok(debug, "--evidence", "Checking the premise", "--about", hypothesis, "--verdict", "supports",
                     argv=probe)
@@ -1377,3 +1378,55 @@ def test_rewording_a_linked_premise_or_handing_it_off_does_not_replace_the_probe
     assert "shared premise" in refused(debug, "--fix", "Third attempt", "--failed")
     distinguish(debug)
     assert ok(debug, "--fix", "Probe informed the next attempt", "--failed")["debug"]["failed_fixes"] == 1
+
+
+def test_handoffs_reset_strikes_but_preserve_the_first_failed_premise(debug):
+    investigated(debug)
+    ok(debug, "--cause", "Coupon is applied twice", "--cites", "E1")
+    ok(debug, "--fix", "Deduplicate", "--failed")
+    ok(debug, "--escalation", "Change investigator", "--route", "model")
+    view = ok(debug, "--fix", "Apply once", "--failed")["debug"]
+    assert view["failed_fixes"] == 1
+    assert "shared premise" in refused(debug, "--fix", "Try again", "--failed")
+    distinguish(debug)
+    assert ok(debug, "--fix", "New approach", "--failed")["debug"]["failed_fixes"] == 2
+    ok(debug, "--escalation", "Check the design", "--route", "design")
+    view = ok(debug, "--fix", "Another attempt", "--failed")["debug"]
+    assert view["probe_required"]  # the earlier probe is stale for these two failures
+    ok(debug, "--escalation", "The user narrowed the issue", "--route", "user")
+    assert ok(debug, "--symptom", "Only guest checkout fails", argv=FAIL)["debug"]["cases"] == 2
+
+
+def test_manual_failure_requires_a_probe_on_the_tree_that_failed(debug):
+    investigated(debug)
+    ok(debug, "--cause", "Coupon is applied twice", "--cites", "E1")
+    ok(debug, "--fix", "Deduplicate", "--failed")
+    ok(debug, "--fix", "Apply once", "--failed")
+    checkout = debug.target / "checkout.py"
+    checkout.write_text("changed_again = True")
+    distinguish(debug)
+    assert "shared premise" in refused(debug, "--fix", "Try again", "--failed")
+    checkout.unlink()
+    assert not distinguish(debug)["debug"].get("probe_required")
+    checkout.write_text("changed_after_probe = True")
+    assert ok(debug, "--fix", "Try again", "--failed")["debug"]["state"] == "escalate"
+
+
+def test_manual_failures_use_the_reproduction_target_and_keep_legacy_entries_readable(debug, monkeypatch):
+    investigated(debug)
+    ok(debug, "--cause", "Coupon is applied twice", "--cites", "E1")
+    other = debug.target / "other"
+    other.mkdir()
+    assert "reproduction's target" in refused(debug, "--target-dir", str(other), "--fix", "Wrong tree", "--failed")
+    unobservable(debug, monkeypatch)
+    assert "Cannot observe the failed tree" in refused(debug, "--fix", "No tree", "--failed")
+    monkeypatch.undo()
+    expected = debug.forge.debugging._tree(debug.planning, debug.target)["tree"]
+    for number in range(2):
+        code, result = debug.run("debug-record", "--planning-dir", str(debug.planning),
+                                 "--fix", f"Attempt {number}", "--failed")
+        assert code == 0 and result["entry"]["failed_tree"] == expected
+        assert "run" not in result["entry"]
+        rehash(debug, 4 + number, lambda item: item.pop("failed_tree"))  # older manual failure
+    assert debug.status()["debug"]["probe_required"]
+    assert not distinguish(debug)["debug"].get("probe_required")

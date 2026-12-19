@@ -168,7 +168,8 @@ line in `--expect-failure`. Use 8 to 500 printable characters without surroundin
 placeholders or secrets. Invalid values give `invalid-diagnostic`.
 
 The check must finish with its own nonzero exit and print that complete line in the captured
-stdout or stderr tail. Matching ignores surrounding output whitespace. Inspect `output_tail` to
+stdout or stderr. Either stream exceeding 2,000 bytes could hide a setup failure, so use a
+focused probe. Matching ignores surrounding output whitespace. Inspect `output_tail` to
 verify the cause. Exit 0, 125 (escaped children), 126 or 127 (command unavailable), 130 (cancelled),
 a timeout, source edits and recognised setup errors such as a missing file, module or usage error
 cannot confirm a finding. A silent failure, unrelated output or an omitted expectation earns no

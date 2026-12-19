@@ -105,15 +105,57 @@ def _declaration(target: Path, row: dict) -> dict | None:
     return cases[name]
 
 
-def _report(target: Path, query: str | None) -> dict:
-    from . import journeys, team_git, verification
+def _load_map(target: Path) -> tuple[list[dict], dict[str, list[dict]]]:
+    from . import team_git, verification
 
     path = target / MAP
     if not verification._check_managed_path(target, path, single_link=True):
-        return {"status": "unconfigured", "error": f"No {MAP} in this project."}
+        return [], {}
     raw = storage.read_no_follow(str(path), 256 * 1024)
     rows = json.loads(raw.decode("utf-8"), object_pairs_hook=team_git._object)
-    index = _index(rows)
+    return rows, _index(rows)
+
+
+def _sources(row: dict) -> tuple[str, ...]:
+    return tuple(row[field] for field in ("entry", "driver") if field in row)
+
+
+def journey_sources(planning: Path, target: Path) -> dict[tuple[str, str], set[str] | None] | None:
+    """Union all bindings for this plan. None means an unreadable map or an unsafe or missing case input."""
+    from . import change_snapshot, verification
+
+    if not planning.is_relative_to(target):
+        return {}
+    try:
+        rows, _ = _load_map(target)
+    except (OSError, ValueError, RecursionError):
+        return None
+    sources = {}
+    for row in rows:
+        if "plan" not in row or target / row["plan"] != planning:
+            continue
+        key = row["section"], row["journey"]
+        required = sources.setdefault(key, set())
+        if required is None:
+            continue
+        try:
+            for name in _sources(row):
+                path = target / change_snapshot._path(name)
+                if not verification._check_managed_path(target, path, single_link=True):
+                    sources[key] = None
+                    break
+                required.add(name)
+        except (OSError, ValueError):
+            sources[key] = None
+    return sources
+
+
+def _report(target: Path, query: str | None) -> dict:
+    from . import journeys
+
+    rows, index = _load_map(target)
+    if not rows:
+        return {"status": "unconfigured", "error": f"No {MAP} in this project."}
     names = [row["name"] for row in rows]
     if query is not None:
         matches = index.get(_key(query), [])
@@ -136,9 +178,8 @@ def _report(target: Path, query: str | None) -> dict:
         if query is not None:
             match = {"status": "matched", "feature": row}
             if case:
-                required = tuple(row[field] for field in ("entry", "driver") if field in row)
                 match["journey"], = journeys.observed(
-                    target / row["plan"], target, row["section"], {case["id"]: case}, required_sources=required)
+                    target / row["plan"], target, row["section"], {case["id"]: case}, required_sources=_sources(row))
             return match
     return {"status": "stale" if errors else "valid", "features": names, "errors": errors,
             "ambiguous": {key: [row["name"] for row in group] for key, group in index.items() if len(group) > 1}}

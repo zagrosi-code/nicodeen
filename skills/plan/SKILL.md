@@ -68,7 +68,7 @@ Distinguish competing interpretations by one example. Give the canonical plan
 one `## Product direction` heading with four single lines starting `Decision:`,
 `User impact:`, `Exclusions:` and `Retirements:`. Name who is affected and how.
 Use `none` for an explicit absence and `unknown` for unresolved scope. The
-[review packet](../../docs/review-packet.md#product-direction-and-journey-replay)
+[review packet](../../docs/review-packet.md)
 reads these lines. When a feature map exists, start with
 [`features lookup`](../../docs/features.md). Treat matches as leads. Resolve
 ambiguity and stale paths before proposing any check.

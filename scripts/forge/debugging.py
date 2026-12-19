@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 import subprocess
 from typing import Any
@@ -132,7 +133,10 @@ def _well_formed(entry: dict[str, Any]) -> bool:
             and (kind != "hypothesis" or type(entry.get("rank")) is int)
             and (kind != "evidence" or "about" not in entry
                  or isinstance(entry["about"], str) and isinstance(entry.get("verdict"), str))
+            and (kind != "cause" or "cites" not in entry or isinstance(entry["cites"], list)
+                 and all(isinstance(cite, str) for cite in entry["cites"]))
             and (kind != "fix" or entry.get("outcome") in ("passed", "failed"))
+            and ("failed_tree" not in entry or isinstance(entry["failed_tree"], str))
             and ("req" not in entry or isinstance(entry["req"], str) and bool(policy.REQ_ID_RE.fullmatch(entry["req"])))
             and ("spec_delta" not in entry or entry["spec_delta"] is True)
             and isinstance(entry.get("seen_passing", ""), str)
@@ -191,59 +195,66 @@ def _on_tree(run: dict[str, Any], check: dict[str, Any]) -> bool:
         "tree" not in check or "tree" not in run or check["tree"] in (run["tree"], run.get("tree_after")))
 
 
-def _distinguishes(probe: dict, check: dict, symptom: dict, hypotheses: set[str], tree: str | None) -> bool:
-    """A recorded verdict from a different input on the failed tree, before another edit."""
-    from . import review_findings
+@dataclass(frozen=True)
+class _Challenge:
+    cause: str
+    check: dict
+    hypotheses: set[str]
+    tree: str | None
 
-    run = probe.get("run")
-    if (probe["kind"] != "evidence" or not run or probe.get("verdict") not in {"supports", "refutes"}
-            or hypotheses and probe.get("about") not in hypotheses):
-        return False
-    if ("target" in check and run.get("target") != check["target"] or _same(run, check) or _same(run, symptom)
-            or tree is not None and run.get("tree") != tree):
-        return False
-    failed = _failed(run) and run["exit_code"] > 0 and run["exit_code"] not in verification.NO_VERDICT
-    return ((_finished(run, "passed") or failed) and bool(review_findings.tail_lines(run))
-            and not review_findings.setup_error(run))
+    def answered_by(self, probe: dict, symptom: dict) -> bool:
+        """A recorded verdict from a different input on the failed tree, before another edit."""
+        from . import review_findings
+
+        run = probe.get("run")
+        if (not run or run.get("stdout_truncated") or run.get("stderr_truncated")
+                or probe.get("verdict") not in {"supports", "refutes"}
+                or self.hypotheses and probe.get("about") not in self.hypotheses):
+            return False
+        if ("target" in self.check and run.get("target") != self.check["target"]
+                or _same(run, self.check) or _same(run, symptom)
+                or self.tree is not None and run.get("tree") != self.tree):
+            return False
+        failed = _failed(run) and run["exit_code"] > 0 and run["exit_code"] not in verification.NO_VERDICT
+        return ((_finished(run, "passed") or failed) and bool(review_findings.tail_lines(run))
+                and not review_findings.setup_error(run))
+
+    def action(self) -> str:
+        subject = " or ".join(sorted(self.hypotheses)) or "a hypothesis for this cause"
+        return (f"Two fixes failed on the same check. Test the shared premise of {self.cause} "
+                "before another edit. On the failed tree, capture a different probe with observable output using "
+                f"--evidence, --about {subject}, --verdict supports or refutes and the command after --.")
 
 
 def _challenge(case: list[dict[str, Any]]) -> str | None:
-    """Identify the premise and check at each failure. A new cause alone cannot clear a pending challenge."""
-    attempts = []
-    cause = None
+    """Handoffs reset the escalation count only. A passing fix or a fresh probe resets the premise history."""
+    previous = pending = cause = None
     about = {}
-    # Count through the latest fix. A subsequent handoff resets the escalation count,
-    # but the incoming investigator still needs to test an outstanding premise.
-    last = max((i for i, item in enumerate(case) if item["kind"] == "fix"), default=-1)
-    for item in case[:last + 1]:
-        if item["kind"] == "evidence" and "about" in item:
-            about[item["id"]] = item["about"]
+    symptom = case[0]["run"]
+    for item in case:
+        if item["kind"] == "evidence":
+            if "about" in item:
+                about[item["id"]] = item["about"]
+            if pending and pending.answered_by(item, symptom):
+                previous = pending = None
         elif item["kind"] == "cause":
             cause = item
-        elif item["kind"] == "escalation" or item["kind"] == "fix" and item["outcome"] == "passed":
-            attempts.clear()
+        elif item["kind"] == "fix" and item["outcome"] == "passed":
+            previous = pending = None
         elif item["kind"] == "fix" and cause:
-            # A manual failure names no separate check. It counts against the case's reproduction.
-            attempts.append((cause, item.get("run", case[0]["run"])))
-    if len(attempts) != 2:
-        return None
-    (first, before), (second, check) = attempts
-    if not _same(before, check):
-        return None
-    previous = {about[cite] for cite in first.get("cites", ()) if cite in about}
-    current = {about[cite] for cite in second.get("cites", ()) if cite in about}
-    shared = previous & current
-    if not shared and first["text"].casefold().split() != second["text"].casefold().split():
-        return None
-    hypotheses = shared or current or previous
-    failed = case[last].get("run", {})
-    tree = failed.get("tree_after", failed.get("tree"))
-    if any(_distinguishes(probe, check, case[0]["run"], hypotheses, tree) for probe in case[last + 1:]):
-        return None
-    subject = " or ".join(sorted(hypotheses)) or "a hypothesis for this cause"
-    return (f"Two fixes failed on the same check. Test the shared premise of {second['id']} "
-            "before another edit. On the failed tree, capture a different probe with observable output using "
-            f"--evidence, --about {subject}, --verdict supports or refutes and the command after --.")
+            # Manual failures count against the reproduction. Older ones kept no tree.
+            check = item.get("run", symptom)
+            current = {about[cite] for cite in cause.get("cites", ()) if cite in about}
+            if previous:
+                first, before, hypotheses = previous
+                shared = hypotheses & current
+                same_cause = first["text"].casefold().split() == cause["text"].casefold().split()
+                if _same(before, check) and (shared or same_cause):
+                    run = item.get("run", {})
+                    tree = run.get("tree_after", run.get("tree", item.get("failed_tree")))
+                    pending = _Challenge(cause["id"], check, shared or current or hypotheses, tree)
+            previous = cause, check, current
+    return pending.action() if pending else None
 
 
 def _admit(entries: list[dict[str, Any]], entry: dict[str, Any], check: dict[str, Any] | None) -> None:
@@ -378,6 +389,21 @@ def _tree(planning: Path, target: Path) -> dict[str, str]:
         return {"tree": mutable_inputs.digest(state_first.observe_tree(planning, target, own))}
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         return {"unobserved": _reason(exc)}
+
+
+def _manual_tree(planning: Path, target_dir: str | None, symptom: dict) -> str:
+    """Bind an uncaptured failure to the reproduction's checkout without inventing a check result."""
+    home = symptom.get("target")
+    target = mutable_inputs.target_directory(planning, target_dir or home)
+    if home and str(target) != home:
+        raise ValueError(f"Record --failed in the reproduction's target: {home}.")
+    if not target.is_dir():
+        raise ValueError(f"Target directory not found: {target}")
+    observed = _tree(planning, target)
+    if "tree" not in observed:
+        raise ValueError(f"Cannot observe the failed tree in {target} ({observed['unobserved']}). "
+                         "Make the tree observable before recording --failed.")
+    return observed["tree"]
 
 
 def _reason(exc: Exception) -> str:
@@ -658,6 +684,8 @@ def debug_record(args) -> int:
         _known_requirement(planning, entry, bool(command))
         if not command:
             _admit(entries, entry, None)
+            if entry["kind"] == "fix":
+                entry["failed_tree"] = _manual_tree(planning, args.target_dir, case[0]["run"])
         else:
             target = mutable_inputs.target_directory(planning, args.target_dir)
             check = {"command": command, "target": str(target)}

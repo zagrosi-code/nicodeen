@@ -131,3 +131,61 @@ def test_failure_triage_ignores_unsupported_output(workspace, capsys, line):
     journey, = result["journeys"]
     assert code == 0 and journey["status"] == "failed" and journey["cause"] == "unknown"
     assert "observed" not in journey and journey["exit_code"] == 3
+
+
+@pytest.mark.parametrize("field", ["entry", "driver"])
+def test_packet_withholds_a_mapped_result_when_its_ignored_input_changes(workspace, capsys, field):
+    from forge_test_helpers import git_out
+    from test_features import LOGIN, features, save
+
+    runtime, planning, target = workspace
+    workspace = runtime, planning.rename(target / "planning"), target
+    git_out(target, "init", "-q")
+    (target / ".gitignore").write_text("local.py\n")
+    ignored = target / "local.py"
+    ignored.write_text('print(\'NICODEEN_OBSERVATION {"journey":"schedule","observed":"Version one delivered"}\')\n')
+    row = case("schedule", argv=[sys.executable, "local.py", "test_schedule"])
+    other = case("return")
+    declare(workspace, [row, other])
+    save(target, LOGIN | {field: "local.py"}, LOGIN | {"name": "Unrelated", "plan": "other", "entry": "gone.py"})
+    assert capture(workspace, capsys, row)[0] == 0
+    assert capture(workspace, capsys, other)[0] == 0
+    ignored.write_text("raise SystemExit(1)\n")
+    for removed in (False, True):
+        if removed:
+            ignored.unlink()
+        else:
+            assert features(workspace, capsys, "lookup", "Daily update")[1]["journey"]["status"] == "uncovered"
+        text = packet(workspace, capsys)
+        assert "Version one delivered" not in text
+        assert "schedule` (REQ-001, uncovered)" in text
+        assert "return` (REQ-001, passed, exited 0)" in text
+
+
+@pytest.mark.parametrize(("outcome", "exit_code"), [("failed", 0), ("failed", None), ("timed_out", 3)])
+def test_damaged_result_cannot_explain_a_failure(workspace, capsys, outcome, exit_code):
+    row = case("return")
+    declare(workspace, [row])
+    assert capture(workspace, capsys, row)[0] == 0
+    path = workspace[0].journeys.receipt_path(workspace[1], SECTION, row["id"])
+    receipt = json.loads(path.read_text())
+    path.write_text(json.dumps({**receipt, "outcome": outcome, "exit_code": exit_code}))
+    text = packet(workspace, capsys)
+    assert "return` (REQ-001, invalid)" in text and "Reported cause:" not in text
+
+
+def test_missing_launcher_remains_a_failed_check_without_product_evidence(workspace, capsys):
+    row = case("return", argv=["not-a-real-nicodeen-command", "test_return"])
+    declare(workspace, [row])
+    assert capture(workspace, capsys, row)[0] == 1
+    text = packet(workspace, capsys)
+    assert "return` (REQ-001, failed, exited 127)" in text and "Reported cause: unknown" in text
+
+
+@pytest.mark.parametrize("selector", ["print('internal fixture details')", "sensitive_program"])
+def test_replay_never_uses_an_inline_program_as_a_public_selector(workspace, capsys, selector):
+    row = case("return", check=selector, argv=[sys.executable, "-c", selector])
+    declare(workspace, [row])
+    capture(workspace, capsys, row)
+    text = packet(workspace, capsys)
+    assert selector not in text and "sections/" + SECTION + ".md" in text

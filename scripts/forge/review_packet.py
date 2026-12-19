@@ -212,14 +212,22 @@ def _direction(planning: Path) -> dict[str, str]:
 
 def _cases(planning: Path, target: Path, names: list[str]) -> list[dict]:
     """Show even a failed, pending or missing journey, before its section can be recorded."""
+    from . import features
+
     snapshot = None
     rows = []
     for name in names:
         cases = journeys.declarations(storage.read_text(planning / "sections" / f"{name}.md"))
         if cases:
             if snapshot is None:
-                snapshot = mutable_inputs.verification_snapshot(planning, target)
-            for row in journeys.observed(planning, target, name, cases, integration_snapshot=snapshot):
+                bindings = features.journey_sources(planning, target)
+                paths = {path for required in (bindings or {}).values() if required for path in required}
+                snapshot, missing = mutable_inputs.verification_coverage(planning, target, None, tuple(paths))
+                gaps = {key for key, required in (bindings or {}).items()
+                        if required is None or not required.isdisjoint(missing)}
+            uncovered = frozenset(case for case in cases if bindings is None or (name, case) in gaps)
+            for row in journeys.observed(planning, target, name, cases, integration_snapshot=snapshot,
+                                         uncovered_cases=uncovered):
                 rows.append({"section": name, **row})
     return rows
 
@@ -507,12 +515,17 @@ def _product(data: dict) -> str:
 
 def _replay(case: dict, target: Path) -> str:
     """Show a short check directly. Keep inline programs, credentials and long commands in the plan."""
-    argv = case["argv"]
+    argv, selector = case["argv"], case["check"]
+    inline = {"-c", "-e", "--eval", "--command"}
     if (len(shlex.join(argv)) <= SUMMARY
-            and all(re.fullmatch(r"[\w./:-]+", arg) and arg not in {"-c", "-e", "--eval", "--command"}
+            and all(re.fullmatch(r"[\w./:-]+", arg) and arg not in inline
                     and not verification._secret_name(arg) for arg in argv[1:])):
         return _command(argv, target)
-    return (f"{_summary(case['check'], target)} using the declared argv for {_code(case['id'])} "
+    private = any((flag in inline or verification._secret_name(flag)) and value == selector
+                  for flag, value in zip(argv, argv[1:]))
+    show = not private and re.fullmatch(r"[\w./:-]+", selector) and not verification._secret_name(selector)
+    prefix = f"{_summary(selector, target)} using the " if show else "See the "
+    return (f"{prefix}declared argv for {_code(case['id'])} "
             f"in {_code('sections/' + case['section'] + '.md')}")
 
 

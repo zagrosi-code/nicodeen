@@ -121,7 +121,8 @@ def _observe(args, root: Path, snapshot, driver: bytes) -> str:
             snapshot.materialize(folder)
             script = folder.parent / "driver.py"
             script.write_bytes(driver)
-            result = change_snapshot.probe(folder, [sys.executable, "-B", str(script), case], args.timeout,
+            # Keep the operator's script directory out of imports from the committed project.
+            result = change_snapshot.probe(folder, [sys.executable, "-P", "-B", str(script), case], args.timeout,
                                            output_limit=1024)
         if driver != _reviewed_driver(args, root, snapshot.revision):
             raise ValueError("The driver changed during reproduction.")
