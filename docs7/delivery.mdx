@@ -10,10 +10,12 @@ before asking someone to merge it.
 ## Record the dependency
 
 From the Git root, check the actual pull request targets and update your
-remote-tracking refs through your normal Git workflow. Set the [helper path](/).
-Substitute your branch names and PR numbers. Register the parent first.
+remote-tracking refs through your normal Git workflow. Substitute your branch names
+and PR numbers. Register the parent first. The first line finds the
+[installed helper](/#check-the-loaded-version).
 
 ```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" delivery track --pr 71 \
   --head-ref refs/remotes/origin/products \
   --base-ref refs/remotes/origin/main
@@ -27,20 +29,32 @@ Separate clones keep separate records.
 
 ## Test the merge order
 
-Use trusted revisions and a test command suitable for your project. The helper
-merges the pinned heads in a disposable checkout. The test still runs with
-your permissions.
+[Record both pull requests](#record-the-dependency) first. Use trusted revisions and
+a test command suitable for your project. The helper merges the pinned heads in a
+disposable checkout. The test still runs with your permissions.
 
 ```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" delivery rehearse --base-ref refs/remotes/origin/main \
-  --pr 71 --pr 72 -- python3 -m pytest tests/integration
+  --pr 71 --pr 72 --pretty -- python3 -m pytest tests/integration
 python3 "$helper" delivery rehearsal-status \
-  --base-ref refs/remotes/origin/main --pr 71 --pr 72
+  --base-ref refs/remotes/origin/main --pr 71 --pr 72 --pretty
 ```
 
-A conflict stops the rehearsal. Check the base, both heads and the tested tree.
-If a head or base moves, repeat the rehearsal. The result covers that local
-combination only.
+Both commands print the result with the commits it covers:
+
+```text
+Rehearsal passed
+basis · refs/remotes/origin/main 186a06d47e9b800257b687bc89644bc9b392098f
+  PR 71 · dac456ca01d661dfd332a5614bfbca5fa5ae9cbc
+  PR 72 · 7c7ae0a801a29cedfcd6044a8e1d2a629ce4e4ce
+Check exited 0 in 0.11 s
+```
+
+`Rehearsal conflict` lists the files to resolve. `Rehearsal failed` means that the
+branches merge but the test does not pass on the result. If a head or the base moves,
+the status says `Rehearsal stale`. Fetch the refs and repeat the rehearsal. The
+result covers that local combination only.
 
 ## Report what landed
 
@@ -48,12 +62,14 @@ To read GitHub evidence, replace `OWNER/REPO` and explicitly request a sync.
 Then generate a Markdown handoff for the relevant environment.
 
 ```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" delivery sync --repo OWNER/REPO --pr 71
 python3 "$helper" delivery status --pr 71 \
   --environment production --format markdown
 ```
 
-Separate approval, merge, CI on the landing commit, deployment, live checks
-and acceptance. If evidence for one stage is missing, leave it open.
+The handoff lists review, merge, CI, deployment, live check and acceptance, each as
+`unknown` until there is evidence for it. CI counts on the landing commit. If
+evidence for one stage is missing, leave it open.
 See [delivery records](https://github.com/zagrosi-code/nicodeen/blob/main/docs/delivery.md)
 and [release artifacts](https://github.com/zagrosi-code/nicodeen/blob/main/docs/delivery-artifacts.md).
