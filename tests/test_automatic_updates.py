@@ -148,6 +148,47 @@ def test_manual_check_needs_no_launch_agent(agent):
     assert not agent.changes and not agent.runner.exists() and not agent.plist.exists()
 
 
+def test_install_schedules_the_job_while_a_copy_is_ahead(agent, updates):
+    message = "Codex: nicodeen 0.9.1 is ahead of the latest release 0.9.0, left unchanged"
+
+    def check(bundle):
+        agent.state.parent.mkdir(parents=True)
+        agent.state.write_text(json.dumps(STATE | {"ahead": {"Codex": "0.9.1"}}), encoding="utf-8")
+        return CHECKED | {"messages": [message]}
+
+    agent.check.side_effect = check
+    result = agent.manage("install")
+    assert result["installed"] and result["loaded"]
+    assert updates._pretty(result) == [
+        message,
+        "LaunchAgent loaded.",
+        "Last successful check on 2026-12-16: release 0.9.0.",
+        "Already newer, so left unchanged: Codex 0.9.1.",
+    ]
+
+
+def test_status_names_only_copies_still_ahead_of_the_last_release(agent, updates):
+    agent.state.parent.mkdir(parents=True)
+
+    def status(**saved):
+        agent.state.write_text(json.dumps(STATE | saved), encoding="utf-8")
+        report = agent.manage("status")
+        return report["state"].get("ahead"), updates._pretty(report)[1:]
+
+    assert status() == (None, ["Last verified 0.9.0 on 2026-12-16."])
+    copies = {"Codex": "0.9.1", "Claude user": "0.10.0"}
+    assert status(ahead=copies) == (
+        copies,
+        [
+            "Last successful check on 2026-12-16: release 0.9.0.",
+            "Already newer, so left unchanged: Codex 0.9.1, Claude user 0.10.0. Any other Claude Code copy was left unchanged too.",
+        ],
+    )
+    # A runner installed before this state existed moves the hosts on and leaves the old entries behind.
+    assert status(version="0.9.1", ahead=copies)[0] == {"Claude user": "0.10.0"}
+    assert status(version="0.10.0", ahead=copies) == (None, ["Last verified 0.10.0 on 2026-12-16."])
+
+
 def test_failed_check_does_not_enable_automatic_updates(agent):
     agent.check.side_effect = RuntimeError("cache mismatch")
     with pytest.raises(RuntimeError, match="cache mismatch"):

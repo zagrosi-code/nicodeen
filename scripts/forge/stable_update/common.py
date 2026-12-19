@@ -8,7 +8,7 @@ import stat
 import subprocess
 import tarfile
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 PLUGIN_NAME = "nicodeen"
@@ -38,9 +38,13 @@ def version_tuple(version: str) -> tuple[int, ...]:
     return tuple(map(int, match.groups()))
 
 
-def allow_upgrade(installed_version, release):
-    if version_tuple(installed_version) > version_tuple(release.version):
-        raise ValueError(f"Refusing a downgrade from {installed_version} to {release.version}")
+def is_ahead(installed: str, released: str) -> bool:
+    """A copy installed from main can be newer than the latest release. It is never downgraded."""
+    return version_tuple(installed) > version_tuple(released)
+
+
+def ahead_message(label, installed, release):
+    return f"{label}: nicodeen {installed} is ahead of the latest release {release.version}, left unchanged"
 
 
 def update_json(path, mutate):
@@ -78,6 +82,7 @@ def update_json(path, mutate):
 class HostResult:
     verified: bool
     messages: list[str]
+    ahead: dict[str, str] = field(default_factory=dict)  # The version of each copy that is_ahead, by label.
 
 
 @dataclass(frozen=True)
