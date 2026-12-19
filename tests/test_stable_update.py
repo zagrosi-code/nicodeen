@@ -669,17 +669,18 @@ def test_withdrawn_release_leaves_its_copies_ahead(engine, schedule, release):
     assert schedule.check(15) == "checked"
     schedule.update.latest_release.return_value = replace(release, tag="v0.8.20", version="0.8.20")
     schedule.update.update_codex.return_value = newer(engine, "Codex", VERSION)
-    assert schedule.check(16) == "checked"
+    for day in (16, 17):
+        assert schedule.check(day) == "checked"
     state = json.loads(schedule.state.read_bytes())
     assert (state["version"], state["ahead"]) == ("0.8.20", {"Codex": VERSION})
 
     # It can return, but not on another commit.
     schedule.update.latest_release.return_value = replace(release, commit="c" * 40)
-    assert schedule.check(17, expected=1) == "failed"
+    assert schedule.check(18, expected=1) == "failed"
     assert json.loads(schedule.state.read_bytes()) == state
     schedule.update.latest_release.return_value = release
     schedule.update.update_codex.return_value = engine.common.HostResult(True, [])
-    assert schedule.check(17) == "checked"
+    assert schedule.check(18) == "checked"
     assert not {"ahead", "withdrawn"} & json.loads(schedule.state.read_bytes()).keys()
 
 
