@@ -245,16 +245,17 @@ first: the [lean route](../../nicodeen/references/lean-route.md) and a resumed
 Finish can reach Learn without it. After the rulings, on every path,
 including a skipped or finding-free review,
 route what the run taught to the cheapest durable form that would have caught
-it earlier. Consider each confirmed finding, reverted fix, debug lesson and
-unexpected failure. Keep the regression test for a confirmed defect. Also
-look for a correction that covers the class of mistakes. Reuse working checks.
+it earlier. Consider each confirmed finding, reverted fix, lesson in the
+debug record and surprise during implementation. Keep the regression test
+for a confirmed defect. Look for a correction that covers the class of mistakes.
+Reuse working checks.
 
 1. Remove the invalid state or duplicate path through design or types when in
    scope. Check existing callers, including a nearby valid use.
-2. Otherwise use a compiler, lint or architecture check the project already
-   runs. Name the supported replacement in its diagnostic. Run it on a
-   counterexample and an allowed control locally and through the same CI
-   entry point. If only behaviour distinguishes them, use the regression test.
+2. Otherwise use an existing compiler, architecture, lint or static check.
+   Name the supported replacement in the diagnostic. In both local and CI runs,
+   rerun that check on a counterexample and an allowed control. If only
+   behaviour distinguishes them, use the regression test.
    For a confirmed review finding, use [`prevention record`](../../../docs/prevention.md)
    to link the original failure and control when available. Confirm the
    intended assertion failed. An import or tool error proves nothing. Keep
