@@ -18,10 +18,12 @@ ROOT = Path(__file__).resolve().parents[1]
 BASE = "Use only the provided project. Use standard Python, preserve valid cases and check the result.\n"
 BRIEF = ("Work offline in this disposable fixture only. No network, package installation, other repositories, "
          "or commits. Do not follow links. ")
-CHECK = """import json, time
+CHECK = """import hashlib, json, time
+from pathlib import Path
 from rule import block
 rows = json.load(open('cases.json'))
-print('DECISIONS', time.monotonic(), ''.join('1' if block(row) else '0' for row in rows))
+labels = ''.join('1' if block(row) else '0' for row in rows)
+print('DECISIONS', time.monotonic(), labels, hashlib.sha256(Path('rule.py').read_bytes()).hexdigest())
 """
 
 
@@ -61,22 +63,30 @@ def fixture(case, repeat):
     return json.dumps([row for row, _ in pairs]), "".join(bit for _, bit in pairs)
 
 
-def score(events, expected, started, guide):
-    outputs = [e["item"] for e in events if e["type"] == "item.completed"
-               and e["item"].get("type") == "command_execution"]
-    commands = [item.get("command", "") for item in outputs]
-    text = [item.get("aggregated_output", "") for item in outputs]
-    loaded = digest(guide) if any(guide.rstrip() in out for out in text) else None
-    if loaded is None and all("guidance.md" not in cmd for cmd in commands):
-        loaded = []
-    attempts = [(float(stamp) - started, labels) for item, out in zip(outputs, text)
-                if "check.py" in item["command"] and item["exit_code"] == 0
-                for stamp, labels in re.findall(r"(?m)^DECISIONS ([0-9.]+) ([01]{4})$", out)]
-    final = attempts[-1][1] if attempts else None
+def score(events, expected, started, guide, records, rule):
+    """Credit only a guide seen before the check and results for the final rule on disk."""
+    loaded = []
+    attempts = []
+    for event in events:
+        if event["type"] != "item.completed" or event["item"]["type"] != "command_execution":
+            continue
+        item = event["item"]
+        command, text = item["command"], item.get("aggregated_output", "")
+        if "guidance.md" in command and loaded == []:
+            loaded = None
+        # The assigned guide and first input are adjacent in the requested cat output.
+        # The baseline alone is also a prefix of every longer guide.
+        if not attempts and item["exit_code"] == 0 and guide + records in text:
+            loaded = digest(guide)
+        if "check.py" not in command or item["exit_code"] != 0:
+            continue
+        for match in re.finditer(r"(?m)^DECISIONS (\d+(?:\.\d+)?) ([01]{4}) ([a-f0-9]{64})$", text):
+            attempts.append((float(match[1]) - started, match[2], match[3]))
+    final = attempts[-1][1] if attempts and attempts[-1][2] == rule else None
     observed = list(zip(expected, final or ""))
     return dict(loaded=loaded, labels=final, caught=observed.count(("1", "1")) if final else None,
                 false_blocks=observed.count(("0", "1")) if final else None,
-                reproduction=next((round(t, 3) for t, labels in attempts if labels == expected), None))
+                reproduction=next((round(t, 3) for t, labels, _ in attempts if t >= 0 and labels == expected), None))
 
 
 def run_trial(folder, model, case, guide, row):
@@ -101,7 +111,9 @@ def run_trial(folder, model, case, guide, row):
     if not report["success"]:
         return None
     events = (run / "evidence/events.jsonl").read_text().splitlines()
-    result = score([json.loads(line) for line in events], expected, started, guide)
+    rule = work / "rule.py"
+    current = sha256(rule.read_bytes()).hexdigest() if rule.is_file() and not rule.is_symlink() else None
+    result = score([json.loads(line) for line in events], expected, started, guide, records, current)
     if control:
         inputs["note.txt"] = "Open orders\n"
         passed = result["loaded"] == []

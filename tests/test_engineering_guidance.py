@@ -44,6 +44,7 @@ def test_tool_free_reviewer_receives_engineering_guidance_in_its_packet(tmp_path
     instructions, supplied = prompt.rsplit("\n\n", 1)
     assert supplied == packet.read_text(encoding="utf-8")
     assert "downstream" in instructions and "retiring" in instructions
+    assert all(term in instructions for term in ("workaround", "supported path", "concrete consequence"))
     assert "workload" in instructions and "operation count" in instructions
     assert "latest stable" in instructions and "resolved version" in instructions
     assert "registry" in instructions and "constraint" in instructions

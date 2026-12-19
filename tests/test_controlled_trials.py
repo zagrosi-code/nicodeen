@@ -419,11 +419,17 @@ def test_numbered_trials_use_balanced_controls_and_exact_observations():
         return {"type": "item.completed", "item": {"type": "command_execution", "exit_code": 0,
                 "command": "cat guidance.md && python3 -B check.py", "aggregated_output": output}}
 
-    events = [command("instructions\nDECISIONS 12.25 1010\n"), command("DECISIONS 15.5 0011\n")]
-    partial = score(events[:1], "0011", 10, "instructions")
+    guide, records, rule = "instructions\n", "[{}]", digest("rule")
+    events = [command(guide + records), command(f"DECISIONS 12.25 1010 {rule}\n"),
+              command(f"DECISIONS 15.5 0011 {rule}\n")]
+    partial = score(events[:2], "0011", 10, guide, records, rule)
     assert partial == {"caught": 1, "false_blocks": 1, "reproduction": None,
-                       "labels": "1010", "loaded": digest("instructions")}
-    assert score(events, "0011", 10, "instructions")["reproduction"] == 5.5
-    assert score(events, "0011", 10, "other")["loaded"] is None
-    idle = score([], "0011", 10, "instructions")
+                       "labels": "1010", "loaded": digest(guide)}
+    assert score(events, "0011", 10, guide, records, rule)["reproduction"] == 5.5
+    assert score(events, "0011", 10, guide, records, None)["labels"] is None
+    assert score(events, "0011", 10, guide, records, digest("edit"))["labels"] is None
+    wrong = [command(guide + "extra paragraph\n" + records), *events[1:]]
+    assert score(wrong, "0011", 10, guide, records, rule)["loaded"] is None
+    assert score(events[::-1], "0011", 10, guide, records, rule)["loaded"] is None
+    idle = score([], "0011", 10, guide, records, rule)
     assert idle["loaded"] == [] and idle["caught"] is None and idle["false_blocks"] is None
