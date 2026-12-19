@@ -6,9 +6,9 @@ description: Update the plugin in Codex and Claude Code, schedule automatic macO
 Codex and Claude Code each keep their own copy of nicodeen, so update both.
 Then start a fresh session in each host to load the new version.
 
-Does a project use [guardrails](/guardrails) or [project hooks](/hooks)? Install
-them again after every update, automatic ones included. They point at the old
-version's folder and stop working once it is gone.
+[Guardrails](/guardrails) and [project hooks](/hooks) follow each update, automatic
+ones included. Only hooks that an older version installed need
+[one reinstall](/guardrails#keep-guardrails-through-updates).
 
 ## Update in Codex
 

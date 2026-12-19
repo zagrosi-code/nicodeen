@@ -7,7 +7,6 @@ import hashlib
 import io
 import json
 import os
-import re
 import shlex
 import shutil
 import socket
@@ -18,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from test_guardrails import hooks, settings_file
+from test_guardrails import hooks, project_command, settings_file
 
 ROOT = Path(__file__).resolve().parents[1]
 HANDOFF = "src/parcel/handoff.py"
@@ -838,8 +837,7 @@ def entry(forge, hook: str, host: str, root: Path, limit: int = 48000) -> dict:
     if hook == "brief":
         argv += ["--session-limit", str(limit)]
     handler = ({"type": "command", "command": argv[0], "args": argv[1:], "timeout": 30} if host == "claude" else
-               {"type": "command", "command": shlex.join(argv) if os.name != "nt" else " ".join(
-                   word if re.fullmatch(r"[\w.-]+", word) else f'"{word}"' for word in argv), "timeout": 30})
+               {"type": "command", "command": project_command(argv), "timeout": 30})
     return {"matcher": (BRIEF_MATCHERS if hook == "brief" else RESET_MATCHERS)[host], "hooks": [handler]}
 
 
