@@ -88,9 +88,9 @@ Run the helper from a trusted installed plugin root or a verified release.
 
 Plugin updates leave the standalone runner in place. Run `auto-update install`
 from a newer verified release to pick up changes to the runner itself. If the
-daily job fails with `Refusing a downgrade`, it has an older runner that stops at a
-copy ahead of the latest release. Update that copy, then run
-`auto-update install` from it.
+daily job or `auto-update install` stops with `Refusing a downgrade`, its updater is
+an older one that stops at a copy ahead of the latest release. Update that copy,
+then run `auto-update install` from it.
 
 The runner and last successful check live under
 `~/.local/share/nicodeen-stable-update/`. The job is

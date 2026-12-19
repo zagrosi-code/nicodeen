@@ -87,9 +87,10 @@ Last successful check on 2026-12-19: release 0.9.8.
 Already newer, so left unchanged: Codex 0.9.9.
 ```
 
-Once a release catches up with the copy, the daily check updates it as usual.
-Claude Code's copies share one marketplace, so while one of them is ahead, the
-others stay as they are too.
+Once a release is newer than the copy, the daily check updates it as usual. Claude
+Code's copies share one marketplace, so while one of them is ahead, the others stay
+as they are too. An older updater stops with `Refusing a downgrade` instead. See
+[Fix a failed update](#fix-a-failed-update).
 
 A missing host is skipped and a disabled plugin stays disabled. Read
 `result.messages` in the install output to see what happened to each host. To let
@@ -251,7 +252,7 @@ The host stays on that tag until you repeat the commands without it.
 
 | Message | What to do |
 | --- | --- |
-| `Refusing a downgrade from 0.9.9 to 0.9.8` | An older updater stops at a copy that is newer than the latest release. Update that copy as above, then run `auto-update install` again |
+| `Refusing a downgrade from 0.9.9 to 0.9.8` | An older updater stops at a copy that is newer than the latest release. Update that copy as above, then find the helper again and run its `auto-update install` |
 | `Automatic updates require macOS` | Update each host by hand on Windows and Linux |
 | `Another nicodeen update is already running.` or `An update is in progress. Retry shortly.` | Try again in a few minutes |
 | `Neither the Codex nor the Claude Code CLI is available` | Put `codex` or `claude` on `PATH`, then run `auto-update install` again |
