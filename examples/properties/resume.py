@@ -98,6 +98,9 @@ def observe(history):
             elif action == "edit":
                 (root / "labels.py").write_text("normalize = str.lstrip\n")
                 yield "edited"
+            elif action == "repair":
+                (root / "labels.py").write_text("def normalize(value):\n    return value.strip()\n")
+                yield "repaired"
             elif action == "resume":
                 yield resume(root, plan)
             else:

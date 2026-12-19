@@ -4,6 +4,7 @@
   "states": {
     "Working": {"interrupt": ["Saved", "saved"]},
     "Saved": {"resume": ["Saved", "review"], "edit": ["Changed", "edited"]},
-    "Changed": {"resume": ["Working", "revalidate"]}
+    "Changed": {"resume": ["NeedsRepair", "revalidate"]},
+    "NeedsRepair": {"repair": ["Working", "repaired"]}
   }
 }

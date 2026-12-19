@@ -36,7 +36,9 @@ python3 scripts/zagrosi_skills.py properties explore --spec examples/properties/
   --depth 3 --budget 6 --seed 7 --timeout 120 -- python3 examples/properties/resume.py
 ```
 
-The six histories include resuming twice and resuming after a change. In a
+The six histories include resuming twice and resuming after a change. Longer
+histories require a repair and a fresh passing check before another green
+checkpoint. Try `--depth 6 --budget 22 --timeout 360` to include the return to review. In a
 disposable copy, change the expected `revalidate` to `review` to see the
 shortest distinguishing history, `interrupt, edit, resume`.
 

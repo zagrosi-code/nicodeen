@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import subprocess
 import sys
 
 import pytest
@@ -269,6 +270,23 @@ def test_direct_adapters_need_a_named_property_version_and_complete_output(app, 
         config.write_text("INVARIANT single_delivery\n")
     chart.write_text(json.dumps({**CHART, "formal": formal, "property": "other"}))
     assert run(app, *command)["status"] == "error"
+
+
+def test_recovery_after_stale_evidence_requires_repair_before_another_checkpoint():
+    directory = ROOT / "examples/properties"
+    chart = json.loads((directory / "resume.json").read_bytes())
+    history = ["interrupt", "edit", "resume", "repair", "interrupt", "resume"]
+    state = chart["initial"]
+    expected = []
+    for action in history:
+        if action == "repair":
+            assert "interrupt" not in chart["states"][state]
+        state, label = chart["states"][state][action]
+        expected.append(label)
+    assert expected == ["saved", "edited", "revalidate", "repaired", "saved", "review"]
+    result = subprocess.run([sys.executable, directory / "resume.py"], cwd=ROOT, check=True, timeout=90,
+                            input=json.dumps({"histories": [history]}), text=True, capture_output=True)
+    assert json.loads(result.stdout) == [expected]
 
 
 def test_resume_after_interruption_and_drift(tmp_path):
