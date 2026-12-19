@@ -13,7 +13,8 @@ from .common import (
     REPO,
     HostResult,
     Release,
-    allow_upgrade,
+    ahead_message,
+    is_ahead,
     json_cmd,
     run,
     verify_package,
@@ -115,7 +116,9 @@ def update_codex(release: Release) -> HostResult:
     row = installed()
     if not row:
         return HostResult(False, ["Codex: nicodeen is absent or disabled, skipped"])
-    allow_upgrade(row["version"], release)
+    if is_ahead(row["version"], release.version):
+        message = ahead_message("Codex", row["version"], release)
+        return HostResult(False, [message], {"Codex": row["version"]})
     snapshot = Path(row["source"]["path"])
     cache = home / "plugins/cache/zagrosi" / PLUGIN_NAME / release.version
     pin_changed = source.get("ref") != release.commit

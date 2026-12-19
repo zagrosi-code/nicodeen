@@ -1,5 +1,12 @@
 # Releases
 
+## 0.9.12 — automatic updates accept a copy ahead of the latest release
+
+- `auto-update install` and `auto-update check` no longer stop with `Refusing a downgrade` when a host's copy is newer than the latest GitHub release, as after an install from `main`. They leave that copy as it is, report it with both versions, update the other host and keep the daily job, which no longer sends a failure notification for it. Once a release is newer than the copy, the checks update it as usual.
+- `auto-update status` lists such copies under `state.ahead`, and `--pretty` names them. Claude Code's copies share one marketplace, so while one of them is ahead, the others stay as they are too.
+- A daily job set up with an earlier version keeps its old updater. Run `auto-update install` once from this version or a newer one to replace it.
+- `update-check` without `--plugin-root` checks the package it belongs to, so it works from any folder; outside the plugin folder it ended in a traceback. A root that holds no plugin now gives a JSON error.
+
 ## 0.9.10 — on npm
 
 - nicodeen is on npm as [`nicodeen`](https://www.npmjs.com/package/nicodeen), so a Claude Code or Codex marketplace can install it from an npm source. The package holds the plugin's packaged files, with no dependencies or install scripts. `npm install` alone only downloads them: [install the plugin](../README.md#install) to use its skills.

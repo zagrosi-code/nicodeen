@@ -78,9 +78,19 @@ LaunchAgent loaded.
 Last verified 0.9.8 on 2026-12-19.
 ```
 
-If `install` stops with `Refusing a downgrade`, it has scheduled nothing. Your copy
-follows the `main` branch, which can be ahead of the latest release.
-[Pin the release tag](#pin-one-exact-version) first, or wait for the next release.
+A copy that follows the `main` branch can be newer than the latest release. The
+updater leaves it as it is, and `status` names it:
+
+```text
+LaunchAgent loaded.
+Last successful check on 2026-12-19: release 0.9.8.
+Already newer, so left unchanged: Codex 0.9.9.
+```
+
+Once a release is newer than the copy, the daily check updates it as usual. Claude
+Code's copies share one marketplace, so while one of them is ahead, the others stay
+as they are too. An older updater stops with `Refusing a downgrade` instead. See
+[Fix a failed update](#fix-a-failed-update).
 
 A missing host is skipped and a disabled plugin stays disabled. Read
 `result.messages` in the install output to see what happened to each host. To let
@@ -113,7 +123,8 @@ fields:
 ```
 
 `loaded` means that macOS holds the job. An empty `state` means that no check has
-succeeded yet. If the date is old, read the end of the log:
+succeeded yet. `state` also has `ahead` if that check found a copy newer than the
+release in `version`. If the date is old, read the end of the log:
 
 ```bash
 tail -n 5 ~/Library/Logs/nicodeen/stable-update.log
@@ -121,7 +132,7 @@ tail -n 5 ~/Library/Logs/nicodeen/stable-update.log
 
 | `outcome` in the log | Meaning |
 | --- | --- |
-| `checked` | Every enabled installation matches the release in `version` |
+| `checked` | Every enabled installation matches the release in `version`, except those that `messages` says it left unchanged |
 | `already_checked` | An earlier check succeeded today, so this run did nothing |
 | `before_schedule` | The job started before 09:00 and left the check for later |
 | `failed` | Read `error`. The job retries once after a minute and shows a notification if that fails too |
@@ -165,9 +176,7 @@ claude plugin marketplace update zagrosi
 claude plugin update nicodeen@zagrosi
 ```
 
-Install the bundled updater. Keep your old job until this succeeds. If it stops with
-`Refusing a downgrade`, it has scheduled nothing.
-[Pin the release tag](#pin-one-exact-version), then run it again.
+Install the bundled updater. Keep your old job until this succeeds.
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
@@ -243,7 +252,7 @@ The host stays on that tag until you repeat the commands without it.
 
 | Message | What to do |
 | --- | --- |
-| `Refusing a downgrade from 0.9.9 to 0.9.8` | Your copy follows `main`, which is ahead of the latest release. Pin the release tag as above, or wait for the next release |
+| `Refusing a downgrade from 0.9.9 to 0.9.8` | An older updater stops at a copy that is newer than the latest release. Update that copy as above, then find the helper again and run its `auto-update install` |
 | `Automatic updates require macOS` | Update each host by hand on Windows and Linux |
 | `Another nicodeen update is already running.` or `An update is in progress. Retry shortly.` | Try again in a few minutes |
 | `Neither the Codex nor the Claude Code CLI is available` | Put `codex` or `claude` on `PATH`, then run `auto-update install` again |

@@ -285,10 +285,10 @@ def test_only_enabled_available_claude_scopes_update_once(claude, home):
     disabled.mkdir()
     claude.disabled.add(disabled)
     claude.apply_native = True
+    # A newer copy that is not in use does not hold the others back.
     ignored = [
-        claude.row(disabled),
-        claude.row(home / "missing"),
-        claude.row(scope="managed"),
+        row | {"version": "0.10.0"}
+        for row in (claude.row(disabled), claude.row(home / "missing"), claude.row(scope="managed"))
     ]
     claude.seed(
         claude.row(scope="user"),
@@ -311,11 +311,42 @@ def test_only_enabled_available_claude_scopes_update_once(claude, home):
     }
 
 
-def test_newer_claude_install_skips_native_update(claude):
-    claude.seed(claude.row(scope="user") | {"version": "0.10.0"})
-    with pytest.raises(ValueError, match="downgrade"):
-        claude.update()
+def test_newer_claude_copy_leaves_every_registration_and_the_marketplace_alone(claude, home):
+    """All scopes share one marketplace, so a pin for the older copy could downgrade the newer one."""
+    project = home / "project"
+    project.mkdir()
+    registered = claude.seed(claude.row(project), claude.row(scope="user") | {"version": "0.10.0"})
+    result = claude.update()
+    assert not result.verified and result.ahead == {"Claude user": "0.10.0"}
+    assert result.messages == [
+        "Claude user: nicodeen 0.10.0 is ahead of the latest release 0.9.0, left unchanged",
+        f"Claude project ({project}): nicodeen 0.8.20 left unchanged, as every Claude copy shares one marketplace",
+    ]
+    assert not claude.updates and claude.read() == registered
+    assert not (claude.config / "settings.json").exists()
+
+
+def test_claude_copy_moves_once_a_release_is_newer(claude, release):
+    claude.apply_native = True
+    claude.seed(claude.row(scope="user"))
+    claude.release = replace(release, tag="v0.8.19", version="0.8.19")
+    assert claude.update().ahead == {"Claude user": "0.8.20"}
     assert not claude.updates
+    claude.release = release
+    result = claude.update()
+    assert result.verified and not result.ahead
+    assert claude.updates == [("user", claude.config)]
+
+
+def test_newer_claude_copy_from_another_source_is_refused(claude, monkeypatch):
+    def fork(*args, cwd):
+        rows = claude.cli(*args, cwd=cwd)
+        return [rows[0] | {"repo": "other/nicodeen"}] if args[2] == "marketplace" else rows
+
+    monkeypatch.setattr(claude.updater, "json_cmd", fork)
+    claude.seed(claude.row(scope="user") | {"version": "0.10.0"})
+    with pytest.raises(RuntimeError, match="different source"):
+        claude.update()
 
 
 # nicodeen-req: REQ-001
@@ -494,8 +525,12 @@ def test_codex_does_not_pin_or_mutate_unavailable_targets(codex, release, reason
         assert not updater.update_codex(release).verified
     elif reason == "newer":
         updater.json_cmd.return_value = {"installed": [codex.row | {"version": "0.10.0"}]}
-        with pytest.raises(ValueError, match="downgrade"):
-            updater.update_codex(release)
+        result = updater.update_codex(release)
+        assert not result.verified and result.ahead == {"Codex": "0.10.0"}
+        assert result.messages == [
+            "Codex: nicodeen 0.10.0 is ahead of the latest release 0.9.0, left unchanged"
+        ]
+        updater.json_cmd.assert_called_once()
     else:
         config = codex.config.read_text(encoding="utf-8")
         codex.config.write_text(config.replace(REPOSITORY, "other/nicodeen"), encoding="utf-8")
@@ -591,11 +626,68 @@ def test_manual_run_yields_to_active_check(schedule, capsys):
     assert not schedule.state.exists()
 
 
-@pytest.mark.parametrize("change", [{"commit": "c" * 40}, {"tag": "v0.8.20", "version": "0.8.20"}])
-def test_previous_success_blocks_retag_or_downgrade(schedule, release, change):
+def newer(engine, label, version="0.9.1"):
+    return engine.common.HostResult(False, [f"{label}: ahead"], {label: version})
+
+
+def test_newer_copy_neither_fails_the_check_nor_stops_the_other_host(engine, schedule, release):
+    schedule.update.update_codex.return_value = newer(engine, "Codex")
+    assert schedule.check(15) == "checked"
+    schedule.update.update_claude.assert_called_once_with(release)
+    state = json.loads(schedule.state.read_bytes())
+    assert (state["version"], state["commit"], state["ahead"]) == (VERSION, COMMIT, {"Codex": "0.9.1"})
+    assert schedule.check(15, 15) == "already_checked"
+
+    schedule.update.update_codex.return_value = engine.common.HostResult(True, [])
+    assert schedule.check(16) == "checked"
+    assert "ahead" not in json.loads(schedule.state.read_bytes())
+
+
+def test_newer_copy_does_not_hide_a_failure_on_the_other_host(engine, schedule):
+    schedule.update.update_codex.return_value = newer(engine, "Codex")
+    schedule.update.update_claude.side_effect = RuntimeError("cache incomplete")
+    assert schedule.check(15, expected=1) == "failed"
+    assert not schedule.state.exists()
+
+
+def test_daily_job_stays_quiet_while_every_copy_is_newer(engine, schedule, monkeypatch, capsys):
+    update = schedule.update
+    update.update_codex.return_value = newer(engine, "Codex")
+    update.update_claude.return_value = newer(engine, "Claude user")
+    update.datetime.now.return_value = datetime(2026, 12, 15, 9)
+    failed = Mock(side_effect=AssertionError("The daily job retried or sent a notification"))
+    monkeypatch.setattr(update, "time", SimpleNamespace(sleep=failed))
+    monkeypatch.setattr(update, "subprocess", SimpleNamespace(run=failed))
+    assert update.scheduled_run() == 0
+    report = json.loads(capsys.readouterr().out)
+    assert (report["outcome"], report["version"]) == ("checked", VERSION)
+    assert report["messages"] == ["Codex: ahead", "Claude user: ahead"]
+    assert json.loads(schedule.state.read_bytes())["ahead"] == {"Codex": "0.9.1", "Claude user": "0.9.1"}
+
+
+def test_withdrawn_release_leaves_its_copies_ahead(engine, schedule, release):
+    assert schedule.check(15) == "checked"
+    schedule.update.latest_release.return_value = replace(release, tag="v0.8.20", version="0.8.20")
+    schedule.update.update_codex.return_value = newer(engine, "Codex", VERSION)
+    for day in (16, 17):
+        assert schedule.check(day) == "checked"
+    state = json.loads(schedule.state.read_bytes())
+    assert (state["version"], state["ahead"]) == ("0.8.20", {"Codex": VERSION})
+
+    # It can return, but not on another commit.
+    schedule.update.latest_release.return_value = replace(release, commit="c" * 40)
+    assert schedule.check(18, expected=1) == "failed"
+    assert json.loads(schedule.state.read_bytes()) == state
+    schedule.update.latest_release.return_value = release
+    schedule.update.update_codex.return_value = engine.common.HostResult(True, [])
+    assert schedule.check(18) == "checked"
+    assert not {"ahead", "withdrawn"} & json.loads(schedule.state.read_bytes()).keys()
+
+
+def test_previous_success_blocks_retag(schedule, release):
     assert schedule.check(15) == "checked"
     previous = schedule.state.read_bytes()
-    schedule.update.latest_release.return_value = replace(release, **change)
+    schedule.update.latest_release.return_value = replace(release, commit="c" * 40)
     assert schedule.check(16, expected=1) == "failed"
     assert schedule.state.read_bytes() == previous
     schedule.update.update_codex.assert_called_once_with(release)
