@@ -11,7 +11,8 @@ Use $nicodeen:review to review this diff without editing files. Trace callers, s
 ```
 
 In Claude Code start the same request with `/nicodeen:review`. To inspect
-evidence yourself, set [the helper path](/) and work in the Git repository root.
+evidence yourself, run the commands below in the Git repository root. Their first
+line finds the [installed helper](/#check-the-loaded-version).
 
 ## Find affected callers
 
@@ -19,28 +20,62 @@ For a function named `normalize` in `src/labels.py`, run the following with the
 repository-relative file and exact symbol.
 
 ```bash
-python3 "$helper" impact --file src/labels.py --symbol normalize
-python3 "$helper" review-diff
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" impact --file src/labels.py --symbol normalize --pretty
+python3 "$helper" review-diff --pretty
 ```
 
 The first command finds static references. Follow re-exports to consumers and
 inspect dynamic imports manually. The second compares the working tree to HEAD,
-including nonignored untracked files. Check excerpts for private data before
-sharing a report. A generated report can still contain findings.
+including nonignored untracked files. For a change to one file, it prints a report
+like this:
 
-## Review a branch or pull request
-
-Choose the comparison that matches your change. For two local revisions, replace
-`main` and `topic` with the actual base and head. For a GitHub pull request, check
-the target branch first and substitute its number for `42`.
-
-```bash
-python3 "$helper" review-diff --base main --head topic
-python3 "$helper" review-diff --pr 42 --base main
+```text
+1583428a048c9829e09cd3ddb90eb270c033aa0f → worktree
+Review of 1 changed files
+No automatic findings. Review the patch and caller contracts manually.
+Linked callers · tests/test_labels.py:3
+- Gap: No check ran. Confirm each candidate with a targeted reproduction.
+- Gap: Static imports cannot prove runtime use, reflection, external consumers or test coverage.
 ```
 
-The PR form reads remote refs in a disposable repository. It does not post
-comments. A remote review cannot run the local test probe below.
+Open each linked caller and check that the change still suits it. A gap names
+something the report could not check. Without a change to compare, the command stops
+with `No changed files found`. Drop `--pretty` for JSON with the patches. Check
+excerpts for private data before sharing a report.
+
+## Review a pull request without posting comments
+
+The review skill works read-only. It never posts a comment, approves or edits a
+file. Name the number and the target branch:
+
+```text
+/nicodeen:review Review pull request 42 against main. Trace callers and show the failing input for each defect.
+```
+
+In Codex, start with `$nicodeen:review`. The answer lists confirmed findings first,
+each with its file, line and confidence. To inspect the evidence yourself, run this
+in a clone whose `origin` holds the pull request:
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" review-diff --pr 42 --base main --pretty
+```
+
+It prints the same kind of report as [for a local change](#find-affected-callers).
+The command fetches the pull request into a disposable repository, so your checkout
+stays as it is. It cannot run tests. To reproduce a finding, read the branch first
+and fetch it. Then [run the test](#reproduce-a-caller-regression) with
+`--base main --head <branch>` before the `--`.
+
+## Compare two local branches
+
+Replace `main` and `topic` with your base and head.
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" review-diff --base main --head topic --pretty
+```
 
 ## Reproduce a caller regression
 
@@ -49,13 +84,15 @@ imagine a proposed fix that calls `value.strip()` before checking the type.
 Compare the one test concerned with non-string methods on both revisions.
 
 ```bash
-python3 "$helper" review-diff -- \
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" review-diff --pretty -- \
   python3 -m unittest discover -s tests -k test_non_string_methods_are_not_called
 ```
 
-The original guard should pass this check even with the whitespace bug.
-A failure only on the changed copy points to a regression. Inspect the error
-and call log before attributing it to the patch.
+The report adds a line such as `Probe exit codes before 0, after 1.` The original
+guard should pass this check even with the whitespace bug. A failure only on the
+changed copy points to a regression. Inspect the error and call log before
+attributing it to the patch.
 
 Only probe trusted code. The probe runs in two copies without Git metadata or
 ignored dependencies, with your account's permissions. If both fail, check

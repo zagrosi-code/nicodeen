@@ -51,6 +51,10 @@ On this Mac, use the latest stable GitHub release of https://github.com/zagrosi-
    skipped. Confirm the enabled versions with each host's plugin list. Start
    fresh sessions to pick up new skills. You can remove the temporary checkout.
 
+An installation that follows the `main` branch can be newer than the latest
+release. The updater then stops with `Refusing a downgrade`. Wait for the next
+release, or ask before replacing that copy with the release tag.
+
 ## What runs
 
 Installation checks for updates immediately. The per-user LaunchAgent checks

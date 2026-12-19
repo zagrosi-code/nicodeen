@@ -19,9 +19,10 @@ git add labels.py requirements.md tests/test_labels.py
 git commit -m "test: capture the original label behaviour"
 ```
 
-Run the [helper](/) from that copy.
+Run the [installed helper](/#check-the-loaded-version) from that copy.
 
 ```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" mutation-plan --file labels.py
 ```
 
@@ -36,19 +37,32 @@ Check that the failing test went green, the original non-string checks still
 pass and the final integration result refers to the latest source. Strengthen
 ordinary tests when a mutant survives. Keep sealed acceptance tests independent.
 
-## Check a mixed Python and TypeScript change
+## Check mutation tools for Python and TypeScript
 
 From the project root, pass every affected source file, including planned files.
 
 ```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" mutation-plan \
   --file api/price.py --file web/src/fee.ts
 ```
 
-Read the package entries separately. If Vitest or Stryker is unavailable, check
-the reported runner and version requirements. Review any proposed temporary
-npm download before approving it. A successful inventory can still list
-missing tools.
+Add `--pretty` to read one line for each package:
+
+```text
+Mutation tools · . (python) · ready: Supply the Python test command after --.
+Mutation tools · web (typescript) · unavailable: Install this project's stable Vitest dependencies first.
+```
+
+Read the package entries separately, because a successful inventory can still list
+missing tools. A TypeScript package needs Node.js and Vitest. Its entry says one of:
+
+- **`ready`:** Stryker is installed and fits your Vitest version.
+- **`needs-approval`:** no matching Stryker is installed. nicodeen can download one
+  to a temporary folder once you approve it.
+- **`unavailable`:** the message names what to install first.
+- **`unsupported`:** the package does not use Vitest. Run a mutation tool of your own
+  and give the gate its report.
 
 For a fee charged only **above** 10 units, tests at 9 and 11 miss the difference
 between `>` and `>=`. A Vitest assertion at exactly 10 distinguishes them.
