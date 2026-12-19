@@ -51,8 +51,8 @@ command regenerates the runtime manifest first, such as
 `sh -c 'python3 tools/update_runtime_manifest.py >/dev/null && exec uv run --with pytest python -m pytest -q tests/test_red_runs.py'`.
 Leave out tests that read this checkout's Git, such as
 `tests/test_release_identity.py`: the gate's copy has no `.git`.
-A full-suite `implement-verify --integration` capture can take 20 minutes on a
-busy machine, longer than the helper's default timeout, so pass `--timeout 1800`.
+A full-suite `implement-verify --integration` capture can take over 30 minutes on
+a busy machine, longer than the helper's default timeout, so pass `--timeout 3600`.
 
 ## Releases
 
@@ -67,9 +67,27 @@ For a runtime change:
 
 1. Raise `project.version` in `pyproject.toml` to the next free patch. If `main`
    takes that version first, take the next one.
-2. Run `python3 tools/sync_release.py` to copy it into `.claude-plugin/plugin.json`
-   and `.codex-plugin/plugin.json`.
+2. Run `python3 tools/sync_release.py` to copy it into `.claude-plugin/plugin.json`,
+   `.codex-plugin/plugin.json` and `package.json`.
 3. Add a `## X.Y.Z — title` entry at the top of `docs/releases.md`.
+
+Publishing a stable GitHub release also publishes that version to npm.
+`.github/workflows/publish.yml` fails unless the tag is `v` plus the package
+version, and skips a version npm already has. npm never replaces a version: fix a
+bad release with the next patch, never by moving its tag. To publish by hand, use
+a fresh clone of the tag: a working checkout can hold untracked files that npm
+would pack.
+
+npm trusts this repository and that file name to publish, so no token is stored,
+and keeps one such trust per package. If the file is renamed or npm asks the
+workflow for a login, an owner of the package replaces the trust, naming the
+current file (npm 11.15 or newer):
+
+```bash
+npm trust list nicodeen
+npm trust revoke nicodeen --id <id>
+npm trust github nicodeen --repo zagrosi-code/nicodeen --file publish.yml --allow-publish
+```
 
 ## Manifests
 
@@ -84,8 +102,10 @@ For a runtime change:
   from the Git index: tracked files under `.agents/`, `.claude-plugin/`,
   `.codex-plugin/`, `agents/`, `assets/`, `docs/`, `examples/`, `scripts/`,
   `skills/` and `tests/`, plus `README.md`, `NOTICE.md`, `LICENSE`,
-  `pyproject.toml` and the two tools `release-check` runs. Other root files, such
-  as this guide, stay out, and so do untracked files: stage new files first.
+  `package.json`, `pyproject.toml` and the two tools `release-check` runs. Other
+  root files, such as this guide, stay out, and so do untracked files: stage new
+  files first. npm ships the same files through the `files` list in
+  `package.json`, and `tests/test_npm_package.py` fails when the two differ.
 
 ## Tests and CI shards
 
