@@ -123,7 +123,8 @@ def _well_formed(entry: dict[str, Any]) -> bool:
             and ("run" not in entry or isinstance(run, dict) and RUN_KEYS <= run.keys()
                  and type(run["exit_code"]) is int and run["outcome"] in RUN_OUTCOMES
                  and all(isinstance(run.get(key, ""), str)
-                         for key in ("target", "tree", "tree_after", "unobserved", "unobserved_after"))
+                         for key in ("target", "tree", "tree_after", "unobserved", "unobserved_after",
+                                     "stdout_tail", "stderr_tail"))
                  and ("unobserved_after" not in run or "tree" in run)
                  and isinstance(run["command"], list) and bool(run["command"])
                  and all(isinstance(part, str) for part in run["command"]))
@@ -190,6 +191,61 @@ def _on_tree(run: dict[str, Any], check: dict[str, Any]) -> bool:
         "tree" not in check or "tree" not in run or check["tree"] in (run["tree"], run.get("tree_after")))
 
 
+def _distinguishes(probe: dict, check: dict, symptom: dict, hypotheses: set[str], tree: str | None) -> bool:
+    """A recorded verdict from a different input on the failed tree, before another edit."""
+    from . import review_findings
+
+    run = probe.get("run")
+    if (probe["kind"] != "evidence" or not run or probe.get("verdict") not in {"supports", "refutes"}
+            or hypotheses and probe.get("about") not in hypotheses):
+        return False
+    if ("target" in check and run.get("target") != check["target"] or _same(run, check) or _same(run, symptom)
+            or tree is not None and run.get("tree") != tree):
+        return False
+    failed = _failed(run) and run["exit_code"] > 0 and run["exit_code"] not in verification.NO_VERDICT
+    return ((_finished(run, "passed") or failed) and bool(review_findings.tail_lines(run))
+            and not review_findings.setup_error(run))
+
+
+def _challenge(case: list[dict[str, Any]]) -> str | None:
+    """Identify the premise and check at each failure. A new cause alone cannot clear a pending challenge."""
+    attempts = []
+    cause = None
+    about = {}
+    # Count through the latest fix. A subsequent handoff resets the escalation count,
+    # but the incoming investigator still needs to test an outstanding premise.
+    last = max((i for i, item in enumerate(case) if item["kind"] == "fix"), default=-1)
+    for item in case[:last + 1]:
+        if item["kind"] == "evidence" and "about" in item:
+            about[item["id"]] = item["about"]
+        elif item["kind"] == "cause":
+            cause = item
+        elif item["kind"] == "escalation" or item["kind"] == "fix" and item["outcome"] == "passed":
+            attempts.clear()
+        elif item["kind"] == "fix" and cause:
+            # A manual failure names no separate check. It counts against the case's reproduction.
+            attempts.append((cause, item.get("run", case[0]["run"])))
+    if len(attempts) != 2:
+        return None
+    (first, before), (second, check) = attempts
+    if not _same(before, check):
+        return None
+    previous = {about[cite] for cite in first.get("cites", ()) if cite in about}
+    current = {about[cite] for cite in second.get("cites", ()) if cite in about}
+    shared = previous & current
+    if not shared and first["text"].casefold().split() != second["text"].casefold().split():
+        return None
+    hypotheses = shared or current or previous
+    failed = case[last].get("run", {})
+    tree = failed.get("tree_after", failed.get("tree"))
+    if any(_distinguishes(probe, check, case[0]["run"], hypotheses, tree) for probe in case[last + 1:]):
+        return None
+    subject = " or ".join(sorted(hypotheses)) or "a hypothesis for this cause"
+    return (f"Two fixes failed on the same check. Test the shared premise of {second['id']} "
+            "before another edit. On the failed tree, capture a different probe with observable output using "
+            f"--evidence, --about {subject}, --verdict supports or refutes and the command after --.")
+
+
 def _admit(entries: list[dict[str, Any]], entry: dict[str, Any], check: dict[str, Any] | None) -> None:
     """Refuse an entry the record's rules do not allow next; `check` is the command and target a fix runs."""
     case = _case(entries)
@@ -217,6 +273,8 @@ def _admit(entries: list[dict[str, Any]], entry: dict[str, Any], check: dict[str
     if kind == "fix" and state == "escalate":
         raise ValueError(f"{ESCALATE_AFTER} fixes failed since the last escalation. Stop: question the design, use "
                          "a stronger model or ask the user, and record --escalation with its --route first.")
+    if kind == "fix" and (challenge := _challenge(case)):
+        raise ValueError(challenge)
     if kind == "fix" and check:
         if "unobserved" in check:
             raise ValueError(f"The tree in {check['target']} could not be observed ({check['unobserved']}), so the fix "
@@ -472,9 +530,6 @@ def _next_action(state: str, hypotheses: list[dict[str, Any]], failed: int, less
     if state == "awaiting_user":
         return "follow the user's ruling: continue the case, or record a corrected --symptom if they redefined it"
     if state == "fixing":
-        if failed == 2:
-            return (f"2 of {ESCALATE_AFTER} fixes failed. If both assumed the same cause, test the shared premise "
-                    "with a distinguishing input and record --evidence before the next fix.")
         if failed:
             return f"{failed} of {ESCALATE_AFTER} fixes failed; check the cause against new evidence before the next fix"
         return ("capture a regression check failing as --evidence, fix at the source, capture the reproduction "
@@ -505,12 +560,14 @@ def summary(path: Path, entries: list[dict[str, Any]], takes_req: bool) -> dict[
                for kind in ("evidence", "cause", "fix", "escalation", "lesson")}
     state = _state(case)
     failed = _failed_fixes(case)
+    challenge = _challenge(case) if state == "fixing" else None
     lead = "check the run shows the reported failure, or record a corrected --symptom; then " if len(case) == 1 else ""
     return {"path": str(path), "cases": sum(entry["kind"] == "symptom" for entry in entries), "state": state,
             "symptom": _brief(case[0]), "hypotheses": hypotheses, "evidence": grouped["evidence"],
             "cause": grouped["cause"][-1] if grouped["cause"] else None, "failed_fixes": failed,
             "fixes": grouped["fix"], "escalations": grouped["escalation"], "lessons": grouped["lesson"],
-            "next_action": lead + _next_action(state, hypotheses, failed, grouped["lesson"], takes_req)}
+            **({"probe_required": True} if challenge else {}),
+            "next_action": challenge or lead + _next_action(state, hypotheses, failed, grouped["lesson"], takes_req)}
 
 
 def requirement_fixes(planning_dir: Path) -> dict[str, list[dict[str, Any]]]:

@@ -27,7 +27,31 @@ declares one acceptance journey. The first lookup finds no receipt. After
 `implement-verify --journey open-orders`, lookup reports `passed`. A deliberate
 edit limits the shop to one order. Lookup now reports `stale`. A performance
 comparison passes on the control and rejects the shortened result with
-`mismatch`. The temporary project is discarded on exit.
+`mismatch`. Recapturing the shortened list reports a failed journey with
+cause `product`. The temporary project is discarded on exit.
+
+## Report a journey observation
+
+Have the driver print one line like this on stdout. Use the declared ID and
+replace the example with a short, factual result that is safe to share.
+
+```text
+NICODEEN_OBSERVATION {"journey":"open-orders","observed":"Only one order appeared out of 50","cause":"product"}
+```
+
+Use `infrastructure` for a missing fixture, service or permission, `driver`
+when the test harness cannot perform the action, and `product` when the action
+worked and the product returned the wrong result. If you cannot distinguish
+these, use `unknown`. Omit `cause` on success. Keep `observed` to 160 plain
+characters on one line. Leave out secrets, account names and customer data.
+
+The captured receipt preserves this line. `journey-status`, `features lookup`
+and the [review packet](review-packet.md#product-direction-and-journey-replay)
+read it only for the matching case on current inputs. A missing, ambiguous,
+redacted or malformed observation, or truncated stdout, leaves the failure
+cause unknown. Keep stdout below the 2,000-byte capture limit. Never infer a
+cause from keywords in logs. A driver's report can explain a failed check
+but cannot turn it into a pass.
 
 ## Write the map
 

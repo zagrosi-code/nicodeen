@@ -122,11 +122,12 @@ quotation marks, apostrophes, `$` and backticks.
    its reasons, and never fix it unless one fresh check confirms it:
 
    ```bash
-   python3 "{plugin_root}/scripts/zagrosi_skills.py" review-findings confirm --report "{report}" --planning-dir "{planning_dir}" --target-dir "{target_dir}" --finding "{id}" -- {check argv}
+   python3 "{plugin_root}/scripts/zagrosi_skills.py" review-findings confirm --report "{report}" --planning-dir "{planning_dir}" --target-dir "{target_dir}" --finding "{id}" --expect-failure "{expected product failure line}" -- {check argv}
    ```
 
-   Read its `output_tail`: a check that failed for another reason confirms
-   nothing, and the latest check for a finding decides. If check refuses the
+   Predict the exact failure line before running the probe. Check `output_tail`
+   against the finding. Setup errors, timeouts and unrelated failures confirm
+   nothing. The latest run decides. If check refuses the
    review as `unparsed-report`, or a provider review that did not succeed, rule
    all its findings disputed as unsupported; after `capture-running`, check it
    again once the capture or other plan command running ends; after other

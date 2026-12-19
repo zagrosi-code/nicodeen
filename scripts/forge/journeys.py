@@ -7,6 +7,9 @@ import re
 
 from . import markdown, mutable_inputs, output, sections, storage
 
+OBSERVATION = "NICODEEN_OBSERVATION "
+CAUSES = ("infrastructure", "driver", "product", "unknown")
+
 
 def declarations(text: str) -> dict[str, dict]:
     if "acceptance journeys" not in text.lower():
@@ -60,12 +63,47 @@ def receipt_path(planning: Path, section: str, case_id: str) -> Path:
     return planning / "implementation" / "verification" / "journeys" / section / f"case-{case_id}.json"
 
 
+def _diagnostic(receipt: dict) -> dict:
+    """Read one explicit driver observation. A verdict never depends on what the driver printed."""
+    from . import team_git, verification
+    from .team_state import is_plain_text
+
+    failed = receipt["outcome"] != "passed"
+    result = {"cause": "unknown"} if failed else {}
+    if type(receipt.get("exit_code")) is int:
+        result["exit_code"] = receipt["exit_code"]
+    if receipt.get("error") or (failed and verification._failure_error(receipt)):
+        return result
+    stdout = receipt.get("stdout_tail")
+    if not isinstance(stdout, str) or len(stdout) > 2000 or receipt.get("stdout_truncated"):
+        return result
+    messages = [line[len(OBSERVATION):] for line in stdout.split("\n") if line.startswith(OBSERVATION)]
+    if len(messages) != 1:
+        return result
+    try:
+        message = json.loads(messages[0], object_pairs_hook=team_git._object)
+    except (ValueError, RecursionError):
+        return result
+    if (not isinstance(message, dict) or message.keys() - {"journey", "observed", "cause"}
+            or message.get("journey") != receipt["journey"] or message.get("cause", "unknown") not in CAUSES):
+        return result
+    observed = message.get("observed")
+    if (not is_plain_text(observed, 160) or not markdown.substantive(observed) or observed.strip().casefold() == "unknown"
+            or verification.REDACTED in observed or verification.redact(observed) != observed):
+        return result
+    result["observed"] = observed
+    if failed:
+        result["cause"] = message.get("cause", "unknown")
+    return result
+
+
 def observed(planning: Path, target: Path, section: str, cases: dict, *,
-             required_sources: tuple[str, ...] = ()) -> list[dict]:
+             required_sources: tuple[str, ...] = (), integration_snapshot: dict | None = None) -> list[dict]:
+    """The packet can share one freshly observed tree across all sections without rescanning it per case."""
     from .verification import _check_managed_path, result_error
 
     rows = []
-    current = None
+    current = {**integration_snapshot, "section": section} if integration_snapshot and not required_sources else None
     uncovered = []
     for name, case in cases.items():
         path = receipt_path(planning, section, name)
@@ -82,12 +120,14 @@ def observed(planning: Path, target: Path, section: str, cases: dict, *,
                     state = "stale"
                 elif uncovered:
                     state = "uncovered"
-                elif receipt.get("outcome") in {"pending", "timed_out", "failed"}:
+                elif receipt.get("outcome") in ("pending", "timed_out", "failed"):
                     state = receipt["outcome"]
                 else:
                     state = "invalid" if result_error(receipt) else "passed"
         rows.append({**case, "status": state, "receipt_path": str(path),
                      "receipt_digest": mutable_inputs.digest(receipt) if isinstance(receipt, dict) else None})
+        if state in ("failed", "timed_out", "passed"):
+            rows[-1].update(_diagnostic(receipt))
         if state == "uncovered":
             rows[-1]["uncovered_sources"] = uncovered
     return rows

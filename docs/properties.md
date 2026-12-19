@@ -7,7 +7,7 @@ later, even on the same day number.
 Run from a nicodeen Git checkout on macOS or Linux. The
 [driver](../examples/properties/driver.py) calls the real scheduled updater with
 POSIX locks in a fresh home per history. It controls the clock, release lookup
-and both clients. It checks exit codes, call counts and what was saved to disk.
+and both clients. It checks exit codes, call counts, the path and count of state writes and the saved date.
 It does not exercise the operating system scheduler or a live installation.
 
 ```sh
@@ -22,6 +22,52 @@ statechart in Mermaid syntax. The [spec](../examples/properties/schedule.json)
 maps each legal action to `[next state, expected observation]`. For example,
 `due` moves Waiting to Done and should return `checked`. Another `due` stays in
 Done and should return `already_checked`.
+
+## Restart a saved plan
+
+The [resume driver](../examples/properties/resume.py) runs a real check in a
+temporary project, records its green checkpoint and lets the helper exit.
+A new process must recover the note and recommend review. Editing the owned
+source instead requires revalidation. This simulates a break between commands,
+not a process killed in the middle of a write.
+
+```sh
+python3 scripts/zagrosi_skills.py properties explore --spec examples/properties/resume.json \
+  --depth 3 --budget 6 --seed 7 --timeout 120 -- python3 examples/properties/resume.py
+```
+
+The six histories include resuming twice and resuming after a change. In a
+disposable copy, change the expected `revalidate` to `review` to see the
+shortest distinguishing history, `interrupt, edit, resume`.
+
+## Try a browser history
+
+Use a local Playwright installation with Chromium available. Set `PW` to
+the absolute directory containing Playwright's `cli.js`. The two synthetic
+tests only populate an HTML report. The [driver](../examples/properties/report.cjs)
+tests the report's actual search UI. It opens fresh 390 and 1280 pixel
+contexts per history and checks both result names and counts after filtering,
+missing and clearing. No browser is needed for the default suite.
+
+```sh
+(
+set -eu
+helper="$PWD/scripts/zagrosi_skills.py"
+demo=$(mktemp -d)
+git init -q "$demo/report"
+cp examples/properties/report.json examples/properties/report.cjs examples/properties/fixture.spec.cjs "$demo/report/"
+cd "$demo/report"
+NODE_PATH="$(dirname "$PW")" PLAYWRIGHT_HTML_OPEN=never node "$PW/cli.js" test --reporter html --workers 1
+git add report.cjs report.json fixture.spec.cjs playwright-report/index.html
+git -c user.name=Demo -c user.email=demo@example.test -c commit.gpgsign=false commit -qm fixture
+python3 "$helper" properties explore --spec report.json --depth 2 --budget 12 --seed 7 \
+  --timeout 120 -- node report.cjs "$PW"
+)
+```
+
+Expect 12 histories and 21 actions, each tried at both sizes. In Playwright
+1.66.0, changing the expected result for `filter` from `orders` to `all`
+gave a one-step counterexample that reproduced on replay.
 
 ## Use a project driver
 
@@ -93,29 +139,63 @@ and `observed` arrays showing a discrepancy within 16 actions.
 
 ### Native tool output
 
-With a trusted, already installed toolchain, set `formal.tool` to the adapter
-name and `formal.model` to the final file argument. These examples assume the
-project supplies the named files and a property called `single_delivery`.
+The [delivery example](../examples/properties/delivery.py) tracks one item.
+A failed attempt leaves it ready to retry. After a successful send, later
+sends return `duplicate`. Both models check `single_delivery`, at most one
+delivery under serial calls with a retained flag. Neither covers crashes,
+concurrent writers, transport effects or eventual delivery.
+
+Run from a nicodeen checkout with Lean 4 and Java on your path. Set
+`TLA2TOOLS` to the absolute path of a trusted `tla2tools.jar`. The specs use
+paths relative to the example, so the commands create a standalone Git
+fixture. They keep the JSON reports outside it.
 
 ```sh
-python3 "$helper" properties formal --spec delivery.json --adapter tlc -- java -cp /opt/tla2tools.jar tlc2.TLC -config Delivery.cfg Delivery.tla
-python3 "$helper" properties formal --spec proof.json --adapter lean -- lean Delivery.lean
+(
+set -eu
+helper="$PWD/scripts/zagrosi_skills.py"
+demo=$(mktemp -d)
+git init -q "$demo/project"
+cp examples/properties/delivery.py examples/properties/lean.json examples/properties/tlc.json \
+  examples/properties/Delivery.lean examples/properties/Delivery.tla examples/properties/Delivery.cfg "$demo/project/"
+cd "$demo/project"
+git add .
+git -c user.name=Demo -c user.email=demo@example.test -c commit.gpgsign=false commit -qm fixture
+python3 "$helper" properties explore --spec lean.json --depth 3 --seed 17 -- python3 delivery.py
+python3 "$helper" properties formal --spec lean.json --adapter lean -- lean Delivery.lean > ../lean-report.json
+python3 "$helper" properties formal --spec tlc.json --adapter tlc -- \
+  java -cp "$TLA2TOOLS" tlc2.TLC -config Delivery.cfg Delivery.tla > ../tlc-report.json
+python3 "$helper" properties status --report ../lean-report.json
+python3 "$helper" properties status --report ../tlc-report.json
+printf 'Example directory %s\n' "$demo"
+)
 ```
 
-- For [TLC](https://github.com/tlaplus/tlaplus/blob/master/tlatools/org.lamport.tlatools/src/tlc2/TLC.java),
-  declare `INVARIANT single_delivery` on its own line in a standalone `.cfg`
-  without block comments. Review the finite bounds and selected invariant. The helper checks the
-  [version banner and completed search](https://github.com/tlaplus/tlaplus/blob/master/tlatools/org.lamport.tlatools/src/tlc2/output/MP.java)
-  with positive state counts and an empty queue.
-- For Lean 4, use a top-level `theorem single_delivery`. End the file with
-  `#eval IO.println ("Lean " ++ Lean.versionString)` and
-  [`#print axioms single_delivery`](https://github.com/leanprover/lean4/blob/master/src/Lean/Elab/Print.lean).
-  This narrow adapter expects only the release version and the exact
-  theorem's axiom-free result on stdout. Review the theorem statement separately.
+The Python driver exercised nine histories and 20 actions. Both native
+commands returned `model_checked`. The models and implementation remain
+separate evidence. Review the correspondence in [lean.json](../examples/properties/lean.json)
+and [tlc.json](../examples/properties/tlc.json) when changing either.
 
-Both native adapters require a zero exit and recognised output. A failure,
-unsupported output or timeout returns an error. Use a project checker to
-translate a tool-specific counterexample into replayable actions.
+- [Lean 4.37.1](../examples/properties/Delivery.lean) proved the bound for
+  every finite list of send and fail actions, even failures after delivery.
+  The adapter requires a top-level theorem, a release version and an
+  [axiom-free result](https://github.com/leanprover/lean4/blob/master/src/Lean/Elab/Print.lean)
+  for the named theorem. Keep the final two output commands in the example.
+- [TLC](../examples/properties/Delivery.tla) version `2026.12.16.022133`
+  generated seven states, found four distinct states and emptied the queue.
+  Fail is enabled only before delivery. The [configuration](../examples/properties/Delivery.cfg)
+  must declare `INVARIANT single_delivery` on its own line without block
+  comments. The adapter checks the
+  [version and completed search](https://github.com/tlaplus/tlaplus/blob/master/tlatools/org.lamport.tlatools/src/tlc2/output/MP.java)
+  with positive state counts.
+
+Changing the duplicate branch to report a second delivery broke the Lean
+proof and gave TLC a two-send counterexample. Both adapters returned `error`
+on the nonzero exits. They also reject unsupported output or a timeout.
+The same change in Python reproduced `send, send` with `properties explore`.
+Editing either the implementation or the corresponding model made each
+saved report `stale`. Use a project checker to translate native traces into
+replayable actions.
 
 ## Keep evidence current
 

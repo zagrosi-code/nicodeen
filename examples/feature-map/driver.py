@@ -36,8 +36,8 @@ def demo(shop, helper):
     def inspect(*args, expected=0):
         return json.loads(run(sys.executable, helper, *args, expected=expected))
 
-    def status():
-        return inspect("features", "lookup", "work queue")["journey"]["status"]
+    def lookup():
+        return inspect("features", "lookup", "work queue")["journey"]
 
     here = Path(__file__).resolve().parent
     for name in ("driver.py", "app.py"):
@@ -63,21 +63,29 @@ def demo(shop, helper):
         encoding="utf-8")
 
     inspect("features", "check")
-    states = [status()]
-    inspect("implement-verify", "--planning-dir", "plan", "--section", section, "--journey", "open-orders",
-            "--", *command)
-    states.append(status())
+    states = [lookup()["status"]]
+    verify = ["implement-verify", "--planning-dir", "plan", "--section", section, "--journey", "open-orders",
+              "--", *command]
+    inspect(*verify)
+    passed = lookup()
+    if passed.get("observed") != "50 open orders, even IDs in ascending order":
+        raise RuntimeError("The journey must report what the shop returned.")
+    states.append(passed["status"])
     compare = ["performance", "--base", "HEAD", "--max-queries", "1", "--", sys.executable, "-B", "driver.py",
                "workload"]
     control = inspect(*compare)
     app = shop / "app.py"
     app.write_text(app.read_text(encoding="utf-8").replace("ORDER BY id", "ORDER BY id LIMIT 1"), encoding="utf-8")
-    states.append(status())
+    states.append(lookup()["status"])
     cheaper = inspect(*compare, expected=1)
     if cheaper["status"] != "mismatch":
         raise RuntimeError("The shortened result must invalidate the comparison.")
     if states != ["missing", "passed", "stale"]:
         raise RuntimeError(f"Unexpected journey history: {states}")
+    inspect(*verify, expected=1)
+    failed = lookup()
+    if failed["status"] != "failed" or failed.get("cause") != "product":
+        raise RuntimeError("The shorter list must fail the check and report a product discrepancy.")
     return {"journeys": states, "performance": control["status"], "shortened": cheaper["status"]}
 
 
@@ -85,10 +93,16 @@ if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "demo":
         with tempfile.TemporaryDirectory(prefix="shop-") as directory:
             print(json.dumps(demo(Path(directory), Path(sys.argv[2]).resolve())))
-    elif sys.argv[1:] in (["open-orders"], ["workload"]):
-        report = workload()
-        print(json.dumps(report))
-        if sys.argv[1] == "open-orders" and report["result"] != list(range(0, 100, 2)):
+    elif sys.argv[1:] == ["workload"]:
+        print(json.dumps(workload()))
+    elif sys.argv[1:] == ["open-orders"]:
+        orders = workload()["result"]
+        correct = orders == list(range(0, 100, 2))
+        observation = {"journey": "open-orders", "observed": "50 open orders, even IDs in ascending order"}
+        if not correct:
+            observation.update(cause="product", observed=f"The {len(orders)} returned IDs differ from the expected list")
+        print("NICODEEN_OBSERVATION " + json.dumps(observation))
+        if not correct:
             raise SystemExit("Expected all 50 even order IDs in ascending order.")
     else:
         raise SystemExit("Use driver.py open-orders, workload or demo PATH_TO_HELPER.")

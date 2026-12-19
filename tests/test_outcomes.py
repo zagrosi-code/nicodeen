@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from attestation_support import forge as load_forge, new_repository, run
+from attestation_support import commit, forge as load_forge, new_repository, run
 from forge_test_helpers import git_out, run_raw
 from test_review_packet import body, finished, packet
 
@@ -130,3 +130,133 @@ def test_ablation_is_paired_and_detects_missing_runs_and_overtriggering(forge, t
                     else row for row in rows])[1]["status"] == "inconclusive"
     save(tmp_path, "design.json", design() | {"criterion": "new criterion"})
     assert compare(rows)[0] == 1
+
+
+def alert_reproduction(forge, tmp_path):
+    repo = new_repository(tmp_path / "repo", ignore=".private\n")
+    (repo / ".private").touch()
+    calls = tmp_path / "calls"
+    driver = tmp_path / "check.py"
+    driver.write_text(f"""import sys
+from pathlib import Path
+from source import value
+
+assert not Path('.git').exists() and not Path('.private').exists()
+Path('temporary').touch(exist_ok=False)
+with Path({str(calls)!r}).open('a') as log:
+    print(sys.argv[1], file=log)
+if sys.argv[1] == 'control':
+    print('ok')
+    sys.exit(0)
+assert value == 1
+print('missing-order')
+sys.exit(1)
+""", encoding="utf-8")
+    event = {"kind": "alert", "key": "private-id", "revision": git_out(repo, "rev-parse", "HEAD"),
+             "body": "secret", "driver": "untrusted.py", "approved": True, "argv": ["untrusted"]}
+    path = save(tmp_path, "events.json", [event, event])
+    source = ("--events", path, "--target-dir", str(repo))
+    code, report = run(forge, "outcomes", "intake", *source)
+    assert code == 0 and report["duplicates"] == 1 and not calls.exists()
+    draft, = report["drafts"]
+    command = ("outcomes", "reproduce", *source, "--fingerprint", draft["fingerprint"], "--driver",
+               str(driver), "--expect", "missing-order", "--proposal", "Keep the last item on pagination.")
+    return repo, driver, calls, command
+
+
+def test_reproduce_is_opt_in_disposable_and_idempotent(forge, tmp_path):
+    repo, driver, calls, command = alert_reproduction(forge, tmp_path)
+    assert run(forge, *command, "--status")[0] == 1
+    assert not calls.exists()
+    code, result = run(forge, *command)
+    assert code == 0, result
+    assert result["status"] == "reproduced" and result["attempts"] == 1
+    assert result["revision"] == git_out(repo, "rev-parse", "HEAD")
+    assert result["draft"]["proposal"] == command[-1] and result["draft"]["shared"] is False
+    assert result["draft"]["observed"] == "missing-order"
+    assert not (repo / "temporary").exists()
+    assert run(forge, *command, "--status")[1]["draft"] == result["draft"]
+    assert run(forge, *command)[1]["draft"] == result["draft"]
+    assert calls.read_text().splitlines() == ["control", "reported"]
+    assert not any(text in json.dumps(result) for text in ("private-id", "secret", "untrusted", str(calls)))
+    driver.write_text("raise SystemExit(1)")
+    for flag in ((), ("--status",)):
+        code, result = run(forge, *command, *flag)
+        assert code == 1 and "draft" not in result
+    assert calls.read_text().splitlines() == ["control", "reported"]
+
+
+def test_reproduction_stops_after_two_attempts_even_when_driver_changes(forge, tmp_path):
+    repo, driver, calls, command = alert_reproduction(forge, tmp_path)
+    good = driver.read_text(encoding="utf-8")
+    driver.write_text(good.replace("print('ok')", "print('private diagnostics')"), encoding="utf-8")
+    code, failed = run(forge, *command)
+    assert code == 1 and failed["status"] == "control_failed" and failed["remaining"] == 1
+    assert "draft" not in failed and "private diagnostics" not in json.dumps(failed)
+    driver.write_text(good.replace("missing-order", "unrelated failure"), encoding="utf-8")
+    code, failed = run(forge, *command)
+    assert code == 1 and failed["status"] == "unconfirmed" and failed["remaining"] == 0
+    driver.write_text(good, encoding="utf-8")
+    code, stopped = run(forge, *command)
+    assert code == 1 and stopped["status"] == "stopped" and "draft" not in stopped
+    assert "driver_sha256" not in stopped  # No observation of the replacement driver.
+    assert calls.read_text().splitlines() == ["control", "control", "reported"]
+
+
+def test_reproduction_requires_the_same_clean_build_and_intact_receipt(forge, tmp_path):
+    repo, driver, calls, command = alert_reproduction(forge, tmp_path)
+    dirty = repo / "untracked"
+    dirty.touch()
+    assert run(forge, *command)[0] == 1
+    dirty.unlink()
+    assert run(forge, *command, "--timeout", "0")[0] == 1
+    assert run(forge, *command, "--timeout", "3600")[0] == 1
+    assert not calls.exists()
+    code, report = run(forge, *command)
+    assert code == 0, report
+    receipt = repo / ".git" / "nicodeen-reproductions" / (report["fingerprint"] + ".json")
+    original = receipt.read_bytes()
+    assert all(term not in original for term in (b"private-id", b"secret", b"untrusted", b"from source"))
+    receipt.write_text("{}", encoding="utf-8")
+    assert run(forge, *command, "--status")[0] == 1
+    assert run(forge, *command)[0] == 1
+    receipt.write_bytes(original)
+    assert run(forge, *command, "--status")[0] == 0
+    commit(repo)
+    for flag in ((), ("--status",)):
+        code, report = run(forge, *command, *flag)
+        assert code == 1 and "draft" not in report
+    assert calls.read_text().splitlines() == ["control", "reported"]
+
+
+def test_reproduction_refuses_drift_between_cases_and_counts_interrupted_attempt(forge, tmp_path):
+    repo, driver, calls, command = alert_reproduction(forge, tmp_path)
+    good = driver.read_text(encoding="utf-8")
+    dirty = repo / "changed"
+    driver.write_text(good.replace("print('ok')", f"Path({str(dirty)!r}).touch()\n    print('ok')"),
+                      encoding="utf-8")
+    code, report = run(forge, *command)
+    assert code == 1 and "draft" not in report
+    assert calls.read_text().splitlines() == ["control"]
+    dirty.unlink()
+    assert run(forge, *command, "--status")[1]["status"] == "interrupted"
+    driver.write_text(good, encoding="utf-8")
+    code, report = run(forge, *command)
+    assert code == 0 and report["attempts"] == 2 and report["remaining"] == 0
+    save(tmp_path, "events.json", [])
+    assert run(forge, *command, "--status")[0] == 1
+    assert run(forge, *command)[0] == 1
+    assert calls.read_text().splitlines() == ["control", "control", "reported"]
+
+
+def test_reproduction_rejects_setup_errors_and_timeout(forge, tmp_path):
+    repo, driver, calls, command = alert_reproduction(forge, tmp_path)
+    good = driver.read_text(encoding="utf-8")
+    driver.write_text(good.replace("sys.exit(1)", "raise RuntimeError('private diagnostics')"), encoding="utf-8")
+    code, report = run(forge, *command)
+    assert code == 1 and report["status"] == "unconfirmed"
+    assert "draft" not in report and "private diagnostics" not in json.dumps(report)
+    driver.write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
+    code, report = run(forge, *command, "--timeout", "1")
+    assert code == 1 and report["status"] == "timed_out" and report["remaining"] == 0
+    assert "draft" not in report

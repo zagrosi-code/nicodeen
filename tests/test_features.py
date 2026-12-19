@@ -215,3 +215,42 @@ def test_example_runs_both_checks_from_a_disposable_copy(tmp_path):
     assert json.loads(result.stdout) == {
         "journeys": ["missing", "passed", "stale"], "performance": "passed", "shortened": "mismatch",
     }
+
+
+@pytest.mark.parametrize(("cause", "observation"), [
+    ("infrastructure", "The sandbox returned HTTP 503 before login"),
+    ("driver", "The runner cannot open a second tab"),
+    ("product", "The update ran twice after login"),
+    ("unknown", "Login completed but no result appeared"),
+])
+def test_journey_triage_is_evidenced_and_never_turns_a_failure_green(project, capsys, cause, observation):
+    message = {"journey": "schedule", "observed": observation, "cause": cause}
+    script = project[2] / "driver.py"
+    script.write_text(f"print('NICODEEN_OBSERVATION ' + {json.dumps(message)!r})\nraise SystemExit(1)\n")
+    row = case("schedule", argv=[sys.executable, "driver.py", "test_schedule"])
+    declare(project, [row])
+    save(project[2], LOGIN | {"driver": script.name})
+    code, failed = capture(project, capsys, row)
+    assert code == 1 and failed["outcome"] == "failed"
+    result = features(project, capsys, "lookup", "updater")[1]
+    journey = result["journey"]
+    assert journey["status"] == "failed" and journey["cause"] == cause
+    assert journey["observed"] == observation and journey["receipt_digest"]
+    text = "\n".join(project[0].features._text(result))
+    assert cause in text and observation in text
+    with pytest.raises(ValueError, match="schedule .*failed"):
+        project[0].journeys.completion(project[1], project[2], SECTION)
+    script.write_text("pass\n")
+    stale = features(project, capsys, "lookup", "updater")[1]["journey"]
+    assert stale["status"] == "stale" and "cause" not in stale and "observed" not in stale
+
+
+def test_shop_driver_reports_the_observed_result(tmp_path):
+    example = ROOT / "examples/feature-map"
+    result = run_script_raw(example / "driver.py", "open-orders", cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    marker = "NICODEEN_OBSERVATION "
+    assert result.stdout.startswith(marker)
+    assert json.loads(result.stdout[len(marker):]) == {
+        "journey": "open-orders", "observed": "50 open orders, even IDs in ascending order",
+    }

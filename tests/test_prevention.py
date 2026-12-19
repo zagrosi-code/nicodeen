@@ -68,7 +68,7 @@ def capture(forge, repo, *argv):
 
 
 def pair(forge, repo, report):
-    assert confirm(forge, repo, report, "F1", *CHECK)[0] == 0
+    assert confirm(forge, repo, report, "F1", *CHECK, expected=FAIL)[0] == 0
     (repo / "source.py").write_text(FIXED)
     return capture(forge, repo, *CHECK)
 
@@ -107,7 +107,7 @@ def test_only_matching_counterexample_and_later_same_check_can_be_paired(forge, 
     assert packet(forge, repo)[0] == 0
     assert "0 confirmed" in body(repo)
     assert record(forge, repo, report, *CONTROL)[1]["error_code"] == "disputed"
-    assert confirm(forge, repo, report, "F1", *CHECK)[0] == 0
+    assert confirm(forge, repo, report, "F1", *CHECK, expected=FAIL)[0] == 0
     (repo / "source.py").write_text(FIXED)
     capture(forge, repo, sys.executable, "-c", f"print('{PASS}')")
     assert record(forge, repo, report, *CONTROL)[1]["error_code"] == "disputed"
@@ -120,7 +120,7 @@ def test_only_matching_counterexample_and_later_same_check_can_be_paired(forge, 
 def test_distinct_current_controls_in_one_section_keep_both_links(forge, case):
     repo, report = case
     second = (*CHECK, "search")
-    assert confirm(forge, repo, report, "F2", *second)[0] == 0
+    assert confirm(forge, repo, report, "F2", *second, expected=FAIL)[0] == 0
     receipt = pair(forge, repo, report)
     first = record(forge, repo, report, *CONTROL)[1]["incident"]
     capture(forge, repo, *second)
@@ -166,7 +166,7 @@ def test_reruns_withdraw_confirmation_and_cannot_rebind_evidence(forge, case):
     item, = status(forge, repo)["incidents"]
     assert item["state"] == "stale" and "receipt" in item["reason"]
     assert record(forge, repo, report, *CONTROL)[0] == 0
-    assert confirm(forge, repo, report, "F1", *CHECK)[0] == 1
+    assert confirm(forge, repo, report, "F1", *CHECK, expected=FAIL)[0] == 1
     item, = status(forge, repo)["incidents"]
     assert item["state"] == "stale" and "confirmation" in item["reason"]
 
@@ -187,7 +187,7 @@ def test_stale_source_and_changed_report_are_explained(forge, case):
 def test_justified_deferrals_count_one_incident_once_and_name_recurring_debt(forge, case):
     repo, report = case
     for finding in ("F1", "F2"):
-        assert confirm(forge, repo, report, finding, *CHECK)[0] == 0
+        assert confirm(forge, repo, report, finding, *CHECK, expected=FAIL)[0] == 0
     assert record(forge, repo, report, method="deferred", gap="TBD")[0] == 1
     for _ in range(2):
         assert record(forge, repo, report, method="deferred", gap="Waiting for text migration")[0] == 0
@@ -235,6 +235,7 @@ def test_project_import_rule_allows_internal_imports_but_no_debt_swap(forge, tmp
         return path
 
     baseline = scan("baseline.json")
+    assert [row["path"] for row in json.loads(baseline.read_bytes())["diagnostics"]] == ["ui/old.py"]
     old.write_text("\n" + illegal)
     assert ratchet(forge, baseline, scan("moved.json"))[0] == 0
     old.write_text("def other_caller():\n    " + illegal)
@@ -248,7 +249,9 @@ def test_project_import_rule_allows_internal_imports_but_no_debt_swap(forge, tmp
     assert added["why"] and "billing.api" in added["use"]
     assert [item["path"] for item in result["resolved"]] == ["ui/old.py"]
     new.write_text(allowed)
-    assert ratchet(forge, baseline, scan("fixed.json"))[1]["new"] == []
+    fixed = scan("fixed.json")
+    assert json.loads(fixed.read_bytes())["diagnostics"] == []
+    assert ratchet(forge, baseline, fixed)[1]["new"] == []
 
 
 def test_ratchet_rejects_extra_occurrences_and_incomplete_or_mismatched_checks(forge, tmp_path):
@@ -268,7 +271,7 @@ def test_ratchet_rejects_extra_occurrences_and_incomplete_or_mismatched_checks(f
 def test_setup_errors_remain_disputed_even_if_they_echo_the_expected_line(forge, case):
     repo, report = case
     command = (sys.executable, "-c", f"print('{FAIL}'); raise ImportError('missing dependency')")
-    assert confirm(forge, repo, report, "F1", *command)[0] == 1
+    assert confirm(forge, repo, report, "F1", *command, expected=FAIL)[0] == 1
     assert record(forge, repo, report, method="deferred")[1]["error_code"] == "disputed"
     assert status(forge, repo)["incidents"] == []
 
@@ -280,7 +283,7 @@ def test_missing_earlier_and_manual_controls_do_not_support_a_pair(forge, case):
     source.write_text(FIXED)
     receipt = capture(forge, repo, *CHECK)
     source.write_text(broken)
-    assert confirm(forge, repo, report, "F1", *CHECK)[0] == 0
+    assert confirm(forge, repo, report, "F1", *CHECK, expected=FAIL)[0] == 0
     source.write_text(FIXED)
     assert record(forge, repo, report, *CONTROL)[1]["error_code"] == "disputed"
     receipt.unlink()
@@ -295,7 +298,7 @@ def test_same_correction_reported_twice_counts_once_and_stale_receipt_is_visible
     repo, report = case
     second = review(repo, report.read_text(), "other-review.md")
     assert findings(forge, repo, second)[0] == 0
-    assert confirm(forge, repo, second, "F1", *CHECK)[0] == 0
+    assert confirm(forge, repo, second, "F1", *CHECK, expected=FAIL)[0] == 0
     receipt = pair(forge, repo, report)
     for reviewer in (second, report):
         assert record(forge, repo, reviewer, *CONTROL)[0] == 0
@@ -341,7 +344,7 @@ def test_confirmation_from_another_checkout_or_unknown_target_cannot_pair(forge,
     (other / "source.py").write_bytes((repo / "source.py").read_bytes())
     code, result = run(forge, "review-findings", "confirm", "--report", str(report),
                        "--planning-dir", str(repo / PLAN), "--target-dir", str(other),
-                       "--finding", "F1", "--", *CHECK)
+                       "--finding", "F1", "--expect-failure", FAIL, "--", *CHECK)
     assert code == 0, result
     if legacy:
         path = report.with_name(f"{report.stem}.findings.json")
@@ -352,3 +355,12 @@ def test_confirmation_from_another_checkout_or_unknown_target_cannot_pair(forge,
     capture(forge, repo, *CHECK)
     assert record(forge, repo, report, *CONTROL)[1]["error_code"] == "target-mismatch"
     assert status(forge, repo)["incidents"] == []
+
+
+def test_a_second_line_from_the_same_capture_cannot_replace_the_predicted_failure(forge, case):
+    repo, report = case
+    command = (sys.executable, "-c", f"print('another symptom'); raise SystemExit('{FAIL}')")
+    assert confirm(forge, repo, report, "F1", *command, expected=FAIL)[0] == 0
+    code, result = record(forge, repo, report, method="deferred", failure="another symptom")
+    assert code == 1 and result["error_code"] == "disputed"
+    assert record(forge, repo, report, method="deferred")[0] == 0

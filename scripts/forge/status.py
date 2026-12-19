@@ -75,7 +75,7 @@ def _with_debug(payload: dict[str, Any], planning_dir: Path, own_action: bool) -
     if debug is not None:
         payload["debug"] = debug
         # A damaged record refuses every later entry, and fails traceability with a plan, so its remedy leads.
-        if not own_action or debug["state"] in {"investigating", "escalate", "damaged"}:
+        if not own_action or debug.get("probe_required") or debug["state"] in {"investigating", "escalate", "damaged"}:
             payload["next_action"] = debug["next_action"]
             payload.pop("next_command", None)
     return payload

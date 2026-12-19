@@ -16,8 +16,13 @@ from .attestation_records import EvidenceError
 from .review_map import RECORDS, _plural
 
 # A diagnostic echoed by a traceback or a usage message is not an observed product failure.
-SETUP = re.compile(r"(?im)^\s*(?:(?:E\s+)?(?:ModuleNotFoundError|ImportError|SyntaxError|FileNotFoundError):"
-                   r"|usage: |error collecting |command not found\b)")
+SETUP = re.compile(
+    r"(?im)^\s*(?:(?:E\s+)?(?:ModuleNotFoundError|ImportError|SyntaxError|FileNotFoundError):"
+    r"|usage:|error collecting |command not found\b|error: (?:file or directory not found|cannot find module)"
+    r"|(?:\S+:\s+)?no tests (?:ran|found)\b)"
+    r"|can't open file\b|no such file or directory\b|no module named\b|cannot find module\b"
+    r"|(?:command not found|is not recognized as an internal or external command)\b"
+)
 KIND = "nicodeen-review-findings"
 STATUSES = ("supported", "unsupported", "confirmed")
 SEVERITIES = ("critical", "high", "medium", "low")
@@ -330,18 +335,50 @@ def _location_ok(value) -> bool:
 
 
 def _run_ok(run) -> bool:
+    optional_text = ("outcome", "stdout_tail", "stderr_tail", "expect_failure")
     return (isinstance(run, dict) and type(run.get("confirmed")) is bool and verification._argv(run.get("command"))
             and (run.get("exit_code") is None or type(run.get("exit_code")) is int)
-            and all(isinstance(run.get(key), (str, type(None))) for key in ("outcome", "stdout_tail", "stderr_tail")))
+            and all(isinstance(run.get(key), (str, type(None))) for key in optional_text))
 
 
 def setup_error(run: dict) -> bool:
     return any(SETUP.search(run.get(key) or "") for key in ("stdout_tail", "stderr_tail"))
 
 
+def _diagnostic_error(run: dict, expected: str | None) -> str | None:
+    """Only a completed failure with a predeclared product diagnostic earns confirmation credit."""
+    code = run.get("exit_code")
+    if (run.get("outcome") != "failed" or type(code) is not int or code <= 0 or code in verification.NO_VERDICT
+            or run.get("termination_error")):
+        why = verification.NO_VERDICT.get(code, "the check did not finish with its own failure")
+        return f"Exit code {code}: {why}, which confirms nothing."
+    if setup_error(run):
+        return "The check reported a setup error. Verify the command and prerequisites before retrying."
+    if not expected:
+        return "Give --expect-failure with the exact product failure line before running the check."
+    for stream in ("stdout", "stderr"):
+        lines = (run.get(f"{stream}_tail") or "").splitlines()
+        # A tail can begin inside a longer line. That fragment cannot establish an exact match.
+        if run.get(f"{stream}_truncated"):
+            lines = lines[1:]
+        if any(line.strip() == expected for line in lines):
+            return None
+    return "The captured output did not contain the exact --expect-failure line."
+
+
+def _valid_diagnostic(value: str) -> bool:
+    return (MIN_QUOTE <= len(value) <= 500 and value.isprintable() and markdown.substantive(value)
+            and value == value.strip() and verification.REDACTED not in value and verification.redact(value) == value)
+
+
 def confirmed(item: dict) -> bool:
-    """The latest check decides: a later run that confirms nothing withdraws an earlier confirmation."""
-    return bool(item["confirmations"]) and item["confirmations"][-1]["confirmed"]
+    """Recheck the latest capture. Older runs without an expected line remain history only."""
+    if not item["confirmations"]:
+        return False
+    run = item["confirmations"][-1]
+    expected = run.get("expect_failure")
+    return bool(run["confirmed"] and not run.get("reason") and expected and _valid_diagnostic(expected)
+                and _diagnostic_error(run, expected) is None)
 
 
 def _report_ok(value) -> bool:
@@ -367,7 +404,10 @@ def load_record(path: Path) -> dict:
                     and isinstance(item.get("confirmations"), list) and all(map(_run_ok, item["confirmations"]))
                     for item in record["findings"])):
         raise ValueError(f"Malformed findings record: {path}")
-    return record
+    for item in record["findings"]:
+        if item["status"] == "confirmed" and not confirmed(item):
+            item["status"] = "unsupported" if item["reasons"] else "supported"
+    return _summarize(record)
 
 
 def _paths(args) -> tuple[Path, Path, Path, Path]:
@@ -520,7 +560,7 @@ def check(args) -> int:
     unsupported = [{"id": item["id"], "reasons": item["reasons"], "summary": item["summary"]}
                    for item in findings if item["status"] == "unsupported"]
     hint = {"next_action": "Rule each unsupported finding disputed as unsupported. Fix one only after review-findings "
-                           "confirm runs a check that fails on its own."} if unsupported else {}
+                           "confirm matches --expect-failure in a failing check."} if unsupported else {}
     if unread:
         hint["unread_items"] = (f"Not read as findings: {_plural(unread, 'item')} numbered after Reviewed or "
                                 "Limits, or bulleted with a location. Number each finding above Reviewed and Limits.")
@@ -546,12 +586,16 @@ def tail_lines(result: dict) -> list[str]:
 
 
 def confirm(args) -> int:
-    """review-findings confirm: run one fresh check; only its own nonzero exit or a timeout confirms the finding."""
+    """review-findings confirm: match a predeclared diagnostic in one fresh failing check."""
     from . import team_workflow
 
     allowance = None
     try:
         planning, target, report, path = _paths(args)
+        expected = args.expect_failure
+        if expected is not None and not _valid_diagnostic(expected):
+            raise EvidenceError("invalid-diagnostic", "Give one specific, secret-free --expect-failure line "
+                                                      "of 8 to 500 characters without surrounding spaces.")
         argv = args.command_argv[1:]
         if args.command_argv[:1] != ["--"] or not argv or not all(argv):
             raise EvidenceError("missing-command", "Give the check to run after --, as explicit arguments.")
@@ -587,16 +631,11 @@ def confirm(args) -> int:
             if reason is None and result["outcome"] == "timed_out" and timeout < args.timeout:
                 reason = (f"The verification allowance stopped the check after {timeout:g} s, before its --timeout; "
                           "that timeout confirms nothing.")
-            if reason is None and (result["exit_code"] in verification.NO_VERDICT
-                                   or verification._failure_error({**result, "version": 1}) is not None):
-                why = verification.NO_VERDICT.get(result["exit_code"], f"the run {result['outcome'].replace('_', ' ')}")
-                reason = (f"Exit code {result['exit_code']}: {why}, which confirms nothing. Only the check's own "
-                          "nonzero exit code or its timeout confirms a finding.")
-            if reason is None and setup_error(result):
-                reason = "The check reported a setup error. Verify the command and prerequisites before retrying."
-            run = {**{key: result.get(key) for key in ("command", "exit_code", "outcome", "started_at", "finished_at",
-                                                       "seconds", "stdout_tail", "stderr_tail")},
-                   "target_digest": mutable_inputs.digest(str(target)),
+            if reason is None:
+                reason = _diagnostic_error(result, expected) or verification._failure_error({**result, "version": 1})
+            run = {**verification._capture_summary(result), "command": result["command"], "outcome": result["outcome"],
+                   "started_at": result.get("started_at"), "finished_at": result.get("finished_at"),
+                   "target_digest": mutable_inputs.digest(str(target)), "expect_failure": expected,
                    "timeout": timeout, "confirmed": reason is None, "reason": reason}
             # A check takes only the record's lock, so it may have saved the record during the run: save to that one,
             # and only while it still holds the finding the run was for, of the report the run started from.
@@ -623,7 +662,8 @@ def confirm(args) -> int:
         advice = (f"This run confirms nothing, so {name} stays unsupported and out of the fix loop: run a check that "
                   "fails because of what it names, or rule it disputed as unsupported.")
     payload = {"success": reason is None, "record_path": str(path), "finding": name, "status": status,
-               **_run_fields(result), "fix_loop": record["fix_loop"], **allowance.report(), "next_action": advice}
+               **_run_fields(result), "expect_failure": expected, "fix_loop": record["fix_loop"],
+               **allowance.report(), "next_action": advice}
     if reason is not None:
         payload.update(error_code="not-confirmed", error=reason)
     return output.print_json(payload, 0 if reason is None else 1)

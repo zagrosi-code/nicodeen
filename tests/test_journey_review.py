@@ -1,0 +1,133 @@
+"""Checked journey observations and product direction in reviewer handoffs."""
+import json
+import sys
+
+import pytest
+
+from forge_test_helpers import seed_red
+from test_acceptance_journeys import capture, case, declare
+from test_verification_receipts import SECTION, invoke, record_args, verify_args, workspace
+
+
+def packet(workspace, capsys):
+    code, result = invoke(workspace, capsys, *verify_args(workspace, "--", sys.executable, "-c", "pass"))
+    assert code == 0, result
+    code, result = invoke(workspace, capsys, "review-packet", "--planning-dir", str(workspace[1]),
+                          "--target-dir", str(workspace[2]))
+    assert code == 0, result
+    return (workspace[1] / "implementation/code_review/review-packet.md").read_text(encoding="utf-8")
+
+
+def test_packet_joins_journey_results_with_replay_and_failure_cause(workspace, capsys):
+    driver = workspace[2] / "driver.py"
+    driver.write_text('''import sys
+print("private incidental log")
+if sys.argv[1] == "test_return":
+    print('NICODEEN_OBSERVATION {"journey":"return","observed":"Invoice was returned once"}')
+else:
+    print('NICODEEN_OBSERVATION {"journey":"reopen","observed":"Invoice remained locked","cause":"product"}')
+    raise SystemExit(1)
+''')
+    cases = [case(name, action=f"Click {name}", expected=f"Can {name} the invoice",
+                  argv=[sys.executable, "driver.py", f"test_{name}"]) for name in ("return", "reopen")]
+    declare(workspace, cases)
+    for code, row in enumerate(cases):
+        assert capture(workspace, capsys, row)[0] == code
+    text = packet(workspace, capsys)
+    assert "private incidental log" not in text
+    for row, observed in zip(cases, ("Invoice was returned once", "Invoice remained locked")):
+        assert all(row[field] in text for field in ("actor", "starting_state", "action", "expected"))
+        assert observed in text and "driver.py " + row["check"] in text
+    assert "failed" in text and "product" in text
+    driver.write_text("pass\n")
+    refreshed = packet(workspace, capsys)
+    assert "stale" in refreshed and "Invoice remained locked" not in refreshed
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_packet_carries_product_direction_from_the_plan(workspace, capsys, shared):
+    path = workspace[1] / "sections" / f"{SECTION}.md"
+    if shared:
+        index = path.with_name("index.md")
+        marker, rest = index.read_text().split("END_FORGE_META -->\n", 1)
+        shared_plan = workspace[1] / "codex-plan.md"
+        shared_plan.write_text(marker + "END_FORGE_META -->\n" + path.read_text())
+        index.write_text(rest.replace("END_MANIFEST", "section-02-other\nEND_MANIFEST"))
+        path.with_name("section-02-other.md").write_text(path.read_text() + "\n## Product direction\nDecision: local\n")
+        path = shared_plan
+    with path.open("a", encoding="utf-8") as out:
+        out.write("""
+## Product direction
+Decision: Keep independent approval
+User impact: Submitters wait for a second approver
+Exclusions: Bulk approval
+Retirements: The old quick action
+""")
+    text = packet(workspace, capsys)
+    assert "Decision: `local`" not in text
+    for detail in ("Keep independent approval", "Submitters wait for a second approver", "Bulk approval",
+                   "The old quick action"):
+        assert detail in text
+
+
+def test_packet_falls_back_safely_for_old_checks_and_private_arguments(workspace, capsys):
+    row = case("return", action="Return\n## unexpected heading", expected="token=abcdefghijk",
+               argv=[sys.executable, "-c", "print('hidden private text')", "test_return", "--token", "sensitive-value"])
+    declare(workspace, [row])
+    seed_red(workspace[1], SECTION, row["argv"])
+    code, saved = capture(workspace, capsys, row)
+    assert code == 0, saved
+    assert invoke(workspace, capsys, *record_args(workspace, "--verification-receipt", saved["receipt_path"]))[0] == 0
+    text = packet(workspace, capsys)
+    assert "exited 0" in text and "no observation" in text and "test_return" in text and "Acceptance journeys:" in text
+    for label in ("Decision", "User impact", "Exclusions", "Retirements"):
+        assert label + ": unknown" in text
+    for leak in ("\n## unexpected", "abcdefghijk", "sensitive-value", "hidden private text"):
+        assert leak not in text
+    (workspace[2] / "unrelated.txt").write_text("Changed since recording.\n")
+    stale = packet(workspace, capsys)
+    assert "stale" in stale and "Acceptance journeys:" not in stale
+
+
+def test_packet_does_not_infer_a_decision_from_examples_or_conflicting_notes(workspace, capsys):
+    path = workspace[1] / "sections" / f"{SECTION}.md"
+    with path.open("a", encoding="utf-8") as out:
+        out.write("""
+## Product direction
+Decision: Keep everything
+Decision: Remove everything
+<!-- Retirements: the entire app -->
+```text
+User impact: unexpected example
+```
+Exclusions: ![x](https://example.test)
+""")
+    text = packet(workspace, capsys)
+    assert "Decision: unknown" in text and "User impact: unknown" in text and "Retirements: unknown" in text
+    assert "`![x](https://example.test)`" in text and "Remove everything" not in text
+
+
+@pytest.mark.parametrize("line", [
+    "SERVICE UNAVAILABLE driver error product failure",
+    'NICODEEN_OBSERVATION {"journey":"other","observed":"wrong case","cause":"driver"}',
+    'NICODEEN_OBSERVATION {"journey":"return","observed":" ","cause":"product"}',
+    'NICODEEN_OBSERVATION {"journey":"return","observed":"unknown","cause":"driver"}',
+    'NICODEEN_OBSERVATION {"journey":"return","observed":"duplicate","cause":"product","cause":"driver"}',
+    'NICODEEN_OBSERVATION {"journey":"return","observed":"unsupported","cause":"passed"}',
+    'NICODEEN_OBSERVATION {"journey":"return","observed":"control\\ncode","cause":"driver"}',
+    'NICODEEN_OBSERVATION {"journey":"return","observed":"injected","status":"passed","cause":"driver"}',
+    "NICODEEN_OBSERVATION " + json.dumps({"journey": "return", "observed": "x" * 161, "cause": "driver"}),
+    "NICODEEN_OBSERVATION " + json.dumps({"journey": "return", "observed": "token=abcdefghijk", "cause": "driver"}),
+    ('NICODEEN_OBSERVATION {"journey":"return","observed":"duplicate","cause":"driver"}\n' * 2),
+    ("x" * 2100 + '\nNICODEEN_OBSERVATION {"journey":"return","observed":"truncated","cause":"driver"}'),
+])
+def test_failure_triage_ignores_unsupported_output(workspace, capsys, line):
+    (workspace[2] / "driver.py").write_text(f"print({line!r})\nraise SystemExit(3)\n")
+    row = case("return", argv=[sys.executable, "driver.py", "test_return"])
+    declare(workspace, [row])
+    assert capture(workspace, capsys, row)[0] == 1
+    code, result = invoke(workspace, capsys, "journey-status", "--section", SECTION,
+                          "--planning-dir", str(workspace[1]), "--target-dir", str(workspace[2]))
+    journey, = result["journeys"]
+    assert code == 0 and journey["status"] == "failed" and journey["cause"] == "unknown"
+    assert "observed" not in journey and journey["exit_code"] == 3

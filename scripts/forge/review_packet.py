@@ -14,8 +14,9 @@ import shutil
 import subprocess
 import tempfile
 
-from . import (actions, attestation, attestation_records, exhibits, integrity, mutable_inputs, output, prevention,
-               provenance, review_findings, review_map, state, state_first, storage, usage, verification)
+from . import (actions, artifacts, attestation, attestation_records, exhibits, integrity, journeys, markdown,
+               mutable_inputs, output, prevention, provenance, review_findings, review_map, state, state_first,
+               storage, usage, verification)
 from .attestation_records import EvidenceError
 from .ownership import extract_section_owned_paths
 from .review_map import _cell, _code, _place, _plural, _why
@@ -24,6 +25,7 @@ NAME = "review-packet.md"
 HOTSPOTS = 5
 RULINGS = 600
 SUMMARY = 160
+DIRECTION = ("Decision", "User impact", "Exclusions", "Retirements")
 SPOT_FIELDS = ("path", "start", "end", "status", "tags", "complexity", "lines", "score")
 MAP_STATES = {"missing": "not built", "stale": "stale", "malformed": "malformed"}
 COPIES = "exhibits"  # the bundle's folder of exhibit copies
@@ -189,6 +191,39 @@ def _built_for(target: Path) -> str:
         return f"{_code(_folder_name(target))}, whose commit Git could not read"
 
 
+def _direction(planning: Path) -> dict[str, str]:
+    """Only single, explicit lines in the canonical plan. Examples and conflicting entries cannot set direction."""
+    plan = artifacts.implementation_plan_path(planning)
+    if plan is None:
+        return {}
+    visible, _ = markdown.markdown_visible_lines(storage.read_text(plan))
+    bodies = [body for heading, body in markdown.markdown_h2_sections("\n".join(visible))
+              if heading.casefold() == "product direction"]
+    if len(bodies) != 1:
+        return {}
+    values = {}
+    for line in bodies[0].splitlines():
+        label, _, value = line.partition(":")
+        key = label.strip().casefold()
+        values[key] = value.strip() if key not in values else ""
+    return {label: value for label in DIRECTION if (value := values.get(label.casefold()))
+            and value.casefold() not in {"unknown", "pending", "tbd", "todo"}}
+
+
+def _cases(planning: Path, target: Path, names: list[str]) -> list[dict]:
+    """Show even a failed, pending or missing journey, before its section can be recorded."""
+    snapshot = None
+    rows = []
+    for name in names:
+        cases = journeys.declarations(storage.read_text(planning / "sections" / f"{name}.md"))
+        if cases:
+            if snapshot is None:
+                snapshot = mutable_inputs.verification_snapshot(planning, target)
+            for row in journeys.observed(planning, target, name, cases, integration_snapshot=snapshot):
+                rows.append({"section": name, **row})
+    return rows
+
+
 def gather(planning: Path, target: Path) -> dict:
     """Everything the packet shows, read from saved records; EvidenceError when there is nothing current to show."""
     if state_first.active(planning):
@@ -202,6 +237,7 @@ def gather(planning: Path, target: Path) -> dict:
     saved_map, map_state = _map(planning, target)
     found = _findings(planning)
     return {"planning": _plan_name(planning, target), "target": target, "collected": collected,
+            "direction": _direction(planning), "cases": _cases(planning, target, names),
             "built_for": None if planning.is_relative_to(target) else _built_for(target),
             "current": state.completed_sections(planning, target_dir=target), "map": saved_map,
             "map_state": map_state, "files": _section_files(planning, target, names), "findings": found,
@@ -211,11 +247,14 @@ def gather(planning: Path, target: Path) -> dict:
             "exhibits": [(item, *_exhibit_file(item)) for item in exhibits.load(planning)]}
 
 
-def _run(run: dict | None, target: Path) -> str:
+def _run(run: dict | None, data: dict) -> str:
     if run is None:
         return "none"
     if run["kind"] == "captured":
-        return f"{_command(run['command'], target)} exited {run['exit_code']}"
+        # A journey may double as a section's passing run. Don't expose a withheld replay elsewhere.
+        case = next((row for row in data.get("cases", []) if row["argv"] == run["command"]), None)
+        shown = _replay(case, data["target"]) if case else _command(run["command"], data["target"])
+        return f"{shown} exited {run['exit_code']}"
     return f"{run['kind']} evidence ({run['outcome']})"
 
 
@@ -277,14 +316,10 @@ def _command(argv: list[str], target: Path) -> str:
 
 
 def _confirmed_by(item: dict, target: Path) -> str:
-    """The run that confirmed a finding and the last line it printed, so a failure for another reason shows."""
-    if not item["confirmations"]:
-        return "confirmed"
+    """Show the matched diagnostic, even when the check printed a summary afterwards."""
     run = item["confirmations"][-1]
-    ended = "timed out" if run.get("outcome") == "timed_out" else f"exited {run['exit_code']}"
-    printed = review_findings.tail_lines(run)
-    return (f"confirmed by {_command(run['command'], target)}, which {ended}"
-            + (f" after printing {_summary(printed[-1], target)}" if printed else ""))
+    return (f"confirmed by {_command(run['command'], target)}, which exited {run['exit_code']} "
+            f"after printing {_summary(run['expect_failure'], target)}")
 
 
 def _location(item: dict, links: dict[str, str] | None) -> str:
@@ -388,12 +423,15 @@ def _verified(data: dict) -> list[str]:
     passing = sum(entry["green"]["kind"] == "captured" and entry["green"]["outcome"] == "passed"
                   for entry in entries.values())
     red = sum(any(run["kind"] == "captured" for run in _verdicts(entry["red"])) for entry in entries.values())
-    lines = ([f"- Integration: {_run(integration, data['target'])} on sources `{integration['source_digest'][:12]}`."]
+    lines = ([f"- Integration: {_run(integration, data)} on sources `{integration['source_digest'][:12]}`."]
              if integration["kind"] == "captured" else [])
     lines += [f"- Sections passing on a captured run: {passing} of {len(names)}.",
               f"- Sections with a captured failing run before passing: {red} of {len(names)}."]
-    if journeys := sorted(f"{name}: {journey}" for name, entry in entries.items() for journey in entry["journeys"]):
-        lines.append(f"- Acceptance journeys: {', '.join(map(_code, journeys))}.")
+    recorded = {(name, case) for name, entry in entries.items() for case in entry["journeys"]}
+    verified = sorted(f"{case['section']}: {case['id']}" for case in data.get("cases", [])
+                      if case["status"] == "passed" and (case["section"], case["id"]) in recorded)
+    if verified:
+        lines.append(f"- Acceptance journeys: {', '.join(map(_code, verified))}.")
     if saved := data["map"]:
         summary, mutation, coverage = saved["summary"], saved["mutation"], saved["coverage"]["source"]
         lines.append(f"- Review map: {summary['proven']} of {_plural(summary['measured'], 'changed line')} proven "
@@ -436,7 +474,7 @@ def _requirements(data: dict) -> list[str]:
         entries = {name: collected["sections"][name] for name in covering}
         rows.append("| " + " | ".join(_cell(cell) for cell in (
             requirement, ", ".join(covering), ", ".join(shown) or "none",
-            _each(entries, lambda entry: _run(entry["green"], data["target"])),
+            _each(entries, lambda entry: _run(entry["green"], data)),
             _each(entries, lambda entry: _reds(entry["red"], _waiver(entry, data["target"]))),
             _each(entries, lambda entry: _reds(entry["late_red"])),
             _each(entries, lambda entry: ", ".join(map(_code, entry["journeys"])) or "none"))) + " |")
@@ -457,6 +495,41 @@ def _exhibit_rows(data: dict, integration_digest: str | None, links: dict[str, s
             f"{item['id']} {_code(item['name'])}", item["kind"], ", ".join(item["requirements"]),
             _at(item["commit"], item["dirty"]),
             f"`{item['sha256'][:12]}`", sources, "scanned" if item["scanned"] else "not scanned", place)) + " |")
+    return rows
+
+
+def _product(data: dict) -> str:
+    fields, target = data.get("direction", {}), data["target"]
+    lines = [f"{label}: " + (_summary(fields[label], target) if label in fields else "unknown")
+             for label in DIRECTION]
+    return "**Product direction** · " + " · ".join(lines)
+
+
+def _replay(case: dict, target: Path) -> str:
+    """Show a short check directly. Keep inline programs, credentials and long commands in the plan."""
+    argv = case["argv"]
+    if (len(shlex.join(argv)) <= SUMMARY
+            and all(re.fullmatch(r"[\w./:-]+", arg) and arg not in {"-c", "-e", "--eval", "--command"}
+                    and not verification._secret_name(arg) for arg in argv[1:])):
+        return _command(argv, target)
+    return (f"{_summary(case['check'], target)} using the declared argv for {_code(case['id'])} "
+            f"in {_code('sections/' + case['section'] + '.md')}")
+
+
+def _journey_rows(data: dict) -> list[str]:
+    target = data["target"]
+    rows = ["The driver reports observations and causes. Check the declared command before replaying it.", ""]
+    for case in data["cases"]:
+        identity = _code(f"{case['section']}: {case['id']}")
+        status = case["status"]
+        if "exit_code" in case:
+            status += f", exited {case['exit_code']}"
+        observed = _summary(case["observed"], target) if "observed" in case else "no observation"
+        cause = f" · Reported cause: {case['cause']}" if "cause" in case else ""
+        rows.extend([f"- {identity} ({case['requirement']}, {status}) · Actor: {_summary(case['actor'], target)}",
+                     f"  - Start: {_summary(case['starting_state'], target)} · Action: {_summary(case['action'], target)}",
+                     f"  - Expected: {_summary(case['expected'], target)} · Observed: {observed}{cause}",
+                     f"  - Replay: {_replay(case, target)}"])
     return rows
 
 
@@ -509,13 +582,15 @@ def render(data: dict, links: dict[str, str] | None = None) -> str:
     head = (f"Plan {_code(data['planning'])}{built_for}: "
             f"{_plural(len(collected['plan']['requirements']), 'requirement')}, "
             f"{_plural(len(collected['plan']['sections']), 'section')} ({recorded} recorded). Integration "
-            f"{_run(integration, data['target'])}" + (f" on sources `{digest[:12]}`" if digest else "")
+            f"{_run(integration, data)}" + (f" on sources `{digest[:12]}`" if digest else "")
             + ". Review map: "
             + (f"{summary['score']}% proven ({summary['proven']} proven, {summary['weak']} weak, "
                f"{_plural(summary['unproven'], 'unproven line')})." if summary and summary["measured"]
                else "no measured lines." if summary else f"{MAP_STATES[data['map_state']]}."))
-    out = ["# Review packet", "", head, "", "## Needs human eyes", "", *_needs_eyes(data, links), "",
+    out = ["# Review packet", "", head, "", _product(data), "", "## Needs human eyes", "", *_needs_eyes(data, links), "",
            "## Machines verified", "", *_verified(data), "", "## Requirements", "", *_requirements(data), ""]
+    if data.get("cases"):
+        out.extend(["## Journey replay", "", *_journey_rows(data), ""])
     if data.get("prevention"):
         out.extend(["## Prevention (non-verifying)", "", *_prevention(data), ""])
     if data.get("properties"):

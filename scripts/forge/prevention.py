@@ -130,11 +130,9 @@ def _confirmation(planning: Path, note: dict) -> tuple[dict, dict]:
     red = finding["confirmations"][-1]
     if red.get("outcome") == "passed":
         raise EvidenceError("survived", "The latest confirmation passed. The counterexample survived this check.")
-    lines = _lines(red)
-    if (finding["status"] != "confirmed" or not review_findings.confirmed(finding) or red.get("reason")
-            or red.get("outcome") != "failed" or type(red.get("exit_code")) is not int or red["exit_code"] <= 0
-            or red["exit_code"] in verification.NO_VERDICT or note["expect_failure"] not in lines
-            or review_findings.setup_error(red) or moment(red.get("started_at")) > moment(red.get("finished_at"))):
+    if (finding["status"] != "confirmed" or not review_findings.confirmed(finding)
+            or red.get("expect_failure") != note["expect_failure"]
+            or moment(red.get("started_at")) > moment(red.get("finished_at"))):
         raise EvidenceError("disputed", "The latest confirmation does not show the expected failure independently "
                                         "of setup errors. Check the downstream input and output.")
     # The same defect reported twice, even under another number, is one incident.

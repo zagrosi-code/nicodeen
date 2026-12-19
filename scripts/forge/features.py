@@ -155,7 +155,10 @@ def _text(report: dict) -> list[str]:
         if case := report.get("journey"):
             lines += [f"{row['plan']}/{row['section']} · {case['id']} ({case['status']})",
                       f"{case['actor']} · {case['starting_state']}", case["action"], f"Expected: {case['expected']}",
-                      f"Declared argv: {json.dumps(case['argv'])}"]
+                      f"Observed: {case.get('observed', 'unknown')}"]
+            if cause := case.get("cause"):
+                lines.append(f"Failure cause: {cause}")
+            lines.append(f"Declared argv: {json.dumps(case['argv'])}")
             if missing := case.get("uncovered_sources"):
                 lines.append(f"Include {', '.join(missing)} in source control or section ownership and rerun the check.")
     if "error" in report:

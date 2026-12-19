@@ -1,15 +1,13 @@
-"""Local observations and drafts. These commands confer no publication or execution rights."""
+"""Local observations, opt-in reproduction and unpublished drafts."""
 
 from __future__ import annotations
 
 from collections import Counter
-from hashlib import sha256
 import json
 from pathlib import Path
-import re
 from statistics import median
 
-from . import output, provenance, storage
+from . import output, storage
 
 
 def add_commands(sub, invoke_command):
@@ -21,6 +19,7 @@ def add_commands(sub, invoke_command):
         ("score", "Summarise reported change outcomes with denominators."),
         ("preview", "Draft a feature handoff without posting it."),
         ("intake", "Deduplicate local issue, alert and release events into bounded drafts."),
+        ("reproduce", "Run a trusted local driver on disposable copies of one reviewed event's build."),
     ):
         parser = actions.add_parser(action, help=help_text)
         if action in {"design", "compare"}:
@@ -31,10 +30,18 @@ def add_commands(sub, invoke_command):
             parser.add_argument("--changes", required=True, help="Change observations as a JSON array.")
         else:
             parser.add_argument("--target-dir", default=".")
-            if action == "intake":
+            if action in {"intake", "reproduce"}:
                 parser.add_argument("--events", required=True, help="Local JSON array with kind, key and revision.")
+            if action == "intake":
                 parser.add_argument("--handled", help="JSON array of previously handled fingerprints.")
                 parser.add_argument("--limit", type=int, default=3, help="Maximum number of drafts (1–25).")
+            elif action == "reproduce":
+                parser.add_argument("--fingerprint", required=True, help="One fingerprint returned by intake.")
+                parser.add_argument("--driver", required=True, help="Reviewed Python file for control and reported cases.")
+                parser.add_argument("--expect", required=True, help="Public failure label expected on stdout.")
+                parser.add_argument("--proposal", required=True, help="Public proposed change for a confirmed failure.")
+                parser.add_argument("--timeout", type=int, default=30, help="Seconds per case (1–60).")
+                parser.add_argument("--status", action="store_true", help="Recheck the receipt without running code.")
             else:
                 parser.add_argument("--feature", required=True)
                 parser.add_argument("--request", required=True, help="Public issue or local request reference.")
@@ -122,47 +129,6 @@ def packet(path: Path, target: Path) -> str:
     return "\n".join(lines)
 
 
-def _intake(args) -> dict:
-    if not 1 <= args.limit <= 25:
-        raise ValueError("Choose a draft limit between 1 and 25.")
-    root = provenance.repo_root(Path(args.target_dir).resolve(strict=True))
-    head = provenance.git(root, "rev-parse", "--verify", "HEAD").strip()
-    if provenance.git(root, "status", "--porcelain", "--untracked-files=normal"):
-        raise ValueError("Use a clean checkout of the affected build to draft a reproduction.")
-    events = _read(args.events)
-    handled = _read(args.handled) if args.handled else []
-    if not isinstance(handled, list) or not all(
-            isinstance(item, str) and re.fullmatch("[a-f0-9]{64}", item) for item in handled):
-        raise ValueError("Supply a JSON array of handled fingerprints.")
-    if not isinstance(events, list):
-        raise ValueError("Supply an event array.")
-    seen = set(handled)
-    drafts = []
-    duplicates = stale = deferred = 0
-    for index, row in enumerate(events, start=1):
-        if not isinstance(row, dict) or row.get("kind") not in ("issue", "alert", "release"):
-            raise ValueError("Expected an issue, alert or release.")
-        kind, key, revision = row["kind"], row.get("key"), row.get("revision")
-        if not _short(key) or not isinstance(revision, str) or not re.fullmatch("[a-f0-9]{40}([a-f0-9]{24})?", revision):
-            raise ValueError("Provide a stable event key and full Git revision.")
-        # The body, arbitrary commands and delivery permissions never leave the input.
-        identity = json.dumps([kind, key.strip(), revision]).encode()
-        fingerprint = sha256(identity).hexdigest()
-        if fingerprint in seen:
-            duplicates += 1
-            continue
-        seen.add(fingerprint)
-        if revision != head:
-            stale += 1
-        elif len(drafts) >= args.limit:
-            deferred += 1
-        else:
-            drafts.append({"row": index, "kind": kind, "fingerprint": fingerprint, "revision": revision,
-                           "workflow": "usertest" if kind == "release" else "debug"})
-    return {"drafts": drafts, "duplicates": duplicates, "stale": stale, "deferred": deferred,
-            "next": "Review each source and its scope. Reproduce only in isolation. No work started."}
-
-
 def _preview(args) -> dict:
     from . import features
 
@@ -186,8 +152,10 @@ def run(args) -> int:
     try:
         if args.action == "score":
             data = score(_read(args.changes))
-        elif args.action == "intake":
-            data = _intake(args)
+        elif args.action in {"intake", "reproduce"}:
+            from . import event_intake
+
+            data = event_intake.run(args)
         elif args.action == "preview":
             data = _preview(args)
         else:
@@ -197,6 +165,7 @@ def run(args) -> int:
             data = experiments.design(spec) if args.action == "design" else experiments.compare(spec, _read(args.runs))
     except (OSError, ValueError, RecursionError, RuntimeError) as exc:
         return output.print_json({"success": False, "error": str(exc)}, 1)
-    success = args.action != "compare" or data["status"] == "improved"
+    expected = {"compare": "improved", "reproduce": "reproduced"}.get(args.action)
+    success = expected is None or data["status"] == expected
     return output.print_json({"success": success, **data}, 0 if success else 1,
                              text=lambda report: json.dumps(report, indent=2).splitlines())

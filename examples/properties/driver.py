@@ -23,6 +23,7 @@ def observe(history):
         TemporaryDirectory() as home,
         patch.dict(os.environ, HOME=home),
         patch.object(update, "datetime") as clock,
+        patch.object(update, "update_json", wraps=update.update_json) as persist,
         patch.object(update.shutil, "which", side_effect=lambda name: name),
         patch.object(update, "latest_release", return_value=release) as lookup,
         patch.object(update, "update_codex", return_value=success) as codex,
@@ -45,11 +46,13 @@ def observe(history):
                 yield "wrong_exit"
             elif any(call.call_count != attempts for call in (lookup, codex, claude)):
                 yield "wrong_calls"
+            elif [write.args[0] for write in persist.call_args_list] != ([path] if outcome == "checked" else []):
+                yield "wrong_writes"
             elif saved != last:
                 yield "wrong_stamp"
             else:
                 yield outcome
-            for call in (lookup, codex, claude):
+            for call in (lookup, codex, claude, persist):
                 call.reset_mock()
 
 

@@ -212,6 +212,14 @@ def test_bundled_scheduler_and_project_checker(tmp_path):
         replay = ("replay", *save(repo, candidate), "--", sys.executable, "examples/properties/driver.py")
         assert run(repo, *replay)["status"] == "not_reproduced"
         source = repo / "scripts/forge/stable_update/update.py"
+        clean = source.read_text()
+        stamp = "    update_json(state, lambda data: data.update(stamp))"
+        assert clean.count(stamp) == 1
+        source.write_text(clean.replace(stamp, stamp + "\n" + stamp))
+        duplicate = run(repo, *explore)
+        assert duplicate["status"] == "counterexample", duplicate
+        assert duplicate["trace"]["observed"] == ["wrong_writes"]
+        source.write_text(clean)
         original = 'previous.get("last_success_date") == now.date().isoformat()'
         bug = 'previous.get("last_success_date", "")[-2:] == now.strftime("%d")'
         source.write_text(source.read_text().replace(original, bug))
@@ -261,3 +269,36 @@ def test_direct_adapters_need_a_named_property_version_and_complete_output(app, 
         config.write_text("INVARIANT single_delivery\n")
     chart.write_text(json.dumps({**CHART, "formal": formal, "property": "other"}))
     assert run(app, *command)["status"] == "error"
+
+
+def test_resume_after_interruption_and_drift(tmp_path):
+    repo = tmp_path / "resume"
+    repo.mkdir()
+    git_out(repo, "init", "-q")
+    for directory in ("examples/properties", "scripts"):
+        shutil.copytree(ROOT / directory, repo / directory, ignore=shutil.ignore_patterns("__pycache__"))
+    commit(repo)
+    driver = ("--", sys.executable, "examples/properties/resume.py")
+    explore = ("explore", "--spec", "examples/properties/resume.json", "--seed", "7", "--depth", "3",
+               "--timeout", "90", *driver)
+    result = run(repo, *explore)
+    assert result["status"] == "passed" and result["histories"] == 6, result
+    chart = repo / "examples/properties/resume.json"
+    chart.write_text(chart.read_text().replace('"revalidate"', '"review"'))
+    failure = run(repo, *explore)
+    assert failure["status"] == "counterexample", failure
+    assert failure["trace"]["history"] == ["interrupt", "edit", "resume"]
+    assert run(repo, "replay", *save(repo, failure), *driver)["status"] == "counterexample"
+
+
+@pytest.mark.parametrize("tool", ["lean", "tlc"])
+def test_scoped_delivery_models(app, tool):
+    directory = ROOT / "examples/properties"
+    spec = json.loads((directory / f"{tool}.json").read_bytes())
+    formal = spec["formal"]
+    assert formal["tool"] == tool and formal["code"] == "delivery.py"
+    assert (directory / formal["model"]).is_file()
+    shutil.copy(directory / "delivery.py", app)
+    (app / "chart.json").write_text(json.dumps(spec))
+    shutil.copy(directory / formal["model"], app)
+    assert run(app, *EXPLORE, *DRIVE)["status"] == "passed"

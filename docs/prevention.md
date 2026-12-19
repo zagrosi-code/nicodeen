@@ -30,10 +30,12 @@ P=planning/feature
 R="$P/implementation/code_review/whole-change-review.md"
 helper review-findings check --planning-dir "$P" --report "$R"
 helper review-findings confirm --planning-dir "$P" --target-dir . \
-  --report "$R" --finding F1 -- python3 tests/probe_labels.py
+  --report "$R" --finding F1 --expect-failure 'internal spaces were collapsed' \
+  -- python3 tests/probe_labels.py
 ```
 
-Check that the failure matches the reported input and consequence. After
+Choose the exact expected product error before running the probe. Use the same
+line when recording prevention. Check the reported input and consequence. After
 fixing the formatter and keeping the regression, capture the rerun.
 
 ```sh

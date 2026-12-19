@@ -30,12 +30,12 @@ lock, as a capture does for its whole run, and reads each findings record under 
 as a check holds it; when either stays held past 60 seconds it refuses `plan-busy`, so build it once
 any capture or check running in the background ends.
 
-The packet has five parts:
+The packet opens with product direction, then shows the available evidence.
 
 - **Needs human eyes**, most doubtful first: the unproven, then weak, lines of the review map's top
   five hotspots, and a note when the map measured no coverage; a review map that is not built, stale
   or malformed; findings that are unsupported, or confirmed (with the check that confirmed them and
-  the last line it printed), reviews that changed since their check, saved reviews with no findings
+  the expected failure line it printed), reviews that changed since their check, saved reviews with no findings
   record, or else a note when no review was checked; an integrity scan that did not run or failed,
   and its flags with their justification; runs that passed on manual evidence; sections not
   recorded, whose record no longer holds, that waive their red run (with the kind and reason, taken
@@ -54,6 +54,8 @@ The packet has five parts:
 - **Requirements**: one row per requirement with its sections, the files each section recorded (or
   else declared) with proven, weak and unproven line counts once a map is built, the passing run,
   failing runs before it (after `waived (KIND)` for a waiver) and after it, and journeys.
+- **Journey replay** gives the actor, starting state, action, expected result,
+  current observation, status and smallest check for each declared case.
 - **Runtime exhibits (non-verifying)**, when any are recorded, with whether each was scanned for
   secrets and where its file is.
 - **Evidence links**, as paths in the repository: the review map; the attestation statement's path
@@ -155,21 +157,25 @@ Only findings in `fix_loop` are verified and fixed. Rule an unsupported finding 
 unsupported and never fix it, unless one fresh check confirms it:
 
 ```bash
-python3 "{plugin_root}/scripts/zagrosi_skills.py" review-findings confirm --report planning/feature/implementation/code_review/whole-change-review.md --planning-dir planning/feature --target-dir . --finding F2 -- python3 -m pytest -q tests/test_labels.py
+python3 "{plugin_root}/scripts/zagrosi_skills.py" review-findings confirm --report planning/feature/implementation/code_review/whole-change-review.md --planning-dir planning/feature --target-dir . --finding F2 --expect-failure 'internal spaces were collapsed' -- python3 tests/probe_labels.py
 ```
 
 It runs the check after `--` once in the target, without a shell, holding the plan's verification
 lock as a capture does, under `--timeout` (default 540 seconds) and any
-[verification allowance](../skills/implement/references/verification.md). Only the
-check's own nonzero exit code or a timeout confirms. Exit 0, 125 (a pass whose child processes
-escaped cleanup), 126 (a shell could not run the command), 127 (the command never started) and
-130 (cancelled) do not, nor does a timeout
-the allowance cut short or a check that edits source files, which the error names.
-Recognised setup errors such as a missing Python module or a usage message also
-leave the finding unconfirmed. The check must
-fail for the reason the finding names: read the result's `output_tail`, and rule an unrelated
-failure, such as a usage or import error or a missing tool, disputed. Each run is kept in the record with its exit
-code, timeout and redacted output tails; a run that confirms nothing exits 1 as `not-confirmed`.
+[verification allowance](../skills/implement/references/verification.md). Before running the
+probe, identify the product failure the finding predicts for a concrete input. Pass that exact
+line in `--expect-failure`. Use 8 to 500 printable characters without surrounding whitespace,
+placeholders or secrets. Invalid values give `invalid-diagnostic`.
+
+The check must finish with its own nonzero exit and print that complete line in the captured
+stdout or stderr tail. Matching ignores surrounding output whitespace. Inspect `output_tail` to
+verify the cause. Exit 0, 125 (escaped children), 126 or 127 (command unavailable), 130 (cancelled),
+a timeout, source edits and recognised setup errors such as a missing file, module or usage error
+cannot confirm a finding. A silent failure, unrelated output or an omitted expectation earns no
+credit either. Each run keeps the expectation, exit code, timeout and redacted output tails.
+An unconfirmed run exits 1 as `not-confirmed`. Older runs without an expectation remain in
+history and need a fresh check for confirmation.
+
 The latest run for a finding decides, so a later run that confirms nothing withdraws an earlier
 confirmation: run the right check to replace a wrong one. Checking an unchanged report again keeps
 each run with its finding, matched by summary and place rather than number, and among findings
@@ -244,3 +250,33 @@ folder is written first. Like the packet's records, the folder and its files are
 you. Screenshots and clips are never scanned: the result lists them as `unscanned`, and the packet
 marks them `not scanned`, so look at each one for tokens, personal data and other secrets before
 you share the folder. Nothing is uploaded; how you share it is up to you.
+
+## Product direction and journey replay
+
+Put four short, plain lines under one heading in the canonical plan. Use the
+only section for a one-section plan and `codex-plan.md` for a shared plan.
+
+```markdown
+## Product direction
+Decision: Keep the last successful list visible while refreshing
+User impact: Shopkeepers can keep reading open orders on a slow connection
+Exclusions: Offline editing
+Retirements: The full-page loading screen
+```
+
+Use `none` for a deliberate absence. The packet shows `unknown` for missing
+or ambiguous entries, including older plans without these lines. It ignores
+examples in fenced blocks and hidden comments. Review these decisions against
+the request before approving the change.
+
+The packet reads each declaration and its current receipt even when a section
+is unfinished. It shows the actual exit status and any
+[driver observation](features.md#report-a-journey-observation) alongside the
+expected result. A check with no observation makes no claim about the screen
+or response. Stale receipts supply no observation or cause. Treat the driver's
+diagnosis as a lead that adds no verification credit.
+
+Read the case in `sections/SECTION.md` and check its setup and command before
+running it from the target root. The packet quotes short commands and points
+back to the declaration for inline programs, sensitive arguments or long
+commands. Keep secrets out of declarations. Recheck privately before sharing.

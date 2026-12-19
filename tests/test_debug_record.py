@@ -107,6 +107,11 @@ def investigated(debug, reproduction: list[str] = FAIL) -> None:
     ok(debug, "--evidence", "Discount logged once per line", "--about", "H1", "--verdict", "supports")
 
 
+def distinguish(debug):
+    probe = [sys.executable, "-c", "print('one coupon across two cart lines')"]
+    return ok(debug, "--evidence", "Coupon logged only once", "--about", "H1", "--verdict", "refutes", argv=probe)
+
+
 def stale_bundle(debug) -> Path:
     """A case whose check is its reproduction, after a fix failed on it; returns where the rebuilt bundle goes."""
     make_plan(debug.planning)
@@ -201,6 +206,7 @@ def test_fixes_need_a_cause_and_stop_after_three_failures(debug):
                                                  argv=FAIL)
     view = ok(debug, "--fix", "Move the coupon to the total; broke tax tests", "--failed")["debug"]
     assert "shared premise" in view["next_action"] and "--evidence" in view["next_action"]
+    distinguish(debug)
     attempt.write_text("after tax")
     view = ok(debug, "--fix", "Apply the coupon after tax", "--req", "REQ-001", argv=FAIL)["debug"]
     assert view["state"] == "escalate" and "--escalation" in view["next_action"]
@@ -217,11 +223,11 @@ def test_fixes_need_a_cause_and_stop_after_three_failures(debug):
     assert "reproduction after the fix" in refused(debug, "--fix", "Clamp the total at zero", "--req", "REQ-001", argv=CHECK)
     ok(debug, "--evidence", "The reproduction still fails", argv=FAIL)
     fix = ok(debug, "--fix", "Clamp the total at zero", "--req", "REQ-001", argv=CHECK)["entry"]
-    assert fix["outcome"] == "failed" and fix["run"]["outcome"] == "passed" and fix["reproduction"] == "E3"
+    assert fix["outcome"] == "failed" and fix["run"]["outcome"] == "passed" and fix["reproduction"] == "E4"
     (debug.target / "fixed").touch()
     ok(debug, "--evidence", "The reproduction passes after deduplication", argv=FAIL)
     view = ok(debug, "--fix", "Deduplicate coupon lines at the source", "--req", "REQ-001", argv=CHECK)["debug"]
-    assert view["state"] == "resolved" and view["fixes"][-1]["reproduction"] == "E4"
+    assert view["state"] == "resolved" and view["fixes"][-1]["reproduction"] == "E5"
     assert "resolved" in refused(debug, "--hypothesis", "Tax added twice", "--falsifier", "Tax-free carts fail too")
     assert "resolved" in refused(debug, "--evidence", "Late observation")
     assert "--lesson" in view["next_action"]
@@ -259,6 +265,7 @@ def test_rules_are_checked_again_under_the_lock(debug, monkeypatch):
     ok(debug, "--cause", "The coupon applies once per cart line", "--cites", "E1")
     ok(debug, "--fix", "First attempt", "--failed")
     ok(debug, "--fix", "Second attempt", "--failed")
+    distinguish(debug)
     capture = debug.forge.debugging._capture
 
     def racing(*args):
@@ -586,8 +593,12 @@ def test_a_plan_leads_unless_the_case_needs_attention(debug):
     assert view["next_action"] == view["debug"]["next_action"] != plan_action
     ok(debug, "--cause", "The coupon applies once per cart line", "--cites", "E1")
     assert debug.status()["next_action"] == plan_action
-    for attempt in ("First", "Second", "Third"):
+    for attempt in ("First", "Second"):
         ok(debug, "--fix", f"{attempt} attempt", "--failed")
+    view = debug.status()
+    assert view["next_action"] == view["debug"]["next_action"] and view["debug"]["probe_required"]
+    distinguish(debug)
+    ok(debug, "--fix", "Third attempt", "--failed")
     view = debug.status()
     assert view["debug"]["state"] == "escalate" and view["next_action"] == view["debug"]["next_action"]
     ok(debug, "--escalation", "Asked the user, who dropped the bug", "--route", "user")
@@ -995,15 +1006,17 @@ def test_a_fix_outside_the_observed_tree_needs_its_check_seen_passing(debug, mon
     bundle.unlink()
     fix = ok(debug, "--fix", "Rebuild the ignored bundle", "--req", "REQ-001", argv=BUILT)["entry"]
     assert fix["outcome"] == "failed" and fix["seen_passing"] == "E5"
+    ok(debug, "--evidence", "Build still targets this bundle", "--about", "H1", "--verdict", "supports",
+       argv=[sys.executable, "-c", "from pathlib import Path; print(Path('build.txt').read_text())"])
     assert "Nothing changed since F2" in refused(debug, "--fix", "Rebuild the ignored bundle", "--req", "REQ-001",
                                                  argv=BUILT)
     bundle.touch()
     ok(debug, "--evidence", "The rebuilt bundle passes again", argv=BUILT)
     result = ok(debug, "--fix", "Rebuild the ignored bundle", "--req", "REQ-001", argv=BUILT)
-    assert result["entry"]["outcome"] == "passed" and result["entry"]["seen_passing"] == "E6"
-    assert any("E6" in warning and "flaky" in warning for warning in result["warnings"])
-    assert traced(debug)[0]["REQ-001"]["fixes"][-1]["seen_passing"] == "E6"
-    assert "seen passing in E6" in debug.forge.traceability.traceability_matrix_content(debug.planning)
+    assert result["entry"]["outcome"] == "passed" and result["entry"]["seen_passing"] == "E7"
+    assert any("E7" in warning and "flaky" in warning for warning in result["warnings"])
+    assert traced(debug)[0]["REQ-001"]["fixes"][-1]["seen_passing"] == "E7"
+    assert "seen passing in E7" in debug.forge.traceability.traceability_matrix_content(debug.planning)
 
 
 def test_a_pass_stands_in_for_a_change_only_after_a_fix_failed_on_its_tree(debug):
@@ -1289,3 +1302,78 @@ def test_runs_saved_before_trees_were_kept_still_count(debug):
     (debug.target / "notes.txt").write_text("edited after the reproduction")
     fix = ok(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", argv=CHECK)["entry"]
     assert fix["outcome"] == "passed" and fix["reproduction"] == "E4"
+
+
+def test_repeated_failed_premise_blocks_a_third_fix_before_capture(debug):
+    make_plan(debug.planning)
+    investigated(debug)
+    ok(debug, "--cause", "Coupon is applied per line", "--cites", "E1")
+    for attempt in ("deduplicate", "apply to total"):
+        (debug.target / "attempt.txt").write_text(attempt)
+        ok(debug, "--fix", attempt, "--req", "REQ-001", argv=FAIL)
+    (debug.target / "attempt.txt").write_text("round earlier")
+    assert "shared premise" in refused(debug, "--fix", "Change rounding", "--req", "REQ-001", argv=FAIL)
+    assert distinguish(debug)["debug"]["probe_required"]  # the tree has already changed
+    (debug.target / "attempt.txt").write_text("apply to total")
+    ok(debug, "--evidence", "Still failing", "--about", "H1", "--verdict", "supports", argv=FAIL)
+    ok(debug, "--evidence", "I think logging rules this out", "--about", "H1", "--verdict", "refutes")
+    assert "shared premise" in refused(debug, "--fix", "Try something else", "--failed")
+    assert not distinguish(debug)["debug"].get("probe_required")
+    (debug.target / "attempt.txt").write_text("round earlier")
+    view = ok(debug, "--fix", "Change rounding", "--req", "REQ-001", argv=FAIL)["debug"]
+    assert view["failed_fixes"] == 3 and view["state"] == "escalate"
+
+
+@pytest.mark.parametrize("change", ["cause", "check"])
+def test_unrelated_attempts_need_no_premise_probe_but_still_count_towards_escalation(debug, change):
+    make_plan(debug.planning)
+    investigated(debug)
+    ok(debug, "--cause", "Coupon is applied per line", "--cites", "E1")
+    path = debug.target / "attempt.txt"
+    path.write_text("deduplicate")
+    ok(debug, "--fix", "Deduplicate", "--req", "REQ-001", argv=FAIL)
+    if change == "cause":
+        ok(debug, "--evidence", "Tax rounding discards the discounted price")
+        ok(debug, "--cause", "Discounted total lost to rounding", "--cites", "E2")
+        check = FAIL
+    else:
+        ok(debug, "--evidence", "A distinct tax check also fails", argv=CHECK)
+        check = CHECK
+    path.write_text("round after tax")
+    if change == "check":
+        ok(debug, "--evidence", "The reproduction is still red", argv=FAIL)
+    view = ok(debug, "--fix", "Round after tax", "--req", "REQ-001", argv=check)["debug"]
+    assert view["failed_fixes"] == 2 and not view.get("probe_required")
+    assert "shared premise" not in view["next_action"]
+    assert ok(debug, "--fix", "Change rounding", "--failed")["debug"]["state"] == "escalate"
+
+
+def test_a_new_cause_unrelated_probe_or_setup_error_cannot_clear_the_challenge(debug):
+    investigated(debug)
+    ok(debug, "--cause", "Coupon is applied per line", "--cites", "E1")
+    distinguish(debug)  # earlier evidence is not a response to the two failures
+    ok(debug, "--fix", "Attempt one", "--failed")
+    ok(debug, "--fix", "Attempt two", "--failed")
+    ok(debug, "--hypothesis", "Tax rounding", "--falsifier", "Carts without tax also fail")
+    ok(debug, "--cause", "It might be tax", "--cites", "E1")
+    for hypothesis, probe in (("H2", [sys.executable, "-c", "print('no tax')"]),
+                              ("H1", PASS), ("H1", [sys.executable, "absent.py"]),
+                              ("H1", [sys.executable, "-c", "print('1 coupon'); import no_such_module_here"])):
+        result = ok(debug, "--evidence", "Checking the premise", "--about", hypothesis, "--verdict", "supports",
+                    argv=probe)
+        assert result["debug"]["probe_required"]
+    assert "shared premise" in refused(debug, "--fix", "Next attempt", "--failed")
+    assert not distinguish(debug)["debug"].get("probe_required")
+
+
+def test_rewording_a_linked_premise_or_handing_it_off_does_not_replace_the_probe(debug):
+    investigated(debug)
+    ok(debug, "--cause", "The coupon was applied twice", "--cites", "E1")
+    ok(debug, "--fix", "Attempt one", "--failed")
+    ok(debug, "--cause", "Duplicate discounts", "--cites", "E1")
+    ok(debug, "--fix", "Attempt two", "--failed")
+    view = ok(debug, "--escalation", "A stronger model picked up the case", "--route", "model")["debug"]
+    assert view["probe_required"] and view["failed_fixes"] == 0
+    assert "shared premise" in refused(debug, "--fix", "Third attempt", "--failed")
+    distinguish(debug)
+    assert ok(debug, "--fix", "Probe informed the next attempt", "--failed")["debug"]["failed_fixes"] == 1

@@ -404,7 +404,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("review-findings", help="Check that each review finding cites a location and matching evidence.")
     actions = p.add_subparsers(dest="findings_action", required=True)
     for action, text in (("check", "Mark findings whose location, quotes or receipts do not match the files unsupported."),
-                         ("confirm", "Run one fresh check for a finding; its own nonzero exit or a timeout confirms it.")):
+                         ("confirm", "Reproduce a finding with a failing check and its expected diagnostic.")):
         p = actions.add_parser(action, help=text)
         p.add_argument("--report", required=True, help="Saved review under the plan's implementation/code_review folder.")
         p.add_argument("--planning-dir", required=True, help=PLAN_FOLDER_HELP)
@@ -413,6 +413,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
         if action == "confirm":
             p.add_argument("--target-dir", required=True, help="Repository the check runs in, as for check.")
             p.add_argument("--finding", required=True, help="Finding ID from check, such as F2.")
+            p.add_argument("--expect-failure", help="Exact product failure line (8–500 characters) needed for confirmation.")
             p.add_argument("--timeout", type=float, default=540, help="Seconds before the check stops.")
             p.add_argument("--allowance-seconds", type=float, help=ALLOWANCE_HELP)
             p.add_argument("command_argv", nargs=argparse.REMAINDER, help="Check argv after --; never read from a report.")

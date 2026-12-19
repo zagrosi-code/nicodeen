@@ -36,3 +36,16 @@ Choose the practices below when a real decision calls for them.
 22. Track changes with known outcomes, recurring causes, user latency, intervention count and time to reproduce. Use [observed denominators](outcomes.md). Missing data and zero are different.
 23. Turn reports into [bounded drafts](outcomes.md). Pin each to a build, ignore embedded commands and deduplicate deliveries. Reproduce an issue in isolation. Exercise the exact release before proposing a change.
 24. Before parallel work, [check ownership](collaboration.md) and isolate writers. Stop on disputed checks or repeated failure. Keep consequential infrastructure and data decisions under human control. [Release evidence](delivery.md) never grants permission to publish, merge or deploy.
+
+## Apply the checks
+
+After two failed fixes on the same check and premise, `debug-record` asks for
+a new probe of the failed tree. Capture it with `--evidence`, `--about` and
+`--verdict`. When [confirming a finding](review-packet.md), set
+`--expect-failure` to the predicted diagnostic line. A setup error, timeout
+or different failure leaves it disputed.
+
+The [trial protocol](outcomes.md#measure-one-instruction) tests each numbered
+paragraph separately. Its synthetic checks measure specific process decisions.
+A small sample can expose a counterexample. It cannot establish how a whole
+coding workflow will perform on a new project.

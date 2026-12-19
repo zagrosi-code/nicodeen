@@ -1,0 +1,9 @@
+{
+  "property": "recover_checkpoint",
+  "initial": "Working",
+  "states": {
+    "Working": {"interrupt": ["Saved", "saved"]},
+    "Saved": {"resume": ["Saved", "review"], "edit": ["Changed", "edited"]},
+    "Changed": {"resume": ["Working", "revalidate"]}
+  }
+}
