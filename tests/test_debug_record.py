@@ -224,10 +224,12 @@ def test_fixes_need_a_cause_and_stop_after_three_failures(debug):
     ok(debug, "--evidence", "The reproduction still fails", argv=FAIL)
     fix = ok(debug, "--fix", "Clamp the total at zero", "--req", "REQ-001", argv=CHECK)["entry"]
     assert fix["outcome"] == "failed" and fix["run"]["outcome"] == "passed" and fix["reproduction"] == "E4"
+    assert debug.status()["debug"]["probe_required"]  # The reproduction also failed before the handoff.
+    distinguish(debug)
     (debug.target / "fixed").touch()
     ok(debug, "--evidence", "The reproduction passes after deduplication", argv=FAIL)
     view = ok(debug, "--fix", "Deduplicate coupon lines at the source", "--req", "REQ-001", argv=CHECK)["debug"]
-    assert view["state"] == "resolved" and view["fixes"][-1]["reproduction"] == "E5"
+    assert view["state"] == "resolved" and view["fixes"][-1]["reproduction"] == "E6"
     assert "resolved" in refused(debug, "--hypothesis", "Tax added twice", "--falsifier", "Tax-free carts fail too")
     assert "resolved" in refused(debug, "--evidence", "Late observation")
     assert "--lesson" in view["next_action"]
@@ -1322,6 +1324,22 @@ def test_repeated_failed_premise_blocks_a_third_fix_before_capture(debug):
     (debug.target / "attempt.txt").write_text("round earlier")
     view = ok(debug, "--fix", "Change rounding", "--req", "REQ-001", argv=FAIL)["debug"]
     assert view["failed_fixes"] == 3 and view["state"] == "escalate"
+
+
+def test_a_passing_check_cannot_hide_a_repeated_failure_of_the_reproduction(debug):
+    make_plan(debug.planning)
+    investigated(debug)
+    ok(debug, "--cause", "Coupon is applied per line", "--cites", "E1")
+    (debug.target / "attempt.txt").write_text("deduplicate")
+    ok(debug, "--fix", "Deduplicate", "--req", "REQ-001", argv=FAIL)
+    ok(debug, "--evidence", "A separate tax check fails", argv=CHECK)
+    (debug.target / "checked").touch()
+    ok(debug, "--evidence", "The reproduction is still red", argv=FAIL)
+    second = ok(debug, "--fix", "Round after tax", "--req", "REQ-001", argv=CHECK)
+    assert second["entry"]["run"]["outcome"] == "passed" and second["entry"]["outcome"] == "failed"
+    assert second["debug"].get("probe_required")
+    assert "shared premise" in refused(debug, "--fix", "Try again", "--failed")
+    assert not distinguish(debug)["debug"].get("probe_required")
 
 
 @pytest.mark.parametrize("change", ["cause", "check"])

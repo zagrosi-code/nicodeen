@@ -177,6 +177,10 @@ credit either. Each run keeps the expectation, exit code, timeout and redacted o
 An unconfirmed run exits 1 as `not-confirmed`. Older runs without an expectation remain in
 history and need a fresh check for confirmation.
 
+Run `check` and `confirm` in the same checkout. If you switch checkouts or have an older
+record without a checkout identity, run `check` again. A confirmation from another checkout
+stays in the history. It cannot put a finding in this checkout's fix queue or confirm it in the packet.
+
 The latest run for a finding decides, so a later run that confirms nothing withdraws an earlier
 confirmation: run the right check to replace a wrong one. Checking an unchanged report again keeps
 each run with its finding, matched by summary and place rather than number, and among findings

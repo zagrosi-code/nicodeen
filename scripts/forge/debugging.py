@@ -242,18 +242,20 @@ def _challenge(case: list[dict[str, Any]]) -> str | None:
         elif item["kind"] == "fix" and item["outcome"] == "passed":
             previous = pending = None
         elif item["kind"] == "fix" and cause:
-            # Manual failures count against the reproduction. Older ones kept no tree.
+            # A manual failure or a passed check on a failed fix counts against the reproduction.
+            # Keep the actual check too, so rerunning it cannot answer the challenge.
             check = item.get("run", symptom)
+            failed_check = symptom if check["outcome"] == "passed" else check
             current = {about[cite] for cite in cause.get("cites", ()) if cite in about}
             if previous:
                 first, before, hypotheses = previous
                 shared = hypotheses & current
                 same_cause = first["text"].casefold().split() == cause["text"].casefold().split()
-                if _same(before, check) and (shared or same_cause):
+                if _same(before, failed_check) and (shared or same_cause):
                     run = item.get("run", {})
                     tree = run.get("tree_after", run.get("tree", item.get("failed_tree")))
                     pending = _Challenge(cause["id"], check, shared or current or hypotheses, tree)
-            previous = cause, check, current
+            previous = cause, failed_check, current
     return pending.action() if pending else None
 
 

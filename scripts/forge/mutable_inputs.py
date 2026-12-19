@@ -415,6 +415,14 @@ def verification_coverage(planning_dir: Path, target_dir: Path, section: str | N
     contracts["planning_config"] = artifacts.planning_config(planning_dir)
     excluded = planning_records(planning_dir, names)
     paths = source_paths(target_dir)
+    if planning_dir.is_relative_to(target_dir):
+        from . import features, verification
+
+        # Removing a binding must not revive a receipt whose driver was outside the snapshot.
+        # The map defines required sources even when the project ignores it in Git.
+        feature_map = target_dir / features.MAP
+        if verification._check_managed_path(target_dir, feature_map, single_link=True):
+            paths.setdefault(feature_map, [])
     for name in sorted(owned):
         relative = Path(name)
         if not name or relative.anchor or ".." in relative.parts:

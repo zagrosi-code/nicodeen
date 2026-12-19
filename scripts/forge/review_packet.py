@@ -89,8 +89,9 @@ def _section_files(planning: Path, target: Path, names: list[str]) -> dict[str, 
     return files
 
 
-def _findings(planning: Path) -> list[dict]:
-    """Every findings record beside its report, with whether the report changed since its check."""
+def _findings(planning: Path, target: Path) -> list[dict]:
+    """Only show findings checked for this checkout and this version of the report."""
+    target_digest = mutable_inputs.digest(str(target))
     folder = planning.joinpath(*review_map.RECORDS)
     found = []
     # By name, as POSIX orders paths: Windows orders them ignoring case, so the packet's bytes would differ there.
@@ -101,8 +102,11 @@ def _findings(planning: Path) -> list[dict]:
             try:
                 record = review_findings.load_record(path)
                 report = planning / record["report"]
-                stale = (not report.is_file()
-                         or hashlib.sha256(report.read_bytes()).hexdigest() != record["report_sha256"])
+                stale = None
+                if record.get("target_digest") != target_digest:
+                    stale = "was not checked in this checkout"
+                elif not report.is_file() or hashlib.sha256(report.read_bytes()).hexdigest() != record["report_sha256"]:
+                    stale = "changed since its check"
             except (OSError, ValueError):
                 found.append({"name": path.name, "record": None, "stale": False})
                 continue
@@ -235,7 +239,7 @@ def gather(planning: Path, target: Path) -> dict:
     collected = attestation_records.collect(planning, target, external=True)
     names = collected["plan"]["sections"]
     saved_map, map_state = _map(planning, target)
-    found = _findings(planning)
+    found = _findings(planning, target)
     return {"planning": _plan_name(planning, target), "target": target, "collected": collected,
             "direction": _direction(planning), "cases": _cases(planning, target, names),
             "built_for": None if planning.is_relative_to(target) else _built_for(target),
@@ -339,8 +343,8 @@ def _needs_eyes(data: dict, links: dict[str, str] | None) -> list[str]:
     for entry in data["findings"]:
         if entry["record"] is None:
             eyes.append(f"- Findings record {_code(entry['name'])} is malformed; check its review again.")
-        elif entry["stale"]:  # its findings describe another version of the review
-            eyes.append(f"- The review {_code(entry['name'])} changed since its check; check it again.")
+        elif entry["stale"]:
+            eyes.append(f"- The review {_code(entry['name'])} {entry['stale']}; check it again.")
         else:
             for item in entry["record"]["findings"]:
                 if item["status"] == "supported":

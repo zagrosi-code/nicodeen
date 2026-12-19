@@ -336,14 +336,59 @@ def test_pretty_reports_show_the_next_action(forge, case, capsys):
     assert all(text in diagnostic for text in ("ui/view.py:2", row["why"], row["use"]))
 
 
+def other_checkout(repo, tmp_path):
+    other = new_repository(tmp_path / "other")
+    for name in ("probe.py", "source.py"):
+        (other / name).write_bytes((repo / name).read_bytes())
+    return other
+
+
+def test_confirm_requires_a_check_in_the_requested_checkout(forge, case, tmp_path):
+    repo, report = case
+    other = other_checkout(repo, tmp_path)
+    report.write_text("1. high source.py:2: spaces in names collapse\n")
+    (repo / "source.py").write_text(FIXED)
+    assert findings(forge, repo, report)[1]["fix_loop"] == []
+    code, result = run(forge, "review-findings", "confirm", "--report", str(report),
+                       "--planning-dir", str(repo / PLAN), "--target-dir", str(other),
+                       "--finding", "F1", "--expect-failure", FAIL, "--", *CHECK)
+    assert code == 1 and result["error_code"] == "unchecked-report", result
+    assert "exit_code" not in result  # refused before running the command
+
+
+def test_confirmation_is_scoped_to_its_checkout_in_the_queue_and_packet(forge, case, tmp_path):
+    repo, report = case
+    other = other_checkout(repo, tmp_path)
+    report.write_text("1. high source.py:2: spaces in names collapse\n")
+    (repo / "source.py").write_text(FIXED)
+    assert findings(forge, repo, report)[1]["fix_loop"] == []
+    check(forge, repo, 0)
+    shared = ("--report", str(report), "--planning-dir", str(repo / PLAN), "--target-dir", str(other))
+    assert run(forge, "review-findings", "check", *shared)[1]["fix_loop"] == []
+    code, result = run(forge, "review-findings", "confirm", *shared,
+                       "--finding", "F1", "--expect-failure", FAIL, "--", *CHECK)
+    assert code == 0 and result["fix_loop"] == ["F1"], result
+    assert packet(forge, repo)[0] == 0
+    assert "confirmed by" not in body(repo) and "1 confirmed" not in body(repo)
+    result = findings(forge, repo, report)[1]
+    assert result["fix_loop"] == result["confirmed"] == []
+    assert packet(forge, repo)[0] == 0
+    assert "1 unsupported, 0 confirmed" in body(repo)
+    assert run(forge, "review-findings", "check", *shared)[1]["confirmed"] == ["F1"]  # run kept in history
+
+    (repo / "source.py").write_bytes((other / "source.py").read_bytes())
+    assert findings(forge, repo, report)[1]["fix_loop"] == []
+    assert confirm(forge, repo, report, "F1", *CHECK, expected=FAIL)[1]["fix_loop"] == ["F1"]
+    assert findings(forge, repo, report)[1]["confirmed"] == ["F1"]
+
+
 @pytest.mark.parametrize("legacy", [False, True])
 def test_confirmation_from_another_checkout_or_unknown_target_cannot_pair(forge, case, tmp_path, legacy):
     repo, report = case
-    other = new_repository(tmp_path / "other")
-    (other / "probe.py").write_bytes((repo / "probe.py").read_bytes())
-    (other / "source.py").write_bytes((repo / "source.py").read_bytes())
-    code, result = run(forge, "review-findings", "confirm", "--report", str(report),
-                       "--planning-dir", str(repo / PLAN), "--target-dir", str(other),
+    other = other_checkout(repo, tmp_path)
+    shared = ("--report", str(report), "--planning-dir", str(repo / PLAN), "--target-dir", str(other))
+    assert run(forge, "review-findings", "check", *shared)[0] == 0
+    code, result = run(forge, "review-findings", "confirm", *shared,
                        "--finding", "F1", "--expect-failure", FAIL, "--", *CHECK)
     assert code == 0, result
     if legacy:

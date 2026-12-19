@@ -371,13 +371,14 @@ def _valid_diagnostic(value: str) -> bool:
             and value == value.strip() and verification.REDACTED not in value and verification.redact(value) == value)
 
 
-def confirmed(item: dict) -> bool:
-    """Recheck the latest capture. Older runs without an expected line remain history only."""
+def confirmed(item: dict, target_digest: str | None) -> bool:
+    """Only the latest capture can confirm a finding, and only for its own checkout."""
     if not item["confirmations"]:
         return False
     run = item["confirmations"][-1]
     expected = run.get("expect_failure")
-    return bool(run["confirmed"] and not run.get("reason") and expected and _valid_diagnostic(expected)
+    return bool(target_digest and run.get("target_digest") == target_digest
+                and run["confirmed"] and not run.get("reason") and expected and _valid_diagnostic(expected)
                 and _diagnostic_error(run, expected) is None)
 
 
@@ -405,7 +406,7 @@ def load_record(path: Path) -> dict:
                     for item in record["findings"])):
         raise ValueError(f"Malformed findings record: {path}")
     for item in record["findings"]:
-        if item["status"] == "confirmed" and not confirmed(item):
+        if item["status"] == "confirmed" and not confirmed(item, record.get("target_digest")):
             item["status"] = "unsupported" if item["reasons"] else "supported"
     return _summarize(record)
 
@@ -506,10 +507,11 @@ def _about(record: dict, finding: dict) -> tuple:
     return next(about for item, about in zip(record["findings"], _identities(record["findings"])) if item is finding)
 
 
-def _still_current(path: Path, report: Path, finding: str, sha: str, about: tuple) -> tuple[dict, dict]:
+def _still_current(path: Path, report: Path, finding: str, sha: str, about: tuple,
+                   target_digest: str) -> tuple[dict, dict]:
     """After a run, the record read again and its finding `finding`, while they are still the report the run started
     from, unchanged, and the finding it ran for: a check may have saved the record during the run."""
-    changed = EvidenceError("changed-report", f"The report, or the finding {finding} names in it, changed during the "
+    changed = EvidenceError("changed-report", f"The report, checkout or finding {finding} changed during the "
                                               "run, so the run is not saved; check the report again, then confirm "
                                               "its findings again.")
     try:
@@ -518,7 +520,8 @@ def _still_current(path: Path, report: Path, finding: str, sha: str, about: tupl
     except (OSError, ValueError) as exc:  # the record or the report is gone or no longer readable
         raise changed from exc
     item = next((item for item in record["findings"] if item["id"] == finding), None)
-    if record["report_sha256"] != sha or current != sha or item is None or _about(record, item) != about:
+    if (record.get("target_digest") != target_digest or record["report_sha256"] != sha or current != sha
+            or item is None or _about(record, item) != about):
         raise changed
     return record, item
 
@@ -548,12 +551,13 @@ def check(args) -> int:
             plan = mutable_inputs.plan_scope(planning, target)
             findings = [check_finding(planning, target, plan, item, number)
                         for number, item in enumerate(items, start=1)]
+            target_digest = mutable_inputs.digest(str(target))
             for item, about in zip(findings, _identities(findings)):
                 item["confirmations"] = kept.get(about, [])
-                if confirmed(item):
+                if confirmed(item, target_digest):
                     item["status"] = "confirmed"
             record = _summarize({"version": 1, "kind": KIND, "report": report.relative_to(planning).as_posix(),
-                                 "report_sha256": sha, "findings": findings})
+                                 "report_sha256": sha, "target_digest": target_digest, "findings": findings})
             storage.write_json(path, record)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         return _refuse(exc)
@@ -607,6 +611,9 @@ def confirm(args) -> int:
         with verification._verification_lock(planning):
             with _state_lock(planning, path):  # never read while a check replaces it
                 record, finding = _current(path, report, args.finding)
+            target_digest = mutable_inputs.digest(str(target))
+            if record.get("target_digest") != target_digest:
+                raise EvidenceError("unchecked-report", "Run review-findings check in this checkout first.")
             sha, about = record["report_sha256"], _about(record, finding)
             allowance = verification_allowance.Allowance(planning, target, args.allowance_seconds)
             timeout = allowance.reserve(args.timeout)  # at most what the allowance has left
@@ -635,15 +642,15 @@ def confirm(args) -> int:
                 reason = _diagnostic_error(result, expected) or verification._failure_error({**result, "version": 1})
             run = {**verification._capture_summary(result), "command": result["command"], "outcome": result["outcome"],
                    "started_at": result.get("started_at"), "finished_at": result.get("finished_at"),
-                   "target_digest": mutable_inputs.digest(str(target)), "expect_failure": expected,
+                   "target_digest": target_digest, "expect_failure": expected,
                    "timeout": timeout, "confirmed": reason is None, "reason": reason}
             # A check takes only the record's lock, so it may have saved the record during the run: save to that one,
             # and only while it still holds the finding the run was for, of the report the run started from.
             try:
                 with _state_lock(planning, path):
-                    record, finding = _still_current(path, report, args.finding, sha, about)
+                    record, finding = _still_current(path, report, args.finding, sha, about, target_digest)
                     finding["confirmations"].append(run)
-                    finding["status"] = ("confirmed" if confirmed(finding)
+                    finding["status"] = ("confirmed" if confirmed(finding, target_digest)
                                          else "unsupported" if finding["reasons"] else "supported")
                     storage.write_json(path, _summarize(record))
             except (OSError, ValueError) as exc:  # the run happened, so its result is shown even unsaved

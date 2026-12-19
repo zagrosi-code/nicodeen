@@ -112,8 +112,8 @@ def _lines(run: dict) -> list[str]:
     return [line.strip() for key in ("stdout_tail", "stderr_tail") for line in (run.get(key) or "").splitlines()]
 
 
-def _confirmation(planning: Path, note: dict) -> tuple[dict, dict]:
-    from . import review_findings, verification
+def _confirmation(planning: Path, target: Path, note: dict) -> tuple[dict, dict]:
+    from . import mutable_inputs, review_findings, verification
     from .attestation_records import EvidenceError, moment
 
     report = planning / note["report"]
@@ -130,7 +130,11 @@ def _confirmation(planning: Path, note: dict) -> tuple[dict, dict]:
     red = finding["confirmations"][-1]
     if red.get("outcome") == "passed":
         raise EvidenceError("survived", "The latest confirmation passed. The counterexample survived this check.")
-    if (finding["status"] != "confirmed" or not review_findings.confirmed(finding)
+    target_digest = mutable_inputs.digest(str(target))
+    if red.get("target_digest") != target_digest:
+        raise EvidenceError("target-mismatch", "Repeat review-findings confirm in this checkout before recording "
+                                               "a correction.")
+    if (finding["status"] != "confirmed" or not review_findings.confirmed(finding, target_digest)
             or red.get("expect_failure") != note["expect_failure"]
             or moment(red.get("started_at")) > moment(red.get("finished_at"))):
         raise EvidenceError("disputed", "The latest confirmation does not show the expected failure independently "
@@ -208,13 +212,7 @@ def _control(planning: Path, target: Path, note: dict, red: dict) -> dict:
 
 
 def _evidence(planning: Path, target: Path, note: dict) -> dict:
-    from . import mutable_inputs
-    from .attestation_records import EvidenceError
-
-    red, evidence = _confirmation(planning, note)
-    if red.get("target_digest") != mutable_inputs.digest(str(target)):
-        raise EvidenceError("target-mismatch", "Repeat review-findings confirm in this checkout before recording "
-                                               "a correction.")
+    red, evidence = _confirmation(planning, target, note)
     if note["method"] not in MANUAL:
         evidence.update(_control(planning, target, note, red))
     return evidence

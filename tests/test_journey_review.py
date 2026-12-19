@@ -176,6 +176,38 @@ def test_packet_withholds_a_mapped_result_when_its_ignored_input_changes(workspa
         assert "return` (REQ-001, passed, exited 0)" in text
 
 
+@pytest.mark.parametrize("change", ["drop driver", "remove map"])
+def test_ignored_map_cannot_revive_an_uncovered_pass(workspace, capsys, change):
+    from forge_test_helpers import git_out
+    from test_features import LOGIN, features, save
+
+    runtime, planning, target = workspace
+    workspace = runtime, planning.rename(target / "planning"), target
+    git_out(target, "init", "-q")
+    (target / ".gitignore").write_text("local.py\n.nicodeen/features.json\n")
+    driver = target / "local.py"
+    driver.write_text('print(\'NICODEEN_OBSERVATION {"journey":"schedule","observed":"Delivered once"}\')\n')
+    row = case("schedule", argv=[sys.executable, "local.py", "test_schedule"])
+    declare(workspace, [row])
+    mapping = save(target, LOGIN | {"driver": "local.py"})
+    seed_red(workspace[1], SECTION, row["argv"])
+    assert capture(workspace, capsys, row)[0] == 0
+    assert features(workspace, capsys, "lookup", "updater")[1]["journey"]["status"] == "uncovered"
+
+    driver.write_text("raise SystemExit(1)\n")
+    if change == "drop driver":
+        save(target, LOGIN)
+        assert features(workspace, capsys, "lookup", "updater")[1]["journey"]["status"] == "stale"
+    else:
+        mapping.unlink()
+    text = packet(workspace, capsys)
+    assert "schedule` (REQ-001, stale)" in text and "Delivered once" not in text
+    with pytest.raises(ValueError, match=r"schedule \(stale\)"):
+        runtime.journeys.completion(workspace[1], target, SECTION)
+    assert capture(workspace, capsys, row)[0] == 1
+    assert "schedule` (REQ-001, failed" in packet(workspace, capsys)
+
+
 @pytest.mark.parametrize(("outcome", "exit_code"), [("failed", 0), ("failed", None), ("timed_out", 3)])
 def test_damaged_result_cannot_explain_a_failure(workspace, capsys, outcome, exit_code):
     row = case("return")
