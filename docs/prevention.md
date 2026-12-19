@@ -62,7 +62,8 @@ preference alone cannot start a record. Keep one-off guidance local.
   Repeat older confirmations that lack a recorded checkout identity. Use exact lines
   of at least eight characters visible in the redacted output tails. Keep all
   fields short, single-line and free of secrets. The failure line must
-  disappear from the passing run.
+  disappear from the passing run. Keep each output stream within 2,000 bytes
+  so truncation cannot hide a failure.
 * Record each control while its capture is current. Running a different
   command in the same section moves the first receipt into history.
   `status` and review packets follow its exact digest and recheck the

@@ -1,6 +1,7 @@
 """Declared acceptance journeys and their independently captured checks."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
@@ -113,15 +114,38 @@ def _outcome(receipt: dict) -> str:
     return "invalid" if verification.result_error(receipt) else "passed"
 
 
+@dataclass(frozen=True)
+class Coverage:
+    snapshot: dict
+    gaps: dict[tuple[str, str], list[str]] | None
+
+
+def source_coverage(planning: Path, target: Path, features_map: list[dict] | None = None) -> Coverage:
+    """Use the same source scan for every case and every way of reading its result."""
+    from . import features
+
+    bindings = features.journey_sources(planning, target, features_map)
+    paths = {path for required in (bindings or {}).values() if required for path in required}
+    snapshot, missing = mutable_inputs.verification_coverage(planning, target, None, tuple(paths))
+    if bindings is None:
+        return Coverage(snapshot, None)  # An unreadable map cannot establish which cases it covers.
+    missing = set(missing)
+    gaps = {key: sorted(required & missing) if required else [] for key, required in bindings.items()
+            if required is None or not required.isdisjoint(missing)}
+    return Coverage(snapshot, gaps)
+
+
 def observed(planning: Path, target: Path, section: str, cases: dict, *,
-             required_sources: tuple[str, ...] = (), integration_snapshot: dict | None = None,
-             uncovered_cases: frozenset[str] = frozenset()) -> list[dict]:
-    """The packet can share one freshly observed tree across all sections without rescanning it per case."""
+             coverage: Coverage | None = None) -> list[dict]:
+    """Check receipts against the current plan, implementation and the case's mapped sources."""
     from .verification import _check_managed_path
 
+    if not cases:
+        return []
+    if coverage is None:
+        coverage = source_coverage(planning, target)
+    current = {**coverage.snapshot, "section": section}
     rows = []
-    current = {**integration_snapshot, "section": section} if integration_snapshot and not required_sources else None
-    uncovered = []
     for name, case in cases.items():
         path = receipt_path(planning, section, name)
         receipt = storage.load_json(path) if _check_managed_path(planning, path, single_link=True) else None
@@ -131,11 +155,9 @@ def observed(planning: Path, target: Path, section: str, cases: dict, *,
                     or receipt.get("journey") != name or receipt.get("command") != case["argv"]):
                 state = "invalid"
             else:
-                if current is None:
-                    current, uncovered = mutable_inputs.verification_coverage(planning, target, section, required_sources)
                 if receipt.get("snapshot") != current:
                     state = "stale"
-                elif uncovered or name in uncovered_cases:
+                elif coverage.gaps is None or (section, name) in coverage.gaps:
                     state = "uncovered"
                 else:
                     state = _outcome(receipt)
@@ -144,7 +166,7 @@ def observed(planning: Path, target: Path, section: str, cases: dict, *,
         if state in ("failed", "timed_out", "passed"):
             rows[-1].update(_diagnostic(receipt))
         if state == "uncovered":
-            rows[-1]["uncovered_sources"] = uncovered
+            rows[-1]["uncovered_sources"] = (coverage.gaps or {}).get((section, name), [])
     return rows
 
 

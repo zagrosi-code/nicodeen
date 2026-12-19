@@ -364,3 +364,24 @@ def test_a_second_line_from_the_same_capture_cannot_replace_the_predicted_failur
     code, result = record(forge, repo, report, method="deferred", failure="another symptom")
     assert code == 1 and result["error_code"] == "disputed"
     assert record(forge, repo, report, method="deferred")[0] == 0
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_truncated_control_cannot_hide_the_original_failure(forge, case, stream):
+    repo, report = case
+    (repo / "probe.py").write_text(
+        "import sys\nfrom source import normalize\n"
+        "if normalize(' Ada  Lovelace ') != 'Ada  Lovelace':\n"
+        f"    print({FAIL!r}, file=sys.{stream})\n"
+        "    if normalize(' ') != '': raise SystemExit(1)\n"
+        f"    print('x' * 2400, file=sys.{stream})\n"
+        f"print({PASS!r})\n"
+    )
+    source = repo / "source.py"
+    source.write_text("def normalize(value):\n    return value\n")
+    assert confirm(forge, repo, report, "F1", *CHECK, expected=FAIL)[0] == 0
+    source.write_text("def normalize(value):\n    return ' '.join(value.split())\n")
+    receipt = json.loads(capture(forge, repo, *CHECK).read_bytes())
+    assert receipt[f"{stream}_truncated"]
+    code, result = record(forge, repo, report, *CONTROL)
+    assert code == 1 and result["error_code"] == "disputed", result

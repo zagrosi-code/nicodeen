@@ -120,16 +120,18 @@ def _sources(row: dict) -> tuple[str, ...]:
     return tuple(row[field] for field in ("entry", "driver") if field in row)
 
 
-def journey_sources(planning: Path, target: Path) -> dict[tuple[str, str], set[str] | None] | None:
+def journey_sources(planning: Path, target: Path, rows: list[dict] | None = None
+                    ) -> dict[tuple[str, str], set[str] | None] | None:
     """Union all bindings for this plan. None means an unreadable map or an unsafe or missing case input."""
     from . import change_snapshot, verification
 
     if not planning.is_relative_to(target):
         return {}
-    try:
-        rows, _ = _load_map(target)
-    except (OSError, ValueError, RecursionError):
-        return None
+    if rows is None:
+        try:
+            rows, _ = _load_map(target)
+        except (OSError, ValueError, RecursionError):
+            return None
     sources = {}
     for row in rows:
         if "plan" not in row or target / row["plan"] != planning:
@@ -178,8 +180,10 @@ def _report(target: Path, query: str | None) -> dict:
         if query is not None:
             match = {"status": "matched", "feature": row}
             if case:
-                match["journey"], = journeys.observed(
-                    target / row["plan"], target, row["section"], {case["id"]: case}, required_sources=_sources(row))
+                planning = target / row["plan"]
+                coverage = journeys.source_coverage(planning, target, rows)
+                match["journey"], = journeys.observed(planning, target, row["section"], {case["id"]: case},
+                                                      coverage=coverage)
             return match
     return {"status": "stale" if errors else "valid", "features": names, "errors": errors,
             "ambiguous": {key: [row["name"] for row in group] for key, group in index.items() if len(group) > 1}}

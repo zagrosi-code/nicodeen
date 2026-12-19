@@ -212,22 +212,14 @@ def _direction(planning: Path) -> dict[str, str]:
 
 def _cases(planning: Path, target: Path, names: list[str]) -> list[dict]:
     """Show even a failed, pending or missing journey, before its section can be recorded."""
-    from . import features
-
-    snapshot = None
+    coverage = None
     rows = []
     for name in names:
         cases = journeys.declarations(storage.read_text(planning / "sections" / f"{name}.md"))
         if cases:
-            if snapshot is None:
-                bindings = features.journey_sources(planning, target)
-                paths = {path for required in (bindings or {}).values() if required for path in required}
-                snapshot, missing = mutable_inputs.verification_coverage(planning, target, None, tuple(paths))
-                gaps = {key for key, required in (bindings or {}).items()
-                        if required is None or not required.isdisjoint(missing)}
-            uncovered = frozenset(case for case in cases if bindings is None or (name, case) in gaps)
-            for row in journeys.observed(planning, target, name, cases, integration_snapshot=snapshot,
-                                         uncovered_cases=uncovered):
+            if coverage is None:
+                coverage = journeys.source_coverage(planning, target)
+            for row in journeys.observed(planning, target, name, cases, coverage=coverage):
                 rows.append({"section": name, **row})
     return rows
 

@@ -194,6 +194,8 @@ def _control(planning: Path, target: Path, note: dict, red: dict) -> dict:
         path, green = _archived_control(planning, path, digest)
     if green.get("source") != "captured" or green.get("error") or verification.result_error(green):
         raise EvidenceError("missing-control", "The control needs a passing section capture.")
+    if green.get("stdout_truncated") or green.get("stderr_truncated"):
+        raise EvidenceError("disputed", "Truncated output can hide the failure. Rerun with a focused probe.")
     if (green["command"] != red["command"] or moment(green.get("started_at")) < moment(red["finished_at"])
             or moment(green["started_at"]) > moment(green.get("finished_at"))
             or not all(isinstance(green.get(key), str) for key in ("stdout_tail", "stderr_tail"))

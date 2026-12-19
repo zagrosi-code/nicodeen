@@ -148,14 +148,23 @@ def test_packet_withholds_a_mapped_result_when_its_ignored_input_changes(workspa
     other = case("return")
     declare(workspace, [row, other])
     save(target, LOGIN | {field: "local.py"}, LOGIN | {"name": "Unrelated", "plan": "other", "entry": "gone.py"})
-    assert capture(workspace, capsys, row)[0] == 0
-    assert capture(workspace, capsys, other)[0] == 0
+    for item in (row, other):
+        seed_red(workspace[1], SECTION, item["argv"])
+    code, receipt = capture(workspace, capsys, row)
+    assert code == 0 and capture(workspace, capsys, other)[0] == 0
     ignored.write_text("raise SystemExit(1)\n")
     for removed in (False, True):
         if removed:
             ignored.unlink()
         else:
             assert features(workspace, capsys, "lookup", "Daily update")[1]["journey"]["status"] == "uncovered"
+        code, state = invoke(workspace, capsys, "journey-status", "--section", SECTION,
+                             "--planning-dir", str(workspace[1]), "--target-dir", str(target))
+        assert code == 0 and [item["status"] for item in state["journeys"]] == ["uncovered", "passed"]
+        assert "Version one delivered" not in json.dumps(state)
+        args = record_args(workspace, "--verification-receipt", receipt["receipt_path"])
+        code, blocked = invoke(workspace, capsys, *args)
+        assert code == 1 and "schedule (uncovered)" in json.dumps(blocked), blocked
         text = packet(workspace, capsys)
         assert "Version one delivered" not in text
         assert "schedule` (REQ-001, uncovered)" in text
