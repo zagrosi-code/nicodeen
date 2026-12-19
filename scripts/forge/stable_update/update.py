@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .claude_updater import update_claude
 from .codex_updater import update_codex
-from .common import PLUGIN_ID, allow_upgrade, latest_release, update_json
+from .common import PLUGIN_ID, is_ahead, latest_release, update_json
 
 # Host CLI responses, release metadata, and per-user settings are external data.
 UPDATE_ERRORS = (
@@ -56,23 +56,24 @@ def _check_release(previous, state, messages):
         raise RuntimeError("Neither the Codex nor the Claude Code CLI is available")
 
     release = latest_release()
-    if previous:
-        allow_upgrade(previous["version"], release)
-        if previous["version"] == release.version and previous["commit"] != release.commit:
-            raise ValueError(f"The published tag {release.tag} moved since the last check")
+    known = previous.get("withdrawn", {}) | {previous["version"]: previous["commit"]} if previous else {}
+    if known.get(release.version, release.commit) != release.commit:
+        raise ValueError(f"The published tag {release.tag} moved since it was last checked")
 
     verified = False
+    ahead = {}
     errors = []
     for label, update in clients:
         try:
             result = update(release)
             messages.extend(result.messages)
+            ahead |= result.ahead
             verified = verified or result.verified
         except UPDATE_ERRORS as err:
             errors.append(f"{label}: {err}")
     if errors:
         raise RuntimeError("\n".join(errors))
-    if not verified:
+    if not verified and not ahead:
         raise RuntimeError(f"No enabled {PLUGIN_ID} installation was verified")
 
     stamp = {
@@ -81,8 +82,18 @@ def _check_release(previous, state, messages):
         "commit": release.commit,
         "last_success_date": datetime.now().date().isoformat(),
     }
-    update_json(state, lambda data: data.update(stamp))
-    messages.append(f"Verified {PLUGIN_ID} stable release {release.tag} at {release.commit[:7]}.")
+    # The commits of newer releases withdrawn since, so that none returns on another commit unnoticed.
+    withdrawn = {version: commit for version, commit in known.items() if is_ahead(version, release.version)}
+
+    def save(data):
+        data.update(stamp, ahead=ahead, withdrawn=withdrawn)
+        for key in ("ahead", "withdrawn"):
+            if not data[key]:
+                del data[key]
+
+    update_json(state, save)
+    if verified:
+        messages.append(f"Verified {PLUGIN_ID} stable release {release.tag} at {release.commit[:7]}.")
     return _report("checked", messages, release.version, release.commit)
 
 
