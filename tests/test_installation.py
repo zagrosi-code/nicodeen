@@ -102,6 +102,22 @@ def test_update_check_reports_cache_and_config_status(tmp_path: Path) -> None:
     assert not config.exists()
 
 
+def test_update_check_reads_its_own_package_from_any_folder(tmp_path: Path) -> None:
+    status = run_cmd("update-check", "--config", str(tmp_path / "config.toml"), cwd=tmp_path)
+
+    assert Path(status["plugin_root"]) == ROOT
+    assert status["plugin_version"] == PLUGIN_VERSION
+
+
+def test_update_check_names_a_root_that_holds_no_plugin(tmp_path: Path) -> None:
+    result = run_raw("update-check", "--plugin-root", str(tmp_path), "--config", str(tmp_path / "config.toml"))
+
+    assert result.returncode == 1 and "Traceback" not in result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["operation"] == "update-check" and Path(payload["plugin_root"]) == tmp_path.resolve()
+    assert payload["error"].startswith("Could not read plugin manifest: ")
+
+
 def test_update_check_renders_the_self_update_command_for_the_host_shell(tmp_path: Path) -> None:
     config = tmp_path / "codex" / "config.toml"
 

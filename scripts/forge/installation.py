@@ -150,12 +150,12 @@ def plugin_cache_path(codex_home: Path, marketplace: str, plugin_name: str, vers
 
 
 def update_check(args: argparse.Namespace) -> int:
-    plugin_root = _storage.resolve_path(args.plugin_root)
+    plugin_root = _storage.resolve_path(args.plugin_root or _storage.current_plugin_root())
     config_path = _storage.absolute_path_no_follow(args.config) if args.config else default_codex_config_path()
     codex_home = codex_home_for_config(config_path, bool(args.config))
     try:
         manifest = package_manifest(plugin_root)
-    except (json.JSONDecodeError, ValueError) as exc:
+    except (OSError, ValueError) as exc:
         return _output.print_json(
             {
                 "success": False,
