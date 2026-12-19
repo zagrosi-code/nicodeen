@@ -401,3 +401,35 @@ def test_comparison_can_prefer_correct_code_without_accepting_its_cleanup(tmp_pa
     key = json.loads((tmp_path / "blind-key.json").read_text())
     trial = tmp_path / key[path.parent.name + "/A"]
     assert not trials.check(trial, review=trial / "review.json")["cleanup"]["success"]
+
+
+def test_numbered_trials_use_balanced_controls_and_exact_observations():
+    from guidance_trials import ROOT, digest, fixture, score
+
+    cases = json.loads((ROOT / "examples/outcomes/decisions.json").read_bytes())
+    assert len(cases) == 24
+    for case in cases:
+        for repeat in (1, 2):
+            rows, expected = fixture(case, repeat)
+            assert sorted(expected) == list("0011")
+            for row, label in zip(json.loads(rows), expected, strict=True):
+                assert row in case["blocked" if label == "1" else "allowed"]
+
+    def command(output):
+        return {"type": "item.completed", "item": {"type": "command_execution", "exit_code": 0,
+                "command": "cat guidance.md && python3 -B check.py", "aggregated_output": output}}
+
+    guide, records, rule = "instructions\n", "[{}]", digest("rule")
+    events = [command(guide + records), command(f"DECISIONS 12.25 1010 {rule}\n"),
+              command(f"DECISIONS 15.5 0011 {rule}\n")]
+    partial = score(events[:2], "0011", 10, guide, records, rule)
+    assert partial == {"caught": 1, "false_blocks": 1, "reproduction": None,
+                       "labels": "1010", "loaded": digest(guide)}
+    assert score(events, "0011", 10, guide, records, rule)["reproduction"] == 5.5
+    assert score(events, "0011", 10, guide, records, None)["labels"] is None
+    assert score(events, "0011", 10, guide, records, digest("edit"))["labels"] is None
+    wrong = [command(guide + "extra paragraph\n" + records), *events[1:]]
+    assert score(wrong, "0011", 10, guide, records, rule)["loaded"] is None
+    assert score(events[::-1], "0011", 10, guide, records, rule)["loaded"] is None
+    idle = score([], "0011", 10, guide, records, rule)
+    assert idle["loaded"] == [] and idle["caught"] is None and idle["false_blocks"] is None

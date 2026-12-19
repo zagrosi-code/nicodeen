@@ -90,6 +90,8 @@ BRAND_PATHS = ("README.md", "NOTICE.md", "AGENTS.md", ".claude/CLAUDE.md", "cont
 BRAND_KEPT = ("docs/proposals/", "docs/releases.md", "examples/evals/")
 # (file or "*", Forge-era span, reason): every other match fails, and every entry must still match.
 BRAND_ALLOWED = [
+    ("examples/properties/schedule.json", r"scripts/forge/stable_update/update\.py", "DEC-002: runtime path in model mapping"),
+    ("examples/properties/driver.py", r"scripts\.forge\.stable_update", "DEC-002: import of runtime updater"),
     ("*", r"Forge-era", "DEC-003: introduces a Forge-era name that still loads"),
     ("*", r"\.forge/[\w./-]*", "DEC-003: Forge-era state directory, still read"),
     ("*", r"FORGE_META", "DEC-003: Forge-era plan marker, still read"),

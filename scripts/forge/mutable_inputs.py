@@ -391,6 +391,12 @@ def covered(path: Path, paths: set[Path]) -> bool:
 
 def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | None = None) -> dict:
     """Bind verification to source files and link identities, without traversing linked directories."""
+    return verification_coverage(planning_dir, target_dir, section, ())[0]
+
+
+def verification_coverage(planning_dir: Path, target_dir: Path, section: str | None,
+                          required_sources: tuple[str, ...]) -> tuple[dict, list[str]]:
+    """Return the snapshot and any requested paths absent from the same source observation."""
     prepared = prepared_contract(planning_dir, target_dir)
     names = sections.check_section_progress(planning_dir).get("sections", [])
     if not names or (section and section not in names):
@@ -409,6 +415,19 @@ def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | N
     contracts["planning_config"] = artifacts.planning_config(planning_dir)
     excluded = planning_records(planning_dir, names)
     paths = source_paths(target_dir)
+    if planning_dir.is_relative_to(target_dir):
+        from . import features, verification
+
+        # Removing a binding must not revive a receipt whose driver was outside the snapshot.
+        # The map defines required sources even when the project ignores it in Git.
+        feature_map = target_dir / features.MAP
+        try:
+            if verification._check_managed_path(target_dir, feature_map, single_link=True):
+                paths.setdefault(feature_map, [])
+        except (OSError, ValueError):
+            # Keep ordinary checks available without traversing a link. Distinguish an
+            # inaccessible map from an absent one so removing it still invalidates a run.
+            contracts["feature_map"] = "unavailable"
     for name in sorted(owned):
         relative = Path(name)
         if not name or relative.anchor or ".." in relative.parts:
@@ -433,6 +452,7 @@ def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | N
     # Finish's learning step may add lessons after the integration capture; other files beside them still count.
     observed = [name for name in observed if not is_statement(name) and not lessons.is_lesson_path(name)]
     identities = source_identities(target_dir, paths, observed)
-    return {"version": 1, "planning_dir": str(planning_dir), "target_dir": str(target_dir),
-            "section": section, "contract_digest": digest(contracts), "source_digest": digest(identities),
-            "source_file_count": len(identities)}
+    snapshot = {"version": 1, "planning_dir": str(planning_dir), "target_dir": str(target_dir),
+                "section": section, "contract_digest": digest(contracts), "source_digest": digest(identities),
+                "source_file_count": len(identities)}
+    return snapshot, [name for name in required_sources if name not in identities]

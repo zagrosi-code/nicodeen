@@ -445,7 +445,7 @@ PROMPT_TYPES = {
         + SECTION_DEPENDENCY_EVIDENCE
     ),
     "release-reviewer": "Review final readiness for rollout, rollback, docs, observability, migration safety, and residual risks.",
-    "implementation-reviewer": "Review changed code against the original source requirements and section file. Reject assumptions that narrow the source promise. Check caller-level regressions against the unchanged baseline, concrete cleanup gains and justified deferrals. Prioritize correctness, security, scope drift, and missing tests.",
+    "implementation-reviewer": "Review changed code against the original source requirements and section file. Reject assumptions that narrow the source promise. Check caller-level regressions against the unchanged baseline, concrete cleanup gains and justified deferrals. Prioritize correctness, security, scope drift, and missing tests. Respect exclusions and retiring components. Name the downstream assumption most at risk and a distinguishing check.",
 }
 
 
@@ -472,6 +472,26 @@ EVIDENCE_IGNORE_PARTS = {
 
 
 COMMAND_CATALOG = [
+    {
+        "name": "features", "phase": "quality", "verbose_only": True,
+        "summary": "Look up a feature and its checks",
+        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py features --help"],
+    },
+    {
+        "name": "properties", "phase": "quality", "verbose_only": True,
+        "summary": "Explore a property and replay a counterexample",
+        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py properties --help"],
+    },
+    {
+        "name": "prevention", "phase": "quality", "verbose_only": True,
+        "summary": "Link findings to checks and compare diagnostics",
+        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py prevention --help"],
+    },
+    {
+        "name": "outcomes", "phase": "quality", "verbose_only": True,
+        "summary": "Compare trials and report observed outcomes",
+        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py outcomes --help"],
+    },
     {
         "name": "mutation-plan", "phase": "utility",
         "summary": "Check tools",

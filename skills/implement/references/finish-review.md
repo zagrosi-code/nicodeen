@@ -122,11 +122,12 @@ quotation marks, apostrophes, `$` and backticks.
    its reasons, and never fix it unless one fresh check confirms it:
 
    ```bash
-   python3 "{plugin_root}/scripts/zagrosi_skills.py" review-findings confirm --report "{report}" --planning-dir "{planning_dir}" --target-dir "{target_dir}" --finding "{id}" -- {check argv}
+   python3 "{plugin_root}/scripts/zagrosi_skills.py" review-findings confirm --report "{report}" --planning-dir "{planning_dir}" --target-dir "{target_dir}" --finding "{id}" --expect-failure "{expected product failure line}" -- {check argv}
    ```
 
-   Read its `output_tail`: a check that failed for another reason confirms
-   nothing, and the latest check for a finding decides. If check refuses the
+   Predict the exact failure line before running the probe. Check `output_tail`
+   against the finding. Setup errors, timeouts and unrelated failures confirm
+   nothing. The latest run decides. If check refuses the
    review as `unparsed-report`, or a provider review that did not succeed, rule
    all its findings disputed as unsupported; after `capture-running`, check it
    again once the capture or other plan command running ends; after other
@@ -245,13 +246,22 @@ first: the [lean route](../../nicodeen/references/lean-route.md) and a resumed
 Finish can reach Learn without it. After the rulings, on every path,
 including a skipped or finding-free review,
 route what the run taught to the cheapest durable form that would have caught
-it earlier: each confirmed finding, each fix the wave reverted, each lesson in
-this plan's debug record, and each surprise while building, such as a check that
-failed for an unexpected reason or an assumption the source contradicted. Skip
-what an existing check already catches. Take the first form that fits:
+it earlier. Consider each confirmed finding, reverted fix, lesson in the
+debug record and surprise during implementation. Keep the regression test
+for a confirmed defect. Look for a correction that covers the class of mistakes.
+Reuse working checks.
 
-1. a regression test; a fixed finding's red check usually is one already
-2. a rule in a lint or static check the repository already runs; rerun that check
+1. Remove the invalid state or duplicate path through design or types when in
+   scope. Check existing callers, including a nearby valid use.
+2. Otherwise use an existing compiler, architecture, lint or static check.
+   Name the supported replacement in the diagnostic. In both local and CI runs,
+   rerun that check on a counterexample and an allowed control. If only
+   behaviour distinguishes them, use the regression test.
+   For a confirmed review finding, use [`prevention record`](../../../docs/prevention.md)
+   to link the original failure and control when available. Confirm the
+   intended assertion failed. An import or tool error proves nothing. Keep
+   uncovered cases explicit. Use `prevention status` for repeated causes and
+   `prevention ratchet` for existing debt. Keep judgement in the remaining forms.
 3. one line in a standards file the repository already keeps, such as `AGENTS.md`,
    never an ADR or a rule file in `.actual/rules/` or `.nicodeen/rules/`
 4. an entry in `{target_dir}/.nicodeen/lessons.md`, or in the Forge-era
