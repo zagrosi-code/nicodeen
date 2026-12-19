@@ -218,6 +218,7 @@ def test_reproduction_requires_the_same_clean_build_and_intact_receipt(forge, tm
     code, report = run(forge, *command)
     assert code == 0, report
     receipt = repo / ".git" / "nicodeen-reproductions" / (report["fingerprint"] + ".json")
+    assert receipt.with_suffix(".json.lock").is_file()
     original = receipt.read_bytes()
     assert all(term not in original for term in (b"private-id", b"secret", b"untrusted", b"from driver"))
     receipt.write_text("{}", encoding="utf-8")

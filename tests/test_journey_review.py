@@ -147,7 +147,8 @@ def test_packet_withholds_a_mapped_result_when_its_ignored_input_changes(workspa
     row = case("schedule", argv=[sys.executable, "local.py", "test_schedule"])
     other = case("return")
     declare(workspace, [row, other])
-    save(target, LOGIN | {field: "local.py"}, LOGIN | {"name": "Unrelated", "plan": "other", "entry": "gone.py"})
+    save(target, LOGIN | {field: "local.py"}, LOGIN | {"name": "Auto-update", "aliases": []},
+         LOGIN | {"name": "Unrelated", "plan": "other", "entry": "gone.py"})
     for item in (row, other):
         seed_red(workspace[1], SECTION, item["argv"])
     code, receipt = capture(workspace, capsys, row)
@@ -158,6 +159,10 @@ def test_packet_withholds_a_mapped_result_when_its_ignored_input_changes(workspa
             ignored.unlink()
         else:
             assert features(workspace, capsys, "lookup", "Daily update")[1]["journey"]["status"] == "uncovered"
+        # A second feature pointing at the same case cannot drop its other required inputs.
+        code, alias = features(workspace, capsys, "lookup", "Auto-update")
+        assert code == 0 and alias["journey"]["status"] == "uncovered"
+        assert "Version one delivered" not in json.dumps(alias)
         code, state = invoke(workspace, capsys, "journey-status", "--section", SECTION,
                              "--planning-dir", str(workspace[1]), "--target-dir", str(target))
         assert code == 0 and [item["status"] for item in state["journeys"]] == ["uncovered", "passed"]

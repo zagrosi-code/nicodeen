@@ -228,6 +228,7 @@ PLAN_LOCKED = (".mutable-state", "nicodeen-progress.json", "forge-progress.json"
 LOCK_SITES = {
     ("debugging.py", "debug_record"): {"debug.json.lock"},
     ("delivery.py", "edit_ledger"): set(),
+    ("event_intake.py", "_reproduce"): set(),  # Per fingerprint under the common Git directory, outside any plan.
     ("exhibits.py", "record"): {"code_review/exhibits.json.lock"},
     ("installation.py", "install_codex"): set(),
     ("integrity.py", "integrity_scan"): {"code_review/integrity.json.lock"},

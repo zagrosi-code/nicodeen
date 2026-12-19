@@ -159,6 +159,7 @@ def _report(target: Path, query: str | None) -> dict:
     if not rows:
         return {"status": "unconfigured", "error": f"No {MAP} in this project."}
     names = [row["name"] for row in rows]
+    selected = rows
     if query is not None:
         matches = index.get(_key(query), [])
         if not matches:
@@ -166,9 +167,9 @@ def _report(target: Path, query: str | None) -> dict:
         if len(matches) > 1:
             return {"status": "ambiguous", "choices": [row["name"] for row in matches],
                     "error": "Choose a more specific name."}
-        rows = matches
+        selected = matches
     errors = []
-    for row in rows:
+    for row in selected:
         try:
             case = _declaration(target, row)
         except ValueError as exc:
@@ -181,6 +182,7 @@ def _report(target: Path, query: str | None) -> dict:
             match = {"status": "matched", "feature": row}
             if case:
                 planning = target / row["plan"]
+                # One check can serve several features. Every mapped entry and driver must be covered.
                 coverage = journeys.source_coverage(planning, target, rows)
                 match["journey"], = journeys.observed(planning, target, row["section"], {case["id"]: case},
                                                       coverage=coverage)
