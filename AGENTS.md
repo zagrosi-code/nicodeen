@@ -17,6 +17,8 @@ this file directly; Claude Code also loads it through
 - `tests/`: the pytest suite.
 - `tools/`: release and manifest tools, the native host smoke test and the trial
   harnesses. `tools/package.json` pins the TypeScript compiler some tests use.
+- `docs7/`: the [public guides](https://zagrosi-code-nicodeen.docs7.io/), which go
+  live on every merge to `main`. `context7.json` picks what Context7 indexes.
 - `docs/`: user guides; `docs/releases.md` is the changelog. Git ignores
   `docs/development/`, which holds local plans and reports.
 - `examples/`: the [first task](examples/first-task/README.md), example briefs and
@@ -34,6 +36,7 @@ After adding, removing or renaming packaged files, stage them, then run
 ```bash
 python3 tools/update_runtime_manifest.py --check
 python3 tools/update_package_manifest.py --check
+python3 tools/check_docs7.py
 npm ci --prefix tools
 uv run --with pytest python -m pytest
 python3 scripts/zagrosi_skills.py doctor --plugin-root . --strict --pretty

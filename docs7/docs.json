@@ -14,9 +14,28 @@
   },
   "navigation": {
     "groups": [
-      { "group": "Get started", "pages": ["index", "first-task", "resume"] },
+      { "group": "Get started", "pages": ["index", "first-task", "resume", "update"] },
       { "group": "Check a change", "pages": ["review", "verification", "models"] },
-      { "group": "Work together", "pages": ["team", "delivery"] }
+      { "group": "Protect a project", "pages": ["guardrails", "hooks"] },
+      { "group": "Work together", "pages": ["team", "delivery"] },
+      { "group": "Reference", "pages": ["commands"] }
     ]
-  }
+  },
+  "agentSetup": [
+    {
+      "title": "Copy setup prompt",
+      "description": "Paste it into Codex or Claude Code to install nicodeen.",
+      "copy": "Install the nicodeen plugin for the coding agent you run in. Follow https://zagrosi-code-nicodeen.docs7.io/index.md and use only the commands for this host. If a zagrosi marketplace already exists, show me its source before you change anything. Then check the installed version and tell me to start a fresh session."
+    },
+    {
+      "title": "Copy Codex commands",
+      "copy": "codex plugin marketplace add zagrosi-code/nicodeen\ncodex plugin add nicodeen@zagrosi"
+    },
+    {
+      "title": "Copy Claude Code commands",
+      "copy": "claude plugin marketplace add zagrosi-code/nicodeen\nclaude plugin install nicodeen@zagrosi"
+    },
+    { "title": "Turn on daily updates", "href": "/update" }
+  ],
+  "feedback": { "thumbsRating": true, "suggestEdit": true, "raiseIssue": true }
 }
