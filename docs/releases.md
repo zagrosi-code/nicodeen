@@ -1,5 +1,11 @@
 # Releases
 
+## 0.9.9 — errors that name the cause
+
+- `resume --planning-dir` no longer says a folder holds no records when `status` reads a run there, such as a plan that has only `sections/index.md` so far, or a detached implementation root. It says it has no brief for that path and gives the `status` command that works; for a file in a run that has one, it gives the `resume` command with the run's folder. Where `status` finds no run either, both commands give the same answer.
+- A command stops with the code `planning-unreadable`, the path and the system's reason when a path that names its plan cannot be read, on every supported Python: a closed folder, a path below one, or a link that loops. Before, most commands on Python 3.11 to 3.13 gave an error about a prepared team plan or a traceback; from Python 3.14 on, some, such as `traceability`, read the path as an empty plan and passed. Some commands, such as `help`, `why`, `plan-diff` and those given `--implementation-root`, still check their paths themselves.
+- A command checks every path it is given for a prepared team plan, not only the first. `project-setup --file` on such a plan, with another folder as `--planning-dir`, saved its session in the plan, and every later command then refused the plan.
+
 ## 0.9.8 — status says when no run is saved
 
 - `status --path` fails with exit code 1 when its path does not exist or holds no saved run, such as a repository root whose plans lie deeper, and says which; it reported success before. For a `status.json` it cannot read, it gives that error. A project preflight checks `status` only once a session is saved.

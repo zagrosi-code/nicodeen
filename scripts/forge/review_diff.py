@@ -29,14 +29,14 @@ def impact_command(args):
         root = repo_root(Path(args.target_dir))
         snapshot = change_snapshot.read(root, sources_only=True)
         files = snapshot.sources()
-        if args.file not in files or not args.symbol.strip():
+        if args.source not in files or not args.symbol.strip():
             raise ValueError("Supply a repository-relative source file and a nonempty symbol.")
         try:
             sessions = team.roster(team.read_context(root))["sessions"]
         except TeamError:
             sessions = []
             snapshot.gaps.append("Team reservations are unavailable. Confirm ownership before editing.")
-        result = impact.analyze(files, args.file, args.symbol, sessions)
+        result = impact.analyze(files, args.source, args.symbol, sessions)
         result["gaps"].extend(snapshot.gaps)
         return output.print_json({"success": True, **result}, text=_impact_lines)
     except (OSError, ValueError, RecursionError) as exc:

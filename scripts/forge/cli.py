@@ -422,7 +422,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--planning-dir", required=True, help=PLAN_FOLDER_HELP)
     p.add_argument("--target-dir", help="Repository the test ran on; default: the plan's target.")
     p.add_argument("--evidence-dir", required=True, help="Evidence folder outside the repository; the file stays there.")
-    p.add_argument("--file", required=True, help="Exhibit file, relative to --evidence-dir.")
+    p.add_argument("--file", dest="exhibit", required=True, help="Exhibit file, relative to --evidence-dir.")
     p.add_argument("--req", action="append", required=True, help="Requirement the exhibit shows, such as REQ-001; repeat for more.")
     p.add_argument("--commit", default="HEAD", help="Commit the test ran on; default HEAD.")
     p.set_defaults(func=invoke_command, handler=("exhibits", "record"))
@@ -622,7 +622,7 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
 
     p = sub.add_parser("impact", help=command_help("impact"))
     p.add_argument("--target-dir", default=".")
-    p.add_argument("--file", required=True)
+    p.add_argument("--file", dest="source", required=True, help="Source file, relative to the repository.")
     p.add_argument("--symbol", required=True)
     p.set_defaults(func=invoke_command, handler=("review_diff", "impact_command"))
 

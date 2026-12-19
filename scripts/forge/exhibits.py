@@ -212,8 +212,8 @@ def record(args) -> int:
         if evidence.is_relative_to(root):  # the repository holds the target
             raise EvidenceError("evidence-inside-target", "Keep user-test evidence outside the repository; a "
                                                           "folder inside it stales receipts and may be committed.")
-        path, kind, data = _exhibit(evidence, args.file)
-        if kind in TEXT_KINDS and (problem := text_problem(args.file, data)):
+        path, kind, data = _exhibit(evidence, args.exhibit)
+        if kind in TEXT_KINDS and (problem := text_problem(args.exhibit, data)):
             raise problem
         known = set(planning_contract.requirements(planning)[0])
         wanted = sorted(set(args.req))

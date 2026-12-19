@@ -19,6 +19,7 @@ from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 from test_compatibility_workflows import workspace
 from test_integrity import add_skip, git, hide
+from test_project_commands import BOUND_BY_PERMISSIONS
 from test_state_first import cli, ready, write_workspace
 
 
@@ -108,6 +109,55 @@ def test_status_accepts_mutable_implementation_state_path(tmp_path):
     assert payload["next_action"] == f"implement {SECTION}: {CAPTURE_FIRST}"
 
 
+def assert_resume_names(path: Path, *command: str | Path) -> None:
+    """`resume` has no brief for `path` and names the command that answers instead, which then succeeds."""
+    result = run_raw("resume", "--planning-dir", str(path))
+    payload = json.loads(result.stdout)
+    named = payload.pop("next_command", None)
+    hint = "Read its run with status." if command[0] == "status" else "Pass its run's folder."
+    assert result.returncode == 1 and named and payload == {
+        "success": False, "error_code": "no-resume-brief", "error": f"No resume brief for {path}. {hint}"}, payload
+    *words, folder = shlex.split(named)[2:]
+    # Windows commands take forward slashes, so compare the folder rather than its spelling.
+    assert [*words, Path(folder)] == list(command) and run_cmd(*words, folder)["success"], named
+
+
+@pytest.mark.parametrize("given, name, option, folder", [
+    ("unit", "status", "--path", "unit"),
+    ("unit/sections/index.md", "status", "--path", "unit"),  # The nearest run, not the project around it.
+    ("spec.md", "resume", "--planning-dir", "."),
+    ("implementation/verification/run.json", "resume", "--planning-dir", "."),
+])
+def test_resume_names_the_command_that_reads_the_path(tmp_path, given, name, option, folder):
+    project, unit = tmp_path / "project", tmp_path / "project/unit"
+    for path in ("project-manifest.md", "spec.md", "implementation/verification/run.json", "unit/sections/index.md"):
+        (project / path).parent.mkdir(parents=True, exist_ok=True)
+        (project / path).write_text("{}")
+    assert_resume_names(project / given, name, option, project / folder)
+    hooks = load_runtime(ROOT / "scripts/zagrosi_skills.py").hooks
+    assert hooks.run_view(unit) is None and hooks.run_view(project)  # Context hooks print nothing for the unit.
+
+
+@pytest.mark.parametrize("given, name, option, asked", [
+    ("empty", "status", "--path", "empty"),
+    ("empty/note.md", "status", "--path", "empty/note.md"),
+    ("gone", "status", "--path", "gone"),
+    # The unit's own error, not the project around it.
+    pytest.param("project/unit/note.md", "status", "--path", "project/unit", marks=BOUND_BY_PERMISSIONS),
+    ("damaged/note.md", "resume", "--planning-dir", "damaged"),
+])
+def test_resume_gives_the_refusal_of_a_command_that_would_fail(tmp_path, given, name, option, asked):
+    for path in ("empty/note.md", "project/project-manifest.md", "project/unit/note.md", "damaged/note.md"):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text("# Labels\n")
+    (tmp_path / "project/unit/status.json").touch(mode=0)
+    (tmp_path / "damaged/project-manifest.md").write_bytes(b"\xff")
+    refusal = run_raw(name, option, str(tmp_path / asked))
+    answer = run_raw("resume", "--planning-dir", str(tmp_path / given))
+    assert refusal.returncode == answer.returncode == 1
+    assert json.loads(answer.stdout) == {"error_code": "no-resume-brief", **json.loads(refusal.stdout)}
+
+
 @DETACHED_POSIX_ONLY
 def test_detached_status_returns_authority_check_without_recovery(tmp_path):
     fixture = make_detached_record_fixture(tmp_path)
@@ -118,6 +168,7 @@ def test_detached_status_returns_authority_check_without_recovery(tmp_path):
         assert payload["readiness_verified"] is False
         argv = shlex.split(payload["next_command"])
         assert argv[2:] == ["next-section", "--planning-dir", str(fixture.planning), "--implementation-root", str(fixture.implementation_root)]
+        assert_resume_names(path, "status", "--path", fixture.implementation_root)
     assert before == tree_bytes_metadata_snapshot(fixture.implementation_root)
     result = subprocess.run(argv, capture_output=True, text=True, cwd=tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr

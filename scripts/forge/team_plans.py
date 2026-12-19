@@ -346,7 +346,10 @@ def _workspace_files(planning, files):
 
 def _validate(planning, target, *, recover_legacy=False):
     marker = planning / MARKER
-    if not marker.exists() and not marker.is_symlink():
+    try:
+        planning.stat()  # On Windows only a looping link itself reports the loop; a path below it reads as missing.
+        marker.lstat()
+    except (FileNotFoundError, NotADirectoryError):
         if planning.parent.name != 'forge-plans':
             return None
         administrative = planning.parent.parent
@@ -354,6 +357,8 @@ def _validate(planning, target, *, recover_legacy=False):
         if detected['returncode'] or Path(detected['stdout'].removesuffix('\n')).resolve() != administrative.resolve():
             return None
         _fail('The prepared plan marker is missing; preserve the workspace before recovery.')
+    except OSError as exc:  # A prepared plan may be here, so the command stops, but most paths hold none: say why.
+        _fail(f'Cannot read {planning}: {exc.strerror}.', 'planning-unreadable')
     value = team_git.decode_json(_read(marker, BUNDLE_LIMIT))
     fields = {'version', 'root', 'git_dir', 'target', 'canonical', 'commit', 'digest', 'files'}
     if (not isinstance(value, dict) or set(value) != fields or type(value['version']) is not int or value['version'] != 1

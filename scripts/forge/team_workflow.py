@@ -3,29 +3,36 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+from collections.abc import Iterator
 from pathlib import Path
 
 from . import actions, compatibility, hosts, ownership, policy, sections, storage, team_state
 
 
+def _named_paths(args) -> Iterator[tuple[str, Path]]:
+    """The path arguments a command was given, by name. The first one picks its planning directory."""
+    for name in ('planning_dir', 'sections_dir', 'section_file', 'file', 'path'):
+        if value := getattr(args, name, None):
+            yield name, storage.absolute_path_no_follow(value)
+
+
 def planning_from_args(args) -> Path | None:
     """The planning directory a command's path arguments name, before any validation."""
-    if value := getattr(args, 'planning_dir', None):
-        return storage.absolute_path_no_follow(value)
-    if value := getattr(args, 'sections_dir', None):
-        return storage.absolute_path_no_follow(value).parent
-    if value := getattr(args, 'section_file', None):
-        return storage.absolute_path_no_follow(value).parent.parent
-    if value := getattr(args, 'file', None):
-        return storage.absolute_path_no_follow(value).parent
-    if value := getattr(args, 'path', None):
-        path = storage.absolute_path_no_follow(value)
-        if path.is_file() or path.name in {'zagrosi_implement_config.json', 'deep_implement_config.json',
-                                          'zagrosi_implement_state.json', 'deep_implement_state.json', *policy.PROGRESS_FILES}:
+    name, path = next(_named_paths(args), (None, None))
+    if name == 'section_file':
+        return path.parent.parent
+    if name in {'sections_dir', 'file'}:
+        return path.parent
+    if name == 'path':
+        # Before Python 3.14, Path.is_file raises for a path it cannot read; validation reports that path instead.
+        if os.path.isfile(path) or path.name in {'zagrosi_implement_config.json', 'deep_implement_config.json',
+                                                 'zagrosi_implement_state.json', 'deep_implement_state.json',
+                                                 *policy.PROGRESS_FILES}:
             path = path.parent
         return path.parent if path.name in {'sections', 'implementation'} else path
-    return None
+    return path
 
 
 def command_guard(args) -> None:
@@ -43,15 +50,16 @@ def command_guard(args) -> None:
         target = storage.resolve_path(target) if target else None
     except (OSError, RuntimeError):  # a link that loops, before Python 3.13; the command itself reports its target
         target = storage.absolute_path_no_follow(target)
+    # Check every path given: one may loop, lie in a closed folder or name a prepared plan the first one does not.
     # Nested contract files may also have ordinary directories named forge-plans.
     # Only validation can identify the actual prepared ancestor.
-    candidates = [planning, *(path for path in planning.parents if path.parent.name == 'forge-plans')]
-    for candidate in candidates:
-        if team_plans.validate(candidate, target) is not None:
-            planning = candidate
-            break
-    else:
+    given = [planning, *(path for _, path in _named_paths(args))]
+    candidates = dict.fromkeys([*given, *(parent for path in given for parent in path.parents
+                                          if parent.parent.name == 'forge-plans')])
+    prepared = [path for path in candidates if team_plans.validate(path, target) is not None]
+    if not prepared:
         return
+    planning = prepared[0]
     handler = args.handler[1]
     if handler in {'deep_project_setup', 'deep_project_create_dirs', 'deep_plan_setup',
                    'deep_plan_generate_section_prompts', 'agent_prompts', 'review_board_prompts',

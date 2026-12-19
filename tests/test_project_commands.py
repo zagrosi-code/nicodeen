@@ -15,6 +15,17 @@ from forge_test_helpers import (
     save_run,
 )
 
+BOUND_BY_PERMISSIONS = pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0,
+                                          reason="needs POSIX permissions that bind the caller")
+
+
+def link_to_itself(path: Path) -> None:
+    """A symbolic link that loops, so nothing can read it."""
+    try:
+        path.symlink_to(path.name)
+    except OSError as error:
+        pytest.skip(f"symlinks unavailable: {error}")
+
 
 def test_project_setup_and_create_dirs(tmp_path: Path) -> None:
     req = tmp_path / "requirements.md"
@@ -290,7 +301,7 @@ def test_status_fails_without_a_saved_run(tmp_path: Path, case: str) -> None:
     assert not missing.exists()
 
 
-@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs POSIX permissions that bind the caller")
+@BOUND_BY_PERMISSIONS
 @pytest.mark.parametrize("closed", [".", "plan", "plan/status.json"], ids=["above the run", "its folder", "its record"])
 def test_status_names_the_run_it_cannot_read(tmp_path: Path, capsys, closed: str) -> None:
     forge, plan = load_zagrosi_module(), tmp_path / "above/plan"
@@ -305,6 +316,55 @@ def test_status_names_the_run_it_cannot_read(tmp_path: Path, capsys, closed: str
         locked.chmod(mode)
     payload = json.loads(capsys.readouterr().out)
     assert code == 1 and payload["success"] is False and "Permission denied" in payload["error"]
+
+
+def assert_refused_unread(root: Path, command: str, name: str) -> None:
+    """The command stops at the path it ends with, before its handler runs, with the reason the system gives."""
+    path = root / name
+    with pytest.raises(OSError) as system:
+        os.stat(path)  # Raises for a loop on every system; a closed folder only refuses what it holds.
+        os.lstat(path / "entry")
+    result = run_raw(*command.split(), str(path), cwd=root)
+    assert result.returncode == 1 and result.stdout, result.stderr
+    assert json.loads(result.stdout) == {"success": False, "error_code": "planning-unreadable", "details": {},
+                                         "error": f"Cannot read {path}: {system.value.strerror}."}
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("command, name", [
+    ("status --path", "closed"),
+    ("status --path", "closed/plan"),
+    ("resume --planning-dir", "closed"),
+    ("traceability --planning-dir", "closed/plan"),
+    # Closed, though the planning directory reads.
+    ("lint-implementation-state --sections-dir", "plan/closed"),
+    ("commit-message --section-file", "plan/closed/section-01-core.md"),
+    ("preflight --phase implement --planning-dir plan --sections-dir", "closed/sections"),
+])
+def test_a_closed_planning_path_is_refused_with_its_cause(tmp_path: Path, command: str, name: str) -> None:
+    closed = [tmp_path / "closed", tmp_path / "plan/closed"]
+    for folder in closed:
+        (folder / "plan").mkdir(parents=True)
+        folder.chmod(0)
+    try:
+        assert_refused_unread(tmp_path, command, name)
+    finally:
+        for folder in closed:
+            folder.chmod(0o755)
+
+
+@pytest.mark.parametrize("command, name", [
+    ("status --path", "loop"),
+    ("traceability --planning-dir", "loop"),
+    # Looping, though the planning directory reads.
+    ("lint-implementation-state --sections-dir", "plan/loop"),
+    ("extract-requirements --file", "plan/loop"),
+    ("preflight --phase implement --planning-dir plan --sections-dir", "loop"),
+])
+def test_a_planning_path_that_loops_is_refused_with_its_cause(tmp_path: Path, command: str, name: str) -> None:
+    (tmp_path / "plan").mkdir()
+    link_to_itself(tmp_path / name)
+    assert_refused_unread(tmp_path, command, name)
 
 
 @pytest.mark.parametrize("record", [".zagrosi-project/session.json", "zagrosi_plan_config.json", "sections/index.md",
