@@ -3342,19 +3342,26 @@ def test_install_creates_the_config_without_origin(forge, guard, repo, capsys):
 def test_unchanged_reinstall_leaves_the_file(forge, repo, capsys, tmp_path, host):
     """A reinstall keeps each event where the file had it, so unchanged entries leave the file as it was. Every run
     shows the file's text, and only one that changes it asks for a review in /hooks."""
-    target = ("--host", host, "--target-dir", str(repo))
+    project = repo / "hooks"  # The self-test path can contain the name of the review command.
+    project.mkdir()
+    target = ("--host", host, "--target-dir", str(project))
     code, first = hooks(forge, capsys, "install", *target, "--guardrails")
-    assert code == 0 and first["written"] and any("/hooks" in step for step in first["next_steps"])
+    assert code == 0 and first["written"]
+    review, self_test = first["next_steps"]
+    prompt = "check them with /hooks" if host == "claude" else "open /hooks to review them"
+    assert prompt in review
+    assert f"hooks self-test --host {host}" in self_test
     assert hooks(forge, capsys, "install", *target, "--rule-briefs")[0] == 0
-    path = settings_file(repo, host)
+    path = settings_file(project, host)
     before = path.read_bytes()
     for flags in (("--guardrails",), ("--rule-briefs",), ("--guardrails", "--rule-briefs")):
         code, dry = hooks(forge, capsys, "install", *target, *flags, "--dry-run")
         assert code == 0 and dry["content"] == before.decode("utf-8") and not dry["written"], (flags, dry)
         assert not dry["changes"]
-        assert not any("/hooks" in step for step in dry["next_steps"]) and dry["replaced_entries"] == 0
+        assert dry["next_steps"] == [self_test] and dry["replaced_entries"] == 0
         code, payload = hooks(forge, capsys, "install", *target, *flags)
         assert code == 0 and not payload["written"] and path.read_bytes() == before, (flags, payload)
+        assert payload["next_steps"] == [self_test]
     code, payload = hooks(forge, capsys, "uninstall", *target, "--rule-briefs", "--dry-run")
     assert code == 0 and payload["content"] != before.decode("utf-8") and payload["removed_entries"] == 2
     assert payload["changes"] and not payload["written"]
