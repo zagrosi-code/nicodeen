@@ -164,7 +164,9 @@ lock as a capture does, under `--timeout` (default 540 seconds) and any
 check's own nonzero exit code or a timeout confirms. Exit 0, 125 (a pass whose child processes
 escaped cleanup), 126 (a shell could not run the command), 127 (the command never started) and
 130 (cancelled) do not, nor does a timeout
-the allowance cut short or a check that edits source files, which the error names. The check must
+the allowance cut short or a check that edits source files, which the error names.
+Recognised setup errors such as a missing Python module or a usage message also
+leave the finding unconfirmed. The check must
 fail for the reason the finding names: read the result's `output_tail`, and rule an unrelated
 failure, such as a usage or import error or a missing tool, disputed. Each run is kept in the record with its exit
 code, timeout and redacted output tails; a run that confirms nothing exits 1 as `not-confirmed`.

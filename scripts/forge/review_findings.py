@@ -15,6 +15,9 @@ from . import markdown, mutable_inputs, output, storage, verification, verificat
 from .attestation_records import EvidenceError
 from .review_map import RECORDS, _plural
 
+# A diagnostic echoed by a traceback or a usage message is not an observed product failure.
+SETUP = re.compile(r"(?im)^\s*(?:(?:E\s+)?(?:ModuleNotFoundError|ImportError|SyntaxError|FileNotFoundError):"
+                   r"|usage: |error collecting |command not found\b)")
 KIND = "nicodeen-review-findings"
 STATUSES = ("supported", "unsupported", "confirmed")
 SEVERITIES = ("critical", "high", "medium", "low")
@@ -332,6 +335,10 @@ def _run_ok(run) -> bool:
             and all(isinstance(run.get(key), (str, type(None))) for key in ("outcome", "stdout_tail", "stderr_tail")))
 
 
+def setup_error(run: dict) -> bool:
+    return any(SETUP.search(run.get(key) or "") for key in ("stdout_tail", "stderr_tail"))
+
+
 def confirmed(item: dict) -> bool:
     """The latest check decides: a later run that confirms nothing withdraws an earlier confirmation."""
     return bool(item["confirmations"]) and item["confirmations"][-1]["confirmed"]
@@ -585,8 +592,11 @@ def confirm(args) -> int:
                 why = verification.NO_VERDICT.get(result["exit_code"], f"the run {result['outcome'].replace('_', ' ')}")
                 reason = (f"Exit code {result['exit_code']}: {why}, which confirms nothing. Only the check's own "
                           "nonzero exit code or its timeout confirms a finding.")
+            if reason is None and setup_error(result):
+                reason = "The check reported a setup error. Verify the command and prerequisites before retrying."
             run = {**{key: result.get(key) for key in ("command", "exit_code", "outcome", "started_at", "finished_at",
                                                        "seconds", "stdout_tail", "stderr_tail")},
+                   "target_digest": mutable_inputs.digest(str(target)),
                    "timeout": timeout, "confirmed": reason is None, "reason": reason}
             # A check takes only the record's lock, so it may have saved the record during the run: save to that one,
             # and only while it still holds the finding the run was for, of the report the run started from.

@@ -16,6 +16,17 @@ to change differ. Keep a shared rule with the code that owns it. Add a helper or
 interface only for a concrete caller; let stateful code call pure calculation,
 never the reverse.
 
+For a consequential interface compare two designs by state owner, caller
+knowledge, invalid states, cost and migration. Choose one supported path.
+Trace the example a new contributor would copy. Check the project's existing
+module boundaries. Keep comments that explain constraints. Challenge those
+that justify a workaround without tackling its cause.
+
+For risky transitions, try [`properties explore`](../../../docs/properties.md)
+with a trusted driver. Reproduce a counterexample against the actual product.
+For early feedback, draft a local [`outcomes preview`](../../../docs/outcomes.md)
+and share only with permission. See [when each check helps](../../../docs/engineering.md).
+
 Preserve observable behavior and safety invariants. Derive preservation checks
 from unchanged source and callers; keep intended changes in separate red/green
 tests. A refactor or change to existing behavior needs [compatibility checks](compatibility.md).

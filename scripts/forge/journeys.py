@@ -60,11 +60,13 @@ def receipt_path(planning: Path, section: str, case_id: str) -> Path:
     return planning / "implementation" / "verification" / "journeys" / section / f"case-{case_id}.json"
 
 
-def observed(planning: Path, target: Path, section: str, cases: dict) -> list[dict]:
+def observed(planning: Path, target: Path, section: str, cases: dict, *,
+             required_sources: tuple[str, ...] = ()) -> list[dict]:
     from .verification import _check_managed_path, result_error
 
     rows = []
     current = None
+    uncovered = []
     for name, case in cases.items():
         path = receipt_path(planning, section, name)
         receipt = storage.load_json(path) if _check_managed_path(planning, path, single_link=True) else None
@@ -75,15 +77,19 @@ def observed(planning: Path, target: Path, section: str, cases: dict) -> list[di
                 state = "invalid"
             else:
                 if current is None:
-                    current = mutable_inputs.verification_snapshot(planning, target, section)
+                    current, uncovered = mutable_inputs.verification_coverage(planning, target, section, required_sources)
                 if receipt.get("snapshot") != current:
                     state = "stale"
+                elif uncovered:
+                    state = "uncovered"
                 elif receipt.get("outcome") in {"pending", "timed_out", "failed"}:
                     state = receipt["outcome"]
                 else:
                     state = "invalid" if result_error(receipt) else "passed"
         rows.append({**case, "status": state, "receipt_path": str(path),
                      "receipt_digest": mutable_inputs.digest(receipt) if isinstance(receipt, dict) else None})
+        if state == "uncovered":
+            rows[-1]["uncovered_sources"] = uncovered
     return rows
 
 

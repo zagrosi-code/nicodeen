@@ -391,6 +391,12 @@ def covered(path: Path, paths: set[Path]) -> bool:
 
 def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | None = None) -> dict:
     """Bind verification to source files and link identities, without traversing linked directories."""
+    return verification_coverage(planning_dir, target_dir, section, ())[0]
+
+
+def verification_coverage(planning_dir: Path, target_dir: Path, section: str | None,
+                          required_sources: tuple[str, ...]) -> tuple[dict, list[str]]:
+    """Return the snapshot and any requested paths absent from the same source observation."""
     prepared = prepared_contract(planning_dir, target_dir)
     names = sections.check_section_progress(planning_dir).get("sections", [])
     if not names or (section and section not in names):
@@ -433,6 +439,7 @@ def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | N
     # Finish's learning step may add lessons after the integration capture; other files beside them still count.
     observed = [name for name in observed if not is_statement(name) and not lessons.is_lesson_path(name)]
     identities = source_identities(target_dir, paths, observed)
-    return {"version": 1, "planning_dir": str(planning_dir), "target_dir": str(target_dir),
-            "section": section, "contract_digest": digest(contracts), "source_digest": digest(identities),
-            "source_file_count": len(identities)}
+    snapshot = {"version": 1, "planning_dir": str(planning_dir), "target_dir": str(target_dir),
+                "section": section, "contract_digest": digest(contracts), "source_digest": digest(identities),
+                "source_file_count": len(identities)}
+    return snapshot, [name for name in required_sources if name not in identities]

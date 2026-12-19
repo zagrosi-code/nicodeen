@@ -62,6 +62,13 @@ ones, ask at most five costly ones per round, and log each under `## Decisions`.
 
 ## Build the contract
 
+For ambiguous or long work, restate the user outcome in your own words, including
+the actor, the decision at stake and any exclusion or planned retirement.
+Distinguish competing interpretations by one example. Include this context
+in the review packet. When a feature map exists, start with
+[`features lookup`](../../docs/features.md). Treat matches as leads. Resolve
+ambiguity and stale paths before proposing any check.
+
 1. Inspect relevant callers/tests and current external contracts; reuse verified
    evidence until inputs change. Follow [research guidance](references/research.md).
    Before editing a shared export, run `impact --target-dir "{target_dir}" --file PATH --symbol NAME`.

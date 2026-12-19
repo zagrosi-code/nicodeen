@@ -72,11 +72,10 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" debug-record --planning-dir "{
 
 ## Investigate
 
-Rank two to five hypotheses, each with a falsifier: an observation that would
-rule it out. Change one variable at a time, and
-instrument boundaries (inputs, outputs, configuration, versions) before reading
-deeper code. Record each result as evidence, refutations included;
-observations that test no hypothesis omit `--about`.
+Rank two to five hypotheses with falsifiers. Instrument boundaries first.
+Change one variable per probe. Record refutations too. Omit `--about` for
+unrelated observations. If two attempts fail the same check, test their
+shared premise before editing again.
 
 When a known-good commit exists, bisect instead of guessing, in a temporary
 `git worktree`, with a check kept outside the repository that exits 0 when good,

@@ -245,13 +245,21 @@ first: the [lean route](../../nicodeen/references/lean-route.md) and a resumed
 Finish can reach Learn without it. After the rulings, on every path,
 including a skipped or finding-free review,
 route what the run taught to the cheapest durable form that would have caught
-it earlier: each confirmed finding, each fix the wave reverted, each lesson in
-this plan's debug record, and each surprise while building, such as a check that
-failed for an unexpected reason or an assumption the source contradicted. Skip
-what an existing check already catches. Take the first form that fits:
+it earlier. Consider each confirmed finding, reverted fix, debug lesson and
+unexpected failure. Keep the regression test for a confirmed defect. Also
+look for a correction that covers the class of mistakes. Reuse working checks.
 
-1. a regression test; a fixed finding's red check usually is one already
-2. a rule in a lint or static check the repository already runs; rerun that check
+1. Remove the invalid state or duplicate path through design or types when in
+   scope. Check existing callers, including a nearby valid use.
+2. Otherwise use a compiler, lint or architecture check the project already
+   runs. Name the supported replacement in its diagnostic. Run it on a
+   counterexample and an allowed control locally and through the same CI
+   entry point. If only behaviour distinguishes them, use the regression test.
+   For a confirmed review finding, use [`prevention record`](../../../docs/prevention.md)
+   to link the original failure and control when available. Confirm the
+   intended assertion failed. An import or tool error proves nothing. Keep
+   uncovered cases explicit. Use `prevention status` for repeated causes and
+   `prevention ratchet` for existing debt. Keep judgement in the remaining forms.
 3. one line in a standards file the repository already keeps, such as `AGENTS.md`,
    never an ADR or a rule file in `.actual/rules/` or `.nicodeen/rules/`
 4. an entry in `{target_dir}/.nicodeen/lessons.md`, or in the Forge-era

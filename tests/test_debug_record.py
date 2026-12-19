@@ -199,7 +199,8 @@ def test_fixes_need_a_cause_and_stop_after_three_failures(debug):
     # A failed attempt is the latest red run, so retrying it unchanged proves nothing.
     assert "Nothing changed since F1" in refused(debug, "--fix", "Apply the coupon once per cart", "--req", "REQ-001",
                                                  argv=FAIL)
-    ok(debug, "--fix", "Move the coupon to the total; broke tax tests", "--failed")
+    view = ok(debug, "--fix", "Move the coupon to the total; broke tax tests", "--failed")["debug"]
+    assert "shared premise" in view["next_action"] and "--evidence" in view["next_action"]
     attempt.write_text("after tax")
     view = ok(debug, "--fix", "Apply the coupon after tax", "--req", "REQ-001", argv=FAIL)["debug"]
     assert view["state"] == "escalate" and "--escalation" in view["next_action"]

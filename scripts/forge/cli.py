@@ -430,6 +430,8 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("review-packet", help="Write the one-page human review packet from the plan's saved records.")
     p.add_argument("--planning-dir", required=True, help=PLAN_FOLDER_HELP)
     p.add_argument("--target-dir", help="Repository the plan built; default: the plan's target.")
+    p.add_argument("--property-report", help="Include a bounded exploration or formal result in the packet.")
+    p.add_argument("--outcome-report", help="Summarise local change observations without verification credit.")
     p.add_argument("--performance-report", help="Include a local performance comparison in the packet.")
     p.add_argument("--bundle", help="New or empty folder outside the repository for a shareable copy with its exhibits; nothing is uploaded.")
     p.set_defaults(func=invoke_command, handler=("review_packet", "build"))
@@ -910,6 +912,9 @@ def build_parser() -> argparse.ArgumentParser:
     add_section_groups(sub, invoke_command)
     add_hook_commands(sub, invoke_command)
     add_rule_commands(sub, invoke_command)
+    from . import features, outcomes, prevention, properties
+    for module in (features, outcomes, prevention, properties):
+        module.add_commands(sub, invoke_command)
     return parser
 
 

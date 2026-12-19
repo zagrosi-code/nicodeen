@@ -1,5 +1,13 @@
 # Releases
 
+## 0.9.11 — find the right check and show what it catches
+
+- [Find a feature](features.md) by the name people use. See where to start, what to observe and whether its acceptance check still covers the current code.
+- [Record a correction](prevention.md) with a failing example and a passing control. Compare diagnostic identities so removing one old violation cannot hide a new one.
+- [Explore event sequences](properties.md), replay a counterexample and include a model result in the review packet. Try the daily updater example without touching installed plugins.
+- [Compare paired trials](outcomes.md), summarise measured outcomes and prepare local handoffs. Imported reports give reviewers context without changing verification or granting permission to publish.
+- [Follow the engineering workflow](engineering.md) from intent and design through evidence and review. Existing projects need no new files or tools.
+
 ## 0.9.9 — errors that name the cause
 
 - `resume --planning-dir` no longer says a folder holds no records when `status` reads a run there, such as a plan that has only `sections/index.md` so far, or a detached implementation root. It says it has no brief for that path and gives the `status` command that works; for a file in a run that has one, it gives the `resume` command with the run's folder. Where `status` finds no run either, both commands give the same answer.

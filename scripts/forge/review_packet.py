@@ -14,8 +14,8 @@ import shutil
 import subprocess
 import tempfile
 
-from . import (actions, attestation, attestation_records, exhibits, integrity, mutable_inputs, output, provenance,
-               review_findings, review_map, state, state_first, storage, usage, verification)
+from . import (actions, attestation, attestation_records, exhibits, integrity, mutable_inputs, output, prevention,
+               provenance, review_findings, review_map, state, state_first, storage, usage, verification)
 from .attestation_records import EvidenceError
 from .ownership import extract_section_owned_paths
 from .review_map import _cell, _code, _place, _plural, _why
@@ -205,7 +205,7 @@ def gather(planning: Path, target: Path) -> dict:
             "built_for": None if planning.is_relative_to(target) else _built_for(target),
             "current": state.completed_sections(planning, target_dir=target), "map": saved_map,
             "map_state": map_state, "files": _section_files(planning, target, names), "findings": found,
-            "unchecked": _unchecked(planning, found),
+            "unchecked": _unchecked(planning, found), "prevention": prevention.inspect(planning, target),
             "integrity": integrity.postflight_report(planning, target),
             "amendments": actions.whole_change_review(planning).get("amendments", []),
             "exhibits": [(item, *_exhibit_file(item)) for item in exhibits.load(planning)]}
@@ -460,6 +460,24 @@ def _exhibit_rows(data: dict, integration_digest: str | None, links: dict[str, s
     return rows
 
 
+def _prevention(data: dict) -> list[str]:
+    target = data["target"]
+    lines = ["These links add no verification credit. Check the counterexample and control against the finding.", ""]
+    for note in data["prevention"]:
+        reference = f"{note['report']}#{note['finding']}"
+        decision = note["method"] if note["state"] == note["method"] else f"{note['method']}, {note['state']}"
+        lines.append(f"- {_code(reference)} ({decision}) in {_summary(note['area'], target)}. "
+                     f"Cause {_summary(note['cause'], target)}. Owner {_summary(note['owner'], target)}. "
+                     f"Gap {_summary(note['gap'], target)}.")
+        if note["state"] == "stale":
+            lines.append(f"  - {_summary(note['reason'], target)}")
+        else:
+            lines.append(f"  - Counterexample {_summary(note['expect_failure'], target)}.")
+            if note["state"] == "paired":
+                lines.append(f"  - Control {_summary(note['expect_pass'], target)} in {_code(note['receipt'])}.")
+    return lines
+
+
 def _evidence_links(data: dict) -> list[str]:
     """Where the packet's evidence is. Attestations and certificates reread the plan from below the target root, so a
     plan kept outside it has neither."""
@@ -498,6 +516,12 @@ def render(data: dict, links: dict[str, str] | None = None) -> str:
                else "no measured lines." if summary else f"{MAP_STATES[data['map_state']]}."))
     out = ["# Review packet", "", head, "", "## Needs human eyes", "", *_needs_eyes(data, links), "",
            "## Machines verified", "", *_verified(data), "", "## Requirements", "", *_requirements(data), ""]
+    if data.get("prevention"):
+        out.extend(["## Prevention (non-verifying)", "", *_prevention(data), ""])
+    if data.get("properties"):
+        out.extend(["## Property checks (non-verifying)", "", data["properties"], ""])
+    if data.get("outcomes"):
+        out.extend(["## Outcomes (non-verifying)", "", data["outcomes"], ""])
     if data.get("performance"):
         out.extend(["## Application performance", "", data["performance"], ""])
     if data["exhibits"]:
@@ -631,6 +655,14 @@ def build(args) -> int:
         bundle = storage.absolute_path_no_follow(args.bundle) if args.bundle is not None else None
         with verification._verification_lock(planning):
             data = gather(planning, target)
+            if getattr(args, "property_report", None):
+                from . import properties
+
+                data["properties"] = properties.packet(Path(args.property_report), target)
+            if getattr(args, "outcome_report", None):
+                from . import outcomes
+
+                data["outcomes"] = outcomes.packet(Path(args.outcome_report), target)
             if getattr(args, "performance_report", None):
                 from . import performance
 

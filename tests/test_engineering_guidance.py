@@ -43,6 +43,7 @@ def test_tool_free_reviewer_receives_engineering_guidance_in_its_packet(tmp_path
     prompt = json.loads(output.read_text(encoding="utf-8"))["review"]
     instructions, supplied = prompt.rsplit("\n\n", 1)
     assert supplied == packet.read_text(encoding="utf-8")
+    assert "downstream" in instructions and "retiring" in instructions
     assert "workload" in instructions and "operation count" in instructions
     assert "latest stable" in instructions and "resolved version" in instructions
     assert "registry" in instructions and "constraint" in instructions
@@ -65,3 +66,19 @@ def test_dependency_example_distinguishes_declared_locked_and_installed(tmp_path
     output = subprocess.run(["node", "-e", probe], cwd=tmp_path, capture_output=True,
                             text=True, check=True, timeout=15)
     assert json.loads(output.stdout) == {"declared": "^2.3.0", "locked": "2.9.1", "installed": "2.5.0"}
+
+
+def test_quality_workflow_reaches_each_role():
+    roles = {
+        "skills/plan/SKILL.md": ["exclusion", "features lookup"],
+        "skills/implement/references/engineering.md": ["state owner", "properties explore", "outcomes"],
+        "skills/implement/references/finish-review.md": ["prevention record", "counterexample"],
+        "skills/debug/SKILL.md": ["premise"],
+        "agents/reviewer.md": ["retiring", "downstream"],
+    }
+    for path, terms in roles.items():
+        text = (ROOT / path).read_text(encoding="utf-8")
+        for term in terms:
+            assert term in text, (path, term)
+    guide = (ROOT / "docs/engineering.md").read_text(encoding="utf-8")
+    assert [int(number) for number in re.findall(r"^(\d+)\. ", guide, re.M)] == list(range(1, 25))

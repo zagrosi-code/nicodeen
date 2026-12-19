@@ -472,6 +472,9 @@ def _next_action(state: str, hypotheses: list[dict[str, Any]], failed: int, less
     if state == "awaiting_user":
         return "follow the user's ruling: continue the case, or record a corrected --symptom if they redefined it"
     if state == "fixing":
+        if failed == 2:
+            return (f"2 of {ESCALATE_AFTER} fixes failed. If both assumed the same cause, test the shared premise "
+                    "with a distinguishing input and record --evidence before the next fix.")
         if failed:
             return f"{failed} of {ESCALATE_AFTER} fixes failed; check the cause against new evidence before the next fix"
         return ("capture a regression check failing as --evidence, fix at the source, capture the reproduction "

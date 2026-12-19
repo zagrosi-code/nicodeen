@@ -515,3 +515,10 @@ def test_lint_evidence_accepts_expanded_codebase_evidence(tmp_path: Path) -> Non
     assert evidence["success"] is True
     assert evidence["file_count"] >= 3
     assert "codex-evidence.md" in evidence["artifacts"]
+
+
+def test_quality_commands_are_discoverable():
+    listing = {row["name"] for row in run_cmd("commands", "--verbose")["commands"]}
+    for command in ("features", "properties", "prevention", "outcomes"):
+        assert command in listing
+        assert command in run_text(command, "--help")
