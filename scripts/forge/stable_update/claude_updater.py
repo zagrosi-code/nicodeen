@@ -10,7 +10,8 @@ from .common import (
     REPOSITORY,
     HostResult,
     Release,
-    allow_upgrade,
+    ahead_message,
+    is_ahead,
     json_cmd,
     run,
     update_json,
@@ -29,14 +30,17 @@ def marketplace(cwd):
     return next((row for row in rows if row["name"] == MARKET), None)
 
 
-def pin_marketplace(release, settings_dir):
-    current = marketplace(settings_dir)
+def official_marketplace(cwd):
+    current = marketplace(cwd)
     if current and (current.get("source"), current.get("repo")) != (
         "github",
         REPOSITORY,
     ):
         raise RuntimeError("Claude's zagrosi marketplace has a different source")
+    return current
 
+
+def pin_marketplace(current, release, settings_dir):
     prior = pinned = None
     existing_markets = False
 
@@ -235,6 +239,7 @@ def update_claude(release: Release) -> HostResult:
     messages = []
     targets = []
     projects = {}
+    ahead = {}
     for entry in installations(config):
         scope = entry["scope"]
         if scope not in {"user", "project", "local"}:
@@ -250,13 +255,24 @@ def update_claude(release: Release) -> HostResult:
         if not active:
             messages.append(f"{label}: absent or disabled, skipped")
             continue
-        allow_upgrade(active["version"], release)
-        targets.append((scope, cwd, active, label))
+        if is_ahead(active["version"], release.version):
+            ahead[label] = active["version"]
+            messages.append(ahead_message(label, active["version"], release))
+        else:
+            targets.append((scope, cwd, active, label))
 
-    if not targets:
+    if not targets and not ahead:
         return HostResult(False, [*messages, "Claude Code: no active installations, skipped"])
+    current_marketplace = official_marketplace(config)
+    if ahead:
+        # Pinning the one marketplace for an older copy would let Claude downgrade those ahead.
+        messages.extend(
+            f"{label}: nicodeen {row['version']} left unchanged, as every Claude copy shares one marketplace"
+            for _, _, row, label in targets
+        )
+        return HostResult(False, messages, ahead)
     check_project_targets(projects, release)
-    pin_marketplace(release, config)
+    pin_marketplace(current_marketplace, release, config)
     updated_projects = set()
     for scope, cwd, row, _ in targets:
         if scope != "user":
