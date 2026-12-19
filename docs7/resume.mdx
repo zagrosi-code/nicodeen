@@ -9,9 +9,11 @@ the saved work.
 
 ## Locate the plan
 
-Set the [installed helper path](/) in the new shell and run from the project root.
+Run these commands from the project root. The first line finds the
+[installed helper](/#check-the-loaded-version).
 
 ```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" help --topic resume
 ```
 
@@ -24,13 +26,30 @@ plan="/absolute/path/to/the/saved/plan"
 python3 "$helper" status --path "$plan" --pretty
 ```
 
-If the plan uses `status.json`, follow the reported next action. For a plan
-with `sections/index.md`, inspect the short brief and next section as well.
+In the middle of a build, the output looks like this:
+
+```text
+nicodeen: WORKFLOW
+Status: PASS   Mode: n/a
+Planning dir: /work/app/planning/labels
+Next section: section-02-label-format
+Admission: READY
+Next action: implement section-02-label-format: capture its check failing first, or record a --red-waiver with a green taken after the last edit
+```
+
+`Next section` is where the work stopped. Before the first section starts, the next
+action is `run nicodeen:implement`. `Admission: READY` means that the plan passed its
+checks and can be built. If it says `BLOCKED`, repair what `Blocking` lists first. If
+the plan uses `status.json`, follow the reported next action. For a plan with
+`sections/index.md`, inspect the short brief and next section as well.
 
 ```bash
 python3 "$helper" resume --planning-dir "$plan"
 python3 "$helper" next-section --planning-dir "$plan" --target-dir "$PWD" --pretty
 ```
+
+`resume` needs nicodeen's own records in that folder. If the folder holds only
+Markdown, it answers `No resume brief` and names the `status` command to use instead.
 
 ## Decide whether to continue
 

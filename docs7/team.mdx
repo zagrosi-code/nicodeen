@@ -4,10 +4,11 @@ description: Check the shared board, reserve files and hand work to another engi
 ---
 
 The team board uses a dedicated Git branch. Linked worktrees share a connection
-and each has its own checkout identity. Set [the helper path](/) and inspect
-the project before starting another session.
+and each has its own checkout identity. Inspect the project before starting another
+session. The first line finds the [installed helper](/#check-the-loaded-version).
 
 ```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" team status --target-dir "$PWD" --pretty
 ```
 
@@ -21,6 +22,7 @@ An authorised maintainer runs the first command once. It creates the
 that marker through your normal process.
 
 ```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" team init --target-dir "$PWD" --remote origin --name Alex
 ```
 
@@ -31,21 +33,38 @@ their own display name.
 python3 "$helper" team join --target-dir "$PWD" --remote origin --name Sam
 ```
 
-## Check a reservation
+## Reserve files before you edit
 
 Normal nicodeen workflows coordinate automatically. For manual work, reserve
-the implementation and tests together. Replace the example paths and task.
+the implementation and tests together, so that nobody else edits them meanwhile.
+Replace the example paths and task.
 
 ```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" team start --target-dir "$PWD" \
   --task "Improve sign-in errors" --host codex \
-  --path src/auth --path tests/auth
+  --path src/auth --path tests/auth --pretty
 ```
 
-Set `session` and `generation` to the full values returned by this call.
-Check both before editing and again if your scope changes.
+The output names your session and its generation. Shortened:
+
+```text
+nicodeen team: fresh
+Alex · f6a0882f2f4f45318caa72adaf516a21 · codex · working: Improve sign-in errors [src/auth, tests/auth]
+  Generation: 546ba860f0904479839961410f0941d0
+Editing clearance: current reservation checked
+```
+
+Someone who reserves the same files now gets
+`Error: Another task reserves an overlapping path.` and
+`Editing clearance: not established`.
+
+Check your reservation before editing and again if your scope changes. Set `session`
+and `generation` to the values in your own output.
 
 ```bash
+session="f6a0882f2f4f45318caa72adaf516a21"
+generation="546ba860f0904479839961410f0941d0"
 python3 "$helper" team check --target-dir "$PWD" \
   --session "$session" --generation "$generation" \
   --path src/auth --path tests/auth
@@ -57,9 +76,15 @@ If a path is reserved, pause that edit and coordinate with its owner. A handoff
 note alone does not transfer editing rights. With `team update`, supplying paths
 replaces the entire reservation, so include every path you still need.
 
-When ownership can be released, describe what actually passed and what remains.
+## Release your files
+
+Describe what actually passed and what remains. Use your own `session` and
+`generation` again.
 
 ```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+session="f6a0882f2f4f45318caa72adaf516a21"
+generation="546ba860f0904479839961410f0941d0"
 python3 "$helper" team finish --target-dir "$PWD" \
   --session "$session" --generation "$generation" \
   --note "Local sign-in tests passed. PR review pending."

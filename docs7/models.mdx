@@ -9,22 +9,24 @@ change and an approved reviewer can inspect a packet from that change.
 
 ## Run a workflow in Gemini CLI
 
-Use a complete [nicodeen installation](/) at a stable path. Sign in to Gemini
-CLI and choose a model available to your account. Set `GEMINI_MODEL` to its
-exact ID. Review the nine skill names when prompted and check their paths for
+Sign in to Gemini CLI first. Its `/model` command shows the models your account can
+use. Set `GEMINI_MODEL` to the exact ID of one. Link a checkout of nicodeen that stays
+in one place. Review the nine skill names when prompted and check their paths for
 conflicts with existing skills.
 
 ```bash
-gemini skills link "$plugin_root/skills" --scope user
+export GEMINI_MODEL="your-model-id"
+git clone https://github.com/zagrosi-code/nicodeen ~/nicodeen
+gemini skills link ~/nicodeen/skills --scope user
 gemini skills list
-python3 "$plugin_root/scripts/run_workflow.py" gemini \
+python3 ~/nicodeen/scripts/run_workflow.py gemini \
   --model "$GEMINI_MODEL" --target-dir "$PWD" \
   "Find and fix the failing tests."
 ```
 
-Look for `nicodeen [Enabled]`. The launcher starts an interactive session.
-Keep the linked installation available. For Grok Build, OpenCode, Qwen, Kimi,
-Copilot, Mistral Vibe and Antigravity, use the
+Look for `nicodeen [Enabled]`. The launcher starts an interactive session in the
+current project. Keep the checkout, because the links point at it. For Grok Build,
+OpenCode, Qwen, Kimi, Copilot, Mistral Vibe and Antigravity, use the
 [host-specific commands](https://github.com/zagrosi-code/nicodeen/blob/main/docs/provider-workflows.md).
 
 ## Test an explicit model choice
@@ -33,6 +35,7 @@ This example uses `exact` as an illustrative identifier. The command resolves
 a preference locally without calling a model or checking credentials.
 
 ```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" route-model --role section-review --risk high \
   --model exact --available-model exact
 ```
@@ -52,6 +55,7 @@ host confirmation before you can say it ran.
 ## Request another review
 
 ```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" provider-status --pretty
 ```
 
