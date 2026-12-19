@@ -9,6 +9,17 @@
 - `secret-read` also sees the files that cmd's `copy` and `move` read after a switch such as `/y`, and that `rsync` reads after flags such as `--partial`.
 - `hooks self-test` called from another copy than the one the hooks run, as in a session that started before an update, stops with `other-copy-runs` and gives the command to run instead.
 
+## 0.9.11 — find the right check and show what it catches
+
+- [Find a feature](features.md) by the name people use. See where to start, what to observe and whether its acceptance check still covers the current code.
+- [Record a correction](prevention.md) with a failing example and a passing control. Compare diagnostic identities so removing one old violation cannot hide a new one.
+- [Explore event sequences](properties.md), replay a counterexample and include a model result in the review packet. Try the daily updater example without touching installed plugins.
+- [Review a journey](review-packet.md) with its starting state, expected result, observation, failure cause and replay. Carry the user impact, exclusions and planned removals into the same packet.
+- Require the predicted diagnostic before confirming a disputed finding by reproduction. After two failed fixes that share a premise and check, capture a different probe before trying again.
+- [Reproduce a report](outcomes.md) with a trusted driver on a clean commit. Duplicate deliveries share a local draft and a two-attempt limit.
+- [Compare paired trials](outcomes.md), summarise measured outcomes and prepare local handoffs. Imported reports give reviewers context without changing verification or granting permission to publish.
+- [Follow the engineering workflow](engineering.md) from intent and design through evidence and review. Existing projects need no new files or tools.
+
 ## 0.9.10 — on npm
 
 - nicodeen is on npm as [`nicodeen`](https://www.npmjs.com/package/nicodeen), so a Claude Code or Codex marketplace can install it from an npm source. The package holds the plugin's packaged files, with no dependencies or install scripts. `npm install` alone only downloads them: [install the plugin](../README.md#install) to use its skills.

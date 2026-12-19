@@ -55,9 +55,11 @@ def findings(forge, repo: Path, report: Path) -> tuple[int, dict]:
                "--target-dir", str(repo))
 
 
-def confirm(forge, repo: Path, report: Path, finding: str, *argv: str, timeout: str = "60") -> tuple[int, dict]:
+def confirm(forge, repo: Path, report: Path, finding: str, *argv: str, timeout: str = "60",
+            expected: str = "expected 5, got 4") -> tuple[int, dict]:
     return run(forge, "review-findings", "confirm", "--report", str(report), "--planning-dir", str(repo / PLAN),
-               "--target-dir", str(repo), "--finding", finding, "--timeout", timeout, "--", *argv)
+               "--target-dir", str(repo), "--finding", finding, "--timeout", timeout,
+               "--expect-failure", expected, "--", *argv)
 
 
 def record(report: Path) -> dict:
@@ -65,7 +67,7 @@ def record(report: Path) -> dict:
 
 
 def exits(code: int) -> tuple[str, ...]:
-    return sys.executable, "-c", f"raise SystemExit({code})"
+    return sys.executable, "-c", f"print('expected 5, got 4'); raise SystemExit({code})"
 
 
 def unsupported(result: dict) -> list[tuple[str, list[str]]]:
@@ -449,18 +451,18 @@ def test_the_latest_check_decides_and_shows_its_output(forge, repo):
     assert result["fix_loop"] == ["F2"] and result["confirmed"] == [], result
 
 
-def test_confirm_counts_a_timeout_and_rejects_a_check_that_edits_sources(forge, repo):
+def test_confirm_rejects_timeouts_and_checks_that_edit_sources(forge, repo):
     report = review(repo, (
         "1. `high` `src/app.py:2`: hangs.\n   - Quote: `if amount <= limit:`\n"
         "2. `high` `src/app.py:2`: edits.\n   - Quote: `if amount <= limit:`\n" + LIMITS))
     findings(forge, repo, report)
     status, result = confirm(forge, repo, report, "F1", sys.executable, "-c", "import time; time.sleep(60)",
                              timeout="0.5")
-    assert status == 0 and result["outcome"] == "timed_out" and result["status"] == "confirmed", result
+    assert status == 1 and result["outcome"] == "timed_out" and result["status"] == "unsupported", result
     status, result = confirm(forge, repo, report, "F2", sys.executable, "-c",
                              "open('src/app.py', 'a').write('# edited\\n'); raise SystemExit(1)")
     assert status == 1 and result["error_code"] == "not-confirmed" and "src/app.py" in result["error"], result
-    assert result["fix_loop"] == ["F1"]
+    assert result["fix_loop"] == []
 
 
 def test_confirm_spends_the_verification_allowance_and_its_cut_confirms_nothing(forge, repo):
@@ -725,3 +727,66 @@ def test_guides_dispute_only_reviews_that_cannot_be_read(forge):
         text = " ".join((ROOT / name).read_text(encoding="utf-8").split())
         assert "`unparsed-report`" in text and "provider review that did not succeed" in text, name
         assert "save the review where and as the error says and check it again" in text, name
+
+
+@pytest.mark.parametrize("argv", [
+    (sys.executable, "no-probe-file.py"),
+    (sys.executable, "-c", "raise SystemExit(1)"),
+    (sys.executable, "-c", "print('something else failed'); raise SystemExit(1)"),
+])
+def test_unbound_failure_never_promotes_a_finding(forge, repo, argv):
+    report = review(repo, "1. High: equality at the limit.\n" + LIMITS)
+    assert findings(forge, repo, report)[1]["unsupported"]
+    code, result = run(forge, "review-findings", "confirm", "--report", str(report), "--planning-dir",
+                       str(repo / PLAN), "--target-dir", str(repo), "--finding", "F1", "--", *argv)
+    assert code == 1 and result["error_code"] == "not-confirmed", result
+    assert result["fix_loop"] == [] and result["status"] == "unsupported"
+    saved = record(report)["findings"][0]
+    assert saved["status"] == "unsupported" and not saved["confirmations"][-1]["confirmed"]
+    assert findings(forge, repo, report)[1]["fix_loop"] == []
+
+
+@pytest.mark.parametrize("argv", [
+    (sys.executable, "no-probe-file.py"),
+    (sys.executable, "-c", "raise SystemExit(1)"),
+    (sys.executable, "-c", "raise SystemExit('unexpected 5, got 4')"),
+    (sys.executable, "-c", "print('expected 5, got 4'); import no_such_module_here"),
+    (sys.executable, "-c", "print('expected 5, got 4'); open('.')"),
+    (sys.executable, "-c", "import sys, atexit; print('expected 5, got 4'); "
+                           "atexit.register(print, 'x' * 2800, file=sys.stderr); import no_such_module_here"),
+    (sys.executable, "-c", "print('expected 5, got 4'); raise SystemExit('usage: check ARG')"),
+    (sys.executable, "-c", "print('expected 5, got 4'); raise SystemExit(\"python: can't open file 'miss.py'\")"),
+])
+def test_expected_diagnostic_must_match_a_complete_product_failure_line(forge, repo, argv):
+    report = review(repo, "1. High: equality at the limit.\n" + LIMITS)
+    findings(forge, repo, report)
+    assert confirm(forge, repo, report, "F1", *exits(1))[1]["fix_loop"] == ["F1"]
+    code, result = confirm(forge, repo, report, "F1", *argv)
+    assert code == 1 and result["error_code"] == "not-confirmed", result
+    assert result["fix_loop"] == [] and result["status"] == "unsupported"
+    assert findings(forge, repo, report)[1]["confirmed"] == []
+
+
+def test_legacy_runs_stay_readable_but_need_a_fresh_diagnostic(forge, repo):
+    report = review(repo, "1. High: equality at the limit.\n" + LIMITS)
+    findings(forge, repo, report)
+    assert confirm(forge, repo, report, "F1", *exits(1))[0] == 0
+    saved = record(report)
+    previous = saved["findings"][0]["confirmations"][-1]
+    assert previous.pop("expect_failure") == "expected 5, got 4"
+    path = report.with_name(f"{report.stem}.findings.json")
+    path.write_text(json.dumps(saved))
+    assert forge.review_findings.load_record(path)["fix_loop"] == []
+    assert findings(forge, repo, report)[1]["fix_loop"] == []
+    assert record(report)["findings"][0]["confirmations"] == [previous]
+    assert confirm(forge, repo, report, "F1", *exits(1))[1]["fix_loop"] == ["F1"]
+
+
+@pytest.mark.parametrize("value", ["", "   ", "failure", "a diagnostic\non two lines", "x" * 501,
+                                    "unexpected spaces ", "[REDACTED]"])
+def test_expected_diagnostic_rejects_ambiguous_lines_before_capture(forge, repo, value):
+    report = review(repo, "1. High: equality at the limit.\n" + LIMITS)
+    findings(forge, repo, report)
+    status, result = confirm(forge, repo, report, "F1", *exits(1), expected=value)
+    assert status == 1 and result["error_code"] == "invalid-diagnostic"
+    assert record(report)["findings"][0]["confirmations"] == []

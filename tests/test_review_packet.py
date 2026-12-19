@@ -455,15 +455,21 @@ def test_needs_human_eyes_puts_unproven_lines_first(forge, tmp_path):
     assert "`src/labels.py` ({proven}/{weak}/{unproven})".format(**lines) in row
     assert "section-02-consumer: waived (`config`)" in text
     assert f"- Review map: `{RECORDS}/review-map.md`." in part(text, "Evidence links")
-    code, result = run(forge, "review-findings", "confirm", "--report", str(report), "--planning-dir", str(planning),
-                       "--target-dir", str(repo), "--finding", "F1", "--", sys.executable, "-c",
-                       "print(21 * 2); raise SystemExit(3)")
+    args = ("review-findings", "confirm", "--report", str(report), "--planning-dir", str(planning),
+            "--target-dir", str(repo), "--finding", "F1", "--expect-failure", "unexpected upper case")
+    code, result = run(forge, *args, "--", sys.executable, "absent-probe.py")
+    assert code == 1 and result["fix_loop"] == [] and result["status"] == "unsupported"
+    assert packet(forge, repo)[0] == 0
+    assert "0 supported, 1 unsupported, 0 confirmed" in body(repo)
+    assert "confirmed by" not in body(repo)
+    code, result = run(forge, *args, "--", sys.executable, "-c",
+                       "print('unexpected upper case'); print('done'); raise SystemExit(3)")
     assert code == 0 and result["status"] == "confirmed", result
     assert packet(forge, repo)[0] == 0
     text = body(repo)
     line = next(line for line in part(text, "Needs human eyes") if line.startswith("- Finding F1 "))
     assert line.startswith("- Finding F1 of `whole-change-review.md` (high, `src/labels.py:3`) confirmed by `"), line
-    assert line.endswith(" -c 'print(21 * 2); raise SystemExit(3)'`, which exited 3 after printing `42`: "
+    assert line.endswith("`, which exited 3 after printing `unexpected upper case`: "
                          "`returns  upper case.`"), line  # quoted as a shell takes it, with what the check printed
     assert "- Review findings as checked: 0 supported, 0 unsupported, 1 confirmed across 1 checked review." in text
     report.write_text(report.read_text(encoding="utf-8") + "\n", encoding="utf-8")
@@ -484,8 +490,8 @@ def test_a_confirming_checks_last_line_names_no_account(forge, tmp_path, monkeyp
     review = ("--report", str(report), "--planning-dir", str(repo / PLAN), "--target-dir", str(repo))
     assert run(forge, "review-findings", "check", *review)[0] == 0
     printed = (temp / "pytest-of-someone/pytest-3/test_a0/x.py").as_posix()
-    code, result = run(forge, "review-findings", "confirm", *review, "--finding", "F1", "--", sys.executable, "-c",
-                       f"print({printed!r}); raise SystemExit(3)")
+    code, result = run(forge, "review-findings", "confirm", *review, "--finding", "F1", "--expect-failure", printed,
+                       "--", sys.executable, "-c", f"print({printed!r}); raise SystemExit(3)")
     assert code == 0 and result["status"] == "confirmed", result
     assert packet(forge, repo)[0] == 0
     text = body(repo)
