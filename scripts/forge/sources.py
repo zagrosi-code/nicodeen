@@ -145,7 +145,7 @@ TEST_MANIFEST = {
     "test_project_ledger.py": "fa0f8ba338f149341ebea69df836346d879a9cf0cc8b7c1781ee12b2d8bde5c0",
     "test_project_session_validation.py": "4b0df28adbb0817d732f2b5e250c26727a15785fd9f31c2a5a2498e9de8cf3ca",
     "test_proof_inputs.py": "609935d4489743ee64503ad41bf19705ebbeb335e1eb1b18cc403a3f20c6975a",
-    "test_properties.py": "394a4d4fc698c10ce154e22610d1f9eb1b40c070eaad2e2fba80b6af737a7121",
+    "test_properties.py": "5270c57a3205d911e594d5fe2276e35a245e00b1d2ecec6893686870cdee4803",
     "test_provider_diagnostics.py": "949e80f3c3877f0110873a88bd43211bd37fd65b11eacd3c3fefab9346c5a3b8",
     "test_provider_output.py": "b710ffe317500cc46974c7ac6155cbe8f56c9425bbdcee4d8189c292eb9ef083",
     "test_provider_preflight.py": "9fd2e37704fa1675ad73c5716a85247c9b7968a1da2a82fcca521530c157771d",

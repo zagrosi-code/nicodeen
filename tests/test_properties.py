@@ -214,9 +214,10 @@ def test_bundled_scheduler_and_project_checker(tmp_path):
         assert run(repo, *replay)["status"] == "not_reproduced"
         source = repo / "scripts/forge/stable_update/update.py"
         clean = source.read_text()
-        stamp = "    update_json(state, lambda data: data.update(stamp))"
-        assert clean.count(stamp) == 1
-        source.write_text(clean.replace(stamp, stamp + "\n" + stamp))
+        writes = [line for line in clean.splitlines() if line.lstrip().startswith("update_json(state,")]
+        assert len(writes) == 1, writes
+        write = writes[0]
+        source.write_text(clean.replace(write, write + "\n" + write))
         duplicate = run(repo, *explore)
         assert duplicate["status"] == "counterexample", duplicate
         assert duplicate["trace"]["observed"] == ["wrong_writes"]
