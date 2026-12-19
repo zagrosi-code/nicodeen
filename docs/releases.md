@@ -1,5 +1,14 @@
 # Releases
 
+## 0.9.13 — hooks that follow updates
+
+- Installed [project hooks](../skills/nicodeen/references/hooks.md#trust-and-updates), the guard included, keep working after an update. Their command names the plugin cache folder that holds every version of nicodeen, and each call runs the newest complete one, so an update needs no reinstall and Codex keeps its approval. Before, the command named one version's folder; once an update removed it, both hosts let every call through.
+- Run `hooks install` once more, with the same options, in each project whose hooks an older release installed. In a Git project, `team status`, the first command of a run, names them and gives the command as `hooks_notice`, and `hooks self-test` still fails them.
+- When a hook finds no copy of nicodeen, half a copy, or a `python3` too old to run it, the guard blocks every call it checks and says why, and the other hooks report one line. Run `hooks uninstall` before you remove nicodeen, or delete its entries from the settings file afterwards.
+- `guard-tamper` denies file tools, redirects and commands such as `cp`, `mv` and `tee` that write to nicodeen's copies in either host's plugin cache, where the guard starts. Reading a copy and running its helper pass.
+- `secret-read` also sees the files that cmd's `copy` and `move` read after a switch such as `/y`, and that `rsync` reads after flags such as `--partial`.
+- `hooks self-test` called from another copy than the one the hooks run, as in a session that started before an update, stops with `other-copy-runs` and gives the command to run instead.
+
 ## 0.9.12 — automatic updates accept a copy ahead of the latest release
 
 - `auto-update install` and `auto-update check` no longer stop with `Refusing a downgrade` when a host's copy is newer than the latest GitHub release, as after an install from `main`. They leave that copy as it is, report it with both versions, update the other host and keep the daily job, which no longer sends a failure notification for it. Once a release is newer than the copy, the checks update it as usual.

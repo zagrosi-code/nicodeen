@@ -147,12 +147,16 @@ folder, rules and a redacted copy of the input. With [project hooks](/hooks)
 installed for a plan, the log sits in that plan's folder. Every denial names its log
 file.
 
-## Reinstall after an update
+## Keep guardrails through updates
 
-The hook points at the installed version's folder. When an update removes that
-folder, the host reports a hook error and lets every call through. Daily updates do
-this too. The self-test finds an outdated hook and says
-`differs from what this nicodeen installs`. Run these lines from the project root:
+The hook runs the newest copy of nicodeen that the host has installed. After an
+update, daily ones included, you install nothing again, and Codex asks for no new
+approval.
+
+Only a hook that an older version installed needs one reinstall. It points at that
+version's folder and stops working once an update removes it. The self-test finds it
+and says `differs from what this nicodeen installs`. Run these lines from the
+project root:
 
 ```bash
 helper=$(command ls -t ~/.claude/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
@@ -174,6 +178,10 @@ python3 "$helper" hooks uninstall --host claude --target-dir "$PWD" --guardrails
 
 The rules file and the log stay. Without `--guardrails`, this removes every
 nicodeen hook for that host. For Codex, write `~/.codex` and `--host codex`.
+
+Do this before you uninstall nicodeen. A hook without a copy of nicodeen to run blocks
+every call it checks and says `nicodeen guard hook failed`. To end that, reinstall
+nicodeen or delete the hook's entry from the settings file yourself.
 
 ## Know the limits
 

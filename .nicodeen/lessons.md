@@ -81,7 +81,7 @@ Drivers like cat or git-crypt still commit large binaries.
 ## Guard gaps left open by the whole-change re-review
 applies_when: changing the delete, push, secret or tamper rules of the guard
 retire_when: each item below is fixed with a test
-Remove-Item pipelines judge only the first operand of a feeding Get-ChildItem or Get-Item; URL push destinations compare remote URLs without insteadOf; wrappers with their own write options, such as `time -o`, are skipped; brace alternatives past the candidate cap go untested; `_GET_ITEM_VALUES` repeats `_REMOVE_ITEM_VALUES`; the drift answer exits 1, so the call passes, on RecursionError or OSError while reading stdin.
+Remove-Item pipelines judge only the first operand of a feeding Get-ChildItem or Get-Item; URL push destinations compare remote URLs without insteadOf; wrappers with their own write options, such as `time -o`, are skipped; brace alternatives past the candidate cap go untested; `_GET_ITEM_VALUES` repeats `_REMOVE_ITEM_VALUES`; `rsync --delete --read-batch=FILE ~/` reads its lone folder as a listing.
 
 ## Mutation runs here regenerate the runtime manifest first
 applies_when: running mutation-gate or another mutant run over scripts/forge modules

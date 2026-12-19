@@ -1178,7 +1178,7 @@ _GNU = frozenset(f"g{name}" for name in (
     "rm", "rmdir", "find", "xargs", "env", "timeout", "nice", "nohup", "stdbuf", "cp", "mv", "cat", "tac", "nl", "head",
     "tail", "od", "strings", "base64", "base32", "sed", "grep", "egrep", "fgrep", "awk", "tar", "dd", "sort", "cut",
     "uniq", "comm", "paste", "diff", "cmp", "ls", "stat", "wc", "echo", "printf", "readlink", "realpath", "basename",
-    "dirname", "mkdir"))
+    "dirname", "mkdir", "ln", "link", "tee", "touch", "truncate", "unlink", "install"))
 
 
 def _reorders(shell: Shell) -> bool:

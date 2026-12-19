@@ -106,11 +106,16 @@ def _hint(plan: Path) -> tuple[str, str | None]:
     return "check final verification and review", None
 
 
+def has_plan(folder: Path) -> bool:
+    """Whether a folder holds a plan, by its files alone: reading its status may run Git and hash the source tree."""
+    return any((folder / name).is_file() for name in PLAN_MARKERS) or bool(state_first.record_mode(folder))
+
+
 def _plans(target: Path, selected: str | None) -> tuple[list[dict], list[str]]:
     paths = [storage.resolve_path(selected)] if selected else _plan_paths(target)
     plans, warnings = [], []
     for plan in paths:
-        if not any((plan / name).is_file() for name in PLAN_MARKERS) and not state_first.record_mode(plan):
+        if not has_plan(plan):
             continue
         if len(plans) == MAX_PLANS:
             warnings.append(f"Showing {MAX_PLANS} plans. Use --planning-dir to select another.")

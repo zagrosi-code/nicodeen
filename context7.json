@@ -18,7 +18,7 @@
     "Update nicodeen in Codex with `codex plugin marketplace upgrade zagrosi`. In Claude Code, run `claude plugin marketplace update zagrosi`, then `claude plugin update nicodeen@zagrosi`. Start a fresh session in each host afterwards.",
     "If nicodeen keeps its old version after an update, its marketplace may be pinned, as automatic updates do. On macOS, run `auto-update check` (0.9.1 or newer). Otherwise, remove the marketplace, then add it and the plugin again.",
     "Automatic updates on macOS are opt-in. When the user asks, run `auto-update install`. It checks daily at 09:00 and leaves a copy newer than the latest release alone. `auto-update status` shows `state.last_success_date` and such copies in `state.ahead`.",
-    "Guardrails are an opt-in hook for one project. The user runs `hooks install --host claude --target-dir <project> --guardrails` (or `--host codex`), edits `.nicodeen/guardrails.json` to allow more, and installs again after each update.",
+    "Guardrails are an opt-in hook for one project. The user runs `hooks install --host claude --target-dir <project> --guardrails` (or `--host codex`) and edits `.nicodeen/guardrails.json` to allow more. It keeps working through updates.",
     "nicodeen requires Python 3.11+; on Windows, use `python` or `py -3` for `python3`.",
     "Start with `/nicodeen:nicodeen` in Claude Code or `$nicodeen:nicodeen` in Codex; the router picks the project, plan and implement phases.",
     "Run helper commands as `python3 \"$helper\" <command>`. `$helper` is `{plugin_root}/scripts/zagrosi_skills.py`. `{plugin_root}` is the installed plugin, such as `~/.claude/plugins/cache/zagrosi/nicodeen/<version>`, never the target repository.",

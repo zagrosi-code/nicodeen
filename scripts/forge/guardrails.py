@@ -346,6 +346,18 @@ class _Context(ShellReader):
         return found[0], found[1]
 
     @cached_property
+    def copies(self) -> list[str]:
+        """The folder of each host's plugin cache that holds the copies of nicodeen an installed guard starts; none when
+        this guard runs from a copy kept elsewhere, such as a checkout."""
+        hooks = _runtime("hooks")
+        if (own := hooks.copies_folder(hooks.CLI_PATH)) is None:
+            return []
+        roots = [self.path.join(folder, "plugins") for folder in self.host_dirs if folder]
+        if moved := self.env.get("CLAUDE_CODE_PLUGIN_CACHE_DIR"):  # As `hosts.claude_plugins_root` reads it.
+            roots.append(self.resolve(self.expand_home(moved), None, follow=True) or moved)
+        return list(dict.fromkeys([str(own), *(self.path.join(root, *own.parts[-3:]) for root in roots)]))
+
+    @cached_property
     def config_file(self) -> str:
         """`C` in the host's spelling, as hints name it."""
         return self.path.join(self.target, _policy.STATE_DIRS[0], "guardrails.json")
@@ -373,15 +385,19 @@ class _Context(ShellReader):
                 return f"a parent of {name}"
         return None
 
+    def lineage(self, path: str) -> list[str]:
+        """A path and every folder above it."""
+        found = [path]
+        while (parent := self.path.dirname(found[-1])) != found[-1]:
+            found.append(parent)
+        return found
+
     def allowed(self, rule: str, path: str) -> bool:
         """An `allow` entry of the rule names the path or a folder above it, or is a glob matching either. Entries
         start at `R` unless absolute or under `~`."""
         if not self.config.allow(rule):
             return False
-        chain = [path]
-        while (parent := self.path.dirname(chain[-1])) != chain[-1]:
-            chain.append(parent)
-        keys = [self.key(item) for item in chain]
+        keys = [self.key(item) for item in self.lineage(path)]
         for entry in self.config.allow(rule):
             text = self.expand_home(entry)
             if wild(text):
@@ -702,7 +718,7 @@ _RSYNC_VALUES = frozenset((
     "--bwlimit --out-format --info --debug --iconv --sockopts --outbuf --modify-window --block-size "
     "--checksum-choice --compress-choice --compress-level --skip-compress --remote-option --rsync-path --address "
     "--protocol --checksum-seed --copy-as --early-input --stop-after --stop-at --write-batch --only-write-batch "
-    "--read-batch").split())
+    "--read-batch --max-alloc --stderr --compress-threads --cc --zc --zl --zt --time-limit --log-format").split())
 _RSYNC_FLAGS = frozenset((
     "--archive --recursive --verbose --quiet --checksum --update --links --copy-links --hard-links --perms "
     "--executability --acls --xattrs --owner --group --devices --specials --times --atimes --crtimes "
@@ -759,7 +775,8 @@ def _delete_operands(context: _Context, shell: Shell, name: str | None, pwsh: bo
 
 def _rsync_deleted(context: _Context, shell: Shell) -> list[Target]:
     """What `rsync --delete` may delete: everything inside its destination on this machine."""
-    pairs = list(option_pairs(shell.argv, short="efBTM", long=_RSYNC_VALUES, start=1))
+    short, long = _COPIERS["rsync"]
+    pairs = list(option_pairs(shell.argv, short=short, long=long, start=1))
     if not any(option and option.startswith("--del") for option, _ in pairs):
         return []
     places = [position for position, (option, _) in enumerate(pairs) if option is None]
@@ -1567,8 +1584,10 @@ _READERS = frozenset({"cat", "tac", "nl", "bat", "batcat", "less", "more", "most
 _SEARCH_GLOBS = frozenset({"-g", "--glob", "--iglob", "--include"})  # rg and grep options that pick files by glob.
 _COPIERS = {  # Short and long options that take a value.
     "cp": ("tS", frozenset({"--target-directory", "--suffix", "--sparse", "--no-preserve"})),
-    "scp": ("cFiJlPoSDX", frozenset()), "rsync": ("efBTM", _RSYNC_VALUES)}
+    "scp": ("cFiJlPoSDX", frozenset()), "rsync": ("efBTM@", _RSYNC_VALUES)}
 _COPIERS["mv"] = _COPIERS["cp"]
+_RSYNC_OUTPUTS = frozenset({"--log-file", "--backup-dir", "--partial-dir", "--temp-dir", "-T", "--write-batch",
+                            "--only-write-batch"})
 _PWSH_COPIERS = frozenset({"copy-item", "cpi", "copy", "move-item", "mi", "move"})
 _COPY_ITEM_VALUES = (*_PWSH_PATHS, "destination", "filter", "include", "exclude", "credential", "tosession",
                      "fromsession", *_PWSH_COMMON)
@@ -1751,10 +1770,37 @@ def _pwsh_sources(context: _Context, shell: Shell, names: tuple[str, ...], takes
     return paths + (positional[:0 if paths else 1] if first else positional)
 
 
+def _copied(context: _Context, shell: Shell) -> tuple[list[list[Value] | None], list[list[Value] | None]]:
+    """The arguments a copying command may read as files, and those it may change."""
+    name, gnu = shell.program, shell.program in ("cp", "mv")
+    if name in _PWSH_COPIERS or (gnu and shell.dialect == "pwsh" and context.nt):  # Aliases on Windows.
+        named, positional = _pwsh_arguments(context, shell, _COPY_ITEM, _COPY_ITEM_VALUES)
+        if shell.dialect == "cmd":
+            positional = [values for values in positional if not (
+                values and len(values) == 1 and re.fullmatch(r"/-?[A-Za-z]", values[0].text))]  # Switches, as in /y.
+        paths = [values for key in _PWSH_PATHS for values in named.get(key, [])]
+        first = 0 if paths else 1
+        return paths + positional[:first], named.get("destination", []) + positional[first:]
+    short, long = _COPIERS[name]
+    names = {*long, "--link"} if gnu else ()  # Only these take shortened options: --partial is not --partial-dir.
+    pairs = list(option_pairs(shell.argv, short=short, long=long, names=names, start=1))
+    given = {option for option, _ in pairs}
+    operands = [values for option, values in pairs if option is None]
+    sources, changed = operands[:-1], operands[-1:]
+    if gnu and (folders := [values for option, values in pairs if option in ("-t", "--target-directory")]):
+        sources, changed = operands, folders
+    elif name == "rsync":
+        if not sources and "--read-batch" not in given:
+            changed = []  # It lists a lone source.
+        changed += [values for option, values in pairs if option in _RSYNC_OUTPUTS]
+    if "--remove-source-files" in given or (name == "cp" and given & {"-l", "--link"}):
+        changed += sources  # Removed, or changed later through the hard links.
+    return sources, changed
+
+
 def _reader_values(context: _Context, shell: Shell) -> Iterator[list[Value] | None]:
     """The arguments a reading command may read as files."""
     name = shell.program
-    windows_alias = shell.dialect == "pwsh" and context.nt  # PowerShell on Windows aliases cat, cp and mv.
     if name in PATTERN_READERS:
         short, long = PATTERN_READERS[name]
         pairs = list(option_pairs(shell.argv, short=short, long=frozenset(long), start=1))
@@ -1779,8 +1825,8 @@ def _reader_values(context: _Context, shell: Shell) -> Iterator[list[Value] | No
         yield from operands[0 if named_pattern else 1:]
     elif name == "type" and shell.dialect == "posix":
         return  # The shell builtin names commands; it reads no file.
-    elif name in ("get-content", "gc") or (shell.dialect == "pwsh" and name == "type") or (
-            windows_alias and name == "cat"):
+    elif name in ("get-content", "gc") or (shell.dialect == "pwsh" and (
+            name == "type" or (name == "cat" and context.nt))):  # cat is an alias on Windows.
         yield from _pwsh_sources(context, shell, _GET_CONTENT, _GET_CONTENT_VALUES, first=False)
     elif name in _READERS:
         for option, values in option_pairs(shell.argv, start=1):
@@ -1790,14 +1836,8 @@ def _reader_values(context: _Context, shell: Shell) -> Iterator[list[Value] | No
         yield from _tar_values(context, shell)
     elif name == "zip":
         yield from _zip_values(shell)
-    elif name in _PWSH_COPIERS or (windows_alias and name in ("cp", "mv")):
-        yield from _pwsh_sources(context, shell, _COPY_ITEM, _COPY_ITEM_VALUES, first=True)
-    elif name in _COPIERS:
-        short, long = _COPIERS[name]
-        pairs = list(option_pairs(shell.argv, short=short, long=long, names=long, start=1))
-        operands = [values for option, values in pairs if option is None]
-        targeted = name in ("cp", "mv") and any(option in ("-t", "--target-directory") for option, _ in pairs)
-        yield from operands if targeted else operands[:-1]  # With a target folder every operand is a source.
+    elif name in _PWSH_COPIERS or name in _COPIERS:
+        yield from _copied(context, shell)[0]
     elif name == "dd":
         for index in range(1, len(shell.argv)):
             if (text := shell.text(index)) and text.startswith("if="):
@@ -3350,6 +3390,22 @@ def _changes_guard(context: _Context, path: str) -> str | None:
     return "a file Windows would run as the guard's interpreter" if _starts_guard(context, path) else None
 
 
+def _changes_copy(context: _Context, path: str) -> str | None:
+    """What a write to `path` would change about the copies of nicodeen in the hosts' plugin caches, whose newest one an
+    installed guard starts: the path lies among them, as written or through a link, or is a folder of the cache above
+    them."""
+    if not context.copies or context.remote(path):
+        return None
+    followed = context.resolve(path, None, follow=True) or path
+    lineage = dict.fromkeys([*context.lineage(path), *context.lineage(followed)])
+    for copies in context.copies:
+        if any(_same_file(context, folder, copies) for folder in lineage):
+            return f"a copy of {_policy.PRODUCT} the guard may start"
+        if any(_same_file(context, path, folder) for folder in context.lineage(copies)[1:4]):
+            return f"a folder above the copies of {_policy.PRODUCT} the guard may start"
+    return None
+
+
 def _may_change_guard(context: _Context, text: str, folders: set[str]) -> str | None:
     """What a path written relative to a folder the guard cannot resolve may name, judged by its last name in any
     case: `C`, a host settings file, a folder holding one, or the program the guard starts."""
@@ -3438,6 +3494,9 @@ def _tamper_tool(context: _Context) -> Iterator[Finding]:
             continue
         if _starts_guard(context, path):
             yield Finding(rule, f"it writes {_quoted(path)}, a file Windows would run as the guard's interpreter.", how)
+            continue
+        if what := _changes_copy(context, path):
+            yield Finding(rule, f"it writes {_quoted(path)}, {what}.", how)
             continue
         if (guarded := _guarded_file(context, path)) is None:
             continue
@@ -3699,6 +3758,12 @@ _FIND_TRUE = frozenset((  # Primaries that hold for every file.
 _ITEM_CHANGERS = frozenset({"remove-item", "ri", "move-item", "mi", "rename-item", "rni", "set-content", "sc",
                             "add-content", "ac", "clear-content", "clc", "clear-item", "cli", "set-item", "si"})
 _WINDOWS_CHANGERS = frozenset({"rm", "del", "erase", "rd", "rmdir", "mv", "move", "ren"})  # Aliases on Windows.
+# Commands judged by every path they name, as a file changes with its hard links.
+_CHANGES_EACH = _ITEM_CHANGERS | _WINDOWS_CHANGERS | {
+    "tee", "tee-object", "touch", "truncate", "unlink", "patch", "new-item", "ni", "out-file", "ln", "link", "mklink",
+    "install", "ditto", "xcopy", "robocopy"}
+# The option that makes others so, which may follow letters taking no value: an edit in place.
+_CHANGES_WITH = {"sed": r"-[abElnrsuz]*[iI]|--i", **dict.fromkeys(("perl", "ruby"), r"-[0-9acglnpsStTuUvwWX]*i")}
 _GIT_RM_NAMES = _negatable("--cached", "--dry-run", "--force", "--quiet", "--ignore-unmatch", "--sparse",
                            "--pathspec-from-file", "--pathspec-file-nul")
 _GIT_RM_ALIASES = {"-n": "--dry-run"}
@@ -4034,6 +4099,24 @@ def _traversed(context: _Context, shell: Shell, files: list[str]) -> Iterator[tu
                         if _names_below(context, target, path) is not None)
 
 
+def _changed_arguments(context: _Context, shell: Shell) -> Iterator[list[Value] | None]:
+    """The arguments that may name what a file-changing command writes or removes."""
+    name, texts = shell.program, [shell.text(index) for index in range(1, len(shell.argv))]
+    option = _CHANGES_WITH.get(name)
+    if name in _CHANGES_EACH or (option and any(text and re.match(option, text) for text in texts)):
+        for text, values in zip(texts, shell.argv[1:]):
+            if text is None or not text.startswith("-"):
+                yield values
+                continue
+            # As in --target-directory=x and -Destination:x, and for ln, mv and install in -t, last of its cluster.
+            joined = [*re.split("[=:]", text, maxsplit=1)[1:], "" if text[1:2] == "-" else text.partition("t")[2]]
+            yield from ([Value(context.expand_home(value))] for value in joined if value)
+    elif name in _COPIERS or name in _PWSH_COPIERS:
+        yield from _copied(context, shell)[1]
+    elif name == "dd":  # bash expands a `~` after `of=`.
+        yield from ([Value(context.expand_home(text[3:]))] for text in texts if text and text.startswith("of="))
+
+
 def _tamper_shell(context: _Context) -> Iterator[Finding]:
     rule = RULES[5]
     how = context.how_user(rule, "makes this change")
@@ -4066,7 +4149,8 @@ def _tamper_shell(context: _Context) -> Iterator[Finding]:
         for operator, values in shell.redirects:
             targets = context.targets(values, shell.cwd) if _WRITES.fullmatch(operator) else []
             for target in targets:
-                if target.path and (what := _changes_guard(context, target.path)):
+                if target.path and (what := _changes_guard(context, target.path)
+                                    or _changes_copy(context, target.path)):
                     yield Finding(rule, f"it redirects output into {_quoted(target.path)}, {what}.", how)
                 elif target.unplaced and (what := _may_change_guard(context, target.shown, folders)):
                     yield Finding(rule, f"it redirects output into {_quoted(target.shown)} in a folder the guard "
@@ -4099,6 +4183,10 @@ def _tamper_shell(context: _Context) -> Iterator[Finding]:
             elif not target.contents and any(_same_file(context, target.path, folder) for folder in folders):
                 # A filtered listing's items are judged above by its filters.
                 yield Finding(rule, f"it runs {program} on {_quoted(target.path)}, which holds hook settings.", how)
+        for target in (target for values in _changed_arguments(context, shell)
+                       for target in context.targets(values, shell.cwd)):
+            if target.path and (what := _changes_copy(context, target.path)):
+                yield Finding(rule, f"it runs {program} on {_quoted(target.path)}, {what}.", how)
         for index in range(1, len(shell.argv)):
             for value in _attached(shell.text(index)) if context.nt else []:  # Names in raw text cover the rest.
                 path = context.resolve(value, shell.cwd)
