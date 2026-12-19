@@ -84,7 +84,7 @@ TEST_MANIFEST = {
     "test_example_rounds.py": "4e5e09f76dca6f25081be0cd0b490e6c77082439d320c9eea6c131081d599706",
     "test_example_rulings.py": "95675929b563e59a840f2b26115ffcd59d9f5f80a9a843325d907b00bd2e8b3f",
     "test_external_plans.py": "efa90c28d19864fb4f4bb02224b099013e8c709ac1148d8485c2f16d8af55639",
-    "test_features.py": "49872595039f6bec22d6e0de448ba7143a813e7360a3e0dbdc01b1383ea1e7a5",
+    "test_features.py": "39a9dc9855a3f1cfcca40a86f2e4176af7e8f3ed8c404915821e7824451a435f",
     "test_gate_diagnostics.py": "f9d9d1c6729c8e3f26d178fc4d98f7427eb9e6f146567be9515fc0cea49681ec",
     "test_gate_reports.py": "ec66506cd61ee4c63e3715e412db372f089cc4d498f03f7343b8eed3e004426f",
     "test_group_binding.py": "e1d08381988dac690dee00bd95cc6cbf674d71bdc9b4b22bbdd62ed934d57b57",

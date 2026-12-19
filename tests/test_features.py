@@ -73,6 +73,32 @@ def test_ignored_unowned_file_cannot_support_a_feature_pass(project, capsys, fie
     assert code == 0 and draft["status"] == "uncovered"
 
 
+def test_ignored_linked_map_does_not_block_capture_or_supply_a_pass(project, capsys):
+    runtime, planning, target = project
+    git_out(target, "init", "-q")
+    (target / ".gitignore").write_text(".nicodeen\n")
+    row = case("schedule")
+    declare(project, [row])
+    outside = target.parent / "outside"
+    outside.mkdir()
+    (outside / "features.json").write_text(json.dumps([LOGIN]))
+    linked = target / ".nicodeen"
+    try:
+        linked.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("Creating a directory symlink requires additional privileges")
+
+    assert capture(project, capsys, row)[0] == 0
+    assert features(project, capsys, "lookup", "updater")[0] == 1
+    with pytest.raises(ValueError, match=r"schedule \(uncovered\)"):
+        runtime.journeys.completion(planning, target, SECTION)
+    linked.unlink()
+    with pytest.raises(ValueError, match=r"schedule \(stale\)"):
+        runtime.journeys.completion(planning, target, SECTION)
+    assert capture(project, capsys, row)[0] == 0
+    assert runtime.journeys.completion(planning, target, SECTION)["schedule"]["status"] == "passed"
+
+
 def test_ignored_driver_covered_by_section_ownership_still_tracks_edits(project, capsys):
     target = project[2]
     git_out(target, "init", "-q")

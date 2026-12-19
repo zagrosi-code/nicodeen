@@ -421,8 +421,13 @@ def verification_coverage(planning_dir: Path, target_dir: Path, section: str | N
         # Removing a binding must not revive a receipt whose driver was outside the snapshot.
         # The map defines required sources even when the project ignores it in Git.
         feature_map = target_dir / features.MAP
-        if verification._check_managed_path(target_dir, feature_map, single_link=True):
-            paths.setdefault(feature_map, [])
+        try:
+            if verification._check_managed_path(target_dir, feature_map, single_link=True):
+                paths.setdefault(feature_map, [])
+        except (OSError, ValueError):
+            # Keep ordinary checks available without traversing a link. Distinguish an
+            # inaccessible map from an absent one so removing it still invalidates a run.
+            contracts["feature_map"] = "unavailable"
     for name in sorted(owned):
         relative = Path(name)
         if not name or relative.anchor or ".." in relative.parts:
