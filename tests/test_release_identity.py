@@ -26,7 +26,7 @@ def tool(name):
 @pytest.fixture
 def metadata(tmp_path):
     for name in (".codex-plugin/plugin.json", ".agents/plugins/marketplace.json",
-                 ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", "pyproject.toml"):
+                 ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", "package.json", "pyproject.toml"):
         target = tmp_path / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / name, target)
@@ -43,15 +43,16 @@ def test_doctor_reports_bad_codex_metadata_without_traceback(metadata, name, con
     assert any(item.get("path") == str(metadata / name) for item in report["findings"])
 
 
-def test_release_version_check_and_sync_preserve_other_metadata(metadata):
+@pytest.mark.parametrize("name", [".codex-plugin/plugin.json", ".claude-plugin/plugin.json", "package.json"])
+def test_release_version_check_and_sync_preserve_other_metadata(metadata, name):
     release = tool("sync_release")
-    path = metadata / ".claude-plugin/plugin.json"
+    path = metadata / name
     original = json.loads(path.read_text())
     path.write_text(json.dumps({**original, "version": "0.0.1"}))
     before = path.read_bytes()
-    assert release.synchronize(metadata, check=True) == [".claude-plugin/plugin.json"]
+    assert release.synchronize(metadata, check=True) == [name]
     assert path.read_bytes() == before
-    assert release.synchronize(metadata) == [".claude-plugin/plugin.json"]
+    assert release.synchronize(metadata) == [name]
     assert json.loads(path.read_text()) == original
     assert release.synchronize(metadata, check=True) == []
 
@@ -82,9 +83,9 @@ BRAND = re.compile(r"(?i)(?<![a-z])forge(?![a-z])|zagrosi-(forge|project|plan|im
 CASED = re.compile(r"(?i)(?<!\w)nicodeen(?!\w)")
 # REQ-001's scope: tracked files only. DEC-002 keeps docs/proposals, past release notes and examples/evals but
 # its README; release notes still get the casing check.
-BRAND_PATHS = ("README.md", "NOTICE.md", "AGENTS.md", ".claude/CLAUDE.md", "context7.json", "pyproject.toml",
+BRAND_PATHS = ("README.md", "NOTICE.md", "AGENTS.md", ".claude/CLAUDE.md", "context7.json", "package.json", "pyproject.toml",
                ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", ".codex-plugin/plugin.json",
-               ".agents/plugins/marketplace.json", ".github/workflows/validate.yml", ".github/ISSUE_TEMPLATE",
+               ".agents/plugins/marketplace.json", ".github/workflows", ".github/ISSUE_TEMPLATE",
                ".github/pull_request_template.md", "docs", "skills", "agents", "assets", "examples")
 BRAND_KEPT = ("docs/proposals/", "docs/releases.md", "examples/evals/")
 # (file or "*", Forge-era span, reason): every other match fails, and every entry must still match.

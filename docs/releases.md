@@ -11,6 +11,11 @@
 - [Compare paired trials](outcomes.md), summarise measured outcomes and prepare local handoffs. Imported reports give reviewers context without changing verification or granting permission to publish.
 - [Follow the engineering workflow](engineering.md) from intent and design through evidence and review. Existing projects need no new files or tools.
 
+## 0.9.10 — on npm
+
+- nicodeen is on npm as [`nicodeen`](https://www.npmjs.com/package/nicodeen), so a Claude Code or Codex marketplace can install it from an npm source. The package holds the plugin's packaged files, with no dependencies or install scripts. `npm install` alone only downloads them: [install the plugin](../README.md#install) to use its skills.
+- Each stable GitHub release publishes the same version to npm from a workflow npm trusts, so no npm token is stored.
+
 ## 0.9.9 — errors that name the cause
 
 - `resume --planning-dir` no longer says a folder holds no records when `status` reads a run there, such as a plan that has only `sections/index.md` so far, or a detached implementation root. It says it has no brief for that path and gives the `status` command that works; for a file in a run that has one, it gives the `resume` command with the run's folder. Where `status` finds no run either, both commands give the same answer.
