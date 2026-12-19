@@ -1,11 +1,15 @@
 """Declared acceptance journeys and their independently captured checks."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
 
 from . import markdown, mutable_inputs, output, sections, storage
+
+OBSERVATION = "NICODEEN_OBSERVATION "
+CAUSES = ("infrastructure", "driver", "product", "unknown")
 
 
 def declarations(text: str) -> dict[str, dict]:
@@ -60,11 +64,88 @@ def receipt_path(planning: Path, section: str, case_id: str) -> Path:
     return planning / "implementation" / "verification" / "journeys" / section / f"case-{case_id}.json"
 
 
-def observed(planning: Path, target: Path, section: str, cases: dict) -> list[dict]:
-    from .verification import _check_managed_path, result_error
+def _diagnostic(receipt: dict) -> dict:
+    """Read one explicit driver observation. A verdict never depends on what the driver printed."""
+    from . import team_git, verification
+    from .team_state import is_plain_text
 
+    failed = receipt["outcome"] != "passed"
+    result = {"cause": "unknown"} if failed else {}
+    if type(receipt.get("exit_code")) is int:
+        result["exit_code"] = receipt["exit_code"]
+    if receipt.get("error") or (failed and verification._failure_error(receipt)):
+        return result
+    stdout = receipt.get("stdout_tail")
+    if not isinstance(stdout, str) or len(stdout) > 2000 or receipt.get("stdout_truncated"):
+        return result
+    messages = [line[len(OBSERVATION):] for line in stdout.split("\n") if line.startswith(OBSERVATION)]
+    if len(messages) != 1:
+        return result
+    try:
+        message = json.loads(messages[0], object_pairs_hook=team_git._object)
+    except (ValueError, RecursionError):
+        return result
+    if (not isinstance(message, dict) or message.keys() - {"journey", "observed", "cause"}
+            or message.get("journey") != receipt["journey"] or message.get("cause", "unknown") not in CAUSES):
+        return result
+    observed = message.get("observed")
+    if (not is_plain_text(observed, 160) or not markdown.substantive(observed) or observed.strip().casefold() == "unknown"
+            or verification.REDACTED in observed or verification.redact(observed) != observed):
+        return result
+    result["observed"] = observed
+    if failed:
+        result["cause"] = message.get("cause", "unknown")
+    return result
+
+
+def _outcome(receipt: dict) -> str:
+    """A launcher failure remains visible even though it cannot count as a failing product check."""
+    from . import verification
+
+    outcome, code = receipt.get("outcome"), receipt.get("exit_code")
+    if type(receipt.get("version")) is not int or receipt["version"] != 1:
+        return "invalid"
+    if outcome == "pending":
+        return "pending" if code is None else "invalid"
+    if outcome == "failed":
+        return "failed" if type(code) is int and code != 0 else "invalid"
+    if outcome == "timed_out":
+        return "invalid" if verification._failure_error(receipt) else "timed_out"
+    return "invalid" if verification.result_error(receipt) else "passed"
+
+
+@dataclass(frozen=True)
+class Coverage:
+    snapshot: dict
+    gaps: dict[tuple[str, str], list[str]] | None
+
+
+def source_coverage(planning: Path, target: Path, features_map: list[dict] | None = None) -> Coverage:
+    """Use the same source scan for every case and every way of reading its result."""
+    from . import features
+
+    bindings = features.journey_sources(planning, target, features_map)
+    paths = {path for required in (bindings or {}).values() if required for path in required}
+    snapshot, missing = mutable_inputs.verification_coverage(planning, target, None, tuple(paths))
+    if bindings is None:
+        return Coverage(snapshot, None)  # An unreadable map cannot establish which cases it covers.
+    missing = set(missing)
+    gaps = {key: sorted(required & missing) if required else [] for key, required in bindings.items()
+            if required is None or not required.isdisjoint(missing)}
+    return Coverage(snapshot, gaps)
+
+
+def observed(planning: Path, target: Path, section: str, cases: dict, *,
+             coverage: Coverage | None = None) -> list[dict]:
+    """Check receipts against the current plan, implementation and the case's mapped sources."""
+    from .verification import _check_managed_path
+
+    if not cases:
+        return []
+    if coverage is None:
+        coverage = source_coverage(planning, target)
+    current = {**coverage.snapshot, "section": section}
     rows = []
-    current = None
     for name, case in cases.items():
         path = receipt_path(planning, section, name)
         receipt = storage.load_json(path) if _check_managed_path(planning, path, single_link=True) else None
@@ -74,16 +155,18 @@ def observed(planning: Path, target: Path, section: str, cases: dict) -> list[di
                     or receipt.get("journey") != name or receipt.get("command") != case["argv"]):
                 state = "invalid"
             else:
-                if current is None:
-                    current = mutable_inputs.verification_snapshot(planning, target, section)
                 if receipt.get("snapshot") != current:
                     state = "stale"
-                elif receipt.get("outcome") in {"pending", "timed_out", "failed"}:
-                    state = receipt["outcome"]
+                elif coverage.gaps is None or (section, name) in coverage.gaps:
+                    state = "uncovered"
                 else:
-                    state = "invalid" if result_error(receipt) else "passed"
+                    state = _outcome(receipt)
         rows.append({**case, "status": state, "receipt_path": str(path),
                      "receipt_digest": mutable_inputs.digest(receipt) if isinstance(receipt, dict) else None})
+        if state in ("failed", "timed_out", "passed"):
+            rows[-1].update(_diagnostic(receipt))
+        if state == "uncovered":
+            rows[-1]["uncovered_sources"] = (coverage.gaps or {}).get((section, name), [])
     return rows
 
 

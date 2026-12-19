@@ -228,6 +228,7 @@ PLAN_LOCKED = (".mutable-state", "nicodeen-progress.json", "forge-progress.json"
 LOCK_SITES = {
     ("debugging.py", "debug_record"): {"debug.json.lock"},
     ("delivery.py", "edit_ledger"): set(),
+    ("event_intake.py", "_reproduce"): set(),  # Per fingerprint under the common Git directory, outside any plan.
     ("exhibits.py", "record"): {"code_review/exhibits.json.lock"},
     ("installation.py", "install_codex"): set(),
     ("integrity.py", "integrity_scan"): {"code_review/integrity.json.lock"},
@@ -326,8 +327,9 @@ def plan_run_locks(runtime, repo, evidence, monkeypatch, capsys):
                     ("rules", "check", *plan, "--stage", "finish", "--verdicts", str(verdicts)),
                     *(("review-findings", "check", "--report", str(review), *plan) for review in reviews),
                     # Confirm locks the record before and after its run; the packet reads each record under its lock.
-                    ("review-findings", "confirm", "--report", str(reviews[0]), *plan, "--finding", "F1", "--",
-                     sys.executable, "-c", "raise SystemExit(1)"),
+                    ("review-findings", "confirm", "--report", str(reviews[0]), *plan, "--finding", "F1",
+                     "--expect-failure", "unexpected total", "--", sys.executable, "-c",
+                     "raise SystemExit('unexpected total')"),
                     ("review-packet", *plan),
                     ("usertest-exhibit", *plan, "--evidence-dir", str(evidence), "--file", "home.png", "--req", "REQ-001"),
                     ("debug-record", *plan, "--symptom", "The check fails", "--", sys.executable, "-c",

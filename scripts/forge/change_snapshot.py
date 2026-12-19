@@ -141,9 +141,10 @@ def read(root: Path, revision: str | None = None, *, sources_only=False) -> Snap
     return result
 
 
-def probe(folder, argv, timeout):
+def probe(folder, argv, timeout, *, prompt=None, output_limit=child_process.OUTPUT_LIMIT):
     env, _, _ = mutation._environment(folder, [])
     env = {key: value for key, value in env.items() if not key.startswith("GIT_")}
     env["GIT_CEILING_DIRECTORIES"] = str(folder.parent)
     env["PYTHONPATH"] = os.pathsep.join(str(path) for path in (folder, folder / "src"))
-    return child_process.execute(argv, folder, timeout=timeout, env=env, inherit_env=False)
+    return child_process.execute(argv, folder, timeout=timeout, env=env, inherit_env=False,
+                                 prompt=prompt, output_limit=output_limit)
