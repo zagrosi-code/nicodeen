@@ -39,8 +39,8 @@ Next action: implement section-02-label-format: capture its check failing first,
 
 `Next section` is where the work stopped. Before the first section starts, the next action
 is `run nicodeen:implement`. `Admission: READY` means that the plan can be built. If it says
-`BLOCKED`, repair what `Blocking` lists first. For a plan with `sections/index.md`, also read
-the short brief and the next section:
+`BLOCKED`, repair what `Blocking` lists first. For a plan with `sections/index.md`, also
+read the short brief and the next section:
 
 ```bash
 python3 "$helper" resume --planning-dir "$plan"
@@ -53,8 +53,8 @@ In a folder that holds only Markdown, `resume` answers `No resume brief` and nam
 ## Decide whether to continue
 
 Check admission and `next_action` before editing: a missing baseline, changed source or an
-active reservation may need a different step first. Reading the next section doesn't start it.
-Then ask:
+active reservation may need a different step first. Reading the next section doesn't start
+it. Then ask:
 
 ```text
 Continue the existing nicodeen plan in this checkout. Check status and file reservations, resume the first unfinished section and rerun any checks made stale by my edits.

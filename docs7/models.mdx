@@ -10,9 +10,9 @@ CLI session can write a change, and a model you approve can review a packet from
 ## Run a workflow in Gemini CLI
 
 Sign in to Gemini CLI. Its `/model` command shows the models your account can use: set
-`GEMINI_MODEL` to the exact ID of one. Clone nicodeen to a place where it can stay, because the
-links point at it. Review the nine skill names when prompted, in case you already have skills
-with the same names.
+`GEMINI_MODEL` to the exact ID of one. Clone nicodeen to a place where it can stay, because
+the links point at it. Review the nine skill names when prompted, in case you already have
+skills with the same names.
 
 ```bash
 export GEMINI_MODEL="your-model-id"
@@ -25,13 +25,14 @@ python3 ~/nicodeen/scripts/run_workflow.py gemini \
 ```
 
 Look for `nicodeen [Enabled]`. The last command starts an interactive session in the current
-project. For Grok Build, OpenCode, Qwen, Kimi, Copilot, Mistral Vibe and Antigravity, use the
+project. For Grok Build, OpenCode, Qwen, Kimi, Copilot, Mistral Vibe and Antigravity, use
+the
 [host-specific commands](https://github.com/zagrosi-code/nicodeen/blob/main/docs/provider-workflows.md).
 
 ## Test an explicit model choice
 
-This checks a choice locally, without calling a model or checking credentials. `exact` stands
-for a real model ID.
+This checks a choice locally, without calling a model or checking credentials. `exact`
+stands for a real model ID.
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
@@ -58,9 +59,10 @@ helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_sk
 python3 "$helper" provider-status --pretty
 ```
 
-This lists the providers you can use. Before you request a review, check the exact model, and
-read the packet to confirm which code may leave your machine. A routing policy alone gives no
-permission to send it.
+This lists every built-in reviewer and whether its CLI or API key is present. Before you
+request a review, check the exact model, and read the packet to confirm which code may leave
+your machine. A routing policy alone gives no permission to send it.
 
-See [routing policies](https://github.com/zagrosi-code/nicodeen/blob/main/docs/routing.md) and
+See [routing policies](https://github.com/zagrosi-code/nicodeen/blob/main/docs/routing.md)
+and
 [reviewer setup](https://github.com/zagrosi-code/nicodeen/blob/main/skills/nicodeen/references/providers.md).

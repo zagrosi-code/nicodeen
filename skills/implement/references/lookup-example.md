@@ -2,19 +2,21 @@
 
 ## Performance where it matters
 
-When cost could affect a caller, name the workload and the limiting resource. Follow the data through loops and across file, database and
-network boundaries, looking for repeated reads, round trips, copies and unbounded state. Choose a data structure for the expected size,
-ordering and memory. Bound a cache's life by the validity of its inputs, and consider cancellation, duplicate work and stale results.
+When cost could affect a caller, name the workload and the limiting resource. Follow the data through loops and
+across file, database and network boundaries, looking for repeated reads, round trips, copies and unbounded
+state. Choose a data structure for the expected size, ordering and memory. Bound a cache's life by the validity
+of its inputs, and consider cancellation, duplicate work and stale results.
 
-Compare the same representative input before and after: count operations for a claim of fewer reads, and measure elapsed time for latency or
-peak memory for memory. Keep the caller-level check beside it. If you can't run it, state the expected complexity and the measurement still
-needed.
+Compare the same representative input before and after: count operations for a claim of fewer reads, and measure
+elapsed time for latency or peak memory for memory. Keep the caller-level check beside it. If you can't run it,
+state the expected complexity and the measurement still needed.
 
 ### Reusing catalog lookups within one order stream
 
-An export attaches a label to each product ID as the consumer asks for the next line. IDs repeat, an empty label is valid, and an unknown ID
-raises `KeyError` when the consumer reaches it. If catalog reads dominate, reuse lookups for the life of one stream. A global cache could
-outlive the catalog snapshot, and fetching every ID up front would consume the stream early and raise too soon.
+An export attaches a label to each product ID as the consumer asks for the next line. IDs repeat, an empty label
+is valid, and an unknown ID raises `KeyError` when the consumer reaches it. If catalog reads dominate, reuse
+lookups for the life of one stream. A global cache could outlive the catalog snapshot, and fetching every ID up
+front would consume the stream early and raise too soon.
 
 ```pycon
 >>> def labeled_lines(product_ids, load_label):
@@ -63,26 +65,28 @@ KeyError: 'missing'
 
 ```
 
-Reads fell from three to two, for one entry per distinct product until the stream closes. If those could exhaust memory, bound the cache or keep
-the original. From the nicodeen repository root, run the example with
+Reads fell from three to two, for one entry per distinct product until the stream closes. If those could exhaust
+memory, bound the cache or keep the original. From the nicodeen repository root, run the example with
 `python -m doctest skills/implement/references/lookup-example.md`.
 
 ## Dependency versions
 
-Start from the latest stable release of each direct dependency the change adds, updates or builds on, development tools included. Check the
-project's registry or the upstream release data, and record the source, version and date in the plan or review. Read the migration notes between
-the installed and proposed versions. Keep a documented minimum if the API still supports it, and test that floor when affected.
+Start from the latest stable release of each direct dependency the change adds, updates or builds on,
+development tools included. Check the project's registry or the upstream release data, and record the source,
+version and date in the plan or review. Read the migration notes between the installed and proposed versions.
+Keep a documented minimum if the API still supports it, and test that floor when affected.
 
-Check runtime support, peer ranges and the APIs used. If a runtime, peer, reproducible bug or pin rules out a newer release, name the constraint,
-the chosen version and what would allow the upgrade. Use a prerelease only by explicit opt-in. Without upstream access, name the cached evidence and
-mark freshness unverified.
+Check runtime support, peer ranges and the APIs used. If a runtime, peer, reproducible bug or pin rules out a
+newer release, name the constraint, the chosen version and what would allow the upgrade. Use a prerelease only
+by explicit opt-in. Without upstream access, name the cached evidence and mark freshness unverified.
 
-Use the repository's package manager and lockfile policy. Review the lockfile diff, keep unrelated updates out, and verify the installed version
-with the affected build or tests: a floating tag or a successful install doesn't show which API ran.
+Use the repository's package manager and lockfile policy. Review the lockfile diff, keep unrelated updates out,
+and verify the installed version with the affected build or tests: a floating tag or a successful install
+doesn't show which API ran.
 
-For example, the registry lists `example-linter` 3.2.0 as stable, needing Node 22, and 4.0.0-rc.1 as a preview. A project that supports Node 20 gets
-2.9.1, its newest compatible stable release, until its minimum rises. For an npm v3 lockfile, this read-only probe compares the declared range, locked
-selection and installed copy:
+For example, the registry lists `example-linter` 3.2.0 as stable, needing Node 22, and 4.0.0-rc.1 as a preview.
+A project that supports Node 20 gets 2.9.1, its newest compatible stable release, until its minimum rises. For
+an npm v3 lockfile, this read-only probe compares the declared range, locked selection and installed copy:
 
 ```javascript
 const name = 'example-linter';
@@ -92,4 +96,5 @@ const installed = require(`./node_modules/${name}/package.json`).version;
 console.log(JSON.stringify({declared, locked, installed}));
 ```
 
-`^2.3.0`, `2.9.1` and `2.5.0` mean a passing local run used 2.5.0: restore the locked install and run the build again.
+`^2.3.0`, `2.9.1` and `2.5.0` mean a passing local run used 2.5.0: restore the locked install and run the build
+again.

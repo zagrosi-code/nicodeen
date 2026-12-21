@@ -13,17 +13,17 @@ activity and a short note, and for a prepared plan its path, version and section
   publishes no source, transcripts, prompts, email addresses or absolute paths.
 - A reservation is a repository-relative file or directory with everything under it, never a glob. Case and
   Unicode variants and local links conflict too.
-- Reservations stop only cooperating nicodeen clients. They can't stop another editor, prove who someone
-  is, or find every dependency between files. Integrate and test.
-- Two tasks can't reserve edits in one checkout: use a worktree or clone per writer. Delegated agents share their
-  task's reservation.
+- Reservations stop only cooperating nicodeen clients. They can't stop another editor, prove who someone is, or
+  find every dependency between files. Integrate and test.
+- Two tasks can't reserve edits in one checkout: use a worktree or clone per writer. Delegated agents share
+  their task's reservation.
 - A task without paths is visible but grants no editing clearance.
 
 ### Declared dependency warnings
 
 A task bound to a plan also advertises the `source_paths` and `check_paths` its sections declare under
-Compatibility. `team check` warns when your writes meet a teammate's reads, or the reverse. Nobody is notified, so
-run it again before you continue.
+Compatibility. `team check` warns when your writes meet a teammate's reads, or the reverse. Nobody is notified,
+so run it again before you continue.
 
 | Awareness | Meaning |
 |---|---|
@@ -35,8 +35,8 @@ Warnings are advisory and list up to five overlaps. An empty list doesn't prove 
 
 ## Commands when you need them
 
-Run these from a nicodeen checkout, or with the installed helper's path. Keep the session ID and generation that `start`
-returns: later commands need both.
+Run these from a nicodeen checkout, or with the installed helper's path. Later commands need the session ID and
+generation, which `team status --pretty` shows for every task beside the board's revision.
 
 ```bash
 python3 scripts/zagrosi_skills.py team init --target-dir "{repo}" --remote origin --name Alex
@@ -48,17 +48,18 @@ python3 scripts/zagrosi_skills.py team update --target-dir "{repo}" --session "{
 python3 scripts/zagrosi_skills.py team finish --target-dir "{repo}" --session "{session}" --generation "{generation}" --note "PR opened; integration checks passed."
 ```
 
-`update` with paths replaces the whole reservation, so name every path you still need; without paths it
-keeps the scope. A conflict keeps the old reservation. States are `planning`, `working`, `blocked`,
-`review` and `handoff`; `planning` and `handoff` grant no editing clearance. Commits on the same branch
-keep a claim, and a branch switch or detached-HEAD move needs an update.
+`update` with paths replaces the whole reservation, so name every path you still need; without paths or a plan
+it keeps the scope. Binding a plan drops paths it doesn't own unless you name them. A conflict keeps the old
+reservation. States are `planning`, `working`, `blocked`, `review` and `handoff`; `planning` and `handoff` grant
+no editing clearance. Commits on the same branch keep a claim, and a branch switch or detached-HEAD move needs
+an update.
 
 ### Upgrade an existing board
 
-New boards use protocol v2. A v1 board keeps its reservations without dependency awareness and never
-upgrades by itself. First upgrade every participant's nicodeen, since older clients can't read v2, and
-settle pending publications with `team retry`. Then add the upgrade to a `start` or `update`, naming the
-revision you just read:
+New boards use protocol v2. A v1 board keeps its reservations without dependency awareness and never upgrades by
+itself. First upgrade every participant's nicodeen, since older clients can't read v2, and settle pending
+publications with `team retry`. Then add the upgrade to a `start` or `update`, naming the revision you just
+read:
 
 ```bash
 python3 scripts/zagrosi_skills.py team update --target-dir "{repo}" --session "{session}" --generation "{generation}" --upgrade-protocol --expect "{reviewed-revision}"
@@ -68,9 +69,9 @@ If the revision has changed, review again. Never replace or downgrade the board.
 
 ### Move a Forge-era board
 
-A board Forge created keeps working at `refs/heads/forge/team` and `.forge/team.json`. To move it, upgrade
-every clone first, because Forge clients halt on a moved board. Then settle pending publications, read the
-revision with `team status` and run:
+A board Forge created keeps working at `refs/heads/forge/team` and `.forge/team.json`. To move it, upgrade every
+clone first, because Forge clients halt on a moved board. Then settle pending publications, read the revision
+with `team status` and run:
 
 ```bash
 python3 scripts/zagrosi_skills.py team migrate --target-dir "{repo}" --expect "{revision}"
@@ -88,8 +89,8 @@ Share the contract through Git and keep each engineer's records private:
 |---|---|
 | Team marker, spec, plan, sections and referenced decisions | Research drafts, local configuration, progress, baselines, receipts and caches |
 
-1. Commit a [compact plan](../skills/plan/references/plan-format.md) in a folder Git doesn't ignore, such as
-   `.nicodeen/plans/sign-in/`, with its source, depth, `sections/index.md` and sections.
+1. Commit a [compact plan](../skills/plan/references/plan-format.md), with its metadata in `codex-plan.md` or
+   `claude-plan.md` even for one section, in a folder Git doesn't ignore, such as `.nicodeen/plans/sign-in/`.
 2. Prepare it in each clone and worktree, and use the **private planning directory** it returns from then on:
 
    ```bash
@@ -102,15 +103,15 @@ Share the contract through Git and keep each engineer's records private:
    python3 scripts/zagrosi_skills.py team update --target-dir "{repo}" --session "{session}" --generation "{generation}" --planning-dir "{plan}" --section section-01-auth
    ```
 
-- Preparation copies committed UTF-8 Markdown, at most 128 files of 128 KiB and 512 KiB in all, and refuses a link to a
-  missing, ignored, untracked or outside file.
-- Engineers on the same version can build different sections at once, and nobody can write to a plan others read. An
-  unprepared plan inside the repository also reserves its planning directory.
+- Preparation copies committed UTF-8 Markdown, at most 128 files of 128 KiB and 512 KiB in all. It refuses a
+  link to a missing, ignored or untracked file, or to an outside one the plan's `shared_documents` don't list.
+- Engineers on the same version can build different sections at once, and nobody can write to a plan others
+  read. An unprepared plan inside the repository also reserves its planning directory.
 - A section claim can't authorise final integration: take the full plan once teammates finish.
-- After a contract change, commit, prepare and bind again; the old workspace keeps its evidence. Do the
-  same after moving a checkout.
+- Change the contract only in the committed folder, never in the private copy, then commit, prepare and bind
+  again; the old workspace keeps its evidence. After moving a checkout, prepare and bind again too.
 - A teammate's receipts prove nothing here. Integrate the earlier section's code, then verify and record it
-  locally.
+  locally under a claim that covers it.
 - Plan paths start at `--target-dir`, and `--path` at the repository root.
 - Detached runs check the team outside their protocol, around edits, recording and delivery.
 
@@ -125,7 +126,7 @@ Share the contract through Git and keep each engineer's records private:
 | Pending publication | Run `team retry`, which reconciles that exact commit; don't start a second task |
 | Interrupted `team init` | Run it again with the same remote |
 | Stale task | It still holds its files: ask its owner, or agree a recovery |
-| Changed board or destination | Inspect the change, then rejoin |
+| Changed board or destination | Inspect the change, then rejoin; after a changed remote URL, run `team leave --abandon` first |
 
 ```bash
 python3 scripts/zagrosi_skills.py team status --target-dir "{repo}" --offline
@@ -135,27 +136,28 @@ python3 scripts/zagrosi_skills.py team recover --target-dir "{repo}" --session "
 python3 scripts/zagrosi_skills.py team leave --target-dir "{repo}"
 ```
 
-Recovery needs the owner's agreement and the revision you just read. It moves the reservation under a new generation, not
-the code or its test results: bind the plan again and verify. Without `--host`, it records the detected host (`claude`,
-`codex` or `other`). Reservations never expire. `leave` refuses while you hold any or have unsettled publications, and
-`leave --abandon` leaves them for an agreed recovery.
+Recovery needs the owner's agreement and the revision you just read. It moves the reservation under a new
+generation, not the code or its test results: bind the plan again and verify. Without `--host`, it records the
+detected host (`claude`, `codex` or `other`). Reservations never expire. `leave` refuses while you hold any or
+have unsettled publications; `leave --abandon` leaves reservations for an agreed recovery but deletes the retry
+data of unsettled publications.
 
 ## Storage, access and limits
 
 - The board is `board.json` on `refs/heads/nicodeen/team`. Local connections, bindings and retry data live in
   Git's own directory. The tracked marker, `.nicodeen/team.json`, holds the board's identity and ref, never
   credentials, and joins nobody by itself. If an ignore rule hides it, setup says so.
-- nicodeen uses your Git access, signing and hooks. The remote must have one matching fetch and push destination. A push
-  uses a temporary `forge-team-` remote alias, which a pre-push hook tied to a remote name must accept, and can trigger
-  webhooks.
+- nicodeen uses your Git access, signing and hooks. The remote must have one matching fetch and push
+  destination. A push uses a temporary `forge-team-` remote alias, which a pre-push hook tied to a remote name
+  must accept, and can trigger webhooks.
 
 ## Task inbox
 
-A task can ask another active task to check a commit or plan section. Anyone who can read the board can read
-the messages, even after the task ends, so keep private data out and agree the work first.
+A task can ask another active task to check a commit or plan section. Anyone who can read the board can read the
+messages, even after the task ends, so keep private data out and agree the work first.
 
-The first request moves a v2 board to v4, which clients older than 0.9.0 refuse: upgrade every client and
-settle pending writes, then pass `--enable-inbox` with the revision you just read. A v1 board needs the
+The first request moves a v2 board to v4, which clients older than 0.9.0 refuse: upgrade every client and settle
+pending writes, then pass `--enable-inbox` with the revision you just read. A v1 board needs the
 [v2 upgrade](#upgrade-an-existing-board) first.
 
 ```bash

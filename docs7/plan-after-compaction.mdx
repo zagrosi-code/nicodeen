@@ -4,8 +4,8 @@ sidebarTitle: Keep a plan after compaction
 description: See what Claude Code keeps when it compacts a conversation, save your plan to a file and bring it back each time with one small hook.
 ---
 
-When a conversation gets long, Claude Code compacts it: a summary replaces the messages.
-A plan agreed only in chat can lose steps, and your place in it. Keep the plan in a file and
+When a conversation gets long, Claude Code compacts it: a summary replaces the messages. A
+plan agreed only in chat can lose steps, and your place in it. Keep the plan in a file and
 let a hook put it back each time. All but the last section works without nicodeen.
 
 ## See what compaction keeps
@@ -18,7 +18,8 @@ let a hook put it back each time. All but the last section works without nicodee
 | Text that a hook added earlier | Part of the summary |
 | `CLAUDE.md` in a subfolder, and rules with `paths:` | Reloaded when Claude next needs them |
 
-Claude Code's docs have [the full list](https://code.claude.com/docs/en/context-window#what-survives-compaction).
+Claude Code's docs have
+[the full list](https://code.claude.com/docs/en/context-window#what-survives-compaction).
 
 ## Save the plan to a file
 
@@ -30,8 +31,8 @@ Write the plan we agreed to PLAN.md in the project root. Start with the current 
 
 ## Bring the plan back after each compaction
 
-Add this to `.claude/settings.json` in the project root. If the file already has
-`hooks`, add the `SessionStart` entry to them.
+Add this to `.claude/settings.json` in the project root. If the file already has `hooks`,
+add the `SessionStart` entry to them.
 
 ```json
 {
@@ -53,8 +54,9 @@ Add this to `.claude/settings.json` in the project root. If the file already has
 
 The hook runs after every compaction, automatic or with `/compact`, and Claude gets what it
 prints. Claude Code passes on up to 10,000 characters, so the command stops at 9,000 bytes:
-keep what matters most at the top. To load the plan in new, resumed and cleared sessions too,
-change the matcher to `startup|resume|clear|compact`. On Windows, the command needs Git Bash.
+keep what matters most at the top. To load the plan in new, resumed and cleared sessions
+too, change the matcher to `startup|resume|clear|compact`. On Windows, the command needs Git
+Bash.
 
 Remove the hook when the plan is done. Without `PLAN.md`, it fails after each compaction.
 
@@ -74,8 +76,8 @@ start Claude Code in the project root, where it finds both the hook and `PLAN.md
 
 ## Recover a plan you already lost
 
-Plan mode saves each plan as a file. List the newest ones, or look in the folder that
-your `plansDirectory` setting names:
+Plan mode saves each plan as a file. List the newest ones, or look in the folder that your
+`plansDirectory` setting names:
 
 ```bash
 ls -t ~/.claude/plans/*.md | head -5

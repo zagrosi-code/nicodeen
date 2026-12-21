@@ -19,9 +19,9 @@ python3 scripts/zagrosi_skills.py delivery status --pr 42 --environment uat
 ```
 
 `stages.ci.requirements` and `stages.acceptance.requirements` list every name with its actor, source, time and
-commit. Here migration and IAM have none, so both stages read `missing`. A stage passes only when every name does;
-otherwise it shows the worst of failed, stale, missing, pending and skipped. Evidence for another revision reads
-`stale`, as does a PR check after the merge until CI checks the landing.
+commit. Here migration and IAM have none, so both stages read `missing`. A stage passes only when every name
+does; otherwise it shows the worst of failed, stale, missing, pending and skipped. Evidence for another revision
+reads `stale`, as does a PR check after the merge until CI checks the landing.
 
-`delivery require --pr 42 --stage ci --clear` drops the list; for acceptance, add `--environment`. `delivery status
---history` keeps every record.
+`delivery require --pr 42 --stage ci --clear` drops the list; for acceptance, add `--environment`.
+`delivery status --history` keeps every record.

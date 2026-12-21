@@ -51,9 +51,9 @@ python3 "$helper" commands --phase quality --verbose --pretty
 
 ## Read the output
 
-Commands print JSON. `--pretty` prints most results as text; `build-report` has only JSON, and
-`delivery status` takes `--format markdown`. A failed command exits with a nonzero code: read
-`error` or `findings` for the cause and `next_action` for the fix.
+Commands print JSON. `--pretty` prints most results as text; `build-report` has only JSON,
+and `delivery status` takes `--format markdown`. A failed command exits with a nonzero code:
+read `error` or `findings` for the cause and `next_action` for the fix.
 
 ## Check the installation
 
@@ -74,9 +74,9 @@ Claude Code plugin: 0.9.8 (user)   Current: True
 Findings: none
 ```
 
-`Current: False` means that Claude Code has a different version, and `Next` gives the command
-to fix it. For Codex, compare with `codex plugin list --marketplace zagrosi`. If the status is
-not `PASS`, read `Findings`. To repair missing or changed files, run
+`Current: False` means that Claude Code has a different version, and `Next` gives the
+command to fix it. For Codex, compare with `codex plugin list --marketplace zagrosi`. If the
+status is not `PASS`, read `Findings`. To repair missing or changed files, run
 `codex plugin add nicodeen@zagrosi` again, or in Claude Code
 `claude plugin uninstall nicodeen@zagrosi` and then install it.
 
@@ -116,8 +116,8 @@ python3 "$helper" lessons select --touched src/labels.py --words "label format" 
 ```
 
 The first lists the project rules, decision records and lessons that cover the file, binding
-ones first. The second prints the lessons that earlier work recorded, narrowed to the file and
-words once they exceed 12,000 bytes. Both only read. See
+ones first. The second prints the lessons that earlier work recorded, narrowed to the file
+and words once they exceed 12,000 bytes. Both only read. See
 [path-scoped rules](https://github.com/zagrosi-code/nicodeen/blob/main/docs/rules.md) and
 [lessons](https://github.com/zagrosi-code/nicodeen/blob/main/docs/lessons.md).
 

@@ -5,9 +5,9 @@ description: Find hooks that point at an old or deleted plugin folder, repair th
 ---
 
 Claude Code keeps each version of a plugin in its own folder, such as
-`~/.claude/plugins/cache/acme/guard/1.2.0`. A hook in a settings file that names that
-folder stays on the old version after an update, and fails once Claude Code deletes the
-folder, 14 days or more later. All but the last section works for any plugin.
+`~/.claude/plugins/cache/acme/guard/1.2.0`. A hook in a settings file that names that folder
+stays on the old version after an update, and fails once Claude Code deletes the folder, 14
+days or more later. All but the last section works for any plugin.
 
 ## Reload plugins in an open session
 
@@ -24,8 +24,8 @@ That fixes the hooks a plugin ships. If the reply ends
 
 ## Find hooks that name an old folder
 
-Run this in the project root on macOS or Linux. It reads your user and project
-settings and changes nothing.
+Run this in the project root on macOS or Linux. It reads your user and project settings and
+changes nothing.
 
 ```bash
 python3 - <<'PY'
@@ -58,8 +58,8 @@ No output means that no settings file names a plugin folder.
 ## Repair a hook that names an old folder
 
 - **A plugin's setup command wrote it:** update the plugin, then run its setup again.
-- **You wrote it, and the plugin ships the same hook:** delete yours. `/hooks` lists
-  each active hook and its source.
+- **You wrote it, and the plugin ships the same hook:** delete yours. `/hooks` lists each
+  active hook and its source.
 - **You wrote it, and the plugin doesn't:** copy the script from the plugin's current
   version. In a project, put it in `.claude/hooks/` and start the command with
   `"$CLAUDE_PROJECT_DIR"/.claude/hooks/`. In `~/.claude/settings.json`, use
@@ -69,8 +69,8 @@ Then [check your settings again](#find-hooks-that-name-an-old-folder).
 
 ## Make a broken guard block
 
-A guard whose script is missing doesn't always stop the call. This is what a
-`PreToolUse` hook does in Claude Code 2.1.354 on macOS and Linux:
+A guard whose script is missing doesn't always stop the call. This is what a `PreToolUse`
+hook does in Claude Code 2.1.354 on macOS and Linux:
 
 | The hook runs | When the script is missing |
 | --- | --- |
@@ -78,9 +78,9 @@ A guard whose script is missing doesn't always stop the call. This is what a
 | `node ~/…/guard.js` | The tool call goes ahead. You see a `hook failed` notice |
 | `python3 ~/…/guard.py` | Every matching call is blocked, because Python exits with 2 |
 
-To block whenever the guard can't run, set `onFailure` (Claude Code 2.1.295 or newer).
-A guard that exits with 1 to warn then blocks too, so make it exit with 0. `Stop` and
-async hooks ignore this setting. On Windows, the example needs Git Bash.
+To block whenever the guard can't run, set `onFailure` (Claude Code 2.1.295 or newer). A
+guard that exits with 1 to warn then blocks too, so make it exit with 0. `Stop` and async
+hooks ignore this setting. On Windows, the example needs Git Bash.
 
 ```json
 {

@@ -3,18 +3,18 @@
 Codex and Claude Code use the [plugin](../README.md#install). Every other host loads the same nine skills from a
 complete checkout or installation and starts through a launcher.
 
-Sign in to the host and pick a model it offers. Then set `plugin_root` to nicodeen's absolute path, `TARGET` to your
-project, and the model variable below to the exact ID. The examples use a POSIX shell; in PowerShell, use `py -3` with
-the same arguments. The host keeps its own approvals and sandbox. If it already has a skill called `plan`, `debug` or
-another of the names, check which copy it loads. A checkout's own `AGENTS.md` is about developing nicodeen: your project's
-instructions govern your project.
+Sign in to the host and pick a model it offers. Then set `plugin_root` to nicodeen's absolute path, `TARGET` to
+your project, and the model variable below to the exact ID. The examples use a POSIX shell; in PowerShell, use
+`py -3` with the same arguments. The host keeps its own approvals and sandbox. If it already has a skill called
+`plan`, `debug` or another of the names, check which copy it loads. A checkout's own `AGENTS.md` is about
+developing nicodeen: your project's instructions govern your project.
 
 ## Choose a writer and reviewers
 
-The host you start writes the change, one writer per section. To change hosts between stages, open the same checkout in
-the next one and [resume the plan](https://zagrosi-code-nicodeen.docs7.io/resume). Reviewers are separate: Kimi Code can
-write a section while Antigravity and a local Ollama model each review the same packet. See
-[reviewer setup](../skills/nicodeen/references/providers.md) and [model routing](routing.md).
+The host you start writes the change, one writer per section. To change hosts between stages, open the same
+checkout in the next one and [resume the plan](https://zagrosi-code-nicodeen.docs7.io/resume). Reviewers are
+separate: Kimi Code can write a section while Antigravity and a local Ollama model each review the same packet.
+See [reviewer setup](../skills/nicodeen/references/providers.md) and [model routing](routing.md).
 
 ## Google Antigravity
 
@@ -28,7 +28,8 @@ Follow the [Gemini CLI guide](https://zagrosi-code-nicodeen.docs7.io/models), wh
 
 ## Grok Build
 
-Install the package as a [Grok plugin](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/09-plugins.md),
+Install the package as a
+[Grok plugin](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/09-plugins.md),
 then run the launcher from the installed copy, so the skills and helper match.
 
 ```sh
@@ -42,8 +43,8 @@ python3 "$GROK_PLUGIN_DIR/scripts/run_workflow.py" grok --model "$GROK_MODEL" --
   "Find and fix the failing tests."
 ```
 
-`grok inspect --json` should list `nicodeen` under `skills` with `source.plugin_name` set to `nicodeen`. Grok can use
-another model for its own background requests, such as session titles.
+`grok inspect --json` should list `nicodeen` under `skills` with `source.plugin_name` set to `nicodeen`. Grok
+can use another model for its own background requests, such as session titles.
 
 ## OpenCode
 
@@ -63,7 +64,8 @@ python3 "$plugin_root/scripts/run_workflow.py" opencode --model "$OPENCODE_MODEL
   "Find and fix the failing tests."
 ```
 
-The launcher opens `opencode mini` on 2.x and `opencode` on 1.x ([commands](https://opencode.ai/docs/cli/commands/)).
+The launcher opens `opencode mini` on 2.x and `opencode` on 1.x
+([commands](https://opencode.ai/docs/cli/commands/)).
 
 ### Z.ai GLM
 
@@ -78,8 +80,8 @@ python3 "$plugin_root/scripts/run_workflow.py" opencode --model "zai/$GLM_MODEL"
 ## Qwen Code
 
 Add the `skills` folder to `skills.directories` in `~/.qwen/settings.json`
-([docs](https://qwenlm.github.io/qwen-code-docs/en/users/features/skills/)), restart Qwen and look for `nicodeen` in
-`/skills`. A project skill of the same name wins over it.
+([docs](https://qwenlm.github.io/qwen-code-docs/en/users/features/skills/)), restart Qwen and look for
+`nicodeen` in `/skills`. A project skill of the same name wins over it.
 
 ```json
 {"skills": {"directories": ["/absolute/path/to/nicodeen/skills"]}}
@@ -90,13 +92,16 @@ python3 "$plugin_root/scripts/run_workflow.py" qwen --model "$QWEN_MODEL" --targ
   "Find and fix the failing tests."
 ```
 
-`QWEN_MODEL` is a [configured model](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/model-providers/).
-The launcher also pins Qwen's capacity fallback to it.
+`QWEN_MODEL` is a
+[configured model](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/model-providers/). The
+launcher also pins Qwen's capacity fallback to it.
 
 ## Kimi Code CLI
 
-Add the `skills` folder to `extra_skill_dirs` in `~/.kimi-code/config.toml`, or under your `KIMI_CODE_HOME`
-([docs](https://www.kimi.com/code/docs/en/kimi-code-cli/customization/skills)), and check that `/skill:nicodeen` exists.
+Add the `skills` folder to the top-level `extra_skill_dirs` list, above any `[table]`, in
+`~/.kimi-code/config.toml` or under your `KIMI_CODE_HOME`
+([docs](https://www.kimi.com/code/docs/en/kimi-code-cli/customization/skills)), and check that `/skill:nicodeen`
+exists.
 
 ```toml
 extra_skill_dirs = ["/absolute/path/to/nicodeen/skills"]
@@ -107,15 +112,16 @@ python3 "$plugin_root/scripts/run_workflow.py" kimi --model "$KIMI_MODEL" --targ
   "Find and fix the failing tests."
 ```
 
-`KIMI_MODEL` is a configured alias ([options](https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/reference/kimi-command.md)).
-When Kimi opens, **enter this first turn**:
+`KIMI_MODEL` is a configured alias
+([options](https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/reference/kimi-command.md)). When Kimi
+opens, **enter this first turn**:
 
 ```text
 /skill:nicodeen Follow request.md in the additional nicodeen-request directory.
 ```
 
-The launcher saves the task in that temporary directory and opens the interactive terminal, because Kimi's `--prompt`
-allows file edits and shell commands without asking.
+The launcher saves the task in that temporary directory and opens the interactive terminal, because Kimi's
+`--prompt` allows file edits and shell commands without asking.
 
 ## GitHub Copilot CLI
 
@@ -128,8 +134,8 @@ python3 "$plugin_root/scripts/run_workflow.py" copilot --model "$COPILOT_MODEL" 
   "Plan and implement the requested change."
 ```
 
-`--model` wins over an inherited `COPILOT_PROVIDER_WIRE_MODEL`. For a saved provider, check how its model name maps to
-the endpoint.
+`--model` wins over an inherited `COPILOT_PROVIDER_WIRE_MODEL`. For a saved provider, check how its model name
+maps to the endpoint.
 
 ## Mistral Vibe
 
@@ -150,12 +156,12 @@ python3 "$plugin_root/scripts/run_workflow.py" vibe --model "$VIBE_MODEL" --targ
 
 ## Preview a workflow
 
-Add `--dry-run` before the task to print the native arguments, skill and helper paths and target as JSON, without a
-model request. To check the helper against your project:
+Add `--dry-run` before the task to print the native arguments, skill and helper paths and target as JSON,
+without a model request. To check the helper against your project:
 
 ```sh
 python3 "$plugin_root/scripts/zagrosi_skills.py" team status --target-dir "$TARGET"
 ```
 
-The launcher expects the host to load the skills from its own package. If the host lists another copy, run that copy's
-launcher or fix the registration.
+The launcher expects the host to load the skills from its own package. If the host lists another copy, run that
+copy's launcher or fix the registration.

@@ -5,13 +5,14 @@ description: nicodeen is a plugin for Claude Code and Codex that plans, tests an
 ---
 
 nicodeen is a plugin for Claude Code and Codex. It turns a development task into a plan, a
-tested change and a review. Try it on [one failing Python test](/first-task) before you use it in
-a project. If the code already exists, you can [review the diff](/review) without a plan.
+tested change and a review. Try it on [one failing Python test](/first-task) before you use
+it in a project. If the code already exists, you can [review the diff](/review) without a
+plan.
 
 ## Install the plugin
 
-Use Python 3.11 or newer and the CLI for your host. Run the commands in a terminal. On Windows,
-write `py -3` or `python` for `python3` in every example.
+Use Python 3.11 or newer and the CLI for your host. Run the commands in a terminal. On
+Windows, write `py -3` or `python` for `python3` in every example.
 
 ### Install in Codex
 
@@ -21,8 +22,8 @@ codex plugin add nicodeen@zagrosi
 codex plugin list
 ```
 
-The last command shows the installed version. Start a fresh Codex session in your project, then
-ask for a read-only check:
+The last command shows the installed version. Start a fresh Codex session in your project,
+then ask for a read-only check:
 
 ```text
 Use $nicodeen:help to show which checks are available here and what is missing.
@@ -36,22 +37,22 @@ claude plugin install nicodeen@zagrosi
 claude plugin list
 ```
 
-The last command shows the installed version. Start a fresh Claude Code session in your project,
-then ask:
+The last command shows the installed version. Start a fresh Claude Code session in your
+project, then ask:
 
 ```text
 /nicodeen:help How can I verify this change in this project?
 ```
 
 If the marketplace already exists, check that it points to
-[zagrosi-code/nicodeen](https://github.com/zagrosi-code/nicodeen) before you add anything. If you
-still have the previous plugin name, follow the
+[zagrosi-code/nicodeen](https://github.com/zagrosi-code/nicodeen) before you add anything.
+If you still have the previous plugin name, follow the
 [migration guide](https://github.com/zagrosi-code/nicodeen/blob/main/docs/upgrading.md).
 
 ## Check the loaded version
 
-Look for an enabled `nicodeen@zagrosi` in the host's plugin list. Then ask the installed copy from
-your project. Skip the line for a host you don't use.
+Look for an enabled `nicodeen@zagrosi` in the host's plugin list. Then ask the installed
+copy from your project. Skip the line for a host you don't use.
 
 ```bash
 codex plugin list --marketplace zagrosi
@@ -61,22 +62,22 @@ python3 "$helper" --version
 python3 "$helper" help --topic verify
 ```
 
-The `helper` line finds the script that the skills run, in the copy installed last. Each host keeps
-its own, in a folder named after the version, such as
-`~/.claude/plugins/cache/zagrosi/nicodeen/0.9.8`. To check one host, write `~/.codex` or `~/.claude`
-for `~/.c*`. If you set `CODEX_HOME` or `CLAUDE_CONFIG_DIR`, use that folder. In PowerShell, set
-`$helper` to the script's full path yourself.
+The `helper` line finds the script that the skills run, in the copy installed last. Each
+host keeps its own, in a folder named after the version, such as
+`~/.claude/plugins/cache/zagrosi/nicodeen/0.9.8`. To check one host, write `~/.codex` or
+`~/.claude` for `~/.c*`. If you set `CODEX_HOME` or `CLAUDE_CONFIG_DIR`, use that folder. In
+PowerShell, set `$helper` to the script's full path yourself.
 
 Compare the version with the host's list and the
-[latest stable release](https://github.com/zagrosi-code/nicodeen/releases/latest). To change it, see
-[Update nicodeen](/update). The help command reports packages and prerequisites without running
-tests.
+[latest stable release](https://github.com/zagrosi-code/nicodeen/releases/latest). To change
+it, see [Update nicodeen](/update). The help command reports packages and prerequisites
+without running tests.
 
-- **`can't find '__main__' module`:** the `helper` line found nothing. You may have installed only the
-  skills: install the full plugin and reopen the host.
-- **The versions disagree:** the line may have found an older copy that Claude Code keeps after a
-  switch. Set `helper` to the script in the folder named after the version your host lists, or look for
-  another installation at project or user scope.
+- **`can't find '__main__' module`:** the `helper` line found nothing. You may have
+  installed only the skills: install the full plugin and reopen the host.
+- **The versions disagree:** the line may have found an older copy that Claude Code keeps
+  after a switch. Set `helper` to the script in the folder named after the version your host
+  lists, or look for another installation at project or user scope.
 
 ## Choose a workflow
 
@@ -92,6 +93,6 @@ tests.
 | Try the user journey | `usertest` | Observed results in a disposable project |
 | Check existing changes | `review` | Findings tied to callers, tests and source lines |
 
-Prefix the skill with `$nicodeen:` in Codex or `/nicodeen:` in Claude Code. For Gemini, Grok,
-Antigravity and other clients, see [workflow hosts](/models). To block risky commands while an agent
-works, [set up guardrails](/guardrails).
+Prefix the skill with `$nicodeen:` in Codex or `/nicodeen:` in Claude Code. For Gemini,
+Grok, Antigravity and other clients, see [workflow hosts](/models). To block risky commands
+while an agent works, [set up guardrails](/guardrails).

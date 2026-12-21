@@ -4,9 +4,9 @@ sidebarTitle: Set up guardrails
 description: Install a hook that blocks risky deletes, pushes, secret reads and binary commits before they run, then allow what your project needs.
 ---
 
-Guardrails are an opt-in hook for Claude Code and Codex. Before a tool call runs, plain rules
-either deny it with a reason or stay silent. No model decides. They catch honest mistakes and
-are not a sandbox.
+Guardrails are an opt-in hook for Claude Code and Codex. Before a tool call runs, plain
+rules either deny it with a reason or stay silent. No model decides. They catch honest
+mistakes and are not a sandbox.
 
 ## Install guardrails in Claude Code
 
@@ -22,13 +22,13 @@ python3 "$helper" hooks self-test --host claude --target-dir "$PWD" --pretty
 ```
 
 This adds a `PreToolUse` hook to `.claude/settings.json`, keeps your other settings, and
-creates `.nicodeen/guardrails.json`, which allows pushes to your `origin` remote. Claude Code
-runs project hooks once you trust the folder. From then on, agents cannot install or remove
-the hook.
+creates `.nicodeen/guardrails.json`, which allows pushes to your `origin` remote. Claude
+Code runs project hooks once you trust the folder. From then on, agents cannot install or
+remove the hook.
 
-Then commit the rules file and keep the settings file out of Git, because it holds paths from
-this machine. Until you do both, agents cannot run `git stash -u` or `git clean -fd`, which
-would discard them.
+Then commit the rules file and keep the settings file out of Git, because it holds paths
+from this machine. Until you do both, agents cannot run `git stash -u` or `git clean -fd`,
+which would discard them.
 
 ```bash
 git add .nicodeen/guardrails.json
@@ -51,8 +51,8 @@ python3 "$helper" hooks self-test --host codex --target-dir "$PWD" --pretty
 ```
 
 This writes `.codex/hooks.json`. Open `/hooks` in Codex and approve the new entry, because
-Codex skips a hook until you trust it. Commit the rules file and exclude `.codex/hooks.json`,
-as shown for Claude Code.
+Codex skips a hook until you trust it. Commit the rules file and exclude
+`.codex/hooks.json`, as shown for Claude Code.
 
 ## Check that guardrails work
 
@@ -67,8 +67,8 @@ Path: /work/app/.claude/settings.json
 Guard rules that denied their probes: binary-commit, delete-outside-project, force-push-default, guard-tamper, push-remote, secret-read
 ```
 
-Open `/hooks` in the host to confirm that it loaded the hook. If the status is `FAIL`, follow
-`Next action`, which is usually to run `hooks install` again.
+Open `/hooks` in the host to confirm that it loaded the hook. If the status is `FAIL`,
+follow `Next action`, which is usually to run `hooks install` again.
 
 ## See what each rule blocks
 
@@ -138,9 +138,9 @@ nothing, so without `push-remote` every push is blocked.
 tail -n 5 .nicodeen/guardrails/denials.jsonl
 ```
 
-Each line holds the time, host, session, tool, folder, rules and a redacted copy of the
-input. With [project hooks](/hooks) installed for a plan, the log sits in that plan's folder.
-Every denial names its log file.
+The log starts with the first denial. Each line holds the time, host, session, tool, folder,
+rules and a redacted copy of the input. With [project hooks](/hooks) installed for a plan,
+the log sits in that plan's folder. Every denial names its log file.
 
 ## Keep guardrails through updates
 
@@ -148,8 +148,8 @@ The hook runs the newest copy of nicodeen that the host has installed, so an upd
 reinstall and no new approval in Codex. Hooks from other plugins can break: see how to
 [find and fix them](/hooks-after-update).
 
-Only a hook that a version before 0.9.13 installed needs one reinstall. It stops working once
-an update removes that version, and the self-test says
+Only a hook that a version before 0.9.13 installed needs one reinstall. It stops working
+once an update removes that version, and the self-test says
 `differs from what this nicodeen installs`. Run this from the project root:
 
 ```bash
@@ -169,8 +169,8 @@ helper=$(command ls -t ~/.claude/plugins/cache/zagrosi/nicodeen/*/scripts/zagros
 python3 "$helper" hooks uninstall --host claude --target-dir "$PWD" --guardrails
 ```
 
-The rules file and the log stay. Without `--guardrails`, this removes every nicodeen hook for
-that host. For Codex, write `~/.codex` and `--host codex`.
+The rules file and the log stay. Without `--guardrails`, this removes every nicodeen hook
+for that host. For Codex, write `~/.codex` and `--host codex`.
 
 Do this before you uninstall nicodeen. A hook without a copy to run blocks every call it
 checks and says `nicodeen guard hook failed`. To end that, reinstall nicodeen or delete the
@@ -179,7 +179,7 @@ hook's entry from the settings file yourself.
 ## Know the limits
 
 Guardrails read the command as written. They cannot see what a script, `python -c` or an MCP
-tool does once it runs, and a recursive search such as `grep -r key .` passes even when a file
-inside holds a secret. Keep the host's own permissions and sandbox on. The
+tool does once it runs, and a recursive search such as `grep -r key .` passes even when a
+file inside holds a secret. Keep the host's own permissions and sandbox on. The
 [hooks reference](https://github.com/zagrosi-code/nicodeen/blob/main/skills/nicodeen/references/hooks.md#limits)
-lists every known gap.
+lists the main gaps.

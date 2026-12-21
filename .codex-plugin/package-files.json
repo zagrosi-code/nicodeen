@@ -398,6 +398,7 @@
   "tests/test_direct_routing.py",
   "tests/test_direct_trials.py",
   "tests/test_directory_observations.py",
+  "tests/test_doc_limits.py",
   "tests/test_engineering_guidance.py",
   "tests/test_evaluation_docs.py",
   "tests/test_evaluations.py",

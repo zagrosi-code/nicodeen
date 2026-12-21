@@ -9,8 +9,8 @@ alone. Check that the pair works on the current base before you merge.
 
 ## Record the dependency
 
-Fetch your remote-tracking refs, then register the parent first. Use your own branches and PR
-numbers. The first line finds the [installed helper](/#check-the-loaded-version).
+Fetch your remote-tracking refs, then register the parent first. Use your own branches and
+PR numbers. The first line finds the [installed helper](/#check-the-loaded-version).
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
@@ -26,8 +26,8 @@ Linked worktrees share this record. Separate clones keep their own.
 
 ## Test the merge order
 
-[Record both pull requests](#record-the-dependency) first. The helper merges their heads in a
-disposable checkout and runs your test there with your permissions, so use revisions you
+[Record both pull requests](#record-the-dependency) first. The helper merges their heads in
+a disposable checkout and runs your test there with your permissions, so use revisions you
 trust.
 
 ```bash

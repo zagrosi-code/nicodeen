@@ -5,7 +5,8 @@ description: Share a board over a Git branch, reserve files before editing and h
 ---
 
 The team board is a dedicated Git branch that shows who is working on what. Check it before
-you start another session. The first line finds the [installed helper](/#check-the-loaded-version).
+you start another session. The first line finds the
+[installed helper](/#check-the-loaded-version).
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
@@ -31,8 +32,9 @@ helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_sk
 python3 "$helper" team join --target-dir "$PWD" --remote origin --name Sam
 ```
 
-You can also ask for it: "Enable team collaboration here using origin; use Alex as my display
-name." Names, tasks and notes stay in the branch's history, so keep private data out.
+You can also ask for it: "Enable team collaboration here using origin; use Alex as my
+display name." Names, tasks and notes stay in the branch's history, so keep private data
+out.
 
 ## Reserve files before you edit
 
@@ -89,5 +91,6 @@ python3 "$helper" team finish --target-dir "$PWD" \
   --note "Local sign-in tests passed. PR review pending."
 ```
 
-The [team board reference](https://github.com/zagrosi-code/nicodeen/blob/main/docs/collaboration.md)
+The
+[team board reference](https://github.com/zagrosi-code/nicodeen/blob/main/docs/collaboration.md)
 covers handoffs, recovery, shared plans and requests to other tasks.

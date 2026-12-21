@@ -15,19 +15,18 @@ Execution order: section-01-foundation.
 Parallel: no siblings.
 ```
 
-`test_command` is the suite an integration receipt runs as literal argv: one
-program, no shell syntax, and backslashes only as path separators. Quote words
-with spaces, and wrap a compound command as `sh -c '...'`. Plan postflight
-refuses one that cannot bind.
+`test_command` is the suite an integration receipt runs as literal argv: one program, no shell syntax, and
+backslashes only as path separators. Quote words with spaces, and wrap a compound command as `sh -c '...'`. Plan
+postflight refuses one that cannot bind.
 
-For the [review map](../../implement/references/review-map.md#coverage), put its
-coverage options in `test_command` now, or add `coverage_command: ["<arg>", ...]`
-on one line, where `{coverage_dir}` names the report folder. A later edit to
-either stales every receipt. Plan text never runs by itself.
+To map coverage, optionally put the [review map's options](../../implement/references/review-map.md#coverage) in
+`test_command` now, or add `coverage_command: ["<arg>", ...]` to PROJECT_CONFIG on one line, where
+`{coverage_dir}` names the report folder. A later edit to either stales every receipt. Plan text never runs by
+itself.
 
-Add [compact-plan metadata](plan-format.md) for a single canonical section.
-For detached execution, omit it and follow [physical authoring](detached-plan-format.md).
-For multiple sections, use `| Section | Depends on | REQ | Owns | Tests |`.
+Add [compact-plan metadata](plan-format.md) for a single canonical section. For detached execution, omit it and
+follow [physical authoring](detached-plan-format.md). For multiple sections, use
+`| Section | Depends on | REQ | Owns | Tests |` and keep the execution-order and parallel lines.
 
 For a canonical section, use these headings and bind each requirement once:
 
@@ -58,24 +57,21 @@ Verdict: pass
 Reviewed: the actual contract, source coverage, edge cases, ownership and regression evidence; record findings.
 ````
 
-Replace the example with inspected facts and keep each label at the start of its
-own line; gates read them. Unfinished fields or a blocked review cannot pass.
-Keep source IDs exactly; for a brief without IDs, source links must
-cover its visible content. Do not hide mappings in comments or fences.
+Replace the example with inspected facts and keep each label at the start of its own line; gates read them.
+Unfinished fields or a blocked review cannot pass. Keep source IDs exactly; for a brief without IDs, source
+links must cover its visible content. Do not hide mappings in comments or fences.
 
-The Contract supplies implementation, tests and acceptance once. Dependencies
-and order stay in the index. Log triaged choices under `## Decisions` as a
-[decision log](../../nicodeen/references/elicitation.md#log), and add `## Risks`
-only for material detail. Older Goal/Tests first/Implementation
-contract/Acceptance sections still work.
+The Contract supplies implementation, tests and acceptance once. Dependencies and order stay in the index. Log
+triaged choices under `## Decisions` as a [decision log](../../nicodeen/references/elicitation.md#log), and add
+`## Risks` only for material detail. Older Goal/Tests first/Implementation contract/Acceptance sections still
+work.
 
-Bind each `REQ-*` to a path or case, the failure expected now, and a command, in
-any language. Each `Case:` or `Behavior:` line starts a case and needs its own
-`Expected:` (other labels, such as `Expected failure now:`, are not read) and
-`Command:`. One `Command:` before the first case, or a test command in backticks
-on an unlabeled line or in a fence tagged with its shell, covers every case.
-`Expected:` and `Command:` lines belong to the case above them even under a later
-heading, so write a test command in Evidence without the label.
+Bind each `REQ-*` to a path or case, the failure expected now, and a command; the labels work for tests in any
+language. Each `Case:` or `Behavior:` line starts a case and needs its own `Expected:` (other labels, such as
+`Expected failure now:`, are not read) and `Command:`. One `Command:` before the first case, or a test command
+in backticks on an unlabeled line or in a fence tagged with its shell, covers every case. `Expected:` and
+`Command:` lines belong to the case above them even under a later heading, so write a test command in Evidence
+without the label.
 
 ```markdown
 ### REQ-002
@@ -88,32 +84,28 @@ Expected: test_bytes_rejected fails now; raises `TypeError` after the change.
 Command: uv run pytest tests/test_labels.py
 ```
 
-For documentation/cosmetic-only changes, use `verification_mode: inspection`,
-`Inspection: <actual check>`, `Expected: <observable result>`, and
-`test_rationale: <documentation-only/cosmetic-only/formatting-only reason>`.
-Inspection mode covers the whole section, so keep tested requirements elsewhere;
-put its `Expected:` before any `Case:`/`Behavior:` line. With a shared
-`codex-plan.md`, sections hold local deltas, and a goal, dependency, risk or
-rollback stated once in the plan or index counts for each. List owned
-repo-relative paths as bullets or a closed `text` fence, apart from read-only
-references. Each file has one owner unless edits are explicitly sequenced.
-Include applicable rollback and stop conditions. Link shared contracts; never
-copy background. Review requires a verdict plus the scope and result reviewed.
+For documentation/cosmetic-only changes, use `verification_mode: inspection`, `Inspection: <actual check>`,
+`Expected: <observable result>`, and
+`test_rationale: <documentation-only/cosmetic-only/formatting-only reason>`. Inspection mode covers the whole
+section, so keep tested requirements elsewhere; put its `Expected:` before any `Case:`/`Behavior:` line. With a
+shared `codex-plan.md`, sections hold local deltas, and a goal, dependency, risk or rollback stated once in the
+plan or index counts for each. List owned repo-relative paths as bullets or a closed `text` fence, apart from
+read-only references. Each file has one owner unless edits are explicitly sequenced. Include applicable rollback
+and stop conditions. Link shared contracts; never copy background. Review requires a verdict plus the scope and
+result reviewed.
 
 ## Compatibility
 
-Each section file of a new mutable plan needs a `## Compatibility` section: one
-fenced JSON object that [declares](../../implement/references/compatibility.md#declare-once)
-the protected source, checks and their provenance, or `not_required` with a
-concrete reason. Keep protected behavior and intended changes in the Contract.
-Detached plans keep their own evidence format.
+Each section file of a new mutable plan needs a `## Compatibility` section: one fenced JSON object that
+[declares](../../implement/references/compatibility.md#declare-once) the protected source, checks and their
+provenance, or `not_required` with a concrete reason. Keep protected behavior and intended changes in the
+Contract. Detached plans keep their own evidence format.
 
 ## Acceptance journeys
 
-When a decision depends on actor, starting state or an alternate action, add
-`## Acceptance journeys` to the section that implements it, with one fenced JSON
-array: each material case gets its own check, and its requirement appears in the
-section's visible prose. Prose alone under the heading requires no evidence.
+When a decision depends on actor, starting state or an alternate action, add `## Acceptance journeys` to the
+section that implements it. Prose under the heading only describes. To require captured evidence, add one fenced
+JSON array: each material case gets its own check, and its requirement appears in the section's visible prose.
 
 ```json
 [
@@ -122,9 +114,8 @@ section's visible prose. Prose alone under the heading requires no evidence.
 ]
 ```
 
-For each case, pass `--section SECTION --journey ID -- <exact argv>` to
-`implement-verify`. The section can be recorded only with fresh passing evidence
-for every case. `journey-status --planning-dir PLAN --section SECTION` lists
-outcomes, and `traceability` shows planned coverage. Have the driver
-[report what happened](../../../docs/features.md#report-a-journey-observation) in
-a short, safe observation; the exit code still decides.
+For each case, pass `--section SECTION --journey ID -- <exact argv>` to `implement-verify`. The section can be
+recorded only with fresh passing evidence for every case. `journey-status --planning-dir PLAN --section SECTION`
+lists outcomes, and `traceability` shows planned coverage. Have the driver
+[report what happened](../../../docs/features.md#report-a-journey-observation) in a short, safe observation; the
+exit code still decides.

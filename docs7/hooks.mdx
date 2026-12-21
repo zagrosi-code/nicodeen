@@ -12,7 +12,7 @@ rules, never from a model.
 
 | Option | What it adds |
 | --- | --- |
-| `--planning-dir` | After compaction, restores the plan's section, next action and owned files. Names the active section in each prompt. Lets agents run `status`, `next-section`, `team status` and `resume` without a permission prompt |
+| `--planning-dir` | After compaction, restores the plan's section, next action and owned files. Names the active section in each prompt. Lets agents run `status`, `next-section`, `team status` and `resume` without a permission prompt when the command spells out the helper's full path |
 | `--stop-gate` | Blocks the agent's first attempt to finish while work is unrecorded. Needs `--planning-dir` |
 | `--rule-briefs` | Shows the agent the project rules for each file it reads |
 | `--guardrails` | Blocks [risky commands](/guardrails) |
@@ -24,8 +24,8 @@ Combine the options in one command.
 These hooks bring a nicodeen plan back after compaction. For a plan of your own, see
 [Keep a plan after compaction](/plan-after-compaction).
 
-Work from the project root and pass the folder that [`status` reads](/resume). Check that the
-version matches `claude plugin list`, then preview the change, write it and test it.
+Work from the project root and pass the folder that [`status` reads](/resume). Check that
+the version matches `claude plugin list`, then preview the change, write it and test it.
 
 ```bash
 helper=$(command ls -t ~/.claude/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
@@ -68,9 +68,9 @@ python3 "$helper" hooks self-test --host claude --target-dir "$PWD" --pretty
 The self-test adds `[PASS] stop on Stop: 2 checks agree`. The hook blocks the agent's first
 attempt to finish while a started section has no recorded result, a saved check no longer
 matches the code, the final integration check is missing, or the plan's records can't be
-read. The reason ends with the command to run. A second attempt passes, so the agent can
-still stop and report a problem. Sections waiting for your decision never block. For Codex,
-write `~/.codex` and `--host codex`.
+read. The reason ends with the command to run or names the record it can't read. A second
+attempt passes, so the agent can still stop and report a problem. Sections waiting for your
+decision never block. For Codex, write `~/.codex` and `--host codex`.
 
 ## Show project rules as files are read
 
@@ -81,7 +81,8 @@ python3 "$helper" hooks install --host claude --target-dir "$PWD" --rule-briefs 
 
 This works without a plan. When the agent reads `src/jobs/retry.py`, it also gets the rules
 that cover that path, and you see `nicodeen brief: 2 rules for src/jobs/retry.py.` To write
-rules, see [path-scoped rules](https://github.com/zagrosi-code/nicodeen/blob/main/docs/rules.md).
+rules, see
+[path-scoped rules](https://github.com/zagrosi-code/nicodeen/blob/main/docs/rules.md).
 
 ## Remove the hooks
 
@@ -101,10 +102,11 @@ This removes nicodeen's hooks for that host and leaves all others. Add `--rule-b
 | `stop-gate-needs-planning-dir` | Add `--planning-dir` beside `--stop-gate` |
 | `nothing-to-install` | Pass `--planning-dir`, `--guardrails` or `--rule-briefs` |
 | `nicodeen hooks go only in project files` | Point `--target-dir` at a project, not your home folder |
-| A hook error after an update | Hooks from an older version name its folder. Run `hooks install` once more with the same options, then the self-test |
+| A hook error after an update | Hooks that a version before 0.9.13 installed name its folder. Run `hooks install` once more with the same options, then the self-test |
 | `nicodeen guard hook failed`, or another hook's name | The hook finds no copy of nicodeen, or `python3` is too old. Reinstall nicodeen with Python 3.11 or newer, run `hooks install` again if it moved, or delete its hooks from the settings file. Until then, the guard blocks every call it checks |
 | `other-copy-runs` | Run the self-test command that the error gives |
 | Prompts name an old plan, or none | Run `hooks install` again with the new `--planning-dir`. Repeat `--stop-gate`, because leaving it out removes that hook |
 
-The [hooks reference](https://github.com/zagrosi-code/nicodeen/blob/main/skills/nicodeen/references/hooks.md)
+The
+[hooks reference](https://github.com/zagrosi-code/nicodeen/blob/main/skills/nicodeen/references/hooks.md)
 covers each event, matcher and limit.

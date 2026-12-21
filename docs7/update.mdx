@@ -4,8 +4,8 @@ sidebarTitle: Update nicodeen
 description: Update the plugin in both hosts, turn on automatic daily updates on macOS and check whether today's update ran.
 ---
 
-Codex and Claude Code each keep their own copy of nicodeen, so update both, then start a fresh
-session in each host.
+Codex and Claude Code each keep their own copy of nicodeen, so update both, then start a
+fresh session in each host.
 
 [Guardrails](/guardrails) and [project hooks](/hooks) follow each update. Only hooks that a
 version before 0.9.13 installed need
@@ -18,8 +18,8 @@ codex plugin marketplace upgrade zagrosi
 codex plugin list --marketplace zagrosi
 ```
 
-The first command refreshes the marketplace and the installed plugin together. The second shows
-the version you now have. If it stays old, see
+The first command refreshes the marketplace and the installed plugin together. The second
+shows the version you now have. If it stays old, see
 [Fix a version that does not change](#fix-a-version-that-does-not-change).
 
 Codex calls this `upgrade`. It rejects `codex plugin marketplace update` with
@@ -67,17 +67,17 @@ python3 "$helper" auto-update install
 python3 "$helper" auto-update status --pretty
 ```
 
-`install` checks both hosts for a stable release at once, then every day at 09:00 local time. A
-missing host is skipped and a disabled plugin stays disabled: `result.messages` says what
-happened to each. When both copies match the release, `status` prints:
+`install` checks both hosts for a stable release at once, then every day at 09:00 local
+time. A missing host is skipped and a disabled plugin stays disabled: `result.messages` says
+what happened to each. When both copies match the release, `status` prints:
 
 ```text
 LaunchAgent loaded.
 Last verified 0.9.8 on 2026-12-19.
 ```
 
-A copy that follows the `main` branch can be newer than the latest release. The updater never
-downgrades it, and `status` names it until a release catches up:
+A copy that follows the `main` branch can be newer than the latest release. The updater
+never downgrades it, and `status` names it until a release catches up:
 
 ```text
 LaunchAgent loaded.
@@ -85,8 +85,8 @@ Last successful check on 2026-12-19: release 0.9.8.
 Already newer, so left unchanged: Codex 0.9.9.
 ```
 
-Claude Code's copies share one marketplace, so while one is ahead, the others stay as they are
-too. To let an agent do the setup, paste the prompt from
+Claude Code's copies share one marketplace, so while one is ahead, the others stay as they
+are too. To let an agent do the setup, paste the prompt from
 [automatic updates](https://github.com/zagrosi-code/nicodeen/blob/main/docs/automatic-updates.md).
 
 ## Check whether today's update ran
@@ -114,7 +114,8 @@ local files and never contacts GitHub:
 ```
 
 `loaded` means that macOS holds the job. An empty `state` means that no check has succeeded
-yet, and `state.ahead` lists copies newer than the release. If the date is old, read the log:
+yet, and `state.ahead` lists copies newer than the release. If the date is old, read the
+log:
 
 ```bash
 tail -n 5 ~/Library/Logs/nicodeen/stable-update.log
@@ -135,10 +136,11 @@ launchctl print "gui/$(id -u)/com.zagrosi.nicodeen.stable-update"
 ```
 
 In the first output, `StartCalendarInterval` holds `"Hour" => 9` and `"Minute" => 0`. In the
-second, `last exit code = 0` means that the last run ended without an error. The time is fixed.
+second, `last exit code = 0` means that the last run ended without an error. The time is
+fixed.
 
-- **Login:** `"RunAtLoad" => true` starts the job at login, so it catches up when the Mac was
-  off at 09:00.
+- **Login:** `"RunAtLoad" => true` starts the job at login, so it catches up when the Mac
+  was off at 09:00.
 - **Sleep:** macOS runs a missed check when the Mac wakes.
 - **Once a day:** after a check succeeds, later starts that day log `already_checked`.
 
@@ -150,13 +152,13 @@ sleep 5
 tail -n 1 ~/Library/Logs/nicodeen/stable-update.log
 ```
 
-The line shows `"outcome": "already_checked"` once today's check has succeeded. Otherwise the
-job checks now, or logs `before_schedule` before 09:00.
+The line shows `"outcome": "already_checked"` once today's check has succeeded. Otherwise
+the job checks now, or logs `before_schedule` before 09:00.
 
 ## Migrate an older LaunchAgent to the bundled updater
 
-Update both hosts first, because the bundled updater arrived in nicodeen 0.9.1. Skip the lines
-for a host you don't use.
+Update both hosts first, because the bundled updater arrived in nicodeen 0.9.1. Skip the
+lines for a host you don't use.
 
 ```bash
 codex plugin marketplace upgrade zagrosi
@@ -190,11 +192,11 @@ python3 "$helper" auto-update status --pretty
 
 `install` replaces nicodeen's own earlier job, including the first version, which started
 `run-scheduled.sh`, and puts it back if the new one fails to load. If it stops with
-`Unrecognised LaunchAgent`, a job under nicodeen's name runs a different command: move that one
-away too.
+`Unrecognised LaunchAgent`, a job under nicodeen's name runs a different command: move that
+one away too.
 
-Plugin updates leave the scheduled copy alone. Repeat `auto-update install` to pick up a newer
-updater, or after you move Python, a host CLI or a profile folder.
+Plugin updates leave the scheduled copy alone. Repeat `auto-update install` to pick up a
+newer updater, or after you move Python, a host CLI or a profile folder.
 
 ## Stop or pause automatic updates
 
@@ -209,8 +211,8 @@ stay. To resume, run `auto-update install` again.
 
 ## Pin one exact version
 
-[Stop automatic updates](#stop-or-pause-automatic-updates) first, because the next check would
-move the host to the latest release. Pick a tag from the
+[Stop automatic updates](#stop-or-pause-automatic-updates) first, because the next check
+would move the host to the latest release. Pick a tag from the
 [releases page](https://github.com/zagrosi-code/nicodeen/releases). Neither host changes the
 source of a marketplace it already has, so remove it before you add the tag.
 
@@ -243,4 +245,5 @@ The host stays on that tag until you repeat the commands without it.
 | `Neither the Codex nor the Claude Code CLI is available` | Put `codex` or `claude` on `PATH`, then run `auto-update install` again |
 
 Still on `zagrosi-forge@zagrosi`, the plugin's previous name? Follow the
-[migration guide](https://github.com/zagrosi-code/nicodeen/blob/main/docs/upgrading.md) first.
+[migration guide](https://github.com/zagrosi-code/nicodeen/blob/main/docs/upgrading.md)
+first.

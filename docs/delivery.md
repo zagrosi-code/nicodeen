@@ -10,8 +10,8 @@ The examples run from a nicodeen checkout. With an installed plugin, use its lau
 
 ## Track a stack
 
-Register a parent before its children, with the full refs of the PR's head and target. `--expected-base`
-checks the base against a full SHA.
+Register a parent before its children, with the full refs of the PR's head and target. `--expected-base` checks
+the base against a full SHA.
 
 ```sh
 python3 scripts/zagrosi_skills.py delivery track --pr 71 \
@@ -28,17 +28,19 @@ python3 scripts/zagrosi_skills.py delivery test --pr 72 --tested-sha "$TESTED_SH
 python3 scripts/zagrosi_skills.py delivery status --pr 72 --history
 ```
 
-A pass counts for a head that contains its current base, or for a test merge whose two parents are that head
-and base. `--outcome` records a failed or skipped test, and `--check NAME` tells several checks apart.
-`verification.status` becomes `recheck` when the head or base moves, and the `changed` fields say what did.
-Without `--pr`, `status` lists every PR a change affects.
+A pass counts for a head that contains its current base, or for a test merge whose two parents are that head and
+base. `--outcome` records a failed or skipped test, and `--check NAME` tells several checks apart.
+`verification.status` becomes `recheck` when the head, the base or a parent PR changes, and the `changed` fields
+say which. Without `--pr`, `status` lists every tracked PR.
 
-After a squash merge, record the landing SHA and original head as below, retarget the child with `track
---parent`, rebase it, rerun its check and record the new SHA. Earlier evidence stays.
+After a squash merge, record the landing SHA and original head as below. Retarget the child to its new base with
+`track --pr 72 --parent 71` and the new `--base-ref`, rebase it, rerun its check and record the new SHA. Earlier
+evidence stays.
 
 ## Hand over a checked group
 
-A [section group](section-groups.md)'s verified report can stand for a PR's test:
+Create the [section group](section-groups.md) with this PR's ID as `--pr`, and save the JSON of
+`section-group verify`:
 
 ```sh
 python3 scripts/zagrosi_skills.py delivery test --pr 72 \
@@ -75,12 +77,12 @@ python3 scripts/zagrosi_skills.py delivery status --pr 71 --environment producti
 
 - A merge needs a local target ref whose history holds the landing SHA. For a fast-forward whose target moved
   since you last tracked the PR, add the pre-merge `--base-sha`. Take the original head from the hosted PR.
-- Evidence that no longer matches reads `stale` with its old outcome and source, and a stage without
-  evidence `unknown`. `--history` shows every record. `--environment` picks deployment, live and customer
-  observations.
+- Evidence that no longer matches reads `stale` with its old outcome and source, and a stage without evidence
+  `unknown`. Without `--environment`, so do deployment, live and acceptance; `environments` lists the names to
+  pass. `--history` shows every record.
 - nicodeen checks commits, ancestry and scope. You vouch for sources and actors.
-- For a reviewer, `delivery status --pr 42 --environment uat --format markdown` writes a handoff without
-  command output or local paths.
+- For a reviewer, `delivery status --pr 42 --environment uat --format markdown` writes a handoff without command
+  output or local paths.
 
 See [required checks and sign-offs](required-checks.md), [release artifacts](delivery-artifacts.md) and the
 [runnable handoff](../examples/release-handoff/README.md).
@@ -88,15 +90,16 @@ See [required checks and sign-offs](required-checks.md), [release artifacts](del
 ## Refresh from GitHub
 
 `delivery sync` reads a tracked PR's reviews, checks and commit statuses through a signed-in GitHub CLI, using
-GET requests only. The first sync ties the PR number to that GitHub.com repository.
+GET requests only. Track the PR under its GitHub number, with refs whose branch names match GitHub's. The first
+sync ties the number to that GitHub.com repository.
 
 ```sh
 python3 scripts/zagrosi_skills.py delivery sync --repo OWNER/REPO --pr 71
-python3 scripts/zagrosi_skills.py delivery status --pr 71 --format markdown
+python3 scripts/zagrosi_skills.py delivery status --pr 71 --environment production --format markdown
 ```
 
-A missing commit, moved head or incomplete answer stops the import and changes nothing. Success means the
-import worked, not that the stages passed.
+A missing commit, moved head or incomplete answer stops the import and changes nothing. Success means the import
+worked, not that the stages passed.
 
 - **Review:** each reviewer's latest decision on the exact head; requested changes and dismissals outrank
   approvals. GitHub still decides who may merge.
@@ -118,7 +121,7 @@ python3 scripts/zagrosi_skills.py delivery rehearsal-status --base-ref refs/remo
   --pr 71 --pr 72
 ```
 
-A conflict stops it, and so does a check past `--timeout`, 540 seconds by default. A run that changes the
-checkout can't pass. The latest receipt for that base and order turns stale when a head, base or landing moves.
-Both commands exit nonzero unless the result is a current pass. A rehearsal is no evidence of a PR check, merge
-or deployment.
+A conflict stops it, and so does a check past `--timeout`, which goes before `--` and defaults to 540 seconds. A
+run that changes the checkout can't pass. The latest receipt for that base and order turns stale when a head,
+base or landing moves. Both commands exit nonzero unless the result is a current pass. A rehearsal is no
+evidence of a PR check, merge or deployment.

@@ -10,8 +10,9 @@ checks that pass before any edits.
 
 ## Prepare the starter for standard depth
 
-Start in a fresh copy of the [Python exercise](/first-task), outside any other Git repository
-and with a Git name and email configured. Commit the original files **before** the fix:
+Start in a fresh copy of the [Python exercise](/first-task), outside any other Git
+repository and with a Git name and email configured. Commit the original files **before**
+the fix:
 
 ```bash
 git init
@@ -26,16 +27,16 @@ helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_sk
 python3 "$helper" mutation-plan --file labels.py
 ```
 
-Expect `ready: true` and the built-in Python tool. This checks prerequisites and runs no tests.
-Then ask your host:
+Expect `ready: true` and the built-in Python tool. This checks prerequisites and runs no
+tests. Then ask your host:
 
 ```text
 Implement requirements.md with nicodeen at standard depth. Use sealed acceptance tests. Run python3 -m unittest discover -s tests and finish through the mutation gate and review map.
 ```
 
-At the end, check that the failing test went green, the original non-string checks still pass
-and the final integration result covers the latest source. When a mutant survives, strengthen
-the ordinary tests and leave the sealed ones alone.
+At the end, check that the failing test went green, the original non-string checks still
+pass and the final integration result covers the latest source. When a mutant survives,
+strengthen the ordinary tests and leave the sealed ones alone.
 
 ## Check mutation tools for Python and TypeScript
 
@@ -54,18 +55,18 @@ Mutation tools · . (python) · ready: Supply the Python test command after --.
 Mutation tools · web (typescript) · unavailable: Install this project's stable Vitest dependencies first.
 ```
 
-Read each line, because the command can succeed with tools missing. A TypeScript package needs
-Node.js and Vitest:
+Read each line, because the command can succeed with tools missing. A TypeScript package
+needs Node.js and Vitest:
 
 - **`ready`:** Stryker is installed and fits your Vitest version.
 - **`needs-approval`:** no matching Stryker is installed. nicodeen can download one to a
   temporary folder once you approve it.
 - **`unavailable`:** the message names what to install first.
-- **`unsupported`:** the package does not use Vitest. Run a mutation tool of your own and give
-  the gate its report.
+- **`unsupported`:** the package does not use Vitest. Run a mutation tool of your own and
+  give the gate its report.
 
-A high score can hide a missing boundary case. For a fee charged only **above** 10 units, tests
-at 9 and 11 miss the difference between `>` and `>=`, and one at exactly 10 finds it:
+A high score can hide a missing boundary case. For a fee charged only **above** 10 units,
+tests at 9 and 11 miss the difference between `>` and `>=`, and one at exactly 10 finds it:
 
 ```ts
 expect(fee(10)).toBe(0)

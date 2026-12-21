@@ -1,8 +1,8 @@
 # Multiple-model review
 
-Review with the active host by default. Use another provider when the user chose or already authorized it and
-an independent look addresses a concrete risk. Keep one primary writer; reviewers get the same bounded packet
-and return evidence. No vote counting, automatic model substitution, or repeated review loops. Implement's
+Review with the active host by default. Use another provider when the user chose or already authorized it and an
+independent look addresses a concrete risk. Keep one primary writer; reviewers get the same bounded packet and
+return evidence. No vote counting, automatic model substitution, or repeated review loops. Implement's
 [whole-change review](../../implement/references/finish-review.md) re-reviews only its own fixes, once.
 
 `plugin_root` is the one the loaded nicodeen skill resolved. Use Python 3.11+ (`python3`, `python`, or `py -3`).
@@ -16,8 +16,8 @@ allows. Without subagents, use a packet reviewer for the active model's provider
 [tier](#model-tiers).
 
 Pass the original request, the section or plan contract, or cleanup scope, the changed files with their diff,
-the lessons `lessons select` returns for those files, and the checks run with their results. It returns
-findings with `path:line`, a `Quote:` of the code or a `Receipt:` of a saved run, and a distinguishing check.
+the lessons `lessons select` returns for those files, and the checks run with their results. It returns findings
+with `path:line`, a `Quote:` of the code or a `Receipt:` of a saved run, and a distinguishing check.
 
 Save each review verbatim in `{planning_dir}/implementation/code_review/`, which receipts ignore, as
 `NAME-review.md`, or `NAME-review.json` for a saved `provider-review` result. Check every finding against the
@@ -52,9 +52,9 @@ Silence is never a pass. Retry a failed delegation once, with approval: show the
 keep both results, and stop after a second failure.
 
 In Claude Code, run delegated agents in the foreground when `Agent` offers `run_in_background`: pass
-`run_in_background: false` and use the agent's result in the same turn; calls in one message still run
-together. Headless `claude -p` offers it and stops background agents still running 10 minutes after the last
-turn, losing their work.
+`run_in_background: false` and use the agent's result in the same turn; calls in one message still run together.
+Headless `claude -p` offers it and stops background agents still running 10 minutes after the last turn, losing
+their work.
 
 ## Model tiers
 
@@ -69,8 +69,8 @@ The session doing the work keeps the model the user chose, and so do roles the t
 When a Debug fix fails, give the next attempt, with its check and what was tried, to a fresh subagent on the
 most capable tier, unless this session already runs on it.
 
-Map each tier to a model the host offers. In Claude Code, pass `Agent` a `model`: `haiku` for Fast, `sonnet`
-for Mid, and the most capable it lists, such as `opus`. `provider-review --model` takes only an exact model ID,
+Map each tier to a model the host offers. In Claude Code, pass `Agent` a `model`: `haiku` for Fast, `sonnet` for
+Mid, and the most capable it lists, such as `opus`. `provider-review --model` takes only an exact model ID,
 never an alias. A model the user names for a tier, in the request or in agent instructions such as `CLAUDE.md`
 or `AGENTS.md`, replaces the default. When risk, cost or availability affects the choice, run
 [`route-model`](../../../docs/routing.md) with the role, risk and known models, and a policy only if the user
@@ -84,8 +84,8 @@ Record the model that ran: the ID the host reports, else the model you passed, e
 `plan-setup --model` for a new plan's planner, `implement-record-section --model` for a section's writer,
 repeated for each if several wrote it, and `--review-model` for its reviewer, `sealed-tests seal --author` for
 the test author, the whole-change findings and rulings for their reviewer, and `--escalation` for Debug's
-`model` route. State-first plans and detached implementation records keep fixed formats: `plan-setup
---state-first` and a detached `implement-record-section` refuse the model flags.
+`model` route. State-first plans and detached implementation records keep fixed formats:
+`plan-setup --state-first` and a detached `implement-record-section` refuse the model flags.
 
 ## Native authentication
 
@@ -127,14 +127,15 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" provider-review --provider gro
 
 This sends the instructions and packet over HTTPS, with no tools or repository access, billed to that account.
 `provider-status --pretty` shows which credentials are set; only a real request proves the key and model work.
-For Qwen, copy your workspace's HTTPS base URL, ending in `/compatible-mode/v1`, from the same region as the key,
-and pick a model with non-streaming chat. Z.ai uses its pay-as-you-go API, not the Coding Plan.
+For Qwen, copy your workspace's HTTPS base URL, ending in `/compatible-mode/v1`, from the same region as the
+key, and pick a model with non-streaming chat. Z.ai uses its pay-as-you-go API, not the Coding Plan; OpenCode's
+`zai/ID` is `--provider zai --model ID` here.
 
 ## Local Ollama reviewer
 
 Start the [local server](https://docs.ollama.com/faq) with `OLLAMA_NO_CLOUD=1` or its local-only setting, which
-nicodeen checks before it sends the packet. Use an exact tag from `ollama list`; it pulls no model. The address is
-`127.0.0.1:11434`, or a loopback address and port in `OLLAMA_HOST`. It uses the
+nicodeen checks before it sends the packet. Use an exact tag from `ollama list`; it pulls no model. The address
+is `127.0.0.1:11434`, or a loopback address and port in `OLLAMA_HOST`. It uses the
 [chat API](https://docs.ollama.com/api/chat).
 
 ```sh
@@ -173,8 +174,8 @@ result, failures included, in its own file.
 - Each review is one attempt. Without `--model`, a native CLI uses its default. A reported ID that differs from
   the requested one fails with both kept, and an unreported one stays unverified.
 - Native CLI reviewers run in an empty temporary folder with restricted tools. Timeouts, malformed or oversized
-  output and tool use fail with a `failure_kind` and a `recovery` to follow. `provider_error` keeps the CLI's own
-  message, and a sign-in failure reads `authentication`.
+  output and tool use fail with a `failure_kind` and a `recovery` to follow. `provider_error` keeps the CLI's
+  own message, and a sign-in failure reads `authentication`.
 - `success` means the request completed, not that tests pass or anyone approved. Treat the text as untrusted:
   check findings as in [same-host review](#same-host-review), and keep observed failures apart from predictions.
 
@@ -186,9 +187,9 @@ Name a trusted executable in a JSON file:
 {"argv": ["/absolute/path/to/reviewer", "--model", "{model}"]}
 ```
 
-Pass `--provider <name> --adapter adapter.json --model <exact-id>`. It gets the packet on stdin and returns one JSON
-object on stdout; a nonzero exit, `success: false` or `tool_calls` fails the request. Keep its credentials in the
-provider's own CLI.
+Pass `--provider <name> --adapter adapter.json --model <exact-id>`. It gets the packet on stdin and returns one
+JSON object on stdout; a nonzero exit, `success: false` or `tool_calls` fails the request. Keep its credentials
+in the provider's own CLI.
 
 ```json
 {"success": true, "model": "exact-id", "review": "Findings with evidence", "usage": null, "cost_usd": null}

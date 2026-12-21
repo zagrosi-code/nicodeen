@@ -18,9 +18,9 @@ cd "$work/labels"
 python3 -m unittest discover -s tests
 ```
 
-Expect four tests and one failure in `test_surrounding_whitespace_only`, because the
-starter returns its input unchanged. The two non-string checks already pass. Run them
-alone to see what the fix must preserve:
+Expect four tests and one failure in `test_surrounding_whitespace_only`, because the starter
+returns its input unchanged. The two non-string checks already pass. Run them alone to see
+what the fix must preserve:
 
 ```bash
 python3 -m unittest discover -s tests -k test_non_string
@@ -45,10 +45,9 @@ Use $nicodeen:nicodeen to implement @requirements.md. Keep it lean, preserve the
 ## Inspect the boundary
 
 Changing only the return to `value.strip()` passes all four tests but breaks REQ-002: an
-object with its own `strip()` method can run code or be accepted. Try
-`unittest.mock.Mock(spec=str)`, which passes `isinstance(value, str)` and records the call.
-Check the actual type and use the built-in string operation, so genuine subclasses still
-work:
+object that fakes its class can run its own `strip()`. Try `unittest.mock.Mock(spec=str)`,
+which passes `isinstance(value, str)` and records the call. Check the actual type and use
+the built-in string operation, so genuine subclasses still work:
 
 ```python
 def normalize(value):

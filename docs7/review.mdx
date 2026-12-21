@@ -24,9 +24,9 @@ python3 "$helper" impact --file src/labels.py --symbol normalize --pretty
 python3 "$helper" review-diff --pretty
 ```
 
-The first command finds static references; check dynamic imports yourself. The second compares
-the working tree with HEAD, including untracked files that Git does not ignore. For a change to
-one file, it prints a report like this:
+The first command finds static references; check dynamic imports yourself. The second
+compares the working tree with HEAD, including untracked files that Git does not ignore. For
+a change to one file, it prints a report like this:
 
 ```text
 1583428a048c9829e09cd3ddb90eb270c033aa0f → worktree
@@ -51,18 +51,18 @@ number and the target branch:
 /nicodeen:review Review pull request 42 against main. Trace callers and show the failing input for each defect.
 ```
 
-In Codex, start with `$nicodeen:review`. The answer lists confirmed findings first, each with
-its file, line and confidence. To inspect the evidence yourself, run this in a clone whose
-`origin` holds the pull request:
+In Codex, start with `$nicodeen:review`. The answer lists confirmed findings first, each
+with its file, line and confidence. To inspect the evidence yourself, run this in a clone
+whose `origin` holds the pull request:
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" review-diff --pr 42 --base main --pretty
 ```
 
-It prints the same kind of report as [for a local change](#find-affected-callers). It fetches
-into a disposable repository, so your checkout stays as it is, and it cannot run tests. To
-reproduce a finding, read the branch, fetch it, then
+It prints the same kind of report as [for a local change](#find-affected-callers). It
+fetches into a disposable repository, so your checkout stays as it is, and it cannot run
+tests. To reproduce a finding, read the branch, fetch it, then
 [run the test](#reproduce-a-caller-regression) with `--base main --head <branch>` before the
 `--`.
 
@@ -77,9 +77,9 @@ python3 "$helper" review-diff --base main --head topic --pretty
 
 ## Reproduce a caller regression
 
-Take a Git copy of the [starter](/first-task) with its original files committed, and a fix that
-calls `value.strip()` before it checks the type. Run the one test about non-string methods on
-both revisions:
+Take a Git copy of the [starter](/first-task) with its original files committed, and a fix
+that calls `value.strip()` before it checks the type. Run the one test about non-string
+methods on both revisions:
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
@@ -88,10 +88,10 @@ python3 "$helper" review-diff --pretty -- \
 ```
 
 The report adds a line such as `Probe exit codes before 0, after 1.` A failure only on the
-changed copy points to a regression: read the error before you blame the patch. If both fail,
-check their prerequisites first.
+changed copy points to a regression: read the error before you blame the patch. If both
+fail, check their prerequisites first.
 
-Only probe code you trust. The two copies hold no Git metadata or ignored dependencies, but the
-probe runs with your account's permissions. See
-[change review](https://github.com/zagrosi-code/nicodeen/blob/main/docs/change-review.md) for
-the limits and the performance check.
+Only probe code you trust. The two copies hold no Git metadata or ignored dependencies, but
+the probe runs with your account's permissions. See
+[change review](https://github.com/zagrosi-code/nicodeen/blob/main/docs/change-review.md)
+for the limits and the performance check.

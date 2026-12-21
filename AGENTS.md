@@ -83,7 +83,7 @@ a fresh clone of the tag, since npm would pack a checkout's untracked files.
 
 npm trusts this repository and that file name to publish, so no token is stored. If
 the file is renamed or npm asks the workflow for a login, an owner of the package
-replaces the one trust it keeps (npm 11.15 or newer):
+replaces the one trust it keeps, naming the current file (npm 11.15 or newer):
 
 ```bash
 npm trust list nicodeen
