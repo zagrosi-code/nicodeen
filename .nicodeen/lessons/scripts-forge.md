@@ -19,18 +19,14 @@ and `resolve(strict=True)` words one differently by version: use `storage.existi
 `Path.glob` and `os.walk` take a folder they cannot list for an empty one: use
 `storage.entries` or `storage.walk`, and `storage.listed` before a walk of the target.
 Git passes over such a folder too and exits 0: `ls-files --others` only warns, `status`,
-`diff` and `add` also miss changes to the files it tracks there, and a closed submodule
-gets no word at all. `diff BASE` also leaves out a file added since BASE there. Before
-taking their silence for an answer, call `git_listing.refuse_unseen` for `status` and
-`git_listing.untracked` for `add` or `diff`, which names changes in the whole repository
-unless `--relative`: check from its top. For a listing of your own, set
-`git_listing.C_LOCALE`, hand its stderr to `git_listing.refuse_unopened`, and each tracked
-name and submodule's `.git` to `git_listing.look_up_entry`. Never set that locale for
-`status`, `diff` or `add`: they run the user's clean filters. Git opens a folder whose
-files alone it ignores, never one it ignores whole.
+`diff` and `add` miss changes to the files it tracks there, `diff BASE` a file added since,
+and a closed submodule gets no word. Before trusting their silence, call
+`git_listing.refuse_unseen` for `status` and `git_listing.untracked` for `add` or `diff`,
+from the top unless `--relative`. A listing of your own takes `git_listing.C_LOCALE`, then
+`refuse_unopened` for its stderr and `look_up_entry` for each tracked name and submodule's
+`.git`; `status`, `diff` and `add` keep the user's locale, for their clean filters.
 Compare two paths for one file with `storage.same_file`: macOS keeps the letter case given.
-`storage.looked_up` follows a final link: for an entry a listing names, such as a link
-Git tracks, `os.lstat` it, since a loop there is the entry, not an error. Windows
-refuses a name holding a line break with EINVAL, so nothing is there.
+`storage.looked_up` follows a final link; `look_up_entry` does not, since a link Git
+tracks is the entry, even one that loops.
 Run such tests on 3.12 and on 3.14 or later: the mutation gate's copy builds its own
 environment with uv's default Python.

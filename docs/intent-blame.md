@@ -8,7 +8,7 @@ python3 scripts/zagrosi_skills.py why REQ-12 --planning-dir plans/import
 python3 scripts/zagrosi_skills.py --pretty why src/app.py:42
 ```
 
-JSON is the default; `--pretty` prints the same answer as text. Without `--planning-dir`, `why` reads every map the repository holds that Git does not ignore. Name planning directories kept elsewhere; repeat the option for several plans. `warnings` names each folder closed to you: a map or a moved line there goes unseen. `--target-dir` selects the repository, which defaults to the current directory.
+JSON is the default; `--pretty` prints text. `why` reads every map Git does not ignore; name planning directories kept elsewhere with `--planning-dir`, once per plan. `warnings` names each folder closed to you, which `why` could not search. `--target-dir` selects another repository than the current one.
 
 ## The provenance map
 

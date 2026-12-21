@@ -63,8 +63,8 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-build --planning-dir pl
 ```
 
 It writes `.nicodeen/evidence/planning/feature.intoto.json`, mirroring the planning path, and refuses
-with an `error_code` and the next step: `not-git`, `dirty-worktree`, `unreadable-worktree` (Git does
-not report changes in a folder closed to you), `unsupported-plan`,
+with an `error_code` and the next step: `not-git`, `dirty-worktree`, `unreadable-worktree` (a folder
+closed to you may hide changes), `unsupported-plan`,
 `external-plan-file`, `invalid-evidence-path` (a link on the way, a path Git ignores, or a planning
 path with characters other than letters, digits, `.`, `_`, `-` and `/`), `unproven-sections`
 (blocked or disputed sections, each named with its reason, wait for the user's ruling), `incomplete-sections`,
