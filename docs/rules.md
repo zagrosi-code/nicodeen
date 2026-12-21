@@ -122,7 +122,7 @@ At Finish, which never edits the plan, that row goes in `implementation/code_rev
 |---|---|
 | `no_rules` | `no rules apply`, or `no MUST rules apply; N advisory` |
 | `blocked` | A given verdict failed: its quote or reason doesn't hold, or a conflict lacks the user's ruling. `problems` says why. Exits 1 |
-| `not_checked` | A verdict is missing, or a MUST rule is past `--limit`. Exits 1 |
+| `not_checked` | A verdict is missing, or `unchecked` lists a MUST rule past `--limit`. Exits 1 |
 | `ruled` | The user settled every blocking verdict |
 | `conforming` | Every binding rule was checked |
 

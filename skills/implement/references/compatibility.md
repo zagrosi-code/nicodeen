@@ -150,8 +150,9 @@ It binds the contract as it stands and records no amendment, so record any other
 
 The superseded receipt stays in `verification/history/{section}-compatibility/`, and its baseline and candidate
 move to `prior_attempts`: a re-anchor closes no work. Capture a fresh `--stage baseline` on the original source,
-then a `--stage candidate`, and record a recorded section again. `reanchors` keeps each finding, time, replaced
-declaration and base. A pair whose superseded receipt left history is refused.
+then a `--stage candidate` and the section's ordinary check, and record a recorded section again. `reanchors`
+keeps each finding, time, replaced declaration and base. A pair whose superseded receipt left history is
+refused.
 
 ### Capture the fresh baseline without losing work
 

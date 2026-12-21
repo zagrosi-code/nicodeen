@@ -33,9 +33,9 @@ base. `--outcome` records a failed or skipped test, and `--check NAME` tells sev
 `verification.status` becomes `recheck` when the head, the base or a parent PR changes, and the `changed` fields
 say which. Without `--pr`, `status` lists every tracked PR.
 
-After a squash merge, record the landing SHA and original head as below. Retarget the child to its new base with
-`track --pr 72 --parent 71` and the new `--base-ref`, rebase it, rerun its check and record the new SHA. Earlier
-evidence stays.
+After a squash merge, record the landing SHA and original head as below, and a test of that SHA. Retarget the
+child to its new base with `track --pr 72 --parent 71` and the new `--base-ref`, rebase it, rerun its check and
+record the new SHA and its review. Earlier evidence stays.
 
 ## Hand over a checked group
 

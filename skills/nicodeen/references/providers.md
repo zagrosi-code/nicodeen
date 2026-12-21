@@ -133,9 +133,9 @@ key, and pick a model with non-streaming chat. Z.ai uses its pay-as-you-go API, 
 
 ## Local Ollama reviewer
 
-Start the [local server](https://docs.ollama.com/faq) with `OLLAMA_NO_CLOUD=1` or its local-only setting, which
-nicodeen checks before it sends the packet. Use an exact tag from `ollama list`; it pulls no model. The address
-is `127.0.0.1:11434`, or a loopback address and port in `OLLAMA_HOST`. It uses the
+Start the [local server](https://docs.ollama.com/faq) with `OLLAMA_NO_CLOUD=1 ollama serve` or its local-only
+setting, which nicodeen checks before it sends the packet. Use an exact tag from `ollama list`; it pulls no
+model. The address is `127.0.0.1:11434`, or a loopback address and port in `OLLAMA_HOST`. It uses the
 [chat API](https://docs.ollama.com/api/chat).
 
 ```sh

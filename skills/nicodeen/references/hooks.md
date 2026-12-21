@@ -117,11 +117,12 @@ Write commands plainly, since what the guard can't resolve counts as the worst c
 - **Deletes** strictly inside a temp folder (`$TMPDIR`, `$TEMP`, `$TMP`, `/tmp`) pass, unless that folder is a
   root or holds the home folder.
 - **Pushes** are read as Git reads them: refspecs, `remote.<name>.push`, `push.default` and upstreams, with the
-  branches and upstreams earlier commands in the call may set. A branch the guard can't name counts as the
-  default one, and `git checkout X` may name a file, so write `git switch X` or `git checkout X --`:
-  `git switch feature && git push --force origin` passes. Name the remote and refspec. When the push remote
-  depends on a branch the call creates, setting `branch.<name>.pushRemote` or `remote.pushDefault` beforehand
-  also works. Dry runs pass.
+  branches and upstreams earlier commands in the call may set. `git checkout X` may name a file, so the branch
+  the call starts on still counts: write `git switch X` or `git checkout X --`, and
+  `git switch feature && git push --force origin` passes. A branch the guard can't name, as after
+  `git switch -`, counts as the default one. Name the remote and refspec. When the push remote depends on a
+  branch the call creates, setting `branch.<name>.pushRemote` or `remote.pushDefault` beforehand also works. Dry
+  runs pass.
 - **Commits** are judged by what they take: the index, what `git add` stages earlier in the call, and the work
   tree with `-a` or paths. A file is binary when its first 8,000 bytes hold a NUL byte. Run a command that may
   stage content the guard doesn't read, such as `git apply --index`, `update-index`, `read-tree`, `stash pop`,
