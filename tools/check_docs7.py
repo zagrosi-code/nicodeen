@@ -52,7 +52,7 @@ class PublicDocs(unittest.TestCase):
         contents = {name: (SITE / f"{name}.mdx").read_text(encoding="utf-8") for name in pages}
         for name, text in contents.items():
             with self.subTest(page=name):
-                self.assertRegex(text, r"^---\ntitle: .+\ndescription: .+\n---\n")
+                self.assertRegex(text, r"^---\ntitle: .+\nsidebarTitle: .+\ndescription: .+\n---\n")
                 self.assertEqual(text.count("```") % 2, 0)
                 for link in re.findall(r"\]\(([^)]+)\)", text):
                     if not link.startswith("https://"):
@@ -141,6 +141,41 @@ class PublicDocs(unittest.TestCase):
         self.assertIn(f"/{updates.LABEL}", guide)
         for unit, value in plistlib.loads(job.definition())["StartCalendarInterval"].items():
             self.assertIn(f'`"{unit}" => {value}`', guide)
+
+    def test_compaction_guide(self):
+        """The hook prints the start of PLAN.md, within the 10,000 characters Claude Code passes on."""
+        guide = (SITE / "plan-after-compaction.mdx").read_text(encoding="utf-8")
+        (example,) = re.findall(r"^```json\n(.+?)^```", guide, re.MULTILINE | re.DOTALL)
+        (entry,) = json.loads(example)["hooks"]["SessionStart"]
+        self.assertEqual(entry["matcher"], "compact")
+        with tempfile.TemporaryDirectory() as project:
+            Path(project, "PLAN.md").write_text("Current step: 2\n" + "- [ ] a step\n" * 2000, encoding="utf-8")
+            command = ["sh", "-c", entry["hooks"][0]["command"]]
+            output = subprocess.check_output(command, env={**os.environ, "CLAUDE_PROJECT_DIR": project}, text=True)
+        self.assertIn("PLAN.md:\nCurrent step: 2\n", output)
+        self.assertLess(len(output), 10_000)
+
+    def test_hook_checker(self):
+        """The guide's script tells deleted, replaced and current plugin folders apart, as its sample output shows."""
+        guide = (SITE / "hooks-after-update.mdx").read_text(encoding="utf-8")
+        script = re.search(r"^python3 - <<'PY'\n(.+?)^PY$", guide, re.MULTILINE | re.DOTALL)[1]
+        expected = re.search(r"^```text\n(MISSING .+?)^```", guide, re.MULTILINE | re.DOTALL)[1]
+        with tempfile.TemporaryDirectory() as home:
+            for name in ("lint/2.0.0/run.sh", "lint/2.0.0/.orphaned_at", "notes/3.1.0/save.sh"):
+                path = Path(home, ".claude/plugins/cache/acme", name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            settings = Path(home, "project/.claude/settings.json")
+            settings.parent.mkdir(parents=True)
+            hooks = [{"type": "command", "command": f"{line.split()[1]} --quiet"} for line in expected.splitlines()]
+            settings.write_text(json.dumps({"hooks": {"PreToolUse": [{"hooks": hooks}]}}), encoding="utf-8")
+            quoted = '"$HOME"/.claude/plugins/cache/acme/notes/3.1.0/save.sh'
+            local = {"statusLine": {"command": quoted}, "permissions": {"allow": [f"Bash({quoted}:*)"]}}
+            settings.with_name("settings.local.json").write_text(json.dumps(local), encoding="utf-8")
+            command = [sys.executable, "-c", script]
+            output = subprocess.check_output(command, cwd=settings.parents[1], env={**os.environ, "HOME": home}, text=True)
+        last = f"ok      {quoted.replace('"', "")} in .claude/settings.local.json\n"
+        self.assertEqual(output, expected + last)
 
     def test_local_walkthrough(self):
         page = (SITE / "first-task.mdx").read_text(encoding="utf-8")

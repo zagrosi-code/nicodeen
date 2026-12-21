@@ -1,6 +1,7 @@
 ---
-title: Set up project hooks
-description: Restore a plan after compaction, keep its active section in view and stop an agent that leaves work unrecorded.
+title: Project hooks for Claude Code and Codex
+sidebarTitle: Set up project hooks
+description: Restore a saved plan after context compaction, show project rules as files are read and stop an agent that leaves work unrecorded.
 ---
 
 Hooks let Claude Code or Codex run nicodeen's helper at fixed points in a session.
@@ -14,11 +15,14 @@ records and project rules, never from a model.
 | `--planning-dir` | After compaction, restores the plan's section, next action and owned files. Adds a line to each prompt naming the active section. Lets agents run `status`, `next-section`, `team status` and `resume` without a permission prompt when the command spells out the helper's full path |
 | `--stop-gate` | Blocks the agent's first attempt to finish while a started section is unrecorded, a check is stale or the final integration check is missing. Needs `--planning-dir` |
 | `--rule-briefs` | Shows the agent the project rules for each file it reads |
-| `--guardrails` | Blocks risky commands, as [Set up guardrails](/guardrails) explains |
+| `--guardrails` | Blocks risky commands, as the [guardrails guide](/guardrails) explains |
 
 Combine the options in one command.
 
 ## Install hooks for a saved plan
+
+These hooks bring a nicodeen plan back after compaction. For a plan of your own, see
+[Keep a plan after compaction](/plan-after-compaction).
 
 Work from the project root and pass the folder that [`status` reads](/resume). Check
 that the version matches `claude plugin list`. Then preview the change, write it and

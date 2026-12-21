@@ -1,7 +1,7 @@
 {
   "$schema": "https://context7.com/schema/docs7.json",
   "name": "nicodeen",
-  "description": "Install nicodeen, finish a tested change, and verify what reached production.",
+  "description": "Guides to nicodeen, a plugin for Claude Code and Codex that plans, tests and reviews each change.",
   "theme": "mint",
   "public": true,
   "colors": { "primary": "#A63A13", "light": "#FF9969", "dark": "#993511" },
@@ -17,6 +17,7 @@
       { "group": "Get started", "pages": ["index", "first-task", "resume", "update"] },
       { "group": "Check a change", "pages": ["review", "verification", "models"] },
       { "group": "Protect a project", "pages": ["guardrails", "hooks"] },
+      { "group": "Fix a problem", "pages": ["plan-after-compaction", "hooks-after-update"] },
       { "group": "Work together", "pages": ["team", "delivery"] },
       { "group": "Reference", "pages": ["commands"] }
     ]
@@ -37,5 +38,11 @@
     },
     { "title": "Turn on daily updates", "href": "/update" }
   ],
+  "seo": {
+    "metatags": { "google-site-verification": "h7Flvf4WQCKkWmrVlN5ERYrBaI1_r17aMJyK-e_fAJA" },
+    "organization": {
+      "sameAs": ["https://github.com/zagrosi-code/nicodeen", "https://www.npmjs.com/package/nicodeen"]
+    }
+  },
   "feedback": { "thumbsRating": true, "suggestEdit": true, "raiseIssue": true }
 }
