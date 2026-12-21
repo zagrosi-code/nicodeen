@@ -9,7 +9,8 @@ import pytest
 from forge_test_helpers import load_zagrosi_module
 from test_compact_plan import SECTION, make_plan
 from test_compatibility_checks import block, contract
-from test_project_commands import BOUND_BY_PERMISSIONS
+from test_project_commands import BOUND_BY_PERMISSIONS, UNKNOWN_HOME, link_to_itself, unreadable
+from test_rule_briefs import symlink
 from test_team_git import git
 from test_team_workflows import call, configure, record, repositories, reserve, setup, team, verify
 
@@ -69,6 +70,53 @@ def committed_prepared(tmp_path, capsys):
                         '--target-dir', target)
     assert code == 0 and result['success'], result
     return forge, canonical, Path(result['planning_dir']), target
+
+
+@pytest.mark.parametrize('target, cause', [
+    ('loop', 'loop'), pytest.param('closed/x', 'Permission denied', marks=BOUND_BY_PERMISSIONS),
+    pytest.param('~no-such-user/x', 'No home folder is known', marks=UNKNOWN_HOME),
+])
+def test_a_prepared_plan_does_not_hide_why_its_target_is_refused(
+        committed_prepared, capsys, tmp_path, monkeypatch, target, cause):
+    forge, _, planning, _ = committed_prepared
+    link_to_itself(tmp_path / 'loop')
+    (tmp_path / 'closed').mkdir()
+    monkeypatch.chdir(tmp_path)
+    with unreadable(tmp_path / 'closed'):
+        code, result = call(forge, capsys, 'implement-setup', '--sections-dir', planning / 'sections',
+                            '--target-dir', target)
+    assert code == 1 and target in result['error'] and cause in result['error'], result
+
+
+@pytest.mark.parametrize('action', ['prepare', 'start'])
+@pytest.mark.parametrize('folder, cause', [
+    ('loop', 'loop'), *(pytest.param(path, 'Permission denied', marks=BOUND_BY_PERMISSIONS)
+                        for path in ('closed/plan', 'closed/../repo/.forge/plans/shared')),
+    pytest.param('~no-such-user/plan', 'No home folder is known', marks=UNKNOWN_HOME),
+])
+def test_team_commands_name_a_plan_they_cannot_look_up(
+        committed_prepared, capsys, tmp_path, monkeypatch, action, folder, cause):
+    forge, _, _, target = committed_prepared
+    link_to_itself(tmp_path / 'loop')
+    (tmp_path / 'closed').mkdir()
+    monkeypatch.chdir(tmp_path)
+    with unreadable(tmp_path / 'closed'):
+        code, result = call(forge, capsys, 'team', action, '--target-dir', target, '--planning-dir', folder,
+                            *(['--task', 'labels'] if action == 'start' else []))
+    assert code == 1 and result['error_code'] == 'planning-unreadable', result
+    assert folder in result['error'] and cause in result['error'], result
+
+
+@BOUND_BY_PERMISSIONS
+def test_a_team_command_names_the_folder_of_sections_it_cannot_open(repositories, capsys):
+    forge, (target, *_) = load_zagrosi_module(), repositories
+    configure(forge, capsys, target)
+    planning = make_plan(target / 'plan')
+    with unreadable(planning / 'sections'):
+        code, result = call(forge, capsys, 'team', 'start', '--target-dir', target, '--planning-dir', planning,
+                            '--section', SECTION, '--task', 'labels')
+    assert code == 1 and result['error_code'] == 'team-local-error', result
+    assert f"Permission denied: '{planning / 'sections'}" in result['error'], result
 
 
 @pytest.mark.parametrize('command', ['write-governance-stubs', 'migrate'])
@@ -184,11 +232,16 @@ def test_quality_export_preserves_shared_and_private_contracts(prepared, capsys,
     ['plan-setup', '--target-dir', 'repo'],
     ['project-setup', '--planning-dir', 'ordinary'],
 ], ids=['named first', 'named second'])
-def test_prepared_plan_authoring_is_rejected_without_new_config(prepared, capsys, tmp_path, command):
+@pytest.mark.parametrize('linked', [False, True], ids=['itself', 'through a link'])
+def test_prepared_plan_authoring_is_rejected_without_new_config(prepared, capsys, tmp_path, command, linked):
     forge, planning, _, _ = prepared
     before = inventory(planning)
     name, option, folder = command
-    code, result = call(forge, capsys, name, option, tmp_path / folder, '--file', planning / 'spec.md', '--flight', 'off')
+    spec = planning / 'spec.md'
+    if linked:
+        spec = tmp_path / 'linked.md'
+        symlink(planning / 'spec.md', spec)
+    code, result = call(forge, capsys, name, option, tmp_path / folder, '--file', spec, '--flight', 'off')
     assert code == 1 and result['error_code'] == 'team-plan-readonly', result
     assert inventory(planning) == before
 

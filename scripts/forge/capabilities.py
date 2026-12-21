@@ -9,6 +9,7 @@ import re
 import shutil
 import tomllib
 
+from . import artifacts as _artifacts
 from . import codex_config as _codex_config
 from . import hosts as _hosts
 from . import output as _output
@@ -260,9 +261,9 @@ def review_capabilities(args: argparse.Namespace) -> int:
                 warnings.append(f"Review config could not be parsed: {exc.__class__.__name__}")
         else:
             warnings.append(f"Review config file not found: {config_path}")
-    elif planning_dir and (planning_dir / "zagrosi_plan_config.json").exists():
+    elif planning_dir and _storage.has_record(planning_dir / "zagrosi_plan_config.json"):
         config_path = planning_dir / "zagrosi_plan_config.json"
-        config = _storage.load_json(config_path)
+        config = _artifacts.planning_config(planning_dir)
     configured_mode = config.get("review_mode", "agent_review")
     external = {}
     for provider, login in PROVIDERS.items():

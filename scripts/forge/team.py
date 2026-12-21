@@ -6,9 +6,9 @@ from pathlib import Path
 import time
 import uuid
 
-from . import hosts, policy, session as command_session, team_dependencies, team_inbox
+from . import hosts, policy, session as command_session, storage, team_dependencies, team_inbox
 from .team_config import LocalTeam, marker_file
-from .team_git import GitBoard, Repository, Snapshot, _run
+from .team_git import GitBoard, Repository, Snapshot, _run, local_state
 from .team_state import (TeamError, new_board, normalize_paths, paths_cover,
                          require_session, validate_session, with_session, without_session, is_plain_text)
 
@@ -156,7 +156,7 @@ def read_context(target):
     """One fresh observation per CLI invocation; guards still reevaluate each scope."""
     invocation = command_session._CLI_CONTEXT.get()
     cache = invocation.setdefault("team_observations", {}) if invocation is not None else {}
-    key = str(Path(target).resolve())
+    key = str(storage.resolve_path(target))
     if key not in cache:
         if not _team_hint(Path(key)):
             cache[key] = None
@@ -168,31 +168,21 @@ def read_context(target):
 
 def configured(target) -> bool:
     """Filesystem-only: whether team coordination is set up for this checkout."""
-    return _team_hint(Path(target).resolve())
+    return _team_hint(storage.resolve_path(target))
 
 
 def _team_hint(target):
     """Keep solo workflow entry filesystem-only, including ordinary worktrees."""
     for parent in (target, *target.parents):
         markers = [parent / directory / "team.json" for directory in policy.STATE_DIRS]
-        if any(marker.exists() or marker.is_symlink() for marker in markers):
+        if any(marker.is_symlink() or storage.looked_up(marker).exists() for marker in markers):
             return True
-        admin = parent / ".git"
-        if admin.is_dir():
-            return (admin / "forge-team/state.json").exists()
-        if admin.is_file():
-            # Git owns these tiny path files; discovery validates them if opted in.
-            try:
-                raw = admin.read_text(encoding="utf-8") if admin.stat().st_size < 4096 else ""
-                if not raw.startswith("gitdir: "):
-                    return False
-                directory = (parent / raw[8:].strip()).resolve()
-                common = directory / "commondir"
-                if common.is_file() and common.stat().st_size < 4096:
-                    directory = (directory / common.read_text(encoding="utf-8").strip()).resolve()
-                return (directory / "forge-team/state.json").exists()
-            except (OSError, UnicodeError, RuntimeError):
-                return True  # Let explicit repository validation explain the failure.
+        try:
+            state = local_state(parent)
+        except UnicodeError:
+            return True  # Let explicit repository validation explain the failure.
+        if state is not None:
+            return storage.looked_up(state).exists()
     return False
 
 

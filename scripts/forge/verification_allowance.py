@@ -30,7 +30,7 @@ class Allowance:
         if total is not None and not _seconds(total):
             raise ValueError("Verification allowance must be finite, nonnegative seconds.")
         path = checked_path(planning)
-        identity = {"version": 1, "planning_dir": str(planning.resolve()), "target_dir": str(target.resolve())}
+        identity = {"version": 1, "planning_dir": str(planning.resolve()), "target_dir": str(storage.real_path(target))}
         exists = path.exists()
         self.state = storage.load_json(path) if exists else None
         if exists:

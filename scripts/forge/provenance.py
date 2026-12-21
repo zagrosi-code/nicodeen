@@ -88,7 +88,7 @@ def git(root: Path, *args: str, check: bool = True, timeout: float = GIT_TIMEOUT
 
 
 def repo_root(path: Path) -> Path:
-    directory = path if path.is_dir() else path.parent
+    directory = path if _storage.looked_up(path).is_dir() else path.parent
     try:
         top = (git(directory, "rev-parse", "--show-toplevel") or "").strip() if directory.is_dir() else ""
     except ValueError as exc:
@@ -117,7 +117,7 @@ def line_digest(text: str) -> str:
 
 def file_lines(path: Path) -> list[str] | None:
     """Lines numbered as Git numbers them; None for links, binaries and oversized files."""
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
+    if path.is_symlink() or not _storage.looked_up(path).is_file() or path.stat().st_size > MAX_FILE_BYTES:
         return None
     data = path.read_bytes()
     if b"\0" in data[:8192]:
@@ -198,8 +198,8 @@ def relative(value: Any, target_dir: Path, root: Path) -> str | None:
         return None
     path = Path(value.strip())
     try:
-        return (path if path.is_absolute() else target_dir / path).resolve().relative_to(root).as_posix()
-    except (OSError, RuntimeError, ValueError):
+        return _storage.real_path(target_dir / path).relative_to(root).as_posix()
+    except (OSError, ValueError):
         return None
 
 
@@ -565,7 +565,7 @@ def _record_text(payload: dict[str, Any]) -> list[str]:
 def record_command(args: argparse.Namespace) -> int:
     planning_dir = _storage.resolve_path(args.planning_dir)
     try:
-        target_dir = _mutable_inputs.target_directory(planning_dir, args.target_dir)
+        target_dir = _storage.looked_up(_mutable_inputs.target_directory(planning_dir, args.target_dir))
         payload = record_map(planning_dir, target_dir, base=args.base)
     except (OSError, RuntimeError, ValueError) as exc:
         payload = {"success": False, "planning_dir": str(planning_dir), "error": str(exc)}

@@ -1,5 +1,6 @@
 """Verification follows real repository boundaries and observes their source changes."""
 
+import errno
 import json
 from pathlib import Path
 import os
@@ -275,6 +276,26 @@ def test_tagged_inventory_distinguishes_gitlinks_from_metadata_looking_names(wor
     inventory = forge.mutable_inputs.source_paths(target)
     assert inventory[target / unusual] == []
     assert inventory[target / "vendor"] == [metadata]
+
+
+def test_tagged_inventory_keeps_a_name_the_system_cannot_hold(workspace, monkeypatch):
+    """Windows refuses a name with a line break with EINVAL: nothing is there, as for a file the work tree lost since
+    Git listed it, so the inventory keeps the name for the snapshot to bind as missing."""
+    forge, _, target = workspace
+    (target / ".git").mkdir()
+    name = "ordinary\nsource.py"
+    monkeypatch.setattr(forge.mutable_inputs.subprocess, "run",
+                        lambda argv, **kwargs: subprocess.CompletedProcess(argv, 0, f"? {name}\0".encode()))
+    for call in ("stat", "lstat"):
+        def refuse(path, *args, real=getattr(os, call), **kwargs):
+            if isinstance(path, (str, os.PathLike)) and os.fspath(path).endswith(name):
+                error = OSError(errno.EINVAL, "The filename, directory name, or volume label syntax is incorrect")
+                error.winerror = 123
+                raise error
+            return real(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, call, refuse)
+    assert forge.mutable_inputs.source_paths(target) == {target / name: []}
 
 
 def test_nested_directory_links_bind_identity_without_traversing(repository, capsys, tmp_path, monkeypatch):

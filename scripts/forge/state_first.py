@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shlex
 import subprocess
@@ -47,18 +47,19 @@ FINISH_ACTION = "capture the full suite with implement-verify, which also runs p
 def record_mode(planning_dir: Path) -> str | None:
     """The mode status.json names, state-first or direct; it routes every later command.
 
-    Broken JSON still routes by its mode key, so load errors stay visible; other values never count.
+    Broken JSON still routes by its mode key, so load errors stay visible; other values never count. A file that cannot
+    be read, or broken JSON without that key, raises its error: taken for none, it would let a second plan be written
+    over the run.
     """
-    path = planning_dir / STATUS
-    try:
-        text = storage.read_text(path) if path.is_file() and not path.is_symlink() else ""
-    except (OSError, UnicodeDecodeError):
+    path = storage.looked_up(planning_dir / STATUS)
+    if not path.is_file() or path.is_symlink():
         return None
     try:
-        data = json.loads(text)
-    except ValueError:
-        match = MODE_RE.search(text)
-        return match[1] if match else None
+        data = storage.load_json(path)
+    except json.JSONDecodeError as exc:
+        if match := MODE_RE.search(exc.doc):
+            return match[1]
+        raise
     mode = data.get("mode") if isinstance(data, dict) else None
     return mode if mode in ("state-first", "direct") else None
 
@@ -178,7 +179,7 @@ def load_status(planning_dir: Path) -> dict[str, Any]:
 
 
 def target_dir(planning_dir: Path, status: dict[str, Any]) -> Path:
-    return (planning_dir / status["target_dir"]).resolve()
+    return storage.real_path(planning_dir / status["target_dir"])
 
 
 def brief(planning_dir: Path) -> Path | None:
@@ -199,8 +200,12 @@ def stored_target(planning_dir: Path, target: Path) -> str:
 def observe_tree(planning_dir: Path, target: Path, skip: tuple[Path, ...] = ()) -> dict[str, str]:
     """Digest each source entry except this plan's bookkeeping, whose edits never stale a receipt, and `skip`.
 
-    The plan and the brief stay observed: a receipt certifies the tree against the requirements it was run for.
+    The plan and the brief stay observed: a receipt certifies the tree against the requirements it was run for. A
+    target not made yet, as for a plan that builds it, holds nothing to observe; one missing once the plan saw files in
+    it was removed.
     """
+    if not os.path.lexists(storage.looked_up(target)) and not _saw_files(planning_dir):
+        return {}
     paths = mutable_inputs.source_paths(target)
     own = [*(planning_dir / name for name in BOOKKEEPING), *skip]
     observed = [path.relative_to(target).as_posix() for path in paths
@@ -252,15 +257,35 @@ def latest_notes(planning_dir: Path) -> list[dict[str, str | None]]:
             for (start, heading), end in list(zip(entries, ends))[-NOTE_LIMIT:]]
 
 
-def _snapshot(planning_dir: Path) -> dict[str, str] | None:
-    """The tree at the last status write; it only advises, so a damaged copy reads as absent."""
+def _saved_tree(planning_dir: Path) -> dict[str, str] | None:
+    """The tree at the last status write, or None where none is saved."""
     path = planning_dir / SNAPSHOT
+    if not storage.has_record(path):
+        return None
+    snapshot = None if path.is_symlink() else storage.load_json(path)
+    files = snapshot.get("files") if isinstance(snapshot, dict) else None
+    if not isinstance(files, dict) or not all(isinstance(value, str) for value in files.values()):
+        raise ValueError(f"{path} must be a regular file that lists the files of a tree.")
+    return files
+
+
+def _saw_files(planning_dir: Path) -> bool:
+    """Whether this run saved a tree that lists files, so that its target, now missing, was removed. A tree saved before
+    the run, such as by one whose status was removed, says nothing of it; one it cannot read leaves that open."""
+    if record_mode(planning_dir) is None:
+        return False
     try:
-        snapshot = storage.load_json(path) if path.is_file() and not path.is_symlink() else None
+        return bool(_saved_tree(planning_dir))
+    except ValueError as exc:  # Status warns of it, as of any file it cannot read.
+        raise OSError(str(exc)) from exc
+
+
+def _snapshot(planning_dir: Path) -> dict[str, str] | None:
+    """The saved tree where it only advises, so a damaged copy reads as absent."""
+    try:
+        return _saved_tree(planning_dir)
     except (OSError, ValueError):
         return None
-    files = snapshot.get("files") if isinstance(snapshot, dict) else None
-    return files if isinstance(files, dict) and all(isinstance(value, str) for value in files.values()) else None
 
 
 def _tree_changes(saved: dict[str, str], current: dict[str, str]) -> dict[str, list[str]]:
@@ -268,12 +293,27 @@ def _tree_changes(saved: dict[str, str], current: dict[str, str]) -> dict[str, l
             "added": sorted(current.keys() - saved.keys()), "removed": sorted(saved.keys() - current.keys())}
 
 
-def changed_files(planning_dir: Path, current: dict[str, str]) -> dict[str, list[str]] | None:
+def changed_files(planning_dir: Path, current: dict[str, str] | None) -> dict[str, list[str]] | None:
     saved = _snapshot(planning_dir)
-    return None if saved is None else _tree_changes(saved, current)
+    return None if saved is None or current is None else _tree_changes(saved, current)
 
 
-def last_verification(status: dict[str, Any], current: dict[str, str]) -> dict[str, Any] | None:
+def readable_tree(planning_dir: Path, target: Path) -> tuple[dict[str, str] | None, list[str]]:
+    """The tree for an overview, or None and a warning where one of its files cannot be read: what is saved still
+    tells where the work stands."""
+    storage.looked_up(target)
+    try:
+        tree = observe_tree(planning_dir, target)
+        gone = (_snapshot(planning_dir) or {}).keys() - tree.keys()
+        for folder in sorted({parent for name in gone for parent in PurePosixPath(name).parents}):
+            if storage.looked_up(target / folder).is_dir():
+                os.scandir(target / folder).close()  # One that cannot be listed hides its files; none was removed.
+        return tree, []
+    except OSError as exc:
+        return None, [f"Cannot tell whether files changed: {exc}"]
+
+
+def last_verification(status: dict[str, Any], current: dict[str, str] | None) -> dict[str, Any] | None:
     checks = [{"section": name, **entry["check"]} for name, entry in status["sections"].items()
               if isinstance(entry.get("check"), dict)]
     if isinstance(status.get("final"), dict):
@@ -282,7 +322,8 @@ def last_verification(status: dict[str, Any], current: dict[str, str]) -> dict[s
         return None
     latest = max(checks, key=lambda check: str(check.get("at", "")))
     # Reported checks bind no tree, so their freshness is unknown.
-    return {**latest, "fresh": latest["tree"] == mutable_inputs.digest(current) if "tree" in latest else None}
+    known = "tree" in latest and current is not None
+    return {**latest, "fresh": latest["tree"] == mutable_inputs.digest(current) if known else None}
 
 
 def commands(planning_dir: Path, target: Path, section: str | None) -> dict[str, list[str]]:
@@ -312,10 +353,15 @@ def triggers(row: dict[str, Any], *, team: bool) -> list[str]:
     return reasons
 
 
-def _team(target: Path) -> bool:
+def _team(target: Path) -> tuple[bool, list[str]]:
+    """Whether a team coordinates this work, and a warning where its records cannot be read: the overview still answers
+    there, but done refuses."""
     from . import team
 
-    return team.configured(target)
+    try:
+        return team.configured(target), []
+    except OSError as exc:
+        return False, [f"Cannot tell whether a team coordinates this work: {exc}"]
 
 
 def orphaned(status: dict[str, Any], plan: dict[str, Any]) -> list[str]:
@@ -328,7 +374,7 @@ def summary(planning_dir: Path, status: dict[str, Any], plan: dict[str, Any]) ->
     rows = {row["section"]: row for row in plan["sections"]}
     names = [*rows, *(name for name in status["sections"] if name not in rows)]
     target = target_dir(planning_dir, status)
-    team = _team(target)
+    team, warnings = _team(target)
     sections = [{"section": name, "state": None, **status["sections"].get(name, {}),
                  "owns": rows[name]["files"] if name in rows else None,
                  "risk": triggers(rows[name], team=team) if name in rows else []} for name in names]
@@ -350,18 +396,19 @@ def summary(planning_dir: Path, status: dict[str, Any], plan: dict[str, Any]) ->
             "goal": plan["goal"], "acceptance": plan["acceptance"], "sections": sections,
             "next_section": next_section, "plan_errors": plan["errors"],
             "unsynced_sections": missing, "orphaned_sections": removed, "next_action": action,
-            "commands": commands(planning_dir, target, next_section)}
+            "commands": commands(planning_dir, target, next_section), "warnings": warnings}
 
 
 def status_payload(planning_dir: Path) -> dict[str, Any]:
     """Everything a resumed session needs, without writing."""
     status = load_status(planning_dir)
-    target = target_dir(planning_dir, status)
-    current = observe_tree(planning_dir, target)
+    current, unread = readable_tree(planning_dir, target_dir(planning_dir, status))
     payload = {"success": True, **summary(planning_dir, status, parse_plan(planning_dir)),
                "notes": latest_notes(planning_dir), "last_verification": last_verification(status, current),
                "changed_since_status": changed_files(planning_dir, current)}
-    if payload["next_action"] == FINISH_ACTION and final_error(planning_dir, status, current) is None:
+    payload["warnings"] += unread
+    if (payload["next_action"] == FINISH_ACTION and current is not None
+            and final_error(planning_dir, status, current) is None):
         payload["next_action"] = "complete: the final suite passed on the current tree"
     return payload
 
@@ -500,7 +547,7 @@ def _row_tree(tree: dict[str, str], files: list[str]) -> dict[str, str]:
 def _edited_sources(row: dict[str, Any], entry: dict[str, Any], tree: dict[str, str]) -> list[str]:
     """Non-test files the row covered when the section became active that have changed since."""
     current = _row_tree(tree, row["files"])
-    return sorted(name for name, digest in entry.get("origin", {}).items()
+    return sorted(name for name, digest in entry["origin"].items()
                   if not markdown.is_test_path(name) and current.get(name) != digest)
 
 
@@ -526,6 +573,8 @@ def progress(args: argparse.Namespace, planning_dir: Path) -> int:
 
 
 def _progress(args: argparse.Namespace, planning_dir: Path, argv: list[str]) -> int:
+    from . import team
+
     section, stage = args.section, args.stage
     status = load_status(planning_dir)
     plan = parse_plan(planning_dir)
@@ -537,14 +586,26 @@ def _progress(args: argparse.Namespace, planning_dir: Path, argv: list[str]) -> 
     target = target_dir(planning_dir, status)
     row, entry = rows[section], status["sections"][section]
     tree = None
-    if entry["state"] != "active":
-        # Like standard activation: the tree at the last status write is the source a baseline must match,
-        # so edits made before this first call still count.
-        origin = _snapshot(planning_dir)
-        if origin is None:
-            origin = tree = observe_tree(planning_dir, target)
-        entry["origin"] = _row_tree(origin, row["files"])
+    first = entry["state"] != "active"
+    if first or stage == "started" and "origin" not in entry:
+        # Like standard activation: the tree at the last status write is the source a baseline must match, so edits
+        # made before this first call still count. One that cannot be read leaves the source unknown until the section
+        # is started again.
+        try:
+            origin = _saved_tree(planning_dir) if first else None
+        except (OSError, ValueError):
+            if stage == "baseline":
+                raise
+            entry.pop("origin", None)
+        else:
+            if origin is None:
+                origin = tree = observe_tree(planning_dir, target)
+            entry["origin"] = _row_tree(origin, row["files"])
     if stage == "baseline":
+        if "origin" not in entry:
+            return failure(planning_dir, "state-first-baseline", f"{section} started while the tree saved before it could "
+                           "not be read, so nothing shows that its source was unchanged. Restore that source, rerun "
+                           "--stage started, then capture the baseline.")
         tree = tree or observe_tree(planning_dir, target)
         if edited := _edited_sources(row, entry, tree):
             return failure(planning_dir, "state-first-baseline", f"{section} source changed since it started "
@@ -553,7 +614,7 @@ def _progress(args: argparse.Namespace, planning_dir: Path, argv: list[str]) -> 
     if baseline and argv != baseline.get("command"):
         return failure(planning_dir, "state-first-candidate", f"{section} has a passing baseline; rerun the same check "
                        f"after -- as its candidate: -- {shlex.join(baseline.get('command') or [])}")
-    reasons = triggers(row, team=_team(target)) if stage == "done" else []
+    reasons = triggers(row, team=team.configured(target)) if stage == "done" else []
     if reasons and (gaps := _evidence_gaps(entry, reasons, args.review_status, argv)):
         return failure(planning_dir, "state-first-evidence", f"{section} needs standard evidence "
                        f"({'; '.join(reasons)}). Missing: {'; '.join(gaps)}.")
@@ -740,8 +801,8 @@ def plan_setup(args: argparse.Namespace, spec_file: Path) -> int:
                 for req_id in markdown.requirement_ids(storage.read_text(spec_file)) if req_id not in plan["req_ids"]]
     if getattr(args, "sealed_tests", None) == "on":
         warnings.append("Sealed tests need the standard plan; this state-first plan runs without them.")
-    payload = {"success": not errors, "created": created, "errors": errors, "warnings": warnings,
-               **summary(planning_dir, status, plan)}
+    payload = {"success": not errors, "created": created, "errors": errors, **summary(planning_dir, status, plan)}
+    payload["warnings"] += warnings
     if errors:
         payload["next_action"] = f"fix {PLAN}: {errors[0]} Then rerun plan-setup."
     return output.print_json(payload, 0 if payload["success"] else 1)

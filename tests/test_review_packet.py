@@ -16,6 +16,7 @@ from attestation_support import (PLAN, RULINGS, SECOND, STATEMENT, WAIVER, add_s
                                  finish, forge as load_forge, git, new_repository, record_section, run)
 from forge_test_helpers import ROOT, broken_links
 from test_compact_plan import SECTION
+from test_project_commands import BOUND_BY_PERMISSIONS, unreadable
 
 LABELS = "def normalize(value):\n    if not value:\n        return value\n    return value.strip()\n"
 LCOV = "TN:t\nSF:src/labels.py\nDA:1,1\nDA:2,1\nDA:3,0\nDA:4,1\nend_of_record\n"
@@ -310,6 +311,23 @@ def test_packet_refuses_without_an_integration_run_or_readable_records(forge, tm
                                  "exhibits": [{"name": "../x.png"}]}), encoding="utf-8")
     code, result = packet(forge, repo)
     assert code == 1 and result["error_code"] == "invalid-record" and "exhibit record" in result["error"], result
+    assert not (repo / RECORDS / "review-packet.md").exists()
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("closed", ["history", f"history/{SECTION}"])
+def test_packet_refuses_red_runs_it_cannot_list(forge, tmp_path, closed):
+    """Unlisted, they would read as no red run before the green. Git ignores them here, so the final suite's inputs
+    leave them out."""
+    def ignore_history(repo):
+        with (repo / ".gitignore").open("a", encoding="utf-8") as ignored:
+            ignored.write(f"/{PLAN}/implementation/verification/history/\n")
+
+    repo = finished(forge, tmp_path, extra=ignore_history)
+    folder = repo / PLAN / "implementation/verification" / closed
+    with unreadable(folder):
+        code, result = packet(forge, repo)
+    assert code == 1 and f"Permission denied: '{folder}" in result["error"], result
     assert not (repo / RECORDS / "review-packet.md").exists()
 
 
@@ -656,10 +674,11 @@ def test_bundle_copies_checked_exhibits_outside_the_repository(forge, tmp_path):
     folders = [repo / "share", share, ""]
     try:
         (tmp_path / "link").symlink_to(tmp_path / "empty", target_is_directory=True)
-        folders.append(tmp_path / "link")
+        (tmp_path / "loop").symlink_to("loop")
+        folders += [tmp_path / "link", tmp_path / "loop"]
     except OSError:  # Windows without the right to create links
         pass
-    reasons = ["outside the repository", "holds exhibits, review-packet.md;", "Name the folder", "is a link"]
+    reasons = ["outside the repository", "holds exhibits, review-packet.md;", "Name the folder", "is a link", "is a link"]
     for folder, reason in zip(folders, reasons, strict=False):  # inside the repository, not empty, blank, or a link
         code, result = packet(forge, repo, "--bundle", str(folder))
         assert code == 1 and result["error_code"] == "invalid-bundle" and reason in result["error"], (folder, result)

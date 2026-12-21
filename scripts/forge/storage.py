@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 import json
 import errno
+import fnmatch
 import os
 import stat
 import subprocess
@@ -85,16 +86,24 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _read_utf_8(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        exc.reason += f" in {path}"  # Its message names no file.
+        raise
+
+
 def read_text(path: Path) -> str:
     context = _session._CLI_CONTEXT.get()
     if context is None or context["texts"] is None:
-        return path.read_text(encoding="utf-8")
+        return _read_utf_8(path)
     path = path.absolute()
     _session.observe_path(path)
     signature = file_signature(path)
     cached = context["texts"].get(path)
     if cached is None or cached[0] != signature:
-        cached = (signature, path.read_text(encoding="utf-8"))
+        cached = (signature, _read_utf_8(path))
         context["texts"][path] = cached
     return cached[1]
 
@@ -116,10 +125,16 @@ def file_signature(path: Path, current=None) -> tuple:
 REPLACE_WAIT_SECONDS = 2.0 if os.name == "nt" else 0.0
 
 
+def temporary_folder(path: Path) -> str | Path:
+    """The folder that holds `path`, for a temporary file that replaces it. `tempfile` takes a `..` out of a folder by its
+    text, which after a link leads elsewhere."""
+    return os.path.realpath(path.parent) if ".." in path.parts else path.parent
+
+
 @contextmanager
 def _atomic_write(path: Path, mode: str, *, new_mode: int | None = None, **options):
     """Publish a file whole. A file that replaces another keeps its mode; a new one gets `new_mode`, else 0600."""
-    descriptor, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    descriptor, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=temporary_folder(path))
     temporary = Path(name)
     try:
         with os.fdopen(descriptor, mode, **options) as handle:
@@ -151,7 +166,13 @@ def write_bytes(path: Path, content: bytes, *, new_mode: int | None = None) -> N
 
 
 def load_json(path: Path) -> dict[str, Any]:
-    return json.loads(read_text(path))
+    text = read_text(path)
+    try:
+        return json.loads(text)
+    except (ValueError, RecursionError) as exc:  # Up to Python 3.13, JSON nested too deep raises the second.
+        error = exc if isinstance(exc, json.JSONDecodeError) else json.JSONDecodeError(str(exc), text, 0)
+    error.args = (f"{path} is not valid JSON ({error})",)  # Its own message names no file.
+    raise error
 
 
 def planning_state_dir(planning_dir: Path) -> Path:
@@ -181,11 +202,24 @@ def progress_path(directory: Path) -> Path:
     return directory / progress_name(directory, lambda name: os.path.lexists(directory / name))
 
 
+def expand_home(raw: str | os.PathLike[str]) -> Path:
+    """`raw` with its `~` or `~user` replaced. Where no home folder is known, the error is an OSError, which callers
+    answer as they do any path the system refuses."""
+    try:
+        return Path(raw).expanduser()
+    except RuntimeError:
+        raise OSError(f"No home folder is known for {raw}.") from None
+
+
 def absolute_path_no_follow(raw: str | os.PathLike[str]) -> Path:
-    expanded = Path(raw).expanduser()
-    if not expanded.is_absolute():
-        expanded = Path.cwd() / expanded
-    return Path(os.path.abspath(os.fspath(expanded)))
+    """`raw` made absolute with its links kept, but a `..` goes where the system says, as in `real_path`: `link/../plan`
+    may not be `plan`."""
+    path = expand_home(raw).absolute()
+    above = next((part for part in (path, *path.parents) if part.name == ".."), None)
+    if above is None:
+        return Path(os.path.abspath(path))
+    folder, real = Path(os.path.abspath(above)), real_path(above)
+    return (folder if real == real_path(folder) else real) / path.relative_to(above)
 
 
 # Commands hold these locks across Git and subprocess work, so a waiter must
@@ -311,8 +345,99 @@ def update_json_locked(path: Path, default_factory, mutator,
         return state
 
 
-def resolve_path(raw: str) -> Path:
-    return Path(raw).expanduser().resolve()
+def real_path(raw: str | os.PathLike[str]) -> Path:
+    """`raw` made absolute, its links followed as far as they lead, whether or not anything there can be read. One the
+    system refuses though it can look up where that seems to lead stays as given: `closed/../plan` is not `plan`."""
+    path = expand_home(raw).absolute()
+    real = Path(os.path.realpath(path))
+    return path if _refused(path) and not _refused(real) else real
+
+
+def resolve_path(raw: str | os.PathLike[str]) -> Path:
+    """The `real_path` of `raw`, once the system can look it up. A missing path resolves too."""
+    return looked_up(real_path(raw))
+
+
+def existing_path(raw: str | os.PathLike[str]) -> Path:
+    """The `resolve_path` of `raw`, which must exist. `Path.resolve(strict=True)` words a looping link differently from
+    one Python version to the next."""
+    path = resolve_path(raw)
+    path.stat()
+    return path
+
+
+def listed(folder: Path) -> Path:
+    """`folder`, once this user may list it: one closed to them still looks up, yet walking it finds nothing."""
+    os.scandir(folder).close()
+    return folder
+
+
+def _refused(path: Path) -> bool:
+    try:
+        looked_up(path)
+    except OSError:
+        return True
+    return False
+
+
+def looked_up(path: Path) -> Path:
+    """`path`, once the system can tell whether anything is there; else its OSError, as for a looping link or below a
+    closed folder. `Path.exists` and `Path.is_file` call the first missing, and from Python 3.14 on the second too."""
+    for part in (path, *path.parents):  # On Windows a path below a looping link reads as missing; only the link tells.
+        try:
+            part.stat()
+            break
+        except FileNotFoundError:
+            pass
+        except NotADirectoryError:  # Nothing lies below a file, but `file/..` or a link to it leads nowhere.
+            if part.name == ".." or os.path.islink(part):
+                raise
+    return path
+
+
+def entries(folder: Path, pattern: str = "*") -> list[Path]:
+    """What `folder` holds under names `pattern` matches, sorted; nothing where no folder is. `Path.glob` takes a
+    folder it cannot list for an empty one; this raises why."""
+    try:
+        with os.scandir(folder) as listing:
+            return sorted(folder / entry.name for entry in listing if fnmatch.fnmatch(entry.name, pattern))
+    except FileNotFoundError:
+        looked_up(folder)  # On Windows a folder below a looping link reads as missing.
+    except NotADirectoryError:
+        pass
+    return []
+
+
+def walk(top: Path, *, strict: bool = False) -> Iterator[tuple[str, list[str], list[str]]]:
+    """`os.walk` of `top`, raising for a folder it cannot list, which `os.walk` passes over as empty. A folder below
+    `top` that is gone by the time the walk reaches it took its files with it, unless `strict`, as for a tree to copy,
+    which must not change while it is read."""
+    def refuse(error: OSError) -> None:
+        if (strict or not isinstance(error, (FileNotFoundError, NotADirectoryError))
+                or error.filename == os.fspath(top)):
+            raise error
+
+    return os.walk(top, onerror=refuse)
+
+
+def has_record(path: Path) -> bool:
+    """Whether a record is saved at `path`. Anything but a regular file there is an error: a link may lead nowhere, and
+    opening a pipe can wait forever."""
+    if not os.path.lexists(looked_up(path)):
+        return False
+    if not path.is_file():
+        broken = os.path.islink(path) and not os.path.exists(path)
+        raise OSError(errno.EINVAL, "A broken link" if broken else "Not a regular file", str(path))
+    return True
+
+
+def same_file(path: str | os.PathLike[str], other: str | os.PathLike[str]) -> bool:
+    """Whether two paths lead to one file, even when they spell it in different letter cases, which macOS keeps as
+    given. A path where nothing is leads to none."""
+    try:
+        return os.path.samefile(path, other)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
 
 
 def holds(folder: Path, path: Path) -> bool:

@@ -13,6 +13,7 @@ import tempfile
 import tomllib
 
 from . import policy as _policy
+from . import storage as _storage
 
 
 CONFIG_ERROR = "Cannot safely edit this Codex configuration; use the native plugin installer."
@@ -152,7 +153,7 @@ def _unchanged(path, original):
 def default_codex_config_path() -> Path:
     codex_home = os.environ.get("CODEX_HOME")
     if codex_home:
-        return Path(codex_home).expanduser() / "config.toml"
+        return _storage.expand_home(codex_home) / "config.toml"
     return Path.home() / ".codex" / "config.toml"
 
 

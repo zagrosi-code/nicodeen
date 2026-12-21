@@ -10,6 +10,7 @@ import pytest
 from forge_test_helpers import CAPTURE_FIRST, DETACHED_POSIX_ONLY, ROOT
 from runtime_support import load_runtime
 from test_compact_plan import SECTION
+from test_project_commands import BOUND_BY_PERMISSIONS, cut_short, empty, save_as_utf_16, unreadable
 from test_verification_receipts import passing_plan
 
 # The check's verdict is the exit code written in verdict.txt, so a test sets red and green by editing the tree.
@@ -392,6 +393,37 @@ def test_a_check_passing_on_its_red_tree_is_refused_even_with_a_waiver(ws, capsy
     assert verify(ws, capsys)[0] == 0
     code, result = record(ws, capsys)
     assert code == 0 and result["record"]["red_run"]["exit_code"] == 1
+
+
+@pytest.mark.parametrize("closed", [False, pytest.param(True, marks=BOUND_BY_PERMISSIONS)])
+def test_recording_stops_at_an_archived_receipt_it_cannot_read(ws, capsys, tmp_path, closed):
+    """It may be the red run on this same tree, which no waiver excuses."""
+    outside = tmp_path / "outside.txt"
+    outside.write_text("1")
+    (ws[2] / "check.py").write_text(f"import pathlib, sys\nsys.exit(int(pathlib.Path({str(outside)!r}).read_text()))\n")
+    assert verify(ws, capsys)[1]["outcome"] == "failed"
+    outside.write_text("0")
+    assert verify(ws, capsys)[0] == 0
+    red = archived(ws, "captured")
+    if not closed:
+        red.write_text(red.read_text()[:-2])
+    with unreadable(*[red.parent] * closed):
+        code, result = record(ws, capsys, "--red-waiver", "config", "Settings only")
+        commands = ws[0].actions.implementation_commands(ws[1], SECTION, target_dir=ws[2])["commands"]
+    assert code == 1 and str(red.parent if closed else red) in result["error"].replace("\\\\", "\\"), result
+    assert commands["verify_section"][-3:] == ["--", "<command>", "<argument>"]  # Guidance goes on without it.
+
+
+@pytest.mark.parametrize("damage", [cut_short, empty, save_as_utf_16, lambda path: path.write_text("[]")],
+                         ids=["cut-short", "empty", "utf-16", "list"])
+def test_a_receipt_damaged_before_a_rerun_archived_it_proves_nothing(ws, capsys, damage):
+    """The archive keeps it under the hash of the bytes it held then, so no repair can restore it: recording goes on
+    as it would without it."""
+    red_then_green(ws, capsys)
+    damage(current_receipt(ws))
+    assert verify(ws, capsys)[0] == 0
+    code, result = record(ws, capsys)
+    assert code == 0 and result["record"]["red_run"]["exit_code"] == 1, result
 
 
 def test_docs_waiver_covers_prose_files_only(ws, capsys):

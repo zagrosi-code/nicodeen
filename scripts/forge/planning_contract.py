@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import json
+import os
 import re
 
 from . import markdown as _markdown
@@ -46,7 +47,7 @@ def meaningful_lines(lines: list[str]) -> set[int]:
 
 def links_brief(planning_dir: Path, path: str, source: Path) -> bool:
     """Whether a link's path, read from the planning directory, names the brief itself."""
-    return not Path(path).is_absolute() and (planning_dir / path).resolve() == source.resolve()
+    return not Path(path).is_absolute() and _storage.real_path(planning_dir / path) == source.resolve()
 
 
 def analyze_contract(source: Path, text: str, planning_dir: Path) -> dict | None:
@@ -194,17 +195,21 @@ def compatibility_errors(planning_dir: Path) -> list[tuple[str, str, Path]]:
     return errors
 
 
+def plan_written(planning_dir: Path) -> bool:
+    """Whether a plan, or a part of one, is there already."""
+    from . import artifacts
+
+    return artifacts.plan_file(planning_dir) is not None or any(
+        os.path.lexists(planning_dir / name) for name in (*_policy.LEGACY_PLAN_FILES, "sections"))
+
+
 def create_plan_scaffold(spec_file: Path, depth: str, *, detached: bool = False) -> dict:
     """Seed a draft once; existing files and detached authoring remain untouched."""
     planning_dir = spec_file.parent
     index = planning_dir / "sections/index.md"
     section = planning_dir / "sections/section-01-contract.md"
     created = []
-    from . import artifacts
-
-    existing = artifacts.plan_file(planning_dir) or any(
-        (planning_dir / name).exists() or (planning_dir / name).is_symlink() for name in (*_policy.LEGACY_PLAN_FILES, "sections"))
-    if not detached and not existing:
+    if not detached and not plan_written(planning_dir):
         lines, ids = visible_source(_storage.read_text(spec_file))
         ids = ids or ["REQ-001"]
         source = spec_file.relative_to(planning_dir).as_posix()

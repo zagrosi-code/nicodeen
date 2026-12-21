@@ -3,15 +3,17 @@
 import errno
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
 
 import pytest
 
-from forge_test_helpers import MANUAL_WAIVER, ROOT, hold_lock_for, run_cmd
+from forge_test_helpers import MANUAL_WAIVER, ROOT, git_out, hold_lock_for, run_cmd
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
+from test_project_commands import BOUND_BY_PERMISSIONS, unreadable
 
 
 @pytest.fixture
@@ -285,3 +287,136 @@ def test_covered_looks_up_parents(forge, tmp_path):
     relative = _Unscannable({type(plan)("a")})
     assert covered(type(plan)("a/b"), relative) and not covered(type(plan)("b/a"), relative)
     assert not covered(tmp_path / "a" / "b", relative)  # A relative root never covers an absolute path.
+
+
+def git_warns(forge, monkeypatch, warning: bytes) -> None:
+    """Have Git's inventory warn, as it does about a folder it found but could not open."""
+    execute = forge.mutable_inputs.subprocess.run
+
+    def inventory(argv, *args, **kwargs):
+        result = execute(argv, *args, **kwargs)
+        if "ls-files" in argv:
+            result.stderr += warning
+        return result
+
+    monkeypatch.setattr(forge.mutable_inputs.subprocess, "run", inventory)
+
+
+@pytest.mark.parametrize("back", [False, True])
+def test_git_inventory_passes_over_a_folder_removed_while_it_lists(forge, tmp_path, monkeypatch, back):
+    """Gone by then, the folder took its files with it; one that opens now holds what the listing left out, so it says
+    to run again."""
+    git_out(tmp_path, "init", "-q")
+    (tmp_path / "kept.txt").write_text("v1\n", encoding="utf-8")
+    if back:
+        (tmp_path / "gone").mkdir()
+    git_warns(forge, monkeypatch, b"warning: could not open directory 'gone/': No such file or directory\n")
+    if back:
+        with pytest.raises(OSError, match=r"Git could not open gone/ in the work tree at .*: No such file or "
+                                          r"directory\. It opens now: run again\."):
+            forge.mutable_inputs.source_paths(tmp_path)
+    else:
+        assert list(forge.mutable_inputs.source_paths(tmp_path)) == [tmp_path / "kept.txt"]
+
+
+def test_git_inventory_says_where_git_works_when_it_cannot_place_the_folder(forge, tmp_path, monkeypatch):
+    """Git names the folder from the top of its work tree, which the target may lie below."""
+    git_out(tmp_path, "init", "-q")
+    git_warns(forge, monkeypatch, b"warning: could not open directory 'app/pgdata/': Permission denied\n")
+    inventory = forge.mutable_inputs.subprocess.run
+
+    def lost(argv, *args, **kwargs):
+        return subprocess.CompletedProcess(argv, 128, b"", b"") if "rev-parse" in argv else inventory(argv, *args,
+                                                                                                        **kwargs)
+
+    monkeypatch.setattr(forge.mutable_inputs.subprocess, "run", lost)
+    with pytest.raises(OSError, match=r"^Git could not open app/pgdata/ in the work tree holding .+: Permission "
+                                      r"denied\.$"):
+        forge.mutable_inputs.source_paths(tmp_path)
+
+
+def test_git_that_cannot_start_in_a_folder_that_is_there_stops_the_inventory(forge, tmp_path, monkeypatch):
+    """Windows answers so for a folder past its path limit too: walked instead, the tree would hold what Git ignores."""
+    def refuse(argv, *args, **kwargs):
+        raise NotADirectoryError(errno.ENOTDIR, "The directory name is invalid")
+
+    monkeypatch.setattr(forge.mutable_inputs.subprocess, "run", refuse)
+    with pytest.raises(NotADirectoryError, match="The directory name is invalid"):
+        forge.mutable_inputs.source_paths(tmp_path)
+
+
+@pytest.mark.parametrize("warning, shown", [
+    # Git writes a line break in a folder's name as is, so the name and the reason fall on different lines.
+    pytest.param(None, "could not open directory 'a\\nb/': ", marks=[BOUND_BY_PERMISSIONS, pytest.mark.skipif(
+        sys.platform == "win32", reason="Windows forbids a line break in a name")]),
+    # Git cuts a warning past 4096 bytes, its reason first.
+    (b"warning: could not open directory '" + b"n" * 4096, "could not open directory 'nnnn"),
+])
+def test_git_inventory_stops_at_a_warning_it_cannot_read_whole(forge, tmp_path, monkeypatch, warning, shown):
+    git_out(tmp_path, "init", "-q")
+    closed = tmp_path / "a\nb"
+    if warning is None:
+        closed.mkdir()
+        (closed / "kept.txt").write_text("v1\n", encoding="utf-8")
+    else:
+        git_warns(forge, monkeypatch, warning)
+    with unreadable(*[closed] * (warning is None)), pytest.raises(OSError, match=re.escape(shown)) as error:
+        forge.mutable_inputs.source_paths(tmp_path)
+    # Shown escaped, such a name starts no line of its own, as in a brief that lists the warning.
+    assert "\n" not in str(error.value), error.value
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("said, shown", [
+    (b"fatal: detected dubious ownership in repository at '/srv/app'\nTo add an exception for this directory, call:\n",
+     "fatal: detected dubious ownership in repository at '/srv/app'"),
+    # A linked worktree whose repository is gone, such as one a container mounts alone.
+    (b"fatal: not a git repository: /srv/repo/.git/worktrees/app\n", "fatal: not a git repository: /srv/repo/.git/worktrees/app"),
+    # No repository holds the target, so Git has nothing to list there.
+    (b"fatal: not a git repository (or any of the parent directories): .git\n", None),
+    (b"fatal: not a git repository (or any parent up to mount point /srv)\nStopping at filesystem boundary "
+     b"(GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n", None),
+], ids=["dubious-ownership", "worktree-gone", "no-repository", "mount-point"])
+def test_a_walk_after_git_refused_the_target_says_why_git_did(forge, tmp_path, monkeypatch, said, shown):
+    """Such as for a repository another user owns: once Git trusts it, it lists the target and passes over what it
+    ignores, so making the folder readable is not the only way on."""
+    (tmp_path / "pgdata").mkdir()
+    monkeypatch.setattr(forge.mutable_inputs.subprocess, "run",
+                        lambda argv, *_, **__: subprocess.CompletedProcess(argv, 128, b"", said))
+    with unreadable(tmp_path / "pgdata"), pytest.raises(PermissionError) as error:
+        forge.mutable_inputs.source_paths(tmp_path)
+    assert str(tmp_path / "pgdata") in str(error.value), error.value
+    remedy = "Make it readable: nicodeen reads every folder of a target that Git does not list."
+    assert str(error.value).endswith(f"{remedy} Git did not list it: {shown}" if shown else remedy), error.value
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows names folders in Unicode, so Git's names always decode.")
+def test_the_suggested_ignore_line_matches_a_name_that_does_not_decode(forge, tmp_path, monkeypatch):
+    """Each byte that does not decode becomes '?', which matches one byte, so the line still names that folder."""
+    git_out(tmp_path, "init", "-q")
+    git_warns(forge, monkeypatch, b"warning: could not open directory 'caf\xe9 [1]/': Permission denied\n")
+
+    def closed(folder):
+        raise PermissionError(errno.EACCES, "Permission denied", str(folder))
+
+    monkeypatch.setattr(forge.storage, "listed", closed)
+    with pytest.raises(OSError, match=r"such as with the line /caf\? \\\[1\\\]/ in "):
+        forge.mutable_inputs.source_paths(tmp_path)
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_a_walk_passes_over_a_folder_removed_while_it_walks(forge, tmp_path, strict):
+    """It took its files with it; the folder the walk starts from is still one it must list. A strict walk, as of a
+    tree to copy, raises for it."""
+    for name in ("gone", "kept"):
+        (tmp_path / name).mkdir()
+    walk = forge.storage.walk(tmp_path, strict=strict)
+    next(walk)
+    (tmp_path / "gone").rmdir()
+    if strict:
+        with pytest.raises(FileNotFoundError):
+            list(walk)
+    else:
+        assert [os.path.basename(folder) for folder, _, _ in walk] == ["kept"]
+    with pytest.raises(FileNotFoundError):
+        list(forge.storage.walk(tmp_path / "missing"))

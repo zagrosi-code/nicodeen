@@ -83,16 +83,21 @@ def add_team_commands(sub, invoke_command):
 
 
 def _dispatch(args):
-    from . import team, team_workflow
+    from . import storage, team, team_plans, team_workflow
     from .team_state import TeamError
     from .team_workflow import _binding_scope, _check_dependencies, _declared_dependencies, _plan_scope
 
+    try:
+        args.target_dir = storage.resolve_path(args.target_dir)
+        solo = args.team_action == "status" and not team._team_hint(args.target_dir)
+    except OSError as exc:
+        raise TeamError("team-repository", str(exc)) from exc
+    if getattr(args, "planning_dir", None):
+        args.planning_dir = team_plans.locate(args.planning_dir)
     action = args.team_action
     if action == "prepare":
-        from . import team_plans
-
-        return team_plans.prepare(Path(args.planning_dir), Path(args.target_dir))
-    if action == "status" and not team._team_hint(Path(args.target_dir).resolve()):
+        return team_plans.prepare(args.planning_dir, args.target_dir)
+    if solo:
         return team.roster(None)
     with team.workspace(args.target_dir) as context:
         if action in {"init", "join"}:
@@ -124,8 +129,6 @@ def _dispatch(args):
         if selected and not args.planning_dir:
             raise TeamError("team-invalid-plan", "A section selector requires --planning-dir.")
         if getattr(args, "planning_dir", None):
-            from . import team_plans
-
             prepared = team_plans.validate(Path(args.planning_dir), Path(args.target_dir))
             binding, declared = _plan_scope(Path(args.planning_dir), Path(args.target_dir), context["repo"].root,
                                             selected, prepared=prepared, contracts=contracts)
@@ -188,8 +191,9 @@ def run(args):
         result = {"success": False, "clearance": False, "status": "unavailable",
                   "error_code": exc.code, "error": str(exc), **exc.details}
     except (OSError, ValueError) as exc:
-        result = {"success": False, "clearance": False, "status": "unavailable",
-                  "error_code": "team-local-error", "error": "The local team operation failed; preserve its state and inspect repository access.",
+        cause = f": {exc}" if isinstance(exc, OSError) else ""  # Another error may quote shared text, which is untrusted.
+        result = {"success": False, "clearance": False, "status": "unavailable", "error_code": "team-local-error",
+                  "error": f"The local team operation failed{cause}; preserve its state and inspect repository access.",
                   "failure_type": type(exc).__name__}
     if args.team_action == "status":
         from .hooks import reinstall_notice

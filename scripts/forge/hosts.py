@@ -25,19 +25,19 @@ def detect_host(environ: Mapping[str, str] | None = None) -> str:
 
 def claude_config_dir() -> Path:
     configured = os.environ.get("CLAUDE_CONFIG_DIR")
-    return Path(configured).expanduser() if configured else Path.home() / ".claude"
+    return _storage.expand_home(configured) if configured else Path.home() / ".claude"
 
 
 def claude_global_config() -> Path:
     """User-scope MCP servers live in .claude.json, beside the default config directory rather than in it."""
     configured = os.environ.get("CLAUDE_CONFIG_DIR")
-    return Path(configured).expanduser() / ".claude.json" if configured else Path.home() / ".claude.json"
+    return _storage.expand_home(configured) / ".claude.json" if configured else Path.home() / ".claude.json"
 
 
 def claude_plugins_root() -> Path:
     """Claude Code keeps install records, marketplaces and its cache under one plugins root."""
     configured = os.environ.get("CLAUDE_CODE_PLUGIN_CACHE_DIR")
-    return Path(configured).expanduser() if configured else claude_config_dir() / "plugins"
+    return _storage.expand_home(configured) if configured else claude_config_dir() / "plugins"
 
 
 def _applies_here(project: Any) -> bool:

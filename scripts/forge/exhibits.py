@@ -190,7 +190,7 @@ def _exhibit(evidence: Path, name: str) -> tuple[Path, str, bytes]:
     if kind is None:
         raise EvidenceError("unsupported-exhibit", f"Record screenshots, clips, transcripts or responses: "
                                                    f"{', '.join(sorted(KINDS))}.")
-    inside = path.is_relative_to(evidence) and path != evidence and path.resolve() == path
+    inside = path.is_relative_to(evidence) and path != evidence and storage.real_path(path) == path
     if (data := read_file(path) if inside else None) is None:
         raise EvidenceError("not-a-file", f"{name} is not a regular single-link file inside {evidence}; links, hard "
                                           "links, pipes and folders are refused.")

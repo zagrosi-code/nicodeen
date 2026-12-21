@@ -3,20 +3,51 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
+import subprocess
+import sys
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 
 import pytest
+from attestation_support import PLAN, new_repository, record_section
 from forge_test_helpers import (
+    MANUAL_WAIVER,
     ROOT,
+    git_out,
     load_zagrosi_module,
     run_cmd,
     run_raw,
     run_text,
     save_run,
+    write_compact_project_fixture,
+    write_lean_plan_fixture,
 )
+from test_compact_plan import SECTION, make_plan
 
 BOUND_BY_PERMISSIONS = pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0,
                                           reason="needs POSIX permissions that bind the caller")
+UNKNOWN_HOME = pytest.mark.skipif(os.name == "nt", reason="Windows guesses a home folder for every user name")
+
+
+@contextmanager
+def unreadable(*paths: Path, mode: int = 0) -> Iterator[None]:
+    """Close files and folders to this user, as when a container made them for root, but for what `mode` allows."""
+    for path in paths:
+        path.chmod(mode)
+    try:
+        yield
+    finally:
+        for path in paths:
+            path.chmod(0o755)
+
+
+def saved_files(folder: Path) -> dict[Path, bytes]:
+    """What a folder holds, but for the locks of a plan and the file that keeps them out of Git."""
+    return {path: path.read_bytes() for path in folder.rglob("*")
+            if path.is_file() and path.suffix != ".lock" and path.name != ".gitignore"}
 
 
 def link_to_itself(path: Path) -> None:
@@ -365,6 +396,863 @@ def test_a_planning_path_that_loops_is_refused_with_its_cause(tmp_path: Path, co
     (tmp_path / "plan").mkdir()
     link_to_itself(tmp_path / name)
     assert_refused_unread(tmp_path, command, name)
+
+
+def cause_of(path: Path) -> str:
+    """Why the system cannot look a path up, in its own words, which differ between systems."""
+    with pytest.raises(OSError) as error:
+        path.stat()
+    return error.value.strerror
+
+
+def assert_names_the_cause(root: Path, command: str, path: Path) -> str:
+    """The command fails in JSON that names a path it cannot look up or read, with the reason the system gives: its
+    error."""
+    with pytest.raises(OSError) as system:
+        path.stat()  # Reads a closed path itself, which only refuses to open.
+        path.open("rb")
+    result = run_raw(*command.split(), cwd=root)
+    assert result.returncode == 1 and result.stdout, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["success"] is False and system.value.strerror in payload["error"], payload
+    assert str(path) in payload["error"].replace("\\\\", "\\"), payload  # Python doubles backslashes in some errors.
+    return payload["error"]
+
+
+@pytest.mark.parametrize("path", ["loop", "loop/x", pytest.param("closed/x", marks=BOUND_BY_PERMISSIONS)])
+@pytest.mark.parametrize("command", [
+    "help --planning-dir {0}",
+    "why {0}:1",
+    "plan-diff --before {0} --after {0}",
+    "workflow-options --spec-file {0}",
+    "mutation-plan --target-dir . --file {0}",
+    "rules check --planning-dir plan --stage plan --verdicts {0}",
+    "team status --target-dir {0}",
+    f"section-group create --planning-dir plan --sections {SECTION} --target-dir {{0}}",
+    "implement-setup --sections-dir plan/sections --target-dir {0}",
+    f"implement-record-section --sections-dir plan/sections --section {SECTION} --target-dir {{0}}",
+    "debug-record --planning-dir plan --symptom x --target-dir {0} -- false",
+    "provenance-record --planning-dir plan --target-dir {0}",
+    "attest-build --planning-dir plan --target-dir {0}",
+    "review-findings check --planning-dir plan --report review.md --target-dir {0}",
+    f"journey-status --planning-dir plan --section {SECTION} --target-dir {{0}}",
+    "prevention status --planning-dir plan --target-dir {0}",
+    "install-codex --config {0} --dry-run",
+    "route-model --role lookup --output {0}",
+    "provider-review --provider codex --input {0} --output review.json",
+    "features check --target-dir {0}",
+    "outcomes preview --target-dir {0} --feature labels --request r1 --decision d1",
+    "outcomes intake --target-dir {0} --events events.json",
+    "properties status --target-dir {0} --report report.json",
+])
+def test_a_command_names_the_path_it_cannot_look_up(tmp_path: Path, command: str, path: str) -> None:
+    git_out(tmp_path, "init", "-q")
+    make_plan(tmp_path / "plan")
+    (tmp_path / "closed").mkdir()
+    link_to_itself(tmp_path / "loop")
+    with unreadable(tmp_path / "closed"):
+        assert_names_the_cause(tmp_path, command.format(path), tmp_path / path.split("/")[0])
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("command", [
+    "doctor --plugin-root closed", "release-check --plugin-root closed", "eval-suite --examples-dir closed",
+    "codebase-evidence --target-dir closed", "mutation-plan --target-dir closed", "lessons select --target-dir closed",
+    "team init --target-dir closed --name solo",
+])
+def test_a_command_finds_nothing_missing_in_a_folder_it_cannot_open(tmp_path: Path, command: str) -> None:
+    (tmp_path / "closed").mkdir()
+    with unreadable(tmp_path / "closed"):
+        assert_names_the_cause(tmp_path, command, tmp_path / "closed")
+
+
+CAPTURE = ("implement-verify", "--planning-dir", "plan", "--target-dir", "app", "--source", "attestation", "--outcome",
+           "passed", "--evidence", "Suite")
+
+
+def ignore_advice(top: Path, line: str) -> str:
+    """What a capture suggests for a closed folder Git does not track: a line that ignores exactly that folder."""
+    return f"Make it readable, or have Git ignore the whole folder, such as with the line {line} in {top / '.gitignore'}."
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("git, lead", [(False, ""), (True, ""), (True, " lead é")])
+def test_a_capture_names_a_folder_below_its_target_it_cannot_list(tmp_path: Path, git: bool, lead: str) -> None:
+    """Taken for an empty folder, its files would go unbound by the receipt the capture writes."""
+    if git:
+        git_out(tmp_path, "init", "-q")  # Git names the folder from the top of the work tree, above the target.
+    root = tmp_path / lead
+    make_plan(root / "plan")
+    closed = root / "app/closed"
+    (closed / "sub").mkdir(parents=True)
+    (closed / "sub/data.txt").write_text("v1\n", encoding="utf-8")
+    assert run_raw("implement-setup", "--sections-dir", "plan/sections", "--target-dir", "app", "--flight", "off",
+                   cwd=root).returncode == 0
+    with unreadable(closed):
+        error = assert_names_the_cause(root, " ".join(CAPTURE), closed)
+    remedy = (ignore_advice(tmp_path, f"/{lead}/app/closed/".replace("//", "/")) if git else
+              "Make it readable: nicodeen reads every folder of a target that Git does not list.")
+    assert error.endswith(f"Permission denied: '{closed}'. {remedy}"), error
+    assert not (root / "plan/implementation/verification/integration.json").exists()
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("pattern", ["pgdata/*", "pgdata/**", "pgdata/"])
+def test_a_capture_says_how_to_leave_out_a_closed_folder_git_ignores(tmp_path: Path, pattern: str) -> None:
+    """Git opens a folder whose contents alone it ignores, as a later rule may take some back, so one it cannot open,
+    such as a database container's, stops the capture; a folder it ignores whole it never opens."""
+    git_out(tmp_path, "init", "-q")
+    make_plan(tmp_path / "plan")
+    closed = tmp_path / "app/pgdata"
+    closed.mkdir(parents=True)
+    (closed / "base.db").write_bytes(b"\0")
+    (tmp_path / "app/.gitignore").write_text(f"{pattern}\n", encoding="utf-8")
+    assert run_raw("implement-setup", "--sections-dir", "plan/sections", "--target-dir", "app", "--flight", "off",
+                   cwd=tmp_path).returncode == 0
+    with unreadable(closed):
+        result = run_raw(*CAPTURE, cwd=tmp_path)
+    if pattern == "pgdata/":
+        assert result.returncode == 0, result.stdout
+        return
+    error = json.loads(result.stdout)["error"]
+    assert result.returncode == 1 and error.endswith(
+        f"Permission denied: '{closed}'. {ignore_advice(tmp_path, '/app/pgdata/')}"), error
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("top, folder, line, kept", [
+    ("app", "data", "/data/", "sub/data/kept.txt"), ("app", "#tmp", "/#tmp/", "sub/#tmp/kept.txt"),
+    ("app", "!keep", "/!keep/", "sub/!keep/kept.txt"), ("app", "data[1]", "/data\\[1\\]/", "data1/kept.txt"),
+    ("app", "d*?", "/d\\*\\?/", "dxy/kept.txt"), (".", "app/data", "/app/data/", "app/sub/data/kept.txt"),
+    ("app/vendor/lib", "cache", "/cache/", "sub/cache/kept.txt")])
+def test_the_suggested_ignore_line_leaves_out_that_folder_alone(tmp_path: Path, top: str, folder: str, line: str,
+                                                                 kept: str) -> None:
+    """Followed, the advice lets the capture pass. Anchored to the top of the work tree that names the folder, such as a
+    nested repository's, and escaped, the line spares a namesake deeper down and a folder its name matches as a
+    pattern."""
+    (tmp_path / "app").mkdir()
+    git_out(tmp_path if top == "." else tmp_path / "app", "init", "-q")
+    make_plan(tmp_path / "plan")
+    work = tmp_path / top
+    closed = work / folder
+    closed.mkdir(parents=True)
+    (closed / "base.db").write_bytes(b"\0")
+    (work / kept).parent.mkdir(parents=True, exist_ok=True)
+    (work / kept).write_text("v1\n", encoding="utf-8")
+    if top.count("/"):
+        git_out(work, "init", "-q")
+    assert run_raw("implement-setup", "--sections-dir", "plan/sections", "--target-dir", "app", "--flight", "off",
+                   cwd=tmp_path).returncode == 0
+    with unreadable(closed):
+        error = json.loads(run_raw(*CAPTURE, cwd=tmp_path).stdout)["error"]
+        assert error.endswith(f"Permission denied: '{closed}'. {ignore_advice(work, line)}"), error
+        with (work / ".gitignore").open("a", encoding="utf-8") as ignored:
+            ignored.write(f"{line}\n")
+        result = run_raw(*CAPTURE, cwd=tmp_path)
+    assert result.returncode == 0, result.stdout
+    assert subprocess.run(["git", "check-ignore", "-q", "--no-index", kept], cwd=work).returncode == 1
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("namesake", [False, True])
+def test_a_capture_names_a_closed_folder_git_names_otherwise(tmp_path: Path, namesake: bool) -> None:
+    """Git writes a control character in a name as '?', so the folder it names is not there, or another one: its own
+    words stand."""
+    git_out(tmp_path, "init", "-q")
+    make_plan(tmp_path / "plan")
+    closed = tmp_path / "app/c\rd"
+    closed.mkdir(parents=True)
+    if namesake:
+        (tmp_path / "app/c?d").mkdir()
+    assert run_raw("implement-setup", "--sections-dir", "plan/sections", "--target-dir", "app", "--flight", "off",
+                   cwd=tmp_path).returncode == 0
+    with unreadable(closed):
+        result = run_raw(*CAPTURE, cwd=tmp_path)
+    error = json.loads(result.stdout)["error"]
+    assert result.returncode == 1 and error.endswith(
+        f"Git could not open app/c?d/ in the work tree at {tmp_path}: Permission denied."), error
+
+
+@pytest.mark.parametrize("git", [False, True])
+@pytest.mark.parametrize("file", [False, True])
+def test_a_capture_names_a_target_that_is_gone(tmp_path: Path, git: bool, file: bool) -> None:
+    """Gone, or a file in its place, the target needs no permission: the error is the system's alone."""
+    if git:
+        git_out(tmp_path, "init", "-q")
+    make_plan(tmp_path / "plan")
+    target = tmp_path / "app"
+    target.mkdir()
+    assert run_raw("implement-setup", "--sections-dir", "plan/sections", "--target-dir", "app", "--flight", "off",
+                   cwd=tmp_path).returncode == 0
+    target.rmdir()
+    if file:
+        target.write_text("v1\n", encoding="utf-8")
+    with pytest.raises(OSError) as gone:
+        os.scandir(target)
+    result = run_raw(*CAPTURE, cwd=tmp_path)
+    error = json.loads(result.stdout)["error"]
+    assert result.returncode == 1 and error.endswith(f"{gone.value.strerror}: {str(target)!r}"), error
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("target", ["top", "top/app"])
+def test_a_capture_names_a_target_it_can_enter_but_not_list(tmp_path: Path, target: str) -> None:
+    """Git names the target's own folder from the top of the work tree too, and the top itself '.'."""
+    folder = tmp_path / target
+    folder.mkdir(parents=True)
+    git_out(tmp_path / "top", "init", "-q")
+    (folder / "extra.txt").write_text("v1\n", encoding="utf-8")
+    make_plan(tmp_path / "plan")
+    assert run_raw("implement-setup", "--sections-dir", "plan/sections", "--target-dir", target, "--flight", "off",
+                   cwd=tmp_path).returncode == 0
+    with unreadable(folder, mode=0o311):
+        result = run_raw(*CAPTURE[:4], target, *CAPTURE[5:], cwd=tmp_path)
+    error = json.loads(result.stdout)["error"]
+    assert result.returncode == 1 and f"Permission denied: '{folder}'. Make it readable." in error, error
+
+
+def test_team_commands_name_a_target_that_is_not_there(tmp_path: Path) -> None:
+    result = run_raw("team", "init", "--target-dir", "missing", "--name", "solo", cwd=tmp_path)
+    assert result.returncode == 1 and json.loads(result.stdout)["error"] == f"No folder is at {tmp_path / 'missing'}."
+
+
+@BOUND_BY_PERMISSIONS
+def test_team_commands_name_a_git_folder_they_cannot_open(tmp_path: Path) -> None:
+    """Git itself takes the checkout for none, so only the folder tells why."""
+    git_out(tmp_path, "init", "-q")
+    git_out(tmp_path, "-c", "user.name=a", "-c", "user.email=a@b.c", "commit", "--allow-empty", "-qm", "Base")
+    with unreadable(tmp_path / ".git"):
+        assert_names_the_cause(tmp_path, "team init --target-dir . --name solo", tmp_path / ".git")
+
+
+@pytest.mark.parametrize("damage", ["loop", pytest.param("closed", marks=BOUND_BY_PERMISSIONS)])
+def test_score_names_a_plan_source_it_cannot_read_and_records_nothing(tmp_path: Path, damage: str) -> None:
+    """Scored as a plan without its source, the run would enter a false score in its history."""
+    spec = make_plan(tmp_path / "plan") / "spec.md"
+    if damage == "loop":
+        spec.unlink()
+        link_to_itself(spec)
+    with unreadable(*[spec] * (damage == "closed")):
+        assert_names_the_cause(tmp_path, "score --planning-dir plan --write-history", spec)
+    assert not (tmp_path / "plan/.nicodeen").exists()
+
+
+def test_review_capabilities_name_plan_settings_that_hold_no_object(tmp_path: Path) -> None:
+    settings = make_plan(tmp_path / "plan") / "zagrosi_plan_config.json"
+    settings.write_text("[]")
+    result = run_raw("review-capabilities", "--planning-dir", "plan", cwd=tmp_path)
+    assert result.returncode == 1, result.stderr
+    error = json.loads(result.stdout)["error"].replace("\\\\", "\\")
+    assert error == f"[Errno 22] Planning configuration must be an object: '{settings}'", error
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("command", [
+    "implement-setup --sections-dir plan/sections --target-dir {0}",
+    "debug-record --planning-dir plan --symptom x --target-dir {0} -- false",
+    "route-model --role lookup --output {0}/route.json",
+    "provider-review --provider codex --input {0}/packet.md --output review.json",
+])
+@pytest.mark.parametrize("passed, cause", [
+    ("closed/../repo", "closed/.."), ("spec.md/../repo", "spec.md/.."), ("linked", "linked"),
+    ("linked-below-a-file", "linked-below-a-file"),
+])
+def test_a_command_looks_up_a_path_before_it_shortens_it(tmp_path: Path, command: str, passed: str, cause: str) -> None:
+    """The system cannot follow `closed/../repo` or `spec.md/../repo`, though `repo` opens."""
+    make_plan(tmp_path / "plan")
+    (tmp_path / "spec.md").write_text("# Trim labels\n")
+    for folder in ("closed", "repo"):
+        (tmp_path / folder).mkdir()
+    (tmp_path / "repo/packet.md").write_text("Check labels.\n")
+    (tmp_path / "linked").symlink_to("closed/../repo")
+    (tmp_path / "linked-below-a-file").symlink_to("spec.md/../repo")
+    with unreadable(tmp_path / "closed"):
+        assert_names_the_cause(tmp_path, command.format(passed), tmp_path / cause)
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("command", [
+    "build-report --planning-dir {0}plan", "resume --planning-dir {0}plan",
+    "section-group create --planning-dir {0}plan --sections section-01-normalize --pr 1",
+    "attest-verify --statement {0}statement.json", "certificate build {0}statement.json",
+    "update-check --config {0}config.toml",
+])
+def test_a_command_keeps_a_path_the_system_cannot_follow(tmp_path: Path, command: str) -> None:
+    """These take a path by its text, so that its links stay in it."""
+    git_out(tmp_path, "init", "-q")
+    git_out(tmp_path, "-c", "user.name=a", "-c", "user.email=a@b.c", "commit", "--allow-empty", "-qm", "Base")
+    make_plan(tmp_path / "plan")
+    for name in ("statement.json", "config.toml"):
+        (tmp_path / name).write_text("{}" if name.endswith("json") else "")
+    (tmp_path / "closed").mkdir()
+    with unreadable(tmp_path / "closed"):
+        result = run_raw(*command.format("closed/../").split(), cwd=tmp_path)
+    assert result.returncode == 1 and "Permission denied" in result.stdout, result.stdout or result.stderr
+    assert str(tmp_path / "closed/..") in result.stdout, result.stdout
+
+
+@pytest.mark.parametrize("target", ["loop", "loop/x", *(pytest.param(path, marks=BOUND_BY_PERMISSIONS)
+                                                        for path in ("closed/x", "closed/../x"))])
+def test_plan_setup_writes_no_draft_for_a_target_it_cannot_look_up(tmp_path: Path, target: str) -> None:
+    """A retry would take the drafts for a plan someone wrote, which gets fewer defaults than a new one."""
+    (tmp_path / "spec.md").write_text("# Trim labels\n")
+    (tmp_path / "closed").mkdir()
+    link_to_itself(tmp_path / "loop")
+    with unreadable(tmp_path / "closed"):
+        assert_names_the_cause(tmp_path, f"plan-setup --file spec.md --target-dir {target}",
+                               tmp_path / target.split("/")[0])
+    assert not (tmp_path / "sections").exists()
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("target, closed", [
+    ("repo", "repo"), ("repo", "repo/.git"), ("repo/src", "repo/.git"), ("linked", "linked/.git"),
+    ("linked", "repo/.git"), ("team", "team/.git")])
+def test_plan_setup_writes_no_draft_for_a_repository_it_cannot_read(tmp_path: Path, target: str, closed: str) -> None:
+    """Its sealed tests need Git, which takes a closed `.git` for none. A plan that seals none needs no Git."""
+    (tmp_path / "spec.md").write_text("# Trim labels\n")
+    (tmp_path / "repo/src").mkdir(parents=True)
+    git_out(tmp_path, "init", "-q", *(["--separate-git-dir", "repo/.git", "linked"] if target == "linked" else
+                                      [target.split("/")[0]]))
+    if target == "team":
+        (tmp_path / "team/.nicodeen").mkdir()
+        (tmp_path / "team/.nicodeen/team.json").write_text("{}")
+    command = ["plan-setup", "--file", "spec.md", "--target-dir", target, "--flight", "off"]
+    with unreadable(tmp_path / closed):
+        result = run_raw(*command, "--depth", "standard", cwd=tmp_path)
+        assert result.returncode == 1 and result.stdout, result.stderr
+        assert f"Permission denied: '{tmp_path / closed}" in json.loads(result.stdout)["error"], result.stdout
+        assert not (tmp_path / "sections").exists()
+        assert run_cmd(*command, "--depth", "standard", "--sealed-tests", "off", cwd=tmp_path)["success"] is True
+
+
+@BOUND_BY_PERMISSIONS
+def test_traceability_names_a_state_first_brief_it_cannot_look_up(tmp_path: Path) -> None:
+    """No other spec stands in for it."""
+    brief, moved = tmp_path / "spec.md", tmp_path / "closed/spec.md"
+    brief.write_text("# Trim labels\n\n- REQ-001: Trim labels.\n")
+    run_raw("plan-setup", "--file", "spec.md", "--state-first", cwd=tmp_path)  # Fails until its draft is filled in.
+    assert json.loads((tmp_path / "status.json").read_text())["mode"] == "state-first"
+    moved.parent.mkdir()
+    brief.rename(moved)
+    brief.symlink_to(moved)
+    with unreadable(moved.parent):
+        assert_names_the_cause(tmp_path, "traceability --planning-dir .", brief)
+
+
+def test_why_names_a_planning_path_that_loops(tmp_path: Path) -> None:
+    git_out(tmp_path, "init", "-q")
+    link_to_itself(tmp_path / "loop")
+    assert_names_the_cause(tmp_path, "why a.py:1 --planning-dir loop", tmp_path / "loop")
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("plan", ["closed/x", "closed/../x"])
+def test_why_still_answers_beside_a_plan_closed_to_this_user(tmp_path: Path, plan: str) -> None:
+    git_out(tmp_path, "init", "-q")
+    (tmp_path / "a.py").write_text("x = 1\n")
+    (tmp_path / "closed").mkdir()
+    with unreadable(tmp_path / "closed"):
+        answer = run_cmd("why", "a.py:1", "--planning-dir", plan, cwd=tmp_path)
+    saved = tmp_path / plan / "implementation/provenance.json"
+    assert answer["blame"]["status"] == "untracked"
+    assert answer["warnings"] == [f"Cannot read {saved}: [Errno 13] Permission denied: '{saved}'"]
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("command, path", [
+    ("extract-requirements --file closed.md", "closed.md"),
+    ("project-setup --file closed.md", "closed.md"),
+    ("plan-setup --file closed.md", "closed.md"),
+    ("preflight --phase plan --file closed.md", "closed.md"),
+    ("workflow-options --spec-file closed.md", "closed.md"),
+    ("help --planning-dir plan", "plan"),
+    ("help --planning-dir plan", "plan/sections"),
+    ("help --planning-dir recorded", "recorded/status.json"),
+    ("hooks install --host claude --target-dir . --planning-dir recorded", "recorded/status.json"),
+])
+def test_a_command_names_the_closed_path_it_reads(tmp_path: Path, command: str, path: str) -> None:
+    make_plan(tmp_path / "plan")
+    (tmp_path / "recorded").mkdir()
+    for record in ("closed.md", "recorded/status.json"):
+        (tmp_path / record).touch()
+    with unreadable(tmp_path / path):
+        assert_names_the_cause(tmp_path, command, tmp_path / path)
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("command, folder", [
+    ("status --path plan", "sections"),
+    ("status --path plan", "implementation"),
+    ("status --path plan", ".zagrosi-project"),
+    ("status --path plan", ".deep-project"),
+    ("resume --planning-dir plan", "sections"),
+    (f"implement-progress --planning-dir plan --section {SECTION} --stage red --command x --result y", "sections"),
+    ("plan-setup --file plan/spec.md --sealed-tests off", "implementation"),
+    ("plan-setup --file link.md --sealed-tests off", "implementation"),
+    ("project-setup --planning-dir . --file link.md", "implementation"),
+    ("preflight --phase implement --planning-dir . --sections-dir plan/sections", "implementation"),
+    ("lint-review-integration --planning-dir plan", "reviews"),
+    ("postflight --phase implement --planning-dir plan", "implementation/code_review"),
+    ("postflight --phase implement --planning-dir plan", "implementation/verification"),
+])
+def test_a_command_stops_at_a_closed_folder_of_records(tmp_path: Path, command: str, folder: str) -> None:
+    """From Python 3.14 on, lookups in it find nothing, so a command that went on could write as if none were saved."""
+    plan = make_plan(tmp_path / "plan")
+    (plan / folder).mkdir(parents=True, exist_ok=True)
+    (tmp_path / "link.md").symlink_to(plan / "spec.md")
+    assert_stops_at_a_closed_record(plan, folder, command.split())
+
+
+def assert_stops_at_a_closed_record(plan: Path, record: str, command: list[str]) -> None:
+    before = saved_files(plan)
+    with unreadable(plan / record):
+        result = run_raw(*command, cwd=plan.parent)
+    assert saved_files(plan) == before
+    assert json.loads(result.stdout) == {"success": False, "error_code": "planning-unreadable", "details": {},
+                                         "error": f"Cannot read {plan / record}: Permission denied."}
+
+
+def start_state_first_run(plan: Path) -> None:
+    plan.mkdir()
+    (plan / "spec.md").write_text("# Trim labels\n\n- REQ-001: Trim labels.\n")
+    run_raw("plan-setup", "--file", "spec.md", "--state-first", cwd=plan)  # Fails until its draft is filled in.
+
+
+def require_sealed_tests(plan: Path) -> None:
+    (make_plan(plan) / "zagrosi_plan_config.json").write_text('{"sealed_tests": {"policy": "required"}}')
+
+
+def dispute_its_section(plan: Path) -> None:
+    run_cmd("implement-progress", "--planning-dir", str(make_plan(plan)), "--section", SECTION, "--stage", "disputed",
+            "--reason", "REQ-001 contradicts the caller contract.", "--requirement", "REQ-001")
+
+
+# What a command does that takes the record for a missing one.
+UNSAFE = {
+    "writes a second plan": (start_state_first_run, "status.json", ["plan-setup", "--file", "plan/spec.md"]),
+    "skips required sealed tests": (require_sealed_tests, "zagrosi_plan_config.json",
+                                    ["implement-setup", "--sections-dir", "plan/sections", "--target-dir", "."]),
+    "completes a disputed section": (dispute_its_section, "implementation/nicodeen-progress.json", [
+        "implement-record-section", "--sections-dir", "plan/sections", "--target-dir", ".", "--section", SECTION,
+        "--review-status", "pass", "--verification-outcome", "passed", "--verification-source", "attestation",
+        "--verification", "pytest", *MANUAL_WAIVER, "--flight", "off"]),
+}
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("make, record, command", UNSAFE.values(), ids=UNSAFE)
+def test_a_command_stops_at_a_closed_record(
+        tmp_path: Path, make: Callable, record: str, command: list[str]) -> None:
+    """Another user's records are closed, such as those a container's root saved."""
+    make(tmp_path / "plan")
+    assert_stops_at_a_closed_record(tmp_path / "plan", record, command)
+
+
+@pytest.mark.parametrize("closed", [False, pytest.param(True, marks=BOUND_BY_PERMISSIONS)])
+@pytest.mark.parametrize("name", ["plan.md", "codex-plan.md"])
+def test_plan_setup_stops_at_a_plan_it_cannot_open(tmp_path: Path, name: str, closed: bool) -> None:
+    """Taken for missing or for a scratch file, it would get a second plan beside it."""
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    (plan / "spec.md").write_text("# Trim labels\n\n- REQ-001: Trim labels.\n")
+    (plan / name).touch() if closed else link_to_itself(plan / name)
+    with unreadable(*[plan / name] * closed):
+        result = run_raw("plan-setup", "--file", "plan/spec.md", cwd=tmp_path)
+    answer = json.loads(result.stdout)
+    assert answer["error_code"] == "planning-unreadable" and str(plan / name) in answer["error"], answer
+    assert {path.name for path in plan.iterdir()} == {"spec.md", name}
+
+
+def cut_short(path: Path) -> None:
+    path.write_text(path.read_text()[:-2])
+
+
+def empty(path: Path) -> None:
+    path.write_text("")  # As an editor leaves it when the disk is full.
+
+
+def save_as_utf_16(path: Path) -> None:
+    path.write_text(path.read_text(), encoding="utf-16")  # As `>` does in Windows PowerShell 5.1.
+
+
+def loop(path: Path) -> None:
+    path.unlink()
+    link_to_itself(path)
+
+
+def given_reasons(result) -> str:
+    answer = json.loads(result.stdout)
+    reasons = [answer["error"], *(finding["message"] for finding in answer.get("diagnostics", []))]
+    return " ".join(reasons).replace("\\\\", "\\")  # Python doubles backslashes in some errors.
+
+
+@pytest.mark.parametrize("damage, cause", [
+    (cut_short, "is not valid JSON"), (empty, "is not valid JSON"), (save_as_utf_16, "codec can't decode"), (loop, ""),
+])
+@pytest.mark.parametrize("make, record, command", UNSAFE.values(), ids=UNSAFE)
+def test_a_command_stops_at_a_damaged_record(
+        tmp_path: Path, make: Callable, record: str, command: list[str], damage: Callable, cause: str) -> None:
+    plan = tmp_path / "plan"
+    make(plan)
+    damage(plan / record)
+    before, result = saved_files(plan), run_raw(*command, cwd=tmp_path)
+    assert saved_files(plan) == before
+    assert result.returncode == 1 and result.stdout, result.stderr
+    assert str(plan / record) in given_reasons(result) and cause in given_reasons(result), result.stdout
+
+
+@pytest.mark.parametrize("command", [
+    "parallel-plan --planning-dir plan", "next-section --planning-dir plan",
+    "implement-setup --sections-dir plan/sections --target-dir . --flight off",
+])
+def test_a_command_offers_no_section_while_it_cannot_read_which_are_disputed(tmp_path: Path, command: str) -> None:
+    plan = tmp_path / "plan"
+    dispute_its_section(plan)
+    progress = plan / "implementation/nicodeen-progress.json"
+    cut_short(progress)
+    before, result = saved_files(plan), run_raw(*command.split(), cwd=tmp_path)
+    assert result.returncode == 1 and saved_files(plan) == before, result.stdout
+    assert f"{progress} is not valid JSON" in given_reasons(result), result.stdout
+
+
+@pytest.mark.parametrize("command", [
+    "plan-setup --file plan/spec.md", "implement-setup --sections-dir plan/sections --target-dir .", "status --path plan",
+    "preflight --phase plan --file plan/spec.md",
+])
+def test_a_command_refuses_plan_settings_that_hold_no_object(tmp_path: Path, command: str) -> None:
+    """They may have required checks, such as sealed tests."""
+    plan = make_plan(tmp_path / "plan")
+    if "preflight" in command:
+        shutil.rmtree(plan / "sections")  # Without a plan, it takes the depth from the settings.
+    (plan / "zagrosi_plan_config.json").write_text("[]")
+    before, result = saved_files(plan), run_raw(*command.split(), cwd=tmp_path)
+    assert result.returncode == 1 and saved_files(plan) == before, result.stdout
+    assert f"must be an object: '{plan / 'zagrosi_plan_config.json'}'" in given_reasons(result), result.stdout
+
+
+@pytest.mark.parametrize("content, cause", [("[]", "must be an object: {}"), ("{", "{} is not valid JSON")])
+def test_a_command_refuses_a_damaged_state_file(tmp_path: Path, content: str, cause: str) -> None:
+    state = make_plan(tmp_path / "plan") / "implementation/zagrosi_implement_state.json"
+    state.parent.mkdir()
+    state.write_text(content)
+    result = run_raw("score", "--planning-dir", "plan", cwd=tmp_path)
+    assert result.returncode == 1 and result.stdout, result.stderr
+    assert cause.format(state) in given_reasons(result), result.stdout
+
+
+@BOUND_BY_PERMISSIONS
+def test_a_closed_record_that_another_replaced_stops_nothing(tmp_path: Path) -> None:
+    """A plan begun under nicodeen's older name may keep its old settings beside those in use."""
+    plan = make_plan(tmp_path / "plan")
+    (plan / "zagrosi_plan_config.json").write_text('{"depth_mode": "lean"}')
+    (plan / "deep_plan_config.json").write_text("{}")
+    with unreadable(plan / "deep_plan_config.json"):
+        assert run_cmd("status", "--path", "plan", cwd=tmp_path)["success"] is True
+
+
+@BOUND_BY_PERMISSIONS
+def test_a_file_read_on_its_own_belongs_to_no_plan(tmp_path: Path) -> None:
+    """Whatever the folders beside it are called, and whoever may read them."""
+    (tmp_path / "artifact.bin").write_bytes(b"built")
+    (tmp_path / "spec.md").write_text("# Trim labels\n")
+    (tmp_path / "implementation").mkdir()
+    with unreadable(tmp_path / "implementation"):
+        result = run_raw("delivery", "artifact", "verify", "--receipt", "missing.json", "--file", "artifact.bin",
+                         cwd=tmp_path)
+        assert run_cmd("extract-requirements", "--file", "spec.md", cwd=tmp_path)["success"] is True
+    assert "missing.json" in json.loads(result.stdout)["error"], result.stdout
+
+
+@pytest.mark.parametrize("command, code", [
+    ("attest-build --planning-dir plan", "not-git"), ("integrity-scan --planning-dir plan", "integrity-no-git"),
+    ("certificate build statement.json", "not-git"), ("attest-verify --statement statement.json", "not-git"),
+])
+def test_a_command_keeps_its_own_code_for_a_target_that_loops(tmp_path: Path, command: str, code: str) -> None:
+    make_plan(tmp_path / "plan")
+    link_to_itself(tmp_path / "loop")
+    result = run_raw(*command.split(), "--target-dir", "loop", cwd=tmp_path)
+    answer = json.loads(result.stdout)
+    assert answer["error_code"] == code and str(tmp_path / "loop") in answer["error"].replace("\\\\", "\\"), result.stdout
+
+
+@pytest.mark.parametrize("make", [link_to_itself, pytest.param(Path.mkdir, marks=BOUND_BY_PERMISSIONS)],
+                         ids=["looping", "closed"])
+def test_a_unit_of_a_project_it_cannot_read_is_not_a_missing_one(tmp_path: Path, make: Callable) -> None:
+    unit = tmp_path / "01-core"
+    make(unit)
+    (tmp_path / "project-manifest.md").write_text("<!-- SPLIT_MANIFEST\n01-core\nEND_MANIFEST -->\n")
+    with unreadable(*([] if unit.is_symlink() else [unit])):
+        action = run_cmd("status", "--path", str(tmp_path))["next_action"]
+        for command in ("project-setup --brief Core", "project-create-dirs", "lint-project-manifest"):
+            assert_names_the_cause(tmp_path, f"{command} --planning-dir .", unit)
+    assert action.startswith("repair unit 01-core's records: ") and str(unit) in action.replace("\\\\", "\\")
+    assert {path.name for path in tmp_path.iterdir()} == {"01-core", "project-manifest.md"}  # No brief or session.
+
+
+def save_source(record: Path, source: str) -> None:
+    """Name `source` as the requirements a project or a plan was set up from; the folder holds a copy of its own."""
+    record.parent.mkdir(exist_ok=True)
+    record.write_text(json.dumps({"initial_file": source}))
+
+
+PROJECT_SOURCE = (write_compact_project_fixture, ".zagrosi-project/session.json")
+PLAN_SOURCE = (write_lean_plan_fixture, "zagrosi_plan_config.json")
+
+
+@pytest.mark.parametrize("folder", ["loop", pytest.param("closed", marks=BOUND_BY_PERMISSIONS)])
+@pytest.mark.parametrize("write, record, commands", [
+    (*PROJECT_SOURCE, ("status --path", "traceability --planning-dir", "lint-project-manifest --planning-dir")),
+    (*PLAN_SOURCE, ("status --path", "traceability --planning-dir")),
+], ids=["project", "plan"])
+def test_a_saved_source_it_cannot_look_up_reads_as_a_missing_one(
+        tmp_path: Path, write: Callable, record: str, commands: tuple, folder: str) -> None:
+    """Another user, such as a container's root, may have saved the path."""
+    saved = write(tmp_path / "saved")
+    (tmp_path / "closed").mkdir()
+    link_to_itself(tmp_path / "loop")
+    answers = []
+    for name in ("missing", folder):
+        save_source(saved / record, str(tmp_path / name / "requirements.md"))
+        with unreadable(tmp_path / "closed"):
+            answers.append([run_raw(*command.split(), str(saved)).stdout for command in commands])
+    assert answers[0] == answers[1] and "REQ-001" in "".join(answers[0]), answers[1]
+
+
+@UNKNOWN_HOME
+@pytest.mark.parametrize("write, record, command", [
+    (*PROJECT_SOURCE, "status --path"),
+    (*PLAN_SOURCE, "traceability --planning-dir"),
+    (partial(make_plan, depth="standard"), PLAN_SOURCE[1], "status --path"),
+], ids=["project", "plan", "standard plan"])
+def test_a_command_names_a_saved_source_in_an_unknown_users_home(
+        tmp_path: Path, write: Callable, record: str, command: str) -> None:
+    saved, source = write(tmp_path / "saved"), "~no-such-user/requirements.md"
+    save_source(saved / record, source)
+    result = run_raw(*command.split(), str(saved))
+    assert result.returncode == 1 and result.stdout, result.stderr
+    assert json.loads(result.stdout)["error"] == f"No home folder is known for {source}."
+
+
+@BOUND_BY_PERMISSIONS
+def test_project_setup_reuses_a_readable_source_beside_one_it_cannot_look_up(tmp_path: Path) -> None:
+    save_source(tmp_path / ".zagrosi-project/session.json", str(tmp_path / "closed/requirements.md"))
+    save_source(tmp_path / ".deep-project/session.json", str(tmp_path / "requirements.md"))
+    (tmp_path / "requirements.md").write_text("# Labels\n")
+    (tmp_path / "closed").mkdir()
+    with unreadable(tmp_path / "closed"):
+        answer = run_cmd("project-setup", "--brief", "Trim labels", cwd=tmp_path)
+    assert answer["initial_file"] == str(tmp_path / "requirements.md")
+
+
+@BOUND_BY_PERMISSIONS
+def test_project_setup_names_the_source_its_only_session_names_but_cannot_look_up(tmp_path: Path) -> None:
+    """Taken for a missing one, it would set up from a new brief each run, beside the one the session names."""
+    source = tmp_path / "closed/requirements.md"
+    save_source(tmp_path / ".zagrosi-project/session.json", str(source))
+    source.parent.mkdir()
+    source.write_text("# Labels\n")
+    with unreadable(source.parent):
+        assert_names_the_cause(tmp_path, "project-setup --brief Trim", source)
+    assert sorted(path.name for path in tmp_path.iterdir()) == [".zagrosi-project", "closed"]
+
+
+def test_a_project_session_names_its_source_from_the_project(tmp_path: Path) -> None:
+    for folder in (tmp_path, tmp_path / "project"):
+        folder.mkdir(exist_ok=True)
+        (folder / "requirements.md").write_text(f"# {folder.name}\n")
+    save_source(tmp_path / "project/.deep-project/session.json", "requirements.md")
+    answer = run_cmd("project-setup", "--planning-dir", "project", "--brief", "Trim labels", cwd=tmp_path)
+    assert answer["initial_file"] == str(tmp_path / "project/requirements.md")
+
+
+def test_status_reads_a_project_beside_a_legacy_session_that_loops(tmp_path: Path) -> None:
+    project = write_compact_project_fixture(tmp_path / "project")
+    save_source(project / ".zagrosi-project/session.json", "requirements.md")
+    (project / ".deep-project").mkdir()
+    link_to_itself(project / ".deep-project/session.json")
+    assert run_cmd("status", "--path", str(project))["success"] is True
+
+
+def test_project_setup_names_the_cause_its_session_cannot_be_read(tmp_path: Path) -> None:
+    session = tmp_path / ".zagrosi-project/session.json"
+    session.parent.mkdir()
+    link_to_itself(session)
+    (tmp_path / "requirements.md").write_text("# Trim labels\n")
+    assert_names_the_cause(tmp_path, "project-setup --file requirements.md", session)
+
+
+def test_the_folder_of_prepared_plans_holds_no_run(tmp_path: Path) -> None:
+    git_out(tmp_path, "init", "-q")
+    (tmp_path / ".git/forge-plans").mkdir()
+    result = run_raw("status", "--path", str(tmp_path / ".git/forge-plans"))
+    assert result.returncode == 1 and json.loads(result.stdout)["error_code"] == "no-forge-run", result.stdout
+
+
+def test_an_error_no_path_caused_keeps_its_traceback(monkeypatch: pytest.MonkeyPatch) -> None:
+    forge = load_zagrosi_module()
+
+    def broken(_: argparse.Namespace) -> int:
+        raise RuntimeError("a bug in the helper")
+
+    monkeypatch.setattr(forge.status, "status", broken)
+    with pytest.raises(RuntimeError, match="a bug in the helper"):
+        forge.entrypoint.main(["status", "--path", "."])
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("records", [".zagrosi-project", "implementation"])
+def test_project_setup_saves_no_brief_beside_records_it_cannot_read(tmp_path: Path, records: str) -> None:
+    closed = tmp_path / records
+    closed.mkdir()
+    with unreadable(closed):
+        result = run_raw("project-setup", "--brief", "Trim labels", cwd=tmp_path)
+    answer = json.loads(result.stdout)
+    assert answer["error_code"] == "planning-unreadable" and f"{closed}: Permission denied" in answer["error"], answer
+    assert list(tmp_path.iterdir()) == [closed]
+
+
+@BOUND_BY_PERMISSIONS
+def test_help_lists_the_plans_beside_folders_it_cannot_read(tmp_path: Path) -> None:
+    own, plan, root = tmp_path / "sections", tmp_path / "planning/closed", tmp_path / "plans"
+    for folder in (own, plan, root):
+        folder.mkdir(parents=True)
+    # Help lists a plan by the records it can read.
+    saved, direct = save_run(tmp_path / "planning/readable"), tmp_path / "planning/readable-direct"
+    (saved / "status.json").touch()
+    (direct / "sections").mkdir(parents=True)
+    (direct / "status.json").write_text('{"mode": "direct"}')
+    (tmp_path / "planning/linked").symlink_to(root / "elsewhere")
+    with unreadable(own, plan, root, saved / "status.json", direct / "sections"):
+        answer = run_cmd("help", "--target-dir", str(tmp_path))
+    assert [found["planning_dir"] for found in answer["plans"]] == [str(saved), str(direct)]
+    assert answer["warnings"] == [f"[Errno 13] Permission denied: '{path}'"
+                                  for path in (own / "index.md", plan / "status.json", root / "status.json", root)]
+
+
+@pytest.mark.parametrize("damage", [empty, save_as_utf_16])
+def test_help_lists_the_plans_beside_a_damaged_one(tmp_path: Path, damage: Callable) -> None:
+    status = tmp_path / "planning/damaged/status.json"
+    status.parent.mkdir(parents=True)
+    saved = save_run(tmp_path / "planning/readable")
+    status.write_text('{"mode": "direct"}')
+    damage(status)
+    answer = run_cmd("help", "--target-dir", str(tmp_path))
+    assert [found["planning_dir"] for found in answer["plans"]] == [str(saved)]
+    assert len(answer["warnings"]) == 1 and str(status) in answer["warnings"][0], answer
+    result = run_raw("help", "--target-dir", str(tmp_path), "--planning-dir", str(status.parent))
+    assert result.returncode == 1 and json.loads(result.stdout)["error"] == answer["warnings"][0], result.stdout
+
+
+@BOUND_BY_PERMISSIONS
+def test_help_lists_a_plan_whose_folder_cannot_be_listed(tmp_path: Path) -> None:
+    plan = save_run(tmp_path / "planning")
+    with unreadable(plan, mode=0o300):  # Its records open by name.
+        answer = run_cmd("help", "--target-dir", str(tmp_path))
+    assert [found["planning_dir"] for found in answer["plans"]] == [str(plan)]
+    assert answer["warnings"] == [f"[Errno 13] Permission denied: '{plan}'"]
+
+
+@BOUND_BY_PERMISSIONS
+def test_help_names_a_plan_it_can_list_but_not_look_up(tmp_path: Path) -> None:
+    root, plan = tmp_path / "plans", tmp_path / "plans/labels"
+    plan.mkdir(parents=True)
+    with unreadable(root, mode=0o600):
+        answer = run_cmd("help", "--target-dir", str(tmp_path))
+    assert answer["warnings"] == [f"[Errno 13] Permission denied: '{path}'" for path in (root / "status.json", plan)]
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("target, record", [("repo", ".nicodeen/team.json"), ("repo", ".git/forge-team/state.json"),
+                                            ("worktree", ".git/forge-team/state.json")])
+def test_team_status_does_not_take_a_closed_folder_for_no_team(tmp_path: Path, target: str, record: str) -> None:
+    git_out(tmp_path, "init", "-q", "repo")
+    closed = tmp_path / "repo" / record
+    closed.parent.mkdir()
+    (tmp_path / "worktree").mkdir()
+    (tmp_path / "worktree/.git").write_text("gitdir: ../repo/.git\n")
+    with unreadable(closed.parent):
+        result = run_raw("team", "status", "--target-dir", target, cwd=tmp_path)
+    payload = json.loads(result.stdout)
+    assert result.returncode == 1 and payload["status"] == "unavailable"
+    assert payload["error"] == f"[Errno 13] Permission denied: '{closed}'"
+
+
+@pytest.mark.parametrize("target", ["loop", pytest.param("closed/x", marks=BOUND_BY_PERMISSIONS)])
+def test_status_reads_a_plan_whose_saved_target_it_cannot_look_up(tmp_path: Path, target: str) -> None:
+    plan = make_plan(tmp_path / "plan")
+    (plan / "implementation").mkdir()
+    (plan / "implementation/zagrosi_implement_config.json").write_text(json.dumps({"target_dir": str(tmp_path / target)}))
+    (tmp_path / "closed").mkdir()
+    link_to_itself(tmp_path / "loop")
+    (tmp_path / "elsewhere").mkdir()
+    with unreadable(tmp_path / "closed"):
+        assert run_cmd("status", "--path", str(plan))["section_progress"]["state"] == "complete"
+        run_cmd("debug-record", "--planning-dir", str(plan), "--target-dir", str(tmp_path / "elsewhere"), "--symptom",
+                "Totals are 0", "--allowance-seconds", "60", "--", sys.executable, "-c", "raise SystemExit(3)")
+    account = json.loads((plan / "implementation/verification/allowance.json").read_text())
+    assert account["target_dir"] == str(tmp_path / target)  # The plan's own, not where this capture ran.
+
+
+@pytest.mark.parametrize("name", ["loop.md", "codex-evidence.md", pytest.param("closed/x.md", marks=BOUND_BY_PERMISSIONS)])
+def test_status_reads_a_run_whose_linked_contract_it_cannot_look_up(tmp_path: Path, name: str) -> None:
+    plan = new_repository(tmp_path / "repo") / PLAN
+    section, linked = plan / "sections" / f"{SECTION}.md", plan / name
+    (plan / "closed").mkdir()
+    linked.write_text("Labels stay short.\n")
+    section.write_text(f"{section.read_text()}\nKeep [the limits](../{name}).\n")
+    record_section(load_zagrosi_module(), tmp_path / "repo")
+    if linked.parent == plan:
+        linked.unlink()
+        link_to_itself(linked)
+    with unreadable(plan / "closed"):
+        status = run_cmd("status", "--path", str(plan))
+        action, cause = status["next_action"], cause_of(linked)
+        assert_names_the_cause(tmp_path, f"implementation-packet --planning-dir repo/{PLAN} --section {SECTION}", linked)
+    # Saved progress needs no repair: restoring the file it cannot read settles the section.
+    assert status["success"] is True and action.startswith("restore an unreadable record. "), action
+    assert cause in action and str(linked) in action.replace("\\\\", "\\"), action
+
+
+@UNKNOWN_HOME
+@pytest.mark.parametrize("command", [
+    "status --path",
+    "help --planning-dir",
+    "team status --target-dir",
+    "hooks install --host claude --target-dir . --planning-dir",
+    "rules check --planning-dir plan --stage plan --verdicts",
+])
+def test_a_command_names_a_path_in_an_unknown_users_home(tmp_path: Path, command: str) -> None:
+    (tmp_path / "plan").mkdir()
+    path = "~no-such-user/plan"
+    result = run_raw(*command.split(), path, cwd=tmp_path)
+    assert result.returncode == 1 and result.stdout, result.stderr
+    assert json.loads(result.stdout)["error"] == f"No home folder is known for {path}."
+
+
+@UNKNOWN_HOME
+@pytest.mark.parametrize("variable, command", [
+    ("CODEX_HOME", "install-codex --dry-run"), ("CODEX_HOME", "update-check"),
+    ("CLAUDE_CONFIG_DIR", "hooks self-test --host claude"), ("CLAUDE_CODE_PLUGIN_CACHE_DIR", "update-check"),
+])
+def test_a_command_names_a_host_folder_in_an_unknown_users_home(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str, command: str) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv(variable, "~no-such-user/host")
+    result = run_raw(*command.split())
+    assert result.returncode == 1 and result.stdout, result.stderr
+    assert json.loads(result.stdout)["error"] == "No home folder is known for ~no-such-user/host."
+
+
+@pytest.mark.parametrize("state_first", [False, True])
+def test_a_plan_kept_in_a_folder_named_implementation_is_its_own(tmp_path: Path, state_first: bool) -> None:
+    """A plan keeps its implementation records in a folder of that name."""
+    plan = tmp_path / "plans/implementation"
+    plan.mkdir(parents=True)
+    (plan / "spec.md").write_text("# Trim labels\n\n- REQ-001: Trim labels.\n")
+    run_raw("plan-setup", "--file", "spec.md", *["--state-first"] * state_first, cwd=plan)
+    for command in ("status --path", "resume --planning-dir"):
+        assert Path(run_cmd(*command.split(), str(plan), cwd=tmp_path)["planning_dir"]) == plan
 
 
 @pytest.mark.parametrize("record", [".zagrosi-project/session.json", "zagrosi_plan_config.json", "sections/index.md",

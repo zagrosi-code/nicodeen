@@ -4,6 +4,7 @@ from __future__ import annotations
 import builtins
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -11,6 +12,7 @@ import pytest
 
 from forge_test_helpers import MANUAL_WAIVER, ROOT, declare_test_command, seed_red, simulate_detached_host
 from test_compact_plan import SECTION, forge, invoke, make_plan
+from test_project_commands import BOUND_BY_PERMISSIONS, assert_names_the_cause, link_to_itself, unreadable
 
 
 def workspace(tmp_path, depth="lean", mode="required"):
@@ -180,6 +182,30 @@ def test_resume_cannot_reanchor_original_source_after_edits(forge, tmp_path, cap
     code, payload = verify(forge, capsys, planning, target, "baseline")
     assert code == 1, payload
     assert path.read_bytes() == before
+
+
+def test_next_section_names_a_target_that_became_a_loop(forge, tmp_path, capsys):
+    planning, target = workspace(tmp_path)
+    assert setup(forge, capsys, planning, target)[0] == 0
+    write_checks(target)
+    assert verify(forge, capsys, planning, target, "baseline")[0] == 0
+    shutil.rmtree(target)
+    link_to_itself(target)
+    assert_names_the_cause(tmp_path, "next-section --planning-dir planning", target)
+
+
+@pytest.mark.parametrize("closed", [False, pytest.param(True, marks=BOUND_BY_PERMISSIONS)])
+def test_setup_records_no_origin_while_it_cannot_tell_whether_the_section_has_one(forge, tmp_path, capsys, closed):
+    planning, target = workspace(tmp_path)
+    assert setup(forge, capsys, planning, target)[0] == 0
+    pair = forge.compatibility.receipt_path(planning, SECTION)
+    pair.unlink()
+    history = pair.parent / "history" / SECTION  # Receipts in it show that the section has run.
+    history.mkdir(parents=True) if closed else link_to_itself(pair)
+    with unreadable(*[history.parent] * closed):
+        assert_names_the_cause(tmp_path, "implement-setup --sections-dir planning/sections --target-dir target "
+                                         "--flight off", history if closed else pair)
+    assert not pair.is_file()
 
 
 def test_setup_does_not_activate_a_blocked_successor(forge, tmp_path, capsys):

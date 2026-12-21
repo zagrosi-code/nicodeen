@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from forge_test_helpers import ROOT, git_out, load_zagrosi_module, run_raw
-from test_project_commands import link_to_itself
+from test_project_commands import BOUND_BY_PERMISSIONS, link_to_itself, unreadable
 
 
 def test_windows_snapshot_paths_on_every_python_version(monkeypatch):
@@ -86,6 +86,15 @@ def test_impact_never_reads_a_file_of_the_same_name_in_the_working_directory(pro
     link_to_itself(tmp_path / "labels.py")
     result = run_raw("impact", "--target-dir", str(project), "--file", "labels.py", "--symbol", "normalize", cwd=tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@BOUND_BY_PERMISSIONS
+def test_impact_says_when_team_records_cannot_be_read(project):
+    (project / ".nicodeen").mkdir()
+    with unreadable(project / ".nicodeen"):
+        result = run_raw("impact", "--target-dir", str(project), "--file", "labels.py", "--symbol", "normalize")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Team reservations are unavailable. Confirm ownership before editing." in json.loads(result.stdout)["gaps"]
 
 
 def test_removed_reexports_and_non_code_changes_are_reviewable(project):

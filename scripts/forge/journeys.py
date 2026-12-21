@@ -208,7 +208,7 @@ def record_error(planning: Path, section: str, text: str, evidence: dict | None)
 def status(args):
     planning = storage.resolve_path(args.planning_dir)
     try:
-        target = mutable_inputs.target_directory(planning, args.target_dir)
+        target = storage.looked_up(mutable_inputs.target_directory(planning, args.target_dir))
         rows = observed(planning, target, args.section, for_section(planning, args.section))
         return output.print_json({"success": True, "section": args.section, "journeys": rows})
     except (ValueError, OSError) as exc:

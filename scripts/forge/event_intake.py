@@ -176,6 +176,6 @@ def _reproduce(args, root: Path, head: str) -> dict:
 
 
 def run(args) -> dict:
-    root = provenance.repo_root(Path(args.target_dir).resolve(strict=True))
+    root = provenance.repo_root(storage.existing_path(args.target_dir))
     head = _head(root)
     return _intake(args, head) if args.action == "intake" else _reproduce(args, root, head)

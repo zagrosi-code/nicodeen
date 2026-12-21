@@ -200,17 +200,20 @@ def parse(text: str) -> tuple[list[Parsed], bool, int]:
 def _inside(root: Path, text: str) -> Path | None:
     """`text` as a path under `root`, links resolved; None when it leaves `root`."""
     path = Path(os.path.normpath(root / text))
-    return path if path.is_relative_to(root) and path.resolve().is_relative_to(root) else None
+    return path if path.is_relative_to(root) and storage.real_path(path).is_relative_to(root) else None
 
 
 def _text_lines(path: Path) -> list[str] | str:
-    """The file's lines as editors number them, or the reason it cannot be read as text."""
+    """The file's lines as editors number them, or the reason it cannot be read as text. One closed to this user is
+    not missing: its finding may be true, so the error ends the check."""
     try:
-        if not path.is_file():
+        if not storage.looked_up(path).is_file():
             return "missing-file"
         if path.stat().st_size > MAX_BYTES:
             return "not-text"
         data = path.read_bytes()
+    except PermissionError:
+        raise
     except OSError:
         return "missing-file"
     if b"\0" in data:
@@ -240,11 +243,14 @@ def _found_at(lines: list[str], quote: str, start: int) -> int | None:
 
 
 def _saved_run(path: Path):
-    """The JSON saved at `path`, or None when it is no regular file of JSON within the size cap."""
+    """The JSON saved at `path`, or None when it is no regular file of JSON within the size cap. One closed to this user
+    ends the check, as a cited source does."""
     try:
-        if not path.is_file() or path.stat().st_size > MAX_BYTES:
+        if not storage.looked_up(path).is_file() or path.stat().st_size > MAX_BYTES:
             return None
         return json.loads(path.read_bytes())
+    except PermissionError:
+        raise
     except (OSError, ValueError, RecursionError):  # Python 3.11 to 3.13 raise RecursionError for JSON nested too deep
         return None
 
@@ -254,7 +260,7 @@ def _captured_run(planning: Path, target: Path, text: str) -> bool:
     verdict yet, so its receipt refuses the check rather than making the finding unsupported; one that stopped before
     it finished counts as no run."""
     folder = planning / "implementation" / "verification"
-    path = Path(os.path.normpath(target / text)).resolve()
+    path = storage.real_path(os.path.normpath(target / text))
     if not path.is_relative_to(folder) or path.suffix != ".json":
         return False
     run = _saved_run(path)
@@ -414,7 +420,7 @@ def load_record(path: Path) -> dict:
 def _paths(args) -> tuple[Path, Path, Path, Path]:
     """Planning folder, target, report and its record; the report must sit in the review folder receipts ignore."""
     planning = storage.resolve_path(args.planning_dir)
-    target = mutable_inputs.target_directory(planning, getattr(args, "target_dir", None))
+    target = storage.looked_up(mutable_inputs.target_directory(planning, getattr(args, "target_dir", None)))
     report = storage.resolve_path(args.report)
     folder = planning.joinpath(*RECORDS)
     if not report.is_relative_to(folder) or report == folder:

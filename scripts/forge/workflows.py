@@ -78,8 +78,7 @@ def deep_project_setup(args: argparse.Namespace) -> int:
         warnings.append(f"Session was created from {state.get('initial_source')}, now using {project_input.input_mode}")
 
     manifest_path = planning_dir / "project-manifest.md"
-    split_dirs = [p for p in planning_dir.iterdir() if p.is_dir() and _policy.SPLIT_RE.match(p.name)]
-    specs = [p for p in split_dirs if (p / "spec.md").exists() and _storage.read_text(p / "spec.md").strip()]
+    split_dirs, specs = _projects.split_specs(planning_dir)
 
     if split_dirs and len(specs) == len(split_dirs):
         resume_step = 7
@@ -109,8 +108,8 @@ def deep_project_setup(args: argparse.Namespace) -> int:
         "depth_mode": state.get("depth_mode", args.depth),
         "resume_step": resume_step,
         "resume_label": resume_label,
-        "split_directories": [str(p) for p in sorted(split_dirs)],
-        "specs_complete": [str(p / "spec.md") for p in sorted(specs)],
+        "split_directories": [str(p) for p in split_dirs],
+        "specs_complete": [str(p / "spec.md") for p in specs],
         "warnings": warnings,
     }
     if _gates.effective_flight_mode(args) != "off":
@@ -127,7 +126,7 @@ def deep_project_create_dirs(args: argparse.Namespace) -> int:
     except ValueError as exc:
         return _output.print_json({"success": False, "error": str(exc)}, 1)
     manifest_path = planning_dir / "project-manifest.md"
-    if not manifest_path.exists():
+    if not _storage.has_record(manifest_path):
         return _output.print_json({"success": False, "error": f"Missing manifest: {manifest_path}"}, 1)
 
     splits, errors = _markdown.parse_numbered_manifest(_storage.read_text(manifest_path), "SPLIT_MANIFEST", _policy.SPLIT_RE)
@@ -139,13 +138,13 @@ def deep_project_create_dirs(args: argparse.Namespace) -> int:
     missing_specs: list[str] = []
     for split in splits:
         directory = planning_dir / split
-        if directory.exists():
+        if _storage.looked_up(directory).exists():
             existing.append(str(directory))
         else:
             directory.mkdir(parents=True)
             created.append(str(directory))
         spec_path = directory / "spec.md"
-        if not spec_path.exists() or not _storage.read_text(spec_path).strip():
+        if not _storage.looked_up(spec_path).exists() or not _storage.read_text(spec_path).strip():
             missing_specs.append(str(spec_path))
 
     payload = {
@@ -163,7 +162,7 @@ def deep_project_create_dirs(args: argparse.Namespace) -> int:
 
 
 def deep_plan_setup(args: argparse.Namespace) -> int:
-    from .planning_contract import create_plan_scaffold
+    from .planning_contract import create_plan_scaffold, plan_written
 
     spec_file = _storage.resolve_path(args.file)
     ok, error = _projects.ensure_markdown_file(spec_file, "spec file")
@@ -186,7 +185,7 @@ def deep_plan_setup(args: argparse.Namespace) -> int:
         config_path = legacy_config_path
     mode = "resume" if config_path.exists() else "new"
     if config_path.exists():
-        config = _storage.load_json(config_path)
+        config = _artifacts.planning_config(planning_dir)
     else:
         config = {
             "initial_file": str(spec_file),
@@ -200,27 +199,29 @@ def deep_plan_setup(args: argparse.Namespace) -> int:
         # Written only with a new plan: receipts digest this config, so a resumed setup never rewrites it.
         if getattr(args, "model", None):
             config["model"] = args.model
-    scaffold = create_plan_scaffold(spec_file, config.get("depth_mode", args.depth),
-                                    detached=getattr(args, "for_detached", False))
     from . import sealed
 
-    choice = getattr(args, "sealed_tests", None)
+    detached, choice = getattr(args, "for_detached", False), getattr(args, "sealed_tests", None)
+    # The target or its Git data may be unreadable, so look before writing a draft: a retry would take it for a plan.
+    target = _storage.resolve_path(args.target_dir or os.getcwd())
+    drafting = not (detached or plan_written(planning_dir))
+    policy = None
+    if mode == "new" and (drafting or choice in {"on", "off"}):  # Detached and written plans take explicit choices only.
+        policy = sealed.default_policy(choice or "auto", config["depth_mode"], target)
+    scaffold = create_plan_scaffold(spec_file, config.get("depth_mode", args.depth), detached=detached)
     warnings: list[str] = []
     if mode == "new":
         if scaffold["created"]:
             config["compatibility_policy"] = "declared"
-        if scaffold["created"] or choice in {"on", "off"}:  # Detached and written plans take explicit choices only.
-            target = _storage.resolve_path(args.target_dir or os.getcwd())
-            if policy := sealed.default_policy(choice or "auto", config["depth_mode"], target):
-                config["sealed_tests"] = {"policy": policy}
+        if policy:
+            config["sealed_tests"] = {"policy": policy}
         _storage.write_json(config_path, config)
     elif choice in {"on", "off"}:
         warnings.extend(sealed.change_policy(config_path, config, choice, planning_dir))
     artifacts = _artifacts.plan_artifact_state(planning_dir)
     files = {name: artifacts[name] for name in ("research", "interview", "spec", "plan", "integration_notes")}
     files["plan_tdd"] = artifacts["tdd"]
-    reviews_dir = planning_dir / "reviews"
-    reviews = sorted(str(p) for p in reviews_dir.glob("*.md")) if reviews_dir.exists() else []
+    reviews = [str(path) for path in _storage.entries(planning_dir / "reviews", "*.md")]
     section_progress = _sections.check_section_progress(planning_dir)
 
     if scaffold["unfinished"]:
@@ -266,8 +267,7 @@ def deep_plan_setup(args: argparse.Namespace) -> int:
         payload["preflight"] = _flights.plan_preflight_report(spec_file, args)
         payload["success"] = bool(payload["preflight"]["success"])
     payload["commands"] = _actions.plan_commands(
-        planning_dir, config.get("depth_mode", args.depth), _storage.resolve_path(args.target_dir or os.getcwd()),
-        detached=getattr(args, "for_detached", False),
+        planning_dir, config.get("depth_mode", args.depth), target, detached=detached,
     )
     payload["artifacts_created"] = mode == "new" or bool(scaffold["created"])
     return _output.print_json(payload, 0 if payload["success"] else 1)
@@ -311,13 +311,14 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
 
     sections_dir = _storage.resolve_path(args.sections_dir)
     planning_dir = sections_dir.parent
-    target_dir = mutable_inputs.target_directory(planning_dir, args.target_dir)
+    target_dir = _storage.looked_up(mutable_inputs.target_directory(planning_dir, args.target_dir))
     if not sections_dir.exists() or not sections_dir.is_dir():
         return _output.print_json({"success": False, "error": f"Sections directory not found: {sections_dir}"}, 1)
     if not target_dir.exists() or not target_dir.is_dir():
         return _output.print_json({"success": False, "error": f"Target directory not found: {target_dir}"}, 1)
 
     state = _state.load_implementation_state(planning_dir)
+    compatibility.progress_events(planning_dir)  # Unreadable progress fails here: it may name disputed sections.
     progress = _sections.check_section_progress(planning_dir)
     if progress["state"] in {"invalid_index", "no_index"}:
         return _output.print_json({"success": False, "section_progress": progress}, 1)
@@ -460,7 +461,7 @@ def _mutable_record_section(args: argparse.Namespace) -> int | Callable[[], int]
     sections_dir = _storage.resolve_path(args.sections_dir)
     planning_dir = sections_dir.parent
     state = _state.load_implementation_state(planning_dir)
-    target_dir = mutable_inputs.target_directory(planning_dir, getattr(args, "target_dir", None))
+    target_dir = _storage.looked_up(mutable_inputs.target_directory(planning_dir, getattr(args, "target_dir", None)))
     admission = _flights.plan_admission_report(planning_dir, depth=args.depth, profile=args.profile, target_dir=target_dir)
     if not admission["success"]:
         return _output.print_json({**admission, "error": f"Planning admission failed; finish {_policy.skill_ref('plan')} before recording implementation."}, 1)
@@ -504,6 +505,7 @@ def _mutable_record_section(args: argparse.Namespace) -> int | Callable[[], int]
             },
             1,
         )
+    compatibility.progress_events(planning_dir)  # Unreadable progress fails here: it may name this section disputed.
     if error := _state.reopen_error(planning_dir, args.section):
         return _output.print_json({"success": False, "error_code": "section-unproven", "error": error, "section": args.section}, 1)
     depth = _artifacts.planning_depth(planning_dir)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from html.parser import HTMLParser
 import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -17,6 +18,7 @@ from attestation_support import (PLAN, SECOND, STATEMENT, WAIVER, add_section, a
                                  finished_repository, forge, git, new_repository, record_section, run)
 from forge_test_helpers import ROOT
 from test_compact_plan import SECTION
+from test_project_commands import BOUND_BY_PERMISSIONS, link_to_itself, unreadable
 from test_verification_symlinks import symlink
 
 OPENING = b'<script type="application/json" id="forge-statement">'
@@ -259,6 +261,8 @@ def rewritten(repo: Path, change) -> None:
     ("other-release", "unverified-statement", "attest-build"),
     ("renamed-plan", "invalid-evidence-path", "letters, digits"), ("missing", "invalid-statement", "attest-build"),
     ("uncommitted", "uncommitted-statement", "Commit"), ("inside-checkout", "invalid-output", "outside the checkout"),
+    ("linked-from-checkout", "invalid-output", "outside the checkout"),
+    ("respelled-checkout", "invalid-output", "outside the checkout"), ("below-a-loop", "invalid-output", "Cannot write"),
     ("over-statement", "invalid-output", "outside the checkout"), ("too-large", "certificate-too-large", "shorten"),
     ("not-git", "not-git", ""),
 ])
@@ -279,6 +283,20 @@ def test_build_refuses_with_code(runtime, attested, copy, tmp_path, monkeypatch,
         git(copy, "commit", "-q", "-m", case)
     elif case == "inside-checkout":
         args = ("--output", str(copy / "docs/certificate.html"))
+    elif case == "linked-from-checkout":  # The page would replace the link itself.
+        link_to_itself(tmp_path / "loop")
+        (copy / "linked.html").symlink_to(tmp_path / "loop")
+        (copy / ".git/info").mkdir(exist_ok=True)
+        (copy / ".git/info/exclude").write_text("linked.html\n", encoding="utf-8")
+        args = ("--output", str(copy / "linked.html"))
+    elif case == "respelled-checkout":
+        respelled = copy.with_name(copy.name.upper())
+        if not respelled.exists():
+            pytest.skip("Letter case tells folders apart here.")
+        args = ("--output", str(respelled / "docs/certificate.html"))
+    elif case == "below-a-loop":
+        link_to_itself(tmp_path / "loop")
+        args = ("--output", str(tmp_path / "loop/certificate.html"))
     elif case == "over-statement":
         args = ("--output", str(copy / STATEMENT))
     elif case == "too-large":
@@ -293,6 +311,30 @@ def test_build_refuses_with_code(runtime, attested, copy, tmp_path, monkeypatch,
     if case in ("tree-mismatch", "other-release"):
         prefix = "tree-mismatch: " if case == "tree-mismatch" else "recollect-skipped: "
         assert any(error.startswith(prefix) for error in result["errors"]), result
+
+
+def test_build_replaces_a_link_at_its_output_not_the_file_it_leads_to(runtime, copy, tmp_path):
+    """Also for an output named through a folder above what another link leads to."""
+    kept, folder = tmp_path / "kept.html", tmp_path / "elsewhere"
+    kept.write_text("Kept.\n", encoding="utf-8")
+    (folder / "deep").mkdir(parents=True)
+    symlink(tmp_path / "link", folder / "deep")
+    symlink(folder / "sent.html", kept, directory=False)
+    status, result = build(runtime, copy, "--output", f"{tmp_path / 'link'}/../sent.html")
+    output = (tmp_path if os.name == "nt" else folder) / "sent.html"  # Windows takes `..` out of a path by its text.
+    assert status == 0 and not output.is_symlink() and output.read_bytes().startswith(b"<!DOCTYPE html>"), result
+    assert kept.read_text(encoding="utf-8") == "Kept.\n"
+
+
+@BOUND_BY_PERMISSIONS
+def test_build_names_the_output_it_cannot_write(runtime, copy, tmp_path):
+    """Not the temporary file it is saved through."""
+    output = tmp_path / "closed/certificate.html"
+    output.parent.mkdir()
+    with unreadable(output.parent):
+        status, result = build(runtime, copy, "--output", str(output))
+    assert status == 1 and result["error_code"] == "invalid-output", result
+    assert f"Permission denied: '{output}'" in result["error"], result
 
 
 def hostile(data: dict) -> dict:

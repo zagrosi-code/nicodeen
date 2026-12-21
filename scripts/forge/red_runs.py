@@ -6,6 +6,7 @@ Records with neither `red_run` nor `red_waiver` predate this gate and stay compl
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
 from pathlib import Path
 import re
 import shlex
@@ -82,25 +83,32 @@ def precedes(red_end: datetime, green_start: datetime, exact: bool) -> bool:
     return (red_end if exact else red_end.replace(microsecond=0)) <= green_start
 
 
-def _load(planning_dir: Path, path: Path) -> dict | None:
-    """A receipt object, or None when missing or unreadable: those prove nothing.
+def _load(planning_dir: Path, path: Path, *, archived: bool = False) -> dict | None:
+    """A receipt object, or None when missing. One that cannot be read raises its error: it may be the red run that
+    refuses a green. An archived one is named for the hash of the bytes a rerun found, so one that still hashes to its
+    name yet holds no receipt was damaged before that rerun: no red run is lost, and no repair could restore it.
 
     Links anywhere below the planning folder raise ValueError, as the receipt writers refuse them."""
     if not _check_managed_path(planning_dir, path):
         return None
     try:
         data = storage.load_json(path)
-    except (OSError, ValueError, RecursionError):
-        return None
-    return data if isinstance(data, dict) else None
+        if not isinstance(data, dict):
+            raise ValueError(f"{path} holds no receipt.")
+    except ValueError:  # Not UTF-8, not JSON, or no object.
+        if archived and path.stem == hashlib.sha256(path.read_bytes()).hexdigest():
+            return None
+        raise
+    return data
 
 
 def _receipts(planning_dir: Path, section: str) -> list[dict]:
     """The section's archived receipts and its current one, oldest first."""
     current = receipt_path(planning_dir, section)
     history = current.parent / "history" / section
-    paths = sorted(history.glob("*.json")) if _check_managed_path(planning_dir, history, directory=True) else []
-    found = [data for path in [*paths, current] if (data := _load(planning_dir, path)) is not None]
+    paths = storage.entries(history, "*.json") if _check_managed_path(planning_dir, history, directory=True) else []
+    found = [data for path in [*paths, current]
+             if (data := _load(planning_dir, path, archived=path != current)) is not None]
     return sorted(found, key=lambda data: _moment(data.get("finished_at") or data.get("completed_at")) or EARLIEST)
 
 
@@ -108,7 +116,7 @@ def current_red(planning_dir: Path, section: str) -> list[str] | None:
     """The implement-verify options and `--` argv that rerun the section's current receipt when it is a red run."""
     try:
         data = _load(planning_dir, receipt_path(planning_dir, section))
-    except ValueError:  # Recording refuses the link; guidance falls back to placeholders.
+    except (OSError, ValueError):  # Recording refuses it; guidance falls back to placeholders.
         return None
     if data is None or red_problem(data) is not None:
         return None
@@ -136,7 +144,7 @@ def green_pairing(planning_dir: Path, section: str, target_dir: Path | None = No
         if check_fresh and receipt_error(green, planning_dir, target_directory(planning_dir, target_dir),
                                          section) is not None:
             return "stale"
-    except ValueError:  # Recording refuses the link with its own reason.
+    except (OSError, ValueError):  # Recording refuses it with its own reason.
         return None
     return "unchanged" if _on_tree(pairing, tree) else "paired"
 

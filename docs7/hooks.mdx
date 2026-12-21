@@ -66,9 +66,10 @@ python3 "$helper" hooks self-test --host claude --target-dir "$PWD" --pretty
 The self-test adds `[PASS] stop on Stop: 2 checks agree`. From then on, the hook
 blocks the agent's first attempt to finish while a started section has no recorded
 result, a saved check no longer matches the code or the final integration check is
-missing. The reason ends with the command to run. A second attempt passes, so the
-agent can still stop and report a problem. Sections waiting for your decision never
-block. For Codex, write `~/.codex` and `--host codex`.
+missing. The reason ends with the command to run. It also blocks when it cannot read
+the plan's records, and says why. A second attempt passes, so the agent can still
+stop and report a problem. Sections waiting for your decision never block. For Codex,
+write `~/.codex` and `--host codex`.
 
 ## Show project rules as files are read
 
@@ -97,7 +98,7 @@ and `--host codex`.
 
 | Message | What to do |
 | --- | --- |
-| A message that ends `so the context hooks would stay silent` | Pass the plan folder that `status` reads. If nobody has started that plan, start it with nicodeen first |
+| A message that ends `so the context hooks would stay silent` | Follow the next step it gives: pass the plan folder that `status` reads, or start that plan with nicodeen first. A detached run has no brief to restore, so read it with `status` |
 | `stop-gate-needs-planning-dir` | Add `--planning-dir` beside `--stop-gate` |
 | `nothing-to-install` | Pass `--planning-dir`, `--guardrails` or `--rule-briefs` |
 | `nicodeen hooks go only in project files` | Point `--target-dir` at a project, not your home folder |

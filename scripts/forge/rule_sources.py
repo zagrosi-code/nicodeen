@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from . import markdown as _markdown
+from . import storage as _storage
 
 ADR_FOLDERS = ("docs/adr", "doc/adr", "docs/decisions")
 # The templates ADR tools keep beside the records, by lowercase file stem: `template`, or `adr-template` or
@@ -184,7 +185,7 @@ def _markdown_files(target_dir: Path, folder: str) -> list[str]:
     """The `*.md` files directly in a folder, by name; SourceError when it is linked or cannot be listed."""
     directory = target_dir / folder
     try:
-        if not directory.is_dir():
+        if not _storage.looked_up(directory).is_dir():
             return []
         if _linked(target_dir, folder):
             raise SourceError("is reached through a symbolic link")

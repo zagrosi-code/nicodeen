@@ -10,6 +10,7 @@ import re
 import uuid
 
 from . import policy as _policy
+from . import storage
 from .child_process import execute
 from .team_state import STOP_VERSION, TeamError, stop_marker, validate_board
 
@@ -95,7 +96,42 @@ class Repository:
                 raise TeamError("team-repository", "Could not identify the current checkout branch.")
             return cls(root, git_dir, common_dir, branch_result["stdout"].strip() or None, head)
         except TeamError as exc:
+            try:
+                look_up_repository(storage.listed(target))
+            except FileNotFoundError:
+                raise TeamError("team-repository", f"No folder is at {target}.") from exc
+            except OSError as cause:  # Git takes a checkout it cannot open for none.
+                raise TeamError("team-repository", f"Cannot read {cause.filename}: {cause.strerror}." if cause.strerror
+                                else str(cause)) from cause
+            except ValueError:
+                pass  # A Git file that Git cannot follow either: its refusal stands.
             raise TeamError("team-repository", "Team collaboration requires a Git working tree with an initial commit.") from exc
+
+
+def local_state(parent: Path) -> Path | None:
+    """Where the checkout rooted at `parent` would keep a team's local state, in the Git folder its worktrees share;
+    None where no checkout is."""
+    admin = storage.looked_up(parent / ".git")
+    if admin.is_file():
+        # Git owns these tiny path files; discovery validates them if opted in.
+        raw = storage.read_text(admin) if admin.stat().st_size < 4096 else ""
+        if raw.startswith("gitdir: "):
+            admin = storage.real_path(parent / raw[8:].strip())
+            common = storage.looked_up(admin / "commondir")
+            if common.is_file() and common.stat().st_size < 4096:
+                admin = storage.real_path(admin / storage.read_text(common).strip())
+    elif not admin.is_dir():
+        return None
+    return admin / "forge-team/state.json"
+
+
+def look_up_repository(target) -> None:
+    """Raise why the Git folder of the checkout around `target` cannot be opened: Git itself takes it for none."""
+    target = storage.resolve_path(target)
+    for parent in (target, *target.parents):
+        if state := local_state(parent):
+            storage.looked_up(state)
+            return
 
 
 @dataclass(frozen=True)

@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
-import json
+import errno
+import os
 import re
 
 from . import markdown as _markdown
@@ -35,22 +36,25 @@ def plan_file(planning_dir: Path) -> Path | None:
         return legacy
     candidate = planning_dir / "plan.md"
     try:
-        text = _storage.read_text(candidate) if candidate.is_file() else ""
-    except (OSError, UnicodeDecodeError):
-        return None  # An unreadable scratch file is not a plan.
+        text = _storage.read_text(candidate) if _storage.has_record(candidate) else ""
+    except UnicodeDecodeError:
+        # A scratch file in another encoding is not a plan; one whose metadata shows through, as in UTF-16, is.
+        if _markdown.meta_block(candidate.read_bytes().replace(b"\0", b"").decode("latin-1")) is not None:
+            raise
+        return None
     return candidate if _markdown.meta_block(text) is not None else None
 
 
 def planning_config(planning_dir: Path) -> dict[str, Any]:
+    """The plan's saved settings, or none. Settings that cannot be read raise their error: they may require checks,
+    such as sealed tests, that none would skip."""
     for name in ("zagrosi_plan_config.json", "deep_plan_config.json"):
         path = planning_dir / name
-        if not path.exists():
-            continue
-        try:
+        if _storage.has_record(path):
             payload = _storage.load_json(path)
-        except (OSError, ValueError, json.JSONDecodeError):
-            return {}
-        return payload if isinstance(payload, dict) else {}
+            if not isinstance(payload, dict):
+                raise OSError(errno.EINVAL, "Planning configuration must be an object", str(path))
+            return payload
     return {}
 
 
@@ -77,7 +81,7 @@ def _compact_plan_descriptor(planning_dir: Path, observe) -> dict[str, Any] | No
     physical = plan_file(planning_dir)
     index = planning_dir / "sections" / "index.md"
     marker_path = physical or index
-    if not marker_path.is_file():
+    if not _storage.looked_up(marker_path).is_file():
         return None
     text = _storage.read_text(marker_path)
     meta, errors = _markdown.parse_forge_meta(text)
@@ -113,20 +117,19 @@ def _compact_plan_descriptor(planning_dir: Path, observe) -> dict[str, Any] | No
     if not isinstance(raw_source, str) or not raw_source.strip() or Path(raw_source).is_absolute():
         errors.append("Compact plan source must be an explicit path relative to the planning directory.")
     else:
-        try:
-            candidate = observe(planning_dir / raw_source).resolve()
-            if candidate == (path.resolve() if path else None) or candidate.is_relative_to((planning_dir / "sections").resolve()):
-                errors.append("Compact plan source cannot be its plan, index, or a section.")
-            elif not candidate.is_file() or candidate.suffix.lower() != ".md":
-                errors.append("Compact plan source must name an existing Markdown file.")
+        # A source that cannot be looked up or read raises why, as the plan itself does.
+        candidate = _storage.resolve_path(observe(planning_dir / raw_source))
+        if candidate == (_storage.real_path(path) if path else None) or candidate.is_relative_to(
+                _storage.real_path(planning_dir / "sections")):
+            errors.append("Compact plan source cannot be its plan, index, or a section.")
+        elif not candidate.is_file() or candidate.suffix.lower() != ".md":
+            errors.append("Compact plan source must name an existing Markdown file.")
+        else:
+            source_meta, _ = _markdown.parse_forge_meta(_storage.read_text(candidate))
+            if source_meta and source_meta.get("artifact_type") == "compact_plan":
+                errors.append("Compact plan source must be a source spec, not another compact plan.")
             else:
-                source_meta, _ = _markdown.parse_forge_meta(_storage.read_text(candidate))
-                if source_meta and source_meta.get("artifact_type") == "compact_plan":
-                    errors.append("Compact plan source must be a source spec, not another compact plan.")
-                else:
-                    source = candidate
-        except (OSError, RuntimeError, ValueError):
-            errors.append("Compact plan source cannot be resolved safely.")
+                source = candidate
     headings: dict[str, str] = {}
     if path and observe(path).is_file():
         for title, body in _markdown.markdown_h2_sections(_markdown.visible_markdown(_storage.read_text(path))):
@@ -201,12 +204,11 @@ def configured_source_spec(planning_dir: Path) -> Path | None:
     configured = planning_config(planning_dir).get("initial_file")
     candidates: list[Path] = []
     if isinstance(configured, str) and configured.strip():
-        candidate = Path(configured).expanduser()
-        candidates.append(candidate if candidate.is_absolute() else planning_dir / candidate)
+        candidates.append(planning_dir / _storage.expand_home(configured))
     candidates.extend([planning_dir / "spec.md", planning_dir / "requirements.md"])
     for candidate in candidates:
         _session.observe_path(candidate)
-        if candidate.exists() and candidate.is_file():
+        if os.path.isfile(candidate):  # Up to Python 3.13, Path.is_file raises for one it cannot look up.
             return candidate.resolve()
     return None
 
@@ -221,7 +223,7 @@ def requirement_source_spec(planning_dir: Path) -> Path | None:
     # brief outranks any spec artifact left beside it.
     if brief := state_first.brief(planning_dir):
         _session.observe_path(brief)
-        if brief.is_file():
+        if _storage.looked_up(brief).is_file():
             return brief.resolve()
     return artifact(planning_dir, ["codex-spec.md", "claude-spec.md"]) or configured_source_spec(planning_dir)
 
@@ -234,7 +236,7 @@ def planning_depth(planning_dir: Path, fallback: str = _policy.DEFAULT_DEPTH) ->
     if isinstance(depth, str) and depth in _policy.DEPTH_MODES:
         return depth
     plan_path = plan_file(planning_dir)
-    if plan_path:
+    if plan_path and _storage.has_record(plan_path):
         meta, _ = _markdown.parse_forge_meta(_storage.read_text(plan_path))
         meta_depth = meta.get("depth_mode") if isinstance(meta, dict) else None
         if isinstance(meta_depth, str) and meta_depth in _policy.DEPTH_MODES:
@@ -258,23 +260,28 @@ def planning_depth(planning_dir: Path, fallback: str = _policy.DEFAULT_DEPTH) ->
 PROJECT_SESSION_FILES = (".zagrosi-project/session.json", ".deep-project/session.json")
 
 
+def _project_session(path: Path) -> dict[str, Any]:
+    try:
+        if not _storage.looked_up(path).is_file():
+            raise ValueError(f"{path} is not a regular file")
+        state = _storage.load_json(path)
+        if not isinstance(state, dict):
+            raise ValueError(f"{path} holds no JSON object")
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Invalid project session: {exc}") from exc
+    return state
+
+
 def project_sessions(planning_dir: Path) -> list[tuple[Path, dict[str, Any]]]:
     """Validate the authoritative session; retain valid legacy source fallbacks."""
     sessions = []
     for path in (planning_dir / name for name in PROJECT_SESSION_FILES):
-        if not path.exists() and not path.is_symlink():
-            continue
         try:
-            if not path.is_file():
-                raise ValueError("expected a regular JSON file")
-            state = _storage.load_json(path)
-            if not isinstance(state, dict):
-                raise ValueError("expected a JSON object")
-        except (OSError, ValueError) as exc:
+            if path.is_symlink() or _storage.looked_up(path).exists():
+                sessions.append((path, _project_session(path)))
+        except (OSError, ValueError):
             if not sessions:
-                raise ValueError(f"Invalid project session {path}: {exc}") from exc
-            continue
-        sessions.append((path, state))
+                raise
     return sessions
 
 
@@ -353,7 +360,7 @@ def nonempty_artifact(planning_dir: Path, names: list[str]) -> Path | None:
 
 
 def plan_artifact_state(planning_dir: Path) -> dict[str, Path | None]:
-    review_files = sorted((planning_dir / "reviews").glob("*.md")) if (planning_dir / "reviews").exists() else []
+    review_files = _storage.entries(planning_dir / "reviews", "*.md")
     state = {
         "research": nonempty_artifact(planning_dir, ["codex-research.md", "claude-research.md"]),
         "interview": nonempty_artifact(planning_dir, ["codex-interview.md", "claude-interview.md"]),

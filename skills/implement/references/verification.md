@@ -111,7 +111,10 @@ bounded output tails. Identical bytes are stored once per scope; archives cannot
 establish run counts or cumulative execution time. Only current receipts determine
 completion, but a [re-anchored](compatibility.md#re-anchor-after-review)
 compatibility pair is refused once a receipt it superseded leaves its history.
-Archives are never pruned automatically.
+Archives are never pruned automatically. Recording reads every archived receipt
+and stops at one it cannot read, naming it, unless that receipt was damaged
+before a rerun archived it: its bytes still match its name, and no repair could
+restore it.
 
 ## Blocked or disputed
 

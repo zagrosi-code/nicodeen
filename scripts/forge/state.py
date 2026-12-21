@@ -45,7 +45,7 @@ def validate_implementation_progress(value: Any, path: Path) -> dict[str, Any]:
 def load_implementation_config(planning_dir: Path) -> dict[str, Any]:
     for name in ("zagrosi_implement_config.json", "deep_implement_config.json"):
         path = planning_dir / "implementation" / name
-        if path.exists():
+        if _storage.has_record(path):
             config = _state_object(_storage.load_json(path), path)
             target = config.get("target_dir")
             if target is not None and (not isinstance(target, str) or not target.strip()):
@@ -90,6 +90,7 @@ def completed_sections(planning_dir: Path, state: dict[str, Any] | None = None, 
 
 UNPROVEN_OUTCOMES = ("blocked", "disputed")
 RULING = "amend the contract, supply what is missing, or drop the requirement"
+UNREADABLE_CONTRACT = "unreadable-completion-contract"  # A record that no new record settles, only restoring a file.
 
 
 def unproven_sections(planning_dir: Path, sections) -> dict[str, dict[str, Any]]:
@@ -97,8 +98,8 @@ def unproven_sections(planning_dir: Path, sections) -> dict[str, dict[str, Any]]
 
     Only an explicit --stage started or a new outcome follows such an event, so the outcome stands until reopened.
     A completion record outranks an outcome, so status callers pass only unrecorded sections. Unreadable progress
-    reads as none here: other progress readers send that file for repair, and an unrecorded section never counts
-    complete either way."""
+    reads as none here: commands that act on these sections read it with `compatibility.progress_events` first, which
+    sends that file for repair, and an unrecorded section never counts complete either way."""
     try:
         path = _storage.progress_path(planning_dir / "implementation")
         events = validate_implementation_progress(_storage.load_json(path), path).get("events", []) if path.exists() else []
@@ -203,7 +204,7 @@ def implementation_recording_status(planning_dir: Path, state: dict[str, Any] | 
 def implementation_state_path(planning_dir: Path) -> Path:
     state_path = planning_dir / "implementation" / "zagrosi_implement_state.json"
     legacy_state_path = planning_dir / "implementation" / "deep_implement_state.json"
-    if not state_path.exists() and legacy_state_path.exists():
+    if not _storage.has_record(state_path) and _storage.has_record(legacy_state_path):
         return legacy_state_path
     return state_path
 
@@ -214,8 +215,8 @@ def load_implementation_state(planning_dir: Path) -> dict[str, Any]:
         return {"completed_sections": {}, "created_at": _storage.now_iso()}
     try:
         saved = _storage.load_json(state_path)
-    except ValueError as exc:  # A JSON error names no file.
-        raise ValueError(f"Implementation state {state_path} is not valid JSON ({exc}); repair it.") from exc
+    except ValueError as exc:
+        raise MutableStateError(f"Cannot read implementation state: {exc}; repair it.") from exc
     return validate_implementation_state(saved, state_path)
 
 
@@ -308,6 +309,15 @@ def deferred_sections(state: dict[str, Any]) -> dict[str, Any]:
             if isinstance(record, dict) and record.get("review_status") == _policy.DEFERRED_REVIEW}
 
 
+def unreadable_contract(planning_dir: Path, section: str, target_dir: Path | None = None) -> str | None:
+    """Why a recorded section's contract cannot be read, if it cannot: restoring it settles that, not a new record."""
+    completed = load_implementation_state(planning_dir).get("completed_sections")
+    record = completed.get(section) if isinstance(completed, dict) else None
+    findings = ([] if record is None else
+                completion_evidence_findings(planning_dir, section, record, target_dir=target_dir))
+    return next((finding.message for finding in findings if finding.code == UNREADABLE_CONTRACT), None)
+
+
 def completion_evidence_findings(planning_dir: Path, section: str, record: Any, *, target_dir: Path | None = None) -> list[_models.Finding]:
     """Use the same evidence contract for new records, legacy records, and readiness."""
     path = implementation_state_path(planning_dir)
@@ -316,7 +326,7 @@ def completion_evidence_findings(planning_dir: Path, section: str, record: Any, 
     review_path = planning_dir / "implementation" / "code_review" / f"{section}-review.md"
     legacy_review = ""
     if not record.get("review_status") or not record.get("verification"):
-        if review_path.is_file():
+        if _storage.has_record(review_path):
             legacy_review = _storage.read_text(review_path)
     status = record.get("review_status")
     if status is None:
@@ -362,21 +372,31 @@ def completion_evidence_findings(planning_dir: Path, section: str, record: Any, 
                                          "after a captured red run, or with a valid --red-waiver.", path))
     if "input_snapshot" in record:
         snapshot = record["input_snapshot"]
+        from .artifacts import planning_config
         from .mutable_inputs import contract_inputs
 
+        planning_config(planning_dir)  # Settings it cannot read raise, as everywhere: they may require checks.
+        unread = None
         try:
             current, _ = contract_inputs(planning_dir, section)
             fresh = snapshot.get("version") == 1 and snapshot["contract"] == current
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        except FileNotFoundError:
             fresh = False
-        if not fresh:
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            fresh, unread = False, exc  # Status still reads the run, and recording stops at the same cause.
+        except (ValueError, KeyError, TypeError, AttributeError):
+            fresh = False  # A section gone, or a snapshot of another shape.
+        if unread is not None:  # Restored unchanged, the record holds again; changed, it reads as stale then.
+            findings.append(_quality.finding("high", UNREADABLE_CONTRACT,
+                                             f"{section} contract cannot be read: {unread}.", path))
+        elif not fresh:
             findings.append(_quality.finding("high", "stale-completion-contract",
                                              f"{section} contract changed after verification; review and record it again.", path))
         # Direct legacy callers may have recorded an explicit target without setup.
         # Compare identity whenever this invocation or the saved config selects one.
         selected_target = target_dir if target_dir is not None else load_implementation_config(planning_dir).get("target_dir")
         if selected_target is not None and (
-            not isinstance(snapshot, dict) or snapshot.get("target_dir") != str(_storage.resolve_path(selected_target))
+            not isinstance(snapshot, dict) or snapshot.get("target_dir") != str(_storage.real_path(selected_target))
         ):
             findings.append(_quality.finding("high", "stale-completion-target",
                                              f"{section} was verified for another target; review and record it for the selected target.", path))

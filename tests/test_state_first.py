@@ -1,11 +1,16 @@
 """State-first plans keep plan.md, status.json and notes.md for the next session."""
 
 import json
+import os
+import re
+import shutil
+import sys
 
 import pytest
 
-from forge_test_helpers import ROOT
+from forge_test_helpers import ROOT, git_out
 from runtime_support import load_runtime
+from test_project_commands import BOUND_BY_PERMISSIONS, link_to_itself, unreadable
 
 
 PLAN = """# Plan: labels
@@ -67,6 +72,64 @@ def ready(run, workspace):
     return workspace / ".planning"
 
 
+@pytest.mark.parametrize("leftover", [False, True])
+def test_state_first_setup_reads_a_target_not_made_yet_as_empty(run, workspace, tmp_path, leftover):
+    """A plan may build its target: until then it holds nothing to observe, whatever an earlier run in the folder
+    saved."""
+    planning, target = workspace / ".planning", tmp_path / "newapp"
+    if leftover:
+        (planning / "implementation").mkdir()
+        (planning / "implementation/state-snapshot.json").write_text(json.dumps({"files": {"src/labels.py": "1"}}))
+    code, payload = run("plan-setup", "--file", str(planning / "spec.md"), "--target-dir", str(target), "--state-first")
+    assert code == 1 and "error" not in payload, payload
+    assert payload["created"] == ["plan.md", "status.json", "notes.md"]
+    assert json.loads((planning / "status.json").read_text())["sections"] == {}
+    (planning / "plan.md").write_text(PLAN)
+    assert run("plan-setup", "--file", str(planning / "spec.md"), "--state-first")[0] == 0
+    code, payload = run("implement-progress", "--planning-dir", str(planning), "--section", "section-01-trim",
+                        "--stage", "started")
+    assert code == 0, payload
+
+
+def test_state_first_names_a_target_removed_after_it_saw_files(run, workspace):
+    """Gone once the plan saw files in it, the target was removed: it is no longer one to make."""
+    planning, target = workspace / ".planning", workspace / "app"
+    (target / "src").mkdir(parents=True)
+    (workspace / "src/labels.py").rename(target / "src/labels.py")
+    (planning / "plan.md").write_text(PLAN)
+    code, payload = run("plan-setup", "--file", str(planning / "spec.md"), "--target-dir", str(target), "--state-first")
+    assert code == 0, payload
+    shutil.rmtree(target)
+    with pytest.raises(OSError) as gone:
+        os.scandir(target)
+    assert f"Cannot tell whether files changed: {gone.value}" in run("status", "--path", str(planning))[1]["warnings"]
+    code, payload = run("implement-progress", "--planning-dir", str(planning), "--section", "section-01-trim",
+                        "--stage", "started")
+    assert code == 1 and str(gone.value) in payload["error"], payload
+
+
+@pytest.mark.parametrize("made", [False, True])
+def test_state_first_names_a_saved_tree_it_cannot_read_where_its_target_is_missing(run, workspace, made):
+    """Only the tree the run saved tells a target still to make from one removed: one it cannot read is the cause."""
+    planning, target = workspace / ".planning", workspace / "app"
+    if made:
+        (target / "src").mkdir(parents=True)
+        (workspace / "src/labels.py").rename(target / "src/labels.py")
+    (planning / "plan.md").write_text(PLAN)
+    code, payload = run("plan-setup", "--file", str(planning / "spec.md"), "--target-dir", str(target), "--state-first")
+    assert code == 0, payload
+    if made:
+        shutil.rmtree(target)
+    snapshot = planning / "implementation/state-snapshot.json"
+    snapshot.write_text("{")
+    cause = f"{snapshot} is not valid JSON"
+    assert any(warning.startswith(f"Cannot tell whether files changed: {cause}")
+               for warning in run("status", "--path", str(planning))[1]["warnings"])
+    code, payload = run("implement-progress", "--planning-dir", str(planning), "--section", "section-01-trim",
+                        "--stage", "started")
+    assert code == 1 and cause in payload["error"], payload
+
+
 def test_state_first_setup_writes_plan_status_notes(run, workspace):
     planning = workspace / ".planning"
     code, payload = setup(run, workspace, "--state-first")
@@ -124,6 +187,71 @@ def test_status_sync_keeps_progress_and_rejects_orphans(run, workspace):
     code, payload = setup(run, workspace)
     assert code == 1
     assert any("section-01-trim is done" in error for error in payload["errors"])
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("folder, record", [(".nicodeen", "team.json"), ("git", "commondir")])
+def test_team_records_it_cannot_read_stop_done_but_not_status(forge, run, workspace, capsys, folder, record):
+    planning = ready(run, workspace)
+    (workspace / folder).mkdir()
+    (workspace / ".git").write_text("gitdir: git\n")  # As in a linked worktree.
+    before = (planning / "status.json").read_bytes()
+    with unreadable(workspace / folder):
+        code, payload = run("status", "--path", str(planning))
+        assert code == 0 and payload["next_action"] == "start section-01-trim", payload
+        warnings = [payload["warnings"], setup(run, workspace)[1]["warnings"]]
+        assert forge.entrypoint.main(["--pretty", "status", "--path", str(planning)]) == 0
+        text = capsys.readouterr().out
+        code, payload = run("implement-progress", "--planning-dir", str(planning), "--section", "section-02-docs",
+                            "--stage", "done", "--notes", "README updated.")
+    cause = f"[Errno 13] Permission denied: '{workspace / folder / record}'"
+    assert code == 1 and payload["error"] == cause, payload
+    warning = f"Cannot tell whether a team coordinates this work: {cause}"
+    # Git cannot read its folder either, so status's walk that stands in for it names the folder it cannot list, then,
+    # where this Git says more than that it found no repository, why it listed nothing.
+    unlisted = (f"Cannot tell whether files changed: [Errno 13] Permission denied: '{workspace / folder}'. Make it "
+                "readable: nicodeen reads every folder of a target that Git does not list.")
+    assert warnings[1] == [warning] and warnings[0][0] == warning and len(warnings[0]) == 2, warnings
+    assert re.fullmatch(re.escape(unlisted) + "( Git did not list it: fatal: .+)?", warnings[0][1]), warnings
+    assert f"Warning: {warning}" in text.splitlines()
+    assert (planning / "status.json").read_bytes() == before
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("repository, mode", [(True, 0), (False, 0), (False, 0o300)])
+def test_status_keeps_what_is_saved_when_it_cannot_read_the_code(forge, run, workspace, capsys, repository, mode):
+    """A folder that cannot be listed hides its files; it does not remove them."""
+    planning = ready(run, workspace)
+    if repository:
+        git_out(workspace, "init", "-q")
+        git_out(workspace, "add", ".")
+    code, payload = run("implement-progress", "--planning-dir", str(planning), "--section", "section-01-trim",
+                        "--stage", "done", "--notes", "Trimmed.", "--", sys.executable, "-c", "")
+    assert code == 0, payload
+    with unreadable(workspace / "src", mode=mode):
+        code, payload = run("status", "--path", str(planning))
+        brief = run("resume", "--planning-dir", str(planning))[1]["brief"]
+        assert forge.entrypoint.main(["--pretty", "status", "--path", str(planning)]) == 0
+    assert code == 0 and payload["next_action"] == "start section-02-docs", payload
+    assert payload["changed_since_status"] is None and payload["last_verification"]["fresh"] is None, payload
+    # Git tracks the files in it, which a folder it ignores would still hold.
+    remedy = "" if repository else ": nicodeen reads every folder of a target that Git does not list"
+    warning = (f"Cannot tell whether files changed: [Errno 13] Permission denied: '{workspace / 'src'}'. "
+               f"Make it readable{remedy}.")
+    lines = capsys.readouterr().out.splitlines()
+    assert warning in payload["warnings"] and f"Warning: {warning}" in lines, payload
+    assert f"- Warning: {warning}" in brief.splitlines(), brief
+    assert any(line.startswith("Last verification: passed (tree unknown)") for line in lines), lines
+
+
+def test_status_names_a_target_that_loops(run, workspace):
+    planning = ready(run, workspace)
+    saved = json.loads((planning / "status.json").read_text())
+    (planning / "status.json").write_text(json.dumps({**saved, "target_dir": "looping"}))
+    link_to_itself(planning / "looping")
+    assert run("plan-setup", "--file", str(planning / "spec.md"))[0] == 0  # It reads no code.
+    code, payload = run("status", "--path", str(planning))
+    assert code == 1 and "looping" in payload["error"], payload
 
 
 def test_status_reports_resume_state(run, workspace):
