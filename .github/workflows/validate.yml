@@ -18,6 +18,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - uses: astral-sh/setup-uv@v10.1.0
+        with:
+          cache-dependency-glob: pyproject.toml
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -40,6 +43,9 @@ jobs:
         run: python tools/update_package_manifest.py --check
       - name: Check documentation examples
         run: python tools/check_docs7.py
+      # The shards run this test too, but here none of them can drop it.
+      - name: Check CI coverage
+        run: uv run --with pytest python -m pytest -q tests/test_ci_coverage.py
       - name: Run strict example gates
         run: |
           python scripts/zagrosi_skills.py lint-project-manifest --planning-dir examples/saas --strict

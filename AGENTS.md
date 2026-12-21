@@ -45,7 +45,7 @@ plugin-scanner verify .
 claude plugin validate . --strict
 ```
 
-To run the suite in parallel, as CI does, use
+To run the suite in parallel, with the options CI uses, run
 `uv run --with pytest --with pytest-xdist python -m pytest -n auto --dist loadgroup`.
 To try a change in a host, start Claude Code with `claude --plugin-dir "$PWD"`, or
 install the checkout into Codex with `python3 scripts/zagrosi_skills.py install --pretty`.
@@ -117,16 +117,19 @@ times: on Linux with Python 3.11, 3.12 and the latest stable Python and Node, an
 macOS and Windows with 3.12. Its `Check shared shard N` and `Check portable shard N`
 steps list the modules, and each run takes every step once, split across jobs. On
 Linux, `linux-1` takes shared shards 1 and 2 and portable shard 1, and `linux-2` the
-rest.
+rest. A failing step skips the later ones in its job.
 
 Add a new `tests/test_*.py` module to exactly one of those steps, keeping the shards
-balanced by duration. When a job nears its 30-minute limit, add a shard rather than
+balanced by duration. `tests/test_ci_coverage.py` fails when a run takes a module twice
+or never, and `checks` runs that test outside the shards, so none can drop it. When a
+job nears its 30-minute limit, add a shard, counting its rows in that test, rather than
 raise the limit: GitHub's runners differ in speed by about 1.7 times.
-`tests/test_ci_coverage.py` fails when a run takes a module twice or never. One that
-cannot run on macOS or Windows needs a `LINUX_ONLY` entry with a reason and a step
-that only a Linux shard runs. Windows leaves out `tests/test_native_process.py`, which
-has its own step, and the `POSIX_ONLY` modules, each listed with a reason, such as
-sealed tests written for POSIX shells, in the `Check POSIX-only modules` step.
+
+A module that cannot run on macOS or Windows needs a `LINUX_ONLY` entry with a reason
+and a step that only a Linux shard runs. Windows leaves out
+`tests/test_native_process.py`, which has its own step, and the `POSIX_ONLY` modules,
+each listed with a reason, such as sealed tests written for POSIX shells, in the
+`Check POSIX-only modules` step.
 
 ## Writing rules
 
