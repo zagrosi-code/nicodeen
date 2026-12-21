@@ -753,7 +753,7 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p.set_defaults(func=invoke_command, handler=('automatic_updates', 'run'))
 
     p = sub.add_parser("update-check", help=command_help("update-check"))
-    p.add_argument("--plugin-root", default=".")
+    p.add_argument("--plugin-root")
     p.add_argument("--config")
     p.set_defaults(func=invoke_command, handler=('installation', 'update_check'))
 

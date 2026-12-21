@@ -15,6 +15,7 @@ from pathlib import Path
 
 from . import MODULE_NAMES, verify_sources
 from .output import print_json
+from .stable_update.common import is_ahead
 from .storage import write_bytes
 
 LABEL = "com.zagrosi.nicodeen.stable-update"
@@ -112,6 +113,14 @@ def _read(path: Path) -> bytes | None:
     if path.is_symlink() or (path.exists() and not path.is_file()):
         raise RuntimeError(f"Refusing a symlink or non-file at {path}")
     return path.read_bytes() if path.exists() else None
+
+
+def _last_check(saved: bytes) -> dict:
+    """A runner that predates `ahead` leaves its entries in place after moving those copies on. Drop them."""
+    state = json.loads(saved)
+    copies = state.pop("ahead", {}).items()
+    ahead = {label: version for label, version in copies if is_ahead(version, state["version"])}
+    return state | ({"ahead": ahead} if ahead else {})
 
 
 @dataclass(frozen=True)
@@ -269,7 +278,7 @@ def _manage(action: str) -> dict:
         report["installed"] = runner is not None or args[0] == "/bin/sh"
     state = _read(job.runner.with_name("last-release.json"))
     if state:
-        report["state"] = json.loads(state)
+        report["state"] = _last_check(state)
     return report
 
 
@@ -282,7 +291,14 @@ def _pretty(report: dict) -> list[str]:
     lines.append("LaunchAgent loaded." if report["loaded"] else "LaunchAgent is not loaded.")
     state = report["state"]
     if state:
-        lines.append(f"Last verified {state.get('version')} on {state.get('last_success_date')}.")
+        release, date = state.get("version"), state.get("last_success_date")
+        ahead = ", ".join(f"{label} {version}" for label, version in state.get("ahead", {}).items())
+        if ahead:
+            others = " Any other Claude Code copy was left unchanged too." if "Claude" in ahead else ""
+            lines.append(f"Last successful check on {date}: release {release}.")
+            lines.append(f"Already newer, so left unchanged: {ahead}.{others}")
+        else:
+            lines.append(f"Last verified {release} on {date}.")
     return lines
 
 

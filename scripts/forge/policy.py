@@ -768,7 +768,7 @@ COMMAND_CATALOG = [
         "phase": "utility",
         "summary": "Check version",
         "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py update-check --plugin-root ."],
+        "examples": ["python3 scripts/zagrosi_skills.py update-check"],
     },
     {
         "name": "self-update",

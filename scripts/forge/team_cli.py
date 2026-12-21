@@ -195,6 +195,11 @@ def run(args):
         result = {"success": False, "clearance": False, "status": "unavailable", "error_code": "team-local-error",
                   "error": f"The local team operation failed{cause}; preserve its state and inspect repository access.",
                   "failure_type": type(exc).__name__}
+    if args.team_action == "status":
+        from .hooks import reinstall_notice
+
+        if notice := reinstall_notice(args.target_dir):
+            result["hooks_notice"] = notice
     if (session._CLI_CONTEXT.get() or {}).get("pretty"):
         lines = [f"{policy.PRODUCT} team: {result.get('status', 'unknown')}"]
         for key, label in (("revision", "Board revision"), ("planning_dir", "Planning directory"),
@@ -217,8 +222,7 @@ def run(args):
                     lines.append(f"  Result: {item['result']}")
         lines.extend(output.format_dependency_awareness(result))
         lines.extend(output.format_actions(result))
-        if result.get("note"):
-            lines.append(result["note"])
+        lines.extend(result[key] for key in ("note", "hooks_notice") if result.get(key))
         lines.append("Editing clearance: " + ("current reservation checked" if result.get("clearance") else "not established"))
         output.print_pretty("\n".join(lines))
         return 0 if result["success"] else 1

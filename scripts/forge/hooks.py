@@ -28,10 +28,30 @@ from . import storage as _storage
 if TYPE_CHECKING:  # Imported where used, so the context hooks start without it.
     from . import guardrails
 
-# Runs the helper by path. A missing helper (Forge updated, moved or removed) raises FileNotFoundError and
-# exits 1, which both hosts report as a hook error and go on; `python3 <missing file>` exits 2, which
-# UserPromptSubmit and Stop read as a block. It holds no quotes, so every shell passes it unchanged.
-LAUNCHER = "import runpy,sys;sys.argv=sys.argv[1:];runpy.run_path(sys.argv[0],run_name=__name__)"
+_VERSION = "[0-9]+([.][0-9]+){2}"
+# Picks the copy an entry runs. One installed from a host's plugin cache holds `*` where the version's folder stood,
+# since an update replaces that folder: the newest version holding the helper runs, and one Claude Code marked as
+# replaced only without another. Any other path runs as it is.
+_PICK = ("root,_,tail=path.rpartition('*');"
+         "copies=[(not os.path.exists(root+name+'/.orphaned_at'),[*map(int,name.split('.'))],root+name+tail) "
+         "for name in (os.listdir(root) if os.path.isdir(root) else ()) "
+         f"if re.fullmatch({_VERSION!r},name) and os.path.isfile(root+name+tail)];"
+         "path=max(copies)[2] if copies else path")
+# The program in every installed command, which names the only folder it looks in. Entries outlive the version that
+# wrote them: later versions must take their arguments and end in `sys.exit`, and a change to this text asks every
+# project for a reinstall and, as Codex approves a hook by the hash of its command, a new approval there. A helper that
+# is missing, cannot start or, half copied, ends without an exit leaves one line on stderr: the guard then exits 2,
+# which both hosts read as a block, and the other hooks 1, since 2 would block a prompt or a stop. It reads stdin to its
+# end first, as older Codex versions let a call through when a hook does not. Without `"`, `%`, `!`, `$`, backquotes and
+# backslashes, double quotes carry it through every shell and cmd.
+LAUNCHER = ("import os,re,runpy,sys;sys.argv=sys.argv[1:];"
+            f"sys.excepthook=lambda kind,error,trace:(print('{_policy.PRODUCT}',sys.argv[3],'hook failed:',"
+            f"kind.__name__+':',str(error)+'. To fix: the user reinstalls {_policy.PRODUCT} with Python 3.11 or later, "
+            "runs hooks install again if it moved, or deletes its hooks from .claude/settings.json or "
+            ".codex/hooks.json.',file=sys.stderr,flush=True),sys.stdin and sys.stdin.buffer.read(),"
+            "os._exit(1+(sys.argv[3]=='guard')));"
+            f"path=sys.argv[0];{_PICK};runpy.run_path(path,run_name=__name__);"
+            "raise EOFError(path+' ended without an answer')")
 # Hook: the host event, its Claude Code matcher, its Codex matcher (a regular expression), timeout seconds.
 HOOKS = {
     "permission": ("PermissionRequest", "Bash", "^Bash$", 30),
@@ -253,6 +273,12 @@ def _same_path(word: str, path: Path) -> bool:
     return os.path.isabs(word) and normal(word) in {normal(str(path)), normal(str(path.resolve()))}
 
 
+def _names_helper(word: str, helper: Path) -> bool:
+    """Whether a word names this helper or another version's beside it, as a session older than an update still does."""
+    copies = copies_folder(helper)
+    return _same_path(word, helper) or (copies is not None and copies_folder(Path(word)) == copies)
+
+
 def allows(command: str, helper: Path = CLI_PATH) -> bool:
     """Whether a command runs this helper with a read-only subcommand, matched word for word."""
     words = command_words(command)
@@ -261,7 +287,7 @@ def allows(command: str, helper: Path = CLI_PATH) -> bool:
     for interpreter in _interpreters():
         if tuple(words[:len(interpreter)]) == interpreter:
             rest = words[len(interpreter):]
-            return (bool(rest) and _same_path(rest[0], helper)
+            return (bool(rest) and _names_helper(rest[0], helper)
                     and any(tuple(rest[1:1 + len(name)]) == name for name in READ_ONLY))
     return False
 
@@ -662,10 +688,36 @@ def _entry_counts(document: dict[str, Any], kinds: Collection[str]) -> Counter[s
     return Counter(json.dumps(entry[:3], sort_keys=True) for entry in _forge_entries(document) if entry[3] in kinds)
 
 
+def copies_folder(helper: Path) -> Path | None:
+    """The folder of a host's plugin cache that holds a helper's copy of nicodeen beside its other versions, as
+    `cache/<marketplace>/<plugin>/X.Y.Z` under any root; None for a copy kept anywhere else, such as a checkout."""
+    cached = (helper.parts[-6:-5] == ("cache",) and helper.parts[-2:] == CLI_PATH.parts[-2:]
+              and re.fullmatch(_VERSION, helper.parts[-3]))
+    return helper.parents[2] if cached else None
+
+
+def _entry_helper() -> str:
+    """The helper path installed entries name: every version in a plugin cache, or this copy."""
+    copies = copies_folder(CLI_PATH)
+    return str(CLI_PATH if copies is None else copies.joinpath("*", *CLI_PATH.parts[-2:]))
+
+
+def running_helper(entry: str) -> str:
+    """The helper an entry naming `entry` runs now, as its launcher picks it."""
+    scope = {"os": os, "re": re, "path": entry}
+    exec(_PICK, scope)
+    return scope["path"]
+
+
+def _user_command(*args: str) -> str:
+    """A hooks command for the user, through the copy the installed entries run."""
+    return _output.shell_command([_command_args.INTERPRETER, running_helper(_entry_helper()), "hooks", *args])
+
+
 def hook_argv(hook: str, where: Path, host: str | None = None, session_limit: int = BRIEF_SESSION_LIMIT) -> list[str]:
     """The installed command: `where` is the run a context hook reads, or the project the guard or brief reads for
     `host`. Those name no run, so installing context hooks for another run keeps them, and Codex's trust in them."""
-    argv = [_command_args.INTERPRETER, "-I", "-c", LAUNCHER, str(CLI_PATH), "hooks", "run", hook]
+    argv = [_command_args.INTERPRETER, "-I", "-c", LAUNCHER, _entry_helper(), "hooks", "run", hook]
     if hook in PROJECT:
         argv += ["--host", str(host), "--target-dir", str(where)]
         return [*argv, "--session-limit", str(session_limit)] if hook == "brief" else argv
@@ -687,8 +739,10 @@ def _handler(host: str, hook: str, where: Path, session_limit: int = BRIEF_SESSI
     argv, timeout = hook_argv(hook, where, host, session_limit), HOOKS[hook][3]
     if host == "claude":  # Exec form: no shell, so no quoting on any platform.
         return {"type": "command", "command": argv[0], "args": argv[1:], "timeout": timeout}
-    # The context hooks keep their documented rendering, which `tests/test_hooks.py` pins.
-    command = _cmd_line(argv) if hook in PROJECT and os.name == "nt" else _output.pretty_command(argv)
+    if os.name == "nt":  # The context hooks keep their documented rendering, which `tests/test_hooks.py` pins.
+        command = _cmd_line(argv) if hook in PROJECT else _output.pretty_command(argv)
+    else:  # Between single quotes the launcher's own would each need escaping, which nobody could review in /hooks.
+        command = " ".join(f'"{arg}"' if arg == LAUNCHER else shlex.quote(arg) for arg in argv)
     return {"type": "command", "command": command, "timeout": timeout}
 
 
@@ -812,8 +866,7 @@ def install(args: argparse.Namespace) -> int:
     review = ("Claude Code runs project hooks once the folder is trusted; check them with /hooks."
               if args.host == "claude" else
               "Codex skips new or changed hooks until you trust them by hash: open /hooks to review them.")
-    self_test = _output.shell_command(_command_args.command("hooks", "self-test", "--host", args.host,
-                                                            "--target-dir", str(target)))
+    self_test = _user_command("self-test", "--host", args.host, "--target-dir", str(target))
     return _publish(args, path, original, installed, {
         "hooks": [{"hook": hook, "event": HOOKS[hook][0], "matcher": HOOKS[hook][1 if args.host == "claude" else 2]}
                   for hook, _ in chosen],
@@ -831,13 +884,18 @@ def uninstall(args: argparse.Namespace) -> int:
                     {"removed_entries": sum(entry[3] in names for entry in _forge_entries(document))})
 
 
+def _installed_words(handler: dict[str, Any]) -> list[Any]:
+    """An installed entry's words after its program, or with it where the host's shell splits them."""
+    command = handler.get("command") if isinstance(handler.get("command"), str) else ""
+    return handler["args"] if isinstance(handler.get("args"), list) else (
+        [quoted or bare for quoted, bare in re.findall(r'"([^"]*)"|(\S+)', command)] if os.name == "nt"
+        else shlex.split(command))
+
+
 def _installed_value(handler: dict[str, Any], option: str) -> str | None:
     """The value an installed entry's command ends with after `option`; the probe then requires the whole entry to
     match a fresh render."""
-    command = handler.get("command") if isinstance(handler.get("command"), str) else ""
-    words = handler["args"] if isinstance(handler.get("args"), list) else (
-        [quoted or bare for quoted, bare in re.findall(r'"([^"]*)"|(\S+)', command)] if os.name == "nt"
-        else shlex.split(command))
+    words = _installed_words(handler)
     return words[-1] if len(words) > 1 and words[-2] == option and isinstance(words[-1], str) else None
 
 
@@ -852,6 +910,40 @@ def _installed_limit(handler: dict[str, Any]) -> int:
     --brief-session-limit keeps it. An unreadable one gives the default, which then differs from the entry."""
     limit = _installed_value(handler, "--session-limit")
     return int(limit) if limit is not None and limit.isascii() and limit.isdigit() else BRIEF_SESSION_LIMIT
+
+
+def _names_version(handler: dict[str, Any], cache: Path) -> bool:
+    """Whether an entry names one version's folder in this plugin cache, as releases before the launcher wrote it."""
+    named = (copies_folder(Path(word)) for word in _installed_words(handler) if isinstance(word, str))
+    return any(copies is not None and copies.parents[1] == cache for copies in named)
+
+
+def reinstall_notice(target: str) -> str:
+    """What `team status`, the first command of a run in a Git project, says about hooks an older release installed
+    there: their entries name one version's folder of this copy's plugin cache, which an update removes. Entries naming
+    another host's cache are left to that host's copy, and settings it cannot read to self-test."""
+    from . import help_project
+
+    copies, notices = copies_folder(CLI_PATH), []
+    for host in SETTINGS if copies else ():
+        try:
+            path = _settings_path(argparse.Namespace(host=host, target_dir=target))
+            entries = [(name, handler) for *_, handler, name in _forge_entries(_load(path, host)[0])]
+            pinned = {name for name, handler in entries if _names_version(handler, copies.parents[1])}
+            plan = next((plan for _, handler in entries if (plan := _installed_plan(handler)) and (
+                help_project.has_plan(plan) or (plan / "project-manifest.md").is_file())), None)
+            kinds = {name for name, _ in entries if plan or name not in CONTEXT}  # `install` refuses a missing run.
+            if not pinned & kinds:
+                continue
+            flags = [*(["--planning-dir", str(plan)] if plan else []), *(["--stop-gate"] if "stop" in kinds else []),
+                     *(["--guardrails"] if "guard" in kinds else []),
+                     *(["--rule-briefs"] if kinds & set(BRIEFS) else [])]
+            command = _user_command("install", "--host", host, "--target-dir", str(path.parents[1]), *flags)
+        except (OSError, ValueError, RuntimeError):
+            continue
+        notices.append(f"{_policy.PRODUCT}'s hooks in {path} name one version's folder and stop working once an update "
+                       f"removes it. Ask the user to run this once; later updates need nothing: {command}")
+    return "\n".join(notices)
 
 
 def _compare(report: dict[str, Any], argv: list[str], target: Path, case: dict[str, Any], payload: dict[str, Any],
@@ -990,6 +1082,12 @@ def self_test(args: argparse.Namespace) -> int:
     path = _settings_path(args)
     document, _ = _load(path, args.host)
     entries = _forge_entries(document)
+    if entries and (running := running_helper(_entry_helper())) != str(CLI_PATH):
+        # This copy's answers may differ from those of the one the entries run.
+        raise HookError("other-copy-runs", f"Installed hooks run {running}, not this copy, {CLI_PATH}.",
+                        next_action="run the self-test of the copy the hooks run",
+                        next_command=_user_command("self-test", "--host", args.host, "--target-dir",
+                                                   str(path.parents[1])))
     for planning in sorted({plan for entry in entries if (plan := _installed_plan(entry[2]))}):
         _require_run(planning, "run hooks install with --planning-dir set to the run's planning directory",
                      "hooks self-test again")

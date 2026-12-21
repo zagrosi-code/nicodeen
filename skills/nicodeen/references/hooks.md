@@ -16,6 +16,8 @@ user asks.
 
 - **Permission.** Allows a command only when its words are exactly `python3`, the helper path
   this hook runs, and `status`, `next-section`, `team status` or `resume`, then any arguments.
+  Another version's helper in the same plugin cache folder counts too, since a session that started
+  before an update still names it.
   On Windows, `python` and `py -3` also count, and a backslash only inside quotes, as Git Bash
   drops an unquoted one. Any shell metacharacter, expansion, glob, comment, redirection,
   chaining, control character, unquoted backslash, doubled or unbalanced quote, quoted first
@@ -43,9 +45,10 @@ user asks.
   gate never blocks on them, nor on the integration receipt while they exist. It adds a one-line
   `systemMessage` naming them, which both hosts show as a warning.
 
-Only the Stop gate and the guard block. Without a run, the context hooks print nothing. On a read
-error, a context hook or a brief exits 1, which both hosts report and move past; no hook exits 2.
-Instead, the guard denies and the Stop gate blocks, also when a prepared team plan no longer validates.
+Only the Stop gate and the guard block. Without a run, the context hooks print nothing. On an
+error, a context hook or a brief exits 1, which both hosts report and move past. The Stop gate
+blocks instead, also when a prepared team plan no longer validates. The guard denies, or exits 2
+when it can't start, which blocks the call on both hosts.
 
 ## Install
 
@@ -82,7 +85,9 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" hooks self-test --host claude 
   the answer nicodeen computes from the same records. It refuses entries whose run is gone
   (`no-forge-run`) or has no brief (`no-resume-brief`), and fails when an entry differs from a
   fresh install or a hook of a kind it finds is missing: a core hook, or half of the rule briefs'
-  pair. The guard installs alone.
+  pair. The guard installs alone. Called from another copy of nicodeen than the one the entries
+  run, such as the copy a session loaded before an update, it stops with `other-copy-runs` and
+  the command to run instead.
   `--pretty` before `hooks` lists each hook with its checks or problems, then what is missing
   and the next action.
 
@@ -92,10 +97,23 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" hooks self-test --host claude 
   them with `/hooks`.
 - Codex trusts each hook by hash. It skips new or changed hooks until you review them in
   `/hooks`.
-- Entries name this machine's helper path and planning directory, so keep them out of shared
-  commits. An update, replacing a Forge-era install, or a new run moves those paths: run
-  `hooks install` again (Codex then needs a new review) and `hooks self-test`.
-- Until then, a stale entry exits 1 and the host reports a hook error.
+- Installed hooks follow updates. An entry installed from a host's plugin cache names its folder
+  with `*` for the version, as in `~/.codex/plugins/cache/zagrosi/nicodeen/*/scripts/…`. Each call
+  runs the newest complete version there, one that Claude Code marked as replaced (`.orphaned_at`)
+  only when no other is left. The entry's text stays the same, so Codex keeps its trust. An entry
+  installed from anywhere else, such as a checkout, names that one copy.
+- The command alone says where to look, and no variable, setting or working folder changes that.
+  Whatever can write to that folder can change what runs, as with every plugin, so the guard denies
+  [direct writes](#guardrails) there.
+- Without a copy to run, or with a `python3` too old to run it, a hook says so in one line. The guard
+  then blocks every call it checks, and the others exit 1. Run `hooks uninstall` before you remove
+  nicodeen, or delete its entries from the settings file afterwards.
+- Entries from older releases name one version's folder and stop once an update removes it. In a Git
+  project, `team status`, the first command of a run, finds those of its own host and gives the
+  command that installs them once more as `hooks_notice`. Elsewhere, run `hooks install` once more
+  yourself. A new run and a moved checkout also need that. Codex then asks for a new review.
+- Entries name this machine's paths, so keep them out of shared commits. On a machine without that
+  folder, a guard entry blocks calls.
 
 ## Guardrails
 
@@ -111,7 +129,7 @@ mistakes. It is not a sandbox, so read its [limits](#limits).
 | `force-push-default` | Forcing or deleting the remote's default branch (`origin/HEAD`, else `main` and `master`) | Add `<url>:<branch>` for one destination, as in `github.com/acme/app:main`, or a bare branch for every destination. Either part may be a glob. A remote with several push URLs needs an entry matching each |
 | `secret-read` | Reading `.env*` files other than `.env.example`, `.env.sample` and `.env.template`, private keys, or credential files in the home folder, in any case and through links, with `Read`, `Grep`, shell readers, network clients, `<` or Git paths | Add the path or a glob |
 | `binary-commit` | A `git commit` that adds a new screenshot or other media file, or a binary of at least `max_bytes` (5 MiB) | Add a path glob, or raise `max_bytes` |
-| `guard-tamper` | Writes to the guard's config, `hooks uninstall`, `hooks install --guardrails`, changes to hook settings in both hosts' project and user settings, and `git stash`, `reset`, `checkout`, `switch`, `restore` or `clean` when it would discard uncommitted changes to the config or those settings or write another revision's. On Windows, also files in any project folder or the call's folder that would run in place of the guard's `python` | Make the change yourself, or set `enabled` to false |
+| `guard-tamper` | Writes to the guard's config, `hooks uninstall`, `hooks install --guardrails`, changes to hook settings in both hosts' project and user settings, and `git stash`, `reset`, `checkout`, `switch`, `restore` or `clean` when it would discard uncommitted changes to the config or those settings or write another revision's. Also direct writes to nicodeen's copies in both hosts' plugin caches, where the guard starts. On Windows, also files in any project folder or the call's folder that would run in place of the guard's `python` | Make the change yourself, or set `enabled` to false |
 
 A denial reads:
 
@@ -196,14 +214,19 @@ Logged to /work/app/.nicodeen/guardrails/denials.jsonl.
   decide which files count. A test the guard can't read, a pathspec read from a file and a Windows
   short name such as `settin~1.jso` count as matching. So
   `find . -name '*.pyc' -delete` passes and `find . -name '*.json' -delete` is denied.
+- In both hosts' plugin cache folders that hold nicodeen's copies, `guard-tamper` denies the file
+  tools, redirects and the commands that change the files they name, such as `cp`, `mv`, `ln`,
+  `install`, `rsync`, `dd`, `tee`, `touch`, `rm`, `sed -i` and PowerShell's item cmdlets. That
+  includes writes through a link, and moving or filling a cache folder above the copies. Reading a
+  copy, copying it elsewhere with `cp`, `scp`, `rsync` or `Copy-Item` and running its helper pass.
 - Each rule gets one line. It leads with a finding no allow entry can pass, if there is one, and
   names up to two more after `Also:`, then `and N more`. When every finding can be allowed, the hint
   names every entry they need.
-- Unreadable input, an error, or no answer within 20 seconds denies the call. If the helper is
-  missing (nicodeen was updated, moved or removed), the hook exits 1 and both hosts let the call
-  through, so removing nicodeen never locks a project. While the helper's runtime files fail their
-  integrity check, the guard denies every call, unlogged, until nicodeen is reinstalled or, in a
-  nicodeen checkout, `python3 tools/update_runtime_manifest.py` runs.
+- Unreadable input, an error, or no answer within 20 seconds denies the call. When no copy of
+  nicodeen is left or the helper can't start, the hook exits 2 with the cause and the way out, and
+  both hosts block the call, unlogged. While the helper's runtime files fail their integrity check,
+  the guard denies every call, unlogged, until nicodeen is reinstalled or, in a nicodeen checkout,
+  `python3 tools/update_runtime_manifest.py` runs.
 - On Windows, paths compare without case across drive letters, UNC shares, both separators, MSYS
   `/c/…`, `%VAR%` and `$env:` variables, trailing dots and `:stream` suffixes, and a drive's
   administrative share on this machine, as in `\\localhost\c$`, reads as the drive. `PowerShell`
@@ -268,8 +291,8 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" hooks self-test --host claude 
   lists that rule in `silent`. It proves the entry answers, not that the host loaded it; check
   `/hooks`. On a failure, `next_action` names the fix: install hooks, fix an invalid config,
   reinstall, or find why a `silent` rule let its probes through.
-- The guard's command names only the host and the project, so a reinstall or a new run keeps
-  Codex's trust, and config edits need no new review.
+- The guard's command names only nicodeen's folder, the host and the project, so an update, a
+  reinstall or a new run keeps Codex's trust, and config edits need no new review.
 
 ### Logs
 
@@ -405,9 +428,14 @@ The guard is best effort. It never gives full protection:
   configuration names, such as clean filters. Don't rely on the guard in a repository whose
   `.git/config` an untrusted agent could change.
 - `rsync --delete` to a remote destination isn't checked; the rule guards this machine's files.
-- A missing helper lets calls through, as described above. The guard doesn't protect nicodeen's own
-  files, outside the project; a changed runtime file fails the integrity check, so the guard then
-  denies every call.
+- Both hosts let a call through when they can't start `python3` at all or the hook runs past its 30
+  seconds.
+- The guard runs the newest version in its plugin cache folder. The host's plugin commands and
+  nicodeen's own `install` put versions there, and a program the guard can't read, such as a
+  script, an archive or a download, can replace the guard by writing there. Codex's sandbox and
+  Claude Code's permissions keep agents out of that folder unless you lift them. A copy kept
+  anywhere else, such as a checkout, isn't protected at all. A changed runtime file fails the
+  integrity check, so the guard then denies every call.
 - Each matched call takes about 0.3 seconds.
 - Users, not agents, run `hooks uninstall` and `hooks install --guardrails`; the guard denies
   agents that try.

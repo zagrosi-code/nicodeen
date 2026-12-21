@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from forge_test_helpers import MANUAL_WAIVER, run_cmd, run_raw
+from runtime_support import load_runtime
 from test_compact_plan import SECTION, invoke, make_plan
 from test_compatibility_workflows import record
 from test_contract_amendments import started
@@ -26,7 +28,6 @@ NAMED_PIPES = pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named 
 
 @pytest.fixture
 def forge():
-    from runtime_support import load_runtime
     return load_runtime(ROOT / "scripts/zagrosi_skills.py")
 
 
@@ -60,6 +61,48 @@ def cli(forge, capsys, *args, stdin: str | None = None, monkeypatch=None):
     return code, captured.out, captured.err
 
 
+# The launcher and arguments that the first release whose entries follow updates wrote. Projects keep them until someone
+# installs again, so every later version has to answer them, and other text would cost each project Codex's approval.
+KEPT_LAUNCHER = (
+    "import os,re,runpy,sys;sys.argv=sys.argv[1:];sys.excepthook=lambda kind,error,trace:(print('nicodeen',"
+    "sys.argv[3],'hook failed:',kind.__name__+':',str(error)+'. To fix: the user reinstalls nicodeen with Python 3.11 "
+    "or later, runs hooks install again if it moved, or deletes its hooks from .claude/settings.json or "
+    ".codex/hooks.json.',file=sys.stderr,flush=True),sys.stdin and sys.stdin.buffer.read(),"
+    "os._exit(1+(sys.argv[3]=='guard')));path=sys.argv[0];root,_,tail=path.rpartition('*');"
+    "copies=[(not os.path.exists(root+name+'/.orphaned_at'),[*map(int,name.split('.'))],root+name+tail) "
+    "for name in (os.listdir(root) if os.path.isdir(root) else ()) "
+    "if re.fullmatch('[0-9]+([.][0-9]+){2}',name) and os.path.isfile(root+name+tail)];"
+    "path=max(copies)[2] if copies else path;runpy.run_path(path,run_name=__name__);"
+    "raise EOFError(path+' ended without an answer')")
+KEPT_ARGUMENTS = {
+    "permission": (), "compact": ("--planning-dir", "{plan}"), "scope": ("--planning-dir", "{plan}"),
+    "stop": ("--planning-dir", "{plan}"), "guard": ("--host", "{host}", "--target-dir", "{root}"),
+    "brief": ("--host", "{host}", "--target-dir", "{root}", "--session-limit", "48000"),
+    "brief-reset": ("--host", "{host}", "--target-dir", "{root}")}
+
+
+def runtime_copy(folder: Path) -> Path:
+    """The helper of a copy of this checkout's runtime in `folder`."""
+    shutil.copytree(ROOT / "scripts", folder / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+    return folder / "scripts/zagrosi_skills.py"
+
+
+def cache_copy(plugins: Path, version: str) -> Path:
+    """The helper of a copy where a host's update puts `version`."""
+    return runtime_copy(plugins / "cache/zagrosi/nicodeen" / version)
+
+
+def update(helper: Path, version: str) -> Path:
+    """What an update leaves of a copy: the new version's folder, without the old one's."""
+    copy = helper.parents[1]
+    return copy.rename(copy.with_name(version)) / "scripts/zagrosi_skills.py"
+
+
+def posix_command(argv: list[str]) -> str:
+    """The command Codex hands a POSIX shell: the launcher, which holds single quotes, between double ones."""
+    return " ".join(f'"{word}"' if word.startswith("import ") else shlex.quote(word) for word in argv)
+
+
 def run_hook(forge, capsys, monkeypatch, hook, event, planning=None):
     args = ["hooks", "run", hook, *(["--planning-dir", str(planning)] if planning else [])]
     code, out, err = cli(forge, capsys, *args, stdin=json.dumps(event), monkeypatch=monkeypatch)
@@ -78,6 +121,18 @@ def test_permission_allows_exactly_the_read_only_helper_commands(forge, tail):
     unquoted = f"python3 {forge.package.CLI_PATH} {tail}"
     if " " not in str(forge.package.CLI_PATH):  # A backslash counts only inside quotes.
         assert forge.hooks.allows(unquoted) is ("\\" not in str(forge.package.CLI_PATH))
+
+
+def test_permission_allows_the_helper_of_another_version_beside_it(forge, tmp_path):
+    """A session open since before an update still names the version it started with, which Claude Code keeps."""
+    copies = tmp_path / "plugins/cache/zagrosi/nicodeen"
+    helper = copies / "0.9.10/scripts/zagrosi_skills.py"
+    for path, allowed in ((copies / "0.9.9/scripts/zagrosi_skills.py", True),
+                          (copies / "0.9.9/scripts/other.py", False), (copies / "new/scripts/zagrosi_skills.py", False),
+                          (copies / "0.9.9/../../other/0.9.9/scripts/zagrosi_skills.py", False),
+                          (copies.with_name("other") / "0.9.9/scripts/zagrosi_skills.py", False)):
+        assert forge.hooks.allows(f'python3 "{path}" status', helper) is allowed, path
+    assert not forge.hooks.allows(f'python3 "{copies / "0.9.9/scripts/zagrosi_skills.py"}" hooks uninstall', helper)
 
 
 @pytest.mark.parametrize("command", [
@@ -751,7 +806,8 @@ def test_codex_install_writes_project_hooks_json_with_regex_matchers(forge, proj
     assert code == 0 and payload["written"] and "trust" in payload["next_steps"][0]
     assert hooks["PermissionRequest"][0]["matcher"] == "^Bash$" and hooks["SessionStart"][0]["matcher"] == "^compact$"
     command = hooks["UserPromptSubmit"][0]["hooks"][0]["command"]
-    assert command == forge.output.pretty_command(forge.hooks.hook_argv("scope", planning))
+    argv = forge.hooks.hook_argv("scope", planning)
+    assert command == (subprocess.list2cmdline(argv) if os.name == "nt" else posix_command(argv))
     assert "Stop" not in hooks and not (root / ".claude").exists()
 
 
@@ -864,10 +920,175 @@ def test_self_test_runs_each_installed_hook_and_flags_edits(forge, project, caps
     assert code == 1 and json.loads(out)["missing"] == ["compact", "permission", "scope"]
 
 
-def test_launcher_turns_a_missing_helper_into_a_non_blocking_error(forge, tmp_path):
-    result = subprocess.run([sys.executable, "-I", "-c", forge.hooks.LAUNCHER, str(tmp_path / "gone.py"),
-                             "hooks", "run", "scope"], input="{}", capture_output=True, text=True, timeout=60)
-    assert result.returncode == 1 and "FileNotFoundError" in result.stderr
+@pytest.mark.parametrize("host", ["claude", "codex"])
+def test_context_hooks_and_briefs_outlive_an_update(project, capsys, tmp_path, host):
+    """Entries one version installed run the next one as they are, once an update has replaced the old folder."""
+    root, planning = project
+    old = cache_copy(tmp_path / "home" / f".{host}/plugins", "0.9.9")
+    assert install(load_runtime(old), capsys, root, planning, host, "--stop-gate", "--rule-briefs")[0] == 0
+    new = load_runtime(update(old, "0.9.10"))
+    code, out, _ = cli(new, capsys, "hooks", "self-test", "--host", host, "--target-dir", str(root))
+    report = json.loads(out)
+    assert code == 0 and report["missing"] == [], report
+    assert {item["hook"] for item in report["hooks"]} == set(new.hooks.HOOKS) - {"guard"}
+
+
+@pytest.mark.parametrize("host", ["claude", "codex"])
+def test_installed_entry_is_the_same_from_every_version(project, capsys, tmp_path, host):
+    """Codex approves a hook by the hash of its command, so a reinstall from another version must keep the text."""
+    root, planning = project
+    first, second = (load_runtime(cache_copy(tmp_path / "plugins", version)) for version in ("0.9.9", "0.10.0"))
+    code, installed = install(first, capsys, root, planning, host, "--guardrails", "--rule-briefs")
+    assert code == 0 and installed["written"] and "0.9.9" not in installed["content"], installed
+    code, again = install(second, capsys, root, planning, host, "--guardrails", "--rule-briefs")
+    assert code == 0 and not again["changes"] and again["content"] == installed["content"], again
+
+
+@pytest.mark.parametrize("host", ["claude", "codex"])
+def test_entries_projects_keep_are_written_and_answered(forge, project, capsys, monkeypatch, tmp_path, host):
+    root, planning = project
+    copies = tmp_path / "plugins/cache/zagrosi/nicodeen"
+    monkeypatch.setattr(forge.hooks, "CLI_PATH", copies / "0.9.9/scripts/zagrosi_skills.py")
+    assert KEPT_ARGUMENTS.keys() == forge.hooks.HOOKS.keys()
+    for hook, arguments in KEPT_ARGUMENTS.items():
+        kept = ["hooks", "run", hook, *(word.format(plan=planning, host=host, root=root) for word in arguments)]
+        argv = forge.hooks.hook_argv(hook, root if hook in forge.hooks.PROJECT else planning, host)
+        assert argv[1:] == ["-I", "-c", KEPT_LAUNCHER, str(copies / "*" / "scripts" / "zagrosi_skills.py"), *kept]
+        code, out, err = cli(forge, capsys, *kept, stdin="{}", monkeypatch=monkeypatch)
+        assert code == 0, (hook, out, err)  # Arguments it no longer takes would exit 2, a block.
+
+
+def test_launcher_picks_the_newest_complete_copy(forge, tmp_path):
+    """The newest `X.Y.Z` folder that holds the helper runs; one Claude Code marked as replaced only without another."""
+    copies = tmp_path / "nicodeen"
+    for name in ("0.9.9", "0.9.10", "0.9", "0.9.10.1", "0.10.0-rc.1", "v1.0.0", "local", ".0.9.11.previous", "2.0.0"):
+        (copies / name / "scripts").mkdir(parents=True)
+        if name != "2.0.0":  # A folder without the helper.
+            (copies / name / "scripts/zagrosi_skills.py").write_text("import sys\nprint(__file__)\nsys.exit()\n",
+                                                                     encoding="utf-8")
+    entry = str(copies / "*" / "scripts" / "zagrosi_skills.py")
+    for marked, version in ((None, "0.9.10"), ("0.9.10", "0.9.9"), ("0.9.9", "0.9.10")):
+        if marked:
+            (copies / marked / ".orphaned_at").write_text("1766100000000", encoding="utf-8")
+        result = subprocess.run([sys.executable, "-I", "-c", forge.hooks.LAUNCHER, entry, "hooks", "run", "scope"],
+                                capture_output=True, text=True, timeout=60)
+        helper = entry.replace("*", version)
+        assert (result.returncode, result.stdout) == (0, f"{helper}\n"), result.stderr
+        assert forge.hooks.running_helper(entry) == helper
+
+
+def test_launcher_runs_a_fixed_path_as_it_is(forge, tmp_path):
+    """Outside a plugin cache the entry names one copy, whatever characters its folders hold."""
+    helper = tmp_path / ("a[b] c" if os.name == "nt" else "a[b]* c") / "zagrosi_skills.py"
+    helper.parent.mkdir()
+    helper.write_text("import sys\nprint(sys.argv)\nsys.exit()\n", encoding="utf-8")
+    result = subprocess.run([sys.executable, "-I", "-c", forge.hooks.LAUNCHER, str(helper), "hooks", "run", "scope"],
+                            capture_output=True, text=True, timeout=60)
+    assert result.stdout == f"{[str(helper), 'hooks', 'run', 'scope']}\n", result.stderr
+
+
+def test_launcher_passes_every_host_shell(forge, tmp_path, monkeypatch):
+    """Codex runs the command in the user's shell, or in cmd on Windows. None of them changes the launcher, and
+    without a copy a context hook exits 1 with one line, since exit 2 would block a prompt or a stop."""
+    assert not set(forge.hooks.LAUNCHER) & set('"%!$`\\\n')
+    copies = tmp_path / "it's here/plugins/cache/zagrosi/nicodeen"
+    monkeypatch.setattr(forge.hooks, "CLI_PATH", copies / "0.9.9/scripts/zagrosi_skills.py")
+    command = forge.hooks._handler("codex", "scope", tmp_path / "a plan")["command"]
+    shells = ([f'cmd.exe /C "{command}"'] if os.name == "nt" else
+              [[path, "-c", command] for name in ("sh", "bash", "dash", "zsh", "fish") if (path := shutil.which(name))])
+    for shell in shells:
+        result = subprocess.run(shell, input="{}", capture_output=True, text=True, timeout=60)
+        line, = result.stderr.splitlines()
+        assert (result.returncode, result.stdout) == (1, "") and str(copies) in line.replace("\\\\", "\\"), result
+        assert line.startswith("nicodeen scope hook failed: ") and "reinstalls nicodeen" in line
+
+
+def test_self_test_names_the_copy_the_hooks_run(project, capsys, tmp_path):
+    """A session started before an update still calls the old copy, whose answers may differ from the one the entries
+    run, so install and self-test name that one."""
+    root, planning = project
+    old, new = (cache_copy(tmp_path / "plugins", version) for version in ("0.9.9", "0.9.10"))
+    forge = load_runtime(old)
+    code, payload = install(forge, capsys, root, planning, "claude")
+    command = forge.output.shell_command([forge.command_args.INTERPRETER, str(new), "hooks", "self-test", "--host",
+                                          "claude", "--target-dir", str(root)])
+    assert code == 0 and payload["next_steps"][-1].endswith(command), payload
+    code, out, _ = cli(forge, capsys, "hooks", "self-test", "--host", "claude", "--target-dir", str(root))
+    payload = json.loads(out)
+    assert (code, payload["error_code"], payload["next_command"]) == (1, "other-copy-runs", command), payload
+    code, out, _ = cli(load_runtime(new), capsys, "hooks", "self-test", "--host", "claude", "--target-dir", str(root))
+    assert code == 0, out
+
+
+@pytest.mark.parametrize("host", ["claude", "codex"])
+def test_team_status_names_hooks_pinned_to_one_version(project, capsys, tmp_path, monkeypatch, host):
+    """Older releases wrote their own version's folder into the entries, which stop once an update removes it. Every
+    run's first command gives the one that reinstalls them, and self-test asks for it too."""
+    root, planning = project
+    helper = cache_copy(tmp_path / "plugins", "0.9.10")
+    forge = load_runtime(helper)
+    status = ("team", "status", "--target-dir", str(root))
+    code, installed = install(forge, capsys, root, planning, host, "--stop-gate", "--guardrails", "--rule-briefs")
+    assert code == 0 and "hooks_notice" not in json.loads(cli(forge, capsys, *status)[1])
+    path = Path(installed["path"])
+    every, one = (json.dumps(str(helper.parents[2] / version / "scripts/zagrosi_skills.py"))[1:-1]
+                  for version in ("*", "0.9.9"))
+    path.write_text(installed["content"].replace(every, one), encoding="utf-8")
+    notice = json.loads(cli(forge, capsys, *status)[1])["hooks_notice"]
+    assert str(path) in notice and notice in cli(forge, capsys, "--pretty", *status)[1]
+    code, out, _ = cli(forge, capsys, "hooks", "self-test", "--host", host, "--target-dir", str(root))
+    report = json.loads(out)
+    assert code == 1 and all("run hooks install again" in item["problems"][0] for item in report["hooks"]), report
+    _, named, *command = shlex.split(notice.rpartition("need nothing: ")[2])
+    code, out, _ = cli(forge, capsys, *command)
+    assert (named, code, path.read_text(encoding="utf-8")) == (str(helper), 0, installed["content"]), out
+    assert "hooks_notice" not in json.loads(cli(forge, capsys, *status)[1])
+    path.write_text("{", encoding="utf-8")  # Neither settings it cannot read nor a user without a home folder
+    assert cli(forge, capsys, *status)[0] == 0  # fails a run's first command.
+    monkeypatch.setattr(forge.hooks, "_user_config_dirs", lambda host: Path("~nobody-here").expanduser())
+    assert cli(forge, capsys, *status)[0] == 0
+
+
+@pytest.mark.parametrize("left", ["nothing", "ignored files"])
+def test_team_status_leaves_a_missing_run_out_of_the_reinstall(project, capsys, tmp_path, left):
+    """Install refuses a run that is gone, as after a switch to a branch without it, which leaves the files Git
+    ignores. The guard installed beside its hooks still gets a command that works, after which what is left, hooks that
+    would answer nothing, asks for none."""
+    root, planning = project
+    helper = cache_copy(tmp_path / "plugins", "0.9.10")
+    forge = load_runtime(helper)
+    path = Path(install(forge, capsys, root, planning, "claude", "--stop-gate", "--guardrails")[1]["path"])
+    path.write_text(path.read_text(encoding="utf-8").replace("nicodeen/*/", "nicodeen/0.9.9/").replace(
+        r"nicodeen\\*\\", r"nicodeen\\0.9.9\\"), encoding="utf-8")
+    shutil.rmtree(planning)
+    if left == "ignored files":
+        (planning / "implementation").mkdir(parents=True)
+        (planning / "implementation/.gitignore").write_text("*\n", encoding="utf-8")
+    status = ("team", "status", "--target-dir", str(root))
+    notice = json.loads(cli(forge, capsys, *status)[1])["hooks_notice"]
+    _, _, *command = shlex.split(notice.rpartition("need nothing: ")[2])
+    code, out, _ = cli(forge, capsys, *command)
+    assert code == 0 and command[-1] == "--guardrails", (command, out)
+    assert "hooks_notice" not in json.loads(cli(forge, capsys, *status)[1])
+
+
+@pytest.mark.parametrize("named, told", [("claude/plugins/cache/zagrosi/an-older-name/0.7.34", True),
+                                         ("codex/plugins/cache/zagrosi/nicodeen/0.9.9", False)])
+def test_team_status_names_hooks_of_its_own_plugin_cache(project, capsys, tmp_path, monkeypatch, named, told):
+    """Each host keeps its own copies, perhaps older ones, so each host's copy names only the entries it can mend:
+    those of any plugin name or marketplace in its own cache. It finds them without reading the run, which can hash
+    the whole source tree, as this is a run's first command."""
+    root, planning = project
+    this = cache_copy(tmp_path / "claude/plugins", "0.9.10")
+    forge = load_runtime(this)
+    code, installed = install(forge, capsys, root, planning, "codex", "--guardrails")
+    old, new = (json.dumps(str(path))[1:-1] for path in (this.parents[2] / "*", tmp_path / named))
+    Path(installed["path"]).write_text(installed["content"].replace(old, new), encoding="utf-8")
+    monkeypatch.setattr(forge.hooks, "run_view", None)
+    notice = json.loads(cli(forge, capsys, "team", "status", "--target-dir", str(root))[1]).get("hooks_notice")
+    assert (code, bool(notice)) == (0, told), notice
+    if told:
+        assert shlex.split(notice.rpartition("need nothing: ")[2])[1] == str(this), notice
 
 
 def test_plugins_ship_no_hooks():

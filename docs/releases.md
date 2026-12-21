@@ -1,6 +1,6 @@
 # Releases
 
-## 0.9.12 — errors name the real cause, and an unreadable record stops a command
+## 0.9.14 — errors name the real cause, and an unreadable record stops a command
 
 - Most commands given a path they cannot read answer with a JSON error that names the cause: a link that loops, a file or folder closed to you, text that is not UTF-8, or `~name` for a user without a known home folder. Before, many, such as `plan-setup` with a closed spec file, ended in a traceback, some only on Python 3.11 and 3.12, where a looping contract document that a plan links to stopped `status` too. Up to 3.13, so did a saved requirements path in a closed folder; `status` now reads the `requirements.md` beside the project's manifest. `provider-review` refuses an output it cannot write before it sends the packet, not after. `help` without `--planning-dir` lists the plans it can read and names the others in `warnings`.
 - A plan's record that nicodeen cannot read stops most commands before they write anything: one closed to you, such as one a container's root user saved, with the code `planning-unreadable`, and a damaged one, such as a file cut short, with an error that names the file. Before, commands took many of them for missing: `plan-setup` wrote a second plan over the run, `implement-setup` passed a plan without the sealed tests it requires, and `implement-record-section` recorded a disputed section as complete. From Python 3.14 on, a closed `sections` or `implementation` folder read as missing too, so `status` said that no run was saved. A closed `.nicodeen` folder no longer counts as a project without a team.
@@ -8,6 +8,22 @@
 - A linked `--file`, `--sections-dir` or `--section-file` counts as part of the plan it leads to, so commands check that plan too. Before, `project-setup` and `plan-setup` could write in a prepared team plan through such a link, and every later command then refused the plan.
 - `hooks install` and `hooks self-test` no longer say there is no run at a folder where `status` reads one. With the code `no-resume-brief`, they say why the context hooks would stay silent there: a plan without saved progress needs `plan-setup` or `implement-setup` first, and a detached run has no brief. With `--pretty`, refusals no longer print `Planning dir: None`.
 - When the Stop gate cannot check a run, because the run's folder or a record is closed, loops or is damaged, or a prepared team plan no longer validates, it blocks and names the cause. It also blocks for unrecorded work when the state file is missing, or when the hook names the plan's `sections` or `implementation` folder. Before, it could let the stop go ahead. The live guard denies every call when its `--target-dir` starts with such a `~name`. It crashed there before, so the host let calls through.
+
+## 0.9.13 — hooks that follow updates
+
+- Installed [project hooks](../skills/nicodeen/references/hooks.md#trust-and-updates), the guard included, keep working after an update. Their command names the plugin cache folder that holds every version of nicodeen, and each call runs the newest complete one, so an update needs no reinstall and Codex keeps its approval. Before, the command named one version's folder; once an update removed it, both hosts let every call through.
+- Run `hooks install` once more, with the same options, in each project whose hooks an older release installed. In a Git project, `team status`, the first command of a run, names them and gives the command as `hooks_notice`, and `hooks self-test` still fails them.
+- When a hook finds no copy of nicodeen, half a copy, or a `python3` too old to run it, the guard blocks every call it checks and says why, and the other hooks report one line. Run `hooks uninstall` before you remove nicodeen, or delete its entries from the settings file afterwards.
+- `guard-tamper` denies file tools, redirects and commands such as `cp`, `mv` and `tee` that write to nicodeen's copies in either host's plugin cache, where the guard starts. Reading a copy and running its helper pass.
+- `secret-read` also sees the files that cmd's `copy` and `move` read after a switch such as `/y`, and that `rsync` reads after flags such as `--partial`.
+- `hooks self-test` called from another copy than the one the hooks run, as in a session that started before an update, stops with `other-copy-runs` and gives the command to run instead.
+
+## 0.9.12 — automatic updates accept a copy ahead of the latest release
+
+- `auto-update install` and `auto-update check` no longer stop with `Refusing a downgrade` when a host's copy is newer than the latest GitHub release, as after an install from `main`. They leave that copy as it is, report it with both versions, update the other host and keep the daily job, which no longer sends a failure notification for it. Once a release is newer than the copy, the checks update it as usual.
+- `auto-update status` lists such copies under `state.ahead`, and `--pretty` names them. Claude Code's copies share one marketplace, so while one of them is ahead, the others stay as they are too.
+- A daily job set up with an earlier version keeps its old updater. Run `auto-update install` once from this version or a newer one to replace it.
+- `update-check` without `--plugin-root` checks the package it belongs to, so it works from any folder; outside the plugin folder it ended in a traceback. A root that holds no plugin now gives a JSON error.
 
 ## 0.9.11 — find the right check and show what it catches
 

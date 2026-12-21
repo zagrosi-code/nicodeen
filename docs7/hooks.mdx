@@ -101,7 +101,9 @@ and `--host codex`.
 | `stop-gate-needs-planning-dir` | Add `--planning-dir` beside `--stop-gate` |
 | `nothing-to-install` | Pass `--planning-dir`, `--guardrails` or `--rule-briefs` |
 | `nicodeen hooks go only in project files` | Point `--target-dir` at a project, not your home folder |
-| A hook error after an update | The entries name the old version's folder. Run `hooks install` again with the same options, then the self-test |
+| A hook error after an update | An older version installed the hooks, and they name its folder. Run `hooks install` once more with the same options, then the self-test. Later updates need nothing |
+| `nicodeen guard hook failed`, or the same with another hook's name | The hooks find no copy of nicodeen, or `python3` is too old to run it. Reinstall nicodeen with Python 3.11 or newer. If it moved, run `hooks install` again. Or delete its hooks from the settings file. Until then, the guard blocks every call it checks |
+| `other-copy-runs` | The hooks already run another copy of nicodeen. Run the self-test command that the error gives |
 | Prompts name an old plan, or none, after you start a new one | Run `hooks install` again with the new `--planning-dir`. Repeat `--stop-gate` if you use it, because leaving it out removes that hook |
 
 The [hooks reference](https://github.com/zagrosi-code/nicodeen/blob/main/skills/nicodeen/references/hooks.md)
