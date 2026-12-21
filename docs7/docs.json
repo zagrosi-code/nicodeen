@@ -17,6 +17,7 @@
       { "group": "Get started", "pages": ["index", "first-task", "resume", "update"] },
       { "group": "Check a change", "pages": ["review", "verification", "models"] },
       { "group": "Protect a project", "pages": ["guardrails", "hooks"] },
+      { "group": "Fix a problem", "pages": ["plan-after-compaction", "hooks-after-update"] },
       { "group": "Work together", "pages": ["team", "delivery"] },
       { "group": "Reference", "pages": ["commands"] }
     ]

@@ -1,0 +1,101 @@
+---
+title: Stop Claude Code losing the plan after compaction
+sidebarTitle: Keep a plan after compaction
+description: See what Claude Code keeps when it compacts a conversation, save your plan to a file and bring it back each time with one small hook.
+---
+
+When a conversation gets long, Claude Code compacts it: a summary replaces the
+messages. A plan that you agreed only in chat can lose steps, and so can the note of
+which step you were on. Keep the plan in a file and let a hook put it back each time.
+The first five sections work without nicodeen.
+
+## See what compaction keeps
+
+| Before compaction | Afterwards |
+| --- | --- |
+| A plan from plan mode | Claude Code reloads its file |
+| `CLAUDE.md` in the project root | Reloaded |
+| A plan or decision agreed only in chat | Part of the summary, so details can go |
+| Text that a hook added earlier | Part of the summary |
+| `CLAUDE.md` in a subfolder, and rules with `paths:` | Reloaded when Claude next needs them |
+
+Claude Code's docs have [the full list](https://code.claude.com/docs/en/context-window#what-survives-compaction).
+
+## Save the plan to a file
+
+Paste this once you agree on a plan:
+
+```text
+Write the plan we agreed to PLAN.md in the project root. Start with the current step and the next action. Then list every step with a checkbox, the files it changes and the command that proves it works. After each step, tick it and update the first lines before you go on.
+```
+
+## Bring the plan back after each compaction
+
+Add this to `.claude/settings.json` in the project root. If the file already has
+`hooks`, add the `SessionStart` entry to them.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo 'The first 9,000 bytes of the current plan in PLAN.md:'; head -c 9000 \"$CLAUDE_PROJECT_DIR/PLAN.md\""
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+The hook runs after every compaction, automatic or with `/compact`, and Claude gets
+what it prints. Claude Code passes on up to 10,000 characters, so the command stops
+at 9,000 bytes: keep what matters most at the top. To load the plan in new, resumed and
+cleared sessions too, change the matcher to `startup|resume|clear|compact`. On Windows,
+the command needs Git Bash.
+
+Remove the hook when the plan is done. Without `PLAN.md`, it fails after each compaction.
+
+## Check that the plan comes back
+
+Add the line `Check word: heron` to the top of `PLAN.md` yourself. In Claude Code, run
+`/compact`, then ask:
+
+```text
+Without opening a file, what is the check word?
+```
+
+Claude can only know it from the hook of
+[Bring the plan back](#bring-the-plan-back-after-each-compaction). If it doesn't, run
+`/hooks` in a terminal session and look for the hook under `SessionStart`. If it isn't
+listed, start Claude Code in the project root, where it finds both the hook and
+`PLAN.md`.
+
+## Recover a plan you already lost
+
+Plan mode saves each plan as a file. List the newest ones, or look in the folder that
+your `plansDirectory` setting names:
+
+```bash
+ls -t ~/.claude/plans/*.md | head -5
+```
+
+A plan agreed in chat is still in the session's transcript, and Claude Code tells
+Claude where that is after it compacts. In the same session, ask:
+
+```text
+Search this session's full transcript for the plan we agreed before the compaction, without reading all of it. Write the plan to PLAN.md and list anything you are unsure about.
+```
+
+## Let nicodeen keep the plan
+
+[nicodeen](/), a plugin for Claude Code and Codex, saves a plan as files with
+requirements, tests and the files each section owns, and records progress as it builds.
+Once installed, its hook restores the active section, the next action and the owned
+files after a compaction, so you have no `PLAN.md` to keep up to date.
+[Install the hooks for a saved plan](/hooks#install-hooks-for-a-saved-plan), or
+[continue the plan in Codex](/resume).
