@@ -45,7 +45,7 @@ plugin-scanner verify .
 claude plugin validate . --strict
 ```
 
-CI runs the suite in parallel with
+To run the suite in parallel, as CI does, use
 `uv run --with pytest --with pytest-xdist python -m pytest -n auto --dist loadgroup`.
 To try a change in a host, start Claude Code with `claude --plugin-dir "$PWD"`, or
 install the checkout into Codex with `python3 scripts/zagrosi_skills.py install --pretty`.
@@ -112,15 +112,21 @@ npm trust github nicodeen --repo zagrosi-code/nicodeen --file publish.yml --allo
 
 ## Tests and CI shards
 
-Linux runs the whole suite. macOS and Windows run the modules listed in the
-`Check shared shard N` and `Check portable shard N` steps of
-`.github/workflows/validate.yml`, and each step runs once on both. Add a new
-`tests/test_*.py` module to exactly one of those steps, keeping the shards
-balanced by duration. `tests/test_ci_coverage.py` fails when a module runs twice
-or never on either system; one that cannot run there needs a `LINUX_ONLY` entry
-with a reason. Of the two, only macOS runs `tests/test_native_process.py`, in its
-own step, and the `POSIX_ONLY` modules, each listed with a reason, such as sealed
-tests written for POSIX shells, in the `Check POSIX-only modules on macOS` step.
+The `compatibility` job of `.github/workflows/validate.yml` runs the suite five
+times: on Linux with Python 3.11, 3.12 and the latest stable Python and Node, and on
+macOS and Windows with 3.12. Its `Check shared shard N` and `Check portable shard N`
+steps list the modules, and each run takes every step once, split across jobs. On
+Linux, `linux-1` takes shared shards 1 and 2 and portable shard 1, and `linux-2` the
+rest.
+
+Add a new `tests/test_*.py` module to exactly one of those steps, keeping the shards
+balanced by duration. When a job nears its 30-minute limit, add a shard rather than
+raise the limit: GitHub's runners differ in speed by about 1.7 times.
+`tests/test_ci_coverage.py` fails when a run takes a module twice or never. One that
+cannot run on macOS or Windows needs a `LINUX_ONLY` entry with a reason and a step
+that only a Linux shard runs. Windows leaves out `tests/test_native_process.py`, which
+has its own step, and the `POSIX_ONLY` modules, each listed with a reason, such as
+sealed tests written for POSIX shells, in the `Check POSIX-only modules` step.
 
 ## Writing rules
 
