@@ -1,7 +1,6 @@
 # Team board reference
 
-Engineers who use nicodeen can see each other's active tasks and reserve files before editing, over one
-Git branch: no account, service or daemon. Set up and use a board with the
+The board lets engineers see each other's active tasks and reserve files over one Git branch. Set it up with the
 [team guide](https://zagrosi-code-nicodeen.docs7.io/team). Agents follow
 [team coordination](../skills/nicodeen/references/collaboration.md).
 
@@ -16,15 +15,15 @@ activity and a short note, and for a prepared plan its path, version and section
   Unicode variants and local links conflict too.
 - Reservations stop only cooperating nicodeen clients. They can't stop another editor, prove who someone
   is, or find every dependency between files. Integrate and test.
-- Two tasks can't reserve edits in one checkout, since they share a branch and index: use a worktree or
-  clone per writer. Delegated agents share their task's reservation.
-- A task without paths is visible but grants no editing clearance, and read-only reviewers need none.
+- Two tasks can't reserve edits in one checkout: use a worktree or clone per writer. Delegated agents share their
+  task's reservation.
+- A task without paths is visible but grants no editing clearance.
 
 ### Declared dependency warnings
 
 A task bound to a plan also advertises the `source_paths` and `check_paths` its sections declare under
-Compatibility. `team check` warns when your writes meet a teammate's reads, or the reverse. Earlier tasks
-get no notice, so refresh yours with `team check` before you continue.
+Compatibility. `team check` warns when your writes meet a teammate's reads, or the reverse. Nobody is notified, so
+run it again before you continue.
 
 | Awareness | Meaning |
 |---|---|
@@ -36,8 +35,8 @@ Warnings are advisory and list up to five overlaps. An empty list doesn't prove 
 
 ## Commands when you need them
 
-Run these from a nicodeen checkout, or with the installed plugin's helper path. On Windows, use `python` or
-`py -3`. Keep the session ID and generation that `start` returns: later commands need both.
+Run these from a nicodeen checkout, or with the installed helper's path. Keep the session ID and generation that `start`
+returns: later commands need both.
 
 ```bash
 python3 scripts/zagrosi_skills.py team init --target-dir "{repo}" --remote origin --name Alex
@@ -103,11 +102,10 @@ Share the contract through Git and keep each engineer's records private:
    python3 scripts/zagrosi_skills.py team update --target-dir "{repo}" --session "{session}" --generation "{generation}" --planning-dir "{plan}" --section section-01-auth
    ```
 
-- Preparation copies committed UTF-8 Markdown, at most 128 files of 128 KiB and 512 KiB in all. It refuses
-  a required reference to a missing, ignored, untracked or outside file.
-- Engineers on the same version can build different sections at once. A claim that would write to a plan
-  others read, or to a conflicting version of it, is refused. An unprepared plan inside the repository also
-  reserves its planning directory.
+- Preparation copies committed UTF-8 Markdown, at most 128 files of 128 KiB and 512 KiB in all, and refuses a link to a
+  missing, ignored, untracked or outside file.
+- Engineers on the same version can build different sections at once, and nobody can write to a plan others read. An
+  unprepared plan inside the repository also reserves its planning directory.
 - A section claim can't authorise final integration: take the full plan once teammates finish.
 - After a contract change, commit, prepare and bind again; the old workspace keeps its evidence. Do the
   same after moving a checkout.
@@ -137,20 +135,19 @@ python3 scripts/zagrosi_skills.py team recover --target-dir "{repo}" --session "
 python3 scripts/zagrosi_skills.py team leave --target-dir "{repo}"
 ```
 
-Recovery needs the owner's agreement and the revision you just read. It moves the reservation under a new
-generation, not the code or its test results: bind the plan again and verify. Without `--host`, it records
-the detected host (`claude`, `codex` or `other`). Reservations never expire. `leave` refuses while you hold
-reservations or unsettled publications; `leave --abandon` disconnects and leaves them for an agreed recovery.
+Recovery needs the owner's agreement and the revision you just read. It moves the reservation under a new generation, not
+the code or its test results: bind the plan again and verify. Without `--host`, it records the detected host (`claude`,
+`codex` or `other`). Reservations never expire. `leave` refuses while you hold any or have unsettled publications, and
+`leave --abandon` leaves them for an agreed recovery.
 
 ## Storage, access and limits
 
 - The board is `board.json` on `refs/heads/nicodeen/team`. Local connections, bindings and retry data live in
   Git's own directory. The tracked marker, `.nicodeen/team.json`, holds the board's identity and ref, never
   credentials, and joins nobody by itself. If an ignore rule hides it, setup says so.
-- nicodeen uses your Git access, signing and hooks, and never works around server rules. The remote must
-  have one matching fetch and push destination. A push uses a temporary `forge-team-` remote alias, which a
-  pre-push hook tied to a remote name must accept.
-- The branch can trigger webhooks and integrations.
+- nicodeen uses your Git access, signing and hooks. The remote must have one matching fetch and push destination. A push
+  uses a temporary `forge-team-` remote alias, which a pre-push hook tied to a remote name must accept, and can trigger
+  webhooks.
 
 ## Task inbox
 

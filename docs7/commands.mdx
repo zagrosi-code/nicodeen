@@ -4,13 +4,13 @@ sidebarTitle: Run helper commands
 description: Copy the right nicodeen command, read its output, check an installation and trace a line back to its requirement.
 ---
 
-The skills run these commands for you. Run them yourself to inspect a project or a
-saved plan without starting any work.
+The skills run these commands for you. Run them yourself to inspect a project or a saved
+plan without starting work.
 
 ## Copy a command
 
-Work from the project root. The first line finds the copy of nicodeen that Codex or
-Claude Code installed last. Replace the sample files and plan with yours.
+Work from the project root. The first line finds the installed copy of nicodeen. Replace the
+sample files and plan with yours.
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
@@ -34,9 +34,8 @@ python3 "$helper" team status --target-dir "$PWD" --pretty
 python3 "$helper" auto-update status --pretty
 ```
 
-To read the results, see the guides on [plans](/resume), [reviews](/review),
-[mutation checks](/verification), [reviewers](/models), [teams](/team) and
-[updates](/update).
+The guides on [plans](/resume), [reviews](/review), [mutation checks](/verification),
+[reviewers](/models), [teams](/team) and [updates](/update) explain the results.
 
 ## List the commands
 
@@ -46,17 +45,15 @@ python3 "$helper" commands --pretty
 python3 "$helper" commands --phase quality --verbose --pretty
 ```
 
-`commands` lists the main ones, and `--verbose` adds an example for each. The phases
-are `project`, `plan`, `implement`, `debug`, `quality`, `release` and `utility`.
-`python3 "$helper" --help` names every command. Add `--help` after a command's name
-to see its options.
+`commands` lists the main ones, and `--verbose` adds an example for each. The phases are
+`project`, `plan`, `implement`, `debug`, `quality`, `release` and `utility`.
+`python3 "$helper" --help` names every command, and `--help` after a name shows its options.
 
 ## Read the output
 
-Commands print JSON for scripts and agents. Add `--pretty` to read most results as
-text. `build-report` has only JSON, and `delivery status` takes `--format markdown`.
-A failed command exits with a nonzero code. Read `error` or `findings` for the cause
-and `next_action`, when present, for the fix.
+Commands print JSON. `--pretty` prints most results as text; `build-report` has only JSON, and
+`delivery status` takes `--format markdown`. A failed command exits with a nonzero code: read
+`error` or `findings` for the cause and `next_action` for the fix.
 
 ## Check the installation
 
@@ -77,11 +74,11 @@ Claude Code plugin: 0.9.8 (user)   Current: True
 Findings: none
 ```
 
-`Current: False` means that Claude Code has a different version, and `Next` gives the
-command to fix it. For Codex, compare with `codex plugin list --marketplace zagrosi`.
-If the status is not `PASS`, read `Findings` first. To repair missing or changed
-files, run `codex plugin add nicodeen@zagrosi` again. In Claude Code, run
-`claude plugin uninstall nicodeen@zagrosi`, then install it.
+`Current: False` means that Claude Code has a different version, and `Next` gives the command
+to fix it. For Codex, compare with `codex plugin list --marketplace zagrosi`. If the status is
+not `PASS`, read `Findings`. To repair missing or changed files, run
+`codex plugin add nicodeen@zagrosi` again, or in Claude Code
+`claude plugin uninstall nicodeen@zagrosi` and then install it.
 
 ## Trace a line to its requirement
 
@@ -92,8 +89,9 @@ python3 "$helper" why src/labels.py:12 --pretty
 python3 "$helper" why REQ-002 --planning-dir "$plan" --pretty
 ```
 
-For a line that a finished plan wrote, the first command names the section,
-requirement, checks and tests behind it. Shortened, the answer looks like this:
+For a line that a finished plan wrote, the first command names the section, requirement,
+checks and tests behind it. The second lists the code and tests behind one requirement.
+Shortened, the first answer looks like this:
 
 ```text
 src/labels.py:12: nicodeen provenance; plain git blame: 2b17536b2313 Alex 2026-12-18 "feat: trim labels"
@@ -104,11 +102,9 @@ src/labels.py:12: nicodeen provenance; plain git blame: 2b17536b2313 Alex 2026-1
     test: tests/test_labels.py:20-31 present -> 20-31 exact (high)
 ```
 
-`exact` means that the line is unchanged, `moved` that it now sits in another file
-and `edited` that someone changed it since. The confidence says how much evidence
-supports the match. For any other line, the answer is `no nicodeen provenance` with
-plain `git blame`. The second command lists the code and tests behind one
-requirement. See
+`exact` means that the line is unchanged, `moved` that it now sits in another file and
+`edited` that someone changed it since. For any other line, the answer is
+`no nicodeen provenance` with plain `git blame`. See
 [intent blame](https://github.com/zagrosi-code/nicodeen/blob/main/docs/intent-blame.md).
 
 ## Find the rules for a file
@@ -119,12 +115,11 @@ python3 "$helper" rules select --touched src/labels.py --pretty
 python3 "$helper" lessons select --touched src/labels.py --words "label format" --pretty
 ```
 
-The first lists the project rules, decision records and lessons that cover the
-file, binding ones first. The second prints the lessons that earlier work recorded,
-narrowed to the file and words once they exceed 12,000 bytes. Both read files in the
-repository and change nothing. See
-[path-scoped rules](https://github.com/zagrosi-code/nicodeen/blob/main/docs/rules.md)
-and [lessons](https://github.com/zagrosi-code/nicodeen/blob/main/docs/lessons.md).
+The first lists the project rules, decision records and lessons that cover the file, binding
+ones first. The second prints the lessons that earlier work recorded, narrowed to the file and
+words once they exceed 12,000 bytes. Both only read. See
+[path-scoped rules](https://github.com/zagrosi-code/nicodeen/blob/main/docs/rules.md) and
+[lessons](https://github.com/zagrosi-code/nicodeen/blob/main/docs/lessons.md).
 
 ## Measure a finished plan
 
@@ -134,7 +129,7 @@ plan="/absolute/path/to/the/saved/plan"
 python3 "$helper" build-report --planning-dir "$plan"
 ```
 
-This reports the checks a plan ran, how long they took and which ones repeated. It
-runs nothing again. A total of `null` means that a record is missing. The field
-beginning with `observed_` then shows what was recorded. See
+This reports the checks a plan ran, how long they took and which ones repeated, without
+running anything. A total of `null` means that a record is missing, and the field beginning
+with `observed_` shows what was recorded. See
 [build measurements](https://github.com/zagrosi-code/nicodeen/blob/main/docs/build-measurements.md).

@@ -22,18 +22,9 @@ See [Antigravity setup](provider-antigravity.md) for Google's `agy` CLI.
 
 ## Gemini CLI
 
-[Link the skills](https://geminicli.com/docs/cli/skills/) once and keep the checkout in place, since the links point at
-it.
-
-```sh
-gemini skills link "$plugin_root/skills" --scope user
-gemini skills list
-python3 "$plugin_root/scripts/run_workflow.py" gemini --model "$GEMINI_MODEL" --target-dir "$TARGET" \
-  "Find and fix the failing tests."
-```
-
-Look for `nicodeen [Enabled]`. The launcher passes the package with `--include-directories`, so Gemini can read sibling
-skills and the helper.
+Follow the [Gemini CLI guide](https://zagrosi-code-nicodeen.docs7.io/models), which links the skills once with
+[`gemini skills link`](https://geminicli.com/docs/cli/skills/). The launcher passes the package with
+`--include-directories`, so Gemini can read sibling skills and the helper.
 
 ## Grok Build
 

@@ -77,6 +77,7 @@ TEST_MANIFEST = {
     "test_direct_routing.py": "5f5df2f78ca1696f8a260e86133cda874528c73895376a4e5b9c5111cb8b458a",
     "test_direct_trials.py": "58eb467db4ba289ac9a94d1ea6ec92b87ba957ff1efc3eeeca9ece7153aa643a",
     "test_directory_observations.py": "8a444d00cf2273f5e32f0722de4efe23b008e22e325ac8c5f431f2f62e2692fa",
+    "test_doc_limits.py": "9b6a4c6400c7830236920d6eac766048474de032227b12cf7e744197a4036257",
     "test_engineering_guidance.py": "6b4cd2be8cc5d2726a8745074981e84d03f1733674d6acd966fd8c92ecc17bd7",
     "test_evaluation_docs.py": "9494a7f95f4058d91c32a9834998fcd0430f784d48c03e38189ab034c8a7b483",
     "test_evaluations.py": "325cbb7af90986e09a09e51516c9f9dd72d9319b2f709aa1b3dff34eb8ed84dd",

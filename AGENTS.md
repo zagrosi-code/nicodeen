@@ -6,10 +6,10 @@ this file directly; Claude Code also loads it through
 
 ## Layout
 
-- `skills/`: the nine skills. Each has a `SKILL.md`, a Codex listing in
-  `agents/openai.yaml` and, except `usertest`, `help` and `review`, a `references/` folder read on
-  demand. `nicodeen` routes a request through `project`, `plan` and `implement`;
-  `help`, `review`, `cleanup`, `usertest` and `debug` also run on their own.
+- `skills/`: the nine skills, each with a `SKILL.md`, a Codex listing in
+  `agents/openai.yaml` and usually a `references/` folder read on demand.
+  `nicodeen` routes a request through `project`, `plan` and `implement`; the others
+  also run on their own.
 - `agents/`: the Claude Code subagents `reviewer`, `test-author` and `user-tester`.
 - `scripts/zagrosi_skills.py`: the helper every skill runs, with its modules in
   `scripts/forge/`. It uses only the Python 3.11 standard library; add no
@@ -19,7 +19,7 @@ this file directly; Claude Code also loads it through
   harnesses. `tools/package.json` pins the TypeScript compiler some tests use.
 - `docs7/`: the [public guides](https://zagrosi-code-nicodeen.docs7.io/), which go
   live on every merge to `main`. `context7.json` picks what Context7 indexes.
-- `docs/`: user guides; `docs/releases.md` is the changelog. Git ignores
+- `docs/`: reference pages; `docs/releases.md` is the changelog. Git ignores
   `docs/development/`, which holds local plans and reports.
 - `examples/`: the [first task](examples/first-task/README.md), example briefs and
   the plans `eval-suite` scores in CI.
@@ -45,26 +45,27 @@ plugin-scanner verify .
 claude plugin validate . --strict
 ```
 
-To run the suite in parallel, with the options CI uses, run
+To run the suite in parallel, as CI does, run
 `uv run --with pytest --with pytest-xdist python -m pytest -n auto --dist loadgroup`.
 To try a change in a host, start Claude Code with `claude --plugin-dir "$PWD"`, or
 install the checkout into Codex with `python3 scripts/zagrosi_skills.py install --pretty`.
-nicodeen's own `mutation-gate` mutates sources the helper hash-checks, so its test
-command regenerates the runtime manifest first, such as
+
+A `mutation-gate` test command here must regenerate the runtime manifest first, or
+each mutant fails the hash check and counts as killed:
 `sh -c 'python3 tools/update_runtime_manifest.py >/dev/null && exec uv run --with pytest python -m pytest -q tests/test_red_runs.py'`.
 Leave out tests that read this checkout's Git, such as
-`tests/test_release_identity.py`: the gate's copy has no `.git`.
-A full-suite `implement-verify --integration` capture can take over 30 minutes on
-a busy machine, longer than the helper's default timeout, so pass `--timeout 3600`.
+`tests/test_release_identity.py`: the gate's copy has no `.git`. A full-suite
+`implement-verify --integration` capture can take over 30 minutes, so pass
+`--timeout 3600`.
 
 ## Releases
 
 Claude Code refreshes an install only when the plugin version changes, so every
 pull request runs `python tools/sync_release.py --check --base origin/<base>`.
-It fails when a change touches `agents/`, `skills/` or `scripts/`, or a file their
-Markdown links reach (linked `docs/` Markdown is followed further), and the
-version stayed the same. Regenerated manifest blocks alone do not count, and
-other files, such as tests, tools and unlinked docs, need no release.
+It fails when the version stayed the same but a change touched `agents/`, `skills/`,
+`scripts/` or a file their Markdown links reach (linked `docs/` Markdown is followed
+further). Regenerated manifest blocks alone do not count, and tests, tools and
+unlinked docs need no release.
 
 For a runtime change:
 
@@ -78,13 +79,11 @@ Publishing a stable GitHub release also publishes that version to npm.
 `.github/workflows/publish.yml` fails unless the tag is `v` plus the package
 version, and skips a version npm already has. npm never replaces a version: fix a
 bad release with the next patch, never by moving its tag. To publish by hand, use
-a fresh clone of the tag: a working checkout can hold untracked files that npm
-would pack.
+a fresh clone of the tag, since npm would pack a checkout's untracked files.
 
-npm trusts this repository and that file name to publish, so no token is stored,
-and keeps one such trust per package. If the file is renamed or npm asks the
-workflow for a login, an owner of the package replaces the trust, naming the
-current file (npm 11.15 or newer):
+npm trusts this repository and that file name to publish, so no token is stored. If
+the file is renamed or npm asks the workflow for a login, an owner of the package
+replaces the one trust it keeps (npm 11.15 or newer):
 
 ```bash
 npm trust list nicodeen
@@ -96,19 +95,15 @@ npm trust github nicodeen --repo zagrosi-code/nicodeen --file publish.yml --allo
 
 - **Runtime:** `tools/update_runtime_manifest.py` records SHA-256 hashes of
   `scripts/forge/**/*.py` in `scripts/zagrosi_skills.py` and of `tests/*.py` in
-  `scripts/forge/sources.py`. The helper loads only modules whose hashes match,
-  so rerun the tool after any edit to either; `--check` fails CI when one is stale.
-  A `mutation-gate` test command must run the tool first, or each mutant fails
-  the hash check and counts as killed.
+  `scripts/forge/sources.py`. The helper loads only modules whose hashes match.
 - **Package:** `tools/update_package_manifest.py` writes
-  `.codex-plugin/package-files.json`, the files the helper's `install` copies,
-  from the Git index: tracked files under `.agents/`, `.claude-plugin/`,
+  `.codex-plugin/package-files.json`, the files the helper's `install` copies, from
+  the Git index: tracked files under `.agents/`, `.claude-plugin/`,
   `.codex-plugin/`, `agents/`, `assets/`, `docs/`, `examples/`, `scripts/`,
-  `skills/` and `tests/`, plus `README.md`, `NOTICE.md`, `LICENSE`,
-  `package.json`, `pyproject.toml` and the two tools `release-check` runs. Other
-  root files, such as this guide, stay out, and so do untracked files: stage new
-  files first. npm ships the same files through the `files` list in
-  `package.json`, and `tests/test_npm_package.py` fails when the two differ.
+  `skills/` and `tests/`, plus `README.md`, `NOTICE.md`, `LICENSE`, `package.json`,
+  `pyproject.toml` and the two tools `release-check` runs. npm ships the same files
+  through the `files` list in `package.json`, and `tests/test_npm_package.py` fails
+  when the two differ.
 
 ## Tests and CI shards
 
@@ -133,6 +128,12 @@ out `tests/test_native_process.py`, which has its own step.
 
 ## Writing rules
 
+- A change updates its docs in the same pull request by replacing and cutting, not
+  by adding. Each topic has one home, and other pages link to it: `docs7/` says how a
+  person uses a feature, `skills/*/references/` what an agent needs while it runs, and
+  `docs/` the reference detail that fits neither.
+- `tests/test_doc_limits.py` gives every page 1,000 words. Longer pages have a
+  ceiling there that may only go down.
 - Write nicodeen in lowercase, even at the start of a sentence; only `NICODEEN_*`
   markers are uppercase. Forge-era names appear only where the allowlist in
   `tests/test_release_identity.py` cites a reason. That test checks tracked docs,

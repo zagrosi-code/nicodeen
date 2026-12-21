@@ -1,57 +1,35 @@
 # Review a change without a plan
 
-Ask “Review this diff and check the callers without editing anything.”
-Claude Code exposes `/nicodeen:review`, Codex exposes `$nicodeen:review`.
-[Other hosts](provider-workflows.md) can load the same skill by path.
-Ask the [help skill](../skills/help/SKILL.md) for examples in your project.
+To trace callers, review a diff or pull request, or reproduce a finding, follow the
+[review guide](https://zagrosi-code-nicodeen.docs7.io/review). The [review skill](../skills/review/SKILL.md) does the same
+on request and returns one page; [other hosts](provider-workflows.md) load it by path. This page holds the limits and the
+performance check. Set `helper` to the absolute path of the installed `scripts/zagrosi_skills.py`.
 
-Set `helper` to the absolute path of the installed `scripts/zagrosi_skills.py`.
-Run these commands in the project root.
+## Limits
 
-```sh
-python3 "$helper" impact --file src/labels.py --symbol normalize
-python3 "$helper" review-diff
-python3 "$helper" review-diff --base main --head topic
-python3 "$helper" review-diff --pr 42 --base main
-```
-
-Check the actual PR target branch first. The PR form reads the chosen
-remote's base and pull ref into a disposable Git repository and compares the
-merge base to the pinned head. It never publishes comments or checks out the PR
-in your project. For other servers use two locally available revisions.
-Local review defaults to HEAD against the working tree, including nonignored
-untracked files. Inspect changes before sharing output. Excerpts can contain
-private code. A successful helper run says the report was produced.
-
-Follow imported names through re-exports. Check each consumer's actual
-behaviour, tests and reservations before changing a shared type. Static matches
-are leads. Dynamic imports and runtime uses need manual inspection. Check
-unresolved items and large or unsupported files individually. The helper
-bounds each snapshot at 128 MiB and 50,000 files.
+- Local review compares the working tree with HEAD, including untracked files Git doesn't ignore. `--pr` reads the
+  chosen remote's base and pull ref into a disposable repository and compares the merge base with the head. For a server
+  other than GitHub, compare two local revisions.
+- A snapshot holds at most 128 MiB and 50,000 files. Check unresolved items and large or unsupported files by hand.
+- Static matches are leads: follow re-exports, and check dynamic imports and runtime uses yourself. Success means the
+  report was produced. Its excerpts can hold private code.
+- A check after `--` runs on two temporary copies without Git metadata or ignored dependencies. The copies are **not a
+  sandbox**, so run only commands you trust. Reading a remote PR never runs one.
 
 ## Reproduce a finding
 
-In the [first task](../examples/first-task/README.md#worked-review), removing
-the string guard lets another object run its own method. A narrow check
-isolates that failure from the starter's unrelated whitespace bug.
+In the [first task](../examples/first-task/README.md#worked-review), removing the string guard lets another object run
+its own method. A narrow check separates that failure from the starter's whitespace bug:
 
 ```sh
 python3 "$helper" review-diff -- python3 -m unittest discover -s tests -k test_non_string_methods_are_not_called
 ```
 
-Use a trusted local command only. It runs on two temporary copies without
-Git metadata or ignored dependencies. The copies are **not a sandbox**.
-Review code and install requirements independently before running it.
-Reading a remote PR never runs probes. A passing baseline followed by a
-failing candidate warrants inspecting the assertion, input and cited line.
-The [review skill](../skills/review/SKILL.md) produces a one-page verdict.
+A pass before and a failure after is worth inspecting: read the assertion, its input and the cited line.
 
 ## Application performance
 
-Supply the same trusted workload in both revisions. For example, a page
-probe loads the same 100 records, counts actual database and network calls
-and prints a single JSON object. Include a deterministic representation
-of the **actual result**, such as a digest of the ordered response.
+Write one workload that runs in both revisions and prints a JSON object with the **actual result**, or a digest of it:
 
 ```json
 {"workload":"page-100","result":{"rows":100,"total":527},"queries":2,"network_calls":1,"elapsed_ms":18}
@@ -62,24 +40,16 @@ python3 "$helper" performance --base main --runs 5 --max-queries 2 --max-network
 python3 "$helper" review-packet --planning-dir planning/page --performance-report ../page-cost.json
 ```
 
-The budget is an absolute cap for each selected counter. A stable increase from
-2 queries to 102 fails a cap of 2. A changed result or workload blocks the
-comparison. Varying counts or a timing spread above 10% of either median make
-that measurement inconclusive. Without application milliseconds the tool times
-the process, including startup. Only a declared timing budget gates elapsed
-time. Each side reuses its own copy for 3 to 25 runs, alternating order.
-Reset fixtures inside the workload and avoid live services.
-
-Keep the JSON outside the project. Review the chosen instrumentation and base
-independently. A packet labels a report stale when the candidate digest no
-longer matches the local files. An imported report is a local observation.
+- Each limit is an absolute cap: 102 queries fail a cap of 2. Only a declared timing limit gates time, and without
+  `elapsed_ms` the whole process is timed.
+- A changed result or workload blocks the comparison. Varying counts, or a timing spread above 10% of a median, make it
+  inconclusive.
+- Each side runs 3 to 25 times in its own copy, in alternating order. Reset fixtures inside the workload and avoid live
+  services.
+- Keep the JSON outside the project. A packet marks the report stale once the files differ from the candidate.
 
 ## Try a handoff locally
 
-From this checkout, run `python3 examples/release-handoff/consumer.py`.
-Two temporary clones share a local Git remote. An API change drops a field
-another branch starts reading. The example finds the UI owner's reservation,
-tests both branches alone and together, then sends a request tied to the
-commit. The recipient acknowledges it and corrects the page. Watch the old
-result go stale, the new rehearsal pass and a retried response appear once.
-All repositories are discarded at exit. No GitHub account or provider is used.
+From a nicodeen checkout, run `python3 examples/release-handoff/consumer.py`. Two temporary clones share a local remote.
+One drops an API field that the other starts to read; the example finds the owner's reservation, tests both branches alone
+and together, and sends a request tied to the commit. It needs no account and deletes everything at exit.

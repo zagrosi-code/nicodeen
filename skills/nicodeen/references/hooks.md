@@ -15,20 +15,18 @@ set them up with the [hooks](https://zagrosi-code-nicodeen.docs7.io/hooks) and
 | `brief` | `PostToolUse`, matcher `^(Read\|Bash)$` | `PostToolUse`, matcher `^(Bash\|apply_patch)$` | The rules for the files read; see [Rule briefs](#rule-briefs) |
 | `brief-reset` | `SessionStart`, matcher `compact` | `SessionStart`, matcher `compact` | Nothing; files get briefs again |
 
-- **`permission`** allows a command whose words are exactly `python3`, this hook's helper or another
-  version's in the same plugin cache, and `status`, `next-section`, `team status` or `resume`, then
-  any arguments. Windows also takes `python` and `py -3`. Shell syntax, an unquoted backslash or a
-  quoted first word means no decision. It never denies, and the host's deny rules still apply.
-- **`compact`** adds the section, its stage and next action, `status` warnings, owned files, open
-  rulings and the `status` command, in at most 4,000 characters. `resume --planning-dir
-  "{planning_dir}"` prints the same brief, or names the `status` command for a run without one and
-  the folder to pass for a file in a run.
+- **`permission`** allows `python3`, this hook's helper (or another version's in the same plugin cache) and
+  `status`, `next-section`, `team status` or `resume`, with any arguments. Windows also takes `python` and
+  `py -3`. Shell syntax, an unquoted backslash or a quoted first word means no decision. It never denies.
+- **`compact`** adds the section, its stage and next action, `status` warnings, owned files, open rulings and
+  the `status` command, in at most 4,000 characters. `resume --planning-dir "{planning_dir}"` prints the same
+  brief, or names the command that reads a run without one.
 - **`scope`** adds `nicodeen scope: <section> owns <files> (run <planning_dir>).` to each prompt while
   a section is active, and says when a blocked or disputed one waits for the user's ruling.
-- **`stop`** blocks when a started section isn't recorded, a receipt is stale, or every section is
-  recorded but the integration receipt or the rulings for a deferred review are missing. The reason
-  ends with the command to run. It passes while the host reports `stop_hook_active` and in
-  state-first, Direct and detached runs. Blocked and disputed sections only get a `systemMessage`.
+- **`stop`** blocks when a started section isn't recorded, a receipt is stale, or every section is recorded but
+  the integration receipt or a deferred review's rulings are missing. The reason ends with the command to run.
+  It passes while the host reports `stop_hook_active` and in state-first, Direct and detached runs. Blocked and
+  disputed sections only get a `systemMessage`.
 
 Without a run, the first three hooks print nothing. On an error, they and the briefs exit 1, which
 hosts report and move past. `stop`
@@ -55,9 +53,8 @@ Show the user the `--dry-run` `content`, the exact file text, before writing it.
 | `--guardrails` | Adds `guard`, alone or with the others |
 | `--rule-briefs` | Adds `brief` and `brief-reset`; `--brief-session-limit N` sets their limit |
 
-- Install replaces only nicodeen's entries, Forge-era ones included, and leaves other settings and
-  hooks alone. `changes` says whether the file changes, `written` whether it did, and
-  `replaced_entries` how many entries changed or went. Follow `next_steps`.
+- Install replaces only nicodeen's entries, Forge-era ones included. `changes` says whether the file changes,
+  `written` whether it did, and `replaced_entries` how many entries changed. Follow `next_steps`.
 - `hooks uninstall --host <host> --target-dir "{target_dir}"` removes nicodeen's entries, counted in
   `removed_entries`. Add `--guardrails` or `--rule-briefs` to remove only those.
 - `hooks self-test` sends each installed entry sample events and compares its answers with
@@ -115,24 +112,21 @@ nicodeen guardrails denied this Bash call:
 Logged to /work/app/.nicodeen/guardrails/denials.jsonl.
 ```
 
-Each rule gets one line. It names up to two more findings after `Also:`, then `and N more`, and the
-hint names every entry they need.
+Each rule gets one line. It names two more findings after `Also:`, then `and N more`, and every entry they need.
 
 Write commands plainly, since what the guard can't resolve counts as the worst case:
 
 - **Deletes** strictly inside a temp folder (`$TMPDIR`, `$TEMP`, `$TMP`, `/tmp`) pass, unless that
   folder is a root or holds the home folder.
-- **Pushes** are read as Git reads them: refspecs, `remote.<name>.push`, `push.default` and
-  upstreams, with the branches and upstreams earlier commands in the call may set. A branch the guard
-  can't name counts as the default one. So write `git switch X` or `git checkout X --`, not
-  `git checkout X`, and name the remote and refspec, or set `branch.<name>.pushRemote` or
-  `remote.pushDefault`. Dry runs pass, and so does `git switch feature && git push --force origin`.
-- **Commits** are judged by what they take: the index, what `git add` stages earlier in the call, and
-  the work tree with `-a` or paths. A file is binary when its first 8,000 bytes hold a NUL byte. A
-  commit is denied after a command in the same call that may stage content the guard doesn't read,
-  such as `git apply --index`, `update-index`, `read-tree`, `stash pop`, `merge`, `pull` or
-  `cherry-pick`, or that changes how Git matches paths: run that command in an earlier call. Outside
-  a Git work tree, `binary-commit` makes no decision.
+- **Pushes** are read as Git reads them: refspecs, `remote.<name>.push`, `push.default` and upstreams, with
+  the branches and upstreams earlier commands in the call may set. A branch the guard can't name counts as the
+  default one. So write `git switch X` or `git checkout X --`, not `git checkout X`, and name the remote and
+  refspec, or set `branch.<name>.pushRemote` or `remote.pushDefault`. Dry runs pass, as does
+  `git switch feature && git push --force origin`.
+- **Commits** are judged by what they take: the index, what `git add` stages earlier in the call, and the work
+  tree with `-a` or paths. A file is binary when its first 8,000 bytes hold a NUL byte. Run a command that may
+  stage content the guard doesn't read, such as `git apply --index`, `update-index`, `read-tree`, `stash pop`,
+  `merge`, `pull` or `cherry-pick`, in an earlier call, or the commit is denied.
 - **Network clients** count as readers of the files they send: `file:` URLs, `@` files, uploads,
   cookie files and configs of curl, wget, `Invoke-WebRequest` and `Invoke-RestMethod`. A URL, file or
   config only the shell knows is denied, as in `curl "$URL"`, and so is a call that moves the configs
@@ -145,10 +139,9 @@ Write commands plainly, since what the guard can't resolve counts as the worst c
 - **Windows** paths compare without case across drive letters, shares, separators and MSYS `/c/…`.
   `PowerShell` calls read as PowerShell, Claude Code's `Bash` calls as Git Bash, and Codex's as both.
 
-Unreadable input, an error, or no answer within 20 seconds denies the call. When no copy of nicodeen
-is left or the helper can't start, the hook exits 2 with the cause and the way out. While the runtime
-files fail their integrity check, the guard denies every call until nicodeen is reinstalled or, in a
-nicodeen checkout, `python3 tools/update_runtime_manifest.py` runs.
+Unreadable input, an error, or no answer within 20 seconds denies the call. Without a copy to run, the hook exits 2 with the cause and the way out. While
+the runtime files fail their integrity check, every call is denied until you reinstall nicodeen or, in a
+checkout, run `python3 tools/update_runtime_manifest.py`.
 
 ### Config
 
@@ -175,10 +168,9 @@ Once the guard is on, only users can install or remove it, so give them the
 [guide's commands](https://zagrosi-code-nicodeen.docs7.io/guardrails).
 
 - Install creates the config while it is absent, names it in `guardrails_config`, and allows pushes to
-  `origin`'s push URLs. `push_allow` lists what the config allows, `push_allow_unlisted` the `origin`
-  URLs it lacks, and `push_allow_skipped` why install read none, which leaves an empty list that
-  denies every push. An existing config never changes. `guardrails-config-failed` means the guard is
-  on without a config and denies every push until an install with `--guardrails` creates one.
+  `origin`'s push URLs. `push_allow` lists what the config allows, `push_allow_unlisted` the `origin` URLs it
+  lacks, and `push_allow_skipped` why install read none, which leaves every push denied. An existing config
+  never changes. After `guardrails-config-failed`, every push is denied until an install creates the config.
 - Commit it, or ignore it in Git: while it is untracked, a `git clean` or `git stash -u` that reaches
   it is denied.
 - A later install without `--guardrails` keeps the guard. Uninstall keeps the config and logs.
@@ -189,10 +181,9 @@ Once the guard is on, only users can install or remove it, so give them the
 
 ### Logs
 
-Each denial appends a JSON line to `guardrails/denials.jsonl` in the run's state folder, else in
-`.nicodeen/`: the time, host, session, tool, folder, rules and redacted input, cut to 2,000
-characters. When the guard can't log, the reason ends `Not logged: <why>.` The folder ignores itself
-in Git and refuses links and a `.gitignore` holding anything but `*`; delete that file to have it
+Each denial appends a JSON line to `guardrails/denials.jsonl` in the run's state folder, else in `.nicodeen/`: the
+time, host, session, tool, folder, rules and redacted input, cut to 2,000 characters. When the guard can't log,
+the reason ends `Not logged: <why>.` If the folder's `.gitignore` holds anything but `*`, delete it to have it
 written again.
 
 ### Limits
@@ -266,11 +257,9 @@ denies or changes a tool's output.
   agent and each subagent get 48,000 characters per session; `--brief-session-limit` changes that,
   with 0 for no limit, and a reinstall keeps it (`brief_session_limit`). At the limit, one notice
   names `rules select`.
-- **Records.** One file per session and agent in `.nicodeen/briefs/`, the newest 256. The folder
-  ignores itself in Git and refuses links, as the guard's log does.
-- **Errors.** The hook prints the reason and exits 1 on every call until the cause is gone. To see why
-  a file got a brief or none, start the host with `NICODEEN_BRIEF_DEBUG=1`; Claude Code shows it only
-  with [debug logging](https://code.claude.com/docs/en/hooks#debug-hooks) on. The self-test doesn't
-  check the records folder.
+- **Records.** One file per session and agent in `.nicodeen/briefs/`, the newest 256, which ignores itself in Git.
+- **Errors.** The hook prints the reason and exits 1 on every call until the cause is gone. To see why a file got a
+  brief or none, start the host with `NICODEEN_BRIEF_DEBUG=1`; Claude Code shows it only with
+  [debug logging](https://code.claude.com/docs/en/hooks#debug-hooks) on.
 
 Each matched call takes about 0.15 seconds.

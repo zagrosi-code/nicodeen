@@ -57,12 +57,9 @@ To run, check, pause or repair updates yourself, use the
 
 ## Manage the job
 
-| Command after `python3 scripts/zagrosi_skills.py` | Effect |
-| --- | --- |
-| `auto-update status --pretty` | Shows the job, the last successful check and copies ahead of it, without contacting GitHub |
-| `auto-update check` | Updates now, without a schedule |
-| `auto-update install` | Checks now, then installs or refreshes the standalone updater, which plugin updates leave alone |
-| `auto-update uninstall` | Removes the job and its runner. Plugins, release pins, history and logs stay |
+`auto-update status` reports without contacting GitHub, `check` updates now without a schedule, `install` checks and
+refreshes the standalone updater, which plugin updates leave alone, and `uninstall` removes the job and its runner but
+keeps plugins, release pins, history and logs.
 
 The runner and its state live in `~/.local/share/nicodeen-stable-update/`, the job in
 `~/Library/LaunchAgents/com.zagrosi.nicodeen.stable-update.plist` and the log in

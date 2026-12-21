@@ -4,9 +4,8 @@ sidebarTitle: Resume a saved plan
 description: Move a saved plan between Codex and Claude Code, find its folder and decide whether its evidence is still current.
 ---
 
-Open the **same checkout** in the next host. A branch name alone cannot restore
-local planning files. Leave the previous writer idle while the new host checks
-the saved work.
+Open the **same checkout** in the next host, because a branch alone doesn't carry local
+planning files. Leave the previous writer idle meanwhile.
 
 ## Locate the plan
 
@@ -18,11 +17,11 @@ helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_sk
 python3 "$helper" help --topic resume
 ```
 
-Read `plans[].planning_dir` and pick the directory matching your task. Discovery
-is bounded. If a plan lives elsewhere, supply its path directly. When several
-plans match, use the brief and the owned files to distinguish them.
+Pick the directory in `plans[].planning_dir` that matches your task: the brief and the owned
+files tell similar plans apart. If your plan isn't listed, use its path directly.
 
 ```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 plan="/absolute/path/to/the/saved/plan"
 python3 "$helper" status --path "$plan" --pretty
 ```
@@ -38,31 +37,28 @@ Admission: READY
 Next action: implement section-02-label-format: capture its check failing first, or record a --red-waiver with a green taken after the last edit
 ```
 
-`Next section` is where the work stopped. Before the first section starts, the next
-action is `run nicodeen:implement`. `Admission: READY` means that the plan passed its
-checks and can be built. If it says `BLOCKED`, repair what `Blocking` lists first. If
-the plan uses `status.json`, follow the reported next action. For a plan with
-`sections/index.md`, inspect the short brief and next section as well.
+`Next section` is where the work stopped. Before the first section starts, the next action
+is `run nicodeen:implement`. `Admission: READY` means that the plan can be built. If it says
+`BLOCKED`, repair what `Blocking` lists first. For a plan with `sections/index.md`, also read
+the short brief and the next section:
 
 ```bash
 python3 "$helper" resume --planning-dir "$plan"
 python3 "$helper" next-section --planning-dir "$plan" --target-dir "$PWD" --pretty
 ```
 
-`resume` needs nicodeen's own records in that folder. If the folder holds only
-Markdown, it answers `No resume brief` and names the `status` command to use instead.
+In a folder that holds only Markdown, `resume` answers `No resume brief` and names the
+`status` command to use instead.
 
 ## Decide whether to continue
 
-A successful status read means the helper could describe the plan. Check
-admission and `next_action` before editing. A missing baseline, changed source
-or an active reservation may require a different step. Reading the next
-section does not start it.
+Check admission and `next_action` before editing: a missing baseline, changed source or an
+active reservation may need a different step first. Reading the next section doesn't start it.
+Then ask:
 
 ```text
 Continue the existing nicodeen plan in this checkout. Check status and file reservations, resume the first unfinished section and rerun any checks made stale by my edits.
 ```
 
-If the first host already finished a section, compare its saved evidence to
-the current tree before repeating work. For parallel changes, check the
-[team board](/team) first.
+If the first host already finished a section, compare its saved evidence with the current
+tree before you repeat work. For parallel changes, check the [team board](/team) first.
