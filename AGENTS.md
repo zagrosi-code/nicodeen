@@ -125,11 +125,11 @@ or never, and `checks` runs that test outside the shards, so none can drop it. W
 job nears its 30-minute limit, add a shard, counting its rows in that test, rather than
 raise the limit: GitHub's runners differ in speed by about 1.7 times.
 
-A module that cannot run on macOS or Windows needs a `LINUX_ONLY` entry with a reason
-and a step that only a Linux shard runs. Windows leaves out
-`tests/test_native_process.py`, which has its own step, and the `POSIX_ONLY` modules,
-each listed with a reason, such as sealed tests written for POSIX shells, in the
-`Check POSIX-only modules` step.
+A module that only Linux can run needs a `LINUX_ONLY` entry in that test, with a
+reason, and a step that only a Linux shard runs. One that only Windows cannot run, such
+as a sealed test written for POSIX shells, needs a `POSIX_ONLY` entry with a reason and
+goes in the `Check POSIX-only modules` step instead of a shard step. Windows also leaves
+out `tests/test_native_process.py`, which has its own step.
 
 ## Writing rules
 
