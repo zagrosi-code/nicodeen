@@ -772,6 +772,15 @@ def test_a_command_stops_in_a_submodule_another_user_owns(tmp_path: Path) -> Non
 
 
 @BOUND_BY_PERMISSIONS
+def test_evidence_stops_at_a_tracked_file_git_cannot_look_up(tmp_path: Path) -> None:
+    """Git's listing names it without a warning, as it ignores the folder."""
+    save_new_folder(tmp_path)
+    closed = hide_change(tmp_path, "a tracked file")
+    with unreadable(closed):
+        assert_names_the_cause(tmp_path, "codebase-evidence --target-dir .", closed)
+
+
+@BOUND_BY_PERMISSIONS
 def test_evidence_outside_git_stops_at_a_folder_it_cannot_list(tmp_path: Path) -> None:
     (tmp_path / "app/tests").mkdir(parents=True)
     with unreadable(tmp_path / "app/tests"):
