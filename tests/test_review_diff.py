@@ -104,11 +104,14 @@ def test_a_review_names_a_folder_git_cannot_open(project, changed):
     """It may hold more of the change, or all of it."""
     if not changed:
         git_out(project, "checkout", "-q", "--", "labels.py")
-    (project / "extra").mkdir()
-    (project / "extra/new.py").write_text("v = 1\n")
-    with unreadable(project / "extra"):
+    (project / "ex\\tra").mkdir()
+    (project / "ex\\tra/new.py").write_text("v = 1\n")
+    with unreadable(project / "ex\\tra"):
         result = run_raw("review-diff", "--target-dir", str(project))
-    report, gap = json.loads(result.stdout), "Skipped folder: [Errno 13] Permission denied: 'extra'. "
+    # Python and Git's rules each double a backslash.
+    report, gap = json.loads(result.stdout), (
+        "Skipped folder: [Errno 13] Permission denied: 'ex\\\\tra'. Make it readable, or have Git ignore the whole folder, "
+        "such as with the line /ex\\\\tra/ in .git/info/exclude.")
     assert report["success"] is changed, report
     assert f"- Gap: {gap}" in report["page"] if changed else f"Comparison incomplete. {gap}" in report["error"], report
 

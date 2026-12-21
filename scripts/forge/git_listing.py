@@ -60,10 +60,11 @@ def unlisted_by_git(exc: OSError, said: bytes | None) -> OSError:
 def named_from(top: Path, error: Exception) -> str:
     """The error, with what it names below `top` named from there and the home folder, whose name is the account's, as
     `~`: for a report others read, or of a checkout that is gone by then."""
-    said = str(error).replace("\\\\", "\\")  # Python doubles a quoted path's backslashes.
+    said = str(error)
     for folder, short in ((top, ""), (os.path.realpath(top), ""), (os.path.expanduser("~"), f"~{os.sep}")):
-        path = re.escape(f"{folder}{os.sep}")
-        said = re.sub(rf"(?<=['\" ]){path}", lambda _: short, said)
+        path = f"{folder}{os.sep}"
+        spelled = "|".join(map(re.escape, (path, path.replace("\\", "\\\\"))))  # As Python quotes it, on Windows.
+        said = re.sub(rf"(?<=['\" ])(?:{spelled})", lambda _: short, said)
     return said
 
 
@@ -135,6 +136,9 @@ def _cause(top: Path, within: bytes, name: bytes, reason: bytes, env: Mapping[st
         if named == within or _ask(top, env, "--literal-pathspecs", "ls-files", "-z", "--cached", "--",
                                    os.fsdecode(name))[0]:
             return unlisted(exc, "Make it readable.")
+        # A rule that takes the folder back, such as `!*/`, outranks the exclude file.
+        if _ask(top, env, "check-ignore", "--no-index", "-v", "--", f"./{os.fsdecode(name.rstrip(b'/'))}")[0]:
+            ignores = top / ".gitignore"
         # Git never opens a folder it ignores whole; one whose files alone it ignores it must, as a later rule may take
         # some back.
         return unlisted(exc, f"Make it readable, or have Git ignore the whole folder, such as with the line "
@@ -239,10 +243,13 @@ def passed_over(folder: Path, target: Path) -> bool:
     own = _own(os.environ)
     if entries := _ask(folder.parent, own, "--literal-pathspecs", "ls-files", "-z", "--stage", "--", folder.name)[0]:
         return entries.startswith(b"160000 ")
-    # Without the index, whose files it would match against the name as a pattern.
-    ignores = [bool(_ask(place, own, "check-ignore", "--no-index", "--", name)[0])
-               for place, name in ((folder.parent, f"./{folder.name}"), (target, "."))]
-    return ignores == [True, False]
+
+    def ignored(place: Path, name: str) -> bool:  # Without the index: its files would match a name that is a pattern.
+        return bool(_ask(place, own, "check-ignore", "--no-index", "--", name)[0])
+
+    # A leading `*` matches the top of a work tree, too, which Git never ignores.
+    return ignored(folder.parent, f"./{folder.name}") and not (
+        _ask(target, own, "rev-parse", "--show-prefix")[0].strip() and ignored(target, "."))
 
 
 def advised(error: OSError) -> OSError:

@@ -41,13 +41,13 @@ def evidence_files(target_dir: Path) -> list[Path]:
         result = None
     if result is not None and result.returncode == 0:
         _git_listing.refuse_unopened(target_dir, result.stderr)
-        paths = {Path(os.fsdecode(name)) for name in result.stdout.split(b"\0") if name}
+        paths = [path for path in {Path(os.fsdecode(name)) for name in result.stdout.split(b"\0") if name}
+                 if path.parts and not path.is_absolute() and ".." not in path.parts and not evidence_path_ignored(path)]
+        for error in _git_listing.unseen(target_dir, map(os.fsencode, paths)).values():
+            raise error
         found = set()
         for path in paths:
-            if not path.parts or path.is_absolute() or ".." in path.parts or evidence_path_ignored(path):
-                continue
             child = target_dir / path
-            _git_listing.look_up_entry(child)
             if os.path.isfile(child):
                 found.add(path)
             elif os.path.isdir(child) and not any((target_dir / parent).is_symlink()

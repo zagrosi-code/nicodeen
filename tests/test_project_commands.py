@@ -612,6 +612,20 @@ def test_a_command_stops_at_a_folder_git_cannot_open(tmp_path: Path, command: st
 
 
 @BOUND_BY_PERMISSIONS
+def test_a_command_names_the_ignore_file_that_counts_for_a_folder_git_cannot_open(tmp_path: Path) -> None:
+    """A `.gitignore` that takes folders back, as an allow-list does, outranks the repository's own exclude file."""
+    closed = save_new_folder(tmp_path)
+    ignores = tmp_path / ".gitignore"
+    ignores.write_text("*\n!*/\n!*.py\n", encoding="utf-8")
+    command = "codebase-evidence --target-dir ."
+    with unreadable(closed):
+        error = assert_names_the_cause(tmp_path, command, closed)
+        assert error.endswith(f"such as with the line /extra/ in {ignores}."), error
+        ignores.write_text(f"{ignores.read_text(encoding='utf-8')}/extra/\n", encoding="utf-8")
+        run_cmd(*command.split(), cwd=tmp_path)
+
+
+@BOUND_BY_PERMISSIONS
 def test_the_rules_of_a_change_stop_at_a_folder_git_cannot_open(tmp_path: Path) -> None:
     """The change they are selected for may hold a file there."""
     closed = save_new_folder(tmp_path)
@@ -684,7 +698,8 @@ def test_a_command_stops_at_a_tracked_file_git_cannot_look_up(tmp_path: Path, ch
 
 @BOUND_BY_PERMISSIONS
 @pytest.mark.parametrize("command", ["integrity-scan --planning-dir plan --target-dir . --base HEAD",
-                                     "implement-setup --sections-dir plan/sections --target-dir . --flight off"])
+                                     "implement-setup --sections-dir plan/sections --target-dir . --flight off",
+                                     "codebase-evidence --target-dir ."])
 def test_a_link_in_place_of_a_tracked_folder_hides_nothing(tmp_path: Path, command: str) -> None:
     """Git follows no link to a file it tracks: it takes the file for deleted, wherever the link leads."""
     root = tmp_path / "root"
@@ -736,6 +751,11 @@ def test_a_first_setup_says_that_git_cannot_list_the_tree(tmp_path: Path) -> Non
     assert any(warning.startswith("Could not snapshot uncommitted edits (") for warning in started["warnings"]), started
 
 
+def as_another_user(config: Path | str) -> dict[str, str]:
+    """An environment in which Git takes every repository for someone else's and trusts what `config` alone names."""
+    return {**os.environ, "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": str(config)}
+
+
 def test_a_command_reads_a_submodule_another_user_owns(tmp_path: Path) -> None:
     """Git vouches for the submodules of a repository it trusts, as its own status does."""
     repo = tmp_path / "repo"
@@ -743,8 +763,7 @@ def test_a_command_reads_a_submodule_another_user_owns(tmp_path: Path) -> None:
     save_new_folder(repo)
     add_repository(repo, "vendor/lib")
     (tmp_path / "trusted").write_text(f"[safe]\n\tdirectory = {repo.as_posix()}\n", encoding="utf-8")
-    owned = {"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1", "GIT_CONFIG_GLOBAL": str(tmp_path / "trusted")}
-    run_cmd(*SCOPE.split(), cwd=repo, env={**os.environ, **owned})
+    run_cmd(*SCOPE.split(), cwd=repo, env=as_another_user(tmp_path / "trusted"))
 
 
 @BOUND_BY_PERMISSIONS
@@ -763,8 +782,7 @@ def test_evidence_says_why_git_did_not_list_a_folder_it_cannot_list(tmp_path: Pa
     command = ["codebase-evidence", "--target-dir", "."]
     with unreadable(tmp_path / "pgdata"):
         run_cmd(*command, cwd=tmp_path)
-        refused = run_raw(*command, cwd=tmp_path, env={**os.environ, "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1",
-                                                       "GIT_CONFIG_GLOBAL": os.devnull})
+        refused = run_raw(*command, cwd=tmp_path, env=as_another_user(os.devnull))
     error = json.loads(refused.stdout)["error"]
     assert f"Permission denied: '{tmp_path / 'pgdata'}'. Make it readable" in error, error
     assert "Git did not list it: fatal: detected dubious ownership" in error, error
@@ -798,7 +816,8 @@ def test_a_mutation_plan_from_a_git_hook_reads_its_ignore_rules(tmp_path: Path) 
 
 @BOUND_BY_PERMISSIONS
 @pytest.mark.parametrize("folder, ignored", [("web", None), ("web", "web/*"), ("web", "web/"), ("planning", None),
-                                             ("a*", "/a\\*/"), (".docker/postgres/data", "/.docker/")])
+                                             ("a*", "/a\\*/"), (".docker/postgres/data", "/.docker/"),
+                                             ("web", "*\n!*/\n!*.py\n/web/")])
 def test_a_mutation_plan_lists_every_folder_but_plans_and_those_git_ignores_whole(tmp_path: Path, folder: str,
                                                                                   ignored: str | None) -> None:
     """Such as a database container's: like Git's own listings, the inventory leaves it alone. Another may hold a
