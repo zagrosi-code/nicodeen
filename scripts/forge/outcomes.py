@@ -134,7 +134,7 @@ def _preview(args) -> dict:
 
     if not _short(args.request) or not _short(args.decision):
         raise ValueError("Give a short single-line request reference and open decision.")
-    result = features.lookup(Path(args.target_dir).resolve(strict=True), args.feature)
+    result = features.lookup(storage.existing_path(args.target_dir), args.feature)
     if not result["success"]:
         raise ValueError("Resolve the feature with features lookup before drafting a preview.")
     feature = result["feature"]

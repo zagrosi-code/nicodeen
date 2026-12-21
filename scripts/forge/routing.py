@@ -159,7 +159,7 @@ def _preflight(args: argparse.Namespace, route: dict) -> None:
     if args.output:
         destination = storage.resolve_path(Path(args.output).absolute())
         for source in (args.input, args.adapter, args.policy, args.retry_of):
-            if source and destination == Path(os.path.realpath(source)):
+            if source and (destination == Path(os.path.realpath(source)) or storage.same_file(destination, source)):
                 raise ValueError("Route output must differ from every input and prior attempt.")
         if destination.exists() and not destination.is_file():
             raise ValueError("Route output must be a file.")

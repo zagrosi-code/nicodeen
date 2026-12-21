@@ -702,6 +702,18 @@ def test_why_answers_beside_receipts_it_cannot_look_up(forge, history, capsys):
     assert payload["warnings"] == [f"Cannot read {receipt}: [Errno 13] Permission denied: '{receipt}'"]
 
 
+@BOUND_BY_PERMISSIONS
+def test_why_warns_beside_a_plan_whose_sections_it_cannot_read(forge, history, capsys):
+    """Every Python version reads it alike: the answer cannot tell whether the plan is current."""
+    repo, planning, base = history
+    record(forge, planning, repo, base)
+    with unreadable(planning / "sections"):
+        payload = why(forge, capsys, repo, "REQ-001", planning)
+    assert payload["requirement"]["status"] == "unknown", payload
+    index = planning / "sections/index.md"
+    assert payload["warnings"] == [f"Cannot read every record in {planning}: [Errno 13] Permission denied: '{index}'"]
+
+
 def test_why_resolves_through_rebase(forge, history, capsys):
     repo, planning, base = history
     forge.provenance.record_map(planning, repo, base=base)

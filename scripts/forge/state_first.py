@@ -200,8 +200,12 @@ def stored_target(planning_dir: Path, target: Path) -> str:
 def observe_tree(planning_dir: Path, target: Path, skip: tuple[Path, ...] = ()) -> dict[str, str]:
     """Digest each source entry except this plan's bookkeeping, whose edits never stale a receipt, and `skip`.
 
-    The plan and the brief stay observed: a receipt certifies the tree against the requirements it was run for.
+    The plan and the brief stay observed: a receipt certifies the tree against the requirements it was run for. A
+    target not made yet, as for a plan that builds it, holds nothing to observe; one missing once the plan saw files in
+    it was removed.
     """
+    if not os.path.lexists(storage.looked_up(target)) and not _saw_files(planning_dir):
+        return {}
     paths = mutable_inputs.source_paths(target)
     own = [*(planning_dir / name for name in BOOKKEEPING), *skip]
     observed = [path.relative_to(target).as_posix() for path in paths
@@ -263,6 +267,17 @@ def _saved_tree(planning_dir: Path) -> dict[str, str] | None:
     if not isinstance(files, dict) or not all(isinstance(value, str) for value in files.values()):
         raise ValueError(f"{path} must be a regular file that lists the files of a tree.")
     return files
+
+
+def _saw_files(planning_dir: Path) -> bool:
+    """Whether this run saved a tree that lists files, so that its target, now missing, was removed. A tree saved before
+    the run, such as by one whose status was removed, says nothing of it; one it cannot read leaves that open."""
+    if record_mode(planning_dir) is None:
+        return False
+    try:
+        return bool(_saved_tree(planning_dir))
+    except ValueError as exc:  # Status warns of it, as of any file it cannot read.
+        raise OSError(str(exc)) from exc
 
 
 def _snapshot(planning_dir: Path) -> dict[str, str] | None:

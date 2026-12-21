@@ -10,7 +10,7 @@ import pytest
 from forge_test_helpers import CAPTURE_FIRST, DETACHED_POSIX_ONLY, ROOT
 from runtime_support import load_runtime
 from test_compact_plan import SECTION
-from test_project_commands import BOUND_BY_PERMISSIONS, unreadable
+from test_project_commands import BOUND_BY_PERMISSIONS, cut_short, empty, save_as_utf_16, unreadable
 from test_verification_receipts import passing_plan
 
 # The check's verdict is the exit code written in verdict.txt, so a test sets red and green by editing the tree.
@@ -412,6 +412,18 @@ def test_recording_stops_at_an_archived_receipt_it_cannot_read(ws, capsys, tmp_p
         commands = ws[0].actions.implementation_commands(ws[1], SECTION, target_dir=ws[2])["commands"]
     assert code == 1 and str(red.parent if closed else red) in result["error"].replace("\\\\", "\\"), result
     assert commands["verify_section"][-3:] == ["--", "<command>", "<argument>"]  # Guidance goes on without it.
+
+
+@pytest.mark.parametrize("damage", [cut_short, empty, save_as_utf_16, lambda path: path.write_text("[]")],
+                         ids=["cut-short", "empty", "utf-16", "list"])
+def test_a_receipt_damaged_before_a_rerun_archived_it_proves_nothing(ws, capsys, damage):
+    """The archive keeps it under the hash of the bytes it held then, so no repair can restore it: recording goes on
+    as it would without it."""
+    red_then_green(ws, capsys)
+    damage(current_receipt(ws))
+    assert verify(ws, capsys)[0] == 0
+    code, result = record(ws, capsys)
+    assert code == 0 and result["record"]["red_run"]["exit_code"] == 1, result
 
 
 def test_docs_waiver_covers_prose_files_only(ws, capsys):

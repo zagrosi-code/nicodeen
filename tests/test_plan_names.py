@@ -13,6 +13,7 @@ from forge_test_helpers import DETACHED_POSIX_ONLY, ROOT, git_out, run_cmd, run_
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, invoke, make_plan
 from test_compatibility_workflows import workspace
+from test_project_commands import saved_files
 from test_team_collaboration import repositories  # noqa: F401  (pytest fixture)
 
 
@@ -76,6 +77,18 @@ def test_unreadable_scratch_plan_md_is_not_a_plan(forge, tmp_path):
     (planning / "plan.md").write_text("# Notes\n", encoding="utf-16")
     assert forge.artifacts.plan_file(planning) is None
     assert run_cmd("lint-plan", "--planning-dir", str(planning), "--strict")["success"]
+
+
+def test_plan_setup_stops_at_a_plan_md_in_another_encoding(tmp_path):
+    """Its Forge metadata shows a plan, even through the encoding: taken for none, plan-setup would start a second."""
+    planning = physical_plan(tmp_path / "planning")
+    plan = planning / "plan.md"
+    plan.write_text(plan.read_text(), encoding="utf-16")
+    before = saved_files(planning)
+    result = run_raw("plan-setup", "--file", "spec.md", cwd=planning)
+    assert result.returncode == 1 and "codec can't decode" in result.stdout, result.stdout or result.stderr
+    assert f"in {plan}" in result.stdout.replace("\\\\", "\\"), result.stdout
+    assert saved_files(planning) == before
 
 
 def test_team_preparation_accepts_plan_md_after_legacy_names(forge):

@@ -126,7 +126,7 @@ def deep_project_create_dirs(args: argparse.Namespace) -> int:
     except ValueError as exc:
         return _output.print_json({"success": False, "error": str(exc)}, 1)
     manifest_path = planning_dir / "project-manifest.md"
-    if not manifest_path.exists():
+    if not _storage.has_record(manifest_path):
         return _output.print_json({"success": False, "error": f"Missing manifest: {manifest_path}"}, 1)
 
     splits, errors = _markdown.parse_numbered_manifest(_storage.read_text(manifest_path), "SPLIT_MANIFEST", _policy.SPLIT_RE)
@@ -221,8 +221,7 @@ def deep_plan_setup(args: argparse.Namespace) -> int:
     artifacts = _artifacts.plan_artifact_state(planning_dir)
     files = {name: artifacts[name] for name in ("research", "interview", "spec", "plan", "integration_notes")}
     files["plan_tdd"] = artifacts["tdd"]
-    reviews_dir = planning_dir / "reviews"
-    reviews = sorted(str(p) for p in reviews_dir.glob("*.md")) if reviews_dir.exists() else []
+    reviews = [str(path) for path in _storage.entries(planning_dir / "reviews", "*.md")]
     section_progress = _sections.check_section_progress(planning_dir)
 
     if scaffold["unfinished"]:

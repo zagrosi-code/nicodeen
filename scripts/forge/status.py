@@ -176,7 +176,8 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
     section_progress = _sections.check_section_progress(planning_dir)
     implementation_state = _state.implementation_state_path(planning_dir)
     files = {
-        "project_manifest": str(planning_dir / "project-manifest.md") if (planning_dir / "project-manifest.md").exists() else None,
+        "project_manifest": (str(planning_dir / "project-manifest.md")
+                             if _storage.has_record(planning_dir / "project-manifest.md") else None),
         "zagrosi_project_state": str(project_state) if project_state.exists() else None,
         "zagrosi_plan_config": str(plan_config) if plan_config.exists() else None,
         "implementation_state": str(implementation_state) if implementation_state.exists() else None,
@@ -221,7 +222,9 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
                     section = readiness["next_section"]
                     brief = _resume.resume_brief(planning_dir, section, target_dir=target, check_fresh=check_fresh)
                     details["resume"] = brief
-                    next_action = (brief["next_action"] if brief else
+                    unread = _state.unreadable_contract(planning_dir, section, target)
+                    next_action = (f"restore an unreadable record. {unread}" if unread else
+                                   brief["next_action"] if brief else
                                    _resume.start_action(planning_dir, section, target, check_fresh))
                 elif readiness["remaining_sections"] and not readiness["ready_sections"]:
                     next_action = "resolve blocked section dependencies"

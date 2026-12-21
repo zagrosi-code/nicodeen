@@ -151,6 +151,8 @@ def inspect_project(target: Path, files: list[str] | None = None) -> dict:
     target = target.resolve()
     if not target.is_dir():
         raise ValueError("Pass a project directory to --target-dir.")
+    if files is None:
+        storage.listed(target)
 
     @cache
     def owner(folder: Path, marker: str) -> str:

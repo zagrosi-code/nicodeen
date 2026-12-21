@@ -7,7 +7,7 @@ import re
 import tempfile
 from pathlib import Path
 
-from . import mutable_inputs, output
+from . import mutable_inputs, output, storage
 
 SUCCESS = ("passed", "model_checked")
 LIMIT = 1 << 20
@@ -131,10 +131,7 @@ def add_commands(sub, invoke_command):
 def _snapshot(target):
     from . import change_snapshot, provenance
 
-    try:
-        root = provenance.repo_root(Path(target).resolve(strict=True))
-    except RuntimeError as exc:  # Path.resolve raised RuntimeError for link loops before Python 3.13.
-        raise ValueError("Cannot resolve the property target.") from exc
+    root = provenance.repo_root(storage.existing_path(target))
     head = provenance.commit_id(root, "HEAD")
     snapshot = change_snapshot.read(root)
     if not head or snapshot.gaps:
@@ -252,13 +249,8 @@ def _formal(snapshot, args, spec):
 
 
 def _read(path, snapshot, binding):
-    from . import storage
-
-    try:
-        location = Path(path)
-        report = _decode(storage.read_no_follow(str(location.parent.resolve(strict=True) / location.name), LIMIT))
-    except RuntimeError as exc:
-        raise ValueError("Cannot read property report.") from exc
+    location = Path(path)
+    report = _decode(storage.read_no_follow(str(storage.existing_path(location.parent) / location.name), LIMIT))
     if not isinstance(report, dict) or report.get("schema") != "nicodeen-properties-v1":
         raise ValueError("Expected a property report.")
     receipt = report.pop("receipt", None)

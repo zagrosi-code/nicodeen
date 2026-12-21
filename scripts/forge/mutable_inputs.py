@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import stat
 import subprocess
 
@@ -242,7 +243,7 @@ def filesystem_paths(target_dir: Path) -> list[Path]:
 
 def _filesystem_paths(target_dir: Path, *, include_directories: bool) -> list[Path]:
     paths = []
-    for directory, directories, files in os.walk(target_dir):
+    for directory, directories, files in storage.walk(target_dir):
         # A state folder's hook folders hold the guard's denial log and the briefs' records, written at any time.
         in_state_folder = os.path.basename(directory) in policy.STATE_DIRS
         directories[:] = [name for name in directories if name not in _IGNORED_SOURCE_DIRECTORIES
@@ -253,11 +254,84 @@ def _filesystem_paths(target_dir: Path, *, include_directories: bool) -> list[Pa
     return paths
 
 
+# Git lists no file in a folder it cannot open and only warns, with the system's reason, in English as it runs in the
+# C locale. It names the folder from the top of the work tree: '.' for the top, any other with a closing slash.
+_WARNING = b"warning: could not open directory '"
+_UNOPENED = re.compile(rb"^" + re.escape(_WARNING) + rb"(.+)': (.+?)\r?$", re.MULTILINE)
+_REMOVED = {b"No such file or directory", b"Not a directory"}
+
+
+def _shown(name: bytes) -> str:
+    """Git's bytes as text to show, whatever their encoding."""
+    return name.decode("utf-8", "backslashreplace")
+
+
+def _ignore_line(name: bytes) -> str:
+    """A .gitignore line for exactly the folder Git names `name` from the top of its work tree: anchored by the leading
+    slash, glob characters escaped, and each byte that does not decode matched by '?', which matches one byte."""
+    escaped = re.sub(r"[][\\*?]", r"\\\g<0>", name.decode("utf-8", "surrogateescape"))
+    return "/" + re.sub(r"[\udc80-\udcff]", "?", escaped)
+
+
+def _unlisted(exc: OSError, remedy: str) -> OSError:
+    """The system's reason a folder cannot be listed, followed by what lets nicodeen read the tree."""
+    where = "" if exc.filename is None else f": {os.fspath(exc.filename)!r}"
+    return OSError(exc.errno, f"{exc.strerror}{where}. {remedy}")
+
+
+def _tracked_below(listing: bytes, folder: bytes) -> bool:
+    """Whether Git's tagged `listing` tracks a file below `folder`, named as the listing names its files."""
+    for entry in filter(None, listing.split(b"\0")):
+        tag, _, rest = entry.partition(b" ")
+        if tag != b"?" and rest.partition(b"\t")[2].startswith(folder):
+            return True
+    return False
+
+
+def _unopened(target_dir: Path, warnings: bytes, listing: bytes) -> None:
+    """Raise why Git could not open a folder of `target_dir`, whose untracked files its `listing` left out, unless the
+    folder was removed while Git listed the tree, taking its files with it."""
+    unopened = _UNOPENED.findall(warnings)
+    if warnings.count(_WARNING) > len(unopened):  # Git writes a line break in a name as is, and cuts a long warning.
+        shown = _shown(warnings).strip()  # Escaped, so such a name starts no line of its own, as in a brief.
+        raise OSError(f"Git could not open a folder in the work tree holding {target_dir}: {shown!r}")
+    if not unopened:
+        return
+    located = subprocess.run(["git", "rev-parse", "--show-toplevel", "--show-prefix"], cwd=target_dir,
+                             capture_output=True, timeout=10, check=False).stdout.splitlines()
+    for name, reason in unopened:
+        if len(located) != 2:
+            raise OSError(f"Git could not open {_shown(name)} in the work tree holding {target_dir}: "
+                          f"{_shown(reason)}.")
+        top, within = Path(os.fsdecode(located[0])), located[1]  # The target's folder below the top.
+        cause = f"Git could not open {_shown(name)} in the work tree at {top}: {_shown(reason)}."
+        named = b"" if name == b"." else name
+        folder = top / os.fsdecode(named)
+        if reason in _REMOVED and not os.path.isdir(folder):
+            continue
+        try:
+            storage.listed(folder)
+        except PermissionError as exc:
+            # Ignored, a folder still holds the files Git tracks there.
+            if named == within or _tracked_below(listing, named.removeprefix(within)):
+                raise _unlisted(exc, "Make it readable.") from exc
+            # Git never opens a folder it ignores whole; one whose files alone it ignores it must, as a later rule may
+            # take some back.
+            raise _unlisted(exc, f"Make it readable, or have Git ignore the whole folder, such as with the line "
+                                 f"{_ignore_line(name)} in {top / '.gitignore'}.") from exc
+        except OSError as exc:  # Such as a name whose control characters Git wrote as '?'.
+            raise OSError(cause) from exc
+        # Made again since Git found none, a folder holds files its listing left out; that Git names another, such as
+        # one of control characters by the name of one that opens, says nothing of it.
+        raise OSError(f"{cause} It opens now: run again." if reason in _REMOVED else cause)
+
+
 def source_paths(target_dir: Path) -> dict[Path, list[str]]:
     """Map source paths to staged gitlink identities, never follow directory links."""
     try:
         result = subprocess.run(["git", "ls-files", "-z", "-t", "--stage", "--cached", "--others", "--exclude-standard", "--", "."],
-                                cwd=storage.looked_up(target_dir), capture_output=True, timeout=10)
+                                cwd=storage.looked_up(target_dir), capture_output=True, timeout=10,
+                                env={**os.environ, "LC_ALL": "C"})
         if result.returncode == 0 and not (target_dir / ".git").exists():
             # An ignored nested workspace can return success with no source paths.
             # Check its parent so the target's own ignore rules remain authoritative.
@@ -265,9 +339,14 @@ def source_paths(target_dir: Path) -> dict[Path, list[str]]:
                                             cwd=target_dir.parent, capture_output=True, timeout=10)
             if ignored_target.returncode == 0:
                 result = None
-    except FileNotFoundError:
+    except FileNotFoundError:  # No Git to run, or no folder to run it in.
+        result = None
+    except NotADirectoryError:  # A file in the folder's place, or on Windows no folder; one past its path limit too.
+        if os.path.isdir(target_dir):
+            raise
         result = None
     if result is not None and result.returncode == 0:
+        _unopened(target_dir, result.stderr or b"", result.stdout)
         paths = {}
         for entry in filter(None, result.stdout.split(b"\0")):
             tag, separator, name = entry.partition(b" ")
@@ -283,12 +362,13 @@ def source_paths(target_dir: Path) -> dict[Path, list[str]]:
                     metadata = header.decode("ascii")
             relative = Path(os.fsdecode(name))
             if not relative.parts or relative.anchor or ".." in relative.parts or any(
-                (target_dir / parent).is_symlink() for parent in relative.parents if parent.parts
+                os.path.islink(target_dir / parent) for parent in relative.parents if parent.parts
             ):
                 raise ValueError(f"Observed repository boundary must stay within the target directory: {relative}")
             if tag == b"?" and cache_artifact(relative.as_posix()):
                 continue  # As in the walk without Git: a test run writes these.
-            path = target_dir / relative
+            # Below a folder this user cannot open, Python 3.14 and later take a file for a missing one.
+            path = storage.looked_up(target_dir / relative)
             paths.setdefault(path, [])
             if metadata:
                 paths[path].append(metadata)
@@ -297,11 +377,22 @@ def source_paths(target_dir: Path) -> dict[Path, list[str]]:
                 resolved = path.resolve()
                 if resolved == target_dir or not resolved.is_relative_to(target_dir):
                     raise ValueError(f"Observed repository boundary must stay within the target directory: {path}")
-                nested = source_paths(path) if (path / ".git").exists() else {child: [] for child in filesystem_paths(path)}
+                nested = (source_paths(path) if storage.looked_up(path / ".git").exists()
+                          else {child: [] for child in filesystem_paths(path)})
                 for child, metadata in nested.items():
                     paths.setdefault(child, []).extend(metadata)
     else:
-        paths = {path: [] for path in filesystem_paths(target_dir)}
+        try:
+            paths = {path: [] for path in filesystem_paths(target_dir)}
+        except PermissionError as exc:
+            # Git that refused a repository, such as one another user owns or a worktree's that is gone, may list the
+            # target once that is settled. Where no repository holds the target, Git has nothing more to say.
+            said = _shown(result.stderr or b"").strip() if result else ""
+            if said.startswith("fatal: not a git repository (or any "):
+                said = ""
+            refusal = next(iter(said.splitlines()), "")
+            raise _unlisted(exc, "Make it readable: nicodeen reads every folder of a target that Git does not list."
+                                 + (f" Git did not list it: {refusal}" if refusal else "")) from exc
     return paths
 
 

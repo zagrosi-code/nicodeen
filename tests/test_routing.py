@@ -165,6 +165,18 @@ def test_real_packet_route_records_report_and_matching_evidence(tmp_path, policy
     assert result["cost_source"] == "reported" and result["cost_usd"] == 0
 
 
+def test_a_route_never_writes_over_an_input_spelled_in_another_letter_case(route, runtime, monkeypatch, tmp_path):
+    packet = tmp_path / "packet.txt"
+    packet.write_text("Inspect this")
+    respelled = packet.with_name(packet.name.upper())
+    if not respelled.exists():
+        pytest.skip("Letter case tells files apart here.")
+    monkeypatch.setattr(runtime.providers, "execute", lambda *_, **__: pytest.fail("The packet was sent."))
+    refused = route("--role", "whole-review", "--provider", "claude", "--model", "exact", "--allow-provider", "claude",
+                    "--input", packet, "--output", respelled, ok=False)
+    assert "must differ from every input" in refused["error"] and packet.read_text() == "Inspect this", refused
+
+
 def test_provider_mismatch_stops_without_fallback(route, runtime, monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(runtime.providers.shutil, "which", lambda name: name)

@@ -18,6 +18,7 @@ import pytest
 from attestation_support import RULINGS, commit, forge, git, new_repository, run
 from forge_test_helpers import MANUAL_WAIVER, ROOT, declare_test_command, seed_red
 from test_compact_plan import SECTION, make_plan
+from test_project_commands import BOUND_BY_PERMISSIONS, cause_of, link_to_itself, unreadable
 
 AUTH, BILLING = "01-auth", "02-billing"
 SECOND = "section-02-session"
@@ -573,6 +574,78 @@ def test_deferred_reviews_keep_a_unit_finishing_until_rulings_declare_them(tmp_p
     progress.write_text("{")
     [auth, _] = ledger(runtime, project)[0]["ledger"]["units"]
     assert auth["state"] == "unreadable" and str(progress) in auth["error"]
+
+
+@pytest.mark.parametrize("name, damage, cause", [
+    ("zagrosi_plan_config.json", lambda path: path.write_text("{"), "is not valid JSON"),
+    ("zagrosi_plan_config.json", lambda path: path.write_text("[]"), "Planning configuration must be an object"),
+    ("zagrosi_plan_config.json", lambda path: path.unlink() or link_to_itself(path), None),
+    pytest.param("spec.md", None, "Permission denied", marks=BOUND_BY_PERMISSIONS),
+], ids=["cut-settings", "settings-no-object", "looping-settings", "closed-spec"])
+def test_a_unit_whose_contract_cannot_be_read_is_unreadable(tmp_path, name, damage, cause):
+    """Not a contract that changed, which would ask to record its sections again."""
+    runtime = forge()
+    repo, project = project_repo(tmp_path)
+    unit = plan_auth(repo, project)
+    (unit / "zagrosi_plan_config.json").write_text(json.dumps({"review_mode": "agent_review"}))
+    record(runtime, repo, unit)
+    finish(runtime, repo, unit)
+    path = unit / name
+    if damage:
+        damage(path)
+    cause = cause or cause_of(path)
+    with unreadable(*[path] * (damage is None)):
+        [auth, _] = ledger(runtime, project)[0]["ledger"]["units"]
+    assert auth["state"] == "unreadable" and cause in auth["error"], auth
+    assert str(path) in auth["error"].replace("\\\\", "\\"), auth
+
+
+@pytest.mark.parametrize("disputed", [False, True])
+@pytest.mark.parametrize("damage", ["loop", pytest.param("closed", marks=BOUND_BY_PERMISSIONS)])
+def test_a_unit_whose_linked_contract_cannot_be_read_says_to_restore_it(tmp_path, damage, disputed):
+    """Recording its section again would read the same file; only restoring it helps. Restored unchanged, its record
+    holds again and outranks a dispute raised meanwhile, so restoring comes before the user's ruling."""
+    runtime = forge()
+    repo, project = project_repo(tmp_path)
+    unit = plan_auth(repo, project)
+    limits = unit / "docs/limits.md"
+    limits.parent.mkdir()
+    limits.write_text("# Limits\n\nAuth stays short.\n")
+    section = unit / "sections" / f"{SECTION}.md"
+    section.write_text(f"{section.read_text()}\nKeep [the limits](../docs/limits.md).\n")
+    record(runtime, repo, unit)
+    finish(runtime, repo, unit)
+    if damage == "loop":
+        limits.unlink()
+        link_to_itself(limits)
+    with unreadable(*[limits.parent] * (damage == "closed")):
+        cause = cause_of(limits)
+        if disputed:
+            code, result = run(runtime, "implement-progress", "--planning-dir", str(unit), "--section", SECTION,
+                               "--stage", "disputed", "--reason", "The limits cannot be read.", "--requirement",
+                               "REQ-001")
+            assert code == 0, result
+        action = ledger(runtime, project)[0]["next_action"]
+        code, result = run(runtime, "project-reverify", "--planning-dir", str(project), "--unit", AUTH, "--section",
+                           SECTION)
+    restore = f"repair what {AUTH}'s {SECTION} cannot read or write: "
+    assert action.startswith(restore) and cause in action, action
+    assert str(limits) in action.replace("\\\\", "\\"), action
+    assert code == 1 and result["error"].startswith(restore) and cause in result["error"], result
+
+
+@pytest.mark.parametrize("command", ["status --path", "project-reverify --unit auth --planning-dir",
+                                     "lint-project-manifest --planning-dir", "project-create-dirs --planning-dir"])
+def test_project_commands_name_a_manifest_they_cannot_look_up(tmp_path, command):
+    """Not a project without one."""
+    runtime = forge()
+    project = project_repo(tmp_path)[1]
+    manifest = project / "project-manifest.md"
+    manifest.unlink()
+    link_to_itself(manifest)
+    code, payload = run(runtime, *command.split(), str(project))
+    assert code == 1 and cause_of(manifest) in payload["error"], payload
+    assert str(manifest) in payload["error"].replace("\\\\", "\\"), payload
 
 
 def test_direct_and_state_first_units_lead_until_their_final_suite_passed(tmp_path):

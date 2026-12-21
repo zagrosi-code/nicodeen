@@ -1,6 +1,7 @@
 """Direct route: one record carries a small change from a failing check to a reviewed whole change."""
 
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -82,8 +83,22 @@ def test_status_keeps_what_is_saved_when_it_cannot_read_the_code(forge, run, wor
         assert forge.entrypoint.main(["--pretty", "status", "--path", str(planning)]) == 0
     assert code == 0 and payload["next_action"] == saved["next_action"], payload
     assert payload["changed_since_status"] is None, payload
-    warning = f"Cannot tell whether files changed: [Errno 13] Permission denied: '{workspace / 'src/labels.py'}'"
+    warning = (f"Cannot tell whether files changed: [Errno 13] Permission denied: '{workspace / 'src'}'. "
+               "Make it readable.")
     assert warning in payload["warnings"] and f"Warning: {warning}" in capsys.readouterr().out.splitlines(), payload
+
+
+def test_status_names_a_target_gone_after_start(run, workspace, tmp_path):
+    """Once Direct saw files in its target, a missing one was removed: status says so, not that every file went."""
+    planning = tmp_path / "direct"
+    code, payload = run("direct", "--planning-dir", str(planning), "--stage", "start", "--request", REQUEST,
+                        "--target-dir", str(workspace))
+    assert code == 0, payload
+    workspace.rename(tmp_path / "moved")
+    with pytest.raises(OSError) as gone:
+        os.scandir(workspace)
+    code, payload = run("status", "--path", str(planning))
+    assert code == 0 and f"Cannot tell whether files changed: {gone.value}" in payload["warnings"], payload
 
 
 def test_start_saves_one_record_and_says_why_direct_fits(run, workspace):

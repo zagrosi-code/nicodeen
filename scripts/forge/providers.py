@@ -18,7 +18,7 @@ from .child_process import execute
 from .output import print_json
 from .provider_preflight import check_cli
 from .provider_output import provider_error, review_output
-from .storage import resolve_path, temporary_folder, write_json
+from .storage import resolve_path, same_file, temporary_folder, write_json
 
 PROVIDERS = {"codex": ["codex", "login"], "claude": ["claude", "auth", "login"], "gemini": ["gemini"],
              "antigravity": ["agy"]}
@@ -159,7 +159,7 @@ LOCKED_FLAGS = stat.UF_IMMUTABLE | stat.UF_APPEND | stat.SF_IMMUTABLE | stat.SF_
 def _check_output(args: argparse.Namespace) -> None:
     """Refuse an output over the packet itself or where the review could not be saved, before a request is sent."""
     output = Path(args.output).absolute()
-    if resolve_path(output) == Path(os.path.realpath(args.input)):
+    if resolve_path(output) == Path(os.path.realpath(args.input)) or same_file(output, args.input):
         raise ValueError("Review output must differ from the input packet")
     if output.exists() and not output.is_file():
         raise ValueError("Review output must be a file")

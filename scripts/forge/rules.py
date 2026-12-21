@@ -557,7 +557,10 @@ def _target(args: argparse.Namespace, planning_dir: Path | None) -> Path:
             raise RuleError("rules-bad-config", f"The plan's implementation config cannot be read: {exc}") from exc
     if not _is_folder(target_dir):
         raise RuleError("rules-bad-arguments", f"The target {target_dir} is not a folder.")
-    return target_dir
+    try:
+        return _storage.listed(target_dir)
+    except OSError as exc:
+        raise RuleError("rules-bad-arguments", f"The target {target_dir} cannot be read: {exc.strerror}.") from exc
 
 
 def _refusal(exc: RuleError) -> int:

@@ -85,9 +85,9 @@ def default_policy(choice: str, depth: str, target: Path) -> str | None:
         return "required" if choice == "on" else "off"
     if depth not in {"standard", "deep"} or not target.is_dir():
         return None
-    from . import team
+    from . import team_git
 
-    team.look_up_repository(target)
+    team_git.look_up_repository(target)
     try:
         return "required" if _git(target, "rev-parse", "--show-toplevel").returncode == 0 else None
     except (OSError, subprocess.SubprocessError):  # No usable Git means no seal store.
@@ -248,7 +248,7 @@ def _cache(name: str) -> bool:
 
 def _staged(staging: Path) -> dict[str, bytes]:
     files, total = {}, 0
-    for directory, directories, names in os.walk(staging):
+    for directory, directories, names in storage.walk(staging, strict=True):  # What it seals must hold still.
         here = Path(directory)
         if ".git" in directories or ".git" in names:
             raise SealError("sealed-invalid-staging", "The staging folder must not contain a Git repository.")
@@ -566,11 +566,12 @@ def _extra(target: Path, archive: Archive) -> list[str]:
     extra = []
     for folder in archive.folders:
         try:
-            verification._check_managed_path(target, target / folder, directory=True)
+            present = verification._check_managed_path(target, target / folder, directory=True)
         except ValueError:
             extra.append(folder)
             continue
-        for directory, directories, names in os.walk(target / folder):  # Linked folders are listed, not entered.
+        # Linked folders are listed, not entered.
+        for directory, directories, names in storage.walk(target / folder) if present else ():
             here = Path(directory)
             for name in [*directories, *names]:
                 relative = (here / name).relative_to(target).as_posix()
@@ -618,7 +619,7 @@ def _leaks(planning: Path, target: Path, archive: Archive, allowed: set[str], *,
     """Canary copies; once this seal was revealed, review and verification records may quote it."""
     quoting, paths = _quoting(planning, target) if revealed else (set(), [])
     leaks = [{"kind": "source", "path": name} for name in _copies(planning, target, archive)]
-    for directory, directories, names in os.walk(planning):
+    for directory, directories, names in storage.walk(planning):
         here = Path(directory)
         directories[:] = [name for name in directories if here / name not in quoting]
         leaks.extend({"kind": "planning", "path": (here / name).relative_to(planning).as_posix()}

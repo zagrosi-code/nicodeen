@@ -186,6 +186,17 @@ def test_input_cannot_be_overwritten_by_review(forge, tmp_path):
     assert Path(options.input).read_bytes() == before
 
 
+def test_input_cannot_be_overwritten_by_review_spelled_in_another_letter_case(forge, tmp_path, monkeypatch):
+    options = args(tmp_path)
+    respelled = Path(options.input).with_name(Path(options.input).name.upper())
+    if not respelled.exists():
+        pytest.skip("Letter case tells files apart here.")
+    options.output, before = str(respelled), Path(options.input).read_bytes()
+    monkeypatch.setattr(forge.providers, "execute", lambda *_, **__: pytest.fail("The packet was sent."))
+    assert forge.providers.provider_review(options) == 1
+    assert Path(options.input).read_bytes() == before
+
+
 def test_a_failed_review_is_not_saved_as_its_missing_packet(forge, tmp_path):
     options = args(tmp_path); options.input = str(tmp_path / "missing.md")
     options.output = str(tmp_path / ("MISSING.md" if os.name == "nt" else "missing.md"))  # One file on Windows.
@@ -223,12 +234,11 @@ def test_no_review_is_requested_for_an_output_it_cannot_save(forge, tmp_path, ca
         (tmp_path / folder).mkdir()
     link_to_itself(tmp_path / "loop")
     (tmp_path / "full/link.json").symlink_to(tmp_path / "folder/review.json")  # A saved review replaces the link.
-    (tmp_path / "full").chmod(0o500)
     for name in ("read-only.json", "locked.json"):
         (tmp_path / name).write_text("{}")
     (tmp_path / "read-only.json").chmod(0o400)
     monkeypatch.setattr(forge.providers, "execute", lambda *_, **__: pytest.fail("The packet was sent."))
-    with unreadable(tmp_path / "closed"), locked(tmp_path / "locked.json"):
+    with unreadable(tmp_path / "closed"), unreadable(tmp_path / "full", mode=0o500), locked(tmp_path / "locked.json"):
         assert forge.providers.provider_review(options) == 1
     assert cause in json.loads(capsys.readouterr().out)["error"] and (tmp_path / "loop").is_symlink()
 

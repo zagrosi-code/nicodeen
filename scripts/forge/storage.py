@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 import json
 import errno
+import fnmatch
 import os
 import stat
 import subprocess
@@ -357,6 +358,20 @@ def resolve_path(raw: str | os.PathLike[str]) -> Path:
     return looked_up(real_path(raw))
 
 
+def existing_path(raw: str | os.PathLike[str]) -> Path:
+    """The `resolve_path` of `raw`, which must exist. `Path.resolve(strict=True)` words a looping link differently from
+    one Python version to the next."""
+    path = resolve_path(raw)
+    path.stat()
+    return path
+
+
+def listed(folder: Path) -> Path:
+    """`folder`, once this user may list it: one closed to them still looks up, yet walking it finds nothing."""
+    os.scandir(folder).close()
+    return folder
+
+
 def _refused(path: Path) -> bool:
     try:
         looked_up(path)
@@ -380,14 +395,49 @@ def looked_up(path: Path) -> Path:
     return path
 
 
+def entries(folder: Path, pattern: str = "*") -> list[Path]:
+    """What `folder` holds under names `pattern` matches, sorted; nothing where no folder is. `Path.glob` takes a
+    folder it cannot list for an empty one; this raises why."""
+    try:
+        with os.scandir(folder) as listing:
+            return sorted(folder / entry.name for entry in listing if fnmatch.fnmatch(entry.name, pattern))
+    except FileNotFoundError:
+        looked_up(folder)  # On Windows a folder below a looping link reads as missing.
+    except NotADirectoryError:
+        pass
+    return []
+
+
+def walk(top: Path, *, strict: bool = False) -> Iterator[tuple[str, list[str], list[str]]]:
+    """`os.walk` of `top`, raising for a folder it cannot list, which `os.walk` passes over as empty. A folder below
+    `top` that is gone by the time the walk reaches it took its files with it, unless `strict`, as for a tree to copy,
+    which must not change while it is read."""
+    def refuse(error: OSError) -> None:
+        if (strict or not isinstance(error, (FileNotFoundError, NotADirectoryError))
+                or error.filename == os.fspath(top)):
+            raise error
+
+    return os.walk(top, onerror=refuse)
+
+
 def has_record(path: Path) -> bool:
     """Whether a record is saved at `path`. Anything but a regular file there is an error: a link may lead nowhere, and
     opening a pipe can wait forever."""
     if not os.path.lexists(looked_up(path)):
         return False
     if not path.is_file():
-        raise OSError(errno.EINVAL, "Not a regular file", str(path))
+        broken = os.path.islink(path) and not os.path.exists(path)
+        raise OSError(errno.EINVAL, "A broken link" if broken else "Not a regular file", str(path))
     return True
+
+
+def same_file(path: str | os.PathLike[str], other: str | os.PathLike[str]) -> bool:
+    """Whether two paths lead to one file, even when they spell it in different letter cases, which macOS keeps as
+    given. A path where nothing is leads to none."""
+    try:
+        return os.path.samefile(path, other)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
 
 
 def holds(folder: Path, path: Path) -> bool:

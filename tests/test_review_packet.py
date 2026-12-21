@@ -16,6 +16,7 @@ from attestation_support import (PLAN, RULINGS, SECOND, STATEMENT, WAIVER, add_s
                                  finish, forge as load_forge, git, new_repository, record_section, run)
 from forge_test_helpers import ROOT, broken_links
 from test_compact_plan import SECTION
+from test_project_commands import BOUND_BY_PERMISSIONS, unreadable
 
 LABELS = "def normalize(value):\n    if not value:\n        return value\n    return value.strip()\n"
 LCOV = "TN:t\nSF:src/labels.py\nDA:1,1\nDA:2,1\nDA:3,0\nDA:4,1\nend_of_record\n"
@@ -310,6 +311,23 @@ def test_packet_refuses_without_an_integration_run_or_readable_records(forge, tm
                                  "exhibits": [{"name": "../x.png"}]}), encoding="utf-8")
     code, result = packet(forge, repo)
     assert code == 1 and result["error_code"] == "invalid-record" and "exhibit record" in result["error"], result
+    assert not (repo / RECORDS / "review-packet.md").exists()
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("closed", ["history", f"history/{SECTION}"])
+def test_packet_refuses_red_runs_it_cannot_list(forge, tmp_path, closed):
+    """Unlisted, they would read as no red run before the green. Git ignores them here, so the final suite's inputs
+    leave them out."""
+    def ignore_history(repo):
+        with (repo / ".gitignore").open("a", encoding="utf-8") as ignored:
+            ignored.write(f"/{PLAN}/implementation/verification/history/\n")
+
+    repo = finished(forge, tmp_path, extra=ignore_history)
+    folder = repo / PLAN / "implementation/verification" / closed
+    with unreadable(folder):
+        code, result = packet(forge, repo)
+    assert code == 1 and f"Permission denied: '{folder}" in result["error"], result
     assert not (repo / RECORDS / "review-packet.md").exists()
 
 

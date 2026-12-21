@@ -8,7 +8,7 @@ import uuid
 
 from . import hosts, policy, session as command_session, storage, team_dependencies, team_inbox
 from .team_config import LocalTeam, marker_file
-from .team_git import GitBoard, Repository, Snapshot, _run
+from .team_git import GitBoard, Repository, Snapshot, _run, local_state
 from .team_state import (TeamError, new_board, normalize_paths, paths_cover,
                          require_session, validate_session, with_session, without_session, is_plain_text)
 
@@ -178,38 +178,12 @@ def _team_hint(target):
         if any(marker.is_symlink() or storage.looked_up(marker).exists() for marker in markers):
             return True
         try:
-            state = _local_state(parent)
+            state = local_state(parent)
         except UnicodeError:
             return True  # Let explicit repository validation explain the failure.
         if state is not None:
             return storage.looked_up(state).exists()
     return False
-
-
-def _local_state(parent: Path) -> Path | None:
-    """Where the checkout rooted at `parent` would keep a team's local state, in the Git folder its worktrees share;
-    None where no checkout is."""
-    admin = storage.looked_up(parent / ".git")
-    if admin.is_file():
-        # Git owns these tiny path files; discovery validates them if opted in.
-        raw = storage.read_text(admin) if admin.stat().st_size < 4096 else ""
-        if raw.startswith("gitdir: "):
-            admin = storage.real_path(parent / raw[8:].strip())
-            common = storage.looked_up(admin / "commondir")
-            if common.is_file() and common.stat().st_size < 4096:
-                admin = storage.real_path(admin / storage.read_text(common).strip())
-    elif not admin.is_dir():
-        return None
-    return admin / "forge-team/state.json"
-
-
-def look_up_repository(target) -> None:
-    """Raise why the Git folder of the checkout around `target` cannot be opened: Git itself takes it for none."""
-    target = storage.resolve_path(target)
-    for parent in (target, *target.parents):
-        if state := _local_state(parent):
-            storage.looked_up(state)
-            return
 
 
 def roster(context, *, session_id=None):

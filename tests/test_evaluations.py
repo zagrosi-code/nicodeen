@@ -10,7 +10,14 @@ from forge_test_helpers import (
     run_text,
     write_quality_plan_fixture,
 )
-from test_project_commands import link_to_itself
+from test_project_commands import (
+    BOUND_BY_PERMISSIONS,
+    assert_names_the_cause,
+    cause_of,
+    link_to_itself,
+    make_plan,
+    unreadable,
+)
 
 
 def test_eval_suite_and_new_invalid_fixtures() -> None:
@@ -120,7 +127,32 @@ def test_eval_suite_fails_in_json_when_a_fixture_loops(tmp_path: Path) -> None:
     (tmp_path / "evals/suite.json").write_text(json.dumps({"benchmarks": [{"name": "loop", "planning_dir": "looping"}]}))
     link_to_itself(tmp_path / "evals/looping")
     result = run_raw("eval-suite", "--examples-dir", str(tmp_path))
-    assert result.returncode == 1 and json.loads(result.stdout)["success"] is False and "looping" in result.stdout, result
+    payload = json.loads(result.stdout)
+    assert result.returncode == 1 and payload["success"] is False, result
+    [row] = payload["suite_errors"]
+    assert row["name"] == "loop" and cause_of(tmp_path / "evals/looping") in row["error"], row
+
+
+def test_eval_suite_names_a_fixture_it_cannot_read(tmp_path: Path) -> None:
+    """Passed over, it would leave the suite scoring fewer plans than it holds."""
+    make_plan(tmp_path / "examples/alpha")
+    spec = make_plan(tmp_path / "examples/beta") / "spec.md"
+    spec.unlink()
+    link_to_itself(spec)
+    result = run_raw("eval-suite", "--examples-dir", str(tmp_path / "examples"))
+    payload = json.loads(result.stdout)
+    assert result.returncode == 1 and payload["discovery_mode"] == "glob", payload
+    [row] = payload["suite_errors"]
+    assert row["name"] == "beta" and cause_of(spec) in row["error"], row
+    assert str(spec) in row["error"].replace("\\\\", "\\"), row
+
+
+@BOUND_BY_PERMISSIONS
+def test_eval_suite_names_a_fixture_folder_it_cannot_list(tmp_path: Path) -> None:
+    make_plan(tmp_path / "examples/alpha")
+    (tmp_path / "examples/closed").mkdir()
+    with unreadable(tmp_path / "examples/closed"):
+        assert_names_the_cause(tmp_path, "eval-suite --examples-dir examples", tmp_path / "examples/closed")
 
 
 def test_eval_suite_keeps_glob_fallback_without_suite_json(tmp_path: Path) -> None:

@@ -220,7 +220,7 @@ def _text(report: dict) -> list[str]:
 def lookup(target: Path, query: str | None) -> dict:
     """Resolve one name, or validate the complete map when query is None. Never run a check."""
     try:
-        report = _report(target.expanduser().resolve(strict=True), query)
+        report = _report(storage.existing_path(target), query)
     except (ValueError, RecursionError, TypeError) as exc:
         report = {"status": "invalid", "error": f"Check {MAP} and its journey declarations: {exc}"}
     except (OSError, RuntimeError, TimeoutExpired) as exc:

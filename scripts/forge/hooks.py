@@ -402,11 +402,14 @@ def _gated_plan(planning: Path) -> Path | None:
 def stop_check(planning: Path) -> tuple[str | None, str | None]:
     """Why the run cannot stop yet (sections worked on but unrecorded, stale or missing receipts, or deferred
     reviews no whole-change rulings declare), and a note naming unproven sections. Blocked and disputed sections
-    are recorded outcomes waiting for the user's ruling, not unrecorded work, so they never block."""
-    from . import actions, mutable_inputs, sections, state, verification
+    are recorded outcomes waiting for the user's ruling, not unrecorded work, so they never block, unless a contract
+    document a recorded one links to cannot be read: as status says, restoring it comes before any ruling."""
+    from . import actions, mutable_inputs, sections, state, team_workflow, verification
 
     if (planning := _gated_plan(planning)) is None:
         return None, None
+    # As status refuses one, in a Debug case's folder too: whatever a record it cannot read holds may be work.
+    team_workflow.check_records(planning)
     records = planning / "implementation"
     started = _storage.has_record(state.implementation_state_path(planning))
     progress = _storage.progress_path(records)
@@ -420,7 +423,7 @@ def stop_check(planning: Path) -> tuple[str | None, str | None]:
         worked.update(path.stem for path in receipts.iterdir() if path.match("*.json"))
     index = sections.check_section_progress(planning)
     if not index.get("sections"):
-        if not started and not any(map(_policy.SECTION_RE.fullmatch, worked)):  # Such as a debug case without a plan.
+        if not started and not any(map(_policy.SECTION_RE.fullmatch, worked)):  # Such as a Debug case without a plan.
             return None, None
         raise ValueError(f"{planning / 'sections/index.md'} lists no sections: "
                          f"{'; '.join(index.get('errors', ['it is missing or empty']))}.")
@@ -430,10 +433,14 @@ def stop_check(planning: Path) -> tuple[str | None, str | None]:
     note = (f"{_policy.PRODUCT}: unproven sections wait for the user's ruling: "
             + ", ".join(f"{section} ({entry.get('outcome')})" for section, entry in unproven.items()) + "."
             if unproven else None)
+    # A recorded section whose contract cannot be read waits for that file, as status says: recorded again, it would stop
+    # at the same cause.
+    unread = {section: cause.removesuffix(".") for section in sorted(recording["invalid_completed_sections"])
+              if (cause := state.unreadable_contract(planning, section, target))}
     # Pending records, completions status no longer counts, progress events and receipts all show work.
     worked.update(recording["pending_sections"], recording["invalid_completed_sections"])
     # Status's remaining sections are the plan's unrecorded ones, so integration or mutation receipts never match.
-    unrecorded = sorted(worked.intersection(recording["remaining_sections"]).difference(unproven))
+    unrecorded = sorted(worked.intersection(recording["remaining_sections"]).difference(unproven, unread))
     stale, missing = [], False
     for section in unrecorded:
         path = verification.receipt_path(planning, section)
@@ -441,24 +448,26 @@ def stop_check(planning: Path) -> tuple[str | None, str | None]:
             stale.append(section)
     if not unproven:  # The run cannot finish before the user rules, so its integration receipt waits too, unread.
         integration = verification.integration_report(planning, target)
-        missing = recording["sections_recorded_complete"] and integration["outcome"] == "missing"
-        if not integration["success"] and _storage.has_record(verification.receipt_path(planning)):
-            # Only a receipt that cannot be read is there and reported missing.
-            stale.append(f"integration ({integration['error']})" if integration["outcome"] == "missing" else
-                         "integration")
+        saved = _storage.has_record(verification.receipt_path(planning))
+        missing = recording["sections_recorded_complete"] and integration["outcome"] == "missing" and not saved
+        if not integration["success"] and saved:
+            # Changed inputs make it stale; any other reason, such as a receipt or source that cannot be read, is named.
+            stale.append("integration" if integration["changed_components"] else
+                         f"integration ({integration['error']})")
     # As postflight's whole-change-review gate: once every section is recorded, deferred section reviews wait for
     # whole-change rulings that declare each section.
     uncovered = (actions.whole_change_review(planning).get("uncovered_sections") or []
                  if recording["sections_recorded_complete"] else [])
-    if not (unrecorded or stale or missing or uncovered):
+    if not (unread or unrecorded or stale or missing or uncovered):
         return None, note
-    found = [*([f"unrecorded sections: {', '.join(unrecorded)}"] if unrecorded else []),
+    found = [*unread.values(), *([f"unrecorded sections: {', '.join(unrecorded)}"] if unrecorded else []),
              *([f"stale receipts: {', '.join(stale)}"] if stale else []),
              *(["no final integration receipt"] if missing else []),
              *([f"whole-change rulings must declare Reviewed: {', '.join(uncovered)}"] if uncovered else [])]
     postflight = actions.implementation_commands(planning, target_dir=target)["commands"]["postflight"]
-    return (f"{_policy.PRODUCT} run {planning} is not finished ({'; '.join(found)}). Record each finished section, refresh "
-            f"stale receipts, then run postflight: {_output.shell_command(postflight)}"), note
+    restore = "Restore each file it cannot read, record" if unread else "Record"
+    return (f"{_policy.PRODUCT} run {planning} is not finished ({'; '.join(found)}). {restore} each finished section, "
+            f"refresh stale receipts, then run postflight: {_output.shell_command(postflight)}"), note
 
 
 # Host events.

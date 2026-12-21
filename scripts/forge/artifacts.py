@@ -38,7 +38,10 @@ def plan_file(planning_dir: Path) -> Path | None:
     try:
         text = _storage.read_text(candidate) if _storage.has_record(candidate) else ""
     except UnicodeDecodeError:
-        return None  # A scratch file in another encoding is not a plan; one that cannot be opened may be.
+        # A scratch file in another encoding is not a plan; one whose metadata shows through, as in UTF-16, is.
+        if _markdown.meta_block(candidate.read_bytes().replace(b"\0", b"").decode("latin-1")) is not None:
+            raise
+        return None
     return candidate if _markdown.meta_block(text) is not None else None
 
 
@@ -78,7 +81,7 @@ def _compact_plan_descriptor(planning_dir: Path, observe) -> dict[str, Any] | No
     physical = plan_file(planning_dir)
     index = planning_dir / "sections" / "index.md"
     marker_path = physical or index
-    if not marker_path.is_file():
+    if not _storage.looked_up(marker_path).is_file():
         return None
     text = _storage.read_text(marker_path)
     meta, errors = _markdown.parse_forge_meta(text)
@@ -114,20 +117,19 @@ def _compact_plan_descriptor(planning_dir: Path, observe) -> dict[str, Any] | No
     if not isinstance(raw_source, str) or not raw_source.strip() or Path(raw_source).is_absolute():
         errors.append("Compact plan source must be an explicit path relative to the planning directory.")
     else:
-        try:
-            candidate = observe(planning_dir / raw_source).resolve()
-            if candidate == (path.resolve() if path else None) or candidate.is_relative_to((planning_dir / "sections").resolve()):
-                errors.append("Compact plan source cannot be its plan, index, or a section.")
-            elif not candidate.is_file() or candidate.suffix.lower() != ".md":
-                errors.append("Compact plan source must name an existing Markdown file.")
+        # A source that cannot be looked up or read raises why, as the plan itself does.
+        candidate = _storage.resolve_path(observe(planning_dir / raw_source))
+        if candidate == (_storage.real_path(path) if path else None) or candidate.is_relative_to(
+                _storage.real_path(planning_dir / "sections")):
+            errors.append("Compact plan source cannot be its plan, index, or a section.")
+        elif not candidate.is_file() or candidate.suffix.lower() != ".md":
+            errors.append("Compact plan source must name an existing Markdown file.")
+        else:
+            source_meta, _ = _markdown.parse_forge_meta(_storage.read_text(candidate))
+            if source_meta and source_meta.get("artifact_type") == "compact_plan":
+                errors.append("Compact plan source must be a source spec, not another compact plan.")
             else:
-                source_meta, _ = _markdown.parse_forge_meta(_storage.read_text(candidate))
-                if source_meta and source_meta.get("artifact_type") == "compact_plan":
-                    errors.append("Compact plan source must be a source spec, not another compact plan.")
-                else:
-                    source = candidate
-        except (OSError, RuntimeError, ValueError):
-            errors.append("Compact plan source cannot be resolved safely.")
+                source = candidate
     headings: dict[str, str] = {}
     if path and observe(path).is_file():
         for title, body in _markdown.markdown_h2_sections(_markdown.visible_markdown(_storage.read_text(path))):
@@ -358,7 +360,7 @@ def nonempty_artifact(planning_dir: Path, names: list[str]) -> Path | None:
 
 
 def plan_artifact_state(planning_dir: Path) -> dict[str, Path | None]:
-    review_files = sorted((planning_dir / "reviews").glob("*.md")) if (planning_dir / "reviews").exists() else []
+    review_files = _storage.entries(planning_dir / "reviews", "*.md")
     state = {
         "research": nonempty_artifact(planning_dir, ["codex-research.md", "claude-research.md"]),
         "interview": nonempty_artifact(planning_dir, ["codex-interview.md", "claude-interview.md"]),

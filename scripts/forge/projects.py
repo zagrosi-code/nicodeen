@@ -62,12 +62,20 @@ def split_specs(planning_dir: Path) -> tuple[list[Path], list[Path]]:
 
 
 def existing_project_initial_file(planning_dir: Path) -> Path | None:
+    """The requirements file the first project session naming one that is there names. One the system cannot look up
+    leaves the choice to the next session; with none left, its OSError is raised, as it may be the project's brief."""
+    unread: OSError | None = None
     for _, state in _artifacts.project_sessions(planning_dir):
         initial_file = state.get("initial_file")
         if isinstance(initial_file, str):
             candidate = _storage.real_path(planning_dir / _storage.expand_home(initial_file))
-            if os.path.isfile(candidate):  # One the system cannot look up leaves the choice to the next session.
-                return candidate
+            try:
+                if os.path.isfile(_storage.looked_up(candidate)):
+                    return candidate
+            except OSError as exc:
+                unread = unread or exc
+    if unread:
+        raise unread
     return None
 
 
@@ -110,7 +118,10 @@ def resolve_project_input(args: argparse.Namespace, *, materialize_chat: bool = 
     generated = False
     warnings: tuple[str, ...] = ()
     if materialize_chat:
-        existing_file = existing_project_initial_file(planning_dir)
+        try:
+            existing_file = existing_project_initial_file(planning_dir)
+        except OSError as exc:
+            return None, f"Cannot read the requirements file a project session names: {exc}"
         if existing_file:
             input_file = existing_file
             warnings = ("Existing project session found; reusing its initial requirements file.",)
@@ -294,7 +305,7 @@ def project_requirement_source(planning_dir: Path, meta: dict[str, Any] | None) 
 def requirement_source(planning_dir: Path) -> Path | None:
     """The project's requirements file, as its sessions and its manifest's metadata name it."""
     manifest = planning_dir / "project-manifest.md"
-    meta = _markdown.parse_forge_meta(_storage.read_text(manifest))[0] if manifest.is_file() else None
+    meta = _markdown.parse_forge_meta(_storage.read_text(manifest))[0] if _storage.has_record(manifest) else None
     return project_requirement_source(planning_dir, meta)
 
 
@@ -556,7 +567,7 @@ def lint_project_manifest(args: argparse.Namespace) -> int:
         findings.append(session)
         return _quality.emit_quality("project-manifest", findings, args)
 
-    if not manifest_path.exists():
+    if not _storage.has_record(manifest_path):
         findings.append(_quality.finding("critical", "missing-manifest", "project-manifest.md is missing.", manifest_path))
         return _quality.emit_quality("project-manifest", findings, args)
 
