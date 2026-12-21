@@ -4,41 +4,40 @@ sidebarTitle: Coordinate a change
 description: Share a board over a Git branch, reserve files before editing and hand work to another engineer without overwriting their changes.
 ---
 
-The team board uses a dedicated Git branch. Linked worktrees share a connection
-and each has its own checkout identity. Inspect the project before starting another
-session. The first line finds the [installed helper](/#check-the-loaded-version).
+The team board is a dedicated Git branch that shows who is working on what. Check it before
+you start another session. The first line finds the [installed helper](/#check-the-loaded-version).
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" team status --target-dir "$PWD" --pretty
 ```
 
-An unconfigured board gives you no reservation. For solo work, continue without
-a board. To collaborate, agree which Git remote the team will use.
+An unconfigured board gives you no reservation, and solo work needs none.
 
 ## Set up one shared board
 
-An authorised maintainer runs the first command once. It creates the
-`nicodeen/team` metadata branch and `.nicodeen/team.json`. Review and commit
-that marker through your normal process.
+One maintainer runs this once. It creates the `nicodeen/team` metadata branch and
+`.nicodeen/team.json`. Review and commit that file through your normal process.
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" team init --target-dir "$PWD" --remote origin --name Alex
 ```
 
-Once the marker is in another engineer's clone, that engineer joins with
-their own display name.
+Once the file reaches another engineer's clone, that engineer joins with their own name:
 
 ```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" team join --target-dir "$PWD" --remote origin --name Sam
 ```
 
+You can also ask for it: "Enable team collaboration here using origin; use Alex as my display
+name." Names, tasks and notes stay in the branch's history, so keep private data out.
+
 ## Reserve files before you edit
 
-Normal nicodeen workflows coordinate automatically. For manual work, reserve
-the implementation and tests together, so that nobody else edits them meanwhile.
-Replace the example paths and task.
+nicodeen's own workflows do this for you. For manual work, reserve the code and its tests
+together. Replace the example paths and task.
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
@@ -60,10 +59,11 @@ Someone who reserves the same files now gets
 `Error: Another task reserves an overlapping path.` and
 `Editing clearance: not established`.
 
-Check your reservation before editing and again if your scope changes. Set `session`
-and `generation` to the values in your own output.
+Check your reservation before editing and when your scope changes, with the values from your
+own output:
 
 ```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 session="f6a0882f2f4f45318caa72adaf516a21"
 generation="546ba860f0904479839961410f0941d0"
 python3 "$helper" team check --target-dir "$PWD" \
@@ -73,14 +73,12 @@ python3 "$helper" team inbox --target-dir "$PWD" \
   --session "$session" --generation "$generation"
 ```
 
-If a path is reserved, pause that edit and coordinate with its owner. A handoff
-note alone does not transfer editing rights. With `team update`, supplying paths
-replaces the entire reservation, so include every path you still need.
+If a path is reserved, pause that edit and talk to its owner. `team update` with paths
+replaces the whole reservation, so include every path you still need.
 
 ## Release your files
 
-Describe what actually passed and what remains. Use your own `session` and
-`generation` again.
+Say what passed and what remains.
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
@@ -91,5 +89,5 @@ python3 "$helper" team finish --target-dir "$PWD" \
   --note "Local sign-in tests passed. PR review pending."
 ```
 
-See [team coordination](https://github.com/zagrosi-code/nicodeen/blob/main/docs/collaboration.md)
-for recovery and handoffs.
+The [team board reference](https://github.com/zagrosi-code/nicodeen/blob/main/docs/collaboration.md)
+covers handoffs, recovery, shared plans and requests to other tasks.
