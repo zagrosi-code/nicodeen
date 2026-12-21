@@ -735,7 +735,7 @@ def test_a_submodule_git_cannot_read_is_left_to_git(tmp_path: Path) -> None:
     """Its own error names the submodule, and a first setup goes on."""
     save_new_folder(tmp_path)
     nested = add_repository(tmp_path, "vendor/lib")
-    shutil.rmtree(nested / ".git")
+    (nested / ".git").rename(tmp_path / ".git/moved")
     (nested / ".git").write_text("gitdir: ../../.git/modules/gone\n", encoding="utf-8")
     result = run_raw(*SCOPE.split(), cwd=tmp_path)
     assert result.returncode == 1 and "vendor/lib" in json.loads(result.stdout)["error"], result.stdout
