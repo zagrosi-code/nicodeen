@@ -13,7 +13,8 @@ import pytest
 from attestation_support import (PLAN, STATEMENT, commit, finish, forge as load_forge, git, new_repository,
                                  record_section, run)
 from forge_test_helpers import ROOT
-from test_project_commands import link_to_itself
+from test_project_commands import BOUND_BY_PERMISSIONS, CHANGES, hide_change, link_to_itself, unreadable
+from test_state_first import PLAN as STATE_FIRST, write_workspace
 
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(24))
 TOKEN = "Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789"
@@ -114,6 +115,33 @@ def test_a_clean_head_stays_clean_whatever_the_plan_and_its_records_add(forge, r
     (repo / "source.py").write_text("value = 3\n", encoding="utf-8")
     code, result = exhibit(forge, repo, evidence, "home.png", "REQ-001", planning=planning)
     assert code == 0 and result["exhibit"]["dirty"] is True, result
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("change", CHANGES)
+def test_an_exhibit_never_calls_a_tree_git_cannot_open_clean(forge, repo, evidence, change):
+    """A state-first plan keeps no digest of its sources to compare, so Git's status alone tells what was tested."""
+    planning = write_workspace(repo) / ".planning"
+    (planning / "plan.md").write_text(STATE_FIRST, encoding="utf-8")
+    code, result = run(forge, "plan-setup", "--file", str(planning / "spec.md"), "--target-dir", str(repo),
+                       "--state-first")
+    assert code == 0, result
+    commit(repo, "plan")
+    closed = hide_change(repo, change)
+    with unreadable(closed):
+        code, result = exhibit(forge, repo, evidence, "home.png", "REQ-001", planning=planning)
+    assert code == 1 and f"Permission denied: '{closed.resolve()}'" in result["error"], result
+    assert not (planning / "implementation/code_review/exhibits.json").exists()
+
+
+def test_an_exhibit_says_when_git_cannot_tell_what_was_tested(forge, repo, evidence):
+    planning = write_workspace(repo) / ".planning"
+    (planning / "plan.md").write_text(STATE_FIRST, encoding="utf-8")
+    assert run(forge, "plan-setup", "--file", str(planning / "spec.md"), "--target-dir", str(repo), "--state-first")[0] == 0
+    commit(repo, "plan")
+    (repo / ".git/index").write_bytes(b"cut short")
+    code, result = exhibit(forge, repo, evidence, "home.png", "REQ-001", planning=planning)
+    assert code == 1 and result["error_code"] == "unknown-commit", result
 
 
 def test_inherited_git_settings_never_choose_the_commit(forge, repo, evidence, tmp_path, monkeypatch):

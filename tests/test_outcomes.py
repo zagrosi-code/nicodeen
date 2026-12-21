@@ -5,6 +5,7 @@ import pytest
 
 from attestation_support import commit, forge as load_forge, new_repository, run
 from forge_test_helpers import git_out, run_raw
+from test_project_commands import BOUND_BY_PERMISSIONS, CHANGES, hide_change, unreadable
 from test_review_packet import body, finished, packet
 
 
@@ -231,6 +232,18 @@ def test_reproduction_requires_the_same_clean_build_and_intact_receipt(forge, tm
         code, report = run(forge, *command, *flag)
         assert code == 1 and "draft" not in report
     assert calls.read_text().splitlines() == ["control", "reported"]
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("change", CHANGES)
+def test_reproduction_refuses_a_folder_git_cannot_open(forge, tmp_path, change):
+    """The build it would name as clean holds a change there."""
+    repo, _, calls, command = alert_reproduction(forge, tmp_path)
+    closed = hide_change(repo, change)
+    with unreadable(closed):
+        code, report = run(forge, *command)
+    assert code == 1 and f"Permission denied: '{closed.resolve()}'" in report["error"], report
+    assert not calls.exists()
 
 
 def test_reproduction_refuses_drift_between_cases_and_counts_interrupted_attempt(forge, tmp_path):

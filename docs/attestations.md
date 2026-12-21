@@ -63,7 +63,8 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-build --planning-dir pl
 ```
 
 It writes `.nicodeen/evidence/planning/feature.intoto.json`, mirroring the planning path, and refuses
-with an `error_code` and the next step: `not-git`, `dirty-worktree`, `unsupported-plan`,
+with an `error_code` and the next step: `not-git`, `dirty-worktree`, `unreadable-worktree` (Git does
+not report changes in a folder closed to you), `unsupported-plan`,
 `external-plan-file`, `invalid-evidence-path` (a link on the way, a path Git ignores, or a planning
 path with characters other than letters, digits, `.`, `_`, `-` and `/`), `unproven-sections`
 (blocked or disputed sections, each named with its reason, wait for the user's ruling), `incomplete-sections`,
@@ -124,8 +125,8 @@ folder warns `records-not-checked`. `--require-records` turns `records-not-check
 none is success. It refuses with `invalid-revision` when there is no merge base, such as in a
 shallow clone, and with `invalid-statement-path` for a name outside the characters build allows,
 because signing splits and expands such names. `--predicate-output FILE` writes the predicate of
-the single verified statement for signing. Other refusals: `not-git`, `invalid-schema` and
-`predicate-output`. `--pretty` prints a readable report.
+the single verified statement for signing. Other refusals: `not-git`, `unreadable-worktree`,
+`invalid-schema` and `predicate-output`. `--pretty` prints a readable report.
 
 After any later commit, including a merge of the base branch, rebuild in the same checkout: the
 tree, and with it the integration receipt, change. Capture integration again with
@@ -238,11 +239,11 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" certificate verify ../repo-fea
 ```
 
 Build runs every check `attest-verify --require-records` runs, so the planning folder must be in
-the checkout, and refuses with an `error_code` and the next step: `not-git`, `invalid-statement`
-(it cannot be read), `invalid-evidence-path` (a planning path the commands could not name safely),
-`unverified-statement` (the checks failed; `errors` lists them), `non-canonical-statement` (the
-bytes differ from those `attest-build` writes, so the SHA-256 would not match the committed or
-signed file), `uncommitted-statement` (`HEAD` does not hold these bytes at
+the checkout, and refuses with an `error_code` and the next step: `not-git`, `unreadable-worktree`,
+`invalid-statement` (it cannot be read), `invalid-evidence-path` (a planning path the commands could
+not name safely), `unverified-statement` (the checks failed; `errors` lists them),
+`non-canonical-statement` (the bytes differ from those `attest-build` writes, so the SHA-256 would
+not match the committed or signed file), `uncommitted-statement` (`HEAD` does not hold these bytes at
 `.nicodeen/evidence/<planning path>.intoto.json`, where the certificate tells its reader to look),
 `certificate-too-large` or `invalid-output`. It writes beside the checkout, as
 `<checkout>-<plan>.certificate.html`, unless `--output` names another file, and refuses any path

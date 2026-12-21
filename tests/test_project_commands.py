@@ -573,6 +573,284 @@ def test_a_capture_names_a_closed_folder_git_names_otherwise(tmp_path: Path, nam
         f"Git could not open app/c?d/ in the work tree at {tmp_path}: Permission denied."), error
 
 
+def commit_all(repo: Path) -> None:
+    git_out(repo, "add", "-A")
+    git_out(repo, "-c", "user.name=a", "-c", "user.email=a@b.c", "-c", "commit.gpgsign=false", "commit", "-qm", "Base")
+
+
+def save_new_folder(root: Path) -> Path:
+    """A repository with a plan and one source file, and in the folder returned, a file Git does not track yet."""
+    git_out(root, "init", "-q")
+    make_plan(root / "plan")
+    (root / "a.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    commit_all(root)
+    (root / "extra").mkdir()
+    (root / "extra/b.py").write_text("from a import f\n", encoding="utf-8")
+    return root / "extra"
+
+
+SCOPE = f"patch-scope --section-file plan/sections/{SECTION}.md --repo ."
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("command", [
+    SCOPE,
+    "implementation-drift --planning-dir plan --repo .",
+    "integrity-scan --planning-dir plan --target-dir . --base HEAD",
+    "implement-setup --sections-dir plan/sections --target-dir . --flight off",
+    "codebase-evidence --target-dir .",
+])
+def test_a_command_stops_at_a_folder_git_cannot_open(tmp_path: Path, command: str) -> None:
+    """Git lists no file there, only warns and exits 0, so the command would answer for fewer files than there are."""
+    closed = save_new_folder(tmp_path)
+    before = saved_files(tmp_path / "plan")
+    with unreadable(closed):
+        error = assert_names_the_cause(tmp_path, command, closed)
+    assert error.endswith(f"Permission denied: '{closed}'. Make it readable, or have Git ignore the whole folder, such as "
+                          f"with the line /extra/ in {tmp_path / '.git/info/exclude'}."), error
+    assert saved_files(tmp_path / "plan") == before
+
+
+@BOUND_BY_PERMISSIONS
+def test_the_rules_of_a_change_stop_at_a_folder_git_cannot_open(tmp_path: Path) -> None:
+    """The change they are selected for may hold a file there."""
+    closed = save_new_folder(tmp_path)
+    run_cmd("integrity-scan", "--planning-dir", "plan", "--target-dir", ".", "--base", "HEAD", cwd=tmp_path)
+    with unreadable(closed):
+        assert_names_the_cause(tmp_path, "rules select --target-dir . --planning-dir plan --stage finish", closed)
+
+
+@BOUND_BY_PERMISSIONS
+def test_impact_names_a_folder_git_cannot_open(tmp_path: Path) -> None:
+    """A caller may be there. Impact still answers, and lists it with what else to check by hand."""
+    closed = save_new_folder(tmp_path)
+    with unreadable(closed):
+        answer = run_cmd("impact", "--target-dir", ".", "--file", "a.py", "--symbol", "f", cwd=tmp_path)
+    assert [gap for gap in answer["gaps"] if "folder" in gap] == [
+        "Skipped folder: [Errno 13] Permission denied: 'extra'. Make it readable, or have Git ignore the whole folder, "
+        "such as with the line /extra/ in .git/info/exclude."], answer
+
+
+def add_repository(root: Path, name: str) -> Path:
+    """A repository committed in the one at `root` as a submodule is, by its commit alone."""
+    nested = root / name
+    nested.mkdir(parents=True)
+    git_out(nested, "init", "-q")
+    (nested / "lib.py").write_text("v = 1\n", encoding="utf-8")
+    commit_all(nested)
+    git_out(root, "-c", "advice.addEmbeddedRepo=false", "add", name)
+    commit_all(root)
+    return nested
+
+
+CHANGES = ["a new file", "a tracked file", "a submodule", "a new file in a submodule"]
+
+
+def hide_change(root: Path, change: str) -> Path:
+    """Make a change that Git's status shows, in the folder returned. Closed, the folder hides it. Only of new files
+    does Git warn then: it ignores the folder of the tracked file whole, and says nothing of a submodule."""
+    if change.endswith(" in a submodule"):
+        return hide_change(add_repository(root, "vendor/lib"), change.removesuffix(" in a submodule"))
+    if change == "a submodule":
+        closed = add_repository(root, "vendor/lib")
+    else:
+        closed = root / "vault"
+        closed.mkdir()
+    if change == "a tracked file":
+        (closed / "lib.py").write_text("v = 1\n", encoding="utf-8")
+        with (root / ".gitignore").open("a", encoding="utf-8") as ignored:
+            ignored.write("/vault/\n")
+        git_out(root, "add", "-f", "vault/lib.py")
+        commit_all(root)
+    (closed / "lib.py").write_text("v = 2\n", encoding="utf-8")
+    return closed
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("change, advice", [
+    ("a tracked file", "."), ("a submodule", "."), ("a tracked file in a submodule", "."),
+    ("a new file in a submodule", ", or have Git ignore the whole folder, such as with the line /vault/ in "
+                                  "{}/vendor/lib/.git/info/exclude.")])
+def test_a_command_stops_at_a_tracked_file_git_cannot_look_up(tmp_path: Path, change: str, advice: str) -> None:
+    """`git diff` and `git status` pass over it, too, and exit 0. A submodule's new files count, as they do for the diff
+    where the project asks for them."""
+    save_new_folder(tmp_path)
+    commit_all(tmp_path)
+    closed = hide_change(tmp_path, change)
+    with unreadable(closed):
+        error = assert_names_the_cause(tmp_path, SCOPE, closed)
+    assert error.endswith(f"Permission denied: '{closed}'. Make it readable{advice.format(tmp_path)}"), error
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("command", ["integrity-scan --planning-dir plan --target-dir . --base HEAD",
+                                     "implement-setup --sections-dir plan/sections --target-dir . --flight off"])
+def test_a_link_in_place_of_a_tracked_folder_hides_nothing(tmp_path: Path, command: str) -> None:
+    """Git follows no link to a file it tracks: it takes the file for deleted, wherever the link leads."""
+    root = tmp_path / "root"
+    (root / "data").mkdir(parents=True)
+    (root / "data/x.csv").write_text("1\n", encoding="utf-8")
+    save_new_folder(root)
+    commit_all(root)
+    shutil.rmtree(root / "data")
+    (tmp_path / "closed").mkdir()
+    (root / "data").symlink_to(tmp_path / "closed", target_is_directory=True)
+    with unreadable(tmp_path / "closed"):
+        run_cmd(*command.split(), cwd=root)
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("command", [SCOPE, "implementation-drift --planning-dir plan --repo ."])
+@pytest.mark.parametrize("change", ["a tracked file", "a new file"])
+def test_a_command_below_the_root_stops_at_a_tracked_file_git_cannot_look_up(tmp_path: Path, command: str,
+                                                                             change: str) -> None:
+    """Its diff names what changed in the whole repository, unlike its listing of new files."""
+    git_out(tmp_path, "init", "-q")
+    make_plan(tmp_path / "app/plan")
+    commit_all(tmp_path)
+    closed = hide_change(tmp_path, change)
+    with unreadable(closed):
+        if change == "a new file":
+            run_cmd(*command.split(), cwd=tmp_path / "app")
+        else:
+            assert_names_the_cause(tmp_path / "app", command, closed)
+
+
+def test_a_submodule_git_cannot_read_is_left_to_git(tmp_path: Path) -> None:
+    """Its own error names the submodule, and a first setup goes on."""
+    save_new_folder(tmp_path)
+    nested = add_repository(tmp_path, "vendor/lib")
+    shutil.rmtree(nested / ".git")
+    (nested / ".git").write_text("gitdir: ../../.git/modules/gone\n", encoding="utf-8")
+    result = run_raw(*SCOPE.split(), cwd=tmp_path)
+    assert result.returncode == 1 and "vendor/lib" in json.loads(result.stdout)["error"], result.stdout
+    run_cmd("implement-setup", "--sections-dir", "plan/sections", "--target-dir", ".", "--flight", "off", cwd=tmp_path)
+
+
+def test_a_first_setup_says_that_git_cannot_list_the_tree(tmp_path: Path) -> None:
+    """Git's status fails as well, which setup takes for a clean tree."""
+    save_new_folder(tmp_path)
+    (tmp_path / ".git/index").write_bytes(b"cut short")
+    started = run_cmd("implement-setup", "--sections-dir", "plan/sections", "--target-dir", ".", "--flight", "off",
+                      cwd=tmp_path)
+    assert any(warning.startswith("Could not snapshot uncommitted edits (") for warning in started["warnings"]), started
+
+
+def test_a_command_reads_a_submodule_another_user_owns(tmp_path: Path) -> None:
+    """Git vouches for the submodules of a repository it trusts, as its own status does."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    save_new_folder(repo)
+    add_repository(repo, "vendor/lib")
+    (tmp_path / "trusted").write_text(f"[safe]\n\tdirectory = {repo.as_posix()}\n", encoding="utf-8")
+    owned = {"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1", "GIT_CONFIG_GLOBAL": str(tmp_path / "trusted")}
+    run_cmd(*SCOPE.split(), cwd=repo, env={**os.environ, **owned})
+
+
+@BOUND_BY_PERMISSIONS
+def test_evidence_outside_git_stops_at_a_folder_it_cannot_list(tmp_path: Path) -> None:
+    (tmp_path / "app/tests").mkdir(parents=True)
+    with unreadable(tmp_path / "app/tests"):
+        assert_names_the_cause(tmp_path, "codebase-evidence --target-dir app", tmp_path / "app/tests")
+
+
+@BOUND_BY_PERMISSIONS
+def test_evidence_says_why_git_did_not_list_a_folder_it_cannot_list(tmp_path: Path) -> None:
+    """Once it trusts the repository, Git passes over the folder, as it ignores it."""
+    git_out(tmp_path, "init", "-q")
+    (tmp_path / ".gitignore").write_text("/pgdata/\n", encoding="utf-8")
+    (tmp_path / "pgdata").mkdir()
+    command = ["codebase-evidence", "--target-dir", "."]
+    with unreadable(tmp_path / "pgdata"):
+        run_cmd(*command, cwd=tmp_path)
+        refused = run_raw(*command, cwd=tmp_path, env={**os.environ, "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1",
+                                                       "GIT_CONFIG_GLOBAL": os.devnull})
+    error = json.loads(refused.stdout)["error"]
+    assert f"Permission denied: '{tmp_path / 'pgdata'}'. Make it readable" in error, error
+    assert "Git did not list it: fatal: detected dubious ownership" in error, error
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("target, git", [("scratch", True), ("scratch/app", True), ("scratch/app", False)])
+def test_a_mutation_plan_stops_in_a_target_git_ignores_whole(tmp_path: Path, target: str, git: bool) -> None:
+    """Git ignores every folder of it, so that tells nothing of the closed one, and one more line would change nothing.
+    Nor would it outside Git."""
+    if git:
+        git_out(tmp_path, "init", "-q")
+    (tmp_path / ".gitignore").write_text("scratch/\n", encoding="utf-8")
+    closed = tmp_path / target / "web"
+    closed.mkdir(parents=True)
+    with unreadable(closed):
+        error = assert_names_the_cause(tmp_path, f"mutation-plan --target-dir {target}", closed)
+    assert error.endswith(f"'{closed}'. Make it readable. Or pass --file for each file to plan."), error
+
+
+@BOUND_BY_PERMISSIONS
+def test_a_mutation_plan_from_a_git_hook_reads_its_ignore_rules(tmp_path: Path) -> None:
+    """A hook's GIT_DIR counts from the top of the work tree."""
+    git_out(tmp_path, "init", "-q")
+    (tmp_path / "app/pgdata").mkdir(parents=True)
+    (tmp_path / "app/a.py").write_text("v = 1\n", encoding="utf-8")
+    (tmp_path / ".gitignore").write_text("/app/pgdata/\n", encoding="utf-8")
+    with unreadable(tmp_path / "app/pgdata"):
+        run_cmd("mutation-plan", "--target-dir", ".", cwd=tmp_path, env={**os.environ, "GIT_DIR": ".git"})
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("folder, ignored", [("web", None), ("web", "web/*"), ("web", "web/"), ("planning", None),
+                                             ("a*", "/a\\*/"), (".docker/postgres/data", "/.docker/")])
+def test_a_mutation_plan_lists_every_folder_but_plans_and_those_git_ignores_whole(tmp_path: Path, folder: str,
+                                                                                  ignored: str | None) -> None:
+    """Such as a database container's: like Git's own listings, the inventory leaves it alone. Another may hold a
+    package that lacks its tools."""
+    git_out(tmp_path, "init", "-q")
+    (tmp_path / "a.py").write_text("v = 1\n", encoding="utf-8")
+    git_out(tmp_path, "add", "a.py")  # The pattern `a*` matches it, too.
+    if ignored:
+        (tmp_path / ".gitignore").write_text(f"{ignored}\n", encoding="utf-8")
+    closed = tmp_path / folder
+    closed.mkdir(parents=True)
+    (closed / "b.ts").write_text("export const b = 1\n", encoding="utf-8")
+    with unreadable(closed):
+        if folder == "planning" or ignored and ignored.endswith("/"):
+            assert run_cmd("mutation-plan", "--target-dir", ".", cwd=tmp_path)["ready"] is True
+        else:
+            error = assert_names_the_cause(tmp_path, "mutation-plan --target-dir .", closed)
+            assert error.endswith(f"Make it readable, or have Git ignore the whole folder, such as with the line /web/ in "
+                                  f"{tmp_path / '.git/info/exclude'}. Or pass --file for each file to plan."), error
+
+
+@BOUND_BY_PERMISSIONS
+def test_a_mutation_plan_passes_over_a_submodule_it_cannot_list(tmp_path: Path) -> None:
+    """As it does over an open one, whose `.git` tells it apart."""
+    save_new_folder(tmp_path)
+    with unreadable(add_repository(tmp_path, "vendor/lib")):
+        assert run_cmd("mutation-plan", "--target-dir", ".", cwd=tmp_path)["ready"] is True
+
+
+@BOUND_BY_PERMISSIONS
+def test_a_mutation_plan_never_asks_to_ignore_a_tracked_folder_it_cannot_list(tmp_path: Path) -> None:
+    """Git would go on reading what it tracks there."""
+    git_out(tmp_path, "init", "-q")
+    (tmp_path / "web").mkdir()
+    (tmp_path / "web/b.ts").write_text("export const b = 1\n", encoding="utf-8")
+    git_out(tmp_path, "add", "web")
+    with unreadable(tmp_path / "web"):
+        error = assert_names_the_cause(tmp_path, "mutation-plan --target-dir .", tmp_path / "web")
+    assert error.endswith("Make it readable. Or pass --file for each file to plan."), error
+
+
+@BOUND_BY_PERMISSIONS
+def test_help_names_a_folder_it_did_not_inspect(tmp_path: Path) -> None:
+    """It answers all the same, with the packages it found."""
+    (tmp_path / "a.py").write_text("v = 1\n", encoding="utf-8")
+    (tmp_path / "web").mkdir()
+    with unreadable(tmp_path / "web"):
+        answer = run_cmd("help", "--target-dir", ".", "--topic", "verify", cwd=tmp_path)
+    assert answer["warnings"] == [f"[Errno 13] Permission denied: '{tmp_path / 'web'}'"], answer
+    assert [package["language"] for package in answer["packages"]] == ["python"], answer
+
+
 @pytest.mark.parametrize("git", [False, True])
 @pytest.mark.parametrize("file", [False, True])
 def test_a_capture_names_a_target_that_is_gone(tmp_path: Path, git: bool, file: bool) -> None:

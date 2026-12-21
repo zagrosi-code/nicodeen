@@ -124,8 +124,12 @@ def _received_history(record, selected):
 
 
 def _check_snapshot(root, expected):
-    from . import team_git
+    from . import git_listing, team_git
 
+    try:
+        git_listing.refuse_unseen(root, shared=True)
+    except (OSError, ValueError) as exc:  # Status passes over a folder the check closed.
+        _fail(f'The verification checkout may hold changes Git cannot see: {git_listing.named_from(root, exc)}')
     if (team_git._output(root, 'rev-parse', 'HEAD') != expected
             or team_git._output(root, 'status', '--porcelain', '--untracked-files=normal')):
         _fail('The verification checkout changed during setup or execution.')

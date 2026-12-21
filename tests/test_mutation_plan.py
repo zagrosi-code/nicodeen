@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 import test_mutation_gate as checks
+from test_project_commands import BOUND_BY_PERMISSIONS, unreadable
 from test_sealed_tests import invoke
 
 project = checks.project
@@ -222,6 +223,26 @@ def test_only_the_latest_stable_compatible_pair_is_requested_in_an_isolated_pref
     monkeypatch.setattr(resolver, "_read", read)
     modules, core = resolver._download(prefix, {}, 30, "24.0.0", "4.1.0")
     assert core == "10.1.1" and modules == prefix / "node_modules"
+
+
+@BOUND_BY_PERMISSIONS
+def test_preflight_lists_the_packages_beside_a_folder_it_cannot_list(forge, capsys, tmp_path):
+    """Its inventory is a hint: it goes on, and names what it did not inspect."""
+    vitest(tmp_path)
+    (tmp_path / "service.py").write_text("v = 1\n")
+    brief = tmp_path / "plan/spec.md"
+    brief.parent.mkdir()
+    brief.write_text("Handle the rate boundary.\n")
+    (tmp_path / "data").mkdir()
+    with unreadable(tmp_path / "data"):
+        _, result = invoke(forge, capsys, "preflight", "--phase", "plan", "--target-dir", tmp_path, "--file", brief)
+    plan = result["mutation_plan"]
+    assert [row["package"] for row in plan["packages"]] == [".", "web"] and not plan["ready"], plan
+    assert plan["warnings"] == [f"Not inspected: [Errno 13] Permission denied: '{tmp_path / 'data'}'"], plan
+    assert plan["warnings"][0] in forge.output.format_pretty(result)
+    # An agent sees a preflight only for what it asks of it, such as this, even where no package was found.
+    flight = {"success": True, "preflight": {**result, "mutation_plan": {**plan, "packages": []}}}
+    assert forge.output.agent_view(flight)["preflight"]["mutation_plan"]["warnings"] == plan["warnings"]
 
 
 def test_preflight_narrows_the_brief_to_declared_section_files_before_implementation(forge, capsys, tmp_path):

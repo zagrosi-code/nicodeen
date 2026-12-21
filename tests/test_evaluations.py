@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from forge_test_helpers import (
     ROOT,
     run_cmd,
@@ -153,6 +154,21 @@ def test_eval_suite_names_a_fixture_folder_it_cannot_list(tmp_path: Path) -> Non
     (tmp_path / "examples/closed").mkdir()
     with unreadable(tmp_path / "examples/closed"):
         assert_names_the_cause(tmp_path, "eval-suite --examples-dir examples", tmp_path / "examples/closed")
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("folder", ["reviews", "sections"])
+def test_eval_suite_scores_no_listed_plan_with_a_folder_it_cannot_list(tmp_path: Path, folder: str) -> None:
+    """Passed over, an oversized review costs the plan nothing, and its sections cover no requirement."""
+    planning = write_quality_plan_fixture(tmp_path / "examples/alpha")
+    (planning / "reviews").mkdir(exist_ok=True)
+    suite = tmp_path / "examples/evals/suite.json"
+    suite.parent.mkdir()
+    suite.write_text(json.dumps({"benchmarks": [{"name": "alpha", "planning_dir": "../alpha"}]}))
+    with unreadable(planning / folder, mode=0o311):  # What it holds opens by name.
+        result = run_raw("eval-suite", "--examples-dir", "examples", cwd=tmp_path)
+    payload = json.loads(result.stdout)
+    assert result.returncode == 1 and f"Permission denied: '{planning / folder}'" in payload["error"], payload
 
 
 def test_eval_suite_keeps_glob_fallback_without_suite_json(tmp_path: Path) -> None:

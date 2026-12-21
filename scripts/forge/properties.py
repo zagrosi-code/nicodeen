@@ -135,7 +135,8 @@ def _snapshot(target):
     head = provenance.commit_id(root, "HEAD")
     snapshot = change_snapshot.read(root)
     if not head or snapshot.gaps:
-        raise ValueError("Use a committed Git worktree without links, submodules or unreadable inputs.")
+        raise ValueError(" ".join(["Use a committed Git worktree without links, submodules or unreadable inputs.",
+                                   *snapshot.gaps[:1]]))
     # A packet summarises this report. Including that generated file would invalidate the next read.
     for name in tuple(snapshot.files):
         if Path(name).parts[-3:] == ("implementation", "code_review", "review-packet.md"):

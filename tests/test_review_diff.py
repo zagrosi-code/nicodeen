@@ -1,5 +1,6 @@
 """Review a change without enrolling it in a plan or mutating its checkout."""
 import json
+import os
 import shutil
 import sys
 from types import SimpleNamespace
@@ -95,6 +96,47 @@ def test_impact_says_when_team_records_cannot_be_read(project):
         result = run_raw("impact", "--target-dir", str(project), "--file", "labels.py", "--symbol", "normalize")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Team reservations are unavailable. Confirm ownership before editing." in json.loads(result.stdout)["gaps"]
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("changed", [True, False])
+def test_a_review_names_a_folder_git_cannot_open(project, changed):
+    """It may hold more of the change, or all of it."""
+    if not changed:
+        git_out(project, "checkout", "-q", "--", "labels.py")
+    (project / "extra").mkdir()
+    (project / "extra/new.py").write_text("v = 1\n")
+    with unreadable(project / "extra"):
+        result = run_raw("review-diff", "--target-dir", str(project))
+    report, gap = json.loads(result.stdout), "Skipped folder: [Errno 13] Permission denied: 'extra'. "
+    assert report["success"] is changed, report
+    assert f"- Gap: {gap}" in report["page"] if changed else f"Comparison incomplete. {gap}" in report["error"], report
+
+
+@BOUND_BY_PERMISSIONS
+def test_a_review_page_never_names_the_account(project, tmp_path):
+    """A linked worktree's exclude file lies in the main checkout, which the page would name by its home folder."""
+    git_out(project, "worktree", "add", "-q", str(tmp_path / "linked"))
+    (tmp_path / "linked/labels.py").write_text("")
+    (tmp_path / "linked/extra").mkdir()
+    with unreadable(tmp_path / "linked/extra"):
+        result = run_raw("review-diff", "--target-dir", str(tmp_path / "linked"), env={**os.environ, "HOME": str(tmp_path)})
+    page = json.loads(result.stdout)["page"]
+    assert "with the line /extra/ in ~/labels/.git/info/exclude." in page and str(tmp_path) not in page, page
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("command", ["review-diff", "impact --file labels.py --symbol normalize"])
+def test_a_tracked_source_in_a_closed_folder_stops_the_review(project, command):
+    """Left out, it would show as deleted, or its calls as none."""
+    (project / "lib").mkdir()
+    (project / "lib/x.py").write_text("from labels import normalize\n")
+    git_out(project, "add", "lib")
+    git_out(project, "-c", "commit.gpgsign=false", "commit", "-qm", "lib")
+    with unreadable(project / "lib"):
+        result = run_raw(*command.split(), "--target-dir", str(project))
+    assert result.returncode == 1 and json.loads(result.stdout)["error"] == (
+        f"[Errno 13] Permission denied: '{project / 'lib'}'. Make it readable."), result.stdout
 
 
 def test_removed_reexports_and_non_code_changes_are_reviewable(project):

@@ -18,12 +18,16 @@ reading the run. Before 3.13, `Path.resolve` raises RuntimeError on a link that 
 and `resolve(strict=True)` words one differently by version: use `storage.existing_path`.
 `Path.glob` and `os.walk` take a folder they cannot list for an empty one: use
 `storage.entries` or `storage.walk`, and `storage.listed` before a walk of the target.
-`git ls-files --others` only warns about such a folder, naming it from the top of
-the work tree, and exits 0. It opens a folder whose files alone it ignores, never
-one it ignores whole. An ignore line to suggest starts with `/` and escapes `\ [ ] * ?`:
-otherwise it matches at every depth, or reads as a comment or a negation.
-Git writes a line break in a name as is and cuts a warning past 4096 bytes: count its
-warnings, and show one it cannot parse with `!r`, so a name starts no line of its own.
+Git passes over such a folder too and exits 0: `ls-files --others` only warns, `status`,
+`diff` and `add` also miss changes to the files it tracks there, and a closed submodule
+gets no word at all. `diff BASE` also leaves out a file added since BASE there. Before
+taking their silence for an answer, call `git_listing.refuse_unseen` for `status` and
+`git_listing.untracked` for `add` or `diff`, which names changes in the whole repository
+unless `--relative`: check from its top. For a listing of your own, set
+`git_listing.C_LOCALE`, hand its stderr to `git_listing.refuse_unopened`, and each tracked
+name and submodule's `.git` to `git_listing.look_up_entry`. Never set that locale for
+`status`, `diff` or `add`: they run the user's clean filters. Git opens a folder whose
+files alone it ignores, never one it ignores whole.
 Compare two paths for one file with `storage.same_file`: macOS keeps the letter case given.
 `storage.looked_up` follows a final link: for an entry a listing names, such as a link
 Git tracks, `os.lstat` it, since a loop there is the entry, not an error. Windows

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from test_compact_plan import SECTION
+from test_project_commands import BOUND_BY_PERMISSIONS, hide_change
 from test_team_git import git
 from test_team_plans import commit_plan
 from test_team_workflows import call, configure, forge, repositories, team
@@ -79,6 +80,28 @@ def test_group_handoff(forge, repositories, capsys, tmp_path):
     git(other, 'add', str(fp))
     git(other, 'commit', '-m', 'Changed plan')
     assert call(forge, capsys, 'section-group', 'inspect', *flags)[0] == 1
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize('folder, advice', [
+    ('left', 'Make it readable, or have Git ignore the whole folder, such as with the line /left/ in .gitignore.'),
+    ('vault', 'Make it readable.')])
+def test_a_group_check_that_leaves_a_folder_git_cannot_open_never_passes(forge, repositories, capsys, tmp_path, folder,
+                                                                         advice):
+    """Git's status calls the checkout unchanged, whatever the check wrote there. The receipt goes to others, so it
+    names no folder of this machine."""
+    root, _, _ = repositories
+    plan = group_plan(root)
+    (hide_change(root, 'a tracked file') / 'lib.py').write_text('v = 1\n')
+    _, description = call(forge, capsys, 'section-group', 'create', '--target-dir', root, '--planning-dir', plan,
+                          '--sections', SECTION)
+    handoff = tmp_path / 'group.json'
+    handoff.write_text(json.dumps(description))
+    code, checked = call(forge, capsys, 'section-group', 'verify', '--target-dir', root, '--handoff', handoff, '--',
+                         sys.executable, '-c', f'import os; os.makedirs({folder!r}, exist_ok=True); '
+                         f'open("{folder}/lib.py", "w").close(); os.chmod({folder!r}, 0)')
+    assert code == 1 and checked['verification']['returncode'] == 0, checked
+    assert checked['error'].endswith(f"[Errno 13] Permission denied: '{folder}'. {advice}"), checked
 
 
 def test_group_rejects_unknown_and_repeated_members(forge, repositories, capsys):

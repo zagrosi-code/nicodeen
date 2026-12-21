@@ -15,6 +15,7 @@ import pytest
 from forge_test_helpers import ROOT, broken_links, declare_test_command
 from runtime_support import load_runtime
 from test_compact_plan import make_plan
+from test_project_commands import BOUND_BY_PERMISSIONS
 from test_proof_inputs import git, write
 
 
@@ -625,6 +626,17 @@ def test_coverage_command_capture(forge, capsys, project):
     assert code == 1 and "changed source inputs" in result["error"] and "delete or revert" in result["error"]
     (target / "stray.py").unlink()  # removing what the run wrote restores the receipt without another capture
     assert forge.verification.integration_report(planning, target)["success"]
+
+
+@BOUND_BY_PERMISSIONS
+def test_the_map_stops_at_coverage_reports_it_cannot_list(forge, capsys, project):
+    """Without the reports in a closed folder, it would call lines that tests ran unproven."""
+    integrate(forge, capsys, project)
+    code, result = review(forge, capsys, project, "--", sys.executable, "-c", COVER + "; import shutil; "
+                          "shutil.copytree(folder, folder / 'worker'); (folder / 'worker').chmod(0)", "{coverage_dir}", LCOV)
+    closed = project[0] / "implementation/code_review/coverage/worker"
+    closed.chmod(0o755)
+    assert code == 1 and f"Permission denied: '{closed}'" in result["error"], result
 
 
 def test_configured_coverage_command_is_offered_never_run(forge, capsys, project, tmp_path):

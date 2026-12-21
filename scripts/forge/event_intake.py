@@ -9,7 +9,7 @@ import re
 import sys
 from tempfile import TemporaryDirectory
 
-from . import change_snapshot, provenance, storage
+from . import change_snapshot, git_listing, provenance, storage
 from .mutable_inputs import digest
 from .outcomes import _read, _short
 
@@ -20,6 +20,7 @@ STATUSES = {"interrupted", "control_failed", "unconfirmed", "timed_out", "reprod
 
 def _head(root: Path) -> str:
     head = provenance.git(root, "rev-parse", "--verify", "HEAD").strip()
+    git_listing.refuse_unseen(root)  # Status passes over a folder closed to this user.
     if provenance.git(root, "status", "--porcelain", "--untracked-files=normal"):
         raise ValueError("Use a clean checkout of the affected build to draft a reproduction.")
     return head

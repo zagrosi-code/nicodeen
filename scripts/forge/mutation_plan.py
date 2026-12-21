@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import shutil
 from collections import defaultdict
+from collections.abc import Callable
 from functools import cache
 from pathlib import Path
 
-from . import markdown, mutable_inputs, ownership, policy, sealed, storage
+from . import git_listing, markdown, mutable_inputs, ownership, policy, sealed, storage
 
 TYPESCRIPT = frozenset({".ts", ".tsx", ".mts", ".cts"})
 CORE = "@stryker-mutator/core"
@@ -128,12 +128,18 @@ def _typescript(target: Path, package: str) -> tuple[str | None, str | None, str
     return "vitest", "stryker", "needs-approval", DOWNLOAD, extra
 
 
-def _sources(target: Path):
+def _sources(target: Path, closed: Callable[[OSError], None]):
     ignored = mutable_inputs._IGNORED_SOURCE_DIRECTORIES | {
         "dist", "build", "coverage", ".next", ".stryker-tmp", *policy.STATE_DIRS}
     # Archived test projects and neighbouring worktrees can dwarf the current project.
     plans = {"planning", ".planning", "docs/development", "docs/plans"}
-    for folder, directories, names in os.walk(target):
+
+    def unlisted(error: OSError) -> None:
+        folder = Path(error.filename)
+        if folder.relative_to(target).as_posix() not in plans and not git_listing.passed_over(folder, target):
+            closed(error)  # Unlike a database container's data, it may hold sources.
+
+    for folder, directories, names in storage.walk(target, closed=unlisted):
         here = Path(folder)
         if here != target and (".git" in directories or ".git" in names or here.relative_to(target).as_posix() in plans):
             directories.clear()
@@ -146,8 +152,14 @@ def _sources(target: Path):
                     yield path.relative_to(target).as_posix()
 
 
-def inspect_project(target: Path, files: list[str] | None = None) -> dict:
-    """Use planned paths, including new files, or inventory the tree when no paths are known."""
+def _refuse(error: OSError) -> None:
+    raise OSError(f"{git_listing.advised(error)} Or pass --file for each file to plan.") from error
+
+
+def inspect_project(target: Path, files: list[str] | None = None, *,
+                    closed: Callable[[OSError], None] = _refuse) -> dict:
+    """Use planned paths, including new files, or inventory the tree when no paths are known. `closed` takes why a
+    folder that may hold more, one Git does not ignore whole, cannot be listed."""
     target = target.resolve()
     if not target.is_dir():
         raise ValueError("Pass a project directory to --target-dir.")
@@ -161,7 +173,7 @@ def inspect_project(target: Path, files: list[str] | None = None) -> dict:
         return owner(folder.parent, marker)
 
     groups = defaultdict(set)
-    for item in _sources(target) if files is None else files:
+    for item in _sources(target, closed) if files is None else files:
         path = Path(item)
         if files is not None and (path.anchor or ".." in path.parts
                                   or not storage.resolve_path(target / path).is_relative_to(target)):
@@ -198,7 +210,9 @@ def preflight(target: Path, documents) -> dict:
         paths = {name for path in documents if path.is_file() and not path.is_symlink()
                  for name in ownership.extract_section_owned_paths(storage.read_text(path))
                  if Path(name).suffix.lower() in TYPESCRIPT | {".py"} and not markdown.is_test_path(name)}
-        result = inspect_project(target, sorted(paths) if paths else None)
+        closed: list[str] = []
+        result = inspect_project(target, sorted(paths) if paths else None,
+                                 closed=lambda error: closed.append(f"Not inspected: {error}"))
     except (OSError, ValueError, RecursionError, RuntimeError) as exc:
         return {"ready": False, "packages": [], "error": str(exc)}
     # Preserve the lean preflight budget for projects that only need the built-in tool.
@@ -209,6 +223,8 @@ def preflight(target: Path, documents) -> dict:
             package["file_count"] = len(package.pop("files"))
         if builtin_only:
             del package["runner"], package["action"]
+    if closed:  # One of them may hold a package that lacks its tools.
+        result.update(ready=False, warnings=closed)
     return {"scope": "planned" if paths else "inventory", **result}
 
 

@@ -10,7 +10,7 @@ import re
 import subprocess
 
 from . import delivery_stages as stages
-from . import group_evidence, output, storage, team_state
+from . import git_listing, group_evidence, output, storage, team_state
 from .team_git import _REPOSITORY_ENV
 
 
@@ -214,6 +214,8 @@ def _record_test(repo, row, snapshot, receipt, args):
             return
         evidence = {"subject_source": "group_report", "group": group}
     elif args.checkout:
+        # Status covers the whole checkout and passes over a folder closed to this user.
+        git_listing.refuse_unseen(Path(repo.git("rev-parse", "--show-toplevel").stdout.removesuffix("\n")))
         if repo.git("status", "--porcelain", "--untracked-files=all").stdout:
             raise ValueError("A checkout attestation requires a clean working tree and index.")
         tested = repo.git("rev-parse", "--verify", "HEAD^{commit}").stdout.strip()
