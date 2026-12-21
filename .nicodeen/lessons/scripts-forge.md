@@ -25,5 +25,8 @@ otherwise it matches at every depth, or reads as a comment or a negation.
 Git writes a line break in a name as is and cuts a warning past 4096 bytes: count its
 warnings, and show one it cannot parse with `!r`, so a name starts no line of its own.
 Compare two paths for one file with `storage.same_file`: macOS keeps the letter case given.
+`storage.looked_up` follows a final link: for an entry a listing names, such as a link
+Git tracks, `os.lstat` it, since a loop there is the entry, not an error. Windows
+refuses a name holding a line break with EINVAL, so nothing is there.
 Run such tests on 3.12 and on 3.14 or later: the mutation gate's copy builds its own
 environment with uv's default Python.

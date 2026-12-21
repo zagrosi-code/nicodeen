@@ -973,7 +973,7 @@ def test_a_command_keeps_its_own_code_for_a_target_that_loops(tmp_path: Path, co
     link_to_itself(tmp_path / "loop")
     result = run_raw(*command.split(), "--target-dir", "loop", cwd=tmp_path)
     answer = json.loads(result.stdout)
-    assert answer["error_code"] == code and str(tmp_path / "loop") in answer["error"], result.stdout
+    assert answer["error_code"] == code and str(tmp_path / "loop") in answer["error"].replace("\\\\", "\\"), result.stdout
 
 
 @pytest.mark.parametrize("make", [link_to_itself, pytest.param(Path.mkdir, marks=BOUND_BY_PERMISSIONS)],

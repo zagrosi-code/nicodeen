@@ -445,7 +445,8 @@ def test_a_recorded_run_stops_at_plan_settings_it_cannot_read(forge, project, ca
     assert answer["decision"] == "block" and cause in answer["reason"], answer
     assert answer["reason"].startswith(f"nicodeen cannot check whether run {planning} is finished: "), answer
     for code, out, _ in (lint, disputed):
-        assert code == 1 and cause in out and str(settings) in out.replace("\\\\", "\\"), out
+        error = json.loads(out)["error"]
+        assert code == 1 and cause in error and str(settings) in error.replace("\\\\", "\\"), out
     assert {path: path.read_bytes() for path in (planning / "implementation").rglob("*.json")} == before
 
 
@@ -775,7 +776,7 @@ def test_stop_gate_knows_a_plans_own_folder_without_its_index(forge, project, ca
     assert run_hook(forge, capsys, monkeypatch, "stop", stop, records)[:2] == (0, None)
     link_to_itself(index)
     code, answer, _ = run_hook(forge, capsys, monkeypatch, "stop", stop, records)
-    assert code == 0 and answer is not None and str(index) in answer["reason"], answer
+    assert code == 0 and answer is not None and str(index) in answer["reason"].replace("\\\\", "\\"), answer
 
 
 @BOUND_BY_PERMISSIONS

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import suppress
+import errno
 import hashlib
 import json
 import os
@@ -43,6 +44,19 @@ def _link_mode(path: Path) -> int:
         return path.stat().st_mode
     except OSError:
         return 0
+
+
+def _entry_looked_up(path: Path) -> None:
+    """Raise why the system cannot tell what entry `path` is, as below a folder this user cannot open, which Python
+    3.14 and later take for a missing file. The entry is not followed, so a link Git tracks binds as a link, even one
+    that loops. A name the system cannot hold, as Windows refuses a line break with EINVAL, holds nothing."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        pass  # The work tree lost it since Git listed it.
+    except OSError as exc:
+        if exc.errno != errno.EINVAL:
+            raise
 
 
 def is_statement(path: str) -> bool:
@@ -367,8 +381,8 @@ def source_paths(target_dir: Path) -> dict[Path, list[str]]:
                 raise ValueError(f"Observed repository boundary must stay within the target directory: {relative}")
             if tag == b"?" and cache_artifact(relative.as_posix()):
                 continue  # As in the walk without Git: a test run writes these.
-            # Below a folder this user cannot open, Python 3.14 and later take a file for a missing one.
-            path = storage.looked_up(target_dir / relative)
+            path = target_dir / relative
+            _entry_looked_up(path)
             paths.setdefault(path, [])
             if metadata:
                 paths[path].append(metadata)
