@@ -751,19 +751,24 @@ def test_a_first_setup_says_that_git_cannot_list_the_tree(tmp_path: Path) -> Non
     assert any(warning.startswith("Could not snapshot uncommitted edits (") for warning in started["warnings"]), started
 
 
-def as_another_user(config: Path | str) -> dict[str, str]:
-    """An environment in which Git takes every repository for someone else's and trusts what `config` alone names."""
-    return {**os.environ, "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": str(config)}
+def as_another_user(config: Path, *trusted: Path) -> dict[str, str]:
+    """An environment in which Git takes every repository for someone else's and trusts `trusted` alone, by a `config`
+    whose empty entry drops those the system's names, such as a CI runner's `*`."""
+    entries = "".join(f"\tdirectory = {path}\n" for path in ("", *(folder.as_posix() for folder in trusted)))
+    config.write_text(f"[safe]\n{entries}", encoding="utf-8")
+    return {**os.environ, "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1", "GIT_CONFIG_GLOBAL": str(config)}
 
 
-def test_a_command_reads_a_submodule_another_user_owns(tmp_path: Path) -> None:
+@BOUND_BY_PERMISSIONS
+def test_a_command_stops_in_a_submodule_another_user_owns(tmp_path: Path) -> None:
     """Git vouches for the submodules of a repository it trusts, as its own status does."""
     repo = tmp_path / "repo"
     repo.mkdir()
     save_new_folder(repo)
-    add_repository(repo, "vendor/lib")
-    (tmp_path / "trusted").write_text(f"[safe]\n\tdirectory = {repo.as_posix()}\n", encoding="utf-8")
-    run_cmd(*SCOPE.split(), cwd=repo, env=as_another_user(tmp_path / "trusted"))
+    closed = hide_change(repo, "a new file in a submodule")
+    with unreadable(closed):
+        result = run_raw(*SCOPE.split(), cwd=repo, env=as_another_user(tmp_path / "config", repo))
+    assert result.returncode == 1 and f"Permission denied: '{closed}'" in result.stdout, result.stdout
 
 
 @BOUND_BY_PERMISSIONS
@@ -782,7 +787,7 @@ def test_evidence_says_why_git_did_not_list_a_folder_it_cannot_list(tmp_path: Pa
     command = ["codebase-evidence", "--target-dir", "."]
     with unreadable(tmp_path / "pgdata"):
         run_cmd(*command, cwd=tmp_path)
-        refused = run_raw(*command, cwd=tmp_path, env=as_another_user(os.devnull))
+        refused = run_raw(*command, cwd=tmp_path, env=as_another_user(tmp_path / ".git/trust"))
     error = json.loads(refused.stdout)["error"]
     assert f"Permission denied: '{tmp_path / 'pgdata'}'. Make it readable" in error, error
     assert "Git did not list it: fatal: detected dubious ownership" in error, error

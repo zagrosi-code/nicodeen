@@ -64,7 +64,7 @@ def named_from(top: Path, error: Exception) -> str:
     for folder, short in ((top, ""), (os.path.realpath(top), ""), (os.path.expanduser("~"), f"~{os.sep}")):
         path = f"{folder}{os.sep}"
         spelled = "|".join(map(re.escape, (path, path.replace("\\", "\\\\"))))  # As Python quotes it, on Windows.
-        said = re.sub(rf"(?<=['\" ])(?:{spelled})", lambda _: short, said)
+        said = re.sub(rf"(?<=['\" ])(?:{spelled})", lambda _, short=short: short, said)
     return said
 
 
