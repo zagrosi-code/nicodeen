@@ -13,7 +13,7 @@ import pytest
 from forge_test_helpers import ROOT
 
 WORKFLOW = ROOT / ".github/workflows/validate.yml"
-# Modules that cannot run on macOS or Windows; a step that only a Linux shard runs lists them.
+# Modules that only Linux can run; a step that only a Linux shard runs lists them.
 LINUX_ONLY: dict[str, str] = {}
 # Modules that cannot run on Windows; macOS and Linux run them in POSIX_STEP.
 _SEALED_POSIX = ("Sealed acceptance tests: they run python3, split Codex hook commands as POSIX shells do and make "
@@ -57,7 +57,7 @@ def pytest_steps(text, prefix):
     """Map each named pytest step to its condition and literal module selectors."""
     steps = {}
     for step in job_steps(text):
-        if "-m pytest" not in step:
+        if "pytest" not in step or "pip install" in step:
             continue
         lines = step.rstrip().splitlines()
         assert lines[0].startswith("name: "), "Name every pytest step"
@@ -113,10 +113,8 @@ def test_every_test_module_runs_once_on_each_platform():
     text = WORKFLOW.read_text()
     assert pytest_steps(job(text, "checks"), CHECKS_PREFIX) == {"Check CI coverage": (None, ["tests/test_ci_coverage.py"])}, (
         "checks runs this module and no other, so a shard that drops it still fails")
-    outside = [step.splitlines()[0] for name in job_names(text) if name != "compatibility"
-               for step in job_steps(job(text, name)) if "pytest" in step]
-    assert outside == ["name: Check CI coverage"], (
-        "Only the compatibility shards run the suite, or a module runs twice on one Python")
+    others = [name for name in job_names(text) if name not in ("checks", "compatibility") and "pytest" in job(text, name)]
+    assert not others, "Only the compatibility shards run the suite, or a module runs twice on one Python"
     assert "continue-on-error" not in text and "PYTEST_ADDOPTS" not in text, "A test run could fail or narrow unseen"
     compatibility = job(text, "compatibility")
     assert dict(re.findall(r"^    ([a-z-]+):(.*)$", compatibility, re.M)) == {
@@ -373,7 +371,10 @@ def test_ci_guard_rejects_an_unlisted_module(ci_guard_workflow):
                  "        run: python -m pytest -q\n", "Only the compatibility shards", id="suite in another job"),
     pytest.param("      - name: Run strict example gates\n",
                  "      - name: Run tests\n        run: uv run --with pytest --with pytest-xdist pytest -n auto\n"
-                 "      - name: Run strict example gates\n", "Only the compatibility shards", id="suite in checks without -m"),
+                 "      - name: Run strict example gates\n", "Run tests: expected command prefix", id="suite in checks without -m"),
+    pytest.param("      - name: Check shared shard 1\n",
+                 "      - run: pytest -q tests/test_hooks.py\n      - name: Check shared shard 1\n", "Name every pytest step",
+                 id="module beside the shards"),
     pytest.param("  checks:\n", "  checks:\n    continue-on-error: true\n", "could fail or narrow unseen",
                  id="excused job"),
     pytest.param("jobs:\n", "env:\n  PYTEST_ADDOPTS: --ignore=tests/test_hooks.py\njobs:\n", "could fail or narrow unseen",
