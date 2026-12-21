@@ -11,7 +11,7 @@ import stat
 import tempfile
 from urllib.parse import unquote, urlsplit
 
-from . import actions, artifacts, context_links, markdown, policy, team_git, team_state
+from . import actions, artifacts, context_links, markdown, policy, storage, team_git, team_state
 
 MARKER = '.forge-team-plan.json'
 FILE_LIMIT = 128 * 1024
@@ -347,7 +347,7 @@ def _workspace_files(planning, files):
 def _validate(planning, target, *, recover_legacy=False):
     marker = planning / MARKER
     try:
-        planning.stat()  # On Windows only a looping link itself reports the loop; a path below it reads as missing.
+        storage.looked_up(planning)
         marker.lstat()
     except (FileNotFoundError, NotADirectoryError):
         if planning.parent.name != 'forge-plans':
@@ -412,10 +412,19 @@ def _validate(planning, target, *, recover_legacy=False):
     return {'path': value['canonical'], 'digest': value['digest'], 'commit': value['commit'], 'section': None}
 
 
+def locate(planning):
+    """The planning folder a team command names, once the system can look it up."""
+    try:
+        planning = storage.absolute_path_no_follow(planning)
+        return storage.looked_up(planning)
+    except OSError as exc:
+        _fail(f'Cannot read {planning}: {exc.strerror}.' if exc.strerror else str(exc), 'planning-unreadable')
+
+
 def validate(planning, target=None):
     """Recognize ordinary paths cheaply; authenticate every prepared contract copy."""
     try:
-        return _validate(Path(os.path.abspath(planning)), target)
+        return _validate(storage.absolute_path_no_follow(planning), target)
     except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
         raise team_state.TeamError('team-plan-invalid', 'Could not validate the prepared plan; preserve its files before recovery.') from exc
 
@@ -425,7 +434,7 @@ def prepare(planning, target):
     try:
         target = Path(target).resolve()
         repo = team_git.Repository.discover(target)
-        planning = Path(os.path.abspath(planning))
+        planning = storage.absolute_path_no_follow(planning)
         canonical = planning.relative_to(repo.root).as_posix()
         if canonical != team_state.normalize_paths([canonical])[0]:
             _fail('Choose a canonical plan directory inside the target repository.')

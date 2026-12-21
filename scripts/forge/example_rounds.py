@@ -451,12 +451,12 @@ def _well_formed(round_: dict) -> bool:
 def load_round(planning: Path) -> dict | None:
     """The saved round, or None without one; an unreadable or edited round raises RoundError."""
     path = planning / ROUND_FILE
-    if not path.is_file():
-        return None
     try:
-        saved = json.loads(storage.read_text(path))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise RoundError("invalid-examples-round", f"Cannot read {path}: {exc}") from exc
+        if not storage.has_record(path):
+            return None
+        saved = storage.load_json(path)
+    except (OSError, ValueError) as exc:
+        raise RoundError("invalid-examples-round", f"Cannot read the round: {exc}") from exc
     if (not isinstance(saved, dict) or set(saved) != ROUND_KEYS or saved["version"] != 1
             or not isinstance(saved["round"], dict) or saved["digest"] != mutable_inputs.digest(saved["round"])
             or not _well_formed(saved["round"])

@@ -94,7 +94,7 @@ def _entry(args) -> tuple[dict[str, Any], list[str]]:
 
 
 def _load(path: Path) -> list[dict[str, Any]]:
-    return _entries(storage.load_json(path), path) if path.exists() else []
+    return _entries(storage.load_json(path), path) if storage.has_record(path) else []
 
 
 def _entries(record: Any, path: Path) -> list[dict[str, Any]]:
@@ -397,7 +397,7 @@ def _tree(planning: Path, target: Path) -> dict[str, str]:
 def _manual_tree(planning: Path, target_dir: str | None, symptom: dict) -> str:
     """Bind an uncaptured failure to the reproduction's checkout without inventing a check result."""
     home = symptom.get("target")
-    target = mutable_inputs.target_directory(planning, target_dir or home)
+    target = storage.looked_up(mutable_inputs.target_directory(planning, target_dir or home))
     if home and str(target) != home:
         raise ValueError(f"Record --failed in the reproduction's target: {home}.")
     if not target.is_dir():
@@ -432,7 +432,7 @@ def _plan_target(planning: Path) -> Path | None:
             named = status.get("target_dir") if isinstance(status, dict) else None
             return state_first.target_dir(planning, status) if isinstance(named, str) and named else None
         configured = load_implementation_config(planning).get("target_dir")
-        return storage.resolve_path(configured) if configured else None
+        return storage.real_path(configured) if configured else None
     except (OSError, ValueError):
         return None
 
@@ -690,7 +690,7 @@ def debug_record(args) -> int:
             if entry["kind"] == "fix":
                 entry["failed_tree"] = _manual_tree(planning, args.target_dir, case[0]["run"])
         else:
-            target = mutable_inputs.target_directory(planning, args.target_dir)
+            target = storage.looked_up(mutable_inputs.target_directory(planning, args.target_dir))
             check = {"command": command, "target": str(target)}
             _admit(entries, entry, check)
 

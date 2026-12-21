@@ -1,11 +1,13 @@
 """State-first plans keep plan.md, status.json and notes.md for the next session."""
 
 import json
+import sys
 
 import pytest
 
-from forge_test_helpers import ROOT
+from forge_test_helpers import ROOT, git_out
 from runtime_support import load_runtime
+from test_project_commands import BOUND_BY_PERMISSIONS, link_to_itself, unreadable
 
 
 PLAN = """# Plan: labels
@@ -124,6 +126,63 @@ def test_status_sync_keeps_progress_and_rejects_orphans(run, workspace):
     code, payload = setup(run, workspace)
     assert code == 1
     assert any("section-01-trim is done" in error for error in payload["errors"])
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("folder, record", [(".nicodeen", "team.json"), ("git", "commondir")])
+def test_team_records_it_cannot_read_stop_done_but_not_status(forge, run, workspace, capsys, folder, record):
+    planning = ready(run, workspace)
+    (workspace / folder).mkdir()
+    (workspace / ".git").write_text("gitdir: git\n")  # As in a linked worktree.
+    before = (planning / "status.json").read_bytes()
+    with unreadable(workspace / folder):
+        code, payload = run("status", "--path", str(planning))
+        assert code == 0 and payload["next_action"] == "start section-01-trim", payload
+        warnings = [payload["warnings"], setup(run, workspace)[1]["warnings"]]
+        assert forge.entrypoint.main(["--pretty", "status", "--path", str(planning)]) == 0
+        text = capsys.readouterr().out
+        code, payload = run("implement-progress", "--planning-dir", str(planning), "--section", "section-02-docs",
+                            "--stage", "done", "--notes", "README updated.")
+    cause = f"[Errno 13] Permission denied: '{workspace / folder / record}'"
+    assert code == 1 and payload["error"] == cause, payload
+    warning = f"Cannot tell whether a team coordinates this work: {cause}"
+    assert warnings == [[warning]] * 2 and f"Warning: {warning}" in text.splitlines()
+    assert (planning / "status.json").read_bytes() == before
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("repository, mode, unread", [(True, 0, "src/labels.py"), (False, 0, "src"), (False, 0o300, "src")])
+def test_status_keeps_what_is_saved_when_it_cannot_read_the_code(
+        forge, run, workspace, capsys, repository, mode, unread):
+    """A folder that cannot be listed hides its files; it does not remove them."""
+    planning = ready(run, workspace)
+    if repository:
+        git_out(workspace, "init", "-q")
+        git_out(workspace, "add", ".")
+    code, payload = run("implement-progress", "--planning-dir", str(planning), "--section", "section-01-trim",
+                        "--stage", "done", "--notes", "Trimmed.", "--", sys.executable, "-c", "")
+    assert code == 0, payload
+    with unreadable(workspace / "src", mode=mode):
+        code, payload = run("status", "--path", str(planning))
+        brief = run("resume", "--planning-dir", str(planning))[1]["brief"]
+        assert forge.entrypoint.main(["--pretty", "status", "--path", str(planning)]) == 0
+    assert code == 0 and payload["next_action"] == "start section-02-docs", payload
+    assert payload["changed_since_status"] is None and payload["last_verification"]["fresh"] is None, payload
+    warning = f"Cannot tell whether files changed: [Errno 13] Permission denied: '{workspace / unread}'"
+    lines = capsys.readouterr().out.splitlines()
+    assert warning in payload["warnings"] and f"Warning: {warning}" in lines, payload
+    assert f"- Warning: {warning}" in brief.splitlines(), brief
+    assert any(line.startswith("Last verification: passed (tree unknown)") for line in lines), lines
+
+
+def test_status_names_a_target_that_loops(run, workspace):
+    planning = ready(run, workspace)
+    saved = json.loads((planning / "status.json").read_text())
+    (planning / "status.json").write_text(json.dumps({**saved, "target_dir": "looping"}))
+    link_to_itself(planning / "looping")
+    assert run("plan-setup", "--file", str(planning / "spec.md"))[0] == 0  # It reads no code.
+    code, payload = run("status", "--path", str(planning))
+    assert code == 1 and "looping" in payload["error"], payload
 
 
 def test_status_reports_resume_state(run, workspace):

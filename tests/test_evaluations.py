@@ -10,6 +10,7 @@ from forge_test_helpers import (
     run_text,
     write_quality_plan_fixture,
 )
+from test_project_commands import link_to_itself
 
 
 def test_eval_suite_and_new_invalid_fixtures() -> None:
@@ -112,6 +113,14 @@ def test_eval_suite_fails_when_fixtures_are_absent_or_empty(tmp_path: Path) -> N
     suite_empty_payload = json.loads(suite_empty.stdout)
     assert suite_empty_payload["discovery_mode"] == "suite"
     assert suite_empty_payload["suite_errors"][0]["error"] == "benchmarks list is empty"
+
+
+def test_eval_suite_fails_in_json_when_a_fixture_loops(tmp_path: Path) -> None:
+    (tmp_path / "evals").mkdir()
+    (tmp_path / "evals/suite.json").write_text(json.dumps({"benchmarks": [{"name": "loop", "planning_dir": "looping"}]}))
+    link_to_itself(tmp_path / "evals/looping")
+    result = run_raw("eval-suite", "--examples-dir", str(tmp_path))
+    assert result.returncode == 1 and json.loads(result.stdout)["success"] is False and "looping" in result.stdout, result
 
 
 def test_eval_suite_keeps_glob_fallback_without_suite_json(tmp_path: Path) -> None:

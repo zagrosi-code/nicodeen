@@ -1,6 +1,7 @@
 """Offer a next step from local files. Never start a workflow, invoke a tool or fetch a board."""
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -58,14 +59,29 @@ PLAN_MARKERS = ("sections/index.md", "zagrosi_plan_config.json", "deep_plan_conf
 MAX_PLANS = 8
 
 
-def _plan_paths(target: Path):
+def _plan_paths(target: Path, warnings: list[str]):
     """Common private and shared locations, without recursively inspecting unrelated checkouts."""
     yield target
     for name in PLAN_ROOTS:
         folder = target / name
-        if folder.is_dir() and folder.resolve() == folder:
+        try:
+            if not storage.looked_up(folder).is_dir() or folder.resolve() != folder:
+                continue
             yield folder
-            yield from sorted(path for path in folder.iterdir() if path.is_dir() and not path.is_symlink())
+            yield from sorted(path for path in folder.iterdir()
+                              if not path.is_symlink() and storage.looked_up(path).is_dir())
+        except OSError as exc:
+            warnings.append(str(exc))
+
+
+def _saved(plan: Path) -> bool:
+    """Whether a folder holds a plan's records. Any this user can read tells; where none does, a record the system
+    refuses raises its error."""
+    if any(os.path.isfile(plan / name) for name in PLAN_MARKERS) or state_first.record_mode(plan):
+        return True
+    for name in PLAN_MARKERS:
+        storage.looked_up(plan / name)
+    return False
 
 
 def _hint(plan: Path) -> tuple[str, str | None]:
@@ -107,10 +123,15 @@ def _hint(plan: Path) -> tuple[str, str | None]:
 
 
 def _plans(target: Path, selected: str | None) -> tuple[list[dict], list[str]]:
-    paths = [storage.resolve_path(selected)] if selected else _plan_paths(target)
     plans, warnings = [], []
-    for plan in paths:
-        if not any((plan / name).is_file() for name in PLAN_MARKERS) and not state_first.record_mode(plan):
+    for plan in [storage.resolve_path(selected)] if selected else _plan_paths(target, warnings):
+        try:
+            if not _saved(plan):
+                continue
+        except (OSError, ValueError) as exc:
+            if selected:
+                raise
+            warnings.append(str(exc))
             continue
         if len(plans) == MAX_PLANS:
             warnings.append(f"Showing {MAX_PLANS} plans. Use --planning-dir to select another.")

@@ -60,8 +60,9 @@ def _run_git(target: Path, *args: str, data: bytes | None = None, literal: bool 
     if literal:
         env["GIT_LITERAL_PATHSPECS"] = "1"
     try:
-        return subprocess.run(["git", "--no-optional-locks", "--no-replace-objects", *args], cwd=target,
-                              input=data, capture_output=True, timeout=timeout, env=env, check=False)
+        return subprocess.run(["git", "--no-optional-locks", "--no-replace-objects", *args],
+                              cwd=storage.looked_up(target), input=data, capture_output=True, timeout=timeout, env=env,
+                              check=False)
     except (OSError, subprocess.SubprocessError) as exc:
         raise EvidenceError("not-git", f"Cannot run git: {exc}") from exc
 
@@ -236,7 +237,7 @@ def build(args) -> int:
 
     try:
         planning = storage.resolve_path(args.planning_dir)
-        target = mutable_inputs.target_directory(planning, getattr(args, "target_dir", None)).resolve()
+        target = mutable_inputs.target_directory(planning, getattr(args, "target_dir", None))
         _repository(target)
         if dirty := dirty_paths(target):
             return _refuse("dirty-worktree", "Commit or remove changes other than statements, and clear index flags "
@@ -516,7 +517,7 @@ def _depth(value) -> int:
 
 def read_regular(path: Path, limit: int) -> bytes:
     """At most `limit` bytes of the regular file at `path`; a link, folder or larger file is refused unread."""
-    if not os.path.lexists(path):
+    if not os.path.lexists(storage.looked_up(path)):
         raise ValueError("no such file")
     if is_link(path) or not path.is_file():
         raise ValueError("not a regular file")
@@ -597,7 +598,7 @@ def _changed_statements(target: Path, revision: str) -> list[Path]:
 
 def checkout(target_dir: str | None) -> Path:
     """The work tree root named by `target_dir`, or holding the current directory; it must have a commit."""
-    target = (storage.resolve_path(target_dir) if target_dir else _toplevel(Path.cwd())).resolve()
+    target = storage.real_path(target_dir or _toplevel(Path.cwd()))
     _repository(target)
     return target
 

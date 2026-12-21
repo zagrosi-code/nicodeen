@@ -33,7 +33,7 @@ def impact_command(args):
             raise ValueError("Supply a repository-relative source file and a nonempty symbol.")
         try:
             sessions = team.roster(team.read_context(root))["sessions"]
-        except TeamError:
+        except (OSError, TeamError):
             sessions = []
             snapshot.gaps.append("Team reservations are unavailable. Confirm ownership before editing.")
         result = impact.analyze(files, args.source, args.symbol, sessions)

@@ -70,7 +70,8 @@ def whole_change_review(planning_dir: Path) -> dict:
     path = planning_dir / "implementation"
     try:
         path = storage.progress_path(path)  # DEC-003: this run's progress name; both names fail closed.
-        progress = state.validate_implementation_progress(storage.load_json(path), path) if path.exists() else {}
+        progress = (state.validate_implementation_progress(storage.load_json(path), path)
+                    if storage.has_record(path) else {})
         saved_events = [event for event in progress.get("events", []) if isinstance(event, dict)]
         events = [event for event in saved_events
                   if event.get("stage") == "review" and isinstance(event.get("notes"), str)

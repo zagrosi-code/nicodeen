@@ -553,7 +553,7 @@ def test_final_gate_requires_a_fresh_passing_sealed_run(forge, capsys, project):
 @pytest.mark.parametrize("depth,choice,policy,detached", [
     ("lean", None, None, False), ("standard", None, "required", False), ("deep", None, "required", False),
     ("standard", "off", "off", False), ("lean", "on", "required", False),
-    ("standard", None, None, True), ("standard", "on", "required", True),
+    ("standard", None, None, True), ("standard", "auto", None, True), ("standard", "on", "required", True),
 ])
 def test_plan_setup_saves_the_seal_policy_and_shows_its_cost(forge, capsys, tmp_path, depth, choice, policy, detached):
     spec = tmp_path / "plan/spec.md"
@@ -620,6 +620,16 @@ def test_auto_policy_checks_depth_before_git_and_survives_missing_git(forge, mon
     assert forge.sealed.default_policy("auto", "lean", tmp_path) is None and calls == []
     assert forge.sealed.default_policy("auto", "standard", tmp_path) is None and len(calls) == 1
     assert forge.sealed.default_policy("on", "lean", tmp_path) == "required"
+
+
+def test_status_reports_findings_beside_a_passing_seal(forge, capsys, project):
+    assert seal(forge, capsys, project)[0] == 0 and implement_setup(forge, capsys, project)
+    section = project.planning / "sections/section-01-normalize.md"
+    section.write_text(section.read_text().replace("Verdict: pass", "Verdict: blocked"))
+    status, result = invoke(forge, capsys, "status", "--path", project.planning)
+    gates = {gate["name"]: gate["success"] for gate in result["admission"]["gates"]}
+    assert gates["sealed-tests"] and not gates["lint-plan"], gates
+    assert status == 0 and result["next_action"] == "repair planning admission findings before implementation", result
 
 
 def test_plan_gate_requires_a_seal_only_when_policy_or_seal_exists(forge, capsys, project):

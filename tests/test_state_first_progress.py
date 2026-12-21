@@ -9,6 +9,7 @@ import pytest
 from forge_test_helpers import ROOT
 from runtime_support import load_runtime
 from test_compact_plan import make_plan
+from test_project_commands import link_to_itself
 from test_state_first import PLAN, cli, ready, write_workspace
 
 sys.path.insert(0, str(ROOT / "tools"))
@@ -362,6 +363,46 @@ def test_damaged_snapshot_only_loses_change_listing(run, workspace):
     assert code == 0 and payload["changed_since_status"] is None
     assert progress(run, planning, "section-01-trim", "started")[0] == 0
     assert run("status", "--path", str(planning))[1]["changed_since_status"] == {"changed": [], "added": [], "removed": []}
+
+
+@pytest.mark.parametrize("damage", ["[]", "{"])
+def test_a_baseline_stops_at_a_snapshot_that_cannot_show_its_source_unchanged(run, workspace, damage):
+    planning = ready(run, workspace)
+    (planning / "implementation/state-snapshot.json").write_text(damage)
+    (workspace / "src/labels.py").write_text("edited = True\n")
+    before = (planning / "status.json").read_bytes()
+    code, payload = progress(run, planning, "section-01-trim", "baseline", "--", *PASS)
+    assert code == 1 and str(planning / "implementation/state-snapshot.json") in payload["error"], payload
+    assert (planning / "status.json").read_bytes() == before
+
+
+def test_a_section_started_beside_a_damaged_snapshot_gets_no_baseline(run, workspace):
+    """Its start saves the tree of that moment, which may hold edits made before."""
+    planning, labels = ready(run, workspace), workspace / "src/labels.py"
+    original = labels.read_text()
+    (planning / "implementation/state-snapshot.json").write_text("{")
+    labels.write_text("edited = True\n")
+    assert progress(run, planning, "section-01-trim", "started")[0] == 0
+    code, payload = progress(run, planning, "section-01-trim", "baseline", "--", *PASS)
+    assert code == 1 and payload["error_code"] == "state-first-baseline", payload
+    assert "rerun --stage started" in payload["error"] and "baseline" not in entry(planning, "section-01-trim"), payload
+    labels.write_text(original)
+    assert progress(run, planning, "section-01-trim", "started")[0] == 0
+    assert progress(run, planning, "section-01-trim", "baseline", "--", *PASS)[0] == 0
+
+
+def test_a_snapshot_that_is_a_link_is_never_opened(forge, run, workspace, monkeypatch):
+    """It may lead to any file, however large."""
+    planning = ready(run, workspace)
+    snapshot = planning / "implementation/state-snapshot.json"
+    link_to_itself(workspace / "loop")  # Skips the test where the system makes no links.
+    snapshot.unlink()
+    snapshot.symlink_to(workspace / "src/labels.py")
+    load = forge.storage.load_json
+    monkeypatch.setattr(forge.storage, "load_json", lambda path: pytest.fail("It was opened.") if path == snapshot else load(path))
+    code, payload = run("status", "--path", str(planning))
+    assert code == 0 and payload["changed_since_status"] is None, payload
+    assert progress(run, planning, "section-01-trim", "baseline", "--", *PASS)[0] == 1
 
 
 def test_programmatic_progress_callers_need_no_state_first_options(forge):

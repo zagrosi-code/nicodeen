@@ -9,6 +9,7 @@ import pytest
 
 from forge_test_helpers import ROOT
 from runtime_support import load_runtime
+from test_project_commands import BOUND_BY_PERMISSIONS, unreadable
 
 
 REQUEST = "Trim label edges without changing case."
@@ -70,6 +71,19 @@ def step(run, planning, stage, *argv, notes=None):
 
 def record(planning):
     return json.loads((planning / "status.json").read_text())
+
+
+@BOUND_BY_PERMISSIONS
+def test_status_keeps_what_is_saved_when_it_cannot_read_the_code(forge, run, workspace, capsys):
+    planning = started(run, workspace)
+    saved = run("status", "--path", str(planning))[1]
+    with unreadable(workspace / "src"):
+        code, payload = run("status", "--path", str(planning))
+        assert forge.entrypoint.main(["--pretty", "status", "--path", str(planning)]) == 0
+    assert code == 0 and payload["next_action"] == saved["next_action"], payload
+    assert payload["changed_since_status"] is None, payload
+    warning = f"Cannot tell whether files changed: [Errno 13] Permission denied: '{workspace / 'src/labels.py'}'"
+    assert warning in payload["warnings"] and f"Warning: {warning}" in capsys.readouterr().out.splitlines(), payload
 
 
 def test_start_saves_one_record_and_says_why_direct_fits(run, workspace):

@@ -11,6 +11,7 @@ import pytest
 from forge_test_helpers import ROOT, declare_test_command
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
+from test_project_commands import link_to_itself
 from test_state_first import PLAN, write_workspace
 
 # The reproduction fails until a fix creates `fixed` in the target.
@@ -516,6 +517,30 @@ def test_status_resumes_the_case_and_survives_a_damaged_record(debug):
     view = debug.status()
     assert view["debug"]["state"] == "damaged" and "S1" in view["debug"]["error"]
     assert view["next_action"] == view["debug"]["next_action"] and str(debug.record) in view["next_action"]
+
+
+def test_a_record_that_loops_is_not_taken_for_none(debug):
+    debug.record.parent.mkdir(parents=True)
+    link_to_itself(debug.record)
+    for planned in (False, True):
+        if planned:
+            make_plan(debug.planning)
+        code, view = debug.run("status", "--path", str(debug.planning))
+        assert code == (0 if planned else 1) and "debug.json" in view.get("debug", view)["error"], view
+        assert "debug.json" in refused(debug, "--symptom", "Checkout total is 0 with a coupon", argv=FAIL)
+        assert debug.record.is_symlink()
+
+
+def test_a_failed_fix_names_the_cause_its_target_is_gone(debug):
+    debug.target /= "code"
+    debug.target.mkdir()
+    investigated(debug)
+    ok(debug, "--cause", "The coupon applies once per cart line", "--cites", "E1")
+    debug.target.rmdir()
+    link_to_itself(debug.target)
+    with pytest.raises(OSError) as system:
+        debug.target.stat()
+    assert system.value.strerror in refused(debug, "--fix", "Apply the coupon once per cart", "--failed")
 
 
 def test_a_rehashed_malformed_entry_is_refused_without_a_crash(debug):

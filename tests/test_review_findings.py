@@ -14,6 +14,7 @@ import pytest
 from attestation_support import PLAN, check, commit, forge as load_forge, new_repository, run
 from forge_test_helpers import ROOT
 from test_compact_plan import SECTION
+from test_project_commands import BOUND_BY_PERMISSIONS, link_to_itself, unreadable
 
 APP = [
     "def refund(amount, limit):",
@@ -147,10 +148,12 @@ def test_check_reads_locations_in_any_path_and_skips_placeholder_bullets(forge, 
     ("outside-target", "1. `high` `../outside.py:1`: outside.\n   - Quote: `if amount < limit:`\n"),
     ("outside-target", "1. `high` `src/link.py:2`: linked.\n   - Quote: `if amount < limit:`\n"),
     ("missing-file", "1. `high` `src/gone.py:1`: gone.\n   - Quote: `if amount < limit:`\n"),
+    ("missing-file", "1. `high` `src/loop.py:1`: loops.\n   - Quote: `if amount < limit:`\n"),
     ("not-text", "1. `high` `src/blob.bin:1`: binary.\n   - Quote: `if amount < limit:`\n"),
     ("line-out-of-range", "1. `high` `src/app.py:999`: past the end.\n   - Quote: `if amount < limit:`\n"),
     ("line-out-of-range", "1. `high` `src/app.py:4-2`: backwards.\n   - Quote: `if amount < limit:`\n"),
     ("invalid-receipt", "1. `high` `src/app.py:2`: cites code as a run.\n   - Receipt: `src/app.py`\n"),
+    ("invalid-receipt", "1. `high` `src/app.py:2`: cites a loop.\n   - Receipt: `src/loop.py`\n"),
     ("plan-file", (f"1. `high` `{PLAN}/implementation/code_review/whole-change-review.md:1`: cites itself.\n"
                    "   - Quote: `cites itself.`\n")),
 ])
@@ -161,6 +164,8 @@ def test_check_marks_findings_without_matching_evidence_unsupported(forge, repo,
             (repo / "src/link.py").symlink_to(repo.parent / "outside.py")
         except OSError as exc:  # Windows without the right to create links
             pytest.skip(f"Host cannot create this link: {exc}")
+    if "src/loop.py" in finding:
+        link_to_itself(repo / "src/loop.py")
     (repo / "src/blob.bin").write_bytes(b"\x00\x01if amount < limit:\n")
     report = review(repo, finding + LIMITS)
     code, result = findings(forge, repo, report)
@@ -170,6 +175,21 @@ def test_check_marks_findings_without_matching_evidence_unsupported(forge, repo,
     shown = forge.output.format_pretty(result)  # --pretty names each unsupported finding and the next action
     assert f"Unsupported F1: {reason}: " in shown and "Next action: Rule each unsupported" in shown
     assert record(report)["findings"][0]["status"] == "unsupported"
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("evidence, closed", [
+    ("Quote: `if amount < limit:`", "src/app.py"), ("Quote: `if amount < limit:`", "src"),
+    (f"Receipt: `{PLAN}/implementation/verification/run.json`", f"{PLAN}/implementation/verification/run.json"),
+])
+def test_check_stops_at_a_cited_file_it_cannot_read(forge, repo, evidence, closed):
+    report = review(repo, f"1. `high` `src/app.py:2`: hidden.\n   - {evidence}\n" + LIMITS)
+    (repo / PLAN / "implementation/verification").mkdir()
+    (repo / PLAN / "implementation/verification/run.json").write_text("{}")
+    with unreadable(repo / closed):
+        code, result = findings(forge, repo, report)
+    assert code == 1 and f"Permission denied: '{repo / closed}" in result["error"], result
+    assert not report.with_suffix(".findings.json").exists()
 
 
 def test_check_accepts_captured_receipts_only(forge, repo):

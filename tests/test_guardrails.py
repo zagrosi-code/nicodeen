@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from test_compact_plan import SECTION, make_plan
+from test_project_commands import UNKNOWN_HOME
 
 ROOT = Path(__file__).resolve().parents[1]
 TOKEN = "abcdefghijklmnopqrstuvwxyz012345"
@@ -300,6 +301,17 @@ def test_guard_fails_closed_at_the_deadline(guard, root, capsys, monkeypatch):
         release.set()
     assert "the guard could not check this call: no answer within 0.1 s." in text
     assert text.endswith("Not logged: no answer within 0.1 s.")
+
+
+@UNKNOWN_HOME
+def test_guard_denies_every_call_when_its_project_is_in_an_unknown_home(forge, root, capsys, monkeypatch):
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(bash("ls", root))))
+    assert forge.entrypoint.main(["hooks", "run", "guard", "--target-dir", "~no-such-user/repo"]) == 0
+    text = reason(json.loads(capsys.readouterr().out))
+    assert "- guard-error: " in text and "the project root '~no-such-user/repo' is not an absolute path" in text
+    assert text.endswith("Not logged: No home folder is known for ~no-such-user/repo.")
+    assert not list(root.iterdir())
 
 
 def test_guard_answers_in_ascii_whatever_the_input(guard, root, capsys, monkeypatch):

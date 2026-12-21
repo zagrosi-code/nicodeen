@@ -74,7 +74,7 @@ def eval_suite_benchmarks(root: Path, default_depth: str) -> tuple[str, Path | N
         return "missing", None, None, [], [{"name": root.name or "examples", "error": "examples_dir is not a directory"}]
 
     suite_path = root / "evals" / "suite.json"
-    if not suite_path.exists():
+    if not _storage.looked_up(suite_path).exists():
         markers = sorted(path for name in (*_policy.PLAN_FILES, "sections/index.md") for path in root.glob(f"**/{name}"))
         benchmarks = []
         seen: set[Path] = set()

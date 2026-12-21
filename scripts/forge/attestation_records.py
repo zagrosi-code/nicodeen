@@ -116,9 +116,9 @@ def _unsafe_links(folder: Path, root: Path) -> list[str]:
             try:
                 if not is_link(path):
                     continue
-                resolved = path.resolve()
+                resolved = storage.resolve_path(path)
                 safe = resolved.is_relative_to(root) and not resolved.is_dir()
-            except (OSError, RuntimeError):  # A link loop.
+            except OSError:  # A link loop.
                 safe = False
             if not safe:
                 found.append(str(path))

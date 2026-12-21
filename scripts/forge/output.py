@@ -161,7 +161,8 @@ def format_state_first(payload: dict[str, Any]) -> list[str]:
         lines.append(f"  {item['section']}: {item.get('state') or 'no status'}{risk}")
     check = payload.get("last_verification")
     if check:
-        binding = {True: "current tree", False: "stale", None: "reported"}[check.get("fresh")]
+        unknown = "tree unknown" if "tree" in check else "reported"
+        binding = {True: "current tree", False: "stale", None: unknown}[check.get("fresh")]
         lines.append(f"Last verification: {check.get('outcome', 'reported')} ({binding}) {check.get('result') or ''}".rstrip())
     changed = payload.get("changed_since_status") or {}
     if files := [name for key in ("changed", "added", "removed") for name in changed.get(key, [])]:
@@ -171,6 +172,7 @@ def format_state_first(payload: dict[str, Any]) -> list[str]:
         lines.append(f"Final suite: {final.get('outcome')} {final.get('result') or ''}".rstrip())
     if blocking := (payload.get("postflight") or {}).get("blocking_gates"):
         lines.append(f"Blocking: {', '.join(blocking)}")
+    lines.extend(f"Warning: {warning}" for warning in payload.get("warnings") or [])
     return lines
 
 
@@ -185,10 +187,12 @@ def format_direct(payload: dict[str, Any]) -> list[str]:
     for name, step in (payload.get("steps") or {}).items():
         if step:
             state = step.get("outcome") or "recorded"
-            lines.append(f"  {name}: {state}{'' if step.get('fresh') else ' (stale)'} {step.get('result') or step.get('notes') or ''}".rstrip())
+            stale = " (stale)" if step.get("fresh") is False else ""
+            lines.append(f"  {name}: {state}{stale} {step.get('result') or step.get('notes') or ''}".rstrip())
     lines.extend(f"Note {note['heading'] or ''}: {note['text']}" for note in payload.get("notes") or [])
     if blocking := (payload.get("postflight") or {}).get("blocking_gates"):
         lines.append(f"Blocking: {', '.join(blocking)}")
+    lines.extend(f"Warning: {warning}" for warning in payload.get("warnings") or [])
     return lines
 
 
@@ -695,8 +699,9 @@ def format_pretty(payload: dict[str, Any]) -> str:
         lines = [
             f"{_policy.PRODUCT} STATUS",
             f"Status: {plain_status(payload.get('success'))}",
-            f"Planning dir: {payload.get('planning_dir')}",
         ]
+        if payload.get("planning_dir"):
+            lines.append(f"Planning dir: {payload['planning_dir']}")
         progress = payload.get("section_progress", {})
         if progress:
             if payload.get("scaffold_unfinished"):

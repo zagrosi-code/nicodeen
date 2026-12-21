@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import tempfile
 import uuid
 
@@ -15,7 +18,7 @@ from .child_process import execute
 from .output import print_json
 from .provider_preflight import check_cli
 from .provider_output import provider_error, review_output
-from .storage import write_json
+from .storage import resolve_path, temporary_folder, write_json
 
 PROVIDERS = {"codex": ["codex", "login"], "claude": ["claude", "auth", "login"], "gemini": ["gemini"],
              "antigravity": ["agy"]}
@@ -150,20 +153,47 @@ ANALYSIS_INSTRUCTION = (
 )
 
 
+LOCKED_FLAGS = stat.UF_IMMUTABLE | stat.UF_APPEND | stat.SF_IMMUTABLE | stat.SF_APPEND
+
+
+def _check_output(args: argparse.Namespace) -> None:
+    """Refuse an output over the packet itself or where the review could not be saved, before a request is sent."""
+    output = Path(args.output).absolute()
+    if resolve_path(output) == Path(os.path.realpath(args.input)):
+        raise ValueError("Review output must differ from the input packet")
+    if output.exists() and not output.is_file():
+        raise ValueError("Review output must be a file")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    # As `write_json` names its own.
+    tempfile.NamedTemporaryFile(prefix=f".{output.name}.", dir=temporary_folder(output)).close()
+    if not os.path.lexists(output):
+        return
+    # The saved review replaces the file or link there. Some a folder that takes new files still keeps: another user's in
+    # a shared folder such as /tmp, one locked in Finder and, on Windows, a read-only one.
+    entry, folder = output.lstat(), output.parent.stat()
+    if os.name == "nt":
+        kept = not entry.st_mode & stat.S_IWRITE
+    else:
+        kept = (getattr(entry, "st_flags", 0) & LOCKED_FLAGS
+                or folder.st_mode & stat.S_ISVTX and os.geteuid() not in (0, folder.st_uid, entry.st_uid))
+    if kept:
+        raise PermissionError(errno.EPERM, "This file cannot be replaced", str(output))
+
+
 def read_packet(args: argparse.Namespace) -> str:
     """Validate and capture the exact request bytes before a retry is consumed."""
     if not 0 < args.timeout <= 3600:
         raise ValueError("Review timeout must be greater than 0 and at most 3600 seconds")
-    source, destination = Path(args.input).resolve(), Path(args.output).resolve()
-    if source == destination:
-        raise ValueError("Review output must differ from the input packet")
+    source = resolve_path(Path(args.input).absolute())
     if not source.is_file():
         raise ValueError("Review input must be a regular UTF-8 file")
     with source.open("rb") as stream:
         packet = stream.read(PACKET_LIMIT + 1)
     if not packet.strip() or len(packet) > PACKET_LIMIT:
         raise ValueError(f"Supply a nonempty packet of at most {PACKET_LIMIT} bytes; split by responsibility if larger")
-    return packet.decode("utf-8")
+    text = packet.decode("utf-8")
+    _check_output(args)
+    return text
 
 
 def packet_report(args: argparse.Namespace, *, analysis: bool = False, packet_text: str | None = None) -> dict:
@@ -253,8 +283,7 @@ def provider_review(args: argparse.Namespace) -> int:
     report = packet_report(args)
     try:
         # Persist complete review text once; keep normal command output compact.
-        if Path(args.input).resolve() == Path(args.output).resolve():
-            raise ValueError("Review output must differ from the input packet")
+        _check_output(args)
         write_json(Path(args.output), report)
         summary = {key: value for key, value in report.items() if key not in {"review", "usage"}}
         summary["output"] = str(Path(args.output).resolve())

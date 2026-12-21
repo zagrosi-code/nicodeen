@@ -85,6 +85,9 @@ def default_policy(choice: str, depth: str, target: Path) -> str | None:
         return "required" if choice == "on" else "off"
     if depth not in {"standard", "deep"} or not target.is_dir():
         return None
+    from . import team
+
+    team.look_up_repository(target)
     try:
         return "required" if _git(target, "rev-parse", "--show-toplevel").returncode == 0 else None
     except (OSError, subprocess.SubprocessError):  # No usable Git means no seal store.

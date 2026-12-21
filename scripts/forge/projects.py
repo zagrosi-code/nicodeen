@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, NamedTuple
 import argparse
+import os
 import re
 
 from . import artifacts as _artifacts
@@ -52,12 +53,20 @@ def write_chat_requirements(planning_dir: Path, brief: str) -> tuple[Path, bool]
     return path, True
 
 
+def split_specs(planning_dir: Path) -> tuple[list[Path], list[Path]]:
+    """A project's numbered split folders, and those among them whose spec holds text."""
+    splits = sorted(path for path in (planning_dir.iterdir() if planning_dir.exists() else ())
+                    if _policy.SPLIT_RE.match(path.name) and _storage.looked_up(path).is_dir())
+    return splits, [path for path in splits if _storage.looked_up(path / "spec.md").exists()
+                    and _storage.read_text(path / "spec.md").strip()]
+
+
 def existing_project_initial_file(planning_dir: Path) -> Path | None:
     for _, state in _artifacts.project_sessions(planning_dir):
         initial_file = state.get("initial_file")
         if isinstance(initial_file, str):
-            candidate = _storage.resolve_path(initial_file)
-            if candidate.exists() and candidate.is_file():
+            candidate = _storage.real_path(planning_dir / _storage.expand_home(initial_file))
+            if os.path.isfile(candidate):  # One the system cannot look up leaves the choice to the next session.
                 return candidate
     return None
 
@@ -85,6 +94,8 @@ def resolve_project_input(args: argparse.Namespace, *, materialize_chat: bool = 
         _artifacts.project_sessions(planning_dir)
     except ValueError as exc:
         return None, str(exc)
+    if materialize_chat:  # Setup writes a brief and a session next, so a split it cannot read must stop it here.
+        split_specs(planning_dir)
 
     if file_arg:
         return _models.ProjectInput(
@@ -272,12 +283,12 @@ def project_requirement_source(planning_dir: Path, meta: dict[str, Any] | None) 
     for _, state in _artifacts.project_sessions(planning_dir):
         initial = state.get("initial_file")
         if isinstance(initial, str) and initial.strip():
-            candidate = Path(initial).expanduser()
-            candidates.append(candidate if candidate.is_absolute() else planning_dir / candidate)
+            candidates.append(planning_dir / _storage.expand_home(initial))
     if isinstance(meta, dict) and isinstance(meta.get("source"), str):
         candidates.append(planning_dir / meta["source"])
     candidates.append(planning_dir / "requirements.md")
-    return next((path.resolve() for path in candidates if path.exists() and path.is_file()), None)
+    # Up to Python 3.13, Path.is_file raises for a candidate it cannot look up.
+    return next((path.resolve() for path in candidates if os.path.isfile(path)), None)
 
 
 def requirement_source(planning_dir: Path) -> Path | None:
@@ -497,10 +508,10 @@ def _lint_split_spec(planning_dir, split, ownership, has_table, modern_contract,
     """Lint one split spec; return it as a decision record when it exists."""
     split_dir = planning_dir / split
     spec_path = split_dir / "spec.md"
-    if not split_dir.exists():
+    if not _storage.looked_up(split_dir).exists():
         findings.append(_quality.finding("medium", "missing-split-dir", f"Split directory is missing: {split}", split_dir))
         return None
-    spec_text = _storage.read_text(spec_path) if spec_path.exists() else ""
+    spec_text = _storage.read_text(spec_path) if _storage.looked_up(spec_path).exists() else ""
     if not spec_text.strip():
         findings.append(_quality.finding("medium", "missing-split-spec", f"Split spec is missing or empty: {split}/spec.md", spec_path))
         return None

@@ -280,8 +280,9 @@ def test_parallel_records_get_distinct_ids(repo, evidence):
 
 @pytest.mark.parametrize("case, error", [
     ("inside", "evidence-inside-target"), ("link", "not-a-file"), ("folder", "not-a-file"), ("escape", "not-a-file"),
-    ("alias", "not-a-file"), ("pipe", "not-a-file"), ("har", "unsupported-exhibit"), ("large", "exhibit-too-large"),
-    ("requirement", "unknown-requirement"), ("secret", "exhibit-secret"), ("binary", "not-utf8"),
+    ("alias", "not-a-file"), ("loop", "not-a-file"), ("pipe", "not-a-file"), ("har", "unsupported-exhibit"),
+    ("large", "exhibit-too-large"), ("requirement", "unknown-requirement"), ("secret", "exhibit-secret"),
+    ("binary", "not-utf8"),
 ])
 def test_refusals_record_nothing(forge, repo, evidence, monkeypatch, case, error):
     folder, name, requirement = evidence, "home.png", "REQ-001"
@@ -304,6 +305,9 @@ def test_refusals_record_nothing(forge, repo, evidence, monkeypatch, case, error
     elif case == "alias":  # a hard link changes whenever the file it shares changes
         name = "alias.png"
         os.link(evidence / "home.png", evidence / name)
+    elif case == "loop":
+        name = "loop.png"
+        link_to_itself(evidence / name)
     elif case == "pipe":
         if not hasattr(os, "mkfifo"):
             pytest.skip("No named pipes here.")

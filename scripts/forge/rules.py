@@ -214,15 +214,11 @@ def _limit(value: str) -> int | None:
 
 
 def _resolved(path: Path, value: str, code: str = "rules-path-outside") -> Path:
-    """`path` with its links followed, refused under `code` when one loops."""
+    """`path` with its links followed, refused under `code` when one loops or the system cannot look it up."""
     try:
-        resolved = path.resolve()
-        looped = any(part.is_symlink() for part in (resolved, *resolved.parents))
-    except (OSError, RuntimeError) as exc:  # a link that loops, before Python 3.13
+        return _storage.resolve_path(path)
+    except OSError as exc:
         raise RuleError(code, f"{value} cannot be resolved: {exc}") from exc
-    if looped:  # Python 3.13 and later leave a looping link unresolved instead
-        raise RuleError(code, f"{value} cannot be resolved: a link in it loops.")
-    return resolved
 
 
 def _inside(target_dir: Path, value: str) -> str:
@@ -386,9 +382,9 @@ def _read_verdicts(value: str, target_dir: Path, planning_dir: Path) -> list[dic
     from .attestation import read_regular
     from .integrity import _excluded
 
-    path = Path(value).expanduser().absolute()
+    path = _storage.expand_home(value).absolute()
     located, root = _resolved(path, value, "rules-bad-verdicts"), target_dir.resolve()
-    if located == (planning_dir / RECORD).resolve():
+    if located == _storage.real_path(planning_dir / RECORD):
         raise RuleError("rules-bad-verdicts", f"{value} is the record the check writes; save the verdicts as "
                                               f"{VERDICTS_PATH.name} beside it.")
     if located.is_relative_to(root) and not located.relative_to(root).as_posix().startswith(
@@ -547,15 +543,17 @@ def _target(args: argparse.Namespace, planning_dir: Path | None) -> Path:
     from .mutable_inputs import target_directory
 
     if args.target_dir or planning_dir is None:
+        given = args.target_dir or "."
         try:
-            target_dir = _storage.resolve_path(args.target_dir or ".")
-        except (OSError, RuntimeError) as exc:  # a link that loops, before Python 3.13
-            raise RuleError("rules-bad-arguments",
-                            f"The target {args.target_dir or '.'} cannot be resolved: {exc}") from exc
+            target_dir = _storage.resolve_path(given)
+        except PermissionError as exc:
+            raise RuleError("rules-bad-arguments", f"The target {given} is not a folder.") from exc
+        except OSError as exc:
+            raise RuleError("rules-bad-arguments", f"The target {given} cannot be resolved: {exc}") from exc
     else:
         try:
             target_dir = target_directory(planning_dir)
-        except (OSError, RuntimeError, ValueError) as exc:
+        except (OSError, ValueError) as exc:
             raise RuleError("rules-bad-config", f"The plan's implementation config cannot be read: {exc}") from exc
     if not _is_folder(target_dir):
         raise RuleError("rules-bad-arguments", f"The target {target_dir} is not a folder.")

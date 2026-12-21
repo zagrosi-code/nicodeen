@@ -281,7 +281,7 @@ def status(args) -> int:
     try:
         planning = storage.resolve_path(args.planning_dir)
         exhibits.require_plan(planning)
-        target = mutable_inputs.target_directory(planning, args.target_dir)
+        target = storage.looked_up(mutable_inputs.target_directory(planning, args.target_dir))
         with verification._verification_lock(planning):
             notes = inspect(planning, target)
     except ERRORS as exc:

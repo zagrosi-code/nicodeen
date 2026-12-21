@@ -45,7 +45,7 @@ def validate_implementation_progress(value: Any, path: Path) -> dict[str, Any]:
 def load_implementation_config(planning_dir: Path) -> dict[str, Any]:
     for name in ("zagrosi_implement_config.json", "deep_implement_config.json"):
         path = planning_dir / "implementation" / name
-        if path.exists():
+        if _storage.has_record(path):
             config = _state_object(_storage.load_json(path), path)
             target = config.get("target_dir")
             if target is not None and (not isinstance(target, str) or not target.strip()):
@@ -97,8 +97,8 @@ def unproven_sections(planning_dir: Path, sections) -> dict[str, dict[str, Any]]
 
     Only an explicit --stage started or a new outcome follows such an event, so the outcome stands until reopened.
     A completion record outranks an outcome, so status callers pass only unrecorded sections. Unreadable progress
-    reads as none here: other progress readers send that file for repair, and an unrecorded section never counts
-    complete either way."""
+    reads as none here: commands that act on these sections read it with `compatibility.progress_events` first, which
+    sends that file for repair, and an unrecorded section never counts complete either way."""
     try:
         path = _storage.progress_path(planning_dir / "implementation")
         events = validate_implementation_progress(_storage.load_json(path), path).get("events", []) if path.exists() else []
@@ -203,7 +203,7 @@ def implementation_recording_status(planning_dir: Path, state: dict[str, Any] | 
 def implementation_state_path(planning_dir: Path) -> Path:
     state_path = planning_dir / "implementation" / "zagrosi_implement_state.json"
     legacy_state_path = planning_dir / "implementation" / "deep_implement_state.json"
-    if not state_path.exists() and legacy_state_path.exists():
+    if not _storage.has_record(state_path) and _storage.has_record(legacy_state_path):
         return legacy_state_path
     return state_path
 
@@ -214,8 +214,8 @@ def load_implementation_state(planning_dir: Path) -> dict[str, Any]:
         return {"completed_sections": {}, "created_at": _storage.now_iso()}
     try:
         saved = _storage.load_json(state_path)
-    except ValueError as exc:  # A JSON error names no file.
-        raise ValueError(f"Implementation state {state_path} is not valid JSON ({exc}); repair it.") from exc
+    except ValueError as exc:
+        raise MutableStateError(f"Cannot read implementation state: {exc}; repair it.") from exc
     return validate_implementation_state(saved, state_path)
 
 
@@ -376,7 +376,7 @@ def completion_evidence_findings(planning_dir: Path, section: str, record: Any, 
         # Compare identity whenever this invocation or the saved config selects one.
         selected_target = target_dir if target_dir is not None else load_implementation_config(planning_dir).get("target_dir")
         if selected_target is not None and (
-            not isinstance(snapshot, dict) or snapshot.get("target_dir") != str(_storage.resolve_path(selected_target))
+            not isinstance(snapshot, dict) or snapshot.get("target_dir") != str(_storage.real_path(selected_target))
         ):
             findings.append(_quality.finding("high", "stale-completion-target",
                                              f"{section} was verified for another target; review and record it for the selected target.", path))

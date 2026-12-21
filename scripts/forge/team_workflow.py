@@ -8,19 +8,21 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
-from . import actions, compatibility, hosts, ownership, policy, sections, storage, team_state
+from . import actions, compatibility, hosts, ownership, policy, sections, state_first, storage, team_state, usage
 
 
-def _named_paths(args) -> Iterator[tuple[str, Path]]:
-    """The path arguments a command was given, by name. The first one picks its planning directory."""
+def _named_paths(args, read=storage.absolute_path_no_follow) -> Iterator[tuple[str, Path]]:
+    """The path arguments a command was given, by name, as `read` gives them. The first one picks its planning
+    directory; a project set up from a brief alone goes to the current folder."""
     for name in ('planning_dir', 'sections_dir', 'section_file', 'file', 'path'):
         if value := getattr(args, name, None):
-            yield name, storage.absolute_path_no_follow(value)
+            yield name, read(value)
+    if args.handler[1] == 'deep_project_setup' and not (args.planning_dir or args.file):
+        yield 'planning_dir', read(os.getcwd())
 
 
-def planning_from_args(args) -> Path | None:
-    """The planning directory a command's path arguments name, before any validation."""
-    name, path = next(_named_paths(args), (None, None))
+def _plan_folder(name: str, path: Path) -> Path:
+    """The planning directory that a path given as the argument `name` belongs to."""
     if name == 'section_file':
         return path.parent.parent
     if name in {'sections_dir', 'file'}:
@@ -35,30 +37,74 @@ def planning_from_args(args) -> Path | None:
     return path
 
 
+# What decides how a command treats a plan. Taken for missing, as a closed one would be, it lets the command write a
+# second plan over a run, skip checks the plan requires or go on with work a user must rule on. Of the names one had
+# over time, the first present is the one in use.
+_RECORDS = (('.zagrosi-project', '.deep-project'), ('sections',), ('reviews',), (state_first.STATUS,), policy.PLAN_FILES,
+            usage.PLAN_CONFIGS, ('implementation',), tuple(f'implementation/{name}' for name in policy.PROGRESS_FILES),
+            ('implementation/code_review',), ('implementation/verification',))
+
+
+def check_records(planning: Path) -> None:
+    """Refuse a plan holding a record this user cannot open, before a command that takes it for missing writes."""
+    for names in _RECORDS:
+        path = planning / next((name for name in names if os.path.lexists(planning / name)), names[0])
+        try:
+            if storage.looked_up(path).is_dir():
+                os.scandir(path).close()
+                os.stat(f'{path}/.')  # Listing a folder needs no permission to open what it holds.
+            elif storage.has_record(path):
+                path.open('rb').close()
+        except OSError as exc:
+            raise team_state.TeamError('planning-unreadable', f'Cannot read {path}: {exc.strerror}.') from exc
+
+
+def planning_from_args(args) -> Path | None:
+    """The planning directory a command's path arguments name, before any validation."""
+    return next((_plan_folder(name, path) for name, path in _named_paths(args)), None)
+
+
+def prepared_plans(given: list[Path], target: Path | None = None) -> list[Path]:
+    """The prepared plans among the given paths and the folders above them, each one validated."""
+    from . import team_plans
+
+    # Nested contract files may also have ordinary directories named forge-plans.
+    # Only validation can identify the actual prepared ancestor.
+    candidates = dict.fromkeys([*given, *(parent for path in given for parent in path.parents
+                                          if parent.parent.name == 'forge-plans')])
+    return [path for path in candidates if team_plans.validate(path, target) is not None]
+
+
 def command_guard(args) -> None:
     """Reject stale prepared inputs before handlers create locks or generated files."""
-    if getattr(args, 'implementation_root', None) or args.handler[0] == 'team_cli':
+    if (getattr(args, 'implementation_root', None) or args.handler[0] == 'team_cli'
+            or getattr(args, 'hook', None) == 'stop'):  # The Stop gate validates its plan itself, to block on an error.
         return
 
-    planning = planning_from_args(args)
-    if planning is None:
+    # Check every path given, and where its links lead, as a command follows them: one may loop, lie in a closed folder
+    # or name a prepared plan the first one does not.
+    named = [item for read in (storage.absolute_path_no_follow, storage.real_path) for item in _named_paths(args, read)]
+    if not named:
         return
     from . import team_plans
 
-    target = getattr(args, 'target_dir', None)
+    target, refused = getattr(args, 'target_dir', None), None
     try:
         target = storage.resolve_path(target) if target else None
-    except (OSError, RuntimeError):  # a link that loops, before Python 3.13; the command itself reports its target
-        target = storage.absolute_path_no_follow(target)
-    # Check every path given: one may loop, lie in a closed folder or name a prepared plan the first one does not.
-    # Nested contract files may also have ordinary directories named forge-plans.
-    # Only validation can identify the actual prepared ancestor.
-    given = [planning, *(path for _, path in _named_paths(args))]
-    candidates = dict.fromkeys([*given, *(parent for path in given for parent in path.parents
-                                          if parent.parent.name == 'forge-plans')])
-    prepared = [path for path in candidates if team_plans.validate(path, target) is not None]
+    except OSError as exc:  # The command itself reports it, with a code of its own, unless its plan is a prepared one.
+        target, refused = None, exc
+    plans = dict.fromkeys(_plan_folder(name, path) for name, path in named)
+    prepared = prepared_plans([*(path for _, path in named), *plans], target)
+    # A hook reports a closed record itself, and those beside a file read on its own, such as a delivery artifact,
+    # belong to no plan.
+    alone = args.handler[0] == 'delivery_artifacts' or args.handler[1] == 'extract_requirements'
+    if not alone and getattr(args, 'hooks_action', None) != 'run':
+        for plan in plans:
+            check_records(plan)
     if not prepared:
         return
+    if refused:
+        raise refused
     planning = prepared[0]
     handler = args.handler[1]
     if handler in {'deep_project_setup', 'deep_project_create_dirs', 'deep_plan_setup',

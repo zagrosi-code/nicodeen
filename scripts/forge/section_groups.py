@@ -160,13 +160,13 @@ def verify(repo, identity, argv, timeout):
 
 
 def run(args):
-    from . import group_evidence, output, team_git, team_workflow
+    from . import group_evidence, output, storage, team_git, team_workflow
 
     try:
-        target = Path(args.target_dir).resolve()
+        target = storage.resolve_path(args.target_dir)
         repo = team_git.Repository.discover(target)
         if args.group_action == 'create':
-            planning = Path(args.planning_dir).resolve()
+            planning = storage.resolve_path(args.planning_dir)
             selected = team_workflow.group_selection(args.sections)
             identity = _describe(repo, target, planning, selected, args.pr)
             history = _local_history(planning, selected, repo)

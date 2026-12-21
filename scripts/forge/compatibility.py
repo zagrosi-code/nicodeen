@@ -133,7 +133,7 @@ def receipt_path(planning: Path, section: str) -> Path:
 
 
 def _identity(planning: Path, target: Path, section: str, declared: dict) -> dict:
-    return {"version": 1, "planning_dir": str(planning.resolve()), "target_dir": str(target.resolve()),
+    return {"version": 1, "planning_dir": str(planning.resolve()), "target_dir": str(storage.real_path(target)),
             "section": section, "declaration": declared, "contract_digest": contract_digest(planning, section)}
 
 
@@ -394,9 +394,9 @@ def _require_first_activation(planning: Path, section: str, saved: dict | None =
     histories = (verification / "history" / section, history_folder(planning, section))
     if (any(section in saved.get(field, {}) for field in ("pending_sections", "completed_sections"))
             or any(event["section"] == section for event in events)
-            or (verification / f"{section}.json").exists()
-            or (planning / "implementation/code_review" / f"{section}-review.md").exists()
-            or any(history.exists() and any(history.iterdir()) for history in histories)):
+            or storage.has_record(verification / f"{section}.json")
+            or storage.has_record(planning / "implementation/code_review" / f"{section}-review.md")
+            or any(storage.looked_up(history).exists() and any(history.iterdir()) for history in histories)):
         raise OriginMissing(f"Compatibility origin is missing for {section}; restore the original receipt at "
                             f"{receipt_path(planning, section)} before resuming. Retained work cannot establish a new "
                             "origin. If no receipt was ever written there, as for work saved before activation, keep "
@@ -412,7 +412,7 @@ def require_activation(planning: Path, section: str) -> None:
         return
     declared = declaration(planning, section)
     path = receipt_path(planning, section)
-    if not declared or declared["mode"] != "required" or path.exists():
+    if not declared or declared["mode"] != "required" or storage.has_record(path):
         return
     from . import state
 
@@ -433,7 +433,7 @@ def activate(planning: Path, target: Path, section: str) -> dict | None:
         return declared
     identity = _identity(planning, target, section, declared)
     path = receipt_path(planning, section)
-    if path.exists():
+    if storage.has_record(path):
         pair = _read_pair(path)
         _validate_live_pair(planning, pair, identity)
         return pair
@@ -450,7 +450,7 @@ def _load_pair(planning: Path, target: Path, section: str) -> dict:
     if not declared or declared["mode"] != "required":
         raise ValueError("This section has no required Compatibility declaration.")
     path = receipt_path(planning, section)
-    if not path.is_file():
+    if not storage.has_record(path):
         _require_first_activation(planning, section)  # Saved work needs its original receipt, not a new origin.
         raise ValueError("Compatibility origin is missing; activate this section before changing source.")
     pair = _read_pair(path)
@@ -513,12 +513,12 @@ def progress_events(planning: Path) -> list:
     from . import state
 
     path = storage.progress_path(planning / "implementation")
-    if not path.exists():
+    if not storage.has_record(path):
         return []
     try:
         saved = storage.load_json(path)
     except ValueError as exc:
-        raise ValueError(f"Progress at {path} is not valid JSON ({exc}); repair it, then rerun this command.") from exc
+        raise state.MutableStateError(f"Cannot read progress: {exc}; repair it, then rerun this command.") from exc
     return state.validate_implementation_progress(saved, path).get("events", [])
 
 
@@ -588,7 +588,9 @@ def amendable(planning: Path, target: Path, section: str) -> AmendablePair | Non
     """The section's pair as an amendment run finds it before any lock, or None when the section keeps none;
     `amending` reads it again under the lock."""
     path = receipt_path(planning, section)
-    return _amendable(planning, target, section, declaration(planning, section), path) if path.is_file() else None
+    if not storage.has_record(path):
+        return None
+    return _amendable(planning, target, section, declaration(planning, section), path)
 
 
 @contextmanager
@@ -603,7 +605,7 @@ def amending(planning: Path, target: Path, section: str, admitted: str):
 
     declared = declaration(planning, section)
     path = receipt_path(planning, section)
-    if not path.exists():
+    if not storage.has_record(path):
         if declared and declared["mode"] == "required":
             _require_first_activation(planning, section)
             raise NothingToAmend(f"{section} has no compatibility origin yet, and activation binds the current "
@@ -613,7 +615,7 @@ def amending(planning: Path, target: Path, section: str, admitted: str):
         return
     mutable_inputs.prepared_contract(planning, target)
     with _verification_lock(planning):
-        if not path.is_file():  # Removed while this run waited for the lock: lost, not absent.
+        if not storage.has_record(path):  # Removed while this run waited for the lock: lost, not absent.
             _require_first_activation(planning, section)
             raise ValueError(f"Compatibility origin is missing for {section}; restore the original receipt at {path}.")
         found = _amendable(planning, target, section, declared, path)
@@ -770,7 +772,7 @@ def status(planning: Path, target: Path, section: str) -> dict:
         declared = declaration(planning, section)
         if not declared or declared["mode"] == "not_required":
             return {"mode": declared["mode"] if declared else "legacy", "stage": None, "error": None}
-        if not receipt_path(planning, section).exists():
+        if not storage.has_record(receipt_path(planning, section)):
             _require_first_activation(planning, section)
             _observations(target, declared, allow_missing_checks=True)
             return {"mode": "required", "stage": "activate", "error": None}

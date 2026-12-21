@@ -9,6 +9,7 @@ from . import exact_handoff_cli_shape, selects_handoff
 from .delivery_cli import add_delivery_commands
 from .team_cli import add_team_commands
 import argparse
+import json
 import sys
 
 from . import output as _output
@@ -20,7 +21,7 @@ ALLOWANCE_HELP = "Optional total seconds for this plan's checks; persists across
 
 
 def invoke_command(args: argparse.Namespace) -> int:
-    from . import team_state, team_workflow
+    from . import state, team_state, team_workflow
 
     module, handler = args.handler
     # Handoff answers in its closed canonical envelope, so its handler applies this rule itself.
@@ -37,6 +38,13 @@ def invoke_command(args: argparse.Namespace) -> int:
     except team_state.TeamError as exc:
         return _output.print_json({"success": False, "error_code": exc.code,
                                    "error": str(exc), "details": exc.details}, 1)
+    except (OSError, RuntimeError, UnicodeDecodeError, json.JSONDecodeError, state.MutableStateError) as exc:
+        # A path or file the command could not use, such as a closed spec. Up to Python 3.12, Path.resolve turns the
+        # system's error for a looping link into a RuntimeError.
+        cause = exc.__context__ if isinstance(exc, RuntimeError) else exc
+        if not isinstance(cause, (OSError, ValueError)):
+            raise
+        return _output.print_json({"success": False, "error": str(cause)}, 1)
     from . import usage
 
     usage.link(args)

@@ -44,7 +44,7 @@ def resume_brief(planning_dir: Path, section: str, *, target_dir: Path | None = 
                     "blocking_gates": report.get("blocking_gates", []) if isinstance(report, dict) else [],
                     "next_action": f"resolve pending verification and retry recording {section} with --flight strict",
                     "path": str(_state.implementation_state_path(planning_dir))}
-        if not path.exists():
+        if not _storage.has_record(path):
             return None
         events = _storage.load_json(path).get("events", [])
         if not isinstance(events, list):

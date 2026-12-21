@@ -15,7 +15,7 @@ import sys
 import tempfile
 from collections import Counter
 from collections.abc import Callable, Collection, Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -160,10 +160,11 @@ def resume(args: argparse.Namespace) -> int:
 def _no_brief(planning: Path) -> dict[str, Any]:
     """What `resume` answers where `run_view` finds no brief: for a file in a run, `resume` on the run's folder; else
     the `status` command, named only once it has read the run. Where `status` cannot, its refusal is the answer."""
-    from . import gates
+    from . import gates, team_workflow
 
     answer = {"success": False, "error_code": "no-resume-brief", "error": f"No resume brief for {planning}."}
     run = _run_folder(planning)
+    team_workflow.check_records(run)  # As for a command given the run's folder.
     if run != planning and run_view(run):
         hint, command = "Pass its run's folder.", ["resume", "--planning-dir", str(run)]
     else:
@@ -180,9 +181,12 @@ def _run_folder(path: Path) -> Path:
     from . import status
 
     for folder in path.parents if path.is_file() else ():
-        if status.detached(str(folder)):
+        try:
+            if status.detached(str(folder)):
+                return folder
+            payload = status.status_payload(str(folder), check_fresh=False)
+        except (OSError, ValueError):
             return folder
-        payload = status.status_payload(str(folder), check_fresh=False)
         if payload.get("error_code") != "no-forge-run":
             return Path(payload["planning_dir"])
     return path
@@ -290,7 +294,7 @@ def _open_rulings(payload: dict[str, Any]) -> list[str]:
 
 
 def run_view(planning: Path, *, check_fresh: bool = True) -> dict[str, Any] | None:
-    """Section, next action, owned files and open rulings as status reads them; None without a Forge run.
+    """Section, next action, owned files, open rulings and warnings as status reads them; None without a Forge run.
     `check_fresh=False` skips hashing the source tree for a started section's next action in a section plan, which
     may then read a stale green as fresh; Direct and state-first status still hash the tree for their own checks."""
     from . import status
@@ -314,7 +318,8 @@ def run_view(planning: Path, *, check_fresh: bool = True) -> dict[str, Any] | No
         owned = _section_files(Path(payload["planning_dir"]), section) if section else []
     return {"planning_dir": payload["planning_dir"], "mode": mode or "plan", "section": section,
             "stage": resume.get("stage"), "next_action": payload["next_action"], "owned_files": owned,
-            "open_rulings": _open_rulings(payload), "unproven_sections": payload.get("unproven_sections") or {}}
+            "open_rulings": _open_rulings(payload), "unproven_sections": payload.get("unproven_sections") or {},
+            "warnings": payload.get("warnings") or []}
 
 
 def _listed(items: list[str], limit: int) -> str:
@@ -329,6 +334,7 @@ def brief_text(view: dict[str, Any]) -> str:
     lines = [f"{_policy.PRODUCT} records for {view['planning_dir']} ({view['mode']}):",
              f"- Section: {section}{stage}",
              f"- Next action: {view['next_action']}",
+             *(f"- Warning: {warning}" for warning in view["warnings"]),
              f"- Owned files: {_listed(view['owned_files'], 40) or 'none recorded'}",
              f"- Open rulings: {'; '.join(rulings) or 'none recorded'}",
              f"- Full state: {status}"]
@@ -346,15 +352,52 @@ def scope_line(view: dict[str, Any]) -> str | None:
     return f"{_policy.PRODUCT} scope: {section} owns {owned} (run {view['planning_dir']}){state}."
 
 
+def _gated_plan(planning: Path) -> Path | None:
+    """The plan whose implementation the Stop gate checks for a path, the one `status` reads there; None where there is
+    none, as in a run of another kind. A path the system cannot follow raises its error."""
+    from . import direct, state_first, status, team_workflow
+
+    _storage.looked_up(planning)
+    if planning.name == "sections" and not os.path.lexists(planning):
+        planning = planning.parent  # Moved away, its plan's records may still name unfinished work.
+    found = next((part for part in (planning, *planning.parents) if os.path.lexists(part)), planning)
+    os.stat(f"{found}/")  # Refuses a file or a link that leads nowhere, as to a volume not mounted now.
+    plan = status.planning_folder(str(planning)) if found == planning else None
+    # A prepared plan that no longer validates, such as one moved away, cannot be checked either.
+    team_workflow.prepared_plans([planning, *([plan] if plan else [])])
+    if plan is None or status.detached(str(plan)) or direct.active(plan) or state_first.active(plan):
+        return None
+    if not os.path.lexists(plan / "implementation"):
+        return None
+    os.stat(f"{plan / 'implementation'}/")
+    return plan
+
+
 def stop_check(planning: Path) -> tuple[str | None, str | None]:
     """Why the run cannot stop yet (sections worked on but unrecorded, stale or missing receipts, or deferred
     reviews no whole-change rulings declare), and a note naming unproven sections. Blocked and disputed sections
     are recorded outcomes waiting for the user's ruling, not unrecorded work, so they never block."""
-    from . import actions, direct, mutable_inputs, state, state_first, status, verification
+    from . import actions, mutable_inputs, sections, state, verification
 
-    if (not planning.is_dir() or status.detached(str(planning)) or direct.active(planning)
-            or state_first.active(planning) or not state.implementation_state_path(planning).is_file()):
+    if (planning := _gated_plan(planning)) is None:
         return None, None
+    records = planning / "implementation"
+    started = _storage.has_record(state.implementation_state_path(planning))
+    progress = _storage.progress_path(records)
+    events = (state.validate_implementation_progress(_storage.load_json(progress), progress).get("events", [])
+              if _storage.has_record(progress) else [])
+    # Only a hand edit saves a section that is not text, such as a list; it names no section.
+    worked = {section for event in events
+              if isinstance(event, dict) and isinstance(section := event.get("section"), str)}
+    receipts = records / "verification"
+    if os.path.lexists(_storage.looked_up(receipts)):  # glob takes a folder it cannot list for an empty one.
+        worked.update(path.stem for path in receipts.iterdir() if path.match("*.json"))
+    index = sections.check_section_progress(planning)
+    if not index.get("sections"):
+        if not started and not any(map(_policy.SECTION_RE.fullmatch, worked)):  # Such as a debug case without a plan.
+            return None, None
+        raise ValueError(f"{planning / 'sections/index.md'} lists no sections: "
+                         f"{'; '.join(index.get('errors', ['it is missing or empty']))}.")
     target = mutable_inputs.target_directory(planning)
     recording = state.implementation_recording_status(planning, target_dir=target)
     unproven = recording["unproven_sections"]
@@ -362,28 +405,21 @@ def stop_check(planning: Path) -> tuple[str | None, str | None]:
             + ", ".join(f"{section} ({entry.get('outcome')})" for section, entry in unproven.items()) + "."
             if unproven else None)
     # Pending records, completions status no longer counts, progress events and receipts all show work.
-    worked = {*recording["pending_sections"], *recording["invalid_completed_sections"]}
-    progress = _storage.progress_path(planning / "implementation")
-    if progress.is_file():
-        events = state.validate_implementation_progress(_storage.load_json(progress), progress).get("events", [])
-        # Only a hand edit saves a section that is not text, such as a list; it names no section.
-        worked.update(section for event in events
-                      if isinstance(event, dict) and isinstance(section := event.get("section"), str))
-    receipts = planning / "implementation" / "verification"
-    if receipts.is_dir():
-        worked.update(path.stem for path in receipts.glob("*.json"))
+    worked.update(recording["pending_sections"], recording["invalid_completed_sections"])
     # Status's remaining sections are the plan's unrecorded ones, so integration or mutation receipts never match.
     unrecorded = sorted(worked.intersection(recording["remaining_sections"]).difference(unproven))
-    stale = []
+    stale, missing = [], False
     for section in unrecorded:
         path = verification.receipt_path(planning, section)
         if path.is_file() and verification.receipt_error(_storage.load_json(path), planning, target, section):
             stale.append(section)
-    integration = verification.integration_report(planning, target)
-    # The run cannot finish before the user rules, so its integration receipt waits with the unproven sections.
-    if not unproven and verification.receipt_path(planning).is_file() and not integration["success"]:
-        stale.append("integration")
-    missing = recording["sections_recorded_complete"] and integration["outcome"] == "missing"
+    if not unproven:  # The run cannot finish before the user rules, so its integration receipt waits too, unread.
+        integration = verification.integration_report(planning, target)
+        missing = recording["sections_recorded_complete"] and integration["outcome"] == "missing"
+        if not integration["success"] and _storage.has_record(verification.receipt_path(planning)):
+            # Only a receipt that cannot be read is there and reported missing.
+            stale.append(f"integration ({integration['error']})" if integration["outcome"] == "missing" else
+                         "integration")
     # As postflight's whole-change-review gate: once every section is recorded, deferred section reviews wait for
     # whole-change rulings that declare each section.
     uncovered = (actions.whole_change_review(planning).get("uncovered_sections") or []
@@ -416,11 +452,16 @@ def answer(hook: str, event: dict[str, Any], planning: Path | None) -> dict[str,
     if hook == "stop":
         if event.get("stop_hook_active"):
             return None
-        reason, note = stop_check(planning)
+        try:
+            reason, note = stop_check(_storage.absolute_path_no_follow(planning))
+        except Exception as exc:  # Fail closed, as the guard does: a record it cannot read may name unfinished work.
+            cause = str(exc) or type(exc).__name__
+            reason, note = f"{_policy.PRODUCT} cannot check whether run {planning} is finished: {cause}", None
         if reason:
             return {"decision": "block", "reason": f"{reason} {note}" if note else reason}
         return {"systemMessage": note} if note else None  # A warning both hosts show; the stop goes ahead.
-    view = run_view(planning, check_fresh=hook == "compact")  # The scope line shows no next action.
+    # The scope line shows no next action.
+    view = run_view(_storage.absolute_path_no_follow(planning), check_fresh=hook == "compact")
     text = (brief_text(view) if hook == "compact" else scope_line(view)) if view else None
     return {"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}} if text else None
 
@@ -433,8 +474,7 @@ def _answer_event(args: argparse.Namespace) -> int:
         event = json.loads(raw.decode("utf-8"))
         if not isinstance(event, dict):
             raise ValueError("the hook input is not a JSON object")
-        planning = _storage.absolute_path_no_follow(args.planning_dir) if args.planning_dir else None
-        result = answer(args.hook, event, planning)
+        result = answer(args.hook, event, Path(args.planning_dir) if args.planning_dir else None)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print(f"{_policy.PRODUCT} {args.hook} hook: {exc}", file=sys.stderr)
         return 1
@@ -447,8 +487,11 @@ def _answer_guard(args: argparse.Namespace) -> int:
     """The guard reads its own input and exits 0, printing a deny or nothing; it denies what it cannot check."""
     from . import guardrails
 
-    target = _storage.absolute_path_no_follow(args.target_dir)
-    return guardrails.run_event(target, host=args.host, run_dir=lambda: _guard_run(target, args.host))
+    target = args.target_dir
+    with suppress(OSError):  # In an unknown user's home it stays relative, and the guard denies every call.
+        target = _storage.absolute_path_no_follow(target)
+    return guardrails.run_event(target, host=args.host, run_dir=lambda: _guard_run(
+        _storage.absolute_path_no_follow(target), args.host))
 
 
 def _guard_run(target: Path, host: str | None) -> Path | None:
@@ -510,10 +553,23 @@ def _settings_path(args: argparse.Namespace) -> Path:
     return path
 
 
-def _require_run(planning: Path, next_action: str) -> None:
-    if run_view(planning) is None:
-        raise HookError("no-forge-run", f"No {_policy.PRODUCT} run at {planning}, so the context hooks would stay silent.",
-                        next_action=next_action)
+def _require_run(planning: Path, find: str, again: str) -> None:
+    """Refuse a path the context hooks would stay silent on, and say why: `status` reads a run at some of them."""
+    from . import status
+
+    _storage.looked_up(planning / "sections")  # An installed hook may name a folder closed since.
+    if run_view(planning) is not None:
+        return
+    silent = "so the context hooks would stay silent"
+    if status.detached(str(planning)):
+        raise HookError("no-resume-brief", f"The run at {planning} is detached, {silent}.",
+                        next_action="read the run with status instead")
+    payload = status.status_payload(str(planning), check_fresh=False) if planning.is_dir() else {}
+    if payload.get("success"):
+        raise HookError("no-resume-brief", f"The plan at {payload['planning_dir']} has no saved progress yet, {silent}.",
+                        next_action=f"run plan-setup or implement-setup for the plan, then {again}")
+    raise HookError("no-forge-run", f"No {_policy.PRODUCT} run at {planning}, {silent}.",
+                    next_action=f"{find}, then {again}")
 
 
 def _user_config_dirs(host: str) -> set[Path]:
@@ -735,8 +791,8 @@ def install(args: argparse.Namespace) -> int:
     chosen: list[tuple[str, Path]] = []
     if args.planning_dir:
         planning = _storage.absolute_path_no_follow(args.planning_dir)
-        _require_run(planning, "pass --planning-dir the run's planning directory, the one status reads, then install "
-                               "again")
+        _require_run(planning, "pass --planning-dir the run's planning directory, the one status reads",
+                     "install again")
         chosen += [(hook, planning) for hook in CONTEXT if hook != "stop" or args.stop_gate]
     if args.guardrails:
         chosen.append(("guard", target))
@@ -935,8 +991,8 @@ def self_test(args: argparse.Namespace) -> int:
     document, _ = _load(path, args.host)
     entries = _forge_entries(document)
     for planning in sorted({plan for entry in entries if (plan := _installed_plan(entry[2]))}):
-        _require_run(planning, "run hooks install with --planning-dir set to the run's planning directory, "
-                               "then hooks self-test again")
+        _require_run(planning, "run hooks install with --planning-dir set to the run's planning directory",
+                     "hooks self-test again")
     reports = [_probe(args, path.parents[1], entry) for entry in entries]
     missing = _missing({entry[3] for entry in entries})
     success = bool(entries) and not missing and all(report["passed"] for report in reports)

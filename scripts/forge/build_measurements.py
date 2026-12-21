@@ -487,7 +487,7 @@ def _sections(planning):
 
 def run(args):
     try:
-        planning = Path(args.planning_dir).resolve()
+        planning = storage.resolve_path(args.planning_dir)
         known = _sections(planning)
         if not known:
             raise ValueError("Select a planning directory with sections.")

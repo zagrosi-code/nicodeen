@@ -656,10 +656,11 @@ def test_bundle_copies_checked_exhibits_outside_the_repository(forge, tmp_path):
     folders = [repo / "share", share, ""]
     try:
         (tmp_path / "link").symlink_to(tmp_path / "empty", target_is_directory=True)
-        folders.append(tmp_path / "link")
+        (tmp_path / "loop").symlink_to("loop")
+        folders += [tmp_path / "link", tmp_path / "loop"]
     except OSError:  # Windows without the right to create links
         pass
-    reasons = ["outside the repository", "holds exhibits, review-packet.md;", "Name the folder", "is a link"]
+    reasons = ["outside the repository", "holds exhibits, review-packet.md;", "Name the folder", "is a link", "is a link"]
     for folder, reason in zip(folders, reasons, strict=False):  # inside the repository, not empty, blank, or a link
         code, result = packet(forge, repo, "--bundle", str(folder))
         assert code == 1 and result["error_code"] == "invalid-bundle" and reason in result["error"], (folder, result)

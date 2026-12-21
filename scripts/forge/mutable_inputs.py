@@ -70,23 +70,23 @@ def target_directory(planning_dir: Path, target_dir: Path | None = None) -> Path
     from .state import load_implementation_config
 
     if target_dir is not None:
-        return storage.resolve_path(target_dir)
+        return storage.real_path(target_dir)
     config = load_implementation_config(planning_dir)
     if config.get("target_dir"):
-        return storage.resolve_path(config["target_dir"])
+        return storage.real_path(config["target_dir"])
     return Path.cwd().resolve()
 
 
 def _code_observation(target_dir: Path, path: Path) -> str | None:
     """Hash an owned tree, retaining directory links without traversing them."""
     name = path.relative_to(target_dir).as_posix()
-    if path != target_dir and not path.parent.resolve().is_relative_to(target_dir):
+    if path != target_dir and not storage.real_path(path.parent).is_relative_to(target_dir):
         raise ValueError(f"Observed code path must stay within the target directory: {name}")
     if path.is_symlink():
         linked_mode = _link_mode(path)
         if not linked_mode or stat.S_ISDIR(linked_mode):
             return "link:" + digest({"link": os.readlink(path), "target_type": "directory" if linked_mode else "missing"})
-    if not path.resolve().is_relative_to(target_dir):
+    if not storage.real_path(path).is_relative_to(target_dir):
         raise ValueError(f"Observed code path must stay within the target directory: {name}")
     try:
         if path.is_dir():
@@ -183,8 +183,7 @@ def _contract_inputs(planning_dir: Path, section: str, observe) -> tuple[dict, s
         observe(path)
     source = artifacts.planning_config(planning_dir).get("initial_file")
     if isinstance(source, str) and source.strip():
-        path = Path(source).expanduser()
-        observe(path if path.is_absolute() else planning_dir / path)
+        observe(planning_dir / storage.expand_home(source))
     progress = sections.check_section_progress(planning_dir)
     if progress.get("state") != "complete" or section not in progress["sections"]:
         raise ValueError(f"Cannot observe an absent section or incomplete index: {section}")
@@ -258,7 +257,7 @@ def source_paths(target_dir: Path) -> dict[Path, list[str]]:
     """Map source paths to staged gitlink identities, never follow directory links."""
     try:
         result = subprocess.run(["git", "ls-files", "-z", "-t", "--stage", "--cached", "--others", "--exclude-standard", "--", "."],
-                                cwd=target_dir, capture_output=True, timeout=10)
+                                cwd=storage.looked_up(target_dir), capture_output=True, timeout=10)
         if result.returncode == 0 and not (target_dir / ".git").exists():
             # An ignored nested workspace can return success with no source paths.
             # Check its parent so the target's own ignore rules remain authoritative.
@@ -408,7 +407,7 @@ def verification_coverage(planning_dir: Path, target_dir: Path, section: str | N
     sources = artifacts.planning_artifacts(planning_dir)
     sources["spec"] = artifacts.requirement_source_spec(planning_dir)
     authoritative = {
-        name: {"path": str(path.resolve()), "content": storage.read_text(path) if path.is_file() else None}
+        name: {"path": str(storage.real_path(path)), "content": storage.read_text(path) if path.is_file() else None}
         for name, path in sources.items() if path and name != "traceability"
     }
     contracts["artifacts"] = authoritative
@@ -433,7 +432,7 @@ def verification_coverage(planning_dir: Path, target_dir: Path, section: str | N
         if not name or relative.anchor or ".." in relative.parts:
             raise ValueError(f"Observed code path must stay within the target directory: {name}")
         path = target_dir / relative
-        if path != target_dir and not path.parent.resolve().is_relative_to(target_dir):
+        if path != target_dir and not storage.real_path(path.parent).is_relative_to(target_dir):
             raise ValueError(f"Observed code path must stay within the target directory: {name}")
         entries = [path]
         if not path.is_symlink() and path.is_dir():

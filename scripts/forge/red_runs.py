@@ -83,23 +83,25 @@ def precedes(red_end: datetime, green_start: datetime, exact: bool) -> bool:
 
 
 def _load(planning_dir: Path, path: Path) -> dict | None:
-    """A receipt object, or None when missing or unreadable: those prove nothing.
+    """A receipt object, or None when missing. One that cannot be read raises its error: it may be the red run that
+    refuses a green.
 
     Links anywhere below the planning folder raise ValueError, as the receipt writers refuse them."""
     if not _check_managed_path(planning_dir, path):
         return None
-    try:
-        data = storage.load_json(path)
-    except (OSError, ValueError, RecursionError):
-        return None
-    return data if isinstance(data, dict) else None
+    data = storage.load_json(path)
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} holds no receipt.")
+    return data
 
 
 def _receipts(planning_dir: Path, section: str) -> list[dict]:
     """The section's archived receipts and its current one, oldest first."""
     current = receipt_path(planning_dir, section)
     history = current.parent / "history" / section
-    paths = sorted(history.glob("*.json")) if _check_managed_path(planning_dir, history, directory=True) else []
+    # glob takes a folder it cannot list for an empty one.
+    paths = (sorted(path for path in history.iterdir() if path.match("*.json"))
+             if _check_managed_path(planning_dir, history, directory=True) else [])
     found = [data for path in [*paths, current] if (data := _load(planning_dir, path)) is not None]
     return sorted(found, key=lambda data: _moment(data.get("finished_at") or data.get("completed_at")) or EARLIEST)
 
@@ -108,7 +110,7 @@ def current_red(planning_dir: Path, section: str) -> list[str] | None:
     """The implement-verify options and `--` argv that rerun the section's current receipt when it is a red run."""
     try:
         data = _load(planning_dir, receipt_path(planning_dir, section))
-    except ValueError:  # Recording refuses the link; guidance falls back to placeholders.
+    except (OSError, ValueError):  # Recording refuses it; guidance falls back to placeholders.
         return None
     if data is None or red_problem(data) is not None:
         return None
@@ -136,7 +138,7 @@ def green_pairing(planning_dir: Path, section: str, target_dir: Path | None = No
         if check_fresh and receipt_error(green, planning_dir, target_directory(planning_dir, target_dir),
                                          section) is not None:
             return "stale"
-    except ValueError:  # Recording refuses the link with its own reason.
+    except (OSError, ValueError):  # Recording refuses it with its own reason.
         return None
     return "unchanged" if _on_tree(pairing, tree) else "paired"
 

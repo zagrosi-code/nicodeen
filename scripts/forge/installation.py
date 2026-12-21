@@ -39,6 +39,7 @@ def release_check(args: argparse.Namespace) -> int:
 
 def _release_check(args: argparse.Namespace, config_path: Path) -> int:
     plugin_root = _storage.resolve_path(args.plugin_root)
+    _storage.looked_up(plugin_root / "scripts")
     if args.run_tests and not (plugin_root / SUITE_INPUT).is_file():
         return _output.print_json({
             "success": False, "plugin_root": str(plugin_root), "error_code": "run-tests-needs-source-checkout",
@@ -130,12 +131,10 @@ def _release_check(args: argparse.Namespace, config_path: Path) -> int:
 
 
 def codex_home_for_config(config_path: Path, explicit_config: bool) -> Path:
-    if explicit_config:
-        return config_path.expanduser().resolve().parent
     codex_home = os.environ.get("CODEX_HOME")
-    if codex_home:
-        return Path(codex_home).expanduser()
-    return config_path.expanduser().resolve().parent
+    if codex_home and not explicit_config:
+        return _storage.expand_home(codex_home)
+    return _storage.resolve_path(config_path).parent
 
 
 def package_manifest(plugin_root: Path) -> dict[str, Any]:

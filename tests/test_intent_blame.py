@@ -14,6 +14,7 @@ import pytest
 from forge_test_helpers import ROOT, declare_test_command, seed_red
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
+from test_project_commands import BOUND_BY_PERMISSIONS, unreadable
 
 BASE = "import os\n\n\ndef main():\n    return os.getcwd()\n"
 PARSE = (
@@ -686,6 +687,19 @@ def test_why_resolves_through_squash_merge(forge, history, capsys):
     assert evidence["review_status"] == "pass"
     assert evidence["rulings"] == ["Whole-change rulings: test-model: No findings."]
     assert [(test["file"], test["status"]) for test in answer["tests"]] == [("tests/test_app.py", "present")]
+
+
+@BOUND_BY_PERMISSIONS
+def test_why_answers_beside_receipts_it_cannot_look_up(forge, history, capsys):
+    repo, planning, base = history
+    record(forge, planning, repo, base)
+    receipt = planning / "implementation/verification/section-01-parse.json"
+    receipt.parent.mkdir(exist_ok=True)
+    with unreadable(receipt.parent):
+        payload = why(forge, capsys, repo, "REQ-001", planning)
+    [answer] = payload["sections"]
+    assert answer["evidence"]["receipt"]["outcome"] == "passed" and "path" not in answer["evidence"]["receipt"], answer
+    assert payload["warnings"] == [f"Cannot read {receipt}: [Errno 13] Permission denied: '{receipt}'"]
 
 
 def test_why_resolves_through_rebase(forge, history, capsys):

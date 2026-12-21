@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from test_compact_plan import SECTION, forge as forge, invoke, make_plan
+from test_project_commands import link_to_itself
 
 
 CONTRACT = """## Contract
@@ -77,7 +78,7 @@ def test_packet_rejects_invalid_source_mapping_without_writing(forge, tmp_path, 
     assert not (planning / ".forge/packets").exists()
 
 
-@pytest.mark.parametrize("mutation", ["missing-source", "wrong-source", "invalid-line", "hidden-source", "uncovered-source", "uncovered-code-span-line", "hidden-contract", "fenced-contract", "duplicate-id", "missing-expected", "unfinished", "explicit-id", "missing-owned", "blocked-review"])
+@pytest.mark.parametrize("mutation", ["missing-source", "wrong-source", "looping-source", "invalid-line", "hidden-source", "uncovered-source", "uncovered-code-span-line", "hidden-contract", "fenced-contract", "duplicate-id", "missing-expected", "unfinished", "explicit-id", "missing-owned", "blocked-review"])
 def test_invalid_mapping_cannot_admit(forge, tmp_path, capsys, mutation):
     planning = contract_plan(tmp_path / "plan")
     section = planning / "sections" / f"{SECTION}.md"
@@ -87,6 +88,9 @@ def test_invalid_mapping_cannot_admit(forge, tmp_path, capsys, mutation):
         text = text.replace("Source: spec.md#L1\n", "")
     elif mutation == "wrong-source":
         (planning / "other.md").write_text(source.read_text())
+        text = text.replace("Source: spec.md", "Source: other.md")
+    elif mutation == "looping-source":
+        link_to_itself(planning / "other.md")
         text = text.replace("Source: spec.md", "Source: other.md")
     elif mutation == "invalid-line":
         text = text.replace("#L1", "#L2-L999")
@@ -115,7 +119,7 @@ def test_invalid_mapping_cannot_admit(forge, tmp_path, capsys, mutation):
     section.write_text(text)
     for gate in ("lint-plan-artifacts", "traceability"):
         code, payload = invoke(forge, capsys, gate, "--planning-dir", str(planning), "--strict")
-        assert code == 1, (mutation, gate, payload)
+        assert code == 1 and "error" not in payload, (mutation, gate, payload)
 
 
 def test_brief_line_starting_with_a_code_span_is_content(forge, tmp_path, capsys):

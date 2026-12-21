@@ -323,11 +323,11 @@ def _final_passed(unit_dir: Path, mode: str) -> bool:
 
 def read_unit(unit_dir: Path) -> Unit:
     """A unit's state and its sections' entries; it reads records and hashes only the paths they recorded."""
-    if not (unit_dir / "spec.md").is_file():
-        return Unit("missing", {}, {})
-    if mode := state_first.record_mode(unit_dir):  # Direct and state-first evidence covers the tree, not each requirement.
-        return Unit("untracked", {}, {}, finished=_final_passed(unit_dir, mode))
     try:
+        if not storage.looked_up(unit_dir / "spec.md").is_file():
+            return Unit("missing", {}, {})
+        if mode := state_first.record_mode(unit_dir):  # Its evidence covers the tree, not each requirement.
+            return Unit("untracked", {}, {}, finished=_final_passed(unit_dir, mode))
         return _planned_unit(unit_dir)
     except (OSError, ValueError) as exc:
         return Unit("unreadable", {}, {}, str(exc))

@@ -42,8 +42,7 @@ class FlightScoreInputs:
         directories = {planning_dir, *(planning_dir / name for name in ("sections", "reviews", "implementation"))}
         source = _artifacts.planning_config(planning_dir).get("initial_file")
         if isinstance(source, str) and source.strip():
-            candidate = Path(source).expanduser()
-            directories.add((candidate if candidate.is_absolute() else planning_dir / candidate).parent)
+            directories.add((planning_dir / _storage.expand_home(source)).parent)
         self.signatures = {path: self.signature(path) for path in directories}
         self.signatures.update((path, item[0]) for path, item in texts.items())
 

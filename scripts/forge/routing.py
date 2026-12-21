@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import uuid
 from pathlib import Path
@@ -156,9 +157,9 @@ def _preflight(args: argparse.Namespace, route: dict) -> None:
     from . import provider_http, provider_ollama, providers
 
     if args.output:
-        destination = Path(args.output).resolve()
+        destination = storage.resolve_path(Path(args.output).absolute())
         for source in (args.input, args.adapter, args.policy, args.retry_of):
-            if source and destination == Path(source).resolve():
+            if source and destination == Path(os.path.realpath(source)):
                 raise ValueError("Route output must differ from every input and prior attempt.")
         if destination.exists() and not destination.is_file():
             raise ValueError("Route output must be a file.")

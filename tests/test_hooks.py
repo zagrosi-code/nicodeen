@@ -12,11 +12,16 @@ from pathlib import Path
 
 import pytest
 
-from forge_test_helpers import MANUAL_WAIVER
-from test_compact_plan import SECTION, make_plan
+from forge_test_helpers import MANUAL_WAIVER, run_cmd, run_raw
+from test_compact_plan import SECTION, invoke, make_plan
+from test_compatibility_workflows import record
+from test_contract_amendments import started
+from test_project_commands import BOUND_BY_PERMISSIONS, UNKNOWN_HOME, link_to_itself, unreadable
 from test_workflow_admission import two_sections
 
 ROOT = Path(__file__).resolve().parents[1]
+TOO_DEEP = "[" * 100_000  # Up to Python 3.13, parsing it raises RecursionError.
+NAMED_PIPES = pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes, which POSIX has")
 
 
 @pytest.fixture
@@ -202,10 +207,11 @@ def test_unproven_sections_wait_for_the_users_ruling(forge, project, capsys, mon
     reason = block_section(forge, capsys, planning)
     # A stale integration receipt waits too: the run cannot finish before the user rules.
     (planning / "implementation/verification").mkdir()
-    (planning / "implementation/verification/integration.json").write_text("{}", encoding="utf-8")
     stop = {"hook_event_name": "Stop", "stop_hook_active": False}
     note = f"nicodeen: unproven sections wait for the user's ruling: {SECTION} (blocked)."
-    assert run_hook(forge, capsys, monkeypatch, "stop", stop, planning)[:2] == (0, {"systemMessage": note})
+    for receipt in ("{}", TOO_DEEP):
+        (planning / "implementation/verification/integration.json").write_text(receipt, encoding="utf-8")
+        assert run_hook(forge, capsys, monkeypatch, "stop", stop, planning)[:2] == (0, {"systemMessage": note})
     code, answer, _ = run_hook(forge, capsys, monkeypatch, "scope", {"hook_event_name": "UserPromptSubmit"}, planning)
     line = answer["hookSpecificOutput"]["additionalContext"]
     assert line.startswith(f"nicodeen scope: {SECTION} owns ") and line.endswith(", blocked and unproven until the user rules.")
@@ -226,6 +232,41 @@ def test_hooks_stay_silent_without_a_run_and_never_exit_two(forge, tmp_path, cap
     assert (code, out) == (1, "") and err.startswith("nicodeen scope hook:")
     code, out, _ = cli(forge, capsys, "resume", "--planning-dir", str(tmp_path))
     assert code == 1 and json.loads(out)["error_code"] == "no-forge-run"
+
+
+@BOUND_BY_PERMISSIONS
+def test_hooks_name_the_records_they_cannot_read(forge, project, capsys, monkeypatch):
+    """A context hook reports the error, which the host moves past; the Stop gate blocks with it."""
+    root, planning = project
+    unchecked = f"nicodeen cannot check whether run {planning} is finished: "
+    assert cli(forge, capsys, "hooks", "install", "--host", "claude", "--target-dir", str(root), "--planning-dir", str(planning))[0] == 0
+    (planning / ".zagrosi-project").mkdir()
+    events = {"scope": {"hook_event_name": "UserPromptSubmit"}, "stop": {"hook_event_name": "Stop"},
+              "compact": {"hook_event_name": "SessionStart", "source": "compact"}}
+    for path, readers in (("sections/index.md", events), ("implementation/zagrosi_implement_state.json", events),
+                          (".zagrosi-project/session.json", ("scope", "compact"))):
+        cause = f"[Errno 13] Permission denied: '{planning / path}'"
+        with unreadable((planning / path).parent):
+            for hook in readers:
+                assert run_hook(forge, capsys, monkeypatch, hook, events[hook], planning) == (
+                    (0, {"decision": "block", "reason": unchecked + cause}, "") if hook == "stop" else
+                    (1, None, f"nicodeen {hook} hook: {cause}\n"))
+    progress = planning / "implementation/nicodeen-progress.json"
+    progress.write_text(json.dumps({"events": []}), encoding="utf-8")
+    with unreadable(progress):
+        code, brief, err = run_hook(forge, capsys, monkeypatch, "compact", events["compact"], planning)
+    assert (code, err) == (0, ""), err
+    assert (f"- Next action: restore an unreadable record. Cannot read {progress}: Permission denied.\n"
+            in brief["hookSpecificOutput"]["additionalContext"]), brief
+    with unreadable(planning):
+        answers = {hook: run_hook(forge, capsys, monkeypatch, hook, events[hook], planning) for hook in events}
+    refusal = f"Cannot read {planning}: Permission denied."
+    assert answers.pop("stop") == (0, {"decision": "block", "reason": unchecked + refusal}, "")
+    assert all(code == 1 and answer["error"] == refusal for code, answer, _ in answers.values()), answers
+    for path, named in ((planning / "sections", "sections/index.md"), (planning, "sections")):
+        with unreadable(path):
+            code, out, _ = cli(forge, capsys, "hooks", "self-test", "--host", "claude", "--target-dir", str(root))
+        assert code == 1 and json.loads(out)["error"] == f"[Errno 13] Permission denied: '{planning / named}'"
 
 
 def test_open_rulings_name_findings_pending_gates_and_debug_cases(forge):
@@ -260,6 +301,16 @@ def test_stop_gate_blocks_unrecorded_work_once_with_the_postflight_command(forge
     assert f"unrecorded sections: {SECTION}; stale receipts: integration" in answer["reason"]
     assert answer["reason"].endswith(forge.output.shell_command(postflight))
     assert run_hook(forge, capsys, monkeypatch, "stop", {**stop, "stop_hook_active": True}, planning)[:2] == (0, None)
+
+
+def test_stop_gate_counts_a_receipt_alone_as_work(forge, project, capsys, monkeypatch):
+    _, planning = project
+    name = f"{SECTION}.JSON" if os.name == "nt" else f"{SECTION}.json"  # Windows ignores letter case in file names.
+    (planning / "implementation/verification").mkdir()
+    (planning / "implementation/verification" / name).write_text("{}", encoding="utf-8")
+    code, answer, _ = run_hook(forge, capsys, monkeypatch, "stop", {"hook_event_name": "Stop"}, planning)
+    assert code == 0 and answer is not None and answer["decision"] == "block"
+    assert f"unrecorded sections: {SECTION}; stale receipts: {SECTION}" in answer["reason"]
 
 
 def test_stop_gate_blocks_a_completion_status_no_longer_counts(forge, project, capsys, monkeypatch):
@@ -310,6 +361,237 @@ def test_stop_gate_waits_for_whole_change_rulings_on_deferred_reviews(forge, tmp
                        f"Whole-change rulings: claude-opus-5-5: Reviewed: {SECTION}, {second}. No findings.")
     assert code == 0, out
     assert run_hook(forge, capsys, monkeypatch, "stop", stop, planning)[:2] == (0, None)
+
+
+def cut_short(path: Path) -> None:
+    path.write_text("{", encoding="utf-8")
+
+
+def nest_too_deep(path: Path) -> None:
+    path.write_text(TOO_DEEP, encoding="utf-8")
+
+
+def lead_nowhere(path: Path) -> None:
+    link_to_itself(path)  # Skips the test where the system makes no links.
+    path.unlink()
+    path.symlink_to("missing")
+
+
+def cut_off_the_manifest(path: Path) -> None:
+    path.write_text("# Sections\n\n<!-- SECTION_MANIFEST\n", encoding="utf-8")
+
+
+def leave_missing(path: Path) -> None:
+    assert not path.exists()
+
+
+def save_as_utf_16(path: Path) -> None:
+    path.write_text("# Sections", encoding="utf-16")  # As `>` does in Windows PowerShell 5.1.
+
+
+def loop_the_only_state(path: Path) -> None:
+    path.with_name("zagrosi_implement_state.json").unlink()
+    link_to_itself(path)
+
+
+@pytest.mark.parametrize("name, damage, cause", [
+    (".", lead_nowhere, ""),  # As to a volume not mounted now.
+    ("sections", link_to_itself, "sections"),
+    ("sections/index.md", link_to_itself, "index.md"),
+    ("sections/index.md", save_as_utf_16, "codec can't decode"),
+    ("sections/index.md", cut_off_the_manifest, "Missing SECTION_MANIFEST block"),
+    ("sections/index.md", leave_missing, "index.md"),
+    ("implementation", link_to_itself, "implementation"),
+    ("implementation", lead_nowhere, "implementation"),
+    ("implementation", Path.touch, "implementation"),
+    ("implementation/zagrosi_implement_state.json", Path.mkdir, "zagrosi_implement_state.json"),
+    ("implementation/zagrosi_implement_state.json", lead_nowhere, "Not a regular file"),
+    ("implementation/deep_implement_state.json", loop_the_only_state, "deep_implement_state.json"),
+    ("implementation/zagrosi_implement_config.json", link_to_itself, "zagrosi_implement_config.json"),
+    ("implementation/zagrosi_implement_config.json", cut_short, "line 1 column 2"),
+    ("implementation/nicodeen-progress.json", link_to_itself, "nicodeen-progress.json"),
+    ("implementation/nicodeen-progress.json", cut_short, "line 1 column 2"),
+    ("implementation/nicodeen-progress.json", nest_too_deep, ""),
+    ("implementation/nicodeen-progress.json", Path.mkdir, "nicodeen-progress.json"),
+    ("implementation/verification", Path.touch, "verification"),
+    *(pytest.param(name, getattr(os, "mkfifo", None), "Not a regular file", marks=NAMED_PIPES) for name in (
+        "codex-plan.md", "sections/index.md", f"sections/{SECTION}.md", "implementation/zagrosi_implement_config.json",
+        "implementation/zagrosi_implement_state.json", "implementation/nicodeen-progress.json",
+        "implementation/verification/integration.json")),
+    ("implementation/verification", link_to_itself, "verification"),
+    ("implementation/verification", lead_nowhere, "verification"),
+    ("implementation/verification/integration.json", link_to_itself, "integration.json"),
+    (f"implementation/verification/{SECTION}.json", cut_short, "line 1 column 2"),
+])
+def test_stop_gate_blocks_when_it_cannot_read_a_record(forge, project, capsys, monkeypatch, name, damage, cause):
+    _, planning = project
+    assert cli(forge, capsys, "implement-progress", "--planning-dir", str(planning), "--section", SECTION,
+               "--stage", "green", "--command", "pytest", "--result", "1 passed")[0] == 0
+    damaged = planning / name
+    damaged.parent.mkdir(exist_ok=True)
+    if damaged.exists():
+        damaged.rename(damaged.with_name("moved"))
+    damage(damaged)
+    code, answer, _ = run_hook(forge, capsys, monkeypatch, "stop", {"hook_event_name": "Stop"}, planning)
+    assert code == 0 and answer is not None and answer["decision"] == "block"
+    assert "cannot check whether run" in answer["reason"] and cause in answer["reason"]
+    assert str(damaged) in answer["reason"].replace("\\\\", "\\")  # Python doubles backslashes in some errors.
+
+
+@pytest.mark.parametrize("name, record", [
+    ("status.json", {"version": 1, "mode": "state-first"}),
+    ("status.json", {"version": 1, "mode": "direct"}),
+    ("zagrosi_implement_config.json", {}),  # A detached root.
+])
+def test_stop_gate_stays_silent_on_a_run_it_does_not_check(forge, tmp_path, capsys, monkeypatch, name, record):
+    (tmp_path / name).write_text(json.dumps(record), encoding="utf-8")
+    link_to_itself(tmp_path / "implementation")
+    code, answer, err = run_hook(forge, capsys, monkeypatch, "stop", {"hook_event_name": "Stop"}, tmp_path)
+    assert (code, answer) == (0, None), err
+
+
+def test_stop_gate_counts_work_saved_without_a_state(forge, project, capsys, monkeypatch):
+    """`implement-progress` needs no `implement-setup` before it, and a state file can be lost."""
+    _, planning = project
+    (planning / "implementation/zagrosi_implement_state.json").unlink()
+    stop = {"hook_event_name": "Stop"}
+    assert run_hook(forge, capsys, monkeypatch, "stop", stop, planning)[:2] == (0, None)
+    assert cli(forge, capsys, "implement-progress", "--planning-dir", str(planning), "--section", SECTION,
+               "--stage", "green", "--command", "pytest", "--result", "1 passed")[0] == 0
+    code, answer, _ = run_hook(forge, capsys, monkeypatch, "stop", stop, planning)
+    assert code == 0 and answer is not None and f"unrecorded sections: {SECTION})" in answer["reason"], answer
+    (planning / "sections/index.md").unlink()
+    code, answer, _ = run_hook(forge, capsys, monkeypatch, "stop", stop, planning)
+    assert code == 0 and answer is not None and "lists no sections" in answer["reason"], answer
+    (planning / "implementation/nicodeen-progress.json").unlink()  # Such as a debug case without a plan.
+    assert run_hook(forge, capsys, monkeypatch, "stop", stop, planning)[:2] == (0, None)
+
+
+@pytest.mark.parametrize("folder", ["sections", "implementation"])
+def test_stop_gate_reads_the_plan_status_reads_for_its_folder(forge, project, capsys, monkeypatch, folder):
+    """As the context hooks installed beside it do."""
+    root, planning = project
+    cli(forge, capsys, "implement-progress", "--planning-dir", str(planning), "--section", SECTION, "--stage", "started")
+    assert install(forge, capsys, root, planning / folder, "claude", "--stop-gate")[0] == 0
+    code, answer, _ = run_hook(forge, capsys, monkeypatch, "stop", {"hook_event_name": "Stop"}, planning / folder)
+    assert code == 0 and answer is not None and f"run {planning} is not finished" in answer["reason"], answer
+    (planning / folder).rename(planning / "moved")  # The saved records still show the work; without them nothing does.
+    code, answer, _ = run_hook(forge, capsys, monkeypatch, "stop", {"hook_event_name": "Stop"}, planning / folder)
+    assert code == 0 and ("lists no sections" in answer["reason"] if folder == "sections" else answer is None), answer
+
+
+@pytest.mark.parametrize("set_up", [True, False])  # `implement-progress` needs no `implement-setup` before it.
+def test_stop_gate_knows_a_plans_own_folder_without_its_index(forge, project, capsys, monkeypatch, set_up):
+    """A detached root may bear that folder's name too, but its settings name the root."""
+    _, planning = project
+    records, index, stop = planning / "implementation", planning / "sections/index.md", {"hook_event_name": "Stop"}
+    cli(forge, capsys, "implement-progress", "--planning-dir", str(planning), "--section", SECTION, "--stage", "started")
+    if not set_up:
+        (records / "zagrosi_implement_config.json").unlink()
+        (records / "zagrosi_implement_state.json").unlink()
+    index.unlink()
+    code, answer, _ = run_hook(forge, capsys, monkeypatch, "stop", stop, records)
+    assert code == 0 and answer is not None and "lists no sections" in answer["reason"], answer
+    (records / "zagrosi_implement_config.json").write_text(json.dumps({"implementation_root": str(records)}))
+    assert run_hook(forge, capsys, monkeypatch, "stop", stop, records)[:2] == (0, None)
+    link_to_itself(index)
+    code, answer, _ = run_hook(forge, capsys, monkeypatch, "stop", stop, records)
+    assert code == 0 and answer is not None and str(index) in answer["reason"], answer
+
+
+@BOUND_BY_PERMISSIONS
+def test_stop_gate_blocks_for_a_plans_own_folder_beside_closed_sections(forge, project, capsys, monkeypatch):
+    _, planning = project
+    with unreadable(planning / "sections"):
+        code, answer, _ = run_hook(forge, capsys, monkeypatch, "stop", {"hook_event_name": "Stop"},
+                                   planning / "implementation")
+    assert code == 0 and answer is not None and "Permission denied" in answer["reason"], answer
+
+
+def test_hooks_read_the_run_their_path_leads_to(forge, project, capsys, monkeypatch, tmp_path):
+    """`link/..` is the folder above what the link leads to, not the one that holds it; `file/..` is none."""
+    root, planning = project
+    cli(forge, capsys, "implement-progress", "--planning-dir", str(planning), "--section", SECTION, "--stage", "started")
+    stop, below_a_file = {"hook_event_name": "Stop"}, f"{root}/README.md/../.planning"
+    (root / "README.md").touch()
+    if os.name != "nt":  # Windows takes `..` out of a path by its text.
+        code, answer, _ = run_hook(forge, capsys, monkeypatch, "stop", stop, below_a_file)
+        assert code == 0 and answer is not None and "Not a directory" in answer["reason"], answer
+        for args in ("resume",), ("hooks", "install", "--host", "claude", "--target-dir", str(root)):
+            code, out, _ = cli(forge, capsys, *args, "--planning-dir", below_a_file)
+            assert code == 1 and "Not a directory" in json.loads(out)["error"], out
+    (tmp_path / "elsewhere/deep").mkdir(parents=True)
+    run = planning if os.name == "nt" else planning.rename(tmp_path / "elsewhere/.planning")
+    link_to_itself(root / "link")  # Skips the test where the system makes no links.
+    (root / "link").unlink()
+    (root / "link").symlink_to(tmp_path / "elsewhere/deep", target_is_directory=True)
+    code, answer, _ = run_hook(forge, capsys, monkeypatch, "stop", stop, f"{root}/link/../.planning")
+    assert code == 0 and answer is not None and f"run {run} is not finished" in answer["reason"], answer
+    assert install(forge, capsys, root, f"{root}/link/../.planning", "claude")[0] == 0
+    assert str(run) in (root / ".claude/settings.json").read_text(encoding="utf-8").replace("\\\\", "\\")
+
+
+@BOUND_BY_PERMISSIONS
+def test_stop_gate_blocks_when_its_receipts_are_closed(forge, project, capsys, monkeypatch):
+    _, planning = project
+    receipts = planning / "implementation/verification"
+    receipts.mkdir()
+    with unreadable(receipts):
+        code, answer, _ = run_hook(forge, capsys, monkeypatch, "stop", {"hook_event_name": "Stop"}, planning)
+    assert code == 0 and answer is not None and answer["decision"] == "block"
+    assert f"Permission denied: '{receipts}'" in answer["reason"]
+
+
+def test_stop_gate_says_why_it_cannot_read_the_integration_receipt(forge, project, capsys, monkeypatch):
+    _, planning = project
+    (planning / "implementation/verification").mkdir()
+    cut_short(planning / "implementation/verification/integration.json")
+    code, answer, _ = run_hook(forge, capsys, monkeypatch, "stop", {"hook_event_name": "Stop"}, planning)
+    assert code == 0 and answer is not None and answer["decision"] == "block"
+    receipt = planning / "implementation/verification/integration.json"
+    assert f"stale receipts: integration ({receipt} is not valid JSON (Expecting property" in answer["reason"], answer
+
+
+@UNKNOWN_HOME
+def test_stop_gate_blocks_when_its_run_is_in_an_unknown_home(forge, capsys, monkeypatch):
+    run = "~no-such-user/plan"
+    assert run_hook(forge, capsys, monkeypatch, "stop", {"hook_event_name": "Stop"}, run) == (0, {
+        "decision": "block", "reason": f"nicodeen cannot check whether run {run} is finished: "
+                                       f"No home folder is known for {run}."}, "")
+
+
+@UNKNOWN_HOME
+def test_stop_gate_blocks_when_the_saved_brief_is_in_an_unknown_home(forge, tmp_path, capsys, monkeypatch):
+    planning, target = started(forge, capsys, tmp_path)
+    assert record(forge, capsys, planning, target)[0] == 0
+    brief = "~no-such-user/spec.md"
+    (planning / "zagrosi_plan_config.json").write_text(json.dumps({"initial_file": brief}), encoding="utf-8")
+    code, answer, _ = run_hook(forge, capsys, monkeypatch, "stop", {"hook_event_name": "Stop"}, planning)
+    assert code == 0 and answer is not None and answer["decision"] == "block"
+    assert invoke(forge, capsys, "status", "--path", str(planning))[0] == 0
+    code, payload = record(forge, capsys, planning, target)
+    assert code == 1 and payload["error"] == f"No home folder is known for {brief}.", payload
+
+
+@pytest.mark.parametrize("looping", ["target", "target/src"])
+def test_a_finished_run_is_still_read_when_its_code_becomes_a_loop(forge, tmp_path, capsys, monkeypatch, looping):
+    """Nothing can look up the code any more, so its evidence is stale; a traceback would let the stop gate pass."""
+    planning, target = started(forge, capsys, tmp_path)
+    stop, plan = {"hook_event_name": "Stop"}, ("--planning-dir", str(planning))
+    assert record(forge, capsys, planning, target)[0] == 0
+    assert invoke(forge, capsys, "implement-verify", *plan, "--source", "attestation", "--outcome", "passed",
+                  "--evidence", "Suite passed")[0] == 0
+    link_to_itself(planning / "codex-evidence.md")  # A document the plan does without.
+    assert run_hook(forge, capsys, monkeypatch, "stop", stop, planning)[:2] == (0, None)
+    shutil.rmtree(tmp_path / looping)
+    link_to_itself(tmp_path / looping)
+    code, answer, _ = run_hook(forge, capsys, monkeypatch, "stop", stop, planning)
+    assert code == 0 and answer["decision"] == "block" and "is not finished" in answer["reason"], answer
+    assert invoke(forge, capsys, "status", "--path", str(planning))[0] == 0
+    assert invoke(forge, capsys, "resume", *plan)[0] == 0
+    for command in ("postflight", "--phase", "implement", *plan), ("implement-verify", *plan, "--", sys.executable, "-V"):
+        code, payload = invoke(forge, capsys, *command)
+        assert code == 1 and payload["success"] is False, payload
 
 
 def install(forge, capsys, root, planning, host, *extra):
@@ -522,6 +804,42 @@ def test_install_and_self_test_refuse_a_folder_that_holds_no_forge_run(forge, pr
     code, out, _ = cli(forge, capsys, "hooks", "self-test", "--host", "claude", "--target-dir", str(root))
     payload = json.loads(out)
     assert code == 1 and payload["error_code"] == "no-forge-run" and "hooks install" in payload["next_action"]
+
+
+def test_install_and_self_test_say_why_a_run_has_no_brief(tmp_path):
+    """Both folders hold a run, so neither refusal may say that there is none."""
+    root, plan, detached = tmp_path / "repo", make_plan(tmp_path / "plan"), tmp_path / "detached"
+    root.mkdir()
+    detached.mkdir()
+    (detached / "zagrosi_implement_config.json").write_text("{}", encoding="utf-8")
+    project = ("--host", "claude", "--target-dir", str(root))
+
+    def refusal(*args):
+        result = run_raw("hooks", *args, *project)
+        payload = json.loads(result.stdout)
+        assert result.returncode == 1 and payload.pop("success") is False and payload.pop("error_code") == "no-resume-brief"
+        return payload
+
+    silent = "so the context hooks would stay silent."
+    assert refusal("install", "--planning-dir", str(detached)) == {
+        "error": f"The run at {detached} is detached, {silent}", "next_action": "read the run with status instead"}
+    no_progress = f"The plan at {plan} has no saved progress yet, {silent}"
+    assert refusal("install", "--planning-dir", str(plan)) == {
+        "error": no_progress, "next_action": "run plan-setup or implement-setup for the plan, then install again"}
+    run_cmd("plan-setup", "--file", str(plan / "spec.md"))
+    run_cmd("hooks", "install", "--planning-dir", str(plan), *project)
+    (plan / "zagrosi_plan_config.json").unlink()
+    assert refusal("self-test") == {
+        "error": no_progress, "next_action": "run plan-setup or implement-setup for the plan, then hooks self-test again"}
+
+
+def test_pretty_refusals_name_no_planning_dir_they_lack(tmp_path):
+    result = run_raw("--pretty", "hooks", "install", "--host", "claude", "--target-dir", str(tmp_path),
+                     "--planning-dir", str(tmp_path / "missing"))
+    assert result.returncode == 1 and "Error: No nicodeen run at" in result.stdout
+    assert "Planning dir" not in result.stdout
+    result = run_raw("--pretty", "status", "--path", str(tmp_path))
+    assert result.returncode == 1 and f"Planning dir: {tmp_path}\n" in result.stdout, result.stdout
 
 
 @pytest.mark.parametrize("host", ["claude", "codex"])

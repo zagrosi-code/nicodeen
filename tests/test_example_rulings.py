@@ -8,6 +8,7 @@ from forge_test_helpers import ROOT, seed_red
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 from test_example_rounds import DECISION_HEADER, FULL, ambiguity, pool, reseal
+from test_project_commands import loop
 from test_verification_receipts import invoke, record_args, verify_args
 
 TEST = {"check": "test_{slug}", "argv": [sys.executable, "-c", "import sys; print(sys.argv[1])", "{check}"]}
@@ -159,6 +160,7 @@ def tamper_answers(planning):
     ("invalid-examples-round", bind, tamper_answers),
     ("invalid-examples-round", bind,
      lambda planning: reseal(planning / "examples-round.json", lambda round_: round_["examples"][0].pop("outcomes"))),
+    ("invalid-examples-round", bind, lambda planning: loop(planning / "examples-round.json")),
 ])
 def test_missing_bindings_block_admission(workspace, capsys, finding, change, tamper):
     recorded = answered(workspace, capsys)

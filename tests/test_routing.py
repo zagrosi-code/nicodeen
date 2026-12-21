@@ -4,6 +4,7 @@ import sys
 
 import pytest
 from forge_test_helpers import load_zagrosi_module, run_cmd
+from test_project_commands import link_to_itself
 
 
 @pytest.fixture
@@ -60,6 +61,12 @@ def test_tier_preferences_respect_capability_floors(route, role, args, expected)
     result = route("--role", role, *args)
     assert result["selected_model"] == expected
     assert result["state"] == "selected"
+
+
+def test_an_input_that_loops_does_not_hide_why_a_route_is_blocked(route, tmp_path):
+    link_to_itself(tmp_path / "loop")
+    blocked = route("--role", "lookup", "--input", tmp_path / "loop", "--output", tmp_path / "route.json", ok=False)
+    assert "require a named provider" in blocked["error"]
 
 
 def test_policy_overrides_and_exact_cli_choice_take_priority(route, policy):

@@ -23,10 +23,11 @@ user asks.
   reads as another word, means no decision, and so does any other subcommand or helper. The
   hook never denies, and deny rules still apply. It runs only when the host would otherwise ask.
 - **Compaction brief.** After compaction, it adds the section, its stage, the next action,
-  owned files, open rulings (unproven sections included) and the `status` command, in at most
-  4,000 characters (about 1k tokens). `resume --planning-dir "{planning_dir}"` prints the same
-  brief. For a run without one, such as a plan folder that holds only Markdown or a detached root,
-  `resume` gives the `status` command that reads it, and for a file in a run, the folder to pass.
+  any warning from `status`, owned files, open rulings (unproven sections included) and the
+  `status` command, in at most 4,000 characters (about 1k tokens).
+  `resume --planning-dir "{planning_dir}"` prints the same brief. For a run without one, such as
+  a plan folder that holds only Markdown or a detached root, `resume` gives the `status` command
+  that reads it, and for a file in a run, the folder to pass.
   PostCompact hooks can't add context on either host, so the brief uses `SessionStart(compact)`.
 - **Scope line.** Each prompt gets `nicodeen scope: <section> owns <files> (run <planning_dir>).`
   A blocked or disputed section adds that it is unproven until the user rules. The line is
@@ -44,7 +45,7 @@ user asks.
 
 Only the Stop gate and the guard block. Without a run, the context hooks print nothing. On a read
 error, a context hook or a brief exits 1, which both hosts report and move past; no hook exits 2.
-The guard denies instead.
+Instead, the guard denies and the Stop gate blocks, also when a prepared team plan no longer validates.
 
 ## Install
 
@@ -73,13 +74,15 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" hooks self-test --host claude 
   Forge-era ones included, and counts them as `removed_entries`.
 - Install refuses user configuration (`~/.claude`, `$CLAUDE_CONFIG_DIR`, `~/.codex`,
   `$CODEX_HOME`), a symbolic link or junction anywhere on the settings path, a planning directory
-  without a run (`no-forge-run`), and files that aren't a JSON object of hook lists.
+  without a run (`no-forge-run`) or whose run has no brief (`no-resume-brief`), such as a plan
+  without saved progress or a detached root, and files that aren't a JSON object of hook lists.
 - These are project hooks, not plugin hooks. Plugin hooks would run in every session, and on
   Codex they would bar directory listing.
 - `hooks self-test` runs each installed entry with sample events and compares its output with
   the answer nicodeen computes from the same records. It refuses entries whose run is gone
-  (`no-forge-run`), and fails when an entry differs from a fresh install or a hook of a kind it
-  finds is missing: a core hook, or half of the rule briefs' pair. The guard installs alone.
+  (`no-forge-run`) or has no brief (`no-resume-brief`), and fails when an entry differs from a
+  fresh install or a hook of a kind it finds is missing: a core hook, or half of the rule briefs'
+  pair. The guard installs alone.
   `--pretty` before `hooks` lists each hook with its checks or problems, then what is missing
   and the next action.
 
