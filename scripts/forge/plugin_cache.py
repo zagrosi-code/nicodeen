@@ -53,11 +53,7 @@ def plugin_tree_inventory(root: Path, members: set[str] | None = None) -> tuple[
     if not root.is_dir():
         raise ValueError(f"Plugin tree must be a directory: {root}")
     allowed = package_paths(package_members(root) if members is None else members)
-
-    def fail(error: OSError) -> None:
-        raise error
-
-    for directory, dirs, names in os.walk(root, onerror=fail):
+    for directory, dirs, names in _storage.walk(root, strict=True):  # A copy must match its source.
         parent = Path(directory)
         for name in [*dirs, *names]:
             path = parent / name

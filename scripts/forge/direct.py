@@ -166,11 +166,11 @@ def _passed(value: Any) -> dict[str, Any] | None:
     return value if isinstance(value, dict) and value.get("outcome") == "passed" else None
 
 
-def _step(value: Any, digest: str) -> dict[str, Any] | None:
+def _step(value: Any, digest: str | None) -> dict[str, Any] | None:
     if not isinstance(value, dict):
         return None
     shown = {key: value[key] for key in ("command", "outcome", "result", "notes", "at") if key in value}
-    return {**shown, "fresh": value.get("tree") == digest}
+    return {**shown, "fresh": None if digest is None else value.get("tree") == digest}
 
 
 def _pending(record: dict[str, Any]) -> list[dict[str, Any]]:
@@ -192,7 +192,7 @@ def _proven(record: dict[str, Any], files: list[str]) -> bool:
     return not _pending(record) if record["reds"] else bool(baseline and green["command"] == baseline["command"])
 
 
-def _next(planning_dir: Path, record: dict[str, Any], current: dict[str, str]) -> tuple[str, list[str] | None]:
+def _next(planning_dir: Path, record: dict[str, Any], current: dict[str, str] | None) -> tuple[str, list[str] | None]:
     def direct(stage: str, *extra: str) -> list[str]:
         return command("direct", "--planning-dir", str(planning_dir), "--stage", stage, *extra)
 
@@ -204,7 +204,7 @@ def _next(planning_dir: Path, record: dict[str, Any], current: dict[str, str]) -
             return "make the change, then rerun the check as green", direct("green", "--", *source["command"])
         return ("capture a failing check as red, or a passing baseline before editing non-test files",
                 direct("red", "--", "<check>", "<argument>"))
-    if state_first.final_error(planning_dir, record, current) is not None:
+    if current is None or state_first.final_error(planning_dir, record, current) is not None:
         return "capture the full suite as integration", direct("integration", "--", "<full suite>", "<argument>")
     if not isinstance(record.get("review"), dict):
         return (f"review {DIFF} once in a fresh context, then record the rulings",
@@ -212,8 +212,8 @@ def _next(planning_dir: Path, record: dict[str, Any], current: dict[str, str]) -
     return "complete: integration passed on the current tree and the whole-change review is recorded", None
 
 
-def summary(planning_dir: Path, record: dict[str, Any], current: dict[str, str]) -> dict[str, Any]:
-    digest = mutable_inputs.digest(current)
+def summary(planning_dir: Path, record: dict[str, Any], current: dict[str, str] | None) -> dict[str, Any]:
+    digest = None if current is None else mutable_inputs.digest(current)
     action, argv = _next(planning_dir, record, current)
     steps = {name: _step(value, digest) for name, value in (
         ("red", record["reds"][-1] if record["reds"] else None), ("baseline", record.get("baseline")),
@@ -227,9 +227,10 @@ def summary(planning_dir: Path, record: dict[str, Any], current: dict[str, str])
 def status_payload(planning_dir: Path) -> dict[str, Any]:
     """Everything a resumed session needs, without writing; scope is as the last stage measured it."""
     record = load(planning_dir)
-    current = state_first.observe_tree(planning_dir, state_first.target_dir(planning_dir, record))
+    current, unread = state_first.readable_tree(planning_dir, state_first.target_dir(planning_dir, record))
     return {"success": True, **summary(planning_dir, record, current), "notes": state_first.latest_notes(planning_dir),
-            "changed_since_status": state_first.changed_files(planning_dir, current)}
+            "changed_since_status": state_first.changed_files(planning_dir, current),
+            **({"warnings": unread} if unread else {})}
 
 
 def redirect(planning_dir: Path) -> int:

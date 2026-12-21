@@ -110,15 +110,15 @@ def is_link(path: Path) -> bool:
 def _unsafe_links(folder: Path, root: Path) -> list[str]:
     """Links under `folder` that leave `root` or name folders, whose contents the walk does not enter."""
     found = []
-    for directory, folders, files in os.walk(folder):
+    for directory, folders, files in storage.walk(folder):
         for name in (*folders, *files):
             path = Path(directory, name)
             try:
                 if not is_link(path):
                     continue
-                resolved = path.resolve()
+                resolved = storage.resolve_path(path)
                 safe = resolved.is_relative_to(root) and not resolved.is_dir()
-            except (OSError, RuntimeError):  # A link loop.
+            except OSError:  # A link loop.
                 safe = False
             if not safe:
                 found.append(str(path))
@@ -207,8 +207,7 @@ def _failures(records: Records, planning: Path, section: str, events: list) -> l
 
     history = planning / "implementation" / "verification" / "history" / section
     failures = []
-    for path in filter(os.path.lexists, [*(sorted(history.glob("*.json")) if history.is_dir() else []),
-                                         receipt_path(planning, section)]):
+    for path in filter(os.path.lexists, [*storage.entries(history, "*.json"), receipt_path(planning, section)]):
         data = records.read(path)
         try:
             result = records.load(path, data)

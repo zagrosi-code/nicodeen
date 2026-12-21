@@ -387,7 +387,7 @@ def _read_checks(planning, names, observations):
             history = folder / "history" / stem
             paths = [current] if verification._check_managed_path(planning, current) else []
             if verification._check_managed_path(planning, history, directory=True):
-                paths.extend(sorted(history.glob("*.json")))
+                paths.extend(storage.entries(history, "*.json"))
             for path in paths:
                 if not verification._check_managed_path(planning, path):
                     continue
@@ -430,7 +430,7 @@ def _read_checks(planning, names, observations):
     # Status keeps only the latest check of each kind; measurements keep the earlier runs.
     measurements = folder / "measurements"
     if verification._check_managed_path(planning, measurements, directory=True):
-        for path in sorted(measurements.glob("*.json")):
+        for path in storage.entries(measurements, "*.json"):
             verification._check_managed_path(planning, path, single_link=True)
             row = storage.load_json(path)
             observations.check(row.get("section") or INTEGRATION, row)
@@ -487,7 +487,7 @@ def _sections(planning):
 
 def run(args):
     try:
-        planning = Path(args.planning_dir).resolve()
+        planning = storage.resolve_path(args.planning_dir)
         known = _sections(planning)
         if not known:
             raise ValueError("Select a planning directory with sections.")

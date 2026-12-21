@@ -180,7 +180,7 @@ def repository_commands(target_dir: Path, files: list[Path]) -> list[str]:
 
 
 def codebase_evidence(args: argparse.Namespace) -> int:
-    target_dir = _storage.resolve_path(args.target_dir)
+    target_dir = _storage.listed(_storage.resolve_path(args.target_dir))
     planning_dir = _storage.resolve_path(args.planning_dir) if args.planning_dir else target_dir
     all_files = evidence_files(target_dir)
     interesting = [

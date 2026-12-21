@@ -7,6 +7,7 @@ import sys
 
 from forge_test_helpers import declare_test_command
 from test_compact_plan import SECTION
+from test_project_commands import BOUND_BY_PERMISSIONS, unreadable
 from test_verification_receipts import invoke, verify_args, workspace
 
 
@@ -42,6 +43,19 @@ def test_repeated_actual_check_and_one_dual_scope_capture(workspace, capsys):
         assert row['check_seconds'] > 0
         assert row['review_rounds'] is None and row['input_tokens'] is None
     assert result['integration']['checks'] == 1
+
+
+@BOUND_BY_PERMISSIONS
+def test_archived_checks_it_cannot_list_are_named_not_left_out(workspace, capsys):
+    command = [sys.executable, '-c', 'print("ok")']
+    declare_test_command(workspace[1], *command)
+    for _ in range(2):  # The second run archives the first.
+        code, result = invoke(workspace, capsys, *verify_args(workspace, '--section', SECTION, '--', *command))
+        assert code == 0, result
+    history = workspace[1] / 'implementation/verification/history' / SECTION
+    with unreadable(history):
+        code, result = invoke(workspace, capsys, 'build-report', '--planning-dir', str(workspace[1]))
+    assert code == 1 and result['error'] == f"[Errno 13] Permission denied: '{history}'", result
 
 
 def test_legacy_checks_stay_unknown_and_cannot_count_as_zero(workspace, capsys):

@@ -102,6 +102,20 @@ def test_dangling_directory_link_becoming_resolvable_invalidates_receipt(workspa
     assert forge.verification.integration_report(planning, target)["success"]
 
 
+@pytest.mark.parametrize("git", [False, True], ids=["filesystem", "git"])
+def test_a_link_that_loops_binds_like_a_missing_target(workspace, capsys, git):
+    """Git lists a link as an entry, which the snapshot binds by its own text, never following it."""
+    forge, planning, target = workspace
+    link = target / "loop"
+    symlink(link, "loop", directory=False)
+    inventory(target, git)
+    verify(workspace, capsys)
+    assert forge.verification.integration_report(planning, target)["success"]
+    link.unlink()
+    symlink(link, "elsewhere", directory=False)
+    assert not forge.verification.integration_report(planning, target)["success"]
+
+
 @pytest.mark.parametrize("winerror", [None, 123], ids=["einval", "winerror-123"])
 def test_unresolvable_links_bind_like_missing_targets(workspace, monkeypatch, winerror):
     """Windows reports a link it cannot resolve with EINVAL or WinError 123, not FileNotFoundError."""

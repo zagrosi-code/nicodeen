@@ -71,6 +71,7 @@ def claude_metadata_findings(plugin_root: Path) -> list[_models.Finding]:
 
 def doctor(args: argparse.Namespace) -> int:
     plugin_root = _storage.resolve_path(args.plugin_root) if args.plugin_root else Path(str(CLI_PATH)).resolve().parents[1]
+    _storage.looked_up(plugin_root / "scripts")  # Files in a closed folder are not missing.
     findings: list[_models.Finding] = []
     expected = [
         plugin_root / ".codex-plugin" / "plugin.json",

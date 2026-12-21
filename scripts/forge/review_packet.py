@@ -673,7 +673,7 @@ def _in_repository(folder: Path, place: Path) -> bool:
 
 def _bundle(folder: Path, planning: Path, target: Path, data: dict) -> dict[str, str]:
     """Each present exhibit's copy in the bundle, once the folder is checked; missing or changed ones stay out."""
-    if any(_in_repository(folder.resolve(), place) for place in (target, planning)):
+    if any(_in_repository(storage.real_path(folder), place) for place in (target, planning)):
         raise EvidenceError("invalid-bundle", "Write the bundle outside the repository, its other checkouts and the "
                                               "folder or repository that holds the plan, where it is neither "
                                               "committed nor read by receipts.")

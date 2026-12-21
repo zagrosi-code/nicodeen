@@ -151,6 +151,8 @@ def inspect_project(target: Path, files: list[str] | None = None) -> dict:
     target = target.resolve()
     if not target.is_dir():
         raise ValueError("Pass a project directory to --target-dir.")
+    if files is None:
+        storage.listed(target)
 
     @cache
     def owner(folder: Path, marker: str) -> str:
@@ -162,7 +164,7 @@ def inspect_project(target: Path, files: list[str] | None = None) -> dict:
     for item in _sources(target) if files is None else files:
         path = Path(item)
         if files is not None and (path.anchor or ".." in path.parts
-                                  or not (target / path).resolve().is_relative_to(target)):
+                                  or not storage.resolve_path(target / path).is_relative_to(target)):
             raise ValueError("Use only target-relative source file paths within the project.")
         name = path.as_posix()
         if markdown.is_test_path(name) or mutable_inputs.in_tool_folder(name):

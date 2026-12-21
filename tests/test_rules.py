@@ -14,6 +14,7 @@ import pytest
 
 from forge_test_helpers import MANUAL_WAIVER, load_zagrosi_module
 from test_compact_plan import SECTION, make_plan
+from test_project_commands import BOUND_BY_PERMISSIONS, link_to_itself, unreadable
 
 TITLE = "Retry jobs must be idempotent"
 WHEN = ("applies_when: changing jobs/ or the retry queue\n"
@@ -764,17 +765,14 @@ def test_unclosed_links_in_a_status_never_stall_reading(forge, tmp_path):
 
 
 @pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs POSIX permissions and a non-root user")
-def test_unlistable_folders_are_skipped_with_a_warning(forge, tmp_path):
+@pytest.mark.parametrize("name, skipped", [("docs/adr", ["docs/adr"]), ("docs", ["docs/adr", "docs/decisions"])])
+def test_unlistable_folders_are_skipped_with_a_warning(forge, tmp_path, name, skipped):
     write(tmp_path, "docs/adr/0001-x.md", NYGARD)
     write(tmp_path, ".actual/rules/a.md", "### Rules\n- **R-1** MUST: Keep.\n")
-    folder = tmp_path / "docs/adr"
-    folder.chmod(0)
-    try:
+    with unreadable(tmp_path / name):
         rules, warnings = forge.rule_sources.load(tmp_path)
-    finally:
-        folder.chmod(0o755)
     assert [rule["id"] for rule in rules] == ["R-1"]
-    assert warnings == ["docs/adr is skipped: it cannot be read: Permission denied."]
+    assert warnings == [f"{folder} is skipped: it cannot be read: Permission denied." for folder in skipped]
 
 
 def test_reading_sources_changes_no_byte_or_time(forge, tmp_path):
@@ -1374,6 +1372,30 @@ def test_check_reads_verdicts_strictly_and_never_from_the_change(forge, capsys, 
         os.mkfifo(tmp_path / "pipe.json")
         code, payload = run(tmp_path / "pipe.json")
         assert code == 1 and payload["error_code"] == "rules-bad-verdicts", payload
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("planned", [False, True])
+def test_select_reads_no_other_folder_than_a_target_it_cannot_look_up(forge, capsys, tmp_path, planned):
+    plan = ("--planning-dir", str(make_plan(tmp_path / "plan")), "--stage", "plan") if planned else ()
+    (tmp_path / "closed/inner").mkdir(parents=True)
+    (tmp_path / "project").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "closed/inner")
+    target = tmp_path / "link/../project"
+    with unreadable(tmp_path / "closed"):
+        code, payload = select(forge, capsys, target, *plan)
+    assert code == 1 and payload == {"success": False, "error_code": "rules-bad-arguments",
+                                     "error": f"The target {target} is not a folder."}, payload
+
+
+def test_check_names_a_record_folder_that_loops(forge, capsys, tmp_path):
+    target, planning = labels_target(tmp_path / "plain", repository=False), make_plan(tmp_path / "plan")
+    write(target, ".nicodeen/lessons.md", RULES)
+    (planning / "implementation").mkdir()
+    link_to_itself(planning / "implementation/code_review")
+    code, payload = invoke(forge, capsys, "rules", "check", "--planning-dir", str(planning), "--target-dir", str(target),
+                           "--stage", "finish", "--verdicts", str(write(tmp_path, "v.json", json.dumps({"verdicts": []}))))
+    assert code == 1 and payload["error_code"] == "planning-unreadable" and "code_review" in payload["error"], payload
 
 
 def test_check_never_reads_verdicts_from_the_record_it_writes(forge, capsys, tmp_path):

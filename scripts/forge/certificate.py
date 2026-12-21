@@ -427,14 +427,16 @@ def _build(args) -> int:
                                                             "rebuild the statement.")
     destination = (storage.absolute_path_no_follow(args.output) if args.output else
                    target.parent / f"{target.name}-{path.name.removesuffix('.intoto.json')}{CERTIFICATE_SUFFIX}")
-    if destination.resolve().is_relative_to(target):  # There it would dirty the work tree or get committed.
-        return attestation._refuse("invalid-output", f"Write the certificate outside the checkout, not to "
-                                                     f"{destination}: inside, it would dirty the work tree or get "
-                                                     "committed, and the statement would no longer verify.")
-    if os.path.exists(destination) and os.path.samefile(destination, path):
-        return attestation._refuse("invalid-output", "The certificate would replace its statement: name another "
-                                                     "file with --output.")
     try:
+        # In the checkout it would dirty the work tree or get committed. The page replaces a link itself, so the folder
+        # that holds one counts, as does the place it leads to.
+        if any(storage.holds(target, storage.real_path(place)) for place in (destination, destination.parent)):
+            return attestation._refuse("invalid-output", f"Write the certificate outside the checkout, not to "
+                                                         f"{destination}: inside, it would dirty the work tree or get "
+                                                         "committed, and the statement would no longer verify.")
+        if storage.looked_up(destination).exists() and os.path.samefile(destination, path):
+            return attestation._refuse("invalid-output", "The certificate would replace its statement: name another "
+                                                         "file with --output.")
         storage.write_bytes(destination, page)
     except OSError as exc:
         return attestation._refuse("invalid-output", f"Cannot write {destination}: {exc}. Name a writable file with "

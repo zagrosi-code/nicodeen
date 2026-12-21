@@ -87,7 +87,7 @@ def _found(planning: Path, target: Path, section: str) -> _Found:
         raise Refusal("reanchor-refused", f"{section} no longer declares required compatibility checks, so nothing "
                       "binds a pair to re-anchor; restore a required declaration first.")
     path = compatibility.receipt_path(planning, section)
-    if not path.is_file():  # Activation was checked: only a recorded section gets here without its pair.
+    if not storage.has_record(path):  # Activation was checked: only a recorded section gets here without its pair.
         raise compatibility.OriginMissing(f"Compatibility origin is missing for {section}; restore the original "
                                           f"receipt at {path}.")
     raw = path.read_bytes()

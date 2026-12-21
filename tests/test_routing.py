@@ -4,6 +4,7 @@ import sys
 
 import pytest
 from forge_test_helpers import load_zagrosi_module, run_cmd
+from test_project_commands import link_to_itself
 
 
 @pytest.fixture
@@ -60,6 +61,12 @@ def test_tier_preferences_respect_capability_floors(route, role, args, expected)
     result = route("--role", role, *args)
     assert result["selected_model"] == expected
     assert result["state"] == "selected"
+
+
+def test_an_input_that_loops_does_not_hide_why_a_route_is_blocked(route, tmp_path):
+    link_to_itself(tmp_path / "loop")
+    blocked = route("--role", "lookup", "--input", tmp_path / "loop", "--output", tmp_path / "route.json", ok=False)
+    assert "require a named provider" in blocked["error"]
 
 
 def test_policy_overrides_and_exact_cli_choice_take_priority(route, policy):
@@ -156,6 +163,18 @@ def test_real_packet_route_records_report_and_matching_evidence(tmp_path, policy
     assert result["observed_models"] == ["exact"] and result["input_tokens"] == 24
     assert result["output_tokens"] == 8 and result["seconds"] >= 0
     assert result["cost_source"] == "reported" and result["cost_usd"] == 0
+
+
+def test_a_route_never_writes_over_an_input_spelled_in_another_letter_case(route, runtime, monkeypatch, tmp_path):
+    packet = tmp_path / "packet.txt"
+    packet.write_text("Inspect this")
+    respelled = packet.with_name(packet.name.upper())
+    if not respelled.exists():
+        pytest.skip("Letter case tells files apart here.")
+    monkeypatch.setattr(runtime.providers, "execute", lambda *_, **__: pytest.fail("The packet was sent."))
+    refused = route("--role", "whole-review", "--provider", "claude", "--model", "exact", "--allow-provider", "claude",
+                    "--input", packet, "--output", respelled, ok=False)
+    assert "must differ from every input" in refused["error"] and packet.read_text() == "Inspect this", refused
 
 
 def test_provider_mismatch_stops_without_fallback(route, runtime, monkeypatch, tmp_path):

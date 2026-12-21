@@ -19,7 +19,7 @@ def check_section_progress(planning_dir: Path) -> dict[str, Any]:
 def _check_section_progress(planning_dir: Path, observe) -> dict[str, Any]:
     sections_dir = planning_dir / "sections"
     index_path = observe(sections_dir / "index.md")
-    if not index_path.exists():
+    if not _storage.has_record(index_path):
         return {"state": "no_index", "sections_dir": str(sections_dir)}
 
     text = _storage.read_text(index_path)
@@ -37,7 +37,7 @@ def _check_section_progress(planning_dir: Path, observe) -> dict[str, Any]:
     complete: list[str] = []
     for section in sections:
         path = observe(sections_dir / f"{section}.md")
-        if not path.exists():
+        if not _storage.has_record(path):
             missing.append(section)
         elif not _storage.read_text(path).strip():
             empty.append(section)

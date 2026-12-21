@@ -364,15 +364,19 @@ def _reason(exc: Exception) -> str:
     """Why something could not be read; a file error names the file, never its local path."""
     if isinstance(exc, OSError) and exc.strerror:
         return f"{exc.strerror}: {Path(exc.filename).name}" if isinstance(exc.filename, str) else exc.strerror
-    return str(exc)
+    if isinstance(exc, json.JSONDecodeError):
+        return f"{exc.msg}: line {exc.lineno} column {exc.colno}"
+    return "not UTF-8 text" if isinstance(exc, UnicodeDecodeError) else str(exc)
 
 
 def _budget(target: Path | None, depth: str | None) -> tuple[int | None, str | None]:
     """The per-section token budget for this depth, or a note saying why the config was ignored."""
-    path = target / CONFIG if target else None
-    if depth is None or path is None or not path.exists():
+    if depth is None or target is None:
         return None, None
+    path = target / CONFIG
     try:
+        if not _storage.looked_up(path).exists():
+            return None, None
         config = _storage.load_json(path)
         budgets = config.get("budgets", {}) if isinstance(config, dict) else None
         if not isinstance(budgets, dict):

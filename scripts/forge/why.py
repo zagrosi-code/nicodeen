@@ -10,6 +10,7 @@ by digest, so answers survive squash merges, rebases, moves and edits; each matc
 from __future__ import annotations
 
 import argparse
+import os
 import re
 from collections import Counter
 from collections.abc import Sequence
@@ -134,9 +135,9 @@ class _Repository:
         if path not in self.texts:
             lines = None
             try:
-                if (self.root / path).resolve().is_relative_to(self.root):
+                if _storage.real_path(self.root / path).is_relative_to(self.root):
                     lines = _provenance.file_lines(self.root / path)
-            except (OSError, RuntimeError) as exc:
+            except OSError as exc:
                 self.warnings.append(f"Cannot read {path}: {exc}")
             self.texts[path] = _Text(path, lines) if lines is not None else None
         return self.texts[path]
@@ -447,10 +448,19 @@ def _locate(repository: _Repository, hunk: dict[str, Any], since: str | None) ->
     return {"file": hunk["file"], "recorded_lines": hunk["lines"], "status": status, "current": spans}
 
 
+def _named(value: str) -> Path:
+    """A planning directory given by name. One below a folder closed to this user passes: a warning about its map names
+    the cause, and the answer still comes from the other maps or Git."""
+    try:
+        return _storage.resolve_path(value)
+    except PermissionError:
+        return _storage.real_path(value)
+
+
 def _sources(root: Path, planning_dirs: list[str] | None) -> tuple[list[dict[str, Any]], list[str]]:
     """Maps in the named planning directories, else every map the repository holds, with their records."""
     if planning_dirs:
-        directories = list(dict.fromkeys(_storage.resolve_path(value) for value in planning_dirs))
+        directories = list(dict.fromkeys(_named(value) for value in planning_dirs))
     else:
         listed = _provenance.git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
                                  f":(glob)**/implementation/{_provenance.MAP_FILE}")
@@ -473,7 +483,7 @@ def _sources(root: Path, planning_dirs: list[str] | None) -> tuple[list[dict[str
         try:
             source["records"] = _state.load_implementation_state(directory).get("completed_sections", {})
             progress = _storage.progress_path(directory / "implementation")
-            if progress.is_file():
+            if _storage.has_record(progress):
                 events = _state.validate_implementation_progress(_storage.load_json(progress), progress).get("events", [])
                 source["events"] = [event for event in events if isinstance(event, dict)]
             # Without a brief or plan to compare, a requirement's status is unknown rather than deleted.
@@ -503,6 +513,11 @@ def _section_answer(repository: _Repository, source: dict[str, Any], name: str) 
     rulings += [event["notes"] for event in source["events"] if event.get("stage") == "review"
                 and str(event.get("notes", "")).startswith(_actions.WHOLE_CHANGE_RULINGS) and event["notes"] not in rulings]
     path = _verification.receipt_path(source["planning_dir"], name)
+    try:
+        saved = _storage.looked_up(path).is_file()
+    except OSError as exc:
+        saved = False
+        repository.warnings.append(f"Cannot read {path}: {exc}")
     linked = set(entry["requirements"])
     decisions = sorted(set(entry["decisions"]) | {key for key, value in document.get("decisions", {}).items()
                                                   if linked & set(value.get("requirements", []))})
@@ -521,7 +536,7 @@ def _section_answer(repository: _Repository, source: dict[str, Any], name: str) 
             "review_status": record.get("review_status"),
             "review_artifacts": record.get("review_artifacts") or [],
             "receipt": {**{key: receipt[key] for key in ("outcome", "source", "command", "completed_at") if key in receipt},
-                        **({"path": str(path)} if path.is_file() else {})},
+                        **({"path": str(path)} if saved else {})},
             "receipt_matches_map": bool(receipt) and _provenance.evidence_digest(record) == entry.get("evidence"),
             "red": [_event(event) for event in events if event.get("stage") == "red"],
             # The record's own proof that its check failed first, or the waiver standing in for one.
@@ -580,8 +595,7 @@ def explain_line(repository: _Repository, sources: list[dict[str, Any]], path: s
     query = {"kind": "line", "path": path, "line": line}
     text = repository.text(path)
     if text is None:
-        location = repository.root / path
-        if not (location.exists() or location.is_symlink()):
+        if not os.path.lexists(_storage.looked_up(repository.root / path)):
             raise ValueError(f"{path} does not exist.")
         blame = _blame(repository.root, path, line)
         return {"success": True, "query": query, "provenance": "none", "blame": blame, "answers": [],

@@ -1,13 +1,17 @@
 """Committed shared contracts prepare private, immutable execution workspaces."""
 import hashlib
+import io
 import json
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 
 import pytest
 
 from forge_test_helpers import load_zagrosi_module
 from test_compact_plan import SECTION, make_plan
+from test_project_commands import link_to_itself
 from test_team_git import git, repositories
 
 
@@ -657,6 +661,34 @@ def test_validate_rejects_drift_without_replacing_existing_progress(forge, repos
     assert before == {path: path.read_bytes() for path in before}
 
 
+def test_stop_gate_blocks_on_a_prepared_plan_it_cannot_validate(forge, repositories, monkeypatch, capsys):
+    _, (root, _) = repositories
+    planning = commit_plan(root)
+    _, workspace = prepare(forge, root, planning)
+    event = {'hook_event_name': 'Stop'}
+
+    def stop():
+        monkeypatch.setattr(sys, 'stdin', io.StringIO(json.dumps(event)))
+        assert forge.entrypoint.main(['hooks', 'run', 'stop', '--planning-dir', str(workspace)]) == 0
+        return json.loads(capsys.readouterr().out or 'null')
+
+    assert stop() is None
+    (workspace / 'spec.md').write_text('Changed copy\n', encoding='utf-8')
+    answer = stop()
+    assert answer['decision'] == 'block' and 'An immutable prepared contract copy changed' in answer['reason']
+    event['stop_hook_active'] = True
+    assert stop() is None
+    del event['stop_hook_active']
+    shutil.rmtree(workspace)
+    missing = {'decision': 'block', 'reason': f'nicodeen cannot check whether run {workspace} is finished: The prepared '
+                                              'plan marker is missing; preserve the workspace before recovery.'}
+    assert stop() == missing
+    link_to_itself(workspace)  # Skips the test where the system makes no links.
+    workspace.unlink()
+    workspace.symlink_to(planning, target_is_directory=True)
+    assert stop() == missing
+
+
 def test_ordinary_validation_is_filesystem_only_and_mutable_outputs_are_bounded(forge, tmp_path, monkeypatch):
     ordinary = tmp_path / 'ordinary'
     ordinary.mkdir()
@@ -864,6 +896,22 @@ def test_linked_external_document_rejects_hardlinks_and_symlinks(forge, reposito
     assert not forge.context.build_context(planning, SECTION, 10000)['success']
     with pytest.raises(forge.team_state.TeamError):
         prepare(forge, root, planning)
+    source.unlink()
+    link_to_itself(source)
+    refusal = forge.context.build_context(planning, SECTION, 10000)['error']
+    assert refusal == 'Cannot resolve linked contracts: Shared document paths cannot contain symlinks.'
+
+
+def test_a_plan_with_shared_docs_names_a_contract_link_that_loops(forge, repositories):
+    _, (root, _) = repositories
+    planning = commit_plan(root)
+    (root / 'decisions.md').write_text('Initial contract.\n', encoding='utf-8')
+    declare_shared_docs(root, planning, ['decisions.md'], '[Limits](../limits.md)')
+    link_to_itself(planning / 'limits.md')
+    with pytest.raises(OSError) as system:
+        (planning / 'limits.md').stat()
+    refusal = forge.context.build_context(planning, SECTION, 10000)['error']
+    assert system.value.strerror in refusal and 'limits.md' in refusal
 
 
 def test_shared_doc_code_links_and_anchored_markdown_chain(forge, repositories):

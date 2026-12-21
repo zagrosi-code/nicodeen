@@ -606,6 +606,15 @@ def test_budget_warnings(tmp_path, monkeypatch):
     assert note.startswith("budget ignored: .nicodeen/config.json: ") and str(repo) not in note
 
 
+@pytest.mark.parametrize("content, cause", [(b"{", "Expecting property name"), ("{}".encode("utf-16"), "not UTF-8")])
+def test_a_damaged_budget_is_named_once_without_its_local_path(tmp_path, content, cause):
+    config = tmp_path / ".nicodeen/config.json"
+    config.parent.mkdir()
+    config.write_bytes(content)
+    [note] = forge().usage.section_report(tmp_path, tmp_path, "lean", SECTIONS[0])["notes"]
+    assert cause in note and note.count("config.json") == 1 and str(tmp_path) not in note, note
+
+
 # --- section-03: status, next-section, Finish and record surfaces ---------------------------------------------
 
 

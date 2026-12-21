@@ -150,7 +150,7 @@ def test_verify_follows_no_planning_folder_out_of_the_checkout(forge, tmp_path):
     assert code == 1 and error.startswith("recollect-failed: The planning folder must lie below the target root"), result
 
 
-@pytest.mark.parametrize("leaves", ["brief.md", "source.py", "linked-sections"])
+@pytest.mark.parametrize("leaves", ["brief.md", "source.py", "linked-sections", "loop.md"])
 def test_a_packet_reads_nothing_outside_the_plan_folder(forge, plan, tmp_path, leaves):
     repo = new_repository(tmp_path / "repo")
     if leaves == "brief.md":
@@ -159,6 +159,8 @@ def test_a_packet_reads_nothing_outside_the_plan_folder(forge, plan, tmp_path, l
         index.write_text(index.read_text().replace('"source": "spec.md"', f'"source": "../{leaves}"'))
     elif leaves == "source.py":  # A file of the target is no more the plan's than any other.
         symlink(plan / leaves, repo / leaves, directory=False)
+    elif leaves == "loop.md":
+        symlink(plan / leaves, plan / leaves, directory=False)
     else:  # Inside the plan folder, but a walk cannot vouch for what lies behind a folder link.
         symlink(plan / leaves, plan / "sections")
     with pytest.raises(forge.attestation_records.EvidenceError) as raised:

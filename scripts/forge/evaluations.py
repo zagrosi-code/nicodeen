@@ -74,22 +74,30 @@ def eval_suite_benchmarks(root: Path, default_depth: str) -> tuple[str, Path | N
         return "missing", None, None, [], [{"name": root.name or "examples", "error": "examples_dir is not a directory"}]
 
     suite_path = root / "evals" / "suite.json"
-    if not suite_path.exists():
-        markers = sorted(path for name in (*_policy.PLAN_FILES, "sections/index.md") for path in root.glob(f"**/{name}"))
+    if not _storage.looked_up(suite_path).exists():
+        # A walk, not a glob: a glob passes over a folder it cannot list, and the fixtures in it.
+        markers = sorted(Path(folder) / name for folder, _, names in _storage.walk(root) for name in names
+                         if name in _policy.PLAN_FILES
+                         or (name == "index.md" and Path(folder).name == "sections" and Path(folder) != root))
         benchmarks = []
+        errors: list[dict[str, str]] = []
         seen: set[Path] = set()
         for marker in markers:
             planning_dir = marker.parent.parent if marker.name == "index.md" else marker.parent
             if planning_dir in seen or "invalid" in marker.relative_to(root).parts:
                 continue
-            fixture = eval_fixture(planning_dir, default_depth)
+            seen.add(planning_dir)
+            try:
+                fixture = eval_fixture(planning_dir, default_depth)
+            except (OSError, ValueError) as exc:  # Passed over, it would leave fewer plans scored than the suite holds.
+                errors.append({"name": planning_dir.name, "planning_dir": str(planning_dir), "error": str(exc)})
+                continue
             if fixture:
                 benchmarks.append(fixture)
-                seen.add(planning_dir)
         benchmarks.sort(key=lambda item: str(_artifacts.implementation_plan_path(item["planning_dir"])))
-        if not benchmarks:
+        if not benchmarks and not errors:
             return "glob", None, None, [], [{"name": root.name or "examples", "error": "No benchmark planning fixtures found"}]
-        return "glob", None, None, benchmarks, []
+        return "glob", None, None, benchmarks, errors
 
     try:
         suite = _storage.load_json(suite_path)
@@ -117,8 +125,12 @@ def eval_suite_benchmarks(root: Path, default_depth: str) -> tuple[str, Path | N
         if not isinstance(planning_value, str) or not planning_value.strip():
             errors.append({"name": name, "error": "planning_dir is required"})
             continue
-        planning_dir = (suite_path.parent / planning_value).resolve()
-        fixture = eval_fixture(planning_dir, default_depth)
+        planning_dir = _storage.real_path(suite_path.parent / planning_value)  # Alike on every Python, even for a loop.
+        try:
+            fixture = eval_fixture(planning_dir, default_depth)
+        except (OSError, ValueError) as exc:
+            errors.append({"name": name, "planning_dir": str(planning_dir), "error": str(exc)})
+            continue
         if fixture is None:
             errors.append({"name": name, "planning_dir": str(planning_dir), "error": "planning_dir does not contain a valid, nonempty implementation plan"})
             continue

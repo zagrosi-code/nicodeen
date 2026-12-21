@@ -151,7 +151,8 @@ it runs while a capture, such as a full-suite `implement-verify` in the backgrou
 It refuses `capture-running` for a review citing a receipt still pending while a capture or another
 plan command holds the plan's verification lock, since that receipt may yet be written. A pending
 receipt cited while no command holds the lock, such as one whose capture stopped, is an
-`invalid-receipt`, as are an archived copy under a `history/` folder and manual evidence.
+`invalid-receipt`, as are an archived copy under a `history/` folder and manual evidence. A cited
+file closed to you stops the check with the system's reason.
 
 Only findings in `fix_loop` are verified and fixed. Rule an unsupported finding disputed as
 unsupported and never fix it, unless one fresh check confirms it:

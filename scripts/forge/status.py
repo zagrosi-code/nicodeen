@@ -7,7 +7,6 @@ from pathlib import Path
 import argparse
 import os
 import shlex
-import stat
 import sys
 
 from . import artifacts as _artifacts
@@ -81,13 +80,26 @@ def _with_debug(payload: dict[str, Any], planning_dir: Path, own_action: bool) -
     return payload
 
 
+_SAVED_FILES = ("zagrosi_implement_config.json", "zagrosi_implement_state.json", *_policy.PROGRESS_FILES)
+
+
+def _holds_records(folder: Path) -> bool:
+    """Whether an `implementation` folder holds the records of the plan above it. The settings of a detached root name
+    that root, and a plan kept in a folder of this name holds no such records itself."""
+    config = folder / _SAVED_FILES[0]
+    settings = _storage.load_json(config) if _storage.has_record(config) else None
+    return not (isinstance(settings, dict) and "implementation_root" in settings) and any(
+        os.path.lexists(folder / name) for name in (*_SAVED_FILES, "verification", "code_review"))
+
+
 def _locate(path_text: str) -> tuple[Path, Path, Path | None]:
     raw_path = _storage.absolute_path_no_follow(path_text)
     # Saved implementation files, the debug record included, name their planning directory, even once moved aside.
     debug_record = raw_path == _debugging.record_path(raw_path.parent.parent)
-    candidate = raw_path.parent if debug_record or raw_path.name in {"zagrosi_implement_config.json", "zagrosi_implement_state.json", *_policy.PROGRESS_FILES} else raw_path
+    candidate = raw_path.parent if debug_record or raw_path.name in _SAVED_FILES else raw_path
     mutable_root = candidate.parent if candidate.name == "implementation" and (
-        debug_record or (candidate.parent / "sections/index.md").is_file() or _debugging.record_path(candidate.parent).is_file()) else None
+        debug_record or _storage.has_record(candidate.parent / "sections/index.md")
+        or _storage.has_record(_debugging.record_path(candidate.parent)) or _holds_records(candidate)) else None
     return raw_path, candidate, mutable_root
 
 
@@ -112,18 +124,7 @@ def _status(args: argparse.Namespace) -> int:
 
 
 def _no_run(planning_dir: Path) -> dict[str, Any]:
-    """Why a folder holds no run, such as a repository root whose plans lie deeper. An error reading the folder or its
-    `status.json` is the answer instead: a run may be saved there, though the checks before this read it as missing."""
-    from . import state_first
-
-    record = planning_dir / state_first.STATUS
-    try:
-        if stat.S_ISREG(os.stat(record).st_mode):
-            record.open("rb").close()
-    except (FileNotFoundError, NotADirectoryError):
-        pass
-    except OSError as exc:
-        return {"error": str(exc)}
+    """Why a folder holds no run, such as a repository root whose plans lie deeper."""
     return {"error_code": "no-forge-run",
             "error": (f"No saved {_policy.PRODUCT} run in {planning_dir}." if planning_dir.exists()
                       else f"{planning_dir} does not exist."),
@@ -142,21 +143,23 @@ def with_usage(payload: dict[str, Any], planning_dir: Path, *, link: bool = Fals
     return payload
 
 
+def planning_folder(path_text: str) -> Path:
+    """The folder of the plan that `status` reads for a path: one of the plan's records, or its folder of sections or
+    implementation records, names it too."""
+    mutable_root = _locate(path_text)[2]
+    if mutable_root is not None:
+        return _storage.resolve_path(mutable_root)
+    path = _storage.resolve_path(path_text)
+    if path.is_file():
+        path = path.parent
+    return path.parent if path.name == "sections" else path
+
+
 def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any]:
     """The mutable, state-first, Direct or project status of a planning path, or why it has none; the caller rules
     out detached roots. `check_fresh=False` is for callers that show no next action: it skips hashing the source tree
     for a started section's next action, and a project's ledger, which reads every unit's records."""
-    mutable_root = _locate(path_text)[2]
-    path = _storage.resolve_path(path_text)
-    if mutable_root is not None:
-        planning_dir = _storage.resolve_path(str(mutable_root))
-    elif path.is_file():
-        planning_dir = path.parent.parent if path.parent.name == "sections" else path.parent
-    elif path.name == "sections":
-        planning_dir = path.parent
-    else:
-        planning_dir = path
-
+    path, planning_dir = _storage.resolve_path(path_text), planning_folder(path_text)
     from . import direct, state_first
 
     if direct.active(planning_dir):
@@ -164,7 +167,7 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
     if state_first.active(planning_dir):
         return _with_debug(state_first.status_payload(planning_dir), planning_dir, True)
     project_state, legacy_project_state = (planning_dir / name for name in _artifacts.PROJECT_SESSION_FILES)
-    if not project_state.exists() and legacy_project_state.exists():
+    if not _storage.looked_up(project_state).exists() and _storage.looked_up(legacy_project_state).exists():
         project_state = legacy_project_state
     plan_config = planning_dir / "zagrosi_plan_config.json"
     legacy_plan_config = planning_dir / "deep_plan_config.json"
@@ -173,14 +176,15 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
     section_progress = _sections.check_section_progress(planning_dir)
     implementation_state = _state.implementation_state_path(planning_dir)
     files = {
-        "project_manifest": str(planning_dir / "project-manifest.md") if (planning_dir / "project-manifest.md").exists() else None,
+        "project_manifest": (str(planning_dir / "project-manifest.md")
+                             if _storage.has_record(planning_dir / "project-manifest.md") else None),
         "zagrosi_project_state": str(project_state) if project_state.exists() else None,
         "zagrosi_plan_config": str(plan_config) if plan_config.exists() else None,
         "implementation_state": str(implementation_state) if implementation_state.exists() else None,
     }
     files = {key: value for key, value in files.items() if value}
     has_plan = plan_config.exists() or section_progress["state"] != "no_index"
-    if not (has_plan or files or _debugging.record_path(planning_dir).exists()):
+    if not (has_plan or files or _storage.has_record(_debugging.record_path(planning_dir))):
         return {"success": False, "path": str(path), "planning_dir": str(planning_dir), **_no_run(planning_dir)}
     if not has_plan and "project_manifest" in files:
         from . import ledger
@@ -190,9 +194,7 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
         return _with_debug({"success": True, "path": str(path), "planning_dir": str(planning_dir), "files": files,
                             **view}, planning_dir, True)
     plan_artifacts = _artifacts.plan_artifact_state(planning_dir) if has_plan else None
-    plan_config_payload = _storage.load_json(plan_config) if plan_config.exists() else {}
-    if not isinstance(plan_config_payload, dict):
-        raise ValueError(f"Planning configuration must be an object: {plan_config}")
+    plan_config_payload = _artifacts.planning_config(planning_dir)
     next_action = START
     details: dict[str, Any] = {}
     if has_plan:
@@ -205,7 +207,11 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
             readiness = _state.mutable_admitted_readiness(planning_dir, target_dir=target)
             details.update({key: value for key, value in readiness.items() if key != "success"})
             if not readiness["admission"]["success"]:
-                next_action = "repair planning admission findings before implementation"
+                # The checks refuse a plan with a record they cannot open, which is no finding to repair.
+                unread = next((gate["payload"]["error"] for gate in readiness["admission"]["gates"]
+                               if gate.get("payload", {}).get("error_code") == "planning-unreadable"), None)
+                next_action = (f"restore an unreadable record. {unread}" if unread else
+                               "repair planning admission findings before implementation")
             else:
                 pending = readiness["pending_sections"]
                 if pending:
@@ -216,7 +222,9 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
                     section = readiness["next_section"]
                     brief = _resume.resume_brief(planning_dir, section, target_dir=target, check_fresh=check_fresh)
                     details["resume"] = brief
-                    next_action = (brief["next_action"] if brief else
+                    unread = _state.unreadable_contract(planning_dir, section, target)
+                    next_action = (f"restore an unreadable record. {unread}" if unread else
+                                   brief["next_action"] if brief else
                                    _resume.start_action(planning_dir, section, target, check_fresh))
                 elif readiness["remaining_sections"] and not readiness["ready_sections"]:
                     next_action = "resolve blocked section dependencies"

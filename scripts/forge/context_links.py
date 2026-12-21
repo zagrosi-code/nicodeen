@@ -203,8 +203,8 @@ def linked_contracts(
     """Follow explicit local links; return merged source spans in discovery order."""
     root = planning_dir.resolve()
     sharing = _shared_paths(root, _plan_metadata)
-    allowed = {path.resolve() for path in known_paths or ()}
-    queue = deque((path, body, (seed_ranges or {}).get(path.resolve())) for path, body in seeds)
+    allowed = {_storage.real_path(path) for path in known_paths or ()}
+    queue = deque((path, body, (seed_ranges or {}).get(_storage.real_path(path))) for path, body in seeds)
     seen: set[tuple[Path, str]] = set()
     texts: dict[Path, str] = {}
     spans: dict[Path, list[tuple[int, int]]] = {}
@@ -216,13 +216,13 @@ def linked_contracts(
                 continue
             name, anchor = reference
             link_path = origin.parent / name if name else origin
-            if sharing and (origin.is_relative_to(root) or sharing.contains(origin)) and link_path.resolve() not in allowed:
+            if sharing and (origin.is_relative_to(root) or sharing.contains(origin)) and _storage.real_path(link_path) not in allowed:
                 expected = _shared_link(root, origin, name, sharing)
-                path = _session.observe_path(expected).resolve()
+                path = _storage.real_path(_session.observe_path(expected))
                 if path != expected and not path.is_relative_to(root):
                     raise ValueError(f"Shared contract link crosses a symlink: {link}")
             else:
-                path = _session.observe_path(link_path).resolve()
+                path = _storage.real_path(_session.observe_path(link_path))
             shared_file = sharing and sharing.contains(path)
             if not path.is_relative_to(root) and path not in allowed and not shared_file:
                 raise ValueError(f"Contract link leaves the planning directory: {origin}: {link}")
@@ -233,7 +233,7 @@ def linked_contracts(
             if len(seen) > MAX_CONTRACTS:
                 raise ValueError(f"Contract links exceed the {MAX_CONTRACTS}-reference limit.")
             if path not in texts:
-                if not path.is_file():
+                if not _storage.looked_up(path).is_file():
                     raise ValueError(f"Missing linked contract: {origin}: {link}")
                 if path.stat().st_size > MAX_SOURCE_BYTES:
                     raise ValueError(f"Linked contract exceeds the {MAX_SOURCE_BYTES}-byte limit: {path}")

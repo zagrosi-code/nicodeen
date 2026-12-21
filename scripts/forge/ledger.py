@@ -248,11 +248,16 @@ def _section(name: str, unit: _Records) -> dict[str, Any]:
                 return {**entry, "state": "failing"}
         baselines = unit.baselines if _suite_covers(record) else {}
         return {**entry, **_evidence(record, baselines, name in recording["changed_code_sections"], rerun)}
-    if name in recording["unproven_sections"]:  # A ruling the user owes outranks the record it stopped.
+    findings = (state.completion_evidence_findings(unit.unit_dir, name, record) if isinstance(record, dict) and (
+        name in recording["unproven_sections"] or name in recording["invalid_completed_sections"]) else [])
+    unread = next((finding.message for finding in findings if finding.code == state.UNREADABLE_CONTRACT), None)
+    if name in recording["unproven_sections"] and unread is None:
+        # A ruling the user owes outranks the record it stopped, but for one that may hold again once its contract
+        # is restored, outranking the ruling in turn.
         status = recording["unproven_sections"][name]["outcome"]
     elif name in recording["pending_sections"]:
         status = "pending"
-    elif name in recording["invalid_completed_sections"]:
+    elif name in recording["invalid_completed_sections"] or unread is not None:
         status = "invalid"
     else:
         status = "unrecorded"
@@ -262,9 +267,11 @@ def _section(name: str, unit: _Records) -> dict[str, Any]:
     entry.update(_recorded(record))
     waiting = [dependency for dependency in unit.graph.get(name, [])
                if dependency not in recording["recorded_sections"]]
-    if waiting and not state.completion_evidence_findings(unit.unit_dir, name, record):
+    if waiting and not findings:
         # Its own record holds; it lapses until those earlier sections are recorded, so nothing needs recording again.
         entry.update(state="in-progress", waiting_on=waiting)
+    elif unread is not None:
+        entry["error"] = unread
     return entry
 
 
@@ -323,11 +330,12 @@ def _final_passed(unit_dir: Path, mode: str) -> bool:
 
 def read_unit(unit_dir: Path) -> Unit:
     """A unit's state and its sections' entries; it reads records and hashes only the paths they recorded."""
-    if not (unit_dir / "spec.md").is_file():
-        return Unit("missing", {}, {})
-    if mode := state_first.record_mode(unit_dir):  # Direct and state-first evidence covers the tree, not each requirement.
-        return Unit("untracked", {}, {}, finished=_final_passed(unit_dir, mode))
     try:
+        if not storage.looked_up(unit_dir / "spec.md").is_file():
+            return Unit("missing", {}, {})
+        storage.read_text(unit_dir / "spec.md")  # As the unit's own status does, through its plan.
+        if mode := state_first.record_mode(unit_dir):  # Its evidence covers the tree, not each requirement.
+            return Unit("untracked", {}, {}, finished=_final_passed(unit_dir, mode))
         return _planned_unit(unit_dir)
     except (OSError, ValueError) as exc:
         return Unit("unreadable", {}, {}, str(exc))
@@ -412,6 +420,8 @@ def _evidence_action(project_dir: Path,
                     return f"re-verify {split}: {changed}", row["commands"]["reverify"]
                 return _restore(split, names, unit.sections[names[0]]["error"]), row["commands"]["status"]
             if wanted == "invalid":
+                if unread := [name for name in names if "error" in unit.sections[name]]:
+                    return _restore(split, unread, unit.sections[unread[0]]["error"]), row["commands"]["status"]
                 reason = "its record no longer validates" if len(names) == 1 else "their records no longer validate"
                 return f"record {split}'s {listed} again: {reason}", row["commands"]["status"]
             return f"ask the user to rule on {split}'s blocked or disputed {listed}", row["commands"]["status"]
@@ -687,7 +697,7 @@ def _reverify(args) -> tuple[dict[str, Any], int]:
     project = storage.resolve_path(args.planning_dir)
     if not 0 < args.timeout <= 86400:
         raise ValueError("Use a timeout from 1 to 86400 seconds.")
-    if not (project / "project-manifest.md").is_file():
+    if not storage.has_record(project / "project-manifest.md"):
         raise ValueError(f"{project} holds no project-manifest.md: project-reverify re-verifies a project's units.")
     if session := projects.session_finding(project):
         raise ValueError(session.message)
@@ -704,6 +714,7 @@ def _reverify(args) -> tuple[dict[str, Any], int]:
                 continue
             entry = unit.sections.get(name)
             reason = (f"{name} is not a section of {split}" if entry is None else
+                      _restore(split, [name], entry["error"]).removesuffix(".") if "error" in entry else
                       f"{name}'s record no longer validates: record it again" if entry["status"] == "invalid" else
                       f"{name} has no section record yet ({entry['state']})")
             raise ValueError(f"{reason}. Only valid section records re-verify; {split}'s recorded sections: "

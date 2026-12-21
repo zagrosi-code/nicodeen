@@ -44,7 +44,7 @@ def resume_brief(planning_dir: Path, section: str, *, target_dir: Path | None = 
                     "blocking_gates": report.get("blocking_gates", []) if isinstance(report, dict) else [],
                     "next_action": f"resolve pending verification and retry recording {section} with --flight strict",
                     "path": str(_state.implementation_state_path(planning_dir))}
-        if not path.exists():
+        if not _storage.has_record(path):
             return None
         events = _storage.load_json(path).get("events", [])
         if not isinstance(events, list):
@@ -82,8 +82,11 @@ def resume_brief(planning_dir: Path, section: str, *, target_dir: Path | None = 
                 "changed_inputs": changed, "command": event.get("command"), "result": event.get("result"),
                 "notes": event.get("notes"), "next_action": action, "path": str(path)}
     except (OSError, ValueError, AttributeError, TypeError) as exc:
-        return {"section": section, "evidence_current": False, **_output.error_fields(exc),
-                "next_action": f"repair saved progress and revalidate {section}", "path": str(path)}
+        # A file it cannot read, such as a linked contract or a source it owns, needs repair; else its saved progress.
+        action = (f"repair what {section} cannot read, then revalidate it: {exc}" if isinstance(exc, OSError)
+                  else f"repair saved progress and revalidate {section}")
+        return {"section": section, "evidence_current": False, **_output.error_fields(exc), "next_action": action,
+                "path": str(path)}
 
 
 def start_action(planning_dir: Path, section: str, target_dir: Path | None = None, check_fresh: bool = True) -> str:
