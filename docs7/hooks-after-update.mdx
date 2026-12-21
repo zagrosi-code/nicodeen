@@ -1,0 +1,119 @@
+---
+title: Fix Claude Code hooks broken by a plugin update
+sidebarTitle: Fix hooks after an update
+description: Find hooks that point at an old or deleted plugin folder, repair them, and make a broken guard block commands instead of letting them through.
+---
+
+Claude Code keeps each version of a plugin in its own folder, such as
+`~/.claude/plugins/cache/acme/guard/1.2.0`. A hook in a settings file that names that
+folder stays on the old version after an update. Claude Code deletes the old folder 14
+days or more later, and from then on the hook fails. Everything here except the last
+section works for any plugin.
+
+## Reload plugins in an open session
+
+An open session keeps using the old folder until you reload. If an error says
+`Plugin directory does not exist`, run this in Claude Code:
+
+```text
+/reload-plugins
+```
+
+That fixes the hooks a plugin ships itself. If the reply ends
+`Run /reload-plugins --force to apply.`, run that too. For hooks in your settings files,
+[find those that name an old folder](#find-hooks-that-name-an-old-folder).
+
+## Find hooks that name an old folder
+
+Run this in the project root on macOS or Linux. It reads your user and project
+settings and changes nothing.
+
+```bash
+python3 - <<'PY'
+import glob, os, re
+
+for file in ("~/.claude/settings.json", ".claude/settings.json", ".claude/settings.local.json"):
+    file = os.path.expanduser(file)
+    text = open(file).read().replace(r'\"', "") if os.path.exists(file) else ""
+    for path in sorted(set(re.findall(r"""[^\s"'\\()]*plugins/cache(?:/[^/\s"'\\();:]+){3}[^\s"'\\();:]*""", text))):
+        found = glob.glob(os.path.expanduser(os.path.expandvars(path)))
+        current = [f for f in found if not os.path.exists(re.sub(r"(plugins/cache(/[^/]+){3}).*", r"\1/.orphaned_at", f))]
+        print("ok     " if current else "OLD    " if found else "MISSING", path, "in", file)
+PY
+```
+
+It prints one line for each plugin path, status line scripts included:
+
+```text
+MISSING ~/.claude/plugins/cache/acme/guard/1.2.0/hooks/guard.sh in .claude/settings.json
+OLD     ~/.claude/plugins/cache/acme/lint/2.0.0/run.sh in .claude/settings.json
+ok      ~/.claude/plugins/cache/acme/notes/3.1.0/save.sh in .claude/settings.json
+```
+
+- **`MISSING`:** the folder is gone, so the hook fails now.
+- **`OLD`:** the plugin was updated or uninstalled. The hook runs the old version until
+  Claude Code deletes it.
+- **`ok`:** nothing to do.
+
+No output means that no settings file names a plugin folder.
+
+## Repair a hook that names an old folder
+
+- **A plugin's setup command wrote it:** update the plugin, then run its setup again.
+- **You wrote it, and the plugin ships the same hook:** delete yours. `/hooks` lists
+  the hooks that are active and where each comes from.
+- **You wrote it, and the plugin doesn't:** copy the script from the plugin's current
+  version. For a hook in the project's settings, put it in `.claude/hooks/` and start the
+  command with `"$CLAUDE_PROJECT_DIR"/.claude/hooks/`. For one in
+  `~/.claude/settings.json`, use `~/.claude/hooks/` and `"$HOME"/.claude/hooks/`.
+
+Then [check your settings again](#find-hooks-that-name-an-old-folder).
+
+## Make a broken guard block
+
+A guard whose script is missing doesn't always stop the call it should check. This is
+what a `PreToolUse` hook does in Claude Code 2.1.354 on macOS and Linux:
+
+| The hook runs | When the script is missing |
+| --- | --- |
+| `~/…/guard.sh` | The tool call goes ahead. You see a `hook failed` notice |
+| `node ~/…/guard.js` | The tool call goes ahead. You see a `hook failed` notice |
+| `python3 ~/…/guard.py` | Every matching call is blocked, because Python exits with 2 |
+
+To block whenever the guard can't run, set `onFailure`, which needs Claude Code 2.1.295
+or newer. A guard that exits with 1 to warn then blocks too, so make it exit with 0.
+`Stop` and async hooks ignore this setting. On Windows, the example needs Git Bash.
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard.sh",
+            "onFailure": "block"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+## Ship a plugin whose hooks survive updates
+
+If you write plugins, declare the hooks in the plugin's own `hooks/hooks.json` and
+start each path with `"${CLAUDE_PLUGIN_ROOT}"`. Claude Code fills in the folder of the
+installed version. Keep files that must outlast an update in `${CLAUDE_PLUGIN_DATA}`,
+and never write a version's folder into someone's settings.
+
+## How nicodeen's hooks follow updates
+
+[nicodeen](/), a plugin for Claude Code and Codex, writes its [project hooks](/hooks) and
+[guardrails](/guardrails) into the project's settings, but they name the folder that
+holds every version and run the newest one. An update needs no reinstall. With no copy
+left to run, the guardrails block the calls they check and say why. Hooks that a version
+before 0.9.13 installed need [one reinstall](/guardrails#keep-guardrails-through-updates).
