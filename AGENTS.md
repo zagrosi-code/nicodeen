@@ -121,11 +121,11 @@ rest. macOS runs shared shards 3 and 4 in one job and both portable shards in an
 and Windows, the slowest, gives each step its own job. A failing step skips the later
 ones in its job.
 
-Add a new `tests/test_*.py` module to exactly one of those steps, keeping the shards
-balanced by duration. `tests/test_ci_coverage.py` fails when a run takes a module twice
-or never, and `checks` runs that test outside the shards, so none can drop it. When a
-job nears its 30-minute limit, add a shard, counting its rows in that test, rather than
-raise the limit: GitHub's runners differ in speed by about 1.7 times.
+Add a new `tests/test_*.py` module to exactly one of those steps, keeping them balanced
+by their duration on Windows. `tests/test_ci_coverage.py` fails when a run takes a
+module twice or never, and `checks` runs that test outside the shards, so none can drop
+it. When a job nears its 30-minute limit, add a shard, counting its rows in that test,
+rather than raise the limit: GitHub's runners differ in speed by about 1.7 times.
 
 A module that only Linux can run needs a `LINUX_ONLY` entry in that test, with a
 reason, and a step that only a Linux shard runs. One that only Windows cannot run, such
