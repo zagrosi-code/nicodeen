@@ -52,7 +52,7 @@ class PublicDocs(unittest.TestCase):
         contents = {name: (SITE / f"{name}.mdx").read_text(encoding="utf-8") for name in pages}
         for name, text in contents.items():
             with self.subTest(page=name):
-                self.assertRegex(text, r"^---\ntitle: .+\ndescription: .+\n---\n")
+                self.assertRegex(text, r"^---\ntitle: .+\nsidebarTitle: .+\ndescription: .+\n---\n")
                 self.assertEqual(text.count("```") % 2, 0)
                 for link in re.findall(r"\]\(([^)]+)\)", text):
                     if not link.startswith("https://"):

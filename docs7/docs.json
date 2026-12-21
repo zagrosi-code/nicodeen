@@ -38,6 +38,7 @@
     { "title": "Turn on daily updates", "href": "/update" }
   ],
   "seo": {
+    "metatags": { "google-site-verification": "h7Flvf4WQCKkWmrVlN5ERYrBaI1_r17aMJyK-e_fAJA" },
     "organization": {
       "sameAs": ["https://github.com/zagrosi-code/nicodeen", "https://www.npmjs.com/package/nicodeen"]
     }
