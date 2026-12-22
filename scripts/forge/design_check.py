@@ -398,6 +398,8 @@ def _draws(page: _browser.Page, script: str, how: dict[str, Any], way: str, late
         return False
     page.point(spot["x"], spot["y"])  # What the pointer alone changes is no answer.
     page.browser.listen(0.4)
+    # Hold existing loops still on this disposable page so they cannot hide what the click draws.
+    page.evaluate("() => { for (const a of document.getAnimations()) if (a.effect?.getTiming().iterations === Infinity) a.pause(); }")
     before = [page.capture()]
     page.browser.listen(1.2)  # Longer than the next wait: what a clock changes in that time, no button did.
     before.append(page.capture())

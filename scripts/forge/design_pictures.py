@@ -93,10 +93,15 @@ def load(path: Path) -> tuple[str, list[Shot]]:
         if "page" in row:
             if row.keys() - {"page", "shape", "shows"} or not isinstance(row["page"], str) or not row["page"].strip() or row.get("shape", "wide") not in list(SHAPES):
                 raise ValueError(f"{path}: “{name}” is drawn by its `page`, a file beside this list, so it has no more than a `shape`")
-            home, address = storage.resolve_path(path.parent), unquote(re.split(r"[?#]", row["page"].strip())[0])
-            drawing = home if ":" in address else storage.resolve_path(home / address)  # An address of another place; Windows refuses to look for such a file.
-            if not drawing.is_file() or not drawing.is_relative_to(home):
-                raise ValueError(f"{path}: “{name}” is drawn by {row['page']}, which is no file beside this list")
+            relative = unquote(re.split(r"[?#]", row["page"].strip())[0])
+            invalid = f"{path}: “{name}” is drawn by {row['page']}, which is no file beside this list"
+            # Reject URLs and rooted paths before asking Windows to stat them as local filenames.
+            if relative.startswith(("/", "\\")) or ":" in relative:
+                raise ValueError(invalid)
+            home = storage.resolve_path(path.parent)
+            drawing = storage.resolve_path(home / relative)
+            if not drawing.is_relative_to(home) or not drawing.is_file():
+                raise ValueError(invalid)
             shots[name] = Shot(name, row.get("shape", "wide"), "", "", "", False, {}, {}, "", page=row["page"].strip())
             continue
         if row.get("shape", "wide") not in list(SHAPES) or not isinstance(row.get("shows"), str) or not row["shows"].strip():
@@ -325,22 +330,36 @@ def world(shots: list[Shot], joins: list[dict[str, Any]]) -> str:
     """The places of all pictures as a module for `kit/take.js`: what lies in what, and which picture is another state of one."""
     known = {shot.name: shot for shot in shots}
 
-    def first(shot: Shot) -> str:
-        """A state of a state lies where the first picture does; the drawing a photograph was made from is not in the world."""
-        return first(known[shot.source]) if shot.source and not shot.traced and shot.name not in apart else shot.name
-
-    # What stands to the left of what, in rows. A stretch that was made `from` one further left in its own row is no state of it: it stands for itself.
     apart: set[str] = set()
-    beside: dict[str, str] = {}
-    for left, right in (shot.joins for shot in shots if shot.joins):
-        row = [first(known[left])]
-        while row[-1] in beside:
-            row.append(beside[row[-1]])
-        if first(known[right]) in row:
-            if not known[right].source:
-                continue  # A row that comes back to its own beginning ends there.
+
+    def first(shot: Shot) -> str:
+        """A state follows its original, unless it has a place of its own in a row."""
+        while shot.source and not shot.traced and shot.name not in apart:
+            shot = known[shot.source]
+        return shot.name
+
+    def row(name: str, previous: dict[str, str]) -> set[str]:
+        """The pictures to this point, stopping at the beginning even for a panorama that wraps."""
+        seen = {name}
+        while name in previous and previous[name] not in seen:
+            name = previous[name]
+            seen.add(name)
+        return seen
+
+    # Find stretches made from another panel in their row before placing any of them.
+    # The shoot may list the right-hand join before the left-hand one.
+    seams = [shot.joins for shot in shots if shot.joins]
+    previous = {right: left for left, right in seams}
+    roots = {name: first(shot) for name, shot in known.items()}
+    for left, right in seams:
+        if right != roots[right] and any(roots[name] == roots[right] for name in row(left, previous) if name != right):
             apart.add(right)
-        beside[first(known[right])] = row[0]
+
+    beside: dict[str, str] = {}
+    for left, right in seams:
+        start, end = first(known[left]), first(known[right])
+        if end not in row(start, beside):
+            beside[end] = start
     pairs = [*((join["name"], join["in"]) for join in joins), *((shot.name, *shot.joins) for shot in shots if shot.joins)]
     used, rows = {first(known[name]) for pair in pairs for name in pair}, []
     # A place that was measured on a state is the place of the picture it is a state of; what was measured on that one itself comes last and wins.

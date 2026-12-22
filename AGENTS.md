@@ -113,7 +113,7 @@ times: on Linux with Python 3.11, 3.12 and the latest stable Python and Node, an
 macOS and Windows with 3.12. Its `Check shared shard N` and `Check portable shard N`
 steps list the modules, and each run takes every step once, split across jobs. On
 Linux, `linux-1` takes shared shards 1 and 2 and portable shard 1, and `linux-2` the
-rest. macOS runs shared shards 3 and 4 in one job and both portable shards in another,
+rest. macOS runs shared shards 3 to 5 in one job and both portable shards in another,
 and Windows, the slowest, gives each step its own job. A failing step skips the later
 ones in its job.
 
@@ -124,10 +124,10 @@ it. When a job nears its 30-minute limit, add a shard, counting its rows in that
 rather than raise the limit: GitHub's runners differ in speed by about 1.7 times.
 
 A module that only Linux can run needs a `LINUX_ONLY` entry in that test, with a
-reason, and a step that only a Linux shard runs. One that Windows cannot run, such as a
-sealed test written for POSIX shells, or not in a job's time, needs a `POSIX_ONLY` entry
-with a reason and goes in the `Check POSIX-only modules` step. Windows also leaves out
-`tests/test_native_process.py`, which has its own step.
+reason, and a step that only a Linux shard runs. One that only Windows cannot run, such
+as a sealed test written for POSIX shells, needs a `POSIX_ONLY` entry with a reason and
+goes in the `Check POSIX-only modules` step instead of a shard step. Windows also leaves
+out `tests/test_native_process.py`, which has its own step.
 
 ## Writing rules
 

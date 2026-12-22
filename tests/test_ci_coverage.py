@@ -15,14 +15,12 @@ from forge_test_helpers import ROOT
 WORKFLOW = ROOT / ".github/workflows/validate.yml"
 # Modules that only Linux can run; a step that only a Linux shard runs lists them.
 LINUX_ONLY: dict[str, str] = {}
-# Modules that cannot run on Windows, or not in a job's time; macOS and Linux run them in POSIX_STEP.
+# Modules that cannot run on Windows; macOS and Linux run them in POSIX_STEP.
 _SEALED_POSIX = ("Sealed acceptance tests: they run python3, split Codex hook commands as POSIX shells do and make "
                  "symbolic links, and a sealed test never gains a Windows skip.")
 POSIX_ONLY: dict[str, str] = {
     "tests/sealed_briefs/test_rule_briefs_helper_sealed.py": _SEALED_POSIX,
     "tests/sealed_briefs/test_rule_briefs_sealed.py": _SEALED_POSIX,
-    "tests/test_design_kit.py": "Scripts for a page: what they do is the browser's alone, on every system the same. Windows runners draw WebGL with the processor, "
-                                "eleven minutes of it, and starve whatever runs beside it.",
 }
 NATIVE = "tests/test_native_process.py"
 NATIVE_STEP = "Check native processes"
@@ -126,7 +124,7 @@ def test_every_test_module_runs_once_on_each_platform():
     selected = {(row["os"], row["python"]): Counter() for row in rows}
     assert Counter((row["os"], row["python"]) for row in rows) == {
         ("ubuntu-latest", "3.11"): 2, ("ubuntu-latest", "3.12"): 2, ("ubuntu-latest", "3.x"): 2,
-        ("macos-latest", "3.12"): 4, ("windows-latest", "3.12"): 6}, "Lose no shard, and count the rows of a new one here"
+        ("macos-latest", "3.12"): 4, ("windows-latest", "3.12"): 7}, "Lose no shard, and count the rows of a new one here"
     steps = pytest_steps(compatibility, COMPATIBILITY_PREFIX)
     assert steps[NATIVE_STEP] == (NATIVE_CONDITION, [NATIVE]), "Native process coverage must select its test module exactly once"
     # Test packages such as tests/sealed_rules count too: pytest collects both name patterns from tests/.

@@ -95,6 +95,36 @@ def block(text, kind="text", size=16.0, sample=False):
     return {"text": text, "kind": kind, "size": size, "sample": sample, "at": "p", "box": None}
 
 
+@pytest.mark.parametrize("source, count, parts", [
+    ("one hundred and fifty", 150, (100, 50)),
+    ("one hundred and\nfifty", 150, (100, 50)),
+    ("two hundred thirty-one", 231, (200, 31)),
+    ("one thousand and five", 1005, (1000, 5)),
+    ("one hundred and twenty thousand three hundred and six", 120306, (100, 20000, 300, 6)),
+])
+def test_only_the_whole_written_quantity_supports_a_claim(source, count, parts):
+    def check(value):
+        block = {"text": f"We serve {value:,} customers", "kind": "copy", "size": 16, "sample": False}
+        return list(FORGE.design_words.claims([block], f"We serve {source} customers"))
+
+    assert not check(count)
+    for value in parts:
+        assert check(value), value
+
+
+def test_a_range_needs_both_figures_and_is_never_a_year():
+    words = FORGE.design_words
+    sentence = "We serve between twenty and thirty customers"
+    assert list(words.claims([block(sentence)], "20 customers"))
+    assert not list(words.claims([block(sentence)], "20 to 30 customers"))
+    assert list(words.claims([block("Since 2030")], sentence))
+
+
+def test_a_half_and_a_whole_are_distinct_source_figures():
+    facts = "Half a million customers. A million orders."
+    assert not list(FORGE.design_words.claims([block("500,000 customers"), block("1,000,000 orders")], facts))
+
+
 def test_claims_need_a_source_a_sample_mark_or_the_brief():
     brief = "38 restaurants use it. £49 per site per month. Moira Adeyemi was a head chef for eleven years."
     claims = lambda *blocks: [why for _, why in FORGE.design_words.claims(list(blocks), brief)]

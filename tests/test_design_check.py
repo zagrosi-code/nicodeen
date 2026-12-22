@@ -254,7 +254,7 @@ def test_buttons_that_do_nothing_are_told_from_those_that_act(browser, tmp_path)
 
 def test_a_button_is_heard_on_a_page_that_moves_and_one_that_shuts_its_picker_leaves_the_others_counted(browser, tmp_path):
     path = tmp_path / "page.html"
-    path.write_text("""<!doctype html><html lang=en><title>t</title><style>@keyframes beat{50%{opacity:.2}}#dot{width:60px;height:60px;background:red}@media(prefers-reduced-motion:no-preference){#dot{animation:beat .4s infinite}}</style><div id=dot></div><canvas id=sea width=200 height=100></canvas>
+    path.write_text("""<!doctype html><html lang=en><title>t</title><style>@keyframes beat{50%{opacity:.2}}#dot{width:60px;height:60px;background:red;animation:beat .4s infinite}</style><div id=dot></div><canvas id=sea width=200 height=100></canvas>
       <button id=late onclick="setTimeout(() => { panel.hidden = false; }, 120)">Show</button><p id=panel hidden>Panel</p><button id=view onclick="shift = 60">Fly there</button><button id=dead>Save</button>
       <script>let shift = 0; const calm = matchMedia('(prefers-reduced-motion: reduce)').matches, pen = sea.getContext('2d'); (function draw(now) { pen.clearRect(0, 0, 200, 100); pen.fillRect(shift + (calm ? 0 : now / 10 % 40), 20, 40, 40); requestAnimationFrame(draw); })(0)</script>""", encoding="utf-8")
     assert pressed(browser, path.as_uri())[1] == {"#dead": [1440]}
@@ -722,6 +722,9 @@ def test_each_error_of_a_page_is_told_and_what_a_state_provokes_is_not(browser, 
     mixed = tmp_path / "mixed.html"
     mixed.write_text(path.read_text(encoding="utf-8").replace("<script>fetch(", "<script>console.error('chart clipped beyond 500 px'); fetch("), encoding="utf-8")
     assert study({"network": {"*/api/orders?page[size]=20": 500}}, mixed.as_uri()) == ["Console: chart clipped beyond 500 px", *own]
+    later = tmp_path / "later.html"
+    later.write_text(SOUND + "<script>fetch('http://shop.test/api/orders').then(() => console.error('chart failed to render'))</script>", encoding="utf-8")
+    assert study({"network": {"*/api/orders": 500}}, later.as_uri()) == ["Console: chart failed to render"]
     unrelated = tmp_path / "unrelated.html"
     unrelated.write_text(SOUND + "<script>console.error('render failed')</script>", encoding="utf-8")
     assert study({"network": {"*/api/orders": 500}}, unrelated.as_uri()) == ["Console: render failed"]
@@ -1230,6 +1233,21 @@ def test_an_edit_that_moved_is_laid_back_over_its_original(browser, tmp_path):
     assert FORGE.design_pictures.level(browser, tmp_path, [shot for shot in shots if shot.name == "night"]) == []
 
 
+@pytest.mark.parametrize("page", ["http://localhost:5173/plan.html", "https%3A//example.com/page", "C:/drawing.html", r"\\server\folder\art.html"])
+def test_a_drawing_rejects_nonlocal_references_before_looking_up_files(tmp_path, monkeypatch, page):
+    pictures = FORGE.design_pictures
+    source = shoot_list(tmp_path, plan={"page": page})
+    resolve = pictures.storage.resolve_path
+
+    def local_only(path):
+        assert Path(path) in (tmp_path, source), path
+        return resolve(path)
+
+    monkeypatch.setattr(pictures.storage, "resolve_path", local_only)
+    with pytest.raises(ValueError, match="which is no file beside this list"):
+        pictures.load(source)
+
+
 def test_a_page_draws_a_picture_and_its_photograph_is_bent_back_onto_the_lines(browser, tmp_path):
     pictures, places = FORGE.design_pictures, [(60 + x * 170, 40 + y * 150, 110, 100) for y in range(3) for x in range(4)]
     boxes = lambda style: "".join(f'<i style="position:absolute;box-sizing:border-box;left:{x}px;top:{y}px;width:{w}px;height:{h}px;{style}"></i>' for x, y, w, h in places)
@@ -1350,6 +1368,19 @@ def test_a_picture_is_painted_around_another_and_found_in_it_again(browser, tmp_
     assert f"in {folder} under its name" in text and "reply with only" not in text and "reply with only" in asked[0]  # An agent that has the tool goes on afterwards.
     text = pictures.order(look, [shot for shot in shots if shot.name in ("table", "rim")], mend=["table"])
     assert "An edit of frame-table.png" in text and "from 40% to 60% of the width" in text and "Repair the join" in text
+
+
+@pytest.mark.parametrize("joins", [
+    [("a", "b"), ("b", "c"), ("c", "b")],
+    [("b", "c"), ("a", "b")],
+])
+def test_a_row_keeps_its_order_when_joins_double_back_or_arrive_out_of_order(tmp_path, joins):
+    pictures = FORGE.design_pictures
+    panels = {"a": {"shows": "Left"}, "b": {"from": "a", "shows": "Middle"}, "c": {"from": "a", "shows": "Right"}}
+    seams = {left + right: {"joins": [left, right], "shows": "Seam"} for left, right in joins}
+    _, shots = pictures.load(shoot_list(tmp_path, **panels, **seams))
+    module = pictures.world(shots, [])
+    assert "'b': { beside: 'a' }" in module and "'c': { beside: 'b' }" in module, module
 
 
 def test_a_street_of_pictures_side_by_side_is_a_world_too(browser, tmp_path):

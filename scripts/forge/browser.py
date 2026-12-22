@@ -526,12 +526,18 @@ class Page:
         for item in self.events("Runtime.exceptionThrown"):
             details = item["exceptionDetails"]
             found.append("Uncaught: " + str(details.get("exception", {}).get("description") or details["text"]).split("\n")[0])
+        resources = {urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1] for url in refused} - {""}
         for item in self.events("Runtime.consoleAPICalled"):
             if item["type"] != "error":
                 continue
-            # Once the server has been made to fail, a page may well say so in any words. What it said before is its own fault.
+            # A later console error can still be unrelated. Match the status or a labelled error for a failed resource.
             if item["timestamp"] >= self.browser._since.get(self.session, float("inf")):
-                continue
+                args = item["args"]
+                if any(arg["type"] == "number" and arg.get("value") in refused.values() for arg in args):
+                    continue
+                if any(arg.get("subtype") == "error" for arg in args) and any(
+                        arg["type"] == "string" and arg.get("value") in resources for arg in args):
+                    continue
             found.append("Console: " + " ".join(str(arg.get("value", arg.get("description", ""))) for arg in item["args"]))
         for item in self.events("Log.entryAdded"):
             url = item["entry"].get("url", "")

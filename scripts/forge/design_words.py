@@ -21,6 +21,8 @@ TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
 SCALES = {"hundred": 100, "thousand": 1_000, "million": 1_000_000, "billion": 1_000_000_000}
 VALUES = {**{word: value for value, word in enumerate(ONES)}, **{word: (at + 2) * 10 for at, word in enumerate(TENS)}}
 _WORD = f"(?:{'|'.join([*VALUES, *SCALES])})"
+# “And” belongs to a single quantity after a scale (one hundred and fifty), but separates twenty and thirty.
+SEPARATE = re.compile(rf"\b({'|'.join(VALUES)}),? and ")
 SPELLED = re.compile(rf"\b(half an? )?({_WORD}(?:(?:[ -]+|,? and ){_WORD})*)\b", re.I)
 SPOKEN = re.compile(r"^[“\"].{24,}[”\"]", re.S)
 
@@ -43,16 +45,16 @@ def _figures(text: str) -> dict[str, set[str]]:
 def _spelled(text: str) -> dict[str, set[str]]:
     """Figures written as words, with their values: one in thirty-one holds 1 and 31, and two hundred and fifty is 250."""
     read: dict[str, set[str]] = {}
-    for half, phrase in SPELLED.findall(text.casefold()):
+    normalized = SEPARATE.sub(r"\1, ", " ".join(text.casefold().split()))
+    for half, phrase in SPELLED.findall(normalized):
         numbers: list[float] = []
-        whole, part, last, joined = 0.0, 0.5 if half else 0.0, 0, False
+        whole, part, last = 0.0, 0.5 if half else 0.0, 0
         for word in re.findall(r"[a-z]+", phrase):
             if word == "and":
-                joined = True
                 continue
             value = SCALES.get(word) or VALUES[word]
             # A smaller number belongs to the hundred or thousand before it, and one to nine to the ten: twenty-one, but not one and two.
-            if last and word in VALUES and not (last >= 100 and value < 100 or 20 <= last < 100 and 0 < value < 10 and not joined):
+            if last and word in VALUES and not (last >= 100 and value < 100 or 20 <= last < 100 and 0 < value < 10):
                 numbers.append(whole + part)
                 whole = part = 0.0
             if word in VALUES:
@@ -61,11 +63,11 @@ def _spelled(text: str) -> dict[str, set[str]]:
                 part = (part or 1) * 100
             else:
                 whole, part = whole + (part or 1) * value, 0.0
-            last, joined = value, False
+            last = value
         numbers.append(whole + part)
         if len(numbers) == 2 and all(10 <= number < 100 for number in numbers):  # Nineteen ninety-eight.
             numbers.append(numbers[0] * 100 + numbers[1])
-        read[phrase] = {f"{number:.10g}" for number in numbers}
+        read[half + phrase] = {f"{number:.10g}" for number in numbers}
     return read
 
 

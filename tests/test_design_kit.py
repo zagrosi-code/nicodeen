@@ -1,11 +1,17 @@
 """The scripts of the design kit, each played in a real browser: scenes, heaps, cameras, living pictures and drawings."""
 import base64
+from contextlib import closing
 import math
+import os
 
 import pytest
 
 from design_support import FORGE, browser, dots, painted, until  # noqa: F401
 from forge_test_helpers import ROOT
+
+# Share one module-scoped browser instead of competing for software rendering on Windows runners.
+if os.name == "nt" and os.environ.get("PYTEST_XDIST_WORKER"):
+    pytestmark = pytest.mark.xdist_group(name="design-kit")
 
 
 def test_the_kit_gathers_a_heap_into_a_word_and_onto_a_list(browser, tmp_path):
@@ -147,8 +153,13 @@ def test_the_kit_flies_a_camera_through_pictures_inside_each_other(browser, tmp_
                 assert none is None  # Without its first picture there is nothing to draw.
                 assert not drawn or blue(page.evaluate("() => window.first"))  # What `each` hides is hidden from the very first frame.
                 asked = "() => performance.getEntriesByType('resource').some(one => one.name.endsWith('far.png'))"
-                close, early, far = at(page, 0), page.evaluate(asked), at(page, 1)
-                assert not early and until(browser, lambda: page.evaluate(asked) is drawn)  # What lies further along the way waits for the first step.
+                close = at(page, 0)
+                assert not page.evaluate(asked)  # What lies further along the way waits for the first step.
+                if drawn:
+                    page.evaluate("() => { live.at = 1; }")
+                    assert until(browser, lambda: page.evaluate(asked))
+                far = at(page, 1)
+                assert page.evaluate(asked) is drawn
                 assert close[0] == [2, 600, 0, 300] and all(red(dot) for dot in close[1]), close
                 assert far[0] == [10, 120, 240, 60] and blue(far[1][0]) and blue(far[1][2]) and red(far[1][1]) is drawn, far
                 if drawn:  # The lowest quarter was cut away, and a picture that does not show leaves the wider one.
@@ -162,9 +173,26 @@ def test_the_kit_flies_a_camera_through_pictures_inside_each_other(browser, tmp_
                 gone = page.evaluate("async () => { live.go({ in: 'red' }); const started = live.moving(); await new Promise(r => setTimeout(r, 1300)); return [started, live.moving(), Math.round(live.width('red'))]; }")
                 # It stays where a click took it: the last of a smoothed scroll does not count. Read on, it flies back to its path without a jump.
                 assert gone == [True, False, 600] and at(page, 0.995)[0][1] == 600
-                flies, home = page.evaluate("async () => { const seen = []; let flies = false; live.at = .9; for (let i = 0; i < 90; i++) { await new Promise(requestAnimationFrame); flies ||= live.moving(); seen.push(live.width('red')); } return [flies, seen]; }")
-                assert home[-1] < 200 and flies is drawn, home
-                if len({round(width) for width in home}) > 12:  # A machine that draws four frames a second takes great steps.
+                # Sample the actual camera at equal time intervals. A slow runner can skip most of the 700 ms trip in one frame.
+                flies, home = page.evaluate("""async () => {
+                    const seen = [live.width('red')];
+                    let now = performance.now(), flies = false;
+                    performance.now = () => now;
+                    try {
+                        live.at = .9;
+                        for (let frame = 0; frame < 30; frame++) {
+                            await new Promise(requestAnimationFrame);
+                            flies ||= live.moving();
+                            seen.push(live.width('red'));
+                            now += 1000 / 30;
+                        }
+                        return [flies, seen];
+                    } finally {
+                        delete performance.now;
+                    }
+                }""")
+                assert home[0] == pytest.approx(600) and home[-1] < 200 and flies is drawn, home
+                if drawn:
                     assert max(a / b for a, b in zip(home, home[1:])) < 1.6, home
                 wide = page.evaluate("async () => { live.go({ in: 'far', width: 3 }); await new Promise(r => setTimeout(r, 2700)); return live.width('far'); }")
                 assert 600 <= wide < 610  # Never past the edge of the widest picture.
@@ -391,7 +419,7 @@ def test_a_drawing_knows_round_things_follows_a_zoom_and_minds_one_finger(browse
             assert hand == [-3, -3, "pan-y pinch-zoom"]
             # Two parts made of one wire are two ropes, also after the graphics memory was away, and what comes at one moment is simply there.
             ropes = page.evaluate("""async () => { held.rope('one', [[[0, 0, 0], [0, 3, 0]]]); held.at = .3; await frames(3); const moment = held.parts.now.at.every(Number.isFinite); held.at = .31; const lose = held.canvas.getContext('webgl2').getExtension('WEBGL_lose_context'); lose.loseContext(); await frames(3); lose.restoreContext(); await frames(6);
-              held.swap('one', (await import('./draw.js')).block(1, 1, 1)); held.rope('one', [[[0, 0, 0], [0, 3, 0]]]);  // The same rope again, after something else.
+              held.swap('one', held.parts.wall.shape); held.rope('one', [[[0, 0, 0], [0, 3, 0]]]);  // The same rope again, after something else.
               return [held.parts.one.shape.edges[0].slice(3, 6), held.parts.two.shape.edges[0].slice(3, 6), held.parts.now.at, moment]; }""")
             assert ropes == [[0, 3, 0], [0, 1, 0], [9, 0, 0], True]
             metre = "at => { wide.at = at; return frames(3).then(() => wide.place([1, 1, 0])[0] - wide.place([0, 1, 0])[0]); }"
@@ -462,10 +490,9 @@ def test_a_sharp_laptop_gets_the_large_picture_once_the_camera_is_close(browser,
     (tmp_path / "index.html").write_text("""<!doctype html><html lang=en><title>t</title><style>body{margin:0}#box{position:relative;height:100vh}</style><div id=box></div><script type=module>import { take } from './take.js';
       window.live = await take(box, { pictures: { town: { src: 'town.png' }, room: { src: 'room.png', large: 'room-2x.png', in: 'town', spot: [.35, .35, .3] } }, path: () => [[0, { in: 'town' }], [.5, { in: 'room', width: .6 }], [1, { in: 'room', width: .6 }]], grain: 0, sway: 0 });</script>""", encoding="utf-8")
     asked = "() => performance.getEntriesByType('resource').map(one => one.name.split('/').at(-1)).filter(name => name.endsWith('.png'))"
-    page = browser.page()
-    try:
-        with FORGE.design._site(tmp_path) as root:
-            for width, height, scale, wants in ((390, 844, 3, ["town.png", "room.png"]), (1440, 900, 2, ["town.png", "room.png", "room-2x.png"])):
+    with FORGE.design._site(tmp_path) as root:
+        for width, height, scale, wants in ((390, 844, 3, ["town.png", "room.png"]), (1440, 900, 2, ["town.png", "room.png", "room-2x.png"])):
+            with closing(browser.page()) as page:
                 page.viewport(width, height, scale=scale)
                 page.open(f"{root}/index.html")
                 assert until(browser, lambda: page.evaluate("() => !!window.live"))
@@ -473,7 +500,6 @@ def test_a_sharp_laptop_gets_the_large_picture_once_the_camera_is_close(browser,
                 assert until(browser, lambda: page.evaluate(asked) == wants), page.evaluate(asked)
                 browser.listen(0.6)
                 assert page.evaluate(asked) == wants
-            assert until(browser, lambda: picture_colour(dots(browser, page.capture(), [720, 450])[0], 1))  # The green one has taken the red one's place.
-            assert page.evaluate("() => document.querySelector('canvas').rests()")[0]["blown"] < 1.8  # `design check` counts the large one.
-    finally:
-        page.close()
+                if "room-2x.png" in wants:
+                    assert until(browser, lambda: picture_colour(dots(browser, page.capture(), [720, 450])[0], 1))  # The green one has taken the red one's place.
+                    assert page.evaluate("() => document.querySelector('canvas').rests()")[0]["blown"] < 1.8  # `design check` counts the large one.
