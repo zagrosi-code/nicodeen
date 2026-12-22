@@ -3,13 +3,17 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import re
+import shlex
+import shutil
 import subprocess
 import sys
 
 import pytest
 
-from forge_test_helpers import SCRIPT, seed_red
+from forge_test_helpers import ROOT, SCRIPT, seed_red
 from test_compact_plan import SECTION, make_plan
+from test_compatibility_checks import block, contract
 
 
 OTHER = 'section-02-consumer'
@@ -61,9 +65,9 @@ def prepare(root):
     return Path(result['planning_dir']), result['source']
 
 
-def reserve(root, workspace, section, host):
-    return team(root, 'start', '--task', f'Implement {section}', '--host', host,
-                '--planning-dir', workspace, '--section', section)['session']
+def reserve(root, workspace, section, host, *paths):
+    return team(root, 'start', '--task', f'Implement {section}', '--host', host, '--planning-dir', workspace,
+                '--section', section, *(word for path in paths for word in ('--path', path)))['session']
 
 
 def setup(root, workspace, section, *, ok=True):
@@ -343,3 +347,116 @@ def test_peer_completion_and_copied_receipts_do_not_unlock_dependent_section(col
     assert attempted['incomplete_predecessors'] == [SECTION]
     assert copied.read_bytes() == receipt(one, SECTION).read_bytes()
     assert set(state(one)['completed_sections']) == {SECTION}
+
+
+# What a teammate builds for the first section: its source and a new test, which only that source passes.
+FEATURE = [sys.executable, '-B', '-c', 'from tests.test_labels import test_tabs; test_tabs()']
+CASE = [sys.executable, '-B', '-c', 'from tests.test_case import test_case; test_case()']
+SOURCE = ['src/labels.py', 'src/edges.py']
+
+
+def capture(root, workspace, argv, *options, ok=True):
+    result = cli(root, 'implement-verify', '--planning-dir', workspace, '--target-dir', root, '--section', SECTION,
+                 *options, '--', *argv, ok=ok)
+    assert result['outcome'] == ('passed' if ok else 'failed'), result
+    return result
+
+
+def build(root, workspace, *, compatible=False):
+    """Build, record and push the first section as a teammate does, its check failing before the change."""
+    row = reserve(root, workspace, SECTION, 'codex', *SOURCE)
+    setup(root, workspace, SECTION)
+    if compatible:
+        capture(root, workspace, CASE, '--stage', 'baseline')
+    tests = root / 'tests/test_labels.py'
+    tests.write_text(tests.read_text(encoding='utf-8') +
+                     '\ndef test_tabs():\n    assert normalize("\\tAda") == "Ada"\n', encoding='utf-8')
+    capture(root, workspace, FEATURE, ok=False)
+    (root / 'src/labels.py').write_text('from src.edges import trim\ndef normalize(value):\n    return trim(value)\n',
+                                        encoding='utf-8')
+    (root / 'src/edges.py').write_text('def trim(value):\n    return value.strip()\n', encoding='utf-8')
+    if compatible:
+        capture(root, workspace, CASE, '--stage', 'candidate')
+    capture(root, workspace, FEATURE)
+    cli(root, *submission(root, workspace))
+    git(root, 'add', 'src', 'tests')
+    git(root, 'commit', '-m', 'Trim labels')
+    git(root, 'push', 'origin', 'main')
+    team(root, 'finish', '--session', row['id'], '--generation', row['generation'], '--note', 'Merged section 01.')
+
+
+def submission(root, workspace):
+    return ['implement-record-section', '--sections-dir', workspace / 'sections', '--target-dir', root, '--section', SECTION,
+            '--review-status', 'pass', '--verification-receipt', receipt(workspace, SECTION),
+            *(word for name in SOURCE for word in ('--file', name)), '--test-file', 'tests/test_labels.py', '--flight', 'off']
+
+
+def test_a_merged_section_is_recorded_from_a_failing_run_of_its_own(collaboration_repo):
+    """A teammate's code arrives finished, so its check passes at once. The command the refusal names sets the source
+    aside for the failing run and brings it back; the teammate's own failing run never stands in for it."""
+    first, second, _ = collaboration_repo(dependent=True)
+    one, _ = prepare(first)
+    build(first, one)
+    git(second, 'pull', '--ff-only')
+    two, _ = prepare(second)
+    row = reserve(second, two, SECTION, 'claude', *SOURCE)
+    setup(second, two, SECTION)
+    capture(second, two, FEATURE)
+    history = 'implementation/verification/history'
+    shutil.copytree(one / history, two / history)
+    refused = cli(second, *submission(second, two), ok=False)
+    assert refused['error_code'] == 'missing-red-run', refused
+    aside = shlex.split(re.search(r'git -C .*? -- src/labels\.py src/edges\.py', refused['error'])[0])
+    assert '<commit>' in aside, refused
+
+    def checkout(commit):
+        git(second, *[commit if word == '<commit>' else word for word in aside[1:]])
+
+    checkout('HEAD^')
+    assert git(second, 'status', '--porcelain').splitlines() == ['D  src/edges.py', 'M  src/labels.py']
+    capture(second, two, FEATURE, ok=False)
+    failing = json.loads(receipt(two, SECTION).read_text(encoding='utf-8'))
+    checkout('HEAD')
+    assert not git(second, 'status', '--porcelain')
+    capture(second, two, FEATURE)
+    saved = cli(second, *submission(second, two))
+    assert saved['recorded'] and saved['record']['red_run']['finished_at'] == failing['finished_at'], saved
+    team(second, 'update', '--session', row['id'], '--generation', row['generation'], '--planning-dir', two,
+         '--section', OTHER)
+    assert setup(second, two, OTHER)['next_section'] == OTHER
+
+
+def test_the_documented_route_compares_a_merged_section_with_the_source_before_it(collaboration_repo):
+    """Activation takes the source it finds for the original, so the guide sets the merged source aside before setup."""
+    guide = (ROOT / 'docs/collaboration.md').read_text(encoding='utf-8').split("#### Record a teammate's section\n", 1)[1]
+    steps = re.findall(r'`(git checkout --no-overlay [^`]+|implement-setup --section)`', guide.split('\n## ', 1)[0])
+    assert steps[1:-1] == ['implement-setup --section'], steps
+    aside, back = steps[0], steps[-1]
+    first, second, _ = collaboration_repo(dependent=True)
+    section = first / CANONICAL / 'sections' / f'{SECTION}.md'
+    section.write_text(section.read_text(encoding='utf-8') + block(contract(
+        source_paths=['src/labels.py'], check_paths=['tests/test_case.py'])), encoding='utf-8')
+    (first / 'tests/test_case.py').write_text(
+        'from src.labels import normalize\ndef test_case():\n    assert normalize("Ada") == "Ada"\n', encoding='utf-8')
+    git(first, 'add', '.')
+    git(first, 'commit', '-m', 'Protect label case')
+    git(first, 'push', 'origin', 'main')
+    build(first, prepare(first)[0], compatible=True)
+    git(second, 'pull', '--ff-only')
+    two, _ = prepare(second)
+    reserve(second, two, SECTION, 'claude', *SOURCE)
+
+    def checkout(command):
+        values = {'{commit}': ['HEAD^'], '{files}': SOURCE}
+        git(second, *[value for word in shlex.split(command)[1:] for value in values.get(word, [word])])
+
+    checkout(aside)
+    setup(second, two, SECTION)
+    capture(second, two, CASE, '--stage', 'baseline')
+    capture(second, two, FEATURE, ok=False)
+    checkout(back)
+    capture(second, two, CASE, '--stage', 'candidate')
+    capture(second, two, FEATURE)
+    pair = record(second, two, SECTION)['record']['compatibility']
+    assert pair['origin']['source'] == pair['baseline']['protected_source'] != pair['candidate']['protected_source']
+    assert not git(second, 'status', '--porcelain')

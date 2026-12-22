@@ -41,8 +41,10 @@ the user before you send, acknowledge or answer a [request](../../../docs/collab
 Setup, section entry, verification and recording check the binding: follow the repair command they return, but
 run `team_resume` on a handed-off task only when the user wants it back. A saved record stays saved when the
 next entry is blocked. Change a contract only in its committed folder, never in the private copy, then commit,
-prepare and bind again. A teammate's finished section never unlocks yours: integrate its code, then verify and
-record it here. Detached runs run these checks around edits, recording and delivery.
+prepare and bind again. A teammate's finished section or receipts never unlock yours: integrate its code, then,
+before `implement-setup` runs on it, follow
+[these steps](../../../docs/collaboration.md#record-a-teammates-section) to record it from a failing run of your own.
+Detached runs run these checks around edits, recording and delivery.
 
 Upgrade a v1 board only with `--upgrade-protocol --expect …` on a revision you just read, once every client is
 compatible.

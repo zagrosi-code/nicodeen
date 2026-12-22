@@ -76,6 +76,29 @@ def red_problem(result: Any) -> str | None:
     return None
 
 
+def saved_path(saved: Any, field: str) -> str | None:
+    """A path a record keeps, without letter case, since macOS keeps the one a command was given."""
+    path = saved.get(field) if isinstance(saved, dict) else None
+    return path.casefold() if isinstance(path, str) else None
+
+
+def plan_folder(result: dict) -> str | None:
+    """The planning folder a result was captured or typed in, the only one a failing run counts in: one copied from a
+    teammate's shows nothing about this checkout."""
+    return saved_path(result.get("snapshot"), "planning_dir") or saved_path(result, "planning_dir")
+
+
+def _captured_here(planning_dir: Path, result: dict) -> bool:
+    return plan_folder(result) == str(storage.real_path(planning_dir)).casefold()
+
+
+def _problem(planning_dir: Path, result: dict) -> str | None:
+    """Why a receipt is no red run of this plan, or None."""
+    if problem := red_problem(result):
+        return problem
+    return None if _captured_here(planning_dir, result) else "it was captured in another plan folder"
+
+
 def precedes(red_end: datetime, green_start: datetime, exact: bool) -> bool:
     """Whether a red run that ended at `red_end` came before its green. Captured runs keep microseconds, so they
     compare exactly; manual results and records keep whole seconds, so a manual green compares whole seconds, unless
@@ -118,7 +141,7 @@ def current_red(planning_dir: Path, section: str) -> list[str] | None:
         data = _load(planning_dir, receipt_path(planning_dir, section))
     except (OSError, ValueError):  # Recording refuses it; guidance falls back to placeholders.
         return None
-    if data is None or red_problem(data) is not None:
+    if data is None or _problem(planning_dir, data) is not None:
         return None
     return _rerun(data)
 
@@ -184,7 +207,7 @@ def _pairing(planning_dir: Path, section: str, green: dict, record: dict) -> tup
     captured = green.get("source") == "captured"
     start = _green_start(green, record)
     receipts = [data for data in _receipts(planning_dir, section) if start is None or _ends_by(data, start, captured)]
-    reds = [data for data in receipts if red_problem(data) is None]
+    reds = [data for data in receipts if _problem(planning_dir, data) is None]
     return receipts, reds, [red for red in reds if not captured or red["command"] == green["command"]]
 
 
@@ -227,21 +250,28 @@ def proof(planning_dir: Path, target_dir: Path, section: str, record: dict, waiv
         field = {"red_run": {"command": red["command"], "exit_code": red["exit_code"],
                              "finished_at": red["finished_at"], "source_digest": _digest(red)}}
     else:
-        raise RedRunError("missing-red-run", _missing(planning_dir, target_dir, section, receipts, reds))
+        raise RedRunError("missing-red-run", _missing(planning_dir, target_dir, section, record, receipts, reds))
     if problem := stored_problem({**record, **field}):
         raise RedRunError("invalid-red-evidence", f"{section}: {problem}")
     return field
 
 
-def _missing(planning_dir: Path, target_dir: Path, section: str, receipts: list[dict], reds: list[dict]) -> str:
+def _missing(planning_dir: Path, target_dir: Path, section: str, record: dict, receipts: list[dict],
+             reds: list[dict]) -> str:
     if reds:
         latest = _verify_command(planning_dir, target_dir, section, reds[-1])
         return f"The green must rerun a red check after the change: {latest}, then record with that receipt; or pass {WAIVER_HELP}."
-    failed = [problem for data in receipts if data.get("outcome") == "failed" and (problem := red_problem(data))]
+    failed = [problem for data in receipts if data.get("outcome") == "failed" and (problem := _problem(planning_dir, data))]
     note = f" The latest failing run does not count: {failed[-1]}." if failed else ""
     check = _verify_command(planning_dir, target_dir, section, {"command": ["<check>"]})
-    return (f"No captured red run precedes this green.{note} Set the change aside, capture the check failing "
-            f"({check}), restore the change, rerun the same argv, then record; or pass {WAIVER_HELP}.")
+    source = [path for path in record["files_changed"] if path not in record["test_files"]] or ["<source file>"]
+    aside = shlex.join(["git", "-C", str(target_dir), "--literal-pathspecs", "checkout", "--no-overlay", "<commit>", "--",
+                        *source])
+    return (f"No captured red run precedes this green.{note} Set the change aside but keep its tests, capture the check "
+            f"failing ({check}), restore the change, rerun the same argv, then record. If the change is already "
+            f"committed, as a teammate's merged section is, set its source aside with {aside}, where the commit is the "
+            "one before the change. That overwrites uncommitted edits to those files. Before you commit anything, "
+            f"restore them with HEAD as the commit. Or pass {WAIVER_HELP}.")
 
 
 def _waiver(planning_dir: Path, record: dict, waiver: list[str], receipts: list[dict]) -> dict:
@@ -256,8 +286,9 @@ def _waiver(planning_dir: Path, record: dict, waiver: list[str], receipts: list[
         if (planning_dir / differential.PROBES).exists():
             differential.load_probes(planning_dir)  # Invalid probes are refused with their own reason.
             field["coverage"] = "differential"
-        elif green.get("source") == "captured" and any(_passes(data) and data["command"] == green["command"]
-                                                       and _digest(data) != _digest(green) for data in receipts):
+        elif green.get("source") == "captured" and any(
+                _passes(data) and _captured_here(planning_dir, data) and data["command"] == green["command"]
+                and _digest(data) != _digest(green) for data in receipts):
             field["coverage"] = "baseline"
         else:
             raise _refused("a refactor waiver needs coverage; capture the green check passing before the change (a "

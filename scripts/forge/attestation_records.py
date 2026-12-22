@@ -14,7 +14,7 @@ from . import (artifacts, compatibility, json_schema, markdown, models, mutable_
                state, state_first)
 from . import storage
 from .actions import NOT_REVIEWED, WHOLE_CHANGE_RULINGS
-from .red_runs import precedes, red_problem
+from .red_runs import plan_folder, precedes, red_problem, saved_path
 
 BUILDER_ID = "https://github.com/zagrosi-code/zagrosi-forge"
 # v2 adds the red-run gate; statements built before it are v1 and stay verifiable by the rules they were built by.
@@ -201,8 +201,24 @@ def red_time(run: dict) -> str:
     return run["finished_at"] if run["kind"] == "captured" else run["recorded_at"]
 
 
-def _failures(records: Records, planning: Path, section: str, events: list) -> list[dict]:
-    """Red runs for `section`, archived or still in place, and its declared `red` events, oldest first."""
+def _before(run: dict, green: dict, start: datetime) -> bool:
+    return precedes(moment(red_time(run)), start, green["kind"] == "captured")
+
+
+def _own(run: dict, record: dict) -> bool:
+    """Whether a failing run was captured in the plan folder its section was recorded in, wherever a verifier reads
+    both. A result typed before 0.9.18 names no folder, so the checkout it was recorded for decides."""
+    if folder := plan_folder(record["verification_result"]):
+        return plan_folder(run) == folder
+    target = saved_path(record.get("input_snapshot"), "target_dir")
+    return target is None or saved_path(run["snapshot"], "target_dir") == target
+
+
+def _failures(records: Records, planning: Path, section: str, events: list, green: dict, start: datetime,
+              record: dict) -> list[dict]:
+    """Red runs for `section`, archived or still in place, and its declared `red` events, oldest first. One from before
+    its green counts only from the section's own plan folder; a later one counts against the section from anywhere, such
+    as once the plan has moved."""
     from .verification import receipt_path
 
     history = planning / "implementation" / "verification" / "history" / section
@@ -217,6 +233,8 @@ def _failures(records: Records, planning: Path, section: str, events: list) -> l
             run = _run(result, str(path))
         except EvidenceError:
             continue  # History keeps legacy and partial bytes; they prove nothing either way.
+        if _before(run, green, start) and not _own(result, record):
+            continue  # Copied, as from a teammate's plan folder.
         records.keep(path, data)
         failures.append(run)
     failures += [{"kind": "declared", "command": event.get("command"), "result": event.get("result"),
@@ -324,10 +342,10 @@ def collect(planning: Path, target: Path, *, external: bool = False) -> dict:
         # Red runs precede the green run; late red runs, such as Finish fixes, precede integration.
         red, late_red = [], []
         if green_start is not None:
-            for run in _failures(records, planning, name, events):
-                if precedes(time := moment(red_time(run)), green_start, green["kind"] == "captured"):
+            for run in _failures(records, planning, name, events, green, green_start, record):
+                if _before(run, green, green_start):
                     red.append(run)
-                elif integration_start is not None and time <= integration_start:
+                elif integration_start is not None and moment(red_time(run)) <= integration_start:
                     late_red.append(run)
                 elif integration_start is not None:
                     raise EvidenceError("stale-integration", f"{name} has a failed run after the integration run: "

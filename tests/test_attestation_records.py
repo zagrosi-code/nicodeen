@@ -13,8 +13,8 @@ import sys
 
 import pytest
 
-from attestation_support import (LATER, PLAN, STATEMENT, check, commit, finish, finished_repository, forge, git,
-                                 new_repository, record_section, run)
+from attestation_support import (LATER, PLAN, STATEMENT, WAIVER, check, commit, finish, finished_repository, forge,
+                                 git, new_repository, record_section, run)
 from forge_test_helpers import ROOT
 from test_compact_plan import SECTION
 from test_verification_symlinks import symlink
@@ -103,6 +103,40 @@ def test_collect_ignores_failures_that_are_no_red_run(runtime, tmp_path, argv, e
     assert runtime.attestation_records.collect(repo / PLAN, repo)["sections"][SECTION]["red"] == []
 
 
+@pytest.mark.parametrize("typed", [False, True], ids=["captured green", "typed green"])
+@pytest.mark.parametrize("reader", [False, True], ids=["elsewhere", "where it is read"])
+def test_collect_leaves_out_a_failing_run_copied_from_another_plan_folder(runtime, copy, typed, reader):
+    """It shows nothing about the builder's checkout, so no statement or packet counts it, not even one read in the
+    folder that captured it."""
+    plan = copy / PLAN
+    if typed:
+        path = plan / "implementation/zagrosi_implement_state.json"
+        state = json.loads(path.read_text())
+        record = state["completed_sections"][SECTION]
+        record["verification_result"] = {
+            "version": 1, "source": "attestation", "outcome": "passed", "evidence": ["Checked by hand."],
+            "planning_dir": record["verification_result"]["snapshot"]["planning_dir"]}
+        path.write_text(json.dumps(state))
+    expected = runtime.attestation_records.collect(plan, copy)
+    assert [run["kind"] for run in expected["sections"][SECTION]["red"]].count("captured") == 1
+    history = plan / "implementation/verification/history" / SECTION
+    [red] = history.glob("*.json")
+    receipt = json.loads(red.read_text())
+    receipt["snapshot"]["planning_dir"] = str(plan) if reader else "/home/alex/app/planning"
+    (history / "copied.json").write_text(json.dumps({**receipt, "exit_code": 2}))
+    assert runtime.attestation_records.collect(plan, copy) == expected
+
+
+def test_collect_lifts_the_same_runs_wherever_a_moved_plan_is_read(runtime, copy, tmp_path):
+    """A failure captured once the plan moved names neither its green's folder nor the one a verifier reads."""
+    check(runtime, copy, 1, "--section", SECTION)
+    check(runtime, copy, 0)
+    clone = Path(shutil.copytree(copy, tmp_path / "clone", symlinks=True))
+    lifted = runtime.attestation_records.collect(copy / PLAN, copy)
+    assert [run["kind"] for run in lifted["sections"][SECTION]["late_red"]] == ["declared", "captured"]
+    assert runtime.attestation_records.collect(clone / PLAN, clone) == lifted
+
+
 def test_collect_refuses_a_failed_capture_after_integration(runtime, copy):
     check(runtime, copy, 1, "--section", SECTION)  # Such as a flaky rerun once the integration run passed.
     with pytest.raises(runtime.attestation_records.EvidenceError) as raised:
@@ -119,16 +153,52 @@ def test_collect_ignores_a_run_with_no_verdict_after_integration(runtime, finish
     assert collect(copy / PLAN, copy)["sections"] == collect(finished / PLAN, finished)["sections"]
 
 
-def test_collect_counts_a_red_from_the_second_a_manual_green_was_recorded(runtime, tmp_path):
-    """Records keep whole seconds, so collection compares a manual green's reds as the red-run gate does."""
-    repo = new_repository(tmp_path / "repo")
+def record_typed(runtime, repo: Path, *waiver: str) -> tuple[dict, dict]:
+    """A captured failing run, the change, then a green typed at recording: the run and the section's record."""
     red = json.loads(Path(check(runtime, repo, 1, "--section", SECTION)["receipt_path"]).read_text())
     (repo / "labels.py").write_text("labels = True\n")
     code, result = run(runtime, "implement-record-section", "--sections-dir", str(repo / PLAN / "sections"),
                        "--target-dir", str(repo), "--section", SECTION, "--review-status", "pass", "--flight", "off",
                        "--verification-source", "inspection", "--verification-outcome", "passed",
-                       "--verification", "Opened the labels page")
-    assert code == 0 and result["record"]["red_run"]["finished_at"] == red["finished_at"], result
+                       "--verification", "Opened the labels page", *waiver)
+    assert code == 0, result
+    return red, result["record"]
+
+
+@pytest.mark.parametrize("waiver", [(), ("--red-waiver", *WAIVER)], ids=["paired", "waived"])
+@pytest.mark.parametrize("older", [False, True], ids=["this release", "a release that saved no folder"])
+def test_a_typed_green_keeps_its_failing_run_once_its_plan_moves(runtime, tmp_path, monkeypatch, waiver, older):
+    """The integration run captured after the move and the reader's own path both name another folder."""
+    repo, moved = new_repository(tmp_path / "repo"), "planning/renamed"
+    red, record = record_typed(runtime, repo, *waiver)
+    assert record["verification_result"]["planning_dir"] == red["snapshot"]["planning_dir"]
+    plan = (repo / PLAN).rename(repo / moved)
+    if older:
+        path = plan / "implementation/zagrosi_implement_state.json"
+        state = json.loads(path.read_text())
+        del state["completed_sections"][SECTION]["verification_result"]["planning_dir"]
+        path.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n")
+    teammate = {**red["snapshot"], "planning_dir": "/home/alex/app/planning/feature", "target_dir": "/home/alex/app"}
+    history = plan / "implementation/verification/history" / SECTION
+    history.mkdir(parents=True)
+    (history / "copied.json").write_text(json.dumps({**red, "exit_code": 2, "snapshot": teammate}))
+    commit(repo, "move the plan")
+    monkeypatch.setattr("attestation_support.PLAN", moved)
+    finish(runtime, repo)
+    commit(repo, "implementation")
+    lifted = runtime.attestation_records.collect(plan, repo)
+    assert [run["finished_at"] for run in lifted["sections"][SECTION]["red"]] == [red["finished_at"]]
+    code, built = run(runtime, "attest-build", "--planning-dir", str(plan), "--target-dir", str(repo))
+    assert code == 0, built
+    clone = Path(shutil.copytree(repo, tmp_path / "clone", symlinks=True))
+    assert runtime.attestation_records.collect(clone / moved, clone) == lifted
+
+
+def test_collect_counts_a_red_from_the_second_a_manual_green_was_recorded(runtime, tmp_path):
+    """Records keep whole seconds, so collection compares a manual green's reds as the red-run gate does."""
+    repo = new_repository(tmp_path / "repo")
+    red, record = record_typed(runtime, repo)
+    assert record["red_run"]["finished_at"] == red["finished_at"], record
     # Recorded within the second the red run ended, as a fast record can be.
     second = datetime.fromisoformat(red["finished_at"]).replace(microsecond=0).isoformat()
     state = repo / PLAN / "implementation/zagrosi_implement_state.json"
