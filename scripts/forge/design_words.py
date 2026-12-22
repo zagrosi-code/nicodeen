@@ -49,19 +49,19 @@ def _spelled(text: str) -> set[str]:
 def claims(blocks: list[dict[str, Any]], sources: str) -> Iterator[tuple[dict[str, Any], str]]:
     """Each block that states proof the sources do not hold, and why it was picked out."""
     told, known = set().union(*_figures(sources).values(), _spelled(sources), {"0"}), _plain(sources)  # Zero is a counter that has not begun.
+    unknown = lambda pattern, text: next((found[0] for found in pattern.finditer(text) if _plain(found[0]) not in known), "")
     for block in blocks:
-        text = block["text"]
-        if block["sample"] or block["kind"] in ("control", "data"):
+        text, kind = block["text"], block["kind"]
+        if block["sample"] or kind == "data":
             continue
         figures = {written for written, values in _figures(text).items() if not values & told}
         shown = f"“{text[:90]}{'…' if len(text) > 90 else ''}”"
-        if (block["kind"] == "quote" or SPOKEN.match(text)) and _plain(text)[:60] not in known:
+        # A phrase the sources hold says nothing about the number beside it, so each of these is asked in its turn.
+        if (kind == "quote" or SPOKEN.match(text)) and _plain(text)[:60] not in known:
             yield block, f"{shown} quotes someone the sources do not"
-        elif praise := PRAISE.search(text):
-            if _plain(praise[0]) not in known:
-                yield block, f"{shown} claims a standing the sources do not give"
-        elif seal := SEAL.search(text):
-            if _plain(seal[0]) not in known:
-                yield block, f"{shown} names an approval the sources do not"
-        elif figures and (PROOF.search(text) or block["size"] >= 28 and len(text) <= 14):
+        elif unknown(PRAISE, text):
+            yield block, f"{shown} claims a standing the sources do not give"
+        elif unknown(SEAL, text):
+            yield block, f"{shown} names an approval the sources do not"
+        elif figures and kind != "control" and (PROOF.search(text) or PRAISE.search(text) or SEAL.search(text) or block["size"] >= 28 and len(text) <= 14):
             yield block, f"{shown} states {', '.join(sorted(figures))}, which the sources do not"

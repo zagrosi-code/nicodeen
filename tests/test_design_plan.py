@@ -104,6 +104,11 @@ def test_claims_need_a_source_a_sample_mark_or_the_brief():
                        ("SOC 2 certified", "names an approval"), ("Saves 6 hours a week", "states 6")):
         assert says in claims(block(text))[0]
     assert "states 99.9" in claims(block("99.9%", size=64))[0]
+    assert "claims a standing" in claims(block("Join 12,000 teams", "control"))[0] and claims(block("View 24 projects", "control")) == []
+    brief = "Trusted by 38 kitchens. SOC 2 certified in 2025. 12,000 covers a night, in 5 m of pass."
+    assert claims(block("Trusted by 38 kitchens"), block("SOC 2 certified in 2025"), block("12k covers a night, saving time"), block("Faster in 5m of pass")) == []
+    for text, says in (("Trusted by 500 kitchens", "states 500"), ("SOC 2 certified in 1999", "states 1999"), ("SOC 2 and HIPAA, both certified", "names an approval"), ("Trusted by 38k kitchens", "states 38k")):  # A phrase of the brief carries no other number.
+        assert says in claims(block(text))[0], text
     brief = "One loaf in eight goes in the bin; after eight weeks one in thirty-one, at two hundred shops."
     assert claims(block("1 in 8", size=64), block("1 in 31", size=64), block("200 shops")) == [] and "states 41" in claims(block("41 shops"))[0]
 
