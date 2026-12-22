@@ -375,7 +375,13 @@ export async function take(
     },
   };
 
-  /* Without WebGL 2: the nearest picture that fills the screen at each stop, as a plain image. The last one stays until the next has come. */
+  /* One dropped on its way is asked for again, later each time; one that is not there, not for ever. */
+  const again = (one, ask) => {
+    one.lost = (one.lost ?? 0) + 1;
+    if (one.lost < 5) setTimeout(ask, 2000 * one.lost);
+  };
+
+  /* Without WebGL 2: the nearest picture that fills the screen at each stop, as a plain image. The last one stays as it was until the next has come and faded in over it. */
   let stand = null;
   const plain = () => {
     cuts = true;
@@ -383,37 +389,47 @@ export async function take(
     stand = box.appendChild(document.createElement('div'));
     const images = {};
     let drawn, front;
-    Object.assign(stand.style, { position: 'absolute', inset: 0, overflow: 'hidden' });
+    Object.assign(stand.style, { position: 'absolute', inset: 0, overflow: 'hidden', isolation: 'isolate' });
+    const add = one => {
+      const image = Object.assign(new Image(), { src: one.src, alt: '', onerror: () => again(one, () => (image.src = one.src)) });
+      Object.assign(image.style, {
+        position: 'absolute',
+        left: 0,
+        top: 0,
+        height: 'auto',
+        maxWidth: 'none',
+        transformOrigin: '0 0',
+        opacity: 0,
+      });
+      return stand.appendChild(image);
+    };
     return () => {
-      const view = (live.view = here());
+      const old = live.view;
+      live.view = here();
       each(live);
-      const key = `${view} ${box.clientWidth} ${box.clientHeight} ${Object.values(live.show)}`;
-      if (key === drawn) return;
-      drawn = key;
-      const [w, h] = [view[2] / 2, (view[2] / 2) * shape()],
+      const [x, y, width] = live.view,
+        [w, h] = [width / 2, (width / 2) * shape()],
         fills = one =>
-          one.x <= view[0] - w * 0.99 &&
-          one.x + one.w >= view[0] + w * 0.99 &&
-          one.y <= view[1] - h * 0.97 &&
-          one.y + one.w * one.ratio >= view[1] + h * 0.97,
-        best = list.filter(one => fills(one) && live.show[one.name] > 0.5).at(-1) ?? list[0];
-      images[best.name] ??= stand.appendChild(Object.assign(new Image(), { src: best.src, alt: '', onload: () => (drawn = '') }));
-      front = [best.name, front, ...Object.keys(images)].find(name => images[name]?.complete && images[name].naturalWidth);
-      if (front) stand.style.background = `rgb(${(beyond ?? [0, 0, 0]).map(v => v * 255)})`;
-      for (const [name, image] of Object.entries(images)) {
-        const [x, y] = live.place(name, 0, 0);
-        Object.assign(image.style, {
-          position: 'absolute',
-          left: 0,
-          top: 0,
-          width: `${live.width(name)}px`,
-          height: 'auto',
-          maxWidth: 'none',
-          transformOrigin: '0 0',
-          transform: `translate(${x}px, ${y}px) rotate(${-view[3]}rad)`,
-          transition: 'opacity .4s',
-          opacity: +(name === front),
-        });
+          one.x <= x - w * 0.99 && one.x + one.w >= x + w * 0.99 && one.y <= y - h * 0.97 && one.y + one.w * one.ratio >= y + h * 0.97,
+        best = list.filter(one => fills(one) && live.show[one.name] > 0.5).at(-1) ?? list[0],
+        next = (images[best.name] ??= add(best));
+      if (next.complete && next.naturalWidth) front = best.name;
+      else if (front) {
+        live.view = keep(old);
+        each(live);
+      }
+      const key = `${front} ${live.view} ${box.clientWidth} ${box.clientHeight}`;
+      if (!front || key === drawn) return;
+      drawn = key;
+      stand.style.background = `rgb(${(beyond ?? [0, 0, 0]).map(v => v * 255)})`;
+      const [left, top] = live.place(front, 0, 0);
+      Object.assign(images[front].style, {
+        width: `${live.width(front)}px`,
+        transform: `translate(${left}px, ${top}px) rotate(${-live.view[3]}rad)`,
+      });
+      for (const [name, { style }] of Object.entries(images)) {
+        const shows = +(name === front);
+        Object.assign(style, { zIndex: shows, opacity: shows, transition: shows ? 'opacity .4s' : 'opacity 0s .4s' });
       }
     };
   };
@@ -435,8 +451,7 @@ export async function take(
       if (!ready.includes(one)) ready.push(one);
     } catch (error) {
       console.error(error);
-      one.lost = (one.lost ?? 0) + 1; // One dropped on its way is asked for again, later each time; one that is not there, not for ever.
-      if (one.lost < 5) setTimeout(() => Object.assign(one, { finer: false, asked: !!(one.map || one.bits) }), 2000 * one.lost);
+      again(one, () => Object.assign(one, { finer: false, asked: !!(one.map || one.bits) }));
     }
     running--;
   };

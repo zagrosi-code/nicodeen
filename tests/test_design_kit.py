@@ -314,6 +314,35 @@ def test_a_camera_waits_for_a_late_picture_and_never_shows_an_empty_place(browse
         page.close()
 
 
+def test_without_webgl_a_late_picture_fades_in_over_the_last_one(browser, tmp_path):
+    (tmp_path / "take.js").write_bytes((ROOT / "skills/design/kit/take.js").read_bytes())
+    pictures = {name: painted(browser, f'<div style="height:200px;background:{colour}"></div>') for name, colour in (("red", "#c02010"), ("green", "#10a030"))}
+    (tmp_path / "red.png").write_bytes(pictures["red"])
+    (tmp_path / "index.html").write_text("""<!doctype html><html lang=en><title>t</title><style>body{margin:0}#box{width:600px;height:400px}</style><div id=box></div><script type=module>import { take } from './take.js';
+      const real = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...more) { return kind === 'webgl2' ? null : real.call(this, kind, ...more); };
+      window.row = await take(box, { pictures: { a: { src: 'red.png' }, b: { src: 'green.png', beside: 'a' } }, path: () => [[0, { in: 'a', width: .8 }], [1, { in: 'b', width: .8 }]] });</script>""", encoding="utf-8")
+    red, green = (lambda dot: dot[0] > 120 > 60 > dot[2]), (lambda dot: dot[1] > 120 > 60 > dot[0])
+    page = browser.page()
+    try:
+        page.viewport(800, 600)
+        with FORGE.design._site(tmp_path) as root:
+            page.open(f"{root}/index.html")
+            shows = lambda width: dots(browser, page.capture(), *([x, y] for x in (4, width - 4) for y in (4, 394)))
+            assert until(browser, lambda: all(red(dot) for dot in shows(600)))
+            page.evaluate("() => { row.at = 1; }")  # Its picture is not there yet, and is asked for again.
+            browser.listen(0.8)
+            assert all(red(dot) for dot in shows(600))
+            page.evaluate("() => { box.style.width = '500px'; }")
+            browser.listen(0.3)
+            assert all(red(dot) for dot in shows(500))
+            (tmp_path / "green.png").write_bytes(pictures["green"])
+            seen = []
+            assert until(browser, lambda: seen.append(shows(500)) or all(green(dot) for dot in seen[-1]))
+            assert min(max(dot) for shot in seen for dot in shot) > 60, seen
+    finally:
+        page.close()
+
+
 def test_a_camera_survives_lost_pictures_and_never_shows_its_edge(browser, tmp_path):
     (tmp_path / "take.js").write_bytes((ROOT / "skills/design/kit/take.js").read_bytes())
     for name, colour in (("red", "#c02010"), ("green", "#10a030")):
