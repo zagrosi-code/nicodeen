@@ -39,7 +39,7 @@ TEST_MANIFEST = {
     "test_cache_publication.py": "218df403a40b42fe170ee816d0dd5de2df7f58106ac79e7d4dd55983f0698aff",
     "test_capabilities.py": "4c52e836815bcd9dc9d6ef7ccae9b7af951687f71055a76acc99ecfcf37065ce",
     "test_certificates.py": "703a3e0bed76150d3fd2bb1b70147ad3a7182a9bae8b2d4aee18a19e57680788",
-    "test_changed_requirements.py": "c4a54e59b27ba43d8b69fb3c8e8eca3072e69e80713b789eb354f03a88bb217a",
+    "test_changed_requirements.py": "e38b5f9295fa84a71c38be818087c3d93f30c85697e5a0a6864101b14da5f88d",
     "test_ci_coverage.py": "090790048e17b5abeb09a983fdac200c2799ba6d4e1d8efe6796b386d6ccbf84",
     "test_claude_plugin.py": "95a90ff0c362bd8b1d908e63e95088ff57475b594c1dd0e60b2f89eaabe62d23",
     "test_cli_helper_timeouts.py": "410b8559e77456c2c296cadd7074b905792199c3f5547c58dab7ce90520d2153",

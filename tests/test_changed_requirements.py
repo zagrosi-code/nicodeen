@@ -139,7 +139,7 @@ def test_a_changed_requirement_leads_until_its_unit_is_replanned(tmp_path):
             "--respecified. Where the user rules that nothing has to change, give --same-meaning their words in place of "
             "--respecified")
     assert payload["next_action"] == step
-    assert payload["next_command"].endswith(f"project-settle --planning-dir {project} --change {code} --respecified")
+    assert payload["next_command"].endswith(f"project-settle --planning-dir {project.as_posix()} --change {code} --respecified")
     assert f"{step}." in [item["message"] for item in postflight(runtime, repo, project)[1]["diagnostics"]]
     lines = runtime.ledger.text({**payload, "planning_dir": "project"})
     at = lines.index(f"REQ-001 · 01-auth · changed · requirements.md#L3 · {code}")
@@ -457,7 +457,7 @@ def test_a_requirement_added_later_is_saved_before_its_unit_is_built(tmp_path):
     assert rows["REQ-003"]["state"] == "unplanned" and payload["ledger"]["findings"] == []
     assert payload["next_action"] == ("run project postflight from the repository's root, to take in what the manifest changed "
                                       "about REQ-003: until then no change to it in the brief shows")
-    assert payload["next_command"].endswith(f"postflight --phase project --planning-dir {project} --strict")
+    assert payload["next_command"].endswith(f"postflight --phase project --planning-dir {project.as_posix()} --strict")
     assert postflight(runtime, repo, project)[0] == 0
     assert ledger(runtime, project)[0]["next_action"].startswith(f"plan unit {AUTH}")
     edit(brief, "within a week", "within a day")
@@ -513,10 +513,10 @@ def test_formatting_and_order_are_no_change(tmp_path):
               "__Never__ shout.\n")
     runtime = forge()
     repo, project = specified(runtime, tmp_path, source)
-    (project / "requirements.md").write_text(
+    (project / "requirements.md").write_bytes((  # As text, Windows would write every line's end twice.
         "# Shop\r\n\r\n3.1. Sales\r\n---\r\n\r\n| Id | Who |\r\n|:--|--:|\r\n| `REQ-001` | all |\r\n\r\nPages are fast.\r\n\r\n"
         "They stay fast.\r\n\r\nData stays in the\r\nEU.\r\n\r\n- [x] REQ-002: Bill\r\n  signed-in   users.\r\n"
-        "- [ ] REQ-001: **Sign** users in.\r\n\r\n## **Notes**\r\n\r\n**3. Tone**\r\n\r\nNever shout.\r\n")
+        "- [ ] REQ-001: **Sign** users in.\r\n\r\n## **Notes**\r\n\r\n**3. Tone**\r\n\r\nNever shout.\r\n").encode())
     payload, rows = ledger(runtime, project)
     assert {row["state"] for row in rows.values()} == {"unplanned"} and "brief_changes" not in payload["ledger"]
     assert postflight(runtime, repo, project)[0] == 0
