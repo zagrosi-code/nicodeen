@@ -138,7 +138,11 @@ def shown(browser: _browser.Browser, url: str, size: View, how: dict[str, Any], 
         page.open(url, 30 if LOCAL.match(url) else 10)  # Other people's pages may never stop loading.
         if settle:
             page.evaluate(SETTLE)
-        design_plan.reach(page, how)
+        try:
+            design_plan.reach(page, how)
+        except design_plan.LostStep as exc:
+            exc.width = size.width
+            raise
         yield page
     finally:
         page.close()

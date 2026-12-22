@@ -55,6 +55,8 @@ FILL = """words => {
 class LostStep(ValueError):
     """A step whose target is not on the page: the page has changed since the plan was written, or is broken."""
 
+    width = 0  # Of the screen it was tried on.
+
 
 class State(NamedTuple):
     screen: str

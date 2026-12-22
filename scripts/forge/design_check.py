@@ -458,9 +458,10 @@ def _passes(url: str, how: dict[str, Any], first: bool, sources: str | None) -> 
         with closing(browser.page()) as lab:
             _motion(browser, lab, url, how, found)
 
-    def poor(browser: _browser.Browser, found: Findings) -> None:
+    def poor(browser: _browser.Browser, found: Findings) -> dict[str, Any]:
         with closing(browser.page()) as lab:
             _poor(browser, lab, url, how, found)
+        return {"arrived": False}  # Without scripts or pictures nobody takes the steps, so this says nothing about where they lead.
 
     def stretch(size: _look.View, browser: _browser.Browser, found: Findings) -> None:
         with _look.shown(browser, url, size, how) as page:
@@ -502,7 +503,7 @@ def measure(share: Callable[..., list[Any]], pages: list[tuple[str, dict[str, An
             told: Callable[[int], None] = lambda number: None) -> list[dict[str, Any]]:
     """Every finding for each page or state, and what was looked at: its address, how to reach it, and whether it opens its screen.
     All of them share the browsers. Buttons may change what a server keeps, so they are pressed once everything is read."""
-    missed: dict[int, str] = {}  # Why the steps of a state led nowhere, and at the widths of `reached` they did lead there.
+    missed: dict[int, dict[int, str]] = {}  # Why the steps of a state led nowhere, by width. Those in `reached` did lead there somewhere.
     reached: set[int] = set()
     answers: list[list[tuple[Findings, dict[str, Any]]]] = [[] for _ in pages]
 
@@ -510,9 +511,10 @@ def measure(share: Callable[..., list[Any]], pages: list[tuple[str, dict[str, An
         own, seen = Findings(), {}
         try:
             seen = work(browser, own) or {}
-            reached.add(number)
+            if seen.pop("arrived", True):
+                reached.add(number)
         except design_plan.LostStep as exc:
-            missed.setdefault(number, str(exc))
+            missed.setdefault(number, {})[exc.width] = str(exc)
         if last:
             told(number)
         return own, seen
@@ -528,9 +530,12 @@ def measure(share: Callable[..., list[Any]], pages: list[tuple[str, dict[str, An
         for own, seen in passed:
             found.join(own)
             facts |= {key: max(facts[key], value) if key in ("unread", "stops") else value for key, value in seen.items()}
-        if number in missed and number in reached:
-            found.add("partial-state", "page", missed[number], LAPTOP)
-        reports.append({"findings": found.rows(), "widths": sorted({*SWEEP, *USUAL}), **facts} if number in reached else lost(missed[number]))
+        if number not in reached:
+            reports.append(lost(next(iter(missed[number].values()))))
+            continue
+        for width, why in missed.get(number, {}).items():
+            found.add("partial-state", "page", why, width)
+        reports.append({"findings": found.rows(), "widths": sorted({*SWEEP, *USUAL}), **facts})
     return reports
 
 

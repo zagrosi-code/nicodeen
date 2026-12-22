@@ -890,7 +890,15 @@ def test_a_state_only_a_phone_has_is_read_there(tmp_path):
     (tmp_path / "design.json").write_text(json.dumps({"version": 1, "screens": {"home": {"open": "index.html", "never": dict.fromkeys(("empty", "loading", "error", "long"), "One page of words."), "states": {"menu open": {"do": [{"click": "#burger"}]}}}}}), encoding="utf-8")
     done = run_raw("design", "check", "--plan", str(tmp_path / "design.json"), "--screen", "home (menu open)", timeout=200)
     [page] = json.loads(done.stdout)["pages"]
-    assert {row["rule"]: row["widths"] for row in page["findings"]} == {"low-contrast": [390], "partial-state": [1440]} and "#burger" in page["findings"][-1]["note"], page
+    assert {row["rule"]: row["widths"] for row in page["findings"]} == {"low-contrast": [390], "partial-state": [820, 1440]} and "#burger" in page["findings"][-1]["note"], page
+
+
+def test_a_screen_no_width_can_reach_is_lost_and_not_partly_there(tmp_path):
+    (tmp_path / "index.html").write_text(SOUND, encoding="utf-8")
+    (tmp_path / "design.json").write_text(json.dumps({"version": 1, "screens": {"home": {"open": "index.html", "do": [{"click": "text=No such button"}], "never": dict.fromkeys(("empty", "loading", "error", "long"), "One page of words.")}}}), encoding="utf-8")
+    done = run_raw("design", "check", "--plan", str(tmp_path / "design.json"), timeout=200)
+    [page] = json.loads(done.stdout)["pages"]
+    assert done.returncode == 1 and [row["rule"] for row in page["findings"]] == ["lost-state"], page
 
 
 def test_a_state_that_is_lost_does_not_hide_the_others(tmp_path):
