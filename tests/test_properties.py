@@ -8,6 +8,7 @@ import sys
 import pytest
 
 from forge_test_helpers import ROOT, git_out, load_zagrosi_module, run_raw
+from test_project_commands import BOUND_BY_PERMISSIONS, unreadable
 
 
 CHART = {
@@ -89,6 +90,17 @@ def test_all_legal_histories_and_budget_cutoff(app):
     assert run(app, "status", *save(app, result))["status"] == "passed"
     limited = run(app, *EXPLORE, "--budget", "8", *DRIVE)
     assert limited["histories"] == 8 and limited["status"] == "incomplete" and not limited["success"]
+
+
+@BOUND_BY_PERMISSIONS
+def test_a_report_stays_unchecked_beside_a_folder_git_cannot_open(app):
+    """A new input there would make the report stale."""
+    report = save(app, run(app, *EXPLORE, *DRIVE))
+    (app / "extra").mkdir()
+    (app / "extra/new.py").write_text("v = 1\n")
+    with unreadable(app / "extra"):
+        result = run(app, "status", *report)
+    assert result["status"] == "error" and "Permission denied: 'extra'" in result["error"], result
 
 
 def test_shortest_reproduced_trace_cannot_be_replayed_on_another_input(app):

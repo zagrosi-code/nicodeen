@@ -319,13 +319,16 @@ def test_git_inventory_passes_over_a_folder_removed_while_it_lists(forge, tmp_pa
         assert list(forge.mutable_inputs.source_paths(tmp_path)) == [tmp_path / "kept.txt"]
 
 
-def test_git_inventory_says_where_git_works_when_it_cannot_place_the_folder(forge, tmp_path, monkeypatch):
+@pytest.mark.parametrize("late", [False, True])
+def test_git_inventory_says_where_git_works_when_it_cannot_place_the_folder(forge, tmp_path, monkeypatch, late):
     """Git names the folder from the top of its work tree, which the target may lie below."""
     git_out(tmp_path, "init", "-q")
     git_warns(forge, monkeypatch, b"warning: could not open directory 'app/pgdata/': Permission denied\n")
     inventory = forge.mutable_inputs.subprocess.run
 
     def lost(argv, *args, **kwargs):
+        if "rev-parse" in argv and late:
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
         return subprocess.CompletedProcess(argv, 128, b"", b"") if "rev-parse" in argv else inventory(argv, *args,
                                                                                                         **kwargs)
 
@@ -345,16 +348,21 @@ def test_git_that_cannot_start_in_a_folder_that_is_there_stops_the_inventory(for
         forge.mutable_inputs.source_paths(tmp_path)
 
 
-@pytest.mark.parametrize("warning, shown", [
+LINE_BREAKS = [BOUND_BY_PERMISSIONS, pytest.mark.skipif(sys.platform == "win32",
+                                                        reason="Windows forbids a line break in a name")]
+
+
+@pytest.mark.parametrize("name, warning, shown", [
     # Git writes a line break in a folder's name as is, so the name and the reason fall on different lines.
-    pytest.param(None, "could not open directory 'a\\nb/': ", marks=[BOUND_BY_PERMISSIONS, pytest.mark.skipif(
-        sys.platform == "win32", reason="Windows forbids a line break in a name")]),
+    pytest.param("a\nb", None, "could not open directory 'a\\nb/': ", marks=LINE_BREAKS),
+    # Such a name may read as a warning of its own, about a folder removed meanwhile.
+    pytest.param("a': No such file or directory\nb", None, "a': No such file or directory\\nb/': ", marks=LINE_BREAKS),
     # Git cuts a warning past 4096 bytes, its reason first.
-    (b"warning: could not open directory '" + b"n" * 4096, "could not open directory 'nnnn"),
+    (None, b"warning: could not open directory '" + b"n" * 4096, "could not open directory 'nnnn"),
 ])
-def test_git_inventory_stops_at_a_warning_it_cannot_read_whole(forge, tmp_path, monkeypatch, warning, shown):
+def test_git_inventory_stops_at_a_warning_it_cannot_read_whole(forge, tmp_path, monkeypatch, name, warning, shown):
     git_out(tmp_path, "init", "-q")
-    closed = tmp_path / "a\nb"
+    closed = tmp_path / (name or "unused")
     if warning is None:
         closed.mkdir()
         (closed / "kept.txt").write_text("v1\n", encoding="utf-8")

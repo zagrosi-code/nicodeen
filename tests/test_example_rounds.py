@@ -8,6 +8,7 @@ import pytest
 
 from forge_test_helpers import load_zagrosi_module
 from test_compact_plan import invoke, make_plan
+from test_project_commands import BOUND_BY_PERMISSIONS, saved_files, unreadable
 from test_team_git import git
 from test_team_plan_workflows import authoring_plan, inventory
 from test_team_workflows import call
@@ -374,6 +375,20 @@ def test_rejected_interpretations_become_decision_rows(forge, capsys, planning):
     code, again = record(forge, capsys, planning, FULL)
     assert code == 0, again
     assert [row.split(" | ")[0] for row in again["decisions"]] == ["| DEC-004", "| DEC-003", "| DEC-005"]
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("saved", [False, True])
+def test_a_round_stops_at_a_plan_it_cannot_list(forge, capsys, planning, saved):
+    """Numbered without the files there, an example or a decision could take an ID one of them already settled."""
+    if saved:
+        assert start(forge, capsys, planning, pool())[0] == 0
+    (planning / "notes.md").write_text("EX-07 and DEC-07 settled it.\n", encoding="utf-8")
+    before = saved_files(planning)
+    with unreadable(planning, mode=0o311):  # What it holds opens by name.
+        code, payload = record(forge, capsys, planning, FULL) if saved else start(forge, capsys, planning, pool())
+    assert code == 1 and f"Permission denied: '{planning}'" in payload["error"], payload
+    assert saved_files(planning) == before
 
 
 @pytest.mark.parametrize("answers, message", [

@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 
 from . import child_process, mutation
+from .git_listing import look_up_entry, named_from
 from .provenance import git, git_bytes
 
 MAX_BYTES = 128 * 1024 * 1024
@@ -82,7 +83,10 @@ class Snapshot:
 def read(root: Path, revision: str | None = None, *, sources_only=False) -> Snapshot:
     if revision is None:
         result = Snapshot("worktree")
-        rows = git_bytes(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split(b"\0")
+        unread: list[OSError] = []
+        rows = git_bytes(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+                         unread=unread).split(b"\0")
+        result.gaps += [f"Skipped folder: {named_from(root, error)}" for error in unread]
     else:
         sha = git(root, "rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}").strip()
         result = Snapshot(sha)
@@ -105,6 +109,9 @@ def read(root: Path, revision: str | None = None, *, sources_only=False) -> Snap
                 info = file.lstat()
             except (FileNotFoundError, NotADirectoryError):
                 continue
+            except PermissionError:
+                look_up_entry(file)  # Names the closed folder.
+                raise
             if not stat.S_ISREG(info.st_mode) or file.resolve() != file:
                 result.gaps.append(f"Skipped link or special file {name}.")
                 continue

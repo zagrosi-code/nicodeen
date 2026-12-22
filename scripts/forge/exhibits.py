@@ -10,8 +10,8 @@ import re
 import stat
 import subprocess
 
-from . import (actions, lessons, mutable_inputs, output, planning_contract, policy, provenance, sections, state_first,
-               storage, verification)
+from . import (actions, git_listing, lessons, mutable_inputs, output, planning_contract, policy, provenance, sections,
+               state_first, storage, verification)
 from .attestation_records import EvidenceError
 from .review_map import RECORDS
 
@@ -155,9 +155,11 @@ def read_file(path: Path) -> bytes | None:
 def _edited(planning: Path, target: Path, root: Path) -> bool:
     """Whether a source under `target` differs from HEAD. The plan's own records, lessons and attestation statements
     change as work is recorded after testing, so they never count."""
-    listed = provenance.git(target, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", check=False)
-    if listed is None:
-        raise EvidenceError("unknown-commit", f"git status failed in {target}.")
+    try:
+        git_listing.refuse_unseen(target)  # Status passes over a folder closed to this user.
+        listed = provenance.git(target, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")
+    except ValueError as exc:
+        raise EvidenceError("unknown-commit", f"git status failed in {target}: {exc}") from exc
     records = mutable_inputs.plan_scope(planning, target)
     for entry in filter(None, listed.split("\0")):
         path = root / entry[3:]  # porcelain paths are relative to the repository root

@@ -13,7 +13,7 @@ import re
 import shlex
 import subprocess
 
-from . import mutable_inputs, output, policy, storage
+from . import git_listing, mutable_inputs, output, policy, storage
 from .actions import uncovered_deferrals
 from .attestation_records import BUILDER_ID, PREDICATE_TYPE, PREDICATE_V1, SCHEMAS, EvidenceError, Records, collect
 from .attestation_records import is_link, moment
@@ -159,7 +159,13 @@ def source_tree(target: Path) -> str:
 
 def dirty_paths(target: Path) -> list[str]:
     """Changed, untracked or status-hidden paths in `target` other than statements and untracked `__pycache__` bytecode;
-    a rename names both of its paths."""
+    a rename names both of its paths. EvidenceError where Git cannot read the whole tree: status says nothing of it."""
+    try:
+        git_listing.refuse_unseen(target)
+    except OSError as exc:
+        raise EvidenceError("unreadable-worktree", f"Changes in the checkout may go unseen: {exc}") from exc
+    except ValueError as exc:
+        raise EvidenceError("not-git", f"git ls-files failed: {exc}") from exc
     status = _git(target, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all",
                   "--ignore-submodules=none", "--", ".")
     entries = [(entry[:2], os.fsdecode(entry[3:])) for entry in status.split(b"\0") if entry]

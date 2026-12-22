@@ -39,7 +39,7 @@ def release_check(args: argparse.Namespace) -> int:
 
 def _release_check(args: argparse.Namespace, config_path: Path) -> int:
     plugin_root = _storage.resolve_path(args.plugin_root)
-    _storage.looked_up(plugin_root / "scripts")
+    scripts = _storage.looked_up(plugin_root / "scripts")
     if args.run_tests and not (plugin_root / SUITE_INPUT).is_file():
         return _output.print_json({
             "success": False, "plugin_root": str(plugin_root), "error_code": "run-tests-needs-source-checkout",
@@ -48,8 +48,10 @@ def _release_check(args: argparse.Namespace, config_path: Path) -> int:
                       f"Run `{' '.join(SUITE_COMMAND)}` in a source checkout; release-check without --run-tests still "
                       "verifies this package."),
         }, 1)
+    modules = sorted(os.path.join(folder, name) for folder, _, names in _storage.walk(scripts)
+                     for name in names if name.endswith(".py")) if scripts.is_dir() else []
     checks: list[tuple[str, list[str]]] = [
-        ("compile-cli", [sys.executable, "-m", "py_compile", *map(str, sorted((plugin_root / "scripts").rglob("*.py")))]),
+        ("compile-cli", [sys.executable, "-m", "py_compile", *modules]),
         ("release-version", [sys.executable, str(plugin_root / "tools/sync_release.py"), "--plugin-root", str(plugin_root), "--check"]),
         ("package-doctor", [sys.executable, str(plugin_root / "scripts/zagrosi_skills.py"), "doctor", "--plugin-root", str(plugin_root), "--strict"]),
         ("runtime-manifest", [sys.executable, str(plugin_root / "tools" / "update_runtime_manifest.py"), "--plugin-root", str(plugin_root), "--check"]),

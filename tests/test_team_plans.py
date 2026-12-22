@@ -9,9 +9,9 @@ import sys
 
 import pytest
 
-from forge_test_helpers import load_zagrosi_module
+from forge_test_helpers import load_zagrosi_module, run_raw
 from test_compact_plan import SECTION, make_plan
-from test_project_commands import link_to_itself
+from test_project_commands import BOUND_BY_PERMISSIONS, link_to_itself, unreadable
 from test_team_git import git, repositories
 
 
@@ -659,6 +659,22 @@ def test_validate_rejects_drift_without_replacing_existing_progress(forge, repos
     with pytest.raises(forge.team_state.TeamError):
         forge.team_plans.validate(workspace, target)
     assert before == {path: path.read_bytes() for path in before}
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize('folder', ['.nicodeen', '.nicodeen/packets'])
+def test_a_command_stops_at_a_folder_of_a_prepared_plan_it_cannot_list(forge, repositories, folder):
+    """A file there could shadow the contract, and a link lead out of the workspace."""
+    _, (root, _) = repositories
+    _, workspace = prepare(forge, root, commit_plan(root))
+    closed = workspace / folder
+    closed.mkdir(parents=True)
+    (closed / 'shadow.md').write_text('Shadow contract\n', encoding='utf-8')
+    with unreadable(closed):
+        result = run_raw('traceability', '--planning-dir', str(workspace))
+    assert result.returncode == 1 and json.loads(result.stdout) == {
+        'success': False, 'error_code': 'planning-unreadable', 'details': {},
+        'error': f'Cannot read {closed}: Permission denied.'}, result.stdout
 
 
 def test_stop_gate_blocks_on_a_prepared_plan_it_cannot_validate(forge, repositories, monkeypatch, capsys):

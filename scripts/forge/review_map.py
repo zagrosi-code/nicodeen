@@ -657,7 +657,7 @@ def _described(used: list[dict]) -> list[dict]:
 
 def _reports(folder: Path) -> list[Path]:
     found = []
-    for root, _, names in os.walk(folder):
+    for root, _, names in storage.walk(folder):
         # .coverage* are coverage.py data files, never reports; reading them would decode whole databases.
         found += [path for name in names if not name.startswith(".coverage")
                   and not (path := Path(root, name)).is_symlink() and path.is_file()]

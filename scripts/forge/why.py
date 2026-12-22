@@ -23,6 +23,7 @@ from typing import Any
 
 from . import actions as _actions
 from . import artifacts as _artifacts
+from . import git_listing as _git_listing
 from . import output as _output
 from . import planning_contract as _contract
 from . import provenance as _provenance
@@ -110,8 +111,10 @@ def _rows_by(digests: list[str]) -> dict[str, list[int]]:
 class _Repository:
     """One repository's files, each read once, and the history checks answers need."""
 
-    def __init__(self, root: Path, excluded: list[str]):
+    def __init__(self, root: Path, excluded: list[str], unread: list[OSError]):
         self.root = root
+        # Why Git could not open the folders its listings leave out; the answer comes from the rest.
+        self.unread = unread
         # Planning directories hold records, never moved code.
         self.excluded = excluded
         self.texts: dict[str, _Text | None] = {}
@@ -205,7 +208,10 @@ class _Repository:
             listing = ["ls-files", "-z", "--others", "--exclude-standard"]
             if changed is None:
                 listing.insert(2, "--cached")
-            paths = sorted(path for path in _provenance._paths(changed) | _provenance._paths(_provenance.git(self.root, *listing))
+            listed = _provenance._paths(_provenance.git(self.root, *listing, unread=self.unread))
+            # The diff leaves out a file added since then in a folder closed to this user, without a warning.
+            self.unread += _git_listing.unseen(self.root, _provenance.tracked_names(self.root)).values()
+            paths = sorted(path for path in _provenance._paths(changed) | listed
                            if not any(path == item or path.startswith(item + "/") for item in self.excluded))
             found = self.changed[since] = set()
             for number, path in enumerate(paths):
@@ -457,13 +463,15 @@ def _named(value: str) -> Path:
         return _storage.real_path(value)
 
 
-def _sources(root: Path, planning_dirs: list[str] | None) -> tuple[list[dict[str, Any]], list[str]]:
-    """Maps in the named planning directories, else every map the repository holds, with their records."""
+def _sources(root: Path, planning_dirs: list[str] | None,
+             unread: list[OSError]) -> tuple[list[dict[str, Any]], list[str]]:
+    """Maps in the named planning directories, else every map the repository holds, with their records. `unread` takes
+    why Git could not open a folder that may hold more."""
     if planning_dirs:
         directories = list(dict.fromkeys(_named(value) for value in planning_dirs))
     else:
         listed = _provenance.git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
-                                 f":(glob)**/implementation/{_provenance.MAP_FILE}")
+                                 f":(glob)**/implementation/{_provenance.MAP_FILE}", unread=unread)
         directories = sorted({(root / name).parent.parent for name in _provenance._paths(listed)})
     sources, warnings = [], []
     for directory in directories:
@@ -752,9 +760,10 @@ def why_command(args: argparse.Namespace) -> int:
     try:
         target_dir = _storage.resolve_path(args.target_dir or ".")
         root = _provenance.repo_root(target_dir)
-        sources, warnings = _sources(root, args.planning_dirs)
+        unread: list[OSError] = []
+        sources, warnings = _sources(root, args.planning_dirs, unread)
         repository = _Repository(root, [path for source in sources
-                                        if (path := _provenance.relative(str(source["planning_dir"]), root, root))])
+                                        if (path := _provenance.relative(str(source["planning_dir"]), root, root))], unread)
         if REQ_ID_RE.fullmatch(args.target):
             result = explain_requirement(repository, sources, args.target)
         elif match := LINE_TARGET.fullmatch(args.target):
@@ -768,6 +777,7 @@ def why_command(args: argparse.Namespace) -> int:
         return _emit({"success": False, "error": str(exc)}, 1)
     if result["provenance"] == "none" and sources and not args.planning_dirs:
         warnings.append("Searched only maps in directories Git does not ignore; pass --planning-dir for others.")
+    warnings += dict.fromkeys(f"Not searched: {error}" for error in unread)  # Each listing names a folder again.
     if warnings := [*result.get("warnings", []), *warnings, *repository.warnings]:
         result["warnings"] = warnings
     return _emit(result)

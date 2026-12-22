@@ -408,14 +408,17 @@ def entries(folder: Path, pattern: str = "*") -> list[Path]:
     return []
 
 
-def walk(top: Path, *, strict: bool = False) -> Iterator[tuple[str, list[str], list[str]]]:
-    """`os.walk` of `top`, raising for a folder it cannot list, which `os.walk` passes over as empty. A folder below
-    `top` that is gone by the time the walk reaches it took its files with it, unless `strict`, as for a tree to copy,
-    which must not change while it is read."""
+def walk(top: Path, *, strict: bool = False,
+         closed: Callable[[OSError], None] | None = None) -> Iterator[tuple[str, list[str], list[str]]]:
+    """`os.walk` of `top`, raising for a folder it cannot list, which `os.walk` passes over as empty, or giving `closed`
+    its error and going on. A folder below `top` that is gone by the time the walk reaches it took its files with it,
+    unless `strict`, as for a tree to copy, which must not change while it is read."""
     def refuse(error: OSError) -> None:
         if (strict or not isinstance(error, (FileNotFoundError, NotADirectoryError))
                 or error.filename == os.fspath(top)):
-            raise error
+            if closed is None:
+                raise error
+            closed(error)
 
     return os.walk(top, onerror=refuse)
 
