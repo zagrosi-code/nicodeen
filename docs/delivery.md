@@ -1,12 +1,17 @@
 # PR stacks and delivery evidence
 
-Use nicodeen's `delivery` commands when work spans several PRs or you need to report what reached a particular environment. They read local Git refs and objects. Only an explicit `delivery sync` contacts GitHub. Evidence lives in `forge-delivery.json` in the Git common directory, so linked worktrees share it. Separate clones have separate ledgers. Fetch through your usual Git workflow before assessing remote-tracking refs. The commands never fetch, switch branches, change refs, open PRs or publish evidence.
+`delivery` commands track dependent PRs and what reached each environment. They read local Git refs and keep
+evidence in `forge-delivery.json` in the Git common directory, so linked worktrees share it and clones don't.
+They never fetch, switch branches, change refs or open PRs, and only `delivery sync` contacts GitHub. Fetch
+first. For a first stack, follow the [delivery guide](https://zagrosi-code-nicodeen.docs7.io/delivery).
 
-The examples use the nicodeen repository's launcher. When using an installed plugin, substitute its absolute launcher path. Pass `--target-dir` to select the repository from another directory.
+The examples run from a nicodeen checkout. With an installed plugin, use its launcher's absolute path. Pass
+`--target-dir` for a repository elsewhere.
 
 ## Track a stack
 
-Register a parent before its children. Supply the full local or remote-tracking refs that correspond to the PR head and target. Use `--expected-base` to check the base against a full commit SHA from the PR. By default nicodeen records the locally observed base SHA.
+Register a parent before its children, with the full refs of the PR's head and target. `--expected-base` checks
+the base against a full SHA.
 
 ```sh
 python3 scripts/zagrosi_skills.py delivery track --pr 71 \
@@ -15,7 +20,7 @@ python3 scripts/zagrosi_skills.py delivery track --pr 72 --parent 71 \
   --head-ref refs/remotes/origin/warehouse --base-ref refs/remotes/origin/products
 ```
 
-Record the commit actually tested and where the result can be checked. A passing result applies to the PR head when it contains the current base, or to a two-parent test merge whose immediate parents are that exact head and base. nicodeen also checks inclusion of the effective upstream commits. After merge, a new test runs against the exact landing commit. Use the full tested commit SHA from CI, which must be available locally. With `--checkout`, nicodeen reads HEAD from the specified clean worktree. Both forms record an attestation of the cited test run.
+Record the commit CI tested, or pass `--checkout` for a clean worktree's HEAD:
 
 ```sh
 python3 scripts/zagrosi_skills.py delivery test --pr 72 --tested-sha "$TESTED_SHA" \
@@ -23,25 +28,32 @@ python3 scripts/zagrosi_skills.py delivery test --pr 72 --tested-sha "$TESTED_SH
 python3 scripts/zagrosi_skills.py delivery status --pr 72 --history
 ```
 
-The response shows the current head and tree, the stored expected base, the observed base, the upstream chain and the last tested commit and tree. `verification.status` becomes `recheck` when the basis for the test changes. The `changed` fields and the old test snapshot identify the difference. An unrelated PR retains its own evidence. Failed or skipped tests can be recorded with `--outcome`. A later passing attestation on the new basis makes the check current again.
+A pass counts for a head that contains its current base, or for a test merge whose two parents are that head and
+base. `--outcome` records a failed or skipped test, and `--check NAME` tells several checks apart.
+`verification.status` becomes `recheck` when the head, the base or a parent PR changes, and the `changed` fields
+say which. Without `--pr`, `status` lists every tracked PR.
 
-After a squash merge, record the actual landing SHA and the original PR head. Retarget the child to its new base with `track`, keeping `--parent` for the dependency. Check out or fetch the rebased child, rerun its check and record its tested SHA. Tracking updates preserve previous tests and observations. Use `status` without `--pr` to see all affected descendants, including from a second worktree.
+After a squash merge, record the landing SHA and original head as below, and a test of that SHA. Retarget the
+child to its new base with `track --pr 72 --parent 71` and the new `--base-ref`, rebase it, rerun its check and
+record the new SHA and its review. Earlier evidence stays.
 
 ## Hand over a checked group
 
-Create the section group with the same PR identifier used in the delivery ledger. Save the JSON returned by `section-group verify`. A colleague in another linked worktree can import the completed run directly.
+Create the [section group](section-groups.md) with this PR's ID as `--pr`, and save the JSON of
+`section-group verify`:
 
 ```sh
 python3 scripts/zagrosi_skills.py delivery test --pr 72 \
   --group-report /tmp/warehouse-check.json --source "$CHECK_URL" --actor ci
-python3 scripts/zagrosi_skills.py delivery status --pr 72
 ```
 
-Each entry under `verification.checks` identifies the sections, command, run, commit, tree, and upstream revisions it covered. The importer checks the report against the committed plan and preserves the outcome as reported evidence. Group results are ordered by the producer’s finish time. For older reports without execution timestamps, supply `--observed-at` or use the import time. Re-importing a run keeps its original evidence and freshness. After restacking, run the stale checks again and import their new reports. Use `--check NAME` on a manually recorded test to distinguish several checks on the same PR.
+`verification.checks` lists the sections, command, run, commit, tree and upstream revisions it covered.
+Importing it again keeps its original time and freshness. For a report without times, add `--observed-at`.
 
 ## Record what happened
 
-Record each outcome separately. `--actor` names the person or system that produced the evidence and `--source` identifies the job, review, operator record or customer message. The timestamp defaults to now. Use `--observed-at` with a timezone when entering an earlier event.
+Record each outcome on its own. `--actor` names who produced the evidence and `--source` the job, review or
+message; `--observed-at`, with a timezone, dates an earlier event.
 
 ```sh
 python3 scripts/zagrosi_skills.py delivery observe --pr 71 --stage review --outcome approved \
@@ -57,46 +69,50 @@ python3 scripts/zagrosi_skills.py delivery status --pr 71 --environment producti
 
 | Stage | Outcomes | Required identity |
 |---|---|---|
-| `review` | `approved`, `changes_requested`, `dismissed`, `pending` | Reviewed PR head and its exact base (`--base-sha`) |
-| `merge` | `merged`, `open`, `closed` | Observed SHA and original PR head (`--head-sha`) |
-| `ci` | `passed`, `failed`, `skipped`, `pending` | Checked SHA and the full PR head or target `--ref`. PR CI also takes the tested `--base-sha`. After merge, report CI for the exact landing SHA on the target ref. |
-| `deploy` | `passed`, `failed`, `skipped`, `pending` | SHA and named environment |
-| `live` | `passed`, `failed`, `skipped`, `pending` | SHA and named environment |
-| `acceptance` | `accepted`, `rejected`, `skipped`, `pending` | SHA and named environment |
+| `review` | `approved`, `changes_requested`, `dismissed`, `pending` | Reviewed head and its base (`--base-sha`) |
+| `merge` | `merged`, `open`, `closed` | Observed SHA and original head (`--head-sha`) |
+| `ci` | `passed`, `failed`, `skipped`, `pending` | Checked SHA and the head or target `--ref`; PR CI also takes `--base-sha`, and after a merge only CI on the landing SHA and target ref counts |
+| `deploy`, `live` | `passed`, `failed`, `skipped`, `pending` | SHA and `--environment` |
+| `acceptance` | `accepted`, `rejected`, `skipped`, `pending` | SHA and `--environment` |
 
-For CI on a synthetic merge, provide its SHA and the exact head ref and base SHA for the PR leg. nicodeen checks its immediate parents. A fast-forward merge can share a SHA with the final PR check. Only CI explicitly observed on the target ref counts as target CI.
+- A merge needs a local target ref whose history holds the landing SHA. For a fast-forward whose target moved
+  since you last tracked the PR, add the pre-merge `--base-sha`. Take the original head from the hosted PR.
+- Evidence that no longer matches reads `stale` with its old outcome and source, and a stage without evidence
+  `unknown`. Without `--environment`, so do deployment, live and acceptance; `environments` lists the names to
+  pass. `--history` shows every record.
+- nicodeen checks commits, ancestry and scope. You vouch for sources and actors.
+- For a reviewer, `delivery status --pr 42 --environment uat --format markdown` writes a handoff without command
+  output or local paths.
 
-For a merged PR, refresh the local tracked target ref so its history contains the landing SHA. A later commit at the target tip is fine. If you supply the pre-merge `--base-sha`, it must be an ancestor of the landing. Supply it for a fast-forward when the target moved after nicodeen last tracked or tested the PR. Use the original head SHA from the hosted PR record, including for a squash merge or after someone deletes or reuses the source branch. Replaying the same landing and source head preserves the recorded base when you omit `--base-sha`.
-
-Use `--environment` in status to select deployment, live and customer observations. Status lists available environment names. A green workflow and a skipped production deploy show `ci: passed` and `deploy: skipped`; absent customer evidence shows `acceptance: unknown`. Mismatched evidence is labelled `stale` and retains its previous outcome and source. Historical records remain available with `--history`.
-
-For manual observations the operator supplies sources and actors. nicodeen checks local commit identities, ancestry and evidence scope. Refresh evidence after a restack, deployment, reviewer dismissal or customer decision.
-
-Use `delivery status --pr 42 --environment uat --format markdown` to generate a PR handoff for a reviewer. It lists the sections and exact commits tested, delivery stages, named requirements, artifact identities and next actions. The Markdown omits command arguments, process output and local evidence paths. The default JSON includes the structured evidence used for investigation and reruns.
-
-Add `--history` to the Markdown command to include a chronological record of tests and stage observations across all environments. Each entry gives the time, revision and original outcome. The delivery summary above it shows which evidence applies to the selected environment and current revision.
-
-See [required CI checks and sign-offs](required-checks.md), [artifact verification](delivery-artifacts.md) and the [runnable handoff](../examples/release-handoff/README.md).
+See [required checks and sign-offs](required-checks.md), [release artifacts](delivery-artifacts.md) and the
+[runnable handoff](../examples/release-handoff/README.md).
 
 ## Refresh from GitHub
 
-Track the PR using its GitHub number and matching branch names. Supply a GitHub.com repository and an authenticated GitHub CLI installation with read access to pull requests, Actions, checks and commit statuses.
+`delivery sync` reads a tracked PR's reviews, checks and commit statuses through a signed-in GitHub CLI, using
+GET requests only. Track the PR under its GitHub number, with refs whose branch names match GitHub's. The first
+sync ties the number to that GitHub.com repository.
 
 ```sh
 python3 scripts/zagrosi_skills.py delivery sync --repo OWNER/REPO --pr 71
-python3 scripts/zagrosi_skills.py delivery status --pr 71 --format markdown
+python3 scripts/zagrosi_skills.py delivery status --pr 71 --environment production --format markdown
 ```
 
-The refresh uses GET requests and records the results locally. The first refresh binds that PR number to the repository. Refresh your local refs first. A missing commit, moved head or incomplete API response stops the import without changing the ledger. A successful refresh means the import worked. Inspect the stage outcomes separately.
+A missing commit, moved head or incomplete answer stops the import and changes nothing. Success means the import
+worked, not that the stages passed.
 
-- Review shows the latest decision per reviewer on the exact head. Changes requested and dismissals take precedence over approvals. Branch protection, reviewer eligibility and merge permission remain for GitHub to decide.
-- CI identifies Actions jobs by suite, commit and branch. On a PR, it includes pushes to the source branch in this repository and pull request runs linked to this number, head and base. After merge it requires a push on the target branch at the exact landing commit, even after a squash or fast-forward. A missing job stays pending. Declare required job names with `delivery require` to check each separately.
-- Commit statuses and third-party checks without a verified branch appear under `unscoped`. They can block aggregate success. They cannot establish a branch pass. The JSON includes workflows, individual checks and IDs.
-- Deployment, live checks and acceptance retain their independent observations. Use `--environment` to include them in the response.
+- **Review:** each reviewer's latest decision on the exact head; requested changes and dismissals outrank
+  approvals. GitHub still decides who may merge.
+- **CI:** Actions jobs by commit and branch. After a merge, only a push run on the landing commit counts. A
+  missing job stays pending.
+- **`unscoped`:** commit statuses and third-party checks without a verified branch. They can block a pass but
+  never make one.
+- Deployment, live checks and acceptance keep their own observations.
 
 ## Rehearse a merge
 
-Choose the base and list tracked PRs in merge order. Run only a locally selected command on revisions you trust. A disposable checkout separates local edits from the test, but the command and project code run with your permissions and environment. Use a sandbox for untrusted changes.
+A rehearsal merges tracked PRs in order into a disposable checkout and runs your command there, with your
+permissions, so use revisions you trust.
 
 ```sh
 python3 scripts/zagrosi_skills.py delivery rehearse --base-ref refs/remotes/origin/main \
@@ -105,6 +121,7 @@ python3 scripts/zagrosi_skills.py delivery rehearsal-status --base-ref refs/remo
   --pr 71 --pr 72
 ```
 
-The helper merges the pinned commits into a detached checkout and runs the explicit arguments at its root. A conflict stops the check. Set `--timeout` before `--` to change the 540-second check deadline. The result includes each head, the base and the tested tree. A changed checkout cannot pass. Output tails appear in the immediate response only.
-
-The latest receipt for this base ref and ordered list lives in the local delivery ledger, with a digest of the command. A moved head or base, missing ref or newly recorded landing makes it stale. Either command exits nonzero unless the result is a current pass. Refresh remote-tracking refs before relying on the result. A rehearsal supplies no independent PR verification, merge or deployment evidence.
+A conflict stops it, and so does a check past `--timeout`, which goes before `--` and defaults to 540 seconds. A
+run that changes the checkout can't pass. The latest receipt for that base and order turns stale when a head,
+base or landing moves. Both commands exit nonzero unless the result is a current pass. A rehearsal is no
+evidence of a PR check, merge or deployment.

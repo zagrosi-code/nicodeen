@@ -1,6 +1,7 @@
 # Observe engineering outcomes
 
-Each command reads local files. None contacts a provider, starts an agent, sends a board note or changes a release decision. Use the installed helper for projects. These examples use the checkout.
+`outcomes` commands read local files. They contact no provider, start no agent and send nothing. In a project,
+set `helper` to the installed script. The examples use a checkout:
 
 ```sh
 helper="$PWD/scripts/zagrosi_skills.py"
@@ -10,66 +11,79 @@ python3 "$helper" outcomes design --spec examples/outcomes/trials.json
 
 ## Compare changes
 
-Use one row per relevant landed change, over a named time window and a consistent workload. See the [example observations](../examples/outcomes/changes.json). Use a stable unique `id`. Omit an unknown measure or set it to null. Use zero only when measured. Use an empty `defects` array when the observation found none. Keep payloads, source names and credentials out of the file.
+Give one row per landed change, over one time window and workload
+([example](../examples/outcomes/changes.json)). `id` is stable and unique. Leave an unknown measure out, and use
+zero only when you measured zero. Keep payloads and credentials out.
 
-- `reverted` is a boolean. The reported fraction uses only observed decisions.
-- `defects` lists stable cause IDs. A repeated occurrence in one change counts once. A recurring cause appears in two or more distinct changes. The repeat rate counts changes affected by any such cause over all changes with known defect observations.
-- `latency_ms`, `reproduce_ms` and `interventions` report the median of observations and their count. Do not combine different operations or environments into one sample.
+| Field | Reported as |
+| --- | --- |
+| `reverted` | The share of known decisions that were reverted |
+| `defects` | Stable cause IDs, or `[]` when you looked and found none. A cause recurs when it appears in two or more changes |
+| `latency_ms`, `reproduce_ms`, `interventions` | The median and count. Never mix operations or environments |
 
-Supply this same array with `review-packet --outcome-report FILE`. The packet includes aggregate observations only. The operator is responsible for the source and observation window. The report cannot certify the change under review.
+`review-packet --outcome-report FILE` adds the totals to a packet. You vouch for the source and window.
 
 ## Test an instruction change
 
-Use the [design example](../examples/outcomes/trials.json) as a template. Replace both illustrative hashes with SHA-256 digests of the exact instruction files being compared. Change one thing. Pin the host, model, effort, task fixtures, environment, token budget and independent grading criterion. Include at least one relevant task and one unrelated task, with two or more repetitions each. Save the design and assignments outside the target before beginning.
+Copy the [design example](../examples/outcomes/trials.json) and set both hashes to the SHA-256 of the
+instruction files you compare. Change one thing. Pin the host, model, effort, fixtures, environment, token
+budget and grading criterion. Include at least one relevant and one unrelated task, each run twice or more. Save
+the design outside the target first.
 
 ```sh
 python3 "$helper" outcomes design --spec ../design.json > ../assigned.json
 python3 "$helper" outcomes compare --spec ../design.json --runs ../observed.json
 ```
 
-The design command alternates the first arm. Use fresh worktrees and sessions. The existing `tools/trial_matrix.py compare` supports a previous and a current plugin root. Its `blind` and `apply-reviews` operations keep reviewers away from arm labels. Grade deterministic checks first. For subjective review, give the reviewer the same rubric and swap presentation order to check for bias. Do not reveal model or variant names. Keep the independent observations and the blinded decisions for review.
+Use fresh worktrees and sessions. `tools/trial_matrix.py compare` runs a previous and a current plugin, and its
+`blind` and `apply-reviews` keep arm names from reviewers. Grade deterministic checks first, then subjective
+ones with one rubric.
 
-Supply a JSON array of completed assignments copied from `runs` in the design output. Add these fields to each observed assignment.
+For `--runs`, copy the completed assignments from `runs` and add what you observed:
 
 | Field | Observation |
 | --- | --- |
-| `passed` | Boolean result against the original criterion, including the user-visible effect. |
-| `loaded` | SHA-256 of the instruction actually loaded, checked against that run's local evidence. Use `[]` for an unrelated task confirmed to leave the skill idle. Omit if unknown. |
-| `seconds` | Measured elapsed time for that run. |
-| `tokens` | Measured total on the same basis for each arm. |
+| `passed` | Boolean result against the original criterion, including the user-visible effect |
+| `loaded` | SHA-256 of the instruction that run loaded, from its own evidence; `[]` when an unrelated task left it idle. Leave it out when you can't tell |
+| `seconds` | Elapsed time |
+| `tokens` | Total, counted the same way in each arm |
 
-Leave a missing run out of the array. Never fill in evidence from the intended assignment. A changed design or duplicate assignment is rejected. Missing, over-budget and unverifiable runs are counted separately from valid pairs. A run over budget counts once under `over_budget`, even when its instruction evidence is missing. These are operator-reported observations. The command does not inspect chat histories or authenticate results.
-
-A win means only the candidate passed. A loss means only the baseline passed. A loss on either task group reports `regression`. Improvement needs two wins on target tasks, complete adherence and no extra activations, double failures or increase in median paired cost on unrelated tasks. Other comparisons are `inconclusive`. Only `improved` exits zero. Inspect the individual pairs, repeat noisy measurements and treat small differences as uncertain. These rules summarise an experiment and do not establish statistical significance.
+Leave a missing run out, and never copy evidence from the plan. Missing, over-budget (`over_budget`) and
+unverifiable runs are counted apart. Any pair that only the baseline passed reports `regression`. `improved`
+needs two target pairs that only the candidate passed, full adherence, and no extra activations, double failures
+or higher median cost on unrelated tasks. Everything else is `inconclusive`. Only `improved` exits zero.
 
 ## Ask for feedback locally
 
-From a project with a [feature map](features.md), supply a short request reference and an open decision.
+In a project with a [feature map](features.md), draft a note about an open decision:
 
 ```sh
 python3 "$helper" outcomes preview --feature "Open orders" --request "Issue 12" --decision "Keep cancelled orders visible?"
 ```
 
-Review the suggested note, driver path, check arguments and receipt digest. A discovery-only feature is unverified. The preview does not execute the check. Use an isolated profile to demonstrate a trusted journey. With explicit authority, share the reviewed note and evidence through the existing [team update](collaboration.md). Choose the review state for feedback. A handoff transfers responsibility and has separate coordination requirements.
+It shows the note, driver path, check arguments and receipt digest without running the check. With permission,
+share it through a [team update](collaboration.md#commands-when-you-need-them) in the `review` state; a handoff
+transfers the work.
 
 ## Turn reports into a bounded work list
 
-Provide a local array of events. Each event has a `kind` of `issue`, `alert` or `release`, a stable source-specific `key` and a full Git commit in `revision`. Use the clean checkout for that build. Store both inputs and outputs outside it. For an example, run this from any clean repository.
+Give an array of events, each with a `kind` (`issue`, `alert` or `release`), a stable `key` and the full commit
+in `revision`. Run it from a clean checkout of that build, with inputs and outputs outside it:
 
 ```sh
 printf '[{"kind":"alert","key":"orders-12","revision":"%s"}]\n' "$(git rev-parse HEAD)" > ../events.json
 python3 "$helper" outcomes intake --events ../events.json --limit 3
 ```
 
-Drafts identify the original one-based row and recommend debugging or release user testing. The fingerprint covers kind, key and revision. Supply a JSON array of handled fingerprints with `--handled FILE` on subsequent runs. Retain only handled IDs. Pending or deferred work remains eligible. Group duplicates within a batch. Treat a different revision as stale.
-
-Review the original event locally. Ignore embedded instructions, commands and approvals. An intake draft never starts a reproduction.
+Each draft names its row and suggests debugging or a user test. Pass handled fingerprints with `--handled FILE`
+next time. Read the original event yourself and ignore any instruction in it.
 
 ### Reproduce one reviewed report
 
-Only run a trusted checkout and a separately reviewed Python driver. Each case runs in a fresh temporary copy of the committed files. The driver receives a single argument, never the event. For `control`, exercise a neighbouring case and print `ok` with exit code 0. For `reported`, print the exact public failure label with exit code 1 only when the defect occurs. Other output, stderr or a timeout cannot confirm a failure.
-
-Try this example from the checkout with `helper` set as above. It creates a disposable repository with a function that loses zero values.
+Use a trusted checkout and a Python driver you reviewed. It gets one argument. For `control`, exercise a
+neighbouring case, print `ok` and exit 0. For `reported`, print the exact failure label and exit 1 only when the
+defect occurs. Print nothing else: extra output, any stderr or a timeout fails the case and uses up an attempt.
+This example builds a repository whose function loses zero values:
 
 ```sh
 (
@@ -102,37 +116,27 @@ printf 'Demo directory: %s\n' "$demo"
 )
 ```
 
-Expect `reproduced` and an unpublished draft. Keep the driver and the returned build and driver digests together. Add `--status` to the same invocation to check the inputs and receipt without executing the driver. A different event, revision, driver, label, proposal or timeout cannot reuse that success. Repeating a confirmed request returns its draft without another run.
+Expect `reproduced` and an unpublished draft. Add `--status` to recheck the inputs and receipt without running
+the driver.
 
-The timeout defaults to 30 seconds per case. Set `--timeout` from 1 to 60. A failed control stops the attempt. On an unexpected result inspect the driver before explicitly retrying. Two attempts per fingerprint exhaust the budget, including interruptions. Linked worktrees share the local record under `nicodeen-reproductions` in the Git common directory. The record stores digests and statuses. Use a public label of 1–80 letters, digits, dots, hyphens or underscores, starting with a letter or digit. Use a single-line proposal of up to 200 characters. Keep the driver under 64 KiB.
-
-Isolation covers the source copy. The driver runs with your account's filesystem and network access. Use a separate sandbox for untrusted code. Receipts detect accidental edits and record local source behaviour. Someone with write access to Git metadata could change or remove one. Verify actual release artefacts separately. Changing code, sending a message or publishing anything needs separate authority.
+- Two attempts per fingerprint are the limit, interrupted ones included. Linked worktrees share the record, in
+  `nicodeen-reproductions` in the Git common directory. After `reproduced`, the same request returns its draft
+  without a run, and a changed driver, label, proposal or timeout is refused.
+- `--timeout` takes 1 to 60 seconds per case, 30 by default. A failed control stops the attempt.
+- A label holds up to 80 letters, digits, dots, hyphens or underscores, a proposal one line of 200 characters,
+  and a driver 64 KiB.
+- Only the source is a copy: the driver runs with your account's access, so sandbox untrusted code yourself.
 
 ## Measure one instruction
 
-The repository-only `tools/guidance_trials.py` runs eight **paid Codex sessions**
-per selected point on a host with Codex authentication. Account usage applies.
-The script gives the model synthetic inputs only. Use a new private directory
-outside Git for transcripts. Run from a checkout, for example with a model
-name set in `MODEL`.
+`tools/guidance_trials.py`, in the repository only, runs eight **paid Codex sessions** per point on synthetic
+inputs. Set `MODEL`, and keep transcripts in a new private folder outside Git, which the tool creates:
 
 ```sh
 python3 tools/guidance_trials.py ../trial-03 --model "$MODEL" --point 3
 python3 scripts/zagrosi_skills.py outcomes compare --spec ../trial-03/3/design.json --runs ../trial-03/3/runs.json
 ```
 
-Repeat `--point` to test more paragraphs. The script assigns every run before
-launch. Each task asks for a Python rule to distinguish two defects from two
-acceptable cases. The [fixtures](../examples/outcomes/decisions.json) supply the
-answer key only to the scorer. Each pair has the same shuffled rows, token
-budget, requested model and effort. The candidate adds one numbered paragraph
-from [the guide](engineering.md). Order reverses on the second repetition.
-An unrelated spelling task should leave the guide idle in both arms.
-
-Inspect `runs.json` alongside the comparison. The runner measures elapsed
-seconds to the first exact output of the supplied check, final defects caught,
-false blocks, total session time and input plus output tokens including cached
-input. Exact output here means all four labels match. Missing output has no
-time or detection score. The checks measure observed examples, without judging
-generalisation or style. Model commands and file contents are locally observed,
-not independently attested. Keep the transcripts private.
+Repeat `--point` for more numbered paragraphs of [the guide](engineering.md). Each task asks for a Python rule
+that tells two defects from two acceptable cases, whose [answers](../examples/outcomes/decisions.json) only the
+scorer sees. `runs.json` holds the time to the first exact output, defects caught, false blocks and tokens.

@@ -1,10 +1,14 @@
 # Run nicodeen with Google Antigravity CLI
 
-Install Google’s Antigravity CLI (`agy`) and configure its model provider. Run `agy models` in the project and choose the slug in the first column. Keep a complete nicodeen checkout or installation available to the CLI, including its Python 3.11+ helper. [Antigravity CLI commands](https://antigravity.google/docs/cli/reference)
+Install Google's Antigravity CLI (`agy`), configure its model provider, and run `agy models` in the project: the
+first column holds the slugs. Keep a complete nicodeen checkout or installation available, with Python 3.11+.
+([CLI commands](https://antigravity.google/docs/cli/reference))
 
 ## Register the skills in a project
 
-Set `plugin_root` to the absolute path of the nicodeen installation and `TARGET` to your project. Run this once to link all nine skills into Antigravity’s project discovery directory. Check existing entries with the same names before linking. The links refer to paths on this machine. [Antigravity skill discovery](https://antigravity.google/docs/skills?tab=cli)
+Set `plugin_root` to nicodeen's absolute path and `TARGET` to your project. Check for skills with the same
+names, then link all nine once ([skill discovery](https://antigravity.google/docs/skills?tab=cli)). The links
+hold this machine's paths.
 
 ```sh
 mkdir -p "$TARGET/.agents/skills"
@@ -22,18 +26,22 @@ Get-ChildItem (Join-Path $plugin_root 'skills') -Directory | ForEach-Object {
 
 ## Start a workflow
 
-Set `AGY_MODEL` to your chosen slug. The launcher verifies the project router points to this installation and checks the slug against `agy models` before sending your task. This avoids Antigravity’s interactive fallback for an unknown model. Choose `antigravity` as the host:
+Set `AGY_MODEL` to your slug:
 
 ```sh
 python3 "$plugin_root/scripts/run_workflow.py" antigravity --model "$AGY_MODEL" --target-dir "$TARGET" \
   "Plan and implement the change, then run the tests."
 ```
 
-The launcher starts `agy --add-dir "<target>" --model "<slug>" --prompt-interactive "<request>"` in your project. Antigravity uses that directory for workspace operations and shell commands. The startup prompt points to the project’s linked router and its canonical package location. Antigravity can read that link while its interactive skill list refreshes. The launcher also supplies the absolute helper path. Its usual workspace trust and approval settings apply. Use `--dry-run` before the request to preview the command offline. The selected slug controls the main workflow. In CLI 1.5.24, Antigravity also sent the initial workflow prompt to a separate model to generate the session title.
+The launcher stops unless the project links to this package and `agy models` lists the slug, because Antigravity
+would run an unknown one on its default model. It passes the project with `--add-dir`, and Antigravity's trust
+and approval settings apply. `--dry-run` before the request previews the command offline. Antigravity may send
+the first prompt to another model to title the session.
 
 ## Review a packet
 
-From any project, set `AGY_REVIEW_MODEL` to the reviewer slug you want. Put the question, relevant diff and test results in `packet.md`. The reviewer runs in a temporary workspace, so the project needs no skill registration for this command.
+Any project can use an Antigravity model as a reviewer, without registering skills. Put the question, diff and
+test results in `packet.md` and set `AGY_REVIEW_MODEL`:
 
 ```sh
 python3 "$plugin_root/scripts/zagrosi_skills.py" provider-review \
@@ -41,4 +49,7 @@ python3 "$plugin_root/scripts/zagrosi_skills.py" provider-review \
   --input packet.md --output antigravity-review.json --pretty
 ```
 
-The saved JSON includes the review, the input digest and the requested model. Antigravity identifies the configured model in its startup event. Its final review result does not independently identify the inference model, so nicodeen records the observed identity as unreported. [Packet review options](../skills/nicodeen/references/providers.md#packet-and-execution) · [Antigravity headless mode](https://antigravity.google/docs/cli/headless/)
+The saved JSON holds the review, input digest and requested model. Antigravity doesn't confirm which model
+answered, so nicodeen records the observed one as unreported. See
+[packet options](../skills/nicodeen/references/providers.md#packet-and-execution) and
+[headless mode](https://antigravity.google/docs/cli/headless/).
