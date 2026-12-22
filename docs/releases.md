@@ -1,5 +1,12 @@
 # Releases
 
+## 0.9.20 — the project ledger judges the checkout you are in
+
+- Records keep the absolute path of the checkout that made them, and the [project ledger](project-ledger.md) read files there. So in a clone, or in the worktree Claude Code desktop gives each session, a requirement stayed `verified` after you edited its files, `project-reverify` ran in the first checkout, and once that folder was gone every requirement read `stale`. `status` on a project folder now judges the checkout that holds it, and `project-reverify` reruns the checks there: a full path into the first checkout, such as to its `.venv`, leads into this one.
+- A section with a required compatibility pair, a shared document or an older plan's spec no longer reads `invalid` in another checkout, and `lint-implementation-state` accepts it there.
+- Once none of the files a section's evidence hashed is left, it has to be recorded again: a rerun that passed used to make it `verified` for good. The same holds once one of them changes in a copy without Git, where only the files show what came along.
+- A target outside the project folder's checkout, such as another worktree, is still read there while it exists. Build each unit in the checkout that holds its plan, and finish it there: its own status still keeps to that one.
+
 ## 0.9.19 — a check that passed stays passed on macOS
 
 - When a command ends on macOS or Linux, nicodeen stops what it left running. If everything left had already ended, macOS could answer "Operation not permitted", and nicodeen then gave a command that had passed exit code 125. On a busy Mac this now and then failed an `implement-verify` capture or a team command, and `mutation-gate` could count a surviving mutant as killed. nicodeen now waits up to 2 seconds for such processes to go. A process it has no permission to stop still fails the command.

@@ -115,9 +115,9 @@ def instant(text) -> datetime | None:
     return moment if moment.tzinfo else None
 
 
-def contract_digest(planning: Path, section: str) -> str:
+def contract_digest(planning: Path, section: str, moved: mutable_inputs.Moved | None = None) -> str:
     """The section's contract digest, as activation and each amendment bind it."""
-    return mutable_inputs.digest(mutable_inputs.contract_inputs(planning, section)[0])
+    return mutable_inputs.digest(mutable_inputs.contract_inputs(planning, section, moved)[0])
 
 
 def declaration(planning: Path, section: str) -> dict | None:
@@ -132,9 +132,12 @@ def receipt_path(planning: Path, section: str) -> Path:
     return planning / "implementation" / "verification" / f"{section}-compatibility.json"
 
 
-def _identity(planning: Path, target: Path, section: str, declared: dict) -> dict:
-    return {"version": 1, "planning_dir": str(planning.resolve()), "target_dir": str(storage.real_path(target)),
-            "section": section, "declaration": declared, "contract_digest": contract_digest(planning, section)}
+def _identity(planning: Path, target: Path, section: str, declared: dict,
+              moved: mutable_inputs.Moved | None = None) -> dict:
+    """What a pair must name. For a plan that `moved` since, that is where it was, and `target` is as saved then."""
+    return {"version": 1, "planning_dir": str(moved.home if moved else planning.resolve()),
+            "target_dir": str(target if moved else storage.real_path(target)),
+            "section": section, "declaration": declared, "contract_digest": contract_digest(planning, section, moved)}
 
 
 def _source_paths(declared: dict, candidate: bool) -> list[str]:
@@ -715,7 +718,8 @@ def capture(planning: Path, target: Path, section: str, stage: str, command: lis
                 **_capture_summary(result)}
 
 
-def evidence_error(planning: Path, target: Path, section: str, evidence) -> str | None:
+def evidence_error(planning: Path, target: Path, section: str, evidence,
+                   moved: mutable_inputs.Moved | None = None) -> str | None:
     """Validate a copied historical pair; later sections may legitimately change code. Completion and attestation
     both read records through this check."""
     try:
@@ -725,7 +729,7 @@ def evidence_error(planning: Path, target: Path, section: str, evidence) -> str 
         if declared["mode"] == "not_required":
             return None if evidence == declared else "Compatibility not_required decision is missing or changed."
         try:
-            _validate_pair(evidence, _identity(planning, target, section, declared))
+            _validate_pair(evidence, _identity(planning, target, section, declared, moved))
         except DeclarationChanged as exc:
             return _superseded_record(planning, section, evidence) or str(exc)
         return (_superseded_record(planning, section, evidence) or _stage_error(evidence, "baseline")
