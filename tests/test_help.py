@@ -94,7 +94,7 @@ def test_damaged_plan_does_not_hide_help_or_leak_untrusted_content(tmp_path):
     ("Can I rehearse a merge?", "delivery"), ("Which model is selected?", "routing"),
     ("How do I count database queries?", "performance"), ("Tell me about PR reviews", "review"),
     ("How do I investigate a failing test?", "debug"), ("What can nicodeen do?", "browse"),
-    ("Can you redesign our landing page?", "design"), ("Plan this brief", "plan"),
+    ("Can you redesign our landing page?", "design"), ("Design a site for my bakery", "design"), ("How do I design a database schema?", "plan"), ("Plan this brief", "plan"),
 ])
 def test_capability_topics_are_discoverable(question, topic, tmp_path):
     result = run_cmd("help", "--target-dir", str(tmp_path), "--question", question)

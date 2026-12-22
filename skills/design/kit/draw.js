@@ -9,12 +9,12 @@ const FACE = `#version 300 es
 precision highp float; in vec3 at, facing; uniform mat4 place, eye; uniform vec3 sun; uniform float ground; out vec3 n;
 void main() { vec4 w = place * vec4(at, 1.); n = mat3(place) * facing; if (ground > -99.) w.xyz -= sun * ((w.y - ground) / sun.y); gl_Position = eye * w; }`;
 const PAPER = `#version 300 es
-precision highp float; in vec3 n; uniform vec3 sun, paper, tint; uniform vec2 screen, soft; uniform float much, fill, shadow, glass; out vec4 color;
+precision highp float; in vec3 n; uniform vec3 sun, paper, tint; uniform vec2 screen, soft; uniform float much, fill, shadow, glass, there; out vec4 color;
 ${LAID}
 void main() {
   if (gl_FragCoord.x < glass) discard;
-  float lit = dot(normalize(n), sun), shade = shadow > 0. ? shadow : lit > .6 ? 0. : lit > .1 ? .05 : .11, here = laid(gl_FragCoord.x / screen.x);
-  vec3 tinted = tint * mix(vec3(1), tint, shade * 3.); color = vec4(mix(paper * (1. - shade), tinted, much) * here, here);
+  float lit = dot(normalize(n), sun), shade = there * (shadow > 0. ? shadow : .13 * (1. - smoothstep(-.15, .7, lit))), here = laid(gl_FragCoord.x / screen.x);
+  vec3 tinted = tint * mix(vec3(1), min(tint, vec3(.7)), shade * 3.); color = vec4(mix(paper * (1. - shade), tinted, much) * here, here);
 }`;
 // Every edge is a strip that faces the reader. It shows where it outlines its solid, where two faces meet at an angle (how.x = 1) or always (2).
 const EDGE = `#version 300 es
@@ -56,9 +56,9 @@ const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a
     return v.map(x => x / long);
   };
 
-/* ---- Solids. Lengths are metres, or any one unit. A solid stands on its place: x and z are its middle, y is its foot. ---- */
+/* ---- Solids. Lengths are in one unit, in which the whole drawing is some 5 to 50 long: metres for a house, decimetres for a machine. A solid stands on its place: x and z are its middle, y is its foot. ---- */
 
-/** A solid from its corners and faces. A face is a loop of corners seen counter-clockwise from outside, with holes as further loops, and `cuts`: how to split it into triangles. */
+/** A solid from its corners and faces. A face is a loop of corners seen counter-clockwise from outside, with holes as further loops, and `cuts`: how to split it into triangles. Two `soft` faces share a line only where they meet at a sharper angle than that cosine. */
 function solid(corners, faces) {
   const points = [],
     normals = [],
@@ -81,7 +81,7 @@ function solid(corners, faces) {
         if (!met) return open.set(`${key(p)}|${key(q)}`, { p, q, n, soft });
         open.delete(`${key(q)}|${key(p)}`);
         const flat = dot(met.n, n);
-        if (flat < 0.9999) edges.push([...met.p, ...met.q, ...met.n, ...n, met.soft && soft && flat > 0.6 ? 0 : 1]);
+        if (flat < 0.9999) edges.push([...met.p, ...met.q, ...met.n, ...n, met.soft && soft && flat > Math.max(met.soft, soft) ? 0 : 1]);
       });
   }
   for (const { p, q, n } of open.values()) edges.push([...p, ...q, ...n, ...n.map(v => -v), 2]);
@@ -169,6 +169,7 @@ export function plate(outline, deep, holes = []) {
           [a, b, c],
           [a, c, d],
         ],
+        soft: 0.93,
       };
     }),
   );
@@ -181,31 +182,40 @@ export function plate(outline, deep, holes = []) {
     ],
   );
 }
-/** The corners of a rectangle from its lower left one: an outline for `plate`, or a hole in it. */
-export const rect = (x, y, w, h) => [
-  [x, y],
-  [x + w, y],
-  [x + w, y + h],
-  [x, y + h],
-];
+/** The corners of a rectangle from its lower left one, each rounded by `r`: an outline for `plate`, or a hole in it. */
+export const rect = (x, y, w, h, r = 0) =>
+  [
+    [x + w - r, y + r, -1],
+    [x + w - r, y + h - r, 0],
+    [x + r, y + h - r, 1],
+    [x + r, y + r, 2],
+  ].flatMap(([u, v, quarter]) =>
+    Array.from({ length: r ? 7 : 1 }, (_, i) => [
+      u + r * Math.cos(((quarter + i / 6) * Math.PI) / 2),
+      v + r * Math.sin(((quarter + i / 6) * Math.PI) / 2),
+    ]),
+  );
+/** The corners of a circle, for the same use. */
+export const circle = (x, y, r, sides = 48) => round(sides, (c, s) => [x + c * r, y + s * r]);
 export const block = (w, h, d) => plate(rect(-w / 2, 0, w, h), d);
-/** Rings of corners, each joined to the next, with a lid at both ends. */
-function skin(rings, sides) {
-  const faces = rings.slice(1).flatMap((_, k) =>
+/** Rings of corners, each joined to the next, with a lid at both ends; or, when they are `closed`, the last one joined to the first. */
+function skin(rings, sides, closed = false) {
+  const faces = rings.slice(closed ? 0 : 1).flatMap((_, k) =>
     Array.from({ length: sides }, (_, i) => {
-      const j = (i + 1) % sides,
-        [a, b, c, d] = [k * sides + i, k * sides + j, (k + 1) * sides + j, (k + 1) * sides + i];
+      const next = (k + 1) % rings.length,
+        j = (i + 1) % sides,
+        [a, b, c, d] = [k * sides + i, k * sides + j, next * sides + j, next * sides + i];
       return {
         loops: [[a, b, c, d]],
         cuts: rings[k].point
           ? [[a, c, d]]
-          : rings[k + 1].point
+          : rings[next].point
             ? [[a, b, c]]
             : [
                 [a, b, c],
                 [a, c, d],
               ],
-        soft: true,
+        soft: 0.6,
       };
     }),
   );
@@ -213,7 +223,7 @@ function skin(rings, sides) {
     [0, false],
     [rings.length - 1, true],
   ].forEach(([k, up]) => {
-    if (rings[k].point) return;
+    if (closed || rings[k].point) return;
     const ring = Array.from({ length: sides }, (_, i) => k * sides + i);
     if (!up) ring.reverse();
     faces.push({ loops: [ring], cuts: ring.slice(2).map((_, i) => [ring[0], ring[i + 1], ring[i + 2]]) });
@@ -230,6 +240,13 @@ export const turned = (profile, sides = 28) =>
   skin(
     profile.map(([r, y]) => ({ point: r < 1e-3, corners: round(sides, (c, s) => (r < 1e-3 ? [0, y, 0] : [c * r, y, -s * r])) })),
     sides,
+  );
+/** Something round with a hole, such as a tyre or a washer: its section as radii and heights, up along the outside and down along the inside: [[1, 0], [1, .2], [.7, .2], [.7, 0]]. */
+export const hoop = (section, sides = 48) =>
+  skin(
+    section.map(([r, y]) => ({ corners: round(sides, (c, s) => [c * r, y, -s * r]) })),
+    sides,
+    true,
   );
 export const tube = (r, h, sides) =>
   turned(
@@ -319,9 +336,10 @@ export function joined(list) {
  *          `ghost: .8` draws dashes instead, for what is missing, hidden or about to move. `glass` from 0 to 1 turns a part to glass from its left edge to its right one, and what it hides comes to light.
  * path     returns the camera's stops for a screen of a given shape, width by height: [progress, { to: [x, y, z], turn, tilt, far }]: what it looks at, from which side and how steeply in degrees, and from how far.
  *          `shift: [.1, .2]` moves the picture a tenth of the screen to the right and a fifth down, to leave room for words. `lens` is how much it sees from top to bottom, in degrees; a small one draws flat, like an elevation.
- * photos   two elements that lie under the drawing and show its first and its last view as photographs. `live.ink` from 0 to 1 draws the lines over the first, in the tint, from the left edge of the screen to the right;
+ * photos   two elements that lie under the drawing and show its first and its last view as photographs. `live.ink` from 0 to 1 draws the lines over the first, in the tint or in the colour `over`, from the left edge of the screen to the right;
  *          `live.fill` follows, turns the photograph into paper and the lines into ink. From 1 to 2 both withdraw the same way: the second photograph comes, and then the lines go.
  * frame    the shape of those photographs, width by height. In the first and the last stop the drawing is cropped as they are by `object-fit: cover`, and `anchor` is their place from the top, as in `object-position: 50% 30%`: .3.
+ *          A stop with `cover: 0` shows its whole height instead, over a photograph that the page crops in no way.
  * each     called with `live` before every frame, for the first time while `draw()` still runs: declare above it whatever `each` uses. `live.parts.door.turn[1] = 70` opens a door, `live.held` names the parts in hand, `live.place([x, y, z])` is where a point is on the screen: pin words and numbers there.
  * paper, ink, tint  are #rrggbb. A deep paper with a pale ink makes a blueprint.
  * drag     lets a hand turn it by so many degrees; it swings back as the page is read on. `says` describes the drawing to those who cannot see it.
@@ -340,6 +358,7 @@ export function draw(
     paper = '#ffffff',
     ink = '#16181a',
     tint = '#f5c32c',
+    over = tint,
     heavy = 1.7,
     light = 0.75,
     sun = [0.38, 0.8, 0.46],
@@ -355,8 +374,9 @@ export function draw(
     gl = canvas.getContext('webgl2', { alpha: true, antialias: true, premultipliedAlpha: true });
   if (!gl) return null;
   const day = unit(sun),
-    colours = { paper: rgb(paper), ink: rgb(ink), tint: rgb(tint) },
-    pale = dot(colours.ink, [0.3, 0.6, 0.1]) > dot(colours.tint, [0.3, 0.6, 0.1]), // A pale ink on deep paper turns to paper on what wears the tint.
+    colours = { paper: rgb(paper), ink: rgb(ink), tint: rgb(tint), over: rgb(over) },
+    apart = name => Math.abs(dot(sub(colours[name], colours.tint), [0.3, 0.6, 0.1])),
+    onTint = colours[apart('paper') > apart('ink') ? 'paper' : 'ink'], // What wears the tint has its lines in the colour that shows on it.
     known = new Map(),
     density = () => Math.min(devicePixelRatio || 1, 2);
   let face,
@@ -375,7 +395,7 @@ export function draw(
     masked = null,
     fresh = 0,
     chance = 7,
-    over = false;
+    done = false;
   const program = (...texts) => {
     const made = gl.createProgram();
     texts.forEach((text, i) => {
@@ -388,10 +408,10 @@ export function draw(
     gl.linkProgram(made);
     return new Proxy({ made }, { get: (own, name) => (name in own ? own[name] : (own[name] = gl.getUniformLocation(made, name))) });
   };
-  const filled = (data, how = gl.STATIC_DRAW) => {
+  const filled = data => {
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), how);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
     return buffer;
   };
   const feed = (to, name, size, buffer, stride = 0, offset = 0, per = 0) => {
@@ -412,8 +432,8 @@ export function draw(
         gl.bindVertexArray(made);
         return made;
       },
-      keep = (...data) => {
-        own.buffers.push(filled(...data));
+      keep = data => {
+        own.buffers.push(filled(data));
         return own.buffers.at(-1);
       };
     if (own.count) {
@@ -422,10 +442,10 @@ export function draw(
       feed(face, 'facing', 3, keep(one.normals));
     }
     own.edges = array();
-    own.ink = keep(rows(one.edges), gl.DYNAMIC_DRAW);
+    const ink = keep(rows(one.edges));
     feed(edge, 'corner', 2, strip);
-    ['a', 'b', 'n1', 'n2'].forEach((name, i) => feed(edge, name, 3, own.ink, 56, i * 12, 1));
-    feed(edge, 'how', 2, own.ink, 56, 48, 1);
+    ['a', 'b', 'n1', 'n2'].forEach((name, i) => feed(edge, name, 3, ink, 56, i * 12, 1));
+    feed(edge, 'how', 2, ink, 56, 48, 1);
     known.set(one, own);
     return own;
   };
@@ -504,17 +524,14 @@ export function draw(
     },
     /** Lay other lines into a part made of `wire`: a rope that follows what it carries. */
     rope(name, pairs) {
-      const own = sent(live.parts[name].shape),
+      const one = live.parts[name],
         says = pairs
           .flat(2)
           .map(v => v.toFixed(3))
           .join();
-      if (own.says === says) return;
-      own.says = says;
-      own.lines = pairs.length;
-      gl.bindBuffer(gl.ARRAY_BUFFER, own.ink);
-      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(rows(wire(pairs).edges)), gl.DYNAMIC_DRAW);
-      fresh = 2;
+      if (one.says === says) return;
+      one.says = says;
+      live.swap(name, wire(pairs));
     },
     /** The four corners of the side of a part that looks up, where slings would hold it. */
     top(name) {
@@ -546,7 +563,7 @@ export function draw(
       fresh = 2;
     },
     stop() {
-      over = true;
+      done = true;
       near.disconnect();
       canvas.remove();
       for (const photo of photos) photo.style.visibility = photo.style.maskImage = photo.style.webkitMaskImage = '';
@@ -560,12 +577,15 @@ export function draw(
     const [a, from] = stops[Math.max(0, i - 1)],
       [b, to] = stops[i],
       t = calm ? +(p >= (a + b) / 2) : ease(clamp((p - a) / (b - a || 1))),
-      between = name => mix(from[name], to[name], t);
+      between = name => mix(from[name], to[name], t),
+      far = from.far * (to.far / from.far) ** t,
+      // What it looks at moves as fast as the view grows; a camera that draws back would leave its subject behind otherwise.
+      along = Math.abs(to.far / from.far - 1) < 0.01 ? t : (far - from.far) / (to.far - from.far);
     return {
-      to: from.to.map((v, k) => mix(v, to.to[k], t)),
+      to: from.to.map((v, k) => mix(v, to.to[k], along)),
       turn: between('turn'),
       tilt: between('tilt'),
-      far: from.far * (to.far / from.far) ** t,
+      far,
       lens: mix(from.lens ?? lens, to.lens ?? lens, t),
       shift: [0, 1].map(k => mix(from.shift?.[k] ?? 0, to.shift?.[k] ?? 0, t)),
       cover: mix(covers[Math.max(0, i - 1)], covers[i], t),
@@ -580,7 +600,7 @@ export function draw(
     ]) {
       if (!way) continue;
       const [a, b, off = [0, 4, 0], spun = [0, 0, 0], last = [0, off[1], 0]] = way,
-        t = calm ? +(p >= a) : clamp((p - a) / (b - a)),
+        t = calm ? +(p >= a) : clamp((p - a) / (b - a || 1e-9)),
         away = comes ? 1 - t : t,
         swing = ease(clamp((away - 0.34) / 0.66)),
         enter = ease(clamp(away / 0.66));
@@ -588,7 +608,7 @@ export function draw(
       one.turn = one.turn.map((v, i) => v + spun[i] * enter);
       one.inHand ||= t > 0 && t < 1;
       if (away === 1) one.show = 0;
-      one.tint = Math.max(one.tint, comes ? (t > 0 ? 1 - ease(clamp((p - b) / ((b - a) * 0.8))) : 0) : ease(clamp(t * 4)));
+      one.tint = Math.max(one.tint, comes ? (t > 0 ? 1 - ease(clamp((p - b) / ((b - a) * 0.8 || 1e-9))) : 0) : ease(clamp(t * 4)));
     }
   };
   const fit = () => {
@@ -602,7 +622,8 @@ export function draw(
       // The views of the photographs are cropped as these are; every other one shows its whole height on the widest screen.
       const ends = photos.length ? [stops[0][1], stops.at(-1)[1]] : [];
       covers = stops.map(
-        ([, view]) => +ends.some(end => ['to', 'turn', 'tilt', 'far', 'lens'].every(name => `${end[name]}` === `${view[name]}`)),
+        ([, view]) =>
+          view.cover ?? +ends.some(end => ['to', 'turn', 'tilt', 'far', 'lens'].every(name => `${end[name]}` === `${view[name]}`)),
       );
       fresh = 2;
     }
@@ -641,12 +662,13 @@ export function draw(
     });
     if (axes.show) live.rope(AXES, lines);
   };
-  /** Cut the photographs along the edge of the paper. */
+  /** Cut the photographs along the edge of the paper. While the browser has taken the drawing away, the one nearer to this place in the page shows whole. */
   const mask = () => {
-    if (live.fill === masked) return;
-    masked = live.fill;
+    const fill = !gl.isContextLost() ? live.fill : (live.fill === 1 ? live.at > 0.5 : live.fill > 1) ? 2 : 0;
+    if (fill === masked) return;
+    masked = fill;
     photos.forEach((photo, i) => {
-      const f = clamp(live.fill - i),
+      const f = clamp(fill - i),
         [a, b] = [f * (1 + soft[0]) - soft[0], f * (1 + soft[0])].map(v => `${(v * 100).toFixed(2)}%`),
         [left, right] = i ? ['#000', '#0000'] : ['#0000', '#000'],
         cut = f > 0 && f < 1 ? `linear-gradient(90deg, ${left} ${a}, ${right} ${b})` : '';
@@ -695,6 +717,7 @@ export function draw(
     each(live);
     if (loose) open();
     mask();
+    if (gl.isContextLost()) return;
     const now = [
       live.ink,
       live.fill,
@@ -729,6 +752,7 @@ export function draw(
       for (const { one, own, m } of what) {
         gl.uniformMatrix4fv(face.place, false, m);
         gl.uniform1f(face.glass, clear(one, m));
+        gl.uniform1f(face.there, clamp(one.show));
         dress(one);
         gl.bindVertexArray(own.faces);
         gl.drawArrays(gl.TRIANGLES, 0, own.count);
@@ -786,7 +810,7 @@ export function draw(
     gl.uniform2fv(edge.haze, haze);
     gl.uniform2fv(edge.soft, soft);
     gl.uniform1f(edge.fill, live.fill);
-    gl.uniform3fv(edge.fresh, colours.tint);
+    gl.uniform3fv(edge.fresh, colours.over);
     gl.uniform1f(edge.pad, heavy * px * 0.5 + 1.5);
     for (const { one, own, m } of shown) {
       gl.uniformMatrix4fv(edge.place, false, m);
@@ -798,7 +822,7 @@ export function draw(
       gl.uniform1f(edge.glass, clear(one, m));
       gl.uniform3fv(
         edge.colour,
-        colours.ink.map((v, i) => mix(v, pale ? colours.paper[i] : v, one.tint)),
+        colours.ink.map((v, i) => mix(v, onTint[i], clamp(one.tint))),
       );
       gl.bindVertexArray(own.edges);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, own.lines);
@@ -810,37 +834,43 @@ export function draw(
     was = at,
     seen = true;
   canvas.addEventListener('pointerdown', event => {
-    if (!drag || event.button) return;
-    held = [event.clientX, event.clientY, ...live.hand];
+    if (!drag || event.button || held) return; // A second finger changes nothing.
+    held = { id: event.pointerId, x: event.clientX, y: event.clientY, hand: live.hand };
     canvas.setPointerCapture(event.pointerId);
     canvas.style.cursor = 'grabbing';
   });
   canvas.addEventListener('pointermove', event => {
-    if (held)
+    if (held?.id === event.pointerId)
       live.hand = [
-        clamp(held[2] - (event.clientX - held[0]) * 0.25, -drag, drag),
-        clamp(held[3] + (event.pointerType === 'touch' ? 0 : (event.clientY - held[1]) * 0.15), -drag / 3, drag / 2),
+        clamp(held.hand[0] - (event.clientX - held.x) * 0.25, -drag, drag),
+        clamp(held.hand[1] + (event.pointerType === 'touch' ? 0 : (event.clientY - held.y) * 0.15), -drag / 3, drag / 2),
       ];
   });
   for (const name of ['pointerup', 'pointercancel'])
-    canvas.addEventListener(name, () => {
+    canvas.addEventListener(name, event => {
+      if (held?.id !== event.pointerId) return;
       held = null;
       canvas.style.cursor = drag ? 'grab' : '';
     });
+  // A browser may take the graphics memory away, and paints such a canvas white, with a sad face in its corner. Out of sight until it is given back.
   canvas.addEventListener('webglcontextlost', event => {
-    if (!over) event.preventDefault();
+    if (!done) event.preventDefault();
+    canvas.style.opacity = 0;
   });
-  canvas.addEventListener('webglcontextrestored', prepare);
+  canvas.addEventListener('webglcontextrestored', () => {
+    prepare();
+    canvas.style.opacity = '';
+  });
   const near = new IntersectionObserver(
-    ([entry]) => {
-      seen = entry.isIntersecting;
+    entries => {
+      seen = entries.at(-1).isIntersecting;
     },
     { rootMargin: '20%' },
   );
   const loop = () => {
-    if (over) return;
+    if (done) return;
     requestAnimationFrame(loop);
-    if (!seen || gl.isContextLost()) return;
+    if (!seen) return;
     if (!held && live.at !== was) live.hand = live.hand.map(v => (Math.abs(v) < 0.02 ? 0 : v * 0.9));
     was = live.at;
     render();
@@ -851,7 +881,7 @@ export function draw(
     inset: 0,
     width: '100%',
     height: '100%',
-    touchAction: 'pan-y',
+    touchAction: drag ? 'pan-y pinch-zoom' : '',
     cursor: drag ? 'grab' : '',
   });
   if (says) {

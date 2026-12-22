@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from functools import partial
 import html
 from pathlib import Path
@@ -204,18 +204,15 @@ def sheet(browser: _browser.Browser, pictures: list[Picture], *, columns: int, s
         caption = max(26, round(17 / scale))
     look = "filter:blur(9px) grayscale(1);" if squint else ""
     figures = "".join("<div class=row>" + "".join(
-        f'<figure><figcaption>{html.escape(item.label)}</figcaption><img style="{look}width:{item.width}px;height:{item.height}px" '
-        f'src="data:image;base64,{base64.b64encode(item.data).decode()}"></figure>' for item in row) + "</div>" for row in rows)
+        f'<figure><figcaption>{html.escape(item.label)}</figcaption><img style="{look}width:{item.width}px;height:{item.height}px"></figure>' for item in row) + "</div>" for row in rows)
     style = ("<style>.row{display:flex;gap:24px;padding:24px 24px 0;align-items:flex-start}figure{margin:0;flex:none;overflow:hidden}"
              f"figcaption{{font:{round(caption * 0.72)}px/{caption}px system-ui;color:#fff;white-space:nowrap}}img{{display:block}}</style>")
     page = browser.page()
     try:
         page.viewport(max(round(width * scale), 1), max(round(tall * scale), 1))
-        page.evaluate("""(markup, scale) => {
-          document.body.innerHTML = markup;
-          document.body.style.cssText = `margin:0;background:#55585c;zoom:${scale}`;
-          return Promise.all([...document.images].map(image => image.decode()));
-        }""", style + figures, scale)
+        page.evaluate("(markup, scale) => { document.body.innerHTML = markup; document.body.style.cssText = `margin:0;background:#55585c;zoom:${scale}`; }", style + figures, scale)
+        for number, item in enumerate(pictures):  # One by one: a browser takes no message of more than 100 MB.
+            page.evaluate("(number, data) => { const image = document.images[number]; image.src = `data:image;base64,${data}`; return image.decode(); }", number, base64.b64encode(item.data).decode())
         page.frame()
         return page.capture()
     finally:
@@ -228,8 +225,8 @@ def _arrival(browser: _browser.Browser, url: str, size: View, how: dict[str, Any
     try:
         page.viewport(size.width, size.height, touch=size.touch)
         design_plan.ready(page, how)
-        page.call("Page.navigate", {"url": url})
         began, frames = time.monotonic(), []
+        page.call("Page.navigate", {"url": url})
         for second in ARRIVAL:
             browser.listen(max(0.02, began + second - time.monotonic()))
             frames.append(Picture(page.capture(kind="jpeg"), size.width, size.height, f"{time.monotonic() - began:.1f} s after opening"))
@@ -246,7 +243,8 @@ def _odd(url: str, how: dict[str, Any], label: str, size: View, lacks: str, brow
         design_plan.ready(page, {**how, **({"still": True} if lacks == "motion" else {})})
         without(page, lacks)
         page.open(url, 30 if LOCAL.match(url) else 10)
-        design_plan.reach(page, how)
+        with suppress(design_plan.LostStep):  # Without its scripts a page may lack what a step presses: then this is how it stays.
+            design_plan.reach(page, how)
         browser.listen(1.2)
         end, stage = max(0, height(page) - size.height), max(page.evaluate(STAGES), key=lambda one: one[1], default=None)
         seen = []
@@ -299,6 +297,9 @@ def look(share: Callable[..., list[Any]], url: str, out: Path, sizes: list[View]
 
     def save_all(name: str, groups: list[list[Picture]], columns: int, side: int, shows: str, *, squint: bool = False) -> None:
         paths = [out / f"{prefix}{name}{f'-{number}' if len(groups) > 1 else ''}.png" for number in range(1, len(groups) + 1)]
+        for old in out.glob(f"{prefix}{name}*.png"):  # Of an earlier look, which may have had more sheets.
+            if re.fullmatch(r"(-\d+)?", old.stem.removeprefix(f"{prefix}{name}")):
+                old.unlink()
         for path, group in zip(paths, groups):
             named = [item._replace(label=item.label.split(", ")[-1]) for item in group] if columns == 4 else group
             sheets.append(lambda browser, path=path, named=named: path.write_bytes(sheet(browser, named, columns=columns, side=side, squint=squint)))

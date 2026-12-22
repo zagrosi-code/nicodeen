@@ -18,21 +18,26 @@ const nearest = (to, from) => to + Math.round((from - to) / Math.PI) * Math.PI; 
  *   [.3, { word: '34', in: '.figure' }]   laid out as the ink of that text, in the element's own typeface
  *   [.7, { onto: '.rows i' }]             each onto one of those elements, the first onto the first
  * Any stop may add `size`, in pixels or as '12%' of the box's height, and `show`, from 0 to 1. Two stops alike make them rest.
- * Resolves to `live`: set `live.at` from a scene and call `live.stop()` to end it. `each(live)` runs before every frame, with where all of them are in `live.places`, for words that travel along.
+ * Resolves to `live`, or to null when none of the cut-outs can be loaded: set `live.at` from a scene and call `live.stop()` to end it. `each(live)` runs before every frame, with where all of them are in `live.places`, for words that travel along.
  * The box gets the class `gathers` once they are drawn, so that the style sheet can put away the picture that stood there before.
  */
 export async function gather(
   box,
   { things, count = things.length, path, at = 0, turn = 0.5, lift = 1, shadow = 0.34, seed = 7, each = () => {} },
 ) {
-  const pictures = await Promise.all(
-    things.map(async src => {
-      const image = new Image();
-      image.src = src;
-      await image.decode();
-      return image;
-    }),
-  );
+  const pictures = (
+    await Promise.all(
+      things.map(src => {
+        const image = new Image();
+        image.src = src;
+        return image.decode().then(
+          () => image,
+          () => void console.error(new Error(`gather: ${src} cannot be shown`)),
+        );
+      }),
+    )
+  ).filter(Boolean); // One that is lost leaves its place to the others.
+  if (!pictures.length) return null;
   const random = chance(seed),
     canvas = sheet(1, 1),
     pen = canvas.getContext('2d'),
@@ -77,6 +82,7 @@ export async function gather(
       b = element.getBoundingClientRect();
     return { x: b.left - a.left, y: b.top - a.top, w: b.width, h: b.height };
   };
+  const face = look => `${look.fontStyle} ${look.fontWeight} 100px ${look.fontFamily}`;
   const find = name => {
     const element = box.querySelector(name);
     if (!element) throw new Error(`gather: nothing in the box matches ${name}`);
@@ -108,7 +114,7 @@ export async function gather(
       fine = 4,
       mask = sheet(w / fine, h / fine),
       p = mask.getContext('2d', { willReadFrequently: true });
-    p.font = `${look.fontWeight} 100px ${look.fontFamily}`;
+    p.font = face(look);
     const m = p.measureText(text),
       tw = m.actualBoundingBoxLeft + m.actualBoundingBoxRight,
       th = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent,
@@ -205,7 +211,7 @@ export async function gather(
         const { places, tall } = word(place),
           free = new Set(all.keys());
         where = Array(count); // Each place is taken by whatever has the shortest way to it.
-        for (const spot of places.toSorted((a, b) => b.y - a.y || a.x - b.x)) {
+        for (const spot of [...places].sort((a, b) => b.y - a.y || a.x - b.x)) {
           let best = -1,
             least = Infinity;
           for (const i of free) {
@@ -228,6 +234,7 @@ export async function gather(
   }
 
   function draw() {
+    if (sharp !== Math.min(2, devicePixelRatio)) lay(); // The window has moved to another screen.
     const p = clamp(live.at),
       key = `${p.toFixed(5)} ${W} ${H}`;
     if (key === drawn) return;
@@ -277,6 +284,12 @@ export async function gather(
     }
   }
 
+  // A word is laid out as its element would write it, in a typeface that nothing on the page may have asked for yet.
+  await Promise.all(
+    stops
+      .filter(({ place }) => place.word)
+      .map(({ place }) => document.fonts.load(face(getComputedStyle(find(place.in))), place.word).catch(() => {})),
+  );
   await document.fonts.ready;
   let place = at,
     turning = 0;
@@ -308,6 +321,7 @@ export async function gather(
       draw();
     }
   });
+  if (getComputedStyle(box).position === 'static') box.style.position = 'relative';
   lay();
   draw();
   box.append(canvas);

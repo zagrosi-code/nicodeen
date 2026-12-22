@@ -26,17 +26,18 @@ Scrolling is the visitor's hand on the film. It moves the story, never the page 
 ```js
 import { scene, near, steps, span, ease, along, trace } from './kit/scene.js';
 import { still } from './kit/still.js';
-const night = document.querySelector('#night'), beats = [...night.querySelectorAll('.beats li')], STARTS = [0, .12, .25, .4, .55, .7, .85, 1]; let sea;
-near(night, async () => { sea = await still(night.querySelector('.still'), { pictures: ['impact', 'near', 'far', 'calm'].map(n => `img/${n}.webp`), dust: .4 }); });
+const night = document.querySelector('#night'), beats = [...night.querySelectorAll('.beats li')], STARTS = [0, .12, .25, .4, .55, .7, .85, 1]; let sea, read = 0;
+const state = () => { if (sea) sea.at = 3 * span(read, .12, .22); };   // four states of one frame
+near(night, async () => { sea = await still(night.querySelector('.still'), { pictures: ['impact', 'near', 'far', 'calm'].map(n => `img/${n}.webp`), dust: .4 }); state(); });
 scene(night, p => {
-  if (sea) sea.at = 3 * span(p, .12, .22);            // four states of one frame
+  read = p; state();                                  // also when the pictures come late
   trace(wire, ease(span(p, .25, .35)));               // a line draws itself
   clock.textContent = time(along(p, [[0, 1930], [.12, 1930], [.22, 840], [1, 1930]])); // back, then on
   steps(beats, STARTS, p);                            // words and buttons, each in its turn
 });
 ```
 
-Write the timeline as one table of numbers at the top of the file and tune it by looking at the film sheets.
+Keep the timeline in one table of numbers and tune it on the film sheets.
 
 - **One thing changes at a time.** The picture, then the words, then the next picture. Let each beat rest for half its length.
 - **Words stay in one place** while the picture changes, or the picture stays while the words do. Never both at once.
@@ -57,7 +58,7 @@ Thirty-four letters lift out of a drawer, stand as the number 34, and land on th
 import { gather } from './kit/gather.js';
 const figure = { word: '34', in: '.figure' }, letters = await gather(stage, { things: ['img/letters-1.webp', …], count: 34,
   path: [[0, { heap: '.drawer' }], [.3, figure], [.5, figure], [.8, { onto: '.rows i' }]] });
-scene(section, p => { letters.at = p; });
+scene(section, p => { if (letters) letters.at = p; });
 ```
 
 Every place is an element of the page, so the style sheet lays them out on each screen. The cut-outs come from
@@ -65,7 +66,7 @@ Every place is an element of the page, so the style sheet lays them out on each 
 
 ## A photograph that lives
 
-`still.js` draws over the `<img>` and falls back to it. Use what would really move, just enough that people wonder if it is a film:
+`still.js` draws over the `<img>` and falls back to it. Use what would really move, and just enough:
 
 | Option | For |
 |---|---|
@@ -87,7 +88,7 @@ Cut-outs from the shoot are layers: all of one size, stacked with `position: abs
 Follow the pointer slowly, a sixteenth of the way each frame. Real footage, when the user has it, beats all of this: `muted loop playsinline`, a poster,
 under 4 MB.
 
-In a component that can leave the page, call `sea.stop()` and the function `scene()` returned.
+A component that leaves the page may leave while pictures load: keep the promise, `ready.then(one => one?.stop())`, and call the function `scene()` returned.
 
 ## Arrivals
 
@@ -105,4 +106,4 @@ In a component that can leave the page, call `sea.stop()` and the function `scen
 ## Under reduced motion
 
 Scenes still answer the scroll, without smoothing, camera or loops; `take.js` cuts from stop to stop. Everything else is simply there. `design check` looks at the page this way, and
-with scripts off: the words must be readable both times.
+with scripts off: the words must be readable.

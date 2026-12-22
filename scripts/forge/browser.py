@@ -8,7 +8,7 @@ from __future__ import annotations
 import base64
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from fnmatch import fnmatchcase
 import json
 import os
@@ -47,9 +47,10 @@ FLAGS = ("--headless=new", "--remote-debugging-port=0", "--no-first-run", "--no-
          "--enable-unsafe-swiftshader")
 START_SECONDS = 30.0
 CALL_SECONDS = 60.0
+HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # On Windows, closing the terminal would take the watcher along with it.
 QUIET_SECONDS = 0.25  # No request for this long counts as a page that has finished loading.
 # Waits for this program to end, however it ends, then stops the browser it left behind.
-WATCH = """import os, shutil, signal, subprocess, sys
+WATCH = """import os, shutil, signal, subprocess, sys, time
 if not sys.stdin.buffer.read():
     pid = int(sys.argv[1])
     try:
@@ -60,11 +61,29 @@ if not sys.stdin.buffer.read():
             os.killpg(pid, signal.SIGKILL)
     except OSError:
         pass
-    shutil.rmtree(sys.argv[2], ignore_errors=True)"""
+    for _ in range(20):  # Windows lets go of a stopped program's files a moment later.
+        shutil.rmtree(sys.argv[2], ignore_errors=True)
+        if not os.path.exists(sys.argv[2]):
+            break
+        time.sleep(.1)"""
+
+
+# The share of a screen that differs between two pictures of it. The same page drawn twice may differ by a shade here and there.
+CHANGED = """async (...pngs) => {
+  const [a, b] = await Promise.all(pngs.map(async png => { const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))])), pen = new OffscreenCanvas(360, 225).getContext("2d", {willReadFrequently: true});
+    pen.drawImage(image, 0, 0, 360, 225); return pen.getImageData(0, 0, 360, 225).data; }));
+  let changed = 0;
+  for (let i = 0; i < a.length; i += 4) if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > 10) changed++;
+  return changed / (a.length / 4);
+}"""
 
 
 class BrowserError(OSError):
     """The browser could not be found, started or driven; never a verdict on the page."""
+
+
+class Unreachable(BrowserError):
+    """The browser is well, but nothing answers at the page's address."""
 
 
 def confined() -> None:
@@ -120,6 +139,11 @@ def locate(explicit: str | None = None) -> Path:
                        f"--browser or {OVERRIDES[0]}.")
 
 
+def _meant(url: str, pattern: str) -> bool:
+    """Whether a pattern such as `*/api/orders*` stands for an address, as the browser reads it: brackets are only brackets."""
+    return fnmatchcase(url, pattern.replace("[", "[[]"))
+
+
 class _Socket:
     """The part of a WebSocket client (RFC 6455) that DevTools needs: text messages, whole or in fragments."""
 
@@ -162,6 +186,7 @@ class _Socket:
                   else b"\xff" + struct.pack(">Q", size))
         pad = (mask * (size // 4 + 1))[:size]
         masked = (int.from_bytes(data, "big") ^ int.from_bytes(pad, "big")).to_bytes(size, "big")
+        self._socket.settimeout(CALL_SECONDS)  # Not what was left of the last wait: half a message would end the conversation.
         self._socket.sendall(b"\x81" + length + mask + masked)
 
     def receive(self, deadline: float) -> str:
@@ -179,7 +204,15 @@ class _Socket:
                 return text
 
     def close(self) -> None:
-        self._socket.close()
+        """Wake a thread that waits for the browser, which closing alone would leave waiting. The last one to hold the socket frees it."""
+        with suppress(OSError):
+            self._socket.shutdown(socket.SHUT_RDWR)
+
+
+def _profile_home(browser: Path) -> str | None:
+    """Ubuntu's packaged browser has a /tmp of its own, so its profile must lie in a folder both sides see."""
+    common = Path.home() / "snap" / browser.name / "common"
+    return str(common) if (str(browser).startswith("/snap/") or str(browser.resolve()).startswith("/snap/")) and common.is_dir() else None
 
 
 class Browser:
@@ -188,7 +221,7 @@ class Browser:
     def __init__(self, explicit: str | None = None):
         confined()
         self.path = locate(explicit)
-        self._profile = tempfile.TemporaryDirectory(prefix="nicodeen-browser-", ignore_cleanup_errors=True)
+        self._profile = tempfile.TemporaryDirectory(prefix="nicodeen-browser-", ignore_cleanup_errors=True, dir=_profile_home(self.path))
         self._next = 0
         self.events: list[dict[str, Any]] = []
         self._answers: dict[str, dict[str, Any]] = {}
@@ -202,14 +235,14 @@ class Browser:
         try:
             self._process = subprocess.Popen([str(self.path), *flags, "about:blank"], stdin=subprocess.DEVNULL,
                                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                             start_new_session=os.name == "posix")
+                                             start_new_session=os.name == "posix", creationflags=HIDDEN)
         except OSError as exc:
             self._profile.cleanup()
             raise BrowserError(f"Cannot start {self.path}: {exc}") from exc
         self._watch: subprocess.Popen | None = None
         try:
             self._watch = subprocess.Popen([sys.executable, "-I", "-c", WATCH, str(self._process.pid), self._profile.name], stdin=subprocess.PIPE,
-                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=os.name == "posix")
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=os.name == "posix", creationflags=HIDDEN)
             self._socket = _Socket(*self._address())
         except BaseException:
             self.close()
@@ -250,17 +283,23 @@ class Browser:
 
     def _reply(self, request: dict[str, Any], session: str) -> None:
         """Answer a request the way the page's situation says: an error, some JSON, or nothing at all."""
-        answer = next((answer for pattern, answer in self._answers[session].items() if fnmatchcase(request["request"]["url"], pattern)), None)
+        answer = next((answer for pattern, answer in self._answers[session].items() if _meant(request["request"]["url"], pattern)), None)
+        if answer == "read":  # Nothing is written, and the page is told that it was.
+            answer = None if request["request"]["method"] in ("GET", "HEAD", "OPTIONS") else {"json": {}}
         if answer is None:
             self._send("Fetch.continueRequest", {"requestId": request["requestId"]}, session)
         elif answer == "never":
             self._held.add(request.get("networkId", ""))
         else:
             status, body = (answer, {}) if isinstance(answer, int) else (200, answer["json"])
+            asks = {name.lower(): value for name, value in request["request"].get("headers", {}).items()}
             self._send("Fetch.fulfillRequest", {
                 "requestId": request["requestId"], "responseCode": status, "body": base64.b64encode(json.dumps(body).encode()).decode(),
-                "responseHeaders": [{"name": "Content-Type", "value": "application/json"},
-                                    {"name": "Access-Control-Allow-Origin", "value": "*"}]}, session)
+                # An API at another address, asked with the visitor's cookies, must allow this very page by its name.
+                "responseHeaders": [{"name": name, "value": value} for name, value in {
+                    "Content-Type": "application/json", "Access-Control-Allow-Origin": asks.get("origin", "*"), "Access-Control-Allow-Credentials": "true",
+                    "Access-Control-Allow-Methods": asks.get("access-control-request-method", "*"),
+                    "Access-Control-Allow-Headers": asks.get("access-control-request-headers", "*")}.items()]}, session)
 
     def _send(self, method: str, params: dict[str, Any], session: str | None) -> int:
         assert self._socket is not None
@@ -326,6 +365,7 @@ class Page:
         for domain in ("Page", "Runtime", "Network", "Log"):
             self.call(f"{domain}.enable")
         self.call("Emulation.setFocusEmulationEnabled", {"enabled": True})
+        self.media()
 
     def call(self, method: str, params: dict[str, Any] | None = None, seconds: float = CALL_SECONDS) -> dict[str, Any]:
         return self.browser.call(method, params, self.session, seconds)
@@ -335,7 +375,7 @@ class Page:
         self.browser.events = [event for event in self.browser.events if event.get("sessionId") != self.session]
 
     def answer(self, answers: dict[str, Any]) -> None:
-        """Answer requests whose address matches a pattern, such as `*/api/orders*`, in place of the server."""
+        """Answer requests whose address matches a pattern, such as `*/api/orders*`, in place of the server: with an error status, with some JSON, `never`, or, for `read`, only those that would change something."""
         self.browser._answers[self.session] = answers
         self.call("Fetch.enable", {"patterns": [{"urlPattern": pattern} for pattern in answers]})
 
@@ -349,10 +389,11 @@ class Page:
                   {"width": width, "height": height, "deviceScaleFactor": scale, "mobile": touch})
         self.call("Emulation.setTouchEmulationEnabled", {"enabled": touch, "maxTouchPoints": 5 if touch else 1})
 
-    def media(self, **features: str) -> None:
-        """Set media features by name, such as `prefers_color_scheme="dark"`; those left out return to their default."""
+    def media(self, *, dark: bool = False, still: bool = False) -> None:
+        """The dark colour scheme, or less motion. Both are off unless asked for, whatever this computer is set to."""
         self.call("Emulation.setEmulatedMedia", {"features": [
-            {"name": name.replace("_", "-"), "value": value} for name, value in features.items()]})
+            {"name": "prefers-color-scheme", "value": "dark" if dark else "light"},
+            {"name": "prefers-reduced-motion", "value": "reduce" if still else "no-preference"}]})
 
     def events(self, *methods: str) -> list[dict[str, Any]]:
         return [event["params"] for event in self.browser.events
@@ -363,11 +404,12 @@ class Page:
         self.browser.events = [event for event in self.browser.events if event.get("sessionId") != self.session]
         deadline = time.monotonic() + seconds
         if error := self.call("Page.navigate", {"url": url}, seconds).get("errorText"):
-            raise BrowserError(f"Cannot open {url}: {error}")
+            raise Unreachable(f"Cannot open {url}: {error}. Is its server running?")
         while not self.events("Page.loadEventFired") and time.monotonic() < deadline:
             self.browser.listen(0.05)
         self.quiet(deadline)
-        self.evaluate("() => document.fonts.ready.then(() => 0)")
+        # A typeface that never comes must not hold up everything else.
+        self.evaluate("most => Promise.race([document.fonts.ready, new Promise(done => setTimeout(done, most))]).then(() => 0)", max(0, deadline - time.monotonic()) * 1000)
         self.frame()
 
     def frame(self) -> None:
@@ -392,11 +434,11 @@ class Page:
                                              for event in self.browser.events[before:]):
                 return
 
-    def evaluate(self, function: str, *args: Any, seconds: float = CALL_SECONDS) -> Any:
-        """Call a JavaScript function in the page with JSON arguments and return its JSON result."""
+    def evaluate(self, function: str, *args: Any, seconds: float = CALL_SECONDS, tools: bool = False) -> Any:
+        """Call a JavaScript function in the page with JSON arguments and return its JSON result. With `tools` it may ask what the console can, such as who listens for a click."""
         result = self.call("Runtime.evaluate", {
             "expression": f"({function})({','.join(json.dumps(arg) for arg in args)})", "awaitPromise": True,
-            "returnByValue": True, "userGesture": True}, seconds)
+            "returnByValue": True, "userGesture": True, "includeCommandLineAPI": tools}, seconds)
         if details := result.get("exceptionDetails"):
             raise BrowserError("Script error in the page: "
                                + str(details.get("exception", {}).get("description") or details.get("text"))[:500])
@@ -417,10 +459,15 @@ class Page:
             if transparent:
                 self.call("Emulation.setDefaultBackgroundColorOverride", {})
 
+    def changed(self, before: bytes, after: bytes) -> float:
+        """How much of the screen differs between two pictures of it, from 0 to 1."""
+        return self.evaluate(CHANGED, *(base64.b64encode(picture).decode() for picture in (before, after)))
+
     def press(self, key: str, code: int, held: int = 0) -> None:
         """Press a key by its name, with others held. Enter, Space and characters also type, which a form or a button waits for."""
         text = "" if held & ~8 else {"Enter": "\r", "Space": " "}.get(key, key if len(key) == 1 else "")
         name = f"Key{key.upper()}" if len(key) == 1 and key.isalpha() else f"Digit{key}" if key.isdigit() else key
+        code = code if len(key) > 1 or key.isascii() and key.isalnum() else 0  # The number of a full stop, taken for a key, is Delete.
         details = {"key": " " if key == "Space" else key, "code": name, "windowsVirtualKeyCode": code, "modifiers": held}
         self.call("Input.dispatchKeyEvent", {"type": "keyDown" if text else "rawKeyDown", **details, **({"text": text} if text else {})})
         self.call("Input.dispatchKeyEvent", {"type": "keyUp", **details})
@@ -467,12 +514,12 @@ class Page:
             details = item["exceptionDetails"]
             found.append("Uncaught: " + str(details.get("exception", {}).get("description") or details["text"]).split("\n")[0])
         for item in self.events("Runtime.consoleAPICalled"):
-            if item["type"] == "error":
+            if item["type"] == "error" and not refused:  # Where the server is made to fail, a page may well say so.
                 found.append("Console: " + " ".join(str(arg.get("value", arg.get("description", ""))) for arg in item["args"]))
         for item in self.events("Log.entryAdded"):
             url = item["entry"].get("url", "")
             # The browser itself asks for an icon, and a state that answers with an error means that request to fail.
-            if item["entry"]["level"] == "error" and not url.endswith("/favicon.ico") and not any(fnmatchcase(url, pattern) for pattern in refused):
+            if item["entry"]["level"] == "error" and not url.endswith("/favicon.ico") and not any(_meant(url, pattern) for pattern in refused):
                 found.append(item["entry"]["text"] + (f" ({url})" if url and urlsplit(url).scheme != "data" else ""))
         return [text[:300] for text in dict.fromkeys(found)]
 

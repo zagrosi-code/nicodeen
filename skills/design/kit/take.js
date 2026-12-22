@@ -9,7 +9,7 @@ float soft(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
 // Up to eight places in it are alive. Each works in its own measure, from -1 to 1, so that all the pictures that show a place move it alike.
 const PICTURE = `#version 300 es
 precision highp float; in vec2 uv; out vec4 color;
-uniform sampler2D map; uniform vec2 centre, scale, turn; uniform vec3 tone, grow; uniform vec4 cut; uniform float tall, melt, show, later, ratio, clock; uniform bool clear; uniform int lives; uniform vec4 spot[8], how[8], only[8]; ${NOISE}
+uniform sampler2D map; uniform vec2 centre, scale, turn; uniform vec3 tone; uniform vec4 cut, grow; uniform float tall, melt, show, later, ratio, clock; uniform bool clear; uniform int lives; uniform vec4 spot[8], how[8], only[8]; ${NOISE}
 vec4 seen(vec2 p) {
   vec2 dx = dFdx(p), dy = dFdy(p), move = vec2(0), flow = vec2(0); float glow = 1., veil = 0.; vec3 rest = lives > 0 ? textureGrad(map, p, dx, dy).rgb : vec3(0);
   for (int i = 0; i < lives; i++) {
@@ -40,7 +40,7 @@ void main() {
   vec2 edge = min(p - cut.xy, cut.zw - p); float near = min(edge.x, edge.y * .667); if (near < 0.) discard;
   vec4 c = seen(p); float a = (melt > 0. ? smoothstep(0., melt, near) : 1.) * (clear ? c.a : 1.);
   a *= (1. - later) / max(1e-4, 1. - a * later); // What another state of it will cover stays away, or it would shine through that one's soft edge.
-  if (grow.z > 0.) { float way = distance(p * vec2(1, ratio), grow.xy * vec2(1, ratio)) / grow.z + (soft(p * 9.) * .7 + soft(p * 31.) * .3 - .5) * .22, front = mix(-.3, 1.35, show); a *= 1. - smoothstep(front - .16, front, way); } else a *= show;
+  if (grow.z > 0.) { float way = (distance(p * vec2(1, ratio), grow.xy * vec2(1, ratio)) - grow.w) / (grow.z - grow.w) + (soft(p * 9.) * .7 + soft(p * 31.) * .3 - .5) * .22, front = mix(-.3, 1.35, show); a *= 1. - smoothstep(front - .16, front, way); } else a *= show;
   color = vec4(c.rgb * tone * a, a);
 }`;
 // The shadows of clouds that drift across the land.
@@ -162,7 +162,7 @@ export async function take(
     long = Math.max(...list.map(one => one.x + one.w));
   for (const one of list)
     if (one.grows) {
-      const [x, y] = one.grows;
+      const [x, y] = one.grows; // With how far the farthest and the nearest point of the picture lie from it.
       one.reach = [
         x,
         y,
@@ -174,9 +174,10 @@ export async function take(
             [1, 1],
           ].map(([i, j]) => Math.hypot(i - x, (j - y) * one.ratio)),
         ),
+        Math.hypot(x - clamp(x), (y - clamp(y)) * one.ratio),
       ];
     }
-  for (const one of list.toReversed()) if (one.metres && one.in) all[one.in].metres ??= (one.metres * all[one.in].w) / one.w;
+  for (const one of [...list].reverse()) if (one.metres && one.in) all[one.in].metres ??= (one.metres * all[one.in].w) / one.w;
   const layers = clouds.map((one, i) => {
     const over = all[one.over];
     return {
@@ -225,6 +226,8 @@ export async function take(
 
   const canvas = document.createElement('canvas'),
     gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+  const pinned = new Set(),
+    shape = () => box.clientHeight / box.clientWidth || 1; // One that is not shown yet has no size.
   let stops,
     legs,
     cuts = calm || !gl,
@@ -235,7 +238,8 @@ export async function take(
     return [one.x + x * one.w, one.y + y * one.w * one.ratio, width * one.w];
   };
   const plan = () => {
-    stops = path(box.clientWidth / box.clientHeight).map(([p, view, roll = 0]) => ({ p, view: world(view), roll }));
+    stops = path(1 / shape()).map(([p, view, roll = 0]) => ({ p, view: world(view), roll }));
+    if (stops.length < 2) stops.push({ ...stops[0], p: stops[0].p + 1 });
     legs = stops.slice(1).map((stop, i) => flight(stops[i].view, stop.view));
   };
   const seek = p => {
@@ -250,18 +254,25 @@ export async function take(
   const keep = view => {
     if (beyond) return view;
     const { ratio } = list[0],
-      shape = box.clientHeight / box.clientWidth,
-      w = Math.min(view[2], 0.992 * long, (0.992 * ratio) / shape),
+      [c, s] = [Math.cos(view[3]), Math.sin(view[3])].map(Math.abs),
+      [across, down] = [c + shape() * s, shape() * c + s], // A frame that leans needs more room.
+      w = Math.min(view[2], (0.992 * long) / across, (0.992 * ratio) / down),
       half = w * 0.504;
-    return [clamp(view[0], half, long - half), clamp(view[1], half * shape, ratio - half * shape), w, view[3]];
+    return [clamp(view[0], half * across, long - half * across), clamp(view[1], half * down, ratio - half * down), w, view[3]];
   };
-  /* Where the camera is now: on the path at `live.at`, or on a trip of its own that somebody asked for with `go`. */
-  const here = () => {
-    if (trip && live.at !== trip.at) trip = null;
-    if (!trip) return keep(seek(live.at));
-    const t = cuts ? 1 : clamp((performance.now() - trip.start) / trip.time);
-    return keep([...trip.fly(t * t * (3 - 2 * t)), mix(trip.from, trip.roll, t)]);
-  };
+  /* Where the camera is now: on the path at `live.at`, or on a trip that somebody asked for with `go`. Once the page is read on it flies home; the last of a smoothed scroll does not count. */
+  const fly = t => {
+      const end = trip.to();
+      return [...flight(trip.from, end)(t), mix(trip.from[3], end[3], t)];
+    },
+    here = () => {
+      const now = performance.now();
+      if (trip?.at !== undefined && Math.abs(live.at - trip.at) > 0.01)
+        trip = { from: live.view ?? trip.from, to: () => keep(seek(live.at)), start: now, time: 700 };
+      const t = trip && !cuts ? clamp((now - trip.start) / trip.time) : 1;
+      if (t === 1 && trip?.at === undefined) trip = null;
+      return keep(trip ? fly(smooth(0, 1, t)) : seek(live.at));
+    };
   /* Which pictures a view touches, from the widest to the nearest, and which of them the others do not hide. */
   const covers = ({ x: left, y: top, w: wide, ratio, cut: [l, t, r, b] }, [x, y], reach, m) =>
     x - reach > left + l * wide + m &&
@@ -270,7 +281,7 @@ export async function take(
     y + reach < top + b * wide * ratio - m;
   const needs = (view, there = one => one.map && performance.now() - one.since > 300 && live.show[one.name] >= 1) => {
     const [x, y, w] = view,
-      reach = (Math.hypot(1, box.clientHeight / box.clientWidth) * w) / 2,
+      reach = (Math.hypot(1, shape()) * w) / 2,
       seen = list.filter(
         one =>
           one.w / w > 0.035 && one.x < x + reach && one.x + one.w > x - reach && one.y < y + reach && one.y + one.w * one.ratio > y - reach,
@@ -283,7 +294,7 @@ export async function take(
   };
   /* The finest picture at fifteen places of a view, as they show just then: what decides how sharp it looks. */
   const finest = ([x, y, w], shows, pixels) => {
-    const tall = box.clientHeight / box.clientWidth;
+    const tall = shape();
     return [-0.4, -0.2, 0, 0.2, 0.4].flatMap(u =>
       [-0.4, 0, 0.4].map(v => {
         const [a, b] = [x + u * w, y + v * w * tall];
@@ -304,11 +315,11 @@ export async function take(
     at,
     view: null,
     moving: () => !!trip && performance.now() < trip.start + trip.time,
-    /** Fly from here to another view, for a click instead of a scroll; the next change of `at` takes the camera back to its path. */
+    /** Fly from here to another view, for a click instead of a scroll. Reading on takes the camera back to its path. */
     go(view, roll = 0) {
       const from = live.view ?? seek(live.at),
-        fly = flight(from, world(view));
-      trip = { fly, from: from[3], roll, at: live.at, start: performance.now(), time: clamp(fly.way * 420, 700, 2600) };
+        to = [...world(view), roll];
+      trip = { from, to: () => to, at: live.at, start: performance.now(), time: clamp(flight(from, to).way * 420, 700, 2600) };
     },
     calm,
     life: Object.fromEntries(alive.map(({ name }) => [name, life[name].much ?? 1])),
@@ -325,6 +336,7 @@ export async function take(
     },
     /** Lay an absolutely positioned element on a picture, its upper edge from one point to another, whatever the camera does: a screen, a label, a number on a scale. */
     pin(element, name, from, to, show = 1) {
+      pinned.add(element);
       element.style.visibility = show > 0.004 ? 'visible' : 'hidden';
       if (show <= 0.004) return;
       const [ax, ay] = live.place(name, ...from),
@@ -348,33 +360,31 @@ export async function take(
     },
   };
 
-  /* Without WebGL 2: the nearest picture that fills the screen at each stop, as a plain image. */
+  /* Without WebGL 2: the nearest picture that fills the screen at each stop, as a plain image. The last one stays until the next has come. */
   let stand = null;
   const plain = () => {
     cuts = true;
+    for (const one of ready.splice(0)) one.bits.close();
     stand = box.appendChild(document.createElement('div'));
     const images = {};
-    let drawn;
-    Object.assign(stand.style, {
-      position: 'absolute',
-      inset: 0,
-      overflow: 'hidden',
-      background: `rgb(${(beyond ?? [0, 0, 0]).map(v => v * 255)})`,
-    });
+    let drawn, front;
+    Object.assign(stand.style, { position: 'absolute', inset: 0, overflow: 'hidden' });
     return () => {
       const view = (live.view = here());
       each(live);
       const key = `${view} ${box.clientWidth} ${box.clientHeight} ${Object.values(live.show)}`;
       if (key === drawn) return;
       drawn = key;
-      const [w, h] = [view[2] / 2, ((view[2] / 2) * box.clientHeight) / box.clientWidth],
+      const [w, h] = [view[2] / 2, (view[2] / 2) * shape()],
         fills = one =>
           one.x <= view[0] - w * 0.99 &&
           one.x + one.w >= view[0] + w * 0.99 &&
           one.y <= view[1] - h * 0.97 &&
           one.y + one.w * one.ratio >= view[1] + h * 0.97,
         best = list.filter(one => fills(one) && live.show[one.name] > 0.5).at(-1) ?? list[0];
-      images[best.name] ??= stand.appendChild(Object.assign(new Image(), { src: best.src, alt: '' }));
+      images[best.name] ??= stand.appendChild(Object.assign(new Image(), { src: best.src, alt: '', onload: () => (drawn = '') }));
+      front = [best.name, front, ...Object.keys(images)].find(name => images[name]?.complete && images[name].naturalWidth);
+      if (front) stand.style.background = `rgb(${(beyond ?? [0, 0, 0]).map(v => v * 255)})`;
       for (const [name, image] of Object.entries(images)) {
         const [x, y] = live.place(name, 0, 0);
         Object.assign(image.style, {
@@ -384,9 +394,10 @@ export async function take(
           width: `${live.width(name)}px`,
           height: 'auto',
           maxWidth: 'none',
-          transform: `translate(${x}px, ${y}px)`,
+          transformOrigin: '0 0',
+          transform: `translate(${x}px, ${y}px) rotate(${-view[3]}rad)`,
           transition: 'opacity .4s',
-          opacity: +(name === best.name),
+          opacity: +(name === front),
         });
       }
     };
@@ -409,6 +420,8 @@ export async function take(
       if (!ready.includes(one)) ready.push(one);
     } catch (error) {
       console.error(error);
+      one.lost = (one.lost ?? 0) + 1; // One dropped on its way is asked for again, later each time; one that is not there, not for ever.
+      if (one.lost < 5) setTimeout(() => Object.assign(one, { finer: false, asked: !!(one.map || one.bits) }), 2000 * one.lost);
     }
     running--;
   };
@@ -475,7 +488,8 @@ export async function take(
       const scale = Math.min(devicePixelRatio || 1, quality),
         W = Math.round(box.clientWidth * scale),
         H = Math.round(box.clientHeight * scale);
-      if ((canvas.width === W && canvas.height === H) || !W || !H) return;
+      if (!W || !H) return false;
+      if (canvas.width === W && canvas.height === H) return true;
       canvas.width = W;
       canvas.height = H;
       drawn = '';
@@ -484,6 +498,7 @@ export async function take(
       set([...edge, ['MIN_FILTER', 'LINEAR']]);
       gl.bindFramebuffer(gl.FRAMEBUFFER, stage);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, plate, 0);
+      return true;
     };
     for (const one of ready.splice(0)) upload(one);
     return () => {
@@ -499,16 +514,18 @@ export async function take(
         stood = live.at;
         rest = now;
       } else if (now - rest > 1500 && now - last < 28 && !ready.length) return;
-      size();
+      if (!size()) return;
       const W = canvas.width,
         H = canvas.height,
         tall = H / W;
-      if (!W || !H) return;
-      const view = here(),
-        sways = calm ? 0 : sway;
-      view[0] += Math.sin(now / 5300) * view[2] * sways;
-      view[1] += Math.sin(now / 4100 + 1) * view[2] * sways * 0.8;
-      view[2] *= 1 + Math.sin(now / 6700 + 2) * sways;
+      const still = here(),
+        sways = calm ? 0 : sway * still[2],
+        view = keep([
+          still[0] + Math.sin(now / 5300) * sways,
+          still[1] + Math.sin(now / 4100 + 1) * sways * 0.8,
+          still[2] + Math.sin(now / 6700 + 2) * sways,
+          still[3],
+        ]);
       const old = live.view;
       live.view = view;
       each(live); // First, so that what it shows and hides holds for this very frame.
@@ -518,8 +535,6 @@ export async function take(
       const [touched, under] = needs(view),
         shown = under.filter(one => live.show[one.name] > 0),
         key = `${view} ${Object.values(live.show)} ${shown.map(one => +!!one.map)}`;
-      if (key === drawn && calm) return;
-      drawn = key;
       // Until somebody scrolls, only the pictures of the first steps are fetched, and of those only what the wider one is not sharp enough for; then all that lie on the way.
       const lacks = (some, w) =>
         some.filter(one => {
@@ -528,7 +543,7 @@ export async function take(
           return !wider || W / w > (wider.pixels / wider.w) * 1.15;
         });
       moved ||= !!trip || live.at !== at;
-      const ahead = new Set(moved ? touched.toReversed() : lacks(shown, view[2])),
+      const ahead = new Set(moved ? [...touched].reverse() : lacks(shown, view[2])),
         sharpen = then =>
           finest(
             then,
@@ -543,7 +558,7 @@ export async function take(
         const then = seek(clamp(live.at + step));
         for (const one of moved ? needs(then)[0] : lacks(needs(then, () => true)[1], then[2]).filter(one => !one.over)) ahead.add(one);
       }
-      if (trip) for (const one of needs(trip.fly(1))[0]) ahead.add(one);
+      if (trip) for (const one of needs(fly(1))[0]) ahead.add(one);
       for (const one of [...ahead, ...layers.filter(one => view[2] > one.up * 0.1 && view[2] < one.w * 40)])
         if (!one.asked && running < 3) load(one);
       const kept = list.filter(one => one.map),
@@ -556,6 +571,8 @@ export async function take(
         far.pixels = undefined;
       }
 
+      if (key === drawn && calm) return;
+      drawn = key;
       if (!shown.some(one => one.map)) {
         if (old) {
           live.view = old;
@@ -609,7 +626,7 @@ export async function take(
         gl.uniform1f(paint.later, later);
         gl.uniform1i(paint.clear, +!!one.clear);
         gl.uniform1f(paint.ratio, one.ratio);
-        gl.uniform3f(paint.grow, ...(one.reach ?? [0, 0, 0]));
+        gl.uniform4f(paint.grow, ...(one.reach ?? [0, 0, 0, 0]));
         gl.uniform4f(paint.cut, ...one.cut);
         const tallest = one.w * one.ratio,
           here = one.up
@@ -671,7 +688,7 @@ export async function take(
             lay(
               one,
               width,
-              smooth(0.02, 0.5, width / one.up) * (1 - smooth(1.6, 5, width / one.w)) * smooth(0, 400, now - one.since),
+              smooth(0.02, 0.5, width / one.up) * (1 - smooth(1.6, 5, width / one.w)) * (calm ? 1 : smooth(0, 400, now - one.since)),
               0.12,
               [1, 1, 1],
             );
@@ -696,6 +713,7 @@ export async function take(
       gl.uniform1f(finish.grain, grain);
       gl.uniform1f(finish.time, calm ? 0 : (now / 1000) % 60);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+      if (canvas.style.visibility) canvas.style.visibility = '';
     };
   };
 
@@ -705,8 +723,8 @@ export async function take(
   const loop = () => {
       turning = seen && !document.hidden && !over;
       if (!turning) return;
-      draw();
       requestAnimationFrame(loop);
+      draw();
     },
     wake = () => {
       if (!turning && draw) {
@@ -715,8 +733,8 @@ export async function take(
       }
     };
   const watch = new IntersectionObserver(
-      ([entry]) => {
-        seen = entry.isIntersecting;
+      entries => {
+        seen = entries.at(-1).isIntersecting;
         wake();
       },
       { rootMargin: '10%' },
@@ -729,6 +747,8 @@ export async function take(
     document.removeEventListener('visibilitychange', wake);
     canvas.remove();
     stand?.remove();
+    for (const { style } of pinned)
+      for (const name of ['left', 'top', 'opacity', 'visibility', 'transform', 'transformOrigin']) style[name] = '';
     gl?.getExtension('WEBGL_lose_context')?.loseContext();
   };
   // For `design check`: where the camera rests, and how many pixels of a sharp laptop one pixel of its pictures has to fill there.
@@ -745,18 +765,23 @@ export async function take(
     });
   plan();
   if (getComputedStyle(box).position === 'static') box.style.position = 'relative';
-  if (gl) {
-    const near = needs(seek(at), () => true)[1],
-      first = near.filter(one => !one.over && !near.includes(all[one.in]));
-    await Promise.all(first.map(one => load(one, soft(one, seek(at)) ? one.large : one.src)));
-    if (over || (first.length && !first[0].bits)) return (live.stop(), null);
+  const close = needs(seek(at), () => true)[1],
+    first = close.filter(one => !one.over && !close.includes(all[one.in]));
+  await Promise.all(
+    first.map(async one => {
+      if (gl && soft(one, seek(at))) await load(one, one.large);
+      if (!one.bits) await load(one);
+    }),
+  );
+  if (over || (first.length && !first[0].bits)) return (live.stop(), null);
+  if (gl && !gl.isContextLost()) {
     draw = film();
     canvas.addEventListener('webglcontextlost', () => {
       if (over) return;
       canvas.remove();
       draw = plain();
     });
-    Object.assign(canvas.style, { position: 'absolute', inset: 0, width: '100%', height: '100%' });
+    Object.assign(canvas.style, { position: 'absolute', inset: 0, width: '100%', height: '100%', visibility: 'hidden' }); // Until there is something to see.
     canvas.setAttribute('aria-hidden', 'true');
     box.append(canvas);
   } else draw = plain();

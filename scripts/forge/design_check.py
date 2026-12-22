@@ -16,7 +16,7 @@ from . import design_plan
 from . import design_look as _look
 from . import design_words as _said
 
-PROBE, PROBE_SHA256 = "design_probe.js", "b21dda28c21f4cda1f8ce8726c70106a7c93528cfb396fd2b7926a6b25f27a15"
+PROBE, PROBE_SHA256 = "design_probe.js", "613cdd54914e22e7cdb752a71f88d5fe669fc6a7a8c6e94fcfb66bfcc0d503cf"
 LOW = (_look.View(844, 390, True), _look.View(1280, 640, False))  # A phone on its side, or a laptop at 200%, and a small laptop: the bar meets the headline here, and a scene its own words.
 SWEEP = (*range(320, 1921, 64), 2560)  # Widths between the usual three are where generated pages break, and then a large screen.
 LAPTOP = _look.VIEWS[-1].width
@@ -78,6 +78,7 @@ RULES = {
     "unsourced": Rule("fail", "The page states something its sources do not", "cut it, source it, mark it as a sample, or put a figure the page works out in an <output>"),
     "unmarked-sample": Rule("fail", "Sample data looks real", "say on the page that it is an example"),
     "lost-state": Rule("fail", "The steps of a state lead nowhere", "make the steps match the page, or the page match its plan"),
+    "partial-state": Rule("warn", "The steps of a state lead nowhere at some widths", "right for what only a phone has, such as a menu; otherwise make the steps match the page"),
     "missing-state": Rule("fail", "A screen has no design for a state it will meet", "add the state to the plan and the screen, or give the "
                           "reason under `never`"),
     "long-text": Rule("warn", "The layout breaks when words get longer", "let boxes grow and rows wrap: names, prices and languages vary"),
@@ -86,12 +87,14 @@ RULES = {
     "endless-motion": Rule("warn", "Something moves without end", "stop it, or show what live change it reports"),
 }
 
-HIDE_TEXT = """() => {
+TREES = "const trees = [document]; for (const tree of trees) for (const el of tree.querySelectorAll('*')) if (el.shadowRoot) trees.push(el.shadowRoot);"
+# Takes the letters away and leaves what is painted in their colour.
+HIDE_TEXT = f"""() => {{ {TREES}
   const sheet = globalThis[Symbol.for("nicodeen.hide")] = new CSSStyleSheet();
-  sheet.replaceSync("*,*::before,*::after,*::placeholder{color:transparent!important;-webkit-text-fill-color:transparent!important;-webkit-text-stroke-color:transparent!important;text-shadow:none!important;text-decoration-color:transparent!important;caret-color:transparent!important;transition:none!important}text,tspan{fill:transparent!important;stroke:transparent!important}");
-  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-}"""
-SHOW_TEXT = '() => { document.adoptedStyleSheets = document.adoptedStyleSheets.filter(sheet => sheet !== globalThis[Symbol.for("nicodeen.hide")]); }'
+  sheet.replaceSync("*,*::before,*::after,*::placeholder{{-webkit-text-fill-color:transparent!important;-webkit-text-stroke-color:transparent!important;text-shadow:none!important;text-decoration-color:transparent!important;caret-color:transparent!important;transition:none!important}}text,tspan{{fill:transparent!important;stroke:transparent!important}}");
+  for (const tree of trees) tree.adoptedStyleSheets = [...tree.adoptedStyleSheets, sheet];
+}}"""
+SHOW_TEXT = f"""() => {{ {TREES} for (const tree of trees) tree.adoptedStyleSheets = tree.adoptedStyleSheets.filter(sheet => sheet !== globalThis[Symbol.for("nicodeen.hide")]); }}"""
 # For each line of text, the contrast between its colour and the pixels behind it, letter by letter: the worst place and the usual one.
 CONTRAST = """async (png, rows) => {
   const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0)), image = await createImageBitmap(new Blob([bytes]));
@@ -141,10 +144,10 @@ class Findings:
     """What every pass found, merged so that one fault at twenty widths reads as one line."""
 
     def __init__(self) -> None:
-        self._seen: dict[tuple[str, str], dict[str, Any]] = {}
+        self._seen: dict[tuple[str, str, str], dict[str, Any]] = {}
 
     def add(self, rule: str, at: str, note: str, width: int, box: list[int] | None = None) -> None:
-        row = self._seen.setdefault((rule, at), {"rule": rule, "at": at, "note": note, "widths": [], "box": box})
+        row = self._seen.setdefault((rule, at, note if at in ("page", "html") else ""), {"rule": rule, "at": at, "note": note, "widths": [], "box": box})
         if width not in row["widths"]:
             row["widths"].append(width)
 
@@ -166,12 +169,10 @@ class Findings:
         return sorted(self._seen.values(), key=lambda row: (order.index(row["rule"]), row["widths"][0]))
 
 
-# Whether there is a page yet: a script in the head may hold it back for seconds.
-STARTED = """async () => { for (let i = 0; i < 60 && !document.body; i++) await new Promise(done => setTimeout(done, 50)); return !!document.body; }"""
 # How much a screen varies: the largest spread of any colour channel over a small copy, so noise and flat grounds count as empty.
-SPREAD = """async png => {
+SPREAD = """async (png, [from, to]) => {
   const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))])), pen = new OffscreenCanvas(60, 38).getContext("2d", {willReadFrequently: true});
-  pen.imageSmoothingQuality = "high"; pen.drawImage(image, 0, 0, 60, 38);
+  pen.imageSmoothingQuality = "high"; pen.drawImage(image, 0, from * image.height, image.width, (to - from) * image.height, 0, 0, 60, 38);
   const data = pen.getImageData(0, 0, 60, 38).data;
   return Math.max(...[0, 1, 2].map(c => { const all = []; for (let i = c; i < data.length; i += 4) all.push(data[i]); all.sort((a, b) => a - b); return all[all.length - 12] - all[12]; }));
 }"""
@@ -194,7 +195,8 @@ def _read(page: _browser.Page, lab: _browser.Page, script: str, size: _look.View
 
     def look(top: int, blanks: bool) -> None:
         rows = page.evaluate(script, "texts")
-        if blanks and not rows and lab.evaluate(SPREAD, base64.b64encode(page.capture()).decode()) < EMPTY:
+        # A bar that stays put says nothing about the page that scrolls under it.
+        if blanks and all(row["bar"] for row in rows) and lab.evaluate(SPREAD, base64.b64encode(page.capture()).decode(), page.evaluate(script, "between")) < EMPTY:
             found.add("blank-screen", "page", f"nothing to see {top} px down", size.width, [0, top, size.width, size.height])
         found.take(page.evaluate(script, "clashes"), size.width)
         for row in rows:
@@ -246,37 +248,46 @@ def _read(page: _browser.Page, lab: _browser.Page, script: str, size: _look.View
     return unread
 
 
-# Focus begins inside an open dialog, or before the page's first control; says which.
+# A walk by keyboard begins inside an open dialog, or before the page's first control; says which. It has met nothing yet.
 START = """() => {
-  scrollTo(0, 0); const open = [...document.querySelectorAll("dialog:modal, [aria-modal=true]")].filter(el => el.checkVisibility({opacityProperty: true, visibilityProperty: true})).at(-1);
+  globalThis[Symbol.for("nicodeen.focus")] = new WeakSet(); scrollTo(0, 0); const open = [...document.querySelectorAll("dialog:modal, [aria-modal=true]")].filter(el => el.checkVisibility({opacityProperty: true, visibilityProperty: true})).at(-1);
   if (open) (open.querySelector("button, a[href], input, select, textarea, [tabindex]") ?? open).focus();
   else { const had = document.body.getAttribute("tabindex"); document.body.tabIndex = -1; document.body.focus(); had === null ? document.body.removeAttribute("tabindex") : document.body.setAttribute("tabindex", had); document.activeElement?.blur(); }  // From the top, wherever the focus was.
   return !!open;
 }"""
 
 
-def _keyboard(page: _browser.Page, script: str, width: int, found: Findings) -> int:
-    """Tab through the page from its start; returns the number of stops."""
-    if page.evaluate(START):  # Backwards out of an open dialog, to what lies behind it.
-        page.press("Tab", 9, 8)
-        if behind := page.evaluate(script, "focus"):
-            if behind["escapes"]:
-                found.add("focus-escapes", behind["at"], f"“{behind['text']}” behind the dialog takes the focus", width, behind["box"])
-        page.evaluate(START)
-    stops = 0
-    while stops < TAB_STOPS:
-        page.press("Tab", 9)
+def _tab(page: _browser.Page, script: str, held: int = 0) -> dict[str, Any] | None:
+    """What has the focus after Tab: nothing when it left the page, or is back where it began."""
+    page.press("Tab", 9, held)
+    stop = page.evaluate(script, "focus")
+    if stop and stop.get("escapes"):  # A guard at the edge of a dialog may take a moment to send the focus back in.
+        page.browser.listen(0.15)
         stop = page.evaluate(script, "focus")
-        if stop is None:  # Focus left the page, or is back where it began.
-            break
+    return stop
+
+
+def _keyboard(page: _browser.Page, script: str, width: int, found: Findings) -> int:
+    """Tab through the page, or through its open dialog and past both its ends; returns the number of stops."""
+    stops, back = 0, None
+    if page.evaluate(START):
+        back = _tab(page, script, design_plan.HELD["Shift"])
+        page.evaluate(START)
+        stop = page.evaluate(script, "focus")  # The dialog's first control, which no Tab leads to.
+    else:
+        stop = _tab(page, script)
+    while stop and not stop.get("escapes") and stops < TAB_STOPS:
         stops += 1
         if stop.get("same"):  # A date or a player has several stops of its own.
-            continue
-        if not stop["shown"]:
-            found.add("no-focus", stop["at"], f"“{stop['text']}” looks the same with and without focus", width, stop["box"])
+            pass
         elif stop["hidden"]:
-            found.add("hidden-focus", stop["at"], f"“{stop['text']}” is off the screen or under a fixed layer when it has focus",
+            found.add("hidden-focus", stop["at"], f"“{stop['text']}” cannot be seen when it has focus: it is hidden, off the screen or under a fixed layer",
                       width, stop["box"])
+        elif not stop["shown"]:
+            found.add("no-focus", stop["at"], f"“{stop['text']}” looks the same with and without focus", width, stop["box"])
+        stop = _tab(page, script)
+    if out := next((one for one in (back, stop) if one and one.get("escapes")), None):
+        found.add("focus-escapes", out["at"], f"“{out['text']}” behind the dialog takes the focus", width, out["box"])
     return stops
 
 
@@ -302,19 +313,18 @@ MOVING = """() => document.getAnimations().filter(a => a.playState === "running"
 })"""
 
 
-# The share of a screen that changed between two pictures of it.
-CHANGED = """async (...pngs) => {
-  const [a, b] = await Promise.all(pngs.map(async png => { const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))])), pen = new OffscreenCanvas(360, 225).getContext("2d", {willReadFrequently: true});
-    pen.drawImage(image, 0, 0, 360, 225); return pen.getImageData(0, 0, 360, 225).data; }));
-  let changed = 0;
-  for (let i = 0; i < a.length; i += 4) if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > 10) changed++;
-  return changed / (a.length / 4);
-}"""
+def _started(page: _browser.Page) -> bool:
+    """Whether there is a page yet: what its head asks for may hold it back for seconds."""
+    for _ in range(60):
+        if page.evaluate("() => !!document.body"):
+            return True
+        page.browser.listen(0.05)
+    return False
 
 
 def _poor(browser: _browser.Browser, lab: _browser.Page, url: str, how: dict[str, Any], found: Findings) -> None:
     """Load with scripts off, then with the script files lost on the way, then before any picture has arrived."""
-    size = _look.VIEWS[-1]
+    size, told = _look.VIEWS[-1], False
     for missing in ("", "scripts", "pictures"):
         with closing(browser.page()) as page:
             page.viewport(size.width, size.height)
@@ -326,11 +336,11 @@ def _poor(browser: _browser.Browser, lab: _browser.Page, url: str, how: dict[str
             page.call("Page.navigate", {"url": url})
             browser.listen(1.5)
             if missing == "pictures":
-                rows = [row for row in page.evaluate(probe(), "texts") if row["color"]] if page.evaluate(STARTED) else []
+                rows = [row for row in page.evaluate(probe(), "texts") if row["color"]] if _started(page) else []
                 for row, ratio in zip(rows, _compare(page, lab, rows) if rows else []):
                     if ratio and ratio[1] < 1.8:
                         found.add("waits-for-picture", row["at"], f"“{row['text']}” has {ratio[1]:.1f} to 1 without it", size.width, row["lines"][0])
-            elif (unseen := page.evaluate(UNSEEN))["share"] > 0.12:
+            elif not told and _started(page) and (told := (unseen := page.evaluate(UNSEEN))["share"] > 0.12):
                 found.add("waits-for-script", "page", f"{unseen['share']:.0%} of the text, from “{unseen['first']}” on{', when a script file is lost' if missing else ''}", size.width)
 
 
@@ -342,7 +352,7 @@ def _motion(browser: _browser.Browser, lab: _browser.Page, url: str, how: dict[s
         design_plan.ready(page, how)
         page.call("Page.navigate", {"url": url})
         browser.listen(0.8)
-        if page.evaluate(STARTED):
+        if _started(page):
             page.evaluate(_look.MOVE, round(size.height * 1.6))  # The first screen is still arriving, and they are off already.
             browser.listen(0.4)
             found.take(page.evaluate(probe(), "clashes"), size.width)
@@ -359,21 +369,44 @@ def _motion(browser: _browser.Browser, lab: _browser.Page, url: str, how: dict[s
         if not named:  # A script, a canvas or a film moves without telling the browser.
             pictures = []
             for _ in range(3):  # One change may be a notice that arrives; two in a row are motion.
-                pictures.append(base64.b64encode(page.capture()).decode())
+                pictures.append(page.capture())
                 browser.listen(0.8)
-            if (share := min(lab.evaluate(CHANGED, *pair) for pair in zip(pictures, pictures[1:]))) > 0.005:
+            if (share := min(lab.changed(*pair) for pair in zip(pictures, pictures[1:]))) > 0.005:
                 found.add("ignores-reduced-motion", "page", f"{share:.0%} of the first screen still changes, by script or film", size.width)
 
 
 def _words(blocks: list[dict[str, Any]], sources: str | None, width: int, found: Findings) -> None:
     for block in blocks:
-        if filler := _said.PLACEHOLDER.search(block["text"]):
+        if filler := _said.PLACEHOLDER.search(block["prose"]):
             found.add("placeholder-text", block["at"], f"“{filler[0]}”", width, block["box"])
     if sources is not None:
         for block, why in _said.claims(blocks, sources):
             found.add("unsourced", block["at"], why, width, block["box"])
 
 
+def _press(page: _browser.Page, script: str, how: dict[str, Any], tried: list[str]) -> dict[str, Any]:
+    """Press the buttons that have not been `tried`. Nothing they would write reaches the server: a page may well be served by somebody's own."""
+    page.answer({**how.get("network", {}), "*": "read"})
+    page.call("Page.setInterceptFileChooserDialog", {"enabled": True})
+    return page.evaluate(script, "press", tried, seconds=240)
+
+
+def _draws(page: _browser.Page, script: str, how: dict[str, Any], way: str) -> bool:
+    """Whether a button that caused no event, no request and no change in the page still changes the picture of it, as one that draws on a canvas does."""
+    page.answer({**how.get("network", {}), "*": "read"})
+    if not (spot := page.evaluate(script, "aim", way)):
+        return False
+    page.point(spot["x"], spot["y"])  # What the pointer alone changes is no answer.
+    page.browser.listen(0.4)
+    before = [page.capture() for _ in range(2)]
+    page.point(spot["x"], spot["y"], click=True)
+    page.browser.listen(1)
+    after = page.capture()
+    return not page.changed(*before) and page.changed(before[1], after) > 0  # On a page that moves by itself a picture proves nothing.
+
+
+ROUNDS = 4  # How often a page is opened again for buttons that others took away.
+LOOKED = 10  # Silent buttons that are pressed once more on a fresh page, to see whether they draw.
 Pass = Callable[[_browser.Browser, Findings], dict[str, Any] | None]
 USUAL = {size.width for size in _look.VIEWS}
 
@@ -389,10 +422,10 @@ def _passes(url: str, how: dict[str, Any], first: bool, sources: str | None) -> 
     def study(size: _look.View, browser: _browser.Browser, found: Findings) -> dict[str, Any]:
         with _look.shown(browser, url, size, how) as page:
             for problem in page.problems():
-                if not (how.get("offline") and "ERR_INTERNET_DISCONNECTED" in problem):
+                if not (how.get("offline") and ("ERR_INTERNET_DISCONNECTED" in problem or problem.startswith("Console: "))):  # Offline a page may well say so.
                     found.add("script-error", "page", problem, size.width)
             for name in ("layout", "structure"):
-                found.take(page.evaluate(script, name), size.width)
+                found.take(page.evaluate(script, name, tools=name == "structure"), size.width)
             if size is laptop:
                 system = found.take(page.evaluate(script, "system"), size.width)
                 _words(found.take(page.evaluate(script, "words"), size.width)["blocks"], sources, size.width, found)
@@ -434,9 +467,31 @@ def _passes(url: str, how: dict[str, Any], first: bool, sources: str | None) -> 
             found.take(page.evaluate(script, "stretch"), size.width)
 
     def press(browser: _browser.Browser, found: Findings) -> dict[str, Any]:
-        with _look.shown(browser, url, laptop, how) as page:
-            pressed = found.take(page.evaluate(script, "press", seconds=240), laptop.width)
-            return {"pressed": pressed["tried"], "restless": pressed.get("busy", False)}
+        """On a laptop, then what only a phone shows. A button may take others away with it, as one that closes a dialog does, so the page is opened again for those."""
+        tried: list[str] = []
+        left, looks, busy, why = [], 0, False, None
+        for size in (laptop, _look.VIEWS[0]):
+            for _ in range(ROUNDS):
+                try:
+                    with _look.shown(browser, url, size, how) as page:
+                        done = _press(page, script, how, tried)
+                    for one in done["dead"]:
+                        if (looks := looks + 1) <= LOOKED:
+                            with _look.shown(browser, url, size, how) as page:
+                                if _draws(page, script, how, one["way"]):
+                                    continue
+                        found.add("dead-control", one["at"], f"“{one['text']}” does nothing when pressed", size.width, one["box"])
+                except design_plan.LostStep as exc:
+                    why = exc
+                    break
+                tried += done["tried"]
+                busy = busy or done.get("busy", False)
+                if not done["tried"] or not done["left"]:
+                    left.append(done["left"])
+                    break
+        if why and not left:
+            raise why
+        return {"pressed": len(tried), "buttons": len(tried) + max(left, default=0), "restless": busy and not tried}
 
     # The longest passes start first, so that the short ones fill the gaps.
     return [*(partial(read, size) for size in _look.VIEWS), *([*(partial(low, size) for size in LOW), motion, poor, sharp] if first else []), sweep,
@@ -447,16 +502,17 @@ def measure(share: Callable[..., list[Any]], pages: list[tuple[str, dict[str, An
             told: Callable[[int], None] = lambda number: None) -> list[dict[str, Any]]:
     """Every finding for each page or state, and what was looked at: its address, how to reach it, and whether it opens its screen.
     All of them share the browsers. Buttons may change what a server keeps, so they are pressed once everything is read."""
-    gone: dict[int, str] = {}  # States whose steps lead nowhere; the others are still worth reading.
+    missed: dict[int, str] = {}  # Why the steps of a state led nowhere, and at the widths of `reached` they did lead there.
+    reached: set[int] = set()
     answers: list[list[tuple[Findings, dict[str, Any]]]] = [[] for _ in pages]
 
     def run(number: int, work: Pass, last: bool, browser: _browser.Browser) -> tuple[Findings, dict[str, Any]]:
         own, seen = Findings(), {}
         try:
-            if number not in gone:
-                seen = work(browser, own) or {}
+            seen = work(browser, own) or {}
+            reached.add(number)
         except design_plan.LostStep as exc:
-            gone.setdefault(number, str(exc))
+            missed.setdefault(number, str(exc))
         if last:
             told(number)
         return own, seen
@@ -468,18 +524,22 @@ def measure(share: Callable[..., list[Any]], pages: list[tuple[str, dict[str, An
             answers[number].append(answer)
     reports = []
     for number, passed in enumerate(answers):
-        found, facts = Findings(), {"unread": 0, "stops": 0}
+        found, facts = Findings(), {**NOTHING}
         for own, seen in passed:
             found.join(own)
             facts |= {key: max(facts[key], value) if key in ("unread", "stops") else value for key, value in seen.items()}
-        reports.append(lost(gone[number]) if number in gone else {"findings": found.rows(), "widths": sorted({*SWEEP, *USUAL}), **facts})
+        if number in missed and number in reached:
+            found.add("partial-state", "page", missed[number], LAPTOP)
+        reports.append({"findings": found.rows(), "widths": sorted({*SWEEP, *USUAL}), **facts} if number in reached else lost(missed[number]))
     return reports
+
+
+NOTHING = {"stops": 0, "pressed": 0, "buttons": 0, "unread": 0, "restless": False, "system": None}
 
 
 def lost(why: str) -> dict[str, Any]:
     """The report on a state whose steps no longer lead anywhere."""
-    return {"findings": [{"rule": "lost-state", "at": "page", "note": why, "widths": [LAPTOP], "box": None}], "widths": [LAPTOP],
-            "stops": 0, "pressed": 0, "unread": 0, "restless": False, "system": None}
+    return {"findings": [{"rule": "lost-state", "at": "page", "note": why, "widths": [LAPTOP], "box": None}], "widths": [LAPTOP], **NOTHING}
 
 
 def drift(systems: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
@@ -495,10 +555,15 @@ def drift(systems: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
 
 def accepted(findings: list[dict[str, Any]], accept: list[dict[str, str]]) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     """Findings left once those the plan accepts, each with its reason, are taken out; and the acceptances nothing needs.
-    A place is known by its names, not by its number among its neighbours, which changes whenever one is added."""
-    used, left, plain = [], [], lambda at: re.sub(r":nth-of-type\(\d+\)", "", at)
+    When nothing is found at the very place, it is known by its names without their numbers, which change whenever a neighbour is added."""
+    used, left, exact, plain = [], [], {(row["rule"], row["at"]) for row in findings}, lambda at: re.sub(r":nth-of-type\(\d+\)", "", at)
+
+    def takes(item: dict[str, str], row: dict[str, Any]) -> bool:
+        there = item["at"] in ("*", row["at"]) or (item["rule"], item["at"]) not in exact and plain(item["at"]) == plain(row["at"])
+        return item["rule"] == row["rule"] and there and item.get("says", "") in row["note"]
+
     for row in findings:
-        reason = next((item for item in accept if item["rule"] == row["rule"] and (item["at"] == "*" or plain(item["at"]) == plain(row["at"]))), None)
+        reason = next((item for item in accept if takes(item, row)), None)
         (used if reason else left).append(reason or row)
     return left, [item for item in accept if item not in used]
 
@@ -529,7 +594,8 @@ def lines(result: dict[str, Any], limit: int = 4) -> list[str]:
     failed = sum(RULES[row["rule"]].level == "fail" for row in result["findings"])
     text.append(f"{failed} to fix, {len(result['findings']) - failed} to decide; {len(result['widths'])} widths from "
                 f"{result['widths'][0]} to {result['widths'][-1]} px, {result['stops']} keyboard stops, "
-                + ("no buttons pressed because the page changes by itself." if result["restless"] else f"{result['pressed']} buttons pressed."))
+                + ("no buttons pressed because the page changes by itself." if result["restless"] else
+                   f"{result['pressed']}{f' of {total}' if (total := result['buttons']) > result['pressed'] else ''} buttons pressed."))
     if result["unread"]:
         text.append(f"The last {result['unread']:,} px of the page were not read: it is too long to stop everywhere.")
     return text

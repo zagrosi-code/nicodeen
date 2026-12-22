@@ -41,7 +41,8 @@ first, what stays out of sight and how it behaves on a bad day.
 A state may set `open`, `at` (the clock), `storage`, `network`, `offline`, `dark` and `still`, then `do` a list of `click`, `hover`,
 `type` (`["#name", "Ada"]`, in place of what the field held), `press` (`Enter`, `k`, `Shift+ArrowLeft`), `drag` (`["#card", "#done"]`, by finger on a phone), `lift` (a drag that is still in the hand), `file` (`["#csv", "till.csv"]`), `scroll` and `wait`: milliseconds, or
 what must be there by then, such as `text=Saved`. Routes read `#/orders`. Each screen shows `empty`, `loading`, `error` and `long`, or says under `never` why it cannot happen there.
-An entry of `accept` takes the place `at` as the check prints it, or `*`; `"screen": "ward (evening)"` keeps it to one screen or state.
+The steps run for every width, and on your server for real: answer what they would write under `network`. What the check presses by itself writes nothing.
+An entry of `accept` takes the place `at` as the check prints it, or `*`; `"says": "stats.example"` keeps it to findings with those words, which a `script-error` needs, and `"screen": "ward (evening)"` to one screen or state.
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" --pretty design check --plan design.json --screen "ward (empty)"

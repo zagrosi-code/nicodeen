@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 import json
 from pathlib import Path
+import time
 from typing import Any, NamedTuple
 
 from . import browser as _browser
@@ -17,24 +18,37 @@ SITUATION = {"open", "do", "at", "storage", "network", "offline", "dark", "still
 CERTAIN = ("empty", "loading", "error", "long")
 # Runs before the page's own scripts: the clock the state needs, and what an earlier visit left behind.
 BEFORE = """(now, storage) => {
-  if (now) { const Real = Date, shift = now - Real.now();
-    globalThis.Date = class Date extends Real { constructor(...given) { if (given.length) super(...given); else super(Real.now() + shift); } static now() { return Real.now() + shift; } }; }
+  if (now) { const Real = Date, shift = now - Real.now(), later = () => Real.now() + shift;
+    globalThis.Date = new Proxy(Real, {construct: (_, given, made) => Reflect.construct(Real, given.length ? given : [later()], made), apply: () => new Real(later()).toString(), get: (_, name) => name === "now" ? later : Reflect.get(Real, name)}); }
   try { for (const [key, value] of Object.entries(storage)) if (localStorage.getItem(key) === null) localStorage.setItem(key, typeof value === "string" ? value : JSON.stringify(value)); } catch { /* A page without storage has no earlier visit. */ }
 }"""
-# The middle of the first visible match for a CSS selector, or for `text=` and words a control or any element shows. Of two with the same words a visitor
-# means the one in sight: one that is see-through or inert, as in a step of a scene that is over, is taken only when nothing better turns up.
-FIND = """async (target, stay) => {
-  const words = target.startsWith("text=") ? target.slice(5).trim().toLowerCase() : null, there = el => el.checkVisibility({visibilityProperty: true}) && el.getBoundingClientRect().width;
-  const clear = el => there(el) && el.checkVisibility({opacityProperty: true}) && !el.closest("[inert]");
+# Where to find the first match for a CSS selector, or for `text=` and words a control or any element shows. Of two with the same words a visitor means the one
+# in sight, and to `press` it, one that a pointer reaches: whatever is see-through, inert or under something else is taken only when nothing better turns up.
+FIND = """async (target, press, stay) => {
+  const CONTROLS = "a, button, summary, label, [role], input, select, textarea", words = target.startsWith("text=") ? target.slice(5).trim().toLowerCase() : null;
+  if (words === null) try { document.createDocumentFragment().querySelector(target); } catch { return null; }
+  const there = el => el.checkVisibility({visibilityProperty: true}) && el.getBoundingClientRect().width;
+  // The middle of its first line, and what lies over it there. A link that covers its whole card is what a press on the card's words is meant for.
+  const spot = el => { const r = [...el.getClientRects()].find(r => r.width && r.height) ?? el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, top = document.elementFromPoint(x, y);
+    const own = !top || el.contains(top) || top.contains(el) || [...el.labels ?? []].some(one => one.contains(top)); return {x, y, own, under: own || top.closest(CONTROLS) ? "" : top.localName + (top.id && "#" + top.id)}; };
+  const clear = el => there(el) && el.checkVisibility({opacityProperty: true}) && !el.closest("[inert]") && (!press || spot(el).own);
   const said = el => (el.innerText || el.getAttribute("aria-label") || el.value || "").replace(/\\s+/g, " ").trim().toLowerCase();
+  const best = all => all.find(el => said(el) === words) || all.sort((a, b) => said(a).length - said(b).length)[0];
   const inside = (scope, seen) => { if (words === null) return [...scope.querySelectorAll(target)].find(seen);
-    const all = [...scope.querySelectorAll("a, button, summary, label, [role], input, select, textarea"), ...scope.querySelectorAll("*")].filter(el => seen(el) && said(el).includes(words));
-    return all.find(el => said(el) === words) || all.sort((a, b) => said(a).length - said(b).length)[0]; };
+    const all = [...scope.querySelectorAll("*")].filter(el => there(el) && said(el).includes(words) && seen(el)); return best(all.filter(el => el.matches(CONTROLS))) || best(all); };
   // What lies behind an open dialog is out of reach, so look in there first.
   const pick = late => { const open = [...document.querySelectorAll("dialog[open], [aria-modal=true]")].filter(there).at(-1);
-    for (const scope of open ? [open, document.body] : [document.body]) { const best = inside(scope, clear), any = best || inside(scope, there); if (any) return best || late && any; } };
-  for (let i = 0; i < 60; i++) { const el = pick(i > 9); if (el) { if (!stay) el.scrollIntoView({block: "center", behavior: "instant"}); await new Promise(done => setTimeout(done, 60)); const r = el.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; } await new Promise(done => setTimeout(done, 50)); }
+    for (const scope of open ? [open, document.body] : [document.body]) { const right = inside(scope, clear), any = right || inside(scope, there); if (any) return right || late && any; } };
+  for (let i = 0; i < 60; i++) { const el = pick(i > 9); if (el) { if (!stay) el.scrollIntoView({block: "center", behavior: "instant"}); await new Promise(done => setTimeout(done, 60)); return spot(el); } await new Promise(done => setTimeout(done, 50)); }
   return null;
+}"""
+# Put words into the field that has the focus, in place of what it held. A date, a time or a colour takes no typing, so it gets its value the way a script would give it.
+FILL = """words => {
+  const el = document.activeElement, kinds = ["date", "time", "datetime-local", "month", "week", "color", "range"];
+  if (!(el instanceof HTMLInputElement) || !kinds.includes(el.type)) { document.execCommand("selectAll"); return ""; }
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, words);
+  for (const kind of ["input", "change"]) el.dispatchEvent(new Event(kind, {bubbles: true}));
+  return words && el.value.toLowerCase().startsWith(words.toLowerCase()) ? "filled" : "refused";
 }"""
 
 
@@ -123,8 +137,10 @@ def load(raw: str) -> Plan:
         states += [State(screen, name, _situation(path, f"“{screen}” in state “{name}”", state, base)) for name, state in named.items()]
     accept = data.get("accept", [])
     if not isinstance(accept, list) or any(not isinstance(item, dict) or not all(isinstance(item.get(key), str) and item[key].strip()
-                                                                                for key in ("rule", "at", "why")) for item in accept):
-        raise _bad(path, "each entry of `accept` names a `rule`, `at` which place, and `why`")
+                                                                                for key in ("rule", "at", "why", *({"screen", "says"} & item.keys()))) for item in accept):
+        raise _bad(path, "each entry of `accept` names a `rule`, `at` which place, and `why`, each in words, and may name one `screen` and words the finding `says`")
+    if any(item["rule"] == "script-error" and "says" not in item for item in accept):
+        raise _bad(path, "an exception for `script-error` names words of that error under `says`, or it would hide the next one too")
     if lost := {item["screen"] for item in accept if "screen" in item} - {name for state in states for name in (state.screen, state.label)}:
         raise _bad(path, f"`accept` names a screen it does not have: {', '.join(sorted(map(str, lost)))}")
     folder, root, facts = path.parent, data.get("root", "."), data.get("facts", [])
@@ -138,13 +154,50 @@ def load(raw: str) -> Plan:
 
 def ready(page: _browser.Page, how: dict[str, Any]) -> None:
     """What a state needs before its page opens."""
-    page.media(prefers_color_scheme="dark" if how.get("dark") else "light",
-               prefers_reduced_motion="reduce" if how.get("still") else "no-preference")
+    page.media(dark=bool(how.get("dark")), still=bool(how.get("still")))
     if "at" in how or how.get("storage"):
         now = datetime.fromisoformat(how["at"]).timestamp() * 1000 if "at" in how else None
         page.before(BEFORE, now, how.get("storage", {}))
     if how.get("network"):
         page.answer(how["network"])
+
+
+def _find(page: _browser.Page, target: Any, *, press: bool = False, stay: bool = False) -> dict[str, Any]:
+    if not isinstance(target, str) or not (spot := page.evaluate(FIND, target, press, stay)):
+        raise LostStep("found nothing on the page to act on")
+    if press and spot["under"]:
+        raise LostStep(f"cannot reach what it names, which lies under {spot['under']}")
+    return spot
+
+
+def _act(page: _browser.Page, action: str, value: Any) -> None:
+    """One thing a visitor does. When it cannot be done, a LostStep says how that sentence ends."""
+    if action == "press":
+        key, held = _keys(value)
+        page.press(key, KEYS.get(key, ord(key[0].upper())), held)
+    elif action == "file":
+        if not page.evaluate("target => { try { return !!document.querySelector(target); } catch { return false; } }", value[0]):
+            raise LostStep("found nothing on the page to act on")
+        page.call("DOM.enable")
+        root = page.call("DOM.getDocument")["root"]["nodeId"]
+        page.call("DOM.setFileInputFiles", {"nodeId": page.call("DOM.querySelector", {"nodeId": root, "selector": value[0]})["nodeId"], "files": [value[1]]})
+    elif action in ("drag", "lift"):
+        places = [_find(page, value[0], press=True), _find(page, value[1], stay=True)]
+        before, finger = page.capture(), page.evaluate("() => navigator.maxTouchPoints > 1")
+        page.drag(*places, finger=finger, keep=action == "lift")
+        page.browser.listen(0.35)
+        if not page.changed(before, page.capture()):
+            raise LostStep(f"moved nothing{' under a finger' if finger else ''}")
+    elif action in ("wait", "scroll"):
+        _find(page, value, stay=action == "wait")
+    else:
+        target, words = value if action == "type" and isinstance(value, list) and len(value) == 2 else (value, None)
+        spot = _find(page, target, press=True)
+        page.point(spot["x"], spot["y"], click=action != "hover")
+        if words is not None and (done := page.evaluate(FILL, str(words))) != "filled":
+            if done == "refused":
+                raise LostStep("gives the field a value it does not take: a date is 2026-12-24, a time 09:30")
+            page.call("Input.insertText", {"text": str(words)})
 
 
 def reach(page: _browser.Page, how: dict[str, Any]) -> None:
@@ -157,32 +210,9 @@ def reach(page: _browser.Page, how: dict[str, Any]) -> None:
         if action == "wait" and isinstance(value, (int, float)):
             page.browser.listen(min(value, 60_000) / 1000)
             continue
-        if action == "press":
-            key, held = _keys(value)
-            page.press(key, KEYS.get(key, ord(key[0].upper())), held)
-        elif action == "file":
-            page.call("DOM.enable")
-            root = page.call("DOM.getDocument")["root"]["nodeId"]
-            if not (field := page.call("DOM.querySelector", {"nodeId": root, "selector": value[0]})["nodeId"]):
-                raise LostStep(f"Step {json.dumps(step, ensure_ascii=False)} found nothing on the page to act on.")
-            page.call("DOM.setFileInputFiles", {"nodeId": field, "files": [value[1]]})
-        elif action in ("drag", "lift"):
-            places = [page.evaluate(FIND, value[0], False), page.evaluate(FIND, value[1], True)]
-            if not all(places):
-                raise LostStep(f"Step {json.dumps(step, ensure_ascii=False)} found nothing on the page to act on.")
-            before, finger = page.capture(), page.evaluate("() => navigator.maxTouchPoints > 1")
-            page.drag(*places, finger=finger, keep=action == "lift")
-            page.browser.listen(0.35)
-            if page.capture() == before:
-                raise LostStep(f"Step {json.dumps(step, ensure_ascii=False)} moved nothing{' under a finger' if finger else ''}.")
-        else:
-            target, words = value if action == "type" and isinstance(value, list) and len(value) == 2 else (value, None)
-            if not isinstance(target, str) or not (spot := page.evaluate(FIND, target, False)):
-                raise LostStep(f"Step {json.dumps(step, ensure_ascii=False)} found nothing on the page to act on.")
-            if action in ("click", "hover", "type"):
-                page.point(spot["x"], spot["y"], click=action != "hover")
-            if words is not None:  # In place of what the field held.
-                page.evaluate("() => { document.activeElement?.select?.(); }")
-                page.call("Input.insertText", {"text": str(words)})
-        page.quiet(0)
-        page.browser.listen(0.35)
+        try:
+            _act(page, action, value)
+        except LostStep as exc:
+            raise LostStep(f"Step {json.dumps(step, ensure_ascii=False)} {exc}.") from None
+        page.quiet(time.monotonic() + 10)  # What a step asks the server for belongs to the state it leads to.
+        page.browser.listen(0.1)

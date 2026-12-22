@@ -54,6 +54,6 @@ Also `lamp`, `steam`, `leaves` (and cloth), `stream` (with `way: [x, y]`) and `b
 - **`clouds`**, made with `clear`, hang between two levels, and so may leaves, flags or a lamp: the camera passes through them. **`shade`** lets their shadows drift over the land.
 - **Come home.** At the end fly back in a tenth of the scroll to the first picture, with one thing changed by what happened. It scrolls away whole: a next section that slides
   over it in the same colour slices it.
-- **Then let them walk.** On a click `live.go({ in: 'bath' })` flies to any view: further down, the same world can be explored.
+- **Then let them walk.** On a click `live.go({ in: 'bath' })` flies to any view, and reading on flies back: further down, the same world can be explored.
 
 Tune the stops with `design look`, then watch a `design film`: a flight shows its faults between the stops.

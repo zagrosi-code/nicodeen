@@ -1,6 +1,6 @@
 // Reads a rendered page and returns plain JSON. design_check.py runs it and pins this file by its digest.
 // A finding is {rule, at, note, box}: which rule, a readable selector, what was measured, and where it is on the page.
-pass => {
+(pass, given = []) => {
   const root = document.documentElement,
     view = { w: root.clientWidth, h: innerHeight };
   const cache = new WeakMap();
@@ -16,8 +16,9 @@ pass => {
     return t.length > n ? t.slice(0, n - 1) + "…" : t;
   };
   const box = r => [r.left + scrollX, r.top + scrollY, r.width, r.height].map(Math.round);
+  // From an element outwards as it is drawn: what a page hands to a component lies inside the component's own parts.
   const up = function* (el) {
-    for (let e = el; e && e !== document; e = e.parentElement || e.getRootNode().host) yield e;
+    for (let e = el; e && e !== document; e = e.assignedSlot || e.parentElement || e.getRootNode().host) yield e;
   };
   const closest = (el, test) => {
     for (const e of up(el)) if (test(e)) return e;
@@ -28,9 +29,9 @@ pass => {
 
   function name(el) {
     const parts = [];
-    for (const e of up(el)) {
-      if (e === root || e === document.body) break;
-      if (e.id && !/\d{3,}/.test(e.id)) {
+    for (let e = el; e && e !== root && e !== document.body; e = e.parentElement || e.getRootNode().host) {
+      if (e.id && !/\d{3,}|[:«]r|_r_/.test(e.id)) {
+        // Not an id a library counts out, which is another one after the next change.
         parts.unshift("#" + e.id);
         break;
       }
@@ -42,7 +43,7 @@ pass => {
     return parts.join(" > ") || el.localName;
   }
 
-  const seen = el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true });
+  const seen = el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
   const alpha = color => {
     const m = /[,/]\s*([\d.]+%?)\s*\)$/.exec(color);
     return color === "transparent" ? 0 : !m || !/rgba|\//.test(color) ? 1 : m[1].endsWith("%") ? px(m[1]) / 100 : px(m[1]);
@@ -58,15 +59,17 @@ pass => {
     ).length;
   };
   // A stage holds a whole screen still while its scene plays; anything else that stays put is a bar.
-  const holds = e => css(e).position === "sticky" && e.offsetHeight >= view.h * 0.6 && e.parentElement.offsetHeight > e.offsetHeight * 1.4;
+  const holds = e =>
+    css(e).position === "sticky" && e.offsetHeight >= view.h * 0.6 && (e.parentElement?.offsetHeight ?? 0) > e.offsetHeight * 1.4;
   const stage = el => closest(el, holds);
   const pinned = el => closest(el, e => ["fixed", "sticky"].includes(css(e).position) && !holds(e));
+  const scrolled = el => !!closest(el, e => e.scrollTop > 0); // The page, or the box in it that scrolls.
   const decorative = el => !!closest(el, e => e.getAttribute("aria-hidden") === "true");
   const opacity = el => [...up(el)].reduce((o, e) => o * px(css(e).opacity), 1);
   const solid = e => alpha(css(e).backgroundColor) > 0.85 || css(e).backgroundImage !== "none" || e.matches("img, video, canvas");
   // Laid out where it will be, but not shown yet: what a reveal or a scene brings in later. A closed menu or a hint is neither.
   const waits = el => {
-    if (seen(el) || !el.checkVisibility({ visibilityProperty: true, contentVisibilityAuto: true })) return false;
+    if (seen(el) || !el.checkVisibility({ visibilityProperty: true })) return false;
     const veil = closest(el, e => px(css(e).opacity) === 0),
       move = veil && new DOMMatrix(css(veil).transform);
     return (
@@ -89,19 +92,45 @@ pass => {
       return (
         s.position === "absolute" &&
         s.display !== "contents" && // It has no box of its own.
-        (e.offsetWidth <= 2 || e.offsetHeight <= 2 || /inset\((50|100)%/.test(s.clipPath) || /rect\((0px|1px)/.test(s.clip))
+        (((e.offsetWidth <= 2 || e.offsetHeight <= 2) && s.overflowX !== "visible") ||
+          /inset\((50|100)%/.test(s.clipPath) ||
+          /rect\((0px|1px)/.test(s.clip))
       );
     });
 
-  const all = [...document.body.querySelectorAll("*")].filter(el => !["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"].includes(el.tagName));
+  // Every element, also those inside components that show their parts, in the order they are read.
+  const trees = [document.body],
+    all = [];
+  (function read(tree) {
+    for (const el of tree.children) {
+      if (["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"].includes(el.tagName)) continue;
+      all.push(el);
+      if (el.shadowRoot) {
+        trees.push(el.shadowRoot);
+        read(el.shadowRoot);
+      }
+      read(el);
+    }
+  })(document.body);
+  const within =
+    trees.length > 1 ? (outer, inner) => outer.contains(inner) || [...up(inner)].includes(outer) : (outer, inner) => outer.contains(inner);
+  /** The words on a control, whether they are its own or handed to it by the page. */
+  const label = el =>
+    clean(el.innerText || "") ||
+    clean([...el.querySelectorAll("slot")].flatMap(slot => slot.assignedNodes({ flatten: true }).map(node => node.textContent)).join(" "));
 
   // Every visible run of text with the rectangle of each of its lines.
   function textRuns(which = seen) {
     const found = [],
-      walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT),
-      range = document.createRange();
-    for (let node; (node = walker.nextNode()); ) {
-      const el = node.parentElement;
+      range = document.createRange(),
+      nodes = trees.flatMap(tree => {
+        const walker = document.createTreeWalker(tree, NodeFilter.SHOW_TEXT),
+          own = [];
+        while (walker.nextNode()) own.push(walker.currentNode);
+        return own;
+      });
+    for (const node of nodes) {
+      const el = node.parentElement ?? node.getRootNode().host;
       if (
         !clean(node.data) ||
         !el ||
@@ -121,7 +150,7 @@ pass => {
           last.width = last.right - last.left;
         } else lines.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height });
       }
-      if (lines.length) found.push({ node, el, lines, text: clean(node.data) });
+      if (lines.length) found.push({ node, el, from: node.assignedSlot ?? el, lines, text: clean(node.data) }); // `from` is where it takes its look from.
     }
     return found;
   }
@@ -134,7 +163,7 @@ pass => {
         return middle > a.top && middle < a.bottom;
       };
     for (const run of runs)
-      if (el.contains(run.el))
+      if (within(el, run.el))
         for (const l of run.lines) {
           const row = rows.find(r => holds(r, l) || holds(l, r)); // Boxes of tightly set lines overlap, but never as far as the middle.
           if (row) {
@@ -151,13 +180,16 @@ pass => {
   function clip(el, now = false) {
     const area = { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity, wide: null },
       free = { x: false, y: false };
+    let slides = 0; // How wide the track is that a script or an animation moves along.
     for (const e of up(el)) {
       // The overflow of a body whose root sets none belongs to the window.
       if (e === root || (e === document.body && css(root).overflowX === "visible" && css(root).overflowY === "visible")) break;
       const s = css(e);
+      if ((s.transform !== "none" || s.translate !== "none") && e.children.length > 1)
+        slides = Math.max(slides, e.scrollWidth, e.offsetWidth || 0);
       if (s.overflowX === "visible" && s.overflowY === "visible") continue;
       const r = e.getBoundingClientRect();
-      if (!now && ["auto", "scroll"].includes(s.overflowX) && e.scrollWidth > e.clientWidth + 1) {
+      if (!now && ((["auto", "scroll"].includes(s.overflowX) && e.scrollWidth > e.clientWidth + 1) || slides > e.clientWidth + 1)) {
         free.x = true;
         area.wide ||= e;
       }
@@ -222,7 +254,8 @@ pass => {
           w = Math.min(a.right, b.right) - Math.max(a.left, b.left),
           h = Math.min(a.bottom, b.bottom) - b.top;
         if (w < 4 || h < 3 || a.run === b.run || clashed.has(a.run) || clashed.has(b.run)) continue;
-        if (home > 0 && !pinned(a.run.el) !== !pinned(b.run.el)) continue;
+        if (a.run.text === b.run.text && Math.abs(a.left - b.left) < 2 && Math.abs(a.top - b.top) < 2) continue; // The same words twice, one as a halo.
+        if (!pinned(a.run.el) !== !pinned(b.run.el) && scrolled(pinned(a.run.el) ? b.run.el : a.run.el)) continue;
         const x = Math.max(a.left, b.left) + w / 2,
           y = b.top + h / 2;
         if (x < 0 || x > view.w || (!whole && (y < 0 || y > view.h))) continue;
@@ -247,7 +280,8 @@ pass => {
     const runs = textRuns(laid),
       touch = matchMedia("(pointer: coarse)").matches;
 
-    if (root.scrollWidth > view.w + 1) {
+    const outermost = css(root).overflowX === "visible" ? document.body : root; // Whose overflow is the window's.
+    if (root.scrollWidth > view.w + 1 && !/hidden|clip/.test(css(outermost).overflowX)) {
       const wide = all.filter(el => {
         const r = el.getBoundingClientRect();
         return (
@@ -290,7 +324,7 @@ pass => {
         holder &&
         !ellipsis &&
         css(holder).overflowX === "visible" &&
-        !(area.wide && holder.contains(area.wide)) &&
+        !(area.wide && within(holder, area.wide)) &&
         !["ABSOLUTE", "FIXED"].includes(s.position.toUpperCase())
       ) {
         const r = holder.getBoundingClientRect(),
@@ -318,20 +352,24 @@ pass => {
 
     const targets = controls(laid).map(el => ({ el, r: el.getBoundingClientRect() }));
     for (const { el } of targets) {
-      const text = clean(el.innerText || "");
+      const text = label(el);
       if (
         text &&
         text.length <= 28 &&
         !el.querySelector("p, h1, h2, h3, h4, img, svg + *, br, div + div") &&
         el.matches("button, [role=button], [role=tab], nav a, header a, a[class*=btn], a[class*=button]") &&
-        runs.some(run => el.contains(run.el) && run.lines.length > 1)
+        runs.some(run => within(el, run.el) && run.lines.length > 1)
       )
         say("wrapped-label", el, `“${text}” wraps onto a second line`);
       if (!touch) continue;
       const r = el.getBoundingClientRect(),
-        label = el.labels?.[0]?.getBoundingClientRect();
-      const w = Math.max(r.width, label?.width || 0),
-        h = Math.max(r.height, label?.height || 0),
+        named = el.labels?.[0]?.getBoundingClientRect(),
+        // A small box may be given a larger one to touch, laid over it unseen.
+        more = ["::before", "::after"]
+          .map(part => getComputedStyle(el, part))
+          .filter(s => s.content !== "none" && s.position === "absolute");
+      const w = Math.max(r.width, named?.width || 0, ...more.map(s => px(s.width))),
+        h = Math.max(r.height, named?.height || 0, ...more.map(s => px(s.height))),
         x = r.left + r.width / 2,
         y = r.top + r.height / 2;
       const inText =
@@ -342,8 +380,8 @@ pass => {
         o =>
           o.el !== el &&
           !pinned(o.el) === !pinned(el) &&
-          !o.el.contains(el) &&
-          !el.contains(o.el) &&
+          !within(o.el, el) &&
+          !within(el, o.el) &&
           Math.hypot(Math.max(o.r.left - x, 0, x - o.r.right), Math.max(o.r.top - y, 0, y - o.r.bottom)) < 12,
       );
       if (w < 24 || h < 15 || crowd)
@@ -374,9 +412,9 @@ pass => {
       if (lines.length < 2) continue;
       if (big) {
         for (const run of runs)
-          if (el.contains(run.el))
+          if (within(el, run.el))
             for (const m of run.node.data.matchAll(
-              /(?:(?![\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}])[\p{L}\d]){4,}/gu,
+              /(?:(?![\p{sc=Hangul}\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}])[\p{L}\d]){4,}/gu,
             )) {
               const range = document.createRange();
               range.setStart(run.node, m.index);
@@ -404,9 +442,12 @@ pass => {
 
     const cover = all
       .filter(el => css(el).position === "fixed" && seen(el) && painted(el) && !el.matches("dialog, [role=dialog]"))
-      .map(el => ({ el, r: el.getBoundingClientRect() }))
-      .filter(({ r }) => r.width > view.w * 0.6 && r.height > view.h * 0.35 && r.height < view.h * 0.98);
-    for (const { el, r } of cover) say("covers-page", el, `a fixed layer hides ${Math.round((100 * r.height) / view.h)}% of the screen`);
+      .map(el => {
+        const r = el.getBoundingClientRect(); // As much of it as is on the screen: a sheet that waits below the edge hides nothing.
+        return { el, w: Math.min(r.right, view.w) - Math.max(r.left, 0), h: Math.min(r.bottom, view.h) - Math.max(r.top, 0) };
+      })
+      .filter(({ w, h }) => w > view.w * 0.6 && h > view.h * 0.35 && h < view.h * 0.98);
+    for (const { el, h } of cover) say("covers-page", el, `a fixed layer hides ${Math.round((100 * h) / view.h)}% of the screen`);
 
     return { findings, height: root.scrollHeight };
   }
@@ -423,16 +464,16 @@ pass => {
       l.bottom - l.height * 0.22 <= Math.min(area.bottom, view.h) + 2;
     const covered = (el, l) => {
       for (const e of stack((l.left + l.right) / 2, (l.top + l.bottom) / 2, el)) {
-        if (e.contains(el) || el.contains(e)) return false;
-        if (solid(e) || (scrollY > 0 && pinned(e) && !pinned(el))) return true; // Words pass under a pinned bar, but none may start there.
+        if (within(e, el) || within(el, e)) return false;
+        if (solid(e) || (pinned(e) && !pinned(el) && scrolled(el))) return true; // Words pass under a pinned bar, but none may start there.
       }
       return false;
     };
     return textRuns().flatMap(run => {
       if (decorative(run.el) || off(run.el)) return [];
-      const area = clip(run.el, true),
+      const area = clip(run.from, true),
         lines = run.lines.filter(l => inside(l, area) && !covered(run.el, l)),
-        fade = opacity(run.el);
+        fade = opacity(run.from);
       return !lines.length || (fade < 0.9 && stage(run.el)) ? [] : [{ run, lines, fade }]; // On a stage, half-faded words are coming or going.
     });
   }
@@ -446,62 +487,107 @@ pass => {
         if (!known.ids.has(el)) known.ids.set(el, known.next++);
         return known.ids.get(el);
       };
+    // What is mixed with its ground or passes a filter is drawn in another colour than it names, and so is what is filled with a pattern.
+    const ink = (el, fill) =>
+      alpha(fill) < 0.05 ||
+      !CSS.supports("color", fill) ||
+      closest(el, e => css(e).mixBlendMode !== "normal" || /invert|brightness|contrast|hue|grayscale|sepia/.test(css(e).filter))
+        ? null
+        : fill;
     for (const { run, lines, fade } of readable()) {
-      const s = css(run.el),
-        size = px(s.fontSize),
-        fill = run.el.namespaceURI.endsWith("svg") ? s.fill : s.webkitTextFillColor;
+      const s = css(run.from),
+        drawn = run.el.namespaceURI.endsWith("svg"),
+        at = drawn && run.el.getScreenCTM?.(), // A drawing is scaled with everything in it.
+        size = Math.round(px(s.fontSize) * (at ? Math.hypot(at.a, at.b) : 1) * 10) / 10;
       rows.push({
         id: id(run.el),
         at: name(run.el),
         text: short(run.text, 36),
-        color: alpha(fill) < 0.05 ? null : fill,
+        color: ink(run.from, drawn ? s.fill : s.webkitTextFillColor),
         fade,
         size,
         large: size >= 24 || (size >= 18.66 && px(s.fontWeight) >= 700),
-        bar: !!pinned(run.el),
-        lines: lines.slice(0, 4).map(l => [l.left, l.top, l.width, l.height].map(Math.round)),
+        bar: !!pinned(run.from),
+        lines: lines.map(l => [l.left, l.top, l.width, l.height].map(Math.round)),
       });
     }
-    for (const el of all)
-      if (el.matches("input, textarea") && el.placeholder && !el.value && seen(el) && !el.disabled && !el.closest("[inert]")) {
-        const s = getComputedStyle(el, "::placeholder"),
-          own = css(el),
-          size = px(own.fontSize),
-          r = el.getBoundingClientRect(),
-          pen = document.createElement("canvas").getContext("2d");
-        pen.font = `${own.fontWeight} ${own.fontSize} ${own.fontFamily}`;
-        const left = r.left + px(own.paddingLeft) + px(own.borderLeftWidth),
-          room = r.width - px(own.paddingLeft) - px(own.paddingRight) - 4,
-          top = r.top + (el.matches("textarea") ? px(own.paddingTop) : r.height / 2 - size * 0.6);
-        if (top < 0 || top + size * 1.2 > view.h) continue;
-        rows.push({
-          id: id(el),
-          at: name(el),
-          text: short(el.placeholder, 36),
-          color: s.color,
-          fade: px(s.opacity),
-          size,
-          large: size >= 24,
-          bar: !!pinned(el),
-          lines: [[left, top, Math.min(room, pen.measureText(el.placeholder).width), size * 1.2].map(Math.round)],
-        });
-      }
+    // What stands in a field: its value, the choice of a list, the words on a button of the old kind, or the hint that waits there.
+    const pen = document.createElement("canvas").getContext("2d");
+    for (const el of all) {
+      const old = el.matches("input[type=submit], input[type=reset], input[type=button]"),
+        typed = el.matches("select") ? el.selectedOptions[0]?.text : el.value,
+        text = clean(typed || el.placeholder || "");
+      if (
+        !text ||
+        !(
+          old ||
+          el.matches(
+            "select, textarea, input:is(:not([type]), [type=text], [type=email], [type=search], [type=tel], [type=url], [type=number])",
+          )
+        ) ||
+        !seen(el) ||
+        el.disabled ||
+        el.closest("[inert]")
+      )
+        continue;
+      const own = css(el),
+        s = typed ? own : getComputedStyle(el, "::placeholder"),
+        size = px(own.fontSize),
+        r = el.getBoundingClientRect();
+      pen.font = `${own.fontWeight} ${own.fontSize} ${own.fontFamily}`;
+      const from = r.left + px(own.paddingLeft) + px(own.borderLeftWidth),
+        room = r.width - px(own.paddingLeft) - px(own.paddingRight) - 4,
+        wide = Math.min(room, pen.measureText(text).width),
+        left = old ? r.left + (r.width - wide) / 2 : from,
+        top = r.top + (el.matches("textarea") ? px(own.paddingTop) : r.height / 2 - size * 0.6);
+      if (top < 0 || top + size * 1.2 > view.h || wide < 2) continue;
+      rows.push({
+        id: id(el),
+        at: name(el),
+        text: short(text, 36),
+        color: ink(el, typed ? own.webkitTextFillColor : s.color),
+        fade: typed ? opacity(el) : px(s.opacity),
+        size,
+        large: size >= 24,
+        bar: !!pinned(el),
+        lines: [[left, top, wide, size * 1.2].map(Math.round)],
+      });
+    }
     return rows;
   }
 
+  /** The part of the screen between what is pinned to its top and to its bottom, shadows and all, in shares of its height. */
+  function between() {
+    const shadow = 12;
+    const bars = all.filter(el => seen(el) && pinned(el) === el).map(el => el.getBoundingClientRect());
+    const wide = bars.filter(r => r.width > view.w * 0.5 && r.height < view.h * 0.5);
+    return [
+      Math.max(0, ...wide.filter(r => r.top <= view.h * 0.1).map(r => r.bottom + shadow)) / view.h,
+      Math.min(view.h, ...wide.filter(r => r.bottom >= view.h * 0.9).map(r => r.top - shadow)) / view.h,
+    ];
+  }
+
+  /** The dialog that keeps everything else out of reach, if one is open. */
+  const modal = () => all.filter(e => e.matches("dialog:modal, [aria-modal=true]") && seen(e)).at(-1);
+
   // What changes on the element that has keyboard focus, compared with the same element without it.
   function focus() {
-    const el = document.activeElement;
+    let el = document.activeElement;
+    while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement; // Inside a component it is one of the component's parts.
     if (!el || el === document.body) return null;
-    const near = [
-      el,
-      ...[...up(el)].slice(1, 4),
-      el.nextElementSibling,
-      el.nextElementSibling?.nextElementSibling,
-      ...(el.labels || []),
-    ].filter(Boolean);
-    const look = () =>
-      near
+    const here = {
+      at: name(el),
+      text: short(label(el) || el.getAttribute("aria-label") || el.value || el.tagName, 32),
+      box: box(el.getBoundingClientRect()),
+    };
+    const open = modal();
+    if (open && !within(open, el)) return { ...here, escapes: true };
+    // A card may light up its title, and a dial that is drawn beside its field the ring around it.
+    const parts = (e, most) => [...(e?.querySelectorAll("*") ?? [])].slice(0, most),
+      near = [...new Set([el, ...[...up(el)].slice(1, 4), ...(el.labels || []), ...parts(el, 30), ...parts(el.parentElement, 120)])];
+    const others = near.filter(e => !el.contains(e) && seen(e)); // What may show the focus for a control that is drawn by something else.
+    const look = (some = near) =>
+      some
         .flatMap(e =>
           [null, "::before", "::after"].map(part => {
             const s = getComputedStyle(e, part),
@@ -531,42 +617,50 @@ pass => {
     if (known.has(el)) return el === globalThis[Symbol.for("nicodeen.last")] ? { same: true } : null;
     known.add(el);
     globalThis[Symbol.for("nicodeen.last")] = el;
-    const on = look(),
-      r = el.getBoundingClientRect(),
-      here = { at: name(el), text: short(el.innerText || el.getAttribute("aria-label") || el.value || el.tagName, 32), box: box(r) };
-    const freeze = new CSSStyleSheet();
+    const on = [look(), look(others)];
+    const freeze = new CSSStyleSheet(),
+      homes = [document, el.getRootNode()].filter((home, i, both) => both.indexOf(home) === i);
     freeze.replaceSync("*,*::before,*::after{transition:none!important}");
-    document.adoptedStyleSheets = [...document.adoptedStyleSheets, freeze];
-    const still = look();
+    for (const home of homes) home.adoptedStyleSheets = [...home.adoptedStyleSheets, freeze];
+    const still = [look(), look(others)];
     el.blur();
-    const without = look();
+    const without = [look(), look(others)];
     el.focus({ focusVisible: true, preventScroll: true });
-    document.adoptedStyleSheets = document.adoptedStyleSheets.filter(sheet => sheet !== freeze);
+    // Where it is with the focus on it, once a link that skips to the words has slid into view.
+    const r = el.getBoundingClientRect(),
+      area = clip(el, true),
+      shown = [0, 1].map(i => on[i] !== without[i] || still[i] !== without[i]),
+      out =
+        !seen(el) ||
+        !!hiddenLabel(el) ||
+        r.right <= Math.max(area.left, 0) ||
+        r.left >= Math.min(area.right, view.w) ||
+        r.bottom <= Math.max(area.top, 0) ||
+        r.top >= Math.min(area.bottom, view.h);
     const top = document.elementFromPoint(
       Math.min(Math.max(r.left + r.width / 2, 0), view.w - 1),
       Math.min(Math.max(r.top + r.height / 2, 0), view.h - 1),
     );
-    const over = top && !el.contains(top) && !top.contains(el) && !el.labels?.[0]?.contains(top) && pinned(top);
-    const open = all.filter(e => e.matches("dialog:modal, [aria-modal=true]") && seen(e)).at(-1);
+    for (const home of homes) home.adoptedStyleSheets = home.adoptedStyleSheets.filter(sheet => sheet !== freeze);
+    const over = top && !within(el, top) && !within(top, el) && !el.labels?.[0]?.contains(top) && pinned(top);
     return {
       ...here,
-      escapes: !!open && !open.contains(el),
-      shown: on !== without || still !== without,
-      hidden: !!over || r.bottom < 0 || r.top > view.h,
-      invisible: !seen(el) || !r.width || !r.height,
+      shown: shown[0] || el.matches("iframe, object, embed"), // What is framed draws its own.
+      hidden: !!over || (out && !shown[1]),
     };
   }
 
   // Elements that respond to a pointer but that a keyboard never reaches.
   function unreachable() {
     for (const el of all) {
-      if (!seen(el) || css(el).cursor !== "pointer" || css(el.parentElement || root).cursor === "pointer") continue;
+      if (!seen(el) || el.shadowRoot || css(el).cursor !== "pointer" || css(el.parentElement || root).cursor === "pointer") continue;
       const native = "a[href], button, input, select, textarea, summary, label, option, [tabindex], [contenteditable]";
       // The options of a list may leave the focus in the field that opened it.
       const list = el.closest("[role=listbox], [role=menu], [role=tree], [role=grid]")?.id;
       if (list && all.some(e => e.matches(native) && [e.getAttribute("aria-controls"), e.getAttribute("aria-owns")].includes(list)))
         continue;
-      if (!el.closest(native) && !el.querySelector(native) && (el.onclick || el.hasAttribute("onclick") || el.hasAttribute("role")))
+      const listens = typeof getEventListeners === "function" && getEventListeners(el).click?.length;
+      if (!el.closest(native) && !el.querySelector(native) && (el.onclick || listens || el.hasAttribute("role")))
         say("no-keyboard", el, `“${short(el.innerText || name(el), 32)}” takes clicks but no keyboard focus`);
     }
   }
@@ -599,12 +693,12 @@ pass => {
         say("no-name", el, "an image without a text alternative");
     for (const el of controls(laid)) {
       const named =
-        clean(el.innerText || "") ||
+        label(el) ||
         el.getAttribute("aria-label") ||
         el.getAttribute("aria-labelledby") ||
         el.title ||
         el.querySelector("img[alt]:not([alt=''])") ||
-        el.querySelector("svg title") ||
+        el.querySelector("svg title, [aria-label]:not([aria-label=''])") ||
         el.labels?.length ||
         (el.matches("[type=submit], [type=reset], [type=button]") && el.value);
       if (!named)
@@ -631,13 +725,20 @@ pass => {
   }
 
   function links() {
+    const there = id => {
+      try {
+        return document.getElementById(id) || document.getElementById(decodeURIComponent(id));
+      } catch {
+        return null; // A lone % spells nothing.
+      }
+    };
     for (const el of all)
       if (el.matches("a") && seen(el)) {
         const raw = el.getAttribute("href"),
           text = short(el.innerText || el.getAttribute("aria-label") || "", 32);
         if (raw === null ? css(el).cursor === "pointer" : raw === "" || raw === "#" || /^javascript:/i.test(raw))
           say("dead-link", el, `“${text}” leads nowhere (href ${raw === null ? "missing" : JSON.stringify(raw)})`);
-        else if (/^#[^/!]/.test(raw || "") && !document.getElementById(decodeURIComponent(raw.slice(1))) && raw !== "#top")
+        else if (/^#[^/!]/.test(raw || "") && !there(raw.slice(1)) && raw !== "#top")
           say("dead-link", el, `“${text}” points at ${raw}, which is not on the page`);
       }
   }
@@ -691,7 +792,7 @@ pass => {
             run.text.length <= 42 &&
             size <= 15.5 &&
             size < px(css(head).fontSize) * 0.6 &&
-            !head.contains(run.el) &&
+            !within(head, run.el) &&
             !closest(run.el, e => e.matches("a, button, nav, header")) &&
             l.bottom <= h.top + 6 &&
             h.top - l.bottom < 56 &&
@@ -860,7 +961,7 @@ pass => {
   function centring(runs) {
     const pen = document.createElement("canvas").getContext("2d");
     for (const el of controls()) {
-      const own = runs.filter(run => el.contains(run.el)),
+      const own = runs.filter(run => within(el, run.el)),
         s = css(el),
         r = el.getBoundingClientRect();
       if (
@@ -951,16 +1052,25 @@ pass => {
     });
   }
 
-  // Every button is pressed once. One that changes nothing, asks for nothing and goes nowhere is a drawing of a button.
+  /** The same element after the page has been opened again: its place among its neighbours, all the way down. */
+  const way = el => {
+    const steps = [];
+    for (let e = el; e && e !== document.body; e = e.parentElement || e.getRootNode().host)
+      steps.unshift([...(e.parentNode?.children ?? [])].indexOf(e));
+    return steps.join(".");
+  };
+
+  // Every button is pressed once, except those `given` that were pressed before. One that changes nothing, asks for nothing and goes nowhere is a drawing of a button.
   async function press() {
     let hits = 0,
-      learning = true;
+      learning = true,
+      pressing = null;
     const hit = () => {
         hits++;
       },
       pause = ms => new Promise(done => setTimeout(done, ms)),
       own = new WeakMap();
-    new MutationObserver(records => {
+    const observer = new MutationObserver(records => {
       for (const { target, type, attributeName } of records) {
         // What a page changes by itself says nothing about a button.
         const what = attributeName ?? type;
@@ -968,9 +1078,12 @@ pass => {
         if (learning) own.get(target).add(what);
         if (!own.get(target).has(what)) hit();
       }
-    }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
-    for (const type of ["submit", "invalid", "toggle", "scroll", "input", "change", "play", "pause", "fullscreenchange", "copy"])
+    });
+    for (const tree of [document, ...trees.slice(1)])
+      observer.observe(tree, { subtree: true, childList: true, attributes: true, characterData: true });
+    for (const type of "submit reset invalid toggle command scroll input change focusin play pause fullscreenchange copy".split(" "))
       addEventListener(type, hit, true);
+    addEventListener("click", event => event.composedPath()[0] !== pressing && hit(), true); // A button may press something for the visitor, such as a file field.
     window.navigation?.addEventListener("navigate", event => {
       hit();
       if (event.cancelable) event.preventDefault();
@@ -982,8 +1095,13 @@ pass => {
       [window, "alert"],
       [window, "confirm"],
       [window, "prompt"],
+      [history, "back"],
+      [history, "forward"],
+      [history, "go"],
       [navigator, "share"],
+      [navigator, "sendBeacon"],
       [navigator.clipboard || {}, "writeText"],
+      [WebSocket.prototype, "send"],
     ])
       try {
         Object.defineProperty(on, key, {
@@ -998,6 +1116,7 @@ pass => {
       }
     for (const [on, key] of [
       [window, "fetch"],
+      [XMLHttpRequest.prototype, "send"],
       [Storage.prototype, "setItem"],
       [Storage.prototype, "removeItem"],
       [Location.prototype, "reload"],
@@ -1017,41 +1136,79 @@ pass => {
     learning = false;
     const noise = hits;
     await pause(500);
-    if (hits > noise + 2) return { findings, tried: 0, busy: true }; // The page changes on its own, so silence proves nothing.
+    if (hits > noise + 2) return { findings, tried: [], dead: [], left: 0, busy: true }; // The page changes on its own, so silence proves nothing.
     const chosen = el =>
       ["aria-selected", "aria-pressed", "aria-current", "aria-checked"].some(a => el.hasAttribute(a) && el.getAttribute(a) !== "false") ||
       el.matches(".active, .is-active, .selected, .is-selected, .current, .on");
-    const buttons = controls()
-      .filter(
+    const open = modal(),
+      buttons = controls().filter(
         el =>
-          el.matches("button, [role=button], [role=tab], [role=switch], summary, input[type=button], input[type=submit]") &&
-          !el.matches(":disabled, [aria-disabled=true]"),
-      )
-      .slice(0, 80);
-    const responds = async (el, patience) => {
-      const before = hits;
-      if (el.click) el.click();
-      else el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-      for (let i = 0; i < patience && hits === before; i++) await pause(50);
-      return hits > before;
-    };
-    const silent = [];
-    let tried = 0;
-    for (const el of buttons)
-      if (el.isConnected && seen(el) && !chosen(el)) {
-        tried++;
-        if (!(await responds(el, 5))) silent.push(el);
+          el.matches(
+            "button, [role=button], [role=tab], [role=switch], summary, input[type=button], input[type=submit], input[type=reset]",
+          ) &&
+          !el.matches(":disabled, [aria-disabled=true]") &&
+          !/^(?!#$|javascript:)./i.test(el.getAttribute("href") ?? "") && // A link that looks like a button goes somewhere.
+          !chosen(el) &&
+          (!open || within(open, el)), // What lies behind an open dialog nobody can press.
+      ),
+      ways = new Map(buttons.map(el => [el, way(el)])),
+      left = buttons.filter(el => !given.includes(ways.get(el))).slice(0, 80);
+    /** Wait until the page has been quiet for a while: a late answer to the last button says nothing about the next one. */
+    const calm = async (quiet = 120) => {
+      for (let was = -1, i = 0; was !== hits && i < 10; i++) {
+        was = hits;
+        await pause(quiet);
       }
-    if (silent.length) await pause(1000); // A page may ignore quick second taps on purpose.
-    for (const el of silent) {
-      if (el.isConnected && seen(el) && !chosen(el) && !(await responds(el, 40)))
-        say(
-          "dead-control",
-          el,
-          `“${short(el.innerText || el.getAttribute("aria-label") || el.value || "", 32)}” does nothing when pressed`,
-        );
-    }
-    return { findings, tried };
+    };
+    // As a pointer does it: some components open on the way down and never listen for a click.
+    const how = { bubbles: true, cancelable: true, composed: true, button: 0, pointerId: 1, pointerType: "mouse", isPrimary: true };
+    const responds = async (el, patience) => {
+      el.scrollIntoView({ block: "center", behavior: "instant" });
+      await calm();
+      const before = hits;
+      pressing = el;
+      for (const [Kind, type] of [
+        [PointerEvent, "pointerdown"],
+        [MouseEvent, "mousedown"],
+        [PointerEvent, "pointerup"],
+        [MouseEvent, "mouseup"],
+      ])
+        el.dispatchEvent(new Kind(type, how));
+      if (el.click) el.click();
+      else el.dispatchEvent(new MouseEvent("click", how));
+      await pause(20);
+      const once = hits > before;
+      for (let i = 0; i < patience && hits === before; i++) await pause(50);
+      return once ? "at once" : hits > before ? "later" : "";
+    };
+    const tried = [],
+      unsure = [],
+      dead = [];
+    for (const el of left)
+      if (el.isConnected && seen(el) && !chosen(el)) {
+        tried.push(ways.get(el));
+        if ((await responds(el, 5)) !== "at once") unsure.push(el);
+      }
+    if (unsure.length) await calm(1000); // By then notices have gone, and a page that ignores quick second taps on purpose takes the next one.
+    for (const el of unsure)
+      if (el.isConnected && seen(el) && !chosen(el) && !(await calm(400), await responds(el, 40)))
+        dead.push({
+          at: name(el),
+          way: ways.get(el),
+          text: short(label(el) || el.getAttribute("aria-label") || el.value || "", 32),
+          box: box(el.getBoundingClientRect()),
+        });
+    return { findings, tried, dead, left: buttons.filter(el => ![...given, ...tried].includes(ways.get(el))).length };
+  }
+
+  /** Bring a button into sight, with the pointer's place on it and the focus already there, so that nothing but its own work can change the picture. */
+  function aim() {
+    const el = all.find(el => way(el) === given);
+    if (!el || !seen(el)) return null;
+    el.scrollIntoView({ block: "center", behavior: "instant" });
+    el.focus({ preventScroll: true });
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   }
 
   // Every block of words with its role, for checks on what the page says.
@@ -1063,6 +1220,7 @@ pass => {
       const row = blocks.get(el) || {
         at: name(el),
         text: "",
+        prose: "",
         size: 0,
         box: box(el.getBoundingClientRect()),
         kind: closest(el, heading)
@@ -1077,6 +1235,7 @@ pass => {
         sample: !!el.closest("[data-sample]"),
       };
       row.text = clean(`${row.text} ${run.text}`);
+      if (!run.el.closest("code, pre, kbd, samp")) row.prose = clean(`${row.prose} ${run.text}`);
       row.size = Math.max(row.size, px(css(run.el).fontSize));
       blocks.set(el, row);
     }
@@ -1089,6 +1248,6 @@ pass => {
     return { findings, blocks: [...blocks.values()] };
   }
 
-  const passes = { layout, texts, clashes, focus, structure, system, rests, press, words, stretch };
+  const passes = { layout, texts, between, clashes, focus, structure, system, rests, press, aim, words, stretch };
   return passes[pass]();
 };

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import io
 from contextlib import ExitStack, contextmanager, suppress
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -28,6 +29,9 @@ class _Files(SimpleHTTPRequestHandler):
                       ".woff2": "font/woff2", ".webp": "image/webp", ".avif": "image/avif"}
 
     def send_head(self):
+        if urlsplit(f"//{self.headers.get('Host', '')}").hostname not in (None, "127.0.0.1", "localhost"):  # Another site could call this port by a name of its own, and read the folder.
+            self.send_error(404)
+            return None
         home = Path(self.directory).resolve()
         asked = Path(self.translate_path(self.path))
         try:
@@ -41,7 +45,19 @@ class _Files(SimpleHTTPRequestHandler):
             self.send_error(404)
             return None
         self.server.serves(asked)
-        return super().send_head()
+        # A film that the scroll winds is asked for piece by piece.
+        part = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
+        if not part or not asked.is_file() or int(part[1]) >= (size := asked.stat().st_size):
+            return super().send_head()
+        start, end = int(part[1]), min(int(part[2] or size - 1), size - 1)
+        self.send_response(206)
+        self.send_header("Content-Type", self.guess_type(str(asked)))
+        self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.send_header("Content-Length", str(end - start + 1))
+        self.end_headers()
+        with asked.open("rb") as file:
+            file.seek(start)
+            return io.BytesIO(file.read(end - start + 1))
 
     def end_headers(self) -> None:
         self.send_header("Cache-Control", "no-store")
@@ -76,6 +92,10 @@ class _Server(ThreadingHTTPServer):
         self.seen: dict[Path, tuple[int, int]] = {}
         self.changed: set[str] = set()
 
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        if not isinstance(sys.exc_info()[1], ConnectionError):  # A browser that goes to another page hangs up in the middle of a file.
+            super().handle_error(request, client_address)
+
     def serves(self, path: Path) -> None:
         """A look or a check opens a page many times over some minutes. Remember a file that is no longer the one served before."""
         with suppress(OSError):
@@ -103,8 +123,9 @@ def _answer(work, args) -> int:
     try:
         return work(args)
     except _browser.BrowserError as exc:
-        # 126 is no verdict on the page, so a receipt never takes a missing browser for a failed check.
-        return output.print_json({"success": False, "error_code": "browser-unavailable", "error": str(exc)}, 126)
+        # 126 is no verdict on the page, so a receipt never takes a missing browser or server for a failed check.
+        code = "page-unreachable" if isinstance(exc, _browser.Unreachable) else "browser-unavailable"
+        return output.print_json({"success": False, "error_code": code, "error": str(exc)}, 126)
     except (ValueError, OSError) as exc:
         return output.print_json({"success": False, "error": str(exc)}, 2)
 
@@ -203,7 +224,7 @@ def look(args) -> int:
         ask = {name: question for name, question in design_look.QUESTIONS.items() if (name == "sheets" if args.at else name != "screens" or len(opened) > 1)}
         return _print({"success": not lost, "pictures": pictures, "notes": [*lost, *notes], "ask": ask}, int(bool(lost)), lambda data: [
             *map(_listed, data["pictures"] if len(opened) == 1 else data["pictures"][-1:]),
-            *([f"{out}/{'' if args.at else 'NAME-film.png, NAME-first.png, NAME-squint.png and '}NAME-{'at-' if args.at else ''}WIDTH.png, where NAME is one of: {', '.join(stems)}"
+            *([f"{out}/{'' if args.at else 'NAME-film*.png, NAME-first.png, NAME-squint.png and '}NAME-{'at-' if args.at else ''}WIDTH*.png, where NAME is one of: {', '.join(stems)}"
                + ("" if args.at or args.screen else ". A later state has NAME-first.png alone: name it with --screen to see all of it")] if len(opened) > 1 else []), *data["notes"],
             "Open them and answer, as a stranger would:", *(f"- {name}: {question}" for name, question in data["ask"].items())])
 
@@ -218,7 +239,7 @@ def check(args) -> int:
             files = [storage.existing_path(name) for name in args.facts] or (plan.facts if plan else [])
             sources = "\n".join(storage.read_text(path) for path in files) if files else None
             here = [Path(name) for name in args.page] if not plan else [plan.root / state.how["open"].split("#")[0].split("?")[0] for state in plan.states if not ADDRESS.match(state.how["open"])]
-            served_only = any(path.is_file() and re.search(r"<script[^>]+type=[\"']?module", storage.read_text(path)) for path in {*here})
+            served_only = any(path.is_file() and re.search(rb"<script[^>]+type=[\"']?module", path.read_bytes()) for path in {*here})
             found = design_check.measure(share, [page[1:] for page in pages], sources=sources, told=lambda number: _step(pages[number][0], pages))
             reports = [{"page": page[0], **report} for page, report in zip(pages, found)]
         unused = plan.accept if plan else []
@@ -317,25 +338,29 @@ def pictures(args) -> int:
             raise ValueError(f"Take {', '.join(sorted(lost))} first: another picture is made from it.")
         own, wanted = [shot for shot in wanted if shot.page], [shot for shot in wanted if not shot.page]
         with _browser.Browser(args.browser) as browser:
-            faults = []
             if own:  # The page draws these itself, and photographs may be made from them next.
                 with _site(storage.existing_path(args.list).parent) as site:
                     faults = pictures.drawn(browser, site, folder, own)
+                if faults:
+                    raise ValueError(f"A page that draws a picture has a fault, so nothing was taken. {' '.join(faults)}")
             if args.print:
                 now = pictures.batch(wanted)
-                pictures.frame(browser, folder, now, bool(args.mend))
+                pictures.frame(browser, folder, now, args.mend)
                 later = [shot.name for shot in wanted if shot not in now]
-                return _print({"success": True, "order": pictures.order(look, now, bool(args.mend), folder), "later": later, "notes": faults}, 0, lambda data: [
-                    *data["notes"], *data["order"].splitlines(), f"Then run this again{' for ' + ', '.join(later) if later else ' without --print, for the sheet of all pictures and the measure of their joins'}."])
+                return _print({"success": True, "order": pictures.order(look, now, args.mend, folder), "later": later}, 0, lambda data: [
+                    *data["order"].splitlines(), f"Then run this again{' for ' + ', '.join(later) if later else ' without --print, for the sheet of all pictures and the measure of their joins'}."])
             try:
-                done = pictures.make(browser, folder, look, wanted, args.model, bool(args.mend)) if wanted else {"missing": [], "said": "", "seconds": 0, "notes": []}
+                # Pictures that came by another way than this command are laid over what they were made from too.
+                done = pictures.make(browser, folder, look, wanted, args.model, args.mend) if wanted else {
+                    "missing": [], "said": "", "seconds": 0, "notes": pictures.level(browser, folder, [shot for shot in rows if {shot.name, *pictures.needs(shot)} <= there])}
             except FileNotFoundError as exc:
                 return output.print_json({"success": False, "error_code": "image-tool-unavailable", "error": str(exc)}, 126)
-            done["notes"] = [*faults, *done["notes"]]
             taken = [(shot.name, size) for shot in rows if (size := pictures.size(folder / f"{shot.name}.png"))]
             if taken:
                 _save(folder / "sheet.png", design_look.sheet(browser, [
                     design_look.Picture((folder / f"{name}.png").read_bytes(), *size, name) for name, size in taken], columns=3))
+            if lines := pictures.lined(browser, folder, rows):
+                _save(folder / "lines.png", design_look.sheet(browser, [design_look.Picture(data, *pictures.size(folder / f"{name}.png"), name) for name, data in lines], columns=2))
             if joins := pictures.nest(browser, folder, rows):
                 _save(folder / "joins.png", design_look.sheet(browser, [
                     design_look.Picture(base64.b64decode(join.pop("look")), 600, join.pop("tall"), f"{join['name']} in {join['in']}") for join in joins], columns=3))
@@ -343,6 +368,7 @@ def pictures(args) -> int:
         torn, alike = ([f"{join['name']} in {join['in']}" for join in joins if bad(join)] for bad in (lambda join: join["like"] < pictures.KEPT, lambda join: join["like"] >= pictures.KEPT and not join["sure"]))
         return _print({"success": not done["missing"], "folder": str(folder), "taken": [name for name, _ in taken], "joins": joins, **done}, int(bool(done["missing"])), lambda data: [
             f"{data['folder']}: {', '.join(data['taken']) or 'nothing yet'}", *([f"All of them on one sheet: {folder / 'sheet.png'}"] if data["taken"] else []),
+            *([f"Each photograph under the lines of its drawing: {folder / 'lines.png'}. Where a line runs beside its edge, order that thing more exactly and take it again."] if lines else []),
             *([f"Each picture where it lies in the next: {folder / 'joins.png'}; their places for kit/take.js: {folder / 'nest.js'}"] if joins else []),
             *data["notes"],
             *([f"Could lie in several places, as its pattern repeats: {', '.join(alike)}. Look at the join and correct the spot by hand if it is off."] if alike else []),

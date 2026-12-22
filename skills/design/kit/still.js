@@ -74,7 +74,9 @@ const load = async url => {
   const image = new Image();
   image.crossOrigin = 'anonymous';
   image.src = url;
-  await image.decode();
+  await image.decode().catch(() => {
+    throw new Error(`still: ${url} cannot be shown`);
+  });
   return image;
 };
 // More pixels than a large screen shows only fill the graphics memory.
@@ -90,7 +92,7 @@ function fit(image, most = 2560) {
 }
 
 /**
- * Draw living pictures in `box`, an element that holds an <img> and has a size of its own. Resolves to an object to steer them with, or null without WebGL 2.
+ * Draw living pictures in `box`, an element that holds an <img> and has a size of its own. Resolves to an object to steer them with, or null without WebGL 2 or without one of the pictures: the <img> stays.
  * Call its `stop()` when the page takes the box away. The rest of it may change at any time:
  *   at     which state shows, from 0 to one less than the number of pictures; half values are between two
  *   eye    where the camera has moved, as shares of the width and height: 0.01 is a small step, 0.03 a large one; needs `depth`
@@ -119,62 +121,64 @@ export async function still(
   const canvas = document.createElement('canvas'),
     gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'low-power' });
   if (!gl) return null;
-  let lost = false;
-  canvas.addEventListener('webglcontextlost', () => {
-    lost = true;
-    canvas.remove();
-  }); // The photograph underneath takes over.
   const under = box.querySelector('img');
   if (!pictures) {
     await under.decode().catch(() => {});
     pictures = [under.currentSrc];
   }
-  const images = await Promise.all(pictures.map(load)),
-    map = depth && harden(await load(depth)),
-    live = { at: 0, eye: [0, 0], stir, focus };
-  const program = gl.createProgram();
-  for (const [kind, text] of [
-    [gl.VERTEX_SHADER, VERTEX],
-    [gl.FRAGMENT_SHADER, FRAGMENT],
-  ]) {
-    const shader = gl.createShader(kind);
-    gl.shaderSource(shader, text);
-    gl.compileShader(shader);
-    gl.attachShader(program, shader);
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(shader));
-  }
-  gl.linkProgram(program);
-  gl.useProgram(program);
-  const place = name => gl.getUniformLocation(program, name),
-    corner = gl.getAttribLocation(program, 'at');
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-  gl.enableVertexAttribArray(corner);
-  gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
-  const layers = images.map(image => fit(image)),
-    slots = ['a', 'b', 'c', 'd'].map((name, i) => [name, Math.min(i, layers.length - 1)]);
-  if (map) layers.push(map);
-  slots.push(['near', layers.length - 1]);
-  layers.forEach((layer, i) => {
-    gl.activeTexture(gl.TEXTURE0 + i);
-    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, layer);
-    const filter = layer === map ? gl.NEAREST : gl.LINEAR;
-    for (const [key, value] of [
-      [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
-      [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
-      [gl.TEXTURE_MIN_FILTER, filter],
-      [gl.TEXTURE_MAG_FILTER, filter],
-    ])
-      gl.texParameteri(gl.TEXTURE_2D, key, value);
-  });
-  for (const [name, i] of slots) gl.uniform1i(place(name), i);
-  for (const [name, value] of Object.entries({ haze, dust, lamps, grain, deep: map ? 1 : 0 })) gl.uniform1f(place(name), value);
-  gl.uniform2f(place('art'), images[0].naturalWidth, images[0].naturalHeight);
-  gl.uniform2f(place('water'), water.horizon || 0, water.line || 0);
-  gl.uniform3f(place('mist'), ...mist);
-  gl.uniform4f(place('zone'), ...zone);
-  const at = Object.fromEntries(['size', 'focus', 'eye', 'time', 'at', 'stir'].map(name => [name, place(name)]));
+  const lose = error => void console.error(error),
+    images = await Promise.all(pictures.map(load)).catch(lose),
+    map = images && depth && (await load(depth).then(harden, lose)),
+    live = { at: 0, eye: [0, 0], stir, focus },
+    free = () => gl.getExtension('WEBGL_lose_context')?.loseContext();
+  if (!images || gl.isContextLost()) return (free(), null);
+  /** Everything that lives in the graphics memory; made again when the browser has taken it away. Returns where each number goes. */
+  const prepare = () => {
+    const program = gl.createProgram();
+    for (const [kind, text] of [
+      [gl.VERTEX_SHADER, VERTEX],
+      [gl.FRAGMENT_SHADER, FRAGMENT],
+    ]) {
+      const shader = gl.createShader(kind);
+      gl.shaderSource(shader, text);
+      gl.compileShader(shader);
+      gl.attachShader(program, shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(shader));
+    }
+    gl.linkProgram(program);
+    gl.useProgram(program);
+    const place = name => gl.getUniformLocation(program, name),
+      corner = gl.getAttribLocation(program, 'at');
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(corner);
+    gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
+    const layers = images.map(image => fit(image)),
+      slots = ['a', 'b', 'c', 'd'].map((name, i) => [name, Math.min(i, layers.length - 1)]);
+    if (map) layers.push(map);
+    slots.push(['near', layers.length - 1]);
+    layers.forEach((layer, i) => {
+      gl.activeTexture(gl.TEXTURE0 + i);
+      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, layer);
+      const filter = layer === map ? gl.NEAREST : gl.LINEAR;
+      for (const [key, value] of [
+        [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
+        [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
+        [gl.TEXTURE_MIN_FILTER, filter],
+        [gl.TEXTURE_MAG_FILTER, filter],
+      ])
+        gl.texParameteri(gl.TEXTURE_2D, key, value);
+    });
+    for (const [name, i] of slots) gl.uniform1i(place(name), i);
+    for (const [name, value] of Object.entries({ haze, dust, lamps, grain, deep: map ? 1 : 0 })) gl.uniform1f(place(name), value);
+    gl.uniform2f(place('art'), images[0].naturalWidth, images[0].naturalHeight);
+    gl.uniform2f(place('water'), water.horizon || 0, water.line || 0);
+    gl.uniform3f(place('mist'), ...mist);
+    gl.uniform4f(place('zone'), ...zone);
+    return Object.fromEntries(['size', 'focus', 'eye', 'time', 'at', 'stir'].map(name => [name, place(name)]));
+  };
+  let at = prepare();
   Object.assign(canvas.style, { position: 'absolute', inset: 0, width: '100%', height: '100%' });
   canvas.setAttribute('aria-hidden', 'true');
   let seen = false,
@@ -182,19 +186,17 @@ export async function still(
     quality = 1.5,
     slow = 0,
     before = 0,
-    drawn = '';
+    drawn = '',
+    over = false;
   const draw = now => {
     const scale = Math.min(devicePixelRatio || 1, quality),
       w = Math.round(canvas.clientWidth * scale),
       h = Math.round(canvas.clientHeight * scale),
       key = `${w} ${h} ${live.at} ${live.eye} ${live.stir} ${live.focus}`;
-    if (!w || !h || (!moving && key === drawn)) return;
+    if (!w || !h || gl.isContextLost() || (!moving && key === drawn)) return;
     drawn = key;
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
-      gl.viewport(0, 0, w, h);
-    }
+    if (canvas.width !== w || canvas.height !== h) [canvas.width, canvas.height] = [w, h];
+    gl.viewport(0, 0, w, h);
     gl.uniform2f(at.size, w, h);
     gl.uniform2f(at.focus, ...live.focus);
     gl.uniform2f(at.eye, ...live.eye);
@@ -202,9 +204,10 @@ export async function still(
     gl.uniform1f(at.at, live.at);
     gl.uniform1f(at.stir, live.stir);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (canvas.style.visibility) canvas.style.visibility = '';
   };
   const loop = now => {
-    if (!seen || document.hidden || lost) {
+    if (!seen || document.hidden || over) {
       running = false;
       before = 0;
       return;
@@ -216,38 +219,45 @@ export async function still(
       quality -= 0.25;
       slow = 0;
     }
-    draw(now);
     requestAnimationFrame(loop);
+    draw(now);
   };
   const wake = () => {
-    if (seen && !running && !document.hidden && !lost) {
+    if (seen && !running && !document.hidden && !over) {
       running = true;
       requestAnimationFrame(loop);
     }
   };
   const watch = new IntersectionObserver(
-    ([entry]) => {
-      seen = entry.isIntersecting;
+    entries => {
+      seen = entries.at(-1).isIntersecting;
       wake();
     },
     { rootMargin: '10%' },
   );
   live.stop = () => {
-    lost = true;
+    over = true;
     watch.disconnect();
     document.removeEventListener('visibilitychange', wake);
     canvas.remove();
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    free();
   };
-  if (lost) return null;
   if (getComputedStyle(box).position === 'static') box.style.position = 'relative';
-  canvas.style.visibility = 'hidden';
+  canvas.style.visibility = 'hidden'; // Until there is something to see.
   box.append(canvas);
   document.addEventListener('visibilitychange', wake);
+  // A browser may take the graphics memory away and give it back later: in between the photograph underneath shows.
+  canvas.addEventListener('webglcontextlost', event => {
+    if (!over) event.preventDefault();
+    canvas.style.visibility = 'hidden';
+  });
+  canvas.addEventListener('webglcontextrestored', () => {
+    at = prepare();
+    drawn = '';
+  });
   requestAnimationFrame(now => {
-    if (lost) return;
+    if (over) return;
     draw(now);
-    canvas.style.visibility = '';
     watch.observe(box);
   }); // By then the caller has said which state shows.
   return live;

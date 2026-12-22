@@ -1,9 +1,9 @@
 // Scroll scenes, reveals and lit statements without a library. Scrolling stays the browser's own; nothing is written while the page stands still.
-export const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+export const calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false; // A server that renders the page has no screen to ask.
 export const clamp = (value, low = 0, high = 1) => Math.min(high, Math.max(low, value));
 export const mix = (a, b, t) => a + (b - a) * t;
-/** How far `p` has come from `from` to `to`, from 0 to 1. */
-export const span = (p, from, to) => clamp((p - from) / (to - from));
+/** How far `p` has come from `from` to `to`, from 0 to 1. Of two equal moments it is a switch. */
+export const span = (p, from, to) => clamp((p - from) / (to - from || 1e-9));
 export const ease = t => t * t * (3 - 2 * t);
 /** How much of a step shows: it fades in after `from` and is gone by `to`. All are shares of the scene: a step from 0 is there when it begins, and one to 1 stays at its end. */
 export const beat = (p, from, to, edge = 0.02) =>
@@ -11,7 +11,7 @@ export const beat = (p, from, to, edge = 0.02) =>
 /** Take whatever can hold the keyboard out of its reach while nobody sees it, and give it back afterwards. Words stay for screen readers: only controls go quiet. */
 const reach = (item, away) => {
   for (const control of item.querySelectorAll('a, button, input, select, textarea, iframe, audio, video')) control.inert = away;
-  for (const other of [item, ...item.querySelectorAll('[tabindex], [contenteditable], summary')])
+  for (const other of [item, ...item.querySelectorAll('[tabindex], [contenteditable], summary, area, svg a')])
     if (away && (other.tabIndex >= 0 || (other.isContentEditable && !other.hasAttribute('tabindex')))) {
       other.dataset.reach = other.getAttribute('tabindex') ?? '';
       other.tabIndex = -1;
@@ -24,7 +24,7 @@ const reach = (item, away) => {
 /** Show each step of a scene in its turn: the first from `starts[0]` to `starts[1]`, and so on, up to 1, each fading over `edge` of the way. Screen readers have the words all the time; controls work, and the keyboard finds them, only while they show. */
 export const steps = (items, starts, p, edge = 0.02) =>
   items.forEach((item, i) => {
-    const shown = beat(p, starts[i], starts[i + 1], edge),
+    const shown = beat(p, starts[i], starts[i + 1] ?? 1, edge),
       away = shown < 0.5;
     item.style.opacity = shown;
     item.style.pointerEvents = away ? 'none' : '';
@@ -35,7 +35,7 @@ export const along = (p, stops) => {
   let i = 1;
   while (i < stops.length - 1 && stops[i][0] < p) i++;
   const [a, x] = stops[i - 1],
-    [b, y] = stops[i];
+    [b, y] = stops[i] ?? stops[0];
   return mix(x, y, span(p, a, b));
 };
 

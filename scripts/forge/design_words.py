@@ -26,9 +26,15 @@ def _plain(text: str) -> str:
     return re.sub(r"[^\w%£$€]+", " ", text.casefold().replace(",", "").replace("’", "'")).strip()
 
 
-def _figures(text: str) -> set[str]:
-    return {found[1].replace(",", "").rstrip("0").rstrip(".") if "." in found[1] else found[1].replace(",", "")
-            for found in NUMBER.finditer(text)}
+def _figures(text: str) -> dict[str, set[str]]:
+    """Each figure as it is written, with what it may stand for: 12k is 12,000, and 5m five metres or five million."""
+    read = {}
+    for found in NUMBER.finditer(text):
+        value, unit = float(found[1].replace(",", "")), (found[2] or "").casefold()
+        attached = unit and not found[0][:-len(unit)].endswith(" ")
+        times = {"k": (1_000,), "m": (1, 1_000_000), "bn": (1_000_000_000,)}.get(unit, (1,)) if attached else (1,)
+        read[found[0].strip(" ,")] = {f"{value * by:.10g}" for by in times}
+    return read
 
 
 def _spelled(text: str) -> set[str]:
@@ -42,12 +48,12 @@ def _spelled(text: str) -> set[str]:
 
 def claims(blocks: list[dict[str, Any]], sources: str) -> Iterator[tuple[dict[str, Any], str]]:
     """Each block that states proof the sources do not hold, and why it was picked out."""
-    told, known = _figures(sources) | _spelled(sources), _plain(sources)
+    told, known = set().union(*_figures(sources).values(), _spelled(sources), {"0"}), _plain(sources)  # Zero is a counter that has not begun.
     for block in blocks:
         text = block["text"]
         if block["sample"] or block["kind"] in ("control", "data"):
             continue
-        figures = _figures(text) - told - {"0"}  # A counter that has not begun.
+        figures = {written for written, values in _figures(text).items() if not values & told}
         shown = f"“{text[:90]}{'…' if len(text) > 90 else ''}”"
         if (block["kind"] == "quote" or SPOKEN.match(text)) and _plain(text)[:60] not in known:
             yield block, f"{shown} quotes someone the sources do not"

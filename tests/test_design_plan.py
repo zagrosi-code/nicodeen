@@ -57,12 +57,18 @@ def test_a_plan_says_what_is_wrong_with_it(written, changes, says):
 
 
 def test_accepted_findings_leave_and_exceptions_nobody_needs_are_named():
-    rows = [{"rule": "endless-motion", "at": "#sea"}, {"rule": "dead-link", "at": "a"}]
+    rows = [{"rule": "endless-motion", "at": "#sea", "note": "never stops"}, {"rule": "dead-link", "at": "a", "note": "leads nowhere"}]
     keep = {"rule": "tap-target", "at": "*", "why": "a kiosk with a mouse"}
     left, unused = FORGE.design_check.accepted(rows, [*PLAN["accept"], keep])
     assert left == rows[1:] and unused == [keep]
-    rows = [{"rule": "near-miss", "at": "#top > section:nth-of-type(4) > p.note"}]  # One more section above it, and it is still the same note.
-    assert FORGE.design_check.accepted(rows, [{"rule": "near-miss", "at": "#top > section:nth-of-type(3) > p.note", "why": "optical"}]) == ([], [])
+    rows = [{"rule": "near-miss", "at": "#top > section:nth-of-type(4) > p.note", "note": "3 px"}]  # One more section above it, and it is still the same note.
+    optical = {"rule": "near-miss", "at": "#top > section:nth-of-type(3) > p.note", "why": "optical"}
+    assert FORGE.design_check.accepted(rows, [optical]) == ([], [])
+    third = {**rows[0], "at": optical["at"]}
+    assert FORGE.design_check.accepted([*rows, third], [optical]) == (rows, [])  # Found at the very place, it takes that one alone.
+    # One script that somebody blocks does not excuse the next fault of the page's own.
+    blocked, own = ({"rule": "script-error", "at": "page", "note": note} for note in ("net::ERR_BLOCKED_BY_CLIENT (https://stats.test/a.js)", "Uncaught: TypeError: x is not a function"))
+    assert FORGE.design_check.accepted([blocked, own], [{"rule": "script-error", "at": "page", "says": "stats.test", "why": "statistics"}]) == ([own], [])
 
 
 def test_drift_names_the_screen_that_leaves_the_system():

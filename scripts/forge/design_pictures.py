@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import Collection
 from pathlib import Path
 import re
 import shutil
 import struct
 import sys
 from typing import Any, NamedTuple
+from urllib.parse import unquote
 
 from . import browser as _browser
 from . import child_process, storage
@@ -15,7 +17,7 @@ from . import child_process, storage
 SHAPES = {"wide": ("landscape", 1536, 1024), "tall": ("portrait", 1024, 1536), "square": ("square", 1024, 1024)}
 KINDS = {".webp": "webp", ".jpg": "jpeg", ".jpeg": "jpeg", ".png": "png"}
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
-OWN = re.compile(r"sheet|joins|frame-.*|.*-2x")  # Files the command writes itself.
+OWN = re.compile(r"sheet|joins|lines|frame-.*|.*-2x")  # Files the command writes itself.
 KEYS = ("shape", "shows", "from", "like", "clear", "around", "within", "joins", "look", "page")
 MIDDLE = 0.2  # How wide a picture lies in the one painted around it: five times the distance.
 PARTS = tuple((left, top, 0.56) for top in (0.0, 0.44) for left in (0.0, 0.44))  # Four close takes that overlap where they are joined.
@@ -33,7 +35,7 @@ Save each finished picture in {folder} under its name.
 """
 ORDER = """
 All of them belong to one shoot and must look it. {look}
-No text, no logos and no watermarks in any picture.
+No text, logos or watermarks in any picture, unless its own lines below ask for them.
 """
 
 
@@ -91,6 +93,10 @@ def load(path: Path) -> tuple[str, list[Shot]]:
         if "page" in row:
             if row.keys() - {"page", "shape", "shows"} or not isinstance(row["page"], str) or not row["page"].strip() or row.get("shape", "wide") not in list(SHAPES):
                 raise ValueError(f"{path}: “{name}” is drawn by its `page`, a file beside this list, so it has no more than a `shape`")
+            home = storage.resolve_path(path.parent)
+            drawing = storage.resolve_path(home / unquote(re.split(r"[?#]", row["page"].strip())[0]))
+            if not drawing.is_file() or not drawing.is_relative_to(home):
+                raise ValueError(f"{path}: “{name}” is drawn by {row['page']}, which is no file beside this list")
             shots[name] = Shot(name, row.get("shape", "wide"), "", "", "", False, {}, {}, "", page=row["page"].strip())
             continue
         if row.get("shape", "wide") not in list(SHAPES) or not isinstance(row.get("shows"), str) or not row["shows"].strip():
@@ -128,13 +134,13 @@ def needs(shot: Shot) -> set[str]:
     return {shot.source, shot.like, *shot.around, *shot.within, *shot.joins} - {""}
 
 
-def order(look: str, shots: list[Shot], mend: bool = False, folder: Path | None = None) -> str:
+def order(look: str, shots: list[Shot], mend: Collection[str] = (), folder: Path | None = None) -> str:
     """The shoot in the words an image tool needs: for a Codex that is called for it, or for an agent that puts the pictures into a folder itself."""
     lines = [(HAND.format(folder=folder) if folder else CALL) + ORDER.format(look=look)]
     for number, shot in enumerate(shots, 1):
         frame, width, height = SHAPES[shot.shape]
         text = f"{number}. {shot.name}.png, {frame} {width}x{height}{', on a transparent background' if shot.clear else ''}. "
-        if mend:
+        if shot.name in mend:
             spots = " and ".join(f"from {left:.0%} to {left + width:.0%} of the width around {top + width / 2:.0%} of the height" for left, top, width in shot.around.values())
             text += (f"An edit of frame-{shot.name}.png, from the same locked camera. A small sharp-edged picture was pasted into it, {spots}. Repair the join: across its edges the "
                      f"ground, lines, coasts, shadows and colours run on without a break, and nothing ends at a straight edge. The pasted part keeps its exact place, size and look. {shot.shows}")
@@ -171,7 +177,7 @@ def order(look: str, shots: list[Shot], mend: bool = False, folder: Path | None 
     return "\n".join(lines)
 
 
-def make(browser: _browser.Browser, folder: Path, look: str, shots: list[Shot], model: str | None, mend: bool = False) -> dict[str, Any]:
+def make(browser: _browser.Browser, folder: Path, look: str, shots: list[Shot], model: str | None, mend: Collection[str] = ()) -> dict[str, Any]:
     """Have Codex take the pictures into a folder; what is missing afterwards comes back with what Codex said."""
     codex = shutil.which("codex")
     if not codex:
@@ -207,7 +213,7 @@ def batch(shots: list[Shot]) -> list[Shot]:
     return now
 
 
-def frame(browser: _browser.Browser, folder: Path, shots: list[Shot], mend: bool = False) -> None:
+def frame(browser: _browser.Browser, folder: Path, shots: list[Shot], mend: Collection[str] = ()) -> None:
     """Lay what a picture is painted around into its empty frame, or back into the picture itself to mend their join; enlarge what another looks into."""
     if not any(shot.around or shot.within or shot.joins for shot in shots):
         return
@@ -216,7 +222,7 @@ def frame(browser: _browser.Browser, folder: Path, shots: list[Shot], mend: bool
         for shot in shots:
             if shot.around:
                 parts = [[_read(folder, name), *place] for name, place in shot.around.items()]
-                drawn = page.evaluate(FRAME, _read(folder, shot.name) if mend else None, *SHAPES[shot.shape][1:], parts)
+                drawn = page.evaluate(FRAME, _read(folder, shot.name) if shot.name in mend else None, *SHAPES[shot.shape][1:], parts)
             elif shot.within:
                 (outer, place), = shot.within.items()
                 drawn = page.evaluate(CLOSE, _read(folder, outer), *SHAPES[shot.shape][1:], place)
@@ -247,7 +253,7 @@ def sharpen(browser: _browser.Browser, folder: Path, look: str, shot: Shot, mode
 
 
 def drawn(browser: _browser.Browser, site: str, folder: Path, shots: list[Shot]) -> list[str]:
-    """Take the pictures that a page of the user's draws itself, exactly as large as a picture, and say what went wrong on it."""
+    """Take the pictures that a page of the user's draws itself, exactly as large as a picture, and say what went wrong. A page with a fault leaves no picture, or a photograph would be made from it."""
     said = []
     for shot in shots:
         page = browser.page()
@@ -255,8 +261,10 @@ def drawn(browser: _browser.Browser, site: str, folder: Path, shots: list[Shot])
             page.viewport(*SHAPES[shot.shape][1:])
             page.open(f"{site}/{shot.page}")
             browser.listen(0.5)  # A drawing may need a moment after its scripts have loaded.
-            storage.write_bytes(folder / f"{shot.name}.png", page.capture(), new_mode=0o644)
-            said += [f"{shot.name}: {problem}" for problem in page.problems()]
+            if problems := page.problems():
+                said += [f"{shot.name}: {problem}" for problem in problems]
+            else:
+                storage.write_bytes(folder / f"{shot.name}.png", page.capture(), new_mode=0o644)
         finally:
             page.close()
     return said
@@ -287,6 +295,17 @@ def level(browser: _browser.Browser, folder: Path, shots: list[Shot]) -> list[st
     finally:
         page.close()
     return said
+
+
+def lined(browser: _browser.Browser, folder: Path, shots: list[Shot]) -> list[tuple[str, bytes]]:
+    """Each photograph under the lines of the drawing it was taken from: an eye sees at once what no measure of the whole does, such as one screw that is too large."""
+    if not (traced := [shot for shot in shots if shot.traced and size(folder / f"{shot.name}.png") and size(folder / f"{shot.source}.png")]):
+        return []
+    page = browser.page()
+    try:
+        return [(shot.name, base64.b64decode(page.evaluate(OVER, _read(folder, shot.source), _read(folder, shot.name)))) for shot in traced]
+    finally:
+        page.close()
 
 
 def nest(browser: _browser.Browser, folder: Path, shots: list[Shot]) -> list[dict[str, Any]]:
@@ -431,6 +450,11 @@ TRACE = f"""async (before, after) => {{ {LOAD}
   const w = B.naturalWidth, h = B.naturalHeight, k = w / W, c = pen(w, h); c.drawImage(B, 0, 0); const from = c.getImageData(0, 0, w, h).data, to = new ImageData(w, h), back = (v, most) => {{ v = Math.abs(v); return v > most ? 2 * most - v : v; }};  // Beyond an edge the picture is mirrored.
   for (let y = 0, o = 0; y < h; y++) for (let x = 0; x < w; x++) {{ const own = corners(x / k, y / k), px = back(x + pull(net[0], own) * k, w - 1.001), py = back(y + pull(net[1], own) * k, h - 1.001), i = ((py | 0) * w + (px | 0)) * 4, s = px % 1, t = py % 1; for (let z = 0; z < 4; z++, o++) to.data[o] = (from[i + z] * (1 - s) + from[i + 4 + z] * s) * (1 - t) + (from[i + w * 4 + z] * (1 - s) + from[i + w * 4 + 4 + z] * s) * t; }}
   c.putImageData(to, 0, 0); return {{state: "laid", far, saved: c.canvas.toDataURL("image/png").split(",")[1]}}; }}"""
+OVER = f"""async (before, after) => {{ {LOAD}
+  const [A, B] = await Promise.all([load(before), load(after)]), W = A.naturalWidth, H = A.naturalHeight, c = pen(W, H), over = pen(W, H); c.drawImage(A, 0, 0); over.drawImage(B, 0, 0, W, H); over.fillStyle = "#00e5ff";
+  const d = c.getImageData(0, 0, W, H).data, a = new Float32Array(W * H); for (let i = 0; i < a.length; i++) a[i] = d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11;
+  for (let y = 3; y < H - 3; y++) for (let x = 3; x < W - 3; x++) {{ const i = y * W + x; if (Math.max(Math.min(a[i - 2], a[i + 2]), Math.min(a[i - 2 * W], a[i + 2 * W])) - a[i] > 50) over.fillRect(x - 1, y - 1, 2, 2); }}
+  return over.canvas.toDataURL("image/webp", .9).split(",")[1]; }}"""
 # The image tool keeps what it paints around, but often moves it a little. Look for it near its place, ever finer, and compare the tones along its edge.
 # Stripes and grids look alike in many places: the one nearest to where the picture was put wins, and the answer says that it is not sure.
 NEST = f"""async (outer, inner, [left, top, width], far = 72) => {{ {LOAD}
@@ -473,7 +497,7 @@ PREPARE = """async (data, width, tone, ground, kind, quality, cut) => {
     for (const most of [40, 25, 14, 9]) { fits = rim.filter(r => surface.every((one, c) => Math.abs(at(one, r.of) - r.rgb[c]) <= most)); if (fits.length < rim.length / 2) return {error: "Only a picture on one plain backdrop can take the page's colour"}; surface = [0, 1, 2].map(c => solve(fits, c)); }
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const of = terms(x / (w - 1), y / (h - 1)), i = (y * w + x) * 4; let far = 0;
-      for (let c = 0; c < 3; c++) { const back = at(surface[c], of); d[i + c] = want[c] < 128 ? d[i + c] + want[c] - back : d[i + c] * want[c] / back; far = Math.max(far, Math.abs(d[i + c] - want[c])); }
+      for (let c = 0; c < 3; c++) { const back = Math.min(254, Math.max(1, at(surface[c], of))), v = d[i + c]; d[i + c] = v < back ? v * want[c] / back : 255 - (255 - v) * (255 - want[c]) / (255 - back); far = Math.max(far, Math.abs(d[i + c] - want[c])); }  // Black stays black and white stays white.
       const stay = Math.min(1, Math.max(0, (far - 3) / 5)); for (let c = 0; c < 3; c++) d[i + c] = want[c] + (d[i + c] - want[c]) * stay;
     }
     pen.putImageData(all, 0, 0);
