@@ -43,7 +43,7 @@ TEST_MANIFEST = {
     "test_ci_coverage.py": "090790048e17b5abeb09a983fdac200c2799ba6d4e1d8efe6796b386d6ccbf84",
     "test_claude_plugin.py": "95a90ff0c362bd8b1d908e63e95088ff57475b594c1dd0e60b2f89eaabe62d23",
     "test_cli_helper_timeouts.py": "410b8559e77456c2c296cadd7074b905792199c3f5547c58dab7ce90520d2153",
-    "test_coding_trials.py": "287d4f8f9db65113e0ca76f04637283109a1b350e8bef26151cbd8b735f787e4",
+    "test_coding_trials.py": "2dd75d97adf21b0662df149da352c0948ef487ab05eaebc034ab8ec856d71115",
     "test_compact_evaluations.py": "0b6c8c448711a03e7a6586fece8c99f18fd4ff902c6399af6977511f7346f9d1",
     "test_compact_helpers.py": "cd01296d153b48d035cc31b4a95b9ca5536f963abe8e9e8cdbdd5438e214d1a8",
     "test_compact_plan.py": "1fa7be8aa6330369a1ba6c8ef6d5ff25878ffc02fdad4b7bf9be55f51d0693df",

@@ -1,5 +1,9 @@
 # Releases
 
+## 0.9.19 — a check that passed stays passed on macOS
+
+- When a command ends on macOS or Linux, nicodeen stops what it left running. If everything left had already ended, macOS could answer "Operation not permitted", and nicodeen then gave a command that had passed exit code 125. On a busy Mac this now and then failed an `implement-verify` capture or a team command, and `mutation-gate` could count a surviving mutant as killed. nicodeen now waits up to 2 seconds for such processes to go. A process it has no permission to stop still fails the command.
+
 ## 0.9.18 — record a section a teammate built
 
 - Your clone records every section yours depends on, and each record needs a run of its check that failed first. A teammate's merged code already passes, and no page or message said what to do. [Record a teammate's section](collaboration.md#record-a-teammates-section) now does: put its source, but not its tests, back to the commit before the change, capture the check failing, then bring the source back. The `missing-red-run` refusal gives the Git command.

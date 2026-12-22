@@ -39,12 +39,32 @@ class _Tail:
             return self.data.decode("utf-8", errors="replace"), self.size
 
 
+def _emptied(group):
+    """Whether a process group empties in time. Signal 0 only asks: once empty, its number can belong to another."""
+    deadline = time.monotonic() + 2
+    while True:
+        try:
+            os.killpg(group, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            pass
+        if time.monotonic() >= deadline:  # Checked after asking, since a busy machine can sleep past it.
+            return False
+        time.sleep(.005)
+
+
 def _terminate(process):
     """Kill the POSIX group, or ask Windows to terminate the process subtree."""
     error = None
     try:
         if os.name == "posix":
-            os.killpg(process.pid, signal.SIGKILL)
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except PermissionError:
+                # macOS also refuses a group whose processes have all ended, until the last one is reaped.
+                if process.poll() is None or not _emptied(process.pid):
+                    raise
         elif os.name == "nt":
             taskkill = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/taskkill.exe"
             stopped = subprocess.run([str(taskkill), "/PID", str(process.pid), "/T", "/F"],
