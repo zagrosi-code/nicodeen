@@ -9,6 +9,13 @@
 - Five scripts without dependencies come with the skill to copy into a site: `scene.js` plays a scene as the reader scrolls, `still.js` makes a photograph's water, haze or lamps move, `take.js` flies a camera through pictures that lie inside each other, from a cup of coffee to the planet or into any room of a house, without a cut, by scroll or by click, while fires flicker, water runs and sleepers breathe, `gather.js` lets a heap of cut-outs fly up, stand as a word or a number and land on the lines of a list, and `draw.js` draws solids made in code like a technical manual, brings them in part by part as the reader scrolls, lays the lines over a photograph, turns a wall to glass, takes the thing apart on dashed axes and fits it to a number the visitor drags.
 - A new read-only agent, `design-critic`, gives a second eye on the pictures. You decide.
 
+## 0.9.20 — the project ledger judges the checkout you are in
+
+- Records keep the absolute path of the checkout that made them, and the [project ledger](project-ledger.md) read files there. So in a clone, or in the worktree Claude Code desktop gives each session, a requirement stayed `verified` after you edited its files, `project-reverify` ran in the first checkout, and once that folder was gone every requirement read `stale`. `status` on a project folder now judges the checkout that holds it, and `project-reverify` reruns the checks there: a full path into the first checkout, such as to its `.venv`, leads into this one.
+- A section with a required compatibility pair, a shared document or an older plan's spec no longer reads `invalid` in another checkout, and `lint-implementation-state` accepts it there.
+- Once none of the files a section's evidence hashed is left, it has to be recorded again: a rerun that passed used to make it `verified` for good. The same holds once one of them changes where only the files show what came along, as in a copy without Git.
+- A target outside the project folder's checkout, such as another worktree, is still read there while it exists. Build each unit in the checkout that holds its plan, and finish it there: its own status still keeps to that one.
+
 ## 0.9.19 — a check that passed stays passed on macOS
 
 - When a command ends on macOS or Linux, nicodeen stops what it left running. If everything left had already ended, macOS could answer "Operation not permitted", and nicodeen then gave a command that had passed exit code 125. On a busy Mac this now and then failed an `implement-verify` capture or a team command, and `mutation-gate` could count a surviving mutant as killed. nicodeen now waits up to 2 seconds for such processes to go. A process it has no permission to stop still fails the command.

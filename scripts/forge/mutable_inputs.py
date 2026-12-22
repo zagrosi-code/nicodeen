@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from contextlib import suppress
 import hashlib
 import json
 import os
-from pathlib import Path, PurePosixPath
+from itertools import takewhile
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import stat
 import subprocess
+from typing import NamedTuple
 
 from . import artifacts, context, git_listing, lessons, ownership, policy, sections, session, storage
 
@@ -75,6 +78,127 @@ def target_directory(planning_dir: Path, target_dir: Path | None = None) -> Path
     if config.get("target_dir"):
         return storage.real_path(config["target_dir"])
     return Path.cwd().resolve()
+
+
+def _checkout(folder: Path) -> Path | None:
+    """The root of the Git checkout that holds a folder, or None outside Git."""
+    return next((root for root in (folder, *folder.parents) if os.path.lexists(root / ".git")), None)
+
+
+def _above(path: Path, names: int) -> Path:
+    return Path(*path.parts[:len(path.parts) - names])
+
+
+def _alike(names: Iterable[str], others: Iterable[str]) -> int:
+    """How many names two paths begin with alike or, when both are reversed, end with."""
+    return sum(1 for _ in takewhile(lambda pair: pair[0] == pair[1], zip(names, others)))
+
+
+class Moved(NamedTuple):
+    """How a plan moved since a completion record was made: the folder it was in, the one that came along with it, then
+    and now, and where the record's target is now, if anything tells. Where that is not sure, only its files unchanged
+    confirm it."""
+    home: Path
+    then: Path
+    now: Path
+    target: Path | None
+    sure: bool = True
+
+
+def relocation(here: Path, home: Path, target: Path, code: dict) -> Moved:
+    """How a plan came from the folder `home` to `here`, with or without the `target` that held the files in `code`.
+
+    It is sure where the target is:
+    - Outside the Git checkout that held the plan, and in the same checkout: where it was.
+    - In another checkout: at its path from the root. Once the first is gone, or on a branch with neither the plan nor
+      those files, the plan's own path tells the root, unless a longer end of the target's path holds them all there.
+
+    But once the plan has another place, only if they all are there and none of the same names is at the target's old
+    distance from it, as both may have moved. Else, and in a copy outside Git, a folder of this checkout that holds them
+    all is a guess."""
+    if home.anchor != target.anchor:  # On Windows, a target on another drive.
+        return Moved(home, here, here, target)
+    kept = [name for name, value in code.items() if value]
+
+    def holds(folder: Path, some=all) -> bool:
+        return some(os.path.lexists(folder / name) for name in kept)
+
+    found = any(os.path.lexists(target / name) for name in code)
+    first, own = (_checkout(home), _checkout(target)) if found or os.path.isdir(home) else (None, None)
+    checkout, inside = _checkout(here), home.is_relative_to(target)
+    root, ends, longest = first if checkout else None, {}, None
+    if checkout and not first:
+        place = len(here.relative_to(checkout).parts)
+        root = _above(home, place) if _alike(reversed(home.parts), reversed(here.parts)) >= place else None
+        if root and inside and not target.is_relative_to(root):  # The plan has another place now.
+            root = None
+        # Each end of its path, from the longest, below what may have been the first checkout: a folder that is gone, or
+        # the root of one.
+        ends = {end: above for above in reversed((target, *target.parents))
+                if (not os.path.isdir(above) or os.path.lexists(above / ".git"))
+                and holds(end := checkout / target.relative_to(above), any)}
+        longest = next(filter(holds, ends), None)
+    # One whose own repository outlived the plan's was never in that.
+    outside = not target.is_relative_to(first) if first else own is not None
+    came = checkout / target.relative_to(root) if root and not outside and target.is_relative_to(root) else None
+    if came and not os.path.isdir(came):
+        came = None
+    left = own == first if first else inside and not here.is_relative_to(target)
+    now = came or (target if found and not left else None)
+
+    # Where it is if it kept its distance from the plan.
+    shared = Path(*home.parts[:_alike(home.parts, target.parts)])
+    along = Path(os.path.normpath(here / os.path.relpath(shared, home)))
+    beside = along / target.relative_to(shared)
+    near = [beside] if beside != now and _checkout(beside) == checkout else []
+    if checkout:
+        rival = any(holds(folder, any) for folder in near) or longest not in (None, now)
+    else:  # A folder beside the plan came along with it. One around it is there anyway.
+        rival = any(holds(folder) or not here.is_relative_to(folder) and os.path.isdir(folder) for folder in near if kept)
+    settled = outside or beside == now and (first or now == target)
+    held = (root, checkout) if root else (here, here)
+    if now and (settled or holds(now) and not rival):
+        return Moved(home, *held, now)
+    # A plan that is still at its old place in this checkout too was copied, and its target with it.
+    copied = root is not None and os.path.isdir(checkout / home.relative_to(root))
+    if kept and near and holds(beside, any if copied else all):
+        return Moved(home, shared, along, beside, False)
+    if root or not ends:
+        return Moved(home, *held, came, False)
+    end, above = next(iter(ends.items()))
+    return Moved(home, above, checkout, end, False)
+
+
+def _saved_path(path: str) -> Path:
+    """A path a record keeps, in the parts this system reads where Windows wrote it."""
+    windows = PureWindowsPath(path)
+    return Path(windows.as_posix() if windows.drive else path)
+
+
+def recorded_move(planning_dir: Path, record: dict) -> Moved | None:
+    """How a plan moved since a completion record was made, if it did, from the folder that setup saved or, without a
+    setup, the one the record's evidence names."""
+    from .state import load_implementation_config
+
+    snapshot, result = record.get("input_snapshot"), record.get("verification_result")
+    if not (isinstance(snapshot, dict) and isinstance(snapshot.get("target_dir"), str)):
+        return None
+    receipt, code = result.get("snapshot") if isinstance(result, dict) else None, snapshot.get("code")
+    homes = (saved.get("planning_dir") for saved in (load_implementation_config(planning_dir), receipt, result)
+             if isinstance(saved, dict))
+    home, here = next((_saved_path(home) for home in homes if isinstance(home, str)), None), storage.real_path(planning_dir)
+    if home in (None, here):
+        return None
+    return relocation(here, home, _saved_path(snapshot["target_dir"]), code if isinstance(code, dict) else {})
+
+
+def recorded_target(planning_dir: Path, record: dict) -> tuple[Path | None, bool]:
+    """Where the target that a completion record hashed its files in is now, if anything tells, and whether that is
+    sure."""
+    moved = recorded_move(planning_dir, record)
+    if moved is None:
+        return _saved_path(record["input_snapshot"]["target_dir"]), True
+    return moved.target and storage.real_path(moved.target), moved.sure
 
 
 def _code_observation(target_dir: Path, path: Path) -> str | None:
@@ -166,18 +290,26 @@ def regular_tree_observations(target_dir: Path, paths, *, allow_missing: bool = 
     return observations, inodes
 
 
-def contract_inputs(planning_dir: Path, section: str) -> tuple[dict, set[str]]:
-    return _bound_contract_inputs(planning_dir, section, prepared_contract(planning_dir))
+def contract_inputs(planning_dir: Path, section: str, moved: Moved | None = None) -> tuple[dict, set[str]]:
+    """A section's contract and the paths it owns. Documents outside the plan's folder go by their full path or, for a
+    plan that `moved` since, by the path a record made before that has for them."""
+    return _bound_contract_inputs(planning_dir, section, prepared_contract(planning_dir), moved)
 
 
-def _bound_contract_inputs(planning_dir: Path, section: str, prepared: dict | None) -> tuple[dict, set[str]]:
+def _bound_contract_inputs(planning_dir: Path, section: str, prepared: dict | None,
+                           moved: Moved | None = None) -> tuple[dict, set[str]]:
     """Share one freshly validated descriptor within a single input observation."""
-    contract, owned = session.cached_analysis("completion_contract", (planning_dir, section),
-                                             lambda observe: _contract_inputs(planning_dir, section, observe))
+    contract, owned = session.cached_analysis("completion_contract", (planning_dir, section, moved),
+                                             lambda observe: _contract_inputs(planning_dir, section, observe, moved))
     return ({**contract, "shared_plan": digest(prepared)} if prepared is not None else contract), owned
 
 
-def _contract_inputs(planning_dir: Path, section: str, observe) -> tuple[dict, set[str]]:
+def _contract_inputs(planning_dir: Path, section: str, observe, moved: Moved | None) -> tuple[dict, set[str]]:
+    def named(path: Path) -> str:
+        if path.is_relative_to(planning_dir):
+            return str(path.relative_to(planning_dir))
+        return str(moved.then / path.relative_to(moved.now) if moved and path.is_relative_to(moved.now) else path)
+
     # Directory identities cover newly selected artifacts; reads observe exact files.
     for path in (planning_dir, planning_dir / "sections", planning_dir / "implementation"):
         observe(path)
@@ -216,15 +348,13 @@ def _contract_inputs(planning_dir: Path, section: str, observe) -> tuple[dict, s
         text = artifacts.planning_artifact_text(planning_dir, name, path)
         blocks = [body for _, body, ids in context.context_blocks(text)
                   if not ids or not requirements or ids.intersection(requirements)]
-        contract[name] = digest({"path": str(path.relative_to(planning_dir)) if path.is_relative_to(planning_dir) else str(path),
-                                 "blocks": blocks})
+        contract[name] = digest({"path": named(path), "blocks": blocks})
         seeds.append((path, "\n\n".join(blocks)))
     from .context_links import linked_contracts
 
     known = section_paths | {path for path in sources.values() if path}
     for path, excerpts in linked_contracts(planning_dir, seeds=seeds, known_paths=known).items():
-        label = str(path.relative_to(planning_dir)) if path.is_relative_to(planning_dir) else str(path)
-        contract[f"link:{label}"] = digest([text for _, _, text in excerpts])
+        contract[f"link:{named(path)}"] = digest([text for _, _, text in excerpts])
     return contract, owned
 
 

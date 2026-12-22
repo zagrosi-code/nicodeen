@@ -201,10 +201,14 @@ def configured_source_spec(planning_dir: Path) -> Path | None:
     compact = compact_plan_descriptor(planning_dir)
     if compact and compact["source"] and not compact["errors"]:
         return compact["source"]
-    configured = planning_config(planning_dir).get("initial_file")
+    config = planning_config(planning_dir)
+    configured, home = config.get("initial_file"), config.get("planning_dir")
     candidates: list[Path] = []
     if isinstance(configured, str) and configured.strip():
-        candidates.append(planning_dir / _storage.expand_home(configured))
+        source = planning_dir / _storage.expand_home(configured)
+        if isinstance(home, str) and source.is_relative_to(home):  # Setup saves full paths, which a clone or a move outdates.
+            source = planning_dir / source.relative_to(home)
+        candidates.append(source)
     candidates.extend([planning_dir / "spec.md", planning_dir / "requirements.md"])
     for candidate in candidates:
         _session.observe_path(candidate)
