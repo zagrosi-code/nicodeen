@@ -349,10 +349,11 @@ export async function take(
   };
 
   /* Without WebGL 2: the nearest picture that fills the screen at each stop, as a plain image. */
+  let stand = null;
   const plain = () => {
     cuts = true;
-    const images = {},
-      stand = box.appendChild(document.createElement('div'));
+    stand = box.appendChild(document.createElement('div'));
+    const images = {};
     let drawn;
     Object.assign(stand.style, {
       position: 'absolute',
@@ -727,6 +728,7 @@ export async function take(
     sized.disconnect();
     document.removeEventListener('visibilitychange', wake);
     canvas.remove();
+    stand?.remove();
     gl?.getExtension('WEBGL_lose_context')?.loseContext();
   };
   // For `design check`: where the camera rests, and how many pixels of a sharp laptop one pixel of its pictures has to fill there.

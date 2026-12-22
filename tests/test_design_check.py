@@ -1069,6 +1069,36 @@ def test_the_kit_plays_scenes_and_brings_photographs_to_life(browser, tmp_path):
         page.close()
 
 
+def test_a_hidden_step_keeps_its_words_and_gives_up_the_keyboard(browser, tmp_path):
+    (tmp_path / "scene.js").write_bytes((ROOT / "skills/design/kit/scene.js").read_bytes())
+    held = """<a id=a{0} href=#x>A</a><button id=b{0}>B</button><select id=c{0}><option>C</select><textarea id=d{0}></textarea><details><summary id=e{0}>E</summary>More</details><div id=f{0} tabindex=0>A table to scroll</div>
+      <div id=g{0} tabindex=-1>G</div><p id=h{0} contenteditable>H</p><video id=i{0} controls></video>"""
+    (tmp_path / "index.html").write_text(f"""<!doctype html><html lang=en><title>t</title><section id=one tabindex=0>{held.format(1)}</section><section id=two>{held.format(2)}</section><script type=module>
+      import {{ steps }} from './scene.js'; window.at = p => steps([one, two], [0, .5, 1], p, .1); window.ready = 1;</script>""", encoding="utf-8")
+    page = browser.page()
+    # Everything the keyboard reaches, once around the page.
+    walk = "() => { const all = [...document.querySelectorAll('*')].filter(el => (el.tabIndex >= 0 || el.isContentEditable && !el.hasAttribute('tabindex')) && !el.closest('[inert]') && el.id); return all.map(el => el.id); }"
+    try:
+        with FORGE.design._site(tmp_path) as address:
+            page.open(f"{address}/index.html")
+            before = page.evaluate("async () => { for (let i = 0; i < 100 && !window.ready; i++) await new Promise(r => setTimeout(r, 50)); window.markup = document.body.innerHTML; return 0; }")
+            first, second = (["one", *(f"{name}1" for name in "abcdefhi")], [f"{name}2" for name in "abcdefhi"])
+            assert before == 0 and page.evaluate(walk) == first + second
+            for place, reached in ((0.1, first), (0.9, second), (0.1, first)):
+                page.evaluate("p => at(p)", place)
+                assert page.evaluate(walk) == reached
+            page.evaluate("() => document.activeElement.blur()")
+            for _ in range(14):
+                page.press("Tab", 9)
+                assert not page.evaluate("() => document.activeElement.closest('#two')")
+            # Its words are still there for a screen reader: only controls are inert.
+            assert page.evaluate("() => ['e2', 'f2', 'g2', 'h2', 'two'].some(id => document.getElementById(id).closest('[inert]'))") is False
+            page.evaluate("() => { for (const step of [one, two]) { at(step === one ? .1 : .9); step.removeAttribute('style'); } at(.1); at(.9); }")
+            assert page.evaluate("() => [f1.getAttribute('tabindex'), g1.getAttribute('tabindex'), e1.getAttribute('tabindex'), f2.getAttribute('tabindex'), g2.getAttribute('tabindex'), e2.getAttribute('tabindex'), h2.getAttribute('tabindex')]") == ["-1", "-1", "-1", "0", "-1", None, None]
+    finally:
+        page.close()
+
+
 def test_the_kit_flies_a_camera_through_pictures_inside_each_other(browser, tmp_path):
     (tmp_path / "take.js").write_bytes((ROOT / "skills/design/kit/take.js").read_bytes())
     for name, colour in (("red", "#c02010"), ("blue", "#1020c0"), ("green", "#10a030"), ("far", "#1020c0")):
@@ -1125,7 +1155,8 @@ def test_the_kit_flies_a_camera_through_pictures_inside_each_other(browser, tmp_
                     browser.listen(0.6)
                     row.append(dots(browser, page.capture(), [3, 470], [146, 470]))
                 assert all(red(dot) for dot in row[0]) and all((blue if drawn else green)(dot) for dot in row[1]) and all(green(dot) for dot in row[2]), row  # Plain pictures cut.
-                assert page.evaluate("() => { row.stop(); live.stop(); return box.querySelector('canvas'); }") is None
+                # Stopped, it leaves the box as it was, also where plain pictures stood in for the canvas.
+                assert page.evaluate("() => { row.stop(); live.stop(); return [box, aside].map(one => [...one.children].map(child => child.localName)); }") == [["img"], []]
         finally:
             page.close()
 
@@ -1205,7 +1236,7 @@ def test_the_kit_draws_solids_brings_them_in_and_lays_them_over_a_photograph(bro
             assert turned == pytest.approx(25, abs=1) and abs(page.evaluate("() => live.view.turn")) < 0.1 and page.problems() == []
             page.evaluate("async () => { const lose = live.canvas.getContext('webgl2').getExtension('WEBGL_lose_context'); lose.loseContext(); await new Promise(r => setTimeout(r, 200)); lose.restoreContext(); await new Promise(r => setTimeout(r, 400)); }")
             assert sheet(dots(browser, page.capture(), [300, 200])[0])  # It comes back after the browser has taken the graphics memory away.
-            assert page.evaluate("() => { live.stop(); return box.querySelector('canvas'); }") is None
+            assert page.evaluate("() => { live.stop(); return [box.querySelector('canvas'), ...[first, second].flatMap(photo => [photo.style.visibility, photo.style.maskImage])]; }") == [None, "", "", "", ""]
     finally:
         page.close()
 

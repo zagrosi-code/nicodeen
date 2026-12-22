@@ -8,14 +8,27 @@ export const ease = t => t * t * (3 - 2 * t);
 /** How much of a step shows: it fades in after `from` and is gone by `to`. All are shares of the scene: a step from 0 is there when it begins, and one to 1 stays at its end. */
 export const beat = (p, from, to, edge = 0.02) =>
   ease(Math.min(from <= 0 ? 1 : span(p, from, from + edge), to >= 1 ? 1 : 1 - span(p, to - edge, to)));
-/** Show each step of a scene in its turn: the first from `starts[0]` to `starts[1]`, and so on, up to 1, each fading over `edge` of the way. Screen readers have the words all the time; buttons and links work only while they show. */
+/** Take whatever can hold the keyboard out of its reach while nobody sees it, and give it back afterwards. Words stay for screen readers: only controls go quiet. */
+const reach = (item, away) => {
+  for (const control of item.querySelectorAll('a, button, input, select, textarea, iframe, audio, video')) control.inert = away;
+  for (const other of [item, ...item.querySelectorAll('[tabindex], [contenteditable], summary')])
+    if (away && (other.tabIndex >= 0 || (other.isContentEditable && !other.hasAttribute('tabindex')))) {
+      other.dataset.reach = other.getAttribute('tabindex') ?? '';
+      other.tabIndex = -1;
+    } else if (!away && other.dataset.reach !== undefined) {
+      if (other.dataset.reach) other.setAttribute('tabindex', other.dataset.reach);
+      else other.removeAttribute('tabindex');
+      delete other.dataset.reach;
+    }
+};
+/** Show each step of a scene in its turn: the first from `starts[0]` to `starts[1]`, and so on, up to 1, each fading over `edge` of the way. Screen readers have the words all the time; controls work, and the keyboard finds them, only while they show. */
 export const steps = (items, starts, p, edge = 0.02) =>
   items.forEach((item, i) => {
     const shown = beat(p, starts[i], starts[i + 1], edge),
       away = shown < 0.5;
     item.style.opacity = shown;
     item.style.pointerEvents = away ? 'none' : '';
-    for (const control of item.querySelectorAll('a, button, input')) control.inert = away;
+    reach(item, away);
   });
 /** A value that goes through stops of [progress, value], such as a clock that runs backwards and then on. */
 export const along = (p, stops) => {

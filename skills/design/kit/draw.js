@@ -549,6 +549,7 @@ export function draw(
       over = true;
       near.disconnect();
       canvas.remove();
+      for (const photo of photos) photo.style.visibility = photo.style.maskImage = photo.style.webkitMaskImage = '';
       gl.getExtension('WEBGL_lose_context')?.loseContext();
     },
   };
