@@ -1167,6 +1167,17 @@ def test_a_picture_is_painted_around_another_and_found_in_it_again(browser, tmp_
     states = [shot, shot._replace(name="spilt", source="cup"), shot._replace(name="dry", source="spilt"), shot._replace(name="rim", within={"spilt": (0.5, 0.5, 0.3)}), shot._replace(name="alone", source="cup", clear=True)]
     module = pictures.world(states, [{"name": "rim", "in": "spilt", "spot": [0.5, 0.5, 0.3], "tone": [1, 1, 1]}])
     assert "'cup': {}," in module and "'spilt': { over: 'cup' }," in module and "'dry': { over: 'cup' }," in module and "'rim': { in: 'spilt'" in module and "alone" not in module
+    # What is painted around a state, or stands beside one, places the picture it is a state of.
+    place = {"name": "spilt", "in": "table", "spot": [0.4, 0.4, 0.2], "tone": [1, 1, 1]}
+    nested = [*states[:2], shot._replace(name="table", around={"spilt": (0.4, 0.4, 0.2)})]
+    module = pictures.world(nested, [place])
+    assert "'cup': { in: 'table', spot: [0.4, 0.4, 0.2]" in module and "'spilt': { over: 'cup' }," in module and "'table': {}," in module
+    assert "'cup': { in: 'table', spot: [0.1, 0.1, 0.3]" in pictures.world(nested, [{**place, "name": "cup", "spot": [0.1, 0.1, 0.3]}, place])
+    street = [shot._replace(name="square"), shot._replace(name="square-dusk", source="square"), shot, shot._replace(name="between", joins=("cup", "square-dusk"))]
+    module = pictures.world(street, [])
+    assert "'square': { beside: 'cup' }," in module and "'square-dusk': { over: 'square' }," in module and "'between': { in: 'square-dusk'" in module
+    module = pictures.world([*street, shot._replace(name="town", around={"square": (0.5, 0.4, 0.2)})], [{**place, "name": "square", "in": "town", "spot": [0.5, 0.4, 0.2]}])
+    assert "'cup': { in: 'town', spot: [0.3, 0.4, 0.2]" in module and "'square': { beside: 'cup' }," in module  # The whole row lies in the town.
     # Four close takes become one picture of twice the size, without a seam.
     out, done = pictures.sharpen(browser, folder, look, next(shot for shot in shots if shot.name == "table"), None)
     assert done["missing"] == [] and pictures.size(out) == (3072, 2048) and "table-4.png" in asked[-1] and "One quarter of a picture" in asked[-1]

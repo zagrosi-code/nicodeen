@@ -323,14 +323,22 @@ def nest(browser: _browser.Browser, folder: Path, shots: list[Shot]) -> list[dic
 
 def world(shots: list[Shot], joins: list[dict[str, Any]]) -> str:
     """The places of all pictures as a module for `kit/take.js`: what lies in what, and which picture is another state of one."""
-    inner, known = {join["name"]: join for join in joins}, {shot.name: shot for shot in shots}
+    known = {shot.name: shot for shot in shots}
 
     def first(shot: Shot) -> str:
         """A state of a state lies where the first picture does; the drawing a photograph was made from is not in the world."""
         return first(known[shot.source]) if shot.source and not shot.traced else shot.name
 
-    used, rows = {first(known[name]) for join in joins for name in (join["name"], join["in"])} | {name for shot in shots if shot.joins for name in (shot.name, *shot.joins)}, []
-    beside = {right: left for shot in shots if shot.joins for left, right in [shot.joins]}
+    pairs = [*((join["name"], join["in"]) for join in joins), *((shot.name, *shot.joins) for shot in shots if shot.joins)]
+    used, rows = {first(known[name]) for pair in pairs for name in pair}, []
+    # A place that was measured on a state is the place of the picture it is a state of; what was measured on that one itself comes last and wins.
+    inner = {first(known[join["name"]]): join for join in sorted(joins, key=lambda join: first(known[join["name"]]) == join["name"])}
+    beside = {first(known[right]): first(known[left]) for shot in shots if shot.joins for left, right in [shot.joins]}
+    for _ in beside:  # A row lies where any of it was measured, counted back to its left end, which places the others.
+        for right, left in beside.items():
+            if left not in inner and (join := inner.get(right)):
+                x, y, width = join["spot"]
+                inner[left] = {**join, "spot": [round(x - width, 4), y, width]}
     for shot in shots:
         if shot.clear or shot.page or first(shot) not in used:
             continue

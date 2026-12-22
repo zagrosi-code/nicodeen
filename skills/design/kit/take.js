@@ -142,8 +142,8 @@ export async function take(
       return Object.assign(one, { in: outer, x, y, w, depth: depth + 0.5, sum, ratio, cut });
     }
     if (one.beside) {
-      const { x, y, w, depth, sum, ratio } = settle(all[one.beside]);
-      return Object.assign(one, { x: x + w, y, w, depth, sum, ratio });
+      const { in: outer, x, y, w, depth, sum, ratio } = settle(all[one.beside]);
+      return Object.assign(one, { in: outer, x: x + w, y, w, depth, sum, ratio });
     }
     if (!one.in) return Object.assign(one, { x: 0, y: 0, w: 1, depth: 0, sum: [0, 0, 0] });
     const outer = settle(all[one.in]),
