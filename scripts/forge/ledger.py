@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from contextlib import suppress
 from datetime import datetime, timedelta
 from pathlib import Path
 import re
@@ -197,11 +198,12 @@ def _reverification(unit_dir: Path, name: str, record: dict[str, Any]) -> dict[s
     return saved if saved.get("record_digest") == mutable_inputs.digest(record) else None
 
 
-def _evidence(record: dict[str, Any], baselines: dict[tuple[str, str], tuple[str, Any]], changed: bool,
+def _evidence(unit_dir: Path, record: dict[str, Any], baselines: dict[tuple[str, str], tuple[str, Any]], changed: bool,
               rerun: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Whether the files a valid record hashed still match the latest evidence of each: the record itself, a later
-    record an integration run followed, or the section's own passing re-verification; `changed` is recording status's
-    verdict against the record."""
+    """Whether the files a valid record hashed, in the checkout that holds the unit, still match the latest evidence of
+    each: the record itself, a later record an integration run followed, or the section's own passing re-verification;
+    `changed` is recording status's verdict against the record. They are `gone` when none is left, or when those found
+    differ where nothing sure tells their place: a pass there would prove nothing."""
     hashed = _hashed(record)
     if hashed is None:
         return {"state": "unchecked"}
@@ -215,18 +217,24 @@ def _evidence(record: dict[str, Any], baselines: dict[tuple[str, str], tuple[str
     if code == own and not changed:
         return {"state": "verified"}
     try:
-        observed = mutable_inputs.code_observations(Path(target), code)
+        place, sure = mutable_inputs.recorded_target(unit_dir, record)
+        observed = mutable_inputs.code_observations(place, code) if place else {}
     except (OSError, ValueError) as exc:
         return {"state": "stale", "error": str(exc)}
-    stale = sorted(path for path, value in code.items() if observed.get(path) != value)
-    return {"state": "stale", "stale_files": stale} if stale else {"state": "verified"}
+    stale = sorted(path for path, value in code.items() if observed.get(path, "") != value)
+    if not stale:
+        return {"state": "verified"}
+    gone = not sure or any(own.values()) and not any(observed.values())
+    return {"state": "stale", "stale_files": stale, **({"gone": True} if gone else {})}
 
 
 def _changed_contract(unit_dir: Path, name: str, record: dict[str, Any]) -> list[str]:
     """What a record's saved contract no longer matches, such as `spec` or `section:` and its name."""
     try:
-        saved, current = record["input_snapshot"]["contract"], mutable_inputs.contract_inputs(unit_dir, name)[0]
-        return sorted(key for key in saved.keys() | current.keys() if saved.get(key) != current.get(key))
+        saved, moved = record["input_snapshot"]["contract"], mutable_inputs.recorded_move(unit_dir, record)
+        current, shown = (mutable_inputs.contract_inputs(unit_dir, name, then)[0] for then in (moved, None))
+        now = dict(zip(current, shown))  # A document outside the unit shows by its path now.
+        return sorted(now.get(key, key) for key in saved.keys() | current.keys() if saved.get(key) != current.get(key))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return []  # A section gone, or a snapshot of another shape.
 
@@ -250,15 +258,18 @@ def _section(name: str, unit: _Records) -> dict[str, Any]:
             return {**entry, "state": "stale", "error": str(exc)}  # Repaired by hand: no rerun can write there.
         except (OSError, ValueError) as exc:  # Re-verifying the section replaces the record it cannot read.
             return {**entry, "state": "stale", "reverification": {"error": str(exc)}}
+        baselines, changed = unit.baselines if _suite_covers(record) else {}, name in recording["changed_code_sections"]
         if rerun is not None:
             entry["reverification"] = {key: rerun[key] for key in ("outcome", "completed_at")}
             if rerun["outcome"] != "passed":  # Failing until a later rerun passes or the section is recorded again.
+                evidence = _evidence(unit.unit_dir, record, baselines, changed)
+                if "gone" in evidence or not mutable_inputs.recorded_target(unit.unit_dir, record)[1]:
+                    return {**entry, "stale_files": [], **evidence, "state": "stale", "gone": True}  # No rerun settles it.
                 failed = [{key: check.get(key) for key in ("command", "outcome", "exit_code")}
                           for check in rerun["checks"] if check.get("outcome") != "passed"]
                 entry["reverification"].update(checks=failed, record=str(reverification_path(unit.unit_dir, name)))
                 return {**entry, "state": "failing"}
-        baselines = unit.baselines if _suite_covers(record) else {}
-        return {**entry, **_evidence(record, baselines, name in recording["changed_code_sections"], rerun)}
+        return {**entry, **_evidence(unit.unit_dir, record, baselines, changed, rerun)}
     findings = (state.completion_evidence_findings(unit.unit_dir, name, record) if isinstance(record, dict) and (
         name in recording["unproven_sections"] or name in recording["invalid_completed_sections"]) else [])
     unread = next((finding.message for finding in findings if finding.code == state.UNREADABLE_CONTRACT), None)
@@ -391,8 +402,8 @@ def _requirement(req_id: str, split: str, unit: Unit, change: brief.Change | Non
 
 def _rerunnable(entry: dict[str, Any]) -> bool:
     """Whether rerunning a section's checks can settle it: they failed, its files changed, or its re-verification
-    record cannot be read. Evidence that cannot be read is restored first."""
-    return entry["state"] == "failing" or (entry["state"] == "stale" and bool(
+    record cannot be read. Evidence that cannot be read is restored first, and evidence that is gone recorded again."""
+    return entry["state"] == "failing" or (entry["state"] == "stale" and "gone" not in entry and bool(
         entry.get("stale_files") or entry.get("reverification", {}).get("error")))
 
 
@@ -428,6 +439,13 @@ def _restore(split: str, names: list[str], error: str) -> str:
     """The step for evidence no rerun or new record can settle: files it cannot read, or a record path it cannot
     write."""
     return f"repair what {split}'s {', '.join(names)} cannot read or write: {error}"
+
+
+def _lapsed(split: str, unit: Unit, names: list[str]) -> str:
+    """The step for stale sections no rerun can settle."""
+    if gone := [name for name in names if "gone" in unit.sections[name]]:
+        return f"record {split}'s {', '.join(gone)} again: the files hashed as evidence are gone, or may be others"
+    return _restore(split, names, unit.sections[names[0]]["error"])
 
 
 def _settle_action(project_dir: Path, changes: list[brief.Change]) -> tuple[str, list[str] | None] | None:
@@ -480,7 +498,7 @@ def _evidence_action(project_dir: Path,
                     changed = (f"files its evidence hashed changed ({', '.join(files)})" if files
                                else "its re-verification record cannot be read")
                     return f"re-verify {split}: {changed}", row["commands"]["reverify"]
-                return _restore(split, names, unit.sections[names[0]]["error"]), row["commands"]["status"]
+                return _lapsed(split, unit, names), row["commands"]["status"]
             if wanted == "invalid":
                 if unread := [name for name in names if "error" in unit.sections[name]]:
                     return _restore(split, unread, unit.sections[unread[0]]["error"]), row["commands"]["status"]
@@ -610,33 +628,83 @@ def _eligible(project_dir: Path, split: str) -> Unit:
     return unit
 
 
+# A full path inside a word of a command, such as after `--root=` or `cd `. In quotes it goes on over a blank, unless that
+# starts another path or an option.
+_START = r"""(?:~|\$HOME|\$\{HOME\}|"\$HOME"|"\$\{HOME\}")?/(?!/)"""
+_PATH = rf"""(?<=['"]){_START}(?:(?!\s+[-~/$])[^'"`:;\n])+(?=['"])|(?<![\w.~/-]){_START}(?:\\.|[^\s'"`\\:;,&|()<>])+"""
+
+
+def _leads(path: Path, folder: Path) -> bool:
+    """Whether a path leads to a folder. One the system refuses to look up, such as a long pattern, does not."""
+    with suppress(OSError):
+        return path.samefile(folder)
+    return False
+
+
+def _escaped(path: Path) -> str:
+    """A path as a shell script spells it outside quotes."""
+    return re.sub(r"[ ()&;'\"$]", r"\\\g<0>", str(path))
+
+
+def _led(argv: list[str], moved: mutable_inputs.Moved) -> list[str]:
+    """A recorded command with each full path into the folder that came along with a plan led to where that is now, so
+    that no program or file, such as of a `.venv`, comes from another checkout."""
+
+    def led(path: Path) -> Path | None:
+        """Where a path leads now, also one spelled through a link or in another letter case."""
+        root = next((folder for folder in (path, *path.parents) if _leads(folder, moved.then)), None)
+        return moved.now / path.relative_to(root) if root else None
+
+    def written(match: re.Match[str], script: bool) -> str:
+        path = re.sub(r"\\(.)", r"\1", re.sub(r'^"?\$\{?HOME\}?"?', "~", match[0]))
+        now = moved.now if match[1] else led(storage.expand_home(path))
+        quoted = len(re.findall(r"(?<!\\)['\"]", match.string[:match.start()])) % 2
+        return match[0] if now is None else _escaped(now) if script and not quoted else str(now)
+
+    def spelled(word: str) -> str:
+        script = " " in paths.sub("", word)  # A blank outside every path.
+        now = paths.sub(lambda match: written(match, script), word)
+        whole = led(Path(word)) if now == word and Path(word).is_absolute() else None  # One path, which may hold blanks.
+        return str(whole or now)
+
+    paths = re.compile(rf"(?<![\w.-])({re.escape(str(moved.then))})(?![\w.-])|{_PATH}")
+    return [spelled(word) for word in argv]
+
+
 def _checks(unit_dir: Path, name: str, record: dict[str, Any]) -> list[list[str]]:
     """A section's recorded checks: its completion receipt's captured command, then each acceptance journey it
-    recorded. Evidence recorded as attestation or inspection has none."""
+    recorded, as they run in the checkout that holds the unit. Evidence recorded as attestation or inspection has none."""
     result = record.get("verification_result")
     if not isinstance(result, dict) or result.get("source") != "captured":
         return []
     cases = journeys.for_section(unit_dir, name) if record.get("journeys") else {}
+    moved, target = mutable_inputs.recorded_move(unit_dir, record), record["input_snapshot"]["target_dir"]
+    came = moved is not None and str(moved.target) != target
     checks: list[list[str]] = []
     for argv in (result.get("command"), *(cases.get(case, {}).get("argv") for case in record.get("journeys") or {})):
         if not (isinstance(argv, list) and verification._argv(argv)):
             raise ValueError(f"{name}'s record names a check that is not an argument list: {argv!r}")
+        argv = _led(argv, moved) if came else argv
         if argv not in checks:
             checks.append(argv)
     return checks
 
 
-def _bound(name: str, record: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-    """The target and files a rerun checks, which only a record that hashed its files names."""
-    if (hashed := _hashed(record)) is None:
+def _bound(unit_dir: Path, name: str, record: dict[str, Any]) -> str:
+    """The target a rerun checks, in the checkout that holds the unit; only a record that hashed its files names one."""
+    if _hashed(record) is None:
         raise ValueError(f"{name} hashed no files when it was recorded: record it again to bind its evidence.")
-    return hashed
+    target, sure = mutable_inputs.recorded_target(unit_dir, record)
+    if not sure:
+        raise ValueError(f"{name} cannot be re-verified here: only its unchanged files show where they are now, so a rerun "
+                         "might check others. Record it again to run its checks.")
+    return str(target)
 
 
 def _runs(unit_dir: Path, names: list[str], records: dict[str, Any]) -> list[dict[str, Any]]:
     """What each section's rerun runs, as the listing shows it and its approval digest binds it."""
     return [{"section": name, "record_digest": mutable_inputs.digest(records[name]),
-             "target_dir": _bound(name, records[name])[0], "checks": _checks(unit_dir, name, records[name])}
+             "target_dir": _bound(unit_dir, name, records[name]), "checks": _checks(unit_dir, name, records[name])}
             for name in names]
 
 
@@ -648,7 +716,7 @@ def _observed(unit_dir: Path, runs: list[dict[str, Any]], records: dict[str, Any
         if not run["checks"]:
             continue
         name = run["section"]
-        recorded = _bound(name, records[name])[1]
+        _, recorded = _hashed(records[name])
         try:
             _replaceable(unit_dir, name)
             before[name] = mutable_inputs.code_observations(Path(run["target_dir"]), recorded)
@@ -821,9 +889,9 @@ def _reverify(args) -> tuple[dict[str, Any], int]:
                              f"{', '.join(recorded) or 'none'}.")
         names = list(dict.fromkeys(args.section)) or [name for name, entry in unit.sections.items()
                                                       if _rerunnable(entry)]
-        if not names and (unreadable := [name for name, entry in unit.sections.items() if entry["state"] == "stale"]):
-            step = _restore(split, unreadable, unit.sections[unreadable[0]]["error"])
-            raise ValueError(f"Nothing can re-verify {split}: {step}.")
+        if lapsed := [name for name, entry in unit.sections.items() if entry["state"] == "stale" and (
+                "gone" in entry if name in names else not names)]:
+            raise ValueError(f"Nothing can re-verify {', '.join(lapsed) if names else split}: {_lapsed(split, unit, lapsed)}.")
         records = state.load_implementation_state(unit_dir).get("completed_sections", {})
         runs = _runs(unit_dir, names, records)
         before = _observed(unit_dir, runs, records)

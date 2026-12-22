@@ -62,14 +62,15 @@ def contract_snapshot(planning_dir: Path, section: str, *, target_dir=None, file
     return snapshot(planning_dir, section, target_dir=target_dir, files=files)
 
 
-def code_observations_changed(record: dict) -> bool:
+def code_observations_changed(planning_dir: Path, record: dict, target_dir: Path | None = None) -> bool:
     snapshot = record.get("input_snapshot")
     if not isinstance(snapshot, dict):
         return False
-    from .mutable_inputs import code_observations
+    from .mutable_inputs import code_observations, recorded_target
 
     try:
-        return code_observations(Path(snapshot["target_dir"]), snapshot["code"]) != snapshot["code"]
+        target = target_dir or recorded_target(planning_dir, record)[0]
+        return target is None or code_observations(target, snapshot["code"]) != snapshot["code"]
     except (OSError, ValueError, KeyError, TypeError):
         return True
 
@@ -194,7 +195,7 @@ def implementation_recording_status(planning_dir: Path, state: dict[str, Any] | 
         "legacy_unbound_sections": sorted(section for section in recorded_known
                                            if "input_snapshot" not in raw_completed[section]),
         "changed_code_sections": sorted(section for section in recorded_known
-                                         if code_observations_changed(raw_completed[section])),
+                                         if code_observations_changed(planning_dir, raw_completed[section], target_dir)),
         "verification_sources": {section: (record["verification_result"].get("source")
                                              if isinstance(record.get("verification_result"), dict) else "legacy_unknown")
                                  for section, record in (raw_completed.items() if isinstance(raw_completed, dict) else [])
@@ -361,8 +362,11 @@ def completion_evidence_findings(planning_dir: Path, section: str, record: Any, 
             journey_error = str(exc)
         if journey_error:
             findings.append(_quality.finding("high", "invalid-journey-evidence", journey_error, path))
+    # Asked about no target, a plan cloned or moved since is judged from the folders its records name.
+    moved = mutable_inputs.recorded_move(planning_dir, record) if target_dir is None else None
     compatibility_error = compatibility.evidence_error(
-        planning_dir, mutable_inputs.target_directory(planning_dir, target_dir), section, record.get("compatibility"),
+        planning_dir, Path(record["input_snapshot"]["target_dir"]) if moved else mutable_inputs.target_directory(planning_dir, target_dir),
+        section, record.get("compatibility"), moved,
     )
     if compatibility_error:
         findings.append(_quality.finding("high", "invalid-compatibility-evidence", f"{section}: {compatibility_error}", path))
@@ -379,7 +383,7 @@ def completion_evidence_findings(planning_dir: Path, section: str, record: Any, 
         planning_config(planning_dir)  # Settings it cannot read raise, as everywhere: they may require checks.
         unread = None
         try:
-            current, _ = contract_inputs(planning_dir, section)
+            current, _ = contract_inputs(planning_dir, section, moved)
             fresh = snapshot.get("version") == 1 and snapshot["contract"] == current
         except FileNotFoundError:
             fresh = False
@@ -397,7 +401,8 @@ def completion_evidence_findings(planning_dir: Path, section: str, record: Any, 
         # Compare identity whenever this invocation or the saved config selects one.
         selected_target = target_dir if target_dir is not None else load_implementation_config(planning_dir).get("target_dir")
         if selected_target is not None and (
-            not isinstance(snapshot, dict) or snapshot.get("target_dir") != str(_storage.real_path(selected_target))
+            not isinstance(snapshot, dict)
+            or snapshot.get("target_dir") != str(selected_target if moved else _storage.real_path(selected_target))
         ):
             findings.append(_quality.finding("high", "stale-completion-target",
                                              f"{section} was verified for another target; review and record it for the selected target.", path))
