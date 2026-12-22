@@ -1,0 +1,114 @@
+---
+title: Build a large project from a PRD with Claude Code or Codex
+sidebarTitle: Build a large project
+description: Split a long brief into units, settle the architecture first, then build unit by unit and see what still holds later.
+---
+
+nicodeen splits a long brief, such as a PRD, into units that each get a spec, a plan and a
+build. A ledger shows which requirements are built and still hold. [Install nicodeen](/)
+first. In Codex, write `$nicodeen:` for `/nicodeen:`.
+
+## Decide whether to split
+
+Split a brief when each part can be tested and accepted on its own, such as sign-in, billing
+and a dashboard. Keep parts together that change the same files or only make sense as one.
+For a single feature, use `/nicodeen:nicodeen` instead.
+
+## Put the architecture in the brief
+
+Save the brief in its own folder, such as `planning/shop/requirements.md`. Give each
+requirement a `REQ-` ID, and state the architecture that every unit must follow, such as
+layers, data stores and service boundaries. Only what the brief says becomes a rule.
+
+```markdown
+- REQ-001: OAuth registration/sign-in creates a durable local session.
+
+Keep auth free of billing/dashboard behavior.
+```
+
+Then ask for the split:
+
+```text
+/nicodeen:project Split @planning/shop/requirements.md into units, then stop.
+```
+
+Answer its questions, then read and correct what it wrote beside the brief before you build:
+
+- **`project-manifest.md`:** the units, their order and their requirements.
+- **`project-architecture.md`:** each decision, its line in the brief and the rules that
+  enforce it, or why no rule can. The rules are in the project's `.nicodeen/rules/`, such as
+  `- **ARCH-AUTH-01** MUST NOT: Import billing or dashboard code from src/auth.`
+
+nicodeen checks each unit's plan and code against the `MUST` rules for its files, and asks
+you about a conflict. To change a rule later, edit it yourself. Commit the rules and the
+planning folder.
+
+## Build one unit at a time
+
+Repeat this prompt for each unit. Fresh sessions are fine, but stay in one clone or
+worktree, because the records point at its files.
+
+```text
+/nicodeen:nicodeen Plan and build the next unit of planning/shop, then stop.
+```
+
+To read a unit's plan first, run `/nicodeen:plan @planning/shop/01-authentication/spec.md`.
+
+## Come back to the project
+
+Run this from the project root. The first line finds the
+[installed helper](/#check-the-loaded-version).
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" status --path planning/shop --pretty
+```
+
+Here the second unit changed a file that the first was checked against:
+
+```text
+Project ledger · /work/app/planning/shop
+Unit 01-authentication · done · REQ-001
+Unit 02-billing · done · REQ-002 · after 01-authentication
+Unit 03-dashboard · unplanned · REQ-003 · after 01-authentication, 02-billing
+REQ-001 · 01-authentication · stale · changed: src/auth/session.py
+REQ-002 · 02-billing · verified
+REQ-003 · 03-dashboard · unplanned
+Next action: re-verify 01-authentication: files its evidence hashed changed (src/auth/session.py)
+Next command: python3 ".../zagrosi_skills.py" project-reverify --planning-dir /work/app/planning/shop --unit 01-authentication
+```
+
+A `done` unit was reviewed and passed the full test suite. A `verified` requirement still
+holds, and a `stale` one needs its checks run again. The
+[ledger reference](https://github.com/zagrosi-code/nicodeen/blob/main/docs/project-ledger.md)
+explains the other states. Run `Next command` in the terminal, or ask nicodeen:
+
+```text
+/nicodeen:nicodeen Follow the next action of planning/shop, then stop.
+```
+
+Without `then stop`, it carries on until the next action reads `project complete`.
+
+## Change a requirement after it is built
+
+Edit the brief and run `status` again. In nicodeen [0.9.17 or newer](/update), the
+requirement reads `changed`, shows what it affects and comes before other work:
+
+```text
+REQ-001 · 01-authentication · changed · requirements.md#L3 · 418a307f
+  was: REQ-001: OAuth registration/sign-in creates a durable local session.
+  now: REQ-001: OAuth registration/sign-in creates a local session that ends after 30 days.
+  affects: src/auth/config.py, src/auth/oauth.py, src/auth/session.py, tests/auth/test_oauth.py, unit 02-billing, unit 03-dashboard
+```
+
+Repeat the next-action prompt until the requirement reads `verified`: nicodeen updates the
+unit's `spec.md`, settles the change, then revises the plan and builds what that changes. To
+settle it yourself, edit the spec, then pass the change's ID:
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" project-settle --planning-dir planning/shop --change 418a307f --respecified
+```
+
+This fails until the spec changes. If you decide that the meaning is the same, replace
+`--respecified` with `--same-meaning "Only a typo"` to keep what is built.
