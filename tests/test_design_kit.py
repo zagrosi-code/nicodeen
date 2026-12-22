@@ -170,9 +170,10 @@ def test_the_kit_flies_a_camera_through_pictures_inside_each_other(browser, tmp_
                     at(page, 1, 1)
                     assert all(dot[0] < 60 for dot in dots(browser, page.capture(), [242, 190], [244, 190], [246, 190]))  # Nothing of the red shines through the green's soft edge.
                 at(page, 1)
-                gone = page.evaluate("async () => { live.go({ in: 'red' }); const started = live.moving(); await new Promise(r => setTimeout(r, 1300)); return [started, live.moving(), Math.round(live.width('red'))]; }")
+                assert page.evaluate("() => { live.go({ in: 'red' }); return live.moving(); }")
+                assert until(browser, lambda: page.evaluate("() => !live.moving() && Math.round(live.width('red')) === 600"))
                 # It stays where a click took it: the last of a smoothed scroll does not count. Read on, it flies back to its path without a jump.
-                assert gone == [True, False, 600] and at(page, 0.995)[0][1] == 600
+                assert at(page, 0.995)[0][1] == 600
                 # Sample the actual camera at equal time intervals. A slow runner can skip most of the 700 ms trip in one frame.
                 flies, home = page.evaluate("""async () => {
                     const seen = [live.width('red')];
@@ -194,16 +195,18 @@ def test_the_kit_flies_a_camera_through_pictures_inside_each_other(browser, tmp_
                 assert home[0] == pytest.approx(600) and home[-1] < 200 and flies is drawn, home
                 if drawn:
                     assert max(a / b for a, b in zip(home, home[1:])) < 1.6, home
-                wide = page.evaluate("async () => { live.go({ in: 'far', width: 3 }); await new Promise(r => setTimeout(r, 2700)); return live.width('far'); }")
-                assert 600 <= wide < 610  # Never past the edge of the widest picture.
+                page.evaluate("() => { live.go({ in: 'far', width: 3 }); }")
+                assert until(browser, lambda: page.evaluate("() => !live.moving() && live.width('far') >= 600 && live.width('far') < 610"))
                 half, all_of_it = at(page, 0, 0.5)[1], at(page, 0, 1)[1]
                 assert all(green(dot) for dot in all_of_it) and (not drawn or green(half[0]) and red(half[2])), half
-                row = []
-                for place in (0, 0.5, 1):  # Three pictures in a row, and never past their ends.
+
+                def edges():
+                    return dots(browser, page.capture(), [3, 470], [146, 470])
+
+                # Wait for both edges to finish drawing. Plain pictures cut to green at the midpoint.
+                for place, colour in ((0, red), (0.5, blue if drawn else green), (1, green)):
                     page.evaluate("place => { row.at = place; }", place)
-                    browser.listen(0.6)
-                    row.append(dots(browser, page.capture(), [3, 470], [146, 470]))
-                assert all(red(dot) for dot in row[0]) and all((blue if drawn else green)(dot) for dot in row[1]) and all(green(dot) for dot in row[2]), row  # Plain pictures cut.
+                    assert until(browser, lambda: all(colour(dot) for dot in edges())), (place, edges())
                 # Stopped, it leaves the box as it was, also where plain pictures stood in for the canvas.
                 assert page.evaluate("() => { row.stop(); live.stop(); return [box, aside].map(one => [...one.children].map(child => child.localName)); }") == [["img"], []]
         finally:
@@ -287,7 +290,9 @@ def test_a_camera_survives_lost_pictures_and_never_shows_its_edge(browser, tmp_p
                 before = page.evaluate("() => { c.style.display = ''; return getComputedStyle(c.querySelector('canvas') ?? c).visibility; }")
                 assert before == ("hidden" if drawn else "visible") and until(browser, lambda: red(dots(browser, page.capture(), [150, 500])[0]))  # One in a closed tab waits for its size.
                 assert not drawn or until(browser, lambda: green(dots(browser, page.capture(), [150, 100])[0]))  # What was dropped on its way is asked for again.
-                assert [text for text in page.problems() if "once" in text] and page.evaluate("async () => { takes.once.go({ in: 'red', width: .5 }); await new Promise(r => setTimeout(r, 1100)); return Math.round(takes.once.width('red')); }") == 600
+                assert any("once" in text for text in page.problems())
+                page.evaluate("() => { takes.once.go({ in: 'red', width: .5 }); }")
+                assert until(browser, lambda: page.evaluate("() => !takes.once.moving() && Math.round(takes.once.width('red')) === 600"))
                 assert page.evaluate("() => { const set = tag.style.transform; takes.once.stop(); return [!!set, tag.style.transform, tag.style.visibility]; }") == [True, "", ""]
         finally:
             page.close()

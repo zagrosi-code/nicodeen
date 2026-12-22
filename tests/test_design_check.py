@@ -1091,6 +1091,20 @@ def test_a_message_cut_by_a_deadline_arrives_whole_later():
         theirs.close()
 
 
+def test_a_browser_uses_its_watchdog_if_the_first_stop_did_not_finish(browser, monkeypatch):
+    module = FORGE.browser
+    own = module.Browser(str(browser.path))
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(module.child_process, "_terminate", lambda process: "Process leader did not exit after termination")
+            own.close()
+        assert own._process.poll() is not None
+        assert own._watch.poll() is not None
+    finally:
+        if own._process.poll() is None:
+            module.child_process._terminate(own._process)
+
+
 def test_a_crew_shares_jobs_and_leaves_no_browser_behind(browser):
     with FORGE.browser.crew(str(browser.path), most=2) as share:
         assert share([lambda own, number=number: (number, own.page().evaluate("() => 2 + 2")) for number in range(5)]) == [(number, 4) for number in range(5)]

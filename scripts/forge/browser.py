@@ -350,13 +350,23 @@ class Browser:
         if self._socket is not None:
             self._socket.close()
             self._socket = None
-        child_process._terminate(self._process)
-        if self._watch is not None:
-            try:
-                self._watch.communicate(b"done", timeout=5)
-            except (OSError, subprocess.TimeoutExpired):
-                self._watch.kill()
-        self._profile.cleanup()
+        try:
+            child_process._terminate(self._process)
+            if self._watch is not None:
+                # A timed-out tree stop can leave Chrome alive. EOF asks the watchdog to retry it.
+                stopped = self._process.poll() is not None
+                try:
+                    self._watch.communicate(b"done" if stopped else b"", timeout=5)
+                except (OSError, subprocess.TimeoutExpired):
+                    self._watch.kill()
+                    self._watch.wait(timeout=5)
+            if self._process.poll() is None:
+                self._process.kill()
+                self._process.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise BrowserError(f"Could not finish stopping the browser: {exc}") from exc
+        finally:
+            self._profile.cleanup()
 
 
 class Page:
