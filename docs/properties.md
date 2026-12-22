@@ -1,14 +1,10 @@
 # Check event histories
 
-Use this when the order of events matters. The scheduled updater should try again
-after a host fails, skip duplicate checks after success and run again a month
-later, even on the same day number.
+Use this when the order of events matters, as in an updater that must retry after a failure and skip duplicate
+checks after a success. `properties explore` drives your code through every short history of a small statechart.
 
-Run from a nicodeen Git checkout on macOS or Linux. The
-[driver](../examples/properties/driver.py) calls the real scheduled updater with
-POSIX locks in a fresh home per history. It controls the clock, release lookup
-and both clients. It checks exit codes, call counts, the path and count of state writes and the saved date.
-It does not exercise the operating system scheduler or a live installation.
+From a nicodeen Git checkout on macOS or Linux, this [driver](../examples/properties/driver.py) calls the real
+scheduled updater with a fake clock, release lookup and clients:
 
 ```sh
 helper="$PWD/scripts/zagrosi_skills.py"
@@ -17,39 +13,28 @@ python3 "$helper" properties explore --spec "$spec" --depth 2 --budget 40 --seed
 python3 "$helper" properties status --report ../schedule-run.json --pretty
 ```
 
-Expect 15 histories and 26 actions. The JSON `diagram` is the full expected
-statechart in Mermaid syntax. The [spec](../examples/properties/schedule.json)
-maps each legal action to `[next state, expected observation]`. For example,
-`due` moves Waiting to Done and should return `checked`. Another `due` stays in
-Done and should return `already_checked`.
+Expect 15 histories and 26 actions, with the statechart as a Mermaid `diagram`. The
+[spec](../examples/properties/schedule.json) maps each action to `[next state, expected observation]`: `due`
+moves Waiting to Done and returns `checked`, and another `due` returns `already_checked`.
 
 ## Restart a saved plan
 
-The [resume driver](../examples/properties/resume.py) runs a real check in a
-temporary project, records its green checkpoint and lets the helper exit.
-A new process must recover the note and recommend review. Editing the owned
-source instead requires revalidation. This simulates a break between commands,
-not a process killed in the middle of a write.
+The [resume driver](../examples/properties/resume.py) records a green checkpoint in a temporary project and lets
+the helper exit. A new process must recover it and recommend review, or `revalidate` after the source changed.
 
 ```sh
 python3 scripts/zagrosi_skills.py properties explore --spec examples/properties/resume.json \
   --depth 3 --budget 6 --seed 7 --timeout 120 -- python3 examples/properties/resume.py
 ```
 
-The six histories include resuming twice and resuming after a change. Longer
-histories require a repair and a fresh passing check before another green
-checkpoint. Try `--depth 6 --budget 22 --timeout 360` to include the return to review. In a
-disposable copy, change the expected `revalidate` to `review` to see the
-shortest distinguishing history, `interrupt, edit, resume`.
+`--depth 6 --budget 22 --timeout 360` includes the repair and the return to review. To see a counterexample,
+change the expected `revalidate` to `review` in a copy: the shortest is `interrupt, edit, resume`.
 
 ## Try a browser history
 
-Use a local Playwright installation with Chromium available. Set `PW` to
-the absolute directory containing Playwright's `cli.js`. The two synthetic
-tests only populate an HTML report. The [driver](../examples/properties/report.cjs)
-tests the report's actual search UI. It opens fresh 390 and 1280 pixel
-contexts per history and checks both result names and counts after filtering,
-missing and clearing. No browser is needed for the default suite.
+With a local Playwright installation and Chromium, set `PW` to the absolute directory of its `cli.js`. The
+[driver](../examples/properties/report.cjs) filters and clears the HTML report's search in fresh 390 and 1280
+pixel contexts.
 
 ```sh
 (
@@ -67,17 +52,14 @@ python3 "$helper" properties explore --spec report.json --depth 2 --budget 12 --
 )
 ```
 
-Expect 12 histories and 21 actions, each tried at both sizes. In Playwright
-1.66.0, changing the expected result for `filter` from `orders` to `all`
-gave a one-step counterexample that reproduced on replay.
+Expect 12 histories and 21 actions.
 
 ## Use a project driver
 
-Set `helper` to the installed script and run in your project's Git root. Name
-the property, initial state and transitions in a repository-relative JSON file.
-Use short, public labels throughout. Each starts with an ASCII letter and uses
-at most 48 letters, digits or underscores. A terminal state has an empty
-action object. The spec allows 64 states and 32 KiB.
+Run from your Git root with `helper` set to the installed script. Name the property, initial state and
+transitions in a JSON file and give `--spec` its repository-relative path. Labels start with a letter and hold
+at most 48 letters, digits or underscores. A terminal state has an empty object. A spec holds at most 64 states
+and 32 KiB.
 
 ```json
 {
@@ -90,25 +72,21 @@ action object. The spec allows 64 states and 32 KiB.
 }
 ```
 
-Supply an explicitly reviewed command after `--`. It receives a single batch
-on standard input, for example
-`{"property":"single_delivery","histories":[["send"],["send","send"]]}`.
-Reset the fixture for each history, drive the real feature, then print one row
-of observed labels per history in order, such as
-`[["delivered"],["delivered","duplicate"]]`. Exit zero when observations are
-complete, even when a result looks wrong. Use a nonzero exit for driver
-errors. Keep private data out of labels and scope descriptions.
+Your command after `--` reads one batch on standard input, such as
+`{"property":"single_delivery","histories":[["send"],["send","send"]]}`. It resets the fixture for each history,
+drives the real feature and prints one row of labels per history, such as
+`[["delivered"],["delivered","duplicate"]]`. It exits zero even when a result looks wrong, and nonzero only for
+its own errors.
 
-The helper visits shorter histories first. The seed orders actions at each
-state. Depth limits actions per history (1–16), budget limits histories
-(1–1,024) and a seed fits in 32 unsigned bits. Defaults are 3, 100 and 0.
-A pass covers only reachable histories through that depth. Exhausting the
-budget early gives `incomplete`. A mismatch triggers one additional run on a
-fresh copy with just the shortest differing prefix. A different result gives
-`inconclusive`. The same mismatch gives `counterexample` and saves expected
-and observed labels. These three outcomes exit nonzero.
+| Option | Range | Default |
+|---|---|---|
+| `--depth`: actions per history | 1–16 | 3 |
+| `--budget`: histories | 1–1,024 | 100 |
+| `--seed`: order of actions | 32 unsigned bits | 0 |
 
-To replay a counterexample, supply the same driver arguments explicitly.
+A pass covers only histories up to that depth, shortest first. `incomplete` means the budget ran out. A mismatch
+runs its shortest differing prefix once more: the same result is a `counterexample`, another one `inconclusive`.
+All three exit nonzero. Replay a counterexample with the same driver:
 
 ```sh
 python3 "$helper" properties replay --report ../schedule-run.json -- python3 examples/properties/driver.py
@@ -116,41 +94,28 @@ python3 "$helper" properties replay --report ../schedule-run.json -- python3 exa
 
 ## Check a model separately
 
-Choose a property and maintainer first. The optional `formal` object in the
-[spec](../examples/properties/schedule.json) records the tool, owner, model
-and implementation files, how their states correspond, bounds, assumptions
-and exclusions. Inspect this mapping whenever the implementation changes.
+A `formal` object in the [spec](../examples/properties/schedule.json) can record a model: its tool, owner,
+files, state mapping, bounds, assumptions and exclusions. Review it whenever the implementation changes.
 
 ```sh
 python3 "$helper" properties formal --spec "$spec" -- python3 examples/properties/checker.py > ../schedule-model.json
 ```
 
-The bundled [checker](../examples/properties/checker.py) explores all reachable
-pairs of chart state and model date. It runs on Windows too. A `model_checked`
-result covers that model under the stated assumptions. It establishes no
-runtime result. For a `model_counterexample`, pass the model report to
-`properties replay` with the real driver. Only an identical discrepancy counts
-as a reproduced counterexample. A different result gives `not_reproduced`.
+`model_checked` covers the model under its assumptions, never the running code. Pass a `model_counterexample`
+report to `properties replay` with the real driver: only the same discrepancy counts, and another result reads
+`not_reproduced`.
 
-The default `project` adapter passes the spec as JSON on standard input.
-Its checker must exit zero and return an object such as
-`{"property":"single_delivery","tool":"dispatch","version":"1.2","result":"checked"}`.
-The tool and property must match the spec. Other supported results are
-`inconclusive` and `counterexample`. For the latter, also supply `history`
-and `observed` arrays showing a discrepancy within 16 actions.
+With the default `project` adapter, your checker reads the spec on standard input, exits zero and prints an
+object such as `{"property":"single_delivery","tool":"dispatch","version":"1.2","result":"checked"}`, whose tool
+and property match the spec. For `counterexample`, it adds `history` and `observed` arrays; `inconclusive` is
+the third result.
 
 ### Native tool output
 
-The [delivery example](../examples/properties/delivery.py) tracks one item.
-A failed attempt leaves it ready to retry. After a successful send, later
-sends return `duplicate`. Both models check `single_delivery`, at most one
-delivery under serial calls with a retained flag. Neither covers crashes,
-concurrent writers, transport effects or eventual delivery.
-
-Run from a nicodeen checkout with Lean 4 and Java on your path. Set
-`TLA2TOOLS` to the absolute path of a trusted `tla2tools.jar`. The specs use
-paths relative to the example, so the commands create a standalone Git
-fixture. They keep the JSON reports outside it.
+The `lean` and `tlc` adapters read Lean 4 and TLC output. The
+[delivery example](../examples/properties/delivery.py) checks at most one delivery under serial calls, not
+crashes or concurrent writers. Run it from a checkout with Lean 4 and Java, and `TLA2TOOLS` set to the absolute
+path of a trusted `tla2tools.jar`:
 
 ```sh
 (
@@ -173,47 +138,22 @@ printf 'Example directory %s\n' "$demo"
 )
 ```
 
-The Python driver exercised nine histories and 20 actions. Both native
-commands returned `model_checked`. The models and implementation remain
-separate evidence. Review the correspondence in [lean.json](../examples/properties/lean.json)
-and [tlc.json](../examples/properties/tlc.json) when changing either.
+Both formal commands return `model_checked`. Any nonzero exit, timeout or output the adapter doesn't know reads
+`error`.
 
-- [Lean 4.37.1](../examples/properties/Delivery.lean) proved the bound for
-  every finite list of send and fail actions, even failures after delivery.
-  The adapter requires a top-level theorem, a release version and an
-  [axiom-free result](https://github.com/leanprover/lean4/blob/master/src/Lean/Elab/Print.lean)
-  for the named theorem. Keep the final two output commands in the example.
-- [TLC](../examples/properties/Delivery.tla) version `2026.12.16.022133`
-  generated seven states, found four distinct states and emptied the queue.
-  Fail is enabled only before delivery. The [configuration](../examples/properties/Delivery.cfg)
-  must declare `INVARIANT single_delivery` on its own line without block
-  comments. The adapter checks the
-  [version and completed search](https://github.com/tlaplus/tlaplus/blob/master/tlatools/org.lamport.tlatools/src/tlc2/output/MP.java)
-  with positive state counts.
-
-Changing the duplicate branch to report a second delivery broke the Lean
-proof and gave TLC a two-send counterexample. Both adapters returned `error`
-on the nonzero exits. They also reject unsupported output or a timeout.
-The same change in Python reproduced `send, send` with `properties explore`.
-Editing either the implementation or the corresponding model made each
-saved report `stale`. Use a project checker to translate native traces into
-replayable actions.
+- **Lean** needs a release version and a top-level theorem without axioms; keep the last two output commands of
+  [Delivery.lean](../examples/properties/Delivery.lean).
+- **TLC** needs `INVARIANT single_delivery` on its own line of
+  [the configuration](../examples/properties/Delivery.cfg), without block comments, a completed search and
+  positive state counts for [the model](../examples/properties/Delivery.tla).
 
 ## Keep evidence current
 
-Save JSON outside the checkout. The helper compares HEAD and a digest of
-the working tree, including nonignored untracked files. Generated
-`implementation/code_review/review-packet.md` files are excluded from the
-copy and its digest so building the packet again preserves the evidence. A change to
-either makes the report stale. Rerun after reviewing the affected inputs.
-The command digest binds driver replay to the same arguments. External
-binaries and services can change independently. Local report digests detect
-edits but cannot authenticate a rewritten report.
+Save reports outside the checkout. A change to HEAD or to any file Git doesn't ignore makes one stale, except
+for `implementation/code_review/review-packet.md`. External binaries and services can change unseen, and a
+digest shows edits, not who wrote the report.
 
-`status` and [`review-packet --property-report`](review-packet.md) inspect
-reports without running any project command. Neither grants approval.
-Explicit commands run in temporary copies without Git metadata, ignored
-dependencies, links or submodules. Snapshots are limited to 50,000 files
-and 128 MiB. Standard output is capped at 1 MiB. `--timeout` applies per
-invocation and defaults to 60 seconds, with a maximum of 3,600. A copy
-provides no OS sandbox. Use approved local fixtures and trusted commands.
+`status` and [`review-packet --property-report`](review-packet.md) read a report without running anything.
+Commands run in temporary copies without Git metadata or ignored dependencies, which are not a sandbox. A
+repository holding a link or submodule that Git doesn't ignore is refused. A copy holds at most 50,000 files and
+128 MiB, and output 1 MiB. `--timeout` defaults to 60 seconds and goes to 3,600.

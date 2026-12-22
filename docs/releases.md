@@ -1,5 +1,11 @@
 # Releases
 
+## 0.9.16 — shorter guides, with one home for each topic
+
+- The guides, references and skills say the same in fewer words, so you find an answer sooner and an agent reads less before it works. The [hooks reference](../skills/nicodeen/references/hooks.md) is less than half as long. No command, option, setting or refusal code changed.
+- Each topic now has one home, and other pages link to it. The [public guides](https://zagrosi-code-nicodeen.docs7.io/) say how you use a feature, the references beside each skill say what an agent needs while it runs, and `docs/` holds the detail that fits neither.
+- Setup for Qwen Code, Kimi Code CLI, GitHub Copilot CLI and Mistral Vibe moved into [Run nicodeen in a coding CLI](provider-workflows.md), beside the other hosts.
+
 ## 0.9.15 — a closed folder no longer hides files from a command
 
 - Git passes over a folder closed to you with only a warning, and its status and diffs miss changes to the files it tracks there. Commands that rely on them now stop, name the folder and the system's reason, and say how to go on. Before, `patch-scope`, `implementation-drift`, `integrity-scan` and the rules check at Finish cleared a change without such files; `attest-verify`, `certificate`, `delivery test --checkout`, `outcomes` and, on state-first and Direct runs, `usertest-exhibit` took the checkout for clean; `section-group verify` and `delivery rehearse` missed what their check changed there.

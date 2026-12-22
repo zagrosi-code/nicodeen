@@ -40,9 +40,8 @@ runs where it lost. Skip it for one-line fixes.
 
 Requires Python 3.11+; Windows uses `python` or `py -3` for `python3`.
 Install the plugin, then restart. `npm install` only downloads it; skill-only
-installs like `npx skills add` lack the helper the skills run.
-
-On macOS, [enable automatic updates](docs/automatic-updates.md) with one prompt.
+installs like `npx skills add` lack the helper the skills run. On macOS,
+[automatic updates](docs/automatic-updates.md) take one prompt.
 
 ### Claude Code
 
@@ -65,10 +64,7 @@ codex plugin add nicodeen@zagrosi
 
 `zagrosi-forge@zagrosi` is now `nicodeen@zagrosi`. [Upgrading](docs/upgrading.md)
 has a prompt to paste into Claude Code or Codex, and the commands it runs.
-Forge-era `.forge/`, `FORGE_META` and `forge-progress.json` still load; new runs
-write `.nicodeen/`, `NICODEEN_META` and `nicodeen-progress.json`.
-[`team migrate`](docs/collaboration.md) moves a team board one way after every
-clone upgrades.
+Your plans, progress and evidence still load.
 
 <details>
 <summary>Install or develop from a local checkout</summary>
@@ -116,8 +112,8 @@ Try the [first task](examples/first-task/README.md).
 Use $nicodeen:nicodeen to add this feature and finish verification.
 ```
 
-The router picks phases (`/nicodeen:project`, `/nicodeen:plan`, `/nicodeen:implement`);
-planning-only requests stop at the plan. [Review walkthrough](docs/change-review.md).
+The router picks the phases; planning-only requests stop at the plan. To check
+someone else's change, [review a diff](https://zagrosi-code-nicodeen.docs7.io/review).
 
 ## Multiple models
 
@@ -132,9 +128,10 @@ Choose a native CLI, hosted API or local Ollama model. See [provider setup](skil
 ## Teams
 
 Commit `.nicodeen/team.json` to share plans and reserve work across clones and
-hosts ([setup](docs/collaboration.md)). [Section groups](docs/section-groups.md)
-hand verified PRs to other worktrees; [delivery status](docs/delivery.md) tracks
-stacked PRs and deployment; [`why`](docs/intent-blame.md) traces requirements.
+hosts ([setup](https://zagrosi-code-nicodeen.docs7.io/team)).
+[Section groups](docs/section-groups.md) hand verified PRs to other worktrees;
+[delivery status](docs/delivery.md) tracks stacked PRs and deployment;
+[`why`](docs/intent-blame.md) traces requirements.
 
 ## Workflows
 

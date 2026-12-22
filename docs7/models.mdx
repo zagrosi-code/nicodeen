@@ -4,16 +4,15 @@ sidebarTitle: Writers and reviewers
 description: Run the workflow in Gemini CLI or another coding CLI, check a model choice locally and decide what an outside reviewer can see.
 ---
 
-The host running the workflow writes the change. Delegated roles and external
-reviewers are separate choices. For example, a Gemini CLI session can write a
-change and an approved reviewer can inspect a packet from that change.
+The host running the workflow writes the change. Reviewers are a separate choice: a Gemini
+CLI session can write a change, and a model you approve can review a packet from it.
 
 ## Run a workflow in Gemini CLI
 
-Sign in to Gemini CLI first. Its `/model` command shows the models your account can
-use. Set `GEMINI_MODEL` to the exact ID of one. Link a checkout of nicodeen that stays
-in one place. Review the nine skill names when prompted and check their paths for
-conflicts with existing skills.
+Sign in to Gemini CLI. Its `/model` command shows the models your account can use: set
+`GEMINI_MODEL` to the exact ID of one. Clone nicodeen to a place where it can stay, because
+the links point at it. Review the nine skill names when prompted, in case you already have
+skills with the same names.
 
 ```bash
 export GEMINI_MODEL="your-model-id"
@@ -25,15 +24,15 @@ python3 ~/nicodeen/scripts/run_workflow.py gemini \
   "Find and fix the failing tests."
 ```
 
-Look for `nicodeen [Enabled]`. The launcher starts an interactive session in the
-current project. Keep the checkout, because the links point at it. For Grok Build,
-OpenCode, Qwen, Kimi, Copilot, Mistral Vibe and Antigravity, use the
+Look for `nicodeen [Enabled]`. The last command starts an interactive session in the current
+project. For Grok Build, OpenCode, Qwen, Kimi, Copilot, Mistral Vibe and Antigravity, use
+the
 [host-specific commands](https://github.com/zagrosi-code/nicodeen/blob/main/docs/provider-workflows.md).
 
 ## Test an explicit model choice
 
-This example uses `exact` as an illustrative identifier. The command resolves
-a preference locally without calling a model or checking credentials.
+This checks a choice locally, without calling a model or checking credentials. `exact`
+stands for a real model ID.
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
@@ -41,17 +40,17 @@ python3 "$helper" route-model --role section-review --risk high \
   --model exact --available-model exact
 ```
 
-Expect `selected_model` to be `exact` and `origin` to be `explicit request`.
-Now request a model outside the supplied list.
+Expect `selected_model` to be `exact` and `origin` to be `explicit request`. A model outside
+the list fails:
 
 ```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" route-model --role lookup \
   --model missing --available-model quick
 ```
 
-This should fail. Replace the example IDs with the actual available models.
-Repeat `--available-model` for each allowed ID. A selected model still needs
-host confirmation before you can say it ran.
+Repeat `--available-model` for each ID you allow. The host still has to confirm which model
+ran.
 
 ## Request another review
 
@@ -60,9 +59,10 @@ helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_sk
 python3 "$helper" provider-status --pretty
 ```
 
-Check the provider, exact model and credentials before requesting a review.
-Inspect the packet and confirm which files or excerpts may leave your machine.
-Choosing a routing policy alone gives no permission to send a packet.
+This lists every built-in reviewer and whether its CLI or API key is present. Before you
+request a review, check the exact model, and read the packet to confirm which code may leave
+your machine. A routing policy alone gives no permission to send it.
 
 See [routing policies](https://github.com/zagrosi-code/nicodeen/blob/main/docs/routing.md)
-and [reviewer setup](https://github.com/zagrosi-code/nicodeen/blob/main/skills/nicodeen/references/providers.md).
+and
+[reviewer setup](https://github.com/zagrosi-code/nicodeen/blob/main/skills/nicodeen/references/providers.md).
