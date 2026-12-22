@@ -48,6 +48,6 @@ applies_when: stopping a process group or asking whether one is gone
 retire_when: macOS answers ESRCH for a group whose processes have all ended
 
 `os.killpg` answers EPERM, not ESRCH, while every process in the group has ended but one is not
-reaped yet, which can take a busy Mac a while. Ask again with signal 0 for a moment before calling it
-a failure, as `child_process._emptied` does. A test can hold that state still: a helper outside the
-group that is slow to reap the child it put there.
+reaped yet, which can take a busy Mac a while. Reap your own child first, then ask again with signal 0
+for a moment before calling it a failure, as `child_process._terminate` does. A test can hold that
+state still: a helper outside the group that is slow to reap the child it put there.
