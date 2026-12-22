@@ -1289,28 +1289,28 @@
   // Every block of words with its role, for checks on what the page says.
   function words() {
     const blocks = new Map(),
-      lies = (el, inside) => !!closest(el, e => e.matches(inside));
+      data = "input, select, svg, canvas, output, code, pre, kbd, samp",
+      lies = (el, inside) => !!closest(el, e => e.matches(inside)),
+      quoted = e => e.localName === "q" && clean(e.textContent).length >= 24, // Somebody's words. A shorter one names a button.
+      boundary = e => quoted(e) || e.matches(`${data}, [data-sample]`) || /block|flex|grid|list-item|table/.test(css(e).display);
+    function kind(el) {
+      if (lies(el, data)) return "data";
+      if (quoted(el)) return "quote";
+      if (closest(el, heading)) return "heading";
+      if (lies(el, "button, [role=button], a")) return "control";
+      if (lies(el, "blockquote, q")) return "quote";
+      return lies(el, "table, dl") ? "data" : "text";
+    }
+    // Keep calculated values and samples separate from the prose that still needs a source.
     for (const run of textRuns(el => el.checkVisibility())) {
-      // Also what waits for its moment: a page says it all sooner or later.
-      const quoted = e => e.localName === "q" && clean(e.textContent).length >= 24, // Somebody's words. A shorter one names a button.
-        el = closest(run.el, e => quoted(e) || /block|flex|grid|list-item|table/.test(css(e).display)) || run.el;
+      const el = closest(run.el, boundary) || run.el;
       const row = blocks.get(el) || {
         at: name(el),
         text: "",
         prose: "",
         size: 0,
         box: box(el.getBoundingClientRect()),
-        kind: quoted(el)
-          ? "quote"
-          : closest(el, heading)
-            ? "heading"
-            : lies(el, "button, [role=button], a")
-              ? "control"
-              : lies(el, "blockquote, q")
-                ? "quote"
-                : lies(el, "table, dl, input, select, svg, canvas, output, code, pre")
-                  ? "data"
-                  : "text",
+        kind: kind(el),
         sample: lies(el, "[data-sample]"),
       };
       row.text = clean(`${row.text} ${run.text}`);

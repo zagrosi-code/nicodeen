@@ -530,6 +530,17 @@ def test_a_first_screen_that_costs_too_much_is_told(browser, tmp_path):
     lab.close()
 
 
+def test_inline_results_and_examples_do_not_exempt_the_surrounding_claims(browser, tmp_path):
+    path = tmp_path / "results.html"
+    path.write_text("""<!doctype html><p>Saves <output><strong>6</strong></output> hours a week</p>
+      <p>Example: <span data-sample>Sample: Saves 12 hours a week</span></p>
+      <p>We save <output>4</output> hours a week for <strong>300</strong> customers.</p>""", encoding="utf-8")
+    with FORGE.design_look.shown(browser, path.as_uri(), LAPTOP, {}) as page:
+        blocks = page.evaluate(FORGE.design_check.probe(), "words")["blocks"]
+    assert [block["text"] for block, _ in FORGE.design_words.claims(blocks, "")] == ["We save hours a week for 300 customers."]
+    assert [block["text"] for block in blocks if block["kind"] == "data"] == ["6", "4"]
+
+
 def test_copy_is_checked_where_it_appears_and_shared_findings_merge(browser, tmp_path):
     path = tmp_path / "index.html"
     path.write_text(SOUND.replace("</main>", """<style>
