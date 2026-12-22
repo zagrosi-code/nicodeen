@@ -2,6 +2,7 @@
 
 import json
 import shlex
+import shutil
 import sys
 from datetime import datetime, timedelta
 
@@ -94,7 +95,37 @@ def test_green_without_a_red_is_refused_with_the_way_to_pass(ws, capsys):
     code, result = record(ws, capsys)
     assert code == 1 and result["error_code"] == "missing-red-run"
     assert "implement-verify" in result["error"] and "--red-waiver" in result["error"]
+    assert "checkout --no-overlay '<commit>' -- '<source file>'" in result["error"]  # For a change already committed.
     assert SECTION not in completed(ws)
+
+
+@pytest.mark.parametrize("theirs, waiver, code", [
+    (1, [], "missing-red-run"), (0, ["--red-waiver", "refactor", "Same labels, new parser"], "invalid-red-waiver"),
+], ids=["failing run", "passing baseline"])
+def test_a_receipt_copied_from_another_checkout_proves_nothing(ws, capsys, tmp_path, theirs, waiver, code):
+    """A teammate's runs name their own plan folder, whether or not this machine holds it."""
+    peer = (ws[0], passing_plan(tmp_path / "peer"), ws[2])
+    verdict(ws, theirs)
+    (ws[2] / "notes.txt").write_text("before the change\n")
+    assert verify(peer, capsys)[1]["outcome"] == ("failed" if theirs else "passed")
+    copied = ws[1] / "implementation/verification/history" / SECTION / "copied.json"
+    copied.parent.mkdir(parents=True)
+    copied.write_bytes(current_receipt(peer).read_bytes())
+    verdict(ws, 0)
+    (ws[2] / "notes.txt").write_text("after it\n")
+    assert verify(ws, capsys)[0] == 0
+    for _ in range(2):
+        status, result = record(ws, capsys, *waiver)
+        assert status == 1 and result["error_code"] == code, result
+        shutil.rmtree(peer[1], ignore_errors=True)
+
+
+def test_a_copied_failing_run_leaves_the_entry_asking_for_one(ws, capsys, tmp_path):
+    peer = (ws[0], passing_plan(tmp_path / "peer"), ws[2])
+    assert verify(peer, capsys)[1]["outcome"] == "failed"
+    current_receipt(ws).parent.mkdir(parents=True)
+    current_receipt(ws).write_bytes(current_receipt(peer).read_bytes())
+    assert entry(ws, capsys)["next_action"] == f"implement {SECTION}: {CAPTURE_FIRST}"
 
 
 def test_green_of_another_check_names_the_red_to_rerun(ws, capsys):
