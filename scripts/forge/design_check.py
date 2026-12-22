@@ -437,7 +437,7 @@ def _passes(url: str, how: dict[str, Any], first: bool, sources: str | None) -> 
                 found.take(page.evaluate(script, name, tools=name == "structure"), size.width)
             if size is laptop:
                 system = found.take(page.evaluate(script, "system"), size.width)
-                _words(found.take(page.evaluate(script, "words"), size.width)["blocks"], sources, size.width, found)
+            _words(found.take(page.evaluate(script, "words"), size.width)["blocks"], sources, size.width, found)
             return {"stops": _keyboard(page, script, size.width, found), **({"system": {key: system[key] for key in ("sizes", "faces", "buttons")}} if size is laptop else {})}
 
     def sweep(usual: _look.View, browser: _browser.Browser, found: Findings) -> None:

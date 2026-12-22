@@ -513,6 +513,24 @@ def test_a_first_screen_that_costs_too_much_is_told(browser, tmp_path):
     lab.close()
 
 
+def test_copy_is_checked_where_it_appears_and_shared_findings_merge(browser, tmp_path):
+    path = tmp_path / "index.html"
+    path.write_text(SOUND.replace("</main>", """<style>
+      @media (min-width: 601px) { #phone { display: none } }
+      @media (max-width: 600px), (min-width: 1000px) { #tablet { display: none } }
+    </style><p id=phone>We serve 1.5 million customers</p><p data-sample id=tablet>Friday departures</p>
+    <p id=shared>Coming soon</p></main>"""), encoding="utf-8")
+    check = FORGE.design_check
+    found = check.Findings()
+    passes, _ = check._passes(path.as_uri(), {}, True, "We serve 1,000,000 customers.")
+    for work in passes:
+        if getattr(work, "func", work).__name__ == "study":
+            work(browser, found)
+    rules = {"placeholder-text", "unsourced", "unmarked-sample"}
+    assert sorted((row["rule"], row["widths"]) for row in found.rows() if row["rule"] in rules) == [
+        ("placeholder-text", [390, 820, 1440]), ("unmarked-sample", [820]), ("unsourced", [390])]
+
+
 def test_check_passes_a_sound_page_and_fails_a_faulty_one(browser, tmp_path):
     good, bad = tmp_path / "good.html", tmp_path / "bad.html"
     good.write_text(SOUND, encoding="utf-8")
@@ -1043,11 +1061,11 @@ def test_what_a_script_places_when_it_is_seen_is_not_called_cut_off(tmp_path):
 
 
 def test_a_state_only_a_phone_has_is_read_there(tmp_path):
-    (tmp_path / "index.html").write_text(SOUND.replace("</style>", "#burger{display:none}@media(max-width:600px){#burger{display:block}}</style>").replace("<main>", """<main><button id=burger onclick="menu.hidden = !menu.hidden">Menu</button><p id=menu hidden style="color:#ccc">Fares and times</p>"""), encoding="utf-8")
+    (tmp_path / "index.html").write_text(SOUND.replace("</style>", "#burger{display:none}@media(max-width:600px){#burger{display:block}}</style>").replace("<main>", """<main><button id=burger onclick="menu.hidden = !menu.hidden">Menu</button><p id=menu hidden style="color:#ccc">Fares coming soon</p>"""), encoding="utf-8")
     (tmp_path / "design.json").write_text(json.dumps({"version": 1, "screens": {"home": {"open": "index.html", "never": dict.fromkeys(("empty", "loading", "error", "long"), "One page of words."), "states": {"menu open": {"do": [{"click": "#burger"}]}}}}}), encoding="utf-8")
     done = run_raw("design", "check", "--plan", str(tmp_path / "design.json"), "--screen", "home (menu open)", timeout=200)
     [page] = json.loads(done.stdout)["pages"]
-    assert {row["rule"]: row["widths"] for row in page["findings"]} == {"low-contrast": [390], "partial-state": [820, 1440]} and "#burger" in page["findings"][-1]["note"], page
+    assert {row["rule"]: row["widths"] for row in page["findings"]} == {"low-contrast": [390], "placeholder-text": [390], "partial-state": [820, 1440]} and "#burger" in page["findings"][-1]["note"], page
     assert page["widths"] == [320, 384, 390, 448, 512, 576]
     look = run_raw("design", "look", "--plan", str(tmp_path / "design.json"), "--screen", "home (menu open)", "--out", str(tmp_path / "look"), timeout=200)
     seen = json.loads(look.stdout)
