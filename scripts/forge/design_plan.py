@@ -21,16 +21,19 @@ BEFORE = """(now, storage) => {
     globalThis.Date = class Date extends Real { constructor(...given) { if (given.length) super(...given); else super(Real.now() + shift); } static now() { return Real.now() + shift; } }; }
   try { for (const [key, value] of Object.entries(storage)) if (localStorage.getItem(key) === null) localStorage.setItem(key, typeof value === "string" ? value : JSON.stringify(value)); } catch { /* A page without storage has no earlier visit. */ }
 }"""
-# The middle of the first visible match for a CSS selector, or for `text=` and words a control or any element shows.
+# The middle of the first visible match for a CSS selector, or for `text=` and words a control or any element shows. Of two with the same words a visitor
+# means the one in sight: one that is see-through or inert, as in a step of a scene that is over, is taken only when nothing better turns up.
 FIND = """async (target, stay) => {
-  const words = target.startsWith("text=") ? target.slice(5).trim().toLowerCase() : null, seen = el => el.checkVisibility({visibilityProperty: true}) && el.getBoundingClientRect().width;
+  const words = target.startsWith("text=") ? target.slice(5).trim().toLowerCase() : null, there = el => el.checkVisibility({visibilityProperty: true}) && el.getBoundingClientRect().width;
+  const clear = el => there(el) && el.checkVisibility({opacityProperty: true}) && !el.closest("[inert]");
   const said = el => (el.innerText || el.getAttribute("aria-label") || el.value || "").replace(/\\s+/g, " ").trim().toLowerCase();
-  const inside = scope => { if (words === null) return [...scope.querySelectorAll(target)].find(seen);
+  const inside = (scope, seen) => { if (words === null) return [...scope.querySelectorAll(target)].find(seen);
     const all = [...scope.querySelectorAll("a, button, summary, label, [role], input, select, textarea"), ...scope.querySelectorAll("*")].filter(el => seen(el) && said(el).includes(words));
     return all.find(el => said(el) === words) || all.sort((a, b) => said(a).length - said(b).length)[0]; };
   // What lies behind an open dialog is out of reach, so look in there first.
-  const pick = () => { const open = [...document.querySelectorAll("dialog[open], [aria-modal=true]")].filter(seen).at(-1); return open && inside(open) || inside(document.body); };
-  for (let i = 0; i < 60; i++) { const el = pick(); if (el) { if (!stay) el.scrollIntoView({block: "center", behavior: "instant"}); await new Promise(done => setTimeout(done, 60)); const r = el.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; } await new Promise(done => setTimeout(done, 50)); }
+  const pick = late => { const open = [...document.querySelectorAll("dialog[open], [aria-modal=true]")].filter(there).at(-1);
+    for (const scope of open ? [open, document.body] : [document.body]) { const best = inside(scope, clear), any = best || inside(scope, there); if (any) return best || late && any; } };
+  for (let i = 0; i < 60; i++) { const el = pick(i > 9); if (el) { if (!stay) el.scrollIntoView({block: "center", behavior: "instant"}); await new Promise(done => setTimeout(done, 60)); const r = el.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; } await new Promise(done => setTimeout(done, 50)); }
   return null;
 }"""
 

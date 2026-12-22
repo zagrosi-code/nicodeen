@@ -761,6 +761,27 @@ def shoot_list(tmp_path, **pictures):
     return path
 
 
+@pytest.mark.parametrize("target, body, pressed", [
+    ("text=Continue", "<section style='opacity:0'><button>Continue</button></section><button id=seen>Continue</button>", "seen"),
+    ("text=Continue", "<section inert><button>Continue</button></section><button id=seen>Continue</button>", "seen"),
+    (".next", "<div style='opacity:0;pointer-events:none'><b class=next>On</b></div><b class=next id=seen>On</b>", "seen"),
+    ("input", "<label id=field style='display:block;position:relative;width:200px;height:40px'>Choose<input type=button style='position:absolute;inset:0;opacity:0'></label>", "field"),  # Its own drawing lies under it.
+    ("text=Continue", "<button id=behind>Continue</button><div role=dialog aria-modal=true style='position:fixed;inset:0;background:#fff'><button id=seen style='opacity:0'>Continue</button></div>", "seen"),
+    ("text=Continue", "<button>Continue</button><script>const [b] = document.querySelectorAll('button'); b.style.opacity = 0; setTimeout(() => { b.style.opacity = 1; b.id = 'late'; }, 250)</script>", "late"),
+])
+def test_a_step_presses_what_a_visitor_sees(browser, tmp_path, target, body, pressed):
+    path = tmp_path / "index.html"
+    path.write_text(f"<!doctype html><title>none</title><body>{body}<script>addEventListener('click', event => {{ document.title = event.target.closest('[id]')?.id || 'another'; }})</script>", encoding="utf-8")
+    page = browser.page()
+    try:
+        page.viewport(800, 600)
+        page.open(path.as_uri())
+        FORGE.design_plan.reach(page, {"do": [{"click": target}]})
+        assert page.evaluate("() => document.title") == pressed
+    finally:
+        page.close()
+
+
 def test_a_shoot_takes_first_what_others_are_made_from(tmp_path):
     look, shots = FORGE.design_pictures.load(shoot_list(tmp_path, spilt={"from": "cup", "shows": "The cup on its side."}, tall={"like": "cup", "shape": "tall", "shows": "Low in the frame."},
                                                         cup={"shows": "A white cup."}, alone={"from": "cup", "clear": True, "shows": "Only the cup is left."}))
