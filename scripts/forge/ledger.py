@@ -262,8 +262,9 @@ def _section(name: str, unit: _Records) -> dict[str, Any]:
         if rerun is not None:
             entry["reverification"] = {key: rerun[key] for key in ("outcome", "completed_at")}
             if rerun["outcome"] != "passed":  # Failing until a later rerun passes or the section is recorded again.
-                if "gone" in (evidence := _evidence(unit.unit_dir, record, baselines, changed)):
-                    return {**entry, **evidence}
+                evidence = _evidence(unit.unit_dir, record, baselines, changed)
+                if "gone" in evidence or not mutable_inputs.recorded_target(unit.unit_dir, record)[1]:
+                    return {**entry, "stale_files": [], **evidence, "state": "stale", "gone": True}  # No rerun settles it.
                 failed = [{key: check.get(key) for key in ("command", "outcome", "exit_code")}
                           for check in rerun["checks"] if check.get("outcome") != "passed"]
                 entry["reverification"].update(checks=failed, record=str(reverification_path(unit.unit_dir, name)))
@@ -443,7 +444,7 @@ def _restore(split: str, names: list[str], error: str) -> str:
 def _lapsed(split: str, unit: Unit, names: list[str]) -> str:
     """The step for stale sections no rerun can settle."""
     if gone := [name for name in names if "gone" in unit.sections[name]]:
-        return f"record {split}'s {', '.join(gone)} again: the files hashed as evidence are gone"
+        return f"record {split}'s {', '.join(gone)} again: the files hashed as evidence are gone, or may be others"
     return _restore(split, names, unit.sections[names[0]]["error"])
 
 
@@ -627,8 +628,9 @@ def _eligible(project_dir: Path, split: str) -> Unit:
     return unit
 
 
-# Where a full path may start inside a word of a command, such as after `--root=` or `cd `, and how far it goes.
-_PATH = r"""(?<![\w.~/-])(?:~|\$HOME|\$\{HOME\})?/(?!/)(?:\\.|[^\s'"`\\:;,&|()<>])+"""
+# A full path inside a word of a command: in quotes up to the next one, with its blanks, or such as after `--root=` or `cd `.
+_START = r"(?:~|\$HOME|\$\{HOME\})?/(?!/)"
+_PATH = rf"""(?<=['"]){_START}[^'"`:;\n]+(?=['"])|(?<![\w.~/-]){_START}(?:\\.|[^\s'"`\\:;,&|()<>])+"""
 
 
 def _leads(path: Path, folder: Path) -> bool:

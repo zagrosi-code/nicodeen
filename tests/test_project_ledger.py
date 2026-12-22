@@ -1268,7 +1268,7 @@ def test_a_section_without_any_of_its_files_left_is_recorded_again(tmp_path, mon
     (repo / "tests/test_auth.py").unlink()
     payload, rows = ledger(runtime, project)
     assert rows["REQ-001"]["state"] == "stale" and "reverify" not in payload["ledger"]["units"][0]["commands"]
-    again = f"record {AUTH}'s {SECTION} again: the files hashed as evidence are gone"
+    again = f"record {AUTH}'s {SECTION} again: the files hashed as evidence are gone, or may be others"
     assert payload["next_action"] == again and " status --path " in payload["next_command"]
     code, result = reverify(runtime, project)
     assert code == 1 and result["error"] == f"Nothing can re-verify {AUTH}: {again}."
@@ -1276,30 +1276,34 @@ def test_a_section_without_any_of_its_files_left_is_recorded_again(tmp_path, mon
     assert code == 1 and result["error"] == f"Nothing can re-verify {SECTION}: {again}."
 
 
-@pytest.mark.parametrize("plan", ["project", "docs/project"])
-def test_a_target_that_is_gone_counts_only_while_its_files_are_unchanged(tmp_path, plan):
-    """The worktree that built the unit was removed after its merge. Its plan was in the first checkout all along, or came
-    with the merge and moved since, so only the files tell where they are now: a rerun might check others."""
+def test_a_place_only_the_files_tell_counts_while_they_are_unchanged(tmp_path, monkeypatch):
+    """The worktree that built the unit was removed after its merge, and the project folder moved since. A rerun might check
+    other files, even after one that failed while the place was sure."""
     runtime = forge()
     repo, project = project_repo(tmp_path)
     tree = checkout(repo, "worktree")
-    unit = plan_auth(repo, project) if plan == "project" else plan_auth(tree, tree / "project")
+    unit = plan_auth(tree, tree / "project")
     set_up(runtime, tree, unit)
     record(runtime, tree, unit)
     finish(runtime, tree, unit)
     git(repo, "merge", "-q", "--no-edit", git(tree, "rev-parse", "HEAD"))
     git(repo, "worktree", "remove", "--force", str(tree))
+    monkeypatch.setenv("NICODEEN_TEST_EXIT", "1")
+    assert approve(runtime, project, "--section", SECTION)[0] == 1
     (repo / "docs").mkdir()
-    project = project.rename(repo / plan)
+    project = project.rename(repo / "docs/project")
+    again = f"record {AUTH}'s {SECTION} again: the files hashed as evidence are gone, or may be others"
+    payload, rows = ledger(runtime, project)
+    assert (rows["REQ-001"]["state"], payload["next_action"]) == ("stale", again)
+    (project / AUTH / "implementation/verification/ledger" / f"{SECTION}.json").unlink()
     assert ledger(runtime, project)[1]["REQ-001"]["state"] == "verified"
     assert "cannot be re-verified here" in reverify(runtime, project, "--section", SECTION)[1]["error"]
     changed = repo / "src/auth.py"
-    for change, stale in (lambda: changed.write_text("changed = True\n"), ["src/auth.py"]), (
-            changed.unlink, ["src/auth.py", "tests/test_auth.py"]):
+    for change in lambda: changed.write_text("changed = True\n"), changed.unlink, (repo / "tests/test_auth.py").unlink:
         change()
         payload, rows = ledger(runtime, project)
-        assert (rows["REQ-001"]["state"], rows["REQ-001"]["stale_files"]) == ("stale", stale)
-        assert payload["next_action"] == f"record {AUTH}'s {SECTION} again: the files hashed as evidence are gone"
+        assert (rows["REQ-001"]["state"], payload["next_action"]) == ("stale", again)
+        assert rows["REQ-001"]["stale_files"] == ["src/auth.py", "tests/test_auth.py"][:1 if (repo / "tests/test_auth.py").exists() else 2]
         assert "Nothing can re-verify" in reverify(runtime, project, "--section", SECTION)[1]["error"]
 
 
@@ -1316,7 +1320,8 @@ def test_a_command_leads_here_however_it_spells_the_first_checkout(tmp_path, mon
         shell = str(here).replace(" ", "\\ ")
         spelled |= {f"{first}/a:{tmp_path}/link/b": f"{here}/a:{here}/b", f"cd {tmp_path}/first\\ one && check": f"cd {shell} && check",
                     f"cd ~/a\\ link; A={tmp_path}/link/a:b check": f"cd {shell}; A={shell}/a:b check",
-                    "cd $HOME/link && ${HOME}/link/check": f"cd {shell} && {shell}/check"}
+                    "cd $HOME/link && ${HOME}/link/check": f"cd {shell} && {shell}/check",
+                    'cd "$HOME/a link/bin" && check': f'cd "{here}/bin" && check'}
     # No system looks the last two up.
     others = [f"{first}-old", f"x{first}", "bin/check", "s/link/bin/", "http://link/bin", "pass; " * 99, "/" + "x" * 999]
     moved = runtime.mutable_inputs.Moved(first / "plan", first, here, here)
@@ -1468,7 +1473,6 @@ PLAN = "planning/shop/01-auth"
     pytest.param(f"a/trees/x/{PLAN}", "a/trees/x/app", f"a/{PLAN}", "a/app", "a/trees/x", id="next-beside-it"),
     pytest.param(f"a/trees/x/{PLAN}", "a/trees/x/app", "a/docs/01-auth", "a/app?", "a/trees/x", id="next-beside-it-plan-moved"),
     pytest.param(f"a/trees/x/docs/{PLAN}", "a/trees/x", f"a/trees/w/{PLAN}", "a/trees/w?", "a/trees/x", id="next-plan-up"),
-    pytest.param(f"a/{PLAN}", "a/trees/x", f"a/{PLAN}", "a?", "a/trees/x", id="only-the-target-removed"),
     pytest.param(f"a/apps/web/{PLAN}", "a/apps/web", f"b/apps/web/{PLAN}", "b/apps/web", "", id="target-in-a-folder"),
     pytest.param(f"a/lib/{PLAN}", "a/lib", f"a/libs/{PLAN}", "a/libs?", "a/lib", id="target-renamed-with-its-plan"),
     pytest.param(f"a/lib/{PLAN}", "a/lib", f"b/libs/{PLAN}", "b/libs?", "", id="target-renamed-with-its-plan-elsewhere"),
@@ -1476,6 +1480,7 @@ PLAN = "planning/shop/01-auth"
     pytest.param("a/01-auth", "a/01-auth", "b/01-auth", "b/01-auth", "", id="plan-at-the-target"),
     pytest.param(f"a/{PLAN}", "a", "a/docs/01-auth", "a", f"a/{PLAN}", id="plan-moved"),
     pytest.param("a/01-auth", "a", "a/apps/web/01-auth", "a", "a/01-auth", id="plan-moved-into-a-package"),
+    pytest.param(f"a/{PLAN}", "a", f"a/docs/{PLAN}", "a?", f"a/{PLAN}", id="plan-moved-beside-files-of-the-same-names"),
     pytest.param(f"a/{PLAN}", "a", "a/docs/01-auth", "a", "", id="plan-copied-alone"),
     pytest.param(f"a/{PLAN}", "a", "b/docs/01-auth", "b", "", id="plan-moved-in-a-clone"),
     pytest.param(f"a/{PLAN}", "a", "b/docs/01-auth", "b", f"a/{PLAN}", id="plan-moved-then-cloned"),
@@ -1512,7 +1517,7 @@ def test_where_a_recorded_target_is_now(tmp_path, home, target, now, place, gone
     for root in ("a", "a/trees/w", "a/vendor", "b", "b/vendor", "one/plans", "one/moved", "one/app", "two/plans"):
         if root != gone:
             (tmp_path / root / ".git").mkdir(parents=True)
-    for folder in ("a", "a/libs", "a/trees/w", "b", "out", "plain/docs"):  # Files of the same name are common.
+    for folder in ("a", "a/docs", "a/libs", "a/trees/w", "b", "out", "plain/docs"):  # Files of the same name are common.
         (tmp_path / folder).mkdir(parents=True, exist_ok=True)
         (tmp_path / folder / "README.md").touch()
     for without in (None, first, place):
@@ -1522,12 +1527,13 @@ def test_where_a_recorded_target_is_now(tmp_path, home, target, now, place, gone
         found = forge().mutable_inputs.relocation(tmp_path / now, tmp_path / home, first, code)
         if without is None:
             assert (found.target, found.sure) == (place, sure)
-            if place and not sure and now != home:  # What came along, for the documents and paths a record names.
+            if place and not sure:  # What came along, for the documents and paths a record names.
                 assert found.then == Path(os.path.commonpath([tmp_path / home, first]))
         elif without != place:
             assert found.target == place and (found.sure is sure or gone)
         else:
-            assert not (found.target and any((found.target / name).exists() for name in code)), found
+            there = [(found.target / name).exists() for name in ("auth.py", "README.md")] if found.target else [False]
+            assert not any(there) or not found.sure and not all(there), found
 
 
 @pytest.mark.parametrize("now", ["a/apps/old", "b/apps/old"])
@@ -1548,14 +1554,12 @@ def test_what_took_the_name_of_a_target_that_moved_with_its_plan_is_not_it(tmp_p
 def test_a_folder_left_where_a_worktree_was_is_no_checkout(tmp_path):
     """Such as one that an editor or a server opened in it wrote to again."""
     (tmp_path / ".git").mkdir()
-    here, left = tmp_path / PLAN, tmp_path / "trees/x"
-    here.mkdir(parents=True)
+    left = tmp_path / "trees/x"
+    for folder in (tmp_path / PLAN, left / "node_modules"):
+        folder.mkdir(parents=True)
     (tmp_path / "auth.py").touch()
-    relocation = forge().mutable_inputs.relocation
-    assert relocation(here, here, left, {"auth.py": "0"})[3:] == (tmp_path, False), "the plan was here all along"
-    (left / "node_modules").mkdir(parents=True)
-    assert relocation(here, left / PLAN, left, {"auth.py": "0"})[3:] == (tmp_path, True)
-    assert relocation(here, here, left, {"auth.py": "0"})[3:] == (None, False), "that may be a folder of this checkout"
+    found = forge().mutable_inputs.relocation(tmp_path / PLAN, left / PLAN, left, {"auth.py": "0"})
+    assert (found.target, found.sure) == (tmp_path, True)
 
 
 def test_a_target_outside_the_checkout_of_its_plan_stays_whatever_lies_beside_a_clone_of_that(tmp_path):
@@ -1592,36 +1596,60 @@ def test_a_repository_inside_the_first_checkout_stays_where_a_worktree_has_none(
 
 
 def test_a_copy_of_a_target_elsewhere_in_its_checkout_is_not_it(tmp_path):
-    """Its own files were deleted, here or in a clone of the checkout that has them still."""
-    for folder in ("a/.git", "a/apps/api", "b/.git", "b/apps/api", f"a/{PLAN}", f"b/{PLAN}"):
+    """Its own files were deleted in a clone, whose first checkout has them, lacks them too or is gone."""
+    for folder in ("a/.git", "a/apps/api", "b/.git", "b/apps/api", f"a/{PLAN}", f"b/{PLAN}", "b/web", "a/apps/web"):
         (tmp_path / folder).mkdir(parents=True)
-    for folder in ("a/web", "b/web"):
-        (tmp_path / folder).mkdir()
-        (tmp_path / folder / "auth.py").touch()
-    relocation, target = forge().mutable_inputs.relocation, tmp_path / "a/apps/web"
-    for checkout in ("a", "b"):
-        assert relocation(tmp_path / checkout / PLAN, tmp_path / "a" / PLAN, target, {"auth.py": "0"}).target is None
-    target.mkdir()
-    (target / "auth.py").touch()
-    assert relocation(tmp_path / "b" / PLAN, tmp_path / "a" / PLAN, target, {"auth.py": "0"}).target is None
+    target = tmp_path / "a/apps/web"
+    for file in (target / "auth.py", tmp_path / "b/auth.py", tmp_path / "b/web/auth.py"):
+        file.touch()
+
+    def place() -> Path | None:
+        return forge().mutable_inputs.relocation(tmp_path / "b" / PLAN, tmp_path / "a" / PLAN, target, {"auth.py": "0"}).target
+
+    assert place() is None
+    (target / "auth.py").unlink()
+    assert place() is None
+    (tmp_path / "a").rename(tmp_path / "gone")
+    assert place() is None
 
 
-def test_files_of_the_same_names_at_another_end_of_the_path_make_a_place_unsure(tmp_path):
-    """Once the first checkout is gone: a plan that left its package for the root has the place of one always there."""
+def test_the_checkout_around_the_one_that_holds_a_plan_never_answers_for_it(tmp_path):
+    inner, home = tmp_path / "trees/w", tmp_path / "first/p/q/r/01"
+    for folder in (tmp_path / ".git", inner / ".git", inner / "plans/01", home, tmp_path / "first/.git"):
+        folder.mkdir(parents=True)
+    (tmp_path / "auth.py").touch()
+    found = forge().mutable_inputs.relocation(inner / "plans/01", home, tmp_path / "first", {"auth.py": "0"})
+    assert (found.target, found.sure) == (inner, False)
+
+
+def test_a_folder_named_as_the_worktree_that_was_removed_is_not_it(tmp_path):
+    """Though it has files of the same names, as each package of a monorepo has."""
+    for folder in (".git", PLAN, "trees", "api"):
+        (tmp_path / folder).mkdir(parents=True)
+    for file in ("package.json", "api/package.json"):
+        (tmp_path / file).touch()
+    gone = tmp_path / "trees/api"
+    found = forge().mutable_inputs.relocation(tmp_path / PLAN, gone / PLAN, gone, {"package.json": "0"})
+    assert (found.target, found.sure) == (tmp_path, True)
+
+
+def test_files_of_the_same_names_at_a_longer_end_of_the_path_make_a_place_unsure(tmp_path):
+    """Once the first checkout is gone: a plan that left its package for the root has the place of one always there. The
+    root may well have files of the same names as a package whose plan stayed in it."""
     (tmp_path / ".git").mkdir()
     web, gone = tmp_path / "apps/web", tmp_path / "gone/apps/web"
     for folder in (web, tmp_path / "plans/01", tmp_path / "docs/old/01"):
         folder.mkdir(parents=True)
-    inputs = forge().mutable_inputs
     code = {"auth.py": "0", "package.json": "0"}
-    for file, found in (("package.json", (None, False)), ("auth.py", (tmp_path, True)),
-                        ("apps/web/auth.py", (tmp_path, True)), ("apps/web/package.json", (tmp_path, False))):
+
+    def place(here: str) -> tuple[Path | None, bool]:
+        return forge().mutable_inputs.relocation(tmp_path / here, gone / "plans/01", gone, code)[3:]
+
+    for file, sure in ("package.json", False), ("auth.py", True), ("apps/web/auth.py", True), ("apps/web/package.json", False):
         (tmp_path / file).touch()
-        assert inputs.relocation(tmp_path / "plans/01", gone / "plans/01", gone, code)[3:] == found, file
-    assert inputs.relocation(tmp_path / "docs/old/01", gone / "plans/01", gone, code)[3:] == (web, False), "the longest"
-    (web / "auth.py").write_text("def sign_in(): ...\n")
-    code = inputs.code_observations(web, code)
-    assert inputs.relocation(tmp_path / "plans/01", gone / "plans/01", gone, code)[3:] == (web, False), "unchanged"
+        assert place("plans/01") == (tmp_path, sure), file
+    assert place("apps/web/plans/01") == (web, True)
+    assert place("docs/old/01") == (web, False), "the longest end, once the plan has another place"
 
 
 def moved_record(target: str, home: str, code: dict) -> dict:

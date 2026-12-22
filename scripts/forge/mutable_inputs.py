@@ -111,7 +111,7 @@ def relocation(here: Path, home: Path, target: Path, code: dict) -> Moved:
     It is sure where the target is:
     - Outside the Git checkout that held the plan, and in the same checkout: where it was.
     - In another checkout: at its path from the root. Once the first is gone, or on a branch with neither the plan nor
-      those files, the plan's own path tells the root, unless another end of the target's path holds them all there.
+      those files, the plan's own path tells the root, unless a longer end of the target's path holds them all there.
 
     But once the plan has another place, only if they all are there and none of the same names is at the target's old
     distance from it, as both may have moved. Else, and in a copy outside Git, a folder of this checkout that holds them
@@ -123,52 +123,48 @@ def relocation(here: Path, home: Path, target: Path, code: dict) -> Moved:
     def holds(folder: Path, some=all) -> bool:
         return some(os.path.lexists(folder / name) for name in kept)
 
-    def unchanged(folder: Path) -> bool:
-        with suppress(OSError, ValueError):
-            return code_observations(folder, code) == code
-        return False
-
     found = any(os.path.lexists(target / name) for name in code)
     first, own = (_checkout(home), _checkout(target)) if found or os.path.isdir(home) else (None, None)
     checkout, inside = _checkout(here), home.is_relative_to(target)
-    root = first if checkout else None
+    root, ends, longest = first if checkout else None, {}, None
     if checkout and not first:
         place = len(here.relative_to(checkout).parts)
         root = _above(home, place) if _alike(reversed(home.parts), reversed(here.parts)) >= place else None
         if root and inside and not target.is_relative_to(root):  # The plan has another place now.
             root = None
+        # Each end of its path, from the longest, below what may have been the first checkout: a folder that is gone, or
+        # the root of one.
+        ends = {end: above for above in reversed((target, *target.parents))
+                if (not os.path.isdir(above) or os.path.lexists(above / ".git"))
+                and holds(end := checkout / target.relative_to(above), any)}
+        longest = next(filter(holds, ends), None)
     # One whose own repository outlived the plan's was never in that.
     outside = not target.is_relative_to(first) if first else own is not None
     came = checkout / target.relative_to(root) if root and not outside and target.is_relative_to(root) else None
-    if came and not (found if came == target else os.path.isdir(came)):
+    if came and not os.path.isdir(came):
         came = None
     left = own == first if first else inside and not here.is_relative_to(target)
     now = came or (target if found and not left else None)
 
-    # Where it is if it kept its distance from the plan, then at each end of its path below what may have been the first
-    # checkout: a folder that is gone, or the root of one.
+    # Where it is if it kept its distance from the plan.
     shared = Path(*home.parts[:_alike(home.parts, target.parts)])
     along = Path(os.path.normpath(here / os.path.relpath(shared, home)))
     beside = along / target.relative_to(shared)
     near = [beside] if beside != now and _checkout(beside) == checkout else []
-    ends = {checkout / target.relative_to(above): above for above in reversed((target, *target.parents))
-            if not os.path.isdir(above) or os.path.lexists(above / ".git")} if checkout else {}
-    others = [end for end in ends if end != now and _checkout(end) == checkout]
     if checkout:
-        rival = any(holds(folder, any) for folder in near) or not first and any(holds(end) for end in others if kept)
+        rival = any(holds(folder, any) for folder in near) or longest not in (None, now)
     else:  # A folder beside the plan came along with it. One around it is there anyway.
         rival = any(holds(folder) or not here.is_relative_to(folder) and os.path.isdir(folder) for folder in near if kept)
     settled = outside or beside == now and (first or now == target)
     held = (root, checkout) if root else (here, here)
     if now and (settled or holds(now) and not rival):
         return Moved(home, *held, now)
-    guesses = [folder for folder in (*near, came, *others) if folder and kept and holds(folder)]
-    guess = next(filter(unchanged, guesses), next(iter(guesses), None))
-    if guess in near:
-        held = shared, along
-    elif guess and not root:
-        held = ends[guess], checkout
-    return Moved(home, *held, guess, False)
+    if kept and near and holds(beside):
+        return Moved(home, shared, along, beside, False)
+    if root or not ends:
+        return Moved(home, *held, came, False)
+    end, above = next(iter(ends.items()))
+    return Moved(home, above, checkout, end, False)
 
 
 def _saved_path(path: str) -> Path:
@@ -178,8 +174,8 @@ def _saved_path(path: str) -> Path:
 
 
 def recorded_move(planning_dir: Path, record: dict) -> Moved | None:
-    """How a plan moved since a completion record was made, from the folder that setup saved or, without a setup, the one
-    the record's evidence names; None if it did not, unless its target is gone and seems to be in its checkout now."""
+    """How a plan moved since a completion record was made, if it did, from the folder that setup saved or, without a
+    setup, the one the record's evidence names."""
     from .state import load_implementation_config
 
     snapshot, result = record.get("input_snapshot"), record.get("verification_result")
@@ -189,10 +185,9 @@ def recorded_move(planning_dir: Path, record: dict) -> Moved | None:
     homes = (saved.get("planning_dir") for saved in (load_implementation_config(planning_dir), receipt, result)
              if isinstance(saved, dict))
     home, here = next((_saved_path(home) for home in homes if isinstance(home, str)), None), storage.real_path(planning_dir)
-    if home is None:
+    if home in (None, here):
         return None
-    moved = relocation(here, home, _saved_path(snapshot["target_dir"]), code if isinstance(code, dict) else {})
-    return moved if home != here or moved.target and not moved.sure else None
+    return relocation(here, home, _saved_path(snapshot["target_dir"]), code if isinstance(code, dict) else {})
 
 
 def recorded_target(planning_dir: Path, record: dict) -> tuple[Path | None, bool]:
