@@ -15,7 +15,7 @@ import shlex
 import subprocess
 from typing import Any
 
-from . import markdown, mutable_inputs, output, policy, sections, storage, verification
+from . import artifacts, markdown, mutable_inputs, output, policy, sections, storage, verification
 from .command_args import command
 
 PLAN = "plan.md"
@@ -208,8 +208,8 @@ def observe_tree(planning_dir: Path, target: Path, skip: tuple[Path, ...] = ()) 
         return {}
     paths = mutable_inputs.source_paths(target)
     own = [*(planning_dir / name for name in BOOKKEEPING), *skip]
-    observed = [path.relative_to(target).as_posix() for path in paths
-                if not any(path == item or path.is_relative_to(item) for item in own)]
+    observed = [name for path in paths if not any(path == item or path.is_relative_to(item) for item in own)
+                and not artifacts.is_project_brief(name := path.relative_to(target).as_posix())]
     return {name: mutable_inputs.digest(identity)
             for name, identity in mutable_inputs.source_identities(target, paths, observed).items()}
 

@@ -10,6 +10,7 @@ import os
 
 from . import architecture as _architecture
 from . import artifacts as _artifacts
+from . import brief as _brief
 from . import gates as _gates
 from . import markdown as _markdown
 from . import models as _models
@@ -490,7 +491,13 @@ def postflight(args: argparse.Namespace) -> int:
     if args.phase == "project":
         if not args.planning_dir:
             return _output.print_json({"success": False, "error": "--planning-dir is required for project postflight"}, 1)
-        payload = project_postflight_report(_storage.resolve_path(args.planning_dir), args)
+        planning_dir = _storage.resolve_path(args.planning_dir)
+        payload = project_postflight_report(planning_dir, args)
+        if payload["gates"] and all(gate["success"] for gate in payload["gates"]):  # Whatever the mode lets pass.
+            try:
+                _brief.keep(planning_dir, _projects.read_manifest(planning_dir, []))
+            except (OSError, ValueError) as exc:  # Such as a unit's record it cannot read.
+                return _output.print_json({"success": False, **_output.error_fields(exc)}, 1)
     elif args.phase == "plan":
         if not args.planning_dir:
             return _output.print_json({"success": False, "error": "--planning-dir is required for plan postflight"}, 1)

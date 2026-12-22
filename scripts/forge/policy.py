@@ -705,6 +705,14 @@ COMMAND_CATALOG = [
         "verbose_only": True,
     },
     {
+        "name": "project-settle",
+        "phase": "project",
+        "summary": "Settle a change in the brief",
+        "aliases": [],
+        "examples": ["python3 scripts/zagrosi_skills.py project-settle --planning-dir planning --change 7f3a91c2 --respecified"],
+        "verbose_only": True,
+    },
+    {
         "name": "commands",
         "phase": "utility",
         "summary": "List commands",

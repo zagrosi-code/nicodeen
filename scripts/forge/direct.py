@@ -16,7 +16,7 @@ import shlex
 import subprocess
 from typing import Any
 
-from . import diffs, integrity, markdown, mutable_inputs, output, sections, state_first, storage, verification
+from . import artifacts, diffs, integrity, markdown, mutable_inputs, output, sections, state_first, storage, verification
 from .command_args import command
 
 MODE = "direct"
@@ -100,16 +100,18 @@ def _git(target: Path, *args: str, env: dict[str, str] | None = None, codes: tup
 
 
 def _own_files(planning_dir: Path, target: Path) -> list[str]:
-    """Pathspecs that keep this record's bookkeeping, and the lock held while it runs, out of Git's reads and diffs.
+    """Pathspecs that keep this record's bookkeeping, the lock held while it runs and any project's saved brief out of
+    Git's reads and diffs.
 
     Git never reads an ignored path but refuses one even as an exclusion, so only the others are named.
     """
+    briefs = f":(exclude,glob)**/{artifacts.PROJECT_BRIEF_FILE}"
     if not planning_dir.is_relative_to(target):
-        return []
+        return [briefs]
     paths = [(planning_dir / name).relative_to(target).as_posix() for name in state_first.BOOKKEEPING]
     ignored = _git(target, "check-ignore", "--stdin", "-z", codes=(0, 1),
                    stdin="".join(f"{path}\0" for path in paths)).split("\0")
-    return [f":(exclude){path}" for path in paths if path not in ignored]
+    return [briefs, *(f":(exclude){path}" for path in paths if path not in ignored)]
 
 
 def tree(planning_dir: Path, target: Path) -> str:

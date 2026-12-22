@@ -62,9 +62,8 @@ stores, service boundaries or protocols, into [architecture rules](references/ar
 one `{target_dir}/.nicodeen/rules/` file per decision holding path-scoped `MUST`
 or `SHOULD` rules, and one `project-architecture.md` row linking the brief
 lines that settle it to those rule ids, or saying why no rule can enforce it.
-Never edit an existing ADR or rule file. Each later unit's plan review and
-Finish then give its `MUST` rules a verdict, and a conflict waits for the
-user's ruling.
+Never edit an existing ADR or rule file. Every later unit is checked against
+them, and a `MUST` conflict waits for the user's ruling.
 
 Run one bundled postflight:
 
@@ -80,8 +79,11 @@ dependency order, preserving their depth, preferences and permissions. Ask only
 for a new material decision.
 
 Resume with `status --path "{planning_dir}"` and follow the `next_action` each
-call returns, which takes failing and stale evidence first. `project-reverify`
-first lists a unit's recorded checks: approve only test commands the unit's plan
-or journeys name, asking the user about any other, by running its `next_command`
-with a host timeout above `--timeout` times its checks, or in the background.
-Debug a failing rerun in that unit's folder.
+call returns, which takes failing and stale evidence first. Before both comes a
+[changed requirement](../../docs/project-ledger.md): update its unit's spec, settle it
+with `next_command`, then revise the plan and build what that changes. Skip the
+rework only if the user rules that the meaning is the same: give `--same-meaning`
+their words. `project-reverify` first lists a unit's recorded checks: approve only
+test commands the unit's plan or journeys name, asking the user about any other, by
+running its `next_command` with a host timeout above `--timeout` times its checks,
+or in the background. Debug a failing rerun in that unit's folder.
