@@ -1252,21 +1252,21 @@
     return { findings, tried, dead, left: [...ways.values()].filter(one => !given.includes(one) && !tried.includes(one)) };
   }
 
-  /** Bring a button into sight, with the pointer's place on it and the focus already there, so that nothing but its own work can change the picture; then hold the page, for a press that is genuine. */
+  /** Guard the page before scrolling or focusing. Let the pointer and focus settle before measuring the click itself. */
   async function aim() {
     const el = all.find(el => way(el) === given);
     if (!el || !seen(el)) return null;
-    el.scrollIntoView({ block: "center", behavior: "instant" });
-    el.focus({ preventScroll: true });
-    await new Promise(done => setTimeout(done, 150));
-    const heard = (globalThis[Symbol.for("nicodeen.heard")] = { times: 0 }),
-      r = el.getBoundingClientRect();
+    const heard = (globalThis[Symbol.for("nicodeen.heard")] = { times: 0 });
     hold(
       () => {
         heard.times++;
       },
       () => el,
     );
+    el.scrollIntoView({ block: "center", behavior: "instant" });
+    el.focus({ preventScroll: true });
+    await new Promise(done => setTimeout(done, 150));
+    const r = el.getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   }
   /** How often the page has tried something since. */

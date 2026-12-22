@@ -16,7 +16,7 @@ from . import design_plan
 from . import design_look as _look
 from . import design_words as _said
 
-PROBE, PROBE_SHA256 = "design_probe.js", "3e5eac5e23242b9cdbef04a30fdb1ca8ccf349c30ad50e069d43fa5466b45c56"
+PROBE, PROBE_SHA256 = "design_probe.js", "42064f9c1a3b5ba9edae76b7a7a3e30e2cf74494735069bdf3ce28c91249c869"
 LOW = (_look.View(844, 390, True), _look.View(1280, 640, False))  # A phone on its side, or a laptop at 200%, and a small laptop: the bar meets the headline here, and a scene its own words.
 SWEEP = (*range(320, 1921, 64), 2560)  # Widths between the usual three are where generated pages break, and then a large screen.
 LAPTOP = _look.VIEWS[-1].width
@@ -380,13 +380,13 @@ def _words(blocks: list[dict[str, Any]], sources: str | None, width: int, found:
 def _harmless(page: _browser.Page, how: dict[str, Any]) -> None:
     """From here on nothing the page asks for changes anything on a server. A service worker would ask in its own name, so it is left out."""
     page.call("Network.setBypassServiceWorker", {"bypass": True})
+    page.call("Page.setInterceptFileChooserDialog", {"enabled": True})
     page.answer({**how.get("network", {}), "*": "read"})
 
 
 def _press(page: _browser.Page, script: str, how: dict[str, Any], tried: list[str]) -> dict[str, Any]:
     """Press the buttons that have not been `tried`. Nothing they would write reaches the server: a page may well be served by somebody's own."""
     _harmless(page, how)
-    page.call("Page.setInterceptFileChooserDialog", {"enabled": True})
     return page.evaluate(script, "press", tried, seconds=400)
 
 

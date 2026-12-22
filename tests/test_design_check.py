@@ -275,7 +275,9 @@ def test_nothing_a_button_starts_is_written_by_a_worker_a_socket_or_a_form(brows
     acts = "".join(f"{name}: () => {{ {what} }}, " for name, what in does.items())
     pages["/"] = f"""<!doctype html><html lang=en><title>t</title><meta name=viewport content="width=device-width"><form id=far method=post action=/form target=_blank></form>{buttons}
       <script>const own = new Worker('/worker.js'), tell = own.postMessage.bind(own), both = new SharedWorker('/shared.js'), sent = [], line = new WebSocket('ws://' + location.host); WebSocket.prototype.close.call(line); navigator.serviceWorker.register('/sw.js');
-      const acts = {{ {acts} }}; for (const [name, act] of Object.entries(acts)) document.getElementById(name).onclick = event => {{ if (event.isTrusted || !{str(genuine).lower()}) act(); }};</script>"""
+      const acts = {{ {acts} }};
+      document.getElementById("shared").onfocus = acts.shared; // A real click focuses the button before pressing it.
+      for (const [name, act] of Object.entries(acts)) document.getElementById(name).onclick = event => {{ if (event.isTrusted || !{str(genuine).lower()}) act(); }};</script>"""
     with FORGE.design_look.shown(browser, root, LAPTOP, {}) as page:  # Left alone they do write, or this would prove nothing.
         page.evaluate("async () => { await navigator.serviceWorker.ready; for (const name of ['worker', 'shared', 'form', 'message', 'new']) acts[name](); }")
         assert until(browser, lambda: len(asked) >= 5), asked

@@ -436,7 +436,8 @@ class Page:
         ended = ("Network.loadingFinished", "Network.loadingFailed")
         while time.monotonic() < deadline:
             open_requests = {item["requestId"] for item in self.events("Network.requestWillBeSent")
-                             if item.get("loaderId") and item.get("type") not in ("EventSource", "WebSocket", "Ping", "Media")
+                             if item.get("type") not in ("EventSource", "WebSocket", "Ping", "Media")
+                             and not (item.get("type") == "Script" and item.get("loaderId") == "")
                              and (item.get("type") != "Document" or item.get("frameId") == self.target)}
             open_requests -= {item["requestId"] for item in self.events(*ended)} | self.browser._held
             # A script may leave an answer half read, and then it never ends: its first words are enough.
