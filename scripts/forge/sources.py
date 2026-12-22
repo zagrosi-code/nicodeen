@@ -31,7 +31,7 @@ TEST_MANIFEST = {
     "test_antigravity_host.py": "f65f1d5e0d195e4a08dfc5d5d8cdc1a5261730bd692bb0c4b543cbff19f2d1c5",
     "test_antigravity_reviewer.py": "b8f838a80ff5673decdf47da605a74d51d376fdab6b3c3162bc70771dd0bc9a9",
     "test_architecture_rules.py": "a51b63e21511d8934377285e7c679d794adddcb397e641a77bf558d6ce0734d1",
-    "test_attestation_records.py": "6d39fdecc3b21417d037008f9e51b20906e1d162ea438e4bae8a3c27b9086800",
+    "test_attestation_records.py": "effd6d208fcbc24a2660404b21a18bd4ac49448f1493616613eeef72b630407f",
     "test_attestations.py": "ae092e1d8d1402ef80f83d5bbca5af3fdda0f54cc780d595e69aaa0b4ad4ffe1",
     "test_automatic_updates.py": "3fb35c8fdcc889789340fbe03c0031d2bcd20746f340a808149891ee3b668b5c",
     "test_benchmark_forge.py": "a4be783c160ac3e9f0ce0fde499736f647c18a2c62bdb8900b4552152555c42c",

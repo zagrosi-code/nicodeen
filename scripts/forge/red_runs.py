@@ -76,12 +76,16 @@ def red_problem(result: Any) -> str | None:
     return None
 
 
+def saved_path(saved: Any, field: str) -> str | None:
+    """A path a record keeps, without letter case, since macOS keeps the one a command was given."""
+    path = saved.get(field) if isinstance(saved, dict) else None
+    return path.casefold() if isinstance(path, str) else None
+
+
 def plan_folder(result: dict) -> str | None:
-    """The planning folder a receipt was captured in, the only one it counts in: a run copied from a teammate's shows
-    nothing about this checkout. It comes without letter case, since macOS keeps the one a command was given."""
-    snapshot = result.get("snapshot")
-    folder = snapshot.get("planning_dir") if isinstance(snapshot, dict) else None
-    return folder.casefold() if isinstance(folder, str) else None
+    """The planning folder a result was captured or typed in, the only one a failing run counts in: one copied from a
+    teammate's shows nothing about this checkout."""
+    return saved_path(result.get("snapshot"), "planning_dir") or saved_path(result, "planning_dir")
 
 
 def _captured_here(planning_dir: Path, result: dict) -> bool:

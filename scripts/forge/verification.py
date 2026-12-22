@@ -171,7 +171,8 @@ def section_result(args, planning_dir: Path, target_dir: Path) -> dict:
         return receipt
     return {"version": 1, "source": getattr(args, "verification_source", None),
             "outcome": getattr(args, "verification_outcome", None),
-            "evidence": markdown.normalize_repeated(args.verification)}
+            "evidence": markdown.normalize_repeated(args.verification),
+            "planning_dir": str(storage.real_path(planning_dir))}  # Ties it to its failing runs once the plan moves.
 
 
 def declared_command(declared: str) -> tuple[list[str], list[str]]:
