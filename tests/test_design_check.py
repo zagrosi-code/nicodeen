@@ -354,6 +354,20 @@ def test_a_dialog_is_left_by_neither_end_and_each_of_its_controls_is_looked_at(b
     assert {(row["rule"], row["at"]) for row in found.rows()} == faults
 
 
+def test_a_dialog_walk_starts_at_the_first_tabbable_control(browser, tmp_path):
+    path = tmp_path / "page.html"
+    path.write_text("""<!doctype html><title>Till</title>
+      <div role=dialog aria-modal=true id=till><input type=hidden><button disabled>Wait</button>
+        <button id=one style="outline:none">Connect</button><button id=two>Cancel</button></div>
+      <button id=behind>Behind</button><script>one.focus();
+      till.onkeydown = e => { if (e.key === 'Tab' && e.shiftKey && document.activeElement === one) { e.preventDefault(); two.focus(); } }
+      </script>""", encoding="utf-8")
+    found = FORGE.design_check.Findings()
+    with FORGE.design_look.shown(browser, path.as_uri(), LAPTOP, {}) as page:
+        FORGE.design_check._keyboard(page, FORGE.design_check.probe(), LAPTOP.width, found)
+    assert {(row["rule"], row["at"]) for row in found.rows()} == {("no-focus", "#one"), ("focus-escapes", "#behind")}
+
+
 def test_motion_faults(browser, tmp_path):
     path = tmp_path / "page.html"
     path.write_text("""<!doctype html><html lang=en><title>t</title><style>@keyframes spin{to{rotate:1turn}}#dot{width:20px;height:20px;background:red;animation:spin 1s infinite}
@@ -626,6 +640,12 @@ def test_each_error_of_a_page_is_told_and_what_a_state_provokes_is_not(browser, 
 
     own = ["Uncaught: ReferenceError: one is not defined", "Uncaught: ReferenceError: two is not defined"]
     assert study({"network": {"*/api/orders?page[size]=20": 500}}) == own
+    mixed = tmp_path / "mixed.html"
+    mixed.write_text(path.read_text(encoding="utf-8").replace("<script>fetch(", "<script>console.error('chart clipped beyond 500 px'); fetch("), encoding="utf-8")
+    assert study({"network": {"*/api/orders?page[size]=20": 500}}, mixed.as_uri()) == ["Console: chart clipped beyond 500 px", *own]
+    unrelated = tmp_path / "unrelated.html"
+    unrelated.write_text(SOUND + "<script>console.error('render failed')</script>", encoding="utf-8")
+    assert study({"network": {"*/api/orders": 500}}, unrelated.as_uri()) == ["Console: render failed"]
     (tmp_path / "far.html").write_text(SOUND.replace("</main>", "</main><script>addEventListener('offline', () => fetch('/x').catch(error => console.error('orders', error)))</script>"), encoding="utf-8")
     with FORGE.design._site(tmp_path) as root:
         assert study({"offline": True}, f"{root}/far.html") == []
@@ -706,20 +726,41 @@ def test_the_local_server_hands_out_the_site_and_nothing_else(tmp_path):
                 urlopen(address + path)
 
 
-def test_the_local_server_gives_parts_of_a_film_and_answers_only_by_its_own_name(tmp_path, capfd):
+def test_the_local_server_gives_parts_of_a_film_and_answers_only_by_its_own_name(tmp_path, capfd, monkeypatch):
+    reads = []
+    ordinary = Path.open
+
+    def track(path, *args, **kwargs):
+        stream = ordinary(path, *args, **kwargs)
+        if path.name == "film.mp4" and stream.mode == "rb":
+            read = stream.read
+
+            def measured(size=-1):
+                reads.append(size)
+                return read(size)
+
+            stream.read = measured
+        return stream
+
+    monkeypatch.setattr(Path, "open", track)
     (tmp_path / "film.mp4").write_bytes(bytes(range(256)) * 8000)
     with FORGE.design._site(tmp_path) as root:
         port = int(root.rpartition(":")[2])
 
-        def ask(extra="", host=None, most=None):
+        def ask(extra="", host=None, most=None, method="GET"):
             with socket.create_connection(("127.0.0.1", port)) as line:
-                line.sendall(f"GET /film.mp4 HTTP/1.1\r\nHost: {host or f'127.0.0.1:{port}'}\r\n{extra}\r\n".encode())
+                line.sendall(f"{method} /film.mp4 HTTP/1.1\r\nHost: {host or f'127.0.0.1:{port}'}\r\n{extra}\r\n".encode())
                 got = b""
                 while (most is None or len(got) < most) and (chunk := line.recv(1 << 16)):
                     got += chunk
             head, _, body = got.partition(b"\r\n\r\n")
             return head.split(b"\r\n")[0].split()[1].decode(), head.decode(), body
 
+        status, _, body = ask("Range: bytes=0-\r\n", method="HEAD")
+        assert status == "206" and not body and not reads
+        assert len(ask("Range: bytes=0-\r\n")[2]) == 2048000
+        assert reads and all(0 < size <= 128 * 1024 for size in reads)
+        assert ask("Range: bytes=20-10\r\n")[0] == "200"
         status, head, body = ask("Range: bytes=10-19\r\n")
         assert status == "206" and "Content-Range: bytes 10-19/2048000" in head and body == bytes(range(10, 20))
         assert len(ask("Range: bytes=2047990-\r\n")[2]) == 10 and ask("Range: bytes=9999999-\r\n")[0] == "200" and len(ask()[2]) == 2048000
@@ -967,13 +1008,17 @@ def test_a_reader_stops_more_often_where_a_scene_plays():
 
 
 def test_a_look_shows_the_page_loading_and_every_stop(browser, tmp_path):
+    saved = tmp_path / "shots" / "first-2026.png"
+    saved.parent.mkdir()
+    saved.write_bytes(b"existing image")
     (tmp_path / "page.html").write_text(TALE, encoding="utf-8")
     done = run_raw("design", "look", str(tmp_path / "page.html"), "--width", "390", "--out", str(tmp_path / "shots"), timeout=180)
     result = json.loads(done.stdout)
     named = [Path(name).name for item in result["pictures"] for name in item["files"]]
     assert result["success"] and [Path(item["files"][0]).name for item in result["pictures"]] == ["film-1.png", "first.png", "squint.png", "odd.png", "390-1.png"]
     assert any("scenes that hold still play for 3 screens of the scroll, too few to tell a story" in note and "never covers more than" in note for note in result["notes"]), result["notes"]
-    assert {path.name for path in (tmp_path / "shots").iterdir()} == set(named)
+    assert saved.read_bytes() == b"existing image"
+    assert {path.name for path in (tmp_path / "shots").iterdir()} == {*named, saved.name}
 
 
 def test_a_look_goes_to_any_place_between_the_stops(browser, tmp_path):
@@ -1056,6 +1101,15 @@ def test_a_shoot_takes_first_what_others_are_made_from(tmp_path):
                            ({"a": {"shows": "x"}, "b": {"within": "a", "shows": "x"}}, "within` one other picture, at its left"), ({"a": {"shows": "x"}, "b": {"within": {"a": [.9, .1, .2]}, "shows": "x"}}, "“b” lies in “a”")):
         with pytest.raises(ValueError, match=says):
             FORGE.design_pictures.load(shoot_list(tmp_path, **pictures))
+
+
+def test_a_finished_join_needs_no_frame_from_a_previous_run(browser, tmp_path):
+    path = shoot_list(tmp_path, left={"shows": "Day"}, right={"shows": "Night"}, dusk={"shows": "Dusk", "joins": ["left", "right"]})
+    for name, colour in (("left", "#fff"), ("right", "#000"), ("dusk", "linear-gradient(90deg,#fff,#000)")):
+        (tmp_path / f"{name}.png").write_bytes(painted(browser, f'<div style="height:200px;background:{colour}"></div>'))
+    done = run_raw("design", "pictures", str(path), "--out", str(tmp_path), timeout=60)
+    assert done.returncode == 0 and json.loads(done.stdout)["taken"] == ["left", "right", "dusk"], done.stdout
+    assert dots(browser, (tmp_path / "frame-dusk.png").read_bytes(), [300, 500], [1200, 500]) == [[255] * 3, [0] * 3]
 
 
 def test_an_edit_that_moved_is_laid_back_over_its_original(browser, tmp_path):
@@ -1247,6 +1301,16 @@ def test_a_picture_is_graded_scaled_and_set_on_the_page_s_own_colour(browser, tm
         assert done.returncode == 2 and says in json.loads(done.stdout)["error"], done.stdout
     done = run_raw("design", "prepare", str(source), "--tone", "brightness(.5)", "--kind", "png", "--out", str(tmp_path / "dark"), timeout=60)
     assert abs(dots(browser, (tmp_path / "dark/cup.png").read_bytes(), [299, 9])[0][0] - 127) < 3
+
+
+@pytest.mark.parametrize("backdrop, ink", [(255, 0), (0, 255)])
+def test_a_pure_white_or_black_backdrop_takes_the_page_colour(browser, tmp_path, backdrop, ink):
+    source = tmp_path / "cup.png"
+    source.write_bytes(painted(browser, f'<div style="height:200px;background:rgb({backdrop} {backdrop} {backdrop})">'
+                                     f'<div style="position:absolute;inset:50px;background:rgb({ink} {ink} {ink})"></div></div>'))
+    done = run_raw("design", "prepare", str(source), "--ground", "#e9eceb", "--kind", "png", "--out", str(tmp_path / "web"), timeout=60)
+    assert done.returncode == 0, done.stdout
+    assert dots(browser, (tmp_path / "web/cup.png").read_bytes(), [10, 10], [150, 100]) == [[233, 236, 235], [ink] * 3]
 
 
 def test_a_white_thing_stays_white_when_its_red_ground_changes(browser, tmp_path):

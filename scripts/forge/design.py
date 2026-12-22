@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import base64
-import io
 from contextlib import ExitStack, contextmanager, suppress
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -10,7 +9,7 @@ from pathlib import Path
 import re
 import sys
 import threading
-from typing import Any, Iterator
+from typing import Any, BinaryIO, Iterator
 from urllib.parse import quote, urlsplit
 
 from . import browser as _browser
@@ -29,6 +28,7 @@ class _Files(SimpleHTTPRequestHandler):
                       ".woff2": "font/woff2", ".webp": "image/webp", ".avif": "image/avif"}
 
     def send_head(self):
+        self._range: tuple[int, int] | None = None
         if urlsplit(f"//{self.headers.get('Host', '')}").hostname not in (None, "127.0.0.1", "localhost"):  # Another site could call this port by a name of its own, and read the folder.
             self.send_error(404)
             return None
@@ -50,14 +50,25 @@ class _Files(SimpleHTTPRequestHandler):
         if not part or not asked.is_file() or int(part[1]) >= (size := asked.stat().st_size):
             return super().send_head()
         start, end = int(part[1]), min(int(part[2] or size - 1), size - 1)
+        if end < start:
+            return super().send_head()
+        self._range = start, end - start + 1
         self.send_response(206)
         self.send_header("Content-Type", self.guess_type(str(asked)))
         self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         self.send_header("Content-Length", str(end - start + 1))
         self.end_headers()
-        with asked.open("rb") as file:
-            file.seek(start)
-            return io.BytesIO(file.read(end - start + 1))
+        return asked.open("rb")
+
+    def copyfile(self, source: BinaryIO, outputfile: BinaryIO) -> None:
+        """Only GET needs the body. An open-ended range can be the whole film."""
+        if self._range is None:
+            return super().copyfile(source, outputfile)
+        start, remaining = self._range
+        source.seek(start)
+        while remaining and (chunk := source.read(min(remaining, 64 * 1024))):
+            outputfile.write(chunk)
+            remaining -= len(chunk)
 
     def end_headers(self) -> None:
         self.send_header("Cache-Control", "no-store")
@@ -349,12 +360,16 @@ def pictures(args) -> int:
                 later = [shot.name for shot in wanted if shot not in now]
                 return _print({"success": True, "order": pictures.order(look, now, args.mend, folder), "later": later}, 0, lambda data: [
                     *data["order"].splitlines(), f"Then run this again{' for ' + ', '.join(later) if later else ' without --print, for the sheet of all pictures and the measure of their joins'}."])
-            try:
-                # Pictures that came by another way than this command are laid over what they were made from too.
-                done = pictures.make(browser, folder, look, wanted, args.model, args.mend) if wanted else {
-                    "missing": [], "said": "", "seconds": 0, "notes": pictures.level(browser, folder, [shot for shot in rows if {shot.name, *pictures.needs(shot)} <= there])}
-            except FileNotFoundError as exc:
-                return output.print_json({"success": False, "error_code": "image-tool-unavailable", "error": str(exc)}, 126)
+            if wanted:
+                try:
+                    done = pictures.make(browser, folder, look, wanted, args.model, args.mend)
+                except FileNotFoundError as exc:
+                    return output.print_json({"success": False, "error_code": "image-tool-unavailable", "error": str(exc)}, 126)
+            else:
+                # Pictures made elsewhere may have no frame to measure a join against. Rebuild it from the two originals.
+                finished = [shot for shot in rows if {shot.name, *pictures.needs(shot)} <= there]
+                pictures.frame(browser, folder, [shot for shot in finished if shot.joins and not pictures.size(folder / f"frame-{shot.name}.png")])
+                done = {"missing": [], "said": "", "seconds": 0, "notes": pictures.level(browser, folder, finished)}
             taken = [(shot.name, size) for shot in rows if (size := pictures.size(folder / f"{shot.name}.png"))]
             if taken:
                 _save(folder / "sheet.png", design_look.sheet(browser, [

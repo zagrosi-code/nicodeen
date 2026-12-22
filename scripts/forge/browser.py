@@ -225,6 +225,7 @@ class Browser:
         self._next = 0
         self.events: list[dict[str, Any]] = []
         self._answers: dict[str, dict[str, Any]] = {}
+        self._refused: dict[str, dict[str, int]] = {}  # Mock errors actually served, by page and address.
         self._held: set[str] = set()  # Requests a state leaves without an answer.
         self._socket: _Socket | None = None
         flags = [*FLAGS, f"--user-data-dir={self._profile.name}"]
@@ -292,6 +293,8 @@ class Browser:
             self._held.add(request.get("networkId", ""))
         else:
             status, body = (answer, {}) if isinstance(answer, int) else (200, answer["json"])
+            if status >= 400:
+                self._refused.setdefault(session, {})[request["request"]["url"]] = status
             asks = {name.lower(): value for name, value in request["request"].get("headers", {}).items()}
             self._send("Fetch.fulfillRequest", {
                 "requestId": request["requestId"], "responseCode": status, "body": base64.b64encode(json.dumps(body).encode()).decode(),
@@ -372,6 +375,8 @@ class Page:
 
     def close(self) -> None:
         self.browser.call("Target.disposeBrowserContext", {"browserContextId": self._context})
+        self.browser._answers.pop(self.session, None)
+        self.browser._refused.pop(self.session, None)
         self.browser.events = [event for event in self.browser.events if event.get("sessionId") != self.session]
 
     def answer(self, answers: dict[str, Any]) -> None:
@@ -402,6 +407,7 @@ class Page:
     def open(self, url: str, seconds: float = 30) -> None:
         """Load a page and wait for its load event, its fonts and a pause in its requests, up to `seconds`."""
         self.browser.events = [event for event in self.browser.events if event.get("sessionId") != self.session]
+        self.browser._refused.pop(self.session, None)
         deadline = time.monotonic() + seconds
         if error := self.call("Page.navigate", {"url": url}, seconds).get("errorText"):
             raise Unreachable(f"Cannot open {url}: {error}. Is its server running?")
@@ -509,17 +515,23 @@ class Page:
 
     def problems(self) -> list[str]:
         """What a developer console would show since the page opened: exceptions, errors and requests that failed unasked."""
-        found, refused = [], [pattern for pattern, answer in self.browser._answers.get(self.session, {}).items() if isinstance(answer, int)]
+        found = []
+        refused = self.browser._refused.get(self.session, {})
+        statuses = set(refused.values())
         for item in self.events("Runtime.exceptionThrown"):
             details = item["exceptionDetails"]
             found.append("Uncaught: " + str(details.get("exception", {}).get("description") or details["text"]).split("\n")[0])
         for item in self.events("Runtime.consoleAPICalled"):
-            if item["type"] == "error" and not refused:  # Where the server is made to fail, a page may well say so.
-                found.append("Console: " + " ".join(str(arg.get("value", arg.get("description", ""))) for arg in item["args"]))
+            if item["type"] != "error":
+                continue
+            # A page can log the numeric status it received. A number in unrelated prose is not that status.
+            if any(arg["type"] == "number" and arg.get("value") in statuses for arg in item["args"]):
+                continue
+            found.append("Console: " + " ".join(str(arg.get("value", arg.get("description", ""))) for arg in item["args"]))
         for item in self.events("Log.entryAdded"):
             url = item["entry"].get("url", "")
             # The browser itself asks for an icon, and a state that answers with an error means that request to fail.
-            if item["entry"]["level"] == "error" and not url.endswith("/favicon.ico") and not any(_meant(url, pattern) for pattern in refused):
+            if item["entry"]["level"] == "error" and not url.endswith("/favicon.ico") and url not in refused:
                 found.append(item["entry"]["text"] + (f" ({url})" if url and urlsplit(url).scheme != "data" else ""))
         return [text[:300] for text in dict.fromkeys(found)]
 

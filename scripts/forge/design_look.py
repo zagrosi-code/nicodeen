@@ -301,9 +301,7 @@ def look(share: Callable[..., list[Any]], url: str, out: Path, sizes: list[View]
 
     def save_all(name: str, groups: list[list[Picture]], columns: int, side: int, shows: str, *, squint: bool = False) -> None:
         paths = [out / f"{prefix}{name}{f'-{number}' if len(groups) > 1 else ''}.png" for number in range(1, len(groups) + 1)]
-        for old in out.glob(f"{prefix}{name}*.png"):  # Of an earlier look, which may have had more sheets.
-            if re.fullmatch(r"(-\d+)?", old.stem.removeprefix(f"{prefix}{name}")):
-                old.unlink()
+        # Only replace the sheets we actually produce. Other numbered files may belong to the user.
         for path, group in zip(paths, groups):
             named = [item._replace(label=item.label.split(", ")[-1]) for item in group] if columns == 4 else group
             sheets.append(lambda browser, path=path, named=named: path.write_bytes(sheet(browser, named, columns=columns, side=side, squint=squint)))

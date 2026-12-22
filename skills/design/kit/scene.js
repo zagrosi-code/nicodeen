@@ -8,9 +8,17 @@ export const ease = t => t * t * (3 - 2 * t);
 /** How much of a step shows: it fades in after `from` and is gone by `to`. All are shares of the scene: a step from 0 is there when it begins, and one to 1 stays at its end. */
 export const beat = (p, from, to, edge = 0.02) =>
   ease(Math.min(from <= 0 ? 1 : span(p, from, from + edge), to >= 1 ? 1 : 1 - span(p, to - edge, to)));
+const heldByScene = new WeakSet(); // Leave controls that were already inert alone.
 /** Take whatever can hold the keyboard out of its reach while nobody sees it, and give it back afterwards. Words stay for screen readers: only controls go quiet. */
 const reach = (item, away) => {
-  for (const control of item.querySelectorAll('a, button, input, select, textarea, iframe, audio, video')) control.inert = away;
+  for (const control of item.querySelectorAll('a, button, input, select, textarea, iframe, audio, video')) {
+    if (away && !control.inert) {
+      heldByScene.add(control);
+      control.inert = true;
+    } else if (!away && heldByScene.delete(control)) {
+      control.inert = false;
+    }
+  }
   for (const other of [item, ...item.querySelectorAll('[tabindex], [contenteditable], summary, area, svg a')])
     if (away && (other.tabIndex >= 0 || (other.isContentEditable && !other.hasAttribute('tabindex')))) {
       other.dataset.reach = other.getAttribute('tabindex') ?? '';

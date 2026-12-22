@@ -484,12 +484,13 @@ export async function take(
       one.used = performance.now();
       drawn = '';
     };
+    let allocated = false; // A new canvas can already be 300 × 150 without a texture attached to the framebuffer.
     const size = () => {
       const scale = Math.min(devicePixelRatio || 1, quality),
         W = Math.round(box.clientWidth * scale),
         H = Math.round(box.clientHeight * scale);
       if (!W || !H) return false;
-      if (canvas.width === W && canvas.height === H) return true;
+      if (allocated && canvas.width === W && canvas.height === H) return true;
       canvas.width = W;
       canvas.height = H;
       drawn = '';
@@ -498,6 +499,7 @@ export async function take(
       set([...edge, ['MIN_FILTER', 'LINEAR']]);
       gl.bindFramebuffer(gl.FRAMEBUFFER, stage);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, plate, 0);
+      allocated = true;
       return true;
     };
     for (const one of ready.splice(0)) upload(one);

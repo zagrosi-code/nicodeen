@@ -251,9 +251,18 @@ def _read(page: _browser.Page, lab: _browser.Page, script: str, size: _look.View
 # A walk by keyboard begins inside an open dialog, or before the page's first control; says which. It has met nothing yet.
 START = """() => {
   globalThis[Symbol.for("nicodeen.focus")] = new WeakSet(); scrollTo(0, 0); const open = [...document.querySelectorAll("dialog:modal, [aria-modal=true]")].filter(el => el.checkVisibility({opacityProperty: true, visibilityProperty: true})).at(-1);
-  if (open) (open.querySelector("button, a[href], input, select, textarea, [tabindex]") ?? open).focus();
-  else { const had = document.body.getAttribute("tabindex"); document.body.tabIndex = -1; document.body.focus(); had === null ? document.body.removeAttribute("tabindex") : document.body.setAttribute("tabindex", had); document.activeElement?.blur(); }  // From the top, wherever the focus was.
-  return !!open;
+  if (open) {
+    // Hidden fields and disabled buttons can precede the first control a visitor can reach.
+    for (const el of open.querySelectorAll("button, a[href], input, select, textarea, summary, [tabindex], [contenteditable]")) {
+      if (el.tabIndex < 0 && !el.isContentEditable) continue;
+      el.focus();
+      if (document.activeElement === el) return true;
+    }
+    open.focus();
+    return true;
+  }
+  const had = document.body.getAttribute("tabindex"); document.body.tabIndex = -1; document.body.focus(); had === null ? document.body.removeAttribute("tabindex") : document.body.setAttribute("tabindex", had); document.activeElement?.blur();  // From the top, wherever the focus was.
+  return false;
 }"""
 
 

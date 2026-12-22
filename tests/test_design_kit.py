@@ -88,7 +88,7 @@ def test_the_kit_plays_scenes_and_brings_photographs_to_life(browser, tmp_path):
 
 def test_a_hidden_step_keeps_its_words_and_gives_up_the_keyboard(browser, tmp_path):
     (tmp_path / "scene.js").write_bytes((ROOT / "skills/design/kit/scene.js").read_bytes())
-    held = """<a id=a{0} href=#x>A</a><button id=b{0}>B</button><select id=c{0}><option>C</select><textarea id=d{0}></textarea><details><summary id=e{0}>E</summary>More</details><div id=f{0} tabindex=0>A table to scroll</div>
+    held = """<a id=a{0} href=#x>A</a><button id=b{0}>B</button><button inert id=locked{0}>Locked</button><select id=c{0}><option>C</select><textarea id=d{0}></textarea><details><summary id=e{0}>E</summary>More</details><div id=f{0} tabindex=0>A table to scroll</div>
       <div id=g{0} tabindex=-1>G</div><p id=h{0} contenteditable>H</p><video id=i{0} controls></video><svg width=60 height=20><a id=j{0} href=#x><text y=15>J</text></a></svg>"""
     (tmp_path / "index.html").write_text(f"""<!doctype html><html lang=en><title>t</title><section id=one tabindex=0>{held.format(1)}</section><section id=two>{held.format(2)}</section><script type=module>
       import {{ steps }} from './scene.js'; window.at = p => steps([one, two], [0, .5, 1], p, .1); window.ready = 1;</script>""", encoding="utf-8")
@@ -426,18 +426,24 @@ def test_a_place_in_a_picture_lives_and_the_rest_of_it_does_not(browser, tmp_pat
             page.close()
 
 
-def test_a_picture_that_arrives_late_shows_without_motion_too(browser, tmp_path):
+def picture_colour(pixel, channel):
+    """Require the picture's own colour. White page backgrounds and the grey town are bright in every channel."""
+    return pixel[channel] > 120 and all(value < 90 for index, value in enumerate(pixel) if index != channel)
+
+
+@pytest.mark.parametrize("width, height", [(600, 400), (300, 150)])  # The second box is the size a canvas starts at.
+def test_a_picture_that_arrives_late_shows_without_motion_too(browser, tmp_path, width, height):
     (tmp_path / "take.js").write_bytes((ROOT / "skills/design/kit/take.js").read_bytes())
     for name, colour in (("red", "#c02010"), ("blue", "#1020c0")):
         (tmp_path / f"{name}.png").write_bytes(painted(browser, f'<div style="height:200px;background:{colour}"></div>'))
-    (tmp_path / "index.html").write_text("""<!doctype html><html lang=en><title>t</title><style>body{margin:0}#box{position:relative;width:600px;height:400px}</style><div id=box></div><script type=module>import { take } from './take.js';
+    (tmp_path / "index.html").write_text("""<!doctype html><html lang=en><title>t</title><style>body{margin:0}#box{position:relative;width:100vw;height:100vh}</style><div id=box></div><script type=module>import { take } from './take.js';
       window.live = await take(box, { pictures: { red: { src: 'red.png' }, blue: { src: 'blue.png', over: 'red' } }, path: () => [[0, { in: 'red' }], [1, { in: 'red' }]], grain: 0, calm: true }); live.show.blue = 1;</script>""", encoding="utf-8")
     page = browser.page()
     try:
-        page.viewport(800, 600)
+        page.viewport(width, height)
         with FORGE.design._site(tmp_path) as root:
             page.open(f"{root}/index.html")
-            assert until(browser, lambda: dots(browser, page.capture(), [300, 200])[0][2] > 120)
+            assert until(browser, lambda: picture_colour(dots(browser, page.capture(), [width // 2, height // 2])[0], 2))
     finally:
         page.close()
 
@@ -460,7 +466,7 @@ def test_a_sharp_laptop_gets_the_large_picture_once_the_camera_is_close(browser,
                 assert until(browser, lambda: page.evaluate(asked) == wants), page.evaluate(asked)
                 browser.listen(0.6)
                 assert page.evaluate(asked) == wants
-            assert until(browser, lambda: dots(browser, page.capture(), [720, 450])[0][1] > 120)  # The green one has taken the red one's place.
+            assert until(browser, lambda: picture_colour(dots(browser, page.capture(), [720, 450])[0], 1))  # The green one has taken the red one's place.
             assert page.evaluate("() => document.querySelector('canvas').rests()")[0]["blown"] < 1.8  # `design check` counts the large one.
     finally:
         page.close()

@@ -505,7 +505,12 @@ PREPARE = """async (data, width, tone, ground, kind, quality, cut) => {
     for (const most of [40, 25, 14, 9]) { fits = rim.filter(r => surface.every((one, c) => Math.abs(at(one, r.of) - r.rgb[c]) <= most)); if (fits.length < rim.length / 2) return {error: "Only a picture on one plain backdrop can take the page's colour"}; surface = [0, 1, 2].map(c => solve(fits, c)); }
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const of = terms(x / (w - 1), y / (h - 1)), i = (y * w + x) * 4; let far = 0;
-      for (let c = 0; c < 3; c++) { const back = Math.min(254, Math.max(1, at(surface[c], of))), v = d[i + c]; d[i + c] = v < back ? v * want[c] / back : 255 - (255 - v) * (255 - want[c]) / (255 - back); far = Math.max(far, Math.abs(d[i + c] - want[c])); }  // Black stays black and white stays white.
+      // Measure against the original backdrop before preserving the subject's blacks and whites. The backdrop itself may be black or white.
+      for (let c = 0; c < 3; c++) {
+        const back = Math.min(254, Math.max(1, at(surface[c], of))), v = d[i + c];
+        far = Math.max(far, Math.abs(v - back));
+        d[i + c] = v < back ? v * want[c] / back : 255 - (255 - v) * (255 - want[c]) / (255 - back);
+      }
       const stay = Math.min(1, Math.max(0, (far - 3) / 5)); for (let c = 0; c < 3; c++) d[i + c] = want[c] + (d[i + c] - want[c]) * stay;
     }
     pen.putImageData(all, 0, 0);
