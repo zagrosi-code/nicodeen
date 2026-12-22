@@ -262,10 +262,17 @@ def test_a_camera_waits_for_a_late_picture_and_never_shows_an_empty_place(browse
     (tmp_path / "index.html").write_text("""<!doctype html><html lang=en><title>t</title><style>body{margin:0}#box{width:600px;height:400px}</style><div id=box></div><script type=module>import { take } from './take.js';
       const context = HTMLCanvasElement.prototype.getContext, get = window.fetch, gate = new Promise(done => { window.arrive = done; }), pen = new OffscreenCanvas(3, 1).getContext('2d', { willReadFrequently: true });
       HTMLCanvasElement.prototype.getContext = function (kind, how) { return context.call(this, kind, { ...how, preserveDrawingBuffer: true }); }; // Every frame can be read back.
-      window.fetch = async src => { if (src === 'green.png') await gate; return get(src); };
+      window.attempts = 0;
+      window.fetch = async src => {
+        if (src === 'green.png') {
+          if (++window.attempts <= 2) throw new Error('Temporary failure');
+          await gate;
+        }
+        return get(src);
+      };
       window.row = await take(box, { pictures: { a: { src: 'red.png' }, b: { src: 'blue.png', beside: 'a' }, c: { src: 'green.png', beside: 'b' } }, path: () => [[0, { in: 'a' }], [.5, { in: 'b' }], [1, { in: 'c' }]], grain: 0, sway: 0 });
       const canvas = box.querySelector('canvas'); window.frames_ = [];
-      window.look = () => { for (const i of [0, 1, 2]) pen.drawImage(canvas, [.02, .5, .98][i] * canvas.width, canvas.height / 2, 1, 1, i, 0, 1, 1); const d = pen.getImageData(0, 0, 3, 1).data; return [0, 4, 8].map(i => [...d.slice(i, i + 3)]); };
+      window.look = (height = .5) => { for (const i of [0, 1, 2]) pen.drawImage(canvas, [.02, .5, .98][i] * canvas.width, height * canvas.height, 1, 1, i, 0, 1, 1); const d = pen.getImageData(0, 0, 3, 1).data; return [0, 4, 8].map(i => [...d.slice(i, i + 3)]); };
       (function each() { requestAnimationFrame(each); if (window.began) window.frames_.push(window.look()); })();</script>""", encoding="utf-8")
     red, blue, green = (lambda dot: dot[0] > 120 > 60 > dot[2]), (lambda dot: dot[2] > 120 > 60 > dot[0]), (lambda dot: dot[1] > 120 > 60 > dot[0])
     page = browser.page()
@@ -288,6 +295,10 @@ def test_a_camera_waits_for_a_late_picture_and_never_shows_an_empty_place(browse
             assert all(red(dot) for dot in page.evaluate("() => look()"))
             page.evaluate("() => { box.style.width = '500px'; }")  # A canvas that changes its size loses its picture.
             browser.listen(0.6)
+            assert all(red(dot) for dot in page.evaluate("() => look()"))
+            for height in (0.02, 0.98):
+                assert all(red(dot) for dot in page.evaluate("y => look(y)", height))
+            assert until(browser, lambda: page.evaluate("() => attempts >= 3"))
             assert all(red(dot) for dot in page.evaluate("() => look()"))
             page.evaluate("() => { row.at = .5; }")
             assert shows(blue)

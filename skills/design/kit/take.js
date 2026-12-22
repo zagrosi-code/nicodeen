@@ -302,7 +302,8 @@ export async function take(
           spot = [x + dx * c - dy * s, y + dx * s + dy * c],
           there = list.filter(one => live.show[one.name] > 0 && covers(one, spot, 0, 0)),
           fills = one => one.map && live.show[one.name] >= 1 && covers(one, spot, 0, one.in ? 1.1 * one.melt * one.w : 0);
-        return !there.some(fills) && there.some(one => !one.map && (one.lost ?? 0) < 2);
+        // A failed fetch is still an empty place, even when a neighbouring image is ready.
+        return !there.some(fills) && there.some(one => !one.map);
       }),
     );
   };
@@ -562,7 +563,8 @@ export async function take(
       let shown = visible(under);
       // While a picture for this view is on its way the camera waits where it was, or a jump would show an empty place.
       const waits = !!old && (!shown.some(one => one.map) || (shown.some(one => !one.map) && awaits(view))),
-        stays = waits ? needs(old)[1] : [];
+        held = waits ? keep(old) : null, // Fit the last picture to the current viewport if it changed while waiting.
+        stays = held ? needs(held)[1] : [];
       // Until somebody scrolls, only the pictures of the first steps are fetched, and of those only what the wider one is not sharp enough for; then all that lie on the way.
       const lacks = (some, w) =>
         some.filter(one => {
@@ -599,8 +601,8 @@ export async function take(
         far.pixels = undefined;
       }
 
-      if (waits) {
-        live.view = view = old;
+      if (held) {
+        live.view = view = held;
         each(live);
         shown = visible(stays);
       } else if (waited && !calm) {
