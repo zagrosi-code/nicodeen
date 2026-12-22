@@ -12,6 +12,7 @@ import shlex
 import subprocess
 import tomllib
 
+from . import git_listing as _git_listing
 from . import markdown as _markdown
 from . import output as _output
 from . import policy as _policy
@@ -29,29 +30,37 @@ def evidence_path_ignored(relative_path: Path) -> bool:
 
 
 def evidence_files(target_dir: Path) -> list[Path]:
+    """The files Git tracks or does not ignore, or every file where it lists none. Raises for a folder closed to this
+    user, whose tests and sources the evidence would leave out."""
     try:
         result = subprocess.run(
             ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "."],
-            cwd=target_dir, capture_output=True, timeout=10,
+            cwd=target_dir, env={**os.environ, **_git_listing.C_LOCALE}, capture_output=True, timeout=10,
         )
-        if result.returncode == 0:
-            paths = {Path(os.fsdecode(name)) for name in result.stdout.split(b"\0") if name}
-            files = set()
-            for path in paths:
-                if not path.parts or path.is_absolute() or ".." in path.parts or evidence_path_ignored(path):
-                    continue
-                child = target_dir / path
-                if child.is_file():
-                    files.add(path)
-                elif child.is_dir() and not any((target_dir / parent).is_symlink()
-                                               for parent in (path, *path.parents) if parent.parts):
-                    # Git lists nested repositories/submodules as directory boundaries.
-                    files.update(path / nested for nested in evidence_files(child))
-            return sorted(files, key=lambda path: path.as_posix())
     except (OSError, subprocess.TimeoutExpired):
-        pass
+        result = None
+    if result is not None and result.returncode == 0:
+        _git_listing.refuse_unopened(target_dir, result.stderr)
+        paths = [path for path in {Path(os.fsdecode(name)) for name in result.stdout.split(b"\0") if name}
+                 if path.parts and not path.is_absolute() and ".." not in path.parts and not evidence_path_ignored(path)]
+        for error in _git_listing.unseen(target_dir, map(os.fsencode, paths)).values():
+            raise error
+        found = set()
+        for path in paths:
+            child = target_dir / path
+            if os.path.isfile(child):
+                found.add(path)
+            elif os.path.isdir(child) and not any((target_dir / parent).is_symlink()
+                                                  for parent in (path, *path.parents) if parent.parts):
+                # Git lists nested repositories/submodules as directory boundaries.
+                found.update(path / nested for nested in evidence_files(child))
+        return sorted(found, key=lambda path: path.as_posix())
     files: list[Path] = []
-    for dirpath, dirnames, filenames in os.walk(target_dir):
+
+    def refuse(error: OSError) -> None:
+        raise _git_listing.unlisted_by_git(error, result and result.stderr) from error
+
+    for dirpath, dirnames, filenames in _storage.walk(target_dir, closed=refuse):
         directory = Path(dirpath)
         relative_dir = directory.relative_to(target_dir)
         dirnames[:] = [

@@ -45,7 +45,7 @@ uses no network.
 
 | Refusal | Cause |
 |---|---|
-| `not-git`, `dirty-worktree` | No repository, or uncommitted changes |
+| `not-git`, `dirty-worktree`, `unreadable-worktree` | No repository, uncommitted changes, or a folder closed to you that may hide some |
 | `unsupported-plan`, `external-plan-file` | Not a compact plan, or a plan file outside the target |
 | `invalid-evidence-path` | A link or ignored path on the way, or a planning path with characters other than letters, digits, `.`, `_`, `-` and `/` |
 | `unproven-sections`, `incomplete-sections` | Blocked, disputed or unrecorded sections, or another checkout's records |
@@ -63,7 +63,8 @@ Receipts in a committed planning folder hold this checkout's absolute path whate
 python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-verify --statement .nicodeen/evidence/planning/feature.intoto.json
 ```
 
-Verify only reads: it never runs a recorded command. `--pretty` prints a report.
+Verify only reads: it never runs a recorded command. `--pretty` prints a report. It refuses with `not-git`,
+`unreadable-worktree` and `invalid-schema` as build does.
 
 | Problem | Codes |
 |---|---|
@@ -179,7 +180,7 @@ beside the checkout, or to `--output`, never inside the work tree. Send the file
 
 | Code | Cause |
 |---|---|
-| `not-git`, `invalid-statement`, `invalid-evidence-path` | As for attestations |
+| `not-git`, `unreadable-worktree`, `invalid-statement`, `invalid-evidence-path` | As for attestations |
 | `unverified-statement` | The checks failed; `errors` lists them |
 | `non-canonical-statement`, `uncommitted-statement` | The file isn't what `attest-build` wrote, or `HEAD` doesn't hold it |
 | `certificate-too-large`, `invalid-output` | The page or its place is refused |

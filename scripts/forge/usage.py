@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 import errno
@@ -172,8 +173,34 @@ def _role(path: Path) -> str:
     return name.removeprefix("forge-") or "subagent" if plugin in ROLE_PLUGINS else kind
 
 
-def _codex_files(threads: set[str], since: float) -> tuple[dict[str, list[Path]], set[str]]:
-    """Rollouts of the linked Codex threads and of the threads they spawned, and which threads were spawned.
+def _claude_files(session: str, closed: set[Path]) -> list[tuple[str, Path]]:
+    """(role, path) of each transcript of a Claude session: first its own, role "", one under each project it was
+    resumed in. `closed` takes the folders that may hold more but cannot be read."""
+    def listed(folder: Path, pattern: str = "*") -> list[Path]:
+        try:
+            return _storage.entries(folder, pattern)
+        except OSError:
+            closed.add(folder)
+            return []
+
+    own, delegated = [], []
+    for project in listed(_hosts.claude_config_dir() / "projects"):
+        path = project / f"{session}.jsonl"
+        try:
+            path.lstat()
+            own.append(("", path))
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        except OSError:
+            closed.add(project)
+            continue
+        delegated += [(_role(path), path) for path in listed(project / session / "subagents", "agent-*.jsonl")]
+    return own + delegated
+
+
+def _codex_files(threads: set[str], since: float, closed: set[Path]) -> tuple[dict[str, list[Path]], set[str]]:
+    """Rollouts of the linked Codex threads and of the threads they spawned, and which threads were spawned. `closed`
+    takes the folders that may hold more but cannot be listed.
 
     A spawned thread that ran a plan command itself is linked too, yet it still reads as a subagent.
     """
@@ -182,8 +209,10 @@ def _codex_files(threads: set[str], since: float) -> tuple[dict[str, list[Path]]
     root = default_codex_config_path().parent
     files: dict[str, list[Path]] = defaultdict(list)
     parents: dict[str, str] = {}
-    for folder in (root / "sessions", root / "archived_sessions"):
-        for path in sorted(folder.rglob("rollout-*.jsonl")) if folder.is_dir() else ():
+    for folder in filter(Path.is_dir, (root / "sessions", root / "archived_sessions")):
+        walk = _storage.walk(folder, closed=lambda error: closed.add(Path(error.filename)))
+        for path in sorted(Path(parent) / name for parent, folders, names in walk for name in [*folders, *names]
+                           if fnmatch(name, "rollout-*.jsonl")):
             thread = path.stem[-36:]
             try:
                 if thread not in threads and path.stat().st_mtime < since:
@@ -207,26 +236,26 @@ def _codex_files(threads: set[str], since: float) -> tuple[dict[str, list[Path]]
         thread for thread in known if parents.get(thread) in known}
 
 
-def _transcripts(links: list[tuple[str, str]], since: float) -> tuple[list[tuple[str, str, Path]], int]:
-    """(host, role, path) per transcript file, role "" for a linked session's own, and links without one here."""
+def _transcripts(links: list[tuple[str, str]], since: float) -> tuple[list[tuple[str, str, Path]], int, int]:
+    """(host, role, path) per transcript file, role "" for a linked session's own, links without one here, and folders
+    that cannot be read."""
     files: list[tuple[str, str, Path]] = []
+    closed: set[Path] = set()
     missing = 0
-    claude_root = _hosts.claude_config_dir() / "projects"
     threads = {session for host, session in links if host == "codex"}
-    codex, spawned = _codex_files(threads, since) if threads else ({}, set())
+    codex, spawned = _codex_files(threads, since, closed) if threads else ({}, set())
     for host, session in links:
         if host == "claude":
-            found = sorted(claude_root.glob(f"*/{session}.jsonl"))
-            files += [("claude", "", path) for path in found]
-            files += [("claude", _role(path), path)
-                      for path in sorted(claude_root.glob(f"*/{session}/subagents/agent-*.jsonl"))]
+            claude = _claude_files(session, closed)
+            files += [("claude", role, path) for role, path in claude]
+            found = [path for role, path in claude if not role]
         else:
             found = codex.get(session, [])
         if not found:
             missing += 1
     files += [("codex", "subagent" if thread in spawned else "", path)
               for thread, paths in codex.items() for path in paths]
-    return files, missing
+    return files, missing, len(closed)
 
 
 def _json(path: Path) -> dict[str, Any]:
@@ -406,7 +435,7 @@ def _measure(planning: Path, target: Path | None, depth: str | None, budget: int
     if not stages:
         notes.insert(0, "unavailable: the plan's records have no start time")
         return result
-    files, missing = _transcripts(links, min(stage.start for stage in stages).timestamp())
+    files, missing, closed = _transcripts(links, min(stage.start for stage in stages).timestamp())
     rows: dict[Any, Request] = {}
     roles: dict[Any, str] = {}
     spans: list[tuple[datetime, datetime]] = []
@@ -444,6 +473,8 @@ def _measure(planning: Path, target: Path | None, depth: str | None, budget: int
             result["section_warnings"].append((stage.sections, warning))
     if missing:
         notes.append(f"partial: {missing} linked session(s) have no transcript here; totals may be low")
+    if closed:
+        notes.append(f"partial: {closed} transcript folder(s) could not be read; totals may be low")
     if unread:
         notes.append(f"partial: {unread} transcript file(s) could not be read; totals may be low")
     if skipped:

@@ -9,6 +9,7 @@ import pytest
 
 from forge_test_helpers import load_zagrosi_module
 from test_compact_plan import SECTION
+from test_project_commands import BOUND_BY_PERMISSIONS, CHANGES, hide_change, unreadable
 from test_section_groups import SECOND, group_plan
 
 
@@ -233,6 +234,19 @@ def test_checkout_attestation_requires_clean_matching_worktree(stack, tmp_path, 
     assert record["subject_source"] == "checkout" and record["tested_sha"] == child
     (alt / "dirty").write_text("uncommitted")
     assert call("test", *args, target=alt, ok=False)["error"]
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("change", CHANGES)
+def test_checkout_attestation_refuses_a_folder_git_cannot_open(stack, change):
+    """Whichever folder the command runs in, the tree tested is the whole checkout, whose status calls it clean."""
+    repo, call, *_ = stack
+    (repo / "docs").mkdir()
+    closed = hide_change(repo, change)
+    with unreadable(closed):
+        refused = call("test", "--pr", "3", "--checkout", "--actor", "tester", "--source", "report.txt",
+                       target=repo / "docs", ok=False)
+    assert f"Permission denied: '{closed.resolve()}'" in refused["error"], refused
 
 
 def group_report(repo, sha, name, run_id):

@@ -23,7 +23,7 @@ def traceability_analysis(planning_dir: Path) -> tuple[list[_models.Finding], di
 
     plan_text = _markdown.visible_markdown(_storage.read_text(plan_path)) if plan_path else ""
     tdd_text = _artifacts.planning_artifact_text(planning_dir, "tdd", tdd_path)
-    section_files = sorted(sections_dir.glob("section-*.md")) if sections_dir.exists() else []
+    section_files = _storage.entries(sections_dir, "section-*.md")
     section_text_by_file = {path.name: _storage.read_text(path) for path in section_files}
     req_ids, _ = _contract.requirements(planning_dir)
 

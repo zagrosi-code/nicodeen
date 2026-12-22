@@ -13,7 +13,7 @@ LIMIT = 1_000
 # old text, or moves to the topic's own page.
 CEILINGS = {
     "AGENTS.md": 1_198,
-    "docs/attestations.md": 1_526,
+    "docs/attestations.md": 1_547,
     "docs/collaboration.md": 1_580,
     "docs/project-ledger.md": 2_029,
     "docs/review-packet.md": 1_400,

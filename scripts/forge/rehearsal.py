@@ -6,7 +6,7 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import change_snapshot, child_process, delivery, mutable_inputs, output
+from . import change_snapshot, child_process, delivery, git_listing, mutable_inputs, output
 
 
 def _basis(repo, prs, args):
@@ -25,6 +25,18 @@ def _git(path, env, *args, allow_conflict=False):
     if result["returncode"] or result.get("stdout_truncated"):
         raise ValueError(f"Could not complete git {args[0]} in the rehearsal: {result['stderr']}")
     return result["stdout"].rstrip("\n")
+
+
+def _changed(checkout, env, commit):
+    """How the check changed what the rehearsal tested, or may have; it may leave files Git does not track."""
+    try:
+        git_listing.refuse_unseen(checkout, env, others=False)  # Status passes over a folder the check closed.
+    except OSError as exc:
+        return f"The integration check may have changed tracked files: {git_listing.named_from(checkout, exc)}"
+    if (_git(checkout, env, "rev-parse", "HEAD") != commit
+            or _git(checkout, env, "status", "--porcelain", "--untracked-files=no")):
+        return "The integration check changed the rehearsal commit or tracked files."
+    return None
 
 
 def _rehearse(repo, basis, argv, timeout):
@@ -60,9 +72,8 @@ def _rehearse(repo, basis, argv, timeout):
         outcome = "failed" if check["returncode"] else "passed"
         if check["timed_out"]:
             outcome = "timed_out"
-        elif (_git(checkout, setup, "rev-parse", "HEAD") != commit
-              or _git(checkout, setup, "status", "--porcelain", "--untracked-files=no")):
-            check["snapshot_error"] = "The integration check changed the rehearsal commit or tracked files."
+        elif changed := _changed(checkout, setup, commit):
+            check["snapshot_error"] = changed
             outcome = "failed"
         return {"outcome": outcome, "tree_sha": tree, "returncode": check["returncode"],
                 "seconds": check["seconds"]}, check

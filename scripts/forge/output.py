@@ -402,8 +402,9 @@ def _format_diagnostics(payload: dict[str, Any], label: str, *, actions_shown: b
 def _mutation_lines(plan, indent=""):
     if plan.get("error"):
         return [f"{indent}Mutation prerequisites unknown: {plan['error']}"]
-    return [f"{indent}Mutation tools · {row['package']} ({row['language']}) · {row['status']}: "
-            f"{row.get('action') or row['tool']}" for row in plan.get("packages", ())]
+    return [*(f"{indent}Mutation tools · {row['package']} ({row['language']}) · {row['status']}: "
+              f"{row.get('action') or row['tool']}" for row in plan.get("packages", ())),
+            *(f"{indent}{warning}" for warning in plan.get("warnings", ()))]
 
 
 def format_flight(payload: dict[str, Any], indent: str = "") -> list[str]:
@@ -894,7 +895,7 @@ def _agent_entry(value: dict[str, Any], roots: tuple[str, ...], *, repeat_packet
         elif key in _FLIGHTS and isinstance(item, dict):
             item = _agent_entry(item, roots, repeat_packet=False)
             mutation = item.get("mutation_plan") or {}
-            if not mutation.get("ready") and (mutation.get("packages") or mutation.get("error")):
+            if not mutation.get("ready") and any(map(mutation.get, ("packages", "warnings", "error"))):
                 if item.get("success") and not item.get("gates") and not item.get("warnings"):
                     item = {"success": True, "mutation_plan": mutation}
                 view[key] = item

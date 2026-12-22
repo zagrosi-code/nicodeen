@@ -601,7 +601,8 @@ def _lines(paths: list[Path]) -> list[str]:
 
 def _highest(planning: Path, *prefixes: str) -> int:
     """The highest `<prefix>-<n>` any planning Markdown mentions, so a new ID never collides."""
-    paths = [*_record_paths(planning), *(path.resolve() for path in sorted(planning.glob("*.md")) if path.is_file())]
+    paths = [*_record_paths(planning),
+             *(path.resolve() for path in storage.entries(planning, "*.md") if path.is_file())]
     texts = [storage.read_text(path) for path in dict.fromkeys(paths)]
     mention = re.compile(rf"\b(?:{'|'.join(prefixes)})-(\d{{1,9}})\b")
     return max([0, *(int(number) for text in texts for number in mention.findall(text))])

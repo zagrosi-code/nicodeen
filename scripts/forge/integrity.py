@@ -21,6 +21,7 @@ import subprocess
 from typing import Any
 
 from . import diffs as _diffs
+from . import git_listing as _git_listing
 from . import markdown as _markdown
 from . import output as _output
 from . import policy as _policy
@@ -514,10 +515,11 @@ def _scratch_index(target_dir: Path, excluded: tuple[str, ...], *add: str, every
     `every_file` all of them, each at most `max_file_bytes` when given. The real index stays untouched."""
     from .mutable_inputs import in_tool_folder
 
-    listed = _checked(_git(target_dir, "ls-files", "-z", "--others", "--exclude-standard"), "list the change")
+    with _refuse("integrity-git-failed"):
+        listed = _git_listing.untracked(target_dir, os.environ)
     # Like receipts, skip dependency and tool folders such as an unignored `venv/`, and nested repositories, which
     # Git lists as folders.
-    untracked = [name for name in listed.stdout.split(b"\0") if name and not name.endswith(b"/")
+    untracked = [name for name in listed if not name.endswith(b"/")
                  and not (text := name.decode("utf-8", "replace")).startswith(excluded)
                  and (every_file or _file_class(text)) and not in_tool_folder(text)
                  and (max_file_bytes is None or _size(target_dir / os.fsdecode(name)) <= max_file_bytes)]

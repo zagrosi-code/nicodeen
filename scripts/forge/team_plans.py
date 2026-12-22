@@ -325,8 +325,11 @@ def _materialize_contract(directory, content):
 
 
 def _workspace_files(planning, files):
+    def unread(error):
+        _fail(f'Cannot read {error.filename}: {error.strerror}.', 'planning-unreadable')
+
     count = 0
-    for directory, directories, names in os.walk(planning, followlinks=False):
+    for directory, directories, names in storage.walk(planning, closed=unread):
         for name in directories + names:
             count += 1
             if count > 8192:

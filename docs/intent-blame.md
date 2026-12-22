@@ -11,7 +11,8 @@ python3 scripts/zagrosi_skills.py --pretty why src/app.py:42
 ```
 
 It reads every map Git doesn't ignore. Name planning directories kept elsewhere, such as a team plan's under
-`.git/forge-plans`, with `--planning-dir`, once per plan. `--target-dir` picks another repository.
+`.git/forge-plans`, with `--planning-dir`, once per plan. `--target-dir` picks another repository. `warnings`
+names each folder closed to you, which `why` could not search.
 
 ## Read the answer
 

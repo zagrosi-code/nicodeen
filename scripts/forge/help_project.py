@@ -224,13 +224,16 @@ def run(args) -> int:
         packages = []
         if topic in SOURCE_TOPICS:
             packages = [{key: value for key, value in row.items() if key != "files"}
-                        for row in mutation_plan.inspect_project(target)["packages"]]
+                        for row in mutation_plan.inspect_project(
+                            target, closed=lambda error: warnings.append(str(error)))["packages"]]
         prompt, needs = _guidance(topic, plans, packages, tools)
         advice = capabilities.workflow_advice(args.question)
         result: dict[str, Any] = {
             "success": True, "topic": topic, "topics": list(TOPICS), "skills": list(policy.SKILLS.values()),
             "commands": TOPICS[topic][1], "prompt": prompt, "prerequisites": needs, "tools": tools,
-            "packages": packages, "plans": plans, "warnings": warnings, "depth": advice["depth"]["recommended"],
+            "packages": packages, "plans": plans,
+            "warnings": list(dict.fromkeys(warnings)),  # Both listings may name one closed folder.
+            "depth": advice["depth"]["recommended"],
             "follow_up": ("Which saved plan should we look at?" if len(plans) > 1 else
                           "Which prerequisites or example would you like to explore?"),
         }

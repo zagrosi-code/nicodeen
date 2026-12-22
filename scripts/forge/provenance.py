@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from . import artifacts as _artifacts
+from . import git_listing as _git_listing
 from . import integrity as _integrity
 from . import markdown as _markdown
 from . import mutable_inputs as _mutable_inputs
@@ -62,13 +63,17 @@ DECISION_COLUMNS = {"id": ("id", "decision id"), "req": ("req", "reqs", "req ids
                     "reason": ("reason", "rationale")}
 
 
-def git_bytes(root: Path, *args: str, data: bytes | None = None, check: bool = True, timeout: float = GIT_TIMEOUT_SECONDS) -> bytes | None:
+def git_bytes(root: Path, *args: str, data: bytes | None = None, check: bool = True,
+              timeout: float = GIT_TIMEOUT_SECONDS, unread: list[OSError] | None = None) -> bytes | None:
     """Raw stdout of git in root; None when check is False and git exits nonzero.
 
-    Inherited repository variables are dropped, and git never prompts or fetches missing objects.
+    Inherited repository variables are dropped, and git never prompts or fetches missing objects. A listing of untracked
+    files raises why git could not open a folder it leaves out, or adds that to `unread`.
     """
     environment = {key: value for key, value in os.environ.items() if key not in _REPOSITORY_ENV}
     environment.update(GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
+    if listing := "--others" in args:
+        environment.update(_git_listing.C_LOCALE)
     try:
         result = subprocess.run(["git", "--no-optional-locks", *args], cwd=root, env=environment, input=data,
                                 capture_output=True, timeout=timeout, check=False)
@@ -78,12 +83,17 @@ def git_bytes(root: Path, *args: str, data: bytes | None = None, check: bool = T
         if check:
             raise ValueError(result.stderr.decode("utf-8", "replace").strip() or f"git {args[0]} failed.")
         return None
+    if listing and unread is None:
+        _git_listing.refuse_unopened(root, result.stderr, environment)
+    elif listing:
+        unread.extend(_git_listing.unopened(root, result.stderr, environment))
     return result.stdout
 
 
-def git(root: Path, *args: str, check: bool = True, timeout: float = GIT_TIMEOUT_SECONDS) -> str | None:
+def git(root: Path, *args: str, check: bool = True, timeout: float = GIT_TIMEOUT_SECONDS,
+        unread: list[OSError] | None = None) -> str | None:
     """Decoded stdout of git in root, as `git_bytes` reads it."""
-    stdout = git_bytes(root, *args, check=check, timeout=timeout)
+    stdout = git_bytes(root, *args, check=check, timeout=timeout, unread=unread)
     return None if stdout is None else stdout.decode("utf-8", "replace")
 
 
@@ -287,17 +297,29 @@ def _paths(output: str | None) -> set[str]:
     return {name for name in (output or "").split("\0") if name}
 
 
+def tracked_names(root: Path) -> list[bytes]:
+    return git_bytes(root, "ls-files", "-z").split(b"\0")[:-1]
+
+
 def _changed_files(root: Path, base: str | None, owned: list[str]) -> tuple[list[str], set[str]]:
     """Paths changed since base, or tracked without one, and the untracked files under owned paths.
 
-    Only an owner can claim an uncommitted line, so untracked files elsewhere are never listed.
+    Only an owner can claim an uncommitted line, so untracked files elsewhere are never listed. The diff leaves out a
+    file added since base in a folder closed to this user: it counts as changed, for the caller to say so.
     """
-    tracked = git(root, "diff", "--name-only", "-z", "--no-renames", base, "--") if base else git(root, "ls-files", "-z")
+    names = tracked_names(root)
+    tracked = {name.decode("utf-8", "replace") for name in names}
+    changed = tracked
+    if base:
+        closed = _git_listing.unseen(root, names)
+        changed = {name.decode("utf-8", "replace") for name in names if os.path.dirname(name) in closed}
+        changed |= _paths(git(root, "diff", "--name-only", "-z", "--no-renames", base, "--"))
+    owned = [path for path in owned if path not in tracked]
     untracked: set[str] = set()
     for start in range(0, len(owned), PATHSPEC_BATCH):
         untracked |= _paths(git(root, "--literal-pathspecs", "ls-files", "-z", "--others", "--exclude-standard",
                                 "--", *owned[start:start + PATHSPEC_BATCH]))
-    return sorted(_paths(tracked) | untracked), untracked
+    return sorted(changed | untracked), untracked
 
 
 def _summary(line: str, requirement: str) -> str:

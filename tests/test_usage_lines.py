@@ -17,6 +17,7 @@ from detached_test_support import make_detached_record_fixture
 from forge_test_helpers import DETACHED_POSIX_ONLY, load_zagrosi_module, seed_red
 from test_compact_plan import SECTION
 from test_direct import CHECK, FIX, REQUEST, RULINGS, SUITE, git as direct_git, step
+from test_project_commands import BOUND_BY_PERMISSIONS, unreadable
 from test_state_first import ready, write_workspace
 from test_verification_receipts import invoke, workspace
 
@@ -520,6 +521,32 @@ def test_missing_partial_and_duplicated_transcripts(tmp_path, monkeypatch):
     assert result["notes"] == ["partial: 1 transcript file(s) could not be read; totals may be low",
                                "partial: 1 transcript line(s) could not be read; totals may be low"]
     assert CLAUDE not in json.dumps(result) and str(tmp_path) not in json.dumps(result)
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("closed, missing", [
+    (f"claude-home/projects/-repo/{CLAUDE}", 0), (f"claude-home/projects/-repo/{CLAUDE}/subagents", 0),
+    ("claude-home/projects/-other", 0), ("claude-home/projects", 1), ("codex-home/sessions/2026/12", 0)])
+def test_a_transcript_folder_it_cannot_list_is_counted(tmp_path, monkeypatch, closed, missing):
+    """Usage never fails the command that shows it, so its notes say that the totals may be low. A session resumed in
+    another folder has a transcript under each project."""
+    planning = plan(tmp_path / "repo")
+    for sessions in ({"claude": CLAUDE}, {"codex": THREAD}):
+        link(planning, monkeypatch, tmp_path, **sessions)
+    claude_transcript(tmp_path, assistant("a1", "2026-12-03T10:05:00Z", 20))
+    claude_transcript(tmp_path, assistant("r1", "2026-12-03T10:06:00Z", 5, agent="x"),
+                      name=f"{CLAUDE}/subagents/agent-x.jsonl")
+    claude_transcript(tmp_path, assistant("a2", "2026-12-03T10:08:00Z", 30), name=f"../-other/{CLAUDE}.jsonl")
+    for day, thread, parent in (("03", THREAD, None), ("04", CHILD, THREAD)):
+        lines(tmp_path / f"codex-home/sessions/2026/{'11' if parent is None else '12'}/{day}/rollout-{thread}.jsonl",
+              *rollout(thread, ("2026-12-03T10:07:00Z", 100), parent=parent))
+    assert "notes" not in report(planning)
+    with unreadable(tmp_path / closed):
+        result = report(planning)
+    assert result.get("notes") == [
+        *["partial: 1 linked session(s) have no transcript here; totals may be low"] * missing,
+        "partial: 1 transcript folder(s) could not be read; totals may be low"], result
+    assert str(tmp_path) not in json.dumps(result)
 
 
 def test_delegated_transcripts_cover_their_stage(tmp_path, monkeypatch):
