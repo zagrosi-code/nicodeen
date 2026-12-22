@@ -9,6 +9,7 @@ import os
 import re
 
 from . import artifacts as _artifacts
+from . import brief as _brief
 from . import decisions as _decisions
 from . import markdown as _markdown
 from . import models as _models
@@ -290,14 +291,13 @@ def graph_cycle(graph: dict[str, list[str]]) -> list[str]:
 
 
 def project_requirement_source(planning_dir: Path, meta: dict[str, Any] | None) -> Path | None:
-    candidates: list[Path] = []
-    for _, state in _artifacts.project_sessions(planning_dir):
-        initial = state.get("initial_file")
-        if isinstance(initial, str) and initial.strip():
-            candidates.append(planning_dir / _storage.expand_home(initial))
+    initial = [name for _, state in _artifacts.project_sessions(planning_dir)
+               if isinstance(name := state.get("initial_file"), str) and name.strip()]
+    candidates = [planning_dir / Path(name).name for name in initial]
     if isinstance(meta, dict) and isinstance(meta.get("source"), str):
         candidates.append(planning_dir / meta["source"])
-    candidates.append(planning_dir / "requirements.md")
+    # A session's full path comes last: in another worktree or a moved project it leads to another copy's brief.
+    candidates.extend([planning_dir / "requirements.md", *(planning_dir / _storage.expand_home(name) for name in initial)])
     # Up to Python 3.13, Path.is_file raises for a candidate it cannot look up.
     return next((path.resolve() for path in candidates if os.path.isfile(path)), None)
 
@@ -559,6 +559,16 @@ def _lint_split_spec(planning_dir, split, ownership, has_table, modern_contract,
     return spec_path, spec_text
 
 
+def compare_brief(planning_dir: Path, manifest: Manifest, findings: list[_models.Finding]) -> _brief.Comparison | None:
+    """How the brief differs from its saved wording, for lint and the ledger; what keeps that from being told is a finding
+    that leads both."""
+    try:
+        return _brief.compare(planning_dir, manifest)
+    except _brief.BriefError as exc:
+        findings.append(_quality.finding("high", "brief-not-compared", str(exc), planning_dir / _brief.RECORD))
+        return None
+
+
 def lint_project_manifest(args: argparse.Namespace) -> int:
     planning_dir = _storage.resolve_path(args.planning_dir)
     manifest_path = planning_dir / "project-manifest.md"
@@ -584,6 +594,9 @@ def lint_project_manifest(args: argparse.Namespace) -> int:
                if (record := _lint_split_spec(planning_dir, split, ownership, manifest.rows is not None,
                                               manifest.modern_contract, manifest.budgets, findings))]
     findings.extend(_decisions.decision_findings(records, set(ownership.owners) | set(manifest.source_ids) or None))
+    compared = compare_brief(planning_dir, manifest, findings)
+    findings.extend(_quality.finding("high", "unsettled-change", f"{_brief.step([change])[0]}.", manifest.source or manifest_path)
+                    for change in (compared.changes if compared else []) if not change.respecified)
 
     payload = _quality.quality_from_args(
         "project-manifest",

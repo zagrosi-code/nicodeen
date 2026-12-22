@@ -1,9 +1,17 @@
 # Releases
 
-## 0.9.17 — record a section a teammate built
+## 0.9.18 — record a section a teammate built
 
 - Your clone records every section yours depends on, and each record needs a run of its check that failed first. A teammate's merged code already passes, and no page or message said what to do. [Record a teammate's section](collaboration.md#record-a-teammates-section) now does: put its source, but not its tests, back to the commit before the change, capture the check failing, then bring the source back. The `missing-red-run` refusal gives the Git command.
 - A run counts only at the plan folder path that captured it. Before, a receipt copied from a teammate's passed for your own failing run or refactor's baseline, and attestations, certificates and review packets counted it. If you move a plan folder before you record a section, capture that run again.
+
+## 0.9.17 — requirements that change after they are built
+
+- When the brief changes after a project's postflight passed, the [project ledger](project-ledger.md#changed-requirements) reads the requirement `changed`, ahead of its evidence. It shows the old and new text, the files and tests it reaches and the units after it. Before, the requirement stayed `verified`. Changed text that no requirement covers is listed too.
+- Moving text counts as well, such as from "In scope" to "Out of scope". Line breaks, numbering and the order of requirements do not.
+- Each change stays open, and project postflight fails, until the new `project-settle` settles it by its code, which it refuses while the spec is unchanged. A unit that already had a plan then goes back to it. Only the user can rule that nothing has to change.
+- A built section whose spec changed goes back to its plan as well. Before, the advice was only to record it again.
+- An older project is tracked from its next passing postflight. The ledger guide is almost a third shorter.
 
 ## 0.9.16 — shorter guides, with one home for each topic
 

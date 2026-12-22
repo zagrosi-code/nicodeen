@@ -30,3 +30,14 @@ Compare two paths for one file with `storage.same_file`: macOS keeps the letter 
 tracks is the entry, even one that loops.
 Run such tests on 3.12 and on 3.14 or later: the mutation gate's copy builds its own
 environment with uv's default Python.
+
+## Tell which text belongs to what with the shared Markdown reader
+paths: scripts/forge/**
+applies_when: deciding which heading, list item or requirement a line of a brief or plan belongs to
+retire_when: briefs and plans stop being free Markdown
+
+`markdown.markdown_lines` gives each line's block, quotes and list items; a second reader misread
+fences in lists, quotes and tables. People also write compact Markdown, where `Later:` right under a
+list is no part of its last item. Reviews find such shapes one at a time: instead, write documents in
+every combination of common styles, apply edits that must show and edits that must not, and count.
+`test_every_common_style_shows_what_changed_and_nothing_else` keeps a small version.

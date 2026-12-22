@@ -460,7 +460,8 @@ def verification_coverage(planning_dir: Path, target_dir: Path, section: str | N
     observed = [path.relative_to(target_dir).as_posix() for path in paths
                 if path not in containers and not covered(path, excluded)]
     # Finish's learning step may add lessons after the integration capture; other files beside them still count.
-    observed = [name for name in observed if not is_statement(name) and not lessons.is_lesson_path(name)]
+    observed = [name for name in observed if not (
+        is_statement(name) or lessons.is_lesson_path(name) or artifacts.is_project_brief(name))]
     identities = source_identities(target_dir, paths, observed)
     snapshot = {"version": 1, "planning_dir": str(planning_dir), "target_dir": str(target_dir),
                 "section": section, "contract_digest": digest(contracts), "source_digest": digest(identities),

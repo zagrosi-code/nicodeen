@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, TypeGuard
+from typing import Any, NamedTuple, TypeGuard
 import json
 import re
 import shlex
@@ -215,7 +215,7 @@ def markdown_visible_lines(text: str) -> tuple[list[str], list[tuple[str, int]]]
     """`text`'s lines with HTML comments, fenced code and indented code blanked, so neither disabled text nor an
     example forms or joins structure, and each comment or fence that never closes, as `_markdown_layout` reads
     them."""
-    removed, code_lines, unclosed = _markdown_layout(text)
+    removed, code_lines, unclosed, _ = _markdown_layout(text)
     lines = LINE_ENDING.split(_blank_spans(text, removed))
     return ["" if index in code_lines else line for index, line in enumerate(lines)], unclosed
 
@@ -468,10 +468,18 @@ def _ends_span(expanded: str, containers: Sequence[int]) -> bool:
         or depth == len(containers) and SETEXT_UNDERLINE.fullmatch(content))
 
 
-def _markdown_layout(text: str) -> tuple[list[tuple[int, int]], set[int], list[tuple[str, int]]]:
+class Line(NamedTuple):
+    kind: str  # blank, code, fence, heading, break or text; a setext underline makes the text above it a heading.
+    kept: int  # How many of the containers open above it is written inside.
+    opened: tuple[int, ...]  # The containers its markers start.
+    text: str  # What it shows inside them, comments left out.
+    lazy: bool  # Whether it continues a paragraph in containers it is written outside of, which stay open.
+
+
+def _markdown_layout(text: str) -> tuple[list[tuple[int, int]], set[int], list[tuple[str, int]], list[Line]]:
     """Read `text` line by line as Markdown lays out its blocks: the spans of its HTML comments, the indexes of its
-    fenced and indented code lines, and each comment or fence that never closes, which runs to the end as Markdown
-    renders it, by kind and the index of its opening line.
+    fenced and indented code lines, each comment or fence that never closes, which runs to the end as Markdown
+    renders it, by kind and the index of its opening line, and the lines themselves.
 
     Each line is read once inside the block quotes and list items it continues or opens, and every block is found in
     the text left inside them: a blank line, a fence, indented code, a heading, a thematic break or a paragraph's
@@ -484,6 +492,7 @@ def _markdown_layout(text: str) -> tuple[list[tuple[int, int]], set[int], list[t
     removed: list[tuple[int, int]] = []
     code_lines: set[int] = set()
     unclosed: list[tuple[str, int]] = []
+    lines: list[Line] = []
     containers: list[int] = []  # the open block quotes and list items
     fence, fenced, opened = None, 0, 0  # the open fence, how many containers hold it, and the line it opened at
     last = "blank"  # what the line before held inside its containers: blank, code, fence, heading, break or text
@@ -497,11 +506,12 @@ def _markdown_layout(text: str) -> tuple[list[tuple[int, int]], set[int], list[t
             fence = None  # the line leaves a container the fence sits in, which ends both
         new: list[int] = []
         kind = "text"
+        lazy = not fence and skip <= start and depth < len(containers) and last == "text" and not _starts_block(content)
         if fence:
             kind = "fence"
             if markdown_fence_closes(content, *fence):
                 fence = None
-        elif skip <= start and not (depth < len(containers) and last == "text" and not _starts_block(content)):
+        elif skip <= start and not lazy:
             # The line starts outside comments and code spans and continues no paragraph lazily, so it closes the
             # containers it leaves and opens those its markers start, unless it underlines the paragraph above.
             if depth == len(containers) and last == "text" and SETEXT_UNDERLINE.fullmatch(content):
@@ -517,7 +527,7 @@ def _markdown_layout(text: str) -> tuple[list[tuple[int, int]], set[int], list[t
                     fence, fenced, opened, kind = opening[:2], len(containers), index, "fence"
                 elif THEMATIC_BREAK.fullmatch(content):
                     kind = "break"
-        visible = line
+        inside = content
         if kind == "text":
             for token in re.finditer(r"<!--|`+", line):
                 position = start + token.start()
@@ -551,11 +561,17 @@ def _markdown_layout(text: str) -> tuple[list[tuple[int, int]], set[int], list[t
                 kind = "heading"
         if kind in ("code", "fence"):
             code_lines.add(index)
+        lines.append(Line(kind, depth if lazy else len(containers) - len(new), tuple(new), inside, lazy))
         last = kind
         start = following
     if fence:
         unclosed.append(("fence", opened))
-    return removed, code_lines, unclosed
+    return removed, code_lines, unclosed, lines
+
+
+def markdown_lines(text: str) -> list[Line]:
+    """Each line as Markdown lays out its blocks, to read which block it belongs to."""
+    return _markdown_layout(text)[3]
 
 
 def _blank_spans(text: str, spans: list[tuple[int, int]]) -> str:

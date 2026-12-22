@@ -168,6 +168,17 @@ def add_project_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--approve", metavar="SHA256", help="The checks_sha256 of the listing these reruns match.")
     p.set_defaults(func=invoke_command, handler=('ledger', 'reverify'))
 
+    p = sub.add_parser("project-settle", help=command_help("project-settle"))
+    p.add_argument("--planning-dir", required=True, help="The project directory, which holds project-manifest.md.")
+    p.add_argument("--change", action="append", required=True, metavar="CODE",
+                   help="The code status gives a change in the brief; repeat for more.")
+    how = p.add_mutually_exclusive_group(required=True)
+    how.add_argument("--respecified", action="store_true", help="The specs now say what the brief says.")
+    how.add_argument("--same-meaning", metavar="RULING", help="The user's words, when they rule that nothing has to change.")
+    p.add_argument("--touches", action="append", default=[], metavar="REQ-ID",
+                   help="Another requirement the new text changes, as the user says; repeat for more.")
+    p.set_defaults(func=invoke_command, handler=('ledger', 'settle'))
+
 
 def add_plan_commands(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("plan-setup", aliases=["plan", "zagrosi-plan-setup", "deep-plan-setup"], help=command_help("plan-setup"))
