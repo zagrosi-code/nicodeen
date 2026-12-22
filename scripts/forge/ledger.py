@@ -6,15 +6,17 @@ from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
 import re
+import subprocess
 from typing import Any, NamedTuple
 
-from . import (actions, journeys, markdown, models, mutable_inputs, output, projects, sections, state, state_first,
-               storage, usage, verification)
+from . import (actions, brief, journeys, markdown, models, mutable_inputs, output, ownership, projects, sections,
+               state, state_first, storage, usage, verification)
 from .command_args import command
 
 MODE = "project"
 # A covered requirement reads the first of these states that any of its sections reaches.
 PRECEDENCE = ("failing", "invalid", "blocked", "pending", "in-progress", "stale", "unchecked", "verified")
+NOT_STARTED = {"missing", "unplanned", "planning"}
 # What a unit's requirements read before section records can judge them.
 UNIT_READS = {"missing": "unplanned", "unplanned": "unplanned", "planning": "planning", "untracked": "untracked",
               "unreadable": "unreadable"}
@@ -220,6 +222,15 @@ def _evidence(record: dict[str, Any], baselines: dict[tuple[str, str], tuple[str
     return {"state": "stale", "stale_files": stale} if stale else {"state": "verified"}
 
 
+def _changed_contract(unit_dir: Path, name: str, record: dict[str, Any]) -> list[str]:
+    """What a record's saved contract no longer matches, such as `spec` or `section:` and its name."""
+    try:
+        saved, current = record["input_snapshot"]["contract"], mutable_inputs.contract_inputs(unit_dir, name)[0]
+        return sorted(key for key in saved.keys() | current.keys() if saved.get(key) != current.get(key))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []  # A section gone, or a snapshot of another shape.
+
+
 class _Records(NamedTuple):
     """What a unit's section entries are read from."""
     unit_dir: Path
@@ -265,6 +276,8 @@ def _section(name: str, unit: _Records) -> dict[str, Any]:
     if status != "invalid" or not isinstance(record, dict):
         return entry
     entry.update(_recorded(record))
+    if any(finding.code == state.CHANGED_CONTRACT for finding in findings):
+        entry["changed_contract"] = _changed_contract(unit.unit_dir, name, record)
     waiting = [dependency for dependency in unit.graph.get(name, [])
                if dependency not in recording["recorded_sections"]]
     if waiting and not findings:
@@ -341,15 +354,36 @@ def read_unit(unit_dir: Path) -> Unit:
         return Unit("unreadable", {}, {}, str(exc))
 
 
-def _requirement(req_id: str, split: str, unit: Unit) -> dict[str, Any]:
+def _change(change: brief.Change) -> dict[str, Any]:
+    return {key: value for key in ("code", "was", "now", "source", "respecified") if (value := getattr(change, key))}
+
+
+def _affects(project_dir: Path, split: str, entries: list[dict[str, Any]], manifest: projects.Manifest) -> dict[str, list[str]]:
+    """What a changed requirement reaches: the files and tests its sections own, and every unit after its own."""
+    folder = project_dir / split / "sections"
+    owned = sorted({path for entry in entries
+                    for path in ownership.extract_section_owned_paths(storage.read_text(folder / f"{entry['section']}.md"))})
+    after = {split}
+    while more := {name for name, needs in manifest.ownership.dependencies.items() if name not in after and after & set(needs)}:
+        after |= more
+    return {"files": [path for path in owned if not markdown.is_test_path(path)],
+            "tests": [path for path in owned if markdown.is_test_path(path)],
+            "units": [name for name in manifest.splits if name in after - {split}]}
+
+
+def _requirement(req_id: str, split: str, unit: Unit, change: brief.Change | None = None) -> dict[str, Any]:
     entries = [entry for name, entry in unit.sections.items() if req_id in unit.covers[name]]
-    if unit.state in UNIT_READS:
+    if change is not None:
+        req_state = "changed"
+    elif unit.state in UNIT_READS:
         req_state = UNIT_READS[unit.state]
     elif not entries:
         req_state = "uncovered"
     else:
         req_state = min((entry["state"] for entry in entries), key=PRECEDENCE.index)
     row = {"id": req_id, "unit": split, "state": req_state, "sections": entries}
+    if change is not None:
+        row["change"] = _change(change)
     if stale := sorted({path for entry in entries for path in entry.get("stale_files", [])}):
         row["stale_files"] = stale
     return row
@@ -396,6 +430,34 @@ def _restore(split: str, names: list[str], error: str) -> str:
     return f"repair what {split}'s {', '.join(names)} cannot read or write: {error}"
 
 
+def _settle_action(project_dir: Path, changes: list[brief.Change]) -> tuple[str, list[str] | None] | None:
+    """The step for the requirements the brief changed, else for the text no requirement covers."""
+    opened = [change for change in changes if not change.respecified]
+    if not opened:
+        return None
+    action, settling = brief.step([change for change in opened if change.id] or opened)
+    return action, command("project-settle", "--planning-dir", str(project_dir), *settling) if settling else None
+
+
+def _repair_action(unit: dict[str, Any]) -> tuple[str, list[str] | None]:
+    return f"repair unit {unit['unit']}'s records: {unit['error']}", unit["commands"]["status"]
+
+
+def _rework_action(project_dir: Path, splits: list[str],
+                   changes: list[brief.Change]) -> tuple[str, list[str] | None] | None:
+    """The step for the first of these units that has yet to follow a settled change."""
+    for split in splits:
+        if owed := [change for change in changes if change.respecified and change.split == split]:
+            ids = ", ".join(str(change.id) for change in owed)
+            again = " ".join(f"--change {change.code}" for change in owed)
+            action = (f"rework {split} for the new {ids}, from its plan or a failing check to its final suite, then settle it "
+                      f"again with project-settle {again} --respecified: its own records do not show each requirement"
+                      if state_first.record_mode(project_dir / split) else
+                      f"revise {split}'s plan for the new {ids}, then build what that changes: the plan is from before the change")
+            return action, command("status", "--path", str(project_dir / split))
+    return None
+
+
 def _evidence_action(project_dir: Path,
                      units: list[tuple[str, Unit, dict[str, Any]]]) -> tuple[str, list[str] | None] | None:
     """The first step section evidence asks for, across units in manifest order: a failing rerun, changed evidence
@@ -422,10 +484,26 @@ def _evidence_action(project_dir: Path,
             if wanted == "invalid":
                 if unread := [name for name in names if "error" in unit.sections[name]]:
                     return _restore(split, unread, unit.sections[unread[0]]["error"]), row["commands"]["status"]
+                if respecified := [name for name in names if "spec" in unit.sections[name].get("changed_contract", ())]:
+                    return (f"revise {split}'s plan for its changed spec.md and build again what that touches in "
+                            f"{', '.join(respecified)}, then record {'it' if len(respecified) == 1 else 'them'} again"),\
+                        row["commands"]["status"]
                 reason = "its record no longer validates" if len(names) == 1 else "their records no longer validate"
                 return f"record {split}'s {listed} again: {reason}", row["commands"]["status"]
             return f"ask the user to rule on {split}'s blocked or disputed {listed}", row["commands"]["status"]
     return None
+
+
+def _unsaved_action(project_dir: Path, units: list[dict[str, Any]],
+                    unsaved: list[str]) -> tuple[str, list[str] | None] | None:
+    """The step for requirements that joined, left or changed units since the last postflight, which needs every spec."""
+    if not unsaved:
+        return None
+    ids = ", ".join(unsaved)
+    if missing := next((unit["unit"] for unit in units if unit["state"] == "missing"), None):
+        return f"write {missing}/spec.md: project postflight needs it, to take in what the manifest changed about {ids}", None
+    return (f"run project postflight from the repository's root, to take in what the manifest changed about {ids}: until then "
+            "no change to it in the brief shows"), command("postflight", "--phase", "project", "--planning-dir", str(project_dir), "--strict")
 
 
 def _unit_action(units: list[dict[str, Any]], requirements: list[dict[str, Any]],
@@ -463,7 +541,7 @@ def _unit_action(units: list[dict[str, Any]], requirements: list[dict[str, Any]]
         plan = waiting.get("plan_command")
         return (f"plan unit {split}: {plan}" if plan else f"plan unit {split} from {split}/spec.md"), None
     if unit_state == "unreadable":
-        return f"repair unit {split}'s records: {waiting['error']}", waiting["commands"]["status"]
+        return _repair_action(waiting)
     return f"continue unit {split} ({unit_state}) as its status directs", waiting["commands"]["status"]
 
 
@@ -472,15 +550,24 @@ def project_ledger(project_dir: Path) -> dict[str, Any]:
     findings: list[models.Finding] = []
     units: list[tuple[str, Unit, dict[str, Any]]] = []
     requirements: list[dict[str, Any]] = []
+    changes: list[brief.Change] = []
+    unsaved: list[str] = []
     if session := projects.session_finding(project_dir):
         findings.append(session)  # As manifest lint, nothing reads past an unreadable session.
     else:
         manifest = projects.read_manifest(project_dir, findings)
+        if compared := projects.compare_brief(project_dir, manifest, findings):
+            changes, unsaved = compared.changes, compared.unsaved
+        changed = {(change.split, change.id): change for change in changes}
         for split in manifest.splits:
             unit = read_unit(project_dir / split)
             row = _unit_row(project_dir, split, unit, manifest)
             units.append((split, unit, row))
-            requirements.extend(_requirement(req_id, split, unit) for req_id in row["requirements"])
+            for req_id in row["requirements"]:
+                requirement = _requirement(req_id, split, unit, changed.get((split, req_id)))
+                if "change" in requirement:
+                    requirement["affects"] = _affects(project_dir, split, requirement["sections"], manifest)
+                requirements.append(requirement)
         requirements.extend({"id": req_id, "unit": None, "state": "unowned", "sections": []}
                             for req_id in manifest.source_ids if req_id not in manifest.ownership.owners)
     rows = [row for _, _, row in units]
@@ -491,10 +578,23 @@ def project_ledger(project_dir: Path) -> dict[str, Any]:
     else:
         unchecked = [f"{split}'s {name}" for split, unit, row in units if row["state"] == "done"
                      for name, entry in unit.sections.items() if entry["state"] == "unchecked"]
-        action, argv = _evidence_action(project_dir, units) or _unit_action(rows, requirements, unchecked)
+        # A unit whose records cannot be read is repaired before its change can be settled, and one not started is
+        # reworked when its turn comes.
+        unread = {split: row for split, unit, row in units if unit.state == "unreadable"}
+        held = [_repair_action(unread[change.split]) for change in changes if change.split in unread and not change.respecified]
+        started = [split for split, unit, _ in units if unit.finished or
+                   unit.state not in NOT_STARTED | {"unreadable", "untracked"}]
+        turn = [split for split, unit, _ in units if unit.state != "done" and not unit.finished][:1]
+        turn = [split for split in turn if split not in unread]
+        action, argv = (_settle_action(project_dir, [change for change in changes if change.split not in unread])
+                        or next(iter(held), None) or _rework_action(project_dir, started, changes) or _evidence_action(project_dir, units)
+                        or _rework_action(project_dir, turn, changes)
+                        or _unsaved_action(project_dir, rows, unsaved) or _unit_action(rows, requirements, unchecked))
+    loose = [_change(change) for change in changes if change.id is None]
     return {"mode": MODE,
             "ledger": {"requirements": requirements, "units": rows,
                        "summary": dict(Counter(row["state"] for row in requirements)),
+                       **({"brief_changes": loose} if loose else {}),
                        "findings": [item.to_dict() for item in findings]},
             "next_action": action, **({"next_command": output.shell_command(argv)} if argv else {})}
 
@@ -755,6 +855,27 @@ def reverify(args) -> int:
     return output.print_json(payload, code, text=rerun_text)
 
 
+def settle(args) -> int:
+    """`project-settle`: take the brief's new wording for the changes named, and give the project's next step."""
+    project = storage.resolve_path(args.planning_dir)
+    try:
+        if not storage.has_record(project / "project-manifest.md"):
+            raise ValueError(f"{project} holds no project-manifest.md: project-settle settles changes in a project's brief.")
+        if session := projects.session_finding(project):
+            raise ValueError(session.message)
+        if args.same_meaning is not None and not markdown.substantive(args.same_meaning):
+            raise ValueError("--same-meaning needs the user's own words: only they can rule that the meaning is the same.")
+        if args.same_meaning is not None and args.touches:
+            raise ValueError("--touches goes with --respecified: a change that keeps the meaning touches no requirement.")
+        settled = brief.settle(project, projects.read_manifest(project, []), args.change, args.same_meaning, args.touches)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:  # The last where Git cannot list a unit's tree.
+        return output.print_json({"success": False, "settled": [], **output.error_fields(exc)}, 1)
+    view = project_ledger(project)
+    return output.print_json({"success": True, "settled": [change.id or change.source for change in settled],
+                              **{key: view[key] for key in ("next_action", "next_command") if key in view}},
+                             text=lambda view: _closing([f"Settled: {', '.join(view['settled'])}"], view))
+
+
 def text(payload: dict[str, Any]) -> list[str]:
     """`status --pretty` for a project: one line per unit and per requirement, then the next action."""
     ledger = payload["ledger"]
@@ -770,9 +891,23 @@ def text(payload: dict[str, Any]) -> list[str]:
                   for check in entry.get("reverification", {}).get("checks", [])]
         changed = [f"changed: {', '.join(row['stale_files'])}"] if row.get("stale_files") else []
         detail = "".join(f" · {part}" for part in ("; ".join(failed), *changed, "; ".join(errors)) if part)
+        if "change" in row:
+            affects = row["affects"]
+            lines.extend(_reworded(f"{row['id']} · {row['unit']}", row["change"], detail))
+            if reached := [*affects["files"], *affects["tests"], *(f"unit {unit}" for unit in affects["units"])]:
+                lines.append(f"  affects: {', '.join(reached)}")
+            continue
         lines.append(f"{row['id']} · {row['unit'] or 'no unit'} · {row['state']}{detail}")
+    for change in ledger.get("brief_changes", []):
+        lines.extend(_reworded("No requirement", change))
     lines.extend(f"Finding: {item['severity']} {item['code']} · {item['message']}" for item in ledger["findings"])
     return _closing(lines, payload)
+
+
+def _reworded(what: str, change: dict[str, Any], detail: str = "") -> list[str]:
+    state_text = "changed (respecified)" if change.get("respecified") else "changed"
+    return [f"{what} · {state_text} · {change['source']} · {change['code']}{detail}",
+            *(f"  {key}: {change[key]}" for key in ("was", "now") if key in change)]
 
 
 def rerun_text(payload: dict[str, Any]) -> list[str]:

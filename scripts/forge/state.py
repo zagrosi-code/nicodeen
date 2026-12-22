@@ -90,6 +90,7 @@ def completed_sections(planning_dir: Path, state: dict[str, Any] | None = None, 
 
 UNPROVEN_OUTCOMES = ("blocked", "disputed")
 RULING = "amend the contract, supply what is missing, or drop the requirement"
+CHANGED_CONTRACT = "stale-completion-contract"
 UNREADABLE_CONTRACT = "unreadable-completion-contract"  # A record that no new record settles, only restoring a file.
 
 
@@ -390,7 +391,7 @@ def completion_evidence_findings(planning_dir: Path, section: str, record: Any, 
             findings.append(_quality.finding("high", UNREADABLE_CONTRACT,
                                              f"{section} contract cannot be read: {unread}.", path))
         elif not fresh:
-            findings.append(_quality.finding("high", "stale-completion-contract",
+            findings.append(_quality.finding("high", CHANGED_CONTRACT,
                                              f"{section} contract changed after verification; review and record it again.", path))
         # Direct legacy callers may have recorded an explicit target without setup.
         # Compare identity whenever this invocation or the saved config selects one.

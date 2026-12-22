@@ -51,9 +51,10 @@ follow its `SKILL.md`.
 
 Resume a project with `status --path "{project_dir}"`, the folder holding its `project-manifest.md`. Its ledger
 gives each `REQ-*` its unit, state and evidence; follow the `next_action` each call returns, which takes failing
-and stale evidence first. `project-reverify` first lists a unit's recorded checks: approve only test commands
-the unit's plan or journeys name, asking the user about any other, by running its `next_command` with a host
-timeout above `--timeout` times its checks, or in the background. Debug a failing rerun in that unit's folder.
+and stale evidence first, after any changed requirement. `project-reverify` first lists a unit's recorded checks:
+approve only test commands the unit's plan or journeys name, asking the user about any other, by running its
+`next_command` with a host timeout above `--timeout` times its checks, or in the background. Debug a failing rerun
+in that unit's folder.
 
 For a small change, keep one compact section; do not split it into a project. Use `lean` unless the user
 requests `standard`/`deep` or material risk warrants more investigation, and briefly explain any depth change.

@@ -106,6 +106,7 @@ BRAND_ALLOWED = [
     ("skills/nicodeen/references/hooks.md", r"no-forge-run", "DEC-002: kept error code"),
     ("docs/collaboration.md", r"forge-team-", "DEC-002: kept push alias"),
     ("docs/delivery.md", r"forge-delivery\.json", "DEC-002: kept delivery evidence file"),
+    ("docs/project-ledger.md", r"\.zagrosi-project/brief\.json", "DEC-002: kept project state folder"),
     (".github/workflows/validate.yml", r"test_benchmark_forge\.py", "DEC-002: tools/benchmark_forge.py's test"),
     ("AGENTS.md", r"scripts/forge/[\w./*]*", "DEC-002: kept runtime package directory"),
     ("README.md", r"Coming from Forge\?", "migration note: replacing a Forge-era install"),
