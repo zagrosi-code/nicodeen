@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import tempfile
 
+from . import git_listing as _git_listing
 from . import markdown as _markdown
 from . import models as _models
 from . import output as _output
@@ -153,14 +154,14 @@ def revealed_index(repo: Path) -> Iterator[dict[str, str]]:
 
 def git_changed_files(repo: Path, staged: bool) -> tuple[list[str], str | None]:
     commands = [["diff", "--name-only", "--cached"]]
-    if not staged:
-        commands = [
-            ["diff", "--name-only"],
-            ["diff", "--name-only", "--cached"],
-            ["ls-files", "--others", "--exclude-standard"],
-        ]
     changed: set[str] = set()
     try:
+        if not staged:
+            commands.append(["diff", "--name-only"])
+            changed.update(map(_decoded, _git_listing.untracked(repo, os.environ)))
+            top = Path(os.fsdecode(_git(repo, "rev-parse", "--show-toplevel").removesuffix(b"\n")))
+            if not os.path.samefile(top, repo):  # The diff names what changed in the whole repository.
+                _git_listing.refuse_unseen(top, os.environ, others=False)
         # Assume-unchanged and skip-worktree entries hide edits from `git diff` until the scratch index clears them.
         with revealed_index(repo) as env:
             for command in commands:

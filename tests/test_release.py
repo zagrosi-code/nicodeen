@@ -13,6 +13,7 @@ from forge_test_helpers import (
     run_cmd,
     run_raw,
 )
+from test_project_commands import BOUND_BY_PERMISSIONS, assert_names_the_cause, unreadable
 
 
 def package_without_examples(path):
@@ -54,6 +55,14 @@ def test_release_check_success_is_byte_bounded_and_verbose_is_explicit(tmp_path:
     assert "validate-marketplace" in payload["checks"]
     assert "install-dry-run" in payload["checks"]
     assert "doctor" not in payload["checks"]
+
+
+@BOUND_BY_PERMISSIONS
+def test_release_check_compiles_no_partial_list_of_modules(tmp_path: Path) -> None:
+    package_without_examples(tmp_path / "bundle")
+    (tmp_path / "bundle/scripts/extra").mkdir()
+    with unreadable(tmp_path / "bundle/scripts/extra"):
+        assert_names_the_cause(tmp_path, "release-check --plugin-root bundle", tmp_path / "bundle/scripts/extra")
 
 
 @pytest.mark.parametrize("keeps_git", [False, True], ids=["package", "package-with-git"])

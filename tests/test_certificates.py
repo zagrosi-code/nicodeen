@@ -18,7 +18,7 @@ from attestation_support import (PLAN, SECOND, STATEMENT, WAIVER, add_section, a
                                  finished_repository, forge, git, new_repository, record_section, run)
 from forge_test_helpers import ROOT
 from test_compact_plan import SECTION
-from test_project_commands import BOUND_BY_PERMISSIONS, link_to_itself, unreadable
+from test_project_commands import BOUND_BY_PERMISSIONS, CHANGES, hide_change, link_to_itself, unreadable
 from test_verification_symlinks import symlink
 
 OPENING = b'<script type="application/json" id="forge-statement">'
@@ -324,6 +324,40 @@ def test_build_replaces_a_link_at_its_output_not_the_file_it_leads_to(runtime, c
     output = (tmp_path if os.name == "nt" else folder) / "sent.html"  # Windows takes `..` out of a path by its text.
     assert status == 0 and not output.is_symlink() and output.read_bytes().startswith(b"<!DOCTYPE html>"), result
     assert kept.read_text(encoding="utf-8") == "Kept.\n"
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("change", CHANGES)
+def test_no_statement_verifies_beside_a_folder_git_cannot_open(runtime, copy, change):
+    """Git's status calls the checkout clean, whatever the folder holds."""
+    assert build(runtime, copy)[0] == 0
+    closed = hide_change(copy, change)
+    attest = ("attest-verify", "--statement", str(copy / STATEMENT), "--target-dir", str(copy))
+    rebuild = ("attest-build", "--planning-dir", str(copy / PLAN), "--target-dir", str(copy))
+    with unreadable(closed):
+        answers = [run(runtime, *rebuild), run(runtime, *attest), build(runtime, copy), verify(runtime, copy)]
+    for status, result in answers:
+        assert status == 1 and result["error_code"] == "unreadable-worktree", result
+        assert f"Permission denied: '{closed.resolve()}'" in result["error"], result
+
+
+@BOUND_BY_PERMISSIONS
+def test_a_statement_verifies_once_git_ignores_the_folder_as_advised(runtime, copy):
+    """The line goes where it changes nothing the statement attests."""
+    attest = ("attest-verify", "--statement", str(copy / STATEMENT), "--target-dir", str(copy))
+    (copy / "extra").mkdir()
+    with unreadable(copy / "extra"):
+        line, file = re.search(r"with the line (\S+) in (.+)\.$", run(runtime, *attest)[1]["error"]).groups()
+        with open(file, "a", encoding="utf-8") as ignored:
+            ignored.write(f"{line}\n")
+        status, result = run(runtime, *attest)
+    assert status == 0, result
+
+
+def test_git_that_fails_is_no_closed_folder(runtime, copy):
+    (copy / ".git/index").write_bytes(b"cut short")
+    status, result = run(runtime, "attest-verify", "--statement", str(copy / STATEMENT), "--target-dir", str(copy))
+    assert status == 1 and result["error_code"] == "not-git", result
 
 
 @BOUND_BY_PERMISSIONS

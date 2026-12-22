@@ -345,7 +345,7 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
         config_path = legacy_config_path
     if not state_path.exists() and legacy_state_path.exists():
         state_path = legacy_state_path
-    from . import integrity, rule_sources, rules, sealed
+    from . import git_listing, integrity, rule_sources, rules, sealed
 
     config = {
         "sections_dir": str(sections_dir),
@@ -370,16 +370,19 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
                        if saved.get(key)})
     elif repo.get("head"):
         config["base_commit"] = repo["head"]
-        if not repo.get("working_tree_clean"):
-            try:
+        try:
+            # Only this setup snapshots the edits made before the work, so one that passed over a folder closed to this
+            # user would have Finish count the edits there as new.
+            git_listing.untracked(target_dir, os.environ)
+            if not repo.get("working_tree_clean"):
                 # Untracked files the rules check reads by path only stay out, so setup never stores their bytes.
                 for key, every_file, cap in (("base_tree", False, None),
                                              (integrity.CHANGE_TREE, True, rule_sources.MAX_BYTES)):
                     if tree := integrity.start_snapshot(planning_dir, target_dir, every_file, cap):
                         config[key] = tree
-            except integrity.IntegrityError as exc:
-                warnings.append(f"Could not snapshot uncommitted edits ({exc}); Finish's integrity scan and rules "
-                                "check will count them as new.")
+        except (ValueError, integrity.IntegrityError) as exc:
+            warnings.append(f"Could not snapshot uncommitted edits ({exc}); Finish's integrity scan and rules "
+                            "check will count them as new.")
     elif repo.get("available"):
         warnings.append("No commit to record as base_commit; Finish's integrity scan will need --base.")
     if not resumed:

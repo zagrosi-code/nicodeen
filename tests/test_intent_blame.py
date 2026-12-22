@@ -703,6 +703,71 @@ def test_why_answers_beside_receipts_it_cannot_look_up(forge, history, capsys):
 
 
 @BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("hidden", ["its map", "moved lines", "moved lines Git tracks"])
+def test_why_names_a_folder_it_did_not_search(forge, history, capsys, tmp_path, hidden):
+    """Git lists nothing there, so the map or the lines it follows may be in it. The answer still comes, once told."""
+    repo, planning, base = history
+    if hidden == "its map":
+        planning = Path(shutil.copytree(planning, repo / "plan"))
+        record(forge, planning, repo, base)
+        closed, asked = planning, ()
+    else:
+        record(forge, planning, repo, base)
+        app = repo / "src/app.py"
+        write(repo / "moved/parse.py", PARSE.lstrip())
+        write(app, app.read_text().replace(PARSE, ""))
+        closed, asked = repo / "moved", (planning,)
+    advice = (f"Make it readable, or have Git ignore the whole folder, such as with the line /{closed.name}/ in "
+              f"{closed.resolve().parent / '.git/info/exclude'}.")
+    if hidden == "moved lines Git tracks":  # In a folder it ignores: its diff passes over the file without a word.
+        write(repo / ".gitignore", "/moved/\n")
+        git(repo, "add", "-f", "moved/parse.py")
+        commit(repo, "Move")
+        advice = "Make it readable."
+    with unreadable(closed):
+        payload = why(forge, capsys, repo, "REQ-001", *asked)
+    assert [warning for warning in payload.get("warnings", []) if str(closed.resolve()) in warning] == [
+        f"Not searched: [Errno 13] Permission denied: '{closed.resolve()}'. {advice}"], payload
+
+
+@BOUND_BY_PERMISSIONS
+def test_provenance_record_stops_at_an_owned_folder_git_cannot_open(forge, history, capsys):
+    """The map would leave out the lines of a new file there, and `why` find no section for them. A new file no section
+    owns stops nothing: its lines are nobody's."""
+    repo, planning, base = history
+    own(planning, "notes/render.py")
+    write(repo / "notes/render.py", "NOTE = 'owned only by render'\n")
+    (repo / "pgdata").mkdir()
+    command = ("provenance-record", "--planning-dir", str(planning), "--target-dir", str(repo), "--base", base)
+    with unreadable(repo / "notes"):
+        code, payload = run(forge, capsys, *command)
+    assert code == 1 and f"Permission denied: '{repo.resolve() / 'notes'}'" in payload["error"], payload
+    assert not (planning / "implementation/provenance.json").exists()
+    with unreadable(repo / "pgdata"):
+        assert run(forge, capsys, *command)[0] == 0
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("owned, ignored", [(False, True), (True, True), (True, False)])
+def test_provenance_record_skips_a_committed_file_git_cannot_look_up_aloud(forge, history, capsys, owned, ignored):
+    """Git's diff passes over a file added since the base, whether a section owns it or only committed it."""
+    repo, planning, base = history
+    write(repo / "vault/render.py", "NOTE = 'committed by render'\n")
+    write(repo / ".gitignore", "/vault/\n" if ignored else "")
+    git(repo, "add", "-f", "vault/render.py")
+    late = commit(repo, "section-02-render")
+    if owned:
+        own(planning, "vault/render.py")
+    else:
+        save_records(planning, {"section-02-render": late})
+    with unreadable(repo / "vault"):
+        code, payload = run(forge, capsys, "provenance-record", "--planning-dir", str(planning), "--target-dir", str(repo),
+                            "--base", base)
+    assert code == 0 and payload["skipped"] == ["vault/render.py"], payload
+    assert f"vault/render.py: [Errno 13] Permission denied: '{repo.resolve() / 'vault/render.py'}'" in payload["warning"]
+
+
+@BOUND_BY_PERMISSIONS
 def test_why_warns_beside_a_plan_whose_sections_it_cannot_read(forge, history, capsys):
     """Every Python version reads it alike: the answer cannot tell whether the plan is current."""
     repo, planning, base = history

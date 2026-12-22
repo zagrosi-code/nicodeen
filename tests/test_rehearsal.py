@@ -1,8 +1,10 @@
 """Real branch combinations, including changes that only fail together."""
 import sys
 
+import pytest
 import test_delivery
 from test_delivery import git
+from test_project_commands import BOUND_BY_PERMISSIONS
 
 stack = test_delivery.stack
 
@@ -108,6 +110,22 @@ def test_changed_checkout_and_already_landed_pr_cannot_pass(stack):
     git(repo, "branch", "-f", "main", head)
     observe(call, "1", "merge", "merged", head, "--head-sha", head)
     assert "landed" in call("rehearse", *PAIR, *CHECK, ok=False)["error"]
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("closed, status", [("src", "failed"), ("build", "passed")])
+def test_a_check_that_closes_the_folder_it_changed_cannot_pass(stack, closed, status):
+    """Git's status passes over the tracked file there. A check may leave files Git does not track, closed or not."""
+    repo, call, *_ = stack
+    git(repo, "checkout", "main")
+    (repo / "src").mkdir()
+    save(repo, "src/app.py", "v = 1\n")
+    checked = call("rehearse", *PAIR, "--", sys.executable, "-c",
+                   f"import os; os.makedirs({closed!r}, exist_ok=True); "
+                   f"open('{closed}/app.py', 'w').close(); os.chmod({closed!r}, 0)", ok=status == "passed")
+    assert checked["status"] == status and checked["check"]["returncode"] == 0, checked
+    if status == "failed":
+        assert checked["check"]["snapshot_error"].endswith("[Errno 13] Permission denied: 'src'. Make it readable.")
 
 
 def test_rehearsal_imports_only_the_merged_source(stack, monkeypatch):

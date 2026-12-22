@@ -169,6 +169,7 @@
   "scripts/forge/features.py",
   "scripts/forge/flights.py",
   "scripts/forge/gates.py",
+  "scripts/forge/git_listing.py",
   "scripts/forge/group_evidence.py",
   "scripts/forge/guard_shell.py",
   "scripts/forge/guardrails.py",

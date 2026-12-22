@@ -135,7 +135,7 @@ def plan_analysis(planning_dir: Path, depth: str | None = None) -> tuple[list[_m
             integration_path,
         )
 
-    review_files = sorted((planning_dir / "reviews").glob("*.md")) if (planning_dir / "reviews").exists() else []
+    review_files = _storage.entries(planning_dir / "reviews", "*.md")
     review_word_counts = {}
     for review_path in review_files:
         review_word_counts[review_path.name] = _quality.add_budget_finding(
