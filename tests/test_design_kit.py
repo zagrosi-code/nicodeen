@@ -254,6 +254,55 @@ def test_the_kit_gets_over_what_goes_wrong(browser, tmp_path):
         page.close()
 
 
+@pytest.mark.parametrize("calm", [False, True])
+def test_a_camera_waits_for_a_late_picture_and_never_shows_an_empty_place(browser, tmp_path, calm):
+    (tmp_path / "take.js").write_bytes((ROOT / "skills/design/kit/take.js").read_bytes())
+    for name, colour in (("red", "#c02010"), ("blue", "#1020c0"), ("green", "#10a030")):
+        (tmp_path / f"{name}.png").write_bytes(painted(browser, f'<div style="height:200px;background:{colour}"></div>'))
+    (tmp_path / "index.html").write_text("""<!doctype html><html lang=en><title>t</title><style>body{margin:0}#box{width:600px;height:400px}</style><div id=box></div><script type=module>import { take } from './take.js';
+      const context = HTMLCanvasElement.prototype.getContext, get = window.fetch, gate = new Promise(done => { window.arrive = done; }), pen = new OffscreenCanvas(3, 1).getContext('2d', { willReadFrequently: true });
+      HTMLCanvasElement.prototype.getContext = function (kind, how) { return context.call(this, kind, { ...how, preserveDrawingBuffer: true }); }; // Every frame can be read back.
+      window.fetch = async src => { if (src === 'green.png') await gate; return get(src); };
+      window.row = await take(box, { pictures: { a: { src: 'red.png' }, b: { src: 'blue.png', beside: 'a' }, c: { src: 'green.png', beside: 'b' } }, path: () => [[0, { in: 'a' }], [.5, { in: 'b' }], [1, { in: 'c' }]], grain: 0, sway: 0 });
+      const canvas = box.querySelector('canvas'); window.frames_ = [];
+      window.look = () => { for (const i of [0, 1, 2]) pen.drawImage(canvas, [.02, .5, .98][i] * canvas.width, canvas.height / 2, 1, 1, i, 0, 1, 1); const d = pen.getImageData(0, 0, 3, 1).data; return [0, 4, 8].map(i => [...d.slice(i, i + 3)]); };
+      (function each() { requestAnimationFrame(each); if (window.began) window.frames_.push(window.look()); })();</script>""", encoding="utf-8")
+    red, blue, green = (lambda dot: dot[0] > 120 > 60 > dot[2]), (lambda dot: dot[2] > 120 > 60 > dot[0]), (lambda dot: dot[1] > 120 > 60 > dot[0])
+    page = browser.page()
+    try:
+        page.viewport(800, 600)
+        page.media(still=calm)
+        with FORGE.design._site(tmp_path) as root:
+            page.open(f"{root}/index.html")
+
+            def shows(colour):
+                return until(browser, lambda: page.evaluate("() => !!window.look") and all(colour(dot) for dot in page.evaluate("() => look()")))
+
+            assert shows(red)
+            page.evaluate("() => { began = 1; row.at = .5; }")
+            assert shows(blue)
+            page.evaluate("() => { row.at = 0; }")
+            assert shows(red)
+            page.evaluate("() => { row.at = 1; }")  # A link far down the page: its picture has not come, though the one beside it has.
+            browser.listen(0.6)
+            assert all(red(dot) for dot in page.evaluate("() => look()"))
+            page.evaluate("() => { box.style.width = '500px'; }")  # A canvas that changes its size loses its picture.
+            browser.listen(0.6)
+            assert all(red(dot) for dot in page.evaluate("() => look()"))
+            page.evaluate("() => { row.at = .5; }")
+            assert shows(blue)
+            for place in (0.6, 0.7, 0.8):  # Reading on, step by step: it goes no further than what is there.
+                page.evaluate("at => { row.at = at; }", place)
+                browser.listen(0.3)
+            assert all(blue(dot) for dot in page.evaluate("() => look()"))
+            page.evaluate("() => { row.at = 1; arrive(); }")
+            assert shows(green)
+            darkest = min((max(dot), frame) for frame in page.evaluate("() => frames_") for dot in frame)
+            assert darkest[0] > 60, darkest
+    finally:
+        page.close()
+
+
 def test_a_camera_survives_lost_pictures_and_never_shows_its_edge(browser, tmp_path):
     (tmp_path / "take.js").write_bytes((ROOT / "skills/design/kit/take.js").read_bytes())
     for name, colour in (("red", "#c02010"), ("green", "#10a030")):

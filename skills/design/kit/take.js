@@ -47,12 +47,13 @@ void main() {
 const SHADE = `#version 300 es
 precision highp float; in vec2 uv; out vec4 color; uniform vec3 land; uniform vec2 turn; uniform float time, tall, dark; ${NOISE}
 void main() { vec2 d = (uv - .5) * vec2(1, tall) * land.z, p = land.xy + vec2(d.x * turn.x - d.y * turn.y, d.x * turn.y + d.y * turn.x) + time * vec2(.021, .008); color = vec4(1. - smoothstep(.5, .68, soft(p) * .55 + soft(p * 2.1 + 7.) * .3 + soft(p * 4.7) * .15) * dark * vec3(1, .94, .82), 1); }`;
-// The finished frame: softened along its own movement, as film is, with a little grain.
+// The finished frame: softened along its own movement, as film is, with a little grain. After a wait it comes through the last one.
 const FINISH = `#version 300 es
-precision highp float; in vec2 uv; out vec4 color; uniform sampler2D map; uniform vec3 speed; uniform float grain, time; ${NOISE}
+precision highp float; in vec2 uv; out vec4 color; uniform sampler2D map, past; uniform vec3 speed; uniform float left, grain, time; ${NOISE}
 void main() {
   vec2 q = vec2(uv.x, 1. - uv.y), move = (uv - .5) * speed.z + speed.xy; move.y = -move.y; vec3 sum = vec3(0); float jitter = noise(gl_FragCoord.xy + time) - .5;
   if (dot(move, move) < 1e-7) sum = texture(map, q).rgb; else { for (int i = 0; i < 9; i++) sum += texture(map, q + move * ((float(i) + jitter) / 8. - .5)).rgb; sum /= 9.; }
+  if (left > 0.) sum = mix(sum, texture(past, q).rgb, left);
   color = vec4(sum + (noise(gl_FragCoord.xy * .7 + fract(time) * 91.) - .5) * grain, 1);
 }`;
 
@@ -292,6 +293,19 @@ export async function take(
     });
     return [seen, seen.slice(from)];
   };
+  /* Whether some place of a view would stay empty although a picture for it is still on its way. */
+  const awaits = ([x, y, w, roll]) => {
+    const [c, s] = [Math.cos(roll), Math.sin(roll)];
+    return [-0.5, -0.25, 0, 0.25, 0.5].some(u =>
+      [-0.5, 0, 0.5].some(v => {
+        const [dx, dy] = [u * w, v * w * shape()],
+          spot = [x + dx * c - dy * s, y + dx * s + dy * c],
+          there = list.filter(one => live.show[one.name] > 0 && covers(one, spot, 0, 0)),
+          fills = one => one.map && live.show[one.name] >= 1 && covers(one, spot, 0, one.in ? 1.1 * one.melt * one.w : 0);
+        return !there.some(fills) && there.some(one => !one.map && (one.lost ?? 0) < 2);
+      }),
+    );
+  };
   /* The finest picture at fifteen places of a view, as they show just then: what decides how sharp it looks. */
   const finest = ([x, y, w], shows, pixels) => {
     const tall = shape();
@@ -446,6 +460,7 @@ export async function take(
       dim = compile(SHADE),
       finish = compile(FINISH),
       plate = gl.createTexture(),
+      past = gl.createTexture(),
       stage = gl.createFramebuffer();
     let before = null,
       last = 0,
@@ -454,7 +469,9 @@ export async function take(
       drawn = '',
       rest = 0,
       stood = 0,
-      moved = false;
+      moved = false,
+      waited = false,
+      came = -1e4;
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
@@ -468,6 +485,11 @@ export async function take(
         ['WRAP_T', 'CLAMP_TO_EDGE'],
         ['MAG_FILTER', 'LINEAR'],
       ];
+    gl.bindTexture(gl.TEXTURE_2D, past);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    set([...edge, ['MIN_FILTER', 'LINEAR']]);
+    gl.useProgram(finish.program);
+    gl.uniform1i(finish.past, 1);
     const upload = one => {
       const kind = one.clear ? gl.RGBA : gl.RGB;
       if (one.map) gl.deleteTexture(one.map);
@@ -494,6 +516,7 @@ export async function take(
       canvas.width = W;
       canvas.height = H;
       drawn = '';
+      waited = false; // The last frame is gone.
       gl.bindTexture(gl.TEXTURE_2D, plate);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
       set([...edge, ['MIN_FILTER', 'LINEAR']]);
@@ -522,21 +545,24 @@ export async function take(
         tall = H / W;
       const still = here(),
         sways = calm ? 0 : sway * still[2],
-        view = keep([
-          still[0] + Math.sin(now / 5300) * sways,
-          still[1] + Math.sin(now / 4100 + 1) * sways * 0.8,
-          still[2] + Math.sin(now / 6700 + 2) * sways,
-          still[3],
-        ]);
-      const old = live.view;
+        old = live.view;
+      let view = keep([
+        still[0] + Math.sin(now / 5300) * sways,
+        still[1] + Math.sin(now / 4100 + 1) * sways * 0.8,
+        still[2] + Math.sin(now / 6700 + 2) * sways,
+        still[3],
+      ]);
       live.view = view;
       each(live); // First, so that what it shows and hides holds for this very frame.
       // A large one takes a moment to hand over, so it waits until the camera stands still.
       const next = ready.findIndex(one => !one.map || now - rest > 150);
       if (next >= 0) upload(ready.splice(next, 1)[0]);
       const [touched, under] = needs(view),
-        shown = under.filter(one => live.show[one.name] > 0),
-        key = `${view} ${Object.values(live.show)} ${shown.map(one => +!!one.map)}`;
+        visible = some => some.filter(one => live.show[one.name] > 0);
+      let shown = visible(under);
+      // While a picture for this view is on its way the camera waits where it was, or a jump would show an empty place.
+      const waits = !!old && (!shown.some(one => one.map) || (shown.some(one => !one.map) && awaits(view))),
+        stays = waits ? needs(old)[1] : [];
       // Until somebody scrolls, only the pictures of the first steps are fetched, and of those only what the wider one is not sharp enough for; then all that lie on the way.
       const lacks = (some, w) =>
         some.filter(one => {
@@ -545,7 +571,7 @@ export async function take(
           return !wider || W / w > (wider.pixels / wider.w) * 1.15;
         });
       moved ||= !!trip || live.at !== at;
-      const ahead = new Set(moved ? [...touched].reverse() : lacks(shown, view[2])),
+      const ahead = new Set([...stays, ...(moved ? [...touched].reverse() : lacks(shown, view[2]))]),
         sharpen = then =>
           finest(
             then,
@@ -573,15 +599,23 @@ export async function take(
         far.pixels = undefined;
       }
 
+      if (waits) {
+        live.view = view = old;
+        each(live);
+        shown = visible(stays);
+      } else if (waited && !calm) {
+        // The new view comes through the last frame, with all that arrived meanwhile.
+        gl.bindFramebuffer(gl.FRAMEBUFFER, stage);
+        gl.bindTexture(gl.TEXTURE_2D, past);
+        gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 0, 0, W, H, 0);
+        came = now;
+        for (const one of shown) if (one.map) one.since = -1e4;
+      }
+      waited = waits;
+      const key = `${view} ${Object.values(live.show)} ${shown.map(one => +!!one.map)}`;
       if (key === drawn && calm) return;
       drawn = key;
-      if (!shown.some(one => one.map)) {
-        if (old) {
-          live.view = old;
-          each(live);
-        }
-        return;
-      } // After a jump the last frame stays until there is something to show.
+      if (!shown.some(one => one.map)) return;
 
       // The colours of the frame drift from one picture's own to the next one's, so that no edge shows a step in tone.
       const [x, y, w] = view,
@@ -710,7 +744,11 @@ export async function take(
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.disable(gl.BLEND);
       gl.useProgram(finish.program);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, past);
+      gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, plate);
+      gl.uniform1f(finish.left, 1 - smooth(0, 320, now - came));
       gl.uniform3f(finish.speed, ...speed);
       gl.uniform1f(finish.grain, grain);
       gl.uniform1f(finish.time, calm ? 0 : (now / 1000) % 60);
