@@ -369,6 +369,11 @@ class Browser:
             self._profile.cleanup()
 
 
+def _calls(function: str, args: Iterable[Any]) -> str:
+    """The source of a call to a JavaScript function."""
+    return f"({function})({','.join(json.dumps(arg) for arg in args)})"
+
+
 class Page:
     """One window with storage of its own, as for a first visit, and the viewport and media features it was given."""
 
@@ -380,6 +385,7 @@ class Page:
         self.target = browser.call("Target.createTarget", {"url": "about:blank", "newWindow": True,
                                                            "browserContextId": self._context})["targetId"]
         self.session = browser.call("Target.attachToTarget", {"targetId": self.target, "flatten": True})["sessionId"]
+        self._others: list[str] = []  # Frames of other sites, once the page is contained.
         for domain in ("Page", "Runtime", "Network", "Log"):
             self.call(f"{domain}.enable")
         self.call("Emulation.setFocusEmulationEnabled", {"enabled": True})
@@ -390,20 +396,41 @@ class Page:
 
     def close(self) -> None:
         self.browser.call("Target.disposeBrowserContext", {"browserContextId": self._context})
-        self.browser._answers.pop(self.session, None)
-        self.browser._refused.pop(self.session, None)
-        self.browser._since.pop(self.session, None)
-        self.browser.events = [event for event in self.browser.events if event.get("sessionId") != self.session]
+        for session in (self.session, *self._others):
+            for kept in (self.browser._answers, self.browser._refused, self.browser._since):
+                kept.pop(session, None)
+        self.browser.events = [event for event in self.browser.events if event.get("sessionId") not in (self.session, *self._others)]
 
-    def answer(self, answers: dict[str, Any]) -> None:
+    def answer(self, answers: dict[str, Any], session: str | None = None) -> None:
         """Answer requests whose address matches a pattern, such as `*/api/orders*`, in place of the server: with an error status, with some JSON, `never`, or, for `read`, only those that would change something."""
-        self.browser._answers[self.session] = answers
-        self.call("Fetch.enable", {"patterns": [{"urlPattern": pattern} for pattern in answers]})
+        self.browser._answers[session or self.session] = answers
+        self.browser.call("Fetch.enable", {"patterns": [{"urlPattern": pattern} for pattern in answers]}, session or self.session)
+
+    def contain(self, answers: dict[str, Any], function: str, *args: Any) -> None:
+        """Answer like that from here on whichever frame asks, also one of another site, which the browser keeps apart, and call a JavaScript function in each of them but the page itself.
+        A service worker would ask in its own name, so it is left out. A frame of another site that comes later never starts."""
+        source = _calls(function, args)
+
+        def inside(session: str) -> None:
+            for method, params in (("Network.enable", {}), ("Network.setBypassServiceWorker", {"bypass": True}), ("Runtime.enable", {}),
+                                   ("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True, "filter": [{"type": "iframe"}]})):
+                self.browser.call(method, params, session)
+            self.answer(answers, session)
+            told = [(event["method"], event["params"]) for event in self.browser.events if event.get("sessionId") == session]
+            for context in [params["context"] for method, params in told if method == "Runtime.executionContextCreated"]:
+                if context["auxData"].get("isDefault") and context["auxData"].get("frameId") != self.target:
+                    with suppress(BrowserError):  # The frame may be gone by now.
+                        self.browser.call("Runtime.evaluate", {"expression": source, "contextId": context["id"]}, session)
+            for frame in [params["sessionId"] for method, params in told if method == "Target.attachedToTarget" and not params["waitingForDebugger"]]:
+                self._others.append(frame)
+                with suppress(BrowserError):
+                    inside(frame)
+
+        inside(self.session)
 
     def before(self, function: str, *args: Any) -> None:
         """Call a JavaScript function in every page opened from now on, ahead of the page's own scripts."""
-        self.call("Page.addScriptToEvaluateOnNewDocument",
-                  {"source": f"({function})({','.join(json.dumps(arg) for arg in args)})"})
+        self.call("Page.addScriptToEvaluateOnNewDocument", {"source": _calls(function, args)})
 
     def viewport(self, width: int, height: int, *, touch: bool = False, scale: float = 1) -> None:
         self.call("Emulation.setDeviceMetricsOverride",
@@ -461,7 +488,7 @@ class Page:
     def evaluate(self, function: str, *args: Any, seconds: float = CALL_SECONDS, tools: bool = False) -> Any:
         """Call a JavaScript function in the page with JSON arguments and return its JSON result. With `tools` it may ask what the console can, such as who listens for a click."""
         result = self.call("Runtime.evaluate", {
-            "expression": f"({function})({','.join(json.dumps(arg) for arg in args)})", "awaitPromise": True,
+            "expression": _calls(function, args), "awaitPromise": True,
             "returnByValue": True, "userGesture": True, "includeCommandLineAPI": tools}, seconds)
         if details := result.get("exceptionDetails"):
             raise BrowserError("Script error in the page: "

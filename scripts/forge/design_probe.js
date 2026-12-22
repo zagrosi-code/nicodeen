@@ -1097,14 +1097,28 @@
 
   /** From here on the page writes nothing, opens nothing and goes nowhere, whoever presses its buttons, and `hit` hears what it tried. */
   function hold(hit, pressed) {
+    // A form that opens a window of its own would be sent from there, out of reach.
+    const stay = (form, button) => {
+      Element.prototype.setAttribute.call(form, "target", "_self");
+      button?.setAttribute("formtarget", "_self");
+    };
+    for (const el of all) if (el.localName === "form") stay(el);
     const rooms = place => [place, ...Array.from({ length: place.length }, (_, i) => place[i]).flatMap(rooms)]; // The page and the frames in it.
     for (const place of rooms(window))
       try {
         Object.assign(place[Symbol.for("nicodeen.held")] ?? {}, { on: true, hit });
+        place.addEventListener(
+          "submit",
+          event => {
+            hit();
+            stay(event.target, event.submitter);
+          },
+          true,
+        );
       } catch {
         /* A frame of another site keeps to itself. */
       }
-    for (const type of "submit reset invalid toggle command scroll input change focusin play pause fullscreenchange copy".split(" "))
+    for (const type of "reset invalid toggle command scroll input change focusin play pause fullscreenchange copy".split(" "))
       addEventListener(type, hit, true);
     addEventListener("click", event => !(pressed() && within(pressed(), event.composedPath()[0])) && hit(), true); // A button may press something for the visitor, such as a file field.
     window.navigation?.addEventListener("navigate", event => {

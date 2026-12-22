@@ -263,27 +263,44 @@ def test_a_button_is_heard_on_a_page_that_moves_and_one_that_shuts_its_picker_le
     assert dead == {} and done["buttons"] == 12 and done["pressed"] == 2 * FORGE.design_check.ROUNDS, done
 
 
+WRITES = {  # What each button does, how many of these write when nobody stops them, and what the page holds for it.
+    "workers": ({"order": "fetch('/', {method: 'DELETE'})", "worker": "own.postMessage(1)", "kept": "tell(1)", "shared": "both.port.postMessage(1)", "port": "line.port1.postMessage(1)",
+                 "new": "new Worker('/worker.js').postMessage(1)", "form": "far.submit()", "message": "navigator.serviceWorker.controller?.postMessage(1)", "socket": "wire.send('x')"}, 8,
+                "<form id=far method=post action=/form target=_blank></form>", """const own = new Worker('/worker.js'), tell = own.postMessage.bind(own), both = new SharedWorker('/shared.js'), line = new MessageChannel(), wire = new WebSocket('ws://' + location.host);
+                both.port.postMessage(line.port2, [line.port2]); WebSocket.prototype.close.call(wire); navigator.serviceWorker.register('/sw.js');"""),
+    # Another site, a frame that may not reach out, one of the page's own, and forms that open a window.
+    "frames": ({"site": "say(other, 'ask')", "boxed": "say(box, 'ask')", "inner": "say(near, 'send')", "asks": "near.contentWindow.f.requestSubmit()", "window": "own.requestSubmit()", "late": "navigator.serviceWorker.register('/late.js')"}, 6,
+               "<iframe id=other title=a src='//localhost:PORT/frame.html'></iframe><iframe id=box title=b sandbox='allow-scripts allow-forms allow-popups' src=/frame.html></iframe><iframe id=near title=c src=/frame.html></iframe><form id=own method=post action=/own target=_blank></form>",
+               "const say = (frame, what) => { frame.contentWindow.postMessage(what, '*'); out.textContent += what; }; own.onsubmit = event => event.stopPropagation();"),
+}
+
+
 @pytest.mark.parametrize("genuine", [False, True])  # Some buttons listen to people alone, and get a press that comes from the browser itself.
-def test_nothing_a_button_starts_is_written_by_a_worker_a_socket_or_a_form(browser, shop, genuine):
+@pytest.mark.parametrize("by", WRITES)
+def test_nothing_a_button_starts_is_written_whoever_would_send_it(browser, shop, by, genuine):
     root, pages, asked = shop
-    pages["/worker.js"] = "onmessage = () => fetch('/worker', {method: 'PUT'})"
-    pages["/shared.js"] = "onconnect = event => { event.ports[0].onmessage = () => fetch('/shared', {method: 'PUT'}); }"
-    pages["/sw.js"] = "addEventListener('install', () => skipWaiting()); addEventListener('activate', event => event.waitUntil(clients.claim())); addEventListener('fetch', event => event.respondWith(fetch(event.request))); addEventListener('message', () => fetch('/message', {method: 'POST'}))"
-    does = {"order": "fetch('/order', {method: 'DELETE'})", "worker": "own.postMessage(1)", "kept": "tell(1)", "shared": "both.port.postMessage(1)", "new": "new Worker('/worker.js').postMessage(1)",
-            "form": "far.submit()", "message": "navigator.serviceWorker.controller?.postMessage(1)", "socket": "line.send('x')", "dead": ""}
-    buttons = "".join(f"<button id={name}>{name}</button>" for name in does)
+    does, writes, holds, first = WRITES[by]
+    pages["/worker.js"] = "onmessage = () => fetch('/', {method: 'PUT'})"
+    pages["/shared.js"] = "const write = () => fetch('/', {method: 'PUT'}); onconnect = ({ports: [port]}) => { port.onmessage = ({data}) => { if (data instanceof MessagePort) data.onmessage = write; else write(); }; }"
+    pages["/sw.js"] = "addEventListener('install', () => skipWaiting()); addEventListener('activate', event => event.waitUntil(clients.claim())); addEventListener('fetch', event => event.respondWith(fetch(event.request))); addEventListener('message', () => fetch('/', {method: 'POST'}))"
+    pages["/late.js"] = "addEventListener('install', event => event.waitUntil(fetch('/', {method: 'POST'})))"
+    pages["/frame.html"] = "<!doctype html><title>f</title><form id=f method=post action=/ target=_blank></form><script>onmessage = ({data}) => { if (data === 'send') f.submit(); if (data === 'ask') fetch('/', {method: 'POST'}); }</script>"
+    buttons = "".join(f"<button id={name}>{name}</button>" for name in [*does, "dead"])
     acts = "".join(f"{name}: () => {{ {what} }}, " for name, what in does.items())
-    pages["/"] = f"""<!doctype html><html lang=en><title>t</title><meta name=viewport content="width=device-width"><form id=far method=post action=/form target=_blank></form>{buttons}
-      <script>const own = new Worker('/worker.js'), tell = own.postMessage.bind(own), both = new SharedWorker('/shared.js'), sent = [], line = new WebSocket('ws://' + location.host); WebSocket.prototype.close.call(line); navigator.serviceWorker.register('/sw.js');
+    pages["/"] = f"""<!doctype html><html lang=en><title>t</title><meta name=viewport content="width=device-width">{buttons}<p id=out></p>{holds.replace("PORT", root.rpartition(":")[2])}
+      <script>{first}
       const acts = {{ {acts} }};
-      document.getElementById("shared").onfocus = acts.shared; // A real click focuses the button before pressing it.
+      for (const el of document.querySelectorAll("#shared, #site")) el.onfocus = acts[el.id]; // A real click focuses the button before pressing it.
       for (const [name, act] of Object.entries(acts)) document.getElementById(name).onclick = event => {{ if (event.isTrusted || !{str(genuine).lower()}) act(); }};</script>"""
     with FORGE.design_look.shown(browser, root, LAPTOP, {}) as page:  # Left alone they do write, or this would prove nothing.
-        page.evaluate("async () => { await navigator.serviceWorker.ready; for (const name of ['worker', 'shared', 'form', 'message', 'new']) acts[name](); }")
-        assert until(browser, lambda: len(asked) >= 5), asked
+        page.evaluate("async own => { if (own) await navigator.serviceWorker.ready; }", by == "workers")
+        for name in does:
+            page.evaluate("name => { try { acts[name](); } catch { /* The socket is closed. */ } }", name)
+        assert until(browser, lambda: len(asked) >= writes), asked
     asked.clear()
     done, dead = pressed(browser, root)
-    assert asked == [] and dead == {"#dead": [1440]} and done["pressed"] == len(does), (asked, done, dead)
+    browser.listen(0.5)
+    assert asked == [] and dead == {"#dead": [1440]} and done["pressed"] == len(does) + 1, (asked, done, dead)
 
 
 def test_a_clock_that_ticks_hides_no_dead_button(browser, tmp_path):

@@ -16,7 +16,7 @@ from . import design_plan
 from . import design_look as _look
 from . import design_words as _said
 
-PROBE, PROBE_SHA256 = "design_probe.js", "42064f9c1a3b5ba9edae76b7a7a3e30e2cf74494735069bdf3ce28c91249c869"
+PROBE, PROBE_SHA256 = "design_probe.js", "15666b009bf6feedf216f9664999f7f80664d8e2c4c9a1f8285a84960d7e89f0"
 LOW = (_look.View(844, 390, True), _look.View(1280, 640, False))  # A phone on its side, or a laptop at 200%, and a small laptop: the bar meets the headline here, and a scene its own words.
 SWEEP = (*range(320, 1921, 64), 2560)  # Widths between the usual three are where generated pages break, and then a large screen.
 LAPTOP = _look.VIEWS[-1].width
@@ -378,10 +378,9 @@ def _words(blocks: list[dict[str, Any]], sources: str | None, width: int, found:
 
 
 def _harmless(page: _browser.Page, how: dict[str, Any]) -> None:
-    """From here on nothing the page asks for changes anything on a server. A service worker would ask in its own name, so it is left out."""
-    page.call("Network.setBypassServiceWorker", {"bypass": True})
+    """From here on nothing the page or a frame in it asks for changes anything on a server."""
     page.call("Page.setInterceptFileChooserDialog", {"enabled": True})
-    page.answer({**how.get("network", {}), "*": "read"})
+    page.contain({**how.get("network", {}), "*": "read"}, design_plan.GUARD, True)
 
 
 def _press(page: _browser.Page, script: str, how: dict[str, Any], tried: list[str]) -> dict[str, Any]:
