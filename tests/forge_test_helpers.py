@@ -204,7 +204,7 @@ def seed_red(planning_dir: Path, section: str, argv: list[str]) -> Path:
     """Archive a captured failing run of argv on an earlier tree: the red run a captured green reruns."""
     raw = json.dumps({"version": 1, "source": "captured", "outcome": "failed", "exit_code": 1, "command": argv,
                       "started_at": "2000-01-01T00:00:00+00:00", "finished_at": "2000-01-01T00:00:00+00:00",
-                      "snapshot": {"source_digest": "0" * 64}}).encode()
+                      "snapshot": {"planning_dir": str(planning_dir.resolve()), "source_digest": "0" * 64}}).encode()
     path = planning_dir / "implementation/verification/history" / section / f"{hashlib.sha256(raw).hexdigest()}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(raw)
