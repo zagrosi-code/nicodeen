@@ -17,8 +17,8 @@ For a single feature, use `/nicodeen:nicodeen` instead.
 ## Put the architecture in the brief
 
 Save the brief in its own folder, such as `planning/shop/requirements.md`. Give each
-requirement a `REQ-` ID, and state the architecture that every unit must follow, such as
-layers, data stores and service boundaries. Only what the brief says becomes a rule.
+requirement a `REQ-` ID, and state the architecture every unit must follow, such as layers,
+data stores and service boundaries. Only what the brief says becomes a rule.
 
 ```markdown
 - REQ-001: OAuth registration/sign-in creates a durable local session.
@@ -32,7 +32,7 @@ Then ask for the split:
 /nicodeen:project Split @planning/shop/requirements.md into units, then stop.
 ```
 
-Answer its questions, then read and correct what it wrote beside the brief before you build:
+Answer its questions, then check and correct what it wrote beside the brief:
 
 - **`project-manifest.md`:** the units, their order and their requirements.
 - **`project-architecture.md`:** each decision, its line in the brief and the rules that
@@ -46,7 +46,7 @@ planning folder.
 ## Build one unit at a time
 
 Repeat this prompt for each unit. Fresh sessions are fine, but stay in one clone or
-worktree, because the records point at its files.
+worktree: the records point at its files.
 
 ```text
 /nicodeen:nicodeen Plan and build the next unit of planning/shop, then stop.
@@ -64,7 +64,7 @@ helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_sk
 python3 "$helper" status --path planning/shop --pretty
 ```
 
-Here the second unit changed a file that the first was checked against:
+Here the second unit changed a file the first was checked against:
 
 ```text
 Project ledger · /work/app/planning/shop
@@ -102,13 +102,13 @@ REQ-001 · 01-authentication · changed · requirements.md#L3 · 418a307f
 ```
 
 Repeat the next-action prompt until the requirement reads `verified`: nicodeen updates the
-unit's `spec.md`, settles the change, then revises the plan and builds what that changes. To
-settle it yourself, edit the spec, then pass the change's ID:
+unit's `spec.md`, settles the change, revises the plan and builds the difference. To settle
+it yourself, edit the spec and run this, then go on with the prompt:
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" project-settle --planning-dir planning/shop --change 418a307f --respecified
 ```
 
-This fails until the spec changes. If you decide that the meaning is the same, replace
-`--respecified` with `--same-meaning "Only a typo"` to keep what is built.
+This fails until the spec changes. If you decide that the meaning is the same, leave the
+spec and replace `--respecified` with `--same-meaning "Only a typo"`: nothing is rebuilt.
