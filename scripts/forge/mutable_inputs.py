@@ -108,48 +108,67 @@ class Moved(NamedTuple):
 def relocation(here: Path, home: Path, target: Path, code: dict) -> Moved:
     """How a plan came from the folder `home` to `here`, with or without the `target` that held the files in `code`.
 
-    - From one Git checkout to another, all of the first came along, but a repository of its own inside it only where a
-      folder is there. In the same checkout, only the plan moved.
-    - Once the first is gone, or on a branch with neither the plan nor those files, the plan's place in the new one tells
-      its root, unless the longest end of the target's path that holds them all there tells another.
-    - Outside Git, what both plan folders have alike is a guess at what came along.
+    It is sure where the target is:
+    - Outside the Git checkout that held the plan, and in the same checkout: where it was.
+    - In another checkout: at its path from the root. Once the first is gone, or on a branch with neither the plan nor
+      those files, the plan's own path tells the root, unless another end of the target's path holds them all there.
 
-    Else the target stayed, if it is still there and its plan did not leave it, or that longest end is a guess."""
+    But once the plan has another place, only if they all are there and none of the same names is at the target's old
+    distance from it, as both may have moved. Else, and in a copy outside Git, a folder of this checkout that holds them
+    all is a guess."""
+    if home.anchor != target.anchor:  # On Windows, a target on another drive.
+        return Moved(home, here, here, target)
+    kept = [name for name, value in code.items() if value]
+
+    def holds(folder: Path, some=all) -> bool:
+        return some(os.path.lexists(folder / name) for name in kept)
+
+    def unchanged(folder: Path) -> bool:
+        with suppress(OSError, ValueError):
+            return code_observations(folder, code) == code
+        return False
+
     found = any(os.path.lexists(target / name) for name in code)
-    known = found or os.path.isdir(home)
-    first, own = (_checkout(home), _checkout(target)) if known else (None, None)
-    checkout, alike = _checkout(here), _alike(reversed(home.parts), reversed(here.parts))
-    inside, kept = home.is_relative_to(target), [name for name, value in code.items() if value]
-
-    def holds(folder: Path) -> bool:
-        return bool(kept) and all(os.path.lexists(folder / name) for name in kept)
-
-    ends = [checkout.joinpath(*target.parts[names:]) for names in range(1, len(target.parts) + 1)] if checkout else []
-    likely = next(filter(holds, ends), None)
-    then = now = checkout or here
-    if first and checkout and first != checkout:
-        then = first
-        if target.is_relative_to(first) and os.path.isdir(came := checkout / target.relative_to(first)):
-            return Moved(home, then, now, came)
-    elif checkout and not first:
+    first, own = (_checkout(home), _checkout(target)) if found or os.path.isdir(home) else (None, None)
+    checkout, inside = _checkout(here), home.is_relative_to(target)
+    root = first if checkout else None
+    if checkout and not first:
         place = len(here.relative_to(checkout).parts)
-        then = _above(home, place)
-        if place > alike or inside and not target.is_relative_to(then):  # The plan has another place now.
-            then = Path(*target.parts[:ends.index(likely) + 1]) if likely else now
-        elif target.is_relative_to(then) and os.path.isdir(came := checkout / target.relative_to(then)):
-            if likely in (None, came) and (known or not os.path.isdir(target)):
-                return Moved(home, then, now, came)
-    elif not checkout:
-        alike = min(alike, len(home.parts) - _alike(home.parts, target.parts))
-        before, after = _above(home, alike), _above(here, alike)
-        if target.is_relative_to(before) and before != after:
-            came = after / target.relative_to(before)
-            if holds(came) or os.path.isdir(came) and not after.is_relative_to(before):
-                return Moved(home, before, after, came, False)
-    left = own == first != checkout if first else inside and not here.is_relative_to(target)
-    if found and not left:
-        return Moved(home, then, now, target)
-    return Moved(home, then, now, likely, False)
+        root = _above(home, place) if _alike(reversed(home.parts), reversed(here.parts)) >= place else None
+        if root and inside and not target.is_relative_to(root):  # The plan has another place now.
+            root = None
+    # One whose own repository outlived the plan's was never in that.
+    outside = not target.is_relative_to(first) if first else own is not None
+    came = checkout / target.relative_to(root) if root and not outside and target.is_relative_to(root) else None
+    if came and not (found if came == target else os.path.isdir(came)):
+        came = None
+    left = own == first if first else inside and not here.is_relative_to(target)
+    now = came or (target if found and not left else None)
+
+    # Where it is if it kept its distance from the plan, then at each end of its path below what may have been the first
+    # checkout: a folder that is gone, or the root of one.
+    shared = Path(*home.parts[:_alike(home.parts, target.parts)])
+    along = Path(os.path.normpath(here / os.path.relpath(shared, home)))
+    beside = along / target.relative_to(shared)
+    near = [beside] if beside != now and _checkout(beside) == checkout else []
+    ends = {checkout / target.relative_to(above): above for above in reversed((target, *target.parents))
+            if not os.path.isdir(above) or os.path.lexists(above / ".git")} if checkout else {}
+    others = [end for end in ends if end != now and _checkout(end) == checkout]
+    if checkout:
+        rival = any(holds(folder, any) for folder in near) or not first and any(holds(end) for end in others if kept)
+    else:  # A folder beside the plan came along with it. One around it is there anyway.
+        rival = any(holds(folder) or not here.is_relative_to(folder) and os.path.isdir(folder) for folder in near if kept)
+    settled = outside or beside == now and (first or now == target)
+    held = (root, checkout) if root else (here, here)
+    if now and (settled or holds(now) and not rival):
+        return Moved(home, *held, now)
+    guesses = [folder for folder in (*near, came, *others) if folder and kept and holds(folder)]
+    guess = next(filter(unchanged, guesses), next(iter(guesses), None))
+    if guess in near:
+        held = shared, along
+    elif guess and not root:
+        held = ends[guess], checkout
+    return Moved(home, *held, guess, False)
 
 
 def _saved_path(path: str) -> Path:

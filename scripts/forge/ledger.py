@@ -628,7 +628,7 @@ def _eligible(project_dir: Path, split: str) -> Unit:
 
 
 # Where a full path may start inside a word of a command, such as after `--root=` or `cd `, and how far it goes.
-_PATH = r"""(?<![\w.~/-])~?/(?!/)[^\s'"`\\:;,&|()<>]+"""
+_PATH = r"""(?<![\w.~/-])(?:~|\$HOME|\$\{HOME\})?/(?!/)(?:\\.|[^\s'"`\\:;,&|()<>])+"""
 
 
 def _leads(path: Path, folder: Path) -> bool:
@@ -652,16 +652,20 @@ def _led(argv: list[str], moved: mutable_inputs.Moved) -> list[str]:
         root = next((folder for folder in (path, *path.parents) if _leads(folder, moved.then)), None)
         return moved.now / path.relative_to(root) if root else None
 
-    def written(match: re.Match[str]) -> str:
-        now = moved.now if match[1] else led(storage.expand_home(match[0]))
-        before, after = match.string[:match.start()], match.string[match.end():]
-        bare = " " in before + after and len(re.findall(r"(?<!\\)['\"]", before)) % 2 == 0  # In a script, outside quotes.
-        return match[0] if now is None else _escaped(now) if bare else str(now)
+    def written(match: re.Match[str], script: bool) -> str:
+        path = re.sub(r"\\(.)", r"\1", re.sub(r"^\$\{?HOME\}?", "~", match[0]))
+        now = moved.now if match[1] else led(storage.expand_home(path))
+        quoted = len(re.findall(r"(?<!\\)['\"]", match.string[:match.start()])) % 2
+        return match[0] if now is None else _escaped(now) if script and not quoted else str(now)
 
-    first = "|".join(re.escape(spelled) for spelled in (str(moved.then), _escaped(moved.then)))
-    paths = re.compile(rf"(?<![\w.-])({first})(?![\w.-])|{_PATH}")
-    whole = (led(Path(word)) if Path(word).is_absolute() else None for word in argv)
-    return [str(now) if now else paths.sub(written, word) for now, word in zip(whole, argv)]
+    def spelled(word: str) -> str:
+        script = " " in paths.sub("", word)  # A blank outside every path.
+        now = paths.sub(lambda match: written(match, script), word)
+        whole = led(Path(word)) if now == word and Path(word).is_absolute() else None  # One path, which may hold blanks.
+        return str(whole or now)
+
+    paths = re.compile(rf"(?<![\w.-])({re.escape(str(moved.then))})(?![\w.-])|{_PATH}")
+    return [spelled(word) for word in argv]
 
 
 def _checks(unit_dir: Path, name: str, record: dict[str, Any]) -> list[list[str]]:
@@ -687,7 +691,11 @@ def _bound(unit_dir: Path, name: str, record: dict[str, Any]) -> str:
     """The target a rerun checks, in the checkout that holds the unit; only a record that hashed its files names one."""
     if _hashed(record) is None:
         raise ValueError(f"{name} hashed no files when it was recorded: record it again to bind its evidence.")
-    return str(mutable_inputs.recorded_target(unit_dir, record)[0])
+    target, sure = mutable_inputs.recorded_target(unit_dir, record)
+    if not sure:
+        raise ValueError(f"{name} cannot be re-verified here: only its unchanged files show where they are now, so a rerun "
+                         "might check others. Record it again to run its checks.")
+    return str(target)
 
 
 def _runs(unit_dir: Path, names: list[str], records: dict[str, Any]) -> list[dict[str, Any]]:
