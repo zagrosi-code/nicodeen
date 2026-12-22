@@ -78,13 +78,14 @@ def red_problem(result: Any) -> str | None:
 
 def plan_folder(result: dict) -> str | None:
     """The planning folder a receipt was captured in, the only one it counts in: a run copied from a teammate's shows
-    nothing about this checkout."""
+    nothing about this checkout. It comes without letter case, since macOS keeps the one a command was given."""
     snapshot = result.get("snapshot")
-    return snapshot.get("planning_dir") if isinstance(snapshot, dict) else None
+    folder = snapshot.get("planning_dir") if isinstance(snapshot, dict) else None
+    return folder.casefold() if isinstance(folder, str) else None
 
 
 def _captured_here(planning_dir: Path, result: dict) -> bool:
-    return plan_folder(result) == str(storage.real_path(planning_dir))
+    return plan_folder(result) == str(storage.real_path(planning_dir)).casefold()
 
 
 def _problem(planning_dir: Path, result: dict) -> str | None:

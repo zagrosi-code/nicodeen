@@ -103,15 +103,36 @@ def test_collect_ignores_failures_that_are_no_red_run(runtime, tmp_path, argv, e
     assert runtime.attestation_records.collect(repo / PLAN, repo)["sections"][SECTION]["red"] == []
 
 
-def test_collect_leaves_out_a_failing_run_copied_from_another_plan_folder(runtime, finished, copy):
-    """It shows nothing about this checkout, so no statement or packet counts it, wherever they are read."""
-    collect = runtime.attestation_records.collect
-    history = copy / PLAN / "implementation/verification/history" / SECTION
+@pytest.mark.parametrize("typed", [False, True], ids=["captured green", "typed green"])
+@pytest.mark.parametrize("reader", [False, True], ids=["elsewhere", "where it is read"])
+def test_collect_leaves_out_a_failing_run_copied_from_another_plan_folder(runtime, copy, typed, reader):
+    """It shows nothing about the builder's checkout, so no statement or packet counts it, not even one read in the
+    folder that captured it."""
+    plan = copy / PLAN
+    if typed:  # A result typed at recording names no folder; the integration run does.
+        path = plan / "implementation/zagrosi_implement_state.json"
+        state = json.loads(path.read_text())
+        state["completed_sections"][SECTION]["verification_result"] = {
+            "version": 1, "source": "attestation", "outcome": "passed", "evidence": ["Checked by hand."]}
+        path.write_text(json.dumps(state))
+    expected = runtime.attestation_records.collect(plan, copy)
+    assert [run["kind"] for run in expected["sections"][SECTION]["red"]].count("captured") == 1
+    history = plan / "implementation/verification/history" / SECTION
     [red] = history.glob("*.json")
     receipt = json.loads(red.read_text())
-    receipt["snapshot"]["planning_dir"] += "-of-a-teammate"
+    receipt["snapshot"]["planning_dir"] = str(plan) if reader else "/home/alex/app/planning"
     (history / "copied.json").write_text(json.dumps({**receipt, "exit_code": 2}))
-    assert collect(copy / PLAN, copy) == collect(finished / PLAN, finished)
+    assert runtime.attestation_records.collect(plan, copy) == expected
+
+
+def test_collect_lifts_the_same_runs_wherever_a_moved_plan_is_read(runtime, copy, tmp_path):
+    """A failure captured once the plan moved names neither its green's folder nor the one a verifier reads."""
+    check(runtime, copy, 1, "--section", SECTION)
+    check(runtime, copy, 0)
+    clone = Path(shutil.copytree(copy, tmp_path / "clone", symlinks=True))
+    lifted = runtime.attestation_records.collect(copy / PLAN, copy)
+    assert [run["kind"] for run in lifted["sections"][SECTION]["late_red"]] == ["declared", "captured"]
+    assert runtime.attestation_records.collect(clone / PLAN, clone) == lifted
 
 
 def test_collect_refuses_a_failed_capture_after_integration(runtime, copy):

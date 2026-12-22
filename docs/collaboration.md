@@ -50,7 +50,7 @@ python3 scripts/zagrosi_skills.py team finish --target-dir "{repo}" --session "{
 with the plan too, name only those outside it. Without either, it keeps the scope. A conflict keeps the old
 reservation. States are `planning`, `working`, `blocked`, `review` and `handoff`; `planning`, the state of a task
 without paths, and `handoff` grant no editing clearance. A branch switch or detached-HEAD move needs an update;
-commits don't.
+commits on a branch don't.
 
 ### Upgrade an existing board
 
@@ -79,8 +79,8 @@ and `.forge/team.json`, which points to it. `.forge/plans/` stays.
 
 ### Bind a nicodeen plan
 
-Share the team marker, spec, plan, sections and the decisions they reference through reviewed commits. Everything
-else stays private: research drafts, local configuration, progress, baselines, receipts and caches.
+Share the team marker, spec, plan, sections and the decisions they reference through reviewed commits. Keep
+research drafts, local configuration, progress, baselines, receipts and caches private.
 
 1. Commit a [compact plan](../skills/plan/references/plan-format.md), with its metadata in `codex-plan.md` or
    `claude-plan.md` even for one section, in a folder Git doesn't ignore, such as `.nicodeen/plans/sign-in/`.
@@ -156,7 +156,7 @@ leaves the reservations for an agreed recovery but deletes the retry data.
 
 ## Task inbox
 
-A task can ask another active task to check a commit or plan section. Messages stay in the board's history too, so
+A task can ask another active task to check a commit or plan section. Messages stay in the board's history, so
 keep private data out, and agree the work first.
 
 The first request moves a v2 board to v4, which clients older than 0.9.0 refuse: upgrade every client and settle

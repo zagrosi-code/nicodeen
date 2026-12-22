@@ -201,25 +201,31 @@ def red_time(run: dict) -> str:
     return run["finished_at"] if run["kind"] == "captured" else run["recorded_at"]
 
 
-def _failures(records: Records, planning: Path, section: str, events: list, folder: str | None) -> list[dict]:
-    """Red runs for `section`, archived or still in place, and its declared `red` events, oldest first. `folder` is the
-    plan folder its green was captured in, if it names one: verifiers read the plan at a path of their own."""
+def _before(run: dict, green: dict, start: datetime) -> bool:
+    return precedes(moment(red_time(run)), start, green["kind"] == "captured")
+
+
+def _failures(records: Records, planning: Path, section: str, events: list, green: dict, start: datetime,
+              folder: str | None) -> list[dict]:
+    """Red runs for `section`, archived or still in place, and its declared `red` events, oldest first. One from before
+    its green counts only from `folder`, the plan folder its records name, wherever a verifier reads them; a later one
+    counts against the section from anywhere, such as once the plan has moved."""
     from .verification import receipt_path
 
-    folders = (folder, str(planning.resolve()))  # The second counts once the plan has moved.
     history = planning / "implementation" / "verification" / "history" / section
     failures = []
     for path in filter(os.path.lexists, [*storage.entries(history, "*.json"), receipt_path(planning, section)]):
         data = records.read(path)
         try:
             result = records.load(path, data)
-            # A pass, a run with no verdict (exit 125, 126, 127 or 130), one whose inputs changed or one copied from
-            # another plan folder proves nothing.
-            if red_problem(result) is not None or folder is not None and plan_folder(result) not in folders:
+            # A pass, a run with no verdict (exit 125, 126, 127 or 130) or one whose inputs changed proves nothing.
+            if red_problem(result) is not None:
                 continue
             run = _run(result, str(path))
         except EvidenceError:
             continue  # History keeps legacy and partial bytes; they prove nothing either way.
+        if folder is not None and plan_folder(result) != folder and _before(run, green, start):
+            continue  # Copied, as from a teammate's plan folder.
         records.keep(path, data)
         failures.append(run)
     failures += [{"kind": "declared", "command": event.get("command"), "result": event.get("result"),
@@ -312,8 +318,8 @@ def collect(planning: Path, target: Path, *, external: bool = False) -> dict:
     events = value if isinstance(value := progress.get("events"), list) else []
     completed = value if isinstance(value := saved.get("completed_sections"), dict) else {}
     pending = value if isinstance(value := saved.get("pending_sections"), dict) else {}
-    integration = records.json(receipt_path(planning))
-    integration = _run(integration, "Integration receipt") if integration is not None else None
+    final = records.json(receipt_path(planning))
+    integration = _run(final, "Integration receipt") if final is not None else None
     integration_start = moment(run_start(integration)) if integration and run_start(integration) else None
     entries = {}
     for name in names:
@@ -328,10 +334,11 @@ def collect(planning: Path, target: Path, *, external: bool = False) -> dict:
         # Red runs precede the green run; late red runs, such as Finish fixes, precede integration.
         red, late_red = [], []
         if green_start is not None:
-            for run in _failures(records, planning, name, events, plan_folder(result)):
-                if precedes(time := moment(red_time(run)), green_start, green["kind"] == "captured"):
+            folder = plan_folder(result) or plan_folder(final or {})  # A green typed at recording names none.
+            for run in _failures(records, planning, name, events, green, green_start, folder):
+                if _before(run, green, green_start):
                     red.append(run)
-                elif integration_start is not None and time <= integration_start:
+                elif integration_start is not None and moment(red_time(run)) <= integration_start:
                     late_red.append(run)
                 elif integration_start is not None:
                     raise EvidenceError("stale-integration", f"{name} has a failed run after the integration run: "

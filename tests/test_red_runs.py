@@ -122,6 +122,17 @@ def test_a_receipt_copied_from_another_checkout_proves_nothing(ws, capsys, tmp_p
     assert status == 1 and result["error_code"] == code and reason in result["error"], result
 
 
+def test_a_red_counts_whatever_letter_case_named_its_plan_folder(ws, capsys):
+    """macOS keeps the letter case a command was given."""
+    assert verify(ws, capsys)[1]["outcome"] == "failed"
+    red = json.loads(current_receipt(ws).read_text())
+    red["snapshot"]["planning_dir"] = red["snapshot"]["planning_dir"].swapcase()
+    current_receipt(ws).write_text(json.dumps(red))
+    verdict(ws, 0)
+    assert verify(ws, capsys)[0] == 0
+    assert record(ws, capsys)[0] == 0
+
+
 def test_the_refusal_sets_source_aside_but_never_a_test(ws, capsys):
     verdict(ws, 0)
     assert verify(ws, capsys)[0] == 0
