@@ -1,0 +1,120 @@
+---
+title: Design a website or app with Claude Code or Codex
+sidebarTitle: Design a page
+description: Get a site that tells a story as people scroll, with pictures made for it, a real product on show and proof from a real browser at every width.
+---
+
+Describe the company, who comes and what they should do. The design skill writes the page as a
+short film, takes its pictures as one shoot, builds it, and keeps looking at it in a real browser.
+
+```text
+/nicodeen:design Design a site for our start-up. We listen to subsea cables and warn their owners before a ship's anchor hits one. For network operators; they should book a test.
+```
+
+In Codex, start with `$nicodeen:design`. For one change to an existing product, name the
+screen: the skill reads the tokens and components you have and extends them. To hear what
+is wrong without any edits, ask for a critique.
+
+## What you get
+
+1. **A story to approve.** Three ways to tell it, each as a real first screen in a look of its own: a documentary film, a
+   hand-made model cut open, ink, paint, an old atlas. You choose.
+2. **Pictures from one shoot:** the first screen, the same scene in other states for the scroll
+   to play, the product on your page's own colour, and upright versions for phones.
+3. **The page:** a scene that holds still while the scroll explains your product, the product
+   itself built as a working interface, and your real words.
+4. **A film of it** to share, and a report of what was checked, what was not, and which pictures were generated.
+
+Your own photographs, logo, colours and type win over everything the skill would choose. It never
+invents customers, quotes or results.
+
+## Pictures
+
+If you have the [Codex CLI](https://developers.openai.com/codex/cli), the skill takes pictures with its image tool, on your account and after
+asking you. In Codex itself it uses that tool directly. The shoot is a file you can edit:
+
+```json
+{
+  "look": "Documentary film stills, natural light, muted blues, fine grain.",
+  "pictures": {
+    "hero": {"shows": "A ship at anchor in fog, the left half of the frame empty."},
+    "hero-dawn": {"from": "hero", "shows": "The same ship at first light, the anchor stowed."}
+  }
+}
+```
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" design pictures pictures.json --out shots --pretty
+python3 "$helper" design prepare shots/hero.png --tone "brightness(.8)" --out site/img --pretty
+```
+
+`from` keeps the frame and changes only what you name, so scrolling can move from one state to the next: whatever the image tool
+shifts by mistake is laid back. `--sharpen hero` takes a finished picture again in four close parts and joins them to 3,072 pixels.
+`--print` gives the order in words for any other image tool.
+
+### A camera that never cuts
+
+One picture can grow into a world. `around` paints what surrounds it, and `within` looks closer into a part of it, sharp, with
+nothing moved:
+
+```json
+"house": {"shows": "A hand-made model house, cut open like a doll's house."},
+"bath": {"within": {"house": [0.2, 0.235, 0.22]}, "shows": "The bathroom with its roll-top bath and copper pipes."}
+```
+
+Scrolling flies through it, into any room or from a cup of coffee up to the planet, while fires flicker and
+water runs. `joins` paints away the line where two stretches of one street meet.
+
+### A photograph that turns into its drawing
+
+What is built can be drawn in code. `"plan": {"page": "drawing.html"}` takes that drawing into the shoot, a picture made
+`from` it is its photograph, and nicodeen bends the photograph until every line lies on its edge. Scrolling turns one
+into the other and builds the thing part by part in between.
+
+## See it as a visitor does
+
+You need Chrome, Chromium, Edge or Brave, which runs hidden on an empty profile. Codex's sandbox stops browsers: allow these commands to run outside it.
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" design look index.html --out look --pretty
+python3 "$helper" design film index.html --out scroll.mp4 --pretty
+```
+
+`look` opens the page, scrolls it and lays what it saw on sheets, like the frames of a film: that
+is where you see a story sag or a screen stay empty. One sheet shows visitors that pages forget: a phone on its
+side, text at 200%, scripts lost on the way. `film` records the scroll as a video.
+
+## Check it
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" design check index.html --facts brief.md --pretty
+```
+
+It opens the page at 30 widths from 320 to 2,560 pixels, reads the scroll on a small laptop and a sideways phone too, walks it with the
+keyboard, presses every button, asks for reduced motion and turns scripts off. It measures contrast on
+the pixels behind the words and looks for claims that `brief.md` does not hold. The answer names the
+element, the widths and the fix:
+
+```text
+FAIL low-contrast: Text is too faint for its background. Fix: 4.5 to 1, or 3 to 1 from 24 px, measured on the drawn pixels.
+  1440 px: header.nav > nav > a: “Console” has 2.4 to 1; needs 4.5
+1 to fix, 0 to decide; 30 widths from 320 to 2560 px, 36 keyboard stops, 18 buttons pressed.
+```
+
+`FAIL` ends with exit code 1, so the check also works in CI. A page on your own server can be given by its address.
+
+## Keep a product together
+
+For several screens, `design.json` lists each one with its states: empty, loading, failing, very long or offline. The check opens them all, answers the server's requests the way each state says, and
+reports a type size, face or button that only one screen has.
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" design check --plan design.json --pretty
+```
+
+The [format](https://github.com/zagrosi-code/nicodeen/blob/main/skills/design/references/product.md) is part of the skill. In a
+[planned build](/resume), each screen's check is captured failing before the work and passing after it.

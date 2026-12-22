@@ -1,0 +1,61 @@
+"""What a page says, held against what its author was told: no invented proof, no filler, no stock phrases."""
+from __future__ import annotations
+
+import re
+from typing import Any, Iterator
+
+PLACEHOLDER = re.compile(
+    r"\blorem ipsum\b|\b(?:john|jane) (?:doe|smith)\b|\bacme\b|\byour (?:text|headline|company|logo|tagline) here\b|\bplaceholder\b"
+    r"|(?-i:\bTODO\b|\bTBD\b|\bNaN\b)|\bundefined\b|\[object Object\]|\{\{.*?\}\}|\bcoming soon\b", re.I)
+NUMBER = re.compile(r"(?<![\w.])[£$€¥]?\s?(\d[\d,]*(?:\.\d+)?)\s?(%|x\b|×|\+|k\b|m\b|bn\b)?", re.I)
+# Words that turn a figure into proof of something about the business behind the page.
+PROOF = re.compile(
+    r"\b(?:customers?|clients?|users?|members?|teams?|companies|businesses|brands|restaurants?|shops?|stores?|hospitals?|schools?|patients?"
+    r"|downloads?|installs?|countries|cities|projects|orders|reviews?|ratings?|stars?|awards?|uptime|faster|slower|cheaper|quicker"
+    r"|more (?:revenue|sales|time|leads)|less (?:time|waste|cost)|sav(?:e|es|ed|ing)|increas\w+|reduc\w+|growth|satisfaction|founded|since|established)\b", re.I)
+PRAISE = re.compile(r"\b(?:trusted|loved|used|chosen|backed) by\b|\bas (?:seen|featured) (?:in|on)\b|\bjoin(?:ed)? (?:over |more than |the )?[\d,]+|\baward[- ]winning\b"
+                    r"|\b(?:world|industry)[- ]leading\b|\bnumber one\b|\b#1\b", re.I)
+SEAL = re.compile(r"\bSOC ?2\b|\bISO ?\d{4,5}\b|\bHIPAA\b|\bPCI(?:[- ]DSS)?\b|\bGDPR\b|\bB Corp\b|\bcertified\b|\bFDA\b", re.I)
+ONES = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen").split()
+TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+SPELLED = re.compile(rf"\b(?:({'|'.join(TENS)})(?:[- ]({'|'.join(ONES[1:10])}))?|({'|'.join(reversed(ONES))}))(?: (hundred|thousand|million))?\b", re.I)
+SPOKEN = re.compile(r"^[“\"].{24,}[”\"]", re.S)
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"[^\w%£$€]+", " ", text.casefold().replace(",", "").replace("’", "'")).strip()
+
+
+def _figures(text: str) -> set[str]:
+    return {found[1].replace(",", "").rstrip("0").rstrip(".") if "." in found[1] else found[1].replace(",", "")
+            for found in NUMBER.finditer(text)}
+
+
+def _spelled(text: str) -> set[str]:
+    """The figures a source writes as words: one in thirty-one holds 1 and 31."""
+    found = set()
+    for tens, more, one, times in SPELLED.findall(text.casefold()):
+        value = (TENS.index(tens) + 2) * 10 + (ONES.index(more) if more else 0) if tens else ONES.index(one)
+        found.add(str(value * {"": 1, "hundred": 100, "thousand": 1_000, "million": 1_000_000}[times]))
+    return found
+
+
+def claims(blocks: list[dict[str, Any]], sources: str) -> Iterator[tuple[dict[str, Any], str]]:
+    """Each block that states proof the sources do not hold, and why it was picked out."""
+    told, known = _figures(sources) | _spelled(sources), _plain(sources)
+    for block in blocks:
+        text = block["text"]
+        if block["sample"] or block["kind"] in ("control", "data"):
+            continue
+        figures = _figures(text) - told - {"0"}  # A counter that has not begun.
+        shown = f"“{text[:90]}{'…' if len(text) > 90 else ''}”"
+        if (block["kind"] == "quote" or SPOKEN.match(text)) and _plain(text)[:60] not in known:
+            yield block, f"{shown} quotes someone the sources do not"
+        elif praise := PRAISE.search(text):
+            if _plain(praise[0]) not in known:
+                yield block, f"{shown} claims a standing the sources do not give"
+        elif seal := SEAL.search(text):
+            if _plain(seal[0]) not in known:
+                yield block, f"{shown} names an approval the sources do not"
+        elif figures and (PROOF.search(text) or block["size"] >= 28 and len(text) <= 14):
+            yield block, f"{shown} states {', '.join(sorted(figures))}, which the sources do not"

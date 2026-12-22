@@ -15,6 +15,7 @@
   "navigation": {
     "groups": [
       { "group": "Get started", "pages": ["index", "first-task", "large-projects", "resume", "update"] },
+      { "group": "Design", "pages": ["design"] },
       { "group": "Check a change", "pages": ["review", "verification", "models"] },
       { "group": "Protect a project", "pages": ["guardrails", "hooks"] },
       { "group": "Fix a problem", "pages": ["plan-after-compaction", "hooks-after-update"] },

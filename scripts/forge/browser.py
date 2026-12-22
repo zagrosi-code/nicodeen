@@ -1,0 +1,497 @@
+"""Drive an installed Chromium-family browser over its DevTools protocol, with the standard library only.
+
+The browser runs headless on an empty profile that is deleted afterwards, so none of the user's own sessions,
+extensions or settings take part.
+"""
+from __future__ import annotations
+
+import base64
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
+from fnmatch import fnmatchcase
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import secrets
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from typing import Any
+from urllib.parse import urlsplit
+
+from . import child_process
+
+# A browser named here wins; the second is the variable other tools already read.
+OVERRIDES = ("NICODEEN_BROWSER", "CHROME_PATH")
+MAC_APPS = ("Google Chrome", "Chromium", "Microsoft Edge", "Brave Browser")
+COMMANDS = ("google-chrome-stable", "google-chrome", "chromium", "chromium-browser", "microsoft-edge-stable",
+            "microsoft-edge", "brave-browser")
+WINDOWS_PATHS = ("Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe",
+                 "Chromium/Application/chrome.exe", "BraveSoftware/Brave-Browser/Application/brave.exe")
+# Browsers that test tools download, by the folders and file names those tools use.
+DOWNLOADS = ("chromium-*", "chrome/*", "chromium_headless_shell-*", "chrome-headless-shell/*")
+EXECUTABLES = ("Google Chrome for Testing", "Chromium", "chrome", "chrome.exe", "headless_shell", "headless_shell.exe",
+               "chrome-headless-shell", "chrome-headless-shell.exe")
+FLAGS = ("--headless=new", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check",
+         "--disable-extensions", "--disable-background-networking", "--disable-component-update", "--disable-sync",
+         "--disable-default-apps", "--disable-breakpad", "--disable-dev-shm-usage", "--disable-background-timer-throttling",
+         "--disable-renderer-backgrounding", "--disable-features=Translate,MediaRouter", "--mute-audio",
+         "--hide-scrollbars", "--force-color-profile=srgb", "--password-store=basic", "--use-mock-keychain",
+         "--enable-unsafe-swiftshader")
+START_SECONDS = 30.0
+CALL_SECONDS = 60.0
+QUIET_SECONDS = 0.25  # No request for this long counts as a page that has finished loading.
+# Waits for this program to end, however it ends, then stops the browser it left behind.
+WATCH = """import os, shutil, signal, subprocess, sys
+if not sys.stdin.buffer.read():
+    pid = int(sys.argv[1])
+    try:
+        if os.name == "nt":
+            system = os.environ.get("SystemRoot", "C:/Windows")
+            subprocess.run([os.path.join(system, "System32", "taskkill.exe"), "/T", "/F", "/PID", str(pid)], capture_output=True)
+        else:
+            os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        pass
+    shutil.rmtree(sys.argv[2], ignore_errors=True)"""
+
+
+class BrowserError(OSError):
+    """The browser could not be found, started or driven; never a verdict on the page."""
+
+
+def confined() -> None:
+    """A host may run commands in a sandbox that refuses both the port a page is served from and the browser itself. Say so before either fails in its own words."""
+    try:
+        with socket.socket() as port:
+            port.bind(("127.0.0.1", 0))
+    except PermissionError as exc:
+        raise BrowserError("This shell may open neither a port nor a browser, as in the sandbox some hosts run commands in. Run the same command outside it: "
+                           "in Codex, ask for escalated permissions.") from exc
+
+
+def _downloaded() -> list[Path]:
+    """Browsers in the caches of Playwright and Puppeteer, newest first."""
+    home = Path.home()
+    caches = [Path(os.environ["PLAYWRIGHT_BROWSERS_PATH"])] if os.environ.get("PLAYWRIGHT_BROWSERS_PATH") else []
+    caches += [home / "Library/Caches/ms-playwright", home / ".cache/ms-playwright", home / ".cache/puppeteer"]
+    if local := os.environ.get("LOCALAPPDATA"):
+        caches.append(Path(local, "ms-playwright"))
+
+    def version(folder: Path) -> list[int]:
+        return [int(part) for part in re.findall(r"\d+", folder.name)]
+
+    found = []
+    for pattern in DOWNLOADS:
+        folders = sorted((folder for cache in caches for folder in cache.glob(pattern)), key=version, reverse=True)
+        found += [path for folder in folders for path in folder.rglob("*") if path.name in EXECUTABLES and path.is_file()]
+    return found
+
+
+def locate(explicit: str | None = None) -> Path:
+    """The browser to run: the one named, else an installed one, else one a test tool downloaded."""
+    for source, value in (("--browser", explicit), *((name, os.environ.get(name)) for name in OVERRIDES)):
+        if value:
+            path = shutil.which(value) or value
+            if not Path(path).is_file():
+                raise BrowserError(f"{source} names no browser: {value}")
+            return Path(path)
+    if sys.platform == "darwin":
+        installed = [root / f"{name}.app/Contents/MacOS/{name}" for name in MAC_APPS
+                     for root in (Path("/Applications"), Path.home() / "Applications")]
+    elif os.name == "nt":
+        roots = [os.environ[name] for name in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA") if os.environ.get(name)]
+        installed = [Path(root, path) for path in WINDOWS_PATHS for root in roots]
+    else:
+        installed = [Path(path) for name in COMMANDS if (path := shutil.which(name))]
+    for path in installed:
+        if path.is_file():
+            return path
+    if downloaded := _downloaded():
+        return downloaded[0]
+    raise BrowserError("No Chromium-family browser found. Install Chrome, Chromium, Edge or Brave, or name one with "
+                       f"--browser or {OVERRIDES[0]}.")
+
+
+class _Socket:
+    """The part of a WebSocket client (RFC 6455) that DevTools needs: text messages, whole or in fragments."""
+
+    def __init__(self, port: int, path: str):
+        self._socket = socket.create_connection(("127.0.0.1", port), timeout=START_SECONDS)
+        self._buffer, self._parts = bytearray(), bytearray()
+        key = base64.b64encode(secrets.token_bytes(16)).decode()
+        self._socket.sendall((f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\n"
+                              f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+        while (end := self._buffer.find(b"\r\n\r\n")) < 0:
+            self._fill()
+        status = bytes(self._buffer[:end]).split(b"\r\n", 1)[0]
+        del self._buffer[:end + 4]
+        if b" 101 " not in status:
+            raise BrowserError(f"The browser refused the DevTools connection: {status.decode('latin-1')}")
+
+    def _fill(self) -> None:
+        chunk = self._socket.recv(1 << 20)
+        if not chunk:
+            raise BrowserError("The browser closed the DevTools connection.")
+        self._buffer += chunk
+
+    def _frame(self) -> tuple[int, bytes]:
+        """The next frame's first byte and its data. Nothing leaves the buffer before all of it is there, so a wait may end halfway."""
+        while True:
+            size, start = (self._buffer[1] & 0x7F if len(self._buffer) > 1 else -1), 2
+            if size > 125:
+                start = 4 if size == 126 else 10
+                size = int.from_bytes(self._buffer[2:start], "big") if len(self._buffer) >= start else -1
+            if 0 <= size <= len(self._buffer) - start:
+                first, data = self._buffer[0], bytes(self._buffer[start:start + size])
+                del self._buffer[:start + size]
+                return first, data
+            self._fill()
+
+    def send(self, text: str) -> None:
+        data, mask = text.encode(), secrets.token_bytes(4)
+        size = len(data)
+        length = (bytes([0x80 | size]) if size < 126 else b"\xfe" + struct.pack(">H", size) if size < 1 << 16
+                  else b"\xff" + struct.pack(">Q", size))
+        pad = (mask * (size // 4 + 1))[:size]
+        masked = (int.from_bytes(data, "big") ^ int.from_bytes(pad, "big")).to_bytes(size, "big")
+        self._socket.sendall(b"\x81" + length + mask + masked)
+
+    def receive(self, deadline: float) -> str:
+        while True:
+            self._socket.settimeout(max(deadline - time.monotonic(), 0.001))
+            first, data = self._frame()
+            kind = first & 0x0F
+            if kind == 8:
+                raise BrowserError("The browser closed the DevTools connection.")
+            if kind > 8:  # A ping or pong; the browser drops nobody for a missing answer on a local socket.
+                continue
+            self._parts += data
+            if first & 0x80:
+                text, self._parts = self._parts.decode(), bytearray()
+                return text
+
+    def close(self) -> None:
+        self._socket.close()
+
+
+class Browser:
+    """One headless browser for the length of a `with` block."""
+
+    def __init__(self, explicit: str | None = None):
+        confined()
+        self.path = locate(explicit)
+        self._profile = tempfile.TemporaryDirectory(prefix="nicodeen-browser-", ignore_cleanup_errors=True)
+        self._next = 0
+        self.events: list[dict[str, Any]] = []
+        self._answers: dict[str, dict[str, Any]] = {}
+        self._held: set[str] = set()  # Requests a state leaves without an answer.
+        self._socket: _Socket | None = None
+        flags = [*FLAGS, f"--user-data-dir={self._profile.name}"]
+        if sys.platform == "darwin":
+            flags.append("--use-angle=metal")  # Some builds fall back to the processor when headless.
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            flags.append("--no-sandbox")  # Chromium refuses to start as root, the only user in many containers.
+        try:
+            self._process = subprocess.Popen([str(self.path), *flags, "about:blank"], stdin=subprocess.DEVNULL,
+                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                             start_new_session=os.name == "posix")
+        except OSError as exc:
+            self._profile.cleanup()
+            raise BrowserError(f"Cannot start {self.path}: {exc}") from exc
+        self._watch: subprocess.Popen | None = None
+        try:
+            self._watch = subprocess.Popen([sys.executable, "-I", "-c", WATCH, str(self._process.pid), self._profile.name], stdin=subprocess.PIPE,
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=os.name == "posix")
+            self._socket = _Socket(*self._address())
+        except BaseException:
+            self.close()
+            raise
+
+    def _address(self) -> tuple[int, str]:
+        """The port and path the browser writes once it listens."""
+        file, deadline = Path(self._profile.name, "DevToolsActivePort"), time.monotonic() + START_SECONDS
+        while time.monotonic() < deadline:
+            try:
+                port, path = file.read_text(encoding="ascii").splitlines()
+                return int(port), path
+            except (OSError, ValueError):  # Not written yet, or not whole.
+                if self._process.poll() is not None:
+                    raise BrowserError(f"{self.path} exited with code {self._process.returncode} at start.") from None
+                time.sleep(0.02)
+        raise BrowserError(f"{self.path} did not start within {START_SECONDS:.0f} seconds.")
+
+    def __enter__(self) -> Browser:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def _receive(self, deadline: float) -> dict[str, Any]:
+        assert self._socket is not None
+        try:
+            message = json.loads(self._socket.receive(deadline))
+        except TimeoutError:
+            raise
+        except OSError as exc:
+            raise exc if isinstance(exc, BrowserError) else BrowserError(f"Lost the browser: {exc}") from exc
+        if message.get("method") == "Page.javascriptDialogOpening":  # A page's dialog blocks every later call.
+            self._send("Page.handleJavaScriptDialog", {"accept": False}, message.get("sessionId"))
+        elif message.get("method") == "Fetch.requestPaused" and message.get("sessionId") in self._answers:
+            self._reply(message["params"], message["sessionId"])
+        return message
+
+    def _reply(self, request: dict[str, Any], session: str) -> None:
+        """Answer a request the way the page's situation says: an error, some JSON, or nothing at all."""
+        answer = next((answer for pattern, answer in self._answers[session].items() if fnmatchcase(request["request"]["url"], pattern)), None)
+        if answer is None:
+            self._send("Fetch.continueRequest", {"requestId": request["requestId"]}, session)
+        elif answer == "never":
+            self._held.add(request.get("networkId", ""))
+        else:
+            status, body = (answer, {}) if isinstance(answer, int) else (200, answer["json"])
+            self._send("Fetch.fulfillRequest", {
+                "requestId": request["requestId"], "responseCode": status, "body": base64.b64encode(json.dumps(body).encode()).decode(),
+                "responseHeaders": [{"name": "Content-Type", "value": "application/json"},
+                                    {"name": "Access-Control-Allow-Origin", "value": "*"}]}, session)
+
+    def _send(self, method: str, params: dict[str, Any], session: str | None) -> int:
+        assert self._socket is not None
+        self._next += 1
+        self._socket.send(json.dumps({"id": self._next, "method": method, "params": params,
+                                      **({"sessionId": session} if session else {})}))
+        return self._next
+
+    def call(self, method: str, params: dict[str, Any] | None = None, session: str | None = None,
+             seconds: float = CALL_SECONDS) -> dict[str, Any]:
+        number, deadline = self._send(method, params or {}, session), time.monotonic() + seconds
+        while True:
+            try:
+                message = self._receive(deadline)
+            except TimeoutError:
+                raise BrowserError(f"{method} did not finish within {seconds:.0f} seconds.") from None
+            if message.get("id") == number:
+                if "error" in message:
+                    raise BrowserError(f"{method}: {message['error'].get('message', message['error'])}")
+                return message["result"]
+            if "method" in message:
+                self.events.append(message)
+
+    def listen(self, seconds: float) -> None:
+        """Collect events for a while."""
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            try:
+                message = self._receive(deadline)
+            except TimeoutError:
+                return
+            if "method" in message:
+                self.events.append(message)
+
+    def page(self) -> Page:
+        return Page(self)
+
+    def close(self) -> None:
+        """Stop the browser at once: nothing on its throwaway profile is worth the seconds an orderly exit takes."""
+        if self._socket is not None:
+            self._socket.close()
+            self._socket = None
+        child_process._terminate(self._process)
+        if self._watch is not None:
+            try:
+                self._watch.communicate(b"done", timeout=5)
+            except (OSError, subprocess.TimeoutExpired):
+                self._watch.kill()
+        self._profile.cleanup()
+
+
+class Page:
+    """One window with storage of its own, as for a first visit, and the viewport and media features it was given."""
+
+    def __init__(self, browser: Browser):
+        self.browser = browser
+        self._context = browser.call("Target.createBrowserContext", {"disposeOnDetach": True})["browserContextId"]
+        browser.call("Browser.setDownloadBehavior", {"behavior": "deny", "browserContextId": self._context})
+        # Its own window: a tab behind another one draws no frames.
+        self.target = browser.call("Target.createTarget", {"url": "about:blank", "newWindow": True,
+                                                           "browserContextId": self._context})["targetId"]
+        self.session = browser.call("Target.attachToTarget", {"targetId": self.target, "flatten": True})["sessionId"]
+        for domain in ("Page", "Runtime", "Network", "Log"):
+            self.call(f"{domain}.enable")
+        self.call("Emulation.setFocusEmulationEnabled", {"enabled": True})
+
+    def call(self, method: str, params: dict[str, Any] | None = None, seconds: float = CALL_SECONDS) -> dict[str, Any]:
+        return self.browser.call(method, params, self.session, seconds)
+
+    def close(self) -> None:
+        self.browser.call("Target.disposeBrowserContext", {"browserContextId": self._context})
+        self.browser.events = [event for event in self.browser.events if event.get("sessionId") != self.session]
+
+    def answer(self, answers: dict[str, Any]) -> None:
+        """Answer requests whose address matches a pattern, such as `*/api/orders*`, in place of the server."""
+        self.browser._answers[self.session] = answers
+        self.call("Fetch.enable", {"patterns": [{"urlPattern": pattern} for pattern in answers]})
+
+    def before(self, function: str, *args: Any) -> None:
+        """Call a JavaScript function in every page opened from now on, ahead of the page's own scripts."""
+        self.call("Page.addScriptToEvaluateOnNewDocument",
+                  {"source": f"({function})({','.join(json.dumps(arg) for arg in args)})"})
+
+    def viewport(self, width: int, height: int, *, touch: bool = False, scale: float = 1) -> None:
+        self.call("Emulation.setDeviceMetricsOverride",
+                  {"width": width, "height": height, "deviceScaleFactor": scale, "mobile": touch})
+        self.call("Emulation.setTouchEmulationEnabled", {"enabled": touch, "maxTouchPoints": 5 if touch else 1})
+
+    def media(self, **features: str) -> None:
+        """Set media features by name, such as `prefers_color_scheme="dark"`; those left out return to their default."""
+        self.call("Emulation.setEmulatedMedia", {"features": [
+            {"name": name.replace("_", "-"), "value": value} for name, value in features.items()]})
+
+    def events(self, *methods: str) -> list[dict[str, Any]]:
+        return [event["params"] for event in self.browser.events
+                if event.get("sessionId") == self.session and event["method"] in methods]
+
+    def open(self, url: str, seconds: float = 30) -> None:
+        """Load a page and wait for its load event, its fonts and a pause in its requests, up to `seconds`."""
+        self.browser.events = [event for event in self.browser.events if event.get("sessionId") != self.session]
+        deadline = time.monotonic() + seconds
+        if error := self.call("Page.navigate", {"url": url}, seconds).get("errorText"):
+            raise BrowserError(f"Cannot open {url}: {error}")
+        while not self.events("Page.loadEventFired") and time.monotonic() < deadline:
+            self.browser.listen(0.05)
+        self.quiet(deadline)
+        self.evaluate("() => document.fonts.ready.then(() => 0)")
+        self.frame()
+
+    def frame(self) -> None:
+        """Wait for the page to draw what the last call changed."""
+        self.evaluate("() => new Promise(done => { requestAnimationFrame(() => requestAnimationFrame(done)); "
+                      "setTimeout(done, 500); })")
+
+    def quiet(self, deadline: float) -> None:
+        """Wait until no request has been open for a moment, or the deadline. Streams do not count, nor do frames of other
+        sites, whose end is told elsewhere, nor requests that are meant to go unanswered."""
+        ended = ("Network.loadingFinished", "Network.loadingFailed")
+        while time.monotonic() < deadline:
+            open_requests = {item["requestId"] for item in self.events("Network.requestWillBeSent")
+                             if item.get("type") not in ("EventSource", "WebSocket", "Ping", "Media")
+                             and (item.get("type") != "Document" or item.get("frameId") == self.target)}
+            open_requests -= {item["requestId"] for item in self.events(*ended)} | self.browser._held
+            # A script may leave an answer half read, and then it never ends: its first words are enough.
+            open_requests -= {item["requestId"] for item in self.events("Network.responseReceived") if item.get("type") in ("Fetch", "XHR")}
+            before = len(self.browser.events)
+            self.browser.listen(QUIET_SECONDS)
+            if not open_requests and not any(event["method"] == "Network.requestWillBeSent"
+                                             for event in self.browser.events[before:]):
+                return
+
+    def evaluate(self, function: str, *args: Any, seconds: float = CALL_SECONDS) -> Any:
+        """Call a JavaScript function in the page with JSON arguments and return its JSON result."""
+        result = self.call("Runtime.evaluate", {
+            "expression": f"({function})({','.join(json.dumps(arg) for arg in args)})", "awaitPromise": True,
+            "returnByValue": True, "userGesture": True}, seconds)
+        if details := result.get("exceptionDetails"):
+            raise BrowserError("Script error in the page: "
+                               + str(details.get("exception", {}).get("description") or details.get("text"))[:500])
+        return result["result"].get("value")
+
+    def capture(self, box: tuple[float, float, float, float] | None = None, *, kind: str = "png",
+                transparent: bool = False) -> bytes:
+        """An image of the viewport, or of a box given as x, y, width and height from the top of the page."""
+        params: dict[str, Any] = {"format": kind, **({"quality": 84} if kind != "png" else {})}
+        if box:
+            x, y, width, height = box
+            params |= {"clip": {"x": x, "y": y, "width": width, "height": height, "scale": 1}, "captureBeyondViewport": True}
+        if transparent:
+            self.call("Emulation.setDefaultBackgroundColorOverride", {"color": {"r": 0, "g": 0, "b": 0, "a": 0}})
+        try:
+            return base64.b64decode(self.call("Page.captureScreenshot", params)["data"])
+        finally:
+            if transparent:
+                self.call("Emulation.setDefaultBackgroundColorOverride", {})
+
+    def press(self, key: str, code: int, held: int = 0) -> None:
+        """Press a key by its name, with others held. Enter, Space and characters also type, which a form or a button waits for."""
+        text = "" if held & ~8 else {"Enter": "\r", "Space": " "}.get(key, key if len(key) == 1 else "")
+        name = f"Key{key.upper()}" if len(key) == 1 and key.isalpha() else f"Digit{key}" if key.isdigit() else key
+        details = {"key": " " if key == "Space" else key, "code": name, "windowsVirtualKeyCode": code, "modifiers": held}
+        self.call("Input.dispatchKeyEvent", {"type": "keyDown" if text else "rawKeyDown", **details, **({"text": text} if text else {})})
+        self.call("Input.dispatchKeyEvent", {"type": "keyUp", **details})
+
+    def drag(self, start: dict[str, float], end: dict[str, float], *, finger: bool = False, keep: bool = False) -> None:
+        """Press at one place, move to another in small steps and let go there, or `keep` it in the hand. A finger rests first, as it must where a touch may also scroll."""
+        def at(share: float) -> dict[str, float]:
+            return {axis: start[axis] + (end[axis] - start[axis]) * share for axis in ("x", "y")}
+
+        def touch(kind: str, *points: dict[str, float]) -> None:
+            self.call("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+
+        def mouse(kind: str, share: float, **more: Any) -> None:
+            self.call("Input.dispatchMouseEvent", {"type": kind, **at(share), "button": "left", **more})
+
+        if finger:
+            touch("touchStart", at(0))
+            self.browser.listen(0.7)
+        else:
+            mouse("mouseMoved", 0, button="none")
+            mouse("mousePressed", 0, clickCount=1)
+        for step in range(1, 13):
+            if finger:
+                touch("touchMove", at(step / 12))
+            else:
+                mouse("mouseMoved", step / 12, buttons=1)
+        if keep:
+            return
+        if finger:
+            touch("touchEnd")
+        else:
+            mouse("mouseReleased", 1, clickCount=1)
+
+    def point(self, x: float, y: float, *, click: bool = False) -> None:
+        """Move the pointer to a viewport position, and click there when asked."""
+        self.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+        for kind in ("mousePressed", "mouseReleased") if click else ():
+            self.call("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1})
+
+    def problems(self) -> list[str]:
+        """What a developer console would show since the page opened: exceptions, errors and requests that failed unasked."""
+        found, refused = [], [pattern for pattern, answer in self.browser._answers.get(self.session, {}).items() if isinstance(answer, int)]
+        for item in self.events("Runtime.exceptionThrown"):
+            details = item["exceptionDetails"]
+            found.append("Uncaught: " + str(details.get("exception", {}).get("description") or details["text"]).split("\n")[0])
+        for item in self.events("Runtime.consoleAPICalled"):
+            if item["type"] == "error":
+                found.append("Console: " + " ".join(str(arg.get("value", arg.get("description", ""))) for arg in item["args"]))
+        for item in self.events("Log.entryAdded"):
+            url = item["entry"].get("url", "")
+            # The browser itself asks for an icon, and a state that answers with an error means that request to fail.
+            if item["entry"]["level"] == "error" and not url.endswith("/favicon.ico") and not any(fnmatchcase(url, pattern) for pattern in refused):
+                found.append(item["entry"]["text"] + (f" ({url})" if url and urlsplit(url).scheme != "data" else ""))
+        return [text[:300] for text in dict.fromkeys(found)]
+
+
+@contextmanager
+def crew(explicit: str | None = None, most: int = 4) -> Iterator[Callable[[Iterable[Callable[[Browser], Any]]], list[Any]]]:
+    """Browsers that share a list of jobs, because nearly all of the work is waiting for a page. The answers keep the jobs' order."""
+    idle: queue.SimpleQueue[Browser] = queue.SimpleQueue()
+
+    def work(job: Callable[[Browser], Any]) -> Any:
+        own = idle.get()
+        try:
+            return job(own)
+        finally:
+            idle.put(own)
+
+    most = max(1, min(most, os.cpu_count() or 1))
+    # Leaving early closes the browsers first, which frees the threads that wait for them.
+    with ThreadPoolExecutor(most) as pool, ExitStack() as running:
+        for _ in range(most):
+            idle.put(running.enter_context(Browser(explicit)))
+        yield lambda jobs: list(pool.map(work, jobs))

@@ -134,7 +134,8 @@ REPOSITORY_URL = f"https://github.com/{REPOSITORY}"
 
 
 SKILLS = {"entry": "nicodeen", "project": "project", "plan": "plan", "implement": "implement",
-          "cleanup": "cleanup", "usertest": "usertest", "debug": "debug", "help": "help", "review": "review"}
+          "cleanup": "cleanup", "usertest": "usertest", "debug": "debug", "help": "help", "review": "review",
+          "design": "design"}
 
 
 def skill_ref(role: str) -> str:
@@ -491,6 +492,12 @@ COMMAND_CATALOG = [
         "name": "outcomes", "phase": "quality", "verbose_only": True,
         "summary": "Compare trials and report observed outcomes",
         "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py outcomes --help"],
+    },
+    {
+        "name": "design", "phase": "quality", "verbose_only": True,
+        "summary": "Take a page's pictures, film it and measure it in a browser",
+        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py --pretty design check index.html",
+                                    "python3 scripts/zagrosi_skills.py design look index.html --out look"],
     },
     {
         "name": "mutation-plan", "phase": "utility",

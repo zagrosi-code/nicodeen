@@ -43,6 +43,7 @@ relevant callers/tests, and any existing nicodeen artifacts before creating new 
 | Unfinished or unadmitted plan | [Plan](../plan/SKILL.md); finish its existing contract |
 | Admitted plan or interrupted implementation | [Implement](../implement/SKILL.md); resume persisted progress |
 | Small change the user routes to Direct, or a Direct `status.json` | [Direct](../implement/references/direct.md); convert in place if it outgrows Direct |
+| Design, redesign or critique a page, screen or design system | [Design](../design/SKILL.md); several screens go through Plan |
 | Simplify a repository or remove accumulated bad code, with no new feature, bug fix or intended behavior change | [Cleanup](../cleanup/SKILL.md) |
 | Test a running project or a change as its users would | [User test](../usertest/SKILL.md) |
 

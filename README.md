@@ -18,7 +18,8 @@ Run it in Codex, Claude Code or [eight other coding CLIs](docs/provider-workflow
 - **Plans first:** requirements, owned files and proving tests; [examples](skills/nicodeen/references/examples.md) settle ambiguity.
 - **Builds test-first** with sealed tests, a mutation gate and [attestations](docs/attestations.md); any session or host resumes it from disk.
 - **Behavior-preserving cleanup:** passing checks run before edits and replay unchanged after.
-- **Optional second opinions:** Send one review packet to the models you choose.
+- **Designs sites that tell a story:** pictures, scroll scenes, [proof from a browser](https://zagrosi-code-nicodeen.docs7.io/design).
+- **Optional second opinions** from the models you choose.
 
 ## What it looks like
 
@@ -102,6 +103,7 @@ Try the [first task](examples/first-task/README.md).
 /nicodeen:review Review this diff.
 /nicodeen:nicodeen Add this feature and finish verification.
 /nicodeen:cleanup Simplify this subsystem while preserving behavior.
+/nicodeen:design Design a site for our start-up.
 /nicodeen:usertest User-test this app.
 /nicodeen:debug Debug this failing test.
 ```
@@ -123,7 +125,7 @@ Ask for independent reviews:
 Implement this feature with independent Codex and Claude reviews. Keep one writer.
 ```
 
-Choose a native CLI, hosted API or local Ollama model. See [provider setup](skills/nicodeen/references/providers.md).
+Choose a native CLI, hosted API or local model. See [provider setup](skills/nicodeen/references/providers.md).
 
 ## Teams
 
@@ -150,11 +152,10 @@ Start at any phase:
 - `usertest` (standard and deep): task outcomes and findings
 - `cleanup`: code → less code, behavior preserved
 
-`debug` stands apart: root cause, tested fix.
+`debug` and `design` stand apart.
 
-Same flow, any depth: `lean` (default) keeps checks focused, `standard` widens research
-and coordination, `deep` suits high-risk work; acceptance and verification never change. See
-[depth standards](skills/plan/references/depth-standards.md) and
+`lean` (default) keeps checks focused, `standard` widens research, `deep` suits
+high-risk work; verification never changes. See [depth standards](skills/plan/references/depth-standards.md) and
 [example briefs](examples/gallery/README.md).
 
 ### Resume and compatibility
@@ -162,16 +163,12 @@ and coordination, `deep` suits high-risk work; acceptance and verification never
 Resume with `status` or `next-section`; changed code or contracts
 need fresh verification.
 
-[Detached execution](skills/implement/references/detached-frozen.md) needs
-Darwin/arm64 and APFS for privileged handoff.
-
 ## Engineering
 
 The [engineering standard](skills/implement/references/engineering.md)
 follows [Ponytail](https://github.com/DietrichGebert/ponytail): trace callers, reuse
 code, prefer direct flow. [Preservation checks](skills/implement/references/compatibility.md)
-gate completion but cannot prove coverage. Runtime sources are
-hash-checked; writes are locked and atomic.
+gate completion. Runtime sources are hash-checked.
 
 ## Privacy and data
 
@@ -186,6 +183,8 @@ Python script on your machine.
 - **Reviews (opt-in):** `provider-review` sends up to 256 KiB to your selected CLI
   or model server for a tool-free review. Custom `--adapter` programs run with
   your account permissions. Exclude credentials from packets. Provider terms apply.
+- **Design:** checks open your page in a hidden browser with an empty profile;
+  `design type` loads Google Fonts; `design pictures` uses your Codex CLI.
 - **Permissions:** skills pre-approve only `status`, `next-section` and `team status`,
   which never push, run checks or call models; other commands keep your host's prompt.
 - **Install:** the Codex installer writes under `CODEX_HOME` (default `~/.codex`);
