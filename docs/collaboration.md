@@ -7,7 +7,7 @@ The board lets engineers see each other's active tasks and reserve files over on
 ## What teammates see
 
 The roster shows each task's display name, host, description, state, reserved paths, branch, commit, last
-activity and a short note, and for a prepared plan its path, version and section.
+activity and note, and for a prepared plan its path, version and section.
 
 - **Metadata and finish notes stay in repository history**, visible to anyone who can read it. nicodeen
   publishes no source, transcripts, prompts, email addresses or absolute paths.
@@ -17,7 +17,6 @@ activity and a short note, and for a prepared plan its path, version and section
   find every dependency between files. Integrate and test.
 - Two tasks can't reserve edits in one checkout: use a worktree or clone per writer. Delegated agents share
   their task's reservation.
-- A task without paths is visible but grants no editing clearance.
 
 ### Declared dependency warnings
 
@@ -31,7 +30,7 @@ so run it again before you continue.
 | `partial` | Declarations are missing or incomplete, or a local alias can't be resolved |
 | `unavailable` | Offline, protocol v1, or no task selected: counts are unknown, not zero |
 
-Warnings are advisory and list up to five overlaps. An empty list doesn't prove the changes compatible.
+Warnings are advisory and list up to five overlaps. None doesn't mean compatible.
 
 ## Commands when you need them
 
@@ -48,46 +47,40 @@ python3 scripts/zagrosi_skills.py team update --target-dir "{repo}" --session "{
 python3 scripts/zagrosi_skills.py team finish --target-dir "{repo}" --session "{session}" --generation "{generation}" --note "PR opened; integration checks passed."
 ```
 
-`update` with paths replaces the whole reservation, so name every path you still need; without paths or a plan
-it keeps the scope. Binding a plan drops paths it doesn't own unless you name them. A conflict keeps the old
-reservation. States are `planning`, `working`, `blocked`, `review` and `handoff`; `planning` and `handoff` grant
-no editing clearance. Commits on the same branch keep a claim, and a branch switch or detached-HEAD move needs
-an update.
+`update` with paths or a plan replaces the whole reservation, so name every path you still need outside the plan;
+without either, it keeps the scope. A conflict keeps the old reservation. States are `planning`, `working`,
+`blocked`, `review` and `handoff`; `planning`, the state of a task without paths, and `handoff` grant no editing
+clearance. Commits on the same branch keep a claim, and a branch switch or detached-HEAD move needs an update.
 
 ### Upgrade an existing board
 
-New boards use protocol v2. A v1 board keeps its reservations without dependency awareness and never upgrades by
-itself. First upgrade every participant's nicodeen, since older clients can't read v2, and settle pending
-publications with `team retry`. Then add the upgrade to a `start` or `update`, naming the revision you just
-read:
+New boards use protocol v2. A v1 board keeps working without dependency awareness and never upgrades by itself. First
+upgrade everyone's nicodeen, since older clients can't read v2, and settle pending publications with
+`team retry`. Then add the upgrade to a `start` or `update`, naming the revision you just read:
 
 ```bash
 python3 scripts/zagrosi_skills.py team update --target-dir "{repo}" --session "{session}" --generation "{generation}" --upgrade-protocol --expect "{reviewed-revision}"
 ```
 
-If the revision has changed, review again. Never replace or downgrade the board.
+If the revision changed, review again. Never replace the board.
 
 ### Move a Forge-era board
 
-A board Forge created keeps working at `refs/heads/forge/team` and `.forge/team.json`. To move it, upgrade every
-clone first, because Forge clients halt on a moved board. Then settle pending publications, read the revision
+A board Forge created keeps working at `refs/heads/forge/team` and `.forge/team.json`. To move it for good, first
+upgrade every clone, because Forge clients halt on a moved board. Settle pending publications, read the revision
 with `team status` and run:
 
 ```bash
 python3 scripts/zagrosi_skills.py team migrate --target-dir "{repo}" --expect "{revision}"
 ```
 
-One atomic push moves the board to `refs/heads/nicodeen/team` and leaves a stop marker on the old ref.
-`.nicodeen/team.json` takes over and `.forge/team.json` points to it: commit and push both. `.forge/plans/`
-stays. There is no way back. If local steps fail after the push, rerun the command the error names.
+One push moves the board to `refs/heads/nicodeen/team` and leaves a stop marker on the old ref. Commit and push
+`.nicodeen/team.json`, which takes over, and `.forge/team.json`, which points to it. `.forge/plans/` stays.
 
 ### Bind a nicodeen plan
 
-Share the contract through Git and keep each engineer's records private:
-
-| Share and review | Keep private |
-|---|---|
-| Team marker, spec, plan, sections and referenced decisions | Research drafts, local configuration, progress, baselines, receipts and caches |
+Share the team marker, spec, plan, sections and the decisions they reference through reviewed commits. Research
+drafts, local configuration, progress, baselines, receipts and caches stay private to each engineer.
 
 1. Commit a [compact plan](../skills/plan/references/plan-format.md), with its metadata in `codex-plan.md` or
    `claude-plan.md` even for one section, in a folder Git doesn't ignore, such as `.nicodeen/plans/sign-in/`.
@@ -103,17 +96,25 @@ Share the contract through Git and keep each engineer's records private:
    python3 scripts/zagrosi_skills.py team update --target-dir "{repo}" --session "{session}" --generation "{generation}" --planning-dir "{plan}" --section section-01-auth
    ```
 
-- Preparation copies committed UTF-8 Markdown, at most 128 files of 128 KiB and 512 KiB in all. It refuses a
-  link to a missing, ignored or untracked file, or to an outside one the plan's `shared_documents` don't list.
+- Preparation copies committed UTF-8 Markdown, at most 128 files of 128 KiB and 512 KiB in all. It refuses links
+  to missing, ignored, untracked and outside files, except those in the plan's `shared_documents`.
 - Engineers on the same version can build different sections at once, and nobody can write to a plan others
   read. An unprepared plan inside the repository also reserves its planning directory.
 - A section claim can't authorise final integration: take the full plan once teammates finish.
 - Change the contract only in the committed folder, never in the private copy, then commit, prepare and bind
   again; the old workspace keeps its evidence. After moving a checkout, prepare and bind again too.
-- A teammate's receipts prove nothing here. Integrate the earlier section's code, then verify and record it
-  locally under a claim that covers it.
 - Plan paths start at `--target-dir`, and `--path` at the repository root.
-- Detached runs check the team outside their protocol, around edits, recording and delivery.
+
+#### Record a teammate's section
+
+A teammate's receipts prove nothing here, so record the sections yours depends on yourself. Merged code passes
+its check at once; its failing run needs the source from before:
+
+1. Claim the section. Put its source, but not its tests, back to the commit before the change:
+   `git checkout --no-overlay "{commit}" -- {files}`. Uncommitted edits to those files are lost.
+2. Only now run `implement-setup --section`: a required compatibility pair keeps the source it finds as the
+   original. Capture that baseline passing and the section's check failing; a refactor's passes.
+3. Run `git checkout --no-overlay HEAD -- {files}`, capture the candidate and the check passing, review and record.
 
 ## Interrupted work and handoff
 
@@ -137,24 +138,24 @@ python3 scripts/zagrosi_skills.py team leave --target-dir "{repo}"
 ```
 
 Recovery needs the owner's agreement and the revision you just read. It moves the reservation under a new
-generation, not the code or its test results: bind the plan again and verify. Without `--host`, it records the
-detected host (`claude`, `codex` or `other`). Reservations never expire. `leave` refuses while you hold any or
-have unsettled publications; `leave --abandon` leaves reservations for an agreed recovery but deletes the retry
-data of unsettled publications.
+generation, not the code or its evidence: bind the plan again and
+[record its sections yourself](#record-a-teammates-section). Without `--host`, it records the detected host
+(`claude`, `codex` or `other`). Reservations never expire. `leave` refuses while you hold any or have unsettled
+publications; `leave --abandon` leaves the reservations for an agreed recovery but deletes the retry data.
 
 ## Storage, access and limits
 
 - The board is `board.json` on `refs/heads/nicodeen/team`. Local connections, bindings and retry data live in
   Git's own directory. The tracked marker, `.nicodeen/team.json`, holds the board's identity and ref, never
-  credentials, and joins nobody by itself. If an ignore rule hides it, setup says so.
+  credentials, and joins nobody by itself.
 - nicodeen uses your Git access, signing and hooks. The remote must have one matching fetch and push
   destination. A push uses a temporary `forge-team-` remote alias, which a pre-push hook tied to a remote name
   must accept, and can trigger webhooks.
 
 ## Task inbox
 
-A task can ask another active task to check a commit or plan section. Anyone who can read the board can read the
-messages, even after the task ends, so keep private data out and agree the work first.
+A task can ask another active task to check a commit or plan section. Messages stay in the board's history too, so
+keep private data out, and agree the work first.
 
 The first request moves a v2 board to v4, which clients older than 0.9.0 refuse: upgrade every client and settle
 pending writes, then pass `--enable-inbox` with the revision you just read. A v1 board needs the
