@@ -364,12 +364,14 @@ def pictures(args) -> int:
             if joins := pictures.nest(browser, folder, rows):
                 _save(folder / "joins.png", design_look.sheet(browser, [
                     design_look.Picture(base64.b64decode(join.pop("look")), 600, join.pop("tall"), f"{join['name']} in {join['in']}") for join in joins], columns=3))
+            # A street of pictures side by side is a world too, though none of them lies in another.
+            if world := joins or [shot for shot in rows if shot.joins and {shot.name, *shot.joins} <= {name for name, _ in taken}]:
                 _save(folder / "nest.js", pictures.world(rows, joins).encode())
         torn, alike = ([f"{join['name']} in {join['in']}" for join in joins if bad(join)] for bad in (lambda join: join["like"] < pictures.KEPT, lambda join: join["like"] >= pictures.KEPT and not join["sure"]))
         return _print({"success": not done["missing"], "folder": str(folder), "taken": [name for name, _ in taken], "joins": joins, **done}, int(bool(done["missing"])), lambda data: [
             f"{data['folder']}: {', '.join(data['taken']) or 'nothing yet'}", *([f"All of them on one sheet: {folder / 'sheet.png'}"] if data["taken"] else []),
             *([f"Each photograph under the lines of its drawing: {folder / 'lines.png'}. Where a line runs beside its edge, order that thing more exactly and take it again."] if lines else []),
-            *([f"Each picture where it lies in the next: {folder / 'joins.png'}; their places for kit/take.js: {folder / 'nest.js'}"] if joins else []),
+            *([f"Each picture where it lies in the next: {folder / 'joins.png'}"] if joins else []), *([f"Their places for kit/take.js: {folder / 'nest.js'}"] if world else []),
             *data["notes"],
             *([f"Could lie in several places, as its pattern repeats: {', '.join(alike)}. Look at the join and correct the spot by hand if it is off."] if alike else []),
             *([f"Not kept well: {', '.join(torn)}. Look at the join, then take the outer one again with --only or repair it with --mend."] if torn else []),

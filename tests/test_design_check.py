@@ -1171,6 +1171,20 @@ def test_a_picture_is_painted_around_another_and_found_in_it_again(browser, tmp_
     assert "An edit of frame-table.png" in text and "from 40% to 60% of the width" in text and "Repair the join" in text
 
 
+def test_a_street_of_pictures_side_by_side_is_a_world_too(browser, tmp_path):
+    rows = {"corner": {"shows": "A corner."}, "square": {"shows": "A square."}, "between": {"joins": ["corner", "square"], "shows": "The houses between them."}}
+    (tmp_path / "shots").mkdir()
+    for name, colour in (("corner", "#c02010"), ("square", "#1020c0")):
+        (tmp_path / f"shots/{name}.png").write_bytes(painted(browser, f'<div style="height:200px;background:{colour}"></div>'))
+    look = lambda *more: run_raw("--pretty", "design", "pictures", str(shoot_list(tmp_path, **rows)), "--out", str(tmp_path / "shots"), *more, timeout=90)
+    assert look("--print").returncode == 0 and (tmp_path / "shots/frame-between.png").is_file() and not (tmp_path / "shots/nest.js").exists()
+    (tmp_path / "shots/between.png").write_bytes((tmp_path / "shots/frame-between.png").read_bytes())  # As another image tool would hand it over.
+    done = look()
+    world = (tmp_path / "shots/nest.js").read_text(encoding="utf-8")
+    assert done.returncode == 0 and "nest.js" in done.stdout and "joins.png" not in done.stdout, done.stdout + done.stderr
+    assert "'square': { beside: 'corner' }," in world and "'between': { in: 'square', spot: [-0.5, 0, 1]" in world
+
+
 def test_codex_takes_the_pictures_and_a_missing_one_is_told(tmp_path, monkeypatch):
     pictures, seen = FORGE.design_pictures, {}
     png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x06\x00\x00\x00\x04\x00"

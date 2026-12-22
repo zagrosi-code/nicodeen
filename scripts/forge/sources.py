@@ -66,7 +66,7 @@ TEST_MANIFEST = {
     "test_delivery_artifacts.py": "193ccbf32609eba538f2c71015749420be187b59249402837ac79c12a4370994",
     "test_delivery_sync.py": "d2f2be24b3dddde4c8fd24d3c798b89bb44bff3ec551d078254b52aff5d4c6b6",
     "test_delivery_workflow.py": "60cfc74daca7546ee5914d5a78334a1d5c28b0b86664f1fb57ed9af553a6d77a",
-    "test_design_check.py": "6141dc401a92d0e6b974a71127634426b5dad2d1771e44d9f0ab937419d23306",
+    "test_design_check.py": "94c3c608fbcd21c4cc74276d6c0da4ed6299079dcceac81d3615b973cd4eb18a",
     "test_design_kit.py": "6bcf19a52a1e92982800650b4559e7f8e7b8a8a0226c9556755697c6fb1ba7b7",
     "test_design_plan.py": "6bd4530c0e8e82fe44c978d6252c66ea1cd23925f0963d7d3990a1653ec2ed66",
     "test_detached_authorities.py": "253bb18464fc9cc1a828a81b2162af7c589c0f35e7ad01bb9d0665d733b7c9af",
