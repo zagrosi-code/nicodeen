@@ -1095,30 +1095,18 @@
     return steps.join(".");
   };
 
-  // Every button is pressed once, except those `given` that were pressed before. One that changes nothing, asks for nothing and goes nowhere is a drawing of a button.
-  async function press() {
-    let hits = 0,
-      learning = true,
-      pressing = null;
-    const hit = () => {
-        hits++;
-      },
-      pause = ms => new Promise(done => setTimeout(done, ms)),
-      own = new WeakMap();
-    const observer = new MutationObserver(records => {
-      for (const { target, type, attributeName } of records) {
-        // What a page changes by itself says nothing about a button.
-        const what = attributeName ?? type;
-        if (!own.has(target)) own.set(target, new Set());
-        if (learning) own.get(target).add(what);
-        if (!own.get(target).has(what)) hit();
+  /** From here on the page writes nothing, opens nothing and goes nowhere, whoever presses its buttons, and `hit` hears what it tried. */
+  function hold(hit, pressed) {
+    const rooms = place => [place, ...Array.from({ length: place.length }, (_, i) => place[i]).flatMap(rooms)]; // The page and the frames in it.
+    for (const place of rooms(window))
+      try {
+        Object.assign(place[Symbol.for("nicodeen.held")] ?? {}, { on: true, hit });
+      } catch {
+        /* A frame of another site keeps to itself. */
       }
-    });
-    for (const tree of [document, ...trees.slice(1)])
-      observer.observe(tree, { subtree: true, childList: true, attributes: true, characterData: true });
     for (const type of "submit reset invalid toggle command scroll input change focusin play pause fullscreenchange copy".split(" "))
       addEventListener(type, hit, true);
-    addEventListener("click", event => event.composedPath()[0] !== pressing && hit(), true); // A button may press something for the visitor, such as a file field.
+    addEventListener("click", event => !(pressed() && within(pressed(), event.composedPath()[0])) && hit(), true); // A button may press something for the visitor, such as a file field.
     window.navigation?.addEventListener("navigate", event => {
       hit();
       if (event.cancelable) event.preventDefault();
@@ -1136,11 +1124,6 @@
       [navigator, "share"],
       [navigator, "sendBeacon"],
       [navigator.clipboard || {}, "writeText"],
-      // Whatever could carry a change to a server past the browser's own guard, by a worker, a socket or a form that a script sends.
-      [WebSocket.prototype, "send"],
-      [HTMLFormElement.prototype, "submit"],
-      ...["Worker", "ServiceWorker", "BroadcastChannel"].map(kind => [window[kind]?.prototype ?? {}, "postMessage"]),
-      [window.SyncManager?.prototype ?? {}, "register"],
     ])
       try {
         Object.defineProperty(on, key, {
@@ -1171,22 +1154,30 @@
           /* As above. */
         }
     }
-    const ports = globalThis[Symbol.for("nicodeen.ports")],
-      post = MessagePort.prototype.postMessage;
-    MessagePort.prototype.postMessage = function (...args) {
-      if (!ports?.has(this)) return post.apply(this, args); // Pages also send themselves messages, to do things in turns.
-      hit();
-    };
-    for (const kind of ["Worker", "SharedWorker"])
-      window[kind] = class extends EventTarget {
-        port = Object.assign(new EventTarget(), { postMessage() {}, start() {}, close() {} });
-        constructor() {
-          super();
-          hit();
-        }
-        postMessage() {}
-        terminate() {}
-      };
+  }
+
+  // Every button is pressed once, except those `given` that were pressed before. One that changes nothing, asks for nothing and goes nowhere is a drawing of a button.
+  async function press() {
+    let hits = 0,
+      learning = true,
+      pressing = null;
+    const hit = () => {
+        hits++;
+      },
+      pause = ms => new Promise(done => setTimeout(done, ms)),
+      own = new WeakMap();
+    const observer = new MutationObserver(records => {
+      for (const { target, type, attributeName } of records) {
+        // What a page changes by itself says nothing about a button.
+        const what = attributeName ?? type;
+        if (!own.has(target)) own.set(target, new Set());
+        if (learning) own.get(target).add(what);
+        if (!own.get(target).has(what)) hit();
+      }
+    });
+    for (const tree of [document, ...trees.slice(1)])
+      observer.observe(tree, { subtree: true, childList: true, attributes: true, characterData: true });
+    hold(hit, () => pressing);
     await pause(1500);
     learning = false;
     const noise = hits;
@@ -1261,15 +1252,25 @@
     return { findings, tried, dead, left: [...ways.values()].filter(one => !given.includes(one) && !tried.includes(one)) };
   }
 
-  /** Bring a button into sight, with the pointer's place on it and the focus already there, so that nothing but its own work can change the picture. */
-  function aim() {
+  /** Bring a button into sight, with the pointer's place on it and the focus already there, so that nothing but its own work can change the picture; then hold the page, for a press that is genuine. */
+  async function aim() {
     const el = all.find(el => way(el) === given);
     if (!el || !seen(el)) return null;
     el.scrollIntoView({ block: "center", behavior: "instant" });
     el.focus({ preventScroll: true });
-    const r = el.getBoundingClientRect();
+    await new Promise(done => setTimeout(done, 150));
+    const heard = (globalThis[Symbol.for("nicodeen.heard")] = { times: 0 }),
+      r = el.getBoundingClientRect();
+    hold(
+      () => {
+        heard.times++;
+      },
+      () => el,
+    );
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   }
+  /** How often the page has tried something since. */
+  const heard = () => globalThis[Symbol.for("nicodeen.heard")].times;
 
   // Every block of words with its role, for checks on what the page says.
   function words() {
@@ -1309,6 +1310,6 @@
     return { findings, blocks: [...blocks.values()] };
   }
 
-  const passes = { layout, texts, between, clashes, start, focus, structure, system, rests, press, aim, words, stretch };
+  const passes = { layout, texts, between, clashes, start, focus, structure, system, rests, press, aim, heard, words, stretch };
   return passes[pass]();
 };

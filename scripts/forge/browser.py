@@ -432,11 +432,11 @@ class Page:
 
     def quiet(self, deadline: float) -> None:
         """Wait until no request has been open for a moment, or the deadline. Streams do not count, nor do frames of other
-        sites, whose end is told elsewhere, nor requests that are meant to go unanswered."""
+        sites and the scripts of workers, whose end is told elsewhere, nor requests that are meant to go unanswered."""
         ended = ("Network.loadingFinished", "Network.loadingFailed")
         while time.monotonic() < deadline:
             open_requests = {item["requestId"] for item in self.events("Network.requestWillBeSent")
-                             if item.get("type") not in ("EventSource", "WebSocket", "Ping", "Media")
+                             if item.get("loaderId") and item.get("type") not in ("EventSource", "WebSocket", "Ping", "Media")
                              and (item.get("type") != "Document" or item.get("frameId") == self.target)}
             open_requests -= {item["requestId"] for item in self.events(*ended)} | self.browser._held
             # A script may leave an answer half read, and then it never ends: its first words are enough.

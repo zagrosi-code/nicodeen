@@ -154,9 +154,18 @@ def load(raw: str) -> Plan:
     return Plan(missing, path, served, [storage.existing_path(folder / name) for name in facts], states, accept)
 
 
-# Remembers which message ports lead to a worker that pages share, before the page's own scripts open one.
-GUARD = """() => { const ports = globalThis[Symbol.for("nicodeen.ports")] = new WeakSet(), Real = globalThis.SharedWorker;
-  if (Real) globalThis.SharedWorker = class SharedWorker extends Real { constructor(...given) { super(...given); ports.add(this.port); } }; }"""
+# Stands in front of every way a page has of writing to a server past the browser's own guard, before its scripts can keep one of them for themselves: sockets, workers,
+# forms sent by a script. All of them work until `on`; from then on `hit` hears what they were asked, and nothing leaves.
+GUARD = """() => {
+  const held = globalThis[Symbol.for("nicodeen.held")] = {on: false, hit() {}}, shared = new WeakSet();
+  const stop = (kind, name, meant = () => true) => { const on = globalThis[kind]?.prototype, real = on?.[name];
+    if (real) on[name] = function (...given) { if (!held.on || !meant(this)) return real.apply(this, given); held.hit(); }; };
+  for (const [kind, name] of [["WebSocket", "send"], ["RTCDataChannel", "send"], ["HTMLFormElement", "submit"], ["SyncManager", "register"], ["Worker", "postMessage"], ["ServiceWorker", "postMessage"], ["BroadcastChannel", "postMessage"]]) stop(kind, name);
+  stop("MessagePort", "postMessage", port => shared.has(port));  // Pages also send themselves messages, to do things in turns.
+  for (const kind of ["Worker", "SharedWorker"]) if (globalThis[kind]) globalThis[kind] = new Proxy(globalThis[kind], {construct(real, given, made) {
+    if (held.on) { held.hit(); const idle = {postMessage() {}, start() {}, close() {}, terminate() {}}; return Object.assign(new EventTarget(), idle, {port: Object.assign(new EventTarget(), idle)}); }
+    const worker = Reflect.construct(real, given, made); if (worker.port) shared.add(worker.port); return worker; }});
+}"""
 
 
 def ready(page: _browser.Page, how: dict[str, Any]) -> None:

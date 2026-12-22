@@ -113,7 +113,7 @@ times: on Linux with Python 3.11, 3.12 and the latest stable Python and Node, an
 macOS and Windows with 3.12. Its `Check shared shard N` and `Check portable shard N`
 steps list the modules, and each run takes every step once, split across jobs. On
 Linux, `linux-1` takes shared shards 1 and 2 and portable shard 1, and `linux-2` the
-rest. macOS runs shared shards 3 to 5 in one job and both portable shards in another,
+rest. macOS runs shared shards 2 and 5, 3 and 4, and both portable shards together,
 and Windows, the slowest, gives each step its own job. A failing step skips the later
 ones in its job.
 

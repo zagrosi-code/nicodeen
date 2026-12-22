@@ -16,7 +16,7 @@ from . import design_plan
 from . import design_look as _look
 from . import design_words as _said
 
-PROBE, PROBE_SHA256 = "design_probe.js", "b21630fde33f413c88fee6c0869f2e49cf80bc2c12165583adb5bc828ea5bbec"
+PROBE, PROBE_SHA256 = "design_probe.js", "3e5eac5e23242b9cdbef04a30fdb1ca8ccf349c30ad50e069d43fa5466b45c56"
 LOW = (_look.View(844, 390, True), _look.View(1280, 640, False))  # A phone on its side, or a laptop at 200%, and a small laptop: the bar meets the headline here, and a scene its own words.
 SWEEP = (*range(320, 1921, 64), 2560)  # Widths between the usual three are where generated pages break, and then a large screen.
 LAPTOP = _look.VIEWS[-1].width
@@ -391,26 +391,30 @@ def _press(page: _browser.Page, script: str, how: dict[str, Any], tried: list[st
 
 
 def _draws(page: _browser.Page, script: str, how: dict[str, Any], way: str, late: bool) -> bool:
-    """Whether a button that caused no event, no request and no change in the page still changes the picture of it, as one that draws on a canvas does.
+    """Whether a button that caused no event, no request and no change in the page answers a genuine press, or changes the picture of the page, as one that draws on a canvas does.
     On a page that moves by itself a picture proves nothing: then it counts whether it had answered `late` before."""
     _harmless(page, how)
     if not (spot := page.evaluate(script, "aim", way)):
         return False
     page.point(spot["x"], spot["y"])  # What the pointer alone changes is no answer.
     page.browser.listen(0.4)
+    asked = page.evaluate(script, "heard")
     # Hold existing loops still on this disposable page so they cannot hide what the click draws.
     page.evaluate("() => { for (const a of document.getAnimations()) if (a.effect?.getTiming().iterations === Infinity) a.pause(); }")
     before = [page.capture()]
     page.browser.listen(1.2)  # Longer than the next wait: what a clock changes in that time, no button did.
     before.append(page.capture())
+    restless = page.evaluate(script, "heard") > asked
     page.point(spot["x"], spot["y"], click=True)
     page.browser.listen(1)
     after = page.capture()
+    if not restless and page.evaluate(script, "heard") > asked:  # It listens to people alone, and has just tried to tell the server something.
+        return True
     return late if page.changed(*before) else page.changed(before[1], after) > 0
 
 
 ROUNDS = 4  # How often a page is opened again for buttons that others took away.
-LOOKED = 10  # Silent buttons that are pressed once more on a fresh page, to see whether they draw.
+LOOKED = 10  # Silent buttons that get a genuine press on a fresh page.
 Pass = Callable[[_browser.Browser, Findings], dict[str, Any] | None]
 USUAL = {size.width for size in _look.VIEWS}
 NEAR = {usual: [width for width in SWEEP if width not in USUAL and min(sorted(USUAL), key=lambda one: abs(one - width)) == usual] for usual in USUAL}
@@ -492,7 +496,7 @@ def _passes(url: str, how: dict[str, Any], first: bool, sources: str | None) -> 
                         done = _press(page, script, how, tried)
                     for one in done["dead"]:
                         if (looks := looks + 1) <= LOOKED:
-                            with _look.shown(browser, url, size, {**how, "still": True}) as page:
+                            with _look.shown(browser, url, size, {**how, "still": True, "guarded": True}) as page:
                                 if _draws(page, script, how, one["way"], one["late"]):
                                     continue
                         found.add("dead-control", one["at"], f"“{one['text']}” does nothing when pressed", size.width, one["box"])

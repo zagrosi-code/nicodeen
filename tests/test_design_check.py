@@ -263,21 +263,25 @@ def test_a_button_is_heard_on_a_page_that_moves_and_one_that_shuts_its_picker_le
     assert dead == {} and done["buttons"] == 12 and done["pressed"] == 2 * FORGE.design_check.ROUNDS, done
 
 
-def test_nothing_a_button_starts_is_written_by_a_worker_a_socket_or_a_form(browser, shop):
+@pytest.mark.parametrize("genuine", [False, True])  # Some buttons listen to people alone, and get a press that comes from the browser itself.
+def test_nothing_a_button_starts_is_written_by_a_worker_a_socket_or_a_form(browser, shop, genuine):
     root, pages, asked = shop
     pages["/worker.js"] = "onmessage = () => fetch('/worker', {method: 'PUT'})"
     pages["/shared.js"] = "onconnect = event => { event.ports[0].onmessage = () => fetch('/shared', {method: 'PUT'}); }"
     pages["/sw.js"] = "addEventListener('install', () => skipWaiting()); addEventListener('activate', event => event.waitUntil(clients.claim())); addEventListener('fetch', event => event.respondWith(fetch(event.request))); addEventListener('message', () => fetch('/message', {method: 'POST'}))"
-    pages["/"] = """<!doctype html><html lang=en><title>t</title><meta name=viewport content="width=device-width"><form id=far method=post action=/form target=_blank></form>
-      <button onclick="fetch('/order', {method: 'DELETE'})">Delete</button><button onclick="own.postMessage(1)">Worker</button><button onclick="both.port.postMessage(1)">Shared</button><button onclick="new Worker('/worker.js').postMessage(1)">New</button>
-      <button onclick="far.submit()">Form</button><button onclick="navigator.serviceWorker.controller?.postMessage(1)">Message</button><button onclick="turn.port1.postMessage(1)">In turns</button><p id=out></p><button id=dead>Dead</button>
-      <script>const own = new Worker('/worker.js'), both = new SharedWorker('/shared.js'), turn = new MessageChannel(); turn.port2.onmessage = () => { out.textContent += '.'; }; navigator.serviceWorker.register('/sw.js');</script>"""
+    does = {"order": "fetch('/order', {method: 'DELETE'})", "worker": "own.postMessage(1)", "kept": "tell(1)", "shared": "both.port.postMessage(1)", "new": "new Worker('/worker.js').postMessage(1)",
+            "form": "far.submit()", "message": "navigator.serviceWorker.controller?.postMessage(1)", "socket": "line.send('x')", "dead": ""}
+    buttons = "".join(f"<button id={name}>{name}</button>" for name in does)
+    acts = "".join(f"{name}: () => {{ {what} }}, " for name, what in does.items())
+    pages["/"] = f"""<!doctype html><html lang=en><title>t</title><meta name=viewport content="width=device-width"><form id=far method=post action=/form target=_blank></form>{buttons}
+      <script>const own = new Worker('/worker.js'), tell = own.postMessage.bind(own), both = new SharedWorker('/shared.js'), sent = [], line = new WebSocket('ws://' + location.host); WebSocket.prototype.close.call(line); navigator.serviceWorker.register('/sw.js');
+      const acts = {{ {acts} }}; for (const [name, act] of Object.entries(acts)) document.getElementById(name).onclick = event => {{ if (event.isTrusted || !{str(genuine).lower()}) act(); }};</script>"""
     with FORGE.design_look.shown(browser, root, LAPTOP, {}) as page:  # Left alone they do write, or this would prove nothing.
-        page.evaluate("async () => { await navigator.serviceWorker.ready; both.port.postMessage(1); own.postMessage(1); far.submit(); navigator.serviceWorker.controller?.postMessage(1); }")
-        assert until(browser, lambda: len(asked) >= 4), asked
+        page.evaluate("async () => { await navigator.serviceWorker.ready; for (const name of ['worker', 'shared', 'form', 'message', 'new']) acts[name](); }")
+        assert until(browser, lambda: len(asked) >= 5), asked
     asked.clear()
     done, dead = pressed(browser, root)
-    assert asked == [] and dead == {"#dead": [1440]} and done["pressed"] == 8, (asked, done, dead)
+    assert asked == [] and dead == {"#dead": [1440]} and done["pressed"] == len(does), (asked, done, dead)
 
 
 def test_a_clock_that_ticks_hides_no_dead_button(browser, tmp_path):
@@ -908,6 +912,12 @@ def test_a_request_that_never_ends_does_not_hold_the_check_up(browser, tmp_path)
     with FORGE.design._site(tmp_path) as address:
         began = time.monotonic()
         with FORGE.design_look.shown(browser, f"{address}/orders.html", PHONE, {"network": {"*/api/orders": "never"}}):
+            assert time.monotonic() - began < 15
+        # A worker tells the end of its script to nobody but itself.
+        (tmp_path / "worker.js").write_text("onmessage = () => {}", encoding="utf-8")
+        (tmp_path / "orders.html").write_text(SOUND.replace("</main>", "</main><script>new Worker('worker.js'); new SharedWorker('worker.js')</script>"), encoding="utf-8")
+        began = time.monotonic()
+        with FORGE.design_look.shown(browser, f"{address}/orders.html", PHONE, {}):
             assert time.monotonic() - began < 15
 
 
