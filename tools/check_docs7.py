@@ -157,11 +157,12 @@ class PublicDocs(unittest.TestCase):
 
     def test_large_project_guide(self):
         """Status prints the guide's changed requirement once the brief of examples/saas says so, and the guide's
-        command names that change but fails until the spec follows."""
+        command names that change: it waits for the spec, unless the user rules that the meaning is the same."""
         guide = (SITE / "large-projects.mdx").read_text(encoding="utf-8")
         (changed,) = re.findall(r"^```text\n(REQ-001 .+?)^```", guide, re.MULTILINE | re.DOTALL)
         was, now = re.findall(r"^  (?:was|now): (.+)$", changed, re.MULTILINE)
         (settle,) = re.findall(r'^python3 "\$helper" (project-settle .+)$', guide, re.MULTILINE)
+        (same,) = re.findall(r"`(--same-meaning [^`]+)`", guide)
         with tempfile.TemporaryDirectory() as root:
             project = Path(root, "planning/shop")
             shutil.copytree(ROOT / "examples/saas", project)
@@ -178,6 +179,7 @@ class PublicDocs(unittest.TestCase):
             brief.write_text(brief.read_text(encoding="utf-8").replace(was, now), encoding="utf-8")
             self.assertIn(changed, run("status", "--path", project, "--pretty"))
             self.assertIn("01-authentication/spec.md does not say it yet", run(*shlex.split(settle), code=1))
+            run(*shlex.split(settle.replace("--respecified", same)))
 
     def test_hook_checker(self):
         """The guide's script tells deleted, replaced and current plugin folders apart, as its sample output shows."""
