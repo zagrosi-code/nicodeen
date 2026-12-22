@@ -1292,22 +1292,25 @@
       lies = (el, inside) => !!closest(el, e => e.matches(inside));
     for (const run of textRuns(el => el.checkVisibility())) {
       // Also what waits for its moment: a page says it all sooner or later.
-      const el = closest(run.el, e => /block|flex|grid|list-item|table/.test(css(e).display)) || run.el;
+      const quoted = e => e.localName === "q" && clean(e.textContent).length >= 24, // Somebody's words. A shorter one names a button.
+        el = closest(run.el, e => quoted(e) || /block|flex|grid|list-item|table/.test(css(e).display)) || run.el;
       const row = blocks.get(el) || {
         at: name(el),
         text: "",
         prose: "",
         size: 0,
         box: box(el.getBoundingClientRect()),
-        kind: closest(el, heading)
-          ? "heading"
-          : lies(el, "button, [role=button], a")
-            ? "control"
-            : lies(el, "blockquote, q")
-              ? "quote"
-              : lies(el, "table, dl, input, select, svg, canvas, output, code, pre")
-                ? "data"
-                : "text",
+        kind: quoted(el)
+          ? "quote"
+          : closest(el, heading)
+            ? "heading"
+            : lies(el, "button, [role=button], a")
+              ? "control"
+              : lies(el, "blockquote, q")
+                ? "quote"
+                : lies(el, "table, dl, input, select, svg, canvas, output, code, pre")
+                  ? "data"
+                  : "text",
         sample: lies(el, "[data-sample]"),
       };
       row.text = clean(`${row.text} ${run.text}`);

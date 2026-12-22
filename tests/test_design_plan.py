@@ -168,6 +168,15 @@ def test_claims_need_a_source_a_sample_mark_or_the_brief():
     assert claims(block("1 in 8", size=64), block("1 in 31", size=64), block("200 shops")) == [] and "states 41" in claims(block("41 shops"))[0]
 
 
+@pytest.mark.parametrize("lead, trail", [("", " Tom Reed"), ("Our customer says: ", ""), ("Tom Reed, Harbour Bakery — ", ""), ("As Tom Reed says, ", ""), ("★★★★★ ", "")])
+def test_somebody_s_words_need_a_source_wherever_the_name_stands(lead, trail):
+    quote = "“It saved our Friday nights, every one of them.”"
+    told = lambda text, facts: [why for _, why in FORGE.design_words.claims([block(text)], facts)]
+    assert "quotes someone" in told(lead + quote + trail, "Tom Reed bakes in Leeds.")[0]
+    assert not told(lead + quote + trail, f"Tom Reed: {quote}")
+    assert not told("Ask: “What should I bake tomorrow morning?”", "Tom Reed bakes in Leeds.")
+
+
 @pytest.mark.parametrize("text", ["Lorem ipsum dolor", "Jane Doe", "Acme", "Hello {{name}}", "undefined items", "TODO"])
 def test_filler_is_recognised(text):
     assert FORGE.design_words.PLACEHOLDER.search(text)

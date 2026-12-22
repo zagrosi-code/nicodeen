@@ -536,7 +536,7 @@ def test_copy_is_checked_where_it_appears_and_shared_findings_merge(browser, tmp
       @media (min-width: 601px) { #phone { display: none } }
       @media (max-width: 600px), (min-width: 1000px) { #tablet { display: none } }
     </style><p id=phone>We serve 1.5 million customers</p><p data-sample id=tablet>Friday departures</p>
-    <p id=shared>Coming soon</p></main>"""), encoding="utf-8")
+    <p id=shared>Coming soon</p><p>Our customer says: <q>This changed the way I work every single day.</q> Press <q>Save</q>.</p></main>"""), encoding="utf-8")
     check = FORGE.design_check
     found = check.Findings()
     passes, _ = check._passes(path.as_uri(), {}, True, "We serve 1,000,000 customers.")
@@ -545,7 +545,7 @@ def test_copy_is_checked_where_it_appears_and_shared_findings_merge(browser, tmp
             work(browser, found)
     rules = {"placeholder-text", "unsourced", "unmarked-sample"}
     assert sorted((row["rule"], row["widths"]) for row in found.rows() if row["rule"] in rules) == [
-        ("placeholder-text", [390, 820, 1440]), ("unmarked-sample", [820]), ("unsourced", [390])]
+        ("placeholder-text", [390, 820, 1440]), ("unmarked-sample", [820]), ("unsourced", [390]), ("unsourced", [390, 820, 1440])]
 
 
 def test_check_passes_a_sound_page_and_fails_a_faulty_one(browser, tmp_path):

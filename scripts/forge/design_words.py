@@ -28,7 +28,8 @@ SEPARATE = re.compile(rf"\b({'|'.join(VALUES)}),? and ")
 _SCALE = f"(?:{'|'.join(SCALES)})"
 _PREFIX = rf"{_DIGITS}[ -]*(?={_SCALE}\b)"
 SPELLED = re.compile(rf"(?<![\w.])(half an? |{_PREFIX})?({_WORD}(?:(?:[ -]+|,? and ){_WORD})*)\b", re.I)
-SPOKEN = re.compile(r"^[“\"].{24,}[”\"]", re.S)
+# Somebody's words, also after a name, stars or “says”, but not what a visitor may ask or type.
+SPOKEN = re.compile(r"(?:[★☆⭐\s]+|(?!(?:ask|try|say|type|search|write)\b)[^“”\"]{2,60}(?:[:—–]|\b(?:says|said|writes),?)\s*)?[“\"](.{24,})[”\"]", re.S | re.I)
 
 
 def _plain(text: str) -> str:
@@ -94,7 +95,8 @@ def claims(blocks: list[dict[str, Any]], sources: str) -> Iterator[tuple[dict[st
         figures = {written for written, values in said.items() if not values & told}
         shown = f"“{text[:90]}{'…' if len(text) > 90 else ''}”"
         # A phrase the sources hold says nothing about the number beside it, so each of these is asked in its turn.
-        if (kind == "quote" or SPOKEN.match(text)) and _plain(text)[:60] not in known:
+        spoken = SPOKEN.match(text)
+        if (kind == "quote" or spoken) and _plain(spoken[1] if spoken else text)[:60] not in known:
             yield block, f"{shown} quotes someone the sources do not"
         elif unknown(PRAISE, text):
             yield block, f"{shown} claims a standing the sources do not give"
