@@ -7,7 +7,8 @@ from typing import Any, Iterator
 PLACEHOLDER = re.compile(
     r"\blorem ipsum\b|\b(?:john|jane) (?:doe|smith)\b|\bacme\b|\byour (?:text|headline|company|logo|tagline) here\b|\bplaceholder\b"
     r"|(?-i:\bTODO\b|\bTBD\b|\bNaN\b)|\bundefined\b|\[object Object\]|\{\{.*?\}\}|\bcoming soon\b", re.I)
-NUMBER = re.compile(r"(?<![\w.])[£$€¥]?\s?(\d[\d,]*(?:\.\d+)?)\s?(%|x\b|×|\+|k\b|m\b|bn\b)?", re.I)
+_DIGITS = r"(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)"
+NUMBER = re.compile(rf"(?<![\w.])[£$€¥]?\s?({_DIGITS})\s?(%|x\b|×|\+|k\b|m\b|bn\b)?", re.I)
 # Words that turn a figure into proof of something about the business behind the page.
 PROOF = re.compile(
     r"\b(?:customers?|clients?|users?|members?|teams?|companies|businesses|brands|restaurants?|shops?|stores?|hospitals?|schools?|patients?"
@@ -23,7 +24,10 @@ VALUES = {**{word: value for value, word in enumerate(ONES)}, **{word: (at + 2) 
 _WORD = f"(?:{'|'.join([*VALUES, *SCALES])})"
 # “And” belongs to a single quantity after a scale (one hundred and fifty), but separates twenty and thirty.
 SEPARATE = re.compile(rf"\b({'|'.join(VALUES)}),? and ")
-SPELLED = re.compile(rf"\b(half an? )?({_WORD}(?:(?:[ -]+|,? and ){_WORD})*)\b", re.I)
+# Let the word parser consume a numeric prefix before a scale, including any continuation such as “3 hundred and fifty”.
+_SCALE = f"(?:{'|'.join(SCALES)})"
+_PREFIX = rf"{_DIGITS}[ -]*(?={_SCALE}\b)"
+SPELLED = re.compile(rf"(?<![\w.])(half an? |{_PREFIX})?({_WORD}(?:(?:[ -]+|,? and ){_WORD})*)\b", re.I)
 SPOKEN = re.compile(r"^[“\"].{24,}[”\"]", re.S)
 
 
@@ -31,56 +35,62 @@ def _plain(text: str) -> str:
     return re.sub(r"[^\w%£$€]+", " ", text.casefold().replace(",", "").replace("’", "'")).strip()
 
 
-def _figures(text: str) -> dict[str, set[str]]:
-    """Each figure as it is written, with what it may stand for: 12k is 12,000, and 5m five metres or five million."""
-    read = {}
-    for found in NUMBER.finditer(text):
-        value, unit = float(found[1].replace(",", "")), (found[2] or "").casefold()
+def _figures(text: str, *, copy: bool = False) -> dict[str, set[str]]:
+    """Read every quantity once. A digit used by a word phrase is not a separate figure."""
+    normalized = SEPARATE.sub(r"\1, ", " ".join(text.casefold().split()))
+    read: dict[str, set[str]] = {}
+
+    def phrase(match: re.Match[str]) -> str:
+        values = _word_values(*match.groups(default=""))
+        # Small numbers in words are mostly no figures at all: one of our teams, two at a time.
+        if not copy or match[0][0].isdigit() or max(values) >= 20:
+            read[match[0]] = {f"{value:.10g}" for value in values}
+        return ";"  # Keep the neighbouring numbers separate.
+
+    remaining = SPELLED.sub(phrase, normalized)
+    for found in NUMBER.finditer(remaining):
+        value, unit = float(found[1].replace(",", "")), found[2] or ""
         attached = unit and not found[0][:-len(unit)].endswith(" ")
         times = {"k": (1_000,), "m": (1, 1_000_000), "bn": (1_000_000_000,)}.get(unit, (1,)) if attached else (1,)
         read[found[0].strip(" ,")] = {f"{value * by:.10g}" for by in times}
     return read
 
 
-def _spelled(text: str) -> dict[str, set[str]]:
-    """Figures written as words, with their values: one in thirty-one holds 1 and 31, and two hundred and fifty is 250."""
-    read: dict[str, set[str]] = {}
-    normalized = SEPARATE.sub(r"\1, ", " ".join(text.casefold().split()))
-    for half, phrase in SPELLED.findall(normalized):
-        numbers: list[float] = []
-        whole, part, last = 0.0, 0.5 if half else 0.0, 0
-        for word in re.findall(r"[a-z]+", phrase):
-            if word == "and":
-                continue
-            value = SCALES.get(word) or VALUES[word]
-            # A smaller number belongs to the hundred or thousand before it, and one to nine to the ten: twenty-one, but not one and two.
-            if last and word in VALUES and not (last >= 100 and value < 100 or 20 <= last < 100 and 0 < value < 10):
-                numbers.append(whole + part)
-                whole = part = 0.0
-            if word in VALUES:
-                part += value
-            elif value == 100:
-                part = (part or 1) * 100
-            else:
-                whole, part = whole + (part or 1) * value, 0.0
-            last = value
-        numbers.append(whole + part)
-        if len(numbers) == 2 and all(10 <= number < 100 for number in numbers):  # Nineteen ninety-eight.
-            numbers.append(numbers[0] * 100 + numbers[1])
-        read[half + phrase] = {f"{number:.10g}" for number in numbers}
-    return read
+def _word_values(prefix: str, phrase: str) -> list[float]:
+    """One hundred and fifty is 150. The same scale may follow digits, as in 1.5 million."""
+    numbers: list[float] = []
+    whole, last = 0.0, 0
+    part = 0.5 if prefix.startswith("half") else float(prefix.rstrip(" -").replace(",", "") or 0)
+    for word in re.findall(r"[a-z]+", phrase):
+        if word == "and":
+            continue
+        value = SCALES.get(word) or VALUES[word]
+        # A smaller number belongs to the hundred or thousand before it, and one to nine to the ten: twenty-one, but not one and two.
+        if last and word in VALUES and not (last >= 100 and value < 100 or 20 <= last < 100 and 0 < value < 10):
+            numbers.append(whole + part)
+            whole = part = 0.0
+        if word in VALUES:
+            part += value
+        elif value == 100:
+            part = (part if prefix or part else 1) * 100
+        else:
+            whole, part = whole + (part if prefix or part else 1) * value, 0.0
+        last = value
+    numbers.append(whole + part)
+    if len(numbers) == 2 and all(10 <= number < 100 for number in numbers):  # Nineteen ninety-eight.
+        numbers.append(numbers[0] * 100 + numbers[1])
+    return numbers
 
 
 def claims(blocks: list[dict[str, Any]], sources: str) -> Iterator[tuple[dict[str, Any], str]]:
     """Each block that states proof the sources do not hold, and why it was picked out."""
-    told, known = set().union(*_figures(sources).values(), *_spelled(sources).values(), {"0"}), _plain(sources)  # Zero is a counter that has not begun.
+    told, known = set().union(*_figures(sources).values(), {"0"}), _plain(sources)  # Zero is a counter that has not begun.
     unknown = lambda pattern, text: next((found[0] for found in pattern.finditer(text) if _plain(found[0]) not in known), "")
     for block in blocks:
         text, kind = block["text"], block["kind"]
         if block["sample"] or kind == "data":
             continue
-        # Small numbers in words are mostly no figures at all: one of our teams, two at a time.
-        said = {**_figures(text), **{phrase: values for phrase, values in _spelled(text).items() if max(map(float, values)) >= 20}}
+        said = _figures(text, copy=True)
         figures = {written for written, values in said.items() if not values & told}
         shown = f"“{text[:90]}{'…' if len(text) > 90 else ''}”"
         # A phrase the sources hold says nothing about the number beside it, so each of these is asked in its turn.

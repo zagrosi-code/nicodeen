@@ -112,6 +112,24 @@ def test_only_the_whole_written_quantity_supports_a_claim(source, count, parts):
         assert check(value), value
 
 
+@pytest.mark.parametrize("written, total, parts", [
+    ("1.5 million", "1,500,000", ("1.5", "1,000,000")),
+    ("25 thousand", "25,000", ("25", "1,000")),
+    ("2.75\nBILLION", "2,750,000,000", ("2.75", "1,000,000,000")),
+    ("3 hundred and fifty", "350", ("3", "100", "300", "50")),
+    ("1,250 thousand", "1,250,000", ("1,250", "1,000")),
+])
+def test_digits_and_a_written_scale_support_only_the_complete_figure(written, total, parts):
+    def check(claim, fact):
+        return list(FORGE.design_words.claims([block(f"We serve {claim} customers")], f"We serve {fact} customers"))
+
+    assert not check(total, written)
+    assert not check(written, total)
+    for part in parts:
+        assert check(part, written)
+        assert check(written, part)
+
+
 def test_a_range_needs_both_figures_and_is_never_a_year():
     words = FORGE.design_words
     sentence = "We serve between twenty and thirty customers"
@@ -136,7 +154,7 @@ def test_claims_need_a_source_a_sample_mark_or_the_brief():
     assert "states 99.9" in claims(block("99.9%", size=64))[0]
     assert "claims a standing" in claims(block("Join 12,000 teams", "control"))[0] and claims(block("View 24 projects", "control")) == []
     brief = "We serve one hundred and fifty customers, two thousand five hundred covers a night, twenty-five thousand a month and half a million a year, since nineteen ninety-eight. One in thirty-one teams stays for ten and a day."
-    figures = lambda text: sorted({value for values in FORGE.design_words._spelled(text).values() for value in values}, key=float)
+    figures = lambda text: sorted({value for values in FORGE.design_words._figures(text).values() for value in values}, key=float)
     assert figures(brief) == ["1", "10", "19", "31", "98", "150", "1998", "2500", "25000", "500000"]
     assert figures("One and two, twenty and five, a hundred and one thousand, three million two hundred thousand") == ["1", "2", "5", "20", "101000", "3200000"]
     assert claims(block("We serve 150 customers"), block("25k orders a month"), block("Since 1998"), block("Half a million orders"), block("One of our teams, two at a time")) == []
