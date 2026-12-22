@@ -94,8 +94,23 @@ def test_layout_choices_are_not_faults(probe, body):
 
 
 def test_a_small_box_with_a_large_place_to_touch_passes(probe):
-    boxes = """<style>button{position:relative;width:16px;height:16px;padding:0}#wide::after{content:"";position:absolute;inset:-14px}</style><button id=wide aria-label=Dogs></button><p><button id=small aria-label=Bikes></button></p>"""
-    assert [row.split(":")[0] for row in probe(boxes, size=PHONE)["tap-target"]] == ["#small"]
+    boxes = """<style>button{position:relative;width:16px;height:16px;padding:0}#wide::after{content:"";position:absolute;inset:-14px}#hint::after{content:"What it does";position:absolute;width:180px;height:30px;pointer-events:none}</style>
+      <button id=wide aria-label=Dogs></button><p><button id=small aria-label=Bikes></button></p><p><button id=hint aria-label=Prams></button></p>"""
+    assert [row.split(":")[0] for row in probe(boxes, size=PHONE)["tap-target"]] == ["#small", "#hint"]
+
+
+@pytest.mark.parametrize("name", ["texts", "layout", "structure", "words", "between", "clashes", "start", "press"])
+def test_no_ordinary_element_ends_the_check(browser, tmp_path, name):
+    path = tmp_path / "page.html"
+    path.write_text(SOUND.replace("</main>", """<progress value=".3"></progress><meter value=".5"></meter><ol><li value=4>Fourth</ol><form><input name=value value=7 aria-label=Boats><input name=children aria-label=Dogs></form>
+      <my-chart></my-chart></main><script>customElements.define('my-chart', class extends HTMLElement { connectedCallback() { this.attachShadow({mode: 'open'}).innerHTML = '<div style="width:1700px;height:20px;background:#ccc">Wide</div>'; } })</script>"""), encoding="utf-8")
+    with FORGE.design_look.shown(browser, path.as_uri(), LAPTOP, {}) as page:
+        assert page.evaluate(FORGE.design_check.probe(), name) is not None
+
+
+def test_a_card_that_is_turned_is_no_slider(probe):
+    card = """<div style="overflow:hidden;width:200px;transform:rotate(-1deg)"><h3>Fares</h3><p style="white-space:nowrap">A return for four people and two dogs</p></div>"""
+    assert "loses" in " ".join(probe(card)["cut-off"])
 
 
 def test_a_page_that_scrolls_in_a_box_and_waits_for_its_turn_is_read_in_full(probe):
@@ -206,7 +221,7 @@ def shop():
             asked.append(self.command) if self.command != "GET" else time.sleep(0.5 if "slow" in self.path else 0)
             data = pages.get(self.path, "ok").encode()
             self.send_response(200)
-            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Type", "text/javascript" if self.path.endswith(".js") else "text/html")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -235,6 +250,40 @@ def test_buttons_that_do_nothing_are_told_from_those_that_act(browser, tmp_path)
       <button id=late onclick="fetch('data:,x').then(() => setTimeout(() => out.textContent += '.', 300))">Refresh</button><button id=silent>Export</button>""", encoding="utf-8")
     done, dead = pressed(browser, path.as_uri())
     assert dead == {"#dead": [1440], "#silent": [1440]} and done == {"pressed": 16, "buttons": 16, "restless": False}, (done, dead)
+
+
+def test_a_button_is_heard_on_a_page_that_moves_and_one_that_shuts_its_picker_leaves_the_others_counted(browser, tmp_path):
+    path = tmp_path / "page.html"
+    path.write_text("""<!doctype html><html lang=en><title>t</title><style>@keyframes beat{50%{opacity:.2}}#dot{width:60px;height:60px;background:red}@media(prefers-reduced-motion:no-preference){#dot{animation:beat .4s infinite}}</style><div id=dot></div><canvas id=sea width=200 height=100></canvas>
+      <button id=late onclick="setTimeout(() => { panel.hidden = false; }, 120)">Show</button><p id=panel hidden>Panel</p><button id=view onclick="shift = 60">Fly there</button><button id=dead>Save</button>
+      <script>let shift = 0; const calm = matchMedia('(prefers-reduced-motion: reduce)').matches, pen = sea.getContext('2d'); (function draw(now) { pen.clearRect(0, 0, 200, 100); pen.fillRect(shift + (calm ? 0 : now / 10 % 40), 20, 40, 40); requestAnimationFrame(draw); })(0)</script>""", encoding="utf-8")
+    assert pressed(browser, path.as_uri())[1] == {"#dead": [1440]}
+    path.write_text("""<!doctype html><html lang=en><title>t</title><div id=pick>""" + "".join(f"<button onclick='pick.hidden = true'>Day {day}</button>" for day in range(12)) + "</div>", encoding="utf-8")
+    done, dead = pressed(browser, path.as_uri())
+    assert dead == {} and done["buttons"] == 12 and done["pressed"] == 2 * FORGE.design_check.ROUNDS, done
+
+
+def test_nothing_a_button_starts_is_written_by_a_worker_a_socket_or_a_form(browser, shop):
+    root, pages, asked = shop
+    pages["/worker.js"] = "onmessage = () => fetch('/worker', {method: 'PUT'})"
+    pages["/shared.js"] = "onconnect = event => { event.ports[0].onmessage = () => fetch('/shared', {method: 'PUT'}); }"
+    pages["/sw.js"] = "addEventListener('install', () => skipWaiting()); addEventListener('activate', event => event.waitUntil(clients.claim())); addEventListener('fetch', event => event.respondWith(fetch(event.request))); addEventListener('message', () => fetch('/message', {method: 'POST'}))"
+    pages["/"] = """<!doctype html><html lang=en><title>t</title><meta name=viewport content="width=device-width"><form id=far method=post action=/form target=_blank></form>
+      <button onclick="fetch('/order', {method: 'DELETE'})">Delete</button><button onclick="own.postMessage(1)">Worker</button><button onclick="both.port.postMessage(1)">Shared</button><button onclick="new Worker('/worker.js').postMessage(1)">New</button>
+      <button onclick="far.submit()">Form</button><button onclick="navigator.serviceWorker.controller?.postMessage(1)">Message</button><button onclick="turn.port1.postMessage(1)">In turns</button><p id=out></p><button id=dead>Dead</button>
+      <script>const own = new Worker('/worker.js'), both = new SharedWorker('/shared.js'), turn = new MessageChannel(); turn.port2.onmessage = () => { out.textContent += '.'; }; navigator.serviceWorker.register('/sw.js');</script>"""
+    with FORGE.design_look.shown(browser, root, LAPTOP, {}) as page:  # Left alone they do write, or this would prove nothing.
+        page.evaluate("async () => { await navigator.serviceWorker.ready; both.port.postMessage(1); own.postMessage(1); far.submit(); navigator.serviceWorker.controller?.postMessage(1); }")
+        assert until(browser, lambda: len(asked) >= 4), asked
+    asked.clear()
+    done, dead = pressed(browser, root)
+    assert asked == [] and dead == {"#dead": [1440]} and done["pressed"] == 8, (asked, done, dead)
+
+
+def test_a_clock_that_ticks_hides_no_dead_button(browser, tmp_path):
+    path = tmp_path / "page.html"
+    path.write_text("""<!doctype html><html lang=en><title>t</title><b id=clock style="font-size:40px">--</b><button id=dead>Export</button><script>const tell = () => { clock.textContent = new Date().toTimeString().slice(0, 8); }; tell(); setInterval(tell, 1000)</script>""", encoding="utf-8")
+    assert pressed(browser, path.as_uri())[1] == {"#dead": [1440]}
 
 
 def test_every_button_gets_its_turn_and_nothing_reaches_the_server(browser, shop):
@@ -277,6 +326,9 @@ def test_contrast_is_not_guessed_where_the_ink_is_mixed_or_the_ground_takes_its_
       <p style="color:#777;width:300px">{lines}</p>""", encoding="utf-8")
     rows = faults(browser, path)
     faint = {row["at"] for row in rows if row["rule"] == "low-contrast"}
+    path.write_text("""<!doctype html><html lang=en><title>t</title><style>body{margin:0;font:16px/1.5 Arial}input{background:none;border:0;color:#fff}</style><p>Fares</p><div style="max-height:0;overflow:hidden"><input type=submit value=Order></div>
+      <div style="height:40px"><input value=Hidden style="position:absolute"><div style="position:absolute;width:300px;height:30px;background:#fff">A panel over it</div></div>""", encoding="utf-8")
+    assert read(browser, path) == set()
     assert {"#tint", "#typed", "#choice", "#old"} <= faint and not any("nav" in at or "b" == at.split(" > ")[-1] or "svg" in at for at in faint), rows
     assert sum("span" in at and "nth-of-type(6)" in at for at in faint) == 1 and [row["at"] for row in rows if row["rule"] == "small-text"] == ["#tiny"], rows
 
@@ -300,12 +352,24 @@ def test_keyboard_focus_must_show_and_stay_in_sight(browser, tmp_path):
         assert FORGE.design_check._keyboard(page, FORGE.design_check.probe(), LAPTOP.width, FORGE.design_check.Findings()) == 3
 
 
+def test_a_drawer_beyond_the_edge_is_no_open_dialog(browser, tmp_path):
+    path, found = tmp_path / "page.html", FORGE.design_check.Findings()
+    path.write_text(SOUND.replace("</main>", """<button id=dead>Save</button><p onfocusin="this.firstChild.after(Object.assign(document.createElement('a'), {href: '#fares', textContent: 'More'}))" onfocusout="this.querySelector('a')?.remove()"><button>Tours</button></p></main>
+      <div role=dialog aria-modal=true aria-label=Menu style="position:fixed;inset:0 0 0 auto;width:300px;transform:translateX(100%)"><button onclick="this.title = 1">Close</button></div>"""), encoding="utf-8")
+    with FORGE.design_look.shown(browser, path.as_uri(), LAPTOP, {}) as page:
+        FORGE.design_check._keyboard(page, FORGE.design_check.probe(), LAPTOP.width, found)
+    assert {row["rule"] for row in found.rows()} <= {"hidden-focus"}
+    done, dead = pressed(browser, path.as_uri())
+    assert dead == {"#dead": [1440], "p:nth-of-type(4) > button": [1440]} or set(dead) >= {"#dead"}, (done, dead)
+    assert not any("dialog" in at or "div" in at for at in dead)
+
+
 def test_focus_that_lands_where_nobody_sees_it_is_told_and_what_shows_it_elsewhere_passes(browser, tmp_path):
     path, found = tmp_path / "page.html", FORGE.design_check.Findings()
     path.write_text("""<!doctype html><html lang=en><title>t</title><style>.card:focus-visible{outline:none}.card:focus-visible h3{outline:2px solid red}.box{opacity:0;position:absolute}.box:focus-visible+i{outline:2px solid red}.dial:focus-visible~svg .ring{stroke:red}
       .skip{position:absolute;top:-60px;transition:top .3s}.skip:focus{top:8px}</style><a class=skip href="#x">Skip to the words</a><div style="position:absolute;opacity:0"><a id=faded href="#x">In a closed menu</a></div>
       <nav style="position:fixed;left:0;top:0;width:200px;transform:translateX(-100%)"><a id=drawer href="#x">In a drawer</a></nav><div style="max-height:0;overflow:hidden"><a id=folded href="#x">In a panel</a></div>
-      <a class=card href="#x"><h3>A card</h3></a><label><input class=box type=checkbox aria-label=Dogs><i>On</i></label><div><input class="box dial" type=range aria-label=Part><svg width=40 height=40><circle class=ring cx=20 cy=20 r=9 /></svg></div><iframe srcdoc="<button>Inside</button>" title=Map></iframe><p id=x>Words</p>""", encoding="utf-8")
+      <section style="height:20px;overflow:hidden"><a style="position:fixed;right:20px;bottom:20px" href="#x">Help</a></section><a class=card href="#x"><h3>A card</h3></a><label><input class=box type=checkbox aria-label=Dogs><i>On</i></label><div><input class="box dial" type=range aria-label=Part><svg width=40 height=40><circle class=ring cx=20 cy=20 r=9 /></svg></div><iframe srcdoc="<button>Inside</button>" title=Map></iframe><p id=x>Words</p>""", encoding="utf-8")
     with FORGE.design_look.shown(browser, path.as_uri(), LAPTOP, {}) as page:
         FORGE.design_check._keyboard(page, FORGE.design_check.probe(), LAPTOP.width, found)
     assert {(row["rule"], row["at"]) for row in found.rows()} == {("hidden-focus", f"#{name}") for name in ("faded", "drawer", "folded")}, found.rows()
@@ -323,6 +387,16 @@ def test_the_parts_of_a_component_are_read_like_the_rest_of_the_page(browser, tm
             found.take(shown.evaluate(FORGE.design_check.probe(), name, tools=True), 390)
         assert FORGE.design_check._keyboard(shown, FORGE.design_check.probe(), 390, found) == 3 and found.rows() == []
     assert pressed(browser, path.as_uri()) == ({"pressed": 2, "buttons": 2, "restless": False}, {})
+    # What a component does not show, covers or lets the host take clicks for is no fault, and a sample stays one inside it.
+    parts = """<my-tip>Words of a hint</my-tip><my-slides></my-slides><my-switch tabindex=0 role=switch aria-label=Dogs></my-switch><section data-sample aria-label="Sample"><my-list></my-list></section>
+      <script>const part = (name, inside, ready = () => {}) => customElements.define(name, class extends HTMLElement { connectedCallback() { const root = this.attachShadow({mode: 'open'}); root.innerHTML = inside; ready(root); } });
+      part('my-tip', '<div style="opacity:0;position:absolute"><slot></slot></div>'); part('my-slides', '<div style="position:relative;height:40px"><p style="position:absolute;margin:0;color:#fff">First slide</p><p style="position:absolute;inset:0;margin:0;background:#fff;color:#111">Second slide</p></div>');
+      part('my-switch', '<div style="cursor:pointer;width:40px;height:24px;background:#0b4a5c"></div>', root => root.firstChild.addEventListener('click', () => {})); part('my-list', '<p>Trusted by 500 customers</p>');</script>"""
+    path.write_text(page.replace("</main>", f"{parts}</main>"), encoding="utf-8")
+    assert faults(browser, path) == []
+    with FORGE.design_look.shown(browser, path.as_uri(), LAPTOP, {}) as shown:
+        assert [row["rule"] for row in shown.evaluate(FORGE.design_check.probe(), "structure", tools=True)["findings"]] == []
+        assert [block["sample"] for block in shown.evaluate(FORGE.design_check.probe(), "words")["blocks"] if "Trusted" in block["text"]] == [True]
     path.write_text(page.replace("<my-button", """<my-button data-note="<p>Words nobody can read</p><a href='#nowhere'>Lost</a>" """), encoding="utf-8")
     assert [(row["rule"], "Words nobody" in row["note"]) for row in faults(browser, path)] == [("low-contrast", True)]
 
@@ -624,7 +698,9 @@ def test_words_that_stay_must_stay_readable(browser, tmp_path):
 def test_an_empty_screen_is_seen_under_a_bar_that_stays(browser, tmp_path):
     path = tmp_path / "page.html"
     path.write_text(SOUND.replace("<main>", """<header style="position:sticky;top:0;padding:16px;background:#0b4a5c;color:#fff">Harbour ferry</header><main>""").replace("</main>", """</main><section style="opacity:0;height:1500px"><h2>Words whose moment never comes</h2></section>"""), encoding="utf-8")
-    assert "blank-screen" in {row["rule"] for row in faults(browser, path)}
+    assert [(row["rule"], row["at"]) for row in faults(browser, path)] == [("blank-screen", "page")]
+    path.write_text("""<!doctype html><html lang=en><title>t</title><meta name=viewport content="width=device-width"><style>body{margin:0;font:16px Arial}</style><div style="position:fixed;inset:0;background:#fff"><h1 style="margin:200px 40px 0;font-size:20px">No patients on this ward yet.</h1></div>""", encoding="utf-8")
+    assert read(browser, path) == set()
 
 
 def test_each_error_of_a_page_is_told_and_what_a_state_provokes_is_not(browser, tmp_path):
@@ -639,6 +715,9 @@ def test_each_error_of_a_page_is_told_and_what_a_state_provokes_is_not(browser, 
         return sorted(row["note"].split(" at ")[0] for row in found.rows() if row["rule"] == "script-error")
 
     own = ["Uncaught: ReferenceError: one is not defined", "Uncaught: ReferenceError: two is not defined"]
+    said = tmp_path / "said.html"  # In its own words, and from another address that has to be asked first whether it may be asked.
+    said.write_text(path.read_text(encoding="utf-8").replace("{credentials: 'include'}", "{headers: {Authorization: 'x'}}").replace("Promise.reject(got.status)", "Promise.reject(new Error('Could not load'))"), encoding="utf-8")
+    assert study({"network": {"*/api/orders?page[size]=20": 500}}, said.as_uri()) == own
     assert study({"network": {"*/api/orders?page[size]=20": 500}}) == own
     mixed = tmp_path / "mixed.html"
     mixed.write_text(path.read_text(encoding="utf-8").replace("<script>fetch(", "<script>console.error('chart clipped beyond 500 px'); fetch("), encoding="utf-8")
@@ -834,6 +913,17 @@ def test_steps_press_keys_that_submit_and_scroll_that_stays(browser, tmp_path):
         assert page.evaluate("() => [q.value, out.textContent.trim(), scrollY > 1000]") == ["boats", "sent pressed", True]
 
 
+def test_words_are_found_past_lists_with_a_role_and_dialogs_that_are_shut(browser, tmp_path):
+    path = tmp_path / "page.html"
+    path.write_text("""<!doctype html><html lang=en><title>none</title><main role=main><ul role=list><li onclick="document.title = 'Maren'">Maren Holt</li><li onclick="document.title = 'Zoe'">Zoe Alt</li></ul><button onclick="document.title = 'opened'">Invite</button><input type=file hidden id=csv><label for=csv id=zone>Drop it</label>
+      <div role=dialog aria-modal=true style="opacity:0;position:fixed;inset:0;pointer-events:none"><h2>Invite</h2></div></main>""", encoding="utf-8")
+    for target, title in (("text=Zoe Alt", "Zoe"), ("text=Invite", "opened")):
+        with FORGE.design_look.shown(browser, path.as_uri(), LAPTOP, {"do": [{"click": target}]}) as page:
+            assert page.evaluate("() => document.title") == title
+    with pytest.raises(FORGE.design_plan.LostStep, match="name the field itself"), FORGE.design_look.shown(browser, path.as_uri(), LAPTOP, {"do": [{"file": ["#zone", str(path)]}]}):
+        pass
+
+
 def test_steps_fill_any_field_wait_where_they_are_and_live_at_the_plans_hour(browser, tmp_path):
     path = tmp_path / "page.html"
     path.write_text("""<!doctype html><html lang=en><title>t</title><input id=day type=date><input id=code value=ab><div id=note contenteditable>Old words</div><p style="height:3000px"></p><p id=end>The end</p>
@@ -849,7 +939,7 @@ def test_steps_fill_any_field_wait_where_they_are_and_live_at_the_plans_hour(bro
     assert seen["hours"] == ["09:30", 9, 0, 0, True]
     assert reach({"wait": "text=The end"})["top"] == 0 < reach({"scroll": "#end"})["top"]
     assert reach({"click": "text=Load"})["out"] == "1"  # What a step asks for has arrived.
-    for step, says in (({"type": ["#day", "Christmas"]}, "a date is 2026-12-24"), ({"click": 'button:has-text("Load")'}, "found nothing"), ({"file": ["a:b:c", str(path)]}, "found nothing")):
+    for step, says in (({"type": ["#day", "Christmas"]}, "a date is 2026-12-24"), ({"click": 'button:has-text("Load")'}, "found nothing"), ({"file": ["a:b:c", str(path)]}, "no input of type file")):
         with pytest.raises(FORGE.design_plan.LostStep, match=says):
             reach(step)
 
@@ -926,12 +1016,23 @@ def test_a_thing_is_dragged_by_a_finger_or_held_in_the_hand_and_a_dead_one_is_to
         pass
 
 
+def test_what_a_script_places_when_it_is_seen_is_not_called_cut_off(tmp_path):
+    (tmp_path / "index.html").write_text(SOUND.replace("</main>", """</main><div style="height:3000px"></div><p id=tag style="position:absolute;left:0;top:2900px;white-space:nowrap">Four roof panels</p>
+      <script>new IntersectionObserver(all => { if (all.at(-1).isIntersecting) tag.style.left = `${innerWidth - 180}px`; }).observe(tag); addEventListener('resize', () => { if (tag.getBoundingClientRect().top < innerHeight) tag.style.left = `${innerWidth - 180}px`; })</script>"""), encoding="utf-8")
+    done = run_raw("design", "check", str(tmp_path / "index.html"), timeout=200)
+    assert "cut-off" not in {row["rule"] for row in json.loads(done.stdout)["pages"][0]["findings"]}, done.stdout
+
+
 def test_a_state_only_a_phone_has_is_read_there(tmp_path):
     (tmp_path / "index.html").write_text(SOUND.replace("</style>", "#burger{display:none}@media(max-width:600px){#burger{display:block}}</style>").replace("<main>", """<main><button id=burger onclick="menu.hidden = !menu.hidden">Menu</button><p id=menu hidden style="color:#ccc">Fares and times</p>"""), encoding="utf-8")
     (tmp_path / "design.json").write_text(json.dumps({"version": 1, "screens": {"home": {"open": "index.html", "never": dict.fromkeys(("empty", "loading", "error", "long"), "One page of words."), "states": {"menu open": {"do": [{"click": "#burger"}]}}}}}), encoding="utf-8")
     done = run_raw("design", "check", "--plan", str(tmp_path / "design.json"), "--screen", "home (menu open)", timeout=200)
     [page] = json.loads(done.stdout)["pages"]
     assert {row["rule"]: row["widths"] for row in page["findings"]} == {"low-contrast": [390], "partial-state": [820, 1440]} and "#burger" in page["findings"][-1]["note"], page
+    assert page["widths"] == [320, 384, 390, 448, 512, 576]
+    look = run_raw("design", "look", "--plan", str(tmp_path / "design.json"), "--screen", "home (menu open)", "--out", str(tmp_path / "look"), timeout=200)
+    seen = json.loads(look.stdout)
+    assert look.returncode == 0 and any("1440 px: Step" in note for note in seen["notes"]) and any("390" in path for item in seen["pictures"] for path in item["files"]), look.stdout
 
 
 def test_a_screen_no_width_can_reach_is_lost_and_not_partly_there(tmp_path):
@@ -1230,6 +1331,13 @@ def test_a_picture_is_painted_around_another_and_found_in_it_again(browser, tmp_
     street = [shot._replace(name="square"), shot._replace(name="square-dusk", source="square"), shot, shot._replace(name="between", joins=("cup", "square-dusk"))]
     module = pictures.world(street, [])
     assert "'square': { beside: 'cup' }," in module and "'square-dusk': { over: 'square' }," in module and "'between': { in: 'square-dusk'" in module
+    # Another hour of the whole street is a state of it, while a stretch made from the one before it stands beside that.
+    dusk = [*street, shot._replace(name="cup-dusk", source="cup"), shot._replace(name="between-dusk", joins=("cup-dusk", "square-dusk"))]
+    module = pictures.world(dusk, [])
+    assert "'cup-dusk': { over: 'cup' }," in module and "'square-dusk': { over: 'square' }," in module and "'square': { beside: 'cup' }," in module
+    week = [shot._replace(name="monday"), *(shot._replace(name=day, source="monday") for day in ("tuesday", "wednesday")), *(shot._replace(name=f"{one}-{two}", joins=(one, two)) for one, two in (("monday", "tuesday"), ("tuesday", "wednesday"), ("wednesday", "monday")))]
+    module = pictures.world(week, [])
+    assert "'monday': {}," in module and "'tuesday': { beside: 'monday' }," in module and "'wednesday': { beside: 'tuesday' }," in module
     module = pictures.world([*street, shot._replace(name="town", around={"square": (0.5, 0.4, 0.2)})], [{**place, "name": "square", "in": "town", "spot": [0.5, 0.4, 0.2]}])
     assert "'cup': { in: 'town', spot: [0.3, 0.4, 0.2]" in module and "'square': { beside: 'cup' }," in module  # The whole row lies in the town.
     # Four close takes become one picture of twice the size, without a seam.
@@ -1263,8 +1371,8 @@ def test_codex_takes_the_pictures_and_a_missing_one_is_told(tmp_path, monkeypatc
     png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x06\x00\x00\x00\x04\x00"
 
     def execute(argv, workspace, *, prompt, timeout):
-        seen.update(argv=argv, prompt=prompt, timeout=timeout)
-        (workspace / "cup.png").write_bytes(png)
+        seen.update(argv=argv, prompt=prompt, timeout=timeout, turn=seen.get("turn", 0) + 1)
+        (workspace / "cup.png").write_bytes(png + b"." * seen["turn"])  # Another picture each time, however coarse the clock of the disk is.
         return {"stdout": "cup.png 1536 x 1024; the other was refused", "stderr": "", "timed_out": False, "seconds": 1, "returncode": 0}
 
     look, shots = pictures.load(shoot_list(tmp_path, cup={"shows": "A white cup."}, plate={"shows": "A plate."}))

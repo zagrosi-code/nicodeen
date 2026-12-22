@@ -68,6 +68,7 @@ function solid(corners, faces) {
   for (const { loops, cuts, soft } of faces) {
     const [a, b, c] = cuts[0].map(i => corners[i]),
       n = unit(cross(sub(b, a), sub(c, a)));
+    if (!n.some(Boolean)) continue; // A side without a width, as where two round corners meet.
     for (const i of cuts.flat()) {
       points.push(...corners[i]);
       normals.push(...n);
@@ -103,6 +104,12 @@ function split(rings) {
     turn = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]),
     same = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) < 1e-9;
   const [loop, ...left] = numbered(rings);
+  /** Whether a cut from a corner of the loop to `p` begins inside the shape. After a cut some corners stand in the loop twice, and only one of the two looks that way. */
+  const opens = (j, p) => {
+    const [a, b, c] = [-1, 0, 1].map(o => all[loop[(j + o + loop.length) % loop.length]]),
+      [before, after] = [turn(a, b, p) >= 0, turn(b, c, p) >= 0];
+    return turn(a, b, c) >= 0 ? before && after : before || after;
+  };
   const crosses = (a, b, c, d) =>
     !same(a, c) && !same(a, d) && !same(b, c) && !same(b, d) && turn(a, b, c) * turn(a, b, d) < 0 && turn(c, d, a) * turn(c, d, b) < 0;
   while (left.length) {
@@ -116,6 +123,7 @@ function split(rings) {
             far = Math.hypot(p[0] - q[0], p[1] - q[1]);
           if (
             (!best || far < best.far) &&
+            opens(j, p) &&
             !walls.some(wall => wall.some((k, n) => crosses(p, q, all[k], all[wall[(n + 1) % wall.length]])))
           )
             best = { which, i, j, far };
@@ -182,9 +190,10 @@ export function plate(outline, deep, holes = []) {
     ],
   );
 }
-/** The corners of a rectangle from its lower left one, each rounded by `r`: an outline for `plate`, or a hole in it. */
-export const rect = (x, y, w, h, r = 0) =>
-  [
+/** The corners of a rectangle from its lower left one, each rounded by `corner`: an outline for `plate`, or a hole in it. */
+export const rect = (x, y, w, h, corner = 0) => {
+  const r = Math.min(corner, w / 2, h / 2);
+  return [
     [x + w - r, y + r, -1],
     [x + w - r, y + h - r, 0],
     [x + r, y + h - r, 1],
@@ -195,6 +204,7 @@ export const rect = (x, y, w, h, r = 0) =>
       v + r * Math.sin(((quarter + i / 6) * Math.PI) / 2),
     ]),
   );
+};
 /** The corners of a circle, for the same use. */
 export const circle = (x, y, r, sides = 48) => round(sides, (c, s) => [x + c * r, y + s * r]);
 export const block = (w, h, d) => plate(rect(-w / 2, 0, w, h), d);
@@ -519,7 +529,7 @@ export function draw(
         known.delete(one.shape);
       }
       one.shape = other;
-      one.box = null;
+      one.box = one.says = null;
       fresh = 2;
     },
     /** Lay other lines into a part made of `wire`: a rope that follows what it carries. */
@@ -530,8 +540,8 @@ export function draw(
           .map(v => v.toFixed(3))
           .join();
       if (one.says === says) return;
-      one.says = says;
       live.swap(name, wire(pairs));
+      one.says = says;
     },
     /** The four corners of the side of a part that looks up, where slings would hold it. */
     top(name) {

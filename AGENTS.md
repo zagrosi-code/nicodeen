@@ -124,10 +124,10 @@ it. When a job nears its 30-minute limit, add a shard, counting its rows in that
 rather than raise the limit: GitHub's runners differ in speed by about 1.7 times.
 
 A module that only Linux can run needs a `LINUX_ONLY` entry in that test, with a
-reason, and a step that only a Linux shard runs. One that only Windows cannot run, such
-as a sealed test written for POSIX shells, needs a `POSIX_ONLY` entry with a reason and
-goes in the `Check POSIX-only modules` step instead of a shard step. Windows also leaves
-out `tests/test_native_process.py`, which has its own step.
+reason, and a step that only a Linux shard runs. One that Windows cannot run, such as a
+sealed test written for POSIX shells, or not in a job's time, needs a `POSIX_ONLY` entry
+with a reason and goes in the `Check POSIX-only modules` step. Windows also leaves out
+`tests/test_native_process.py`, which has its own step.
 
 ## Writing rules
 

@@ -234,8 +234,8 @@ def look(args) -> int:
             raise ValueError(" ".join(lost))
         ask = {name: question for name, question in design_look.QUESTIONS.items() if (name == "sheets" if args.at else name != "screens" or len(opened) > 1)}
         return _print({"success": not lost, "pictures": pictures, "notes": [*lost, *notes], "ask": ask}, int(bool(lost)), lambda data: [
-            *map(_listed, data["pictures"] if len(opened) == 1 else data["pictures"][-1:]),
-            *([f"{out}/{'' if args.at else 'NAME-film*.png, NAME-first.png, NAME-squint.png and '}NAME-{'at-' if args.at else ''}WIDTH*.png, where NAME is one of: {', '.join(stems)}"
+            *map(_listed, data["pictures"] if len(opened) == 1 else [item for item in data["pictures"] if "film" in Path(item["files"][0]).stem or item is data["pictures"][-1]]),
+            *([f"{out}/{'' if args.at else 'NAME-first.png, NAME-squint.png and '}NAME-{'at-' if args.at else ''}WIDTH-1.png and on, where NAME is one of: {', '.join(stems)}"
                + ("" if args.at or args.screen else ". A later state has NAME-first.png alone: name it with --screen to see all of it")] if len(opened) > 1 else []), *data["notes"],
             "Open them and answer, as a stranger would:", *(f"- {name}: {question}" for name, question in data["ask"].items())])
 

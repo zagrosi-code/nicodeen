@@ -25,7 +25,7 @@ BEFORE = """(now, storage) => {
 # Where to find the first match for a CSS selector, or for `text=` and words a control or any element shows. Of two with the same words a visitor means the one
 # in sight, and to `press` it, one that a pointer reaches: whatever is see-through, inert or under something else is taken only when nothing better turns up.
 FIND = """async (target, press, stay) => {
-  const CONTROLS = "a, button, summary, label, [role], input, select, textarea", words = target.startsWith("text=") ? target.slice(5).trim().toLowerCase() : null;
+  const CONTROLS = "a, button, summary, label, input, select, textarea, [role=button], [role=link], [role=tab], [role=option], [role=switch], [role=checkbox], [role=radio], [role^=menuitem], [role=treeitem]", words = target.startsWith("text=") ? target.slice(5).trim().toLowerCase() : null;
   if (words === null) try { document.createDocumentFragment().querySelector(target); } catch { return null; }
   const there = el => el.checkVisibility({visibilityProperty: true}) && el.getBoundingClientRect().width;
   // The middle of its first line, and what lies over it there. A link that covers its whole card is what a press on the card's words is meant for.
@@ -37,7 +37,7 @@ FIND = """async (target, press, stay) => {
   const inside = (scope, seen) => { if (words === null) return [...scope.querySelectorAll(target)].find(seen);
     const all = [...scope.querySelectorAll("*")].filter(el => there(el) && said(el).includes(words) && seen(el)); return best(all.filter(el => el.matches(CONTROLS))) || best(all); };
   // What lies behind an open dialog is out of reach, so look in there first.
-  const pick = late => { const open = [...document.querySelectorAll("dialog[open], [aria-modal=true]")].filter(there).at(-1);
+  const pick = late => { const open = [...document.querySelectorAll("dialog[open], [aria-modal=true]")].filter(el => there(el) && el.checkVisibility({opacityProperty: true})).at(-1);
     for (const scope of open ? [open, document.body] : [document.body]) { const right = inside(scope, clear), any = right || inside(scope, there); if (any) return right || late && any; } };
   for (let i = 0; i < 60; i++) { const el = pick(i > 9); if (el) { if (!stay) el.scrollIntoView({block: "center", behavior: "instant"}); await new Promise(done => setTimeout(done, 60)); return spot(el); } await new Promise(done => setTimeout(done, 50)); }
   return null;
@@ -154,8 +154,15 @@ def load(raw: str) -> Plan:
     return Plan(missing, path, served, [storage.existing_path(folder / name) for name in facts], states, accept)
 
 
+# Remembers which message ports lead to a worker that pages share, before the page's own scripts open one.
+GUARD = """() => { const ports = globalThis[Symbol.for("nicodeen.ports")] = new WeakSet(), Real = globalThis.SharedWorker;
+  if (Real) globalThis.SharedWorker = class SharedWorker extends Real { constructor(...given) { super(...given); ports.add(this.port); } }; }"""
+
+
 def ready(page: _browser.Page, how: dict[str, Any]) -> None:
     """What a state needs before its page opens."""
+    if how.get("guarded"):
+        page.before(GUARD)
     page.media(dark=bool(how.get("dark")), still=bool(how.get("still")))
     if "at" in how or how.get("storage"):
         now = datetime.fromisoformat(how["at"]).timestamp() * 1000 if "at" in how else None
@@ -178,8 +185,8 @@ def _act(page: _browser.Page, action: str, value: Any) -> None:
         key, held = _keys(value)
         page.press(key, KEYS.get(key, ord(key[0].upper())), held)
     elif action == "file":
-        if not page.evaluate("target => { try { return !!document.querySelector(target); } catch { return false; } }", value[0]):
-            raise LostStep("found nothing on the page to act on")
+        if not page.evaluate("target => { try { return !!document.querySelector(target)?.matches('input[type=file]'); } catch { return false; } }", value[0]):
+            raise LostStep("found no input of type file: name the field itself, not the place around it")
         page.call("DOM.enable")
         root = page.call("DOM.getDocument")["root"]["nodeId"]
         page.call("DOM.setFileInputFiles", {"nodeId": page.call("DOM.querySelector", {"nodeId": root, "selector": value[0]})["nodeId"], "files": [value[1]]})

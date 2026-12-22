@@ -40,7 +40,7 @@ TOPICS = {
               "Reproduce the failing test and explain the cause before proposing a fix."),
     "usertest": (r"user[- ]?test\w*|dogfood\w*|qa", [],
                  "Try the main user journey in a disposable project and report failures without fixing them."),
-    "design": (r"redesign\w*|design\w* (?:\w+ ){0,3}(?:pages?|sites?|websites?|screens?|apps?|dashboards?|brand\w*|logos?)|(?:web|visual|brand|product|graphic)[- ]design\w*|design systems?|ui|ux|landing pages?|websites?|web pages?|look and feel|typograph\w*|responsive|dashboards?",
+    "design": (r"redesign\w*|design\w*(?! (?:\w+ ){0,3}(?:schemas?|databases?|tables?|apis?|endpoints?|protocols?|modules?|class(?:es)?|services?|architecture|queues?|algorithms?)\b)|ui|ux|landing pages?|websites?|web pages?|look and feel|typograph\w*|responsive|dashboards?",
                ["design pictures", "design prepare", "design type", "design look", "design film", "design check"],
                "Design and build this page: tell its story as people scroll, take its pictures and prove it at every width."),
     "verify": (r"checks?|verify|verification|tests?|testing|coverage|mutat\w*|vitest|stryker", ["mutation-plan", "mutation-gate"],

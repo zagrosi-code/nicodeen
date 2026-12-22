@@ -16,7 +16,7 @@ from . import design_plan
 from . import design_look as _look
 from . import design_words as _said
 
-PROBE, PROBE_SHA256 = "design_probe.js", "613cdd54914e22e7cdb752a71f88d5fe669fc6a7a8c6e94fcfb66bfcc0d503cf"
+PROBE, PROBE_SHA256 = "design_probe.js", "b21630fde33f413c88fee6c0869f2e49cf80bc2c12165583adb5bc828ea5bbec"
 LOW = (_look.View(844, 390, True), _look.View(1280, 640, False))  # A phone on its side, or a laptop at 200%, and a small laptop: the bar meets the headline here, and a scene its own words.
 SWEEP = (*range(320, 1921, 64), 2560)  # Widths between the usual three are where generated pages break, and then a large screen.
 LAPTOP = _look.VIEWS[-1].width
@@ -147,7 +147,7 @@ class Findings:
         self._seen: dict[tuple[str, str, str], dict[str, Any]] = {}
 
     def add(self, rule: str, at: str, note: str, width: int, box: list[int] | None = None) -> None:
-        row = self._seen.setdefault((rule, at, note if at in ("page", "html") else ""), {"rule": rule, "at": at, "note": note, "widths": [], "box": box})
+        row = self._seen.setdefault((rule, at, note if at == "html" or rule in ("script-error", "partial-state") else ""), {"rule": rule, "at": at, "note": note, "widths": [], "box": box})
         if width not in row["widths"]:
             row["widths"].append(width)
 
@@ -195,9 +195,11 @@ def _read(page: _browser.Page, lab: _browser.Page, script: str, size: _look.View
 
     def look(top: int, blanks: bool) -> None:
         rows = page.evaluate(script, "texts")
-        # A bar that stays put says nothing about the page that scrolls under it.
-        if blanks and all(row["bar"] for row in rows) and lab.evaluate(SPREAD, base64.b64encode(page.capture()).decode(), page.evaluate(script, "between")) < EMPTY:
-            found.add("blank-screen", "page", f"nothing to see {top} px down", size.width, [0, top, size.width, size.height])
+        if blanks and all(row["bar"] for row in rows):  # A bar that stays put says nothing about the page that scrolls under it.
+            start, end = room = page.evaluate(script, "between")
+            free = not any(start <= line[1] / size.height < end for row in rows for line in row["lines"])
+            if free and lab.evaluate(SPREAD, base64.b64encode(page.capture()).decode(), room) < EMPTY:
+                found.add("blank-screen", "page", f"nothing to see {top} px down", size.width, [0, top, size.width, size.height])
         found.take(page.evaluate(script, "clashes"), size.width)
         for row in rows:
             if row["size"] < 12:
@@ -248,24 +250,6 @@ def _read(page: _browser.Page, lab: _browser.Page, script: str, size: _look.View
     return unread
 
 
-# A walk by keyboard begins inside an open dialog, or before the page's first control; says which. It has met nothing yet.
-START = """() => {
-  globalThis[Symbol.for("nicodeen.focus")] = new WeakSet(); scrollTo(0, 0); const open = [...document.querySelectorAll("dialog:modal, [aria-modal=true]")].filter(el => el.checkVisibility({opacityProperty: true, visibilityProperty: true})).at(-1);
-  if (open) {
-    // Hidden fields and disabled buttons can precede the first control a visitor can reach.
-    for (const el of open.querySelectorAll("button, a[href], input, select, textarea, summary, [tabindex], [contenteditable]")) {
-      if (el.tabIndex < 0 && !el.isContentEditable) continue;
-      el.focus();
-      if (document.activeElement === el) return true;
-    }
-    open.focus();
-    return true;
-  }
-  const had = document.body.getAttribute("tabindex"); document.body.tabIndex = -1; document.body.focus(); had === null ? document.body.removeAttribute("tabindex") : document.body.setAttribute("tabindex", had); document.activeElement?.blur();  // From the top, wherever the focus was.
-  return false;
-}"""
-
-
 def _tab(page: _browser.Page, script: str, held: int = 0) -> dict[str, Any] | None:
     """What has the focus after Tab: nothing when it left the page, or is back where it began."""
     page.press("Tab", 9, held)
@@ -279,9 +263,9 @@ def _tab(page: _browser.Page, script: str, held: int = 0) -> dict[str, Any] | No
 def _keyboard(page: _browser.Page, script: str, width: int, found: Findings) -> int:
     """Tab through the page, or through its open dialog and past both its ends; returns the number of stops."""
     stops, back = 0, None
-    if page.evaluate(START):
+    if page.evaluate(script, "start"):
         back = _tab(page, script, design_plan.HELD["Shift"])
-        page.evaluate(START)
+        page.evaluate(script, "start")
         stop = page.evaluate(script, "focus")  # The dialog's first control, which no Tab leads to.
     else:
         stop = _tab(page, script)
@@ -393,31 +377,41 @@ def _words(blocks: list[dict[str, Any]], sources: str | None, width: int, found:
             found.add("unsourced", block["at"], why, width, block["box"])
 
 
+def _harmless(page: _browser.Page, how: dict[str, Any]) -> None:
+    """From here on nothing the page asks for changes anything on a server. A service worker would ask in its own name, so it is left out."""
+    page.call("Network.setBypassServiceWorker", {"bypass": True})
+    page.answer({**how.get("network", {}), "*": "read"})
+
+
 def _press(page: _browser.Page, script: str, how: dict[str, Any], tried: list[str]) -> dict[str, Any]:
     """Press the buttons that have not been `tried`. Nothing they would write reaches the server: a page may well be served by somebody's own."""
-    page.answer({**how.get("network", {}), "*": "read"})
+    _harmless(page, how)
     page.call("Page.setInterceptFileChooserDialog", {"enabled": True})
-    return page.evaluate(script, "press", tried, seconds=240)
+    return page.evaluate(script, "press", tried, seconds=400)
 
 
-def _draws(page: _browser.Page, script: str, how: dict[str, Any], way: str) -> bool:
-    """Whether a button that caused no event, no request and no change in the page still changes the picture of it, as one that draws on a canvas does."""
-    page.answer({**how.get("network", {}), "*": "read"})
+def _draws(page: _browser.Page, script: str, how: dict[str, Any], way: str, late: bool) -> bool:
+    """Whether a button that caused no event, no request and no change in the page still changes the picture of it, as one that draws on a canvas does.
+    On a page that moves by itself a picture proves nothing: then it counts whether it had answered `late` before."""
+    _harmless(page, how)
     if not (spot := page.evaluate(script, "aim", way)):
         return False
     page.point(spot["x"], spot["y"])  # What the pointer alone changes is no answer.
     page.browser.listen(0.4)
-    before = [page.capture() for _ in range(2)]
+    before = [page.capture()]
+    page.browser.listen(1.2)  # Longer than the next wait: what a clock changes in that time, no button did.
+    before.append(page.capture())
     page.point(spot["x"], spot["y"], click=True)
     page.browser.listen(1)
     after = page.capture()
-    return not page.changed(*before) and page.changed(before[1], after) > 0  # On a page that moves by itself a picture proves nothing.
+    return late if page.changed(*before) else page.changed(before[1], after) > 0
 
 
 ROUNDS = 4  # How often a page is opened again for buttons that others took away.
 LOOKED = 10  # Silent buttons that are pressed once more on a fresh page, to see whether they draw.
 Pass = Callable[[_browser.Browser, Findings], dict[str, Any] | None]
 USUAL = {size.width for size in _look.VIEWS}
+NEAR = {usual: [width for width in SWEEP if width not in USUAL and min(sorted(USUAL), key=lambda one: abs(one - width)) == usual] for usual in USUAL}
 
 
 def _passes(url: str, how: dict[str, Any], first: bool, sources: str | None) -> tuple[list[Pass], list[Pass]]:
@@ -440,14 +434,22 @@ def _passes(url: str, how: dict[str, Any], first: bool, sources: str | None) -> 
                 _words(found.take(page.evaluate(script, "words"), size.width)["blocks"], sources, size.width, found)
             return {"stops": _keyboard(page, script, size.width, found), **({"system": {key: system[key] for key in ("sizes", "faces", "buttons")}} if size is laptop else {})}
 
-    def sweep(browser: _browser.Browser, found: Findings) -> None:
-        with _look.shown(browser, url, _look.view(SWEEP[0]), how) as page:
-            for width in SWEEP:
-                if width not in USUAL:
-                    size = _look.view(width)
-                    page.viewport(size.width, size.height, touch=size.touch)
-                    page.frame()
-                    found.take(page.evaluate(script, "layout"), width)
+    def sweep(usual: _look.View, browser: _browser.Browser, found: Findings) -> None:
+        """The widths around a usual one, since a phone's steps may lead to what a laptop lacks. The window only grows: what a script has placed
+        stays where it was until it comes into view, and in a window that shrinks that would look cut off."""
+        narrowest = _look.view(NEAR[usual.width][0])
+        for opened in (narrowest, usual):
+            try:
+                with _look.shown(browser, url, opened, how) as page:
+                    for width in NEAR[usual.width]:
+                        size = _look.view(width)
+                        page.viewport(size.width, size.height, touch=size.touch)
+                        page.frame()
+                        found.take(page.evaluate(script, "layout"), width)
+                return
+            except design_plan.LostStep:
+                if opened is usual:
+                    raise
 
     def low(size: _look.View, browser: _browser.Browser, found: Findings) -> None:
         with _look.shown(browser, url, size, how, settle=False) as page:
@@ -479,16 +481,17 @@ def _passes(url: str, how: dict[str, Any], first: bool, sources: str | None) -> 
     def press(browser: _browser.Browser, found: Findings) -> dict[str, Any]:
         """On a laptop, then what only a phone shows. A button may take others away with it, as one that closes a dialog does, so the page is opened again for those."""
         tried: list[str] = []
-        left, looks, busy, why = [], 0, False, None
+        left: set[str] | None = None
+        looks, busy, why = 0, False, None
         for size in (laptop, _look.VIEWS[0]):
             for _ in range(ROUNDS):
                 try:
-                    with _look.shown(browser, url, size, how) as page:
+                    with _look.shown(browser, url, size, {**how, "guarded": True}) as page:
                         done = _press(page, script, how, tried)
                     for one in done["dead"]:
                         if (looks := looks + 1) <= LOOKED:
-                            with _look.shown(browser, url, size, how) as page:
-                                if _draws(page, script, how, one["way"]):
+                            with _look.shown(browser, url, size, {**how, "still": True}) as page:
+                                if _draws(page, script, how, one["way"], one["late"]):
                                     continue
                         found.add("dead-control", one["at"], f"“{one['text']}” does nothing when pressed", size.width, one["box"])
                 except design_plan.LostStep as exc:
@@ -496,15 +499,15 @@ def _passes(url: str, how: dict[str, Any], first: bool, sources: str | None) -> 
                     break
                 tried += done["tried"]
                 busy = busy or done.get("busy", False)
+                left = {*(left or ()), *done["left"]}
                 if not done["tried"] or not done["left"]:
-                    left.append(done["left"])
                     break
-        if why and not left:
+        if why and left is None:
             raise why
-        return {"pressed": len(tried), "buttons": len(tried) + max(left, default=0), "restless": busy and not tried}
+        return {"pressed": len(tried), "buttons": len({*tried, *(left or ())}), "restless": busy and not tried}
 
     # The longest passes start first, so that the short ones fill the gaps.
-    return [*(partial(read, size) for size in _look.VIEWS), *([*(partial(low, size) for size in LOW), motion, poor, sharp] if first else []), sweep,
+    return [*(partial(read, size) for size in _look.VIEWS), *([*(partial(low, size) for size in LOW), motion, poor, sharp] if first else []), *(partial(sweep, size) for size in _look.VIEWS),
             *(partial(study, size) for size in _look.VIEWS), *(partial(stretch, size) for size in (_look.VIEWS[0], laptop))], [press]
 
 
@@ -518,12 +521,13 @@ def measure(share: Callable[..., list[Any]], pages: list[tuple[str, dict[str, An
 
     def run(number: int, work: Pass, last: bool, browser: _browser.Browser) -> tuple[Findings, dict[str, Any]]:
         own, seen = Findings(), {}
-        try:
-            seen = work(browser, own) or {}
-            if seen.pop("arrived", True):
-                reached.add(number)
-        except design_plan.LostStep as exc:
-            missed.setdefault(number, {})[exc.width] = str(exc)
+        if number in reached or not USUAL <= missed.get(number, {}).keys():  # Where neither a phone, a tablet nor a laptop gets, nobody does.
+            try:
+                seen = work(browser, own) or {}
+                if seen.pop("arrived", True):
+                    reached.add(number)
+            except design_plan.LostStep as exc:
+                missed.setdefault(number, {})[exc.width] = str(exc)
         if last:
             told(number)
         return own, seen
@@ -544,7 +548,8 @@ def measure(share: Callable[..., list[Any]], pages: list[tuple[str, dict[str, An
             continue
         for width, why in missed.get(number, {}).items():
             found.add("partial-state", "page", why, width)
-        reports.append({"findings": found.rows(), "widths": sorted({*SWEEP, *USUAL}), **facts})
+        unseen = {width for lost_at in missed.get(number, {}) for width in (lost_at, *NEAR.get(lost_at, ()))}
+        reports.append({"findings": found.rows(), "widths": sorted({*SWEEP, *USUAL} - unseen), **facts})
     return reports
 
 

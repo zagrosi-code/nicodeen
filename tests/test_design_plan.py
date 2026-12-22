@@ -105,6 +105,13 @@ def test_claims_need_a_source_a_sample_mark_or_the_brief():
         assert says in claims(block(text))[0]
     assert "states 99.9" in claims(block("99.9%", size=64))[0]
     assert "claims a standing" in claims(block("Join 12,000 teams", "control"))[0] and claims(block("View 24 projects", "control")) == []
+    brief = "We serve one hundred and fifty customers, two thousand five hundred covers a night, twenty-five thousand a month and half a million a year, since nineteen ninety-eight. One in thirty-one teams stays for ten and a day."
+    figures = lambda text: sorted({value for values in FORGE.design_words._spelled(text).values() for value in values}, key=float)
+    assert figures(brief) == ["1", "10", "19", "31", "98", "150", "1998", "2500", "25000", "500000"]
+    assert figures("One and two, twenty and five, a hundred and one thousand, three million two hundred thousand") == ["1", "2", "5", "20", "101000", "3200000"]
+    assert claims(block("We serve 150 customers"), block("25k orders a month"), block("Since 1998"), block("Half a million orders"), block("One of our teams, two at a time")) == []
+    for text, says in (("We serve 100 customers", "states 100"), ("Five hundred teams use it", "states five hundred")):
+        assert says in claims(block(text))[0], text
     brief = "Trusted by 38 kitchens. SOC 2 certified in 2025. 12,000 covers a night, in 5 m of pass."
     assert claims(block("Trusted by 38 kitchens"), block("SOC 2 certified in 2025"), block("12k covers a night, saving time"), block("Faster in 5m of pass")) == []
     for text, says in (("Trusted by 500 kitchens", "states 500"), ("SOC 2 certified in 1999", "states 1999"), ("SOC 2 and HIPAA, both certified", "names an approval"), ("Trusted by 38k kitchens", "states 38k")):  # A phrase of the brief carries no other number.

@@ -10,15 +10,19 @@
     return s;
   };
   const px = value => parseFloat(value) || 0;
-  const clean = text => text.replace(/\s+/g, " ").trim();
+  const clean = text => String(text).replace(/\s+/g, " ").trim();
   const short = (text, n = 48) => {
     const t = clean(text);
     return t.length > n ? t.slice(0, n - 1) + "…" : t;
   };
   const box = r => [r.left + scrollX, r.top + scrollY, r.width, r.height].map(Math.round);
+  const outer = e => e.parentElement || e.parentNode?.host; // Out of a component too, to the element it hangs on.
+  // A form hands out its fields by their names, even one called `children`.
+  const own = Object.getOwnPropertyDescriptor(Element.prototype, "children").get,
+    kids = e => [...(e instanceof Element ? own.call(e) : (e?.children ?? []))];
   // From an element outwards as it is drawn: what a page hands to a component lies inside the component's own parts.
   const up = function* (el) {
-    for (let e = el; e && e !== document; e = e.assignedSlot || e.parentElement || e.getRootNode().host) yield e;
+    for (let e = el; e && e !== document; e = e.assignedSlot || outer(e)) yield e;
   };
   const closest = (el, test) => {
     for (const e of up(el)) if (test(e)) return e;
@@ -29,14 +33,14 @@
 
   function name(el) {
     const parts = [];
-    for (let e = el; e && e !== root && e !== document.body; e = e.parentElement || e.getRootNode().host) {
+    for (let e = el; e && e !== root && e !== document.body; e = outer(e)) {
       if (e.id && !/\d{3,}|[:«]r|_r_/.test(e.id)) {
         // Not an id a library counts out, which is another one after the next change.
         parts.unshift("#" + e.id);
         break;
       }
       const cls = [...e.classList].find(c => /^[a-z][\w-]{1,30}$/i.test(c));
-      const twins = [...(e.parentElement?.children || [])].filter(x => x.localName === e.localName);
+      const twins = kids(e.parentElement).filter(x => x.localName === e.localName);
       parts.unshift(e.localName + (cls ? "." + cls : "") + (twins.length > 1 ? `:nth-of-type(${twins.indexOf(e) + 1})` : ""));
       if (parts.length === 3) break;
     }
@@ -102,7 +106,7 @@
   const trees = [document.body],
     all = [];
   (function read(tree) {
-    for (const el of tree.children) {
+    for (const el of kids(tree)) {
       if (["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"].includes(el.tagName)) continue;
       all.push(el);
       if (el.shadowRoot) {
@@ -112,8 +116,9 @@
       read(el);
     }
   })(document.body);
-  const within =
-    trees.length > 1 ? (outer, inner) => outer.contains(inner) || [...up(inner)].includes(outer) : (outer, inner) => outer.contains(inner);
+  const chains = new WeakMap(),
+    chain = el => chains.get(el) ?? chains.set(el, new Set(up(el))).get(el);
+  const within = (box, el) => box.contains(el) || (trees.length > 1 && chain(el).has(box));
   /** The words on a control, whether they are its own or handed to it by the page. */
   const label = el =>
     clean(el.innerText || "") ||
@@ -130,12 +135,14 @@
         return own;
       });
     for (const node of nodes) {
-      const el = node.parentElement ?? node.getRootNode().host;
+      const el = outer(node),
+        drawn = node.assignedSlot && outer(node.assignedSlot); // Words handed to a component may land in a part of it that is hidden.
       if (
         !clean(node.data) ||
         !el ||
         ["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "OPTION"].includes(el.tagName) ||
         !which(el) ||
+        (drawn && !which(drawn)) ||
         hiddenLabel(el)
       )
         continue;
@@ -177,19 +184,27 @@
   }
 
   // What its ancestors leave of an element: now, or at best, when a scroller may still bring the rest into view.
+  const row = e => {
+    const some = kids(e),
+      [a, b] = some.length === 1 ? kids(some[0]) : some;
+    return !!b && (b.offsetLeft >= a.offsetLeft + a.offsetWidth - 1 || b.offsetLeft + b.offsetWidth <= a.offsetLeft + 1);
+  };
   function clip(el, now = false) {
     const area = { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity, wide: null },
       free = { x: false, y: false };
-    let slides = 0; // How wide the track is that a script or an animation moves along.
+    let slides = 0; // How wide a row of things is that a script or an animation moves along inside a box.
     for (const e of up(el)) {
       // The overflow of a body whose root sets none belongs to the window.
       if (e === root || (e === document.body && css(root).overflowX === "visible" && css(root).overflowY === "visible")) break;
-      const s = css(e);
-      if ((s.transform !== "none" || s.translate !== "none") && e.children.length > 1)
-        slides = Math.max(slides, e.scrollWidth, e.offsetWidth || 0);
-      if (s.overflowX === "visible" && s.overflowY === "visible") continue;
+      const s = css(e),
+        inside = slides;
+      if ((s.transform !== "none" || s.translate !== "none") && row(e)) slides = Math.max(slides, e.scrollWidth, e.offsetWidth || 0);
+      if (s.overflowX === "visible" && s.overflowY === "visible") {
+        if (s.position === "fixed") break; // No box around it cuts it.
+        continue;
+      }
       const r = e.getBoundingClientRect();
-      if (!now && ((["auto", "scroll"].includes(s.overflowX) && e.scrollWidth > e.clientWidth + 1) || slides > e.clientWidth + 1)) {
+      if (!now && ((["auto", "scroll"].includes(s.overflowX) && e.scrollWidth > e.clientWidth + 1) || inside > e.clientWidth + 1)) {
         free.x = true;
         area.wide ||= e;
       }
@@ -229,7 +244,8 @@
     const through = [...new Set([...words, ...ghosts()])].filter(el => el.style && css(el).pointerEvents === "none"),
       were = through.map(el => [el.style.getPropertyValue("pointer-events"), el.style.getPropertyPriority("pointer-events")]);
     for (const el of through) el.style.setProperty("pointer-events", "auto", "important");
-    const found = document.elementsFromPoint(x, y);
+    const tree = words[0]?.getRootNode(),
+      found = (tree?.elementsFromPoint ? tree : document).elementsFromPoint(x, y); // As its own component sees it.
     through.forEach((el, i) => el.style.setProperty("pointer-events", ...were[i]));
     return found;
   }
@@ -290,7 +306,7 @@
           seen(el) &&
           !clip(el).wide &&
           css(el).position !== "fixed" &&
-          !(el.parentElement !== document.body && el.parentElement.getBoundingClientRect().right > view.w + 1)
+          !(outer(el) !== document.body && outer(el).getBoundingClientRect().right > view.w + 1)
         );
       });
       const at = wide.sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right)[0] || document.body;
@@ -367,7 +383,7 @@
         // A small box may be given a larger one to touch, laid over it unseen.
         more = ["::before", "::after"]
           .map(part => getComputedStyle(el, part))
-          .filter(s => s.content !== "none" && s.position === "absolute");
+          .filter(s => s.content !== "none" && s.position === "absolute" && s.pointerEvents !== "none");
       const w = Math.max(r.width, named?.width || 0, ...more.map(s => px(s.width))),
         h = Math.max(r.height, named?.height || 0, ...more.map(s => px(s.height))),
         x = r.left + r.width / 2,
@@ -452,23 +468,23 @@
     return { findings, height: root.scrollHeight };
   }
 
+  // Words that fade out under a mask are faint on purpose, and readable where the mask is open.
+  const off = el => closest(el, e => e.matches(":disabled, [aria-disabled=true], [inert]") || (css(e).maskImage || "none") !== "none");
+  // A line box is taller than its letters, and a mask is often as tight as they are, so only the letters have to be inside.
+  const inside = (l, area) =>
+    l.left >= Math.max(area.left, 0) - 2 &&
+    l.right <= Math.min(area.right, view.w) + 2 &&
+    l.top + l.height * 0.22 >= Math.max(area.top, 0) - 2 &&
+    l.bottom - l.height * 0.22 <= Math.min(area.bottom, view.h) + 2;
+  const covered = (el, l) => {
+    for (const e of stack((l.left + l.right) / 2, (l.top + l.bottom) / 2, el)) {
+      if (within(e, el) || within(el, e)) return false;
+      if (solid(e) || (pinned(e) && !pinned(el) && scrolled(el))) return true; // Words pass under a pinned bar, but none may start there.
+    }
+    return false;
+  };
   // The words that can be read on the screen now, line by line.
   function readable() {
-    // Words that fade out under a mask are faint on purpose, and readable where the mask is open.
-    const off = el => closest(el, e => e.matches(":disabled, [aria-disabled=true], [inert]") || (css(e).maskImage || "none") !== "none");
-    // A line box is taller than its letters, and a mask is often as tight as they are, so only the letters have to be inside.
-    const inside = (l, area) =>
-      l.left >= Math.max(area.left, 0) - 2 &&
-      l.right <= Math.min(area.right, view.w) + 2 &&
-      l.top + l.height * 0.22 >= Math.max(area.top, 0) - 2 &&
-      l.bottom - l.height * 0.22 <= Math.min(area.bottom, view.h) + 2;
-    const covered = (el, l) => {
-      for (const e of stack((l.left + l.right) / 2, (l.top + l.bottom) / 2, el)) {
-        if (within(e, el) || within(el, e)) return false;
-        if (solid(e) || (pinned(e) && !pinned(el) && scrolled(el))) return true; // Words pass under a pinned bar, but none may start there.
-      }
-      return false;
-    };
     return textRuns().flatMap(run => {
       if (decorative(run.el) || off(run.el)) return [];
       const area = clip(run.from, true),
@@ -513,23 +529,14 @@
     }
     // What stands in a field: its value, the choice of a list, the words on a button of the old kind, or the hint that waits there.
     const pen = document.createElement("canvas").getContext("2d");
+    const fields =
+      "select, textarea, input:is(:not([type]), [type=text], [type=email], [type=search], [type=tel], [type=url], [type=number], [type=submit], [type=reset], [type=button])";
     for (const el of all) {
-      const old = el.matches("input[type=submit], input[type=reset], input[type=button]"),
+      if (!el.matches(fields) || !seen(el) || decorative(el) || off(el)) continue;
+      const old = el.matches("[type=submit], [type=reset], [type=button]"),
         typed = el.matches("select") ? el.selectedOptions[0]?.text : el.value,
         text = clean(typed || el.placeholder || "");
-      if (
-        !text ||
-        !(
-          old ||
-          el.matches(
-            "select, textarea, input:is(:not([type]), [type=text], [type=email], [type=search], [type=tel], [type=url], [type=number])",
-          )
-        ) ||
-        !seen(el) ||
-        el.disabled ||
-        el.closest("[inert]")
-      )
-        continue;
+      if (!text) continue;
       const own = css(el),
         s = typed ? own : getComputedStyle(el, "::placeholder"),
         size = px(own.fontSize),
@@ -540,7 +547,8 @@
         wide = Math.min(room, pen.measureText(text).width),
         left = old ? r.left + (r.width - wide) / 2 : from,
         top = r.top + (el.matches("textarea") ? px(own.paddingTop) : r.height / 2 - size * 0.6);
-      if (top < 0 || top + size * 1.2 > view.h || wide < 2) continue;
+      const line = { left, right: left + wide, top, bottom: top + size * 1.2, height: size * 1.2 };
+      if (wide < 2 || !inside(line, clip(el, true)) || covered(el, line)) continue;
       rows.push({
         id: id(el),
         at: name(el),
@@ -567,8 +575,36 @@
     ];
   }
 
-  /** The dialog that keeps everything else out of reach, if one is open. */
-  const modal = () => all.filter(e => e.matches("dialog:modal, [aria-modal=true]") && seen(e)).at(-1);
+  const onScreen = e => {
+    const r = e.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.right > 0 && r.left < view.w && r.bottom > 0 && r.top < view.h;
+  };
+  /** The dialog that keeps everything else out of reach, if one is open. One that waits beyond the edge is shut, and one may be a box without a height around what is seen. */
+  const modal = () => all.filter(e => e.matches("dialog:modal, [aria-modal=true]") && seen(e) && [e, ...kids(e)].some(onScreen)).at(-1);
+
+  /** A walk by keyboard begins inside an open dialog, or before the page's first control; says which. It has met nothing yet. */
+  function start() {
+    globalThis[Symbol.for("nicodeen.focus")] = new WeakSet();
+    scrollTo(0, 0);
+    const open = modal();
+    if (open) {
+      // Hidden fields and disabled buttons can precede the first control a visitor can reach.
+      for (const el of open.querySelectorAll("button, a[href], input, select, textarea, summary, [tabindex], [contenteditable]")) {
+        if (el.tabIndex < 0 && !el.isContentEditable) continue;
+        el.focus();
+        if (document.activeElement === el) return true;
+      }
+      open.focus();
+      return true;
+    }
+    const had = document.body.getAttribute("tabindex"); // From the top, wherever the focus was.
+    document.body.tabIndex = -1;
+    document.body.focus();
+    if (had === null) document.body.removeAttribute("tabindex");
+    else document.body.setAttribute("tabindex", had);
+    document.activeElement?.blur();
+    return false;
+  }
 
   // What changes on the element that has keyboard focus, compared with the same element without it.
   function focus() {
@@ -656,11 +692,11 @@
       if (!seen(el) || el.shadowRoot || css(el).cursor !== "pointer" || css(el.parentElement || root).cursor === "pointer") continue;
       const native = "a[href], button, input, select, textarea, summary, label, option, [tabindex], [contenteditable]";
       // The options of a list may leave the focus in the field that opened it.
-      const list = el.closest("[role=listbox], [role=menu], [role=tree], [role=grid]")?.id;
+      const list = closest(el, e => e.matches("[role=listbox], [role=menu], [role=tree], [role=grid]"))?.id;
       if (list && all.some(e => e.matches(native) && [e.getAttribute("aria-controls"), e.getAttribute("aria-owns")].includes(list)))
         continue;
       const listens = typeof getEventListeners === "function" && getEventListeners(el).click?.length;
-      if (!el.closest(native) && !el.querySelector(native) && (el.onclick || listens || el.hasAttribute("role")))
+      if (!closest(el, e => e.matches(native)) && !el.querySelector(native) && (el.onclick || listens || el.hasAttribute("role")))
         say("no-keyboard", el, `“${short(el.innerText || name(el), 32)}” takes clicks but no keyboard focus`);
     }
   }
@@ -1055,8 +1091,7 @@
   /** The same element after the page has been opened again: its place among its neighbours, all the way down. */
   const way = el => {
     const steps = [];
-    for (let e = el; e && e !== document.body; e = e.parentElement || e.getRootNode().host)
-      steps.unshift([...(e.parentNode?.children ?? [])].indexOf(e));
+    for (let e = el; e && e !== document.body; e = outer(e)) steps.unshift(kids(e.parentNode).indexOf(e));
     return steps.join(".");
   };
 
@@ -1101,7 +1136,11 @@
       [navigator, "share"],
       [navigator, "sendBeacon"],
       [navigator.clipboard || {}, "writeText"],
+      // Whatever could carry a change to a server past the browser's own guard, by a worker, a socket or a form that a script sends.
       [WebSocket.prototype, "send"],
+      [HTMLFormElement.prototype, "submit"],
+      ...["Worker", "ServiceWorker", "BroadcastChannel"].map(kind => [window[kind]?.prototype ?? {}, "postMessage"]),
+      [window.SyncManager?.prototype ?? {}, "register"],
     ])
       try {
         Object.defineProperty(on, key, {
@@ -1132,11 +1171,27 @@
           /* As above. */
         }
     }
+    const ports = globalThis[Symbol.for("nicodeen.ports")],
+      post = MessagePort.prototype.postMessage;
+    MessagePort.prototype.postMessage = function (...args) {
+      if (!ports?.has(this)) return post.apply(this, args); // Pages also send themselves messages, to do things in turns.
+      hit();
+    };
+    for (const kind of ["Worker", "SharedWorker"])
+      window[kind] = class extends EventTarget {
+        port = Object.assign(new EventTarget(), { postMessage() {}, start() {}, close() {} });
+        constructor() {
+          super();
+          hit();
+        }
+        postMessage() {}
+        terminate() {}
+      };
     await pause(1500);
     learning = false;
     const noise = hits;
     await pause(500);
-    if (hits > noise + 2) return { findings, tried: [], dead: [], left: 0, busy: true }; // The page changes on its own, so silence proves nothing.
+    if (hits > noise + 2) return { findings, tried: [], dead: [], left: [], busy: true }; // The page changes on its own, so silence proves nothing.
     const chosen = el =>
       ["aria-selected", "aria-pressed", "aria-current", "aria-checked"].some(a => el.hasAttribute(a) && el.getAttribute(a) !== "false") ||
       el.matches(".active, .is-active, .selected, .is-selected, .current, .on");
@@ -1176,29 +1231,34 @@
         el.dispatchEvent(new Kind(type, how));
       if (el.click) el.click();
       else el.dispatchEvent(new MouseEvent("click", how));
-      await pause(20);
+      for (let i = 0; i < 9; i++) await null; // Only what the press itself did, and what was told of it: anything later may be another button's.
       const once = hits > before;
       for (let i = 0; i < patience && hits === before; i++) await pause(50);
       return once ? "at once" : hits > before ? "later" : "";
     };
     const tried = [],
-      unsure = [],
-      dead = [];
+      unsure = new Map(), // With whether they answered, but late.
+      dead = [],
+      over = performance.now() + 120_000; // What there is no time for waits for the next round.
     for (const el of left)
-      if (el.isConnected && seen(el) && !chosen(el)) {
+      if (performance.now() < over && el.isConnected && seen(el) && !chosen(el)) {
         tried.push(ways.get(el));
-        if ((await responds(el, 5)) !== "at once") unsure.push(el);
+        const answer = await responds(el, 5);
+        if (answer !== "at once") unsure.set(el, !!answer);
       }
-    if (unsure.length) await calm(1000); // By then notices have gone, and a page that ignores quick second taps on purpose takes the next one.
-    for (const el of unsure)
-      if (el.isConnected && seen(el) && !chosen(el) && !(await calm(400), await responds(el, 40)))
+    if (unsure.size) await calm(1000); // By then notices have gone, and a page that ignores quick second taps on purpose takes the next one.
+    for (const [el, late] of unsure) {
+      if (performance.now() > over) tried.splice(tried.indexOf(ways.get(el)), 1);
+      else if (el.isConnected && seen(el) && !chosen(el) && !(await calm(400), await responds(el, 24)))
         dead.push({
           at: name(el),
           way: ways.get(el),
+          late,
           text: short(label(el) || el.getAttribute("aria-label") || el.value || "", 32),
           box: box(el.getBoundingClientRect()),
         });
-    return { findings, tried, dead, left: buttons.filter(el => ![...given, ...tried].includes(ways.get(el))).length };
+    }
+    return { findings, tried, dead, left: [...ways.values()].filter(one => !given.includes(one) && !tried.includes(one)) };
   }
 
   /** Bring a button into sight, with the pointer's place on it and the focus already there, so that nothing but its own work can change the picture. */
@@ -1213,7 +1273,8 @@
 
   // Every block of words with its role, for checks on what the page says.
   function words() {
-    const blocks = new Map();
+    const blocks = new Map(),
+      lies = (el, inside) => !!closest(el, e => e.matches(inside));
     for (const run of textRuns(el => el.checkVisibility())) {
       // Also what waits for its moment: a page says it all sooner or later.
       const el = closest(run.el, e => /block|flex|grid|list-item|table/.test(css(e).display)) || run.el;
@@ -1225,14 +1286,14 @@
         box: box(el.getBoundingClientRect()),
         kind: closest(el, heading)
           ? "heading"
-          : el.closest("button, [role=button], a")
+          : lies(el, "button, [role=button], a")
             ? "control"
-            : el.closest("blockquote, q")
+            : lies(el, "blockquote, q")
               ? "quote"
-              : el.closest("table, dl, input, select, svg, canvas, output, code, pre")
+              : lies(el, "table, dl, input, select, svg, canvas, output, code, pre")
                 ? "data"
                 : "text",
-        sample: !!el.closest("[data-sample]"),
+        sample: lies(el, "[data-sample]"),
       };
       row.text = clean(`${row.text} ${run.text}`);
       if (!run.el.closest("code, pre, kbd, samp")) row.prose = clean(`${row.prose} ${run.text}`);
@@ -1248,6 +1309,6 @@
     return { findings, blocks: [...blocks.values()] };
   }
 
-  const passes = { layout, texts, between, clashes, focus, structure, system, rests, press, aim, words, stretch };
+  const passes = { layout, texts, between, clashes, start, focus, structure, system, rests, press, aim, words, stretch };
   return passes[pass]();
 };

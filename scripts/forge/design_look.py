@@ -277,9 +277,16 @@ def look(share: Callable[..., list[Any]], url: str, out: Path, sizes: list[View]
          places: list[float] | None = None, brief: bool = False) -> dict:
     """Write the pictures of one page in one state, or of only some places on it, and say what each shows. A `brief` look shows the screen a state opens on."""
     out.mkdir(parents=True, exist_ok=True)
-    files, sheets = [], []
+    files, sheets, lost = [], [], []
 
     def read(size: View, browser: _browser.Browser) -> tuple[list[Picture], list[str]]:
+        try:
+            return visit(size, browser)
+        except design_plan.LostStep as exc:
+            lost.append(exc)
+            return [], [f"{size.width} px: {exc}"]
+
+    def visit(size: View, browser: _browser.Browser) -> tuple[list[Picture], list[str]]:
         with shown(browser, url, size, how, settle=False) as page:
             browser.listen(1.5)  # An entrance ends before the first picture.
             if places:
@@ -310,12 +317,16 @@ def look(share: Callable[..., list[Any]], url: str, out: Path, sizes: list[View]
     odd = ODD if arrives and not places else ()
     seen = share([*(partial(read, size) for size in sizes), lambda browser: _arrival(browser, url, sizes[-1], how) if arrives and not places else [], *(partial(_odd, url, how, *one) for one in odd)])
     walks, arrival, rare = seen[:len(sizes)], seen[len(sizes)], seen[len(sizes) + 1:]
+    if len(lost) == len(sizes):
+        raise lost[0]
+    aside = [note for pictures, notes in walks if not pictures for note in notes]  # A state that only a phone has is looked at there.
+    sizes, walks = [size for size, (pictures, _) in zip(sizes, walks) if pictures], [walk for walk in walks if walk[0]]
     firsts = [seen[0]._replace(label=f"{size.width} px") for size, (seen, _) in zip(sizes, walks)]
     frames = [*arrival, *walks[-1][0]]
     if brief:
         save_all("first", [firsts], len(firsts), SHEET, "the screen this state opens on, at each width")
         share(sheets)
-        return {"pictures": files, "notes": list(dict.fromkeys(note for _, notes in walks for note in notes)), "first": firsts[-1]}
+        return {"pictures": files, "notes": list(dict.fromkeys([*aside, *(note for _, notes in walks for note in notes)])), "first": firsts[-1]}
     if not places:
         save_all("film", [frames[index:index + STRIP] for index in range(0, len(frames), STRIP)], 4, SHEET, "the page as a film: loading, then each stop of the scroll")
         save_all("first", [firsts], len(firsts), SHEET, "the first screen at each width")
@@ -328,7 +339,7 @@ def look(share: Callable[..., list[Any]], url: str, out: Path, sizes: list[View]
         save_all(f"at-{size.width}" if places else str(size.width), [seen[index:index + each] for index in range(0, len(seen), each)], across, max(SHEET, size.width + 48),
                  f"{len(seen)} stops of the scroll at {size.width} px, large enough to read")
     share(sheets)
-    return {"pictures": files, "notes": list(dict.fromkeys(note for _, notes in walks for note in notes)), "first": firsts[-1]}
+    return {"pictures": files, "notes": list(dict.fromkeys([*aside, *(note for _, notes in walks for note in notes)])), "first": firsts[-1]}
 
 
 def film(share: Callable[[Iterable[Callable[[_browser.Browser], Any]]], list[Any]], url: str, size: View, how: dict[str, Any], *,

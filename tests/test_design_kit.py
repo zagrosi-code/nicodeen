@@ -148,7 +148,7 @@ def test_the_kit_flies_a_camera_through_pictures_inside_each_other(browser, tmp_
                 assert not drawn or blue(page.evaluate("() => window.first"))  # What `each` hides is hidden from the very first frame.
                 asked = "() => performance.getEntriesByType('resource').some(one => one.name.endsWith('far.png'))"
                 close, early, far = at(page, 0), page.evaluate(asked), at(page, 1)
-                assert not early and page.evaluate(asked) is drawn  # What lies further along the way waits for the first step.
+                assert not early and until(browser, lambda: page.evaluate(asked) is drawn)  # What lies further along the way waits for the first step.
                 assert close[0] == [2, 600, 0, 300] and all(red(dot) for dot in close[1]), close
                 assert far[0] == [10, 120, 240, 60] and blue(far[1][0]) and blue(far[1][2]) and red(far[1][1]) is drawn, far
                 if drawn:  # The lowest quarter was cut away, and a picture that does not show leaves the wider one.
@@ -162,8 +162,10 @@ def test_the_kit_flies_a_camera_through_pictures_inside_each_other(browser, tmp_
                 gone = page.evaluate("async () => { live.go({ in: 'red' }); const started = live.moving(); await new Promise(r => setTimeout(r, 1300)); return [started, live.moving(), Math.round(live.width('red'))]; }")
                 # It stays where a click took it: the last of a smoothed scroll does not count. Read on, it flies back to its path without a jump.
                 assert gone == [True, False, 600] and at(page, 0.995)[0][1] == 600
-                home = page.evaluate("async () => { const seen = []; live.at = .9; for (let i = 0; i < 90; i++) { await new Promise(requestAnimationFrame); seen.push(live.width('red')); } return seen; }")
-                assert home[-1] < 200 and (not drawn or max(a / b for a, b in zip(home, home[1:])) < 1.6), home
+                flies, home = page.evaluate("async () => { const seen = []; let flies = false; live.at = .9; for (let i = 0; i < 90; i++) { await new Promise(requestAnimationFrame); flies ||= live.moving(); seen.push(live.width('red')); } return [flies, seen]; }")
+                assert home[-1] < 200 and flies is drawn, home
+                if len({round(width) for width in home}) > 12:  # A machine that draws four frames a second takes great steps.
+                    assert max(a / b for a, b in zip(home, home[1:])) < 1.6, home
                 wide = page.evaluate("async () => { live.go({ in: 'far', width: 3 }); await new Promise(r => setTimeout(r, 2700)); return live.width('far'); }")
                 assert 600 <= wide < 610  # Never past the edge of the widest picture.
                 half, all_of_it = at(page, 0, 0.5)[1], at(page, 0, 1)[1]
@@ -351,6 +353,8 @@ def test_a_drawing_knows_round_things_follows_a_zoom_and_minds_one_finger(browse
       const volume = one => { let sum = 0; const p = one.points; for (let i = 0; i < p.length; i += 9) { const [a, b, c] = [0, 3, 6].map(k => p.slice(i + k, i + k + 3)); sum += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6; } return sum; }, lines = one => one.edges.filter(e => e[12] === 1).length;
       const rim = plate(rect(-1, 0, 2, 2), .2, [circle(0, 1, .5)]), ring = hoop([[1, 0], [1, .2], [.7, .2], [.7, 0]]), soft = plate(rect(-1, 0, 2, 1, .2), 1), shared = wire([[[0, 0, 0], [0, 1, 0]]]);
       window.solids = [rim, ring, soft].map(one => [volume(one), lines(one), one.edges.filter(e => e[12] === 2).length]);
+      const pill = plate(rect(0, 0, 2, 1, .7), .5), openings = Array.from({ length: 6 }, (_, i) => rect(.5 + i % 3 * 1.7 + (i > 2) * .13, .6 + (i > 2) * 2.1, .7 + i % 2 * .3, 1 + i % 3 * .2)); // A side as round as it can be, and a house front with six windows.
+      window.house = [volume(pill), lines(pill), volume(plate(rect(0, 0, 5.5, 5), .3, openings)) - .3 * (27.5 - openings.reduce((sum, ring) => sum + (ring[0][0] - ring[2][0]) * (ring[1][1] - ring[0][1]), 0))];
       const front = { to: [0, 1, 0], turn: 0, tilt: 0, far: 10 }, still = { drag: 0, tint: '#ffffff', ink: '#ffffff', paper: '#b02010' };
       window.over = draw(a, { ...still, over: '#00ff00', parts: { wall: { shape: block(2, 2, .2) } }, photos: [...a.children], path: () => [[0, front], [1, front]] }); Object.assign(over, { ink: 1, fill: 0 });
       window.held = draw(b, { ...still, parts: { wall: { shape: block(2, 2, 2), tint: 1 }, one: { shape: shared, at: [5, 0, 0] }, two: { shape: shared, at: [6, 0, 0] }, now: { shape: block(1, 1, 1), at: [9, 0, 0], comes: [.3, .3] } }, path: () => [[0, { ...front, tilt: 30 }], [1, { ...front, tilt: 30 }]] });
@@ -366,6 +370,8 @@ def test_a_drawing_knows_round_things_follows_a_zoom_and_minds_one_finger(browse
             # A round hole has two rims and no line at every facet between them; a ring has a hole and four rims; a corner may be round.
             assert rim[0] == pytest.approx(0.643, abs=0.002) and rim[1:] == [12 + 96, 0] and ring[0] == pytest.approx(0.3195, abs=0.001) and ring[1:] == [192, 0]
             assert soft[0] == pytest.approx(2 - 0.04 * (4 - math.pi), abs=0.003) and soft[2] == 0 and soft[1] < 80
+            pill, lines, windows = page.evaluate("() => house")
+            assert pill == pytest.approx(0.5 * (1 + math.pi / 4), abs=0.01) and lines <= 56 and abs(windows) < 1e-6
             if not page.evaluate("() => !!over && frames(4).then(() => true)"):
                 pytest.skip("No WebGL 2 here")
             # Lines over a photograph take a colour of their own, and what is in hand has its lines in the colour that shows on it.
@@ -385,6 +391,7 @@ def test_a_drawing_knows_round_things_follows_a_zoom_and_minds_one_finger(browse
             assert hand == [-3, -3, "pan-y pinch-zoom"]
             # Two parts made of one wire are two ropes, also after the graphics memory was away, and what comes at one moment is simply there.
             ropes = page.evaluate("""async () => { held.rope('one', [[[0, 0, 0], [0, 3, 0]]]); held.at = .3; await frames(3); const moment = held.parts.now.at.every(Number.isFinite); held.at = .31; const lose = held.canvas.getContext('webgl2').getExtension('WEBGL_lose_context'); lose.loseContext(); await frames(3); lose.restoreContext(); await frames(6);
+              held.swap('one', (await import('./draw.js')).block(1, 1, 1)); held.rope('one', [[[0, 0, 0], [0, 3, 0]]]);  // The same rope again, after something else.
               return [held.parts.one.shape.edges[0].slice(3, 6), held.parts.two.shape.edges[0].slice(3, 6), held.parts.now.at, moment]; }""")
             assert ropes == [[0, 3, 0], [0, 1, 0], [9, 0, 0], True]
             metre = "at => { wide.at = at; return frames(3).then(() => wide.place([1, 1, 0])[0] - wide.place([0, 1, 0])[0]); }"

@@ -71,7 +71,7 @@ if not sys.stdin.buffer.read():
 # The share of a screen that differs between two pictures of it. The same page drawn twice may differ by a shade here and there.
 CHANGED = """async (...pngs) => {
   const [a, b] = await Promise.all(pngs.map(async png => { const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))])), pen = new OffscreenCanvas(360, 225).getContext("2d", {willReadFrequently: true});
-    pen.drawImage(image, 0, 0, 360, 225); return pen.getImageData(0, 0, 360, 225).data; }));
+    pen.imageSmoothingQuality = "high"; pen.drawImage(image, 0, 0, 360, 225); return pen.getImageData(0, 0, 360, 225).data; }));
   let changed = 0;
   for (let i = 0; i < a.length; i += 4) if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > 10) changed++;
   return changed / (a.length / 4);
@@ -226,6 +226,7 @@ class Browser:
         self.events: list[dict[str, Any]] = []
         self._answers: dict[str, dict[str, Any]] = {}
         self._refused: dict[str, dict[str, int]] = {}  # Mock errors actually served, by page and address.
+        self._since: dict[str, float] = {}  # When the first of them was, by page.
         self._held: set[str] = set()  # Requests a state leaves without an answer.
         self._socket: _Socket | None = None
         flags = [*FLAGS, f"--user-data-dir={self._profile.name}"]
@@ -285,7 +286,10 @@ class Browser:
     def _reply(self, request: dict[str, Any], session: str) -> None:
         """Answer a request the way the page's situation says: an error, some JSON, or nothing at all."""
         answer = next((answer for pattern, answer in self._answers[session].items() if _meant(request["request"]["url"], pattern)), None)
-        if answer == "read":  # Nothing is written, and the page is told that it was.
+        asks = {name.lower(): value for name, value in request["request"].get("headers", {}).items()}
+        if answer is not None and request["request"]["method"] == "OPTIONS" and "access-control-request-method" in asks:
+            answer = {"json": {}}  # Whether it may ask at all; the request itself comes next, and gets the answer.
+        elif answer == "read":  # Nothing is written, and the page is told that it was.
             answer = None if request["request"]["method"] in ("GET", "HEAD", "OPTIONS") else {"json": {}}
         if answer is None:
             self._send("Fetch.continueRequest", {"requestId": request["requestId"]}, session)
@@ -295,7 +299,7 @@ class Browser:
             status, body = (answer, {}) if isinstance(answer, int) else (200, answer["json"])
             if status >= 400:
                 self._refused.setdefault(session, {})[request["request"]["url"]] = status
-            asks = {name.lower(): value for name, value in request["request"].get("headers", {}).items()}
+                self._since.setdefault(session, time.time() * 1000)
             self._send("Fetch.fulfillRequest", {
                 "requestId": request["requestId"], "responseCode": status, "body": base64.b64encode(json.dumps(body).encode()).decode(),
                 # An API at another address, asked with the visitor's cookies, must allow this very page by its name.
@@ -377,6 +381,7 @@ class Page:
         self.browser.call("Target.disposeBrowserContext", {"browserContextId": self._context})
         self.browser._answers.pop(self.session, None)
         self.browser._refused.pop(self.session, None)
+        self.browser._since.pop(self.session, None)
         self.browser.events = [event for event in self.browser.events if event.get("sessionId") != self.session]
 
     def answer(self, answers: dict[str, Any]) -> None:
@@ -408,6 +413,7 @@ class Page:
         """Load a page and wait for its load event, its fonts and a pause in its requests, up to `seconds`."""
         self.browser.events = [event for event in self.browser.events if event.get("sessionId") != self.session]
         self.browser._refused.pop(self.session, None)
+        self.browser._since.pop(self.session, None)
         deadline = time.monotonic() + seconds
         if error := self.call("Page.navigate", {"url": url}, seconds).get("errorText"):
             raise Unreachable(f"Cannot open {url}: {error}. Is its server running?")
@@ -517,15 +523,14 @@ class Page:
         """What a developer console would show since the page opened: exceptions, errors and requests that failed unasked."""
         found = []
         refused = self.browser._refused.get(self.session, {})
-        statuses = set(refused.values())
         for item in self.events("Runtime.exceptionThrown"):
             details = item["exceptionDetails"]
             found.append("Uncaught: " + str(details.get("exception", {}).get("description") or details["text"]).split("\n")[0])
         for item in self.events("Runtime.consoleAPICalled"):
             if item["type"] != "error":
                 continue
-            # A page can log the numeric status it received. A number in unrelated prose is not that status.
-            if any(arg["type"] == "number" and arg.get("value") in statuses for arg in item["args"]):
+            # Once the server has been made to fail, a page may well say so in any words. What it said before is its own fault.
+            if item["timestamp"] >= self.browser._since.get(self.session, float("inf")):
                 continue
             found.append("Console: " + " ".join(str(arg.get("value", arg.get("description", ""))) for arg in item["args"]))
         for item in self.events("Log.entryAdded"):

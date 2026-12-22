@@ -93,8 +93,8 @@ def load(path: Path) -> tuple[str, list[Shot]]:
         if "page" in row:
             if row.keys() - {"page", "shape", "shows"} or not isinstance(row["page"], str) or not row["page"].strip() or row.get("shape", "wide") not in list(SHAPES):
                 raise ValueError(f"{path}: “{name}” is drawn by its `page`, a file beside this list, so it has no more than a `shape`")
-            home = storage.resolve_path(path.parent)
-            drawing = storage.resolve_path(home / unquote(re.split(r"[?#]", row["page"].strip())[0]))
+            home, address = storage.resolve_path(path.parent), unquote(re.split(r"[?#]", row["page"].strip())[0])
+            drawing = home if ":" in address else storage.resolve_path(home / address)  # An address of another place; Windows refuses to look for such a file.
             if not drawing.is_file() or not drawing.is_relative_to(home):
                 raise ValueError(f"{path}: “{name}” is drawn by {row['page']}, which is no file beside this list")
             shots[name] = Shot(name, row.get("shape", "wide"), "", "", "", False, {}, {}, "", page=row["page"].strip())
@@ -327,13 +327,24 @@ def world(shots: list[Shot], joins: list[dict[str, Any]]) -> str:
 
     def first(shot: Shot) -> str:
         """A state of a state lies where the first picture does; the drawing a photograph was made from is not in the world."""
-        return first(known[shot.source]) if shot.source and not shot.traced else shot.name
+        return first(known[shot.source]) if shot.source and not shot.traced and shot.name not in apart else shot.name
 
+    # What stands to the left of what, in rows. A stretch that was made `from` one further left in its own row is no state of it: it stands for itself.
+    apart: set[str] = set()
+    beside: dict[str, str] = {}
+    for left, right in (shot.joins for shot in shots if shot.joins):
+        row = [first(known[left])]
+        while row[-1] in beside:
+            row.append(beside[row[-1]])
+        if first(known[right]) in row:
+            if not known[right].source:
+                continue  # A row that comes back to its own beginning ends there.
+            apart.add(right)
+        beside[first(known[right])] = row[0]
     pairs = [*((join["name"], join["in"]) for join in joins), *((shot.name, *shot.joins) for shot in shots if shot.joins)]
     used, rows = {first(known[name]) for pair in pairs for name in pair}, []
     # A place that was measured on a state is the place of the picture it is a state of; what was measured on that one itself comes last and wins.
     inner = {first(known[join["name"]]): join for join in sorted(joins, key=lambda join: first(known[join["name"]]) == join["name"])}
-    beside = {first(known[right]): first(known[left]) for shot in shots if shot.joins for left, right in [shot.joins]}
     for _ in beside:  # A row lies where any of it was measured, counted back to its left end, which places the others.
         for right, left in beside.items():
             if left not in inner and (join := inner.get(right)):

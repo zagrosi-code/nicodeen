@@ -15,12 +15,14 @@ from forge_test_helpers import ROOT
 WORKFLOW = ROOT / ".github/workflows/validate.yml"
 # Modules that only Linux can run; a step that only a Linux shard runs lists them.
 LINUX_ONLY: dict[str, str] = {}
-# Modules that cannot run on Windows; macOS and Linux run them in POSIX_STEP.
+# Modules that cannot run on Windows, or not in a job's time; macOS and Linux run them in POSIX_STEP.
 _SEALED_POSIX = ("Sealed acceptance tests: they run python3, split Codex hook commands as POSIX shells do and make "
                  "symbolic links, and a sealed test never gains a Windows skip.")
 POSIX_ONLY: dict[str, str] = {
     "tests/sealed_briefs/test_rule_briefs_helper_sealed.py": _SEALED_POSIX,
     "tests/sealed_briefs/test_rule_briefs_sealed.py": _SEALED_POSIX,
+    "tests/test_design_kit.py": "Scripts for a page: what they do is the browser's alone, on every system the same. Windows runners draw WebGL with the processor, "
+                                "eleven minutes of it, and starve whatever runs beside it.",
 }
 NATIVE = "tests/test_native_process.py"
 NATIVE_STEP = "Check native processes"
