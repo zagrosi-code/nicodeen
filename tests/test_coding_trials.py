@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import signal
 import sys
 import time
 import tracemalloc
@@ -563,10 +564,71 @@ def test_redirected_descendants_stop_before_execute_returns(tmp_path, leader_exi
     assert not marker.exists()
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process-group integration test")
+def test_a_finished_child_nobody_reaped_yet_does_not_fail_its_command(tmp_path):
+    """macOS refuses to signal a group whose last process has ended until that process is reaped."""
+    result = trials.execute([sys.executable, "-c", """import os, time
+group = os.getpid()
+ended, hold = os.pipe()
+if os.fork() == 0:  # A helper outside the group, slow to reap the child it puts there.
+    os.setpgid(0, 0)
+    null = os.open(os.devnull, os.O_RDWR)
+    for stream in (0, 1, 2):
+        os.dup2(null, stream)
+    if os.fork() == 0:
+        os.setpgid(0, group)
+        os.write(hold, b"1")
+        os._exit(0)
+    os.close(hold)
+    time.sleep(.5)
+    os._exit(0)
+os.close(hold)
+assert os.read(ended, 1) and not os.read(ended, 1)  # The child joined the group, then ended.
+"""], tmp_path)
+    assert result["returncode"] == 0, result
+    assert "termination_error" not in result
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX termination-error contract")
+@pytest.mark.parametrize("starved", [False, True])
+def test_a_group_that_empties_after_a_refusal_does_not_fail_its_command(tmp_path, monkeypatch, starved):
+    """As on macOS, on any POSIX system. The wait only asks, since a freed process number can be used again."""
+    process_tools = sys.modules[sys.modules[trials.execute.__module__]._execute.__module__]
+    signals, late, clock = [], [], process_tools.time.monotonic
+
+    def refused_until_reaped(_process_group, sig):
+        signals.append(sig)
+        raise (ProcessLookupError if signals.count(0) == 2 else PermissionError)("not a process nicodeen may signal")
+
+    monkeypatch.setattr(process_tools.os, "killpg", refused_until_reaped)
+    if starved:  # One short sleep outlasts the whole wait.
+        monkeypatch.setattr(process_tools.time, "sleep", lambda _: late.append(3) if signals else None)
+        monkeypatch.setattr(process_tools.time, "monotonic", lambda: clock() + sum(late))
+    result = trials.execute([sys.executable, "-c", "pass"], tmp_path)
+    assert result["returncode"] == 0 and "termination_error" not in result, result
+    assert signals == [signal.SIGKILL, 0, 0]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX termination-error contract")
+@pytest.mark.parametrize(("command", "timeout", "returncode"), [("pass", 30, 125), ("import time; time.sleep(30)", 1, 124)],
+                         ids=["ended", "still running"])
+def test_a_process_nicodeen_may_not_signal_is_still_reported(tmp_path, monkeypatch, command, timeout, returncode):
+    """Only a command that has ended waits for its group to empty."""
+    process_tools = sys.modules[sys.modules[trials.execute.__module__]._execute.__module__]
+    signals = []
+
+    def refused(_process_group, sig):
+        signals.append(sig)
+        raise PermissionError("not a process nicodeen may signal")
+
+    monkeypatch.setattr(process_tools.os, "killpg", refused)
+    result = trials.execute([sys.executable, "-c", command], tmp_path, timeout=timeout)
+    assert result["returncode"] == returncode and "may signal" in result["termination_error"], result
+    assert signals[0] == signal.SIGKILL and (0 in signals) is (returncode == 125)
+
+
 @pytest.mark.skipif(os.name != "posix", reason="POSIX termination-error contract")
 def test_failed_residual_group_termination_cannot_report_process_success(tmp_path, monkeypatch):
-    import signal
-
     wrapper = sys.modules[trials.execute.__module__]
     process_tools = sys.modules[wrapper._execute.__module__]
     signals = []
