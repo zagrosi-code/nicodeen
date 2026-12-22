@@ -1321,7 +1321,8 @@ def test_a_command_leads_here_however_it_spells_the_first_checkout(tmp_path, mon
         spelled |= {f"{first}/a:{tmp_path}/link/b": f"{here}/a:{here}/b", f"cd {tmp_path}/first\\ one && check": f"cd {shell} && check",
                     f"cd ~/a\\ link; A={tmp_path}/link/a:b check": f"cd {shell}; A={shell}/a:b check",
                     "cd $HOME/link && ${HOME}/link/check": f"cd {shell} && {shell}/check",
-                    'cd "$HOME/a link/bin" && check': f'cd "{here}/bin" && check'}
+                    'cd "$HOME/a link/bin" && check': f'cd "{here}/bin" && check', 'cd "${HOME}"/link/bin; ls': f"cd {shell}/bin; ls",
+                    "sh -c '~/link/run $HOME/link/a --in=~/link/b'": f"sh -c '{here}/run {here}/a --in={here}/b'"}
     # No system looks the last two up.
     others = [f"{first}-old", f"x{first}", "bin/check", "s/link/bin/", "http://link/bin", "pass; " * 99, "/" + "x" * 999]
     moved = runtime.mutable_inputs.Moved(first / "plan", first, here, here)
@@ -1549,6 +1550,21 @@ def test_what_took_the_name_of_a_target_that_moved_with_its_plan_is_not_it(tmp_p
     assert relocation(tmp_path / now / PLAN, first / PLAN, first, code)[3:] == (tmp_path / now, False)
     (tmp_path / now / "auth.py").unlink()
     assert not relocation(tmp_path / now / PLAN, first / PLAN, first, code).sure
+
+
+@pytest.mark.parametrize("now", ["a/apps/web-2", "b/apps/web-2"])
+def test_a_package_copied_with_its_plan_answers_for_itself(tmp_path, now):
+    """Though it lacks a file that the first one, whose plan is still there, has unchanged."""
+    first, copy = tmp_path / "a/apps/web", tmp_path / now
+    for folder in (first, tmp_path / "b/apps/web", copy):
+        (folder / PLAN).mkdir(parents=True)
+        for name in ("auth.py", "package.json"):
+            (folder / name).touch()
+    for checkout in ("a", "b"):
+        (tmp_path / checkout / ".git").mkdir()
+    (copy / "auth.py").unlink()
+    found = forge().mutable_inputs.relocation(copy / PLAN, first / PLAN, first, {"auth.py": "0", "package.json": "0"})
+    assert (found.target, found.sure) == (copy, False)
 
 
 def test_a_folder_left_where_a_worktree_was_is_no_checkout(tmp_path):

@@ -144,7 +144,7 @@ TEST_MANIFEST = {
     "test_prevention.py": "4165980132473ff46d4bbbe6b1acac2903dbf3b6b6f1abc2089773d419192eb7",
     "test_project_commands.py": "fbfa925575da643a5251efc71c646850c5eed7d17083a39b52f327c8ac05f5eb",
     "test_project_contracts.py": "4e3e147ff5ef51c0eec3fc3661d154f29bc264570d6ec3214f47ebd407dbec9c",
-    "test_project_ledger.py": "206a2d74cb08d6cb9450508fd428e88912783141a130fdf684ef0fea6e94e7b6",
+    "test_project_ledger.py": "e633234387418d37fc5fcd16351a3b1e0a46304e557a3b47ac086dedb54d93e6",
     "test_project_session_validation.py": "4b0df28adbb0817d732f2b5e250c26727a15785fd9f31c2a5a2498e9de8cf3ca",
     "test_proof_inputs.py": "609935d4489743ee64503ad41bf19705ebbeb335e1eb1b18cc403a3f20c6975a",
     "test_properties.py": "bec669226ce20a00775171c0ff91953651d34b30f6b3751d5040433959b03faf",

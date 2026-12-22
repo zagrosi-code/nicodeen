@@ -159,7 +159,9 @@ def relocation(here: Path, home: Path, target: Path, code: dict) -> Moved:
     held = (root, checkout) if root else (here, here)
     if now and (settled or holds(now) and not rival):
         return Moved(home, *held, now)
-    if kept and near and holds(beside):
+    # A plan that is still at its old place in this checkout too was copied, and its target with it.
+    copied = root is not None and os.path.isdir(checkout / home.relative_to(root))
+    if kept and near and holds(beside, any if copied else all):
         return Moved(home, shared, along, beside, False)
     if root or not ends:
         return Moved(home, *held, came, False)

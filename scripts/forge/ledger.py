@@ -628,9 +628,10 @@ def _eligible(project_dir: Path, split: str) -> Unit:
     return unit
 
 
-# A full path inside a word of a command: in quotes up to the next one, with its blanks, or such as after `--root=` or `cd `.
-_START = r"(?:~|\$HOME|\$\{HOME\})?/(?!/)"
-_PATH = rf"""(?<=['"]){_START}[^'"`:;\n]+(?=['"])|(?<![\w.~/-]){_START}(?:\\.|[^\s'"`\\:;,&|()<>])+"""
+# A full path inside a word of a command, such as after `--root=` or `cd `. In quotes it goes on over a blank, unless that
+# starts another path or an option.
+_START = r"""(?:~|\$HOME|\$\{HOME\}|"\$HOME"|"\$\{HOME\}")?/(?!/)"""
+_PATH = rf"""(?<=['"]){_START}(?:(?!\s+[-~/$])[^'"`:;\n])+(?=['"])|(?<![\w.~/-]){_START}(?:\\.|[^\s'"`\\:;,&|()<>])+"""
 
 
 def _leads(path: Path, folder: Path) -> bool:
@@ -655,7 +656,7 @@ def _led(argv: list[str], moved: mutable_inputs.Moved) -> list[str]:
         return moved.now / path.relative_to(root) if root else None
 
     def written(match: re.Match[str], script: bool) -> str:
-        path = re.sub(r"\\(.)", r"\1", re.sub(r"^\$\{?HOME\}?", "~", match[0]))
+        path = re.sub(r"\\(.)", r"\1", re.sub(r'^"?\$\{?HOME\}?"?', "~", match[0]))
         now = moved.now if match[1] else led(storage.expand_home(path))
         quoted = len(re.findall(r"(?<!\\)['\"]", match.string[:match.start()])) % 2
         return match[0] if now is None else _escaped(now) if script and not quoted else str(now)
