@@ -76,6 +76,24 @@ def red_problem(result: Any) -> str | None:
     return None
 
 
+def plan_folder(result: dict) -> str | None:
+    """The planning folder a receipt was captured in, the only one it counts in: a run copied from a teammate's shows
+    nothing about this checkout."""
+    snapshot = result.get("snapshot")
+    return snapshot.get("planning_dir") if isinstance(snapshot, dict) else None
+
+
+def _captured_here(planning_dir: Path, result: dict) -> bool:
+    return plan_folder(result) == str(storage.real_path(planning_dir))
+
+
+def _problem(planning_dir: Path, result: dict) -> str | None:
+    """Why a receipt is no red run of this plan, or None."""
+    if problem := red_problem(result):
+        return problem
+    return None if _captured_here(planning_dir, result) else "it was captured in another plan folder"
+
+
 def precedes(red_end: datetime, green_start: datetime, exact: bool) -> bool:
     """Whether a red run that ended at `red_end` came before its green. Captured runs keep microseconds, so they
     compare exactly; manual results and records keep whole seconds, so a manual green compares whole seconds, unless
@@ -84,10 +102,9 @@ def precedes(red_end: datetime, green_start: datetime, exact: bool) -> bool:
 
 
 def _load(planning_dir: Path, path: Path, *, archived: bool = False) -> dict | None:
-    """A receipt object, or None when missing or copied from another planning folder: a teammate's runs show nothing
-    about this checkout. One that cannot be read raises its error: it may be the red run that refuses a green. An
-    archived one is named for the hash of the bytes a rerun found, so one that still hashes to its name yet holds no
-    receipt was damaged before that rerun: no red run is lost, and no repair could restore it.
+    """A receipt object, or None when missing. One that cannot be read raises its error: it may be the red run that
+    refuses a green. An archived one is named for the hash of the bytes a rerun found, so one that still hashes to its
+    name yet holds no receipt was damaged before that rerun: no red run is lost, and no repair could restore it.
 
     Links anywhere below the planning folder raise ValueError, as the receipt writers refuse them."""
     if not _check_managed_path(planning_dir, path):
@@ -100,17 +117,7 @@ def _load(planning_dir: Path, path: Path, *, archived: bool = False) -> dict | N
         if archived and path.stem == hashlib.sha256(path.read_bytes()).hexdigest():
             return None
         raise
-    return data if _captured_here(planning_dir, data) else None
-
-
-def _captured_here(planning_dir: Path, receipt: dict) -> bool:
-    """Whether a receipt names this planning folder, however it spells it, or none."""
-    snapshot = receipt.get("snapshot")
-    named = snapshot.get("planning_dir") if isinstance(snapshot, dict) else None
-    try:
-        return not isinstance(named, str) or storage.same_file(named, planning_dir)
-    except (OSError, ValueError):  # A path this user cannot look up, or no path at all.
-        return False
+    return data
 
 
 def _receipts(planning_dir: Path, section: str) -> list[dict]:
@@ -129,7 +136,7 @@ def current_red(planning_dir: Path, section: str) -> list[str] | None:
         data = _load(planning_dir, receipt_path(planning_dir, section))
     except (OSError, ValueError):  # Recording refuses it; guidance falls back to placeholders.
         return None
-    if data is None or red_problem(data) is not None:
+    if data is None or _problem(planning_dir, data) is not None:
         return None
     return _rerun(data)
 
@@ -195,7 +202,7 @@ def _pairing(planning_dir: Path, section: str, green: dict, record: dict) -> tup
     captured = green.get("source") == "captured"
     start = _green_start(green, record)
     receipts = [data for data in _receipts(planning_dir, section) if start is None or _ends_by(data, start, captured)]
-    reds = [data for data in receipts if red_problem(data) is None]
+    reds = [data for data in receipts if _problem(planning_dir, data) is None]
     return receipts, reds, [red for red in reds if not captured or red["command"] == green["command"]]
 
 
@@ -249,16 +256,17 @@ def _missing(planning_dir: Path, target_dir: Path, section: str, record: dict, r
     if reds:
         latest = _verify_command(planning_dir, target_dir, section, reds[-1])
         return f"The green must rerun a red check after the change: {latest}, then record with that receipt; or pass {WAIVER_HELP}."
-    failed = [problem for data in receipts if data.get("outcome") == "failed" and (problem := red_problem(data))]
+    failed = [problem for data in receipts if data.get("outcome") == "failed" and (problem := _problem(planning_dir, data))]
     note = f" The latest failing run does not count: {failed[-1]}." if failed else ""
     check = _verify_command(planning_dir, target_dir, section, {"command": ["<check>"]})
+    source = [path for path in record["files_changed"] if path not in record["test_files"]] or ["<source file>"]
     aside = shlex.join(["git", "-C", str(target_dir), "--literal-pathspecs", "checkout", "--no-overlay", "<commit>", "--",
-                        *(record["files_changed"] or ["<source file>"])])
-    return (f"No red run captured in this checkout precedes this green.{note} Set the change aside but keep its tests, "
-            f"capture the check failing ({check}), restore the change, rerun the same argv, then record. If the change "
-            f"is already committed, as a teammate's merged section is, set its source aside with {aside}, naming the "
-            "commit before the change, and restore it with HEAD as the commit; both overwrite uncommitted edits to "
-            f"those files. Or pass {WAIVER_HELP}.")
+                        *source])
+    return (f"No captured red run precedes this green.{note} Set the change aside but keep its tests, capture the check "
+            f"failing ({check}), restore the change, rerun the same argv, then record. If the change is already "
+            f"committed, as a teammate's merged section is, set its source aside with {aside}, where the commit is the "
+            "one before the change. That overwrites uncommitted edits to those files. Before you commit anything, "
+            f"restore them with HEAD as the commit. Or pass {WAIVER_HELP}.")
 
 
 def _waiver(planning_dir: Path, record: dict, waiver: list[str], receipts: list[dict]) -> dict:
@@ -273,8 +281,9 @@ def _waiver(planning_dir: Path, record: dict, waiver: list[str], receipts: list[
         if (planning_dir / differential.PROBES).exists():
             differential.load_probes(planning_dir)  # Invalid probes are refused with their own reason.
             field["coverage"] = "differential"
-        elif green.get("source") == "captured" and any(_passes(data) and data["command"] == green["command"]
-                                                       and _digest(data) != _digest(green) for data in receipts):
+        elif green.get("source") == "captured" and any(
+                _passes(data) and _captured_here(planning_dir, data) and data["command"] == green["command"]
+                and _digest(data) != _digest(green) for data in receipts):
             field["coverage"] = "baseline"
         else:
             raise _refused("a refactor waiver needs coverage; capture the green check passing before the change (a "

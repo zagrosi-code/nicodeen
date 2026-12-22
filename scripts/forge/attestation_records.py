@@ -14,7 +14,7 @@ from . import (artifacts, compatibility, json_schema, markdown, models, mutable_
                state, state_first)
 from . import storage
 from .actions import NOT_REVIEWED, WHOLE_CHANGE_RULINGS
-from .red_runs import precedes, red_problem
+from .red_runs import plan_folder, precedes, red_problem
 
 BUILDER_ID = "https://github.com/zagrosi-code/zagrosi-forge"
 # v2 adds the red-run gate; statements built before it are v1 and stay verifiable by the rules they were built by.
@@ -201,18 +201,21 @@ def red_time(run: dict) -> str:
     return run["finished_at"] if run["kind"] == "captured" else run["recorded_at"]
 
 
-def _failures(records: Records, planning: Path, section: str, events: list) -> list[dict]:
-    """Red runs for `section`, archived or still in place, and its declared `red` events, oldest first."""
+def _failures(records: Records, planning: Path, section: str, events: list, folder: str | None) -> list[dict]:
+    """Red runs for `section`, archived or still in place, and its declared `red` events, oldest first. `folder` is the
+    plan folder its green was captured in, if it names one: verifiers read the plan at a path of their own."""
     from .verification import receipt_path
 
+    folders = (folder, str(planning.resolve()))  # The second counts once the plan has moved.
     history = planning / "implementation" / "verification" / "history" / section
     failures = []
     for path in filter(os.path.lexists, [*storage.entries(history, "*.json"), receipt_path(planning, section)]):
         data = records.read(path)
         try:
             result = records.load(path, data)
-            # A pass, a run with no verdict (exit 125, 126, 127 or 130) or one whose inputs changed proves nothing.
-            if red_problem(result) is not None:
+            # A pass, a run with no verdict (exit 125, 126, 127 or 130), one whose inputs changed or one copied from
+            # another plan folder proves nothing.
+            if red_problem(result) is not None or folder is not None and plan_folder(result) not in folders:
                 continue
             run = _run(result, str(path))
         except EvidenceError:
@@ -318,13 +321,14 @@ def collect(planning: Path, target: Path, *, external: bool = False) -> dict:
         if name in pending or not isinstance(record, dict):
             continue
         covered = markdown.requirement_ids(markdown.visible_markdown(texts[(planning / "sections" / f"{name}.md").resolve()]))
-        green = _run(record.get("verification_result"), f"{name} verification")
+        result = record.get("verification_result")
+        green = _run(result, f"{name} verification")
         start = run_start(green) or record.get("completed_at")
         green_start = moment(start) if start is not None else None
         # Red runs precede the green run; late red runs, such as Finish fixes, precede integration.
         red, late_red = [], []
         if green_start is not None:
-            for run in _failures(records, planning, name, events):
+            for run in _failures(records, planning, name, events, plan_folder(result)):
                 if precedes(time := moment(red_time(run)), green_start, green["kind"] == "captured"):
                     red.append(run)
                 elif integration_start is not None and time <= integration_start:

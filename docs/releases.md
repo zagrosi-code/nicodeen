@@ -3,7 +3,7 @@
 ## 0.9.17 — record a section a teammate built
 
 - Your clone records every section yours depends on, and each record needs a run of its check that failed first. A teammate's merged code already passes, and no page or message said what to do. [Record a teammate's section](collaboration.md#record-a-teammates-section) now does: put its source, but not its tests, back to the commit before the change, capture the check failing, then bring the source back. The `missing-red-run` refusal gives the Git command.
-- A receipt copied from another plan folder, such as a teammate's, no longer passes for a failing run or a refactor's baseline of your own. Before, recording took it. If you move a plan folder before you record a section, capture that run again.
+- A run counts only in the plan folder that captured it. Before, a receipt copied from a teammate's passed for your own failing run or refactor's baseline, and attestations, certificates and review packets counted it. If you move a plan folder before you record a section, capture that run again.
 
 ## 0.9.16 — shorter guides, with one home for each topic
 

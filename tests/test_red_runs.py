@@ -2,7 +2,6 @@
 
 import json
 import shlex
-import shutil
 import sys
 from datetime import datetime, timedelta
 
@@ -99,25 +98,35 @@ def test_green_without_a_red_is_refused_with_the_way_to_pass(ws, capsys):
     assert SECTION not in completed(ws)
 
 
-@pytest.mark.parametrize("theirs, waiver, code", [
-    (1, [], "missing-red-run"), (0, ["--red-waiver", "refactor", "Same labels, new parser"], "invalid-red-waiver"),
+@pytest.mark.parametrize("theirs, waiver, code, reason", [
+    (1, [], "missing-red-run", "does not count: it was captured in another plan folder"),
+    (0, ["--red-waiver", "refactor", "Same labels, new parser"], "invalid-red-waiver", "needs coverage"),
 ], ids=["failing run", "passing baseline"])
-def test_a_receipt_copied_from_another_checkout_proves_nothing(ws, capsys, tmp_path, theirs, waiver, code):
-    """A teammate's runs name their own plan folder, whether or not this machine holds it."""
+@pytest.mark.parametrize("named", [True, False], ids=["their folder", "no folder"])
+def test_a_receipt_copied_from_another_checkout_proves_nothing(ws, capsys, tmp_path, theirs, waiver, code, reason, named):
+    """A run counts only in the plan folder that captured it."""
     peer = (ws[0], passing_plan(tmp_path / "peer"), ws[2])
     verdict(ws, theirs)
     (ws[2] / "notes.txt").write_text("before the change\n")
     assert verify(peer, capsys)[1]["outcome"] == ("failed" if theirs else "passed")
+    receipt = json.loads(current_receipt(peer).read_text())
+    if not named:
+        del receipt["snapshot"]["planning_dir"]
     copied = ws[1] / "implementation/verification/history" / SECTION / "copied.json"
     copied.parent.mkdir(parents=True)
-    copied.write_bytes(current_receipt(peer).read_bytes())
+    copied.write_text(json.dumps(receipt))
     verdict(ws, 0)
     (ws[2] / "notes.txt").write_text("after it\n")
     assert verify(ws, capsys)[0] == 0
-    for _ in range(2):
-        status, result = record(ws, capsys, *waiver)
-        assert status == 1 and result["error_code"] == code, result
-        shutil.rmtree(peer[1], ignore_errors=True)
+    status, result = record(ws, capsys, *waiver)
+    assert status == 1 and result["error_code"] == code and reason in result["error"], result
+
+
+def test_the_refusal_sets_source_aside_but_never_a_test(ws, capsys):
+    verdict(ws, 0)
+    assert verify(ws, capsys)[0] == 0
+    error = record(ws, capsys, "--file", "src/a b.py", "--file", "tests/test_a.py", "--test-file", "tests/test_a.py")[1]["error"]
+    assert f"git -C {shlex.quote(str(ws[2]))} --literal-pathspecs checkout --no-overlay '<commit>' -- 'src/a b.py'," in error
 
 
 def test_a_copied_failing_run_leaves_the_entry_asking_for_one(ws, capsys, tmp_path):

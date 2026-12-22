@@ -103,6 +103,17 @@ def test_collect_ignores_failures_that_are_no_red_run(runtime, tmp_path, argv, e
     assert runtime.attestation_records.collect(repo / PLAN, repo)["sections"][SECTION]["red"] == []
 
 
+def test_collect_leaves_out_a_failing_run_copied_from_another_plan_folder(runtime, finished, copy):
+    """It shows nothing about this checkout, so no statement or packet counts it, wherever they are read."""
+    collect = runtime.attestation_records.collect
+    history = copy / PLAN / "implementation/verification/history" / SECTION
+    [red] = history.glob("*.json")
+    receipt = json.loads(red.read_text())
+    receipt["snapshot"]["planning_dir"] += "-of-a-teammate"
+    (history / "copied.json").write_text(json.dumps({**receipt, "exit_code": 2}))
+    assert collect(copy / PLAN, copy) == collect(finished / PLAN, finished)
+
+
 def test_collect_refuses_a_failed_capture_after_integration(runtime, copy):
     check(runtime, copy, 1, "--section", SECTION)  # Such as a flaky rerun once the integration run passed.
     with pytest.raises(runtime.attestation_records.EvidenceError) as raised:

@@ -45,11 +45,11 @@ full-suite red: after a targeted red, rerun the targeted check last and record t
 Recording pairs the green with the latest earlier red of that argv on another source tree, saved as `red_run`. A
 manual green pairs with the latest captured red of any argv, so it then needs no waiver.
 
-- `missing-red-run`: this plan folder holds none; runs copied from another don't count. For code that arrived
-  finished, set its source aside first, as for
-  [a teammate's section](../../../docs/collaboration.md#record-a-teammates-section).
+- `missing-red-run`: this plan folder captured none; runs copied from another don't count. Code that arrived
+  finished, such as [a teammate's section](../../../docs/collaboration.md#record-a-teammates-section), needs its
+  source set aside first. The import error of a file the section adds counts.
 - `unchanged-since-red`: the check also failed on the green's own tree, so it is flaky or reads something
-  outside the tree. Only a changed tree lifts it.
+  outside the tree, such as a dependency installed since. Only a changed tree lifts it.
 - `invalid-red-evidence`: a saved red run or waiver contradicts its green.
 
 When no captured check can fail first, record a waiver instead:

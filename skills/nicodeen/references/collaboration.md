@@ -42,8 +42,8 @@ Setup, section entry, verification and recording check the binding: follow the r
 run `team_resume` on a handed-off task only when the user wants it back. A saved record stays saved when the
 next entry is blocked. Change a contract only in its committed folder, never in the private copy, then commit,
 prepare and bind again. A teammate's finished section or receipts never unlock yours: integrate its code, then,
-before `implement-setup`, [record it here](../../../docs/collaboration.md#record-a-teammates-section) from a
-failing run of your own.
+before `implement-setup` runs on it, follow
+[these steps](../../../docs/collaboration.md#record-a-teammates-section) to record it from a failing run of your own.
 Detached runs run these checks around edits, recording and delivery.
 
 Upgrade a v1 board only with `--upgrade-protocol --expect …` on a revision you just read, once every client is
