@@ -718,6 +718,10 @@ def test_each_error_of_a_page_is_told_and_what_a_state_provokes_is_not(browser, 
     said = tmp_path / "said.html"  # In its own words, and from another address that has to be asked first whether it may be asked.
     said.write_text(path.read_text(encoding="utf-8").replace("{credentials: 'include'}", "{headers: {Authorization: 'x'}}").replace("Promise.reject(got.status)", "Promise.reject(new Error('Could not load'))"), encoding="utf-8")
     assert study({"network": {"*/api/orders?page[size]=20": 500}}, said.as_uri()) == own
+    said.write_text(said.read_text(encoding="utf-8").replace("console.error('orders', error)", "console.error(error)"), encoding="utf-8")
+    assert study({"network": {"*/api/orders?page[size]=20": 500}}, said.as_uri()) == own  # An app may log the error it caught,
+    said.write_text(said.read_text(encoding="utf-8").replace("Promise.reject(new Error('Could not load'))", "got.json().then(all => all.items.map(String))"), encoding="utf-8")
+    assert study({"network": {"*/api/orders?page[size]=20": 500}}, said.as_uri())[0].startswith("Console: TypeError")  # but not trip over the answer.
     assert study({"network": {"*/api/orders?page[size]=20": 500}}) == own
     mixed = tmp_path / "mixed.html"
     mixed.write_text(path.read_text(encoding="utf-8").replace("<script>fetch(", "<script>console.error('chart clipped beyond 500 px'); fetch("), encoding="utf-8")

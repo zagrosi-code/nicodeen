@@ -48,6 +48,7 @@ FLAGS = ("--headless=new", "--remote-debugging-port=0", "--no-first-run", "--no-
 START_SECONDS = 30.0
 CALL_SECONDS = 60.0
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # On Windows, closing the terminal would take the watcher along with it.
+BLUNDERS = {"TypeError", "ReferenceError", "SyntaxError", "RangeError", "URIError", "EvalError"}  # Nobody throws these to say that a server failed.
 QUIET_SECONDS = 0.25  # No request for this long counts as a page that has finished loading.
 # Waits for this program to end, however it ends, then stops the browser it left behind.
 WATCH = """import os, shutil, signal, subprocess, sys, time
@@ -530,10 +531,12 @@ class Page:
         for item in self.events("Runtime.consoleAPICalled"):
             if item["type"] != "error":
                 continue
-            # A later console error can still be unrelated. Match the status or a labelled error for a failed resource.
+            # A later console error can still be unrelated. Match the status, an error that was thrown on purpose, or a labelled one for a failed resource.
             if item["timestamp"] >= self.browser._since.get(self.session, float("inf")):
                 args = item["args"]
                 if any(arg["type"] == "number" and arg.get("value") in refused.values() for arg in args):
+                    continue
+                if any(arg.get("subtype") == "error" and arg.get("className") not in BLUNDERS for arg in args):
                     continue
                 if any(arg.get("subtype") == "error" for arg in args) and any(
                         arg["type"] == "string" and arg.get("value") in resources for arg in args):
