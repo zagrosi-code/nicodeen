@@ -622,9 +622,13 @@ def test_random_merges(parted, tool, monkeypatch):
         start = [function(f"start_{number}_@") for number in range(12)]
         files[f"m{seed}.py"] = ["".join(start), side(start, (1, 2, 8), "ours"), side(start, (5, 11), "theirs")]
     root = parted(*({name: texts[which] for name, texts in files.items()} for which in (1, 2, 0)))
+    ran, run = [], tool.Git.run
+    monkeypatch.setattr(tool.Git, "run", lambda *args, **rest: ran.append(args) or run(*args, **rest))
+    tool.check(root, "main")
     merge(root, how=("merge", "--no-commit", "main"))
     report = tool.check(root)
     assert not report["findings"] and report["kept"] == report["wrote"] > 200
+    assert len(ran) < 2 * len(files)  # Never a process of its own for each file.
     taken = {}
     for name in files:
         text = (root / name).read_text(encoding="utf-8").splitlines(True)

@@ -284,7 +284,7 @@ class Look:
                  files: dict[str, list[str]]):
         self.git, self.tree, self.result, self.files, self.mine = git, tree, result, files, changes[side]
         self.start, self.commit = case.start, case.sides[side][1]
-        self.together = functools.lru_cache(lambda path: Code(path, git.lines(path, tree)))  # A file as both sides leave it.
+        self.stands = functools.lru_cache(lambda path: self.using.get(path) or Code(path, git.lines(path, tree)))  # A file in the result.
         # The other side's lines as they stand now, and not what somebody has put right.
         self.brought = changes[1 - side] if result is None else result
         own = set() if result is None else {text for change in self.mine.values() for hunk in change.hunks for _, text in hunk.added}
@@ -310,14 +310,16 @@ class Look:
 
     def names(self) -> Iterator[Lead]:
         """The imports, functions, variables and parameters that this side took out of a file while the other side's new lines there use them."""
-        found = []
-        for start, change in self.brought.items():
-            if change.path in self.using and (mine := self.mine.get(start)):
-                ends = [((start, number, text), Code(start, [text]).bound & self.uses.keys()) for hunk in mine.hunks for number, text in hunk.removed]
-                now = self.together(mine.path if self.result is None and mine.status == "R" else change.path)
-                for name in sorted({name for _, bound in ends for name in bound} - now.bound):
-                    if used := [use for use in self.uses[name] if use[0] == change.path and self.using[change.path].refers(use[1], name, alone=True)]:
-                        found.append(Lead("gone", name, next(at for at, bound in ends if name in bound), used))
+        found, written = [], {path for path, *_ in self.written}
+        both = {start: (change.path, mine) for start, change in self.brought.items() if change.path in written and (mine := self.mine.get(start))}
+        ends = {start: mine.path if self.result is None and mine.status == "R" else path for start, (path, mine) in both.items()}
+        together = self.codes(self.tree, ends.values())  # One process for all: a branch may bring thousands of files.
+        for start, (path, mine) in both.items():
+            took = [((start, number, text), Code(start, [text]).bound & self.uses.keys()) for hunk in mine.hunks for number, text in hunk.removed]
+            now = together.get(ends[start]) or Code(path, [])
+            for name in sorted({name for _, bound in took for name in bound} - now.bound):
+                if used := [use for use in self.uses[name] if use[0] == path and self.using[path].refers(use[1], name, alone=True)]:
+                    found.append(Lead("gone", name, next(at for at, bound in took if name in bound), used))
         elsewhere = self.defining({lead.name for lead in found})
         yield from (lead for lead in found if self.using[lead.used[0][0]].family in IMPORTING or not elsewhere[lead.name])
 
@@ -328,7 +330,7 @@ class Look:
         suspects = []
         for start, was in old.items():
             still = new.get(mine[start].path) or Code(mine[start].path, [])
-            suspects += [(name, was, still if self.result is None else self.together(still.path)) for name in sorted(was.defines.keys() & self.uses.keys())
+            suspects += [(name, was, still if self.result is None else self.stands(still.path)) for name in sorted(was.defines.keys() & self.uses.keys())
                          if len(name) > 2 and not (was.suffix == ".rb" and name in RUBYS)
                          and (name not in still.defines or was.takes(name)[1] != still.takes(name)[1])]
         elsewhere = self.defining({name for name, *_ in suspects})
