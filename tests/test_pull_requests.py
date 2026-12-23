@@ -256,6 +256,20 @@ def test_nothing_secret_and_nothing_a_terminal_acts_on_is_printed(repo):
         assert not [word for word in (key, "\x1b", "\\u001b", "\x07", "\\u0007") if word in text]
 
 
+def test_a_secret_in_any_commit_is_named_and_never_shown(repo):
+    word, key = "h7Gk" + "29ds", "sk_" + "live_" + "A1b2C3d4E5f6G7h8I9j0"
+    commit(repo, {"src/old.py": f'URL = "postgres://a:{word}@db.shop.io/x"\n'})
+    branch(repo, {**CHANGE, "src/pay.py": f'KEY = "{key}"\n', "tests/test_db.py": f'\nURL = "postgres://a:{word}@db.shop.io/x"\nNEXT = "postgres://b:{word}@db.shop.io/x"\n'})
+    added = git(repo, "rev-parse", "--short", "HEAD").strip()
+    commit(repo, {"src/pay.py": "KEY = os.environ['KEY']\n", ".env": f"PASSWORD_SALT={word * 2}\n", ".env.example": "API_KEY=your-key-here\n"})
+    report = ready(repo)
+    assert [(problem["where"], problem["text"]) for problem in report["problems"] if problem["kind"] == "secret"] == [
+        (".env:1", "It holds the secrets of a settings file."),
+        ("src/pay.py", f"Commit {added} holds a key that starts with sk_live_, which the history keeps although it is gone from the file."),
+        ("tests/test_db.py:2", "It holds a password inside an address in a test, and 1 more.")]
+    assert not [secret for secret in (word, key) if secret in json.dumps(report) or secret in ready(repo, "--pretty")]
+
+
 def test_a_round_of_fixes_weakens_no_test_that_reviewers_saw(repo):
     test = "def test_new():\n    assert load\n    assert 1\n    assert 2\n    assert 3\n"
     branch(repo, {**CHANGE, "tests/test_new.py": test, "src/old_name.py": "".join(f"value_{number} = {number}\n" for number in range(9))})

@@ -33,7 +33,8 @@ pre-approvals match. Under `run_workflow.py`, use its supplied Python.
 
 ## Get it ready
 
-1. **Check the branch.** Every problem and leftover it lists is a lead: fix it, or say why it stays.
+1. **Check the branch.** Every problem and leftover it lists is a lead: fix it, or say why it stays. On `[secret]`,
+   push nothing yet: have the user replace a real one, and build a made-up one from parts in the code.
 
    ```bash
    python3 "{plugin_root}/scripts/zagrosi_skills.py" --pretty pr ready --target-dir "{target_dir}"

@@ -7,13 +7,15 @@ import re
 
 import pytest
 
-from forge_test_helpers import SCRIPT, run_raw
+from forge_test_helpers import ROOT, SCRIPT, run_raw
 from runtime_support import load_runtime
 from test_undo import git, write
 
 SUPABASE = {"supabase/config.toml": "project_id = 'x'\n"}
 # Joined here, so that no scanner takes this file for a leak.
 STRIPE = "sk" + "_live_" + "A1b2C3d4E5f6G7h8I9j0"
+WORD = "h7Gk29ds"
+ODD = "h7$Gk29ds"
 KEY_BODY = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKjMzEfYyjiWA4R4bM2bS1GB4t7NXp98C3SC6dVMvDu"
 
 
@@ -347,7 +349,7 @@ HEX = hashlib.sha256(b"nicodeen").hexdigest()
 @pytest.mark.parametrize("name,text,kind", [
     ("src/pay.ts", f'const key = "{STRIPE}";\n', "a key that starts with sk_l"), ("src/pay.ts", f'const key = "{STRIPE.replace("live", "test")}";\n', "a test key"),
     ("tests/pay.test.ts", f'const key = "{STRIPE}";\n', "in a test"), ("lib/db.ts", f'createClient(url, "{SERVICE}");\n', "skips every row rule"),
-    ("config.py", 'URL = "postgres://admin:h7Gk29ds@db.shop.io/main"\n', "a password inside an address"), ("key.pem", f"{PRIVATE}\n{KEY_BODY}\n", "a private key"),
+    ("config.py", f'URL = "postgres://admin:{WORD}@db.shop.io/main"\n', "a password inside an address"), ("key.pem", f"{PRIVATE}\n{KEY_BODY}\n", "a private key"),
     ("maps.ts", f'const key = "AIza{KEY_BODY[20:55]}";\n', "a Google key")])
 def test_secrets_are_named_and_never_shown(scan, name, text, kind):
     report = scan({name: text})
@@ -367,7 +369,7 @@ def test_a_key_is_judged_by_itself_and_only_its_makers_mark_is_shown(scan, start
     assert rest[:6] not in json.dumps(report)
 
 
-@pytest.mark.parametrize("line", ['const db = { host: "db.shop.io", password: "h7Gk29ds!x" };', 'DB_PASSWORD = "h7Gk29ds!x"', 'url = "postgres://shop:h7$Gk29ds@db.shop.io:5432/main"', 'url = "mongodb+srv://shop:h7Gk29ds@shop.x1y2.mongodb.net/main?retryWrites=true"'])
+@pytest.mark.parametrize("line", ['const db = { host: "db.shop.io", password: "h7Gk29ds!x" };', 'DB_PASSWORD = "h7Gk29ds!x"', f'url = "postgres://shop:{ODD}@db.shop.io:5432/main"', f'url = "mongodb+srv://shop:{WORD}@shop.x1y2.mongodb.net/main?retryWrites=true"', f'url = "mongodb+srv://a:{WORD[0]}@shop.mongodb.net/x"'])
 def test_a_password_in_the_code_is_a_secret(scan, line):
     [found] = scan({"src/db.py": line + "\n"})["findings"]
     assert found["kind"] == "secret" and "a password" in found["text"] and "Gk29ds" not in json.dumps(found)
@@ -388,9 +390,17 @@ def test_a_settings_file_leaks_when_git_takes_it(scan, ignored, commands, said):
     assert "q8Zt1vN4xRk7" not in json.dumps(report)
 
 
-@pytest.mark.parametrize("line", ["API_SECRET=q8Zt1vN4xRk7", "DATABASE_URL=postgres://shop:h7$Gk29ds@db.shop.io/main", "export STRIPE_KEY='q8Zt1vN4xRk7'", "SMTP_PASSWORD=h7Gk29ds"])
+@pytest.mark.parametrize("line", ["API_SECRET=q8Zt1vN4xRk7", f"DATABASE_URL=postgres://shop:{ODD}@db.shop.io/main", "export STRIPE_KEY='q8Zt1vN4xRk7'", "SMTP_PASSWORD=h7Gk29ds"])
 def test_one_real_value_makes_a_settings_file_secret(scan, line):
     assert len(scan({".env": f"# your settings, for example\nNEXT_PUBLIC_KEY=pk_{MIXED[:20]}\n{line}\n"})["findings"]) == 1
+
+
+def test_the_files_here_hold_nothing_that_github_warns_the_owner_about(forge):
+    """It goes by form alone, so a test joins its made-up keys from parts."""
+    names = json.loads((ROOT / ".codex-plugin/package-files.json").read_text(encoding="utf-8"))
+    names += [path.relative_to(ROOT).as_posix() for path in (ROOT / "docs7").glob("*.mdx")]
+    texts = {name: (ROOT / name).read_bytes().decode("utf-8", "replace") for name in names}
+    assert [(name, line, what) for name, text in texts.items() for line, what, _ in forge.security_scan.secrets_in(name, text, code=True)] == []
 
 
 @pytest.mark.parametrize("name,text", [
@@ -452,9 +462,9 @@ def test_ordinary_lines_are_not(scan, name, text):
 
 
 def test_what_starting_the_project_would_touch_is_named_without_its_value(scan):
-    report = scan({".gitignore": ".env*\n", "package.json": "{}", ".env.local": f"DATABASE_URL=postgres://a:h7Gk29ds@db.shop.io/main\nSTRIPE_KEY={STRIPE}\nRESEND_API_KEY=re_8dh3kd93kdl2\n"
+    report = scan({".gitignore": ".env*\n", "package.json": "{}", ".env.local": f"DATABASE_URL=postgres://a:{WORD}@db.shop.io/main\nSTRIPE_KEY={STRIPE}\nRESEND_API_KEY=re_8dh3kd93kdl2\n"
                    "REDIS_URL=redis://localhost:6379\nNEXT_PUBLIC_SUPABASE_URL=https://abcd.supabase.co\nPORT=3000\n",
-                   ".env.production": "DATABASE_URL=postgres://a:h7Gk29ds@db.shop.io/main\n", ".env.example": "DATABASE_URL=postgres://a:b@db.shop.io/main\n"})
+                   ".env.production": f"DATABASE_URL=postgres://a:{WORD}@db.shop.io/main\n", ".env.example": "DATABASE_URL=postgres://a:b@db.shop.io/main\n"})
     assert [(row["file"], row["name"], row["text"]) for row in report["starting_it_touches"]] == [
         (".env.local", "DATABASE_URL", "a database that is not on this computer, the one production uses"), (".env.local", "STRIPE_KEY", "live payments"),
         (".env.local", "RESEND_API_KEY", "a service that sends real messages"), (".env.local", "NEXT_PUBLIC_SUPABASE_URL", "a hosted Supabase project"),
@@ -463,7 +473,7 @@ def test_what_starting_the_project_would_touch_is_named_without_its_value(scan):
 
 
 @pytest.mark.parametrize("line,named", [
-    ("PGHOST=db.shop.io", "a database"), ("DB_HOST='db.shop.io'", "a database"), ("REDIS_URL=rediss://:h7Gk29ds@cache.shop.io:6379", "a database"), ("DATABASE_URL=postgres://a:h7$Gk/29ds@db.shop.io/main", "a database"),
+    ("PGHOST=db.shop.io", "a database"), ("DB_HOST='db.shop.io'", "a database"), (f"REDIS_URL=rediss://:{WORD}@cache.shop.io:6379", "a database"), (f"DATABASE_URL=postgres://a:{ODD[:5]}/29ds@db.shop.io/main", "a database"),
     ("export DATABASE_URL=mysql://a:b@10.20.30.40/main", "a database"), ("SMTP_HOST=smtp.shop.io", "a service that sends real messages"), ("PGHOST=localhost", None), ("SMTP_HOST=sandbox.smtp.mailtrap.io", None),
     ("DATABASE_URL=postgres://a:b@127.0.0.1/main", None), ("DATABASE_URL=file:./dev.db", None), ("API_URL=https://api.shop.io", None)])
 def test_a_server_somewhere_else_is_named_by_host_or_address(scan, line, named):

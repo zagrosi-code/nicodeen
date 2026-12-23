@@ -3792,7 +3792,7 @@ REMOTE = "postgres://app:pw@db.shop.io:5432/main"
 @pytest.mark.parametrize("command, host", [
     (f'psql {REMOTE} -c "DROP TABLE users"', "db.shop.io"), ('psql -h db.shop.io -c "truncate orders"', "db.shop.io"), ('psql "host=db.shop.io dbname=x" -c "drop schema public cascade"', "db.shop.io"),
     ('PGHOST=db.shop.io psql -c "DELETE FROM users;"', "db.shop.io"), (f"psql {REMOTE} <<'SQL'\ndrop database main;\nSQL", "db.shop.io"), (f'echo "drop table users" | psql {REMOTE}', "db.shop.io"),
-    ('mysql -hdb.shop.io -e "drop table users"', "db.shop.io"), ('mongosh "mongodb+srv://a:b@shop.mongodb.net/x" --eval "db.dropDatabase()"', "shop.mongodb.net"),
+    ('mysql -hdb.shop.io -e "drop table users"', "db.shop.io"), ('mongosh "mongodb+srv://a@shop.mongodb.net/x" --eval "db.dropDatabase()"', "shop.mongodb.net"),
     ("redis-cli -h cache.shop.io flushall", "cache.shop.io"), ("dropdb -h db.shop.io main", "db.shop.io"), ('psql "$UNKNOWN_URL" -c "drop table users"', "psql"),
     ('kubectl exec pod -- psql -c "drop table users"', "kubectl"), ("ssh prod 'psql -c \"drop table users\"'", "ssh"), ('wrangler d1 execute shop --remote --command "drop table users"', "wrangler"),
     (f"DATABASE_URL={REMOTE} npx prisma migrate reset --force", "db.shop.io"), ("supabase db reset --db-url " + REMOTE, "db.shop.io"),

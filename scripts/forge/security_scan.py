@@ -71,8 +71,7 @@ DEVELOPMENT = re.compile(r"(?:^|[/_.-])(?:dev|local|test|testing|development|exa
 FIREBASE_APP = re.compile(r"\b(?:authDomain|firebaseapp|firebaseConfig|messagingSenderId)\b")
 KEY_HEAD = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
 # Keys that begin the way their makers write them, and the part of each that is the same for everyone.
-TOKEN = re.compile(rf"{_verification.TOKEN.pattern}|(?<![\w.-])(?:SG\.[\w-]{{16,}}\.[\w-]{{16,}}|GOCSPX-[\w-]{{20,}}|re_[A-Za-z0-9]{{8}}_[A-Za-z0-9]{{20,}}|gsk_[A-Za-z0-9]{{40,}}|xai-[A-Za-z0-9]{{40,}}"
-                   r"|r8_[A-Za-z0-9]{30,}|shp(?:at|ss|ca|pa)_[A-Fa-f0-9]{32}|sbp_[a-f0-9]{40}|dop_v1_[a-f0-9]{64}|SK[a-f0-9]{32}|key-[a-f0-9]{32})", re.ASCII)
+TOKEN = re.compile(rf"{_verification.TOKEN.pattern}|(?<![\w.-])(?:xai-[A-Za-z0-9]{{40,}}|SK[a-f0-9]{{32}}|key-[a-f0-9]{{32}})", re.ASCII)
 TOKEN_START = re.compile(r"[A-Za-z]+_(?:live|test|secret|pat|v1)_|sk-(?:proj|svcacct|admin|ant)-|A[KS]IA|LS0t|SK|[A-Za-z\d]+[-_.]")
 MADE_UP = re.compile(r"x{4}|example|placeholder|your[-_ ]|change|replace|insert|<|\$\{|\.\.\.|dummy|fake|sample|1234567", re.IGNORECASE)
 # An address, with the password in it. A `$` belongs to the password unless a variable is all there is, and a `/` unless a port stands before it.
@@ -83,6 +82,7 @@ WORDS = re.compile(r"[/$.]|[a-z]+(?:[-_.:/][a-z\d]+)+$|.*(?:://|p[a@]ss|test|dem
 ENV_FILE = re.compile(r"(?:^|/)\.env(?:\.(?!example|sample|template|dist|test|ci|defaults|schema|vault)[\w.-]+)?$", re.IGNORECASE)
 SECRET_SETTING = re.compile(r"KEY|SECRET|TOKEN|PASS", re.IGNORECASE)
 PASSWORD_SETTING = re.compile(r"(?:PASS(?:WORD|WD|PHRASE)?|PWD)$", re.IGNORECASE)
+BUILT = re.compile(r"\.(?:lock|svg|snap|map|ipynb)$|(?:package-lock\.json|pnpm-lock\.yaml)$")
 DATABASES = re.compile(r"^(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|amqps?|libsql|sqlserver|cockroachdb)(?:\+\w+)?$", re.IGNORECASE)
 MESSAGES = re.compile(r"^(?:RESEND|SENDGRID|POSTMARK|MAILGUN|TWILIO|SMTP_PASS|SLACK_WEBHOOK)", re.IGNORECASE)
 MAIL_HOST = re.compile(r"(?:SMTP|MAIL)\w*_(?:HOST|SERVER)$", re.IGNORECASE)
@@ -123,9 +123,11 @@ def _token(token: str, text: str) -> str | None:
 
 
 def _password(address: re.Match[str]) -> bool:
-    """Whether an address holds the password of a server that is not on this computer."""
-    word = address["word"]
-    return bool(word and len(word) > 4 and not LOCAL_HOST.search(address["host"]) and not MADE_UP.search(address[0]) and not NO_PASSWORD.fullmatch(word))
+    """Whether an address holds the password of a server that is not on this computer. One of a few letters is made up, but GitHub
+    warns about any at MongoDB's own hosts."""
+    word, host = address["word"], address["host"].lower()
+    return bool(word and (len(word) > 4 or host.endswith(".mongodb.net")) and not LOCAL_HOST.search(host) and not MADE_UP.search(address[0])
+                and not NO_PASSWORD.fullmatch(word))
 
 
 def _settings(text: str) -> Iterator[tuple[int, str, str]]:
@@ -133,7 +135,8 @@ def _settings(text: str) -> Iterator[tuple[int, str, str]]:
     return ((number, match["name"], match["value"]) for number, line in enumerate(text.splitlines(), 1) if (match := SETTING.match(line)))
 
 
-def _holds_secrets(text: str) -> bool:
+def holds_secrets(text: str) -> bool:
+    """Whether a settings file such as `.env` has a real value for a secret."""
     rows = list(_settings(text))
     here = any(name.upper() in HOSTS and LOCAL_HOST.search(value) for _, name, value in rows)  # Its database runs on this computer.
 
@@ -147,6 +150,26 @@ def _holds_secrets(text: str) -> bool:
     return any(secret(name, value) for _, name, value in rows)
 
 
+def secrets_in(name: str, text: str, *, code: bool) -> list[tuple[int, str, str]]:
+    """The first secret of each line in a file: the line, what the secret is, and its text, to compare and never to show."""
+    if BUILT.search(name):
+        return []
+    found: dict[int, tuple[str, str]] = {}
+    for match in KEY_HEAD.finditer(text):
+        body = re.match(r"[A-Za-z0-9+/=]*", re.sub(r"\\[nr]|[\s\"'\\]", "", text[match.end():match.end() + 400]))
+        if body and len(body[0]) > 80 and len(set(body[0])) > 20:
+            found[match.start()] = "a private key", match[0]
+    found |= {match.start(): (what, match[0]) for match in TOKEN.finditer(text) if (what := _token(match[0], text))}
+    found |= {match.start(): ("a password inside an address", match[0]) for match in ADDRESS.finditer(text) if _password(match)}
+    if code and not DEVELOPMENT.search(name):
+        found |= {match.start(): ("a password written into the code", match[0]) for match in PASSWORD.finditer(text)
+                  if not WORDS.match(match["value"]) and not MADE_UP.search(match["value"])}
+    lines: dict[int, tuple[str, str]] = {}
+    for at, (what, secret) in sorted(found.items()):
+        lines.setdefault(text.count("\n", 0, at) + 1, (what + (" in a test" if _markdown.is_test_path(name) else ""), secret))
+    return [(line, what, secret) for line, (what, secret) in lines.items()]
+
+
 def _secrets(sources: _doors.Sources) -> Iterator[dict[str, Any]]:
     """Secrets in the files that belong to the project, named by kind and place."""
     listed = _provenance.git(sources.root, "ls-files", "-z", check=False)
@@ -157,11 +180,8 @@ def _secrets(sources: _doors.Sources) -> Iterator[dict[str, Any]]:
         return {"kind": "secret", "file": name, "line": line, "text": text}
 
     for name in sources.names:
-        if re.search(r"\.(?:lock|svg|snap|map|ipynb)$|(?:package-lock\.json|pnpm-lock\.yaml)$", name):
-            continue
-        text = sources.text(name)
-        test = _markdown.is_test_path(name)
-        if ENV_FILE.search(name) and _holds_secrets(text):
+        text = "" if BUILT.search(name) else sources.text(name)
+        if ENV_FILE.search(name) and holds_secrets(text):
             if name in tracked:
                 yield row(name, 1, "Git keeps this file, so everyone with the code has its secrets")
             elif listed is not None:
@@ -169,19 +189,7 @@ def _secrets(sources: _doors.Sources) -> Iterator[dict[str, Any]]:
             elif not ignored:
                 yield row(name, 1, "no .gitignore names this file, so the first commit would give its secrets to everyone with the code")
             continue
-        found: dict[int, str] = {}  # One lead for each line.
-        for match in KEY_HEAD.finditer(text):
-            body = re.match(r"[A-Za-z0-9+/=]*", re.sub(r"\\[nr]|[\s\"'\\]", "", text[match.end():match.end() + 400]))
-            if body and len(body[0]) > 80 and len(set(body[0])) > 20:
-                found[match.start()] = "a private key"
-        found |= {match.start(): what for match in TOKEN.finditer(text) if (what := _token(match[0], text))}
-        found |= {match.start(): "a password inside an address" for match in ADDRESS.finditer(text) if _password(match)}
-        if name in sources.code and not DEVELOPMENT.search(name):
-            found |= {match.start(): "a password written into the code" for match in PASSWORD.finditer(text) if not WORDS.match(match["value"]) and not MADE_UP.search(match["value"])}
-        lines: dict[int, str] = {}
-        for at, what in sorted(found.items()):
-            lines.setdefault(text.count("\n", 0, at) + 1, what)
-        yield from (row(name, line, what + (" in a test" if test else "")) for line, what in lines.items())
+        yield from (row(name, line, what) for line, what, _ in secrets_in(name, text, code=name in sources.code))
     commit = ""
     for line in (_provenance.git(sources.root, "log", "--all", "--diff-filter=D", "--name-only", "--format=%h", "--", ":(glob)**/.env", ":(glob)**/.env.*", check=False) or "").splitlines():
         if re.fullmatch(r"[0-9a-f]{7,40}", line):

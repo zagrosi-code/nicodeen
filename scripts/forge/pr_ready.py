@@ -21,11 +21,14 @@ from . import leftovers as _leftovers
 from . import markdown as _markdown
 from . import output as _output
 from . import provenance as _provenance
+from . import security_scan as _security_scan
 
 LONG_TEXT = 3000
 LARGE = 400  # Changed lines of code beyond which reviewers miss more and wait longer.
 MAX_RULES = 40
 MAX_LEADS = 40
+SECRET = ("Replace a real one where it was issued: a push gives it to everyone who can read the branch. Build a made-up one from parts in the "
+          "code, since GitHub warns the owner by its form alone.")
 RULE_FILE = re.compile(r"^(?:(?:\.github|docs|\.gitlab)/)?(?:contributing|ai[-_ ]?(?:policy|usage|guidelines)|review|agents|claude|"
                        r"code[-_]?review|pull[-_]?requests?|developing|development)(?:\.(?:md|rst|txt|adoc|markdown))?$", re.IGNORECASE)
 TEMPLATE = re.compile(r"^(?:(?:\.github|docs)/)?pull_request_template(?:\.(?:md|txt)|/[^/]+\.md)$", re.IGNORECASE)
@@ -259,6 +262,31 @@ def _weaker(root: Path, base: str, head: str) -> list[dict[str, Any]]:
     return _integrity.weakened(_leftovers.diff(root, base, head))
 
 
+def _secrets(root: Path, base: str, texts: dict[str, bytes]) -> list[dict[str, Any]]:
+    """The files that would give a secret away. Every commit of the branch counts, as its history keeps what a later one took out."""
+    log = _git(root, "-c", "core.quotePath=true", "log", "--format=%x00%h", "--patch", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv",
+               "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short", f"{base}..HEAD", "--")
+    parts = iter(re.split(r"^\0(\w+)\n", log, flags=re.MULTILINE)[1:])
+    found: dict[str, dict[str, tuple[str, str]]] = {}  # By file each secret, with what it is and the newest commit that added it.
+    for commit, patch in zip(parts, parts):
+        for change in _integrity.parse_diff(patch):
+            path, text = change.path, "\n".join(line for hunk in change.hunks for _, line in hunk.added)
+            if _security_scan.ENV_FILE.search(path) and _security_scan.holds_secrets(text):
+                found.setdefault(path, {})[""] = "the secrets of a settings file", commit
+                continue
+            for _, what, secret in _security_scan.secrets_in(path, text, code=kind(path) in ("code", "tests")):
+                found.setdefault(path, {}).setdefault(secret, (what, commit))
+    problems = []
+    for path, secrets in sorted(found.items()):
+        now = texts[path].decode("utf-8", "replace") if path in texts else None
+        here = sorted((now.count("\n", 0, now.index(secret)) + 1, what) for secret, (what, _) in secrets.items() if secret in now) if now is not None else []
+        what, commit = next(iter(secrets.values()))
+        said = f"It holds {here[0][1]}" if here else f"Commit {commit} holds {what}, which the history keeps although it is gone from the file"
+        more = len(secrets) - 1
+        problems.append(_problem("secret", said + (f", and {more} more" if more else "") + ".", SECRET, f"{path}:{here[0][0]}" if here else path))
+    return problems
+
+
 def _branch_problems(root: Path, base: str, tip: str, files: list[_leftovers.Changed], about: dict[str, Any], body_file: Path | None,
                      gaps: list[str]) -> list[dict[str, Any]]:
     found = []
@@ -330,7 +358,7 @@ def check(root: Path, base: str | None, body: str | None, title: str, since: str
     tip = start.tip or start.commit
     about, gaps = rules(root, tip), list(present.gaps)
     proof = _finish_check.proof(root)
-    problems = _branch_problems(root, start.commit, tip, files, about, body_file, gaps)
+    problems = _secrets(root, start.commit, present.texts) + _branch_problems(root, start.commit, tip, files, about, body_file, gaps)
     if since:
         told = {(problem["kind"], problem["text"]) for problem in problems}
         problems += [problem for problem in _since(root, since, start.commit) if (problem["kind"], problem["text"]) not in told]

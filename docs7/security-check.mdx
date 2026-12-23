@@ -78,6 +78,10 @@ A key that reached Git or a browser is public, even after you delete the line. n
 place and the kind, never the value. Replace the key at the service that issued it first, then take
 it out of the code.
 
+To catch one before a push, [get the branch ready](/pull-request#get-a-branch-ready). That reads every
+commit, because the history keeps what a later one took out. It also lists made-up keys in tests:
+GitHub sends you an alert about those too.
+
 ## Check again before the next launch
 
 Say “check again”. The answers are kept in `.nicodeen/security/check.md`, which Git ignores: one row
