@@ -19,7 +19,7 @@ Your coding agent still sends what it reads to its own model, as it does without
 | --- | --- | --- |
 | `planning/`, or the folder you name | Plans, results of checks, reviews | If your team should share them |
 | `.nicodeen/` files such as `guardrails.json`, `team.json`, `lessons.md` and `rules/` | What you allow, the team board's address, what the project learned | Yes |
-| `.nicodeen/guardrails/`, `security/` and `briefs/` | What was blocked, the answers of a security check, rules already shown | No. Git ignores them |
+| `.nicodeen/guardrails/`, `security/`, `briefs/` and `handover/` | What was blocked, the answers of a security check, rules already shown, [notes](/resume#leave-a-note-when-there-is-no-plan) for the next session | No. Git ignores them |
 | `.git/nicodeen/undo` | States saved for [undo](/undo) | It can't be |
 | `.claude/settings.json`, `.codex/hooks.json` | The [hooks](/hooks) you installed | No. They hold paths from this computer |
 | `~/Library/LaunchAgents`, `~/Library/Logs/nicodeen` | [Daily updates](/update), if you turned them on | – |
@@ -27,8 +27,8 @@ Your coding agent still sends what it reads to its own model, as it does without
 A project without Git keeps its undo states in `.nicodeen/undo`. They last 14 days, at most 200 of them, and
 can hold small ignored files such as `.env`. Copies made for a test run are deleted when it ends.
 
-The output of a check is saved with its result. Keys and tokens in a known form are masked, but look through a
-plan folder before you share it outside your team.
+The output of a check is saved with its result. There and in notes, keys and tokens in a known form are masked,
+but look through a plan folder before you share it outside your team.
 
 ## What it sends, and when
 

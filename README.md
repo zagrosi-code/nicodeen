@@ -38,7 +38,7 @@ pull requests ready. It works in Claude Code, Codex and
 | explain this change | Plain words, with the lines that prove them | [`explain-code`](https://zagrosi-code-nicodeen.docs7.io/explain-code) |
 | check CLAUDE.md matches the code | False commands, paths and rules, corrected | [`agents-md`](https://zagrosi-code-nicodeen.docs7.io/agents-md) |
 | split this PRD into parts | Ordered specs that trace every requirement | [`project`](https://zagrosi-code-nicodeen.docs7.io/large-projects) |
-| carry on where we left off | The saved plan, resumed in any session or host | [`nicodeen`](https://zagrosi-code-nicodeen.docs7.io/resume) |
+| carry on where we left off | The saved plan or note, in any session | [`nicodeen`](https://zagrosi-code-nicodeen.docs7.io/resume) |
 
 Prefer commands? Type `/nicodeen:review` in Claude Code, `$nicodeen:review` in Codex.
 
@@ -114,7 +114,7 @@ what needs your user's yes. Add `.md` to any guide's address for plain text;
 nicodeen has no telemetry, accounts or servers; its helper is a standard-library
 Python script on your machine. [Every file and network call](https://zagrosi-code-nicodeen.docs7.io/files-and-privacy).
 
-- **Local:** plans, records and undo copies stay in your planning directory and `.git`.
+- **Local:** plans, records, notes and undo copies stay in your project and its `.git`.
 - **Teams (opt-in):** after you join, commands fetch `refs/heads/nicodeen/team` from your
   remote, and team updates push [what teammates see](docs/collaboration.md#what-teammates-see).
 - **Reviews (opt-in):** `provider-review` sends up to 256 KiB to the CLI or model server you
