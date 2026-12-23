@@ -467,6 +467,14 @@ def test_a_run_that_mends_what_it_complains_about_is_asked_again(root, stop, for
     assert stop(again=True) is None and runs(root) == 2 and forge.finish_check.proof(root)
 
 
+def test_a_failure_the_self_test_saw_is_older_than_the_turn(root, stop, prompt, forge):
+    write(root, {"src/a.txt": "bad\n"})
+    assert stop(session=forge.policy.SELF_TEST_SESSION)["decision"] == "block"
+    prompt("one")
+    write(root, {"src/b.txt": "more\n"})
+    assert "It also failed when it last ran, before this change, so part of this may not be yours." in stop()["reason"]
+
+
 def test_a_check_that_takes_too_long_is_reported_and_not_repeated(root, stop, forge, monkeypatch):
     monkeypatch.setattr(forge.finish_check, "SECONDS", 1)
     write(root, {"check.py": "import time; time.sleep(30)"})

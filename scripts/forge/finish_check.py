@@ -230,6 +230,8 @@ def _decide(project: _Project, commands: tuple[str, ...], session: str | None, *
         if own:
             _undo.save(project.folder, "passed", " and ".join(commands), session)
         return None
+    if forced and problem["failing"]:  # Before any work, so that no later turn takes the blame.
+        _storage.write_json(project.record, {**record, "failing": True})
     count = failed["count"] + 1 if failed and again else 1
     answer = {"failing": True} if problem["failing"] else {"failing": False, "tests": {"tree": after, "ran": tests}}
     if problem.get("over") or count > TRIES or stuck:
