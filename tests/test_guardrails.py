@@ -3807,6 +3807,9 @@ REMOTE = "postgres://app:pw@db.shop.io:5432/main"
     ("flyway -url=jdbc:postgresql://db.shop.io:5432/main clean", "db.shop.io"), ("DATABASE_URL=postgis://app@db.shop.io/x python manage.py flush", "db.shop.io"),
     ("DATABASE_URL=$PROD_URL npx prisma migrate reset", "prisma migrate reset"), ('DATABASE_URL="$(heroku config:get DATABASE_URL)" npx prisma migrate reset', "prisma migrate reset"),
     ("DATABASE_URL=postgres://app:pw@[2001:db8::1]:5432/x npx prisma migrate reset", "[2001:db8::1]"), ("bash -c 'psql \"$NOWHERE\" -c \"drop table users\"'", "psql"),
+    # SQL handed to a project's own tool.
+    (f"echo 'drop table users' | DATABASE_URL={REMOTE} npx prisma db execute --stdin", "db.shop.io"), (f"DATABASE_URL={REMOTE} python manage.py dbshell -- -c 'drop table users'", "db.shop.io"),
+    (f"DATABASE_URL={REMOTE} bin/rails db <<< 'drop table users'", "db.shop.io"), (f"DATABASE_URL={REMOTE} php bin/console dbal:run-sql 'truncate users'", "db.shop.io"),
     ("for h in localhost db.shop.io; do psql -h $h -c 'drop table users'; done", "db.shop.io"), ("psql -h db.shop.io -c \"insert into t values ('it''s'); drop table users\"", "db.shop.io")])
 def test_wipe_data_denies_wiping_a_database_elsewhere(guard, root, command, host):
     text = denied(guard, root, bash(command, root))
@@ -3827,7 +3830,9 @@ def test_wipe_data_denies_wiping_a_database_elsewhere(guard, root, command, host
     'turso db shell http://127.0.0.1:8080 "drop table users"', "AWS_ENDPOINT_URL=http://localhost:4566 aws dynamodb delete-table --table-name t", "aws --endpoint-url http://localstack:4566 s3 rb s3://b",
     "DATABASE_URL=postgres://a:b@[::1]:5432/x npx prisma migrate reset", "bash -c 'psql -h localhost -U \"$DB_USER\" -c \"drop table users\"'",
     "DATABASE_URL=mongodb://mongo1:27017,mongo2:27017/x npx prisma migrate reset", "DATABASE_URL=file:./dev.db npx prisma migrate reset", "psql -lqt | cut -d'|' -f1 | xargs -n1 dropdb",
+    "npx prisma db execute --stdin <<< 'drop table users'",
     # Words that speak of it, and commands that only show what they would do.
+    f"DATABASE_URL={REMOTE} npx prisma db execute --stdin <<< 'select 1'", f"DATABASE_URL={REMOTE} bin/rails generate migration 'drop table users'",
     "terraform destroy -help", "redis-cli -h cache.shop.io --scan --pattern 'flushall*'", "redis-cli -h cache.shop.io get flushall", f"psql {REMOTE} -c \"select query from pg_stat_activity where query ilike '%drop table%'\"", f"psql {REMOTE} -c 'select 1 -- drop table users'",
     f'grep -v "drop table" dump.sql | psql {REMOTE}', "ssh prod \"grep -i 'drop table' /var/log/postgresql.log\"", "ssh prod which dropdb", "kubectl delete deploy/web", "kubectl delete job pvc"])
 def test_wipe_data_leaves_this_computer_and_reading_alone(guard, root, command):
