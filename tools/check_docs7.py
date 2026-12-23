@@ -72,6 +72,16 @@ class PublicDocs(unittest.TestCase):
             for command in re.findall(r"^(?:codex|claude) .+", item.get("copy", ""), re.MULTILINE):
                 self.assertIn(f"\n{command}\n", contents["index"])
 
+    def test_links_to_the_guides(self):
+        """The README, the release notes and the skills give full addresses, which no page's own check sees."""
+        listed = subprocess.run(["git", "ls-files", "-z", "*.md", "*.mdx", "*.json"], cwd=ROOT, capture_output=True, encoding="utf-8", check=True).stdout
+        for name in listed.split("\0")[:-1]:
+            for page, anchor in re.findall(r"nicodeen\.docs7\.io/([a-z0-9-]++)(?!\.txt|\?)(?:#([a-z0-9-]+))?", (ROOT / name).read_text(encoding="utf-8")):
+                with self.subTest(file=name, page=page, anchor=anchor):
+                    self.assertTrue((guide := SITE / f"{page}.mdx").is_file())
+                    if anchor:
+                        self.assertIn(anchor, anchors(guide.read_text(encoding="utf-8")))
+
     def test_documented_arguments(self):
         parser = load_helper().cli.build_parser()
         commands = set()
