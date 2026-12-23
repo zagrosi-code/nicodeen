@@ -230,9 +230,7 @@ def test_a_check_for_one_package_runs_there(root, fire, forge):
     assert fire("check", {"hook_event_name": "Stop"}, "--target-dir", str(pay), "--check", CHECK) == "" and runs(pay) == 1
     records = {forge.finish_check._project(root / folder).record for folder in ("", "packages/pay", "packages/shop")}
     assert len(records) == 3 and all(forge.undo.open_store(root / folder).key in str(records) for folder in ("", "packages/pay"))
-    if forge.undo.open_store(pay).root == pay:
-        pytest.skip("A change in another package shows once undo holds the whole repository.")
-    write(root, {"packages/shop/cart.js": "2\n"})
+    write(root, {"packages/shop/cart.js": "2\n"})  # One package can break another.
     assert fire("check", {"hook_event_name": "Stop"}, "--target-dir", str(pay), "--check", CHECK) == "" and runs(pay) == 2
 
 

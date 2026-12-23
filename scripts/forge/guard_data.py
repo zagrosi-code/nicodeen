@@ -19,7 +19,6 @@ from typing import NamedTuple
 from .guard_shell import GuardError, Shell, ShellReader, _program, _State, parse
 
 SETTINGS_LIMIT = 256 * 1024
-ADDRESS = re.compile(r"\b(?P<scheme>[a-z][\w+]*)://(?:[^/\s:@\"'`$<{]*(?::(?P<word>[^/\s@\"'`$<{]+))?@)?(?P<host>\[[\da-f:]+\]|[\w.-]+)", re.IGNORECASE)
 LOCAL_HOST = re.compile(r"^(?:localhost|127\.|0\.0\.0\.0|\[?::1\]?$|host\.docker|/|[a-z][\w-]*$)|(?:^|\.)(?:local|test|localhost|example(?:\.\w+)?)$", re.IGNORECASE)
 SETTING = re.compile(r"^[ \t]*(?:export[ \t]+)?(?P<name>\w+)[ \t]*=[ \t]*(?P<quote>[\"'`])?(?P<value>(?(quote)(?:(?!(?P=quote)).)+|[^\s\"'#]+))", re.MULTILINE)
 HOSTS = frozenset({"DB_HOST", "DATABASE_HOST", "PGHOST", "POSTGRES_HOST", "MYSQL_HOST", "MONGO_HOST"})
