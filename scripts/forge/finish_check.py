@@ -178,10 +178,12 @@ def respond(event: dict[str, Any], target: str, commands: tuple[str, ...]) -> di
         turn = _running(project, session, _load(project, commands).get("tree"))
         _note(project, session, {**turn, "open": True, "waiting": True})
         return None
-    return _decide(project, commands, session, again=bool(event.get("stop_hook_active")), forced=session == _policy.SELF_TEST_SESSION)
+    return _decide(project, commands, session, again=bool(event.get("stop_hook_active")), forced=session == _policy.SELF_TEST_SESSION,
+                   planning=event.get("permission_mode") == "plan")
 
 
-def _decide(project: _Project, commands: tuple[str, ...], session: str | None, *, again: bool, forced: bool) -> dict[str, Any] | None:
+def _decide(project: _Project, commands: tuple[str, ...], session: str | None, *, again: bool, forced: bool,
+            planning: bool) -> dict[str, Any] | None:
     store = project.store
     record, now = _load(project, commands), _present(store)
     known = record.get("tree")
@@ -205,7 +207,8 @@ def _decide(project: _Project, commands: tuple[str, ...], session: str | None, *
         if now == known:
             answered(now)
             return None
-        if now == began or (_idle(store, began, now) if began else _committed(project, session, now)):
+        # An agent that only plans may change nothing, so what changed is the user's or another session's.
+        if planning or now == began or (_idle(store, began, now) if began else _committed(project, session, now)):
             if began in (None, turn["since"]["tree"]):  # Else work cut short before this turn still waits for a check.
                 answered(now)
             return None

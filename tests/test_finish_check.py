@@ -442,6 +442,15 @@ def test_a_command_that_is_not_there_is_not_blamed_on_the_code(root, stop):
     assert "can't run here (exit 127), so nothing is checked." in told and "Fix the cause in the code" not in told
 
 
+def test_an_agent_that_only_plans_is_not_sent_to_fix_what_others_edit(root, stop, prompt):
+    prompt("one")
+    write(root, {"src/a.txt": "bad\n"})
+    assert stop(permission_mode="plan") is None and runs(root) == 0
+    prompt("two")
+    write(root, {"src/b.txt": "more\n"})
+    assert stop(permission_mode="acceptEdits")["decision"] == "block"
+
+
 def test_a_check_that_takes_too_long_is_reported_and_not_repeated(root, stop, forge, monkeypatch):
     monkeypatch.setattr(forge.finish_check, "SECONDS", 1)
     write(root, {"check.py": "import time; time.sleep(30)"})
