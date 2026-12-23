@@ -127,7 +127,10 @@ jobs:
         run: python -m pytest -q -n auto --dist loadgroup tests/test_activation_order.py tests/test_outcomes.py tests/test_performance.py tests/test_review_diff.py tests/test_adapter_loading.py tests/test_cache_publication.py tests/test_coding_trials.py tests/test_compact_plan.py tests/test_compatibility_reanchor.py tests/test_context_packets.py tests/test_context_usability.py tests/test_contract_amendments.py tests/test_hooks.py tests/test_integrity.py tests/test_mutation_gate.py tests/test_proof_inputs.py tests/test_reanchor_disclosure.py tests/test_reanchor_hardening.py tests/test_retry_trial.py tests/test_review_findings.py tests/test_review_map.py tests/test_review_map_scope.py tests/test_risk_terms.py tests/test_runtime_reuse.py tests/test_sealed_discovery.py tests/test_state_first_progress.py tests/test_transaction_publication.py tests/test_trial_matrix.py tests/test_trial_plan_names.py tests/test_usertest_exhibits.py tests/test_verification_contracts.py tests/sealed_rules/test_rule_check_sealed.py tests/sealed_rules/test_rule_gate_sealed.py tests/sealed_rules/test_rule_guidance_sealed.py tests/sealed_rules/test_rule_selection_sealed.py tests/sealed_rules/test_rule_sources_sealed.py tests/sealed_lessons/test_lessons_sealed.py --durations=20 --durations-min=1
       - name: Check team workflows
         if: contains(matrix.suites, 'team')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_team_collaboration.py tests/test_team_workflows.py tests/test_team_inbox.py tests/test_carried_sections.py --durations=20 --durations-min=1
+        run: python -m pytest -q -n auto --dist loadgroup tests/test_team_collaboration.py tests/test_team_workflows.py tests/test_team_inbox.py --durations=20 --durations-min=1
+      - name: Check plans in other checkouts
+        if: contains(matrix.suites, 'checkouts')
+        run: python -m pytest -q -n auto --dist loadgroup tests/test_carried_sections.py --durations=20 --durations-min=1
       - name: Check project workflows
         if: contains(matrix.suites, 'project')
         run: python -m pytest -q -n auto --dist loadgroup tests/test_workflow_admission.py tests/test_trial_realism.py tests/test_project_commands.py --durations=20 --durations-min=1

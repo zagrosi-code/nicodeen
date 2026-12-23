@@ -362,7 +362,7 @@ def test_a_removal_that_did_not_come_along_is_missed(tmp_path):
     set_up(runtime, here)
     built(runtime, here, SECOND, "anew", "--file", SOURCES[SECOND])
     commit(here, "the second")
-    git(here, "clone", "-q", "-c", "core.autocrlf=false", ".", str(tmp_path / "third"))
+    git(here, "clone", "-q", "-c", "core.autocrlf=false", "-c", "core.longpaths=true", ".", str(tmp_path / "third"))
     assert sorted(call(runtime, tmp_path / "third", "status")["carried_sections"]) == [SECTION, SECOND]
 
 
