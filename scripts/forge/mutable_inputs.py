@@ -340,8 +340,7 @@ def _recorded_code(planning_dir: Path, target_dir: str) -> dict[str, str | None]
 def hashed_code(record: dict) -> dict[str, str | None]:
     """The files a completion record hashed, by path."""
     snapshot = record.get("input_snapshot")
-    code = snapshot.get("code") if isinstance(snapshot, dict) else None
-    return code if isinstance(code, dict) and all(value is None or isinstance(value, str) for value in code.values()) else {}
+    return snapshot["code"] if isinstance(snapshot, dict) and isinstance(snapshot.get("code"), dict) else {}
 
 
 def captured_in(result) -> str | None:

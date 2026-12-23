@@ -99,10 +99,10 @@ def capture(planning: Path, target: Path, section: str, command: list[str], *, s
             place = folder / str(next(number)) / "copy"  # Names of one length, as a socket's path is short.
             return Copy(here, root, place, _copy(root, planning, place))
 
-        def earlier(at: str, whole: bool, tests: str | None = None) -> Copy | None:
+        def earlier(at: str, whole: bool, tests: str | None = None, apart: bool = True) -> Copy | None:
             """A copy with the section's own files, or the `whole` source, as a commit had them, and with the `tests` of another
             one. None where nothing differs or that source cannot be had."""
-            made, goes_back, notes = copy(), change.goes_back(at, whole), []
+            made, goes_back, notes = copy(), change.goes_back(at, whole, apart), []
             names = differential._revert(target, planning, at, made.target, notes,
                                          lambda name: goes_back(name) and name not in submodules)
             if tests:
@@ -262,9 +262,9 @@ def _check(change: own_change.Change, command: list[str], commits: list[str], ea
             # What was built later goes back too, so another check than the one that failed before this change once has to pass
             # with it alone.
             ended = change.ended(commit) if command != change.check else None
-            if ended and (alone := earlier(ended, whole)) and (after := runs(alone))["outcome"] != "passed":
-                mixed = mixed or (ended, after)  # Another commit may tell them apart.
-                continue
+            if ended and (alone := earlier(ended, whole, apart=False)) and (after := runs(alone))["outcome"] != "passed":
+                mixed = ended, after
+                break
             found = result
             break
         if refactor is not False and red_runs._passes(result):

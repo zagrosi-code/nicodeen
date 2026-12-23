@@ -41,20 +41,23 @@ class Change:
         self.sources = [*declared["source_paths"], *declared.get("source_moves", {}).values()] if paired else []
         owned = ownership.extract_section_owned_paths(storage.read_text(planning / "sections" / f"{section}.md"))
         source = carried.changed_source(self.record) or [name for name in owned if not is_test(name)] or owned
-        self.files = sorted({Path(name).as_posix() for name in (*source, *self.sources)})
-        self._files = set(map(Path, self.files))
-        # Those named like tests are source all the same. Other tests, and a pair's checks, stay as they are.
-        self._odd = {Path(name) for name in self.files if is_test(name)}
-        self._kept = {Path(path) for record in self.records.values() for path in record.get("test_files") or []} - self._files
-        self._kept.update(map(Path, declared["check_paths"] if paired else []))
-        self._trees: dict[str, dict[str, str]] = {}
         self._hashes: dict[tuple[str, str], str] = {}
         self._parents: dict[str, str | None] = {}
         self._state = state.implementation_state_path(planning).relative_to(planning).as_posix()
         self._empty = sealed._git(target, "hash-object", "-t", "tree", "--stdin", data=b"").stdout.decode().strip()
         self.head = resolved(target, "HEAD")
         self.start = self._started()
-        self.since = self._log(self.files, *self._after(self.start))
+        for names in (source, list(mutable_inputs.hashed_code(self.record)) or source):
+            self.files = sorted({Path(name).as_posix() for name in (*names, *self.sources)})
+            self._files = set(map(Path, self.files))
+            # Those named like tests are source all the same. Other tests, and a pair's checks, stay as they are.
+            self._odd = {Path(name) for name in self.files if is_test(name)}
+            self._kept = {Path(path) for record in self.records.values() for path in record.get("test_files") or []} - self._files
+            self._kept.update(map(Path, declared["check_paths"] if paired else []))
+            self._trees: dict[str, dict[str, str]] = {}
+            self.since = self._log(self.files, *self._after(self.start))
+            if self.since or self._touched(self.head or self._empty, None):
+                break  # Else it recorded its source as it found it, and changed only its tests.
         self.before = sections.transitive_section_predecessors(section, sections.dependency_graph(planning))
         # Where the work of each section that changed these files came in, and the files it recorded.
         self.done: str | None = None
@@ -71,28 +74,25 @@ class Change:
         return not mutable_inputs.covered(path, self._kept) and (
             mutable_inputs.covered(path, self._odd) or not is_test(name) and mutable_inputs.covered(path, self._files))
 
-    def goes_back(self, commit: str, whole: bool) -> Callable[[str], bool]:
+    def goes_back(self, commit: str, whole: bool, apart: bool = True) -> Callable[[str], bool]:
         """Which files go back to what they were in a commit: all but tests and local settings or, for its change alone, the
-        section's own, with the other place of each that moved."""
+        section's own, with the other place of each that moved. Kept `apart` are those that another section recorded, where one
+        commit brought the work of both."""
         def source(name: str) -> bool:
             return not is_test(name) and not mutable_inputs.covered(Path(name), self._kept)
 
         if whole:
             return lambda name: self.owns(name) or source(name) and not mutation._private(name)
         moved = {name for places in _moves(self.target, commit) if any(map(self.owns, places)) for name in places}
-        apart = self._apart.get(commit, set())
-        return lambda name: (self.owns(name) or name in moved and source(name)) and not mutable_inputs.covered(Path(name), apart)
+        others = self._apart.get(commit, set()) if apart else set()
+        return lambda name: (self.owns(name) or name in moved and source(name)) and not mutable_inputs.covered(Path(name), others)
 
     def _started(self) -> str | None:
-        """The commit the plan started from, the empty tree where there was none yet, or None where nothing tells."""
+        """The commit the plan started from or, where that is gone or there was none, the one before the plan's first record."""
         start = state.load_implementation_config(self.planning).get("base_commit")
         if isinstance(start, str) and resolved(self.target, start):
             return start
-        saved = state.load_implementation_state(self.planning).get("start")
-        if isinstance(saved, dict) and saved.get("commit", "") is None:
-            return self._empty
-        added = sealed._git(self.planning, "log", "--no-show-signature", "--diff-filter=A", "--format=%H", "--",
-                            "implementation")  # As after a squash.
+        added = sealed._git(self.planning, "log", "--no-show-signature", "--diff-filter=A", "--format=%H", "--", "implementation")
         found = added.stdout.decode().split() if added.returncode == 0 else []
         return self.parent(found[-1]) if found and resolved(self.target, found[-1]) else None
 
@@ -168,16 +168,16 @@ class Change:
         came, first = next(((commit, found) for commit in listed if isinstance(found := self._recorded(commit).get(name), dict)),
                            (None, record))
         code = mutable_inputs.hashed_code(first)
-        files = {file: value for file, value in code.items() if self.owns(file) and (value is None or red_runs.DIGEST.fullmatch(value))}
+        files = {file: value for file, value in _files(code).items() if self.owns(file)}
         if files and self.start and self._holds(self.start, files):  # It changed none of them.
             return
         # The first one is lost where this one followed that of a section built on it or, in no commit, was proven in a copy.
-        if (name in self.before and str(first.get("completed_at") or "") > str(self.record.get("completed_at") or "~")
+        if (self.record and name in self.before and _made(first) > _made(self.record)
                 or not came and any("before" in receipt for receipt in red_runs._receipts(self.planning, name))):
             self.unplaced.update({name} - {self.section})
             return
         if not files:  # It recorded a folder of them. Its other files tell when it was done.
-            told = {file: code[file] for file in islice((file for file, value in code.items() if value and red_runs.DIGEST.fullmatch(value)), 20)}
+            told: dict[str, str | None] = dict(islice(((file, value) for file, value in _files(code).items() if value), 20))
             came = next((commit for commit in self._log(list(told), *self._after(self.start)) if self._holds(commit, told)), came if told else None)
         exact = next((commit for commit in self.since if self._holds(commit, files)), None) if files else None
         uncommitted = not exact and files and mutable_inputs.code_observations(self.target, files) == files
@@ -215,8 +215,7 @@ class Change:
         following = list(filter(self._brings, self._log(self.files, *self._after(commit))))
         for later in reversed(following):
             for name in self.theirs.get(later, []):
-                files = {file: value for file, value in self._code[name].items() if value is None or red_runs.DIGEST.fullmatch(value)}
-                if (later == following[0] or name in self.before) and self._only_theirs(later) and self._holds(later, files):
+                if (later == following[0] or name in self.before) and self._only_theirs(later) and self._holds(later, _files(self._code[name])):
                     return name
         return None if following or self._uncommitted() else next(iter(self.pending), None)
 
@@ -250,6 +249,8 @@ class Change:
             begins = [*(reversed(likely) if self.unplaced else likely), *(run[0] for run in runs), *since[:1]]
             found = [*map(self.parent, begins), *([self.head] if self._touched(self.head or self._empty, None) else [])]
         elif not self.unplaced:  # Else any of these may be another section's.
+            self._apart[str(self.head)] = self._covers(self.pending)
+            since = since if self.before.isdisjoint(self.pending) else []  # It is not committed before what it builds on.
             found = [*([self.head] if self._uncommitted() else []),
                      *(self.parent(run[0]) for run in reversed(_runs(since, lambda commit: commit not in self.theirs)))]
             for commit in reversed(since):  # Another section's may have brought this one's too, in files which that did not record.
@@ -262,6 +263,17 @@ class Change:
                       for commit in [*map(self.parent, self._log(self.sources, "--max-count=50", "HEAD")), self.head] if commit}
             found += reversed(states.values())
         return list(dict.fromkeys(filter(None, found)))
+
+
+def _files(code: dict[str, Any]) -> dict[str, str | None]:
+    """What a record hashed, without folders and links."""
+    return {name: value for name, value in code.items() if value is None or red_runs.DIGEST.fullmatch(str(value))}
+
+
+def _made(record: dict[str, Any]) -> tuple[str, str]:
+    """When a record was made, which is kept to the second, and when its run ended, which is finer."""
+    result = record.get("verification_result")
+    return str(record.get("completed_at") or ""), str((result if isinstance(result, dict) else {}).get("finished_at") or "")
 
 
 def _runs(commits: list[str], own: Callable[[str], bool]) -> list[list[str]]:

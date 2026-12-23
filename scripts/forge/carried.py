@@ -49,12 +49,13 @@ def _code_came(planning_dir: Path, record: dict[str, Any], target_dir: Path) -> 
     changed, one that is here is enough."""
     since = _since(planning_dir, record)
     code = mutable_inputs.hashed_code(record)
-    files = [name for name in changed_source(record) if (value := code[name]) and red_runs.DIGEST.fullmatch(value)]
+    source = [name for name in changed_source(record) if code[name]]
+    files = [name for name in source if red_runs.DIGEST.fullmatch(str(code[name]))] or source  # A folder tells less.
     if not files or any(made.get(name, "") is None for made in since for name in files):
         return True
     here = [name for name in files if os.path.lexists(target_dir / name)]
     if len(here) < len(files):
-        later = {name for made in since for name, value in made.items() if value and red_runs.DIGEST.fullmatch(value)}
+        later = {name for made in since for name, value in made.items() if red_runs.DIGEST.fullmatch(str(value))}
         here += [name for name in later.difference(files) if os.path.lexists(target_dir / name)]
     start = state.load_implementation_config(planning_dir).get("base_commit")
     if not here or not isinstance(start, str):
