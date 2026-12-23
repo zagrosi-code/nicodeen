@@ -123,7 +123,7 @@ TEST_MANIFEST = {
     "test_lessons.py": "a2c1fa7984bdbfbbab9b27268939aaf5ab2a30887dc828f09b2087d122648458",
     "test_lessons_store.py": "47eb5c92f6ab984c3b03d74c1e3a34cb95a366b578442933743a54a874efedc7",
     "test_lock_files.py": "5693f84d11f31f7c9793c9691d1b9f87983fc61782a52d72e42f6c78064b9d65",
-    "test_lost_files.py": "a1e7f5f36b75e5c3f51b4fb0d8e63217ccc7a1d2e165d99801ef32a996268bca",
+    "test_lost_files.py": "9db2d3ecbbb908d94078e629fc460f121f252c28a8b0b067feb795a1df6192eb",
     "test_mutable_state.py": "98bc5468fce09a9a5255e80da0fd8144a358d2ad04e6d4a112b017b07abba9c5",
     "test_mutable_state_safety.py": "b3cbe08dfbcb0a8a3a7d30c23336df1583e1041ed27b94e4dc57ef3a4a54a4e7",
     "test_mutation_gaps.py": "c22d606e43294c8ade09dfd7a9124e1bc54ef3f920a61dcdb8aecf3a462c016d",
