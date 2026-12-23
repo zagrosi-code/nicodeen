@@ -404,18 +404,20 @@ def _draws(page: _browser.Page, script: str, way: str, late: bool) -> bool:
     asked = page.evaluate(script, "heard")
     # Hold existing loops still on this disposable page so they cannot hide what the click draws.
     page.evaluate("() => { for (const a of document.getAnimations()) if (a.effect?.getTiming().iterations === Infinity) a.pause(); }")
-    before = [page.capture()]
-    # Let the page's own timers and paint run before the second baseline, even on a busy renderer.
-    page.evaluate("() => new Promise(done => setTimeout(done, 1200))")
-    page.frame()
-    before.append(page.capture())
+    before, moves = page.capture(), True
+    for _ in range(3):  # Words that change late, as a clock's do on a busy computer, leave the picture once. What still moves then moves by itself.
+        page.evaluate("() => new Promise(done => setTimeout(done, 1200))")
+        page.frame()
+        last, before = before, page.capture()
+        if not (moves := page.changed(last, before) > 0):
+            break
     restless = page.evaluate(script, "heard") > asked
     page.point(spot["x"], spot["y"], click=True)
     page.browser.listen(1)
     after = page.capture()
     if not restless and page.evaluate(script, "heard") > asked:  # It listens to people alone, and has just tried to tell the server something.
         return True
-    return late if page.changed(*before) else page.changed(before[1], after) > 0
+    return late if moves else page.changed(before, after) > 0
 
 
 ROUNDS = 4  # How often a page is opened again for buttons that others took away.

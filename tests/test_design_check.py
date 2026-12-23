@@ -329,6 +329,13 @@ def test_a_clock_hides_neither_a_dead_button_nor_one_that_draws(browser, tmp_pat
           return [clock, left, dead, line, draws].map(el => getComputedStyle(el).visibility); }""") == ["hidden", *["visible"] * 4]
 
 
+def test_words_that_change_late_do_not_hide_what_a_button_draws(browser, tmp_path):
+    path = tmp_path / "page.html"  # They change between the two pictures that would show a page standing still, as a clock does on a busy computer.
+    path.write_text("""<!doctype html><html lang=en><title>t</title><p id=clock style="font-size:40px">--</p><button id=draws>Draw</button><canvas id=board></canvas>
+      <script>draws.onfocus = () => setTimeout(() => { clock.textContent = '14:20'; }, 2300); draws.onclick = () => board.getContext('2d').fillRect(0, 0, 90, 90);</script>""", encoding="utf-8")
+    assert pressed(browser, path.as_uri())[1] == {}
+
+
 def test_every_button_gets_its_turn_and_nothing_reaches_the_server(browser, shop):
     root, pages, asked = shop
     pages["/"] = """<!doctype html><html lang=en><title>t</title><meta name=viewport content="width=device-width"><style>#burger{display:none}@media(max-width:600px){#burger{display:block}}</style><button id=burger>Menu</button>
