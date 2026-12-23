@@ -30,7 +30,6 @@ CEILINGS = {
     "finish_check": 550,
     "flights": 550,
     "handoff_host": 750,
-    "hooks": 1_350,
     "integrity": 900,
     "ledger": 1_100,
     "leftovers": 1_000,
@@ -63,7 +62,6 @@ CEILINGS = {
 # move what both need into a module that imports neither, or pass it in.
 CYCLES = [
     "session storage",
-    "hooks rule_briefs",
     "lessons rule_sources",
     "event_intake outcomes",
     "team_inbox team_state",

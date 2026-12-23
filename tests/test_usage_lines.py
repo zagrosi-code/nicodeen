@@ -717,7 +717,7 @@ def test_status_and_finish_show_usage(surfaces, capsys, monkeypatch, tmp_path):
     # Hooks read status_payload, which reads no transcript.
     reads = []
     monkeypatch.setattr(runtime.usage, "_measure", lambda *args: reads.append(args) or {})
-    assert "usage" not in runtime.status.status_payload(str(planning)) and runtime.hooks.run_view(planning) and not reads
+    assert "usage" not in runtime.status.status_payload(str(planning)) and runtime.resume_brief.run_view(planning) and not reads
     monkeypatch.undo()
     linked(runtime, monkeypatch, tmp_path, OTHER)
     # Viewing a plan links nothing; a session whose first plan command is Finish links itself before counting.

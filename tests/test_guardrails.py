@@ -35,9 +35,9 @@ TOKEN = "abcdefghijklmnopqrstuvwxyz012345"
 def forge():
     # Share only the verified runtime. Each case owns its filesystem, environment and patches.
     runtime = load_runtime(ROOT / "scripts/zagrosi_skills.py")
-    # Hooks import the interpreter and file replacement defaults. Resolve both on the real host
-    # before the first case on this worker can change os.name to simulate Windows.
-    _ = runtime.hooks
+    # Resolve the interpreter and the file replacement defaults on the real host, before the first case
+    # on this worker can change os.name to simulate Windows.
+    _ = runtime.command_args, runtime.storage
     return runtime
 
 
@@ -3433,16 +3433,16 @@ def test_install_spells_a_target_in_the_disks_normalization(forge, repo, capsys)
 
 def test_install_refuses_a_windows_path_cmd_cannot_quote(forge, tmp_path, monkeypatch):
     plain, percent = tmp_path / "a&b (c)", tmp_path / "a%PATH%b"
-    monkeypatch.setattr(forge.hooks.os, "name", "nt")
+    monkeypatch.setattr(os, "name", "nt")
     copies = PureWindowsPath("C:\\a user\\.codex\\plugins\\cache\\zagrosi\\nicodeen")
     monkeypatch.setattr(forge.hook_launcher, "CLI_PATH", copies / "0.9.9" / "scripts" / "zagrosi_skills.py")
-    command = forge.hooks._handler("codex", "guard", plain)["command"]
+    command = forge.hook_entries.render_handler("codex", "guard", plain)["command"]
     # Plain words stay bare; the rest is double-quoted, the launcher and the path naming every version included.
     assert (f' -I -c "{forge.hook_launcher.LAUNCHER}" "{copies}\\*\\scripts\\zagrosi_skills.py" hooks run guard --host codex '
             f'--target-dir "{plain}"') in command
     for path in (percent, tmp_path / "a!b", tmp_path / 'a"b'):
-        with pytest.raises(forge.hooks.HookError, match="cmd /C"):
-            forge.hooks._handler("codex", "guard", path)
+        with pytest.raises(forge.hook_table.HookError, match="cmd /C"):
+            forge.hook_entries.render_handler("codex", "guard", path)
 
 
 def test_install_seeds_only_an_absent_config(forge, guard, repo, capsys, tmp_path, monkeypatch):
@@ -3806,25 +3806,25 @@ def test_guard_run_falls_back_to_the_project(forge, repo, capsys):
     target = ("--host", "claude", "--target-dir", str(repo))
     planning = make_run(repo / ".planning", repo)
     assert hooks(forge, capsys, "install", *target, "--guardrails", "--planning-dir", str(planning))[0] == 0
-    assert forge.hooks._guard_run(repo, "claude") == planning and forge.hooks._guard_run(repo, None) is None
+    assert forge.hook_run._guard_run(repo, "claude") == planning and forge.hook_run._guard_run(repo, None) is None
     (planning / "zagrosi_implement_config.json").write_text("{}", encoding="utf-8")  # A detached root.
-    assert forge.hooks._guard_run(repo, "claude") is None
+    assert forge.hook_run._guard_run(repo, "claude") is None
     (planning / "zagrosi_implement_config.json").unlink()
     for name in (".forge", ".nicodeen"):  # Outputs in both state folders: no state folder is chosen.
         (planning / name / "scores").mkdir(parents=True, exist_ok=True)
-    assert forge.hooks._guard_run(repo, "claude") is None
+    assert forge.hook_run._guard_run(repo, "claude") is None
     shutil.rmtree(planning / ".forge")
     (planning / ".nicodeen/scores").rmdir()
-    assert forge.hooks._guard_run(repo, "claude") == planning
+    assert forge.hook_run._guard_run(repo, "claude") == planning
     path = settings_file(repo, "claude")
     document = json.loads(path.read_text(encoding="utf-8"))
     group = json.loads(json.dumps(document["hooks"]["SessionStart"][0]))
     group["hooks"][0]["args"][-1] = str(make_run(repo / ".other", repo))
     document["hooks"]["SessionStart"].append(group)
     path.write_text(json.dumps(document), encoding="utf-8")
-    assert forge.hooks._guard_run(repo, "claude") is None  # Two runs: neither is chosen.
+    assert forge.hook_run._guard_run(repo, "claude") is None  # Two runs: neither is chosen.
     path.write_text("{", encoding="utf-8")
-    assert forge.hooks._guard_run(repo, "claude") is None
+    assert forge.hook_run._guard_run(repo, "claude") is None
 
 
 def test_self_test_keeps_git_variables_out_of_its_scratch_repository(forge, repo, capsys, monkeypatch):
@@ -3839,8 +3839,8 @@ def test_self_test_keeps_git_variables_out_of_its_scratch_repository(forge, repo
 def test_self_test_fails_when_a_rule_lets_its_probes_through(forge, repo, capsys, monkeypatch):
     target = ("--host", "claude", "--target-dir", str(repo))
     assert hooks(forge, capsys, "install", *target, "--guardrails")[0] == 0
-    cases = forge.hooks._guard_cases
-    monkeypatch.setattr(forge.hooks, "_guard_cases",
+    cases = forge.hook_self_test._guard_cases
+    monkeypatch.setattr(forge.hook_self_test, "_guard_cases",
                         lambda *args: [case for case in cases(*args) if "--force" not in json.dumps(case)])
     code, report = hooks(forge, capsys, "self-test", *target)
     assert code == 1 and report["hooks"][0]["silent"] == ["force-push-default"], report
@@ -3891,7 +3891,8 @@ def test_pretty_self_test_shows_each_probe_that_answered_wrongly(forge, repo, ca
 # Docs.
 
 def test_docs_name_every_hook_error_code():
-    codes = set(re.findall(r'HookError\(\s*"([a-z-]+)"', (ROOT / "scripts/forge/hooks/hooks.py").read_text(encoding="utf-8")))
+    source = "".join(path.read_text(encoding="utf-8") for path in (ROOT / "scripts/forge/hooks").glob("*.py"))
+    codes = set(re.findall(r'HookError\(\s*"([a-z-]+)"', source))
     text = "".join((ROOT / f"skills/nicodeen/references/{name}.md").read_text(encoding="utf-8") for name in ("hooks", "guardrails"))
     assert len(codes) > 3 and sorted(code for code in codes if f"`{code}`" not in text) == []
 

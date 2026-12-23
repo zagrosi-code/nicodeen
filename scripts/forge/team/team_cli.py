@@ -197,7 +197,7 @@ def run(args):
                   "error": f"The local team operation failed{cause}; preserve its state and inspect repository access.",
                   "failure_type": type(exc).__name__}
     if args.team_action == "status":
-        from ..hooks.hooks import reinstall_notice
+        from ..hooks.hook_install import reinstall_notice
 
         if notice := reinstall_notice(args.target_dir):
             result["hooks_notice"] = notice

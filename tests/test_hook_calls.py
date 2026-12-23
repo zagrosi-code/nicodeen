@@ -65,7 +65,7 @@ def called(forge, root):
 
 
 def test_each_hook_notes_the_calls_of_its_own_host(forge, root, call, called):
-    assert set(EVENTS) == set(forge.hooks.PROJECT)
+    assert set(EVENTS) == set(forge.hook_table.PROJECT)
     for hook in EVENTS:
         call(hook, session=forge.policy.SELF_TEST_SESSION)
     assert called() == set()
@@ -97,11 +97,11 @@ def test_the_self_test_names_the_hooks_that_a_host_skips(forge, host, says):
     def report(hook, called):
         return {"hook": hook, "event": "Stop", "matcher": None, "problems": [], "passed": True, "checks": 1, "last_called": called}
 
-    lines = forge.hooks._self_test_text({"success": True, "host": host, "path": "p", "missing": [], "hooks": [
+    lines = forge.hook_self_test._self_test_text({"success": True, "host": host, "path": "p", "missing": [], "hooks": [
         report("undo", "2026-01-02T12:00:00+00:00"), report("check", None), report("brief-reset", None),
         {key: value for key, value in report("scope", None).items() if key != "last_called"}]})
     assert lines[3].startswith("[PASS] undo on Stop: 1 check agrees, last called 2026-01-02 ") and lines[-1] == says
-    lines = forge.hooks._self_test_text({"success": True, "host": host, "path": "p", "missing": [], "hooks": [
+    lines = forge.hook_self_test._self_test_text({"success": True, "host": host, "path": "p", "missing": [], "hooks": [
         report("check", forge.storage.now_iso()), report("brief-reset", None)]})
     assert len(lines[3].rpartition("last called ")[2]) == len("12:00") and "yet" not in lines[-1]
 

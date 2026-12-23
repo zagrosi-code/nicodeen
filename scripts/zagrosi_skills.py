@@ -252,7 +252,7 @@ RUNTIME_MANIFEST = {
     "forge/detached/processes.py": "197329819a75b1abefe8eb707f79389746c6e7cb6e5dc7651a1a5ed6e626cb81",
     "forge/detached/recovery.py": "7221b25c4d656888fd1b3ea3d829f1c2d9a0bc4507d06b4a1b2ca83a5a2e4649",
     "forge/detached/secure_io.py": "fd0ba09f79dc8b755ccda367a8dfea5a9974f6f9d3984e772c9a2916d31d4b04",
-    "forge/detached/sources.py": "478b717c01d375f231a450d52cf5b28058ae7bd55253ae9b3f6a72b0b5b7231e",
+    "forge/detached/sources.py": "b33bfa95761594f3156f4fcd93342e7884334b969b058115653f8b710ec3caf2",
     "forge/detached/transaction_io.py": "fe9486ee699f30f77b8b49fb09480009b6a3b5492b24c6fa14c21f97655c0be6",
     "forge/detached/transaction_state.py": "3b7407ae9c494c8509f2296bdb8ff168dc0145dea07266f848e925859b291254",
     "forge/detached/unit12_adapter.py": "e9cbe39864673016af512f9a58cef3fc3c1c591d0118561ce99e1424fd22a911",
@@ -300,11 +300,21 @@ RUNTIME_MANIFEST = {
     "forge/guard/wipe_settings.py": "5201c3defc1a8dd8f8e98772940135d8bbe1c9e691c690f76254da27777a03a9",
     "forge/guard/wipe_tools.py": "b7885ed8984fffa7d845b59c41f471a8569cca9c7882755a83d964cece15bdce",
     "forge/hooks/__init__.py": "3b965f30c1b2c54422612c013e191819ea7873243bfc776fc59b0bdcde354c74",
+    "forge/hooks/context_hooks.py": "7916f1d62264d4a1373fc5e903aa9a578d084b43bb9d5cd1d35713ffe8f7a346",
     "forge/hooks/finish_check.py": "703db40956ebe8f674bfc98af1d950201e5ad389fb7a6383e0961f7393c38166",
+    "forge/hooks/helper_allowlist.py": "830195f2b5de0712df6b27c41524c681781a93ac0ccbb4b85cd46e6a7166eee1",
     "forge/hooks/hook_calls.py": "5dfe9cec9c06b1a75f1bc6b0ebd65406cec25993b7a4c2c3aec1046a13c457b3",
+    "forge/hooks/hook_entries.py": "6156409bb8d34a8810ca08ff19c2919af60c82e1817f5e8f6f094b9d8833931c",
+    "forge/hooks/hook_install.py": "42ce9342e4167f9c45b87edcc49653f24339b3b7a25e819854793e1f4dce3396",
     "forge/hooks/hook_launcher.py": "3335703f9e0d06927996114600297485c9d4b2757184a33bc92a7d0deef11786",
-    "forge/hooks/hooks.py": "112c3b8ec813fdd82baf4b0685c5138711bc324775e87b6e02cb206880fc2185",
-    "forge/hooks/rule_briefs.py": "403003cb20537f1072764684fe0c0375ff9828006c7299a459eaba5c8cd1d07c",
+    "forge/hooks/hook_run.py": "573305e1706fef40c342dcfe873805f81c1d9a73e760d81a8ca0a03b48b5c536",
+    "forge/hooks/hook_self_test.py": "0cab66869859d62288ac2914f48e77e0fb4d521ed9e3f1a291f3761607564715",
+    "forge/hooks/hook_settings.py": "c126e306413574c6a14f12f127c02085f57d29071b0189da7105f3a39c1f9f8a",
+    "forge/hooks/hook_table.py": "1daa4318e87e5c91f970b6b7ffd8e60b038abac6cf61c5e9355db6691631e11e",
+    "forge/hooks/hooks.py": "f382c81c734d839105dd743ca19824c87156ef63ab68c073ab87669ad41c4d47",
+    "forge/hooks/resume_brief.py": "34af1bccf7d8511aff8a6cc02802914f01807c17ac90668c4122bf3b35bbc60e",
+    "forge/hooks/rule_briefs.py": "7fbc5d19ba37d201a77e12e950f772cdf983bab3878bf08edde2745431e64df4",
+    "forge/hooks/stop_gate.py": "0821f5b3b37034898ef3bd7763c0239a32507e82a7bd94cea5472e7524cb6c1b",
     "forge/implement/__init__.py": "675f86ffac4baa687afdc845ce5654eed0c8fda7d1a9509bdec0dc75322917e3",
     "forge/implement/actions.py": "81246a4a7fe691fba5f403571d62b52b425d03f85fd3502427b0801fb3c92209",
     "forge/implement/build_measurements.py": "8930caff353f90df44c3f040102aefa293dab8c70c8067ada91c2dfac2763363",
@@ -394,7 +404,7 @@ RUNTIME_MANIFEST = {
     "forge/team/group_evidence.py": "9375bb15b0986ce6d950e3ceddb3f13256b14789ac7d32e5ea929aa3615df0de",
     "forge/team/section_groups.py": "91813fd6474880498e0539a960349a654d1dea5e63ed20589c58559a88eec627",
     "forge/team/team.py": "4dcfc002f676e4f10ede71646fec6e24eef81fa478498802379e9d1e3b97ddcf",
-    "forge/team/team_cli.py": "4870572f9e5a84a8de43028bb0dd0609d54d999211f3ee8a89620587740c6121",
+    "forge/team/team_cli.py": "11954647dcaa10d47b66b0616543ad26eb406835b6d2119d749f711d1afdc43c",
     "forge/team/team_config.py": "65f4727899ced058dada5f1b43db2dd30ffea707674ab75f8acb50955330118e",
     "forge/team/team_dependencies.py": "659114b05b517390b814550f3991bb590a8d6ad743ed135373dc044e31c640ac",
     "forge/team/team_git.py": "fcbe0b1344b336881261f1530e36870641552af4f518d097723869274c807bb7",
@@ -467,13 +477,12 @@ def load_runtime():
 GUARD_INPUT_LIMIT = 32 * 1024 * 1024  # The guard reads at most this much of an event.
 
 
-# Hooks that answer without the other commands' parsers, by the function of forge/hooks/hooks.py that runs them.
-LIGHT_RUNS = {"brief": "run_brief", "brief-reset": "run_brief", "undo": "run_undo", "undo-command": "run_undo",
-              "check-start": "run_check", "check": "run_check"}
+# Hooks besides the guard that answer without the other commands' parsers.
+LIGHT_HOOKS = ("brief", "brief-reset", "undo", "undo-command", "check-start", "check")
 
 
-def light_run(raw_args: list[str]) -> str | None:
-    return LIGHT_RUNS.get(raw_args[2]) if raw_args[:2] == ["hooks", "run"] and len(raw_args) > 2 else None
+def light_run(raw_args: list[str]) -> bool:
+    return raw_args[:2] == ["hooks", "run"] and len(raw_args) > 2 and raw_args[2] in LIGHT_HOOKS
 
 
 def guard_unavailable() -> int:
@@ -525,9 +534,9 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(payload, sort_keys=True, separators=(",", ":")))
         return code
     if raw_args[:3] == ["hooks", "run", "guard"]:  # Hosts run it before each matched tool call; keep it light.
-        return importlib.import_module(package.MODULE_NAMES["forge/hooks/hooks.py"]).run_guard(raw_args[3:])
-    if runner := light_run(raw_args):  # Hosts run these on every matched call or prompt too.
-        return getattr(importlib.import_module(package.MODULE_NAMES["forge/hooks/hooks.py"]), runner)(raw_args[2:])
+        return importlib.import_module(package.MODULE_NAMES["forge/hooks/hook_run.py"]).run_guard(raw_args[3:])
+    if light_run(raw_args):  # Hosts run these on every matched call or prompt too.
+        return importlib.import_module(package.MODULE_NAMES["forge/hooks/hook_run.py"]).run_light(raw_args[2:])
     cli = importlib.import_module(package.MODULE_NAMES["forge/cli.py"])
     return cli.main(raw_args)
 

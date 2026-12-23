@@ -761,10 +761,10 @@ def test_hooks_read_the_ledger_only_where_they_show_its_action(tmp_path):
     build_auth(runtime, repo, project)
     quiet = runtime.status.status_payload(str(project), check_fresh=False)
     assert quiet["mode"] == "project" and "ledger" not in quiet
-    assert runtime.hooks.scope_line(runtime.hooks.run_view(project, check_fresh=False)) is None
-    view = runtime.hooks.run_view(project)
+    assert runtime.resume_brief.scope_line(runtime.resume_brief.run_view(project, check_fresh=False)) is None
+    view = runtime.resume_brief.run_view(project)
     assert view["mode"] == "project" and view["section"] is None
-    assert f"- Next action: plan unit {BILLING}: /nicodeen:plan {BILLING}/spec.md" in runtime.hooks.brief_text(view)
+    assert f"- Next action: plan unit {BILLING}: /nicodeen:plan {BILLING}/spec.md" in runtime.resume_brief.brief_text(view)
 
 
 def test_manifest_lint_keeps_its_finding_order(tmp_path):

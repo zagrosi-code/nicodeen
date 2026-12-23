@@ -21,7 +21,8 @@ from ..core import storage as _storage
 from ..project import rule_sources as _rule_sources
 from ..project import rules as _rules
 from . import hook_calls as _hook_calls
-from . import hooks as _hooks
+from . import helper_allowlist as _helper_allowlist
+from . import hook_table as _hook_table
 
 TOOLS = {"claude": ("Read", "Bash"), "codex": ("Bash", "apply_patch")}
 READERS = ("cat", "head", "tail", "sed", "grep", "rg")
@@ -55,9 +56,9 @@ def _shell_paths(command: Any) -> list[str] | str:
     elif isinstance(command, str):
         if not command.strip():
             return "the command is empty"
-        if len(command) > _hooks.COMMAND_LIMIT:
-            return f"the command is longer than {_hooks.COMMAND_LIMIT} characters"
-        words = _hooks.command_words(command, quoted=True)
+        if len(command) > _helper_allowlist.COMMAND_LIMIT:
+            return f"the command is longer than {_helper_allowlist.COMMAND_LIMIT} characters"
+        words = _helper_allowlist.command_words(command, quoted=True)
         if words is None:
             return ("the command holds a pipe, chaining, redirection, expansion, glob, comment, escape, quote or "
                     "unquoted character shells could read differently")
@@ -274,7 +275,7 @@ def _compose(target: Path, picked: list[tuple[str, list[dict[str, Any]], list[di
         _debug("silent: this session reached its limit")
         return None, record
     quoted, governing, briefed, blocks, pending = set(record["quoted"]), set(), [], [], False
-    room = _hooks.BRIEF_LIMIT if not limit else min(_hooks.BRIEF_LIMIT, limit - record["spent"])
+    room = _hook_table.BRIEF_LIMIT if not limit else min(_hook_table.BRIEF_LIMIT, limit - record["spent"])
     length = len(INTRO)
     for relative, selected, omitted in picked:
         digest = _digest([_key(rule) for rule in (*selected, *omitted)])
@@ -295,7 +296,7 @@ def _compose(target: Path, picked: list[tuple[str, list[dict[str, Any]], list[di
         quoted.update(_key(rule) for rule in shown)
         _debug(f"{relative}: {len(shown)} rule{'s' if len(shown) != 1 else ''} briefed")
     if not blocks:
-        if not pending or not limit or limit - record["spent"] >= _hooks.BRIEF_LIMIT:
+        if not pending or not limit or limit - record["spent"] >= _hook_table.BRIEF_LIMIT:
             return None, record
         record["stopped"] = True
         _debug("silent from now on: this session reached its limit")
@@ -390,9 +391,9 @@ def run(hook: str, *, host: str | None, target: str, session_limit: int) -> int:
     """Answer one event read from stdin; exit 1 on an error, which both hosts report without blocking, never 2."""
     try:
         stream = getattr(sys.stdin, "buffer", None)
-        raw = (stream.read(_hooks.INPUT_LIMIT + 1) if stream is not None
-               else sys.stdin.read(_hooks.INPUT_LIMIT + 1).encode("utf-8"))
-        if len(raw) > _hooks.INPUT_LIMIT:
+        raw = (stream.read(_hook_table.INPUT_LIMIT + 1) if stream is not None
+               else sys.stdin.read(_hook_table.INPUT_LIMIT + 1).encode("utf-8"))
+        if len(raw) > _hook_table.INPUT_LIMIT:
             _debug("silent: the event is over 4 MiB")
             return 0
         try:
