@@ -24,7 +24,7 @@ LOOPBACK = r"localhost|127(?:\.\d{1,3}){1,3}|\[?::1\]?"
 LOCAL_HOST = re.compile(rf"{LOOPBACK}|0\.0\.0\.0|host\.docker\.internal|/.*|[a-z][\w-]*"
                         r"|(?:.*\.)?(?:local|test|localhost(?:\.localstack\.cloud)?|example(?:\.(?:com|net|org))?)", re.IGNORECASE)
 SETTING = re.compile(r"^[ \t]*(?:export[ \t]+)?(?P<name>\w+)[ \t]*=[ \t]*(?P<quote>[\"'`])?(?P<value>(?(quote)(?:(?!(?P=quote)).)+|[^\s\"'#]+))", re.MULTILINE)
-HOSTS = frozenset({"DB_HOST", "DATABASE_HOST", "PGHOST", "POSTGRES_HOST", "MYSQL_HOST", "MONGO_HOST"})
+HOSTS = frozenset({"DB_HOST", "DATABASE_HOST", "PGHOST", "PGHOSTADDR", "POSTGRES_HOST", "MYSQL_HOST", "MONGO_HOST"})
 AGREED = HOSTS | {"DATABASE_URL", "DB_URL"}  # The variables that name a project's own database.
 
 # Patterns that few calls need, compiled when one does.
@@ -38,7 +38,7 @@ NO_ADDRESS = r"(?:NAME|USER|PORT|PASS|PASSWORD|PWD?|ROLE|SCHEMA|TABLES?|PGDATABA
 OPTIONS = r"^\$\{?\w*(?:ARG|OPT|FLAG|PARAM|CONN|HOST|URL)\w*\}?$"  # and by these perhaps several words, `-h HOST` among them.
 # A password may hold any character but a slash, so the host follows the last `@`.
 URL = r"(?:jdbc:)?(?P<scheme>[a-z][\w+]*)://(?P<authority>[^/?]*)(?P<rest>.*)"
-HOST_AFTER = r"[?&]host=([^&\s]+)"  # PostgreSQL connects to this one, whatever stands before it.
+ASKED = r"(?:^|[?&\s])(hostaddr|host|service)\s*=\s*'?([^&\s']+)"  # What PostgreSQL goes by, in `?host=…` as in `host=… dbname=…`.
 STORES = r"(?!sqlite|file).*"  # Whatever a client connects to.
 DATABASES = r"(?:prisma|(?:prisma\+)?(?:postg\w+|pgsql|cockroach\w*|timescale\w*|redshift|mysql\w*|mariadb|trilogy|mssql\w*|sqlserver|mongodb|libsql))(?:\+\w+)?"
 # What empties a database when a client is handed it, and what only speaks of it: comments and text in quotes.
@@ -76,7 +76,8 @@ class Wipe(NamedTuple):
 
 class Client(NamedTuple):
     """How a database client learns its server: from options that name it, from options that may hold a whole address and, where `words`
-    is set, from its other words, or from a variable. What its other options with a value hold says nothing about it."""
+    is set, from its other words, or from the first of its variables that is set. What its other options with a value hold says nothing
+    about it."""
     host: str
     address: str = ""
     values: str = ""
@@ -142,16 +143,17 @@ SENDERS: dict[str, list[Wipe]] = _by_tool(
     Wipe, ("turso|pscale", r"\S+"), ("wrangler", "d1 execute", "--remote"), ("heroku", "pg:psql"), ("railway", "connect"),
     ("gcloud", "sql connect"), ("fly|flyctl", "(?:postgres|pg|mpg) (?:connect|import)"))
 _POSTGRES = "-U --username -u --user -p --port -c --command -f --file -v --set --variable -o --output -L --log-file -P --pset -F -R -T"
+_LIBPQ = "PGHOSTADDR PGSERVICE PGHOST"
 _MYSQL = "-u --user -p -P --port -D --database -e --execute -S --socket --protocol --defaults-file --defaults-extra-file"
 CLIENTS: dict[str, list[Client]] = _by_tool(
-    Client, ("psql|pgcli", "-h --host", "-d --dbname", _POSTGRES, "PGHOST", True),
-    ("dropdb", "-h --host", "--maintenance-db", "-U --username -p --port", "PGHOST"),
+    Client, ("psql|pgcli", "-h --host", "-d --dbname", _POSTGRES, _LIBPQ, True),
+    ("dropdb", "-h --host", "--maintenance-db", "-U --username -p --port", _LIBPQ),
     ("mysql|mariadb|mysqladmin", "-h --host", "", _MYSQL, "MYSQL_HOST"), ("mycli", "-h --host", "-d --dsn", _MYSQL, "MYSQL_HOST", True),
     ("mongosh|mongo", "--host", "", "-u --username -p --password --port --eval -f --file --authenticationDatabase", "", True),
     ("sqlcmd", "-S --server", "", "-U --user-name -P -d --database-name -Q --query -q --initial-query -i --input-file -o --output-file -v",
      "SQLCMDSERVER"),
     ("usql", "", "", "-c --command -f --file -o --out -v --set --variable", "", True),
-    ("clickhouse|clickhouse-client", "-h --host", "", "-u --user --password --port -d --database -q --query"),
+    ("clickhouse|clickhouse-client", "-h --host", "", "-u --user --password --port -d --database -q --query", "", True),
     ("redis-cli|valkey-cli", "-h", "-u", "-p -a --pass --user -n -s -r -i"), ("sqlite3|duckdb", ""))
 TOOLS = frozenset({*CLOUD, *DATABASE, *SENDERS, *CLIENTS})
 JUDGED = RUNNERS | TOOLS
@@ -278,10 +280,19 @@ def _server(text: str, schemes: str = DATABASES) -> str | None:
     address = re.match(URL, text, re.IGNORECASE)
     if not address or not re.fullmatch(schemes, address["scheme"], re.IGNORECASE):
         return None
-    if named := re.search(HOST_AFTER, address["rest"]):
-        return named[1]
-    authority = address["authority"].partition(";")[0] if "sqlserver" in address["scheme"].lower() else address["authority"]
-    return _bare(authority.rpartition("@")[2])
+    authority = address["authority"]
+    if "sqlserver" in address["scheme"].lower():
+        authority, _, options = authority.partition(";")
+        authority = authority or "".join(re.findall(r"(?i)(?:^|;)server(?:name)?=([^;]+)", options)[:1])
+    return _asked(address["rest"], authority.rpartition("@")[2])
+
+
+def _asked(options: str, host: str = "") -> str:
+    """The server these options name, else the host that stands before them; "" for a socket. PostgreSQL connects to `hostaddr`, but a
+    host elsewhere beside one of this computer is where a tunnel leads."""
+    given = dict(re.findall(ASKED, options))
+    hosts = [_bare(one) for one in (given.get("host", host), given.get("hostaddr")) if one]
+    return _farthest(hosts) if hosts else UNKNOWN if "service" in given else ""
 
 
 def _bare(hosts: str) -> str:
@@ -410,8 +421,8 @@ def _addressed(tool: str, word: str) -> str | None:
     """The host in a word that may hold an address: `postgres://…`, `host=… dbname=…`, or mongosh's `host/database`; None without one."""
     if (host := _server(word, STORES)) is not None:
         return host
-    if named := re.search(r"(?:^|\s)(?:host(?:addr)?|(service))\s*=\s*'?([^\s']+)", word):
-        return UNKNOWN if named[1] else _bare(named[2])
+    if re.search(ASKED, word):
+        return _asked(word)
     if tool.startswith("mongo") and re.fullmatch(r"[\w.-]+(?::\d+)?(?:/\S*)?", word) and re.search(r"[.:/]", word) and not word.endswith(".js"):
         return _bare(word.partition("/")[0])
     return UNKNOWN if word.startswith("-") or re.search(r"[$`]", word) and not _harmless(word) else None  # A variable may hold options too.
@@ -458,11 +469,27 @@ def _client(context: ShellReader, call: Call, around: tuple[Call, ...]) -> tuple
             hosts.append(_bare(host.rpartition("/")[2] if call.tool.startswith("mongo") else host))
         elif option in addresses or not option and (client.words or re.search(OPTIONS, value, re.IGNORECASE)):
             hosts.append(_addressed(call.tool, _filled(value, settings)))
-    if not (known := [host for host in hosts if host is not None]):  # Then a variable names it. A container has none of this computer's.
-        contained = any(outer.tool in CONTAINERS | {"kubectl", "oc"} for outer in around)
-        for values in (settings[0][1], {} if contained else context.env):
-            known = known or [_filled(values[client.variable], settings)] if client.variable in values else known
+    known = [host for host in hosts if host is not None]
+    contained = any(outer.tool in CONTAINERS | {"kubectl", "oc"} for outer in around)  # It has no files or variables of this computer's.
+    if not known and client.values is _MYSQL and not contained:
+        known = _kept(context, call, dict(pairs), settings)
+    for name in client.variable.split():
+        value = next((values[name] for values in (settings[0][1], {} if contained else context.env) if name in values), None)
+        if value and (not known or name == "PGHOSTADDR"):  # That one counts beside a host the words name.
+            known = [*known, UNKNOWN if name == "PGSERVICE" else _bare(_filled(value, settings))]
     return _refused(what, _farthest(known), call.tool) if known else None
+
+
+def _kept(context: ShellReader, call: Call, given: dict[str, str], settings: Settings) -> list[str]:
+    """The servers MySQL's option files name: the one at home and any the call adds, or only the one it says to read instead. Nobody
+    else can read a login path."""
+    if "--login-path" in given:
+        return [UNKNOWN]
+    files = [given["--defaults-file"]] if "--defaults-file" in given else [given.get("--defaults-extra-file", ""), "~/.my.cnf"]
+    group = rf"(?ms)^\[(?:client|mysql)(?:{re.escape(given.get('--defaults-group-suffix', ''))})?\](.*?)(?=^\[|\Z)"
+    paths = [re.sub(r"^~(?=[/\\])", lambda _: context.home or "~", _filled(file, settings)) for file in files if file]  # MySQL knows it too.
+    return [_bare(match["value"]) for path in paths for options in re.findall(group, _text(context.resolve(path, call.cwd or context.cwd)))
+            for match in SETTING.finditer(options) if match["name"] == "host"]
 
 
 def _operand(words: list[str], valued: Collection[str], at: int = 1) -> int:

@@ -1150,6 +1150,23 @@ def test_a_page_nobody_serves_and_a_typeface_that_never_comes(browser, tmp_path)
         page.close()
 
 
+def test_a_trouble_of_the_network_that_passes_is_waited_out(browser, tmp_path, monkeypatch):
+    """Chrome drops what it loads when Docker adds a network, and a busy Windows has no room for a connection."""
+    (tmp_path / "page.html").write_text("<!doctype html><title>t</title><p>Words</p>", encoding="utf-8")
+    page, answers = browser.page(), ["net::ERR_NETWORK_CHANGED", "net::ERR_NO_BUFFER_SPACE"]
+    call = page.call
+    monkeypatch.setattr(page, "call", lambda method, *rest: {"errorText": answers.pop(0)} if method == "Page.navigate" and answers else call(method, *rest))
+    try:
+        page.open((tmp_path / "page.html").as_uri())
+        assert not answers and page.evaluate("() => document.body.innerText") == "Words"
+        answers += ["net::ERR_NETWORK_CHANGED"] * 99
+        with pytest.raises(FORGE.browser.Unreachable, match="ERR_NETWORK_CHANGED"):
+            page.open("http://127.0.0.1/", 1)
+        assert len(answers) > 90
+    finally:
+        page.close()
+
+
 def test_a_thing_is_dragged_by_a_finger_or_held_in_the_hand_and_a_dead_one_is_told(browser, tmp_path):
     path = tmp_path / "page.html"
     page = """<!doctype html><html lang=en><title>t</title><style>div{position:absolute;width:80px;height:80px;touch-action:none}</style><p id=told style="margin:300px 20px">Nothing</p>

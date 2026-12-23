@@ -50,6 +50,7 @@ CALL_SECONDS = 60.0
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # On Windows, closing the terminal would take the watcher along with it.
 BLUNDERS = {"TypeError", "ReferenceError", "SyntaxError", "RangeError", "URIError", "EvalError"}  # Nobody throws these to say that a server failed.
 QUIET_SECONDS = 0.25  # No request for this long counts as a page that has finished loading.
+PASSING = {"net::ERR_NETWORK_CHANGED", "net::ERR_NO_BUFFER_SPACE", "net::ERR_INSUFFICIENT_RESOURCES"}  # Docker has started, or the computer is busy.
 # Waits for this program to end, however it ends, then stops the browser it left behind.
 WATCH = """import os, shutil, signal, subprocess, sys, time
 if not sys.stdin.buffer.read():
@@ -452,11 +453,16 @@ class Page:
 
     def open(self, url: str, seconds: float = 30) -> None:
         """Load a page and wait for its load event, its fonts and a pause in its requests, up to `seconds`."""
-        self.browser.events = [event for event in self.browser.events if event.get("sessionId") != self.session]
-        self.browser._refused.pop(self.session, None)
-        self.browser._since.pop(self.session, None)
         deadline = time.monotonic() + seconds
-        if error := self.call("Page.navigate", {"url": url}, seconds).get("errorText"):
+        while True:
+            self.browser.events = [event for event in self.browser.events if event.get("sessionId") != self.session]
+            self.browser._refused.pop(self.session, None)
+            self.browser._since.pop(self.session, None)
+            error = self.call("Page.navigate", {"url": url}, seconds).get("errorText")
+            if error not in PASSING or time.monotonic() > deadline:
+                break
+            self.browser.listen(QUIET_SECONDS)  # Until Chrome has shown its own page about the error.
+        if error:
             raise Unreachable(f"Cannot open {url}: {error}. Is its server running?")
         while not self.events("Page.loadEventFired") and time.monotonic() < deadline:
             self.browser.listen(0.05)

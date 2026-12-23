@@ -54,7 +54,7 @@ def root(tmp_path, monkeypatch):
         monkeypatch.setenv(name, str(temp))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / ".claude"))
     monkeypatch.setenv("CODEX_HOME", str(home / ".codex"))
-    for name in ("DATABASE_URL", "PGHOST", "MYSQL_HOST", "KUBECONFIG", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "AWS_ENDPOINT_URL",
+    for name in ("DATABASE_URL", "PGHOST", "PGHOSTADDR", "PGSERVICE", "MYSQL_HOST", "KUBECONFIG", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "AWS_ENDPOINT_URL",
                  "AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_CONFIG_FILE", "FIRESTORE_EMULATOR_HOST", "FIREBASE_DATABASE_EMULATOR_HOST"):
         monkeypatch.delenv(name, raising=False)  # They name the database, cluster or engine a developer works on.
     return Path(os.path.realpath(tmp_path / "work/repo"))
@@ -3970,6 +3970,13 @@ REMOTE = "postgres://app:pw@db.shop.io:5432/main"
     ("flyway -url=jdbc:postgresql://db.shop.io:5432/main clean", "db.shop.io"), ("DATABASE_URL=postgis://app@db.shop.io/x python manage.py flush", "db.shop.io"),
     ("DATABASE_URL=$PROD_URL npx prisma migrate reset", "prisma migrate reset"), ('DATABASE_URL="$(heroku config:get DATABASE_URL)" npx prisma migrate reset', "prisma migrate reset"),
     ("DATABASE_URL=postgres://app:pw@[2001:db8::1]:5432/x npx prisma migrate reset", "[2001:db8::1]"), ("bash -c 'psql \"$NOWHERE\" -c \"drop table users\"'", "psql"),
+    # What PostgreSQL connects to before the host, or in its place.
+    ("psql 'postgresql:///main?hostaddr=10.20.30.40' -c 'drop table users'", "10.20.30.40"), ("psql 'postgresql://localhost/main?host=localhost&hostaddr=10.20.30.40' -c 'drop table users'", "10.20.30.40"),
+    ("psql 'host=localhost hostaddr=10.20.30.40' -c 'drop table users'", "10.20.30.40"), ("PGHOSTADDR=10.20.30.40 psql -h localhost -c 'drop table users'", "10.20.30.40"),
+    ("DATABASE_URL='postgresql://localhost/main?hostaddr=10.20.30.40' npx prisma migrate reset", "10.20.30.40"), ("psql 'postgresql://db.shop.io/main?hostaddr=127.0.0.1' -c 'drop table users'", "db.shop.io"),
+    ("PGHOSTADDR=127.0.0.1 dropdb -h db.shop.io main", "db.shop.io"), ("psql 'postgresql:///main?service=shop' -c 'drop table users'", "psql"), ("PGHOST=localhost PGSERVICE=shop psql -c 'drop table users'", "psql"),
+    ("clickhouse-client clickhouse://app@db.shop.io/main -q 'drop table users'", "db.shop.io"), ("mysql --login-path=shop -e 'drop table users'", "mysql"),
+    ("flyway -url='jdbc:sqlserver://;serverName=db.shop.io;databaseName=main' clean", "db.shop.io"),
     # SQL handed to a project's own tool.
     (f"echo 'drop table users' | DATABASE_URL={REMOTE} npx prisma db execute --stdin", "db.shop.io"), (f"DATABASE_URL={REMOTE} python manage.py dbshell -- -c 'drop table users'", "db.shop.io"),
     (f"DATABASE_URL={REMOTE} bin/rails db <<< 'drop table users'", "db.shop.io"), (f"DATABASE_URL={REMOTE} php bin/console dbal:run-sql 'truncate users'", "db.shop.io"),
@@ -4001,6 +4008,8 @@ def test_wipe_data_denies_wiping_a_database_elsewhere(guard, root, command, host
     "DATABASE_URL=postgres://a:b@[::1]:5432/x npx prisma migrate reset", "bash -c 'psql -h localhost -U \"$DB_USER\" -c \"drop table users\"'",
     "DATABASE_URL=mongodb://mongo1:27017,mongo2:27017/x npx prisma migrate reset", "DATABASE_URL=file:./dev.db npx prisma migrate reset", "psql -lqt | cut -d'|' -f1 | xargs -n1 dropdb",
     "npx prisma db execute --stdin <<< 'drop table users'",
+    "psql 'postgresql:///main?hostaddr=127.0.0.1' -c 'drop table users'", "PGHOSTADDR=::1 psql -h localhost -c 'drop table users'", "PGSERVICE=shop psql -h localhost -c 'drop table users'",
+    "psql 'postgresql://%2Fvar%2Frun%2Fpostgresql/main' -c 'drop table users'", "clickhouse-client -q 'drop table users'", "flyway -url='jdbc:sqlserver://;serverName=localhost;databaseName=main' clean",
     # Words that speak of it, and commands that only show what they would do.
     f"DATABASE_URL={REMOTE} npx prisma db execute --stdin <<< 'select 1'", f"DATABASE_URL={REMOTE} bin/rails generate migration 'drop table users'",
     "terraform destroy -help", "redis-cli -h cache.shop.io --scan --pattern 'flushall*'", "redis-cli -h cache.shop.io get flushall", f"psql {REMOTE} -c \"select query from pg_stat_activity where query ilike '%drop table%'\"", f"psql {REMOTE} -c 'select 1 -- drop table users'",
@@ -4117,6 +4126,18 @@ def test_wipe_data_reads_a_settings_file_the_command_names(guard, root):
     (root / ".env.production").write_text("DB_HOST=db.shop.io\n", encoding="utf-8")
     assert guard.decide(bash("php artisan migrate:fresh", root), root) is None
     assert "DB_HOST in .env.production" in denied(guard, root, bash("dotenv -e .env.production -- php artisan migrate:fresh", root))
+
+
+@pytest.mark.parametrize("file, options, command, elsewhere", [
+    (".my.cnf", "[client]\nuser = app\nhost = db.shop.io", "mysql -e 'drop table users'", True), (".my.cnf", "[mysql]\nhost=db.shop.io", "mysqladmin drop shop", True),
+    (".my.cnf", "[client]\nhost=db.shop.io", "mysql -h localhost -e 'drop table users'", False), (".my.cnf", "[client]\nhost=127.0.0.1", "mysql -e 'drop table users'", False),
+    (".my.cnf", "[client]\nuser=app\n[mysqldump]\nhost=db.shop.io", "mysql -e 'drop table users'", False), (".my.cnf", "[client_live]\nhost=db.shop.io", "mysql -e 'drop table users'", False),
+    (".my.cnf", "[client_live]\nhost=db.shop.io", "mysql --defaults-group-suffix=_live -e 'drop table users'", True), ("ci.cnf", "[client]\nhost=db.shop.io", "mysql -e 'drop table users'", False),
+    ("ci.cnf", "[client]\nhost=db.shop.io", "mysql --defaults-file=~/ci.cnf -e 'drop table users'", True), ("ci.cnf", "[client]\nhost=db.shop.io", "mysql --defaults-extra-file=$HOME/ci.cnf -e 'drop table users'", True),
+    (".my.cnf", "[client]\nhost=db.shop.io", "mysql --defaults-file=~/ci.cnf -e 'drop table users'", False), (".my.cnf", "[client]\nhost=db.shop.io", "docker exec db mysql -e 'drop table users'", False)])
+def test_wipe_data_reads_mysqls_option_files(guard, root, file, options, command, elsewhere):
+    (Path(os.environ["HOME"]) / file).write_text(f"{options}\n", encoding="utf-8")
+    assert (guard.decide(bash(command, root), root) is not None) is elsewhere
 
 
 def test_wipe_data_finds_the_address_behind_a_variable(guard, root, monkeypatch):

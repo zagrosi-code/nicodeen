@@ -14,7 +14,7 @@ import re
 from typing import Any
 
 from . import leftovers as _leftovers
-from .guard_data import HOST_AFTER, HOSTS, SETTING, _bare, _local
+from .guard_data import HOSTS, SETTING, UNKNOWN, _asked, _bare, _local
 from . import line_mutants as _line_mutants
 from . import markdown as _markdown
 from . import output as _output
@@ -227,8 +227,9 @@ def _reach(sources: _doors.Sources) -> list[dict[str, Any]]:
     rows = []
     for file, number, name, value in settings:
         scheme, _, rest = value.partition("://")
-        address, named = ADDRESS.match(value), re.search(HOST_AFTER, rest)
-        remote = not _local(named[1] if named and "$" not in named[1] else address["host"] if address else value.partition(":")[0])
+        address = ADDRESS.match(value)
+        host = _asked(rest, address["host"] if address else value)
+        remote = UNKNOWN not in host and not _local(host)
         what = ("a database that is not on this computer" + (", the one production uses" if "production" not in file and value in production else "")
                 if remote and (DATABASES.match(scheme) if rest else name.upper() in HOSTS) else "a hosted Supabase project" if remote and address and "SUPABASE" in name.upper() else
                 "live payments" if re.match(r"[rs]k_live_", value) else "a service that sends real messages"

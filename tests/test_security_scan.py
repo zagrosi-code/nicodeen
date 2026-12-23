@@ -483,6 +483,7 @@ def test_what_starting_the_project_would_touch_is_named_without_its_value(scan):
 @pytest.mark.parametrize("line,named", [
     ("PGHOST=db.shop.io", "a database"), ("DB_HOST='db.shop.io'", "a database"), ("DB_HOST=db-production", "a database"), (f"REDIS_URL=rediss://:{WORD}@cache.shop.io:6379", "a database"), (f"DATABASE_URL=postgres://a:{ODD[:5]}/29ds@db.shop.io/main", "a database"),
     ("DATABASE_URL=postgresql:///main?host=db.shop.io", "a database"), ("DATABASE_URL=postgresql://localhost/main?sslmode=require&host=db.shop.io", "a database"),
+    ("DATABASE_URL=postgresql:///main?hostaddr=10.20.30.40", "a database"), ("DATABASE_URL=postgresql://localhost/main?hostaddr=10.20.30.40", "a database"), ("DB_HOST=[::1]:5432", None), ("DB_HOST=$OTHER", None),
     ("DATABASE_URL=postgresql:///main?host=/var/run/postgresql", None), ("DATABASE_URL=postgresql:///main?host=%2Ftmp", None), ("DATABASE_URL=postgresql:///main?host=${HOST}", None),
     ("export DATABASE_URL=mysql://a:b@10.20.30.40/main", "a database"), ("SMTP_HOST=smtp.shop.io", "a service that sends real messages"), ("PGHOST=localhost", None), ("SMTP_HOST=sandbox.smtp.mailtrap.io", None),
     ("DATABASE_URL=postgres://a:b@127.0.0.1/main", None), ("DATABASE_URL=file:./dev.db", None), ("API_URL=https://api.shop.io", None)])
