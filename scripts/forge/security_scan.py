@@ -8,35 +8,24 @@ from __future__ import annotations
 import argparse
 import base64
 from collections.abc import Iterator
-from dataclasses import dataclass, field
 import json
 from pathlib import Path, PurePosixPath
 import re
 from typing import Any
 
 from . import leftovers as _leftovers
-from .guard_data import ADDRESS, LOCAL_HOST, SETTING
+from .guard_data import HOSTS, LOCAL_HOST, SETTING
+from . import line_mutants as _line_mutants
 from . import markdown as _markdown
 from . import output as _output
 from . import provenance as _provenance
+from . import security_data as _data
 from . import security_doors as _doors
 from . import security_sheet as _sheet
 from . import storage as _storage
 from . import verification as _verification
 
 SHOWN = 60
-SQL_NAME = r"(?:\"?(?P<schema>\w+)\"?\.)?\"?(?P<name>\w+)\"?"
-TABLE = re.compile(rf"\bcreate\s+(?:unlogged\s+)?table\s+(?:if\s+not\s+exists\s+)?{SQL_NAME}\s*(?:\(|as\b)", re.IGNORECASE)
-ROW_SECURITY = re.compile(rf"\balter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?{SQL_NAME}\s+(?P<state>enable|disable)\s+row\s+level\s+security", re.IGNORECASE)
-DROPPED = re.compile(rf"\bdrop\s+(?:table|view|function)\s+(?:if\s+exists\s+)?{SQL_NAME}", re.IGNORECASE)
-POLICY = re.compile(rf"\b(?P<verb>create|drop)\s+policy\s+(?:if\s+exists\s+)?(?P<policy>\"[^\"]+\"|\w+)\s+on\s+{SQL_NAME}(?P<rest>[^;]*)", re.IGNORECASE)
-VIEW = re.compile(rf"\bcreate\s+(?:or\s+replace\s+)?view\s+{SQL_NAME}(?P<rest>[^;]*?)\bas\b", re.IGNORECASE)
-FUNCTION = re.compile(rf"\bcreate\s+(?:or\s+replace\s+)?function\s+{SQL_NAME}\s*\((?P<rest>.{{0,2000}}?(?P<mark>\$\w*\$).{{0,20000}}?(?P=mark)[^;]{{0,500}})", re.IGNORECASE | re.DOTALL)
-REVOKED = re.compile(r"\brevoke\s+(?:all|execute)[^;]*\bon\s+(?P<all>all\s+)?functions?\b[^;]*\bfrom\b[^;]*\b(?:public|anon)\b", re.IGNORECASE)
-ANYONE = re.compile(r"\b(?:using|with\s+check)\s*\(\s*\(?\s*true\s*\)?\s*\)", re.IGNORECASE)
-ACTIONS = {"select": "read", "insert": "add", "update": "change", "delete": "delete", "all": "read and change"}
-PEOPLE = {"anon": "anyone", "public": "anyone", "authenticated": "everyone signed in"}
-
 SECRET_NAME = r"\w*(?:SECRET|PASSWORD|PASSWD|TOKEN|SALT|PRIVATE_KEY|API_KEY|SIGNING_KEY|ENCRYPTION_KEY)\w*"
 BROWSER = r"\b(?:NEXT_PUBLIC|VITE|REACT_APP|EXPO_PUBLIC|NUXT_PUBLIC|GATSBY|PUBLIC)_"
 CALLER = r"(?:req|request|ctx|c|event)\.(?:req\.)?\w*"
@@ -69,25 +58,35 @@ RISKS = tuple((kind, re.compile(pattern, re.IGNORECASE), text) for kind, pattern
     ("open-redirect", rf"\bredirect\(\s*(?:\d+\s*,\s*)?{CALLER}(?:query|body|params|args)\b", "a caller chooses where a visitor is sent"),
     ("trusts-caller", rf"\b(?:body|input|payload|query)\??(?:\.|\[[\"']|\.get\([\"']){IDENTITY}\b|\{{[^}}=]*\b{IDENTITY}\b[^}}=]*\}}\s*=\s*(?:await\s+)?(?:{CALLER}(?:body|json|query)\b|body\b|input\b)",
      "the caller says who they are, what they may do or what it costs"),
-    ("open-rules", r"^\s*allow\s+[\w, ]+(?::\s*if\s+true\s*)?;|\brequest\.time\s*<\s*timestamp\.date|\"\.(?:read|write)\"\s*:\s*(?:true|\"true\")", "anyone on the internet may do this"),
-    ("any-account-rules", r"^\s*allow\s+[\w, ]+:\s*if\s+request\.auth(?:\.uid)?\s*!=\s*null\s*;|\"\.(?:read|write)\"\s*:\s*\"auth\s*!=+\s*null\"", "everyone who signs up may do this to everyone's records"),
     ("no-gateway-check", r"^\s*verify_jwt\s*=\s*false\b", "Supabase lets every caller through to this function"),
     ("source-maps", r"\bproductionBrowserSourceMaps\s*:\s*true|\bsourcemap\s*:\s*true", "visitors can read the source code"),
     ("wipes-data", r"\bmigrate[ :](?:reset|fresh)\b|--accept-data-loss|--force-reset|\bdb reset\b.*--linked|\bterraform (?:destroy|apply\b.*-auto-approve)|\bdb:(?:drop|reset|wipe)\b|\bdrop database\b"
      r"|\bskip_final_snapshot\s*=\s*true|\bdeletion_protection\s*=\s*false", "pointed at production, it takes the data with it")))
-FIREBASE_RULES = re.compile(r"\.rules$|(?:^|/)[\w.-]*rules\.json$")
 SCRIPTS = re.compile(r"(?:^|/)(?:package\.json|[Mm]akefile|\.?[Jj]ustfile)$|\.(?:sh|ps1|ya?ml|tf)$")
-RISK_FILES = {"open-rules": FIREBASE_RULES, "any-account-rules": FIREBASE_RULES, "no-gateway-check": re.compile(r"\.toml$"), "wipes-data": SCRIPTS,
+RISK_FILES = {"no-gateway-check": re.compile(r"\.toml$"), "wipes-data": SCRIPTS,
               "source-maps": re.compile(r"(?:^|/)(?:next|vite|svelte|nuxt|webpack)\.config\.\w+$")}
 # Kinds a development-only file may hold: its settings never reach a visitor.
 DEVELOPMENT = re.compile(r"(?:^|[/_.-])(?:dev|local|test|testing|development|example|demo|seed)(?:[/_.-]|$)", re.IGNORECASE)
 
 FIREBASE_APP = re.compile(r"\b(?:authDomain|firebaseapp|firebaseConfig|messagingSenderId)\b")
 KEY_HEAD = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
+# Keys that begin the way their makers write them, and the part of each that is the same for everyone.
+TOKEN = re.compile(rf"{_verification.TOKEN.pattern}|(?<![\w.-])(?:SG\.[\w-]{{16,}}\.[\w-]{{16,}}|GOCSPX-[\w-]{{20,}}|re_[A-Za-z0-9]{{8}}_[A-Za-z0-9]{{20,}}|gsk_[A-Za-z0-9]{{40,}}|xai-[A-Za-z0-9]{{40,}}"
+                   r"|r8_[A-Za-z0-9]{30,}|shp(?:at|ss|ca|pa)_[A-Fa-f0-9]{32}|sbp_[a-f0-9]{40}|dop_v1_[a-f0-9]{64}|SK[a-f0-9]{32}|key-[a-f0-9]{32})", re.ASCII)
+TOKEN_START = re.compile(r"[A-Za-z]+_(?:live|test|secret|pat|v1)_|sk-(?:proj|svcacct|admin|ant)-|A[KS]IA|LS0t|SK|[A-Za-z\d]+[-_.]")
 MADE_UP = re.compile(r"x{4}|example|placeholder|your[-_ ]|change|replace|insert|<|\$\{|\.\.\.|dummy|fake|sample|1234567", re.IGNORECASE)
+# An address, with the password in it. A `$` belongs to the password unless a variable is all there is, and a `/` unless a port stands before it.
+ADDRESS = re.compile(r"\b(?P<scheme>[a-z][\w+]*)://(?:[^/\s:@\"'`<{]*(?::(?P<word>(?!\d+/)[^\s\"'`<{]{1,200}))?@)?(?P<host>\[[\da-f:]+\]|[\w.-]+)", re.IGNORECASE)
+NO_PASSWORD = re.compile(r"\$\w+|%\w+%?|\*+|(?:pass(?:word|wd)?|secret|user|postgres|root|admin|mysql|mongo|redis|guest|test|local|dev)\w{0,4}", re.IGNORECASE)
+PASSWORD = re.compile(r"\b\w*(?:password|passwd|pwd)\b[\"']?\s*(?::|=>?)\s*[\"'](?P<value>(?=[^\"'\s]*\d)(?=[^\"'\s]*[A-Za-z])[^\"'\s(){}|<>]{8,})[\"']", re.IGNORECASE)
+WORDS = re.compile(r"[/$.]|[a-z]+(?:[-_.:/][a-z\d]+)+$|.*(?:://|p[a@]ss|test|demo|admin|qwert)", re.IGNORECASE)  # A path, a class name, a hash or a password for show.
 ENV_FILE = re.compile(r"(?:^|/)\.env(?:\.(?!example|sample|template|dist|test|ci|defaults|schema|vault)[\w.-]+)?$", re.IGNORECASE)
+SECRET_SETTING = re.compile(r"KEY|SECRET|TOKEN|PASS", re.IGNORECASE)
+PASSWORD_SETTING = re.compile(r"(?:PASS(?:WORD|WD|PHRASE)?|PWD)$", re.IGNORECASE)
 DATABASES = re.compile(r"^(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|amqps?|libsql|sqlserver|cockroachdb)(?:\+\w+)?$", re.IGNORECASE)
 MESSAGES = re.compile(r"^(?:RESEND|SENDGRID|POSTMARK|MAILGUN|TWILIO|SMTP_PASS|SLACK_WEBHOOK)", re.IGNORECASE)
+MAIL_HOST = re.compile(r"(?:SMTP|MAIL)\w*_(?:HOST|SERVER)$", re.IGNORECASE)
+MAIL_TRAP = re.compile(r"mailtrap|ethereal|mailhog|mailpit", re.IGNORECASE)
 LOCKS = re.compile(r"(?:^|/)(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|uv\.lock|poetry\.lock|Pipfile\.lock|pdm\.lock|go\.sum|"
                    r"Cargo\.lock|Gemfile\.lock|composer\.lock|requirements[\w.-]*\.txt)$")
 MANIFESTS = re.compile(r"(?:^|/)(?:package\.json|pyproject\.toml|requirements[\w.-]*\.txt|go\.mod|Cargo\.toml|Gemfile|composer\.json)$")
@@ -97,80 +96,7 @@ SAFEGUARDS = (
     ("checks what a request holds", r"\b(?:zod|yup|joi|valibot|ajv|superstruct|arktype|pydantic|marshmallow|class-validator|wtforms|cerberus|typebox|validator)\b", "a request can carry fields, sizes and amounts nobody expected"),
     ("reports errors to someone", r"\b(?:sentry|bugsnag|rollbar|honeybadger|datadog|newrelic|opentelemetry|airbrake|logfire|axiom|betterstack|logtail)\b", "customers find out first when something breaks"),
     ("sets security headers", r"\bhelmet\b|content-security-policy|x-frame-options|secure_headers|SecurityMiddleware|secureHeaders|talisman|strict-transport-security", "other sites can put this one in a frame, and injected scripts run freely"))
-REFUSAL = re.compile(r"\b(?:401|403|404)\b|unauthori[sz]ed|forbidden|denied", re.IGNORECASE)
-
-
-@dataclass
-class Table:
-    """A table, view or function that the browser's key can reach, as the last migration leaves it."""
-    name: str
-    file: str
-    line: int
-    row_security: bool = False
-    open: dict[str, str] = field(default_factory=dict)
-
-    @property
-    def problems(self) -> list[str]:
-        return ([] if self.row_security else ["no row security: the browser reads and changes every row its key was granted"]) + [*self.open.values()]
-
-    def as_dict(self) -> dict[str, Any]:
-        return {"table": self.name, "file": self.file, "line": self.line, "problems": self.problems}
-
-
-def _supabase(sources: _doors.Sources) -> bool:
-    return any(name.startswith("supabase/") or "/supabase/" in name for name in sources.names) or any(
-        "@supabase/" in sources.text(name) for name in sources.names if name.endswith("package.json"))
-
-
-def _allows(match: re.Match[str], where: str) -> str | None:
-    """What a policy lets too many people do."""
-    rest = match["rest"]
-    roles = re.search(r"\bto\s+([\w, \"]+?)\s*(?:using\b|with\b|$)", rest, re.IGNORECASE)
-    people = next((PEOPLE[role] for role in re.findall(r"\w+", roles[1].lower() if roles else "public") if role in PEOPLE), None)
-    action = re.search(r"\bfor\s+(select|insert|update|delete|all)\b", rest, re.IGNORECASE)
-    if people and ANYONE.search(rest):
-        return f"lets {people} {ACTIONS[action[1].lower() if action else 'all']} every row ({where})"
-    return f"trusts user_metadata, which people can edit themselves ({where})" if people and "user_metadata" in rest else None
-
-
-def _tables(sources: _doors.Sources) -> tuple[list[Table], list[str]]:
-    """What a Supabase project hands to the browser. Any other database only answers the server."""
-    if not _supabase(sources):
-        return [], []
-    scripts = sorted(name for name in sources.names if name.endswith(".sql"))
-    gaps = [] if scripts else ["The database's tables and policies are not in this project: ask Supabase's security advisor about them."]
-    tables: dict[str, Table] = {}
-    for name in scripts:
-        text = re.sub(r"--[^\n]*", "", sources.text(name))
-        events = sorted(((match.start(), kind, match) for kind, pattern in enumerate((TABLE, VIEW, FUNCTION, ROW_SECURITY, DROPPED, POLICY)) for match in pattern.finditer(text)),
-                        key=lambda event: event[:2])
-        for at, kind, match in events:
-            key, line = match["name"].lower(), text.count("\n", 0, at) + 1
-            if (match["schema"] or "public").lower() != "public":
-                continue
-            if kind == 0:
-                tables.setdefault(key, Table(match["name"], name, line))
-            elif kind == 1 and not re.search(r"security_invoker\s*(?:=\s*(?:on|true|1))?", match["rest"], re.IGNORECASE):
-                tables[key] = Table(f"{match['name']} (view)", name, line, True, {"": "shows rows that its tables' policies would hide: set security_invoker"})
-            elif kind == 2 and re.search(r"\bsecurity\s+definer\b", match["rest"], re.IGNORECASE) and not re.search(
-                    r"\breturns\s+(?:event_)?trigger\b|\bauth\.(?:uid|jwt|role)\(", match["rest"], re.IGNORECASE):
-                tables[key] = Table(f"{match['name']}() (function)", name, line, True, {"": "skips row security, and anyone may call it"})
-            elif kind == 3 and key in tables:
-                tables[key].row_security = match["state"].lower() == "enable"
-            elif kind == 4:
-                tables.pop(key, None)
-            elif kind == 5 and key in tables:
-                tables[key].open.pop(match["policy"], None)
-                if match["verb"].lower() == "create" and (problem := _allows(match, f"{name}:{line}")):
-                    tables[key].open[match["policy"]] = problem
-        for match in REVOKED.finditer(text):
-            for key in [key for key, table in tables.items() if table.name.endswith("(function)") and (match["all"] or re.search(rf"\b{key}\b", match[0], re.IGNORECASE))]:
-                del tables[key]
-        for match in re.finditer(rf"\balter\s+view\s+(?:if\s+exists\s+)?{SQL_NAME}\s+set\s*\(\s*security_invoker", text, re.IGNORECASE):
-            tables.pop(match["name"].lower(), None)
-        if re.search(r"execute\s+format\([^)]*row\s+level\s+security", text, re.IGNORECASE):
-            gaps.append(f"{name} turns on row security in a loop, which this list can't follow.")
-    return list(tables.values()), gaps
+REFUSAL = r"\b(?:401|403|404)\b|unauthori[sz]ed|forbidden|denied"
 
 
 def _claims(token: str) -> dict[str, Any]:
@@ -183,47 +109,79 @@ def _claims(token: str) -> dict[str, Any]:
     return found if isinstance(found, dict) else {}
 
 
-def _token(token: str, line: str, text: str) -> str | None:
+def _token(token: str, text: str) -> str | None:
     """What kind of secret this is, or None for one that is meant to be seen or made up."""
     if token.startswith("eyJ"):
         claims = _claims(token)
         return "a Supabase service key, which skips every row rule" if claims.get("role") == "service_role" and claims.get("iss") != "supabase-demo" else None
-    if len(set(token)) < 10 or MADE_UP.search(line):
+    if len(set(token)) < 10 or MADE_UP.search(token) or token.startswith("LS0t") and len(token) < 60:  # Every private key begins like this, in Base64.
         return None
     if token.startswith("AIza"):
         return None if FIREBASE_APP.search(text) else "a Google key, open to every Google service it was not restricted from"
-    return f"a {'test ' if '_test_' in token else ''}key that starts with {token[:4]}"
+    start = TOKEN_START.match(token)
+    return f"a {'test ' if '_test_' in token else ''}key" + (f" that starts with {start[0]}" if start else "")
+
+
+def _password(address: re.Match[str]) -> bool:
+    """Whether an address holds the password of a server that is not on this computer."""
+    word = address["word"]
+    return bool(word and len(word) > 4 and not LOCAL_HOST.search(address["host"]) and not MADE_UP.search(address[0]) and not NO_PASSWORD.fullmatch(word))
+
+
+def _settings(text: str) -> Iterator[tuple[int, str, str]]:
+    """Each `NAME=value` of a settings file, with its line."""
+    return ((number, match["name"], match["value"]) for number, line in enumerate(text.splitlines(), 1) if (match := SETTING.match(line)))
+
+
+def _holds_secrets(text: str) -> bool:
+    rows = list(_settings(text))
+    here = any(name.upper() in HOSTS and LOCAL_HOST.search(value) for _, name, value in rows)  # Its database runs on this computer.
+
+    def secret(name: str, value: str) -> bool:
+        if address := ADDRESS.search(value):
+            return _password(address)
+        if not SECRET_SETTING.search(name) or re.search(BROWSER + "|PUBLISHABLE|ANON_KEY", name) or MADE_UP.search(value) or NO_PASSWORD.fullmatch(value):
+            return False
+        return len(value) >= 6 and not here if PASSWORD_SETTING.search(name) else len(value) >= 12
+
+    return any(secret(name, value) for _, name, value in rows)
 
 
 def _secrets(sources: _doors.Sources) -> Iterator[dict[str, Any]]:
-    """Secrets in the files Git keeps, named by kind and place."""
+    """Secrets in the files that belong to the project, named by kind and place."""
     listed = _provenance.git(sources.root, "ls-files", "-z", check=False)
-    tracked = set(listed.split("\0")) if listed is not None else set(sources.names)
+    tracked = set((listed or "").split("\0"))
+    ignored = any(".env" in line for line in sources.text(".gitignore").splitlines())
 
     def row(name: str, line: int | None, text: str) -> dict[str, Any]:
         return {"kind": "secret", "file": name, "line": line, "text": text}
 
     for name in sources.names:
-        if name not in tracked or re.search(r"\.(?:lock|svg|snap|map|ipynb)$|(?:package-lock\.json|pnpm-lock\.yaml)$", name):
+        if re.search(r"\.(?:lock|svg|snap|map|ipynb)$|(?:package-lock\.json|pnpm-lock\.yaml)$", name):
             continue
         text = sources.text(name)
-        where = " in a test" if _markdown.is_test_path(name) else ""
-        if ENV_FILE.search(name) and any(len(match["value"]) >= 12 and re.search(r"KEY|SECRET|TOKEN|PASS|DATABASE|_URL", match["name"], re.IGNORECASE) and not MADE_UP.search(match["value"])
-                                         and not ((address := ADDRESS.search(match["value"])) and (not address["word"] or LOCAL_HOST.search(address["host"]))) for match in SETTING.finditer(text)):
-            yield row(name, 1, "Git keeps this file, so everyone with the code has its secrets")
+        test = _markdown.is_test_path(name)
+        if ENV_FILE.search(name) and _holds_secrets(text):
+            if name in tracked:
+                yield row(name, 1, "Git keeps this file, so everyone with the code has its secrets")
+            elif listed is not None:
+                yield row(name, 1, "Git does not ignore this file, so the next commit gives its secrets to everyone with the code")
+            elif not ignored:
+                yield row(name, 1, "no .gitignore names this file, so the first commit would give its secrets to everyone with the code")
             continue
+        found: dict[int, str] = {}  # One lead for each line.
         for match in KEY_HEAD.finditer(text):
             body = re.match(r"[A-Za-z0-9+/=]*", re.sub(r"\\[nr]|[\s\"'\\]", "", text[match.end():match.end() + 400]))
             if body and len(body[0]) > 80 and len(set(body[0])) > 20:
-                yield row(name, text.count("\n", 0, match.start()) + 1, "a private key" + where)
-        for number, line in enumerate(text.splitlines(), 1):
-            for match in _verification.TOKEN.finditer(line):
-                if what := _token(match[0], line, text):
-                    yield row(name, number, what + where)
-            address = ADDRESS.search(line)
-            if address and address["word"] and len(address["word"]) > 4 and not LOCAL_HOST.search(address["host"]) and not MADE_UP.search(line) and not re.fullmatch(
-                    r"(?i)pass(?:word|wd)?|secret|\*+|user\w*", address["word"]):
-                yield row(name, number, "a password inside an address" + where)
+                found[match.start()] = "a private key"
+        found |= {match.start(): what for match in TOKEN.finditer(text) if (what := _token(match[0], text))}
+        found |= {match.start(): "a password inside an address" for match in ADDRESS.finditer(text) if _password(match)}
+        if name in sources.code and not DEVELOPMENT.search(name):
+            found |= {match.start(): "a password written into the code" for match in PASSWORD.finditer(text) if not WORDS.match(match["value"]) and not MADE_UP.search(match["value"])}
+        lines: dict[int, str] = {}
+        for at, what in sorted(found.items()):
+            lines.setdefault(text.count("\n", 0, at) + 1, what)
+        yield from (row(name, line, what + (" in a test" if test else "")) for line, what in lines.items())
     commit = ""
     for line in (_provenance.git(sources.root, "log", "--all", "--diff-filter=D", "--name-only", "--format=%h", "--", ":(glob)**/.env", ":(glob)**/.env.*", check=False) or "").splitlines():
         if re.fullmatch(r"[0-9a-f]{7,40}", line):
@@ -235,31 +193,37 @@ def _secrets(sources: _doors.Sources) -> Iterator[dict[str, Any]]:
 def _risks(sources: _doors.Sources, answering: set[str]) -> Iterator[dict[str, Any]]:
     for name in sources.names:
         suffix = PurePosixPath(name).suffix.lower()
-        code = name in sources.code and suffix not in (".rules", ".toml", ".yml", ".yaml")
+        code = name in sources.code and suffix not in (".rules", ".toml", ".yml", ".yaml") and (name in answering or not _leftovers.SPEAKS.search(name))
         kinds = [(kind, pattern, why) for kind, pattern, why in RISKS
-                 if (RISK_FILES[kind].search(name) if kind in RISK_FILES else name in answering if kind == "trusts-caller" else code and not _leftovers.SPEAKS.search(name))
+                 if (RISK_FILES[kind].search(name) if kind in RISK_FILES else name in answering if kind == "trusts-caller" else code)
                  and not (kind in ("debug-on", "known-secret", "weak-cookie") and DEVELOPMENT.search(name))]
         if not kinds or _markdown.is_test_path(name):
             continue
-        for number, line in enumerate((sources.code.get(name) or sources.text(name)).splitlines(), 1):
-            if len(line) < 2000 and not line.lstrip().startswith(("//", "#", "*", "/*", "<!--")):
-                yield from ({"kind": kind, "file": name, "line": number, "text": why} for kind, pattern, why in kinds if pattern.search(line))
+        text = sources.code.get(name) or sources.text(name)
+        running: list[str] = []  # Its lines without comments, made when one is wanted.
+        for number, line in enumerate(text.split("\n")):
+            if 5 < len(line) < 2000:
+                for kind, pattern, why in kinds:
+                    if pattern.search(line):
+                        running = running or _line_mutants.code(text, suffix, strings=True).split("\n")
+                        if pattern.search(running[number]):
+                            yield {"kind": kind, "file": name, "line": number + 1, "text": why}
 
 
 def _reach(sources: _doors.Sources) -> list[dict[str, Any]]:
     """What starting this project here would touch. The settings are read from disk, since Git ignores them, and only their names are told."""
     folders = sorted({".", *(PurePosixPath(name).parent.as_posix() for name in sources.names if MANIFESTS.search(name))})
-    settings = [(path.relative_to(sources.root).as_posix(), match["name"], match["value"], number) for folder in folders
-                for path in sorted((sources.root / folder).glob(".env*")) if path.is_file() and ENV_FILE.search(path.name)
-                for number, line in enumerate(sources.text(path.relative_to(sources.root).as_posix()).splitlines(), 1) if (match := SETTING.match(line))]
-    production = {value for file, _, value, _ in settings if "production" in file}
+    files = [path.relative_to(sources.root).as_posix() for folder in folders for path in sorted((sources.root / folder).glob(".env*")) if path.is_file() and ENV_FILE.search(path.name)]
+    settings = [(file, *row) for file in files for row in _settings(sources.text(file))]
+    production = {value for file, _, _, value in settings if "production" in file}
     rows = []
-    for file, name, value, number in settings:
+    for file, number, name, value in settings:
         address = ADDRESS.match(value)
-        remote = address and not LOCAL_HOST.search(address["host"])
+        remote = not LOCAL_HOST.search(address["host"] if address else value.partition(":")[0])
         what = ("a database that is not on this computer" + (", the one production uses" if "production" not in file and value in production else "")
-                if address and remote and DATABASES.match(address["scheme"]) else "a hosted Supabase project" if remote and "SUPABASE" in name.upper() else
-                "live payments" if re.match(r"[rs]k_live_", value) else "a service that sends real messages" if MESSAGES.match(name) and len(value) > 12 and not MADE_UP.search(value) else None)
+                if remote and (DATABASES.match(address["scheme"]) if address else name.upper() in HOSTS) else "a hosted Supabase project" if remote and address and "SUPABASE" in name.upper() else
+                "live payments" if re.match(r"[rs]k_live_", value) else "a service that sends real messages"
+                if MESSAGES.match(name) and len(value) > 12 and not MADE_UP.search(value) or remote and MAIL_HOST.search(name) and not MAIL_TRAP.search(value) else None)
         if what:
             rows.append({"file": file, "line": number, "name": name, "text": what})
     return rows
@@ -267,11 +231,17 @@ def _reach(sources: _doors.Sources) -> list[dict[str, Any]]:
 
 def _absent(sources: _doors.Sources) -> list[dict[str, str]]:
     manifests = [name for name in sources.names if MANIFESTS.search(name)]
-    everything = "\n".join([*sources.code.values(), *map(sources.text, manifests)])
-    rows = [{"what": what, "why": why} for what, pattern, why in SAFEGUARDS if not re.search(pattern, everything, re.IGNORECASE)]
+
+    def found(pattern: str, texts: dict[str, str]) -> bool:
+        """Whether code says so, rather than a comment about what is still to do."""
+        wanted = re.compile(pattern, re.IGNORECASE)
+        return any(wanted.search(_line_mutants.code(text, PurePosixPath(name).suffix.lower(), strings=True)) for name, text in texts.items() if wanted.search(text))
+
+    everything = {**{name: sources.text(name) for name in manifests}, **sources.code}
+    rows = [{"what": what, "why": why} for what, pattern, why in SAFEGUARDS if not found(pattern, everything)]
     if manifests and not any(LOCKS.search(name) for name in sources.names):
         rows.append({"what": "locks the versions of its packages", "why": "the next install can bring in code nobody chose"})
-    if not any(REFUSAL.search(text) for text in sources.tests.values()):
+    if not found(REFUSAL, sources.tests):
         rows.append({"what": "tests that someone without the right is refused", "why": "the next change can open a door without anyone noticing"})
     return rows
 
@@ -280,11 +250,19 @@ def scan(root: Path) -> tuple[dict[str, Any], list[_sheet.Row]]:
     """The report, and each way in as a row that wants an answer."""
     sources = _doors.Sources(root)
     doors = _doors.doors(sources)
-    tables, gaps = _tables(sources)
-    findings = [*_secrets(sources), *_risks(sources, {door.file for door in doors})]
-    report = {"success": True, "doors": [door.as_dict() for door in doors], "shared_checks": _doors.shared(sources)[:SHOWN], "tables": [table.as_dict() for table in tables],
-              "findings": findings[:SHOWN], "more": max(0, len(findings) - SHOWN), "starting_it_touches": _reach(sources), "absent": _absent(sources) if doors else [],
-              "gaps": gaps + _doors.unread(sources)}
+    shared = _doors.shared(sources)
+    tables, gaps = _data.tables(sources)
+    rules, unknown = _data.rules(sources)
+    worst = list(dict.fromkeys(["secret", "open-rules", "any-account-rules", *(kind for kind, _, _ in RISKS)]))
+    findings = sorted([*_secrets(sources), *rules, *_risks(sources, {door.file for door in doors})], key=lambda row: worst.index(row["kind"]))
+    rows = [door.as_dict() for door in doors]
+    for row in rows:
+        above = [one for one in shared if one["file"] == row["file"] and "under" in one and row["path"].startswith(one["under"])
+                 and (one["line"] < row["line"] or row["file"].endswith(".rs"))]  # In Rust it follows the routes it covers.
+        if above and not row["check"]:
+            row["maybe"] = f"{above[-1]['text'].partition(', for ')[0]} in line {above[-1]['line']}"
+    report = {"success": True, "doors": rows, "shared_checks": shared, "tables": [table.as_dict() for table in tables], "findings": findings[:SHOWN], "more": max(0, len(findings) - SHOWN),
+              "starting_it_touches": _reach(sources), "absent": _absent(sources) if doors else [], "gaps": gaps + unknown + _doors.unread(sources, doors)}
     return report, _sheet.rows(doors, [table.as_dict() for table in tables], findings, sources)
 
 
@@ -296,23 +274,29 @@ def _text(report: dict[str, Any]) -> list[str]:
     if "doors" not in report:
         return [report["error"]]
     rows, tables = report["doors"], [table for table in report["tables"] if table["problems"]]
-    unasked = [row for row in rows if not row["check"]]
+    unasked, asked = [row for row in rows if not row["check"]], [row for row in rows if row["check"]]
     lines = [f"{_output.plural(len(rows), 'door')}, {len(unasked)} with no check in sight. {_output.plural(len(report['tables']), 'table')}, {len(tables)} open. "
              f"{_output.plural(len(report['findings']) + report['more'], 'other lead')}."]
 
-    def group(title: str, items: list[str]) -> None:
+    def group(title: str, items: list[str], more: int = 0) -> None:
+        more += max(0, len(items) - SHOWN)
         if items:
-            lines.extend(["", title, *(f"  {item}" for item in items[:SHOWN]), *([f"  and {len(items) - SHOWN} more"] if len(items) > SHOWN else [])])
+            lines.extend(["", title, *(f"  {item}" for item in items[:SHOWN]), *([f"  and {more} more"] if more else [])])
+
+    def door(row: dict[str, Any]) -> str:
+        notes = [*([row["check"]] if row["check"] else []), *(["no owner in sight"] if row["check"] and row["takes_id"] and not row["owner"] else []),
+                 *([f"maybe covered by {row['maybe']}"] if "maybe" in row else []), *([f"the code of {row['not_found']} was not found"] if "not_found" in row else [])]
+        return f"{row['method']} {row['path']}  {_where(row)}" + (f" ({', '.join(notes)})" if notes else "")
 
     group("Starting this project here touches these: name a throwaway copy first", [f"{_where(row)} {row['name']}: {row['text']}" for row in report["starting_it_touches"]])
-    group("No check in sight: ask as a stranger", [f"{row['method']} {row['path']}  {_where(row)}" for row in unasked])
-    group("Takes an id: ask for another customer's", [f"{row['method']} {row['path']}  {_where(row)} ({row['check']}{'' if row['owner'] else ', no owner in sight'})"
-                                                      for row in rows if row["check"] and row["takes_id"]])
+    group(f"No check in sight{', though one further down may stand in front of it' if report['shared_checks'] else ''}: ask as a stranger", [door(row) for row in unasked])
+    group("Takes an id: ask for another customer's", [door(row) for row in asked if row["takes_id"]])
     group("Checks in front of several doors: read which they cover", [f"{_where(row)} {row['text']}" for row in report["shared_checks"]])
     group("Tables", [f"{table['table']}  {_where(table)} {'; '.join(table['problems'])}" for table in tables])
-    group("Leads", [f"[{row['kind']}] {_where(row)} {row['text']}" for row in report["findings"]])
+    group("Leads", [f"[{row['kind']}] {_where(row)} {row['text']}" for row in report["findings"]], report["more"])
     group("Nothing here", [f"{row['what']}: {row['why']}" for row in report["absent"]])
     group("Not looked at", report["gaps"])
+    group("Counted as checked, for the word in brackets: read whether it really asks", [door(row) for row in asked if not row["takes_id"]])
     return lines + _sheet.lines(report.get("sheet"))
 
 

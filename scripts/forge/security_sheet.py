@@ -4,12 +4,13 @@ The sheet is the report a person reads: a Markdown table in a folder that Git ig
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
 import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from . import markdown as _markdown
 from . import policy as _policy
@@ -25,7 +26,8 @@ PROVEN = ("refused", "fixed")
 SAID = ("public", "harmless", "unseen")
 VERDICTS = (*PROVEN, *SAID, "open")
 ADDED = "added"  # A row a person or an agent wrote, for a way in the scan does not know.
-STATE = re.compile(r"<!-- nicodeen-security (\{.*\}) -->")
+STATE = re.compile(r"<!-- nicodeen-security ([\[{].*[\]}]) -->")
+LINES = re.compile(r":(\d+)(?:, \d+)*(?: #\d+)?$")
 CITED = re.compile(r"(?P<path>[\w@.()\[\]/-]*[\w\]]\.\w+)(?::(?P<line>\d+))?")
 HEADER = """# Security check
 
@@ -49,9 +51,16 @@ class Row:
     fingerprint: str
     kind: str
 
-    @property
-    def key(self) -> str:
-        return _key(self.name, self.where)
+
+class Answered(NamedTuple):
+    """A row as the sheet holds it, with what the last run saved about it."""
+    name: str
+    where: str
+    verdict: str
+    shown: str
+    fingerprint: str = ""
+    answer: str = ""
+    kind: str = ADDED
 
 
 def _hash(text: str) -> str:
@@ -59,7 +68,11 @@ def _hash(text: str) -> str:
 
 
 def rows(doors: list[Door], tables: list[dict[str, Any]], findings: list[dict[str, Any]], sources: Sources) -> list[Row]:
-    found = [Row(door.name, f"{door.file}:{door.line}", door.fingerprint, "door") for door in doors]
+    found, seen = [], Counter()
+    for door in doors:
+        where = f"{door.file}:{door.line}"
+        seen[door.name, where] += 1  # Two of one name can stand on one line.
+        found.append(Row(door.name, where + (f" #{count}" if (count := seen[door.name, where]) > 1 else ""), door.fingerprint, "door"))
     found += [Row(f"table {table['table']}", f"{table['file']}:{table['line']}", _hash("".join(table["problems"])), "table") for table in tables if table["problems"]]
     grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for finding in findings:
@@ -72,36 +85,73 @@ def rows(doors: list[Door], tables: list[dict[str, Any]], findings: list[dict[st
     return found
 
 
+def _plain(text: str) -> str:
+    return " ".join(text.split())
+
+
 def _cell(text: str) -> str:
-    return " ".join(text.split()).replace("|", "\\|")
+    return _plain(text).replace("|", "\\|")
 
 
-def _key(name: str, where: str) -> str:
-    return f"{name} in {where.partition(':')[0]}"
+def _place(row: Row | Answered) -> tuple[str, str]:
+    """What a way in is called, and in which file. Several can share both."""
+    return _plain(row.name), LINES.sub("", _plain(row.where))
 
 
-def _read(text: str) -> tuple[dict[str, tuple[str, str, str, str]], dict[str, list[str]]]:
-    """The table's rows by way in, and what the last run saved about each."""
-    answers = {}
+def _line(row: Row | Answered) -> int:
+    return int(found[1]) if (found := LINES.search(row.where)) else 0
+
+
+def _read(text: str) -> list[Answered]:
+    """The table's rows, each with what the last run saved about it."""
+    rows = []
     for table in _markdown.markdown_tables(text.replace("\\|", "\0")):
         for cells in table[1:] if table[0] == COLUMNS else ():
             name, where, verdict, shown = [cell.replace("\0", "|") for cell in (*cells, "", "", "", "")[:4]]
-            answers[_key(name, where)] = name, where, verdict.strip("`* ").lower(), shown
+            rows.append(Answered(name, where, verdict.strip("`* ").lower(), shown))
     found = STATE.search(text)
     try:
-        saved = json.loads(found[1]) if found else {}
+        saved = json.loads(found[1]) if found else []
     except ValueError:
-        saved = {}
-    return answers, {key: value for key, value in saved.items() if isinstance(value, list)}
+        saved = []
+    if isinstance(saved, dict):  # Older sheets gave all of one name in a file one answer, and nobody can say whose it was.
+        names = Counter(map(_place, rows))
+        rows = [row for row in rows if names[_place(row)] == 1]
+        saved = [[row.name, row.where, *entry[:2], *(entry[2:] or ["door"])] for row in rows if (entry := saved.get(" in ".join(_place(row))))]
+    about = {tuple(entry[:2]): entry[2:] for entry in saved if isinstance(entry, list) and all(isinstance(part, str) for part in entry)}
+    return [Answered(*row[:4], *about.get((row.name, row.where), ())[:3]) for row in rows]
 
 
-def _by_hand(root: Path, answers: dict[str, tuple[str, str, str, str]], saved: dict[str, list[str]], known: set[str]) -> list[Row]:
+def _matched(ways_in: list[Row], answered: list[Answered]) -> dict[int, Answered]:
+    """The answer of each way in. Where several in a file share a name, it goes with the code, then in the order of their lines. When one of
+    them came or went as well, none is guessed: they are asked about again, since a wrong guess calls an open door shut."""
+    places: dict[tuple[str, str], tuple[list[int], list[Answered]]] = {}
+    for index in sorted(range(len(ways_in)), key=lambda index: _line(ways_in[index])):
+        places.setdefault(_place(ways_in[index]), ([], []))[0].append(index)
+    for row in sorted(answered, key=_line):
+        if _place(row) in places:
+            places[_place(row)][1].append(row)
+    found: dict[int, Answered] = {}
+
+    def pair(now: list[int], before: list[Answered]) -> None:
+        if len(now) == len(before):
+            found.update(zip(now, before))
+
+    for now, before in places.values():
+        for code in dict.fromkeys(ways_in[index].fingerprint for index in now):
+            pair([index for index in now if ways_in[index].fingerprint == code], [row for row in before if row.fingerprint == code])
+        taken = [id(found[index]) for index in now if index in found]
+        pair([index for index in now if index not in found], [row for row in before if id(row) not in taken])
+    return found
+
+
+def _by_hand(root: Path, answered: list[Answered], known: set[tuple[str, str]]) -> list[Row]:
     """The rows someone wrote for a way in the scan cannot see. A change to the file they name asks again."""
     found = []
-    for key, (name, where, _, _) in answers.items():
-        if name and key not in known and saved.get(key, ["", "", ADDED])[2:] == [ADDED]:
-            file = root / where.partition(":")[0]
-            found.append(Row(name, where, _hash(file.read_text(encoding="utf-8", errors="replace")) if where and file.is_file() else "", ADDED))
+    for row in answered:
+        if row.name and row.kind == ADDED and _place(row) not in known:
+            file = root / _place(row)[1]
+            found.append(Row(row.name, row.where, _hash(file.read_text(encoding="utf-8", errors="replace")) if row.where and file.is_file() else "", ADDED))
     return found
 
 
@@ -124,28 +174,29 @@ def _wrong(root: Path, row: Row, verdict: str, shown: str) -> str | None:
 def update(root: Path, ways_in: list[Row]) -> dict[str, Any]:
     """Write the sheet for the code as it is now, and say what still wants an answer."""
     path = Path(_storage.ignored_folder(str(root / _policy.STATE_DIRS[0]), FOLDER)) / NAME
-    answers, saved = _read(_storage.read_text(path)) if path.exists() else ({}, {})
-    ways_in = ways_in + _by_hand(root, answers, saved, {row.key for row in ways_in})
-    lines, state = [f"| {' | '.join(COLUMNS)} |", "|---|---|---|---|"], {}
+    answered = _read(_storage.read_text(path)) if path.exists() else []
+    ways_in = ways_in + _by_hand(root, answered, {_place(row) for row in ways_in})
+    matched, names = _matched(ways_in, answered), Counter(map(_place, ways_in))
+    lines, state = [f"| {' | '.join(COLUMNS)} |", "|---|---|---|---|"], []
     report: dict[str, Any] = {"path": path.relative_to(root).as_posix(), "rows": len(ways_in), "unanswered": [], "changed": [], "unproven": [], "open": [], "unseen": []}
-    for row in ways_in:
-        verdict, shown = answers.get(row.key, ("", "", "", ""))[2:]
-        before = saved.get(row.key, ["", ""])
+    for index, row in enumerate(ways_in):
+        title = f"{row.name} in {row.where if names[_place(row)] > 1 else _place(row)[1]}"
+        before = matched.get(index, Answered(row.name, row.where, "", ""))
+        verdict, shown = before.verdict, before.shown
         # An answer that stood at the last run was about the code of that run; one written since is about today's.
-        if verdict and before[1] == _hash(verdict + shown) and before[0] != row.fingerprint:
-            report["changed"].append(row.key)
+        if verdict and before.answer == _hash(verdict + shown) and before.fingerprint != row.fingerprint:
+            report["changed"].append(title)
             verdict = shown = ""
-        if not verdict:
-            if row.key not in report["changed"]:
-                report["unanswered"].append(row.key)
+        elif not verdict:
+            report["unanswered"].append(title)
         elif why := _wrong(root, row, verdict, shown):
-            report["unproven"].append(f"{row.key}: {why}")
+            report["unproven"].append(f"{title}: {why}")
         elif verdict in ("open", "unseen"):
-            report[verdict].append(row.key)
-        state[row.key] = [row.fingerprint, _hash(verdict + shown), *([ADDED] if row.kind == ADDED else [])]
+            report[verdict].append(title)
+        state.append([_plain(row.name), _plain(row.where), row.fingerprint, _hash(verdict + shown), row.kind])
         lines.append(f"| {_cell(row.name)} | {_cell(row.where)} | {_cell(verdict)} | {_cell(shown)} |")
     report["complete"] = not any(report[kind] for kind in ("unanswered", "changed", "unproven", "open"))
-    kept = json.dumps(state, sort_keys=True).replace("--", "-\\u002d")  # Two dashes would end the comment.
+    kept = json.dumps(state).replace("--", "-\\u002d")  # Two dashes would end the comment.
     body = "\n".join([HEADER, *lines, "", f"<!-- nicodeen-security {kept} -->", ""])
     _storage.write_bytes(path, body.encode())
     return report

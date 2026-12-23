@@ -263,6 +263,7 @@
   "scripts/forge/section_groups.py",
   "scripts/forge/sections.py",
   "scripts/forge/secure_io.py",
+  "scripts/forge/security_data.py",
   "scripts/forge/security_doors.py",
   "scripts/forge/security_scan.py",
   "scripts/forge/security_sheet.py",
