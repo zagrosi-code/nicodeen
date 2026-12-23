@@ -648,7 +648,8 @@ def test_delete_rule_denies_paths_outside_the_project_until_allowed(guard, tree,
     ('rm -rf "$(mktemp -dq "$TMPDIR/run.XXXXXX")"', None), ('T=$(mktemp --directory ./run.XXXX); rm -rf "$T"', None),
     ('T=$(mktemp -d ~/run.XXXX); rm -rf "$T"', "outside the project"), ('T=$(mktemp -d); rm -rf "$T/.."', "outside the project"),
     ('export TMPDIR=~; T=$(mktemp -d); rm -rf "$T"', "only the shell knows"), ('T=$(mktemp -d -p ~); rm -rf "$T"', "only the shell knows"),
-    ('T=$(mktemp -d "$X.XXXX"); rm -rf "$T"', "only the shell knows"), ('T=$(mktemp -d); T=~; rm -rf "$T"', "the home folder"),
+    ('T=$(mktemp -d "$X.XXXX"); rm -rf "$T"', "only the shell knows"), ('T=$(mktemp -d gone/x.XXXX); rm -rf "$T"/*', "only the shell knows"),
+    ('T=$(mktemp -d); T=~; rm -rf "$T"', "the home folder"),
 ])
 def test_delete_rule_knows_what_mktemp_made(guard, tree, command, why):
     if why is None:
@@ -658,39 +659,24 @@ def test_delete_rule_knows_what_mktemp_made(guard, tree, command, why):
 
 
 @pytest.mark.parametrize("harmless, dangerous", [
-    ('d() { rm -rf "$1"; }; d build', 'd() { rm -rf "$1"; }; d build; d ~'),
-    ('run() { echo "+ $*"; "$@"; }; run rm -rf build', 'run() { echo "+ $*"; "$@"; }; run rm -rf ~'),
-    ('run() { bash -c "$*"; }; run rm -rf build', 'run() { bash -c "$*"; }; run rm -rf ~'),
-    ('d() { for x in "$@"; do rm -rf "$x"; done; }; d build dist', 'd() { for x in "$@"; do rm -rf "$x"; done; }; d build ~'),
-    ('d() { for x; do rm -rf "$x"; done; }; d build dist', 'd() { for x; do rm -rf "$x"; done; }; d build ~'),
-    ('d() { shift; rm -rf "$1"; }; d ~ build', 'd() { shift; rm -rf "$1"; }; d build ~'),
-    ('d() { local x="${1:-build}"; rm -rf "$x"; }; d', 'd() { local x="${1:-build}"; rm -rf "$x"; }; d ~'),
-    ('set -euo pipefail; set -- build dist; rm -rf "$@"', 'set -euo pipefail; set -- build ~; rm -rf "$@"'),
-    ('set - build; rm -rf "$1"', 'set - ~; rm -rf "$1"'), ("sh -c 'rm -rf \"$1\"' _ build", "sh -c 'rm -rf \"$1\"' _ ~"),
-    ('d() ( cd "$1" && rm -rf ../build ); d sub; rm -rf dist', 'd() ( rm -rf "$1" ); d build; d ~'),
     ('d() { X=~; cd /; }; X=build; rm -rf "$X"', 'd() { X=~; }; X=build; d; rm -rf "$X"'),
-    ("X=build; trap 'rm -rf \"$X\"' EXIT INT SIGTERM; ls", "X=build; trap 'rm -rf \"$X\"' EXIT; X=~"),
-    ("X=build; ( trap 'rm -rf \"$X\"' EXIT; ls ); X=~", "X=build; ( trap 'rm -rf \"$X\"' EXIT; X=~ ); X=build"),
-    ('d() { rm -rf "$X"; }; X=$(mktemp -d); trap d EXIT; ls', 'd() { rm -rf "$X"; }; X=~; trap d EXIT; ls'),
+    ('X=build; d() { local X=~; ls "$X"; }; d; rm -rf "$X"', 'X=~; d() { local X=build; ls "$X"; }; d; rm -rf "$X"'),
+    ('d() { typeset X=build; rm -rf "$X"; }; d', 'X=build; d() { declare -g X=~; }; d; rm -rf "$X"'),
     ('X=$(mktemp -d "${TMPDIR:-/tmp}/x.XXXX"); rm -rf "$X"', 'rm -rf "${HOME:-/tmp/x}"'),
 ])
-def test_delete_rule_reads_functions_and_traps_as_they_run(guard, tree, harmless, dangerous):
-    """A function runs with the words of each call as its arguments, and only where it is called; a trap runs as its
-    shell ends, with the values that shell ends with."""
+def test_delete_rule_reads_a_function_where_it_is_called(guard, tree, harmless, dangerous):
+    """Declaring one changes nothing, and what it calls its own ends with it."""
     assert guard.decide(bash(harmless, tree), tree, host="claude") is None
     assert "the home folder" in denied(guard, tree, bash(dangerous, tree), host="claude")
 
 
 @pytest.mark.parametrize("command", [
-    'd() { rm -rf "$1"; }; ls', 'd() { rm -rf "$1"; }; export -f d; d build; parallel d ::: a', 'rm -rf "$1"',
-    'd() { rm -rf "./$@"; }; d build ~', 'd() { shift 2; rm -rf "$1"; }; d ~', 'set -- $(cat list); shift; rm -rf "$1"',
-    'd() { rm -rf "$2"; }; d $(cat list) build', 'X=; [ -n "$Y" ] && X=a; d() { rm -rf "$2"; }; d $X build ~',
-    "trap 'rm -rf \"$UNSET_X\"' EXIT; ls", 'rm -rf "${UNSET_X:-build}"', 'd() { rm -rf "${1-build}"; }; d ""',
+    'd() { rm -rf "$1"; }; d build', 'run() { echo "+ $*"; "$@"; }; run rm -rf build', 'set -- build; shift; rm -rf "$@"',
+    'rm -rf "${UNSET_X:-build}"', 'd() { rm -rf "${1-build}"; }; d ""', "ls | xargs sh -c 'rm -rf \"$@\"'",
 ])
-def test_delete_rule_denies_arguments_only_the_shell_knows(guard, tree, command):
-    """Such as those of a function no command calls by name, or after a word that may stand for several."""
-    text = denied(guard, tree, bash(command, tree), host="claude")
-    assert rules_of(text) == ["delete-outside-project"] and "only the shell knows" in text
+def test_delete_rule_denies_what_a_function_or_script_is_given(guard, tree, command):
+    """The guard doesn't follow arguments."""
+    assert set(rules_of(denied(guard, tree, bash(command, tree), host="claude"))) & {"delete-outside-project", "guard-error"}
 
 
 @pytest.mark.parametrize("command, shown", [("ls | xargs rm -rf", "piped input"),
@@ -1179,7 +1165,7 @@ def test_delete_rule_reads_state_that_evaluated_sourced_and_nested_code_may_chan
 
 
 @pytest.mark.parametrize("command, error", [
-    ('trap "$X" EXIT', "it sets a trap"), ("trap 'cd ~' DEBUG; rm -rf victim", "it sets a trap"),
+    ("trap 'rm -rf ~' EXIT", "it sets a trap"), ("trap 'cd ~' DEBUG; rm -rf victim", "it sets a trap"),
     ("TRAPEXIT() { rm -rf ~; }", "it declares a zsh trap function"),
     ("alias cd=pushd; cd ~; rm -rf build", "alias changes what later command names run"),
     ("enable -n cd; cd sub; rm -rf ../build", "enable changes what later command names run"),
@@ -1262,7 +1248,7 @@ def test_guard_passes_git_that_only_reads_where_variables_may_move_it(guard, set
     for command, rule in (("git commit -m x", "binary-commit"), ("git push origin x", "push-remote"), ("git checkout main", "guard-error"),
                           ("git reset --hard", "guard-error"), ("git restore .", "guard-error"), ("git st", "guard-error"),
                           ("git show HEAD:.env", "secret-read"), ("git show HEAD:home/.aws/credentials", "secret-read"),
-                          ("git diff --output=.claude/settings.json", "guard-tamper"), ("git rm -rf .claude", "guard-tamper")):
+                          ("git diff --output=.claude/settings.json", "guard-tamper"), ("git rm -rf .", "guard-error")):
         for before, why in (("source ./env.sh; ", "variables the guard does not know"), ("GIT_DIR=../x/.git ", "the command sets GIT_DIR")):
             told = denied(guard, settings, bash(before + command, settings), host="claude")
             assert rule in rules_of(told) and (rule in ("secret-read", "guard-tamper") or why in told), before + command
@@ -1942,7 +1928,7 @@ def test_secret_read_passes_other_reads(guard, secrets, command):
     "if a; then cd sub; fi; cat .env", "source y.sh; cat .env", "X=.env; source y.sh; cat $X",
     "source y.sh; cat ~/.aws/credentials", "X=~/.aws/credentials; if a; then X=README.md; fi; cat $X",
     "X=README.md; if a; then X=.env; fi; cat $X", "cat $(echo .env)", 'tar -C "$X" -czf out.tgz .env',
-    'cd "$X"; tar -C sub -czf out.tgz conf', 'cd "$X"; cat .github/../credentials', 'cd "$X"; git show HEAD:.env',
+    'cd "$X"; tar -C sub -czf out.tgz conf', 'cd "$X"; cat .github/../credentials', 'cd "$X"; cat .env.sh', 'cd "$X"; cat .github/deploy.pem', 'cd "$X"; git show HEAD:.env',
 ])
 def test_secret_read_denies_reads_whose_folder_or_value_a_command_may_change(guard, secrets, command):
     """Any folder may be a credential folder, and a value only the shell knows may be a secret the command names."""

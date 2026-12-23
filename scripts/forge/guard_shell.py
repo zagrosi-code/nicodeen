@@ -40,10 +40,9 @@ _SCOPE_WORDS = frozenset({"if", "then", "elif", "else", "fi", "while", "until", 
 _CHILD_LISTERS = frozenset({"get-childitem", "gci", "dir"})  # Get-ChildItem's names; on Windows `ls` too.
 _PASSERS = frozenset({"where-object", "where", "?", "sort-object"})  # Cmdlets handing on the items they get, or some.
 _FOREACH = frozenset({"foreach-object", "%", "foreach"})
-_FALLBACK = re.compile(r"\$\{(\w+)(:?)-([\w./:@%+,=-]*)\}")  # `${NAME:-text}` and `${NAME-text}`, with plain text.
+_PARAMETER = re.compile(r"\$(?:([0-9@*])|\{([0-9@*])\})")  # A positional parameter, `$@` or `$*`.
+_FALLBACK = re.compile(r"\$\{([A-Za-z_]\w*)(:?)-([\w./:@%+,=-]*)\}")  # `${NAME:-text}` and `${NAME-text}`, with plain text.
 _TEMP_VARIABLES = ("TMPDIR", "TEMP", "TMP")
-# What a trap may name to run its command once, as the shell ends: its exit, or a signal that ends it.
-_ENDINGS = frozenset({"EXIT", "0", "HUP", "1", "INT", "2", "QUIT", "3", "TERM", "15"})
 _ITEM_PATH = re.compile(r"\.(?:FullName|PSPath)", re.IGNORECASE)  # The properties holding an item's path.
 GIT_ENVIRONMENT = re.compile(  # Variables that move Git to another repository or configuration.
     r"GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|NAMESPACE|CEILING_DIRECTORIES|OBJECT_DIRECTORY"
@@ -68,9 +67,8 @@ class _ParseError(ValueError):
 class Word:
     """A word before expansion, as (kind, value) parts: lit (quoted or escaped text), raw (unquoted text, where
     globs, braces and a leading ~ apply), var (a quoted variable name), uvar (an unquoted one, whose value splits
-    at blanks and globs), args and uargs (`@` or `*`, every argument of the script or function, quoted or not), sub
-    and usub (a nested script whose output fills the word, quoted or not), block (a nested script whose value no
-    rule knows) and dyn (text only running it would expand).
+    at blanks and globs), sub and usub (a nested script whose output fills the word, quoted or not), block (a
+    nested script whose value no rule knows) and dyn (text only running it would expand).
     `span` is where it stands in the text the hook received, when it stands there whole; `splits` is whether its
     expansions or wildcards may make several words of it; `listed` is whether a PowerShell comma joins it to the
     word before as one more element of that argument."""
@@ -517,9 +515,7 @@ class _Posix(_Parser):
         elif text.startswith("{", after):
             end = self._match(after, "{", "}")
             inner = text[after + 1:end]
-            if inner in ("@", "*"):
-                parts.append(("args" if quoted else "uargs", inner))
-            elif _NAME.fullmatch(inner) or re.fullmatch(r"\d{1,2}", inner):
+            if _NAME.fullmatch(inner):
                 parts.append(("var" if quoted else "uvar", inner))
             else:
                 parts.append(("dyn", text[start:end + 1]))
@@ -537,11 +533,7 @@ class _Posix(_Parser):
         elif match := _NAME.match(text, after):
             parts.append(("var" if quoted else "uvar", match.group()))
             self.pos = match.end()
-        elif after < len(text) and text[after] in "@*0123456789":
-            parts.append((("args" if quoted else "uargs") if text[after] in "@*" else "var" if quoted else "uvar",
-                          text[after]))
-            self.pos = after + 1
-        elif after < len(text) and text[after] in "#?$!-":
+        elif after < len(text) and text[after] in "@*#?$!-0123456789":
             parts.append(("dyn", text[start:after + 1]))
             self.pos = after + 1
         else:
@@ -979,7 +971,6 @@ class Shell:
     # succeed before it runs, as `a && b` runs b only after a succeeds: see `walk`.
     step: object | None = None
     needs: frozenset[object] = frozenset()
-    declared: frozenset[str] = frozenset()  # The functions in whose declarations it stands, read with no arguments.
     # The dialect of the reading of the call it belongs to, nested commands included: a Codex Bash call on Windows
     # is read once as a POSIX shell and once as PowerShell, and what one reading's commands do never holds in the
     # other.
@@ -1022,8 +1013,7 @@ class _State:
     opaque: bool = False  # Code the guard did not read ran in this shell: see `obscure`.
     pwd: tuple[str, ...] = ()  # The names the shell may give its folder.
     ansi_c: bool = True  # The shell surely reads `$'…'` quotes, which dash, one sh, doesn't.
-    arguments: list[list[Value] | None] | None = None  # What `$1` on stand for, in a function or `sh -c`.
-    traps: frozenset[str] = frozenset()  # The commands a trap may run as the shell ends.
+    locals: set[str] | None = None  # The variables that the function being read declares its own, None outside one.
 
     @property
     def place(self) -> _Place:
@@ -1034,13 +1024,13 @@ class _State:
 
     def copy(self) -> _State:
         return _State(self.cwd, dict(self.variables), set(self.exported), list(self.stack), dict(self.functions),
-                      self.opaque, self.pwd, self.ansi_c, self.arguments, self.traps)
+                      self.opaque, self.pwd, self.ansi_c, self.locals)
 
     def adopt(self, other: _State) -> None:
         """Become `other`, for callers that hold this state."""
         self.cwd, self.variables, self.exported, self.pwd = other.cwd, other.variables, other.exported, other.pwd
         self.stack, self.functions, self.opaque, self.ansi_c = other.stack, other.functions, other.opaque, other.ansi_c
-        self.arguments, self.traps = other.arguments, other.traps
+        self.locals = other.locals
 
     def obscure(self) -> None:
         """Forget the folder, the saved folders and every variable, and take any variable the script sets no value
@@ -1067,9 +1057,6 @@ class _State:
                     joined.variables[name] = None
             joined.exported |= other.exported
             joined.opaque |= other.opaque
-            joined.traps |= other.traps
-            if joined.arguments != other.arguments:
-                joined.arguments = None
             if joined.stack != other.stack:
                 depth = min(len(joined.stack), len(other.stack))
                 joined.stack = [mine if mine == theirs else _NOWHERE for mine, theirs in
@@ -1110,10 +1097,6 @@ class _Scopes(list[_Scope]):
 
     def _top(self, *kinds: str) -> _Scope | None:
         return self[-1] if self and self[-1].kind in kinds else None
-
-    def declaring(self) -> frozenset[str]:
-        """The functions whose declarations are open."""
-        return frozenset(scope.name for scope in self if scope.kind == "function")
 
     def unopened(self) -> _Scope | None:
         """A function declared but given no `{` body yet."""
@@ -1220,32 +1203,16 @@ def _reorders(shell: Shell) -> bool:
     return shell.dialect == "posix" and any(word is not None and word[:1] in ("-", "+") for word in words)
 
 
-def _single_words(arguments: list[list[Value] | None]) -> list[list[Value]]:
-    """The first arguments, up to one that may make several words or none, which moves those after it."""
-    words: list[list[Value]] = []
-    for values in arguments:
-        if not values or any(value.feed is not None or value.pattern is not None or (not value.text and len(values) > 1)
-                             for value in values):
-            break
-        words.append(values)
-    return words
-
-
-def _trap(shell: Shell) -> list[str]:
-    """The commands a trap sets and the signals that run them; none where it lists traps, clears them or is unknown."""
-    texts, index = shell.texts() or [], 0
-    while index < len(texts) and re.fullmatch(r"-[lpP]+", texts[index]):
-        index += 1
-    rest = texts[index + (texts[index:index + 1] == ["--"]):]
-    return rest if len(rest) > 1 and rest[0] not in ("", "-") and not rest[0].isdigit() else []
-
-
 def _unfollowed(shell: Shell) -> str | None:
-    """Why the guard cannot follow a POSIX builtin: a trap, but for one as the shell ends, or mapfile's callback runs
-    commands at points it cannot see, and alias, enable and disable change what later command names run."""
+    """Why the guard cannot follow a POSIX builtin: a trap or mapfile's callback runs commands at points it cannot
+    see, and alias, enable and disable change what later command names run."""
     name, texts = shell.program, shell.texts()
     if name == "trap":
-        if texts is None or not _ENDINGS.issuperset(signal.upper().removeprefix("SIG") for signal in _trap(shell)[1:]):
+        index = 0
+        while texts and index < len(texts) and re.fullmatch(r"-[lpP]+", texts[index]):
+            index += 1
+        rest = None if texts is None else texts[index + (texts[index:index + 1] == ["--"]):]
+        if rest is None or (len(rest) > 1 and rest[0] not in ("", "-") and not rest[0].isdigit()):
             return "it sets a trap, whose commands run at points the guard cannot follow"
     elif name in ("mapfile", "readarray") and any(text.startswith("-") and "C" in text for text in texts or []):
         return f"{name} -C runs a callback at points the guard cannot follow"
@@ -1645,8 +1612,6 @@ class ShellReader:
         self.pwd = self._names(self.cwd, [cwd, self.env.get("PWD")])
         self._temps: list[str] | None = None
         self._fed: dict[str, Shell] = {}  # The value standing for each item a lister hands a loop: see `_sentinel`.
-        self._loose: frozenset[str] = frozenset()  # The functions being read for a command that may run any: see `_call`.
-        self._called: set[str] = set()  # The functions that a command calls by name.
 
     @property
     def shell_call(self) -> bool:
@@ -1851,8 +1816,10 @@ class ShellReader:
                     return [Value("{}", feed=shell)]
             return None
         key = None
-        if dialect == "posix" and len(parts) == 1 and parts[0][0] in ("var", "uvar", "args", "uargs"):
+        if dialect == "posix" and len(parts) == 1 and parts[0][0] in ("var", "uvar"):
             key = parts[0][1]
+        elif dialect == "posix" and len(parts) == 1 and parts[0][0] == "dyn":
+            key = (match[1] or match[2]) if (match := _PARAMETER.fullmatch(parts[0][1])) else None
         elif dialect == "pwsh" and parts and parts[0][0] == "var" and (
                 len(parts) == 1 or (len(parts) == 2 and parts[1][0] == "raw" and _ITEM_PATH.fullmatch(parts[1][1]))):
             lowered = parts[0][1].lower()
@@ -1897,12 +1864,10 @@ class ShellReader:
             raise GuardError("tool_input.command is not a string or a list of strings")
         found = []
         for dialect, script in readings:
-            for shell in self._run(script, _State(self.cwd, pwd=self.pwd), 0):
+            for shell in self.walk(script, _State(self.cwd, pwd=self.pwd)):
                 shell.reading = dialect
                 found.append(shell)
-        # A call by name read that body as it runs; any program may run an exported function too.
-        read = {name for name in self._called if not any(f"function {name}" in shell.environment for shell in found)}
-        return [shell for shell in found if not shell.declared & read]
+        return found
 
     @property
     def dialects(self) -> tuple[str, ...]:
@@ -1915,14 +1880,6 @@ class ShellReader:
     def command_text(self) -> str:
         command = self.data.get("command")
         return " ".join(command) if isinstance(command, list) else str(command)
-
-    def _run(self, script: list, state: _State, depth: int) -> Iterator[Shell]:
-        """The commands of a whole shell or subshell: its script's, and what each trap it sets runs as it ends, from
-        the state it ends in."""
-        state.traps = frozenset()  # A subshell drops its parent's.
-        yield from self.walk(script, state, depth)
-        for text in sorted(state.traps):
-            yield from _unsure(self.walk(parse(text, "posix", depth + 1, ansi_c=state.ansi_c), state.copy(), depth + 1))
 
     def walk(self, script: list, state: _State, depth: int = 0) -> Iterator[Shell]:
         """Every simple command in order, nested ones included, with the folder and variables it sees; `state` ends
@@ -1946,12 +1903,11 @@ class ShellReader:
             for position, keyword in enumerate(keywords):
                 current, closed = scopes.enter(keyword, current, (index, position))
                 if closed is not None and closed.kind == "loop":
-                    current = yield from _declared(self._repeat(script, closed, current, depth), scopes.declaring())
+                    current = yield from self._repeat(script, closed, current, depth)
                     for name in filter(None, map(_piped_read, _slice(script, closed.start, closed.body))):
                         current.variables[name] = None  # A pipeline's loop ran in a subshell, or read failed.
                 elif closed is not None:
                     current.functions[f"posix {closed.name}"] = (_slice(script, closed.start, closed.stop),)
-            declaring = scopes.declaring()
             if (function := scopes.unopened()) is not None:  # `name() ( … )`: a subshell is its body.
                 scopes.pop()
                 if not pipeline or not isinstance(pipeline[0], Group):
@@ -1961,15 +1917,14 @@ class ShellReader:
                 start = current.copy()
             prior = current.copy()
             coprocess = isinstance(pipeline, Pipeline) and pipeline.coprocess  # It runs in a subshell of its own.
-            sure = (not member and certain and not coprocess and not declaring and all(scope.kind == "{" for scope in scopes)
-                    and _list_end(script, index) != "&")
+            sure = (not member and certain and not coprocess and function is None
+                    and all(scope.kind == "{" for scope in scopes) and _list_end(script, index) != "&")
             needs = chain if before == "&&" and not keywords and certain else frozenset()
             step = object() if _stepped(pipeline, before) else None
             chain = needs | {step} if step else needs
             for shell in self._pipeline(pipeline, current.copy() if coprocess else current, depth, step):
                 shell.sure &= sure
                 shell.needs |= needs
-                shell.declared |= declaring
                 yield shell
             if not certain:
                 current = start.join(current)
@@ -2020,33 +1975,29 @@ class ShellReader:
         raise GuardError(f"a loop changes its folder or variables on more than {LOOP_PASSES + 1} passes")
 
     def _call(self, shell: Shell, state: _State, depth: int) -> Iterator[Shell]:
-        """A command that names a function runs its body in this shell, with its own words as the body's arguments,
-        leaving `state` where a body it may run ends; one whose name only the shell knows may run any function, or
-        none. Every body is read once then, whichever of them runs another such command: both start from a state of
-        which nothing is known."""
+        """A command that names a function runs its body in this shell, leaving `state` where a body it may run
+        ends; one whose name only the shell knows may run any function, or none."""
         prefix, values = f"{shell.dialect} ", shell.argv[0] if shell.argv else None
         if values is None:
             names = [name for name in state.functions if name.startswith(prefix)]
-            if self._loose.issuperset(names):
-                return
             bodies = [body for name in names for body in state.functions[name]] + [[]] if names else []
         else:
             names = [prefix + (value.text.lower() if shell.dialect == "pwsh" else value.text) for value in values]
             bodies = ([body for name in names for body in state.functions.get(name, ([],))]
                       if any(name in state.functions for name in names) else [])
-            self._called.update(value.text for value in values if bodies)
-        ends, loose, arguments = [], self._loose, state.arguments
-        self._loose = loose.union(names) if values is None else loose
+        ends = []
         for body in bodies:
-            ran = state.copy()
-            ran.arguments = shell.argv[1:] if values is not None and shell.dialect == "posix" else None
+            ran, own = state.copy(), set()
+            ran.locals = own
             shells = self.walk(body, ran, depth + 1)
             yield from shells if len(bodies) == 1 else _unsure(shells)
+            for name in own:  # The caller's variable of that name comes back.
+                ran.variables.pop(name, None)
+                ran.variables |= {name: state.variables[name]} if name in state.variables else {}
+            ran.locals = state.locals
             ends.append(ran)
-        self._loose = loose
         if ends:
             state.adopt(ends[0].join(*ends[1:]))
-            state.arguments = arguments
 
     def _pipeline(self, pipeline: list, state: _State, depth: int, step: object | None = None) -> Iterator[Shell]:
         """The commands of one pipeline, changing `state`, its one command marked with `step`. In a longer pipeline
@@ -2057,14 +2008,14 @@ class ShellReader:
         for position, item in enumerate(pipeline):
             member = state if len(pipeline) == 1 else state.copy()
             if isinstance(item, Group):
-                yield from self._run(item.body, member.copy(), depth + 1)
+                yield from self.walk(item.body, member.copy(), depth + 1)
                 feed = None
                 continue
             each = self._each_item(item, feed, member)
             for nested in item.scripts():
                 inner = member.copy()
                 inner.variables.update(each)
-                yield from _unsure(self._run(nested, inner, depth + 1))
+                yield from _unsure(self.walk(nested, inner, depth + 1))
                 if item.dialect == "pwsh":  # Its blocks and subexpressions run in this scope, when they run at all.
                     member.adopt(member.join(inner))
             if (function := _pwsh_function(item)) is not None:
@@ -2119,6 +2070,9 @@ class ShellReader:
                     if assignment:
                         self._set(*assignment, state)
                     name = assignment[0] if assignment else self._declared(word, builtin, state)
+                    if (state.locals is not None and builtin in ("local", "declare", "typeset")
+                            and not any("g" in option for option in options)):
+                        state.locals.add(name)
                     if exports and _NAME.fullmatch(name):
                         state.exported.add(f"function {name}" if functions else name)
         elif (command.dialect == "pwsh" and len(words) >= 2 and words[1].plain() == "="
@@ -2190,12 +2144,6 @@ class ShellReader:
     def fields(self, word: Word, state: _State, dialect: str) -> list[list[Value] | None]:
         """The arguments a word makes. An unquoted expansion splits at blanks, and one that comes to nothing
         leaves no argument; a word that would split differently for different values is one unknown argument."""
-        if (dialect == "posix" and state.arguments is not None and len(word.parts) == 1
-                and word.parts[0] in (("args", "@"), ("uargs", "@"), ("uargs", "*"))):
-            return [values if word.parts[0][0] == "args" or not values or not any(
-                re.search(r"\s", value.text) for value in values) else None for values in state.arguments]
-        if ("args", "@") in word.parts and len(state.arguments or ()) > 1:
-            return [None]  # As in "./$@", which puts `./` before the first alone.
         if dialect != "posix" or not any(kind in ("uvar", "usub") for kind, _ in word.parts):
             return [self.values(word, state, dialect)]
         found = self._expanded(word, state, dialect, split=True)
@@ -2234,11 +2182,6 @@ class ShellReader:
                         for text in texts]
                     pieces = [piece for piece in expanded if piece is not None]
                     pieces = None if texts is None or len(pieces) < len(expanded) else pieces
-                elif kind == "args" and state.arguments is not None:  # `"$*"`, or `"$@"` where only one word can stand.
-                    texts = [self._argument(number, state) for number in range(1, len(state.arguments) + 1)]
-                    joined = " ".join(found[0] for found in texts if found)
-                    pieces = [(joined, glob.escape(joined), False)] if all(
-                        found and len(found) == 1 for found in texts) and "IFS" not in state.variables else None
                 elif kind == "dyn" and dialect == "posix" and (match := _FALLBACK.fullmatch(value)):
                     texts = self._fallback(match[1], bool(match[2]), match[3], state)
                     pieces = None if texts is None else [(text, glob.escape(text), False) for text in texts]
@@ -2303,31 +2246,16 @@ class ShellReader:
                     "pwsh:pwd": list(state.place[1]) or None}.get(key)
         if name in state.variables:
             return state.variables[name]
-        if name.isdigit():
-            return self._argument(int(name), state)
         if name == "PWD":
             return list(state.place[1]) or None
         found = None if state.opaque else self.env.get(name.upper() if self.nt else name)
         return None if found is None else [found]
-
-    @staticmethod
-    def _argument(number: int, state: _State) -> list[str] | None:
-        """What `$1` on stands for: the word at that place, unless one up to it may make several, or none; past the
-        last word, nothing."""
-        if state.arguments is None or not number:
-            return None
-        words = _single_words(state.arguments)
-        if len(words) < number:
-            return [""] if len(words) == len(state.arguments) else None
-        return [value.text for value in words[number - 1]]
 
     def _fallback(self, name: str, empty: bool, text: str, state: _State) -> list[str] | None:
         """What `${NAME-text}` gives: NAME's value, or the text when it has none and, with `empty`, when that is
         empty. Only a temp folder's variable surely has none where the hook gets none."""
         unset = name in _TEMP_VARIABLES and name not in state.variables and name not in self.env and not state.opaque
         found = [text] if unset else self.variable(name, state, "posix")
-        if name.isdigit() and not empty:
-            return None  # An argument may be there and empty.
         values = None if found is None else [value or text if empty else value for value in found]
         return values if values and all(value and not re.search(r"\s", value) and not wild(value) for value in values) else None
 
@@ -2390,14 +2318,17 @@ class ShellReader:
         return None
 
     def _fresh(self, words: list[Word], state: _State) -> list[str] | None:
-        """What mktemp prints: a new path in the temp folder, or the template it is given, with the X's it replaces."""
+        """What mktemp prints: a new path in the temp folder, or the template it is given, with the X's it replaces.
+        It prints nothing where that folder is missing, which `rm -rf "$T"/*` takes for the root."""
         while words and re.fullmatch(r"-[dq]+|--directory|--quiet", words[0].plain() or ""):
             words = words[1:]
-        if not words:
-            moved = state.opaque or "TMPDIR" in state.variables
-            return None if moved or not self.temps() else [self.path.join(self.temps()[0], "tmp.XXXXXXXXXX")]
-        found = self.values(words[0], state, "posix") if len(words) == 1 else None
-        return [found[0].text] if found and len(found) == 1 and re.search(r"(?<!^)XXX[^/]*$", found[0].text) else None
+        if not words and not state.opaque and "TMPDIR" not in state.variables and self.temps():
+            made = self.path.join(self.temps()[0], "tmp.XXXXXXXXXX")
+        else:
+            found = self.values(words[0], state, "posix") if len(words) == 1 else None
+            made = found[0].text if found and len(found) == 1 and re.search(r"(?<!^)XXX[^/]*$", found[0].text) else None
+        placed = made and self.resolve(made, state.cwd)
+        return [made] if made and placed and os.path.isdir(self.path.dirname(placed)) else None
 
     def effects(self, shell: Shell, state: _State, chained: bool) -> None:
         """What a command changes for the commands after it: the folder, the folders pushd saved and variables.
@@ -2437,8 +2368,6 @@ class ShellReader:
             self._moved(shell, state, self._directory(shell, state, chained))
         elif name in ("popd", "pop-location"):
             self._moved(shell, state, state.stack.pop() if state.stack else _NOWHERE)
-        elif shell.dialect == "posix" and name in ("set", "shift"):
-            self._rearranged(shell, state)
         elif shell.dialect == "posix" and name in (*_SETTERS, "printf", "print"):
             for variable in _set_names(shell):
                 state.variables[variable] = None
@@ -2458,19 +2387,6 @@ class ShellReader:
                 state.variables[variable] = self._loop_values(shell, state)
                 self._inherited(variable, state)
 
-    @staticmethod
-    def _rearranged(shell: Shell, state: _State) -> None:
-        """`shift` drops the first arguments, and `set` takes its operands for new ones."""
-        index, count = 1, shell.text(1) if len(shell.argv) > 1 else "1"
-        if shell.program == "shift":  # It drops none when there are too few.
-            known = count and count.isdigit() and len(_single_words(state.arguments or [])) >= int(count)
-            state.arguments = state.arguments[int(count):] if state.arguments and known else None
-            return
-        while index < len(shell.argv) and (text := shell.text(index)) is not None and re.match(r"[-+].", text) and text != "--":
-            index += 2 if text.endswith("o") else 1  # Such as -o pipefail.
-        if index < len(shell.argv):
-            state.arguments = shell.argv[index + (shell.text(index) in ("-", "--")):]
-
     def _activates(self, shell: Shell) -> bool:
         """Whether a sourced, dot-sourced or called script is a virtual environment's activate script: one the
         command names by a path, in a `bin` or `Scripts` folder whose parent holds `pyvenv.cfg`."""
@@ -2488,17 +2404,17 @@ class ShellReader:
     def _loop_values(self, shell: Shell, state: _State) -> list[str] | None:
         """The values `for NAME in …` steps through; `for NAME` alone steps through "$@". A lister's output alone
         sets NAME to each file it finds."""
-        found = state.variables.get("@")
-        if len(shell.argv) == 2 and (state.arguments is None or found):
+        if len(shell.argv) == 2:
+            found = state.variables.get("@")
             return found if found and found[0] in self._fed else None
-        if len(shell.argv) > 2 and shell.text(2) != "in":
+        if shell.text(2) != "in":
             return None
-        stepped = shell.argv[3:] if len(shell.argv) > 2 else state.arguments or []
-        listed = stepped[0] if len(stepped) == 1 else None
+        listed = shell.argv[3] if len(shell.argv) == 4 else None
         if listed and (feed := listed[0].feed) is not None and all(value.feed is feed for value in listed):
             return [self._sentinel(feed)] if self.lister(feed) else None
         values: list[str] = []
-        for found in stepped:
+        for index in range(3, len(shell.argv)):
+            found = shell.argv[index]
             if found is None or any(value.feed is not None for value in found):
                 return None
             for value in found:
@@ -2655,8 +2571,6 @@ class ShellReader:
             inner = self._find_commands(shell)
         elif name in ("eval", "invoke-expression", "iex"):
             inner = self._evaluated(shell, depth, state)
-        elif name == "trap" and shell.dialect == "posix":
-            inner = self._trapped(shell, depth, state)
         else:
             dialect, texts = self._interpreted(shell)
             inner = self._script(shell, texts, dialect, depth, state)
@@ -2694,20 +2608,13 @@ class ShellReader:
         state.exported = state.exported | shell.prefixed
         return list(self.walk(parse(text, "posix" if posix else "pwsh", depth, ansi_c=state.ansi_c), state, depth))
 
-    def _trapped(self, shell: Shell, depth: int, state: _State) -> list[Shell]:
-        """What a trap runs as the shell ends, were that to happen now; `state` keeps it for the script's own end."""
-        if not (found := _trap(shell)) or _unfollowed(shell):
-            return []
-        state.traps |= {found[0]}
-        return list(_unsure(self.walk(parse(found[0], "posix", depth, ansi_c=state.ansi_c), state.copy(), depth)))
-
     def _script(self, shell: Shell, texts: list[str], dialect: str, depth: int, state: _State) -> list[Shell]:
         """The commands of shell text a new shell runs, from the state `_child` gives it; of each text when shells
         may print what it reads in more than one way, none of them sure to run."""
         commands: list[Shell] = []
         for text in texts:
             child = self._child(shell, state, dialect)
-            commands += self._run(parse(text, dialect, depth, ansi_c=child.ansi_c), child, depth)
+            commands += self.walk(parse(text, dialect, depth, ansi_c=child.ansi_c), child, depth)
         for command in commands if len(texts) > 1 else []:
             command.sure = False
         return commands
@@ -2735,8 +2642,6 @@ class ShellReader:
         child.opaque = "*" in shell.environment
         if shell.program in self.SHELLS:
             child.variables.update(self._positional(shell))
-            if (found := _shell_operands(shell)) and "c" in found[1] and not child.variables.keys() & {"0", "1", "@"}:
-                child.arguments = shell.argv[found[0] + 2:]
         found = child.variables.get("BASH_ENV", [self.env.get("BASH_ENV") or ""])
         if shell.program == "bash" and (child.opaque or found is None or any(found)):
             child.obscure()
@@ -3161,17 +3066,6 @@ def _stepped(pipeline: list, before: str | None) -> bool:
     return (isinstance(pipeline, Pipeline) and len(pipeline) == 1 and not isinstance(pipeline[0], Group)
             and pipeline.certain and not pipeline.negated and not pipeline.coprocess and before != "||"
             and not _CLOSERS.keys() & set(pipeline.keywords))
-
-
-def _declared(shells: Generator[Shell, None, _State], functions: frozenset[str]) -> Generator[Shell, None, _State]:
-    """The commands, marked as standing in the declarations of those functions, and the state they end in."""
-    while True:
-        try:
-            shell = next(shells)
-        except StopIteration as end:
-            return end.value
-        shell.declared |= functions
-        yield shell
 
 
 def _unsure(shells: Iterable[Shell]) -> Iterator[Shell]:

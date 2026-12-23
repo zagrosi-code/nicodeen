@@ -2739,7 +2739,8 @@ def _secret_rule(context: _Context) -> Iterator[Finding]:
                     if target.path is not None:
                         reads.append(target.path)
                     elif target.unplaced:
-                        unplaced += [] if _NO_SECRET.fullmatch(target.shown) else [target.shown]
+                        harmless = _NO_SECRET.fullmatch(target.shown) and not _named_secret(target.shown)
+                        unplaced += [] if harmless else [target.shown]
                     else:
                         unknown = True
             call = context.git_call(shell)
@@ -4121,6 +4122,8 @@ def _git_removed(context: _Context, shell: Shell, files: list[str]) -> Iterator[
     """The guard files `git rm` may delete: those its pathspecs match, Git's wildcards crossing folders, or that lie
     below a folder `-r` names. Pathspec magic, or pathspecs read from a file, may match any in the project."""
     call = context.git_call(shell)
+    if call and call.command == "rm" and call.lost:
+        raise GuardError(call.lost)
     if call is None or call.command != "rm" or call.cwd is None:
         return
     pairs = list(option_pairs(call.args, long=frozenset({"--pathspec-from-file"}), names=_GIT_RM_NAMES))
