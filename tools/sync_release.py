@@ -79,24 +79,24 @@ def unreleased_changes(root: Path, base: str) -> list[str]:
         if status != "M" or old_mode != new_mode or kind is None or not manifest_only(path, kind):
             changed.append(path)
     if changed and project_version(git("show", f"{base}:pyproject.toml").decode()) == project_version(
-            (root / "pyproject.toml").read_text()):
+            (root / "pyproject.toml").read_text(encoding="utf-8")):
         return changed
     return []
 
 
 def synchronize(root: Path, check: bool = False) -> list[str]:
-    version = project_version((root / "pyproject.toml").read_text())
+    version = project_version((root / "pyproject.toml").read_text(encoding="utf-8"))
     changed = []
     for name in VERSIONED:
         path = root / name
-        metadata = json.loads(path.read_text())
+        metadata = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(metadata, dict):
             raise ValueError(f"{name} must contain a JSON object")
         if metadata.get("version") != version:
             changed.append(name)
             if not check:
                 metadata["version"] = version
-                path.write_text(json.dumps(metadata, indent=2) + "\n")
+                path.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     return changed
 
 
@@ -113,7 +113,7 @@ def main() -> int:
         if args.base:
             report["unreleased"] = unreleased_changes(args.plugin_root, args.base)
             if report["unreleased"]:
-                version = project_version((args.plugin_root / "pyproject.toml").read_text())
+                version = project_version((args.plugin_root / "pyproject.toml").read_text(encoding="utf-8"))
                 report.update(success=False, error=f"Runtime or skill-linked files changed since {args.base} "
                                                    f"under release {version}; raise project.version and run "
                                                    "tools/sync_release.py.")

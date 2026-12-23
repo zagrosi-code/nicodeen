@@ -23,14 +23,14 @@ USER_PLUGIN_IDS = sorted({plugin_layout.plugin_id(), plugin_layout.FORGE_ERA_ID}
 
 
 def run(command, cwd, env, *, timeout=60):
-    result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+    result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, encoding="utf-8", timeout=timeout)
     if result.returncode:
         raise ValueError(f"{' '.join(map(str, command))}: {result.stderr or result.stdout}")
     return result.stdout
 
 
 def codex_skills(executable, cwd, env, *, plugin_id, flags=()):
-    process = subprocess.Popen([executable, "app-server", *flags], cwd=cwd, env=env, text=True,
+    process = subprocess.Popen([executable, "app-server", *flags], cwd=cwd, env=env, encoding="utf-8",
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     events = queue.Queue()
 
@@ -96,7 +96,7 @@ def prepare_live(root: Path, destination: Path, executable="codex", *, codex_hom
     if not hosts or set(hosts) - {"codex", "claude"}:
         raise ValueError("Select codex, claude or both native hosts")
     destination.mkdir(parents=True, exist_ok=False)
-    members = json.loads((root / ".codex-plugin/package-files.json").read_text())
+    members = json.loads((root / ".codex-plugin/package-files.json").read_text(encoding="utf-8"))
 
     def stage(marketplace):
         for name in members:
@@ -184,14 +184,14 @@ def claude_load_path(item: dict, source: Path, settings: Path) -> Path:
 def check_references(root: Path) -> list[str]:
     missing = []
     for skill in (root / "skills").glob("*/SKILL.md"):
-        for target in re.findall(r"\]\(([^)]+)\)", skill.read_text()):
+        for target in re.findall(r"\]\(([^)]+)\)", skill.read_text(encoding="utf-8")):
             if not re.match(r"[a-z]+:|#", target) and not (skill.parent / target.split("#", 1)[0]).is_file():
                 missing.append(f"{skill.relative_to(root).as_posix()}: {target}")
     return missing
 
 
 def smoke(root: Path, host: str, executable: str, *, upgrade: bool = False) -> dict:
-    members = json.loads((root / ".codex-plugin/package-files.json").read_text())
+    members = json.loads((root / ".codex-plugin/package-files.json").read_text(encoding="utf-8"))
     plugin, plugin_id = plugin_layout.plugin(root), plugin_layout.plugin_id(root)
     expected = sorted(path.parent.name for path in (root / "skills").glob("*/SKILL.md"))
     # Codex loads plugin skills only; Claude Code also loads the plugin's agents.
@@ -209,7 +209,7 @@ def smoke(root: Path, host: str, executable: str, *, upgrade: bool = False) -> d
                "CODEX_HOME": str(settings), "CLAUDE_CONFIG_DIR": str(settings)}
         version = run([executable, "--version"], base, env).strip()
         manifest = ".claude-plugin/plugin.json" if host == "claude" else ".codex-plugin/plugin.json"
-        original = (source / manifest).read_text()
+        original = (source / manifest).read_text(encoding="utf-8")
         if upgrade:
             metadata = json.loads(original)
             metadata["version"] = "0.0.0-smoke"
@@ -237,12 +237,12 @@ def smoke(root: Path, host: str, executable: str, *, upgrade: bool = False) -> d
         initial_version = item["version"]
         upgrade_report = None
         if upgrade:
-            (source / "README.md").write_text((source / "README.md").read_text() + "\nNative update canary.\n")
+            (source / "README.md").write_text((source / "README.md").read_text(encoding="utf-8") + "\nNative update canary.\n", encoding="utf-8")
             installed, _ = install(update=True)
             stale = mismatches(source, installed, members)
             upgrade_report = {"initial_version": initial_version, "initial_mismatches": initial_mismatches, "same_version": "stale_content_detected" if stale else "content_refreshed",
                               "same_version_mismatches": stale}
-            (source / manifest).write_text(original)
+            (source / manifest).write_text(original, encoding="utf-8")
             shutil.copy2(root / "README.md", source / "README.md")
             installed, item = install(update=True)
             upgrade_report["version_changed"] = item["version"] == json.loads(original)["version"]

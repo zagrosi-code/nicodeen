@@ -27,10 +27,10 @@ def main() -> int:
     rendered = json.dumps(members, indent=2) + "\n"
     path = args.root / MANIFEST
     if args.check:
-        if not path.exists() or path.read_text() != rendered:
+        if not path.exists() or path.read_text(encoding="utf-8") != rendered:
             parser.exit(1, "Package manifest is stale; stage intended files and run tools/update_package_manifest.py\n")
     else:
-        path.write_text(rendered)
+        path.write_text(rendered, encoding="utf-8")
     return 0
 
 
