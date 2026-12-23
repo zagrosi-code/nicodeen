@@ -120,10 +120,12 @@ THRESHOLD = re.compile(
 # Comment lines in the config formats scanned; `--` starts an option there, as in pytest's `addopts`.
 CONFIG_COMMENT = re.compile(r"\s*(?:#|;|//|/\*|\*\s)")
 SECONDS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
-# Files whose `test` entry says what a test command runs: a line of its own, or the recipe below it.
+# Files whose `test` entry says what a test command runs: a text or a table's `cmd`, not a dependency's version; or the recipe
+# below it.
 SCRIPT_FILES = frozenset({"package.json", "composer.json", "deno.json", "deno.jsonc", "pyproject.toml"})
 RECIPE_FILES = frozenset({"Makefile", "makefile", "GNUmakefile", "justfile", "Justfile"})
-SCRIPT = re.compile(r"""\s*["']?(?P<name>[\w:.-]+)["']?\s*[:=]\s*["'](?P<command>.*)["']\s*,?\s*""")
+SCRIPT = re.compile(r"""(?<![\w:./@-])["']?(?P<name>[\w:.-]+)["']?\s*[:=]\s*(?:\{\s*["']?(?:cmd|command|shell|script)["']?\s*[:=]\s*)?"""
+                    r"""(?P<quote>["'])(?![~^<>=]*\d|\*|latest\b|[\w+]+:)(?P<command>(?:\\.|(?!(?P=quote)).)+)(?P=quote)""")
 RECIPE = re.compile(r"(?P<name>[\w.-]+)[^:=]*:(?!=)")
 TEST_SCRIPT = re.compile(r"(?:pre|post)?test(?:[:_-].+)?")
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
@@ -454,15 +456,15 @@ def scan_diff(text: str) -> list[dict[str, Any]]:
     return scan(parse_diff(text))
 
 
-def _script(name: str, text: str, number: int, side: dict[int, str]) -> tuple[str, list[str]] | None:
-    """The script or Make target a line belongs to, and the commands it runs."""
-    if name in SCRIPT_FILES:
-        return (match["name"], [part.strip() for part in match["command"].split("&&")]) if (match := SCRIPT.fullmatch(text)) else None
+def _scripts(file: str, text: str, number: int, side: dict[int, str]) -> list[tuple[str, list[str], str]]:
+    """The scripts on a line, or the Make target it belongs to: the name, the commands it runs, and its text."""
+    if file in SCRIPT_FILES:
+        return [(match["name"], [part.strip() for part in match["command"].split("&&")], match[0]) for match in SCRIPT.finditer(text)]
     if text.startswith((" ", "\t")) and text.strip():
         while (above := side.get(number := number - 1)) is not None:
             if above.strip() and not above.startswith((" ", "\t", "#")):
-                return (match["name"], [text.strip().removeprefix("@")]) if (match := RECIPE.match(above)) else None
-    return None
+                return [(match["name"], [text.strip().removeprefix("@")], text)] if (match := RECIPE.match(above)) else []
+    return []
 
 
 def _script_flags(change: FileChange, scripts: Collection[str]) -> list[dict[str, Any]]:
@@ -476,10 +478,11 @@ def _script_flags(change: FileChange, scripts: Collection[str]) -> list[dict[str
     for hunk in change.hunks:
         for found, lines, side in ((before, hunk.removed, hunk.old_side), (after, hunk.added, hunk.new_side)):
             for number, text in lines:
-                if (script := _script(file, text, number, side)) and (script[0] in scripts or TEST_SCRIPT.fullmatch(script[0])):
-                    found.setdefault(script[0], []).extend(script[1])
-                    if found is after:
-                        shown.setdefault(script[0], (number, text))
+                for name, commands, said in _scripts(file, text, number, side):
+                    if name in scripts or TEST_SCRIPT.fullmatch(name):
+                        found.setdefault(name, []).extend(commands)
+                        if found is after:
+                            shown.setdefault(name, (number, said))
     return [_flag("test-script", change.path, *shown.get(name, (None, f"removed: {' && '.join(commands)}")))
             for name, commands in before.items() if not set(commands) <= set(after.get(name, ()))]
 

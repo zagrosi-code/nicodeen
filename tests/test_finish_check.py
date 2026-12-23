@@ -17,19 +17,31 @@ from test_undo import git, write
 
 PYTHON = f'"{sys.executable}"' if os.name == "nt" else sys.executable
 CHECK = f"{PYTHON} -B check.py"
-# Notes each run beside the project, then passes when src/a.txt says so.
+# Notes each run beside the project, does what src/do.py says, then passes when src/a.txt says so.
 SCRIPT_TEXT = """import pathlib, sys
 with pathlib.Path("..", "runs").open("a") as runs: runs.write("x")
 said = pathlib.Path("src/a.txt").read_text().strip()
 print(f"checked {said}")
-if said == "many": print("word " * 4000)
-sys.exit(said in ("bad", "many"))
+if (does := pathlib.Path("src/do.py")).exists(): exec(does.read_text())
+sys.exit(said == "bad")
 """
+OLD = "2026-01-01T00:00:00Z"
+GIT = pytest.mark.parametrize("root", ["git"], indirect=True)
+SKIPPED = "import pytest\n\n@pytest.mark.skip\ndef test_a():\n    assert 1 + 1 == 2\n"
 
 
 @pytest.fixture
 def forge():
     return load_runtime(SCRIPT)
+
+
+def commit(root, message):
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", message)
+
+
+def summary(count, said=""):
+    return {"src/do.py": f"print({said + str(count) + ' passed in 0.01s'!r})\n"}
 
 
 @pytest.fixture(params=["git", "no git"])
@@ -40,24 +52,41 @@ def root(request, tmp_path, monkeypatch):
     write(root, {"src/a.txt": "good\n", "check.py": SCRIPT_TEXT, "tests/test_a.py": "def test_a():\n    assert 1 + 1 == 2\n"})
     if request.param == "git":
         git(root, "init", "-q")
-        git(root, "add", "-A")
-        git(root, "commit", "-qm", "first")
+        with monkeypatch.context() as patch:
+            patch.setenv("GIT_COMMITTER_DATE", OLD)
+            commit(root, "first")
     return root
 
 
 @pytest.fixture
-def stop(forge, root, monkeypatch, capsys):
-    """What the installed hook answers when the session stops, from the state install leaves."""
-    def run(command=CHECK, *, again=False, session="s1", **event):
+def fire(forge, root, monkeypatch, capsys):
+    """What an installed hook prints for an event of the session."""
+    def run(hook, event, *words):
         capsys.readouterr()
-        payload = {"hook_event_name": "Stop", "session_id": session, "cwd": str(root), "stop_hook_active": again, **event}
+        payload = {"session_id": "s1", "cwd": str(root), **event}
         monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps(payload).encode())))
+        assert forge.entrypoint.main(["hooks", "run", hook, "--host", "claude", "--target-dir", str(root), *words]) == 0
+        return capsys.readouterr().out
+    return run
+
+
+@pytest.fixture
+def stop(forge, root, fire):
+    """What the check answers when the session stops, from the state install leaves."""
+    def run(command=CHECK, *, again=False, session="s1", **event):
         commands = [command] if isinstance(command, str) else command
-        checks = [word for command in commands for word in ("--check", command)]
-        assert forge.entrypoint.main(["hooks", "run", "check", "--host", "claude", "--target-dir", str(root), *checks]) == 0
-        out = capsys.readouterr().out
+        out = fire("check", {"hook_event_name": "Stop", "session_id": session, "stop_hook_active": again, **event},
+                   *(word for command in commands for word in ("--check", command)))
         return json.loads(out) if out else None
     forge.finish_check.start(root, (CHECK,))
+    return run
+
+
+@pytest.fixture
+def prompt(fire):
+    """A prompt, by the number its host gives the turn it belongs to."""
+    def run(number, **event):
+        assert fire("check-start", {"hook_event_name": "UserPromptSubmit", "prompt": "go on", "prompt_id": number, **event}) == ""
     return run
 
 
@@ -79,6 +108,90 @@ def test_the_check_runs_only_after_a_change_to_more_than_docs(root, stop):
     assert stop(stop_hook_active=True, hook_event_name="SubagentStop") is None
 
 
+@pytest.mark.parametrize("files", [{}, {"dev.log": "GET /\n"}, {"app.tsbuildinfo": "{}"}])
+def test_only_what_this_turn_changed_is_checked(root, stop, prompt, files):
+    """Not the user's own edits before the prompt, nor what a server logs or Git ignores."""
+    write(root, {".gitignore": "*.tsbuildinfo\n", "src/a.txt": "bad\n"})
+    prompt("one")
+    write(root, files)
+    assert stop() is None and runs(root) == 0
+    write(root, {"src/b.txt": "more\n"})
+    assert stop()["decision"] == "block"
+
+
+@pytest.mark.parametrize("number, waited, checked", [("one", False, True), ("two", True, True), ("two", False, False)],
+                         ids=["a message while it runs", "a background agent's report", "a question after Esc"])
+def test_what_belongs_to_the_turn_that_runs(root, stop, prompt, number, waited, checked):
+    prompt("one")
+    write(root, {"src/a.txt": "bad\n"})
+    if waited:
+        assert stop(background_tasks=[{"type": "subagent", "status": "running"}]) is None
+    prompt(number)
+    assert (stop() is not None) is checked and runs(root) == checked
+
+
+def test_a_message_after_the_answer_belongs_to_a_turn_that_another_hook_keeps_running(root, stop, prompt):
+    prompt("one")
+    write(root, {"src/a.txt": "fine\n"})
+    assert stop() is None and runs(root) == 1
+    write(root, {"src/a.txt": "bad\n"})
+    prompt("one")
+    assert stop()["decision"] == "block"
+
+
+def test_work_cut_short_is_compared_with_the_files_before_it(root, stop, prompt):
+    prompt("one")
+    write(root, {"tests/test_a.py": SKIPPED})
+    prompt("two")
+    assert stop() is None and runs(root) == 0
+    prompt("three")
+    write(root, {"src/b.txt": "more\n"})
+    assert "tests/test_a.py:3 (test-skip)" in stop()["reason"]
+
+
+def test_a_failure_that_comes_back_as_a_prompt_is_not_forgotten(root, stop, prompt):
+    """As Codex hands it back. It calls its turns `turn_id`."""
+    prompt(None, turn_id="one")
+    write(root, {"src/a.txt": "bad\n"})
+    assert stop()["decision"] == "block"
+    prompt(None, turn_id="two")
+    assert stop(again=True) == {"systemMessage": f"nicodeen: `{CHECK}` fails (exit 1)."}
+    prompt(None, turn_id="three")
+    assert stop() is None and runs(root) == 1
+
+
+@GIT
+@pytest.mark.parametrize("files, made, checked", [({"notes.md": "words\n"}, False, False), ({"src/a.txt": "bad\n"}, False, True),
+                                                  ({"src/a.txt": "bad\n"}, True, True)])
+@pytest.mark.parametrize("meanwhile", ["nothing", "a message", "a background agent"])
+def test_a_worktree_the_turn_made_is_compared_with_its_commit(root, stop, prompt, tmp_path, files, made, checked, meanwhile):
+    prompt("one")
+    git(root, "worktree", "add", "-q", str(tmp_path / "tree"), "-b", "side")
+    write(tmp_path / "tree", files)
+    if made:
+        commit(tmp_path / "tree", "made in this turn")
+    cwd = str(tmp_path / "tree")
+    if meanwhile == "a message":
+        prompt("one", cwd=cwd)
+    elif meanwhile == "a background agent":
+        assert stop(cwd=cwd, background_tasks=[{"type": "subagent"}]) is None
+        prompt("two", cwd=cwd)
+    assert (stop(cwd=cwd) is not None) is checked and runs(root) == checked
+
+
+@GIT
+def test_a_check_for_one_package_runs_there(root, fire, forge):
+    pay = root / "packages/pay"
+    write(root, {"packages/pay/check.py": SCRIPT_TEXT, "packages/pay/src/a.txt": "good\n", "packages/shop/cart.js": "1\n"})
+    forge.finish_check.start(pay, (CHECK,))
+    write(pay, {"src/a.txt": "fine\n"})
+    assert fire("check", {"hook_event_name": "Stop"}, "--target-dir", str(pay), "--check", CHECK) == "" and runs(pay) == 1
+    if forge.undo.open_store(pay).root == pay:
+        pytest.skip("A change in another package shows once undo holds the whole repository.")
+    write(root, {"packages/shop/cart.js": "2\n"})
+    assert fire("check", {"hook_event_name": "Stop"}, "--target-dir", str(pay), "--check", CHECK) == "" and runs(pay) == 2
+
+
 def test_a_failure_goes_back_to_the_agent_until_it_is_fixed(root, stop, forge):
     write(root, {"src/a.txt": "fine\n"})
     assert stop() is None
@@ -90,6 +203,15 @@ def test_a_failure_goes_back_to_the_agent_until_it_is_fixed(root, stop, forge):
     write(root, {"src/a.txt": "better\n"})
     assert stop(again=True) is None and stop() is None
     assert kinds(forge, root) == ["passed", "passed"] and runs(root) == 3
+
+
+def test_it_says_when_files_changed_before_the_turn_too(root, stop, prompt):
+    write(root, {"src/a.txt": "fine\n"})
+    assert stop() is None
+    write(root, {"src/b.txt": "the user's own\n"})
+    prompt("one")
+    write(root, {"src/a.txt": "bad\n"})
+    assert "; files also changed between that and this turn, so part of this may not be yours." in stop()["reason"]
 
 
 def test_an_agent_that_stops_again_without_a_change_gets_through_and_the_user_hears(root, stop):
@@ -114,12 +236,97 @@ def test_after_three_failures_in_one_turn_it_lets_go(root, stop):
 
 
 def test_a_pass_that_weakens_the_tests_goes_back_once(root, stop):
-    write(root, {"src/a.txt": "new\n", "tests/test_a.py": "import pytest\n\n@pytest.mark.skip\ndef test_a():\n    assert 1 + 1 == 2\n"})
+    write(root, {"src/a.txt": "new\n", "tests/test_a.py": SKIPPED})
     told = stop()["reason"]
     assert "passes, but this change weakens what it checks:\n- tests/test_a.py:3 (test-skip) @pytest.mark.skip" in told
     assert "It passed" not in told
     assert stop(again=True)["systemMessage"].endswith("the change weakens tests: tests/test_a.py:3 (test-skip) @pytest.mark.skip")
     assert stop() is None
+
+
+@pytest.mark.parametrize("name, text, blamed", [
+    ("src/app.ts", "/* eslint-disable */\n", True), ("coverage/sorter.js", "/* eslint-disable */\n", False),
+    ("src/api.gen.ts", "/* eslint-disable */\n", False),
+    ("src/schema.ts", "/* eslint-disable */\n// Code generated by schema-tool. DO NOT EDIT.\n", False)])
+def test_what_a_tool_writes_weakens_nothing(root, stop, name, text, blamed):
+    write(root, {name: text})
+    assert (stop() is not None) is blamed
+
+
+def test_a_changed_test_script_goes_back(root, stop):
+    script = '{{\n  "scripts": {{\n    "test": "{}"\n  }}\n}}\n'
+    write(root, {"package.json": script.format("node --test")})
+    assert stop() is None
+    write(root, {"package.json": script.format("node --test || true")})
+    assert "- package.json:3 (test-script)" in stop()["reason"]
+
+
+@GIT
+def test_tests_another_branch_lacks_are_not_blamed_on_the_turn(root, stop, prompt, monkeypatch):
+    main = git(root, "branch", "--show-current").strip()
+    git(root, "switch", "-qc", "side")
+    write(root, {"tests/test_a.py": SKIPPED})
+    with monkeypatch.context() as patch:
+        patch.setenv("GIT_COMMITTER_DATE", OLD)
+        commit(root, "skip it")
+    git(root, "switch", "-q", main)
+    prompt("one")
+    git(root, "switch", "-q", "side")
+    assert stop() is None and runs(root) == 1
+    git(root, "switch", "-q", main)
+    prompt("two")
+    git(root, "switch", "-q", "side")
+    write(root, {"tests/test_a.py": SKIPPED + "\ndef test_b():\n    assert 2\n"})
+    told = stop()["reason"]
+    assert "checks less than when this turn began:\n- tests/test_a.py:3 (test-skip)" in told
+    assert "HEAD moved from" in told and "Undo that" not in told
+
+
+@GIT
+def test_the_turns_own_commits_change_nothing_about_that(root, stop, prompt):
+    prompt("one")
+    write(root, {"tests/test_a.py": SKIPPED})
+    commit(root, "skip it")
+    assert "Undo that" in stop()["reason"]
+
+
+def test_fewer_tests_than_at_the_last_pass_go_back_once(root, stop):
+    write(root, summary(5))
+    assert stop() is None
+    write(root, summary(3))
+    said = f"`{CHECK}` ran 3 tests; when it last passed it ran 5. Name the tests that are gone or skipped, and why."
+    assert f"weakens what it checks:\n- {said}" in stop()["reason"]
+    assert stop(again=True)["systemMessage"].endswith(said)
+    write(root, {"src/b.txt": "more\n"})
+    assert stop() is None
+
+
+@pytest.mark.parametrize("between, blamed", [({"src/b.txt": "more\n"}, True), ({"tests/test_a.py": "\n"}, False),
+                                             ({"pytest.ini": "[pytest]\n"}, False)])
+def test_fewer_tests_after_the_users_own_edits(root, stop, prompt, between, blamed):
+    write(root, summary(5))
+    assert stop() is None
+    write(root, between)
+    prompt("one")
+    write(root, summary(3))
+    assert (stop() is not None) is blamed
+
+
+@pytest.mark.parametrize("option, said", [("--changed", ""), ("", "> vitest related src/a.ts\n")])
+def test_a_command_that_picks_its_tests_may_run_fewer(root, stop, option, said):
+    for count in (5, 3):
+        write(root, summary(count, said))
+        assert stop(f"{CHECK} {option}") is None
+
+
+@pytest.mark.parametrize("does, saved", [
+    ("pathlib.Path('.coverage').write_text('x')", True), ("pathlib.Path('report.xml').write_text('x')", True),
+    ("pathlib.Path('coverage').mkdir(); pathlib.Path('coverage/sorter.js').write_text('x')", True),
+    ("pathlib.Path('src/app.py').write_text('b = 2')", False)])
+def test_a_pass_is_saved_unless_code_changed_during_it(root, stop, forge, does, saved):
+    write(root, {".gitignore": ".coverage\n", "src/app.py": "a = 1\n", "src/do.py": does})
+    assert stop() is None
+    assert kinds(forge, root) == ["passed"] * saved and bool(forge.finish_check.proof(root)) is saved
 
 
 def test_a_run_without_tests_proves_nothing(root, stop):
@@ -128,13 +335,33 @@ def test_a_run_without_tests_proves_nothing(root, stop):
     assert told["decision"] == "block" and "exits 0, but the check ran no tests, so it proves nothing" in told["reason"]
 
 
-def test_every_command_must_pass_and_long_output_is_cut(root, stop):
+def test_every_command_must_pass(root, stop):
     other = f'{PYTHON} -c "print(1)"'
-    write(root, {"src/a.txt": "many\n"})
-    told = stop([other, CHECK])["reason"]
-    assert told.startswith(f"`{CHECK}` fails") and "checked many" not in told and len(told) < 4000
+    write(root, {"src/a.txt": "bad\n"})
+    assert stop([other, CHECK])["reason"].startswith(f"`{CHECK}` fails")
     write(root, {"src/a.txt": "good again\n"})
     assert stop([other, CHECK], again=True) is None
+
+
+@GIT
+@pytest.mark.parametrize("does, shown, hidden", [
+    ("print('assert 1 == 2'); print('warning: unused import\\n' * 500, file=sys.stderr)", ["assert 1 == 2", "…\nwarning: unused"], None),
+    ("print('a' * 9000 + ' got 3')", ["checked bad\naaa", "aaa … aaa", "aaa got 3"], None),
+    ("print(*(f'{number}% done' for number in range(101)), sep='\\r')", ["\n100% done"], "99% done")])
+def test_a_failure_shows_the_end_of_both_streams(root, stop, does, shown, hidden):
+    write(root, {"src/a.txt": "bad\n", "src/do.py": does})
+    told = stop()["reason"]
+    assert all(text in told for text in shown) and (hidden is None or hidden not in told) and len(told) < 4000
+
+
+@GIT
+@pytest.mark.parametrize("left, passes", [({"termination_error": "Output pipes remain open"}, True), ({}, False)])
+def test_a_check_that_leaves_a_process_behind_has_passed(root, stop, forge, monkeypatch, left, passes):
+    """The runner says 125 for it, as `docker run` does for a failure of its own."""
+    execute = forge.child_process.execute
+    monkeypatch.setattr(forge.child_process, "execute", lambda *args, **more: {**execute(*args, **more), "returncode": 125, **left})
+    write(root, {"src/a.txt": "new\n"})
+    assert (stop() is None) is passes
 
 
 def test_a_check_that_takes_too_long_is_reported_and_not_repeated(root, stop, forge, monkeypatch):
@@ -187,22 +414,31 @@ def test_install_test_and_remove(root, forge, capsys, host):
         return
     assert hooks("install", "--check", CHECK, "--dry-run")["checks"] == [CHECK] and not settings.exists()
     installed = hooks("install", "--check", CHECK, "--check", f"{PYTHON} --version")
-    assert installed["hooks"] == [{"hook": "check", "event": "Stop", "matcher": None}] and "runs the check once" in installed["next_steps"][1]
+    assert installed["hooks"] == [{"hook": "check-start", "event": "UserPromptSubmit", "matcher": None},
+                                  {"hook": "check", "event": "Stop", "matcher": None}]
+    assert "runs the check once" in installed["next_steps"][1]
     assert not hooks("install", "--check", CHECK, "--check", f"{PYTHON} --version")["changes"]
-    [report] = hooks("self-test")["hooks"]
-    assert report["passed"] and "check_fails_now" not in report and runs(root) == 1
+    [start, report] = hooks("self-test")["hooks"]
+    assert start["passed"] and report["passed"] and "check_fails_now" not in report and runs(root) == 1
     write(root, {"src/a.txt": "bad\n"})
-    [report] = hooks("self-test")["hooks"]
-    assert report["passed"] and report["check_fails_now"] == f"`{CHECK}` fails (exit 1)."
-    assert hooks("uninstall", "--check")["removed_entries"] == 1
+    [start, report] = hooks("self-test")["hooks"]
+    assert start["passed"] and report["passed"] and report["check_fails_now"] == f"`{CHECK}` fails (exit 1)."
+    document = json.loads(settings.read_text())
+    settings.write_text(json.dumps({"hooks": {"Stop": document["hooks"]["Stop"]}}))
+    report = hooks("self-test", code=1)
+    assert report["missing"] == ["check-start"] and "hooks install for this project with --check COMMAND" in report["next_action"]
+    settings.write_text(json.dumps(document))
+    assert hooks("uninstall", "--check")["removed_entries"] == 2
     assert hooks("install", "--check", "npm test\nrm -rf /", code=1)["error_code"] == "check-not-one-line"
 
 
-def test_a_broken_event_never_holds_up_a_stop(root, forge, monkeypatch, capsys):
+@pytest.mark.parametrize("hook", ["check-start", "check"])
+def test_a_broken_event_never_holds_up_a_prompt_or_a_stop(root, forge, monkeypatch, capsys, hook):
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"not json")))
-    assert forge.entrypoint.main(["hooks", "run", "check", "--target-dir", str(root), "--check", CHECK]) == 1
-    assert capsys.readouterr().err.startswith("nicodeen check hook: ")
-    assert forge.entrypoint.main(["hooks", "run", "check", "--no-such-option"]) == 1
+    assert forge.entrypoint.main(["hooks", "run", hook, "--target-dir", str(root), "--check", CHECK]) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and err.startswith(f"nicodeen {hook} hook: ")
+    assert forge.entrypoint.main(["hooks", "run", hook, "--no-such-option"]) == 1
 
 
 @pytest.mark.skipif(os.name != "posix", reason="Windows ends a hook without a signal.")

@@ -551,20 +551,27 @@ def test_language_specific_markers(forge, path, line, kind):
 
 
 @pytest.mark.parametrize(("path", "before", "after", "said"), [
-    ("package.json", '    "test": "node --test",', '    "test": "node --test || true",', '"test": "node --test || true",'),
+    ("package.json", '    "test": "node --test",', '    "test": "node --test || true",', '"test": "node --test || true"'),
+    ("package.json", '{"name": "app", "scripts": {"test": "jest", "lint": "eslint"}}', '{"name": "app", "scripts": {"test": "echo \\"ok\\"", "lint": "eslint"}}',
+     '"test": "echo \\"ok\\""'),
     ("web/package.json", '    "test:unit": "vitest run"', '    "test:unit": "vitest run -t adds"', '"test:unit": "vitest run -t adds"'),
-    ("package.json", '    "check": "tsc && npm test",', '    "check": "tsc",', '"check": "tsc",'),
+    ("package.json", '    "check": "tsc && npm test",', '    "check": "tsc",', '"check": "tsc"'),
     ("package.json", '    "test": "jest",', None, "removed: jest"),
     ("pyproject.toml", 'test = "pytest"', 'test = "echo ok"', 'test = "echo ok"'),
+    ("pyproject.toml", "test = { cmd = 'pytest' }", "test = { cmd = 'pytest -k adds' }", "test = { cmd = 'pytest -k adds'"),
     ("Makefile", "\tpytest", "\t-pytest", "-pytest"),
     ("package.json", '    "test": "node --test",', '  "test": "tsc && node --test"', None),  # It still runs all it ran.
     ("package.json", '    "start": "node .",', '    "start": "node server.js",', None),
     ("package.json", '    "tester": "1.0.0",', '    "tester": "2.0.0",', None),
+    ("package.json", '    "vitest": "^1.0.0",', '    "vitest": "^2.0.0",', None),
+    ("package.json", '    "test-utils": "workspace:*",', '    "test-utils": "workspace:^",', None),
+    ("package.json", '    "@app/test": "canary",', '    "@app/test": "next",', None),
+    ("package.json", '    "test": "",', '    "test": "jest",', None),
     ("Makefile", "\t@pytest", "\tpytest", None),
 ])
 def test_a_changed_test_script_weakens_a_check(forge, path, before, after, said):
     text = diff(path, (1, 2, 1, 2 if after else 1, [" test: build" if path == "Makefile" else " # above", f"-{before}", *([f"+{after}"] if after else [])]))
-    assert [(flag["kind"], flag["text"]) for flag in forge.integrity.weakened(text, {"npm", "run", "check"})] == (
+    assert [(flag["kind"], flag["text"]) for flag in forge.integrity.weakened(text, {"npm", "run", "check", "vitest"})] == (
         [("test-script", said)] if said else [])
     assert forge.integrity.scan_diff(text) == []
 

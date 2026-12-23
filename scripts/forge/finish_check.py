@@ -1,8 +1,9 @@
 """Hold an agent's last word until the project's own check passes.
 
-A Stop hook runs the user's command, such as `npm test`, when files changed since it last answered. A failure goes back to
-the agent, and so does a pass that weakened the tests on the way. Each answer is given once for the same files, so an agent
-that stops again without a change gets through, and the user is told what still fails.
+A Stop hook runs the user's command, such as `npm test`, when files changed since the turn began; a prompt hook notes how
+they were then. A failure goes back to the agent, and so does a pass that weakened the tests on the way. Each answer is
+given once for the same files, so an agent that stops again without a change gets through, and the user is told what still
+fails.
 """
 
 from __future__ import annotations
@@ -10,9 +11,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import signal
 import sys
-from datetime import datetime
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -26,40 +29,58 @@ from . import undo as _undo
 
 SECONDS = 570  # For all commands together; the installed entry gives the hook 600.
 TRIES = 3  # Failures handed back in one turn. Claude Code itself ends a turn after eight.
-SHOWN = 3000  # Characters of a failing command's output; hosts cap what a hook may say at 10,000.
+SHOWN, WIDE = 3000, 300  # Characters of a failing command's output, and of one line; hosts cap what a hook may say at 10,000.
 DOCS = {".md", ".mdx", ".rst", ".adoc"}  # Not .txt, which also names requirements and fixtures.
+IDLE = {*DOCS, ".log"}  # Files no check reads.
 WAITING = ("subagent", "teammate", "workflow")  # Work the session waits for; a dev server is a `shell` task.
+TURNS, TURN_AGE = 50, timedelta(days=1)  # Git may drop the noted files of a turn after a day.
+REPORTS = re.compile(r"(?:^|/)(?:coverage|htmlcov|lcov-report|\.nyc_output|playwright-report|test-results)/")
+# Runs that pick their tests by what changed or failed, so that two of them can't be compared by their number of tests.
+PICKS = re.compile(r"--(?:only-?changed|changed\w*|find-?related-?tests|only-?failures|last-failed|failed|lf|sw|stepwise|stale|since"
+                   r"|affected|picked|testmon|rerun-failed)\b|--filter\S*\[|\b(?:affected|related)\b", re.I)
 
 
 def run_hook(args: argparse.Namespace, limit: int) -> int:
-    """Answer one Stop event. Exit 1 on an error, which hosts report without holding up the stop."""
+    """Answer one Stop event, or note the files a prompt finds. Exit 1 on an error, which hosts report without holding up the
+    stop or the prompt."""
     if os.name == "posix":  # A host that gives up on the hook then ends the running check too.
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     try:
         event = json.loads(sys.stdin.buffer.read(limit).decode("utf-8"))
-        answer = respond(event if isinstance(event, dict) else {}, args.target_dir, tuple(args.check))
+        event = event if isinstance(event, dict) else {}
+        answer = begin(event, args.target_dir) if args.hook == "check-start" else respond(event, args.target_dir, tuple(args.check))
     except (OSError, ValueError) as exc:
-        print(f"{_policy.PRODUCT} check hook: {exc}", file=sys.stderr)
+        print(f"{_policy.PRODUCT} {args.hook} hook: {exc}", file=sys.stderr)
         return 1
     if answer:
         print(json.dumps(answer))
     return 0
 
 
-def respond(event: dict[str, Any], target: str, commands: tuple[str, ...]) -> dict[str, Any] | None:
-    tasks = event.get("background_tasks")
-    waiting = any(isinstance(task, dict) and task.get("type") in WAITING for task in (tasks if isinstance(tasks, list) else ()))
-    if not commands or event.get("hook_event_name") != "Stop" or waiting:
-        return None
-    store = _undo.open_store(_checkout(target, event.get("cwd")))
-    session = event.get("session_id") if isinstance(event.get("session_id"), str) else None
-    return _decide(store, commands, session, again=bool(event.get("stop_hook_active")), forced=session == _policy.SELF_TEST_SESSION)
+@dataclass(frozen=True)
+class _Project:
+    """The folder a check runs in, and undo's store, which says what changed in it or in the whole repository around it."""
+    folder: Path
+    store: _undo.Store
+
+    @property
+    def key(self) -> str:
+        return replace(self.store, root=self.folder).key
+
+    @property
+    def record(self) -> Path:
+        return self.store.folder / f"check-{self.key}.json"
 
 
-def _checkout(target: str, cwd: Any) -> Path:
+def _project(target: str | Path, cwd: Any = None) -> _Project:
+    folder = _checkout(target, cwd)
+    return _Project(folder, _undo.open_store(folder))
+
+
+def _checkout(target: str | Path, cwd: Any) -> Path:
     """The project, or the same folder in the linked worktree the session works in."""
     root = _storage.resolve_path(target)
-    if not isinstance(cwd, str) or not os.path.isdir(cwd):
+    if not isinstance(cwd, str) or not os.path.isdir(cwd) or _storage.resolve_path(cwd) == root:
         return root
     there, here = (_undo._asked(folder, "rev-parse", "--show-toplevel") for folder in (root, cwd))
     if not there or not here or there == here:
@@ -69,142 +90,374 @@ def _checkout(target: str, cwd: Any) -> Path:
     return other if shared[0] == shared[1] and other.is_dir() else root
 
 
-def _decide(store: _undo.Store, commands: tuple[str, ...], session: str | None, *, again: bool, forced: bool) -> dict[str, Any] | None:
-    path = store.folder / f"check-{store.key}.json"
-    record = _load(path, commands)
-    known, failed = record.get("tree"), record.get("failed")
-    now = _present(store)
+# The turn.
+
+def begin(event: dict[str, Any], target: str) -> None:
+    """Note the files as a prompt finds them, so that the check answers for this turn's changes alone."""
+    if event.get("hook_event_name") != "UserPromptSubmit":
+        return
+    project, session = _project(target, event.get("cwd")), _session(event)
+    number = event.get("prompt_id") or event.get("turn_id")  # As Claude Code and Codex call it.
+    if number and any((turn["session"], turn["number"]) == (session, number) for turn in _turns(project)):
+        return  # A message sent while the turn runs, or while another hook keeps it running.
+    turn = _turn(project, session)
+    left = turn if turn and turn["open"] and _time(turn["since"]["at"]) > datetime.now(timezone.utc) - TURN_AGE else None
+    if left and left["waiting"]:  # A background agent reports back.
+        _note(project, session, {**left, "number": number, "waiting": False})
+        return
+    now = _present(project.store)
+    # Work cut short, as by Esc, doesn't make a mere question run the check, but the next run compares with the files before it.
+    turn = {"number": number, "open": True, "waiting": False, "tree": now, "since": left["since"] if left else _point(project.store, now)}
+    if left and left.get("failed", {}).get("tree") == now:  # Codex hands a failure back as a prompt.
+        turn["failed"] = left["failed"]
+    _note(project, session, turn)
+
+
+def _session(event: dict[str, Any]) -> str | None:
+    return event.get("session_id") if isinstance(event.get("session_id"), str) else None
+
+
+def _turns(project: _Project) -> list[dict[str, Any]]:
+    """The last turn of each session in each checkout: the `tree` its prompt found, the point `since` which no check answered
+    for its work, the failure handed back, and whether it is still `open` or `waiting` for background agents."""
+    path = project.store.folder / "turns.json"
+    return _storage.load_json(path)["turns"] if path.exists() else []
+
+
+def _turn(project: _Project, session: str | None) -> dict[str, Any] | None:
+    return next((turn for turn in _turns(project) if (turn["session"], turn["project"]) == (session, project.key)), None)
+
+
+def _running(project: _Project, session: str | None, known: str | None) -> dict[str, Any]:
+    """The turn that stops here, which began with the files the check last answered for where no prompt was noted."""
+    return _turn(project, session) or {"number": None, "open": True, "waiting": False, "tree": known, "since": _point(project.store, known)}
+
+
+def _note(project: _Project, session: str | None, turn: dict[str, Any]) -> None:
+    def change(saved: dict[str, Any]) -> None:
+        others = [old for old in saved["turns"] if (old["session"], old["project"]) != (session, project.key)]
+        saved["turns"] = [*others, {**turn, "session": session, "project": project.key}][-TURNS:]
+
+    _storage.update_json_locked(project.store.folder / "turns.json", lambda: {"version": 1, "turns": []}, change)
+
+
+def _point(store: _undo.Store, tree: str | None) -> dict[str, Any]:
+    return {"tree": tree, "head": _head(store), "at": _storage.now_iso()}
+
+
+def _head(store: _undo.Store) -> str | None:
+    return store.in_git and _undo._asked(store.root, "rev-parse", "--verify", "--quiet", "HEAD") or None
+
+
+def _time(at: str) -> datetime:
+    return datetime.fromisoformat(at)
+
+
+# The answer.
+
+def respond(event: dict[str, Any], target: str, commands: tuple[str, ...]) -> dict[str, Any] | None:
+    if not commands or event.get("hook_event_name") != "Stop":
+        return None
+    project, session = _project(target, event.get("cwd")), _session(event)
+    tasks = event.get("background_tasks")
+    if any(isinstance(task, dict) and task.get("type") in WAITING for task in (tasks if isinstance(tasks, list) else ())):
+        turn = _running(project, session, _load(project, commands).get("tree"))
+        _note(project, session, {**turn, "open": True, "waiting": True})
+        return None
+    return _decide(project, commands, session, again=bool(event.get("stop_hook_active")), forced=session == _policy.SELF_TEST_SESSION)
+
+
+def _decide(project: _Project, commands: tuple[str, ...], session: str | None, *, again: bool, forced: bool) -> dict[str, Any] | None:
+    store = project.store
+    record, now = _load(project, commands), _present(store)
+    known = record.get("tree")
+    turn = _running(project, session, known)
+    began, failed = turn["tree"], turn.get("failed")
+    if failed and failed["commands"] != list(commands):
+        failed = None
+
+    def answered(tree: str, **answer: Any) -> None:
+        """These files have their answer, and later ones are compared with them."""
+        if answer:
+            _storage.write_json(project.record, {**record, "tree": tree, **answer})
+        _note(project, session, {"number": turn["number"], "open": False, "waiting": False, "tree": tree, "since": _point(store, tree)})
+
     if not forced:
-        if now == known:
-            return None
         if failed and failed["tree"] == now:  # It stopped again and changed nothing: it has said why, or gave up.
-            _storage.write_json(path, {**record, "tree": now, "failed": None, "failing": failed["failing"]})
+            answered(now, **failed["answer"])
             return {"systemMessage": f"{_policy.PRODUCT}: {failed['note']}"}
-        if known and _only_docs(store, known, now):
-            _storage.write_json(path, {**record, "tree": now})
+        if now == known:
+            answered(now)
             return None
-    problem: dict[str, Any] | None = _run(store.root, commands)
-    after = _present(store)  # A check may write files of its own, such as snapshots.
+        if now == began or (_idle(store, began, now) if began else _committed(project, session)):
+            if began in (None, turn["since"]["tree"]):  # Else work cut short before this turn still waits for a check.
+                answered(now)
+            return None
+    problem, tests = _run(project.folder, commands)
+    after = _present(store)
+    if problem is None and not forced and turn["since"]["tree"]:
+        problem = _weaker(store, commands, turn["since"], now, record.get("tests"), tests)
     if problem is None:
-        weaker = _weaker(store, known, after) if known and not forced else []
-        if not weaker:
-            passed = _storage.now_iso()
-            _storage.write_json(path, {"version": 1, "commands": list(commands), "tree": after, "passed": passed, "passed_tree": after})
-            if after == now:
-                _undo.save(store.root, "passed", " and ".join(commands), session)
-            return None
-        problem = {"says": f"{_names(commands)} passes, but this change weakens what it checks:\n" + "\n".join(weaker),
-                   "note": f"{_names(commands)} passes, but the change weakens tests: {weaker[0].removeprefix('- ')}", "failing": False,
-                   "then": "Undo that and fix the code instead. If the user asked for it, say so in your answer and stop again."}
-    count = failed["count"] + 1 if failed and again and failed["session"] == session else 1
+        # A check may write files of its own, such as snapshots; code that changed meanwhile is somebody's edit, which didn't pass.
+        wrote = _changed(store, now, after)
+        own = wrote is not None and not any(PurePosixPath(name).suffix in _integrity.CODE_SUFFIXES and not _made(store, name)
+                                            for name in wrote)
+        passed = after if own else now
+        answered(passed, passed=_storage.now_iso(), passed_tree=passed, failing=False, tests={"tree": passed, "ran": tests})
+        if own:
+            _undo.save(project.folder, "passed", " and ".join(commands), session)
+        return None
+    count = failed["count"] + 1 if failed and again else 1
+    answer = {"failing": True} if problem["failing"] else {"failing": False, "tests": {"tree": after, "ran": tests}}
     if problem.get("over") or count > TRIES:
-        _storage.write_json(path, {**record, "tree": after, "failed": None, "failing": problem["failing"]})
+        answered(after, **answer)
         return {"systemMessage": f"{_policy.PRODUCT}: {problem['note']}"}
-    _storage.write_json(path, {**record, "failed": {key: problem[key] for key in ("note", "failing")} | {
-        "tree": after, "count": count, "session": session}})
-    parts = [problem["says"], _before(record) if problem["failing"] else "", problem["then"],
+    _note(project, session, {**turn, "open": True, "failed": {
+        "tree": after, "commands": list(commands), "count": count, "note": problem["note"], "answer": answer}})
+    parts = [problem["says"], _before(store, record, began) if problem["failing"] else "", problem["then"],
              f"This is attempt {count} of {TRIES}: stop patching and find the cause first, as {_policy.PRODUCT}'s debug skill does."
              if count == TRIES else ""]
     return {"decision": "block", "reason": "\n\n".join(part for part in parts if part)}
 
 
-def _load(path: Path, commands: tuple[str, ...]) -> dict[str, Any]:
-    """What the hook last answered; another command starts afresh."""
-    record = _storage.load_json(path) if path.exists() else None
+def _load(project: _Project, commands: tuple[str, ...]) -> dict[str, Any]:
+    """The last answer for this project's files; another command starts afresh."""
+    record = _storage.load_json(project.record) if project.record.exists() else None
     if isinstance(record, dict) and record.get("version") == 1 and record.get("commands") == list(commands):
         return record
     return {"version": 1, "commands": list(commands)}
 
 
-def _present(store: _undo.Store) -> str:
-    with _storage.file_lock(store.log, _undo.LOCK_SECONDS):
-        return _undo._observe(store)[0]
-
-
 def start(target: Path, commands: tuple[str, ...]) -> None:
     """Take the files as they stand at install for checked, so that only later changes count."""
-    store = _undo.open_store(target)
-    path = store.folder / f"check-{store.key}.json"
-    _storage.write_json(path, {**_load(path, commands), "tree": _present(store)})
+    project = _project(target)
+    _storage.write_json(project.record, {**_load(project, commands), "tree": _present(project.store)})
 
 
-def failing(target: Path, commands: tuple[str, ...]) -> str | None:
-    """What the last run said when it did not pass, for the self-test."""
-    store = _undo.open_store(target)
-    record = _load(store.folder / f"check-{store.key}.json", commands)
-    return record["failed"]["note"] if record.get("failed") else None
+def begun(target: Path) -> bool:
+    """Whether the self-test's prompt was noted with the present files."""
+    project = _project(target)
+    turn = _turn(project, _policy.SELF_TEST_SESSION)
+    return turn is not None and turn["tree"] == _present(project.store)
+
+
+def failing(target: Path) -> str | None:
+    """What the self-test's run said when it did not pass."""
+    turn = _turn(_project(target), _policy.SELF_TEST_SESSION)
+    return turn["failed"]["note"] if turn and turn.get("failed") else None
 
 
 def proof(target: Path) -> dict[str, Any] | None:
     """The commands that passed on the files as they are now, and when; None when none did."""
-    if (store := _undo.find_store(target)) is None or not (path := store.folder / f"check-{store.key}.json").exists():
+    if (store := _undo.find_store(target)) is None or not (path := _Project(_storage.resolve_path(target), store).record).exists():
         return None
     record = _storage.load_json(path)
     held = record.get("passed_tree") if isinstance(record, dict) else None
-    if not held or held != (now := _present(store)) and not _only_docs(store, held, now):
+    if not held or not _idle(store, held, _present(store)):
         return None
     return {"commands": record["commands"], "passed": record["passed"]}
 
 
-def _only_docs(store: _undo.Store, before: str, now: str) -> bool:
+# The files.
+
+class _Files(_undo.Store):
+    """Undo's store with an index of its own: these trees leave out what Git ignores, such as a log or a cache."""
+
+    @property
+    def index(self) -> Path:
+        return self.folder / f"index-{self.key}-check"
+
+
+def _present(store: _undo.Store) -> str:
+    """The project's files as a tree, by what Git doesn't ignore."""
+    files = _Files(**vars(store))
+    with _storage.file_lock(store.folder / f"check-{store.key}", _undo.LOCK_SECONDS):
+        try:
+            return _read(files)
+        except _undo.UndoError as exc:
+            if exc.code != "undo-git-failed" or _undo.CLOSED.search(str(exc)):
+                raise
+            files.index.unlink(missing_ok=True)  # As in undo: a file changed meanwhile, or the index lost its objects.
+            return _read(files)
+
+
+def _read(files: _Files) -> str:
+    taken, facts = _undo._scan(files)
+    ignored = set(facts["ignored"])
+    return _undo._tree(files, [name for name in taken if name not in ignored])
+
+
+def _changed(store: _undo.Store, before: str, now: str) -> list[str] | None:
+    """The files that differ, or None when the earlier ones are past their time."""
+    if before == now:
+        return []
     try:
-        names = _undo._names(store.git("diff-tree", "-r", "-z", "--name-only", before, now))
-    except _undo.UndoError:  # The earlier files are past their time.
+        return _undo._names(store.git("diff-tree", "-r", "-z", "--name-only", before, now))
+    except _undo.UndoError:
+        return None
+
+
+def _idle(store: _undo.Store, before: str, now: str) -> bool:
+    names = _changed(store, before, now)
+    return names is not None and all(PurePosixPath(name).suffix.lower() in IDLE for name in names)
+
+
+def _committed(project: _Project, session: str | None) -> bool:
+    """Whether the files are the last commit's, as in a new worktree, and the session didn't make that commit in this turn."""
+    if not project.store.in_git:
         return False
-    return all(PurePosixPath(name).suffix.lower() in DOCS for name in names)
+    root = project.store.root
+    try:
+        listed = _undo._names(_undo._git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--", "."))
+        made = int(_undo._git(root, "rev-list", "-1", "--timestamp", "HEAD").split()[0])
+    except _undo.UndoError:  # No commit yet.
+        return False
+    changed = [name for entry in listed if not _undo.PROTECTED.match(name := entry[3:])]
+    return all(PurePosixPath(name).suffix.lower() in IDLE for name in changed) and all(
+        made < _time(turn["since"]["at"]).timestamp() for turn in _turns(project) if turn["session"] == session)
 
 
-def _weaker(store: _undo.Store, before: str, now: str) -> list[str]:
-    """Where the change skips, deletes or loosens tests, or silences a checker."""
+def _made(store: _undo.Store, name: str) -> bool:
+    """Whether a tool wrote this file, by its path or by the header it left."""
+    from . import leftovers, mutation
+
+    if leftovers.GENERATED.search(name) or REPORTS.search(name):
+        return True
+    try:
+        return mutation._generated(store.root, name, None, None)
+    except OSError:
+        return False
+
+
+# A pass that proves less.
+
+def _weaker(store: _undo.Store, commands: tuple[str, ...], since: dict[str, Any], now: str, before: dict[str, Any] | None,
+            tests: dict[str, int]) -> dict[str, Any] | None:
+    """The problem with a pass after which the check proves less: tests skipped, deleted or loosened, a checker silenced, or
+    fewer tests than at the last pass."""
+    moved = _moved(store, since)
     try:
         diff = store.git("diff-tree", "-r", "-p", "--unified=1", "--inter-hunk-context=0", "--find-renames", "--src-prefix=a/",
-                         "--dst-prefix=b/", "--no-ext-diff", "--no-textconv", before, now)
-    except _undo.UndoError:
-        return []
-    flags = _integrity.weakened(diff.decode("utf-8", "replace"))
+                         "--dst-prefix=b/", "--no-ext-diff", "--no-textconv", since["tree"], now).decode("utf-8", "replace")
+    except _undo.UndoError:  # The earlier files are past their time.
+        return None
+    flags = [flag for flag in _integrity.weakened(diff, set(re.findall(r"[\w:.-]+", " ".join(commands)))) if not _made(store, flag["path"])]
+    if moved and flags:
+        own = _own(store, since["at"])
+        flags = [flag for flag in flags if flag["path"] in own]
     lines = [f"- {flag['path']}{':' + str(flag['line']) if flag['line'] else ''} ({flag['kind']}) {flag['text']}".rstrip() for flag in flags]
-    return lines[:8] + ([f"- and {len(lines) - 8} more"] if len(lines) > 8 else [])
+    lines = lines[:8] + ([f"- and {len(lines) - 8} more"] if len(lines) > 8 else [])
+    if not moved:
+        lines += _fewer(store, before, since["tree"], tests)
+    if not lines:
+        return None
+    passes, listed = f"{_names(commands)} pass{'es' if len(commands) == 1 else ''}", "\n".join(lines)
+    if moved:
+        return {"failing": False, "note": f"{passes}, but checks less than when the turn began: {lines[0].removeprefix('- ')}",
+                "says": f"{passes}, but checks less than when this turn began:\n{listed}\n\nHEAD moved from {moved} since, so some of this "
+                        "may come with other commits.",
+                "then": "Put back what you weakened yourself. If you didn't, or the user asked for it, say so in your answer and stop again."}
+    return {"failing": False, "note": f"{passes}, but the change weakens tests: {lines[0].removeprefix('- ')}",
+            "says": f"{passes}, but this change weakens what it checks:\n{listed}",
+            "then": "Undo that and fix the code instead. If the user asked for it, say so in your answer and stop again."}
 
+
+def _fewer(store: _undo.Store, before: dict[str, Any] | None, start: str, tests: dict[str, int]) -> list[str]:
+    """The commands that ran fewer tests than at the last pass, unless the user's own edits since then explain it."""
+    fewer = [(command, count, last) for command, count in tests.items() if before and count < (last := before["ran"].get(command, 0))]
+    if not fewer or (others := _changed(store, before["tree"], start)) is None or any(
+            _integrity._file_class(name) in ("test", "config") for name in others):
+        return []
+    return [f"- `{command}` ran {_output.plural(count, 'test')}; when it last passed it ran {last}. Name the tests that are gone or "
+            "skipped, and why." for command, count, last in fewer]
+
+
+def _moved(store: _undo.Store, since: dict[str, Any]) -> str | None:
+    """From where to where HEAD went, if by more than commits made in this turn, as another branch, a pull or a rebase moves it."""
+    before, now = since["head"], _head(store)
+    if not before or not now or before == now:
+        return None
+    walked = _undo._asked(store.root, "rev-list", "--timestamp", "--left-right", f"{before}...{now}")
+    began = _time(since["at"]).timestamp()
+    if walked is not None and all(side.startswith(">") and int(stamp) >= began for stamp, side in map(str.split, walked.splitlines())):
+        return None
+    return f"{before[:7]} to {now[:7]}"
+
+
+def _own(store: _undo.Store, at: str) -> set[str]:
+    """The files this turn changed itself: those that differ from the newest commit older than it."""
+    older = _undo._asked(store.root, "rev-list", "-1", "--first-parent", f"--before={at}", "HEAD")
+    listings = [("ls-files", "--others", "--exclude-standard", "-z")]
+    listings.append(("diff", "--no-ext-diff", "--name-only", "--no-renames", "--relative", "-z", older, "--") if older else ("ls-files", "-z"))
+    return {name for listing in listings for name in _undo._names(_undo._git(store.root, *listing))}
+
+
+# The commands.
 
 def _names(commands: tuple[str, ...]) -> str:
     return " and ".join(f"`{command}`" for command in commands)
 
 
-def _run(root: Path, commands: tuple[str, ...]) -> dict[str, Any] | None:
-    """Run the commands until one does not pass; None when all did."""
-    left = float(SECONDS)
+def _run(folder: Path, commands: tuple[str, ...]) -> tuple[dict[str, Any] | None, dict[str, int]]:
+    """Run the commands until one does not pass; returns what is wrong with that one, and how many tests the others ran."""
+    left, tests = float(SECONDS), {}
     for command in commands:
         argv: Any = ["/bin/sh", "-c", command] if os.name == "posix" else f'{os.environ.get("ComSpec", "cmd.exe")} /d /s /c "{command}"'
-        ran = _child_process.execute(argv, root, timeout=left, output_limit=_run_counts.LIMIT)
+        ran = _child_process.execute(argv, folder, timeout=left, output_limit=_run_counts.LIMIT)
         left = max(left - ran["seconds"], 1.0)
         if ran["timed_out"]:
             return {"over": True, "failing": True, "note": f"`{command}` did not finish within {SECONDS // 60} minutes, so nothing is "
-                    "proved. Install the check again with a faster command."}
+                    "proved. Install the check again with a faster command."}, tests
         whole = not (ran["stdout_truncated"] or ran["stderr_truncated"])
-        counts = _run_counts.read(ran["stdout"], ran["stderr"], root=root) if whole else None  # What is cut off may name tests that ran.
-        if ran["returncode"]:
+        counts = _run_counts.read(ran["stdout"], ran["stderr"], root=folder) if whole else None  # What is cut off may name tests that ran.
+        # A command that passed and left a server running, say, has passed all the same.
+        if ran["returncode"] and not (ran["returncode"] == 125 and "termination_error" in ran):
             said = f"`{command}` fails (exit {ran['returncode']})"
-            tests = f": {counts['failed']} of {_output.plural(_run_counts.executed(counts), 'test')} failed" if counts and counts["failed"] else ""
-            return {"failing": True, "says": f"{said}{tests}, so this isn't finished.\n\n{_tail(ran)}", "note": f"{said}{tests}.",
+            failed = f": {counts['failed']} of {_output.plural(_run_counts.executed(counts), 'test')} failed" if counts and counts["failed"] else ""
+            return {"failing": True, "says": f"{said}{failed}, so this isn't finished.\n\n{_said(ran)}", "note": f"{said}{failed}.",
                     "then": "Fix the cause in the code, not in the test. If it can't be fixed here, say in your answer what fails and why, "
-                            "then stop again."}
+                            "then stop again."}, tests
         if empty := _run_counts.problem(counts):
-            return {"failing": True, "says": f"`{command}` exits 0, but {empty}, so it proves nothing.\n\n{_tail(ran)}",
+            return {"failing": True, "says": f"`{command}` exits 0, but {empty}, so it proves nothing.\n\n{_said(ran)}",
                     "note": f"`{command}` proves nothing: {empty}.",
-                    "then": "Find why no test ran. If the command itself is wrong, tell the user which one to install instead, then stop again."}
-    return None
+                    "then": "Find why no test ran. If the command itself is wrong, tell the user which one to install instead, then stop again."}, tests
+        # npm and its like first print the command behind a script.
+        behind = [line for name in ("stdout", "stderr") for line in ran[name][:SHOWN].splitlines() if line.startswith((">", "$"))]
+        if counts and not PICKS.search("\n".join((command, *behind))):
+            tests[command] = _run_counts.executed(counts)
+    return None, tests
 
 
-def _tail(ran: dict[str, Any]) -> str:
+def _said(ran: dict[str, Any]) -> str:
+    """The end of a command's output. Each stream has a share, so that the warnings on one don't push out the error on the
+    other, and a long line loses its middle, not its place."""
     from .verification import redact
 
-    text = "\n".join(part for part in (ran["stdout"].strip(), ran["stderr"].strip()) if part)
-    return redact(text[-SHOWN:].partition("\n")[2] if len(text) > SHOWN else text, cut=True)
+    def cut(line: str, width: int) -> str:
+        return line if len(line) <= width else f"{line[:width * 2 // 3]} … {line[-width // 3:]}"
+
+    # Of a progress bar, which returns to the start of its line, only the last state counts.
+    ends = [[line.rstrip("\r").rpartition("\r")[2] for line in ran[name].rstrip().split("\n")] for name in ("stdout", "stderr")]
+    sizes = [[min(len(line), WIDE + 3) + 1 for line in lines] for lines in ends]
+    parts = []
+    for name, lines, size, other in zip(("stdout", "stderr"), ends, sizes, reversed(sizes)):
+        room, first = max(SHOWN // 2, SHOWN - sum(other)), len(lines)
+        while first and size[first - 1] <= room:
+            first -= 1
+            room -= size[first]
+        # A secret is whole in what is redacted, though not in what is shown.
+        shown = redact("\n".join(cut(line, 20 * WIDE) for line in lines[first:]), cut=bool(first) or ran[f"{name}_truncated"])
+        parts.append("…\n" * bool(first) + "\n".join(cut(line, WIDE) for line in shown.split("\n")))
+    return "\n".join(part for part in parts if part.strip())
 
 
-def _before(record: dict[str, Any]) -> str:
+def _before(store: _undo.Store, record: dict[str, Any], start: str | None) -> str:
+    """How the check stood before this turn."""
     if record.get("failing"):
         return "It also failed when it last ran, before this change, so part of this may not be yours."
-    if passed := record.get("passed"):
-        return f"It passed at {datetime.fromisoformat(passed).astimezone():%Y-%m-%d %H:%M}, before this change."
-    return ""
+    if not (passed := record.get("passed")):
+        return ""
+    at = f"It passed at {_time(passed).astimezone():%Y-%m-%d %H:%M}"
+    if start and record["tree"] != start and not _idle(store, record["tree"], start):
+        return f"{at}; files also changed between that and this turn, so part of this may not be yours."
+    return f"{at}, before this change."

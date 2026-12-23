@@ -216,7 +216,7 @@ RUNTIME_MANIFEST = {
     "forge/exhibits.py": "612c0d2c330c501bb1c89cbe3d2f1bc3eca1cafcfb92c8e2735934ee9970b1d4",
     "forge/experiments.py": "a6092b256daa956ac96888dd4cf8226740c3fd8523927d4c965b5df8654ce8ee",
     "forge/features.py": "7546125d073be257aa34b02f0e71551853c6505627ea4cae8554f612db18f1fe",
-    "forge/finish_check.py": "3b310e93a0a3511676714c368b65d948bcb5cfd8ea8d60e7d3eeb94e04ec121a",
+    "forge/finish_check.py": "e2cd4f184b2286fd8ed62b9a031fc4c54b09b9814f4b630fecc8cba455e7e251",
     "forge/flights.py": "67f2f5da1cc327e23da73257acd2545c88fa679a0c550329e04dbba7e3dcd88b",
     "forge/gates.py": "5fbd9a87344e780bde5b8c990038c0ccec3e8dbb39286e94525878a9b294f3aa",
     "forge/git_listing.py": "bd8b9325d9864fe5d28d467d4ba63b394a553a87f2c4cc5d72887cf9990c0d79",
@@ -228,11 +228,11 @@ RUNTIME_MANIFEST = {
     "forge/handoff_host.py": "e47298e46bdaeb336e6537436cf3c77ce63ce98ab797e3ff1a26749d1a7d023f",
     "forge/handoff_wire.py": "43477d8cc74aa8c015e6f5780ee3daade133182291ce84a99acf0725952bbed0",
     "forge/help_project.py": "b8bd0292f9264a2e1e03cfabd4fd7f5e09bacda2c04d4ae7afeb4cdf255b06d5",
-    "forge/hooks.py": "cb2769886cd7f1504ae8da95680eef0537957ae5fbeacc332cf1d69cc20a9300",
+    "forge/hooks.py": "371d4df15607f9f90c3dcfec59a9611453dd25baaa7ea80c108d15f62921687f",
     "forge/hosts.py": "ed3ba20717ae29d37f8694bacdb2d574d2805ec26d323c3c81a12d831a31ad38",
     "forge/impact.py": "b73516988ff0e2ebef31c2e4dbb8a68140caca757d65191e5e8de3b01470f7d3",
     "forge/installation.py": "417de31e21ce0bb583844bfb8aab402c531705c85a139c4feaec816a43f6955f",
-    "forge/integrity.py": "190c57ae6d80850e0f918ec4fe9d9f2f8c2f3bb828e8cc0efd63a95faca2e620",
+    "forge/integrity.py": "8cd55feef505814092237b25d9cbd725ee3534675aeab49e64be8d0fdbbcfe40",
     "forge/journeys.py": "605c0ef93b4664b0bce64bf59b7f8ae2f5d4b89482122e1dff9b91a07b8bd68a",
     "forge/json_schema.py": "757717230e0640caab7832260b31a5f0f5ccb8f77215aded9eed8437b0f74971",
     "forge/ledger.py": "9b6bc141f3a5757aa313bb04e373d433fdd031bb7bd354e1d3f5d8c2218dd353",
@@ -300,7 +300,7 @@ RUNTIME_MANIFEST = {
     "forge/security_scan.py": "8cfd41d06b5515a53a84b04ed020d696c95de4cd89905c2dc57e30178152a23d",
     "forge/security_sheet.py": "f2cd20cc3d226bf023dd4e2845a530efd38a78e5885776d3852569cd9d2c6a78",
     "forge/session.py": "87d35fb6a68e016f6480d7fa083842022f535e4c5385529202498f71b4bbbc02",
-    "forge/sources.py": "66ad4119a03dae75b0ae5d3aa33ae847830ef323ff72923e77b6c31fd98d9089",
+    "forge/sources.py": "b225f3a6c5d70d93c2a4d59022add827cb7f2ab694831da11ea58f42ffa10e37",
     "forge/stable_update/__init__.py": "d5653e1f10d102baf2fe62e636d87b8547c4af98f11598af591e06561c6b6b9b",
     "forge/stable_update/claude_updater.py": "0cce34934a6fce3b71ee0ac40ce714a3ec19904349437f58ec15f65d22beca3d",
     "forge/stable_update/codex_updater.py": "5487c19b728c0869b0436d67717f6f9868e73daf5451a4e0279107e67cb221b0",
@@ -376,7 +376,7 @@ GUARD_INPUT_LIMIT = 32 * 1024 * 1024  # The guard reads at most this much of an 
 
 # Hooks that answer without the other commands' parsers, by the function of forge/hooks.py that runs them.
 LIGHT_RUNS = {"brief": "run_brief", "brief-reset": "run_brief", "undo": "run_undo", "undo-command": "run_undo",
-              "check": "run_check"}
+              "check-start": "run_check", "check": "run_check"}
 
 
 def light_run(raw_args: list[str]) -> str | None:
