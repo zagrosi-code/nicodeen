@@ -123,8 +123,8 @@ jobs:
 
 ## Keep it safe
 
-- **Strangers' pull requests:** leave the `if:` line in. GitHub withholds secrets from forks, but not from a job you
-  start by comment or label.
+- **Strangers' pull requests:** leave the `if:` line in. GitHub withholds secrets from forks on `pull_request`, but
+  not on `pull_request_target` or when a comment starts the job.
 - **Versions:** the job names one release of nicodeen. Raise it as you would any dependency.
 - **Money:** `--max-budget-usd` ends a run that costs too much, and `timeout-minutes` one that hangs.
 - **Keys:** give the job none that can deploy, publish or reach production.
