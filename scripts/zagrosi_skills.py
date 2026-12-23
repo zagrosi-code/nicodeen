@@ -262,7 +262,7 @@ RUNTIME_MANIFEST = {
     "forge/planning_tools.py": "3f4d599e49f380c08282d3239411ab2cb3f322e1d9c94ad39dd3cf6f3c37f38d",
     "forge/plugin_cache.py": "ae44c854446f4c191eadc301d2ec9cd42adf46286fd2472b9083b3092daf6100",
     "forge/policy.py": "e30795c3ce2c672144eb14976db6854a927fa0264a2e5bd6172115e5a19d6fba",
-    "forge/pr_conflicts.py": "15c55258645235ab1f666ec21c530ad72b5effb7077bcc801a1bf779cf219cb2",
+    "forge/pr_conflicts.py": "a0975e45b30723af3c72b924d18c76aa20453a4e1d09993f21c4b31eca070a61",
     "forge/pr_ready.py": "6799bbf0716d4f706b7a35d421b0f90a9e0b439a7d7af322f71d6e6b58890ac6",
     "forge/pr_split.py": "9dd8a1053816a6b0e34c51288cf970b1efa8255100e8dea4bdb0a3878bf9e351",
     "forge/prevention.py": "b35ae3d3dfd98fd4b13e693d63abe321db664306f729a3edb45d7cb30ac87f3f",

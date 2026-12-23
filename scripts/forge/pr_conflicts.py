@@ -7,7 +7,6 @@ for two functions looks to it like any other. Which lines belong is for a person
 from __future__ import annotations
 
 import argparse
-from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
