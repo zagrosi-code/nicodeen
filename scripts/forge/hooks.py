@@ -850,6 +850,10 @@ def _publish_text(payload: dict[str, Any]) -> list[str]:
                        ("undo_store", "Saved states")):
         if key in payload:
             lines.append(f"{label}: {payload[key]}")
+    if payload.get("undo_left_out"):
+        from . import undo
+
+        lines.extend(f"Undo leaves out: {line}" for line in undo.reasons(payload["undo_left_out"]))
     if payload.get("checks"):
         lines.append(f"Checked before the agent stops: {', '.join(payload['checks'])}")
     if "push_allow" in payload:
@@ -986,8 +990,7 @@ def _first_state(target: Path, settings: Path, dry_run: bool) -> dict[str, Any]:
     except (OSError, ValueError) as exc:
         raise HookError("undo-cannot-save", f"No state of {target} could be saved, so {settings} stays as it was: {exc}",
                         **getattr(exc, "details", {})) from exc
-    return {"undo_state": state["id"], "undo_store": str(store.folder),
-            **({"undo_left_out": facts["left_out"]} if facts["left_out"] else {})}
+    return {"undo_state": state["id"], "undo_store": str(store.folder), "undo_left_out": undo.by_reason(facts["left_out"])}
 
 
 def uninstall(args: argparse.Namespace) -> int:
