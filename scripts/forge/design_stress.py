@@ -5,8 +5,7 @@ from itertools import combinations
 from statistics import mean
 
 from . import design_look
-
-DIRECTIONS = ("editorial", "playful", "enterprise", "photography", "minimal", "typography")
+from .design_cli import DIRECTIONS
 
 # Install before the site's scripts. A settled snapshot cannot recover an early collision.
 WATCH = r"""() => {

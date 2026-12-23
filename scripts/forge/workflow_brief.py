@@ -22,9 +22,8 @@ def _symbols(name, text):
     return [match[1] for match in review_diff.EXPORT.finditer(text)]
 
 
-def _patterns(sources, paths, gaps):
+def _patterns(index, sources, paths, gaps):
     """Rank local precedents by direct use, keeping the import graph out of the response."""
-    index = impact.Index(sources, [])
     conventions, layers, examples = Counter(), Counter(), []
     folders = {PurePosixPath(path).parent for path in paths}
     for path, text in sources.items():
@@ -48,8 +47,8 @@ def _patterns(sources, paths, gaps):
             "examples": sorted(examples, key=lambda item: (-item["imported_by"], item["path"]))[:8]}
 
 
-def _forecast(sources, paths, sessions, gaps):
-    index, callers = impact.Index(sources, sessions), {}
+def _forecast(index, sources, paths, gaps):
+    callers = {}
     for path in paths:
         if path not in sources:
             if PurePosixPath(path).suffix not in change_snapshot.SOURCE_SUFFIXES:
@@ -93,8 +92,10 @@ def brief(root, args):
     except (OSError, TeamError):
         board = {"status": "unavailable", "sessions": []}
         gaps.append("Check team reservations before editing.")
-    examples = _patterns(accepted.sources(), paths, gaps)
-    callers = _forecast(current.sources(), paths, board["sessions"], gaps)
+    trusted, working = accepted.sources(), current.sources()
+    index = impact.Index(working, board["sessions"])
+    examples = _patterns(index if working == trusted else impact.Index(trusted, []), trusted, paths, gaps)
+    callers = _forecast(index, working, paths, gaps)
     affected = set(paths) | {row["path"] for row in callers}
     deployment = [note for pattern, note in DEPLOY.items() if any(re.search(pattern, name, re.I) for name in affected)]
     route, reason = _route(paths, callers, history, deployment, args.high_risk)

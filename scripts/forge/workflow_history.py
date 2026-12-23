@@ -1,6 +1,8 @@
 """Small, explicit case records shared locally by a repository's worktrees."""
 from collections import defaultdict
+from hashlib import sha256
 import json
+import os
 from pathlib import Path, PurePosixPath
 import time
 from uuid import uuid4
@@ -36,12 +38,38 @@ def _append(root, args, row):
     return row
 
 
+def _identity(root):
+    return sha256(os.fsencode(os.path.normcase(root))).hexdigest()
+
+
+def _peer_digests(root, peers):
+    """Only follow worktrees Git currently knows. Never open a path from an observation."""
+    if not peers:
+        return {}
+    result = {}
+    for line in provenance.git(root, "worktree", "list", "--porcelain", "-z").split("\0"):
+        if not line.startswith("worktree "):
+            continue
+        path = Path(line.removeprefix("worktree "))
+        identity = _identity(path)
+        if identity not in peers or path.resolve() != path:
+            continue
+        try:
+            if directory(root) == directory(path):
+                snapshot = change_snapshot.read(path)
+                if not snapshot.gaps:
+                    result[identity] = snapshot.digest()
+        except (OSError, ValueError):
+            continue  # Missing, moved or incomplete means unverified.
+    return result
+
+
 def checkpoint(root, args):
     if not args.owner.strip() or not args.progress.strip():
         raise ValueError("Supply an owner and progress.")
     snapshot = change_snapshot.read(root)
     return _append(root, args, dict(kind="checkpoint", owner=args.owner, progress=args.progress,
-                                    decision=args.decision, checks=args.check, worktree=root.name,
+                                    decision=args.decision, checks=args.check, worktree=root.name, identity=_identity(root),
                                     revision=provenance.git(root, "rev-parse", "HEAD").strip(),
                                     digest=None if snapshot.gaps else snapshot.digest()))
 
@@ -70,26 +98,32 @@ def _proposals(by_rule):
 def history(root, files, snapshot):
     by_owner, outcomes, by_rule = {}, {}, defaultdict(list)
     digest = snapshot.digest()
-    records = sorted(directory(root).glob("*.json"))
+    records = storage.entries(directory(root), "*.json")
     gaps = ["Only the newest 500 local observations were read."] if len(records) > 500 else []
     for path in records[-500:]:
         try:
             if path.is_symlink() or path.stat().st_size > 8192:
                 raise ValueError("Invalid record.")
-            row = json.loads(path.read_bytes())
+            row = json.loads(storage.read_no_follow(str(path), 8192))
             if not set(files).intersection(row["files"]):
                 continue
             if row["kind"] == "checkpoint":
                 stale = not 0 <= time.time() - row["recorded"] <= 3600
-                changed = stale or snapshot.gaps or row.pop("digest") != digest
-                row.pop("digest", None)
-                by_owner[row["worktree"], row["owner"]] = {
-                    **row, "stale": stale, "invalidated": row["checks"] if changed else []}
+                by_owner[row["identity"], row["owner"]] = {**row, "stale": stale}
             elif row["kind"] in ("rework", "accepted"):
                 outcomes[row["case"]] = row["kind"]
             elif all(isinstance(row.get(key), str) for key in ("source", "rule", "case")):
                 by_rule[row["rule"].casefold()].append(row)
         except (OSError, TypeError, ValueError, KeyError, AttributeError):
             gaps.append(f"Could not use {path.name}.")
+    here = _identity(root)
+    senders = {key for key, _ in by_owner if key != here}
+    live = _peer_digests(root, senders) | {here: digest}
+    for row in by_owner.values():
+        previous = row.pop("digest", None)
+        sender = row.pop("identity")
+        row["source_changed"] = not previous or live.get(sender) != previous
+        changed = row["stale"] or snapshot.gaps or row["source_changed"] or previous != digest
+        row["invalidated"] = row.get("checks", []) if changed else []
     return {"worktrees": list(by_owner.values()), "proposals": list(_proposals(by_rule)),
             "outcomes": list(outcomes.values())[-20:], "gaps": gaps}

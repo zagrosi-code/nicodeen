@@ -72,3 +72,19 @@ def test_repeat_corrections_need_distinct_cases_and_explicit_adoption(shop):
     event("rework", "f")
     assert advice()["route"] == "standard"
     assert not (shop / "AGENTS.md").exists()
+
+
+def test_edit_in_sending_checkout_invalidates_report_for_unchanged_peer(shop):
+    peer = shop.parent / "reader"
+    git_out(shop, "worktree", "add", "--detach", str(peer))
+    scope = ("--file", "src/orders.py")
+    workflow(shop, "checkpoint", *scope, "--owner", "codex", "--progress", "passing", "--check", "orders")
+    (shop / "ui.py").write_text("# sender changed\n")
+    report, = workflow(peer, "brief", *scope)["worktrees"]
+    assert report["invalidated"] == ["orders"] and report["source_changed"]
+    git_out(shop, "worktree", "remove", str(peer))
+
+
+def test_new_commands_are_in_the_helper_catalog():
+    rows = json.loads(run_raw("commands", "--verbose").stdout)["commands"]
+    assert {"workflow", "design"} <= {row["name"] for row in rows}

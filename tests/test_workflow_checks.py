@@ -51,3 +51,21 @@ print(json.dumps(dict(workload="orders", result=2, queries=1, network_calls=0, e
     assert comparison["timing"]["status"] == "passed" and comparison["status"] == "regression"
     assert comparison["counters"]["memory_bytes"]["before"] == 100
     assert comparison["counters"]["memory_bytes"]["after"] == 200
+
+
+def test_unavailable_probe_still_runs_the_integration_check(shop):
+    plan = shop.parent / "unavailable.json"
+    plan.write_text(json.dumps(dict(checks=[["no-such-probe-z9"]], integration=[sys.executable, "-c", "pass"])))
+    report = workflow(shop, "checks", "--plan", str(plan), status=1)
+    assert report["checks"][0]["exit"] != 0 and report["integration"]["exit"] == 0
+
+
+def test_probe_reuse_never_crosses_a_changed_environment(shop, monkeypatch):
+    plan = shop.parent / "environment.json"
+    plan.write_text(json.dumps(dict(environment="python3", checks=[[sys.executable, "-c",
+        "import os; assert os.environ.get('TRIAL_MODE') == 'one'"]], integration=[sys.executable, "-c", "pass"])))
+    monkeypatch.setenv("TRIAL_MODE", "one")
+    assert workflow(shop, "checks", "--plan", str(plan))["success"]
+    monkeypatch.setenv("TRIAL_MODE", "two")
+    report = workflow(shop, "checks", "--plan", str(plan), status=1)
+    assert not report["checks"][0]["reused"]

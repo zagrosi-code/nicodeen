@@ -3,8 +3,6 @@ from importlib import import_module
 from pathlib import Path
 from subprocess import SubprocessError
 
-from . import output, provenance
-
 
 def add_commands(sub, invoke_command):
     commands = sub.add_parser("workflow", help="Forecast a change, coordinate worktrees and test outcomes.")
@@ -50,6 +48,8 @@ def add_commands(sub, invoke_command):
 
 
 def run(args):
+    from . import output, provenance
+
     module, handler = args.operation
     try:
         root = provenance.repo_root(Path(args.target_dir))

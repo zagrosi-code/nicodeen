@@ -13,7 +13,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
-from . import change_snapshot, child_process, performance, storage, workflow_history
+from . import change_snapshot, child_process, mutation, performance, storage, workflow_history
 
 MAX_AGE = 3600
 
@@ -40,8 +40,12 @@ def _key(root, digest, argv, environment):
         return None
     # The user-supplied environment identity must cover external tools and packages outside the copy.
     tool = Path(executable).stat()
+    # Bind inherited probe inputs without retaining their values or including variables stripped by probe().
+    inherited = sorted((name, value) for name, value in os.environ.items()
+                       if not name.startswith("GIT_") and not mutation.SECRET_NAME.search(name)
+                       and not mutation.URL_CREDENTIALS.search(value))
     identity = [str(root), digest, argv, environment, str(Path(executable).resolve()), tool.st_mtime_ns, tool.st_size,
-                platform.system(), platform.machine(), sys.version, os.environ.get("PATH")]
+                platform.system(), platform.machine(), sys.version, inherited]
     return sha256(json.dumps(identity).encode()).hexdigest()
 
 
@@ -84,7 +88,7 @@ def _compare(root, snapshot, specs, base_ref, timeout):
 
 
 def run(root, args):
-    path = Path(args.plan).absolute()
+    path = storage.absolute_path_no_follow(args.plan)
     if path.resolve().is_relative_to(root):
         raise ValueError("Read a trusted check plan outside the project.")
     plan = json.loads(storage.read_no_follow(str(path), 256 * 1024))
@@ -96,6 +100,8 @@ def run(root, args):
     probes = [command(row) for row in plan.get("checks", [])]
     distinct = list(dict.fromkeys(item for item in probes if item != integration))
     specs = [_workload(item) for item in plan.get("workloads", [])]
+    if not isinstance(plan.get("base", "HEAD"), str):
+        raise ValueError("The workload base must name a revision.")
     snapshot = change_snapshot.read(root)
     if snapshot.gaps:
         raise ValueError("The checkout cannot be copied completely. Run integration directly.")
@@ -109,7 +115,10 @@ def run(root, args):
 
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         checks = list(pool.map(check, distinct))
-    comparisons = _compare(root, snapshot, specs, plan.get("base", "HEAD"), args.timeout)
+    try:
+        comparisons = _compare(root, snapshot, specs, plan.get("base", "HEAD"), args.timeout)
+    except (OSError, ValueError) as exc:
+        comparisons = [{"status": "error", "error": str(exc)}]
     final = child_process.execute(list(integration), root, timeout=args.timeout)
     after = change_snapshot.read(root)
     current = not after.gaps and after.digest() == digest
