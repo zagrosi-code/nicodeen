@@ -263,11 +263,13 @@ def planning_depth(planning_dir: Path, fallback: str = _policy.DEFAULT_DEPTH) ->
 # A project's session files: the authoritative one, then the legacy one.
 PROJECT_SESSION_FILES = (".zagrosi-project/session.json", ".deep-project/session.json")
 PROJECT_BRIEF_FILE = ".zagrosi-project/brief.json"  # The wording project postflight saves of the project's brief.
+QUESTIONS = ".zagrosi-project/questions"  # What the person was asked about the project, and what they answered.
 
 
-def is_project_brief(name: str) -> bool:
-    """Whether a path is some project's saved brief, which no receipt counts as source."""
-    return f"/{name}".endswith(f"/{PROJECT_BRIEF_FILE}")
+def is_project_record(name: str) -> bool:
+    """Whether a path is some project's saved brief or a question about it, which no receipt counts as source."""
+    folder, _, file = f"/{name}".rpartition("/")
+    return f"/{name}".endswith(f"/{PROJECT_BRIEF_FILE}") or folder.endswith(f"/{QUESTIONS}") and file.endswith(".json")
 
 
 def _project_session(path: Path) -> dict[str, Any]:

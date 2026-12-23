@@ -100,18 +100,18 @@ def _git(target: Path, *args: str, env: dict[str, str] | None = None, codes: tup
 
 
 def _own_files(planning_dir: Path, target: Path) -> list[str]:
-    """Pathspecs that keep this record's bookkeeping, the lock held while it runs and any project's saved brief out of
-    Git's reads and diffs.
+    """Pathspecs that keep this record's bookkeeping, the lock held while it runs and any project's saved brief and
+    questions out of Git's reads and diffs.
 
     Git never reads an ignored path but refuses one even as an exclusion, so only the others are named.
     """
-    briefs = f":(exclude,glob)**/{artifacts.PROJECT_BRIEF_FILE}"
+    records = [f":(exclude,glob)**/{name}" for name in (artifacts.PROJECT_BRIEF_FILE, f"{artifacts.QUESTIONS}/*.json")]
     if not planning_dir.is_relative_to(target):
-        return [briefs]
+        return records
     paths = [(planning_dir / name).relative_to(target).as_posix() for name in state_first.BOOKKEEPING]
     ignored = _git(target, "check-ignore", "--stdin", "-z", codes=(0, 1),
                    stdin="".join(f"{path}\0" for path in paths)).split("\0")
-    return [briefs, *(f":(exclude){path}" for path in paths if path not in ignored)]
+    return [*records, *(f":(exclude){path}" for path in paths if path not in ignored)]
 
 
 def tree(planning_dir: Path, target: Path) -> str:

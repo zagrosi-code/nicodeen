@@ -11,8 +11,8 @@ import re
 import subprocess
 from typing import Any, NamedTuple
 
-from . import (actions, brief, journeys, markdown, models, mutable_inputs, output, ownership, projects, sections,
-               state, state_first, storage, usage, verification)
+from . import (actions, brief, journeys, markdown, models, mutable_inputs, output, ownership, projects, questions,
+               sections, state, state_first, storage, usage, verification)
 from .command_args import command
 
 MODE = "project"
@@ -24,7 +24,7 @@ UNIT_READS = {"missing": "unplanned", "unplanned": "unplanned", "planning": "pla
               "unreadable": "unreadable"}
 # What a section without a valid record gives the requirements it covers.
 SECTION_READS = {"pending": "pending", "invalid": "invalid", "blocked": "blocked", "disputed": "blocked",
-                 "unrecorded": "in-progress"}
+                 questions.WAITING: "blocked", "unrecorded": "in-progress"}
 RECEIPT_FIELDS = ("source", "outcome", "command", "run_id", "completed_at")
 # The section states that lead the next action, in the order it takes them.
 EVIDENCE_ORDER = ("failing", "stale", "invalid", "blocked")
@@ -436,7 +436,22 @@ def _unit_row(project_dir: Path, split: str, unit: Unit, manifest: projects.Mani
         row["finished"] = unit.finished
     if unit.error:
         row["error"] = unit.error
+    needs = sections.dependency_graph(project_dir / split) if unit.sections else {}
+    if waits := questions.holding(project_dir, split, {name: needs.get(name, []) for name, entry in unit.sections.items()
+                                                       if entry["status"] != "recorded"}):
+        row["waits_for"] = waits
     return row
+
+
+def workable(units: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The units with work left that can go on. One that needs a person's answer first cannot, and neither can those
+    that depend on it while nothing of it is built; what an answer changes later is for the changed requirement to say."""
+    left = {unit["unit"]: unit for unit in units if unit["state"] != "done" and not unit.get("finished")}
+    stopped = {name for name, unit in left.items() if unit.get("waits_for")}
+    while more := {name for name, unit in left.items() if name not in stopped and any(
+            other in stopped and left[other]["state"] in NOT_STARTED for other in unit["depends_on"])}:
+        stopped |= more
+    return [unit for name, unit in left.items() if name not in stopped]
 
 
 def _failing(project_dir: Path, split: str, listed: str) -> str:
@@ -496,7 +511,8 @@ def _evidence_action(project_dir: Path,
         for split, unit, row in units:
             if wanted == "stale" and unit.state != "done":
                 continue
-            names = [name for name, entry in unit.sections.items() if entry["state"] == wanted]
+            names = [name for name, entry in unit.sections.items()
+                     if entry["state"] == wanted and entry["status"] != questions.WAITING]
             if not names:
                 continue
             listed = ", ".join(names)
@@ -539,7 +555,9 @@ def _unit_action(units: list[dict[str, Any]], requirements: list[dict[str, Any]]
     """The first unit not done in manifest order. Once every unit is, a requirement no section covers, then one no
     unit owns. A Direct or state-first unit counts as done once its own final suite passed, though its records do not
     prove each requirement; `unchecked` names done units' sections whose records hashed no files."""
-    waiting = next((unit for unit in units if unit["state"] != "done" and not unit.get("finished")), None)
+    waiting = next(iter(workable(units)), None)
+    if waiting is None and (asked := sorted({name for unit in units for name in unit.get("waits_for", ())})):
+        return f"ask the person: every unit left waits for the answer to {', '.join(asked)}", None
     if waiting is None:
         if uncovered := [row for row in requirements if row["state"] == "uncovered"]:
             split = uncovered[0]["unit"]
@@ -610,10 +628,9 @@ def project_ledger(project_dir: Path) -> dict[str, Any]:
         # reworked when its turn comes.
         unread = {split: row for split, unit, row in units if unit.state == "unreadable"}
         held = [_repair_action(unread[change.split]) for change in changes if change.split in unread and not change.respecified]
-        started = [split for split, unit, _ in units if unit.finished or
-                   unit.state not in NOT_STARTED | {"unreadable", "untracked"}]
-        turn = [split for split, unit, _ in units if unit.state != "done" and not unit.finished][:1]
-        turn = [split for split in turn if split not in unread]
+        started = [split for split, unit, row in units if "waits_for" not in row and (
+            unit.finished or unit.state not in NOT_STARTED | {"unreadable", "untracked"})]
+        turn = [split for row in workable(rows)[:1] if (split := row["unit"]) not in unread]
         action, argv = (_settle_action(project_dir, [change for change in changes if change.split not in unread])
                         or next(iter(held), None) or _rework_action(project_dir, started, changes) or _evidence_action(project_dir, units)
                         or _rework_action(project_dir, turn, changes)

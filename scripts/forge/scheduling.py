@@ -516,7 +516,7 @@ def implement_progress(args: argparse.Namespace) -> int:
 
         return _detached_progress.detached_implement_progress(args)
     # Only --stage started reopens an unproven section; even a new outcome waits for the user's ruling.
-    if args.stage != "started" and (error := _state.reopen_error(planning_dir, args.section)):
+    if error := _state.reopen_error(planning_dir, args.section, args.stage):
         return state_first.failure(planning_dir, "section-unproven", error)
     state_dir = planning_dir / "implementation"
     try:
@@ -567,7 +567,7 @@ def implement_progress(args: argparse.Namespace) -> int:
     def checked(state: dict[str, Any]) -> list:
         _state.validate_implementation_progress(state, path)
         # Checks that read progress run again under its lock, so no concurrent event lands between check and write.
-        if args.stage != "started" and (error := _state.reopen_error(planning_dir, args.section)):
+        if error := _state.reopen_error(planning_dir, args.section, args.stage):
             raise Refusal("section-unproven", error)
         return state.setdefault("events", [])
 

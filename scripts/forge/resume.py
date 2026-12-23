@@ -8,6 +8,7 @@ from . import actions as _actions
 from . import context as _context
 from . import mutable_inputs as _mutable_inputs
 from . import output as _output
+from . import questions as _questions
 from . import state as _state
 from . import storage as _storage
 
@@ -40,6 +41,9 @@ def resume_brief(planning_dir: Path, section: str, *, target_dir: Path | None = 
     from . import carried
 
     path = planning_dir / "implementation"
+    if waits := _questions.waiting(planning_dir, [section]):
+        return {"section": section, "stage": _questions.WAITING, "evidence_current": False, "path": str(path),
+                "next_action": f"stop: {section} waits: {waits[section]['reason']}. Never answer for them; report what waits"}
     try:
         path = _storage.progress_path(path)
         target = _mutable_inputs.target_directory(planning_dir, target_dir)
@@ -151,7 +155,7 @@ def section_entry(planning_dir: Path, section: str, *, target_dir: Path | None =
                                                     pending=bool(brief and brief.get("verification_pending")))
         if brief and "recorded_in" in brief and (proof := carried.proof(planning_dir, section, target)) is not None:
             commands.update(commands=carried.commands(planning_dir, target, section, proof, commands["commands"]), next_action=action)
-        if brief and brief.get("stage") in _state.UNPROVEN_OUTCOMES:
+        if brief and brief.get("stage") in (*_state.UNPROVEN_OUTCOMES, _questions.WAITING):
             commands = {"commands": {"postflight": commands["commands"]["postflight"]}}  # It waits for the user's ruling.
         elif commands.get("compatibility", {}).get("stage") == "amend":  # Evidence waits for a rerun to bind its step.
             from . import compatibility

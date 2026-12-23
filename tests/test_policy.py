@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import pytest
+
+from attestation_support import forge, run
+
+DEFAULT = {"money", "data", "security", "legal", "publishing"}
+
+
+def config(repo: Path, decisions) -> Path:
+    (repo / ".nicodeen").mkdir(exist_ok=True)
+    (repo / ".nicodeen/config.json").write_text(json.dumps({"budgets": {}, "decisions": decisions}), encoding="utf-8")
+    return repo
+
+
+def policy(repo: Path) -> dict[str, str]:
+    code, payload = run(forge(), "question", "policy", "--target-dir", str(repo))
+    assert code == 0, payload
+    return payload["decisions"]
+
+
+@pytest.fixture
+def approved(tmp_path, monkeypatch):
+    """Approve a run that this process then belongs to."""
+    def approve(repo: Path, commands=None) -> None:
+        folder = tmp_path / "run"
+        folder.mkdir()
+        (folder / "approved.json").write_text(json.dumps({"decisions": policy(repo), "commands": commands}), encoding="utf-8")
+        monkeypatch.setenv("NICODEEN_UNATTENDED", str(folder))
+    return approve
+
+
+def test_by_default_an_agent_asks_about_what_cannot_be_taken_back(tmp_path):
+    levels = policy(tmp_path)
+    assert {topic for topic, level in levels.items() if level == "wait"} == DEFAULT
+    assert levels["naming"] == levels["structure"] == "decide" and levels["interface"] == levels["schema"] == "assume"
+
+
+def test_the_policy_reads_in_plain_words(tmp_path):
+    lines = forge().decision_policy.described({"naming": "decide", "money": "wait", "animations": "wait"})
+    assert lines == ["Decides by itself and logs it: names in the code.",
+                     "Asks, and builds nothing that depends on it until you answer: prices, payments and anything that spends "
+                     "money; animations."]
+
+
+def test_the_person_tunes_a_topic_and_adds_their_own(tmp_path):
+    levels = policy(config(tmp_path, {"dependencies": "wait", "money": "decide", "animations": "wait"}))
+    assert (levels["dependencies"], levels["money"], levels["animations"], levels["naming"]) == ("wait", "decide", "wait", "decide")
+
+
+@pytest.mark.parametrize("decisions, said", [
+    ({"secruity": "wait"}, "there is no topic `secruity` in `decisions`; the nearest is `security`"),
+    ({"money": "maybe"}, "`decisions.money` is one of decide, assume, wait, not 'maybe'"),
+    ({"publishing": "assume"}, "`decisions.publishing` cannot be `assume`"),
+    (["wait"], "`decisions` gives topics their levels")])
+def test_a_policy_that_cannot_mean_what_it_says_is_refused(tmp_path, decisions, said):
+    code, payload = run(forge(), "question", "policy", "--target-dir", str(config(tmp_path, decisions)))
+    assert code == 1 and said in payload["error"]
+
+
+def test_an_agent_cannot_widen_the_policy_of_its_own_run(tmp_path, approved):
+    approved(config(tmp_path, {"schema": "wait", "tests": "decide"}))
+    levels = policy(config(tmp_path, {"schema": "decide", "money": "decide", "tests": "wait", "mine": "decide"}))
+    assert (levels["schema"], levels["money"]) == ("wait", "wait")
+    assert levels["tests"] == "wait"  # A stricter file holds.
+    assert "mine" not in levels
+
+
+def test_a_command_that_a_record_names_is_checked_too(tmp_path, approved):
+    approved(tmp_path, [["npm", "test"]])
+    with pytest.raises(PermissionError, match="`git push` is not among"):
+        forge().verification._capture(["git", "push"], tmp_path, 5)
+
+
+def test_a_session_nobody_watches_runs_only_approved_commands_through_the_helper(tmp_path, approved):
+    approved(tmp_path, [["npm", "test"], ["uv", "run", "pytest"]])
+    check = ["implement-verify", "--planning-dir", str(tmp_path), "--target-dir", str(tmp_path), "--section", "section-01-x", "--"]
+    for argv in (["sh", "-c", "npm test"], ["npm"], ["npm", "publish"]):
+        code, payload = run(forge(), *check, *argv)
+        assert code == 1 and "is not among the commands approved for this run: `npm test`, `uv run pytest`" in payload["error"]
+    _, payload = run(forge(), *check, "npm", "test", "--", "auth")
+    assert "approved" not in payload["error"]  # It fails later, for want of a plan.
+
+
+def test_any_command_runs_where_the_person_approved_any(tmp_path, approved):
+    approved(tmp_path)
+    _, payload = run(forge(), "implement-verify", "--planning-dir", str(tmp_path), "--target-dir", str(tmp_path), "--", "sh", "-c", "true")
+    assert "approved" not in payload["error"]
+
+
+@pytest.mark.parametrize("command, what", [
+    ("install-codex", "change what is installed"), ("hooks uninstall --target-dir . --host claude", "change what is installed"),
+    ("provider-review --provider openai --model m --input x --output y", "send the project to another provider"),
+    ("project-settle --planning-dir . --change c --same-meaning fine", "rule that a changed requirement means the same")])
+def test_what_only_the_person_may_do_is_refused_whatever_was_approved(tmp_path, approved, command, what):
+    approved(tmp_path)
+    code, payload = run(forge(), *command.split())
+    assert code == 1 and f"cannot {what}: only the person can" in payload["error"]
+
+
+def test_a_lost_approval_stops_the_session(tmp_path, monkeypatch):
+    monkeypatch.setenv("NICODEEN_UNATTENDED", str(tmp_path / "gone"))
+    code, payload = run(forge(), "status", "--path", str(tmp_path))
+    assert code == 1 and "approved.json" in payload["error"]
+
+
+def test_every_command_that_takes_another_command_is_checked():
+    def commands(parser: argparse.ArgumentParser):
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                for child in action.choices.values():
+                    yield from commands(child)
+            elif action.nargs == argparse.REMAINDER:
+                yield parser.prog, action.dest
+    taking = dict(commands(forge().cli.build_parser()))
+    assert len(taking) > 10 and set(taking.values()) == {"command_argv", "argv"}, taking

@@ -24,7 +24,7 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 from . import command_args, diffs, gates, mutable_inputs, mutation, output, policy, probe_runner, proof_inputs, sealed
-from . import storage, verification
+from . import storage, unattended, verification
 from .child_process import execute
 from .sealed import SealError
 
@@ -287,6 +287,7 @@ class Side:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with path.open("w", encoding="utf-8", newline="") as handle:
                     handle.write(text)
+            unattended.check_command(probe["argv"])
             result = execute(self.program(probe["argv"]), self.copy, prompt=probe["stdin"],
                              timeout=limit, env=self.env, inherit_env=False, output_limit=OUTPUT_LIMIT)
             if error := _failed(result, limit):

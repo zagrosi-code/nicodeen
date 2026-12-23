@@ -23,7 +23,7 @@ ALLOWANCE_HELP = "Optional total seconds for this plan's checks; persists across
 
 
 def invoke_command(args: argparse.Namespace) -> int:
-    from . import state, team_state, team_workflow
+    from . import state, team_state, team_workflow, unattended
 
     module, handler = args.handler
     # Handoff answers in its closed canonical envelope, so its handler applies this rule itself.
@@ -35,6 +35,7 @@ def invoke_command(args: argparse.Namespace) -> int:
         except _models.DetachedImplementationError as exc:
             return _output.print_json(_models.detached_error_payload(exc, mode="detached-frozen"), 1)
     try:
+        unattended.check(args)
         team_workflow.command_guard(args)
         code = getattr(import_module(f".{module}", __package__), handler)(args)
     except team_state.TeamError as exc:
@@ -958,8 +959,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_section_groups(sub, invoke_command)
     add_hook_commands(sub, invoke_command)
     add_rule_commands(sub, invoke_command)
-    from . import features, handover, mutation_gaps, outcomes, prevention, properties, pull_requests, undo
-    for module in (features, handover, mutation_gaps, outcomes, prevention, properties, pull_requests, undo):
+    from . import features, handover, mutation_gaps, outcomes, prevention, properties, pull_requests, questions, undo
+    for module in (features, handover, mutation_gaps, outcomes, prevention, properties, pull_requests, questions, undo):
         module.add_commands(sub, invoke_command)
     return parser
 

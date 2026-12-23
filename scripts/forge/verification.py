@@ -491,7 +491,9 @@ def _capture(command: list[str], target: Path, timeout: float, env: dict[str, st
 
     A run whose own summary says that it ran no test has failed whatever its exit code, and `error` says so."""
     from .child_process import execute
+    from .unattended import check_command
 
+    check_command(command)  # It may come from a record or a plan, which a session can write.
     started = datetime.now(timezone.utc)
     result = execute(command, target, timeout=timeout, env=env, output_limit=run_counts.LIMIT, inherit_env=inherit)
     outcome = "timed_out" if result["timed_out"] else "passed" if result["returncode"] == 0 else "failed"

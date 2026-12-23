@@ -553,6 +553,11 @@ COMMAND_CATALOG = [
         "aliases": [], "examples": ["handover show --target-dir . --pretty"],
     },
     {
+        "name": "question", "phase": "utility",
+        "summary": "Ask without stopping",
+        "aliases": [], "examples": ["question list --path planning --pretty", "question answer return-shipping a --path planning"],
+    },
+    {
         "name": "route-model", "phase": "utility",
         "summary": "Choose a model",
         "aliases": [], "examples": ["route-model --role section-review --risk high"],

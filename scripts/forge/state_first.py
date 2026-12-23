@@ -209,7 +209,7 @@ def observe_tree(planning_dir: Path, target: Path, skip: tuple[Path, ...] = ()) 
     paths = mutable_inputs.source_paths(target)
     own = [*(planning_dir / name for name in BOOKKEEPING), *skip]
     observed = [name for path in paths if not any(path == item or path.is_relative_to(item) for item in own)
-                and not artifacts.is_project_brief(name := path.relative_to(target).as_posix())]
+                and not artifacts.is_project_record(name := path.relative_to(target).as_posix())]
     return {name: mutable_inputs.digest(identity)
             for name, identity in mutable_inputs.source_identities(target, paths, observed).items()}
 
