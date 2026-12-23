@@ -36,8 +36,10 @@ python3 "$helper" security-scan --pretty
 python3 "$helper" pr ready --pretty
 # What would an undo change?
 python3 "$helper" undo show --pretty
-# Can I run mutation checks on this file?
-python3 "$helper" mutation-plan --file src/labels.py --pretty
+# Where do I look first?
+python3 "$helper" where invoice reminder --pretty
+# Do agents find the right code here?
+python3 "$helper" agent-ready --pretty
 # Which reviewers can I use?
 python3 "$helper" provider-status --pretty
 # Who else is editing files here?
@@ -48,8 +50,7 @@ python3 "$helper" auto-update status --pretty
 
 The guides on [plans](/resume), [reviews](/review), [leftovers](/cleanup),
 [test gaps](/write-tests), [docs](/agents-md), [security](/security-check),
-[pull requests](/pull-request), [undo](/undo), [mutation checks](/verification),
-[reviewers](/models), [teams](/team) and [updates](/update) explain the results.
+[pull requests](/pull-request), [undo](/undo), [searches](/agent-ready), [reviewers](/models), [teams](/team) and [updates](/update) explain the results.
 
 ## List the commands
 
@@ -59,8 +60,8 @@ python3 "$helper" commands --pretty
 python3 "$helper" commands --phase quality --verbose --pretty
 ```
 
-`commands` lists the main ones. `--verbose` adds examples to run after the line it prints at the
-top, which names your installed copy. The phases are
+`commands` lists the main ones. `--verbose` adds examples to run after the line at the
+top, which names your copy. The phases are
 `project`, `plan`, `implement`, `debug`, `quality`, `release` and `utility`.
 `python3 "$helper" --help` names every command, and `--help` after a name shows its options.
 

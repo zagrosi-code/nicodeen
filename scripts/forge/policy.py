@@ -137,7 +137,7 @@ SKILLS = {"entry": "nicodeen", "project": "project", "plan": "plan", "implement"
           "cleanup": "cleanup", "usertest": "user-testing", "debug": "debug", "help": "help", "review": "review",
           "design": "design", "undo": "undo", "guardrails": "guardrails",
           "pull_request": "pull-request", "explain": "explain-code", "agents_md": "agents-md", "security": "security-check",
-          "tests": "write-tests"}
+          "tests": "write-tests", "agent_ready": "agent-ready"}
 
 
 def skill_ref(role: str) -> str:
@@ -531,6 +531,16 @@ COMMAND_CATALOG = [
         "name": "doc-check", "phase": "utility",
         "summary": "Check docs against code",
         "aliases": [], "examples": ["doc-check AGENTS.md --target-dir . --pretty"],
+    },
+    {
+        "name": "agent-ready", "phase": "utility",
+        "summary": "Test how agents find code",
+        "aliases": [], "examples": ["agent-ready --target-dir . --pretty"],
+    },
+    {
+        "name": "where", "phase": "utility",
+        "summary": "Find what to open first",
+        "aliases": [], "examples": ["where --target-dir . --pretty invoice reminder"],
     },
     {
         "name": "security-scan", "phase": "utility",

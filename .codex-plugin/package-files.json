@@ -325,6 +325,8 @@
   "scripts/forge/wrong_versions.py",
   "scripts/run_workflow.py",
   "scripts/zagrosi_skills.py",
+  "skills/agent-ready/SKILL.md",
+  "skills/agent-ready/agents/openai.yaml",
   "skills/agents-md/SKILL.md",
   "skills/agents-md/agents/openai.yaml",
   "skills/cleanup/SKILL.md",

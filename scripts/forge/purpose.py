@@ -19,7 +19,7 @@ LINKED = re.compile(r"\{@\w+ (?:[^\s}]*[ \t]+)?@?([^}]*)\}")
 MARKUP = re.compile(r"</?\w[^>]*>|^[ \t]*@(?:file(?:overview)?|module|packageDocumentation|description|brief)\b[ \t]*|[*_`]{2,}|^[ \t]*[@:]\w[^\n]*$", re.MULTILINE)
 # Whose the file is, not what it is for.
 LEGAL = re.compile(_leftovers.LEGAL.pattern + r"|\bdistributed under\b|\bsee (?:the )?licen[cs]e\b|^\s*(?:created|written|maintained) by\b", re.IGNORECASE)
-CODE = re.compile(r"[;{]\s*$|^\s*(?:import|export|const|let|var|interface|return|using|require)\s")  # Code that somebody switched off.
+CODE = re.compile(r"[;{]\s*$|^\s*(?:import|export|const|let|var|interface|return|using|require)\s|^\s*MARK:")  # Code that somebody switched off, and headings.
 SETTING = re.compile(r"\s*#\s*pragma (?:warning|clang|GCC)\b")  # A comment above such a line gives the reason for it.
 ENDS = re.compile(r"(?<=[\w)`'\"\]][.!?])(?:\s+(?=[A-Z`\"'(])|[ \t]*\n)|\n\s*\n|\n\s*(?=[-*@:=]|\w+:$)")
 

@@ -60,7 +60,8 @@ lines starting `Decision:`, `User impact:`, `Exclusions:` and `Retirements:`, us
 exists, start with [`features lookup`](../../docs/features.md) and treat matches as leads.
 
 1. Inspect relevant callers/tests and current external contracts, following
-   [research guidance](references/research.md). Before editing a shared export, run
+   [research guidance](references/research.md). In code you don't know,
+   `where --target-dir "{target_dir}" WORDS` names the places to open first. Before editing a shared export, run
    `impact --target-dir "{target_dir}" --file PATH --symbol NAME` and add affected consumers and tests to
    compatibility checks. Run `mutation-plan --target-dir "{target_dir}" --file PATH` for planned implementation
    files, repeating `--file`, and get approval before any download. For dependencies the change uses, establish

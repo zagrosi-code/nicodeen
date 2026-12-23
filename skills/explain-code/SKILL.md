@@ -41,7 +41,8 @@ pre-approvals match. Under `run_workflow.py`, use its supplied Python.
    ```
 
    For a pull request, add `--pr NUMBER --remote origin`. For a project, run `codebase-evidence --target-dir
-   "{target_dir}"`, then read the README, the entry points and the configuration.
+   "{target_dir}"`, then read the README, the entry points and the configuration. For a question,
+   `where --target-dir "{target_dir}" WORDS` names the places to open first, with their tests.
 3. **Follow one real path from end to end:** what starts it, each step, and what it leaves behind, such as a saved row,
    a reply or a message. Read the code at each step; a function's name is no proof of what it does. Where it is cheap
    and safe, run it and look.

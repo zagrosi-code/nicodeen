@@ -34,6 +34,7 @@ pull requests ready. It works in Claude Code, Codex and
 | check this app is safe to launch | Every way in, tried as a stranger | [`security-check`](https://zagrosi-code-nicodeen.docs7.io/security-check) |
 | design our landing page | A page that tells your story, checked in a browser | [`design`](https://zagrosi-code-nicodeen.docs7.io/design) |
 | clean up after the last change | Less code, same behavior | [`cleanup`](https://zagrosi-code-nicodeen.docs7.io/cleanup) |
+| make this codebase easy for agents | Past changes replayed as searches; what hid them, fixed | [`agent-ready`](https://zagrosi-code-nicodeen.docs7.io/agent-ready) |
 | get this branch ready for review | An honest description, conflicts settled, comments answered | [`pull-request`](https://zagrosi-code-nicodeen.docs7.io/pull-request) |
 | explain this change | Plain words, with the lines that prove them | [`explain-code`](https://zagrosi-code-nicodeen.docs7.io/explain-code) |
 | check CLAUDE.md matches the code | False commands, paths and rules, corrected | [`agents-md`](https://zagrosi-code-nicodeen.docs7.io/agents-md) |
@@ -50,7 +51,7 @@ Tell your agent:
 Read https://zagrosi-code-nicodeen.docs7.io/agents.md and install nicodeen for me.
 ```
 
-Or run the commands, then start a fresh session. Needs Python 3.11+.
+Or run these, then start a fresh session. Needs Python 3.11+.
 
 ```bash
 # Claude Code 2.1.292 or newer
@@ -77,7 +78,7 @@ can run daily. [Coming from Forge?](docs/upgrading.md)
 ## What it catches
 
 In a [first task](examples/first-task/README.md), a one-line fix passed
-the 4 starter tests and 21 sealed ones, written before the build and hidden from the builder. The
+the 4 starter tests and 21 sealed ones, written first and hidden from the builder. The
 fresh review still broke it, with an object that only pretends to be text. After the fix:
 
 > **Proof map:** 100% proven · 2 proven · 0 weak · 0 unproven of 2 changed code lines · 0 surviving mutants. Coverage: captured.
@@ -106,8 +107,8 @@ for one-line fixes.
 ## For agents
 
 Read [agents.md](https://zagrosi-code-nicodeen.docs7.io/agents.md): install steps, which skill fits,
-what needs your user's yes. Add `.md` to any guide's address for plain text;
-[llms.txt](https://zagrosi-code-nicodeen.docs7.io/llms.txt) lists them.
+what needs your user's yes. [llms.txt](https://zagrosi-code-nicodeen.docs7.io/llms.txt) lists
+the guides as plain text.
 
 ## Privacy and data
 
@@ -120,8 +121,7 @@ Python script on your machine. [Every file and network call](https://zagrosi-cod
 - **Reviews (opt-in):** `provider-review` sends up to 256 KiB to the CLI or model server you
   choose. Custom `--adapter` programs run with your permissions. Keep credentials out of
   packets.
-- **Design:** checks open your page in a hidden browser with an empty profile;
-  `design type` loads Google Fonts; `design pictures` uses your Codex CLI.
+- **Design:** `design type` loads Google Fonts; `design pictures` uses your Codex CLI.
 - **Permissions:** skills pre-approve only `status`, `next-section` and `team status`,
   which never push, run checks or call models; other commands keep your host's prompt.
 

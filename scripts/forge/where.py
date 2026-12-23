@@ -25,6 +25,7 @@ NAMED = 3  # Definitions, tests and other files named with a place.
 STRETCH = 120  # Lines without a definition after which another stretch of code begins.
 CLOSELY = 100  # Files whose definitions are read to rank them; the others are too far down to reach the top.
 ALIKE = .3  # How much of the words an older change has to share to be a reason.
+SUBJECT = 100  # Characters of its subject that are shown.
 
 
 def looked_for(words: str) -> dict[str, str]:
@@ -73,7 +74,7 @@ def _also(sources: _code_search.Sources, words: Mapping[str, str]) -> list[str]:
     """Other files that are named so, such as documents and settings."""
     found = []
     for path in sources.names - sources.hidden:
-        if not _code_search.is_code(path) and not _markdown.is_test_path(path):
+        if not (_code_search.is_code(path) or _markdown.is_test_path(path) or _code_search.TRIES.search(path)):
             named = _code_search.named(PurePosixPath(path).name)
             if held := sum(word in named for word in words):
                 found.append((-held, path.count("/"), path))
@@ -112,7 +113,7 @@ def answer(root: Path, text: str, most: int) -> dict[str, Any]:
         role = _purpose.purpose(place.path, text)
         why = [f"defines {_markdown.some(named, NAMED)}"] if named and role else []
         share, age = asked.get(place.path, (0., 0))
-        why += [f"changed for: {past.commits[-age].subject}"] if share >= ALIKE else []
+        why += [f"changed for: {_markdown.brief(past.commits[-age].subject, SUBJECT)}"] if share >= ALIKE else []
         why += [f"says {', '.join(dict.fromkeys(words[word] for word in words if word in place.said))}"] if place.said and len(why) < 2 else []
         if not role and (defines := _defines(text, named)):
             role = f"It defines {_markdown.some(defines, NAMED + 1)}."

@@ -170,4 +170,4 @@ def text(report: dict[str, Any]) -> list[str]:
     silent = "".join(f", {_output.plural(count, f'{kind} file')} that say nothing about themselves" for kind, count in sorted(held["silent"].items()) if count)
     floods = f", {_output.plural(held['floods'], 'place')} with generated files" if held["floods"] else ""
     lines.append(f"Held: {_output.plural(held['sizes'], 'file')} of more than {ONE_READ:,} bytes{silent}{floods}.")
-    return lines + [report["note"]] * bool(report.get("note"))
+    return lines + ([note] if (note := report.get("note")) else [])

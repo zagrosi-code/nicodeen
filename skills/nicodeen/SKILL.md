@@ -46,16 +46,17 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 | Unfinished or unadmitted plan | [Plan](../plan/SKILL.md); finish its existing contract |
 | Admitted plan or interrupted implementation | [Implement](../implement/SKILL.md); resume persisted progress |
 | Small change the user routes to Direct, or a Direct `status.json` | [Direct](../implement/references/direct.md); convert in place if it outgrows Direct |
-| Design, redesign or critique a page, screen or design system | [Design](../design/SKILL.md); several screens go through Plan |
-| Simplify code or remove an agent's leftovers, with no new feature, bug fix or intended behavior change | [Cleanup](../cleanup/SKILL.md) |
+| Design or critique a page, screen or design system | [Design](../design/SKILL.md); several screens go through Plan |
+| Simplify code or remove an agent's leftovers, with no intended behavior change | [Cleanup](../cleanup/SKILL.md) |
+| Make a codebase easy for agents | [Agent-ready](../agent-ready/SKILL.md) |
 | Write tests, or find what they miss | [Write tests](../write-tests/SKILL.md) |
 | Test a running project as its users would | [User test](../user-testing/SKILL.md) |
 | Take back an agent's changes, or find lost files | [Undo](../undo/SKILL.md) |
-| Leave or read a note for the next session | [Handover](references/handover.md) |
+| Leave or read a session note | [Handover](references/handover.md) |
 | Block risky commands, hold an agent until tests pass, keep plans through compaction | [Guardrails](../guardrails/SKILL.md) |
 | Ready or split a PR, settle conflicts, answer reviews, fix CI | [Pull request](../pull-request/SKILL.md) |
 | Check an app's security before launch | [Security check](../security-check/SKILL.md) |
-| Explain code or a change | [Explain code](../explain-code/SKILL.md) |
+| Explain code or changes | [Explain code](../explain-code/SKILL.md) |
 | Fix `AGENTS.md`, `CLAUDE.md` or docs, or keep a rule | [Agent instructions](../agents-md/SKILL.md) |
 
 Load a phase by invoking its skill (`nicodeen:plan`) where the host supports it; otherwise follow its

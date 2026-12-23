@@ -1,7 +1,7 @@
 # Run nicodeen in a coding CLI
 
 Codex and Claude Code use the [plugin](../README.md#install), and Gemini CLI an [extension](#gemini-cli). Every other
-host loads the same seventeen skills from a complete checkout and can start through a launcher. For editors, Cursor and
+host loads the same eighteen skills from a complete checkout and can start through a launcher. For editors, Cursor and
 Windows, see [where it works](https://zagrosi-code-nicodeen.docs7.io/where-it-works).
 
 Sign in to the host and pick a model it offers. Then set `plugin_root` to nicodeen's absolute path, `TARGET` to
@@ -31,7 +31,7 @@ gemini extensions install https://github.com/zagrosi-code/nicodeen
 gemini --include-directories ~/.gemini/extensions/nicodeen
 ```
 
-Then say “Use nicodeen to find and fix the failing tests.” `gemini skills list` shows the seventeen skills, and
+Then say “Use nicodeen to find and fix the failing tests.” `gemini skills list` shows the eighteen skills, and
 `gemini extensions update nicodeen` brings the next release. Gemini notes on its debug console that it can't read
 the four files in `agents/`: they are for Claude Code. The launcher does the same for one task and a model you name:
 

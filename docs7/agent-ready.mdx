@@ -1,0 +1,107 @@
+---
+title: Make your codebase easy for Claude Code and Codex to work in
+sidebarTitle: Agent-ready code
+description: Measure whether coding agents find the right files in your project by replaying its past changes as searches, fix what hides them, and let a check in CI keep it that way.
+---
+
+A coding agent looks for the code behind your request by searching for its words and opening what comes
+up. In one project the right file comes first. In another it sits behind generated pages, or far down a
+file that no tool shows whole. nicodeen finds out which one yours is, and fixes what pays.
+
+```text
+Use nicodeen to make this codebase easy for agents to work in.
+```
+
+To look before anything changes, add “Measure it and change nothing.”
+
+## Measure it on your own history
+
+nicodeen takes your last 300 commits that changed existing code. For each, it searches today's files for
+the words of the commit's subject and opens the results in order until the changed lines come up. This is
+Alamofire, a Swift library that keeps its generated documentation in Git:
+
+```text
+For 53 of the last 271 changes that can be replayed, searching for the words of the request brings up the right lines within 100 KB of reading, about 40,000 tokens; for 124 the right file is among the first ten.
+With nicodeen's where command it is 182; with the fixes below plain search gets to 175.
+
+What held the searches up, by the reading a fix saves
+  54.7%  docs/ (346 files, 17.7 MB): a tool wrote them, or they come from elsewhere, except …  Helps 189 changes, finds 122 more.
+```
+
+Each fix in the list was replayed too, so you see what it would have saved before you make it. Then come the
+searches that failed, each with its reason. No model takes part, none of your code runs, and a second run says
+the same.
+
+Read the number for what it is:
+
+- **Compare a project with itself.** Libraries tend to come out between 65 and 85%, large applications between
+  20 and 50%.
+- **Commits are kinder than people.** Their subjects use the code's own words more often than a request does.
+  Words that a change itself brought in don't count. With issues on GitHub, say “use the issue titles too”.
+- **It counts reading, not solved tasks.** Changes whose code is gone, and those too vague to search for, are
+  left out, and the report says how many.
+
+## Fix what held searches up
+
+| It finds | It does |
+| --- | --- |
+| Generated or copied files that searches come up with | Takes them out of Git or out of searches, after asking you |
+| A file too big for one read that a split would make easier to search | Groups the functions that use each other, and [moves them](/cleanup) while checks prove that nothing else changed |
+| Files changed often without a test it can find | Lists them, and [writes the tests](/write-tests) if you like |
+| Lines in `AGENTS.md` or `CLAUDE.md` that lead nowhere, or too many of them | [Repairs or shortens them](/agents-md) |
+
+After each fix it measures the same changes again. Vague file names and import cycles are not on the list: in
+replays on fourteen open-source projects they held up no search.
+
+To see how one file would split:
+
+```text
+Use nicodeen to show me how app.py would split. Change nothing.
+```
+
+## Look a place up
+
+Your agent has a second command, `where`. It takes a few words and names the places to open first, with
+the tests that cover them:
+
+```text
+Source/Features/RetryPolicy.swift:29  A retry policy that retries requests using an exponential backoff for allowed HTTP methods …
+    defines RetryPolicy, retryPolicy, ConnectionLostRetryPolicy and 3 more; changed for: Add @Sendable to RetryPolicy.retry's completion (#3994)
+    tests: Tests/RetryPolicyTests.swift (swift test --filter RetryPolicyTests)
+```
+
+It goes by names, definitions, first lines and what earlier changes with such words touched. Nothing is
+loaded until an agent asks, so other sessions pay nothing for it.
+
+## Run it yourself
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" agent-ready --pretty
+python3 "$helper" agent-ready --split src/app.py --pretty
+python3 "$helper" where retry policy --pretty
+```
+
+`--issues` asks GitHub for the titles of the issues your changes closed. Everything else stays on your
+computer.
+
+## Keep it so
+
+```text
+Use nicodeen to fail our CI when code gets harder for agents to find.
+```
+
+`agent-ready --keep` writes today's limits to `.nicodeen/agent-ready.json`. Commit that file. A later
+`--keep` only lowers them, and `agent-ready --check` fails when:
+
+- a big file grows by more than 5%, or a new one passes 40,000 bytes, about what Claude Code, Codex and Gemini
+  CLI show in one read;
+- new generated files turn up in searches;
+- a new file doesn't say what it is for, in a language where nearly all your others do;
+- searches find clearly fewer of the kept changes.
+
+In GitHub Actions, add it to the [checks that need no model](/ci#fail-a-build-without-a-model). It reads the
+history, so give the checkout `fetch-depth: 0`.
+
+Your agent hears of it sooner as a [finish check](/finish-check), which runs before it can say “done”. If a file
+has to grow, raise its number yourself.

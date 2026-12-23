@@ -21,6 +21,7 @@ from . import split_plan as _split_plan
 from . import test_finder as _test_finder
 from .past_changes import Change
 from .replay import ONE_READ, REACH, Replay, Score, opened, replay
+from .where import SUBJECT
 
 SHOWN = 8  # Rows of one kind.
 LOOKED_UP = 20  # The files changed most often whose tests are looked for.
@@ -152,7 +153,8 @@ def _split_text(report: dict[str, Any]) -> list[str]:
         uses = f", uses mostly {' and '.join(f'group {other}' for other in part['uses'][:2])}" if part["uses"] else ""
         lines += ["", f"Group {number}: {', '.join(part['about'])} ({size(part['bytes'])}{uses})", f"  {_markdown.some(part['names'], 12)}",
                   f"  lines {_markdown.some([f'{first}-{last}' if last > first else str(first) for first, last in part['lines']], 12)}"]
-    return lines + (["", f"Most of the file uses {_markdown.some(report['shared'], 12)}: keep these where all can use them."] if report["shared"] else [])
+    them = "them" if len(report["shared"]) > 1 else "it"
+    return lines + (["", f"Most of the file uses {_markdown.some(report['shared'], 12)}: keep {them} where all groups can use {them}."] if report["shared"] else [])
 
 
 def _text(report: dict[str, Any]) -> list[str]:
@@ -183,7 +185,7 @@ def _text(report: dict[str, Any]) -> list[str]:
     lines += [f"  Too big for one read as well, but splitting them would not have helped: {fine}"] if fine else []
     if measured["failed"]:
         lines += ["", f"Found late or not at all ({len(measured['failed']) + measured['more_failed']}, the newest {len(measured['failed'])})" if measured["more_failed"] else "Found late or not at all",
-                  *(f"  {item['commit'][:9]} {item['asked']}: {item['why']}" for item in measured["failed"])]
+                  *(f"  {item['commit'][:9]} {_markdown.brief(item['asked'], SUBJECT)}: {item['why']}" for item in measured["failed"])]
     lines += ["", *_notes(report)]
     if measured["left_out"]:
         lines.append("Changes left out, by reason: " + "; ".join(f"{why} ({count})" for why, count in sorted(measured["left_out"].items(), key=lambda item: -item[1])) + ".")
