@@ -154,10 +154,12 @@ def load(raw: str) -> Plan:
     return Plan(missing, path, served, [storage.existing_path(folder / name) for name in facts], states, accept)
 
 
-# Stands in front of every way a page has of writing to a server past the browser's own guard, before its scripts can keep one of them for themselves: sockets, workers,
-# forms sent by a script. All of them work until `on`; from then on `hit` hears what they were asked, and nothing leaves.
+# Stands in front of what a page can do past the browser's own guard, before its scripts can keep one of these for themselves: speak over a socket, also through a worker,
+# open a window, go away, ask or play something. All of them work until `on`; from then on `hit` hears what they were asked, and nothing happens.
 GUARD = """on => {
-  const key = Symbol.for("nicodeen.held"), held = {on, hit() {}}, away = new WeakSet(), ends = new WeakMap();
+  const key = Symbol.for("nicodeen.held");
+  if (globalThis[key]) return void (globalThis[key].on = on);
+  const held = {on, hit() {}}, away = new WeakSet(), ends = new WeakMap();
   try { if (parent !== globalThis && parent[key]?.on) Object.assign(held, parent[key]); } catch {}  // A frame that a press has made.
   globalThis[key] = held;
   const stop = (names, says, meant = () => true) => { for (const [kind, name] of names) { const on = globalThis[kind]?.prototype, real = on?.[name];
@@ -165,10 +167,14 @@ GUARD = """on => {
       if (held.on && meant(this)) { held.hit(); return says?.(); }
       for (const port of [given[1]?.transfer ?? given[1]].flat()) if (ends.has(port)) away.add(ends.get(port));  // Whoever gets one end of a channel may write what the other end says.
       return real.apply(this, given); }; } };
-  stop([["WebSocket", "send"], ["RTCDataChannel", "send"], ["HTMLFormElement", "submit"], ["Worker", "postMessage"], ["ServiceWorker", "postMessage"], ["BroadcastChannel", "postMessage"]]);
+  stop([["WebSocket", "send"], ["RTCDataChannel", "send"], ["HTMLFormElement", "submit"], ["Worker", "postMessage"], ["ServiceWorker", "postMessage"], ["BroadcastChannel", "postMessage"],
+    ["History", "back"], ["History", "forward"], ["History", "go"], ["AudioScheduledSourceNode", "start"]]);
+  stop([["Navigator", "sendBeacon"]], () => true);
+  stop([["Navigator", "share"], ["Clipboard", "write"], ["Clipboard", "writeText"]], () => Promise.resolve());
   stop([["ServiceWorkerContainer", "register"], ["SyncManager", "register"], ["PeriodicSyncManager", "register"], ["PushManager", "subscribe"], ["BackgroundFetchManager", "fetch"],
     ["WebTransport", "createUnidirectionalStream"], ["WebTransport", "createBidirectionalStream"]], () => new Promise(() => {}));
   stop([["MessagePort", "postMessage"]], undefined, port => away.has(port));  // Pages also send themselves messages, to do things in turns.
+  for (const name of ["open", "close", "print", "alert", "confirm", "prompt"]) { const real = globalThis[name]; globalThis[name] = (...given) => held.on ? (held.hit(), null) : real(...given); }
   const made = (kind, then) => { if (globalThis[kind]) globalThis[kind] = new Proxy(globalThis[kind], {construct: (real, given, as) => then(() => Reflect.construct(real, given, as))}); };
   made("MessageChannel", make => { const channel = make(), {port1, port2} = channel; ends.set(port1, port2).set(port2, port1); return channel; });
   for (const kind of ["Worker", "SharedWorker"]) made(kind, make => {
@@ -181,12 +187,13 @@ def ready(page: _browser.Page, how: dict[str, Any]) -> None:
     """What a state needs before its page opens."""
     if how.get("guarded"):
         page.before(GUARD, False)
+        page.browser.answer({"*": None})  # It has to listen before the page opens.
     page.media(dark=bool(how.get("dark")), still=bool(how.get("still")))
     if "at" in how or how.get("storage"):
         now = datetime.fromisoformat(how["at"]).timestamp() * 1000 if "at" in how else None
         page.before(BEFORE, now, how.get("storage", {}))
     if how.get("network"):
-        page.answer(how["network"])
+        page.browser.answer(how["network"], page.session)
 
 
 def _find(page: _browser.Page, target: Any, *, press: bool = False, stay: bool = False) -> dict[str, Any]:

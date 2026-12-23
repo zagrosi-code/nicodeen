@@ -225,9 +225,9 @@ class Browser:
         self._profile = tempfile.TemporaryDirectory(prefix="nicodeen-browser-", ignore_cleanup_errors=True, dir=_profile_home(self.path))
         self._next = 0
         self.events: list[dict[str, Any]] = []
-        self._answers: dict[str, dict[str, Any]] = {}
-        self._refused: dict[str, dict[str, int]] = {}  # Mock errors actually served, by page and address.
-        self._since: dict[str, float] = {}  # When the first of them was, by page.
+        self._answers: dict[str | None, dict[str, Any]] = {}  # By page, or for whoever asks.
+        self._refused: dict[str | None, dict[str, int]] = {}  # Mock errors actually served, by page and address.
+        self._since: dict[str | None, float] = {}  # When the first of them was, by page.
         self._held: set[str] = set()  # Requests a state leaves without an answer.
         self._socket: _Socket | None = None
         flags = [*FLAGS, f"--user-data-dir={self._profile.name}"]
@@ -281,10 +281,16 @@ class Browser:
         if message.get("method") == "Page.javascriptDialogOpening":  # A page's dialog blocks every later call.
             self._send("Page.handleJavaScriptDialog", {"accept": False}, message.get("sessionId"))
         elif message.get("method") == "Fetch.requestPaused" and message.get("sessionId") in self._answers:
-            self._reply(message["params"], message["sessionId"])
+            self._reply(message["params"], message.get("sessionId"))
         return message
 
-    def _reply(self, request: dict[str, Any], session: str) -> None:
+    def answer(self, answers: dict[str, Any], session: str | None = None) -> None:
+        """Answer requests whose address matches a pattern, such as `*/api/orders*`, in place of the server: with an error status, with some JSON, `never`, or, for `read`, only those that would change something.
+        Without a session it is for whoever asks in a page that opens afterwards: its frames, its workers, a window it opens, and what it sends while it closes."""
+        self._answers[session] = answers
+        self.call("Fetch.enable", {"patterns": [{"urlPattern": pattern} for pattern in answers]}, session)
+
+    def _reply(self, request: dict[str, Any], session: str | None) -> None:
         """Answer a request the way the page's situation says: an error, some JSON, or nothing at all."""
         answer = next((answer for pattern, answer in self._answers[session].items() if _meant(request["request"]["url"], pattern)), None)
         asks = {name.lower(): value for name, value in request["request"].get("headers", {}).items()}
@@ -396,32 +402,29 @@ class Page:
 
     def close(self) -> None:
         self.browser.call("Target.disposeBrowserContext", {"browserContextId": self._context})
-        for session in (self.session, *self._others):
+        gone = {self.session, *self._others}
+        if None in self.browser._answers:
+            self.browser.listen(0.2)  # A page may still send something as it goes.
+            self.browser.call("Fetch.disable")
+            gone.add(None)
+        for session in gone:
             for kept in (self.browser._answers, self.browser._refused, self.browser._since):
                 kept.pop(session, None)
-        self.browser.events = [event for event in self.browser.events if event.get("sessionId") not in (self.session, *self._others)]
+        self.browser.events = [event for event in self.browser.events if event.get("sessionId") not in gone]
 
-    def answer(self, answers: dict[str, Any], session: str | None = None) -> None:
-        """Answer requests whose address matches a pattern, such as `*/api/orders*`, in place of the server: with an error status, with some JSON, `never`, or, for `read`, only those that would change something."""
-        self.browser._answers[session or self.session] = answers
-        self.browser.call("Fetch.enable", {"patterns": [{"urlPattern": pattern} for pattern in answers]}, session or self.session)
-
-    def contain(self, answers: dict[str, Any], function: str, *args: Any) -> None:
-        """Answer like that from here on whichever frame asks, also one of another site, which the browser keeps apart, and call a JavaScript function in each of them but the page itself.
-        A service worker would ask in its own name, so it is left out. A frame of another site that comes later never starts."""
+    def everywhere(self, function: str, *args: Any) -> None:
+        """Call a JavaScript function in the page and each of its frames, also those of another site, which the browser keeps apart."""
         source = _calls(function, args)
 
         def inside(session: str) -> None:
-            for method, params in (("Network.enable", {}), ("Network.setBypassServiceWorker", {"bypass": True}), ("Runtime.enable", {}),
-                                   ("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True, "filter": [{"type": "iframe"}]})):
-                self.browser.call(method, params, session)
-            self.answer(answers, session)
-            told = [(event["method"], event["params"]) for event in self.browser.events if event.get("sessionId") == session]
-            for context in [params["context"] for method, params in told if method == "Runtime.executionContextCreated"]:
-                if context["auxData"].get("isDefault") and context["auxData"].get("frameId") != self.target:
+            self.browser.call("Runtime.enable", session=session)
+            self.browser.call("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True, "filter": [{"type": "iframe"}]}, session)
+            told = [event for event in self.browser.events if event.get("sessionId") == session]
+            for context in [event["params"]["context"] for event in told if event["method"] == "Runtime.executionContextCreated"]:
+                if context["auxData"].get("isDefault"):
                     with suppress(BrowserError):  # The frame may be gone by now.
                         self.browser.call("Runtime.evaluate", {"expression": source, "contextId": context["id"]}, session)
-            for frame in [params["sessionId"] for method, params in told if method == "Target.attachedToTarget" and not params["waitingForDebugger"]]:
+            for frame in [event["params"]["sessionId"] for event in told if event["method"] == "Target.attachedToTarget"]:
                 self._others.append(frame)
                 with suppress(BrowserError):
                     inside(frame)
