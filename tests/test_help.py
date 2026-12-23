@@ -94,11 +94,12 @@ def test_damaged_plan_does_not_hide_help_or_leak_untrusted_content(tmp_path):
     ("Can I rehearse a merge?", "delivery"), ("Which model is selected?", "routing"),
     ("How do I count database queries?", "performance"), ("Tell me about PR reviews", "review"),
     ("How do I investigate a failing test?", "debug"), ("What can nicodeen do?", "browse"),
+    ("Can you redesign our landing page?", "design"), ("Design a site for my bakery", "design"), ("Design our homepage", "design"), ("How do I run design check?", "design"), ("How do I design a database schema?", "plan"), ("Plan this brief", "plan"),
 ])
 def test_capability_topics_are_discoverable(question, topic, tmp_path):
     result = run_cmd("help", "--target-dir", str(tmp_path), "--question", question)
     assert result["topic"] == topic and result["prompt"] and result["follow_up"]
-    assert {"help", "review", "usertest", "debug", "nicodeen"} <= set(result["skills"])
+    assert {"help", "review", "usertest", "debug", "nicodeen", "design"} <= set(result["skills"])
 
 
 def test_state_first_discovery_and_pretty_next_step(tmp_path):

@@ -124,7 +124,7 @@ def test_every_test_module_runs_once_on_each_platform():
     selected = {(row["os"], row["python"]): Counter() for row in rows}
     assert Counter((row["os"], row["python"]) for row in rows) == {
         ("ubuntu-latest", "3.11"): 2, ("ubuntu-latest", "3.12"): 2, ("ubuntu-latest", "3.x"): 2,
-        ("macos-latest", "3.12"): 4, ("windows-latest", "3.12"): 6}, "Lose no shard, and count the rows of a new one here"
+        ("macos-latest", "3.12"): 4, ("windows-latest", "3.12"): 8}, "Lose no shard, and count the rows of a new one here"
     steps = pytest_steps(compatibility, COMPATIBILITY_PREFIX)
     assert steps[NATIVE_STEP] == (NATIVE_CONDITION, [NATIVE]), "Native process coverage must select its test module exactly once"
     # Test packages such as tests/sealed_rules count too: pytest collects both name patterns from tests/.

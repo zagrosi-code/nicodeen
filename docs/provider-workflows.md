@@ -1,6 +1,6 @@
 # Run nicodeen in a coding CLI
 
-Codex and Claude Code use the [plugin](../README.md#install). Every other host loads the same nine skills from a
+Codex and Claude Code use the [plugin](../README.md#install). Every other host loads the same ten skills from a
 complete checkout or installation and starts through a launcher.
 
 Sign in to the host and pick a model it offers. Then set `plugin_root` to nicodeen's absolute path, `TARGET` to
