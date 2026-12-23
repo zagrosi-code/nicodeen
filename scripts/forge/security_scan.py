@@ -166,7 +166,7 @@ def secrets_in(name: str, text: str, *, code: bool) -> list[tuple[int, str, str]
     for match in KEY_HEAD.finditer(text):
         body = re.match(r"[A-Za-z0-9+/=]*", re.sub(r"\\[nr]|[\s\"'\\]", "", text[match.end():match.end() + 400]))
         if body and len(body[0]) > 80 and len(set(body[0])) > 20:
-            found[match.start()] = "a private key", match[0]
+            found[match.start()] = "a private key", match[0] + body[0]
     found |= {match.start(): (what, match[0]) for match in TOKEN.finditer(text) if (what := _token(match[0], text))}
     found |= {match.start(): ("a password inside an address", match[0]) for match in ADDRESS.finditer(text) if _password(match)}
     if code and not DEVELOPMENT.search(name):
@@ -179,31 +179,33 @@ def secrets_in(name: str, text: str, *, code: bool) -> list[tuple[int, str, str]
 
 
 def _secrets(sources: _doors.Sources) -> Iterator[dict[str, Any]]:
-    """Secrets in the files that belong to the project, named by kind and place."""
+    """Secrets in the files that belong to the project, named by kind and place. Each has a fingerprint of what an answer is about, beyond its line."""
     listed = _provenance.git(sources.root, "ls-files", "-z", check=False)
     tracked = set((listed or "").split("\0"))
     ignored = any(".env" in line for line in sources.text(".gitignore").splitlines())
 
-    def row(name: str, line: int | None, text: str) -> dict[str, Any]:
-        return {"kind": "secret", "file": name, "line": line, "text": text}
+    def row(name: str, line: int | None, text: str, *about: str) -> dict[str, Any]:
+        return {"kind": "secret", "file": name, "line": line, "text": text, "fingerprint": _doors.hashed(*about)}
 
     for name in sources.names:
         text = "" if BUILT.search(name) else sources.text(name)
         if ENV_FILE.search(name) and holds_secrets(text):
-            if name in tracked:
-                yield row(name, 1, "Git keeps this file, so everyone with the code has its secrets")
-            elif listed is not None:
-                yield row(name, 1, "Git does not ignore this file, so the next commit gives its secrets to everyone with the code")
-            elif not ignored:
-                yield row(name, 1, "no .gitignore names this file, so the first commit would give its secrets to everyone with the code")
+            said = ("Git keeps this file, so everyone with the code has its secrets" if name in tracked
+                    else "Git does not ignore this file, so the next commit gives its secrets to everyone with the code" if listed is not None
+                    else "" if ignored else "no .gitignore names this file, so the first commit would give its secrets to everyone with the code")
+            if said:
+                yield row(name, None, said, said, text)
             continue
-        yield from (row(name, line, what) for line, what, _ in secrets_in(name, text, code=name in sources.code))
-    commit = ""
-    for line in (_provenance.git(sources.root, "log", "--all", "--diff-filter=D", "--name-only", "--format=%h", "--", ":(glob)**/.env", ":(glob)**/.env.*", check=False) or "").splitlines():
-        if re.fullmatch(r"[0-9a-f]{7,40}", line):
-            commit = line
-        elif line and ENV_FILE.search(line) and line not in tracked:
-            yield row(line, None, f"deleted in {commit}, but the history still holds its secrets: replace each one where it was issued")
+        yield from (row(name, line, what, secret) for line, what, secret in secrets_in(name, text, code=name in sources.code))
+    commit, known = "", set()
+    for line in (_provenance.git(sources.root, "-c", "core.quotePath=false", "log", "--all", "--diff-filter=D", "--no-renames", "--relative", "--raw", "--abbrev=12", "--format=%h",
+                                 "--", ":(glob)**/.env", ":(glob)**/.env.*", check=False) or "").splitlines():
+        change, _, name = line.partition("\t")
+        if not name:
+            commit = change or commit
+        elif ENV_FILE.search(name) and name not in tracked and (left := (name, change.split()[2])) not in known:  # The same content can be deleted on several branches.
+            known.add(left)
+            yield row(name, None, f"deleted in {commit}, but the history still holds its secrets: replace each one where it was issued", left[1])
 
 
 def _risks(sources: _doors.Sources, answering: set[str]) -> Iterator[dict[str, Any]]:
@@ -280,7 +282,8 @@ def scan(root: Path) -> tuple[dict[str, Any], list[_sheet.Row]]:
         door.above = " ".join(one["fingerprint"] for one in above)
         if above and not door.check:
             row["maybe"] = f"{above[-1]['text'].partition(', for ')[0]} in line {above[-1]['line']}"
-    report = {"success": True, "doors": rows, "shared_checks": shared, "tables": [table.as_dict() for table in tables], "findings": findings[:SHOWN], "more": max(0, len(findings) - SHOWN),
+    shown = [{name: value for name, value in row.items() if name != "fingerprint"} for row in findings[:SHOWN]]  # A weak secret can be guessed from it.
+    report = {"success": True, "doors": rows, "shared_checks": shared, "tables": [table.as_dict() for table in tables], "findings": shown, "more": max(0, len(findings) - SHOWN),
               "starting_it_touches": _reach(sources), "absent": _absent(sources) if doors else [], "gaps": gaps + unknown + _doors.unread(sources, doors)}
     return report, _sheet.rows(doors, tables, findings, sources)
 

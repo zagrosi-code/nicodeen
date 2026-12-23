@@ -289,6 +289,6 @@ def rules(sources: Sources) -> tuple[list[dict[str, Any]], list[str]]:
         for match in (KEY if name.endswith(".json") else ALLOW).finditer(code.text):
             if reach := 2 if match["condition"] is None else _reach(match["condition"], named):
                 kind, why = (("open-rules", "anyone on the internet may do this") if reach == 2 else ("any-account-rules", "everyone who signs up may do this to everyone's records"))
-                rows.append({"kind": kind, "file": name, "line": code.line(match.start()), "text": why})
+                rows.append({"kind": kind, "file": name, "line": code.line(match.start()), "text": why, "fingerprint": hashed(code.text)})  # What it opens stands above it.
     used = not files and any(FIREBASE.search(text) for text in sources.code.values())
     return rows, ["Firebase's rules are not in this project: read them in its console, since they decide what a visitor's browser may read and change."] if used else []

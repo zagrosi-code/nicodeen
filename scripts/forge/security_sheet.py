@@ -79,10 +79,10 @@ def rows(doors: list[Door], tables: list[Table], findings: list[dict[str, Any]],
     for finding in findings:
         grouped.setdefault((finding["kind"], finding["file"]), []).append(finding)
     for (kind, file), same in grouped.items():
-        text = sources.text(file).splitlines() if any(row["line"] for row in same) else []
-        lines = [text[row["line"] - 1] for row in same if row["line"] and row["line"] <= len(text)]
+        lines = dict(enumerate(sources.text(file).split("\n"), 1))
+        about = sorted(lines.get(row["line"], "") + row.get("fingerprint", "") for row in same)
         where = ", ".join(str(row["line"]) for row in same if row["line"])
-        found.append(Row(kind, f"{file}:{where}" if where else file, _hash("\n".join(lines)), "lead"))
+        found.append(Row(kind, f"{file}:{where}" if where else file, _hash("\n".join(about)), "lead"))
     return found
 
 

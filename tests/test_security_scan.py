@@ -365,6 +365,7 @@ def test_secrets_are_named_and_never_shown(scan, name, text, kind):
     [found] = [row for row in report["findings"] if row["kind"] == "secret"]
     assert found["file"] == name and kind in found["text"]
     assert not any(secret in json.dumps(report) for secret in (STRIPE, STRIPE[8:], SERVICE, "h7Gk29ds", KEY_BODY, KEY_BODY[20:55]))
+    assert set(found) == {"kind", "file", "line", "text"}  # Nor a fingerprint, by which a weak one could be guessed.
 
 
 @pytest.mark.parametrize("start,rest", [
@@ -428,13 +429,16 @@ def test_what_looks_like_a_secret_and_is_none(scan, name, text):
     assert [row for row in scan({name: text})["findings"] if row["kind"] == "secret"] == []
 
 
-def test_a_deleted_settings_file_still_leaks_from_the_history(scan):
-    write(scan.root, {".env": f"KEY={STRIPE}\n", "a.py": ""})
-    for command in (("init", "-q"), ("add", "-A"), ("commit", "-qm", "one"), ("rm", "-q", "--cached", ".env"), ("commit", "-qm", "two")):
+@pytest.mark.parametrize("gone", [("rm", "-q", "--cached", "caf\u00e9/.env"), ("mv", "caf\u00e9/.env", "caf\u00e9/.env.example")], ids=lambda gone: gone[0])
+def test_a_deleted_settings_file_still_leaks_from_the_history(scan, gone):
+    """Also when the project is one folder of its repository."""
+    write(scan.root, {"caf\u00e9/.env": f"KEY={STRIPE}\n", "a.py": ""})
+    git(scan.root.parent, "init", "-q")
+    for command in (("add", "-A"), ("commit", "-qm", "one"), gone, ("commit", "-qm", "two")):
         git(scan.root, *command)
     write(scan.root, {".gitignore": ".env\n"})
-    [found] = scan({})["findings"]
-    assert found["file"] == ".env" and found["line"] is None and "the history still holds its secrets" in found["text"]
+    [found] = [row for row in scan({})["findings"] if row["file"] == "caf\u00e9/.env"]
+    assert found["line"] is None and "the history still holds its secrets" in found["text"]
 
 
 @pytest.mark.parametrize("kind,name,text", [
@@ -601,6 +605,54 @@ def test_changed_code_is_asked_about_again_and_moved_code_is_not(sheet):
     assert sheet(moved)["complete"] and "src/app.js:4" in sheet.path.read_text(encoding="utf-8")
     report = sheet({"src/app.js": moved["src/app.js"].replace("drop(q", "archive(); drop(q")})
     assert report["changed"] == [DELETE] and not report["complete"]
+
+
+FIRESTORE = "service cloud.firestore {\n  match /databases/{db}/documents {\n    match /posts/{id} {\n      allow read: if true;\n    }\n  }\n}\n"
+
+
+@pytest.mark.parametrize("name,text,old,new,kind", [
+    (".env", "NODE_ENV=production\nAPI_SECRET=q8Zt1vN4xRk7\n", "q8Zt", "t2Wq", "secret"), ("key.pem", f"{PRIVATE}\n{KEY_BODY}\n", "7VJTUt9U", "9XKUVu1V", "secret"),
+    ("firestore.rules", FIRESTORE, "/posts/", "/users/", "open-rules"), ("src/a.py", '"""\f"""\nimport os\nos.system(f"rm {name}")\n', "rm", "cat", "shell-text")])
+def test_a_lead_is_asked_about_again_when_what_it_is_about_changes(sheet, name, text, old, new, kind):
+    """Not all of that stands on the line it names."""
+    assert sheet({name: text})["unanswered"] == [f"{kind} in {name}"]
+    assert sheet(**{kind: ("harmless", "it opens nothing")})["complete"]
+    assert sheet({name: text.replace(old, new)})["changed"] == [f"{kind} in {name}"]
+
+
+def test_a_note_in_the_rules_asks_nothing_again(sheet):
+    sheet({"firestore.rules": FIRESTORE})
+    sheet(open=("public", "the owner said posts are for everyone"))
+    assert sheet({"firestore.rules": "// a note\n" + FIRESTORE})["complete"]
+
+
+def test_a_settings_file_is_asked_about_again_once_git_keeps_it(sheet, scan):
+    write(scan.root, SETTINGS)
+    git(scan.root, "init", "-q")
+    sheet()
+    assert sheet(secret=("harmless", "only this computer has it"))["complete"]
+    git(scan.root, "add", "-A")
+    assert sheet()["changed"] == ["secret in .env"]
+
+
+def test_an_answer_about_the_history_stays_until_another_secret_gets_there(sheet, scan):
+    def leak(value):
+        write(scan.root, {".env": f"API_SECRET={value}\n"})
+        for command in (("add", "-f", ".env"), ("commit", "-qm", "in"), ("rm", "-q", "--cached", ".env"), ("commit", "-qm", "out")):
+            git(scan.root, *command)
+
+    write(scan.root, {".gitignore": ".env\n"})
+    git(scan.root, "init", "-q")
+    leak("q8Zt1vN4xRk7")
+    sheet()
+    assert sheet(secret=("fixed", "the owner replaced it on 20 December"))["complete"]
+    git(scan.root, "branch", "old")
+    git(scan.root, "commit", "-q", "--amend", "-m", "the same in another commit, as a squash merge leaves it")
+    assert sheet({".env": "API_SECRET=t2Wq5pN8xRk1\n"})["complete"]
+    git(scan.root, "branch", "-qD", "old")
+    assert sheet()["complete"]
+    leak("m4Lp9sH2vTz6")
+    assert sheet()["changed"] == ["secret in .env"]
 
 
 ANSWERS = {"GET": ("public", "home page"), "DELETE": ("refused", "tests/access.test.js:2")}
