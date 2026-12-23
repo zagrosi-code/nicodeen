@@ -151,7 +151,7 @@ class Change:
     def _recorded(self, commit: str) -> dict[str, Any]:
         """The sections that the plan's records in a commit list."""
         shown = sealed._git(self.planning, "show", f"{commit}:./{self._state}")
-        with suppress(ValueError):  # No JSON, as of an unfinished merge.
+        with suppress(ValueError, RecursionError):  # No JSON, as of an unfinished merge, or nested too deep.
             if shown.returncode == 0 and isinstance(saved := json.loads(shown.stdout), dict):
                 return saved.get("completed_sections") or {}
         return {}

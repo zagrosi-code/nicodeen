@@ -196,8 +196,8 @@ def _packages(source: Path, copied: Path, root: Path) -> None:
     copied.mkdir()
     for entry in source.iterdir():
         place = copied / entry.name
-        if entry.is_symlink() and "node_modules" not in (real := entry.resolve()).parts and real.is_relative_to(root):
-            place.symlink_to(os.path.relpath(real, entry.parent.resolve()), target_is_directory=True)
+        if entry.is_symlink() and "node_modules" not in (real := storage.real_path(entry)).parts and real.is_relative_to(root):
+            place.symlink_to(os.path.relpath(real, storage.real_path(source)), target_is_directory=True)
         elif (entry.name.startswith("@") or entry.name in (".pnpm", "node_modules")) and not entry.is_symlink():
             _packages(entry, place, root)  # Each holds packages, not one.
         elif entry.is_file():

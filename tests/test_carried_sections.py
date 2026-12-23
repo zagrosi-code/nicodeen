@@ -920,6 +920,7 @@ def test_an_install_in_a_copy_leaves_the_packages_here(tmp_path):
         (here / "node_modules" / name).write_text(name)
     (here / "node_modules/own").symlink_to("../src", target_is_directory=True)
     (here / "node_modules/@scope/own").symlink_to("../../src", target_is_directory=True)
+    (here / "node_modules/loop").symlink_to("loop")
 
     def tree() -> list[str]:
         return sorted(path.as_posix() for path in (here / "node_modules").rglob("*"))
