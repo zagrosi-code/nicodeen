@@ -230,7 +230,7 @@ def _blocked(pull: dict[str, Any]) -> list[str]:
     return [*(["conflicts with the base"] if pull["conflicts"] else []), *(["a failing check that GitHub did not list"] if pull["checks"]["fails_unlisted"] else []),
             *(_output.plural(count, what) for count, what in counts if count),
             *(["changes requested"] if pull["decision"] == "changes_requested" else []),
-            *([f"{len(pull['checks']['pending'])} check(s) still running"] if pull["checks"]["pending"] else []),
+            *([f"{_output.plural(len(pull['checks']['pending']), 'check')} still running"] if pull["checks"]["pending"] else []),
             *(["review required"] if pull["decision"] == "review_required" else []), *(["still a draft"] if pull["draft"] else [])]
 
 

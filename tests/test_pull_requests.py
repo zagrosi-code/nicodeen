@@ -377,7 +377,7 @@ def test_status_names_what_blocks_the_pull_request(github, repo):
                                                             {**robot, "state": "COMMENTED", "body": "", "commit": None}]})],
                   log="2026-12-20T00:00:00.1Z start\n2026-12-20T00:00:00.1Z E   assert 1 == 2\n2026-12-20T00:00:00.1Z ##[error]Process exited 1\n2026-12-20T00:00:00.1Z cleanup\n")
     report = github("status", "7", "--logs")
-    assert report["blocked_by"] == ["conflicts with the base", "1 failing check", "1 open review thread", "changes requested", "1 check(s) still running"]
+    assert report["blocked_by"] == ["conflicts with the base", "1 failing check", "1 open review thread", "changes requested", "1 check still running"]
     assert report["checks"]["failed"][0]["log"] == "start\nE   assert 1 == 2\n##[error]Process exited 1" and report["checks"]["passed"] == 1
     [open_thread] = report["threads"]
     assert (open_thread["line"], open_thread["outdated"], open_thread["comments"][0]["bot"]) == (7, True, True)
