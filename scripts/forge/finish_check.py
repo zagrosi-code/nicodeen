@@ -158,11 +158,7 @@ def _keep(project: _Project, name: str, tree: str | None) -> None:
 
 
 def _point(store: _undo.Store, tree: str | None) -> dict[str, Any]:
-    return {"tree": tree, "head": _head(store), "at": _storage.now_iso()}
-
-
-def _head(store: _undo.Store) -> str | None:
-    return store.in_git and _undo._asked(store.root, "rev-parse", "--verify", "--quiet", "HEAD") or None
+    return {"tree": tree, "head": _undo._head(store) if store.in_git else None, "at": _storage.now_iso()}
 
 
 def _time(at: str) -> datetime:
@@ -397,8 +393,9 @@ def _fewer(store: _undo.Store, before: dict[str, Any] | None, start: str, tests:
 
 def _moved(store: _undo.Store, since: dict[str, Any]) -> str | None:
     """From where to where HEAD went, if by more than commits made in this turn, as another branch, a pull or a rebase moves it."""
-    before, now = since["head"], _head(store)
-    if not before or not now or before == now:
+    before = since["head"]
+    now = before and _undo._head(store)
+    if not now or before == now:
         return None
     walked = _undo._asked(store.root, "rev-list", "--timestamp", "--left-right", f"{before}...{now}")
     began = _time(since["at"]).timestamp()
