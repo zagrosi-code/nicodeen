@@ -38,6 +38,7 @@ IDLE = {*DOCS, ".log"}  # Files no check reads.
 OURS = re.compile(rf"(?:^|/)(?:{'|'.join(map(re.escape, _policy.STATE_DIRS))})/")  # Handover notes, lessons, logs and settings.
 WAITING = ("subagent", "teammate", "workflow")  # Work the session waits for; a dev server is a `shell` task.
 TURNS, TURN_AGE = 50, timedelta(days=1)  # The turns noted, and for how long one that was cut short is waited for.
+RIGHT = "it is right as it is, for example because no check is lost or the user asked for it, say why in your answer and stop again."
 REPORTS = re.compile(r"(?:^|/)(?:coverage|htmlcov|lcov-report|\.nyc_output|playwright-report|test-results)/")
 # Runs that pick their tests by what changed or failed, so that two of them can't be compared by their number of tests.
 PICKS = re.compile(r"--(?:only-?changed|changed\w*|find-?related-?tests|only-?failures|last-failed|failed|lf|sw|stepwise|stale|since"
@@ -228,7 +229,7 @@ def _decide(project: _Project, commands: tuple[str, ...], session: str | None, *
         return {"systemMessage": f"{_policy.PRODUCT}: {problem['note']}"}
     _note(project, session, {**turn, "open": True, "failed": {
         "tree": after, "commands": list(commands), "count": count, "note": problem["note"], "answer": answer}})
-    parts = [problem["says"], _before(store, record, began) if problem["failing"] else "", problem["then"],
+    parts = [problem["says"], _before(store, record, turn, now) if problem["failing"] else "", problem["then"],
              f"This is attempt {count} of {TRIES}: stop patching and find the cause first, as {_policy.PRODUCT}'s debug skill does."
              if count == TRIES else ""]
     return {"decision": "block", "reason": "\n\n".join(part for part in parts if part)}
@@ -351,8 +352,9 @@ def _made(store: _undo.Store, name: str) -> bool:
 
 def _weaker(store: _undo.Store, commands: tuple[str, ...], since: dict[str, Any], now: str, before: dict[str, Any] | None,
             tests: dict[str, int]) -> dict[str, Any] | None:
-    """The problem with a pass after which the check proves less: tests skipped, deleted or loosened, a checker silenced, or
-    fewer tests than at the last pass."""
+    """The problem with a pass after which the check may prove less: tests skipped, deleted or loosened, a checker silenced, or
+    fewer tests than at the last pass. Tests that were merged, or an exception with a good reason, look the same, so only the
+    agent can say whether anything is lost."""
     moved = _moved(store, since)
     try:
         diff = store.git("diff-tree", "-r", "-p", "--unified=1", "--inter-hunk-context=0", "--find-renames", "--src-prefix=a/",
@@ -372,13 +374,13 @@ def _weaker(store: _undo.Store, commands: tuple[str, ...], since: dict[str, Any]
         return None
     passes, listed = f"{_names(commands)} pass{'es' if len(commands) == 1 else ''}", "\n".join(lines)
     if moved:
-        return {"failing": False, "note": f"{passes}, but checks less than when the turn began: {lines[0].removeprefix('- ')}",
-                "says": f"{passes}, but checks less than when this turn began:\n{listed}\n\nHEAD moved from {moved} since, so some of this "
+        return {"failing": False, "note": f"{passes}, but may check less than when the turn began: {lines[0].removeprefix('- ')}",
+                "says": f"{passes}, but may check less than when this turn began:\n{listed}\n\nHEAD moved from {moved} since, so some of this "
                         "may come with other commits.",
-                "then": "Put back what you weakened yourself. If you didn't, or the user asked for it, say so in your answer and stop again."}
-    return {"failing": False, "note": f"{passes}, but the change weakens tests: {lines[0].removeprefix('- ')}",
-            "says": f"{passes}, but this change weakens what it checks:\n{listed}",
-            "then": "Undo that and fix the code instead. If the user asked for it, say so in your answer and stop again."}
+                "then": f"Put back what you weakened yourself. If you didn't, or {RIGHT}"}
+    return {"failing": False, "note": f"{passes}, but the change may weaken tests: {lines[0].removeprefix('- ')}",
+            "says": f"{passes}, but this change may weaken what it checks:\n{listed}",
+            "then": f"Undo that and fix the code instead. If {RIGHT}"}
 
 
 def _fewer(store: _undo.Store, before: dict[str, Any] | None, start: str, tests: dict[str, int]) -> list[str]:
@@ -427,8 +429,9 @@ def _run(folder: Path, commands: tuple[str, ...]) -> tuple[dict[str, Any] | None
             said = f"`{command}` fails (exit {ran['returncode']})"
             failed = f": {counts['failed']} of {_output.plural(_run_counts.executed(counts), 'test')} failed" if counts and counts["failed"] else ""
             return {"failing": True, "says": f"{said}{failed}, so this isn't finished.\n\n{_said(ran)}", "note": f"{said}{failed}.",
-                    "then": "Fix the cause in the code, not in the test. If it can't be fixed here, say in your answer what fails and why, "
-                            "then stop again."}, tests
+                    "then": "Fix the cause in the code, not in the test, unless the test still expects what the user asked to change. If it "
+                            "can't be fixed here, isn't yours or should fail for now, say in your answer what fails and why, then stop again."
+                    }, tests
         if empty := _run_counts.problem(counts):
             return {"failing": True, "says": f"`{command}` exits 0, but {empty}, so it proves nothing.\n\n{_said(ran)}",
                     "note": f"`{command}` proves nothing: {empty}.",
@@ -463,13 +466,17 @@ def _said(ran: dict[str, Any]) -> str:
     return "\n".join(part for part in parts if part.strip())
 
 
-def _before(store: _undo.Store, record: dict[str, Any], start: str | None) -> str:
-    """How the check stood before this turn."""
+def _before(store: _undo.Store, record: dict[str, Any], turn: dict[str, Any], now: str) -> str:
+    """How the check stood before this turn, and the files that changed since, which the user or another session may have edited."""
+    said, start, since = [], turn["tree"], turn["since"]["tree"]
     if record.get("failing"):
-        return "It also failed when it last ran, before this change, so part of this may not be yours."
-    if not (passed := record.get("passed")):
-        return ""
-    at = f"It passed at {_time(passed).astimezone():%Y-%m-%d %H:%M}"
-    if start and record["tree"] != start and not _idle(store, record["tree"], start):
-        return f"{at}; files also changed between that and this turn, so part of this may not be yours."
-    return f"{at}, before this change."
+        said.append("It also failed when it last ran, before this change, so part of this may not be yours.")
+    elif passed := record.get("passed"):
+        also = start and record["tree"] != start and not _idle(store, record["tree"], start)
+        said.append(f"It passed at {_time(passed).astimezone():%Y-%m-%d %H:%M}" + (
+            "; files also changed between that and this turn, so part of this may not be yours." if also else ", before this change."))
+    if names := since and _changed(store, since, now):
+        more = f" and {len(names) - 8} more" if len(names) > 8 else ""
+        said.append(f"Changed since {'this turn began' if turn['number'] and since == start else 'the last check'}: "
+                    f"{', '.join(names[:8])}{more}. Leave alone what you didn't change yourself.")
+    return " ".join(said)

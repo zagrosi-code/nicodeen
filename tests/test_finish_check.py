@@ -253,7 +253,23 @@ def test_it_says_when_files_changed_before_the_turn_too(root, stop, prompt):
     write(root, {"src/b.txt": "the user's own\n"})
     prompt("one")
     write(root, {"src/a.txt": "bad\n"})
-    assert "; files also changed between that and this turn, so part of this may not be yours." in stop()["reason"]
+    assert ("; files also changed between that and this turn, so part of this may not be yours. Changed since this turn began: src/a.txt. "
+            "Leave alone what you didn't change yourself.") in stop()["reason"]
+
+
+def test_a_failure_names_what_changed_and_allows_for_what_is_not_the_agents_to_fix(root, stop, prompt):
+    """The user or another session may edit files while the agent answers a question, a test may expect what the user asked to
+    change, and one written first fails on purpose."""
+    prompt("one")
+    write(root, {"src/a.txt": "bad\n", **{f"src/b{number}.txt": "x" for number in range(9)}})
+    told = stop()["reason"]
+    assert "Changed since this turn began: src/a.txt, src/b0.txt, " in told and "src/b6.txt and 2 more. Leave alone" in told
+    assert "unless the test still expects what the user asked to change" in told and "isn't yours or should fail for now" in told
+    assert stop(again=True)["systemMessage"]
+    prompt("two")
+    write(root, {"src/b0.txt": "y"})
+    assert "Changed since this turn began: src/b0.txt. Leave" in stop()["reason"]
+    assert "Changed since the last check: src/b0.txt. Leave" in stop(session="another")["reason"]
 
 
 def test_an_agent_that_stops_again_without_a_change_gets_through_and_the_user_hears(root, stop):
@@ -286,9 +302,11 @@ def test_after_three_failures_in_one_turn_it_lets_go(root, stop):
 def test_a_pass_that_weakens_the_tests_goes_back_once(root, stop):
     write(root, {"src/a.txt": "new\n", "tests/test_a.py": SKIPPED})
     told = stop()["reason"]
-    assert "passes, but this change weakens what it checks:\n- tests/test_a.py:3 (test-skip) @pytest.mark.skip" in told
+    assert "passes, but this change may weaken what it checks:\n- tests/test_a.py:3 (test-skip) @pytest.mark.skip" in told
     assert "It passed" not in told
-    assert stop(again=True)["systemMessage"].endswith("the change weakens tests: tests/test_a.py:3 (test-skip) @pytest.mark.skip")
+    assert told.endswith("Undo that and fix the code instead. If it is right as it is, for example because no check is lost or the user "
+                         "asked for it, say why in your answer and stop again.")
+    assert stop(again=True)["systemMessage"].endswith("the change may weaken tests: tests/test_a.py:3 (test-skip) @pytest.mark.skip")
     assert stop() is None
     (root / "tests/test_a.py").unlink()
     assert "- tests/test_a.py (test-deleted)" in stop()["reason"]
@@ -328,7 +346,7 @@ def test_tests_another_branch_lacks_are_not_blamed_on_the_turn(root, stop, promp
     git(root, "switch", "-q", "side")
     write(root, {"tests/test_a.py": SKIPPED + "\ndef test_b():\n    assert 2\n"})
     told = stop()["reason"]
-    assert "checks less than when this turn began:\n- tests/test_a.py:3 (test-skip)" in told
+    assert "may check less than when this turn began:\n- tests/test_a.py:3 (test-skip)" in told
     assert "HEAD moved from" in told and "Undo that" not in told
 
 
@@ -345,7 +363,7 @@ def test_fewer_tests_than_at_the_last_pass_go_back_once(root, stop):
     assert stop() is None
     write(root, summary(3))
     said = f"`{CHECK}` ran 3 tests; when it last passed it ran 5. Name the tests that are gone or skipped, and why."
-    assert f"weakens what it checks:\n- {said}" in stop()["reason"]
+    assert f"may weaken what it checks:\n- {said}" in stop()["reason"]
     assert stop(again=True)["systemMessage"].endswith(said)
     write(root, {"src/b.txt": "more\n"})
     assert stop() is None
