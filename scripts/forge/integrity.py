@@ -142,6 +142,7 @@ class Hunk:
     old_side: dict[int, str] = field(default_factory=dict)
     new_side: dict[int, str] = field(default_factory=dict)
     empties_file: bool = False
+    at: int = 0  # The old side's first line it shows, or the one before it when it shows none.
 
 
 @dataclass
@@ -218,7 +219,7 @@ def parse_diff(text: str) -> list[FileChange]:
         elif match := HUNK.match(line):
             old_start, old_count, new_start, new_count = (
                 int(value) if value is not None else 1 for value in match.groups())
-            hunk = Hunk(empties_file=new_start == 0 and new_count == 0)
+            hunk = Hunk(empties_file=new_start == 0 and new_count == 0, at=old_start)
             current.hunks.append(hunk)
             old_line, new_line = old_start, new_start
             old_left, new_left = old_count, new_count

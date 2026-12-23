@@ -20,10 +20,11 @@ what the branch holds. The person approves the steps before you build them and b
 
 ## Build them
 
-Work in a folder of your own and leave the branch as it is. `BIG` is the branch, `origin/main` its base.
+Work in a folder of your own and leave the branch as it is. `BIG` is the branch, `origin/main` its base. Start where the
+two part, or the last step would throw out what has landed on the base since.
 
 ```bash
-git worktree add --no-track -b orders-1 ../orders-split origin/main
+git worktree add --no-track -b orders-1 ../orders-split "$(git merge-base origin/main BIG)"
 cd ../orders-split
 git checkout BIG -- src/money.ts tests/money.test.ts
 git commit -m "feat(orders): format money"
