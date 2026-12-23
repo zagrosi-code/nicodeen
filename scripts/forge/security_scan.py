@@ -14,7 +14,7 @@ import re
 from typing import Any
 
 from . import leftovers as _leftovers
-from .guard_data import HOST_AFTER, HOSTS, LOCAL_HOST, SETTING, _local
+from .guard_data import HOST_AFTER, HOSTS, SETTING, _bare, _local
 from . import line_mutants as _line_mutants
 from . import markdown as _markdown
 from . import output as _output
@@ -126,7 +126,7 @@ def _password(address: re.Match[str]) -> bool:
     """Whether an address holds the password of a server that is not on this computer. One of a few letters is made up, but GitHub
     warns about any at MongoDB's own hosts."""
     word, host = address["word"], address["host"].lower()
-    return bool(word and (len(word) > 4 or host.endswith(".mongodb.net")) and not LOCAL_HOST.search(host) and not MADE_UP.search(address[0])
+    return bool(word and (len(word) > 4 or host.endswith(".mongodb.net")) and not _local(host) and not MADE_UP.search(address[0])
                 and not NO_PASSWORD.fullmatch(word))
 
 
@@ -138,7 +138,7 @@ def _settings(text: str) -> Iterator[tuple[int, str, str]]:
 def holds_secrets(text: str) -> bool:
     """Whether a settings file such as `.env` has a real value for a secret."""
     rows = list(_settings(text))
-    here = any(name.upper() in HOSTS and LOCAL_HOST.search(value) for _, name, value in rows)  # Its database runs on this computer.
+    here = any(name.upper() in HOSTS and _local(_bare(value)) for _, name, value in rows)  # Its database runs on this computer.
 
     def secret(name: str, value: str) -> bool:
         if address := ADDRESS.search(value):

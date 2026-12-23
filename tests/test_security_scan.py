@@ -377,7 +377,7 @@ def test_a_key_is_judged_by_itself_and_only_its_makers_mark_is_shown(scan, start
     assert rest[:6] not in json.dumps(report)
 
 
-@pytest.mark.parametrize("line", ['const db = { host: "db.shop.io", password: "h7Gk29ds!x" };', 'DB_PASSWORD = "h7Gk29ds!x"', f'url = "postgres://shop:{ODD}@db.shop.io:5432/main"', f'url = "mongodb+srv://shop:{WORD}@shop.x1y2.mongodb.net/main?retryWrites=true"', f'url = "mongodb+srv://a:{WORD[0]}@shop.mongodb.net/x"'])
+@pytest.mark.parametrize("line", ['const db = { host: "db.shop.io", password: "h7Gk29ds!x" };', 'DB_PASSWORD = "h7Gk29ds!x"', f'url = "postgres://shop:{ODD}@db.shop.io:5432/main"', f'url = "postgres://shop:{ODD}@localhost.shop.io/main"', f'url = "postgres://shop:{ODD}@prod-db/main"', f'url = "mongodb+srv://shop:{WORD}@shop.x1y2.mongodb.net/main?retryWrites=true"', f'url = "mongodb+srv://a:{WORD[0]}@shop.mongodb.net/x"'])
 def test_a_password_in_the_code_is_a_secret(scan, line):
     [found] = scan({"src/db.py": line + "\n"})["findings"]
     assert found["kind"] == "secret" and "a password" in found["text"] and "Gk29ds" not in json.dumps(found)
@@ -398,7 +398,7 @@ def test_a_settings_file_leaks_when_git_takes_it(scan, ignored, commands, said):
     assert "q8Zt1vN4xRk7" not in json.dumps(report)
 
 
-@pytest.mark.parametrize("line", ["API_SECRET=q8Zt1vN4xRk7", f"DATABASE_URL=postgres://shop:{ODD}@db.shop.io/main", "export STRIPE_KEY='q8Zt1vN4xRk7'", "SMTP_PASSWORD=h7Gk29ds"])
+@pytest.mark.parametrize("line", ["API_SECRET=q8Zt1vN4xRk7", f"DATABASE_URL=postgres://shop:{ODD}@db.shop.io/main", "export STRIPE_KEY='q8Zt1vN4xRk7'", "SMTP_PASSWORD=h7Gk29ds", "DB_HOST=db.shop.io\nDB_PASSWORD=h7Gk29ds"])
 def test_one_real_value_makes_a_settings_file_secret(scan, line):
     assert len(scan({".env": f"# your settings, for example\nNEXT_PUBLIC_KEY=pk_{MIXED[:20]}\n{line}\n"})["findings"]) == 1
 
@@ -415,7 +415,7 @@ def test_the_files_here_hold_nothing_that_github_warns_the_owner_about(forge):
     (".env.example", f"API_SECRET=q8Zt1vN4xRk7\nKEY=\"{PRIVATE}\\n...\\n-----END\"\n"), (".env", "NODE_ENV=production\nAPI_KEY=your-api-key-here\nDATABASE_URL=postgres://postgres:postgres@localhost:5432/app\n"),
     ("src/pay.ts", 'const key = "sk_live_xxxxxxxxxxxxxxxx";\n'), ("lib/db.ts", f'createClient(url, "{token(role="anon", iss="supabase")}");\n'),
     ("lib/local.ts", f'createClient(url, "{token(role="service_role", iss="supabase-demo")}");\n'), ("lib/pem.ts", 'const encoded = value.startsWith("LS0t' + 'LS1CRUdJTiBQ");\n'), ("docker-compose.yml", "url: postgres://app:password1@db:5432/app\n"),
-    (".env", "DATABASE_URL=mysql://root:h7Gk29ds@localhost/app\nDB_PASSWORD=${VAULT_PASSWORD}\nNEXT_PUBLIC_API_KEY=q8Zt1vN4xRk7\n"), (".env", "DB_HOST=127.0.0.1\nDB_PASSWORD=h7Gk29ds\n"),
+    (".env", "DATABASE_URL=mysql://root:h7Gk29ds@localhost/app\nDB_PASSWORD=${VAULT_PASSWORD}\nNEXT_PUBLIC_API_KEY=q8Zt1vN4xRk7\n"), (".env", "DB_HOST=127.0.0.1\nDB_PASSWORD=h7Gk29ds\n"), (".env", "DB_HOST=localhost:5432\nDB_PASSWORD=h7Gk29ds\n"),
     ("src/db.ts", 'const url = `postgres://${user}:${password}@db.shop.io/main`;\n'), ("src/form.tsx", 'const text = { password: "auth.password.label1", newPassword: "/account/password2" };\n'),
     ("src/fire.ts", f'const firebaseConfig = {{ authDomain: "a", apiKey: "AIza{KEY_BODY[20:55]}" }};\n'), ("src/saml.rs", f'let pem = "{PRIVATE}\\nMIIBVgIBADANBg==\\n";\n')])
 def test_what_looks_like_a_secret_and_is_none(scan, name, text):
