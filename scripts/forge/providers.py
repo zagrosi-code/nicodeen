@@ -75,7 +75,7 @@ def provider_status(args: argparse.Namespace) -> int:
                 row["cli"]["status"] = "unavailable"
         if binary and args.check_auth and name in {"codex", "claude"}:
             command = [binary, "login", "status"] if name == "codex" else [binary, "auth", "status", "--json"]
-            with tempfile.TemporaryDirectory(prefix="forge-auth-") as directory:
+            with ThrowawayFolder(prefix="forge-auth-") as directory:
                 result = execute(command, Path(directory), timeout=20)
             # Never persist account fields or raw status output (which may include credentials).
             if result["timed_out"] or result.get("stdout_truncated") or result.get("stderr_truncated"):

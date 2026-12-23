@@ -33,7 +33,7 @@ from . import verification as _verification
 from .throwaway import ThrowawayFolder
 
 SHOWN = 40
-SPARE = 1  # Seconds to stop a run and clear up.
+SPARE = 1  # Seconds to stop a run and clear up. It can take one more while a program holds on to the copy.
 ROOM = 1.25  # Of the longest run so far, for the next one.
 TAIL = 64 * 1024  # Of the test run's output; its last lines hold the count.
 PLACE = re.compile(r"(?P<name>.+?)(?::(?P<first>\d+)(?:-(?P<last>\d+))?)?")

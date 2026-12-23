@@ -1,7 +1,7 @@
 """A temporary folder that cannot be removed costs nobody the answer that was found in it.
 
 Windows refuses a file both its removal and new rights when a program still has it open that deleted it, as a browser does
-with its profile. Python's `TemporaryDirectory(ignore_cleanup_errors=True)` raises there, after the work is done."""
+with its profile. Python 3.11 and 3.12 raise there even with `ignore_cleanup_errors`, after the work is done."""
 
 from __future__ import annotations
 
@@ -11,20 +11,19 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
-import threading
+import time
 
 import pytest
 
 from forge_test_helpers import ROOT, load_zagrosi_module
 
 ThrowawayFolder = load_zagrosi_module().throwaway.ThrowawayFolder
-# The plain folder raises when it cannot be removed. Each of these wants that.
+# The plain folder raises when it cannot be removed. These want that, or run on their own, without the other modules.
 PLAIN = {
-    "providers.py": ("forge-auth-", "what a sign-in check left there"),
     "team_plans.py": ("forge-plan-", "part of a plan, inside .git"),
     "plugin_cache.py": (".tmp-", "part of a plugin, beside the installed one"),
-    "stable_update/common.py": ("", "the updater runs on its own, without the other modules"),
-    "run_workflow.py": ("nicodeen-kimi-", "the task a person typed"),
+    "stable_update/common.py": ("", "the updater runs on its own"),
+    "run_workflow.py": ("nicodeen-kimi-", "the launcher runs on its own"),
 }
 
 
@@ -80,7 +79,7 @@ def test_a_file_that_stays_costs_neither_the_answer_nor_the_rest(held, monkeypat
 
     folder = work()
     assert [path.name for path in Path(folder).rglob("*") if path.is_file()] == ["b.txt"]
-    assert sum(waits) == pytest.approx(2) and capsys.readouterr().err == f"nicodeen: could not remove the temporary folder {folder}\n"
+    assert sum(waits) == pytest.approx(2) and capsys.readouterr().err == f"nicodeen: could not remove the temporary folder {folder}; a program may still be using it\n"
     held.clear()
     shutil.rmtree(folder)
 
@@ -129,7 +128,7 @@ def test_the_folder_goes_where_python_gives_up(error, monkeypatch):
 
 
 @pytest.mark.skipif(os.name != "nt", reason="only Windows keeps a deleted file in its place while a program has it open")
-def test_a_file_deleted_while_a_program_has_it_open_goes_with_the_program(capsys):
+def test_a_file_deleted_while_a_program_has_it_open_goes_with_the_program(monkeypatch, capsys):
     from ctypes import wintypes
 
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -146,8 +145,15 @@ def test_a_file_deleted_while_a_program_has_it_open_goes_with_the_program(capsys
         for refused in (os.unlink, lambda path: os.chmod(path, 0o700)):
             with pytest.raises(PermissionError):
                 refused(file)
-        threading.Timer(0.5, kernel.CloseHandle, [program]).start()
-    assert not os.path.exists(folder) and capsys.readouterr().err == ""
+        pause, running = time.sleep, [program]
+
+        def wait(seconds):
+            while running:
+                kernel.CloseHandle(running.pop())
+            pause(seconds)
+
+        monkeypatch.setattr("time.sleep", wait)
+    assert not os.path.exists(folder) and not running and capsys.readouterr().err == ""
 
 
 def test_a_plain_temporary_folder_has_a_reason():
@@ -162,4 +168,4 @@ def test_a_plain_temporary_folder_has_a_reason():
             if isinstance(node, ast.keyword) and node.arg == "ignore_cleanup_errors":
                 quiet.append(path.name)
     assert not unexplained, "Use throwaway.ThrowawayFolder, or say in PLAIN why a failed removal has to raise"
-    assert explained == PLAIN.keys() and quiet == ["throwaway.py"], "Python's ignore_cleanup_errors still raises on Windows"
+    assert explained == PLAIN.keys() and quiet == ["throwaway.py"], "Python's ignore_cleanup_errors tries once, and can raise all the same"

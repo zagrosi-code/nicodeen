@@ -1338,7 +1338,7 @@ def test_a_look_goes_to_any_place_between_the_stops(browser, tmp_path):
     assert red[0] > 120 > 60 > red[2] and blue[2] > 120 > 60 > blue[0]
     path = tmp_path / "long.html"
     path.write_text('<!doctype html><html lang=en><title>t</title><h1>Boats</h1><div style="height:4000px"></div>', encoding="utf-8")
-    notes = json.loads(run_raw("design", "look", str(path), "--width", "1440", "--out", str(tmp_path / "long"), timeout=120).stdout)["notes"]
+    notes = told(run_raw("design", "look", str(path), "--width", "1440", "--out", str(tmp_path / "long"), timeout=120))["notes"]
     assert any("nothing holds still on 5 screens of page" in note for note in notes), notes
     assert "share from 0 to 1" in json.loads(run_raw("design", "look", str(tmp_path / "page.html"), "--at", "-1", "--out", "o").stdout)["error"]
 
@@ -1629,7 +1629,7 @@ def test_a_picture_is_graded_scaled_and_set_on_the_page_s_own_colour(browser, tm
     source = tmp_path / "cup.png"
     source.write_bytes(painted(browser, '<div style="height:200px;background:linear-gradient(90deg,#d6dada,#dfe2e1)"><div style="position:absolute;left:100px;top:60px;width:100px;height:80px;background:#203038"></div></div>'))
     done = run_raw("design", "prepare", str(source), "--ground", "#E9ECEB", "--width", "150", "--kind", "png", "--out", str(tmp_path / "web"), timeout=60)
-    row = json.loads(done.stdout)["pictures"][0]
+    row = told(done)["pictures"][0]
     corner, side, thing = dots(browser, (tmp_path / "web/cup.png").read_bytes(), [0, 0], [149, 99], [75, 50])
     assert os.name == "nt" or (tmp_path / "web/cup.png").stat().st_mode & 0o044 == 0o044  # A web server may run as another user.
     assert (row["width"], row["height"]) == (150, 100) and set(row["edges"].values()) == {"#e9eceb"} and corner == side == [233, 236, 235] and max(thing) < 80
@@ -1671,7 +1671,7 @@ def test_a_cut_out_is_cleaned_trimmed_and_split_into_its_things(browser, tmp_pat
     finally:
         page.close()
     (tmp_path / "cards.png").write_bytes(base64.b64decode(drawn))
-    split = json.loads(run_raw("design", "prepare", str(tmp_path / "cards.png"), "--split", "--width", "90", "--kind", "png", "--out", str(tmp_path / "web"), timeout=60).stdout)["pictures"]
+    split = told(run_raw("design", "prepare", str(tmp_path / "cards.png"), "--split", "--width", "90", "--kind", "png", "--out", str(tmp_path / "web"), timeout=60))["pictures"]
     assert [(Path(row["picture"]).name, row["width"] - row["width"] % 10, row["height"] - row["height"] % 10) for row in split] == [("cards-1.png", 90, 50), ("cards-2.png", 80, 90)], split  # The width is each thing's own, not the sheet's.
     seen = "async data => { const image = await createImageBitmap(await (await fetch(`data:image;base64,${data}`)).blob()), c = new OffscreenCanvas(image.width, image.height).getContext('2d'); c.drawImage(image, 0, 0); return [[50, 30], [0, 0]].map(([x, y]) => [...c.getImageData(x, y, 1, 1).data]); }"
     page = browser.page()
@@ -1680,7 +1680,7 @@ def test_a_cut_out_is_cleaned_trimmed_and_split_into_its_things(browser, tmp_pat
     finally:
         page.close()
     assert middle[3] == 255 and middle[0] > 180 and corner[3] == 0  # Solid through and through, and nothing around it.
-    trimmed, = json.loads(run_raw("design", "prepare", str(tmp_path / "cards.png"), "--trim", "--out", str(tmp_path / "web"), timeout=60).stdout)["pictures"]
+    trimmed, = told(run_raw("design", "prepare", str(tmp_path / "cards.png"), "--trim", "--out", str(tmp_path / "web"), timeout=60))["pictures"]
     assert Path(trimmed["picture"]).name == "cards.webp" and 288 <= trimmed["width"] <= 296 and 98 <= trimmed["height"] <= 106
     (tmp_path / "wall.png").write_bytes(painted(browser, '<div style="height:200px;background:#c02010"></div>'))
     for name, extra, says in (("wall", ("--trim",), "nothing to cut along"), ("cards", ("--trim", "--ground", "#ffffff"), "keeps its transparent ground"), ("cards", ("--split", "--kind", "jpg"), "keeps its transparent ground")):

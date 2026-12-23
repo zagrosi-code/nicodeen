@@ -18,8 +18,9 @@ class ThrowawayFolder(tempfile.TemporaryDirectory):
     """`tempfile.TemporaryDirectory` for work that is over once its answer is known. Its removal is tried for two seconds; a
     folder that still stays is named on stderr and never raises.
 
-    Python's own `ignore_cleanup_errors` does raise where Windows refuses a file both its removal and new rights, as it does
-    for one that was deleted while a program had it open. Keep the plain class where what stays behind would do harm."""
+    Python's own `ignore_cleanup_errors` tries once. Up to 3.12, and in early releases of 3.13 and 3.14, it raises all the same
+    where Windows refuses a file both its removal and new rights, as it does for one that was deleted while a program had it
+    open. Keep the plain class where what stays behind would do harm."""
 
     def __init__(self, *, prefix: str | None = None, dir: str | None = None):
         super().__init__(prefix=prefix, dir=dir, ignore_cleanup_errors=True)
@@ -33,4 +34,4 @@ class ThrowawayFolder(tempfile.TemporaryDirectory):
             if not os.path.exists(self.name):
                 return
             time.sleep(PAUSE)
-        print(f"{_policy.PRODUCT}: could not remove the temporary folder {self.name}", file=sys.stderr)
+        print(f"{_policy.PRODUCT}: could not remove the temporary folder {self.name}; a program may still be using it", file=sys.stderr)
