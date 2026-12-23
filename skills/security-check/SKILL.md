@@ -37,7 +37,7 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" security-scan --target-dir "{t
 It reads the code only, and writes one row per route, table and lead to `.nicodeen/security/check.md`, which Git ignores.
 Each row is a question, not a verdict. Where it names a framework it can't read, list the routes with the framework's own
 command and add rows by hand. Read the project's own notes on who may do what, then tell the user what you found in a
-few lines, worst first.
+few lines, worst first. `leftovers --all` adds stand-ins and test data that would go live.
 
 **Stop before running anything** if it says that starting the project touches a live service: wait until the user names a
 throwaway copy. Never try a key, a payment or a request against production or a site the user doesn't own.

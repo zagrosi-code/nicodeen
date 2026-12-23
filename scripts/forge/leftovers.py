@@ -494,8 +494,13 @@ def base_commit(root: Path, name: str | None, head: str = "HEAD") -> str:
     if name and _provenance.commit_id(root, name) is None:
         raise ValueError(f"{name} names no commit here.")
     if wanted is None or _provenance.commit_id(root, head) is None:
-        return _provenance.commit_id(root, head) or (_provenance.git_bytes(root, "hash-object", "-t", "tree", "--stdin", data=b"") or b"").decode().strip()
+        return _provenance.commit_id(root, head) or empty_tree(root)
     return (_provenance.git(root, "merge-base", wanted, head, check=False) or "").strip() or _provenance.commit_id(root, wanted) or head
+
+
+def empty_tree(root: Path) -> str:
+    """The tree that holds nothing, so that a comparison with it shows every file as new."""
+    return (_provenance.git_bytes(root, "hash-object", "-t", "tree", "--stdin", data=b"") or b"").decode().strip()
 
 
 def changed_files(root: Path, base: str, head: str | None) -> tuple[list[Changed], dict[str, bytes], list[str]]:
@@ -521,8 +526,8 @@ def changed_files(root: Path, base: str, head: str | None) -> tuple[list[Changed
     return files, present.files, present.gaps
 
 
-def scan(root: Path, base: str | None = None, head: str | None = None) -> dict[str, Any]:
-    start = base_commit(root, base, head or "HEAD")
+def scan(root: Path, base: str | None = None, head: str | None = None, *, whole: bool = False) -> dict[str, Any]:
+    start = empty_tree(root) if whole else base_commit(root, base, head or "HEAD")
     files, present, gaps = changed_files(root, start, head)
     findings = judge(files, present)
     return {"success": True, "base": start, "head": head and _provenance.commit_id(root, head), "files": len(files),
@@ -547,7 +552,7 @@ def _text(report: dict[str, Any]) -> list[str]:
 def run(args: argparse.Namespace) -> int:
     try:
         root = _provenance.repo_root(Path(args.target_dir).resolve())
-        report = scan(root, args.base, args.head)
+        report = scan(root, args.base, args.head, whole=args.all)
     except (OSError, ValueError, _integrity.IntegrityError) as exc:
         return _output.print_json({"success": False, "error": str(exc)}, 1, text=_text)
     return _output.print_json(report, text=_text)

@@ -182,6 +182,16 @@ def test_a_branch_is_compared_with_where_it_left_the_default_branch(repo):
     assert "names no commit" in json.loads(scan("--base", "nowhere", code=1))["error"]
 
 
+def test_a_whole_project_is_read_as_if_all_of_it_were_new(repo):
+    write(repo, {"src/old.py": "def total(rows):\n    # In a real app, this would call the API\n    return 0\n"})
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "stand-in")
+    assert json.loads(run_raw("leftovers", "--target-dir", str(repo)).stdout)["findings"] == []
+    report = json.loads(run_raw("leftovers", "--target-dir", str(repo), "--all").stdout)
+    assert ("placeholder", "src/old.py") in [(item["kind"], item["path"]) for item in report["findings"]]
+    assert run_raw("leftovers", "--target-dir", str(repo), "--all", "--base", "main").returncode == 2
+
+
 def test_a_new_repository_and_a_folder_without_git(forge, tmp_path):
     root = (tmp_path / "fresh").resolve()
     write(root, {"a.py": "# As requested\nb = 1\n"})

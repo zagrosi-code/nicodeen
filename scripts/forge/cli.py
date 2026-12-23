@@ -663,7 +663,9 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
 
     p = sub.add_parser("leftovers", help=command_help("leftovers"))
     p.add_argument("--target-dir", default=".")
-    p.add_argument("--base", help="Where the change starts. Defaults to where the branch left the default branch.")
+    start = p.add_mutually_exclusive_group()
+    start.add_argument("--base", help="Where the change starts. Defaults to where the branch left the default branch.")
+    start.add_argument("--all", action="store_true", help="Look at the whole project instead of a change.")
     p.add_argument("--head", help="Candidate revision. Defaults to the working tree.")
     p.set_defaults(func=invoke_command, handler=("leftovers", "run"))
 

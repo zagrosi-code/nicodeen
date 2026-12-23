@@ -40,7 +40,7 @@ authorization counts.
    mixed responsibilities, repeated policy, dead or speculative layers, unclear state/side effects, misleading
    names, missing error handling, and weak tests.
 3. To clean up after an agent, or for a final PR pass, inspect only the diff and affected callers. Start with
-   `leftovers --target-dir "{target_dir}" --base main`: it finds placeholders, swallowed errors, debugging, unused
+   `leftovers --target-dir "{target_dir}" --base main`, or `--all` for a whole repository: it finds placeholders, swallowed errors, debugging, unused
    functions, comments left from the chat, near copies, stray files and unused packages. Each is a lead: read it,
    then remove it or say why it stays. Repair complexity the change introduced or met; put unrelated debt in the
    summary, and never start a second whole-repository cleanup on your own.
