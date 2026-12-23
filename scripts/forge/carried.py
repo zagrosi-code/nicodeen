@@ -46,20 +46,20 @@ def _code_came(planning_dir: Path, record: dict[str, Any], target_dir: Path) -> 
     """Whether what a section changed came along. Otherwise, as with a plan merged ahead of its code, nothing could build on
     it. It did if its files are as recorded, if a record made since says that one is gone, or if one is new or changed since the
     plan started. Where one is not here, it may have moved, so those of later records count too. Where Git does not tell what
-    changed, one that is here is enough."""
+    changed, one that is here is enough. If it only removed files, none is here as it was when the plan started."""
     since = _since(planning_dir, record)
-    code = mutable_inputs.hashed_code(record)
-    source = [name for name in changed_source(record) if code[name]]
+    code, names = mutable_inputs.hashed_code(record), changed_source(record)
+    source = [name for name in names if code[name]]
     files = [name for name in source if red_runs.DIGEST.fullmatch(str(code[name]))] or source  # A folder tells less.
-    if not files or any(made.get(name, "") is None for made in since for name in files):
+    if any(made.get(name, "") is None for made in since for name in files):
         return True
-    here = [name for name in files if os.path.lexists(target_dir / name)]
+    here = [name for name in files or names if os.path.lexists(target_dir / name)]
     if len(here) < len(files):
         later = {name for made in since for name, value in made.items() if red_runs.DIGEST.fullmatch(str(value))}
         here += [name for name in later.difference(files) if os.path.lexists(target_dir / name)]
     start = state.load_implementation_config(planning_dir).get("base_commit")
     if not here or not isinstance(start, str):
-        return bool(here)
+        return bool(here) or not files
     older = storage.git(["--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", start, "--", *here], target_dir)
     return (older.returncode != 0 or older.stdout.count("\0") < len(here)
             or storage.git(["--literal-pathspecs", "diff", "--quiet", start, "--", *here], target_dir).returncode != 0

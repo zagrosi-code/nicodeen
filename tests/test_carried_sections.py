@@ -335,6 +335,33 @@ def test_a_folder_that_did_not_come_along_is_missed(tmp_path, option, name):
     assert list(call(runtime, checkout(repo, "worktree"), "status")["carried_sections"]) == [SECTION]
 
 
+def test_a_removal_that_did_not_come_along_is_missed(tmp_path):
+    """The section only removed a file, and only the plan was committed. One that a later section wrote anew does not matter."""
+    runtime = forge()
+    repo = unit_repo(tmp_path, SECTION, SECOND)
+    own(repo, SECOND, SOURCES[SECTION], SOURCES[SECOND])
+    add(repo, "older")
+    commit(repo, "a file to remove")
+    set_up(runtime, repo)
+    gone = [sys.executable, "-c", f"import os, sys; sys.exit(os.path.exists({SOURCES[SECTION]!r}))"]
+    capture(runtime, repo, SECTION, gone, ok=False)
+    (repo / SOURCES[SECTION]).unlink()
+    capture(runtime, repo, SECTION, gone)
+    submit(runtime, repo, SECTION)
+    git(repo, "add", "project")
+    git(repo, "commit", "-q", "-m", "the plan alone")
+    status = call(runtime, checkout(repo, "clone"), "status")
+    assert "carried_sections" not in status and status["next_section"] == SECTION
+    commit(repo, "the removal")
+    here = checkout(repo, "worktree")
+    assert list(call(runtime, here, "status")["carried_sections"]) == [SECTION]
+    set_up(runtime, here)
+    built(runtime, here, SECOND, "anew", "--file", SOURCES[SECOND])
+    commit(here, "the second")
+    git(here, "clone", "-q", "-c", "core.autocrlf=false", ".", str(tmp_path / "third"))
+    assert sorted(call(runtime, tmp_path / "third", "status")["carried_sections"]) == [SECTION, SECOND]
+
+
 def test_tests_that_came_alone_are_no_sign_of_the_source(tmp_path):
     runtime = forge()
     repo = unit_repo(tmp_path, SECTION, SECOND)
