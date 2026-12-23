@@ -128,6 +128,10 @@ DATABASE: dict[str, list[Wipe]] = _by_tool(
     ("manage.py|django|django-admin", "flush|reset_db"), ("console", "doctrine:(?:database|schema):drop", "--force|-f"),
     ("supabase", "db reset", "--db-url"), ("mix", r"ecto\.(?:drop|reset)"), ("flyway", "clean"), ("dbmate", "drop"),
     ("migrate", "drop", "--?database"))
+# These hand SQL to that database.
+QUERIES: dict[str, list[Wipe]] = _by_tool(
+    Wipe, ("prisma", "db execute"), ("typeorm|typeorm-ts-node-commonjs|typeorm-ts-node-esm", "query"), ("artisan", "db"),
+    ("rails", "db|dbconsole"), ("manage.py|django|django-admin", "dbshell"), ("console", "doctrine:query:sql|dbal:run-sql"))
 # These hand SQL to a database elsewhere.
 SENDERS: dict[str, list[Wipe]] = _by_tool(
     Wipe, ("turso|pscale", r"\S+"), ("wrangler", "d1 execute", "--remote"), ("heroku", "pg:psql"), ("railway", "connect"),
@@ -537,7 +541,7 @@ def _judged(context: ShellReader, call: Call, around: tuple[Call, ...] = ()) -> 
     elif _does(SENDERS.get(tool, ()), call) and (what := _wiped(call, _pairs(call.words))):
         if not any(_local(host) for word in call.words if (host := _server(word, "https?|libsql")) is not None):
             yield f"it runs {what} on a database elsewhere.", tool
-    elif what := _does(DATABASE.get(tool, ()), call):
+    elif what := _does(DATABASE.get(tool, ()), call) or _does(QUERIES.get(tool, ()), call) and _wiped(call, _pairs(call.words)):
         if place := _elsewhere(context, around):
             yield f"it runs {what} on a database elsewhere.", place
             return

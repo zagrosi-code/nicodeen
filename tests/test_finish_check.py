@@ -190,12 +190,46 @@ def test_a_worktree_the_turn_made_is_compared_with_its_commit(root, stop, prompt
 
 
 @GIT
+def test_without_a_note_or_a_commit_everything_counts_as_changed(root, fire):
+    git(root, "checkout", "-q", "--orphan", "new")
+    assert fire("check-start", {"hook_event_name": "SessionStart"}) == ""  # No prompt, so nothing to note.
+    assert fire("check", {"hook_event_name": "Stop"}, "--check", CHECK) == "" and runs(root) == 1
+
+
+def test_a_check_runs_once_git_dropped_the_noted_files(root, stop, prompt, forge):
+    write(root, {"src/b.txt": "in no commit\n"})
+    prompt("one")
+    for path in (forge.undo.find_store(root).folder / "objects").glob("??/*"):  # As its housekeeping does after a day.
+        path.chmod(0o666)
+        path.unlink()
+    write(root, {"src/a.txt": "fine\n", "tests/test_a.py": SKIPPED})
+    assert stop() is None and runs(root) == 1  # What the tests held before can't be told any more.
+    write(root, {"src/a.txt": "bad\n"})
+    assert stop()["decision"] == "block"
+
+
+def test_undos_housekeeping_leaves_what_the_next_answer_needs(root, stop, prompt, forge):
+    write(root, {**summary(5), ".gitignore": ".env\n", ".env": "A=1\n"})  # A saved state holds the ignored file too.
+    assert stop() is None
+    write(root, {"src/a.txt": "bad\n"})
+    assert stop() and stop(again=True)["systemMessage"]
+    write(root, {"src/b.txt": "the user's own\n"})
+    prompt("one")
+    forge.undo.find_store(root).git("prune")
+    write(root, {**summary(3), "src/a.txt": "fine\n", "tests/test_a.py": SKIPPED})
+    told = stop()["reason"]
+    assert "(test-skip)" in told and "ran 3 tests; when it last passed it ran 5" in told
+
+
+@GIT
 def test_a_check_for_one_package_runs_there(root, fire, forge):
     pay = root / "packages/pay"
     write(root, {"packages/pay/check.py": SCRIPT_TEXT, "packages/pay/src/a.txt": "good\n", "packages/shop/cart.js": "1\n"})
     forge.finish_check.start(pay, (CHECK,))
     write(pay, {"src/a.txt": "fine\n"})
     assert fire("check", {"hook_event_name": "Stop"}, "--target-dir", str(pay), "--check", CHECK) == "" and runs(pay) == 1
+    records = {forge.finish_check._project(root / folder).record for folder in ("", "packages/pay", "packages/shop")}
+    assert len(records) == 3 and all(forge.undo.open_store(root / folder).key in str(records) for folder in ("", "packages/pay"))
     if forge.undo.open_store(pay).root == pay:
         pytest.skip("A change in another package shows once undo holds the whole repository.")
     write(root, {"packages/shop/cart.js": "2\n"})
@@ -233,6 +267,12 @@ def test_an_agent_that_stops_again_without_a_change_gets_through_and_the_user_he
     assert "It also failed when it last ran, before this change" in stop()["reason"]
 
 
+def test_another_command_installed_since_a_failure_has_its_own_say(root, stop):
+    write(root, {"src/a.txt": "bad\n"})
+    assert stop()["decision"] == "block"
+    assert stop(f"{CHECK} --other", again=True)["decision"] == "block" and runs(root) == 2
+
+
 def test_after_three_failures_in_one_turn_it_lets_go(root, stop):
     reasons = []
     for number in range(4):
@@ -252,6 +292,8 @@ def test_a_pass_that_weakens_the_tests_goes_back_once(root, stop):
     assert "It passed" not in told
     assert stop(again=True)["systemMessage"].endswith("the change weakens tests: tests/test_a.py:3 (test-skip) @pytest.mark.skip")
     assert stop() is None
+    (root / "tests/test_a.py").unlink()
+    assert "- tests/test_a.py (test-deleted)" in stop()["reason"]
 
 
 @pytest.mark.parametrize("name, text, blamed", [

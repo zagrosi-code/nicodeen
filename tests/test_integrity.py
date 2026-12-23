@@ -568,6 +568,7 @@ def test_language_specific_markers(forge, path, line, kind):
     ("package.json", '    "@app/test": "canary",', '    "@app/test": "next",', None),
     ("package.json", '    "test": "",', '    "test": "jest",', None),
     ("Makefile", "\t@pytest", "\tpytest", None),
+    ("Makefile", "PYTEST = pytest", "PYTEST = pytest -q", None),
 ])
 def test_a_changed_test_script_weakens_a_check(forge, path, before, after, said):
     text = diff(path, (1, 2, 1, 2 if after else 1, [" test: build" if path == "Makefile" else " # above", f"-{before}", *([f"+{after}"] if after else [])]))
