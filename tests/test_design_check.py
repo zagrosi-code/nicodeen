@@ -1483,7 +1483,7 @@ def test_a_page_draws_a_picture_and_its_photograph_is_bent_back_onto_the_lines(b
     # The command itself opens the page, at the size of a picture. From a page with a fault nothing is taken, or a photograph would be paid for that is made from it.
     done = run_raw("design", "pictures", str(shoot_list(tmp_path, plan={"page": "plan.html#x"}, tall={"page": "plan.html", "shape": "tall"})), "--out", str(tmp_path / "shots"), timeout=90)
     assert done.returncode == 2 and "nothing was taken. plan: Uncaught: Error: no ink" in done.stdout and not (tmp_path / "shots/plan.png").exists(), done.stdout + done.stderr
-    again = json.loads(run_raw("design", "pictures", str(shoot_list(tmp_path, plan={"page": "plan.html?view=front"}, tall={"page": "plan.html", "shape": "tall"})), "--out", str(tmp_path / "shots"), timeout=90).stdout)
+    again = told(run_raw("design", "pictures", str(shoot_list(tmp_path, plan={"page": "plan.html?view=front"}, tall={"page": "plan.html", "shape": "tall"})), "--out", str(tmp_path / "shots"), timeout=90))
     assert again["success"] and again["taken"] == ["plan", "tall"] and again["notes"] == []
     assert [pictures.size(tmp_path / f"shots/{name}.png") for name in ("plan", "tall")] == [(1536, 1024), (1024, 1536)] and dots(browser, (tmp_path / "shots/plan.png").read_bytes(), [1500, 1000])[0] == [32, 192, 64]
 
