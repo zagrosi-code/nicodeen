@@ -20,7 +20,7 @@ from . import storage as _storage
 TEST_MANIFEST = {
     "attestation_support.py": "c5074c563f06e2dddf9ed5e1d35d8feec642497660ea0defc43000231cae2b0c",
     "conftest.py": "d1299a2c4d781ffd8aa1547c9d384e43eb7d24295539b2c23ee7a49a3740b710",
-    "design_support.py": "cb0fbfbc026ca0b7907b9456ed44a41fb6a996db127b4b14e58fb1febbf9ba8f",
+    "design_support.py": "1d2cdd289383fc89f07887d1bb8b2c4ba474c828d4786f0dac22811ed621dfcd",
     "detached_test_support.py": "5deabb6b1dadbc155d450981e2836e730574f41f83e3feb53d7d462681467295",
     "fault_injection_support.py": "7e87943cdce18791e5361d95050b5acc12c21504752c1c3f4785b639d6f8c0d1",
     "forge_test_helpers.py": "702c404cc06a18d0e00cc023342d69e6994749d1682d89c14c966d92592fde8f",
@@ -67,7 +67,7 @@ TEST_MANIFEST = {
     "test_delivery_sync.py": "d2f2be24b3dddde4c8fd24d3c798b89bb44bff3ec551d078254b52aff5d4c6b6",
     "test_delivery_workflow.py": "60cfc74daca7546ee5914d5a78334a1d5c28b0b86664f1fb57ed9af553a6d77a",
     "test_design_check.py": "209ff3c691d3fc2a18b4f969746cce3279f94e07b40d12c4c1b4da0916aeaa42",
-    "test_design_kit.py": "8486d2e002f72e66a92e59826fc5e0a8c28df7db00d90b94e58164a53f7ee9f8",
+    "test_design_kit.py": "40913834ed84a447efb413b7605787d264b6f6945dc9a3ea77661e5030dc786a",
     "test_design_plan.py": "ec266d3f0dc95e476eaa8e7494fd261b757aba1c5867585120b5ad478d35a97d",
     "test_detached_authorities.py": "253bb18464fc9cc1a828a81b2162af7c589c0f35e7ad01bb9d0665d733b7c9af",
     "test_detached_dependencies.py": "ee35c5dbdbf0bf79977af6a65862a30d624147f3d460117aa9bf62be76ed83fa",

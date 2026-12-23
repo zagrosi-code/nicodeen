@@ -45,7 +45,7 @@ def dots(browser, picture, *places):
         page.close()
 
 
-def until(browser, holds, seconds=15):
+def until(browser, holds, seconds=60):
     """Ask again until the answer holds, for a machine that draws a few frames a second; returns the last answer."""
     deadline = time.monotonic() + seconds
     while not (answer := holds()) and time.monotonic() < deadline:

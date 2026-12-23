@@ -68,7 +68,7 @@ jobs:
       matrix:
         # Linux runs the suite on Python 3.11, 3.12 and the latest stable Python and Node; macOS and Windows on 3.12.
         # Each splits it into shards. Their steps are balanced by duration on Windows, the slowest, which runs one per
-        # job; macOS runs shared shards 3 and 4 in one job and both portable shards in another.
+        # job; macOS runs shared shards 1 and 6, 2 and 5, 3 and 4, and both portable shards together.
         # tests/test_ci_coverage.py proves every module runs once on each platform and Python.
         include:
           - os: ubuntu-latest
