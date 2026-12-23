@@ -19,8 +19,8 @@ one-line edit or a plain question.
 
 ## Install it for a user
 
-1. **Look first.** Python 3.11 or newer must be installed; an older `python3`, such as the one
-   macOS ships, hands over to it. List the plugins and marketplaces of the host you run in:
+1. **Look first.** Python 3.11 or newer must be installed; an older `python3` hands over to
+   it. List the plugins and marketplaces of the host you run in:
    `claude plugin list` and `claude plugin marketplace list`, or `codex plugin list` and
    `codex plugin marketplace list`.
 2. **Stop if something is there already.** With `nicodeen@zagrosi` installed, offer
@@ -45,8 +45,7 @@ one-line edit or a plain question.
    what you can do in this project.”
 
 For Gemini CLI, Copilot, Cursor, VS Code and others, see [where it works](/where-it-works). Never
-edit the host's plugin folders by hand. Install hooks or automatic updates only when the user asks
-for them.
+edit the host's plugin folders. Install hooks or automatic updates only when the user asks.
 
 ## Pick the skill
 
@@ -78,8 +77,8 @@ In a host without plugins, read the skill's file in a clone, such as `skills/rev
 ## Run a command yourself
 
 The skills run a helper script. These commands change nothing in the project and answer in JSON;
-`--pretty` prints text. Two do more than read: `test-gaps` runs the project's tests again and
-again, so keep live services out of them, and `pr status` asks GitHub.
+`--pretty` prints text. Two do more: `test-gaps` runs the project's tests many times, so keep live
+services out of them, and `pr status` asks GitHub.
 
 | To learn | Command |
 | --- | --- |
@@ -92,6 +91,7 @@ again, so keep live services out of them, and `pr status` asks GitHub.
 | Which changed lines no test would catch | `test-gaps -- npm test` |
 | Which docs no longer match the code | `doc-check` |
 | Every way into an app | `security-scan` |
+| What to settle before a push, secrets included | `pr ready` |
 | What blocks a pull request | `pr status` |
 | Which saved states can come back | `undo list` |
 
