@@ -165,7 +165,7 @@ RUNTIME_MANIFEST = {
     "forge/attestation_records.py": "7841860eade8fa93ae36f7338f02824c9606f2f6814efb18b1b360f04ae756ca",
     "forge/authority.py": "dc3b592eeb2deba8e5778887f68c1435c4b04a7b215bc6b7f028c8a995563b41",
     "forge/automatic_updates.py": "1083e58ab9f8bd8c5297236034cd91b7cfccc6865b8c8af178d76beb2693f4d1",
-    "forge/before_runs.py": "a5d0e905e37a046734e2ef2794245aa8da707958116160ea30fb9515886ffaf8",
+    "forge/before_runs.py": "a605fabb4f4f5a0431a6d961649a4982a4c30d9b2fab1433bdf83a6c935fc455",
     "forge/brief.py": "95aac2472ef3dc2175c15913c8e1743dfa555f3503f4616dcf5ae1832665e8bb",
     "forge/browser.py": "e90e17494d903a2b7a91bcecd75c3301eb84f2c4a4e37af95dbf6768166e73f8",
     "forge/build_measurements.py": "cc7838a350e479f2ec998db32a4e0faef4a62c827b81cc8136c8e0d919eaa337",

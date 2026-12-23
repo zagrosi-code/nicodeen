@@ -115,10 +115,11 @@ def capture(planning: Path, target: Path, section: str, command: list[str], *, s
             return made._replace(commit=at, reverted=mutable_inputs.code_observations(made.target, names))
 
         if stage:
-            return _baseline(change, command, commits, earlier, timeout, allowance_seconds)
-        with verification._verification_lock(planning):
-            result = _check(change, command, commits, earlier, copy, timeout,
-                            verification_allowance.Allowance(planning, target, allowance_seconds))
+            result = _baseline(change, command, commits, earlier, timeout, allowance_seconds)
+        else:
+            with verification._verification_lock(planning):
+                result = _check(change, command, commits, earlier, copy, timeout,
+                                verification_allowance.Allowance(planning, target, allowance_seconds))
         if installed := _installed(folder):
             result["warnings"] = [f"The check installed a copy, which is gone now, into {installed}: run it here once, or install the "
                                   "project there again."]
@@ -128,9 +129,10 @@ def capture(planning: Path, target: Path, section: str, command: list[str], *, s
 def _installed(folder: Path) -> str | None:
     """The active Python environment, if a check installed one of the copies in this folder there."""
     for active in filter(None, map(os.environ.get, ("VIRTUAL_ENV", "CONDA_PREFIX"))):
-        for origin in Path(active).glob("[Ll]ib/**/site-packages/*.dist-info/direct_url.json"):
-            if folder.name in origin.read_text(encoding="utf-8", errors="replace"):
-                return active
+        for packages in ("lib/python*/site-packages", "Lib/site-packages"):
+            for origin in Path(active).glob(f"{packages}/*.dist-info/direct_url.json"):
+                if folder.name in origin.read_text(encoding="utf-8", errors="replace"):
+                    return active
     return None
 
 
