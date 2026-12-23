@@ -197,7 +197,7 @@ RUNTIME_MANIFEST = {
     "forge/checks/run_counts.py": "029761c15ef8e202e5bab06eeefd64e1cb555b98ebc977232d1e63cf94e54998",
     "forge/checks/verification.py": "e6c3ef7be95118ed9605e7cf19dcea0a1504ed2b3721b7d6ff6cb7cdfee6f1b3",
     "forge/checks/verification_allowance.py": "32807eef99c3d3fc314384eef7b38b3bc8dd6a0efe2b238beef53fde3706779b",
-    "forge/cli.py": "cc2eb108b6b8de2c2182d53437906928502c39a7e0ebc50183cae7264aa67001",
+    "forge/cli.py": "aedc232f9c70b6f54628d07ef5da3292e46ae1b75d364560f1552ba33889406a",
     "forge/core/__init__.py": "b5c64fa5a71cf4dc8eea53814e239bdc1efc364e3efb1b2fd5b50d9189eff309",
     "forge/core/child_process.py": "88eca8552cab2d924fcaeb68022238e3d1c3332f701436f835ac6dd9e842c000",
     "forge/core/command_args.py": "c92aaaa42954e347f37802b56ccfc49a34653d1d4b1ef9b914ce71bd515b4ae9",
@@ -252,7 +252,7 @@ RUNTIME_MANIFEST = {
     "forge/detached/processes.py": "197329819a75b1abefe8eb707f79389746c6e7cb6e5dc7651a1a5ed6e626cb81",
     "forge/detached/recovery.py": "7221b25c4d656888fd1b3ea3d829f1c2d9a0bc4507d06b4a1b2ca83a5a2e4649",
     "forge/detached/secure_io.py": "fd0ba09f79dc8b755ccda367a8dfea5a9974f6f9d3984e772c9a2916d31d4b04",
-    "forge/detached/sources.py": "8776f4e33561c2af4514a30de159e82788e37169aa1775b91e5274021dba7215",
+    "forge/detached/sources.py": "478b717c01d375f231a450d52cf5b28058ae7bd55253ae9b3f6a72b0b5b7231e",
     "forge/detached/transaction_io.py": "fe9486ee699f30f77b8b49fb09480009b6a3b5492b24c6fa14c21f97655c0be6",
     "forge/detached/transaction_state.py": "3b7407ae9c494c8509f2296bdb8ff168dc0145dea07266f848e925859b291254",
     "forge/detached/unit12_adapter.py": "e9cbe39864673016af512f9a58cef3fc3c1c591d0118561ce99e1424fd22a911",
@@ -300,10 +300,10 @@ RUNTIME_MANIFEST = {
     "forge/guard/wipe_settings.py": "5201c3defc1a8dd8f8e98772940135d8bbe1c9e691c690f76254da27777a03a9",
     "forge/guard/wipe_tools.py": "b7885ed8984fffa7d845b59c41f471a8569cca9c7882755a83d964cece15bdce",
     "forge/hooks/__init__.py": "3b965f30c1b2c54422612c013e191819ea7873243bfc776fc59b0bdcde354c74",
-    "forge/hooks/finish_check.py": "4dd17f142a1bf674518f27e35e8e4b47547675b1bc4ca3dcfe5152ca82023827",
+    "forge/hooks/finish_check.py": "703db40956ebe8f674bfc98af1d950201e5ad389fb7a6383e0961f7393c38166",
     "forge/hooks/hook_calls.py": "5dfe9cec9c06b1a75f1bc6b0ebd65406cec25993b7a4c2c3aec1046a13c457b3",
     "forge/hooks/hook_launcher.py": "3335703f9e0d06927996114600297485c9d4b2757184a33bc92a7d0deef11786",
-    "forge/hooks/hooks.py": "9aeff446ad7a1f22cb241b123cf755ddd226b868a8701d79a65910c46795458e",
+    "forge/hooks/hooks.py": "112c3b8ec813fdd82baf4b0685c5138711bc324775e87b6e02cb206880fc2185",
     "forge/hooks/rule_briefs.py": "403003cb20537f1072764684fe0c0375ff9828006c7299a459eaba5c8cd1d07c",
     "forge/implement/__init__.py": "675f86ffac4baa687afdc845ce5654eed0c8fda7d1a9509bdec0dc75322917e3",
     "forge/implement/actions.py": "81246a4a7fe691fba5f403571d62b52b425d03f85fd3502427b0801fb3c92209",
@@ -415,8 +415,15 @@ RUNTIME_MANIFEST = {
     "forge/testing/sealed.py": "5c6d4e8d729e6f0c2d8a60e602cb86156a0309c12d2038baba750806be869a99",
     "forge/testing/wrong_versions.py": "b57f931e714606438724a2b01356f8da5f4ea436ca467dd545f1592354b5b311",
     "forge/undo/__init__.py": "d8c78c53fa9f53c82bc2e021388d379140ba407bcab183c42be9c0cc23c610c4",
-    "forge/undo/lost_files.py": "53220112cf534bc20d31e61d4b0b62c00f3a4cba99009df7b71ed08349637ac1",
-    "forge/undo/undo.py": "18de4a17a68ebfa3a18664d525759fa4ead829df451578d3e31a985086cd2a6c"
+    "forge/undo/lost_files.py": "0d1378b05d97eb73dbf1d83f731846051a5b60e90cf7ba3820b7c7b1d9c1a4b4",
+    "forge/undo/undo.py": "21d933cad492188b56512e2b7cadd4231237b33a052556041ca4f66236832a17",
+    "forge/undo/undo_hooks.py": "a0e1c7b894ada7fe2320c32c2b020d1ea1b77c690b691144d81aec9fdf81dd83",
+    "forge/undo/undo_pick.py": "3b603e1eaa93d3f497cc02dc5a74a6748414e6a2cd6819daf4229dd8d3ade454",
+    "forge/undo/undo_plan.py": "088502294b9e22973dc01fe067b391a5ada4ef7ac646e8513085a8e69cae3990",
+    "forge/undo/undo_restore.py": "1cda61f1e0cacee62bedc2d5c21db406d3392bdbd03d7680027492f86a8b0d00",
+    "forge/undo/undo_save.py": "f7691dfa1d2aabd896df3aa53467989dea747376bc3af8703d05d43f7acf3ef4",
+    "forge/undo/undo_scan.py": "2853b4518f0feeaa16d9c0e4ceeb46377e79f588b03c4bbd2800c44b4f970f6c",
+    "forge/undo/undo_store.py": "aa61653066dff0bc98302917eb047f20a8c189de2e7093e1a18a00dfd3a7a4ff"
 }
 # END RUNTIME MANIFEST
 

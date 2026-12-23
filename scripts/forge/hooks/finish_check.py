@@ -27,7 +27,9 @@ from ..core import child_process as _child_process
 from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
-from ..undo import undo as _undo
+from ..undo import undo_save as _undo_save
+from ..undo import undo_scan as _undo_scan
+from ..undo import undo_store as _undo_store
 from . import hook_calls as _hook_calls
 
 SECONDS = 570  # For all commands together; the installed entry gives the hook 600.
@@ -69,7 +71,7 @@ def run_hook(args: argparse.Namespace, limit: int) -> int:
 class _Project:
     """The folder a check runs in, and undo's store, which says what changed in it or in the whole repository around it."""
     folder: Path
-    store: _undo.Store
+    store: _undo_store.Store
 
     @property
     def key(self) -> str:
@@ -85,7 +87,7 @@ class _Project:
 
 def _project(target: str | Path, cwd: Any = None) -> _Project:
     folder = _checkout(target, cwd)
-    return _Project(folder, _undo.open_store(folder))
+    return _Project(folder, _undo_store.open_store(folder))
 
 
 def _checkout(target: str | Path, cwd: Any) -> Path:
@@ -93,11 +95,11 @@ def _checkout(target: str | Path, cwd: Any) -> Path:
     root = _storage.resolve_path(target)
     if not isinstance(cwd, str) or not os.path.isdir(cwd) or _storage.resolve_path(cwd) == root:
         return root
-    there, here = (_undo._asked(folder, "rev-parse", "--show-toplevel") for folder in (root, cwd))
+    there, here = (_undo_store.ask_git(folder, "rev-parse", "--show-toplevel") for folder in (root, cwd))
     if not there or not here or there == here:
         return root
-    shared = [os.path.realpath(os.path.join(folder, _undo._asked(folder, "rev-parse", "--git-common-dir") or "")) for folder in (root, cwd)]
-    other = Path(here, _undo._asked(root, "rev-parse", "--show-prefix") or "")
+    shared = [os.path.realpath(os.path.join(folder, _undo_store.ask_git(folder, "rev-parse", "--git-common-dir") or "")) for folder in (root, cwd)]
+    other = Path(here, _undo_store.ask_git(root, "rev-parse", "--show-prefix") or "")
     return other if shared[0] == shared[1] and other.is_dir() else root
 
 
@@ -156,12 +158,12 @@ def _note(project: _Project, session: str | None, turn: dict[str, Any]) -> None:
 def _keep(project: _Project, name: str, tree: str | None) -> None:
     """Name noted files in undo's store, whose housekeeping drops what has no name. What it dropped before stays gone."""
     if tree:
-        with suppress(_undo.UndoError):
+        with suppress(_undo_store.UndoError):
             project.store.git("update-ref", f"refs/present/index-{project.key}-check-{name}", tree)
 
 
-def _point(store: _undo.Store, tree: str | None) -> dict[str, Any]:
-    return {"tree": tree, "head": _undo._head(store) if store.in_git else None, "at": _storage.now_iso()}
+def _point(store: _undo_store.Store, tree: str | None) -> dict[str, Any]:
+    return {"tree": tree, "head": _undo_save.head_commit(store) if store.in_git else None, "at": _storage.now_iso()}
 
 
 def _time(at: str) -> datetime:
@@ -229,7 +231,7 @@ def _decide(project: _Project, commands: tuple[str, ...], session: str | None, *
         passed = after if own else now
         answered(passed, passed=_storage.now_iso(), passed_tree=passed, failing=False, tests={"tree": passed, "ran": tests})
         if own:
-            _undo.save(project.folder, "passed", " and ".join(commands), session)
+            _undo_save.save(project.folder, "passed", " and ".join(commands), session)
         return None
     if problem["failing"]:  # Before any work, it is said at once, so that no later turn takes the blame.
         _put(project, commands, {"failing": True} if forced else {}, failed=now)
@@ -286,7 +288,7 @@ def failing(target: Path) -> str | None:
 
 def proof(target: Path) -> dict[str, Any] | None:
     """The commands that passed on the files as they are now, and when; None when none did."""
-    if (store := _undo.find_store(target)) is None or not (path := _Project(_storage.resolve_path(target), store).record).exists():
+    if (store := _undo_store.find_store(target)) is None or not (path := _Project(_storage.resolve_path(target), store).record).exists():
         return None
     record = _storage.load_json(path)
     held = record.get("passed_tree") if isinstance(record, dict) else None
@@ -297,7 +299,7 @@ def proof(target: Path) -> dict[str, Any] | None:
 
 # The files.
 
-class _Files(_undo.Store):
+class _Files(_undo_store.Store):
     """Undo's store with an index of its own: these trees leave out nicodeen's files and what Git ignores, such as a cache."""
 
     @property
@@ -305,36 +307,36 @@ class _Files(_undo.Store):
         return self.folder / f"index-{self.key}-check"
 
 
-def _present(store: _undo.Store) -> str:
+def _present(store: _undo_store.Store) -> str:
     """The project's own files as a tree, by what Git doesn't ignore."""
     files = _Files(**{field.name: getattr(store, field.name) for field in fields(store)})
-    with _storage.file_lock(store.folder / f"check-{store.key}", _undo.LOCK_SECONDS):
+    with _storage.file_lock(store.folder / f"check-{store.key}", _undo_store.LOCK_SECONDS):
         try:
             return _read(files)
-        except _undo.UndoError as exc:
-            if exc.code != "undo-git-failed" or _undo.CLOSED.search(str(exc)):
+        except _undo_store.UndoError as exc:
+            if exc.code != "undo-git-failed" or _undo_save.CLOSED.search(str(exc)):
                 raise
             files.index.unlink(missing_ok=True)  # As in undo: a file changed meanwhile, or the index lost its objects.
             return _read(files)
 
 
 def _read(files: _Files) -> str:
-    taken, facts = _undo._scan(files)
+    taken, facts = _undo_scan.scan_files(files)
     ignored = set(facts["ignored"])
-    return _undo._tree(files, [name for name in taken if name not in ignored and not OURS.search(name)])
+    return _undo_save.files_tree(files, [name for name in taken if name not in ignored and not OURS.search(name)])
 
 
-def _changed(store: _undo.Store, before: str, now: str) -> list[str] | None:
+def _changed(store: _undo_store.Store, before: str, now: str) -> list[str] | None:
     """The files that differ, or None when the earlier ones are past their time."""
     if before == now:
         return []
     try:
-        return _undo._names(store.git("diff-tree", "-r", "-z", "--name-only", before, now))
-    except _undo.UndoError:
+        return _undo_store.split_names(store.git("diff-tree", "-r", "-z", "--name-only", before, now))
+    except _undo_store.UndoError:
         return None
 
 
-def _idle(store: _undo.Store, before: str, now: str) -> bool:
+def _idle(store: _undo_store.Store, before: str, now: str) -> bool:
     names = _changed(store, before, now)
     return names is not None and all(PurePosixPath(name).suffix.lower() in IDLE for name in names)
 
@@ -342,28 +344,28 @@ def _idle(store: _undo.Store, before: str, now: str) -> bool:
 def _committed(project: _Project, session: str | None, now: str) -> bool:
     """Whether the files are the last commit's, as in a new worktree, and the session didn't make that commit in this turn."""
     store = project.store
-    made = store.in_git and _undo._asked(store.root, "rev-list", "-1", "--timestamp", "HEAD")
+    made = store.in_git and _undo_store.ask_git(store.root, "rev-list", "-1", "--timestamp", "HEAD")
     if not made:
         return False
-    held = set(_undo._names(store.git("ls-tree", "-r", "-z", "--name-only", now)))
+    held = set(_undo_store.split_names(store.git("ls-tree", "-r", "-z", "--name-only", now)))
     changed = [name for name in _apart(store, "HEAD") if name in held or not os.path.lexists(store.root / name)]
     return all(PurePosixPath(name).suffix.lower() in IDLE for name in changed) and all(
         int(made.split()[0]) < _time(turn["since"]["at"]).timestamp() for turn in _turns(project) if turn["session"] == session)
 
 
-def _apart(store: _undo.Store, commit: str | None) -> set[str]:
+def _apart(store: _undo_store.Store, commit: str | None) -> set[str]:
     """The files that differ from a commit's; without one, all."""
     listings = [("ls-files", "--others", "--exclude-standard", "-z")]
     listings.append(("diff", "--no-ext-diff", "--name-only", "--no-renames", "--relative", "-z", commit, "--") if commit else ("ls-files", "-z"))
-    return {name for listing in listings for name in _undo._names(_undo._git(store.root, *listing))}
+    return {name for listing in listings for name in _undo_store.split_names(_undo_store.run_git(store.root, *listing))}
 
 
-def _code(store: _undo.Store, names: list[str]) -> bool:
+def _code(store: _undo_store.Store, names: list[str]) -> bool:
     """Whether somebody wrote code in one of these files."""
     return any(PurePosixPath(name).suffix in WRITTEN and not _made(store, name) for name in names)
 
 
-def _made(store: _undo.Store, name: str) -> bool:
+def _made(store: _undo_store.Store, name: str) -> bool:
     """Whether a tool wrote this file, by its path or by the header it left."""
     from ..changes import leftovers
     from ..testing import mutation
@@ -378,7 +380,7 @@ def _made(store: _undo.Store, name: str) -> bool:
 
 # A pass that proves less.
 
-def _weaker(store: _undo.Store, commands: tuple[str, ...], since: dict[str, Any], now: str, before: dict[str, Any] | None,
+def _weaker(store: _undo_store.Store, commands: tuple[str, ...], since: dict[str, Any], now: str, before: dict[str, Any] | None,
             tests: dict[str, int]) -> dict[str, Any] | None:
     """The problem with a pass after which the check may prove less: tests skipped, deleted or loosened, a checker silenced, or
     fewer tests than at the last pass. Tests that were merged, or an exception with a good reason, look the same, so only the
@@ -387,12 +389,12 @@ def _weaker(store: _undo.Store, commands: tuple[str, ...], since: dict[str, Any]
     try:
         diff = store.git("diff-tree", "-r", "-p", "--unified=1", "--inter-hunk-context=0", "--find-renames", "--src-prefix=a/",
                          "--dst-prefix=b/", "--no-ext-diff", "--no-textconv", since["tree"], now).decode("utf-8", "replace")
-    except _undo.UndoError:  # The earlier files are past their time.
+    except _undo_store.UndoError:  # The earlier files are past their time.
         return None
     flags = [flag for flag in _integrity.weakened(diff, set(re.findall(r"[\w:.-]+", " ".join(commands)))) if not _made(store, flag["path"])]
     if moved and flags:
         # The files this turn changed itself differ from the newest commit older than it.
-        own = _apart(store, _undo._asked(store.root, "rev-list", "-1", "--first-parent", f"--before={since['at']}", "HEAD"))
+        own = _apart(store, _undo_store.ask_git(store.root, "rev-list", "-1", "--first-parent", f"--before={since['at']}", "HEAD"))
         flags = [flag for flag in flags if flag["path"] in own]
     lines = [f"- {flag['path']}{':' + str(flag['line']) if flag['line'] else ''} ({flag['kind']}) {flag['text']}".rstrip() for flag in flags]
     lines = lines[:8] + ([f"- and {len(lines) - 8} more"] if len(lines) > 8 else [])
@@ -411,7 +413,7 @@ def _weaker(store: _undo.Store, commands: tuple[str, ...], since: dict[str, Any]
             "then": f"Undo that and fix the code instead. If {RIGHT}"}
 
 
-def _fewer(store: _undo.Store, before: dict[str, Any] | None, start: str, tests: dict[str, int]) -> list[str]:
+def _fewer(store: _undo_store.Store, before: dict[str, Any] | None, start: str, tests: dict[str, int]) -> list[str]:
     """The commands that ran fewer tests than at the last pass, unless the user's own edits since then explain it."""
     if not before:
         return []
@@ -423,13 +425,13 @@ def _fewer(store: _undo.Store, before: dict[str, Any] | None, start: str, tests:
             "skipped, and why." for command, count, last in fewer]
 
 
-def _moved(store: _undo.Store, since: dict[str, Any]) -> str | None:
+def _moved(store: _undo_store.Store, since: dict[str, Any]) -> str | None:
     """From where to where HEAD went, if by more than commits made in this turn, as another branch, a pull or a rebase moves it."""
     before = since["head"]
-    now = before and _undo._head(store)
+    now = before and _undo_save.head_commit(store)
     if not now or before == now:
         return None
-    walked = _undo._asked(store.root, "rev-list", "--timestamp", "--left-right", f"{before}...{now}")
+    walked = _undo_store.ask_git(store.root, "rev-list", "--timestamp", "--left-right", f"{before}...{now}")
     began = _time(since["at"]).timestamp()
     if walked is not None and all(side.startswith(">") and int(stamp) >= began for stamp, side in map(str.split, walked.splitlines())):
         return None
@@ -503,7 +505,7 @@ def _said(ran: dict[str, Any]) -> str:
     return "\n".join(part for part in parts if part.strip())
 
 
-def _before(store: _undo.Store, record: dict[str, Any], turn: dict[str, Any], now: str) -> str:
+def _before(store: _undo_store.Store, record: dict[str, Any], turn: dict[str, Any], now: str) -> str:
     """How the check stood before this turn, and the files that changed since, which the user or another session may have edited."""
     said, start, since = [], turn["tree"], turn["since"]["tree"]
     if record.get("failing"):

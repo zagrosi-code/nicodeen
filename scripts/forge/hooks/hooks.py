@@ -169,9 +169,9 @@ def _answer_check(args: argparse.Namespace) -> int:
 
 
 def _answer_undo(args: argparse.Namespace) -> int:
-    from ..undo import undo
+    from ..undo import undo_hooks
 
-    return undo.run_hook(args, INPUT_LIMIT)
+    return undo_hooks.run_hook(args, INPUT_LIMIT)
 
 
 def _answer_brief(args: argparse.Namespace) -> int:
@@ -809,9 +809,9 @@ def _publish_text(payload: dict[str, Any]) -> list[str]:
         if key in payload:
             lines.append(f"{label}: {payload[key]}")
     if payload.get("undo_left_out"):
-        from ..undo import undo
+        from ..undo import undo_plan
 
-        lines.extend(f"Undo leaves out: {line}" for line in undo.reasons(payload["undo_left_out"]))
+        lines.extend(f"Undo leaves out: {line}" for line in undo_plan.reasons(payload["undo_left_out"]))
     if payload.get("checks"):
         lines.append(f"Checked before the agent stops: {', '.join(payload['checks'])}")
     if "push_allow" in payload:
@@ -939,16 +939,16 @@ def _first_check(target: Path, settings: Path, checks: tuple[str, ...], dry_run:
 def _first_state(target: Path, settings: Path, dry_run: bool) -> dict[str, Any]:
     """The project's first saved state, which reads every file; later ones read only what changed. Taken before the hooks
     are written, it also shows that they will work here."""
-    from ..undo import undo
+    from ..undo import undo_plan, undo_save
 
     if dry_run:
         return {}
     try:
-        state, facts, store = undo.save(target, "saved", "undo turned on")
+        state, facts, store = undo_save.save(target, "saved", "undo turned on")
     except (OSError, ValueError) as exc:
         raise HookError("undo-cannot-save", f"No state of {target} could be saved, so {settings} stays as it was: {exc}",
                         **getattr(exc, "details", {})) from exc
-    return {"undo_state": state["id"], "undo_store": str(store.folder), "undo_left_out": undo.by_reason(facts["left_out"])}
+    return {"undo_state": state["id"], "undo_store": str(store.folder), "undo_left_out": undo_plan.by_reason(facts["left_out"])}
 
 
 def uninstall(args: argparse.Namespace) -> int:
@@ -1171,13 +1171,13 @@ def _probe(args: argparse.Namespace, target: Path, entry: tuple[str, Any, dict[s
 
 def _probe_undo(args: argparse.Namespace, target: Path, report: dict[str, Any], event: str, hook: str) -> dict[str, Any]:
     """The installed command saves the present state, silently, and the newest saved state is then the present one."""
-    from ..undo import undo
+    from ..undo import undo_save
 
     case = ({"prompt": f"{_policy.PRODUCT} hooks self-test"} if hook == "undo" else
             {"tool_name": "Bash", "tool_input": {"command": "rm -rf build"}})
     payload = {"session_id": _policy.SELF_TEST_SESSION, "cwd": str(target), "hook_event_name": event, **case}
     _compare(report, hook_argv(hook, target, args.host), target, case, payload, None, HOOKS[hook][3])
-    if not report["problems"] and not undo.current(target):
+    if not report["problems"] and not undo_save.current(target):
         report["problems"].append("answered, but the newest saved state is not the present one; run self-test while "
                                   "nothing changes the project")
     return {**report, "passed": not report["problems"], "checks": 1}

@@ -95,7 +95,7 @@ def runs(root):
 
 
 def kinds(forge, root):
-    return [state["kind"] for state in forge.undo._states(forge.undo.find_store(root))["states"]]
+    return [state["kind"] for state in forge.undo_save.read_states(forge.undo_store.find_store(root))["states"]]
 
 
 def test_the_check_runs_only_after_a_change_to_more_than_docs(root, stop):
@@ -198,7 +198,7 @@ def test_without_a_note_or_a_commit_everything_counts_as_changed(root, fire):
 def test_a_check_runs_once_git_dropped_the_noted_files(root, stop, prompt, forge):
     write(root, {"src/b.txt": "in no commit\n"})
     prompt("one")
-    for path in (forge.undo.find_store(root).folder / "objects").glob("??/*"):  # As its housekeeping does after a day.
+    for path in (forge.undo_store.find_store(root).folder / "objects").glob("??/*"):  # As its housekeeping does after a day.
         path.chmod(0o666)
         path.unlink()
     write(root, {"src/a.txt": "fine\n", "tests/test_a.py": SKIPPED})
@@ -214,7 +214,7 @@ def test_undos_housekeeping_leaves_what_the_next_answer_needs(root, stop, prompt
     assert stop() and stop(again=True)["systemMessage"]
     write(root, {"src/b.txt": "the user's own\n"})
     prompt("one")
-    forge.undo.find_store(root).git("prune")
+    forge.undo_store.find_store(root).git("prune")
     write(root, {**summary(3), "src/a.txt": "fine\n", "tests/test_a.py": SKIPPED})
     told = stop()["reason"]
     assert "(test-skip)" in told and "ran 3 tests; when it last passed it ran 5" in told
@@ -228,7 +228,7 @@ def test_a_check_for_one_package_runs_there(root, fire, forge):
     write(pay, {"src/a.txt": "fine\n"})
     assert fire("check", {"hook_event_name": "Stop"}, "--target-dir", str(pay), "--check", CHECK) == "" and runs(pay) == 1
     records = {forge.finish_check._project(root / folder).record for folder in ("", "packages/pay", "packages/shop")}
-    assert len(records) == 3 and all(forge.undo.open_store(root / folder).key in str(records) for folder in ("", "packages/pay"))
+    assert len(records) == 3 and all(forge.undo_store.open_store(root / folder).key in str(records) for folder in ("", "packages/pay"))
     write(root, {"packages/shop/cart.js": "2\n"})  # One package can break another.
     assert fire("check", {"hook_event_name": "Stop"}, "--target-dir", str(pay), "--check", CHECK) == "" and runs(pay) == 2
 
@@ -544,7 +544,7 @@ def test_going_back_to_the_last_files_that_passed(root, stop, forge, capsys):
     write(root, {"src/a.txt": "passes\n"})
     assert stop() is None
     write(root, {"src/a.txt": "bad\n"})
-    forge.undo.save(root, "turn", "break it more")
+    forge.undo_save.save(root, "turn", "break it more")
     write(root, {"src/a.txt": "worse\n"})
     capsys.readouterr()
     assert forge.entrypoint.main(["undo", "restore", "--passed", "--target-dir", str(root)]) == 0

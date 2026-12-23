@@ -116,9 +116,9 @@ def test_no_hook_needs_the_note(root, call, called, blocked):
 
 def test_the_notes_are_no_change_to_the_project(forge, root, call):
     call("undo")
-    [first] = forge.undo._states(forge.undo.find_store(root))["states"]
+    [first] = forge.undo_save.read_states(forge.undo_store.find_store(root))["states"]
     call("guard")
     call("undo")
-    assert [state["id"] for state in forge.undo._states(forge.undo.find_store(root))["states"]] == [first["id"]]
+    assert [state["id"] for state in forge.undo_save.read_states(forge.undo_store.find_store(root))["states"]] == [first["id"]]
     if (root / ".git").exists():
         assert git(root, "status", "--porcelain", "--untracked-files=all").splitlines() == ["?? a.txt"]

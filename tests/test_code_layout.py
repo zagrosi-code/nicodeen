@@ -54,7 +54,6 @@ CEILINGS = {
     "state": 550,
     "state_first": 850,
     "transaction_io": 850,
-    "undo": 1_500,
     "usage": 600,
     "validation": 700,
     "why": 800,
@@ -63,7 +62,6 @@ CEILINGS = {
 # Modules that import each other, some of them only inside a function. One may leave its cycle, but none may join one:
 # move what both need into a module that imports neither, or pass it in.
 CYCLES = [
-    "lost_files undo",
     "session storage",
     "hooks rule_briefs",
     "lessons rule_sources",

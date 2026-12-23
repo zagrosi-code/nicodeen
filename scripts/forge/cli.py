@@ -48,12 +48,12 @@ def invoke_command(args: argparse.Namespace) -> int:
         if not isinstance(cause, (OSError, ValueError)):
             raise
         return _output.print_json({"success": False, "error": str(cause)}, 1)
-    from .undo import undo
+    from .undo import undo_hooks
     from .implement import usage
 
     usage.link(args)
     if code == 0:
-        undo.mark(args)
+        undo_hooks.mark(args)
     return code
 
 

@@ -81,6 +81,16 @@ class Runtime:
         setattr(self, name, module)
         return module
 
+    def patch(self, monkeypatch, folder: str, name: str, value) -> None:
+        """Set a name in every module of a folder that has it: each module that imports a function or a limit holds its own."""
+        modules = [getattr(self, Path(path).stem) for path in self.package.MODULE_NAMES
+                   if path.split("/")[1] == folder and not path.endswith("/__init__.py")]
+        holding = [module for module in modules if hasattr(module, name)]
+        if not holding:
+            raise AttributeError(f"no module in {folder} has {name}")
+        for module in holding:
+            monkeypatch.setattr(module, name, value)
+
 
 def load_runtime(script: Path) -> Runtime:
     return Runtime(load_entrypoint(script))
