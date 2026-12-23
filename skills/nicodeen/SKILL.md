@@ -53,7 +53,7 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 | Take back an agent's changes, or find lost files | [Undo](../undo/SKILL.md) |
 | Leave or read a note for the next session | [Handover](references/handover.md) |
 | Block risky commands, hold an agent until tests pass, keep plans through compaction | [Guardrails](../guardrails/SKILL.md) |
-| Ready or split a pull request, answer its review, fix CI | [Pull request](../pull-request/SKILL.md) |
+| Ready or split a PR, settle conflicts, answer reviews, fix CI | [Pull request](../pull-request/SKILL.md) |
 | Check an app's security before launch | [Security check](../security-check/SKILL.md) |
 | Explain code or a change | [Explain code](../explain-code/SKILL.md) |
 | Fix `AGENTS.md`, `CLAUDE.md` or docs, or keep a rule | [Agent instructions](../agents-md/SKILL.md) |

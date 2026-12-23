@@ -77,9 +77,10 @@ strongest place that fits:
 python3 "{plugin_root}/scripts/zagrosi_skills.py" lessons add --target-dir "{target_dir}" --title "Dates are stored in UTC" --text "Local times broke the March invoices. Use utc_now()." --paths "billing/**" --applies-when "storing or comparing a date" --retire-when "the database converts them"
 ```
 
-Add `--id utc-dates --level MUST` when plan review and Finish must rule on it. The command refuses a lesson that is
-said already; edit that one instead. Write the rule as what to do, with the reason. Show the user the words and the
-place. Install a hook only when they say yes.
+Add `--id utc-dates --level MUST` when plan review and Finish must rule on it. The command refuses a lesson that
+says the same as another, holds a secret or leaves a block open, and lists close ones under `near`; edit that one
+instead. Write the rule as what to do, with the reason. Show the user the words and the place. Install a hook only
+when they say yes.
 
 ## Finish
 

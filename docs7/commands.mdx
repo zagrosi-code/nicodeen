@@ -25,7 +25,7 @@ python3 "$helper" impact --file src/labels.py --symbol normalize --pretty
 # What does my uncommitted change affect?
 python3 "$helper" review-diff --pretty
 # What did this branch leave behind?
-python3 "$helper" leftovers --base main --pretty
+python3 "$helper" leftovers --pretty
 # Which changed lines would no test catch?
 python3 "$helper" test-gaps --pretty -- npm test
 # Do the docs still match the code?
@@ -33,7 +33,7 @@ python3 "$helper" doc-check --pretty
 # Which ways into this app need a check?
 python3 "$helper" security-scan --pretty
 # Is this branch ready for review?
-python3 "$helper" pr ready --base main --pretty
+python3 "$helper" pr ready --pretty
 # What would an undo change?
 python3 "$helper" undo show --pretty
 # Can I run mutation checks on this file?

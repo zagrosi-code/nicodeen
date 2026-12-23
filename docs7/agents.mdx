@@ -87,7 +87,8 @@ again, so keep live services out of them, and `pr status` asks GitHub.
 | Where saved work stopped | `status --path PLAN_FOLDER` |
 | Who calls a function | `impact --file src/labels.py --symbol normalize` |
 | What a change touches | `review-diff --base main` |
-| What a change left behind | `leftovers --base main` |
+| What a change left behind | `leftovers` |
+| What a merge clashes on, or lost | `pr conflicts` |
 | Which changed lines no test would catch | `test-gaps -- npm test` |
 | Which docs no longer match the code | `doc-check` |
 | Every way into an app | `security-scan` |
@@ -96,7 +97,7 @@ again, so keep live services out of them, and `pr status` asks GitHub.
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
-python3 "$helper" leftovers --base main --pretty
+python3 "$helper" leftovers --pretty
 ```
 
 Run them in the project, or add `--target-dir`. Exit code 0 means that the report was made, not that

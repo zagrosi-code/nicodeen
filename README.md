@@ -34,7 +34,7 @@ pull requests ready. It works in Claude Code, Codex and
 | check this app is safe to launch | Every way in, tried as a stranger | [`security-check`](https://zagrosi-code-nicodeen.docs7.io/security-check) |
 | design our landing page | A page that tells your story, checked in a browser | [`design`](https://zagrosi-code-nicodeen.docs7.io/design) |
 | clean up after the last change | Less code, same behavior | [`cleanup`](https://zagrosi-code-nicodeen.docs7.io/cleanup) |
-| get this branch ready for review | An honest description, answered comments, CI's state | [`pull-request`](https://zagrosi-code-nicodeen.docs7.io/pull-request) |
+| get this branch ready for review | An honest description, conflicts settled, comments answered | [`pull-request`](https://zagrosi-code-nicodeen.docs7.io/pull-request) |
 | explain this change | Plain words, with the lines that prove them | [`explain-code`](https://zagrosi-code-nicodeen.docs7.io/explain-code) |
 | check CLAUDE.md matches the code | False commands, paths and rules, corrected | [`agents-md`](https://zagrosi-code-nicodeen.docs7.io/agents-md) |
 | split this PRD into parts | Ordered specs that trace every requirement | [`project`](https://zagrosi-code-nicodeen.docs7.io/large-projects) |

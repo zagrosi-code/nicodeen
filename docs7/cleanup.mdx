@@ -18,7 +18,8 @@ It starts from a search like this one, reads each line it names, and removes it 
 it stays:
 
 ```text
-3 files changed since f557440d8099, +15 -0
+3 files changed since f557440d8099 on main, +15 -0
+Only the names of 1 file were read: no rules for .md files (1: notes.md).
 
 Stand-ins for real work: finish them, or tell the user (1)
   src/cart.js:2  In a real app, this would apply taxes
@@ -37,16 +38,16 @@ Files nobody asked for (1)
 ```
 
 It also finds commented-out code, comments that repeat the next line, functions that exist
-elsewhere and new packages. Every line is a lead to judge, and nothing here blocks a commit. To
+elsewhere or that nothing calls, and new packages. Every line is a lead to judge, and nothing here blocks a commit. To
 look yourself:
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
-python3 "$helper" leftovers --base main --pretty
+python3 "$helper" leftovers --pretty
 ```
 
-For a project somebody else built, or one you never read, ask about all of it. By hand, write
-`--all` for `--base main`.
+For a project somebody else built, or one you never read, ask about all of it. By hand, add
+`--all`.
 
 ```text
 Use nicodeen to find what is unfinished in this whole project: stand-ins, hidden errors and test data. Change nothing.
