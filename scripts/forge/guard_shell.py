@@ -959,6 +959,7 @@ class Shell:
     environment: frozenset[str] = frozenset()  # Variables it gets set: as a prefix, through env, or exported.
     prefixed: frozenset[str] = frozenset()  # Of those, the ones its prefix or a wrapper sets; "*" all after env -i.
     heads: tuple[str | None, ...] = ()  # Per argument, the text an unknown one that stays one word starts with.
+    tail: str | None = None  # The file a command word names in a folder only the shell knows, as in `"$BIN/tool"`.
     listed: frozenset[int] = frozenset()  # The arguments a PowerShell comma joins to the one before.
     pwd: tuple[str, ...] = ()  # The names the shell that runs it gives its folder: see `_Place`.
     # It runs whenever the call does: not after `&&` or `||`, in a branch, loop, function, block, substitution or
@@ -976,7 +977,7 @@ class Shell:
     @property
     def program(self) -> str | None:
         """The command word's basename, lowercased and without `.exe`; None while it is unknown or ambiguous."""
-        text = self.text(0)
+        text = self.text(0) if self.tail is None else self.tail
         return _program(text) if text is not None else None
 
     def text(self, index: int) -> str | None:
@@ -1332,6 +1333,12 @@ def _assignment(word: Word) -> tuple[str, Word | None] | None:
         return None
     rest = word.parts[0][1][match.end():]
     return match[1], None if match[2] else Word(([("raw", rest)] if rest else []) + word.parts[1:])
+
+
+def _tail(word: Word) -> str | None:
+    """The plain text after the last slash of a word that stays one word."""
+    *folders, name = re.split(r"[\\/]", "".join(value if kind in ("lit", "raw") else "\0" for kind, value in word.parts))
+    return name if folders and name and "\0" not in name and not word.splits else None
 
 
 def _split_top(text: str, separator: str) -> list[str]:
@@ -2076,7 +2083,8 @@ class ShellReader:
         cwd = state.cwd if state.pwd == (state.cwd,) or command.dialect == "posix" and not self.nt else None
         return Shell(argv, redirects, cwd, command.dialect, feed,
                      self.values(command.stdin, state, command.dialect) if command.stdin else None,
-                     environment=frozenset(prefixed | state.exported), heads=tuple(heads), prefixed=frozenset(prefixed),
+                     environment=frozenset(prefixed | state.exported), heads=tuple(heads),
+                     tail=_tail(words[0]) if argv and argv[0] is None else None, prefixed=frozenset(prefixed),
                      listed=frozenset(listed), pwd=state.place[1])
 
     def _declared(self, word: Word, builtin: str, state: _State) -> str:

@@ -23,7 +23,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import cached_property
-from itertools import product
+from itertools import product, takewhile
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -776,6 +776,19 @@ def _delete_operands(context: _Context, shell: Shell, name: str | None, pwsh: bo
     return forced, maybe, operands
 
 
+def _may_delete(shell: Shell, pwsh: bool) -> bool:
+    """Whether a command only the shell knows may be a delete: its words name one, as after `$SUDO`, or rm or Remove-Item
+    takes each of its options, unlike the `-m` of `$PY -m pytest -rf`."""
+    texts = [shell.text(index) or "" for index in range(1, len(shell.argv))]
+    if any(text.rpartition("/")[2].lower() in _DELETERS for text in texts):
+        return True
+    for option in (text.partition("=")[0] for text in takewhile(lambda text: text != "--", texts) if text.startswith("-")):
+        if not (re.fullmatch(r"-[dfiIPRrvWx]*", option) or option.startswith("--") and abbreviation(option, _RM_LONG)
+                or pwsh and abbreviation(option[1:].partition(":")[0].lower(), _REMOVE_ITEM)):
+            return False
+    return True
+
+
 def _rsync_deleted(context: _Context, shell: Shell) -> list[Target]:
     """What `rsync --delete` may delete: everything inside its destination on this machine."""
     short, long = _COPIERS["rsync"]
@@ -812,7 +825,7 @@ def _deleted(context: _Context, shell: Shell) -> list[Target]:
         forced, maybe, operands = _delete_operands(context, shell, name, pwsh)
         if pwsh and forced and not operands and (source := context.items_source(shell.feed)) is not None:
             return _piped_items(context, source)  # Remove-Item deletes what its pipeline hands it.
-    elif name is None and shell.argv:
+    elif name is None and shell.argv and _may_delete(shell, pwsh):
         forced, _, operands = _delete_operands(context, shell, None, pwsh)  # An unknown command with delete flags.
         maybe = False
     else:

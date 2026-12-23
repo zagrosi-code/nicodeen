@@ -265,6 +265,16 @@ def test_shell_lexer_reads_an_array_as_a_value_whose_words_may_run(forge, root):
     assert programs(forge, root, "F=(a)rm -rf x") == ["a", "rm"]  # In zsh.
 
 
+def test_shell_lexer_knows_a_command_by_the_file_its_path_ends_with(forge, root):
+    """Its folder may be unknown, but a path names a program, which leaves the shell's folder and variables alone."""
+    for command in ('"$ENV/bin/python" x', '"$(dirname "$PY")"/python x', '"$ENV/bin/python.exe" x'):
+        shell = shells(forge, root, command)[-1]
+        assert shell.program == "python" and shell.text(0) is None, command
+    for command in ('"$PY" x', '$ENV/bin/python x', '"$ENV/$PY" x', '"$ENV/" x'):  # An unquoted folder may hold a blank.
+        assert shells(forge, root, command)[-1].program is None, command
+    assert programs(forge, root, '& "$env:VENV\\Scripts\\python.exe" x', "PowerShell") == ["python"]
+
+
 def test_shell_lexer_reads_powershell_nesting_and_splats(forge, root):
     assert "remove-item" in programs(forge, root, 'Write-Output @"\n$(Remove-Item -Recurse x)\n"@', "PowerShell")
     assert programs(forge, root, "Write-Output @'\n$(Remove-Item -Recurse x)\n'@", "PowerShell") == ["write-output"]
@@ -591,6 +601,7 @@ def config_hint(root: Path) -> str:
     ("rm -rf $(pwd)/..", "work", "a parent of the project root"),
     ("rm -rf ../..", "", "a parent of the home folder"),
     ("$X -rf ~", "home", "the home folder"),
+    ("$SUDO -u root rm -rf ~", "home", "the home folder"),
     ('rm -rf "$HOME"', "home", "the home folder"),
     ("rm -rf ${HOME}/", "home", "the home folder"),
     ("npx rimraf ~", "home", "the home folder"),
@@ -1079,7 +1090,8 @@ def test_guard_denies_functions_it_cannot_follow(guard, tree, command, error):
     "for d in build dist; do (cd $d && make clean); done; rm -rf dist", "case x in a) cd sub;; b) rm -rf build;; esac",
     "f() { rm -rf build; }; f", 'for f in *.log; do rm -f "$f"; done',
     "cd sub; for x in a b; do :; done; rm -rf ../build", "cd sub && X=build; rm -rf ../$X",
-    "X=build && Y=$X && cd sub && make; rm -rf ../$Y",
+    "X=build && Y=$X && cd sub && make; rm -rf ../$Y", '"$ENV/bin/python" -m pytest -rf; rm -rf build',
+    '. ./y.sh; "$PY" -m pytest tests -q -rfE', '. ./y.sh; "$ENV/bin/pytest" tests -rf',
 ])
 def test_delete_rule_passes_deletes_every_outcome_keeps_in_the_project(guard, tree, command):
     assert guard.decide(bash(command, tree), tree, host="claude") is None, command
