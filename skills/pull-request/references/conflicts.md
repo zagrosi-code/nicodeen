@@ -1,23 +1,23 @@
 # Merge a branch and settle its conflicts
 
-A clash is two people wanting something of the same lines. The aim is a result that does what both wanted, not a file
-without markers. A line that gets lost here shows up nowhere: no conflict, no diff that anyone reads, and often no
-failing test.
+The aim is a result that does what both sides wanted, not a file without markers. A line that gets lost here shows up
+nowhere: no conflict, no diff that anyone reads, often no failing test.
 
 ## Before you merge
 
-```bash
-python3 "{plugin_root}/scripts/zagrosi_skills.py" --pretty pr conflicts --target-dir "{target_dir}" --base origin/main
-```
+1. **Start clean and current.** Commit what is open, or set it aside after asking. Then `git fetch` and name the remote's
+   branch, since a local `main` may be weeks old. In a fork, that is `upstream/main`.
+2. **See what is coming.** This changes nothing:
 
-It changes nothing. For each clash it shows what stood there before, what each side made of it and the commits that
-did. Under *No clash for Git* stands what merges by itself and still breaks, such as a call to a function that the
-other side renamed.
+   ```bash
+   python3 "{plugin_root}/scripts/zagrosi_skills.py" --pretty pr conflicts --target-dir "{target_dir}" --base origin/main
+   ```
 
-1. **Commit or set aside what is open**, after asking. Bring the base up to date with `git fetch`.
-2. **Read why.** Open the commits it names and their pull requests. Say for each clash what either side wanted, in one
-   line each.
-3. **Merge the way the project does**, `git merge origin/main` unless its rules or the user say rebase.
+   It shows both versions of each clash with the commits behind them. *No clash for Git* lists what merges by itself and
+   still breaks, such as a call to a function that the other side renamed.
+3. **Read why.** Open those commits and their pull requests. Say for each clash, in a line, what either side wanted.
+4. **Merge the way the project does,** but stop before the commit: `git merge --no-commit origin/main`, unless its rules
+   or the user say rebase.
 
 ## Settle each clash
 
@@ -25,35 +25,38 @@ other side renamed.
   side wrote, and a line that one side deleted on purpose stays away.
 - If both can't hold, such as two prices or two behaviors for one button, stop and ask the user, with both versions
   and who wrote them. Never pick one quietly.
-- Never take one side for a whole file with `--ours`, `--theirs` or `git checkout`, unless a tool writes that file.
-  Such files, like lock files, are made anew with their tool once the rest is settled.
-- Two migrations with the same number: the one that has run anywhere keeps it, and the other gets the next.
-- Change nothing else on the way. If it becomes a mess, `git merge --abort` or `git rebase --abort` brings back the
-  start.
+- Never take a whole file with `--ours` or `--theirs`; in a rebase the two swap sides.
+- **Deleted on one side, changed on the other:** find where the code went and make the change there. If it is gone for
+  good, ask.
+- **Only formatted on one side:** keep the other side's code and run the formatter over it.
+- **Lock files and others that a tool writes:** settle what they are made from, take the base's version and run the tool
+  on it. Without one it would update every package.
+- **Two migrations with one number or one predecessor:** the one that has run anywhere keeps it; the other follows.
+- Change nothing else on the way. `git merge --abort` and `git rebase --abort` bring back the start.
 
 ## Check before you commit
 
-Add the files and run `pr conflicts --target-dir "{target_dir}"` again, without `--base`. It counts the lines both
-sides wrote and names each one that is missing:
+`git add` the files you settled, by name, and run the command again without `--base`:
 
 | It says | Do |
 |---|---|
-| `gone` | Put the line back, or say why neither side needs it now |
-| `back, though … had removed it` | Take it out again, unless the other side still uses it |
-| `stands 2 times` | Keep one |
-| `1 } missing`, `1 { too many` | Read where both functions end; Git shares one brace between them |
-| `written in the merge, on neither side` | Fine if you wrote it to join both; the user should hear of it |
-| `Put together by hand` | Read the line once more |
-| `uses`, `calls` or `imports` something the other side changed | Change that line to what is there now |
+| `gone` | Put it back, or say why neither side needs it now |
+| `back, though … had removed it` | Take it out, unless the other side still uses it |
+| `stands 2 times`, `has both versions` | Keep one |
+| `1 } missing`, `can't be read any more` | Read where both blocks end: Git shows a last line they share, such as `}` or `break;`, only once |
+| `is out`, `another version`, `its old name` | One side's change to a whole file: take it over, or ask |
+| `written in the merge, on neither side` | Fine if you wrote it to join both; tell the user |
+| `Changed in the merge`, `Put together by hand` | Read it once more |
+| `uses`, `calls` or `imports` | Change that line to what is there now |
 
-Then run the tests that both sides came with, not only yours. Commit, and name in the message what you chose where both
-could not stay. Push only as far as the user asked.
+Then build, and run the tests that both sides came with, not only yours. Commit, and name in the message what you chose
+where both could not stay. Push only as far as the user asked.
 
 ## Rebase, cherry-pick, and merges that are done
 
-- **Rebase and cherry-pick:** run it at every stop, before `git rebase --continue`. Once a rebase is through, hold the
-  whole branch against where it stood with `--before ORIG_HEAD`, or its old commit from `git reflog`. A rebased branch needs a
-  force push: ask first, and use `--force-with-lease`.
-- **A merge from last week:** `--commit MERGE` checks it. Use it when something that worked is gone since.
+- **Rebase and cherry-pick:** run it at every stop, then `git -c core.editor=true rebase --continue`, which opens no
+  editor. Once a rebase is through, hold the branch against where it stood with `--before "@{1}"`, or its old commit
+  from `git reflog`. It then needs a force push: ask first, and use `--force-with-lease`.
+- **A finished merge:** `--commit MERGE`, with `--base BRANCH` if it was squashed.
 - **Several agents' branches:** merge them one at a time, with this check and the tests after each. The second branch
   has never seen the first.
