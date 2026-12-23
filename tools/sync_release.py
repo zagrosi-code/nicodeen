@@ -18,6 +18,8 @@ FOLLOWED_LINKS = (*LINK_ROOTS, "docs/")
 MARKDOWN_LINK = re.compile(r'(?<!!)\[[^\]\n]+\]\(\s*(?:<([^>\n]+)>|([^\s)]+))(?:\s+["\'][^\n]*?["\'])?\s*\)')
 # Generated hash manifests change with every test edit but ship no new behavior.
 GENERATED_MANIFESTS = {"scripts/forge/sources.py": "TEST", "scripts/zagrosi_skills.py": "RUNTIME"}
+# Each host and npm reads the version from a file of its own.
+VERSIONED = (".codex-plugin/plugin.json", ".claude-plugin/plugin.json", "package.json", "gemini-extension.json")
 
 
 def project_version(text: str) -> str:
@@ -85,7 +87,7 @@ def unreleased_changes(root: Path, base: str) -> list[str]:
 def synchronize(root: Path, check: bool = False) -> list[str]:
     version = project_version((root / "pyproject.toml").read_text())
     changed = []
-    for name in (".codex-plugin/plugin.json", ".claude-plugin/plugin.json", "package.json"):
+    for name in VERSIONED:
         path = root / name
         metadata = json.loads(path.read_text())
         if not isinstance(metadata, dict):

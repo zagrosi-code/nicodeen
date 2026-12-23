@@ -1,0 +1,76 @@
+---
+title: Explain a codebase or an AI-written change with Claude Code or Codex
+sidebarTitle: Explain code
+description: Get a project, a pull request or one question explained in plain words, with the file and line behind each claim, then answer three questions to check that you understood it.
+---
+
+An agent can write more code in an hour than you can read in a day, and then you own it. Ask for an
+explanation with a place in the code behind each claim, so you can check it.
+
+```text
+Use nicodeen to explain what this branch changes, and where a mistake would hurt most.
+```
+
+Nothing in your project is edited.
+
+## Ask your question
+
+| You want to understand | Say “Use nicodeen to …” |
+| --- | --- |
+| A change | explain pull request 42 to someone who doesn't code |
+| A project you just joined | show me around this project: the main parts and one request followed through them |
+| One thing | explain how sign-in works here |
+| A reason | find out why `retry.py` waits seven seconds |
+| Code you let an agent write | explain what you built today, then ask me three questions about it |
+
+Say who it is for and how much code you want to see. Without names from the code, the places come in a
+list at the end.
+
+## What you get
+
+The answer comes in the first sentence. Then it follows one real path, in the order things happen:
+
+```text
+Deleting an order does nothing yet: the shop answers “done” and keeps the order.
+
+1. The request arrives at src/server.js:15. No sign-in check stands in front of it, unlike the two
+   order routes above it (src/server.js:13-14).
+2. It answers 204 straight away. The orders in src/orders.js:3 are never touched.
+3. So the customer sees a success, and GET /orders/:id still finds the order (src/orders.js:11).
+
+Probably unfinished: no commit or comment says why. I did not run the server.
+```
+
+What the agent read, what it guessed and what it left out are kept apart. When nobody wrote down a
+reason, it says “probably” and what makes it think so.
+
+## How it checks itself
+
+Before you see the text, a command looks up every file, line, name and command in it:
+
+```text
+explain.md
+  2: [no-such-line] src/server.js:40 (src/server.js has 21 lines)
+```
+
+It can't tell whether a line says what the text claims, so the agent opens the lines you are likely to
+act on once more.
+
+## Make sure it sticks
+
+```text
+Use nicodeen to show me how sign-in works here, then ask me three questions about it.
+```
+
+The questions come one at a time and are about consequences, not names: “A worker dies halfway through.
+What does the customer see?” You answer first, then see the line that settles it. Trying first helps you
+remember more than reading along.
+
+## Go on from there
+
+- A bug it noticed is named at the end: ask for a [fix](/debug).
+- To judge a change instead of understanding it, ask for a [review](/review).
+- To find the requirement and the test behind a line that nicodeen wrote, see
+  [trace a line](/commands#trace-a-line-to-its-requirement).
+- To keep the explanation for others, ask for it in your docs, and
+  [check it against the code](/agents-md) from then on.

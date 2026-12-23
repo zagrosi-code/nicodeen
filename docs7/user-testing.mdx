@@ -1,0 +1,87 @@
+---
+title: "User testing with Claude Code or Codex: agents try your app as its users"
+sidebarTitle: User testing
+description: Fresh agents play a newcomer, a hurried expert or someone without a mouse. They try to reach a goal in your running app, and you get what stopped them, step by step.
+---
+
+Tests check what you thought of. A user test finds what you didn't: agents that have never seen
+the code try to get something done in your running app, and tell you where they got stuck.
+
+```text
+Use nicodeen to try this app as a new customer on a phone, and tell me where they get stuck.
+```
+
+It works for websites, command-line tools, HTTP APIs, libraries, desktop apps and apps in a phone
+simulator.
+
+## What happens
+
+1. **It picks people and goals:** three to eight tasks such as “book a table for six”, never a list
+   of buttons to press.
+2. **It starts your app** the way your docs say, with test accounts and made-up data.
+3. **Fresh agents try.** Each one knows what a user would know: what the app is for, the goal and
+   where to find it. None of them sees the code.
+4. **It repeats every problem they report,** so you don't chase one that isn't there.
+5. **It fixes the bugs that hold up,** each with a test that fails first, and sends a new tester
+   through the same task.
+
+Ask only for a report, and it stops after step 4.
+
+## Who tries it
+
+| Tester | What they do |
+| --- | --- |
+| Newcomer | Starts at your README or home page and knows nothing else |
+| Hurried expert | Takes shortcuts, clicks twice, goes back halfway |
+| Careless user | Leaves fields empty, types impossible dates, pastes too much |
+| Someone without a mouse | Uses the keyboard or a screen reader for everything |
+
+Where people have different rights, each role gets its own tester. You can also describe a person:
+
+```text
+Use nicodeen to try the returns page as a shop owner who opens it once a month.
+```
+
+## What you get
+
+Each task ends as `passed`, `friction` (done, after confusion or a detour), `failed` or `blocked`.
+Problems come worst first, with the steps to see them yourself. One could read:
+
+```text
+failed · Newcomer · order two mugs to an address in Norway
+high: nothing happens on “Place order” when the postcode has four digits
+  Steps     cart, checkout, country Norway, postcode 0150, Place order
+  Expected  an order number
+  Seen      no message, and the button stays grey, 3 of 3 times
+  Evidence  checkout-norway.png
+```
+
+Screenshots and logs stay outside your repository, with passwords and tokens blacked out.
+
+## Say what to try
+
+- “Only the checkout, on a narrow screen.”
+- “Change nothing. I want the report.”
+- “Follow the README on a clean copy, as if you had never seen this project.”
+- “Use staging.example.com with the test account.”
+- “Use deep.” It adds more tasks and testers.
+
+## What to have ready
+
+- **A way to start the app** that works on this computer.
+- **A browser the agent can drive** for a website, such as the one in Claude Code's desktop app or
+  Playwright. Without one those tasks come back `blocked`; nicodeen never guesses the result
+  from the code.
+- **Test data.** Without any, it uses your project's fixtures.
+
+Testers never touch production, real accounts, payments or messages to real people, and they use a
+fresh browser profile instead of yours.
+
+## Know what it tells you
+
+Agents find dead ends, unclear words and broken steps. They can't tell you whether people want the
+product, so watch a few real ones too. [Builds](/build) at standard or deep depth run a user test by
+themselves when people will see the change.
+
+Before strangers get in, run a [security check](/security-check). To change how a page looks rather
+than how it works, see [Design a page](/design).

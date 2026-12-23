@@ -1,6 +1,7 @@
 ---
 name: project
 description: Split a PRD or large project into ordered specs for spec-driven development, one per unit, and track what is done. Use when a brief spans several independent products or planning units. Not for a single feature or fix.
+license: MIT
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -32,16 +33,15 @@ the owning split spec.
 
 ## Run
 
-Resolve absolute `plugin_root`: the plugin directory two levels above this skill's
-folder, containing `scripts/zagrosi_skills.py`; never the target repo. Claude Code
-substitutes it when loading this skill: `${CLAUDE_PLUGIN_ROOT}`. Literal text there
-means the file was read directly: derive the path; no such shell variable exists.
-Without `scripts/zagrosi_skills.py` there, stop; ask the user to install nicodeen:
-https://github.com/zagrosi-code/nicodeen#install.
-Prefix helper calls and returned argv with `python3 "{plugin_root}/scripts/zagrosi_skills.py"`
-(Python 3.11+, `python` or `py -3` on Windows) for host pre-approvals.
-Under `run_workflow.py`, use its supplied Python. `target_dir` is the repository
-the units build, usually the current folder.
+Resolve `plugin_root` to an absolute path: the plugin folder two levels above this skill's, holding
+`scripts/zagrosi_skills.py`, never the target repo. Claude Code fills it in here: `${CLAUDE_PLUGIN_ROOT}`. If that
+is still literal text, derive the path; no such shell variable exists. Without `scripts/zagrosi_skills.py` there,
+use `~/nicodeen`; without that too, stop and ask the user to install nicodeen
+(https://github.com/zagrosi-code/nicodeen#install) or to let you
+`git clone https://github.com/zagrosi-code/nicodeen ~/nicodeen`. Run the helper, returned argv included, as
+`python3 "{plugin_root}/scripts/zagrosi_skills.py"` (Python 3.11+, `python` or `py -3` on Windows), the form host
+pre-approvals match. Under `run_workflow.py`, use its supplied Python. `target_dir` is the repository the units
+build, usually the current folder.
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" project-setup --file "{requirements_file}" --depth lean

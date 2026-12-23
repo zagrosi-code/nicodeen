@@ -1,6 +1,7 @@
 ---
 name: plan
 description: Plan a feature or change before coding, with requirements, files, tests and steps that are reviewed and saved. Use when asked to plan a change without building it, to write a spec, or to finish an unadmitted nicodeen plan. Not for starting an end-to-end build; nicodeen routes those.
+license: MIT
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -29,14 +30,15 @@ Only when the user asks for state-first lean, or the planning directory has `sta
 and no `--model`, and skip the contract and postflight below.
 
 Resolve `plugin_root` to an absolute path: the plugin folder two levels above this skill's, holding
-`scripts/zagrosi_skills.py`, never the target repo. Claude Code fills it in here: `${CLAUDE_PLUGIN_ROOT}`. If
-that is still literal text, derive the path; no such shell variable exists. Without `scripts/zagrosi_skills.py`
-there, stop; ask the user to install nicodeen: https://github.com/zagrosi-code/nicodeen#install. Run the helper,
-returned argv included, as `python3 "{plugin_root}/scripts/zagrosi_skills.py"` (Python 3.11+, `python` or
-`py -3` on Windows), the form host pre-approvals match. Under `run_workflow.py`, use its supplied Python.
-Resolve `target_dir` separately to the absolute project root, run these helpers from it, and use absolute
-`spec_file` and `planning_dir` paths. Save a chat-only brief unchanged as `spec.md` in the planning directory;
-the implementation contract stays separate.
+`scripts/zagrosi_skills.py`, never the target repo. Claude Code fills it in here: `${CLAUDE_PLUGIN_ROOT}`. If that
+is still literal text, derive the path; no such shell variable exists. Without `scripts/zagrosi_skills.py` there,
+use `~/nicodeen`; without that too, stop and ask the user to install nicodeen
+(https://github.com/zagrosi-code/nicodeen#install) or to let you
+`git clone https://github.com/zagrosi-code/nicodeen ~/nicodeen`. Run the helper, returned argv included, as
+`python3 "{plugin_root}/scripts/zagrosi_skills.py"` (Python 3.11+, `python` or `py -3` on Windows), the form host
+pre-approvals match. Under `run_workflow.py`, use its supplied Python. Resolve `target_dir` separately to the
+absolute project root, run these helpers from it, and use absolute `spec_file` and `planning_dir` paths. Save a
+chat-only brief unchanged as `spec.md` in the planning directory; the implementation contract stays separate.
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" plan-setup --file "{spec_file}" --plugin-root "{plugin_root}" --target-dir "{target_dir}" --depth "{depth}" --model "{model}"

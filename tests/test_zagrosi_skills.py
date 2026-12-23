@@ -100,6 +100,14 @@ def test_context7_config_meets_its_limits() -> None:
         entries = config.get(key, [])
         assert isinstance(entries, list) and len(entries) <= most, key
         assert all(isinstance(entry, str) and 0 < len(entry) <= 255 for entry in entries), key
+    parser = load_zagrosi_module().cli.build_parser()
+    names = next(action for action in parser._actions if isinstance(action.choices, dict)).choices
+    spans = [shlex.split(span) for rule in config["rules"] for span in re.findall(r"`([^`]+)`", rule)]
+    commands = [span for span in spans if span[0] in names and len(span) > 1]  # A bare name stands for its command.
+    assert {"undo", "hooks", "test-gaps"} <= {command[0] for command in commands}
+    for command in commands:
+        host = ["--host", "claude"] if command[0] == "hooks" and "--host" not in command else []  # Given in full elsewhere.
+        parser.parse_args([argument for argument in command if argument != "--pretty"] + host)
 
 
 def relative_luminance(colour: str) -> float:
@@ -332,9 +340,11 @@ def skill_parts(path: Path) -> tuple[str, str]:
     return frontmatter, body
 
 
-# Bare skill installs (such as `npx skills add`) copy only the skill folder, never the helper.
-BARE_INSTALL_STOP = ("Without `scripts/zagrosi_skills.py` there, stop; ask the user to install nicodeen: "
-                     "https://github.com/zagrosi-code/nicodeen#install.")
+# Bare skill installs (such as `npx skills add`) copy only the skill folder, never the helper. One yes fetches it, and
+# later sessions find it there.
+BARE_INSTALL = ("Without `scripts/zagrosi_skills.py` there, use `~/nicodeen`; without that too, stop and ask the user to "
+                "install nicodeen (https://github.com/zagrosi-code/nicodeen#install) or to let you "
+                "`git clone https://github.com/zagrosi-code/nicodeen ~/nicodeen`.")
 
 
 def test_every_skill_resolves_plugin_root() -> None:
@@ -342,7 +352,7 @@ def test_every_skill_resolves_plugin_root() -> None:
     for skill in sorted((ROOT / "skills").glob("*/SKILL.md")):
         _, body = skill_parts(skill)
         assert "scripts/zagrosi_skills.py" in body and "${CLAUDE_PLUGIN_ROOT}" in body, skill
-        assert BARE_INSTALL_STOP in " ".join(body.split()), skill
+        assert BARE_INSTALL in " ".join(body.split()), skill
     _, router = skill_parts(ROOT / "skills/nicodeen/SKILL.md")
     assert "nicodeen:plan" in router
 

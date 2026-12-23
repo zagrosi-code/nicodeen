@@ -1270,7 +1270,7 @@ def _self_test_text(payload: dict[str, Any]) -> list[str]:
         if "checks" in report:
             differ, checks = sum(isinstance(item, dict) for item in report["problems"]), report["checks"]
             found = f"{differ} of {_output.plural(checks, 'check')} differ" if differ else (
-                f"{_output.plural(checks, 'check')} agree")
+                f"{_output.plural(checks, 'check')} agree{'s' * (checks == 1)}")
         else:  # The entry differs from a fresh install, so its probes did not run.
             found = "not probed"
         lines.append(f"[{_output.plain_status(report['passed'])}] {report['hook']} on {where}: {found}")

@@ -954,8 +954,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_section_groups(sub, invoke_command)
     add_hook_commands(sub, invoke_command)
     add_rule_commands(sub, invoke_command)
-    from . import features, outcomes, prevention, properties, pull_requests, undo
-    for module in (features, outcomes, prevention, properties, pull_requests, undo):
+    from . import features, mutation_gaps, outcomes, prevention, properties, pull_requests, undo
+    for module in (features, mutation_gaps, outcomes, prevention, properties, pull_requests, undo):
         module.add_commands(sub, invoke_command)
     return parser
 

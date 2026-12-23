@@ -1,0 +1,127 @@
+---
+title: "Fix nicodeen: skills that don't start, failed installs, old Python and blocked calls"
+sidebarTitle: Fix a problem
+description: What to do when nicodeen doesn't start, an install fails, a hook blocks a command, or a task stops halfway or takes too long. Also how to turn one skill off or remove everything.
+---
+
+Find what you see below. To check the installation itself, run:
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" doctor --plugin-root "${helper%/scripts/*}" --pretty
+```
+
+`Status: PASS` means the files are complete. `Findings` and `Next` name what isn't, with the command
+that fixes it.
+
+## nicodeen doesn't start
+
+You asked for something, and the agent did it its own way.
+
+1. **Name it.** Start with “Use nicodeen to …”, or name the skill: `/nicodeen:review` in Claude Code,
+   `$nicodeen:review` in Codex.
+2. **Start a fresh session.** Skills load when a session starts. In an open Claude Code session,
+   `/reload-plugins` loads them too.
+3. **Check that it is on:** `claude plugin list` or `codex plugin list --marketplace zagrosi` should show
+   it as installed and enabled.
+4. **Make it the habit of a project.** Add this line to your `AGENTS.md` or `CLAUDE.md`:
+
+```text
+For features, bugs, reviews and refactors, use nicodeen.
+```
+
+**In Codex,** the model sees only the names of your skills since version 0.176.0, not what they do. To
+show their descriptions again, add this to `~/.codex/config.toml` and restart Codex:
+
+```toml
+[features]
+omit_skill_descriptions = false
+```
+
+**In Claude Code,** the list of skills has a size limit. With many plugins, it drops the descriptions
+of those you use least. Remove plugins you don't use, or name the skill.
+
+## nicodeen starts when you don't want it
+
+Say “without nicodeen” in the request. To turn it off for longer, run
+`claude plugin disable nicodeen@zagrosi`. Codex can also turn off one skill, in `~/.codex/config.toml`:
+
+```toml
+[[skills.config]]
+name = "nicodeen:cleanup"
+enabled = false
+```
+
+## An install or a command fails
+
+| Message | What to do |
+| --- | --- |
+| `not found in marketplace "zagrosi"` | Run both [install commands](/#install-it-yourself): the first adds the marketplace. If it is there already, it is old, so [update it](/update) |
+| `python-too-old` | Install Python 3.11 or newer, for example with `brew install python` or `uv python install`. nicodeen then finds it, even when `python3` is still the old one. On Windows, use `py -3` |
+| `implement-source-drift` | Files of the plugin are missing or changed. In Codex, run `codex plugin add nicodeen@zagrosi` again. In Claude Code, run `claude plugin uninstall nicodeen@zagrosi`, then install it |
+| `No such file or directory` for the helper | nicodeen isn't installed in that host, or `CODEX_HOME` or `CLAUDE_CONFIG_DIR` points elsewhere |
+| The version stays old after an update | See [a version that does not change](/update#fix-a-version-that-does-not-change) |
+
+`npm install nicodeen` downloads the files and installs nothing in your agent. Use the plugin commands.
+
+## A command is blocked
+
+- **`nicodeen guardrails denied this Bash call`:** a guardrail stopped it. The message names the rule and
+  what would allow it. See [allow a blocked command](/guardrails#allow-a-blocked-command).
+- **`nicodeen guard hook failed`:** the hook finds no copy of nicodeen or no newer Python. See
+  [hook errors](/hooks#fix-a-hook-error).
+- **Your host asks for permission each time:** the [hooks for a saved plan](/hooks) let commands through that
+  only read its progress. For the rest, use the host's own permission settings.
+
+## The agent won't stop, or keeps failing
+
+- **It is sent back to work again and again:** the [finish check](/finish-check) hands a failure back at most
+  three times a turn. If the command fails without any change, fix that first, or remove the check.
+- **It tries fix after fix:** say “Use nicodeen to debug this from the beginning”. A third fix for the same cause
+  is refused until a new test checks the idea behind it. See [Debug](/debug).
+- **It says no tests ran:** the command finished without running one, so it counts as no proof. Name a command
+  that runs your tests, or see [Verify](/verification).
+
+## It stops halfway
+
+```text
+Use nicodeen to carry on where we left off.
+```
+
+Plans and progress are files, so a new session or the other host can go on. See [Resume a plan](/resume). If
+Claude Code forgets a plan of your own, [keep it through compaction](/plan-after-compaction).
+
+## It takes too long or costs too much
+
+- For a typo or a one-line edit, ask your agent directly.
+- Say “keep it lean” for one short plan and one review, or “go Direct” for a small change without risk.
+- Ask for one step: “Plan it, then stop”, or “Review this and change nothing”.
+- [Choose the models](/models) that do the parallel work.
+
+## It changed something you wanted to keep
+
+```text
+Use nicodeen to undo your last turn. Show me what would change first.
+```
+
+If undo wasn't on, it can still [look for lost files](/undo#find-a-lost-file).
+
+## Remove nicodeen
+
+Remove its hooks first, in each project that has them, because a guardrail without nicodeen blocks every
+call. The second command is only for macOS, if you turned on automatic updates.
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" hooks uninstall --host claude --target-dir "$PWD"
+python3 "$helper" auto-update uninstall
+claude plugin uninstall nicodeen@zagrosi
+```
+
+For Codex, write `--host codex`, then run `codex plugin remove nicodeen@zagrosi`. Plans, `.nicodeen/` and
+saved states stay in your projects until you delete them.
+
+## Report a problem
+
+[Open an issue](https://github.com/zagrosi-code/nicodeen/issues/new/choose) with the `doctor` output from
+the top of this page and what you typed. Take out private paths first.

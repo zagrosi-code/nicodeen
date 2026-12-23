@@ -1,6 +1,7 @@
 ---
 name: explain-code
 description: Explain a codebase, a file, a pull request or an AI-written change in plain words, with every claim tied to a line that is checked to exist. Use when asked how something works, what a change does or why it was made, for a tour of a project, or to test the user's own understanding. Not for finding bugs in a change; the review skill does that.
+license: MIT
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -18,11 +19,13 @@ allowed-tools:
 This skill changes no files. A reader can't tell a confident guess from something you read, so show which is which.
 
 Resolve `plugin_root` to an absolute path: the plugin folder two levels above this skill's, holding
-`scripts/zagrosi_skills.py`, never the target repo. Claude Code fills it in here: `${CLAUDE_PLUGIN_ROOT}`. If
-that is still literal text, derive the path; no such shell variable exists. Without `scripts/zagrosi_skills.py`
-there, stop; ask the user to install nicodeen: https://github.com/zagrosi-code/nicodeen#install. Run the helper,
-returned argv included, as `python3 "{plugin_root}/scripts/zagrosi_skills.py"` (Python 3.11+, `python` or
-`py -3` on Windows), the form host pre-approvals match. Under `run_workflow.py`, use its supplied Python.
+`scripts/zagrosi_skills.py`, never the target repo. Claude Code fills it in here: `${CLAUDE_PLUGIN_ROOT}`. If that
+is still literal text, derive the path; no such shell variable exists. Without `scripts/zagrosi_skills.py` there,
+use `~/nicodeen`; without that too, stop and ask the user to install nicodeen
+(https://github.com/zagrosi-code/nicodeen#install) or to let you
+`git clone https://github.com/zagrosi-code/nicodeen ~/nicodeen`. Run the helper, returned argv included, as
+`python3 "{plugin_root}/scripts/zagrosi_skills.py"` (Python 3.11+, `python` or `py -3` on Windows), the form host
+pre-approvals match. Under `run_workflow.py`, use its supplied Python.
 
 ## Find the answer
 

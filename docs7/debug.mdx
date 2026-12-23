@@ -1,0 +1,77 @@
+---
+title: Debug a failing test or bug with Claude Code or Codex and find the root cause
+sidebarTitle: Debug a failure
+description: Make the agent reproduce a bug, test its guesses one at a time and show you the cause before it changes code. Works for failing tests, crashes, flaky tests and regressions.
+---
+
+An agent's first guess often hides a bug instead of fixing it. nicodeen reproduces the failure,
+tests its guesses one at a time and shows you the cause before it touches the code.
+
+```text
+Use nicodeen to find out why test_checkout fails only in CI. Show me the cause before you fix it.
+```
+
+Paste the error, the command that fails or what a customer told you. For a failure that comes and
+goes, say how often you see it.
+
+## What happens
+
+1. **Reproduce.** It finds the smallest command that fails the way you described. Without one, it
+   gathers logs, versions and inputs, or asks you. It never fixes blind.
+2. **Guess, with a way to be wrong.** It lists two to five possible causes, and for each one what
+   would rule it out.
+3. **Test one thing at a time,** and write down every answer, including the guesses that failed.
+4. **Name the cause,** and show how it explains everything that was seen.
+5. **Fix it where it starts,** with a test that fails without the fix. Then the reproduction and
+   the whole suite run again.
+6. **Say what would have caught it earlier,** such as a missing test or a check at the edge.
+
+## What you get
+
+Each step is written to a case file, so a new session, another agent or a colleague can go on from
+there instead of starting over. In short, a case reads:
+
+```text
+S1  symptom    Order total is ten times too high         npm test: 1 of 1 failed
+H1  guess      Prices are saved in the wrong unit
+H2  guess      formatCents divides by ten
+E1  refutes H1 The saved order holds 1250
+E2  supports H2 formatCents turns 1250 into 125.00
+C1  cause      formatCents divides by 10, so every price is ten times too high
+```
+
+To pick a case up again, say:
+
+```text
+Use nicodeen to continue the open debugging case, and tell me what is already ruled out.
+```
+
+## Stop a loop of failed fixes
+
+When two fixes for the same cause fail, nicodeen refuses a third until a new test checks the idea
+that both relied on. After three failed fixes it stops and chooses with you: question the design,
+hand the case to a stronger model, or give it back to you with everything it learned.
+
+If an agent is going in circles right now, start here:
+
+```text
+Use nicodeen to debug this from the beginning. List what we tried, and what each failure rules out.
+```
+
+To get rid of the earlier attempts first, [undo them](/undo).
+
+## Find the commit that broke it
+
+```text
+Use nicodeen to find which commit made the search page slow. It was fine in v2.3.
+```
+
+It runs `git bisect` in a separate folder with one check for good and bad, so your own files stay
+where they are.
+
+## Only the cause, please
+
+Add “change nothing” and it stops at the cause. When you know the cause already, skip the search and
+[ask for the change](/build).
+
+If the bug came from your users, a [user test](/user-testing) can find the ones they didn't report.

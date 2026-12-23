@@ -124,7 +124,7 @@ def test_a_folder_without_git(tmp_path):
 
 def test_the_text_says_what_was_looked_up(repo):
     text = check(repo, "`src/app.py` and `load_config`\n", args=("--pretty",))
-    assert "looked up 1 paths, 1 names" in text and "Every path, link, line and command leads somewhere." in text
+    assert "looked up 1 path, 1 name" in text and "Every path, link, line and command leads somewhere." in text
     text = check(repo, "`src/gone.py` and `load_everything`\n", args=("--pretty",))
     assert "1: [no-such-file] src/gone.py" in text and "Names the code never uses" in text
 

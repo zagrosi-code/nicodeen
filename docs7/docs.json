@@ -1,7 +1,7 @@
 {
   "$schema": "https://context7.com/schema/docs7.json",
   "name": "nicodeen",
-  "description": "Guides to nicodeen, a plugin for Claude Code and Codex that plans, tests and reviews each change.",
+  "description": "Guides to nicodeen, a Claude Code and Codex plugin: say “use nicodeen to …” and your agent plans, builds test-first, reviews, debugs, writes tests, undoes changes and blocks dangerous commands.",
   "theme": "mint",
   "public": true,
   "colors": { "primary": "#A63A13", "light": "#FF9969", "dark": "#993511" },
@@ -14,20 +14,21 @@
   },
   "navigation": {
     "groups": [
-      { "group": "Get started", "pages": ["index", "first-task", "large-projects", "resume", "update"] },
-      { "group": "Design", "pages": ["design"] },
-      { "group": "Check a change", "pages": ["review", "verification", "models"] },
-      { "group": "Protect a project", "pages": ["guardrails", "hooks"] },
-      { "group": "Fix a problem", "pages": ["plan-after-compaction", "hooks-after-update"] },
-      { "group": "Work together", "pages": ["team", "delivery"] },
-      { "group": "Reference", "pages": ["commands"] }
+      { "group": "Get started", "pages": ["index", "prompts", "first-task", "agents"] },
+      { "group": "Build", "pages": ["build", "large-projects", "resume", "design"] },
+      { "group": "Check", "pages": ["review", "write-tests", "verification", "user-testing", "security-check"] },
+      { "group": "Fix and tidy", "pages": ["debug", "cleanup", "undo"] },
+      { "group": "Protect", "pages": ["guardrails", "finish-check", "hooks"] },
+      { "group": "Share and understand", "pages": ["pull-request", "team", "delivery", "explain-code", "agents-md"] },
+      { "group": "Something is wrong", "pages": ["troubleshooting", "plan-after-compaction", "hooks-after-update"] },
+      { "group": "Reference", "pages": ["models", "commands", "files-and-privacy", "update"] }
     ]
   },
   "agentSetup": [
     {
       "title": "Copy setup prompt",
       "description": "Paste it into Codex or Claude Code to install nicodeen.",
-      "copy": "Install the nicodeen plugin for the coding agent you run in. Follow https://zagrosi-code-nicodeen.docs7.io/index.md and use only the commands for this host. If a zagrosi marketplace already exists, show me its source before you change anything. Then check the installed version and tell me to start a fresh session."
+      "copy": "Read https://zagrosi-code-nicodeen.docs7.io/agents.md and install nicodeen for me."
     },
     {
       "title": "Copy Codex commands",
@@ -37,6 +38,7 @@
       "title": "Copy Claude Code commands",
       "copy": "claude plugin marketplace add zagrosi-code/nicodeen\nclaude plugin install nicodeen@zagrosi"
     },
+    { "title": "Copy prompts to say", "href": "/prompts" },
     { "title": "Turn on daily updates", "href": "/update" }
   ],
   "seo": {

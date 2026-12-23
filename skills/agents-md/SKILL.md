@@ -1,6 +1,7 @@
 ---
 name: agents-md
 description: Write, check or shorten AGENTS.md, CLAUDE.md, a README or docs so they match the code, and make a correction stick as a lesson, rule or hook. Use when asked to create or improve agent instructions, fix outdated docs, remember a rule, or stop an agent repeating a mistake. Not for lessons from a nicodeen build; Implement records those.
+license: MIT
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -22,11 +23,13 @@ For a Git target, run nicodeen’s `team status --target-dir "{target_dir}"` bef
 reports `unconfigured`, follow [team coordination](../nicodeen/references/collaboration.md).
 
 Resolve `plugin_root` to an absolute path: the plugin folder two levels above this skill's, holding
-`scripts/zagrosi_skills.py`, never the target repo. Claude Code fills it in here: `${CLAUDE_PLUGIN_ROOT}`. If
-that is still literal text, derive the path; no such shell variable exists. Without `scripts/zagrosi_skills.py`
-there, stop; ask the user to install nicodeen: https://github.com/zagrosi-code/nicodeen#install. Run the helper,
-returned argv included, as `python3 "{plugin_root}/scripts/zagrosi_skills.py"` (Python 3.11+, `python` or
-`py -3` on Windows), the form host pre-approvals match. Under `run_workflow.py`, use its supplied Python.
+`scripts/zagrosi_skills.py`, never the target repo. Claude Code fills it in here: `${CLAUDE_PLUGIN_ROOT}`. If that
+is still literal text, derive the path; no such shell variable exists. Without `scripts/zagrosi_skills.py` there,
+use `~/nicodeen`; without that too, stop and ask the user to install nicodeen
+(https://github.com/zagrosi-code/nicodeen#install) or to let you
+`git clone https://github.com/zagrosi-code/nicodeen ~/nicodeen`. Run the helper, returned argv included, as
+`python3 "{plugin_root}/scripts/zagrosi_skills.py"` (Python 3.11+, `python` or `py -3` on Windows), the form host
+pre-approvals match. Under `run_workflow.py`, use its supplied Python.
 
 ## Check what is there
 

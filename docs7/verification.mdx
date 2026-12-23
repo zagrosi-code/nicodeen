@@ -1,18 +1,58 @@
 ---
 title: Verify AI-written changes with mutation testing
-sidebarTitle: Verify behaviour
-description: Choose a verification depth, add sealed acceptance tests and a mutation check, and find the boundary cases your tests miss.
+sidebarTitle: Verify a change
+description: See which changed lines no test would catch, have another agent write acceptance tests the builder can't see, and end a build with a proof map you can read.
 ---
 
-For a small fix, lean depth records a failing check, the repair and the final suite. Use
-standard depth to add separate acceptance tests and a mutation check. A cleanup also needs
-checks that pass before any edits.
+“It works”, from the agent that wrote the code, proves little. Ask what the tests would notice:
 
-## Prepare the starter for standard depth
+```text
+Use nicodeen to show which changed lines no test would catch.
+```
 
-Start in a fresh copy of the [Python exercise](/first-task), outside any other Git
-repository and with a Git name and email configured. Commit the original files **before**
-the fix:
+nicodeen makes one small mistake at a time in a copy of your change, runs your tests on each and lists
+the lines where none failed. [Write tests](/write-tests) shows an answer and how to close the gaps.
+
+## Choose how much proof a build needs
+
+| Depth | What it has to show |
+| --- | --- |
+| Lean, the default | A test that failed before the change and passes after it, then the whole suite |
+| Standard | Also acceptance tests from another author, and a mutation check with a score to reach |
+| Deep | Also failure cases, and a review from each side that carries a risk |
+
+```text
+Use nicodeen to build @requirements.md at standard depth, with sealed tests.
+```
+
+**Sealed tests** are acceptance tests that another agent writes from your requirements before the code
+exists. nicodeen stores them out of the builder's sight and opens them at the end, so the code can't be
+fitted to them. A **proof map** closes the build and gives every changed line its test, or says that
+it has none:
+
+```text
+Proof map: 100% proven · 2 proven · 0 weak · 0 unproven of 2 changed code lines · 0 surviving mutants.
+```
+
+## What counts as proof
+
+- **It failed first,** for the right reason, before the change was made.
+- **It ran.** A command that ends well without running a test is refused: `the check ran no tests`.
+- **It is about these files.** Any later edit makes the result stale, and it has to run again.
+- **Nobody loosened it.** Tests the change skips, deletes or weakens are listed for the review.
+
+When a mistake survives the mutation check, strengthen the ordinary tests and leave the sealed ones
+alone. A high score can still hide a boundary. For a fee charged only **above** 10 units, tests at 9 and
+11 miss the difference between `>` and `>=`, and one at exactly 10 finds it:
+
+```ts
+expect(fee(10)).toBe(0)
+```
+
+## Try it on the starter
+
+Take a fresh copy of the [Python exercise](/first-task), outside any other Git repository, and commit
+the original files **before** the fix:
 
 ```bash
 git init
@@ -20,57 +60,46 @@ git add labels.py requirements.md tests/test_labels.py
 git commit -m "test: capture the original label behaviour"
 ```
 
-Run the [installed helper](/#check-the-loaded-version) from that copy:
+Then ask your agent:
+
+```text
+Use nicodeen to implement requirements.md at standard depth with sealed tests. Run python3 -m unittest discover -s tests and finish through the mutation gate and review map.
+```
+
+At the end, check that the failing test went green, the original non-string checks still pass and the
+final result covers the latest source.
+
+## Check the mutation tools first
+
+A scored check needs a tool for each language. This command looks for them and runs no tests:
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" mutation-plan --file labels.py
-```
-
-Expect `ready: true` and the built-in Python tool. This checks prerequisites and runs no
-tests. Then ask your host:
-
-```text
-Implement requirements.md with nicodeen at standard depth. Use sealed acceptance tests. Run python3 -m unittest discover -s tests and finish through the mutation gate and review map.
-```
-
-At the end, check that the failing test went green, the original non-string checks still
-pass and the final integration result covers the latest source. When a mutant survives,
-strengthen the ordinary tests and leave the sealed ones alone.
-
-## Check mutation tools for Python and TypeScript
-
-From the project root, pass every affected source file, including planned ones:
-
-```bash
-helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" mutation-plan \
   --file api/price.py --file web/src/fee.ts --pretty
 ```
 
-It prints one line for each package:
+Expect `ready: true` for Python, where the tool is built in. With `--pretty`, it prints one line for
+each package:
 
 ```text
 Mutation tools · . (python) · ready: Supply the Python test command after --.
 Mutation tools · web (typescript) · unavailable: Install this project's stable Vitest dependencies first.
 ```
 
-Read each line, because the command can succeed with tools missing. A TypeScript package
-needs Node.js and Vitest:
+Read each line, because the command can succeed with tools missing. A TypeScript package needs Node.js
+and Vitest:
 
 - **`ready`:** Stryker is installed and fits your Vitest version.
-- **`needs-approval`:** no matching Stryker is installed. nicodeen can download one to a
-  temporary folder once you approve it.
+- **`needs-approval`:** no matching Stryker is installed. nicodeen can download one to a temporary
+  folder once you approve it.
 - **`unavailable`:** the message names what to install first.
-- **`unsupported`:** the package does not use Vitest. Run a mutation tool of your own and
-  give the gate its report.
+- **`unsupported`:** the package does not use Vitest. Run a mutation tool of your own and give the gate
+  its report.
 
-A high score can hide a missing boundary case. For a fee charged only **above** 10 units,
-tests at 9 and 11 miss the difference between `>` and `>=`, and one at exactly 10 finds it:
-
-```ts
-expect(fee(10)).toBe(0)
-```
-
-Run the gate again and check that this change is now detected. See the
-[mutation reference](https://github.com/zagrosi-code/nicodeen/blob/main/docs/mutation.md).
+The [mutation reference](https://github.com/zagrosi-code/nicodeen/blob/main/docs/mutation.md) covers
+other languages and the score. Property tests, which try many inputs, have
+[a page of their own](https://github.com/zagrosi-code/nicodeen/blob/main/docs/properties.md), and
+[attestations](https://github.com/zagrosi-code/nicodeen/blob/main/docs/attestations.md) bind a plan's
+evidence to its pull request.

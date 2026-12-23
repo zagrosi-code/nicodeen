@@ -196,7 +196,7 @@ def _branch_problems(root: Path, base: str, tip: str, files: list[_leftovers.Cha
     if merged.returncode == 1 and (names := merged.stdout.decode("utf-8", "replace").splitlines()[1:]):
         found.append(_problem("conflict", f"It conflicts with the base in {', '.join(names[:5])}.", "Merge the base in and settle it."))
     if dirty := [line[3:] for line in _git(root, "status", "--porcelain").splitlines()]:
-        found.append(_problem("uncommitted", f"{len(dirty)} uncommitted file{'s' * (len(dirty) > 1)}: {', '.join(dirty[:5])}", "Commit them, or leave them out on purpose."))
+        found.append(_problem("uncommitted", f"{len(dirty)} uncommitted file{'s' * (len(dirty) > 1)}: {', '.join(dirty[:5])}.", "Commit them, or leave them out on purpose."))
     diff = _git(root, "-c", "core.quotePath=false", "diff", "--unified=1", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", base, "HEAD", "--")
     found += [_problem("weaker-tests", f"{flag['kind']}: {flag['text']}", "Undo it, or tell reviewers why.", f"{flag['path']}:{flag['line']}")
               for flag in _integrity.weakened(diff)]

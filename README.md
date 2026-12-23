@@ -1,4 +1,4 @@
-# nicodeen
+# nicodeen: Claude Code and Codex plugin for TDD and spec-driven development
 
 [![Release](https://img.shields.io/github/v/release/zagrosi-code/nicodeen)](docs/releases.md)
 [![Validate](https://github.com/zagrosi-code/nicodeen/actions/workflows/validate.yml/badge.svg)](https://github.com/zagrosi-code/nicodeen/actions/workflows/validate.yml)
@@ -8,195 +8,124 @@
 <p>
 <picture>
   <source media="(max-width: 600px)" srcset="assets/readme-hero-mobile.svg" />
-  <img src="assets/readme-hero.svg" alt="nicodeen: lowercase pixel wordmark whose cursor is a lit cigarette. Highly habit-forming. Codex, Claude Code, Gemini CLI, OpenCode and more." width="100%" />
+  <img src="assets/readme-hero.svg" alt="nicodeen: pixel wordmark whose cursor is a lit cigarette. Highly habit-forming. Runs in Codex, Claude Code and more." width="100%" />
 </picture>
 </p>
 
-**Highly habit-forming.** nicodeen takes a task from brief to tested, reviewed change.
-Run it in Codex, Claude Code or [eight other coding CLIs](docs/provider-workflows.md).
+**Highly habit-forming.** Say “use nicodeen to …” and your coding agent takes the task from
+brief to tested, reviewed change. nicodeen plans, builds test-first, reviews and debugs, tries
+your app as its users would, undoes what an agent changed, blocks dangerous commands and gets
+pull requests ready. It works in Claude Code, Codex and
+[eight other coding CLIs](docs/provider-workflows.md).
 
-- **Plans first:** requirements, owned files and proving tests; [examples](skills/nicodeen/references/examples.md) settle ambiguity.
-- **Builds test-first** with sealed tests, a mutation gate and [attestations](docs/attestations.md); any session or host resumes it from disk.
-- **Behavior-preserving cleanup:** passing checks run before edits and replay unchanged after.
-- **Designs sites that tell a story:** pictures, scroll scenes, [proof from a browser](https://zagrosi-code-nicodeen.docs7.io/design).
-- **Optional second opinions** from the models you choose.
+[Install](#install) · [Guides](https://zagrosi-code-nicodeen.docs7.io/) · [Prompts to copy](https://zagrosi-code-nicodeen.docs7.io/prompts) · [For agents](#for-agents)
 
-## What it looks like
+## Say what you need
 
-**A fix that passes every test**, 4 starter and 21 sealed: `return value.strip()`.
-A [first-task](examples/first-task/README.md) run's fresh review still caught that
-`isinstance` trusts `__class__`: `normalize(Mock(spec=str))` returned a Mock
-instead of raising.
+| Use nicodeen to… | You get | Skill |
+|---|---|---|
+| add CSV export to the reports page | A plan, tests written first, the code, a fresh review | [`nicodeen`](https://zagrosi-code-nicodeen.docs7.io/build) |
+| find out why this test fails | The cause, reproduced, before any fix | [`debug`](https://zagrosi-code-nicodeen.docs7.io/debug) |
+| review this pull request | What breaks, and the caller it breaks; no edits | [`review`](https://zagrosi-code-nicodeen.docs7.io/review) |
+| write the tests my cart is missing | Lines that could break unnoticed, then tests that guard them | [`write-tests`](https://zagrosi-code-nicodeen.docs7.io/write-tests) |
+| undo your last turn | What would change, then your files back | [`undo`](https://zagrosi-code-nicodeen.docs7.io/undo) |
+| stop agents deleting my files | Dangerous commands refused; no “done” while tests fail | [`guardrails`](https://zagrosi-code-nicodeen.docs7.io/guardrails) |
+| try this app as a new customer | Where people get stuck; confirmed bugs fixed | [`user-testing`](https://zagrosi-code-nicodeen.docs7.io/user-testing) |
+| check this app is safe to launch | Every way in, tried as a stranger | [`security-check`](https://zagrosi-code-nicodeen.docs7.io/security-check) |
+| design our landing page | A page that tells your story, checked in a real browser | [`design`](https://zagrosi-code-nicodeen.docs7.io/design) |
+| clean up after the last change | Less code, same behavior | [`cleanup`](https://zagrosi-code-nicodeen.docs7.io/cleanup) |
+| get this branch ready for review | An honest description, answered comments, CI's state | [`pull-request`](https://zagrosi-code-nicodeen.docs7.io/pull-request) |
+| explain this change | Plain words, with the lines that prove them | [`explain-code`](https://zagrosi-code-nicodeen.docs7.io/explain-code) |
+| check CLAUDE.md matches the code | False commands, paths and rules, corrected | [`agents-md`](https://zagrosi-code-nicodeen.docs7.io/agents-md) |
+| split this PRD into parts | Ordered specs that trace every requirement | [`project`](https://zagrosi-code-nicodeen.docs7.io/large-projects) |
+| carry on where we left off | The saved plan, resumed in any session or host | [`nicodeen`](https://zagrosi-code-nicodeen.docs7.io/resume) |
 
-**After nicodeen,** the sealed tests (written before the build, hidden from the builder) pass:
-
-> **Proof map:** 100% proven · 2 proven · 0 weak · 0 unproven of 2 changed code lines · 0 surviving mutants. Coverage: captured.
-
-[Evaluations](examples/evals/README.md#session-break-protocol) include
-runs where it lost. Skip it for one-line fixes.
-
-[Install](#install) · [Guides](https://zagrosi-code-nicodeen.docs7.io/) · [Use](#use) · [Multiple models](#multiple-models) · [Privacy](#privacy-and-data) · [Contribute](#contribute)
+Prefer commands? Type `/nicodeen:review` in Claude Code, `$nicodeen:review` in Codex.
 
 ## Install
 
-Requires Python 3.11+; Windows uses `python` or `py -3` for `python3`.
-Install the plugin, then restart. `npm install` only downloads it; skill-only
-installs like `npx skills add` lack the helper the skills run. On macOS,
-[automatic updates](docs/automatic-updates.md) take one prompt.
+Tell your agent:
 
-### Claude Code
-
-```bash
-claude plugin marketplace add zagrosi-code/nicodeen
-claude plugin install nicodeen@zagrosi
+```text
+Read https://zagrosi-code-nicodeen.docs7.io/agents.md and install nicodeen for me.
 ```
 
-Update with `claude plugin marketplace update zagrosi`, then
-`claude plugin update nicodeen@zagrosi`.
-
-### Codex
+Or run the commands, then start a fresh session. nicodeen needs Python 3.11+.
 
 ```bash
+# Claude Code
+claude plugin install nicodeen --marketplace zagrosi-code/nicodeen
+```
+
+```bash
+# Codex
 codex plugin marketplace add zagrosi-code/nicodeen
 codex plugin add nicodeen@zagrosi
 ```
 
-### Coming from Forge?
-
-`zagrosi-forge@zagrosi` is now `nicodeen@zagrosi`. [Upgrading](docs/upgrading.md)
-has a prompt to paste into Claude Code or Codex, and the commands it runs.
-Your plans, progress and evidence still load.
-
-<details>
-<summary>Install or develop from a local checkout</summary>
-
 ```bash
-git clone https://github.com/zagrosi-code/nicodeen.git
-cd nicodeen
+# Gemini CLI
+gemini extensions install https://github.com/zagrosi-code/nicodeen
 ```
 
-Claude Code:
+[Updates](https://zagrosi-code-nicodeen.docs7.io/update) can run daily.
+[Other CLIs](docs/provider-workflows.md) need one setting, or `npx skills add zagrosi-code/nicodeen`.
+Coming from Forge? [Upgrade](docs/upgrading.md) with a prompt.
 
-```bash
-claude --plugin-dir "/absolute/path/to/nicodeen"
-```
+## What it catches
 
-Codex:
+In a [first task](examples/first-task/README.md), `return value.strip()` passed the 4 starter tests
+and 21 sealed ones, written before the build and hidden from the builder. The fresh review still
+caught that `isinstance` trusts `__class__`, so `normalize(Mock(spec=str))` returned a Mock instead
+of raising. After the fix:
 
-```bash
-python3 scripts/zagrosi_skills.py install --pretty
-git pull --ff-only && python3 scripts/zagrosi_skills.py self-update --pretty
-```
+> **Proof map:** 100% proven · 2 proven · 0 weak · 0 unproven of 2 changed code lines · 0 surviving mutants. Coverage: captured.
 
-</details>
+[Evaluations](examples/evals/README.md#session-break-protocol) include runs where it lost. Skip it
+for one-line fixes.
 
-## Use
-
-Describe the task; optionally request `standard`, `deep` or, for small changes,
-[Direct](skills/implement/references/direct.md).
-Try the [first task](examples/first-task/README.md).
-
-**Claude Code**
-
-```text
-/nicodeen:help How do I check this change?
-/nicodeen:review Review this diff.
-/nicodeen:nicodeen Add this feature and finish verification.
-/nicodeen:cleanup Simplify this subsystem while preserving behavior.
-/nicodeen:design Design a site for our start-up.
-/nicodeen:user-testing User-test this app.
-/nicodeen:debug Debug this failing test.
-```
-
-**Codex** uses `$nicodeen:<skill>`:
-
-```text
-Use $nicodeen:nicodeen to add this feature and finish verification.
-```
-
-The router picks the phases; planning-only requests stop at the plan. To check
-someone else's change, [review a diff](https://zagrosi-code-nicodeen.docs7.io/review).
-
-## Multiple models
-
-Ask for independent reviews:
-
-```text
-Implement this feature with independent Codex and Claude reviews. Keep one writer.
-```
-
-Choose a native CLI, hosted API or local model. See [provider setup](skills/nicodeen/references/providers.md).
-
-## Teams
-
-Commit `.nicodeen/team.json` to share plans and reserve work across clones and
-hosts ([setup](https://zagrosi-code-nicodeen.docs7.io/team)).
-[Section groups](docs/section-groups.md) hand verified PRs to other worktrees;
-[delivery status](docs/delivery.md) tracks stacked PRs and deployment;
-[`why`](docs/intent-blame.md) traces requirements.
-
-## Workflows
+## How it works
 
 <p>
 <picture>
   <source media="(max-width: 600px)" srcset="assets/readme-workflow-mobile.svg" />
-  <img src="assets/readme-workflow.svg" alt="Five phases, one row each: project, plan, implement, usertest, cleanup." width="100%" />
+  <img src="assets/readme-workflow.svg" alt="Five phases, one row each: project, plan, implement, user test, cleanup." width="100%" />
 </picture>
 </p>
 
-Start at any phase:
+- **Plans** name requirements, owned files and the tests that will prove them.
+- **Builds** go test-first. For proof, add [sealed tests, a mutation gate](https://zagrosi-code-nicodeen.docs7.io/verification),
+  [attestations](docs/attestations.md) and a [page for whoever approves](docs/review-packet.md).
+- **Depth** is `lean` unless you ask for `standard`, `deep` or, for small changes,
+  [Direct](skills/implement/references/direct.md). Checks never weaken.
+- **Other models** can review: ask for “independent Codex and Claude reviews, one writer”
+  ([setup](https://zagrosi-code-nicodeen.docs7.io/models)).
+- **Teams** share plans and reserve work with [one committed file](https://zagrosi-code-nicodeen.docs7.io/team).
 
-- `project`: brief → specs (`project-manifest.md`, one `spec.md` each), [ledger](docs/project-ledger.md)
-- `plan`: spec → contract (`sections/index.md`, ordered tested sections)
-- `implement`: contract → code, tests, section records, [review map](skills/implement/references/review-map.md), [review packet](docs/review-packet.md)
-- `usertest` (standard and deep): task outcomes and findings
-- `cleanup`: code → less code, behavior preserved
+## For agents
 
-`debug` and `design` stand apart.
-
-`lean` (default) keeps checks focused, `standard` widens research, `deep` suits
-high-risk work; verification never changes. See [depth standards](skills/plan/references/depth-standards.md) and
-[example briefs](examples/gallery/README.md).
-
-### Resume and compatibility
-
-Resume with `status` or `next-section`; changed code or contracts
-need fresh verification.
-
-## Engineering
-
-The [engineering standard](skills/implement/references/engineering.md)
-follows [Ponytail](https://github.com/DietrichGebert/ponytail): trace callers, reuse
-code, prefer direct flow. [Preservation checks](skills/implement/references/compatibility.md)
-gate completion. Runtime sources are hash-checked.
+Read [agents.md](https://zagrosi-code-nicodeen.docs7.io/agents.md): install steps, which skill fits,
+and what needs your user's yes. Add `.md` to any guide's address for plain text;
+[llms.txt](https://zagrosi-code-nicodeen.docs7.io/llms.txt) lists them.
 
 ## Privacy and data
 
 nicodeen has no telemetry, accounts or servers; its helper is a standard-library
-Python script on your machine.
+Python script on your machine. [Every file and network call](https://zagrosi-code-nicodeen.docs7.io/files-and-privacy).
 
-- **Local:** plans and records stay in your planning directory and `.git`; nicodeen
-  runs your checks and Git. `capability-inventory` reports user-level Codex and
-  Claude Code settings, redacted.
-- **Teams (opt-in):** after you join, nicodeen commands fetch `refs/heads/nicodeen/team`
-  (Forge-era boards: `refs/heads/forge/team`) from your remote, and team updates push [what teammates see](docs/collaboration.md#what-teammates-see).
-- **Reviews (opt-in):** `provider-review` sends up to 256 KiB to your selected CLI
-  or model server for a tool-free review. Custom `--adapter` programs run with
-  your account permissions. Exclude credentials from packets. Provider terms apply.
+- **Local:** plans, records and undo copies stay in your planning directory and `.git`.
+  `capability-inventory` reports user-level Codex and Claude Code settings, redacted.
+- **Teams (opt-in):** after you join, commands fetch `refs/heads/nicodeen/team` from your
+  remote, and team updates push [what teammates see](docs/collaboration.md#what-teammates-see).
+- **Reviews (opt-in):** `provider-review` sends up to 256 KiB to the CLI or model server you
+  choose. Custom `--adapter` programs run with your permissions. Keep credentials out of
+  packets. Provider terms apply.
 - **Design:** checks open your page in a hidden browser with an empty profile;
   `design type` loads Google Fonts; `design pictures` uses your Codex CLI.
 - **Permissions:** skills pre-approve only `status`, `next-section` and `team status`,
   which never push, run checks or call models; other commands keep your host's prompt.
-- **Install:** the Codex installer writes under `CODEX_HOME` (default `~/.codex`);
-  `release-check --run-tests` (checkouts only) may download pytest through `uv`.
 
-Support: [GitHub issues](https://github.com/zagrosi-code/nicodeen/issues).
-
-## Contribute
-
-See [AGENTS.md](AGENTS.md).
-
-[MIT License](LICENSE) · [Attribution](NOTICE.md)
+[Get help](https://github.com/zagrosi-code/nicodeen/issues) · [Contribute](AGENTS.md) · [MIT License](LICENSE) · [Attribution](NOTICE.md)
 
 PARODY WARNING: highly habit-forming. Contains code, not tobacco.
 

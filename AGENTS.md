@@ -6,7 +6,7 @@ this file directly; Claude Code also loads it through
 
 ## Layout
 
-- `skills/`: the sixteen skills, each with a `SKILL.md`, a Codex listing in
+- `skills/`: the seventeen skills, each with a `SKILL.md`, a Codex listing in
   `agents/openai.yaml` and usually a `references/` folder read on demand.
   `nicodeen` routes a request through `project`, `plan` and `implement`; the others
   also run on their own.
@@ -25,8 +25,8 @@ this file directly; Claude Code also loads it through
 - `examples/`: the [first task](examples/first-task/README.md), example briefs and
   the plans `eval-suite` scores in CI.
 - `evals/`: `claude plugin eval` cases that check which skill a request starts.
-- `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/`: host manifests and
-  marketplaces.
+- `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/`, `gemini-extension.json`:
+  host manifests and marketplaces.
 
 ## Checks
 
@@ -65,15 +65,15 @@ Claude Code refreshes an install only when the plugin version changes, so every
 pull request runs `python tools/sync_release.py --check --base origin/<base>`.
 It fails when the version stayed the same but a change touched `agents/`, `skills/`,
 `scripts/` or a file their Markdown links reach (linked `docs/` Markdown is followed
-further). Regenerated manifest blocks alone do not count, and tests, tools and
+further). Regenerated manifest blocks do not count, and tests, tools and
 unlinked docs need no release.
 
 For a runtime change:
 
 1. Raise `project.version` in `pyproject.toml` to the next free patch. If `main`
-   takes that version first, take the next one.
+   takes it first, take the next one.
 2. Run `python3 tools/sync_release.py` to copy it into `.claude-plugin/plugin.json`,
-   `.codex-plugin/plugin.json` and `package.json`.
+   `.codex-plugin/plugin.json`, `package.json` and `gemini-extension.json`.
 3. Add a `## X.Y.Z — title` entry at the top of `docs/releases.md`.
 
 Publishing a stable GitHub release also publishes that version to npm.

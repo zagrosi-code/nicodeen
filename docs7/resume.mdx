@@ -1,24 +1,47 @@
 ---
-title: Resume a plan in Claude Code or Codex
+title: Resume a plan in Claude Code or Codex, in a new session or the other host
 sidebarTitle: Resume a saved plan
-description: Move a saved plan between Codex and Claude Code, find its folder and decide whether its evidence is still current.
+description: Carry on after a full context, a crash or a night's sleep. The plan and what is proven sit in files, so a new session, a colleague or the other host can take over.
 ---
 
-Open the **same checkout** in the next host, because a branch alone doesn't carry local
-planning files. Leave the previous writer idle meanwhile.
+A plan and its progress are files, not a memory of the chat. After a restart, a full context or a week
+away, say:
 
-## Locate the plan
+```text
+Use nicodeen to carry on where we left off.
+```
 
-Run these commands from the project root. The first line finds the
-[installed helper](/#check-the-loaded-version).
+It finds the saved plan, checks which finished parts still match the code, and starts at the first one that
+isn't done. If several plans are open, it asks which one.
+
+## Look before you go on
+
+```text
+Use nicodeen to tell me what is planned, done and still open here. Change nothing.
+```
+
+You get the plan's folder, the next section, what blocks it and which evidence is out of date because the
+code changed since.
+
+## Move to another host or person
+
+- **From Claude Code to Codex, or back:** open the **same folder** in the other host and use the same
+  sentence. Leave the first session idle meanwhile, because two writers overwrite each other.
+- **To another computer:** commit the planning folder with the code. A branch alone doesn't carry planning
+  files that were never committed.
+- **To a colleague:** reserve and release the files on the [team board](/team).
+
+If the first host finished a part already, its evidence counts as long as the code it was checked against is
+unchanged. Anything you edited by hand is checked again.
+
+## Find a plan yourself
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
-python3 "$helper" help --topic resume
+python3 "$helper" help --topic resume --pretty
 ```
 
-Pick the directory in `plans[].planning_dir` that matches your task: the brief and the owned
-files tell similar plans apart. If your plan isn't listed, use its path directly.
+It lists the saved plans with their folders. Then ask one of them where it stopped:
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
@@ -37,28 +60,32 @@ Admission: READY
 Next action: implement section-02-label-format: capture its check failing first, or record a --red-waiver with a green taken after the last edit
 ```
 
-`Next section` is where the work stopped. Before the first section starts, the next action
-is `run nicodeen:implement`. `Admission: READY` means that the plan can be built. If it says
-`BLOCKED`, repair what `Blocking` lists first. For a plan with `sections/index.md`, also
-read the short brief and the next section:
+| Line | Meaning |
+| --- | --- |
+| `Next section` | Where the work stopped |
+| `Admission: READY` | The plan passed its checks and can be built |
+| `Admission: BLOCKED` | Something has to be repaired first; `Blocking` lists it |
+| `Next action` | What the agent does when you say “carry on” |
+
+Agents that take over can read the short brief and the next section:
 
 ```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+plan="/absolute/path/to/the/saved/plan"
 python3 "$helper" resume --planning-dir "$plan"
 python3 "$helper" next-section --planning-dir "$plan" --target-dir "$PWD" --pretty
 ```
 
-In a folder that holds only Markdown, `resume` answers `No resume brief` and names the
-`status` command to use instead.
+In a folder that holds only Markdown, `resume` answers `No resume brief` and names the `status` command to
+use instead.
 
-## Decide whether to continue
+## Keep the plan through compaction
 
-Check admission and `next_action` before editing: a missing baseline, changed source or an
-active reservation may need a different step first. Reading the next section doesn't start
-it. Then ask:
+When a long conversation is compacted, the agent can lose its place. Ask once per plan:
 
 ```text
-Continue the existing nicodeen plan in this checkout. Check status and file reservations, resume the first unfinished section and rerun any checks made stale by my edits.
+Use nicodeen to install the hooks that bring this plan back after compaction.
 ```
 
-If the first host already finished a section, compare its saved evidence with the current
-tree before you repeat work. For parallel changes, check the [team board](/team) first.
+See [project hooks](/hooks). For a plan that nicodeen didn't write, see
+[keep a plan after compaction](/plan-after-compaction).

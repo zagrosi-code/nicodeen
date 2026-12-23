@@ -1,19 +1,30 @@
 ---
-title: Coordinate coding agents on one repository
-sidebarTitle: Coordinate a change
-description: Share a board over a Git branch, reserve files before editing and hand work to another engineer without overwriting their changes.
+title: Run several Claude Code or Codex agents on one repository without conflicts
+sidebarTitle: Work as a team
+description: Reserve files before an agent edits them, see who is working on what, and hand work to a teammate, over a Git branch you already host.
 ---
 
-The team board is a dedicated Git branch that shows who is working on what. Check it before
-you start another session. The first line finds the
-[installed helper](/#check-the-loaded-version).
+Two agents that edit the same file cost you a merge. With a team board, each task reserves its files
+first, and the second one is told who has them. The board is a branch in your own repository.
+
+```text
+Use nicodeen to reserve src/auth and its tests for me before we start.
+```
+
+## Say what you need
+
+- Use nicodeen to set up a team board here on origin. Call me Alex.
+- Use nicodeen to show who is working on what. Change nothing.
+- Use nicodeen to hand `src/auth` to Sam, and say what is left.
+- Use nicodeen to share this plan with the team, so that Sam can build the second part.
+
+Once a board exists, nicodeen's own builds reserve and release files without being told. Solo work needs
+no board. To run the commands yourself, start with this one:
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" team status --target-dir "$PWD" --pretty
 ```
-
-An unconfigured board gives you no reservation, and solo work needs none.
 
 ## Set up one shared board
 
@@ -32,14 +43,11 @@ helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_sk
 python3 "$helper" team join --target-dir "$PWD" --remote origin --name Sam
 ```
 
-You can also ask for it: "Enable team collaboration here using origin; use Alex as my
-display name." Names, tasks and notes stay in the branch's history, so keep private data
-out.
+Names, tasks and notes stay in the branch's history, so keep private data out.
 
 ## Reserve files before you edit
 
-nicodeen's own workflows do this for you. For manual work, reserve the code and its tests
-together. Replace the example paths and task.
+For work outside nicodeen, reserve the code and its tests together. Replace the example paths and task.
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)

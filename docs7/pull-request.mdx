@@ -1,0 +1,111 @@
+---
+title: "Get a pull request ready with Claude Code or Codex: description, comments and CI"
+sidebarTitle: Pull requests
+description: Draft a short, true pull request description, fix what a reviewer would send back, answer review comments and failing checks, and see which open pull requests need you first.
+---
+
+Reviewers put off a pull request that is vague, untrue or longer than it needs to be. nicodeen checks
+the branch, drafts a text a reviewer can read in a minute, and holds every sentence against the
+change. You decide what gets posted.
+
+```text
+Use nicodeen to get this branch ready for review and draft the description.
+```
+
+## Get a branch ready
+
+1. **It checks the branch** for leftovers, missing tests, conflicts and uncommitted files.
+2. **It reads your project's rules** and lists what the change still owes, such as a changelog entry
+   or a sign-off. If the project bans text written by AI, it gives you facts and questions instead.
+3. **It looks for the same work** in open and closed pull requests.
+4. **It asks what only you know:** why now, which choice you are least sure of, what you didn't test.
+5. **It drafts the text:** why, what changes for whom, how it was checked, where to look hardest.
+6. **It checks the draft against the code.** A claim without a result has to go:
+
+```text
+3 files, 3 lines of docs, 12 lines of code
+No check is on record for these files.
+
+To settle
+  [no-tests] Code changes without a test. Add one that fails without the change, or say why none is needed.
+  [no-such-name] The text names `cancelOrders()`, which is nowhere in the project. Correct or drop it.
+  [claim] text line 1: “All tests pass.” Name the command and its result, or drop the claim.
+  [vague] text line 3: “This robust and comprehensive change improves the overall experience.” Say what changes for whom, or drop it.
+
+Left behind
+  [debug] src/orders.js:20 console.log("cancelled", id);
+```
+
+For a change that is too large to read, ask for steps that each work by themselves:
+
+```text
+Use nicodeen to split this branch into smaller pull requests. Show me the steps first.
+```
+
+## Answer a review
+
+```text
+Use nicodeen to answer the review comments on pull request 42. Show me each reply before you post it.
+```
+
+It judges each comment before it touches code: the comment applies, it doesn't (with the line that
+shows why), or it needs you. Many automated comments don't apply, and changing correct code to please
+one is how fixes break things. What applies is fixed one concern at a time, with a check that failed
+before. You get each comment's link, the verdict, the commit and the reply to post.
+
+When the same failure comes back, or after three rounds, it stops and says what is really in the way.
+
+## Fix a failing check
+
+```text
+Use nicodeen to find out why CI fails on this pull request, and fix the cause.
+```
+
+It reads the end of each failed job's log, reproduces the failure here, then fixes it. It never skips a
+test or silences a checker to get to green. If nobody knows the cause, it [debugs](/debug) first.
+
+## Pick what to read first
+
+```text
+Use nicodeen to tell me which open pull requests need me first.
+```
+
+```text
+acme/shop: 3 open
+
+Read closely (1)
+  #41 Let customers save a card (sam, 2026-12-19, 212 lines): payments
+
+Quick read (1)
+  #43 Fix a typo in the footer (kim, 2026-12-21, 2 lines)
+
+Waiting for the author (1)
+  #38 Move sessions to Redis (lee, 2026-12-12, 640 lines): conflicts, 2 open threads
+
+Sorted by paths, size and state alone: this says where to look first, never that a change is safe.
+```
+
+Then [review the first one](/review).
+
+## What it asks you before doing
+
+Opening or editing a pull request, pushing, posting a reply and resolving a thread happen when you asked
+for them or said yes. It never merges, ticks a box for you, or force-pushes a branch under review.
+
+Claude Code can also keep watching a pull request: type `/steward` yourself. For
+several branches that depend on each other, see [stacked pull requests](/delivery).
+
+## Use the commands
+
+These read your clone and GitHub, and post nothing. `pr status` and `pr queue` need the
+[GitHub CLI](https://cli.github.com), signed in.
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" pr ready --base main --title "Cancel an order" --body-file draft.md --pretty
+python3 "$helper" pr status --logs --pretty
+python3 "$helper" pr queue --pretty
+```
+
+After a round of fixes, `pr ready --since COMMIT` with the commit that reviewers saw finds rewritten
+history, files that vanished and weakened tests.

@@ -90,7 +90,9 @@ def tree_modes(listing: bytes) -> dict[str, str]:
     return modes
 
 
-def _planning_prefix(planning: Path, target: Path) -> str | None:
+def _planning_prefix(planning: Path | None, target: Path) -> str | None:
+    if planning is None:
+        return None
     root, planning = target.resolve(), planning.resolve()
     return planning.relative_to(root).as_posix() + "/" if planning.is_relative_to(root) else None
 
@@ -179,7 +181,7 @@ def _diff_base(target: Path, base: str) -> str:
     return tree if merged.returncode in (0, 1) and tree else base
 
 
-def changed_lines(planning: Path, target: Path, archive: Archive) -> tuple[dict[str, set[int]], list[str]]:
+def changed_lines(planning: Path | None, target: Path, archive: Archive) -> tuple[dict[str, set[int]], list[str]]:
     """Changed lines of source files outside planning, test and sealed paths, and the generated files left out."""
     prefix = _planning_prefix(planning, target)
     generated: list[str] = []
@@ -211,7 +213,7 @@ def changed_lines(planning: Path, target: Path, archive: Archive) -> tuple[dict[
     return dict(sorted(changed.items())), sorted(generated)
 
 
-def _copy(target: Path, planning: Path, destination: Path) -> list[str]:
+def _copy(target: Path, planning: Path | None, destination: Path) -> list[str]:
     """Copy source files into the destination and link node_modules; return what was left out."""
     prefix = _planning_prefix(planning, target)
     notes, budget = [], IGNORED_COPY_BYTES
@@ -265,8 +267,11 @@ def _copy(target: Path, planning: Path, destination: Path) -> list[str]:
 
 
 def _program(argv: list[str], copy: Path, target: Path) -> list[str]:
-    """A relative program path the copy lacks, such as .venv/bin/python, runs from the target."""
+    """A relative program path the copy lacks, such as .venv/bin/python, runs from the target. Windows starts a
+    command such as npm, there npm.cmd, only by its full name."""
     program = Path(argv[0])
+    if os.name == "nt" and len(program.parts) == 1 and (found := shutil.which(argv[0])):
+        return [found, *argv[1:]]
     if not program.is_absolute() and len(program.parts) > 1 and not (copy / program).exists() and (target / program).exists():
         return [str(target / program), *argv[1:]]
     return argv

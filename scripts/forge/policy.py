@@ -136,7 +136,8 @@ REPOSITORY_URL = f"https://github.com/{REPOSITORY}"
 SKILLS = {"entry": "nicodeen", "project": "project", "plan": "plan", "implement": "implement",
           "cleanup": "cleanup", "usertest": "user-testing", "debug": "debug", "help": "help", "review": "review",
           "design": "design", "undo": "undo", "guardrails": "guardrails",
-          "pull_request": "pull-request", "explain": "explain-code", "agents_md": "agents-md", "security": "security-check"}
+          "pull_request": "pull-request", "explain": "explain-code", "agents_md": "agents-md", "security": "security-check",
+          "tests": "write-tests"}
 
 
 def skill_ref(role: str) -> str:
@@ -504,6 +505,11 @@ COMMAND_CATALOG = [
         "name": "mutation-plan", "phase": "utility",
         "summary": "Check tools",
         "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py mutation-plan --help"],
+    },
+    {
+        "name": "test-gaps", "phase": "utility",
+        "summary": "Find lines no test guards",
+        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py test-gaps --target-dir . -- npm test"],
     },
     {
         "name": "performance", "phase": "utility",

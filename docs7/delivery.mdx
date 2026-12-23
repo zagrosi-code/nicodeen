@@ -1,16 +1,30 @@
 ---
-title: Verify stacked pull requests before merging
-sidebarTitle: Verify a pull request stack
-description: Track two dependent branches, test their merge order and report CI, deployment and acceptance separately.
+title: Test stacked pull requests together before you merge them
+sidebarTitle: Stacked pull requests
+description: Rehearse the merge of dependent branches in a throwaway checkout, and report what is merged, deployed and accepted, each with its own evidence.
 ---
 
-Suppose PR 71 adds a product model and PR 72 uses it in a warehouse service. Each passes
-alone. Check that the pair works on the current base before you merge.
+Suppose pull request 71 adds a product model and 72 uses it in a warehouse service. Each passes alone.
+Merged in the wrong order, or onto a base that has moved, they can still break.
+
+```text
+Use nicodeen to check that pull requests 71 and 72 work together on main before I merge them.
+```
+
+nicodeen notes which one depends on the other, merges both into a throwaway checkout of the current
+base, runs your tests there and tells you the exact commits the result covers. It merges nothing for
+real. Later, ask what became of them:
+
+```text
+Use nicodeen to tell me what has reached production from pull request 71.
+```
+
+The rest of this page does the same by hand.
 
 ## Record the dependency
 
 Fetch your remote-tracking refs, then register the parent first. Use your own branches and
-PR numbers. The first line finds the [installed helper](/#check-the-loaded-version).
+PR numbers.
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)

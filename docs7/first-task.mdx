@@ -1,13 +1,19 @@
 ---
-title: Fix a failing Python test with a coding agent
-sidebarTitle: Fix one failing test
-description: Try nicodeen on a small Python example. Reproduce a whitespace bug, ask for the fix and check the input type contract.
+title: "Test-driven development (TDD) with Claude Code or Codex: fix a failing test"
+sidebarTitle: Your first task
+description: Ten minutes with a small Python example. Watch a test fail, ask for the fix in plain words, then see the kind of mistake that passing tests still hide.
 ---
 
-This exercise uses the standard library and an example that comes with the plugin.
-[Install nicodeen](/) first, and work in a copy.
+The plugin comes with a small example: a function that should tidy up labels, and a test that fails.
+[Install nicodeen](/) first, then start a session in an empty folder and say:
 
-## Reproduce the failure
+```text
+Use nicodeen to copy its first-task example into this folder. Show me the failing test, then implement @requirements.md.
+```
+
+It uses only Python's standard library. To go step by step yourself, read on.
+
+## See the test fail
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
@@ -18,36 +24,26 @@ cd "$work/labels"
 python3 -m unittest discover -s tests
 ```
 
-Expect four tests and one failure in `test_surrounding_whitespace_only`, because the starter
-returns its input unchanged. The two non-string checks already pass. Run them alone to see
-what the fix must preserve:
-
-```bash
-python3 -m unittest discover -s tests -k test_non_string
-```
+Expect four tests and one failure in `test_surrounding_whitespace_only`, because the starter returns
+its input unchanged. The two checks with something other than text already pass, and the fix must keep
+them that way.
 
 ## Ask for the change
 
-Open the copied `labels` directory in your host. Pick one prompt.
-
-**Codex**
+Open the copied `labels` folder in Claude Code or Codex and say:
 
 ```text
-Use $nicodeen:nicodeen to implement @requirements.md. Keep it lean, preserve the public error and finish verification.
+Use nicodeen to implement @requirements.md. Keep it lean, and keep the public error as it is.
 ```
 
-**Claude Code**
+You see it read the requirements, write a short plan, run the failing test, change one function, run all
+the tests, and pass the change to a fresh reviewer. The summary at the end names the checks that ran.
 
-```text
-/nicodeen:nicodeen Implement @requirements.md. Keep it lean, preserve the public error and finish verification.
-```
+## Look for what the tests miss
 
-## Inspect the boundary
-
-Changing only the return to `value.strip()` passes all four tests but breaks REQ-002: an
-object that fakes its class can run its own `strip()`. Try `unittest.mock.Mock(spec=str)`,
-which passes `isinstance(value, str)` and records the call. Check the actual type and use
-the built-in string operation, so genuine subclasses still work:
+A quick fix returns `value.strip()`. All four tests pass, and it still breaks the second requirement: an
+object that only pretends to be text can run code of its own in `strip()`. This version checks the real
+type and uses Python's own string method:
 
 ```python
 def normalize(value):
@@ -61,9 +57,13 @@ python3 -m unittest discover -s tests
 python3 -c "from labels import normalize; print(repr(normalize('  Ada  Lovelace  ')))"
 ```
 
-All four tests should pass, and the printed value is `'Ada  Lovelace'` with both internal
-spaces. `test_non_string_methods_are_not_called` checks the public error and the empty call
-log.
+All four tests pass, and the last line prints `'Ada  Lovelace'` with both inner spaces.
 
-For independent acceptance tests, start from another copy and
-[set up a Git baseline](/verification) before you ask for standard depth.
+That gap between “tests pass” and “it does what we agreed” is why a second agent reads the change against the
+requirements.
+
+## Go on
+
+- Ask in your own project: [plan and build a change](/build) or [find a bug](/debug).
+- Take the example further: [separate acceptance tests and a mutation check](/verification).
+- See [more prompts](/prompts).

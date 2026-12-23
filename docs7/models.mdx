@@ -1,38 +1,46 @@
 ---
-title: Run in Gemini CLI and add a second reviewer
-sidebarTitle: Writers and reviewers
-description: Run the workflow in Gemini CLI or another coding CLI, check a model choice locally and decide what an outside reviewer can see.
+title: "Use nicodeen with other models: a second opinion, or Gemini CLI, Copilot CLI and OpenCode"
+sidebarTitle: Models and other CLIs
+description: Have a second model review a change, choose which model does the lookups and which the reviews, and run nicodeen in Gemini CLI, Grok Build, OpenCode, Qwen, Kimi, Copilot, Mistral Vibe or Antigravity.
 ---
 
-The host running the workflow writes the change. Reviewers are a separate choice: a Gemini
-CLI session can write a change, and a model you approve can review a packet from it.
+One agent writes; others can check it. nicodeen works with the model you already use, and brings in
+another only when you ask.
 
-## Run a workflow in Gemini CLI
-
-Sign in to Gemini CLI. Its `/model` command shows the models your account can use: set
-`GEMINI_MODEL` to the exact ID of one. Clone nicodeen to a place where it can stay, because
-the links point at it. Review the ten skill names when prompted, in case you already have
-skills with the same names.
-
-```bash
-export GEMINI_MODEL="your-model-id"
-git clone https://github.com/zagrosi-code/nicodeen ~/nicodeen
-gemini skills link ~/nicodeen/skills --scope user
-gemini skills list
-python3 ~/nicodeen/scripts/run_workflow.py gemini \
-  --model "$GEMINI_MODEL" --target-dir "$PWD" \
-  "Find and fix the failing tests."
+```text
+Use nicodeen to build this, and have Codex and Claude review it separately.
 ```
 
-Look for `nicodeen [Enabled]`. The last command starts an interactive session in the current
-project. For Grok Build, OpenCode, Qwen, Kimi, Copilot, Mistral Vibe and Antigravity, use
-the
-[host-specific commands](https://github.com/zagrosi-code/nicodeen/blob/main/docs/provider-workflows.md).
+## Ask another model for a second opinion
 
-## Test an explicit model choice
+```text
+Use nicodeen to have another model review this change. Show me first which code you would send, and where.
+```
 
-This checks a choice locally, without calling a model or checking credentials. `exact`
-stands for a real model ID.
+A reviewer from another company makes different mistakes than the one that wrote the code. You see the
+packet and the exact model before anything leaves your computer, and one agent stays the only writer.
+Findings from both reviews are checked against the code before you hear them.
+
+To see which reviewers are ready here:
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" provider-status --pretty
+```
+
+This lists every built-in reviewer and whether its CLI or API key is present. Before you request a
+review, check the exact model, and read the packet to confirm which code may leave your machine. A routing
+policy alone gives no permission to send it. See
+[reviewer setup](https://github.com/zagrosi-code/nicodeen/blob/main/skills/nicodeen/references/providers.md).
+
+## Choose which model does what
+
+```text
+Use nicodeen with the quickest model for lookups and the strongest one for reviews.
+```
+
+nicodeen hands small lookups and risky reviews to different tiers by itself. This checks a choice locally,
+without calling a model or checking credentials. `exact` stands for a real model ID.
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
@@ -40,8 +48,8 @@ python3 "$helper" route-model --role section-review --risk high \
   --model exact --available-model exact
 ```
 
-Expect `selected_model` to be `exact` and `origin` to be `explicit request`. A model outside
-the list fails:
+Expect `selected_model` to be `exact` and `origin` to be `explicit request`. A model outside the list
+fails:
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
@@ -49,20 +57,26 @@ python3 "$helper" route-model --role lookup \
   --model missing --available-model quick
 ```
 
-Repeat `--available-model` for each ID you allow. The host still has to confirm which model
-ran.
+Repeat `--available-model` for each ID you allow. The host still has to confirm which model ran. To set
+this for a project, write a
+[routing policy](https://github.com/zagrosi-code/nicodeen/blob/main/docs/routing.md).
 
-## Request another review
+## Run nicodeen in another coding CLI
+
+The same skills run in eight more CLIs: Gemini CLI, Grok Build, OpenCode, Qwen, Kimi, Copilot, Mistral Vibe
+and Antigravity. In **Gemini CLI**, nicodeen is an extension:
 
 ```bash
-helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
-python3 "$helper" provider-status --pretty
+gemini extensions install https://github.com/zagrosi-code/nicodeen
+gemini --include-directories ~/.gemini/extensions/nicodeen
 ```
 
-This lists every built-in reviewer and whether its CLI or API key is present. Before you
-request a review, check the exact model, and read the packet to confirm which code may leave
-your machine. A routing policy alone gives no permission to send it.
+Then say “Use nicodeen to find out why the tests fail.” The second command starts Gemini in your project and
+lets it read nicodeen's own files. For **the others**, use the
+[commands for each host](https://github.com/zagrosi-code/nicodeen/blob/main/docs/provider-workflows.md).
 
-See [routing policies](https://github.com/zagrosi-code/nicodeen/blob/main/docs/routing.md)
-and
-[reviewer setup](https://github.com/zagrosi-code/nicodeen/blob/main/skills/nicodeen/references/providers.md).
+Your agent isn't listed, but loads skills from a folder? Copy them with `npx skills add zagrosi-code/nicodeen`.
+The first time a skill runs, it asks for your yes to fetch the helper script it needs into `~/nicodeen`. Later,
+update it with `git -C ~/nicodeen pull`.
+
+Hooks, such as [guardrails](/guardrails), work in Claude Code and Codex only.

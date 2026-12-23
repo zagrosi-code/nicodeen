@@ -328,7 +328,7 @@ def test_readme_sample_is_a_saved_real_runs_output(forge):
     invented output: its saved PR summary word for word, which its saved map still renders, the sealed test count
     its saved sealed-run receipt shows, and the starter's own test count."""
     saved = ROOT / "tests/fixtures/readme_first_task"
-    section = (ROOT / "README.md").read_text(encoding="utf-8").split("\n## What it looks like\n", 1)[1].split("\n## ", 1)[0]
+    section = (ROOT / "README.md").read_text(encoding="utf-8").split("\n## What it catches\n", 1)[1].split("\n## ", 1)[0]
     quoted = [line.removeprefix("> ") for line in section.splitlines() if line.startswith("> ")]
     snippet = (saved / "review-map-pr.md").read_text(encoding="utf-8").splitlines()
     review_map = json.loads((saved / "review-map.json").read_text(encoding="utf-8"))

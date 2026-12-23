@@ -379,8 +379,8 @@ def check(root: Path, pages: list[Path]) -> dict[str, Any]:
 def _text(report: dict[str, Any]) -> list[str]:
     if not report["success"]:
         return [report["error"]]
-    checked = ", ".join(f"{count} {what}" for what, count in report["checked"].items()) or "nothing"
-    lines = [f"{len(report['pages'])} page{'s' * (len(report['pages']) != 1)}, looked up {checked}."]
+    checked = ", ".join(_output.plural(count, what.removesuffix("s")) for what, count in report["checked"].items()) or "nothing"
+    lines = [f"{_output.plural(len(report['pages']), 'page')}, looked up {checked}."]
     page = None
     for item in (item for item in report["findings"] if item["kind"] != "no-such-name"):
         if item["page"] != page:

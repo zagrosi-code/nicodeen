@@ -10,6 +10,7 @@ import os
 import json
 import keyword
 import re
+import shutil
 import signal
 import stat
 import sys
@@ -172,7 +173,7 @@ RUNTIME_MANIFEST = {
     "forge/certificate.py": "3c5930305a02bd8772fb7a6656d37f230e2ab19b8f7ad7991a6b406170825482",
     "forge/change_snapshot.py": "524ead699545db69373a28a72f2ca46e4de855c334493adf6213ac28e4c24d20",
     "forge/child_process.py": "5b327fb2b9178fabafdef62cb9209f6a10c4bb72c1839ffa675bae627c4f1825",
-    "forge/cli.py": "570bfc6dbc4f10d3b7cf54c95131e1ca3753a6b3adbf185ab82e862b20f27e50",
+    "forge/cli.py": "cb59a6c8a01bf965e758eca7a77b785e7dfc5053a137365895e62fbad14cf8cb",
     "forge/codex_config.py": "c88a739c5aaf2cc2902ad5eef6ecaf60c844966a9a46ac7c3a95ca67feee1ce6",
     "forge/command_args.py": "26db27a341349180d6b9c029be7cf5c1da3108ed14252929d9b2065b32f7a92c",
     "forge/compatibility.py": "0715b6918d2d70b34cbbd4bb4f4133def2f6382f3114398a5d264dedce1a47f3",
@@ -206,7 +207,7 @@ RUNTIME_MANIFEST = {
     "forge/differential.py": "587cfc5bee6bb5d61015fcdff42246f91b2cdf0b860c4f13f828a30da273050e",
     "forge/diffs.py": "ef13a5304451561557a09fc1072ab4692d720c8b8dba0aa5ea8138a974632030",
     "forge/direct.py": "7407024cb09a0c8859604374a875f4c5db0a39de3bd4f3187b72947416a56121",
-    "forge/doc_check.py": "354581db3f811b919d8f260eb6ec45d19a4926bd5f5d6e99ede4b67d59010240",
+    "forge/doc_check.py": "d53dfa6f9c22325295ad31f2aaba11e33d1cdd312d78e8c15857933bb49fca9c",
     "forge/doctor.py": "79654fe85a30e9155b622040ae1c5f2eb21c8c706738c2d455a4d143578153f5",
     "forge/evaluations.py": "10aa3b225ea2e8bfcb7b4efd9fff7f3201e327ebeca1c80fa424882d5c617d32",
     "forge/event_intake.py": "484702b3b03cd8f0b4fe119a0efc3492fa2f706c7fb4eaaf8a837fa5ee889a64",
@@ -226,8 +227,8 @@ RUNTIME_MANIFEST = {
     "forge/handoff.py": "24161c84f4c9c3df75201ea50958198ab65ec63b4ff567992571b3f6fef241da",
     "forge/handoff_host.py": "e47298e46bdaeb336e6537436cf3c77ce63ce98ab797e3ff1a26749d1a7d023f",
     "forge/handoff_wire.py": "43477d8cc74aa8c015e6f5780ee3daade133182291ce84a99acf0725952bbed0",
-    "forge/help_project.py": "8b3e8fa797e80db1e843145f23aa70eafe9bef232f4e6ecf6df8a05575c22ba5",
-    "forge/hooks.py": "5442808241208b6a84eebb7fc8e9c09ffaf2e73edacee725f5c58ce4abfcbcf1",
+    "forge/help_project.py": "9beba815509f1ab04afa0cfaef4cc19b09b9d6d8a01af9ac2c09c41cec815c1b",
+    "forge/hooks.py": "cb2769886cd7f1504ae8da95680eef0537957ae5fbeacc332cf1d69cc20a9300",
     "forge/hosts.py": "ed3ba20717ae29d37f8694bacdb2d574d2805ec26d323c3c81a12d831a31ad38",
     "forge/impact.py": "b73516988ff0e2ebef31c2e4dbb8a68140caca757d65191e5e8de3b01470f7d3",
     "forge/installation.py": "417de31e21ce0bb583844bfb8aab402c531705c85a139c4feaec816a43f6955f",
@@ -237,13 +238,15 @@ RUNTIME_MANIFEST = {
     "forge/ledger.py": "9b6bc141f3a5757aa313bb04e373d433fdd031bb7bd354e1d3f5d8c2218dd353",
     "forge/leftovers.py": "a535608028159a3abca89423ca9a31dd464c0ec93d840131f967d3a812fd4cbc",
     "forge/lessons.py": "c63ce0be49de79188bbeb15c519891b553fb9034e84ebe5cb452979f65c4d329",
+    "forge/line_mutants.py": "979591ae740f61022507269126252cb8944f3fa65bbc2a6d2a6947bb14643137",
     "forge/locks.py": "6e397a9f89373971dcac166c0fb71b14f8e736acac26d49ad99903fbcc9c7ff1",
     "forge/lost_files.py": "67684b80e6a5300e9a7f9202bde4bff30bdb24b63ddd2ae95ca80cc9fe5a0e81",
     "forge/markdown.py": "781319df8e142338763d132e21162b3ab4cba4c1c62d59a698bb86d28212bfad",
     "forge/models.py": "e5d323db12a99ab56fdb9cfae4cbb14130c6b71ef2cd6e10b270f5bc7cd155d8",
     "forge/mutable_inputs.py": "f3eea52022baffa6ef052e39221513cb6f0b3b52ae35ea8f696a3d473b32b64e",
     "forge/mutants.py": "1ed8a0e9b9dddf1797637b0a56e2b9d591b1897e4b4c44215fe307a9b1167df7",
-    "forge/mutation.py": "e9b47a0c3c1961690b0523158048940f165529db1eeeecab26276a440758cfa2",
+    "forge/mutation.py": "bbd66eb8bb29479919283dfbed501ac62de54c45fd650883849c9646d564da57",
+    "forge/mutation_gaps.py": "03edcfb58e99282881874b51abd867af425fdd5f2a2283addc182d3027f655fe",
     "forge/mutation_plan.py": "6327a566ddb39cebf75629cf844ed4f39eb96a6ff4de453a541a6bc63bef55d4",
     "forge/mutation_stryker.py": "605b4b3408175b3d7403804d084df659eaf011f6af108ac790059eb0606a9d2e",
     "forge/outcomes.py": "e5298421d866efb26d39f4ab734686c5d59faa24509a25d1d058a7e1b0fe84c1",
@@ -255,8 +258,8 @@ RUNTIME_MANIFEST = {
     "forge/planning_snapshot.py": "4e38bb61e6c601cfdea492c1aa74e485792592f9b6594db58ce3fd2d3635d32e",
     "forge/planning_tools.py": "3f4d599e49f380c08282d3239411ab2cb3f322e1d9c94ad39dd3cf6f3c37f38d",
     "forge/plugin_cache.py": "ae44c854446f4c191eadc301d2ec9cd42adf46286fd2472b9083b3092daf6100",
-    "forge/policy.py": "5ce8001b3301e59c4d681022f5d7b2967aae024ba16754407eae81512274713a",
-    "forge/pr_ready.py": "dca5678f022445484b7a222b1840b5a778916dd49281f04d467a99549a509fd6",
+    "forge/policy.py": "c227d78e5a8bcfeb461234343f522d5be1d479cf4918a158cdb780b5e2e5685b",
+    "forge/pr_ready.py": "8bacff0a3c6c6ee96f76a1086cc02284b91851d4319b65b2a303291c53d53115",
     "forge/prevention.py": "b35ae3d3dfd98fd4b13e693d63abe321db664306f729a3edb45d7cb30ac87f3f",
     "forge/probe_runner.py": "e394d0764e1083c3a5adc12ac8010f2f15b32d3a286777f7461af846856400d5",
     "forge/processes.py": "c9dbfda15593d10f7904749252fe3bf05beb069cd3565a9a884ee52e2bd10e66",
@@ -294,10 +297,10 @@ RUNTIME_MANIFEST = {
     "forge/sections.py": "b6527b1a60ede90cc6a890d8e1e1b5c41f7364b2367fa35a513e10bcdd4104b0",
     "forge/secure_io.py": "2c529854508436ff083d3a01c1ad97de4b5e5a532c1365b28a173c0cd0401108",
     "forge/security_doors.py": "1edd9e4a3be0fa7fe64c66281ad69ae6ea929ddad0a7f1f0692ccf95360de808",
-    "forge/security_scan.py": "5c1d84e6a6c948fb340fe7a58698b6e0095b0c1c00bf8da716a814f3654ef972",
+    "forge/security_scan.py": "8cfd41d06b5515a53a84b04ed020d696c95de4cd89905c2dc57e30178152a23d",
     "forge/security_sheet.py": "f2cd20cc3d226bf023dd4e2845a530efd38a78e5885776d3852569cd9d2c6a78",
     "forge/session.py": "87d35fb6a68e016f6480d7fa083842022f535e4c5385529202498f71b4bbbc02",
-    "forge/sources.py": "14652b815bd2b98d86e2dd00c9905e200db5a6e7697cc97497d29c4b3c4c97b3",
+    "forge/sources.py": "bbf199098631203e15b62767864818f6c64a92df9beb454c01ccdb94acfdb766",
     "forge/stable_update/__init__.py": "d5653e1f10d102baf2fe62e636d87b8547c4af98f11598af591e06561c6b6b9b",
     "forge/stable_update/claude_updater.py": "0cce34934a6fce3b71ee0ac40ce714a3ec19904349437f58ec15f65d22beca3d",
     "forge/stable_update/codex_updater.py": "5487c19b728c0869b0436d67717f6f9868e73daf5451a4e0279107e67cb221b0",
@@ -436,6 +439,37 @@ def main(argv: list[str] | None = None) -> int:
     return cli.main(raw_args)
 
 
+# What a hook's launcher does when the hook crashes, for the Python that takes over: read the event, say why, and exit 2
+# from the guard, which blocks the call.
+RELAY = ("import os,runpy,sys;sys.argv=sys.argv[1:];sys.excepthook=lambda kind,error,trace:(print('nicodeen',sys.argv[3],"
+         "'hook failed:',kind.__name__+':',error,file=sys.stderr,flush=True),sys.stdin and sys.stdin.buffer.read(),"
+         "os._exit(1+(sys.argv[3]=='guard')));runpy.run_path(sys.argv[0],run_name='__main__')")
+
+
+def newer_python() -> str | None:
+    """The newest Python from 3.11 on. Programs started from macOS's Dock see a short PATH, so installers' folders count too."""
+    places = [place for place in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(place)]
+    places += ["/opt/homebrew/bin", "/usr/local/bin", os.path.expanduser("~/.local/bin")]
+    found = (shutil.which(f"python3.{minor}", path=os.pathsep.join(places)) for minor in range(20, 10, -1))
+    return next(filter(None, found), None)
+
+
+def leave_old_python(raw_args: list[str]) -> int | None:
+    """Go on in a newer Python when this one is too old, as macOS's own python3 is, or say what to install."""
+    if sys.version_info >= (3, 11):
+        return None
+    script, hook = os.path.abspath(__file__), raw_args[:2] == ["hooks", "run"]
+    if os.name != "nt" and (python := newer_python()):
+        os.execv(python, [python, *(["-I", "-c", RELAY] if hook else []), script, *raw_args])
+    message = (f"nicodeen needs Python 3.11 or newer, and {sys.executable or 'this one'} is {sys.version.split()[0]}. "
+               + ("Run it with `py -3`, or install a newer one from python.org." if os.name == "nt" else
+                  "Install a newer one, such as with `brew install python` or `uv python install`, then try again."))
+    if hook:  # The launcher prints it, and the guard blocks.
+        raise RuntimeError(message)
+    print(json.dumps({"success": False, "error_code": "python-too-old", "message": message}))
+    return 1
+
+
 class HostStop(BaseException):
     """SIGTERM from the host; unlike SystemExit, in-process gates cannot record it as a result."""
 
@@ -445,6 +479,8 @@ def run_program() -> int:
     def stop(signum: int, _frame: object) -> None:
         raise HostStop(128 + signum)
 
+    if (code := leave_old_python(sys.argv[1:])) is not None:
+        return code
     signal.signal(signal.SIGTERM, stop)
     try:
         return main()

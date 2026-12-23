@@ -1,6 +1,7 @@
 ---
 name: help
 description: Show what nicodeen can do in this project, which skill fits and how to continue saved work, with examples to say. Use when asked how to use nicodeen, which workflow to choose, how to check a change, or what a next step would be. Not for starting or resuming work, reviewing code or answering general programming questions.
+license: MIT
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -19,10 +20,12 @@ Answer `/nicodeen:help`, `$nicodeen:help`, or a question like “What can nicode
 this change?”. Explain the options. Leave files, plans, the team board and the network untouched: never run a
 check, install a tool, contact another model or start a workflow just to help.
 
-Resolve absolute `plugin_root` two levels above this skill folder. Claude Code substitutes
-`${CLAUDE_PLUGIN_ROOT}` when it loads the skill; otherwise derive the path from this file. Without
-`scripts/zagrosi_skills.py` there, stop; ask the user to install nicodeen:
-https://github.com/zagrosi-code/nicodeen#install.
+Resolve `plugin_root` to an absolute path: the plugin folder two levels above this skill's, holding
+`scripts/zagrosi_skills.py`, never the target repo. Claude Code fills it in here: `${CLAUDE_PLUGIN_ROOT}`. If that
+is still literal text, derive the path; no such shell variable exists. Without `scripts/zagrosi_skills.py` there,
+use `~/nicodeen`; without that too, stop and ask the user to install nicodeen
+(https://github.com/zagrosi-code/nicodeen#install) or to let you
+`git clone https://github.com/zagrosi-code/nicodeen ~/nicodeen`.
 
 ## Read only
 

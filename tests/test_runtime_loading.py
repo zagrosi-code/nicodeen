@@ -1,7 +1,11 @@
 """Test fixtures keep fresh verified modules without importing the whole runtime."""
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path, PureWindowsPath
+
+import pytest
 
 from forge_test_helpers import save_run
 from runtime_support import load_entrypoint, load_runtime
@@ -55,3 +59,57 @@ def test_handoff_name_as_option_value_runs_selected_command(tmp_path, monkeypatc
     # selects_handoff skips leading options, so no top-level option may take a value.
     options = [action for action in runtime.cli.build_parser()._actions if action.option_strings]
     assert options and all(action.nargs == 0 for action in options)
+
+
+# Runs a script as an older Python would, up to the point where the helper asks for its version.
+OLD = ("import runpy, sys; sys.version_info, sys.version, sys.argv = (3, 9, 6), '3.9.6 (default)', sys.argv[1:]; "
+       "runpy.run_path(sys.argv[0], run_name='__main__')")
+INSTALLERS = '["/opt/homebrew/bin", "/usr/local/bin", os.path.expanduser("~/.local/bin")]'
+
+
+def in_old_python(tmp_path, *args, newer=False, **options):
+    """The helper's answer in Python 3.9.6, with a newer Python on PATH or none anywhere it looks."""
+    script, places = SCRIPT, tmp_path / "places"
+    places.mkdir()
+    if newer:
+        (places / "python3.13").symlink_to(sys.executable)
+    else:  # Leave out this computer's own Pythons.
+        text = SCRIPT.read_text(encoding="utf-8")
+        assert INSTALLERS in text
+        script = places / SCRIPT.name
+        script.write_text(text.replace(INSTALLERS, "[]"), encoding="utf-8")
+    planted = tmp_path / "python3.20"  # In the project, where an empty or relative PATH entry would find it.
+    planted.write_text("#!/bin/sh\necho planted\n", encoding="utf-8")
+    planted.chmod(0o755)
+    return subprocess.run([sys.executable, "-c", OLD, str(script), *args], capture_output=True, text=True, timeout=60, cwd=tmp_path,
+                          env={**os.environ, "PATH": os.pathsep.join(["", ".", str(places)])}, **options)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="py -3 picks the newest Python on Windows")
+def test_an_old_python_hands_over_to_a_newer_one(tmp_path):
+    answer = in_old_python(tmp_path, "help", "--topic", "undo", newer=True)
+    assert json.loads(answer.stdout)["topic"] == "undo", answer.stderr
+
+
+@pytest.mark.skipif(os.name == "nt", reason="py -3 picks the newest Python on Windows")
+def test_a_hook_that_crashes_after_the_hand_over_still_blocks(tmp_path):
+    event = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "terraform destroy"}, "cwd": str(tmp_path)})
+    guard = ("hooks", "run", "guard", "--host", "claude", "--target-dir", str(tmp_path))
+    answer = in_old_python(tmp_path, *guard, newer=True, input=event)
+    assert json.loads(answer.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny", answer.stderr
+    broken = tmp_path / "broken.py"
+    broken.write_text("raise ValueError('half a file')\n", encoding="utf-8")
+    relay = load_entrypoint(SCRIPT).RELAY
+    for hook, code in (("guard", 2), ("scope", 1)):
+        crashed = subprocess.run([sys.executable, "-I", "-c", relay, str(broken), "hooks", "run", hook], input=event, capture_output=True, text=True, timeout=60)
+        assert (crashed.returncode, crashed.stderr) == (code, f"nicodeen {hook} hook failed: ValueError: half a file\n")
+
+
+def test_without_a_newer_python_the_answer_says_what_to_install(tmp_path):
+    (tmp_path / "command").mkdir()
+    answer = in_old_python(tmp_path / "command", "help")
+    said = json.loads(answer.stdout)
+    assert answer.returncode == 1 and said["error_code"] == "python-too-old" and "is 3.9.6" in said["message"], answer.stderr
+    (tmp_path / "hook").mkdir()
+    hook = in_old_python(tmp_path / "hook", "hooks", "run", "guard")
+    assert hook.returncode == 1 and "RuntimeError: nicodeen needs Python 3.11 or newer" in hook.stderr

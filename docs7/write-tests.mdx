@@ -1,0 +1,85 @@
+---
+title: Write tests with Claude Code or Codex that catch real bugs
+sidebarTitle: Write tests
+description: See which lines your tests would let break, have the missing unit and integration tests written in your project's style, and watch each one fail when its code is wrong.
+---
+
+Green tests and high coverage can still let a bug through: coverage counts the lines that ran, not
+the mistakes someone would notice. nicodeen makes small mistakes in a copy of your code, finds the
+ones no test notices, and writes the tests that are missing.
+
+```text
+Use nicodeen to find what the tests for src/cart.js miss, and write those tests.
+```
+
+## What happens
+
+1. **It finds the gaps.** It makes one mistake at a time, such as a line gone, a condition turned
+   around or `>` for `>=`, and runs your tests on each.
+2. **It picks what matters.** Money, lost data and who may see what come first.
+3. **It takes the expected result from outside the code:** your docs, types, callers or you. A test
+   copied from the code agrees with its mistakes.
+4. **It writes the tests** in your framework and style. Only the network, the clock, chance and paid
+   services are replaced.
+5. **It proves them.** The same mistakes run again, and each new test has to catch one.
+
+You hear what can no longer break unnoticed, and what stays untested and why. A new test that fails
+because the code is wrong has found a bug: you see it before the code changes.
+
+## Read what your tests miss
+
+For a small cart whose two tests both pass:
+
+```text
+20 small mistakes in 1 file, one at a time: the tests noticed 11 (3 s).
+
+No test notices when
+  cart.js:6  “>” is “>=”: if (subtotal > FREE_FROM && member) {
+  cart.js:20  this line is gone: throw new Error("negative");
+  cart.js:28  this line is gone: await store.write(this.items);
+```
+
+Read each line as a question. Should a cart of exactly 50 get the discount? What happens to a negative
+price? The last one is worst: `save` could stop saving and every test would still pass.
+
+Not every line needs a test. Some mistakes change nothing that matters, and a log line is seldom worth
+one. Aim for the lines that would hurt, not for a score.
+
+## Ask for what you need
+
+- Use nicodeen to tell me whether our billing tests would catch a real bug. Change nothing.
+- Use nicodeen to write tests for what this branch changes.
+- Use nicodeen to pin down what `legacy.py` does today, before we refactor it.
+- Use nicodeen to set up tests in this project and cover sign-in first.
+
+To name the skill yourself, type `/nicodeen:write-tests` in Claude Code or `$nicodeen:write-tests` in
+Codex.
+
+## Run it yourself
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" test-gaps --file src/cart.js --pretty -- npm test
+```
+
+- **What it tries:** the files you name, or lines of one, such as `--file src/cart.js:20-40`. Without
+  `--file`, what your branch changed.
+- **Which tests:** the command after `--`. Every mistake runs it once, so name only the tests for this
+  code, such as `npx vitest run src/cart.test.ts`.
+- **How long:** 100 seconds. `--budget 300` gives it more, and it says when lines are left over.
+
+It reads Python, JavaScript, TypeScript, Vue, Svelte, Astro, Go, Rust, Java, Kotlin, Scala, C, C++, C#,
+Swift, Ruby, PHP, Dart and Groovy.
+
+## Know the limits
+
+- It works in a copy that holds your files but no ignored folders except `node_modules`. Your project
+  isn't changed. A database or service your tests use is the same one as always, so point them at a
+  test copy.
+- A mistake that doesn't compile counts as noticed, so a gap can stay hidden.
+- It runs your code and tests with your permissions. Use it on code you trust.
+- Tests that pass on one run and fail on the next stop it: fix those first.
+
+For a build with a score to reach and tests its writer can't see, read [Verify a change](/verification).
+When a test fails and you don't know why, [debug it](/debug). To see where people get stuck, run a
+[user test](/user-testing).

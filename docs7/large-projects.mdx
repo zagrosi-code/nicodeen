@@ -1,18 +1,22 @@
 ---
-title: Build a large project from a PRD with Claude Code or Codex
+title: "Spec-driven development with Claude Code or Codex: build a large project from a PRD"
 sidebarTitle: Build a large project
-description: Split a long brief into units, settle the architecture first, then build unit by unit and see what to check again.
+description: Split a long brief into units, settle the architecture first, then build unit by unit. A ledger shows what is built, what a change touches and what to check again.
 ---
 
-nicodeen splits a long brief, such as a PRD, into units that each get a spec, a plan and a
-build. A ledger shows what is built and what to check again. [Install nicodeen](/) first. In
-Codex, write `$nicodeen:` for `/nicodeen:`.
+A long brief, such as a PRD, is too much for one session: the agent forgets the start before it reaches
+the end. nicodeen splits it into units that each get a spec, a plan and a build, and keeps a ledger of
+what is built and what to check again.
+
+```text
+Use nicodeen to split @planning/shop/requirements.md into parts I can build one at a time.
+```
 
 ## Decide whether to split
 
 Split a brief when each part can be tested and accepted on its own, such as sign-in, billing
 and a dashboard. Keep parts together that change the same files or only make sense as one.
-For a single feature, use `/nicodeen:nicodeen` instead.
+A single feature needs no split: [ask for it](/build).
 
 ## Put the architecture in the brief
 
@@ -29,7 +33,7 @@ Keep auth free of billing/dashboard behavior.
 Then ask for the split:
 
 ```text
-/nicodeen:project Split @planning/shop/requirements.md into units, then stop.
+Use nicodeen to split @planning/shop/requirements.md into units, then stop.
 ```
 
 Answer its questions, then check and correct what it wrote beside the brief:
@@ -50,15 +54,19 @@ Repeat this prompt for each unit. Fresh sessions are fine and, with nicodeen
 you started it, and commit it with the planning folder before you start the next.
 
 ```text
-/nicodeen:nicodeen Plan and build the next unit of planning/shop, then stop.
+Use nicodeen to plan and build the next unit of planning/shop, then stop.
 ```
 
-To read a unit's plan first, run `/nicodeen:plan @planning/shop/01-authentication/spec.md`.
+To read a unit's plan first, say “Use nicodeen to plan @planning/shop/01-authentication/spec.md, and stop
+after the plan.”
 
 ## Come back to the project
 
-Run this from the project root. The first line finds the
-[installed helper](/#check-the-loaded-version).
+```text
+Use nicodeen to tell me where planning/shop stands. Change nothing.
+```
+
+Or run this from the project root:
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
@@ -81,17 +89,17 @@ Next action: re-verify 01-authentication: files its evidence hashed changed (src
 A `done` unit was reviewed and passed the full test suite. A `verified` requirement's
 checked files are unchanged, and a `stale` one needs its checks run again. The
 [ledger reference](https://github.com/zagrosi-code/nicodeen/blob/main/docs/project-ledger.md)
-explains the other states. Ask nicodeen to take the next action:
+explains the other states. Then say:
 
 ```text
-/nicodeen:nicodeen Follow the next action of planning/shop, then stop.
+Use nicodeen to follow the next action of planning/shop, then stop.
 ```
 
 To let it carry on, write `until it reads project complete` instead of `then stop`.
 
 ## Change a requirement after it is built
 
-Edit the brief and run `status` again. In a project split with nicodeen
+Edit the brief and ask where the project stands again. In a project split with nicodeen
 [0.9.17 or newer](/update), the requirement reads `changed`, shows what it affects and comes
 before other work:
 

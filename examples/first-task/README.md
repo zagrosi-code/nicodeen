@@ -10,16 +10,10 @@ Run the baseline from the copied directory:
 python3 -m unittest discover -s tests
 ```
 
-Ask **Codex**:
+Tell Claude Code or Codex:
 
 ```text
-Use $nicodeen:nicodeen to implement @requirements.md in this repository. Keep it lean and finish verification.
-```
-
-Or **Claude Code**:
-
-```text
-/nicodeen:nicodeen Implement @requirements.md in this repository. Keep it lean and finish verification.
+Use nicodeen to implement @requirements.md in this repository. Keep it lean and finish verification.
 ```
 
 nicodeen should inspect the baseline, produce one compact reviewed section, repair
@@ -28,7 +22,7 @@ The supplied tests pass when done; `normalize(' Ada  Lovelace ')` returns
 `'Ada  Lovelace'`. No dependency or framework is needed.
 
 Lean runs skip sealed acceptance tests and the mutation gate. To reproduce the
-[standard run](../../README.md#what-it-looks-like), start from a fresh copy
+[standard run](../../README.md#what-it-catches), start from a fresh copy
 outside any existing Git repository. With your Git identity configured, commit
 the starter before requesting the change. This gives the checks a baseline.
 
@@ -38,14 +32,14 @@ git add labels.py requirements.md tests/test_labels.py
 git commit -m "test: capture the original label behaviour"
 ```
 
-Then ask for standard depth. In Claude Code, use this prompt.
+Then ask for standard depth:
 
 ```text
-/nicodeen:nicodeen Implement @requirements.md in this repository. Use standard depth with sealed acceptance tests, and finish verification through the mutation gate and the review map.
+Use nicodeen to implement @requirements.md in this repository. Use standard depth with sealed acceptance tests, and finish verification through the mutation gate and the review map.
 ```
 
-To resume, tell the same skill: “Continue the existing nicodeen plan and verify the
-remaining work.” You can switch between Codex and Claude Code in this same copy;
+To resume, say “Use nicodeen to carry on where we left off, and verify the remaining
+work.” You can switch between Codex and Claude Code in this same copy;
 the plan and records are ordinary files. Changed code or contracts require fresh
 verification. Missing coverage is addressed before claiming completion.
 
@@ -64,14 +58,13 @@ Readable output keeps blockers and the next command visible. A saved section and
 a blocked next section are reported separately; continue from that recovery action.
 Current integration evidence can be reused; changed inputs require a fresh check.
 
-To add independent reviews, use either host's
-[two-provider prompt](../../README.md#multiple-models), replacing “this feature”
-with `@requirements.md`. Reviews share one packet and leave one writer in control.
-Missing provider access remains explicit and does not count as completed review.
+To add reviews from other models, ask for “independent Codex and Claude reviews, one
+writer” ([setup](https://zagrosi-code-nicodeen.docs7.io/models)). Reviews share one packet
+and leave one writer in control. Missing provider access remains explicit and does not
+count as completed review.
 
-To try cleanup on your own repository:
-`/nicodeen:cleanup` in Claude, or ask Codex to use
-`$nicodeen:cleanup`. Start with a coherent module or subsystem.
+To tidy your own repository afterwards, say “Use nicodeen to clean up `src/billing`
+without changing what it does”. Start with one coherent module.
 
 If nicodeen is unavailable, restart the host after installing the plugin. If Python
 is unavailable, install Python 3.11+; on Windows use `python` or `py -3`. A failed

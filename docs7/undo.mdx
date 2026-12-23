@@ -1,0 +1,106 @@
+---
+title: Undo what Claude Code or Codex changed, or recover deleted files
+sidebarTitle: Undo and recover files
+description: Take back an agent's last turn, one file or everything since a point that worked, and find lost files in Git, session records and editor history. Your commits stay as they are.
+---
+
+Say what you want back. nicodeen shows what would change, waits for your word, then puts the files
+back. It never moves a commit, a branch or a stash.
+
+```text
+Use nicodeen to undo your last turn. Show me what would change first.
+```
+
+## Take changes back
+
+| You want back | Say “Use nicodeen to …” |
+| --- | --- |
+| Everything from the last turn | undo your last turn |
+| One file or folder | get `src/cart.py` back as it was before this session |
+| Part of a file | show me what you changed in `src/cart.py`, and put the discount code back |
+| The last version that worked | go back to the last state that passed the tests |
+| An earlier point | list what I can go back to |
+| What the undo removed | undo the undo |
+
+You see the list before anything moves:
+
+```text
+Going back to 14 · 16:23 · before “rename the order fields”
+  1 file back to how they were: src/orders.js
+  2 files removed, new since then: notes.md, src/cart.js
+Nothing changed yet.
+```
+
+The present is saved first, so an undo can be undone. If the list holds edits of your own, name the
+files that should go back.
+
+## Turn it on
+
+nicodeen can take back a turn only if it saved the files before it. Ask once per project:
+
+```text
+Use nicodeen to save this project before each of your turns, so I can undo them.
+```
+
+That installs two small [hooks](/hooks): one saves the files before each prompt, the other before a
+command that can throw work away, such as `git reset --hard`. Codex asks you to trust them in
+`/hooks` first. By hand:
+
+```bash
+helper=$(command ls -t ~/.claude/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" hooks install --host claude --target-dir "$PWD" --undo --pretty
+```
+
+For Codex, write `~/.codex` and `--host codex`. Saved states stay on your computer, beside the Git
+history, for 14 days and at most 200 of them. They leave out files over 20 MB and ignored folders
+such as `node_modules`. They can hold small ignored files such as `.env`; deleting the folder that
+`undo list` names removes them all.
+
+[Builds](/build) save a state after each part even without the hooks.
+
+## Find a lost file
+
+This works without any set-up, also for work that was lost before you installed nicodeen:
+
+```text
+Use nicodeen to find src/orders.js as it was yesterday. You deleted my changes.
+```
+
+It looks in saved states, Git's reflogs, stashes and lost commits, the session records of Claude
+Code and Codex, and the local history of VS Code and editors like it. Every version it finds goes
+into a new folder outside your project, with its time and source:
+
+```text
+src/orders.js (present)
+  2026-12-23 04:23:31 · Git commit 1ed0fdc46e · 441 bytes · same as the present file
+  2026-12-23 04:23:12 · saved state 1 · 280 bytes
+```
+
+You pick one, and it is copied into place. If nothing turns up, look for an editor window that is
+still open, the Local History of a JetBrains editor, or a backup such as Time Machine.
+
+## What an undo can't reach
+
+- **Databases, deployments, sent messages and pushed commits.** nicodeen tells you when the turn also
+  did one of these, and how to reverse it.
+- **Installed packages.** When a list such as `package.json` goes back, it offers to install again.
+- **Commits.** For one that should go, ask for a revert, which adds a commit instead of rewriting
+  history.
+- **Files outside the project,** and Git repositories nested in it, which need hooks of their own.
+
+To stop such accidents before they happen, [set up guardrails](/guardrails): they refuse a delete
+outside the project and commands that wipe a remote database.
+
+## Use the commands
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" undo list --pretty
+python3 "$helper" undo show --pretty
+python3 "$helper" undo find src/orders.js --pretty
+python3 "$helper" undo save --label "before the rename" --pretty
+```
+
+`undo show` picks the start of the last turn that changed files, and prints the command that goes
+back. Give it a number from `undo list`, `--path` for some files, `--diff` to see the lines, or
+`--passed` for the last state that passed the [finish check](/finish-check).

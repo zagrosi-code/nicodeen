@@ -11,7 +11,7 @@ from test_native_workflow_trials import native, trials
 
 MANIFEST = ".codex-plugin/package-files.json"
 SKILLS = ("agents-md", "cleanup", "debug", "design", "explain-code", "guardrails", "help", "implement", "nicodeen", "plan", "project",
-          "pull-request", "review", "security-check", "undo", "user-testing")
+          "pull-request", "review", "security-check", "undo", "user-testing", "write-tests")
 FAKE_CLAUDE = r'''
 import json, os, shutil, sys
 from pathlib import Path

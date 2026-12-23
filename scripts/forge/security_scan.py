@@ -297,7 +297,8 @@ def _text(report: dict[str, Any]) -> list[str]:
         return [report["error"]]
     rows, tables = report["doors"], [table for table in report["tables"] if table["problems"]]
     unasked = [row for row in rows if not row["check"]]
-    lines = [f"{_output.plural(len(rows), 'door')}, {len(unasked)} with no check in sight. {len(report['tables'])} tables, {len(tables)} open. {len(report['findings']) + report['more']} other leads."]
+    lines = [f"{_output.plural(len(rows), 'door')}, {len(unasked)} with no check in sight. {_output.plural(len(report['tables']), 'table')}, {len(tables)} open. "
+             f"{_output.plural(len(report['findings']) + report['more'], 'other lead')}."]
 
     def group(title: str, items: list[str]) -> None:
         if items:
