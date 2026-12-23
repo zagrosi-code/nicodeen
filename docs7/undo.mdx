@@ -26,13 +26,14 @@ You see the list before anything moves:
 
 ```text
 Going back to 14 · 16:23 · before “rename the order fields”
-  1 file back to how they were: src/orders.js
+  1 file changed back: src/orders.js
   2 files removed, new since then: notes.md, src/cart.js
+  left alone: .env (Git ignores it; name it with --path to undo it too)
 Nothing changed yet.
 ```
 
-The present is saved first, so an undo can be undone. If the list holds edits of your own, name the
-files that should go back.
+The present is saved first, so an undo can be undone. What stays as it is stands under “left alone”,
+with the reason. If the list holds edits of your own, name the files that should go back.
 
 ## Turn it on
 
@@ -52,9 +53,9 @@ python3 "$helper" hooks install --host claude --target-dir "$PWD" --undo --prett
 ```
 
 For Codex, write `~/.codex` and `--host codex`. Saved states, your checkpoints, stay on this computer, beside the Git
-history, for 14 days and at most 200 of them. They leave out files over 20 MB and ignored folders
-such as `node_modules`. They can hold small ignored files such as `.env`; deleting the folder that
-`undo list` names removes them all.
+history, for 14 days and at most 200 of them. They cover the whole repository, whichever folder you
+work in, but not files over 20 MB or ignored folders such as `node_modules`. They can hold small
+ignored files such as `.env`; deleting the folder that `undo list` names removes them all.
 
 [Builds](/build) save a state after each part even without the hooks.
 
@@ -76,7 +77,8 @@ src/orders.js (present)
   2026-12-23 04:23:12 · saved state 1 · 280 bytes
 ```
 
-You pick one, and it is copied into place. If nothing turns up, look for an editor window that is
+You pick one, and it is copied into place. Of a file with many versions it copies the newest 20 and
+one from each recent day, unless you ask for all. If nothing turns up, look for an editor window that is
 still open, the Local History of a JetBrains editor, or a backup such as Time Machine.
 
 ## What an undo can't reach
@@ -105,4 +107,6 @@ python3 "$helper" undo save --label "before the rename" --pretty
 
 `undo show` picks the start of the last turn that changed files, and prints the command that goes
 back. Give it a number from `undo list`, `--path` for some files, `--diff` to see the lines, or
-`--passed` for the last state that passed the [finish check](/finish-check).
+`--passed` for the last state that passed the [finish check](/finish-check). The lines of an ignored
+file such as `.env` show only when you name it. An undo that was stopped halfway goes on when you run
+it again.

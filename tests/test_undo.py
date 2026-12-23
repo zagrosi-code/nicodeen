@@ -1202,8 +1202,9 @@ def test_the_list_reads_as_text(project, prompt, forge, capsys):
     write(project, {"src/a.txt": "two\n"})
     prompt("undo that")
     forge.entrypoint.main(["--pretty", "undo", "list", "--target-dir", str(project)])
-    first, second, changed = capsys.readouterr().out.splitlines()
+    first, second, changed, kept = capsys.readouterr().out.splitlines()
     assert first.endswith("before “undo that”") and second.endswith("before “make a two”") and changed.strip() == "then changed: src/a.txt"
+    assert kept == f"Kept in {forge.undo.find_store(project).folder}"
 
 
 NAMES = ("a", "b", "d/x", "d/y", "d/e/z", "build/out", "notes.log", "k.env", "é.txt", "sp ace", "-dash", "d", "build", "*.star",

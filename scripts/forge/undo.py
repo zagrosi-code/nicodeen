@@ -1304,14 +1304,14 @@ def _list_text(payload: dict[str, Any]) -> list[str]:
         lines.append(_title(state))
         if (then := state.get("then_changed")) and then["files"]:
             lines.append(f"    then changed: {_some(then['first'], then['files'])}")
-    return _output.printable_lines(lines)
+    return _output.printable_lines([*lines, f"Kept in {payload['store']}"])
 
 
 def _change_text(payload: dict[str, Any]) -> list[str]:
     done = payload["applied"]
     lines = [f"{'Went' if done else 'Going'} back to {_title(state)}{': ' + ', '.join(state['paths']) if 'paths' in state else ''}"
              for state in payload.get("states", [payload["state"]])]
-    for key, words in (("changed", "back to how they were"), ("back", "returned"), ("removed", "removed, new since then")):
+    for key, words in (("changed", "changed back"), ("back", "returned"), ("removed", "removed, new since then")):
         if names := payload[key]:
             lines.append(f"  {_output.plural(len(names), 'file')} {words}: {_some(names[:SHOWN], len(names))}")
     if not any(payload[key] for key in ("changed", "back", "removed")):
