@@ -563,7 +563,7 @@ def _brief(entry: dict[str, Any]) -> dict[str, Any]:
     for key in ("run", "reproduction"):  # A fix saved before 0.7.31 kept its whole reproduction run.
         if isinstance(brief.get(key), dict):
             brief[key] = {name: brief[key][name] for name in (
-                "command", "target", "exit_code", "outcome", "unobserved", "unobserved_after") if name in brief[key]}
+                "command", "target", "elsewhere", "exit_code", "outcome", "unobserved", "unobserved_after") if name in brief[key]}
     return brief
 
 

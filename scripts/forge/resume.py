@@ -59,8 +59,8 @@ def resume_brief(planning_dir: Path, section: str, *, target_dir: Path | None = 
                     "path": str(_state.implementation_state_path(planning_dir))}
         if (place := carried.without_code(planning_dir, section, target)) is not None:
             return {"section": section, "evidence_current": False,
-                    "next_action": f"{section} was recorded in {place}, but none of its files are here: bring them, such as by "
-                                   "merging their branch or with git submodule update --init, or build it again",
+                    "next_action": f"{section} was recorded in {place}, but its change is not here: bring it, such as by merging "
+                                   "its branch or with git submodule update --init, or build it again",
                     "path": str(_state.implementation_state_path(planning_dir))}
         if not _storage.has_record(path):
             return None
@@ -82,10 +82,10 @@ def resume_brief(planning_dir: Path, section: str, *, target_dir: Path | None = 
         action = (start_action(planning_dir, section, target_dir, check_fresh) if stage == "started" else
                   NEXT_ACTION.get(stage, "revalidate {section} before reusing saved verification").format(section=section))
         # A started section saved no verification to revalidate: its own edits lead on to its red run and green.
-        if isinstance(previous, dict) and previous.get("target_dir") != current["target_dir"] and (
-                stage not in _state.UNPROVEN_OUTCOMES):
-            action = start_action(planning_dir, section, target_dir, check_fresh) + (
-                "" if carried.ran_here(planning_dir, section, target) else f"; {ELSEWHERE}")
+        ran_here = carried.ran_here(planning_dir, section, target)
+        moved = isinstance(previous, dict) and previous.get("target_dir") != current["target_dir"]
+        if (moved or ran_here is False) and stage not in _state.UNPROVEN_OUTCOMES:
+            action = start_action(planning_dir, section, target_dir, check_fresh) + ("" if ran_here else f"; {ELSEWHERE}")
         elif not fresh and stage not in {*_state.UNPROVEN_OUTCOMES, "started"}:
             action = (f"revalidate changed inputs for {section}; rerun targeted checks and review" if changed
                       else f"revalidate {section} before reusing saved verification")

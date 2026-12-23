@@ -108,12 +108,12 @@ research drafts, local configuration, progress, baselines, receipts and caches p
 #### Record a teammate's section
 
 A teammate's receipts prove nothing here: record the sections yours depends on yourself. Merged code already
-passes: `implement-verify --before "{merge}^"` captures its failing run on the earlier source, in a copy. A required
-compatibility pair needs that source here:
+passes: `implement-verify --before "{merge}^"` captures its failing run in a copy. A required compatibility
+pair that came without its receipt needs the earlier source here:
 
-1. Claim the section. Put its source, and later merged code that needs it, back to the commit before the change,
-   keeping its tests: `git checkout --no-overlay "{commit}" -- {files}`. Uncommitted edits to those files are
-   lost. Commit nothing until step 3.
+1. Claim the section. Put its source, and later merged code that needs it, back to the commit before it, keeping
+   tests: `git checkout --no-overlay "{commit}" -- {files}`. Uncommitted edits to those files are lost. Commit
+   nothing until step 3.
 2. Only now run `implement-setup --section`: the pair keeps the source it finds as original. If yours kept the
    merged source, start over in a new worktree. Capture that baseline passing and the section's check failing.
 3. Run `git checkout --no-overlay HEAD -- {files}` and install what the code needs. Capture the candidate and the

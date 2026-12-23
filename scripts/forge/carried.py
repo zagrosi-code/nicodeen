@@ -27,22 +27,31 @@ def _held(planning_dir: Path, section: str, record: dict[str, Any], target_dir: 
 
 
 def without_code(planning_dir: Path, section: str, target_dir: Path) -> str | None:
-    """Where a section was recorded whose record came along without its code, as with an empty submodule."""
+    """Where a section was recorded whose record came along without its change, as with an empty submodule."""
     record = state.load_implementation_state(planning_dir).get("completed_sections", {}).get(section)
     if not isinstance(record, dict) or _code_came(planning_dir, record, target_dir):
         return None
     moved = _held(planning_dir, section, record, target_dir)
-    return moved and mutable_inputs.made_in(record, moved)
+    return moved and mutable_inputs.made_in(planning_dir, record, moved)
 
 
 def _code_came(planning_dir: Path, record: dict[str, Any], target_dir: Path) -> bool:
-    """Whether a file that a record or one made since hashed is here, or one made since says that what this one hashed is
-    gone. Otherwise, as with a plan merged ahead of its code, nothing could build on it."""
+    """Whether what a section changed came along. Otherwise, as with a plan merged ahead of its code, nothing could build on
+    it. It did if its files are as recorded, if a record made since says that one is gone, or if one that either hashed is new
+    or changed since the plan started. Where Git does not tell that, one that is here is enough."""
     since = _since(planning_dir, record)
-    files = [name for name, value in mutable_inputs.hashed_code(record).items() if value and red_runs.DIGEST.fullmatch(value)]
-    later = {name for code in since for name, value in code.items() if value and red_runs.DIGEST.fullmatch(value)}
-    return (not files or any(os.path.lexists(target_dir / name) for name in {*files, *later})
-            or any(code.get(name, "") is None for code in since for name in files))
+    code = mutable_inputs.hashed_code(record)
+    files = [name for name, value in code.items() if value and red_runs.DIGEST.fullmatch(value)]
+    later = {name for made in since for name, value in made.items() if value and red_runs.DIGEST.fullmatch(value)}
+    if not files or any(made.get(name, "") is None for made in since for name in files):
+        return True
+    here = [name for name in {*files, *later} if os.path.lexists(target_dir / name)]
+    start = state.load_implementation_config(planning_dir).get("base_commit")
+    if not here or not isinstance(start, str) or mutable_inputs.code_observations(target_dir, code) == code:
+        return bool(here)
+    older = storage.git(["--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", start, "--", *here], target_dir)
+    return (older.returncode != 0 or older.stdout.count("\0") < len(here)
+            or storage.git(["--literal-pathspecs", "diff", "--quiet", start, "--", *here], target_dir).returncode != 0)
 
 
 def _since(planning_dir: Path, record: dict[str, Any]) -> list[dict[str, str | None]]:
@@ -81,25 +90,26 @@ BASELINE = "the baseline of its pair"
 
 
 class Proof(NamedTuple):
-    """A section to prove here: its record from another checkout, how that came, whether it keeps a compatibility pair,
-    what is still to be captured on its source as it was before the change, and its check as it runs here, unless its
-    evidence was given by hand."""
+    """A section to prove here: its record from another checkout, how that came and from where, whether it keeps a
+    compatibility pair, what is still to be captured on its source as it was before the change, and its check as it runs
+    here, unless its evidence was given by hand."""
     record: dict[str, Any]
     moved: mutable_inputs.Moved
+    place: str
     paired: bool
     before: list[str]
     check: list[str] | None
 
-    @property
-    def place(self) -> str:
-        return mutable_inputs.made_in(self.record, self.moved)
-
 
 def _led(argv: list[str], moved: mutable_inputs.Moved, record: dict[str, Any]) -> list[str]:
-    """A recorded check as it runs in this checkout."""
+    """A recorded check as it runs in this checkout: its full paths lead here, also those into a target of its own."""
     from . import ledger
 
-    return ledger._led(argv, moved) if str(moved.target) != record["input_snapshot"]["target_dir"] else argv
+    target = Path(record["input_snapshot"]["target_dir"])
+    if moved.target is None or moved.target == target:
+        return argv
+    argv = ledger._led(argv, moved)
+    return argv if target.is_relative_to(moved.then) else ledger._led(argv, moved._replace(then=target, now=moved.target))
 
 
 def proof(planning_dir: Path, section: str, target_dir: Path) -> Proof | None:
@@ -121,7 +131,7 @@ def proof(planning_dir: Path, section: str, target_dir: Path) -> Proof | None:
         if ran is None:
             before.append("its check")
         check = ran or check
-    return Proof(record, moved, paired, before, check)
+    return Proof(record, moved, mutable_inputs.made_in(planning_dir, record, moved), paired, before, check)
 
 
 def commands(planning_dir: Path, target_dir: Path, section: str, found: Proof,
@@ -140,9 +150,10 @@ def commands(planning_dir: Path, target_dir: Path, section: str, found: Proof,
         filled["verify_before"] = verify_command(planning_dir, target_dir, section, "--before", "--",
                                                  *(found.check or ["<command>", "<argument>"]))
     if BASELINE in found.before and "activate" not in filled:
-        filled["verify_baseline"] = verify_command(
-            planning_dir, target_dir, section, "--stage", "baseline", "--before", "--",
-            *_led(found.record["compatibility"]["baseline"]["command"], found.moved, found.record))
+        argv = _led(found.record["compatibility"]["baseline"]["command"], found.moved, found.record)
+        original = compatibility.is_original(planning_dir, target_dir, section)
+        for stage, options in (("baseline", [] if original else ["--before"]), ("candidate", [])):
+            filled[f"verify_{stage}"] = verify_command(planning_dir, target_dir, section, "--stage", stage, *options, "--", *argv)
     return filled
 
 
@@ -167,9 +178,13 @@ def next_action(planning_dir: Path, target_dir: Path, section: str, found: Proof
              "review it", "record it" + (f" with --red-waiver {waiver['kind']} {shlex.quote(waiver['reason'])}" if waiver else "")]
     then = f"{', '.join(after[:-1])} and {after[-1]}"
     if not found.before:
-        return lead + then
-    return (f"{lead}capture {' and '.join(found.before)} with --before, which runs it in copies of this checkout, with the "
-            f"source from before the change and as it is, so allow twice its time; then {then}{_newer_checks(target_dir, section, found)}")
+        return f"{lead}{then}{_newer_checks(target_dir, section, found)}"
+    earlier = found.before
+    if BASELINE in earlier and compatibility.is_original(planning_dir, target_dir, section):
+        lead, earlier = f"{lead}capture {BASELINE} with --stage baseline, then ", [item for item in earlier if item != BASELINE]
+    copies = (f"capture {' and '.join(earlier)} with --before, which runs it in copies of this checkout, with the source from "
+              "before the change and as it is, so allow twice its time; then ") if earlier else ""
+    return f"{lead}{copies}{then}{_newer_checks(target_dir, section, found)}"
 
 
 def _lead(planning_dir: Path, section: str, found: Proof) -> str:
@@ -185,12 +200,15 @@ def _lead(planning_dir: Path, section: str, found: Proof) -> str:
 
 
 def _newer_checks(target_dir: Path, section: str, found: Proof) -> str:
-    """What to do where the check files of a pair changed since it was recorded and no longer fit its original source."""
-    if BASELINE not in found.before:
+    """What to do where the check files of a pair changed since it was recorded and may not fit its original source: put
+    them back as they were then and, once they are, restore them in the end."""
+    if not found.paired:
         return ""
     recorded = found.record["compatibility"]["baseline"]["checks"]
     now, _ = mutable_inputs.regular_tree_observations(target_dir, recorded, allow_missing=True)
-    changed = [name for name, value in recorded.items() if now[name] != value]
-    return "" if not changed else (
-        f". {', '.join(changed)} changed since: if the baseline fails with that, save any edits of your own there, put it back "
-        f"as {section} was recorded with, and restore it once the section is recorded here")
+    if (changed := [name for name, value in recorded.items() if now[name] != value]) and BASELINE in found.before:
+        return (f". {', '.join(changed)} changed since: if the baseline fails with that, save any edits of your own there, put it "
+                f"back as {section} was recorded with, and restore it once the section is recorded here")
+    edited = [name for name in recorded if name not in changed
+              and storage.git(["--literal-pathspecs", "status", "--porcelain", "--", name], target_dir).stdout]
+    return f", then restore {', '.join(edited)}, which is as it was then" if edited else ""

@@ -4,11 +4,13 @@ each is proven there before Finish."""
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import re
 import shlex
 import shutil
 import sys
+import tempfile
 
 import pytest
 
@@ -17,7 +19,7 @@ from forge_test_helpers import declare_test_command
 from test_compatibility_checks import block
 from test_compact_plan import SECTION
 from test_hooks import run_hook
-from test_project_ledger import AUTH, checkout, ledger, plan_auth, project_repo
+from test_project_ledger import AUTH, checkout as other_checkout, ledger, plan_auth, project_repo
 
 UNIT = f"project/{AUTH}"
 SECOND, THIRD = "section-02-session", "section-03-logout"
@@ -43,6 +45,14 @@ def unit_repo(tmp_path: Path, *sections: str, **edits: str) -> Path:
     declare_test_command(unit, *check(*(SOURCES[section] for section in sections)))
     commit(repo, "plan the unit")
     return repo
+
+
+def checkout(repo: Path, kind: str) -> Path:
+    """Another checkout that commits as the first does: a clone takes none of its settings along."""
+    here = other_checkout(repo, kind)
+    for key in ("user.email", "user.name", "commit.gpgsign"):
+        git(here, "config", key, git(repo, "config", key))
+    return here
 
 
 def call(runtime, root: Path, command: str, *args: str, ok: bool = True) -> dict:
@@ -74,10 +84,10 @@ def write(root: Path, section: str) -> None:
     source.write_text(f"# {section}\n")
 
 
-def build(runtime, root: Path, section: str) -> dict:
+def build(runtime, root: Path, section: str, target: Path | None = None) -> dict:
     """Its check failing, its source, its check passing, its record."""
     capture(runtime, root, section, check(SOURCES[section]), ok=False)
-    write(root, section)
+    write(target or root, section)
     capture(runtime, root, section, check(SOURCES[section]))
     return submit(runtime, root, section)
 
@@ -144,6 +154,8 @@ def test_a_half_built_unit_goes_on_in_another_checkout(tmp_path, kind):
     assert (status["next_section"], status["carried_sections"]) == (SECOND, {SECTION: str(repo / UNIT)})
     assert status["remaining_sections"] == [SECTION, SECOND], "the first still has to be recorded here"
     assert f"implement {SECOND}" in status["next_action"]
+    reminder, = status["warnings"]
+    assert reminder.startswith(f"This plan was last set up in {repo / UNIT}; here it works on {here}. Install the project's dependencies")
     entry = call(runtime, here, "next-section")
     assert entry["next_section"] == SECOND and targets(entry) == {str(here)}
 
@@ -154,6 +166,7 @@ def test_a_half_built_unit_goes_on_in_another_checkout(tmp_path, kind):
         SECTION, {SECTION: str(repo / UNIT)}, [SECTION])
     assert targets(built["entry"]) == {str(here)}
     entry = to_prove(runtime, here, SECTION)
+    assert reminder in entry["warnings"] and "warnings" not in call(runtime, here, "status")
     changed = follow(runtime, entry["commands"]["verify_before"])["before"]["changed"]
     assert changed == [SOURCES[SECTION], SOURCES[SECOND]], "what is not committed yet goes back too"
 
@@ -170,7 +183,8 @@ def test_finish_waits_until_every_section_is_proven_here(tmp_path, kind):
     commit(here, "build the second")
     assert unit_state(runtime, here) == "finishing"
     refused = call(runtime, here, "postflight", "--phase", "implement", "--strict", ok=False)
-    assert SECTION in json.dumps(refused) and str(repo) in json.dumps(refused)
+    assert refused["carried_sections"] == {SECTION: str(repo / UNIT)}
+    assert f"Another checkout recorded {SECTION}: record each here too" in json.dumps(refused)
     assert refused["remaining_sections"] == [SECTION] and not refused["sections_recorded_complete"]
     refused = call(runtime, here, "attest-build", ok=False)
     assert refused["error_code"] == "incomplete-sections" and refused["carried_sections"] == {SECTION: str(repo / UNIT)}
@@ -244,13 +258,37 @@ def test_a_section_whose_contract_or_code_did_not_come_along_is_built_here(tmp_p
     status = call(runtime, here, "status")
     assert status["next_section"] == SECTION and "carried_sections" not in status
     assert SECOND in status["blocked_sections"]
-    assert f"was recorded in {repo / UNIT}, but none of its files are here" in status["next_action"]
+    assert f"was recorded in {repo / UNIT}, but its change is not here" in status["next_action"]
     source.write_text(text + "# changed since, as a merge may\n")
     assert list(call(runtime, here, "status")["carried_sections"]) == [SECTION], "as in the checkout that recorded it"
     contract = here / UNIT / "sections" / f"{SECTION}.md"
     contract.write_text(contract.read_text() + "\nREQ-001 also trims tabs.\n")
     status = call(runtime, here, "status")
     assert status["next_section"] == SECTION and "carried_sections" not in status
+
+
+def test_a_plan_committed_without_its_code_says_so(tmp_path):
+    """Its files are here, but as they were before the plan started."""
+    runtime = forge()
+    repo = unit_repo(tmp_path, SECTION, SECOND)
+    write(repo, SECTION)
+    (repo / "notes.txt").write_text("owned, but not changed\n")
+    commit(repo, "older source")
+    set_up(runtime, repo)
+    capture(runtime, repo, SECTION, check("src/new.py"), ok=False)
+    for name in (SOURCES[SECTION], "src/new.py"):
+        (repo / name).write_text("new = 1\n")
+    capture(runtime, repo, SECTION, check("src/new.py"))
+    submit(runtime, repo, SECTION, "--file", "src/new.py", "--file", "notes.txt")
+    git(repo, "add", "project")
+    git(repo, "commit", "-q", "-m", "the plan alone")
+    here = checkout(repo, "clone")
+    status = call(runtime, here, "status")
+    assert status["next_section"] == SECTION and "carried_sections" not in status
+    assert "but its change is not here" in status["next_action"]
+    commit(repo, "the code")
+    git(here, "pull", "-q", str(repo), "HEAD")
+    assert list(call(runtime, here, "status")["carried_sections"]) == [SECTION]
 
 
 def test_records_of_several_checkouts_each_count_where_they_were_made(tmp_path):
@@ -281,7 +319,7 @@ def declared_pair() -> str:
                   "check_provenance": {"source": "existing", "author": "Its callers"}})
 
 
-PRESERVED = [sys.executable, "-c", "import callers"]
+PRESERVED = [sys.executable, "-B", "-c", "import callers"]
 
 
 def pair_repo(runtime, tmp_path: Path, *, recorded: bool, mode: int = 0o644) -> Path:
@@ -338,10 +376,12 @@ def test_a_carried_section_with_a_required_pair_is_proven_here(tmp_path, kind):
     assert call(runtime, here, "next-section")["compatibility"]["stage"] == "activate"
     entry = to_prove(runtime, here, SECTION)
     assert list(entry["carried_sections"]) == [SECTION] and SECOND not in entry["remaining_sections"]
+    whole = entry["commands"]
     for command in ("verify_baseline", "verify_before", "verify_candidate", "verify_section"):
         entry = call(runtime, here, "next-section")
         assert next(name for name in runtime.output._NEXT_COMMANDS if name in entry["commands"]) == command
-        follow(runtime, entry["commands"][command])
+        assert entry["commands"][command] == whole[command]
+        follow(runtime, whole[command])
     pair = json.loads((here / RECORDS / f"verification/{SECTION}-compatibility.json").read_text())
     assert pair["baseline"]["before"]["changed"] == ["source.py", SOURCES[SECTION], SOURCES[SECOND]]
     submit(runtime, here, SECTION, "--file", "source.py")
@@ -380,7 +420,7 @@ def test_a_place_nothing_sure_tells_is_never_run_in(tmp_path):
     here = tmp_path / "copy"
     shutil.copytree(repo, here, ignore=shutil.ignore_patterns(".git"))
     status = call(runtime, here, "status")
-    assert "implement-setup" in status["next_action"] and str(here) in status["next_action"], status["next_action"]
+    assert "implement-setup" in status["next_action"] and here.as_posix() in status["next_action"], status["next_action"]
     assert str(repo) not in targets(status)
     before = sorted((repo / RECORDS).rglob("*"))
     for command in ("next-section", "implement-verify"):
@@ -406,7 +446,7 @@ def test_a_plan_moved_within_its_checkout_keeps_its_target(tmp_path):
     assert "earlier_targets" not in json.loads((repo / RECORDS / "zagrosi_implement_config.json").read_text())
     moved = (repo / "project").rename(repo / "plans")
     code, status = run(runtime, "status", "--path", str(moved / AUTH))
-    assert code == 0 and "carried_sections" not in status and status["remaining_sections"] == [SECOND]
+    assert code == 0 and not {"carried_sections", "warnings"} & status.keys() and status["remaining_sections"] == [SECOND]
     code, entry = run(runtime, "next-section", "--planning-dir", str(moved / AUTH))
     assert code == 0 and targets(entry) == {str(repo)}
 
@@ -417,6 +457,8 @@ def test_another_letter_case_is_no_other_checkout(tmp_path):
     repo = started(runtime, tmp_path, SECTION)
     code, status = run(runtime, "status", "--path", str(repo).upper() + f"/{UNIT}")
     assert code == 0 and "carried_sections" not in status and status["remaining_sections"] == [SECOND]
+    typed = Path(str(checkout(repo, "clone")).upper())
+    capture(runtime, typed, SECTION, check(SOURCES[SECTION]), "--before")
 
 
 def test_a_section_blocked_here_waits_for_the_user(tmp_path):
@@ -551,6 +593,30 @@ def test_a_target_outside_the_checkout_of_its_plan_stays(tmp_path):
     assert "carried_sections" not in entry and "warnings" not in entry
 
 
+def test_a_setup_in_a_clone_leaves_the_records_made_here_alone(tmp_path):
+    """Both work on the same code, so the setup that came back from there tells nothing of where these were made."""
+    runtime = forge()
+    repo, app = unit_repo(tmp_path, SECTION, SECOND, section_1="\n" + declared_pair()), new_repository(tmp_path / "app")
+    (app / "callers.py").write_text("import source\nassert source.value\n")
+    commit(app, "callers")
+    call(runtime, repo, "implement-setup", "--target-dir", str(app), "--flight", "off")
+    capture(runtime, repo, SECTION, PRESERVED, "--stage", "baseline")
+    capture(runtime, repo, SECTION, check(SOURCES[SECTION]), ok=False)
+    write(app, SECTION)
+    capture(runtime, repo, SECTION, PRESERVED, "--stage", "candidate")
+    capture(runtime, repo, SECTION, check(SOURCES[SECTION]))
+    submit(runtime, repo, SECTION)
+    commit(repo, "build")
+    here = checkout(repo, "clone")
+    call(runtime, here, "implement-setup", "--target-dir", str(app), "--flight", "off")
+    commit(here, "set up")
+    git(repo, "pull", "-q", str(here), "HEAD")
+    assert ledger(runtime, repo / "project")[1]["REQ-001"]["sections"][0]["state"] == "verified"
+    assert runtime.compatibility.status(repo / UNIT, app, SECTION)["stage"] == "complete"
+    status = call(runtime, repo, "status")
+    assert status["remaining_sections"] == [SECOND] and "carried_sections" not in status
+
+
 def test_a_shared_document_and_amendments_come_along_with_a_pair(tmp_path):
     """A contract names a document outside the plan by its full path, which differs here."""
     runtime = forge()
@@ -605,6 +671,8 @@ def test_a_begun_section_starts_over_with_runs_made_here(tmp_path):
     action = call(runtime, here, "status")["next_action"]
     assert action.startswith(f"implement {SECTION}: capture its check failing first") and "do not count here" in action
     assert call(runtime, repo, "status")["next_action"] == f"implement {SECTION} until the recorded regression passes"
+    refused = capture(runtime, here, SECTION, check("source.py"), "--before", ok=False)
+    assert "holds other source than here" in refused["error"], "nothing changed yet"
     write(here, SECTION)
     assert capture(runtime, here, SECTION, check("source.py"), "--before")["outcome"] == "passed", "as for a refactor"
     capture(runtime, here, SECTION, check(SOURCES[SECTION]), "--before")
@@ -623,10 +691,43 @@ def test_a_pair_whose_source_changed_already_takes_its_baseline_from_history(tmp
     here = checkout(repo, "clone")
     entry = set_up(runtime, here, "--section", SECTION)
     assert entry["compatibility"]["stage"] == "blocked" and "--stage baseline --before" in entry["next_action"]
-    assert "--before" in entry["commands"]["verify_baseline"]
+    assert "--before" in entry["commands"]["verify_baseline"] and "with --before" in entry["compatibility"]["error"]
+    assert "add --before" in capture(runtime, here, SECTION, PRESERVED, "--stage", "baseline", ok=False)["error"]
     assert "original source" in capture(runtime, here, SECTION, PRESERVED, "--stage", "baseline", "--before", "HEAD^", ok=False)["error"]
     capture(runtime, here, SECTION, PRESERVED, "--stage", "baseline", "--before")
     capture(runtime, here, SECTION, PRESERVED, "--stage", "candidate")
+
+
+def test_a_baseline_that_failed_here_is_captured_again_the_same_way(tmp_path):
+    """As for want of a dependency: nothing then asks to put the old source back over begun work."""
+    runtime = forge()
+    repo = pair_repo(runtime, tmp_path, recorded=False)
+    (repo / "source.py").write_text("value = 2\n")
+    commit(repo, "change the source")
+    here = checkout(repo, "clone")
+    set_up(runtime, here, "--section", SECTION)
+    capture(runtime, here, SECTION, [sys.executable, "-c", "import source, missing"], "--stage", "baseline", "--before", ok=False)
+    entry = call(runtime, here, "next-section")
+    assert "--stage baseline --before" in entry["next_action"] and "--before" in entry["commands"]["verify_baseline"]
+
+
+def test_a_pair_whose_source_never_changed_takes_its_baseline_as_it_is(tmp_path):
+    runtime = forge()
+    repo = pair_repo(runtime, tmp_path, recorded=False)
+    capture(runtime, repo, SECTION, check(SOURCES[SECTION]), ok=False)
+    write(repo, SECTION)
+    capture(runtime, repo, SECTION, PRESERVED, "--stage", "candidate")
+    capture(runtime, repo, SECTION, check(SOURCES[SECTION]))
+    submit(runtime, repo, SECTION)
+    build(runtime, repo, SECOND)
+    commit(repo, "build")
+    here = checkout(repo, "clone")
+    entry = to_prove(runtime, here, SECTION)
+    assert "capture the baseline of its pair with --stage baseline, then capture its check with --before" in entry["next_action"]
+    assert "--before" not in entry["commands"]["verify_baseline"]
+    follow(runtime, [*entry["commands"]["verify_baseline"][:-len(PRESERVED) - 1], "--before", "--", *PRESERVED])
+    follow(runtime, entry["commands"]["verify_baseline"])
+    assert "with --before, which runs it" in call(runtime, here, "status")["next_action"]
 
 
 def test_nothing_here_is_touched_and_only_source_goes_back(tmp_path):
@@ -640,7 +741,7 @@ def test_nothing_here_is_touched_and_only_source_goes_back(tmp_path):
     set_up(runtime, repo)
     argv = [sys.executable, "-c", f"""import os, sys
 if os.environ.get("REPORT"):
-    report = {{name: open(name).read() for name in ("src/test_auth.py", "src/cases.py", "src/local.ini", "build/lib", ".env", "nested/other/.git/HEAD") if os.path.exists(name)}}
+    report = {{name: open(name).read() for name in ("src/test_auth.py", "src/cases.py", "src/local.ini", "build/lib", ".env", "nested/other/.git/HEAD", "nested/task/file") if os.path.exists(name)}}
     open(os.environ["REPORT"], "a").write(repr([os.path.exists("{SOURCES[SECTION]}"), report]) + "\\n")
 sys.exit(not os.path.isfile("{SOURCES[SECTION]}"))"""]
     capture(runtime, repo, SECTION, argv, ok=False)
@@ -650,13 +751,14 @@ sys.exit(not os.path.isfile("{SOURCES[SECTION]}"))"""]
     (repo / "src/test_auth.py").write_text("after = 1\n")
     (repo / "src/cases.py").write_text("cases = 1\n")
     capture(runtime, repo, SECTION, argv)
-    submit(runtime, repo, SECTION, "--file", "src", "--file", "project", "--test-file", "src/cases.py")
+    submit(runtime, repo, SECTION, "--file", "src", "--test-file", "src/cases.py")
     build(runtime, repo, SECOND)
     commit(repo, "build")
     here = checkout(repo, "clone")
     entry = to_prove(runtime, here, SECTION)
     mine = {"src/local.ini": "mine = 1\n", "build/lib": "built\n", ".env": "KEY=1\n", "notes.txt": "unfinished\n",
-            SOURCES[SECOND]: "edited = 1\n", "nested/other/.git/HEAD": "another checkout\n"}
+            SOURCES[SECOND]: "edited = 1\n", "nested/other/.git/HEAD": "a repository\n",
+            "nested/task/.git": "gitdir: elsewhere\n", "nested/task/file": "a worktree\n"}
     for name, text in mine.items():
         (here / name).parent.mkdir(parents=True, exist_ok=True)
         (here / name).write_text(text)
@@ -728,10 +830,12 @@ def test_an_install_in_a_copy_leaves_the_packages_here(tmp_path):
     build(runtime, repo, SECTION)
     commit(repo, "build")
     here = checkout(repo, "clone")
-    for name in ("lib/index.js", "@scope/lib/index.js", ".prisma/client.js", ".cache/large", ".package-lock.json"):
+    for name in ("lib/index.js", "@scope/lib/index.js", ".prisma/client.js", ".cache/large", ".package-lock.json",
+                 ".pnpm/lib@1/node_modules/lib/index.js", ".pnpm/node_modules/lib/index.js"):
         (here / "node_modules" / name).parent.mkdir(parents=True, exist_ok=True)
         (here / "node_modules" / name).write_text(name)
     (here / "node_modules/own").symlink_to("../src", target_is_directory=True)
+    (here / "node_modules/@scope/own").symlink_to("../../src", target_is_directory=True)
 
     def tree() -> list[str]:
         return sorted(path.as_posix() for path in (here / "node_modules").rglob("*"))
@@ -742,14 +846,16 @@ from pathlib import Path
 modules = Path("node_modules")
 found = [name for name in ("lib/index.js", "@scope/lib/index.js", ".prisma/client.js", ".cache", ".package-lock.json")
          if (modules / name).exists()]
-own = (modules / "own/auth.py").exists()
+for installed in ("lib@1", "node_modules/lib"):
+    (modules / ".pnpm" / installed).unlink()
+own = [(modules / name / "auth.py").exists() for name in ("own", "@scope/own")]
 (modules / ".prisma/client.js").write_text("generated")
 for entry in modules.iterdir():
     entry.unlink() if entry.is_symlink() or entry.is_file() else shutil.rmtree(entry)
-print(len(found), own)
-sys.exit(not own)"""]
+print(len(found), *own)
+sys.exit(not all(own))"""]
     result = capture(runtime, here, SECTION, argv, "--before")
-    assert (result["outcome"], result["stdout_tail"].strip()) == ("failed", "4 False")
+    assert (result["outcome"], result["stdout_tail"].strip()) == ("failed", "4 False False")
     assert tree() == before and (here / "node_modules/.prisma/client.js").read_text() == ".prisma/client.js"
 
 
@@ -790,7 +896,7 @@ def test_outside_git_a_section_is_proven_by_hand(tmp_path):
     shutil.copytree(repo, here, ignore=shutil.ignore_patterns(".git"))
     set_up(runtime, here)
     entry = call(runtime, here, "next-section")
-    assert "in no repository: put the source back by hand" in follow(runtime, entry["commands"]["verify_before"], ok=False)["error"]
+    assert "Git, which refuses (" in follow(runtime, entry["commands"]["verify_before"], ok=False)["error"]
     capture(runtime, here, SECTION, [sys.executable, "-c", "raise SystemExit(1)"], ok=False)
     assert "with --before" in call(runtime, here, "status")["next_action"], "a failure on the finished source shows nothing"
     text = (here / SOURCES[SECTION]).read_text()
@@ -837,6 +943,10 @@ def test_a_target_outside_the_plan_goes_on_before_anything_is_recorded(tmp_path)
     entry = call(runtime, here, "next-section")
     assert targets(entry) == {str(app)}
     assert capture(runtime, here, SECTION, check("source.py"))["allowance"]["limit_seconds"] == 600
+    capture(runtime, repo, SECTION, check(SOURCES[SECTION]), ok=False)
+    call(runtime, repo, "implement-progress", "--section", SECTION, "--stage", "red", "--command", "check", "--result", "1 failed")
+    commit(repo, "a failing check")
+    assert "do not count here" in call(runtime, checkout(repo, "worktree"), "status")["next_action"]
 
 
 def test_a_unit_carried_past_a_removed_worktree_goes_on(tmp_path):
@@ -919,26 +1029,171 @@ def test_a_declaration_changed_here_anchors_the_pair_here(tmp_path):
     assert set_up(runtime, here, "--section", SECTION)["compatibility"]["stage"] == "baseline"
 
 
+@pytest.mark.parametrize("shared", [True, False])
 @pytest.mark.parametrize("since", ["as it was recorded", "polished"])
-def test_source_goes_back_to_right_before_its_section(tmp_path, since):
-    """What earlier sections built stays, so that only the change of this one can make its check fail."""
+def test_source_goes_back_to_right_before_its_section(tmp_path, since, shared):
+    """What earlier sections built stays, so that only the change of this one can make its check fail. A file that both
+    changed says too little by its first change."""
     runtime = forge()
     repo = started(runtime, tmp_path, SECTION)
     capture(runtime, repo, SECOND, check(SOURCES[SECOND]), ok=False)
     write(repo, SECOND)
-    shared = [SOURCES[SECTION]] if since == "as it was recorded" else []
-    for name in shared:  # A file that the first one made, whose first change says too little.
+    both = [SOURCES[SECTION]] if shared else []
+    for name in both:
         (repo / name).write_text("# both\n")
     capture(runtime, repo, SECOND, check(SOURCES[SECOND]))
-    submit(runtime, repo, SECOND, *(word for name in shared for word in ("--file", name)))
-    if not shared:
+    submit(runtime, repo, SECOND, *(word for name in both for word in ("--file", name)))
+    if since == "polished":
         (repo / SOURCES[SECOND]).write_text("# polished since\n")
     commit(repo, "build the second")
     here = checkout(repo, "clone")
     prove(runtime, here, SECTION)
     entry = to_prove(runtime, here, SECOND)
     assert follow(runtime, entry["commands"]["verify_before"])["before"] == {
-        "commit": git(repo, "rev-parse", "HEAD^"), "changed": [*shared, SOURCES[SECOND]]}
+        "commit": git(repo, "rev-parse", "HEAD^"), "changed": [*both, SOURCES[SECOND]]}
+
+
+def shared_repo(tmp_path: Path) -> Path:
+    """Two sections that own one file."""
+    repo = unit_repo(tmp_path, SECTION, SECOND)
+    section = repo / UNIT / "sections" / f"{SECOND}.md"
+    section.write_text(section.read_text().replace(SOURCES[SECOND], SOURCES[SECTION]))
+    commit(repo, "both own one file")
+    return repo
+
+
+def test_a_change_committed_before_its_failing_run_is_found(tmp_path):
+    runtime = forge()
+    repo = shared_repo(tmp_path)
+    set_up(runtime, repo)
+    build(runtime, repo, SECTION)
+    commit(repo, "build the first")
+    (repo / SOURCES[SECTION]).write_text("def sign_in(): pass\n")
+    commit(repo, "build the second")
+    argv = [sys.executable, "-c", f"import sys; sys.exit('def' not in open('{SOURCES[SECTION]}').read())"]
+    before = capture(runtime, repo, SECOND, argv, "--before")["before"]
+    assert before == {"commit": git(repo, "rev-parse", "HEAD^"), "changed": [SOURCES[SECTION]]}
+    capture(runtime, repo, SECOND, argv)
+    submit(runtime, repo, SECOND, "--file", SOURCES[SECTION])
+
+
+@pytest.mark.parametrize("records", ["with the code", "at the end", "with the code, in one commit"])
+def test_what_an_earlier_section_built_never_goes_back(tmp_path, records):
+    """Else a check would fail for want of that and stand for a section that changed nothing."""
+    runtime = forge()
+    repo = shared_repo(tmp_path)
+    start = git(repo, "rev-parse", "HEAD")
+    set_up(runtime, repo)
+    build(runtime, repo, SECTION)
+    git(repo, "add", *(["src"] if records == "at the end" else ["-A"]))
+    if records != "with the code, in one commit":
+        git(repo, "commit", "-q", "-m", "build the first")
+        first = git(repo, "rev-parse", "HEAD")
+    argv = [sys.executable, "-c", f"import sys; sys.exit('def' not in open('{SOURCES[SECTION]}').read())"]
+    refused = capture(runtime, repo, SECOND, check(SOURCES[SECTION]), "--before", ok=False)
+    assert ("No commit here shows the source right before" if records == "with the code, in one commit" else
+            "changed nothing yet") in refused["error"]
+    refused = capture(runtime, repo, SECOND, check(SOURCES[SECTION]), "--before", start, ok=False)
+    assert f"Nothing shows that {start} holds what {SECTION} built" in refused["error"]
+    capture(runtime, repo, SECOND, argv, ok=False)
+    (repo / SOURCES[SECTION]).write_text("def sign_in(): pass\n")
+    capture(runtime, repo, SECOND, argv)
+    submit(runtime, repo, SECOND, "--file", SOURCES[SECTION])
+    commit(repo, "build the second")
+    here = checkout(repo, "clone")
+    entry = to_prove(runtime, here, SECTION)
+    follow(runtime, entry["commands"]["verify_before"])
+    capture(runtime, here, SECTION, check(SOURCES[SECTION]))
+    submit(runtime, here, SECTION)
+    commit(here, "prove the first, whose file is as the second left it")
+    before = call(runtime, here, "next-section")["commands"]["verify_before"]
+    if records == "with the code, in one commit":
+        assert f"No commit here shows the source right before {SECOND}" in follow(runtime, before, ok=False)["error"]
+    else:
+        assert follow(runtime, before)["before"] == {"commit": first, "changed": [SOURCES[SECTION]]}
+
+
+def test_a_moved_file_goes_back_to_its_old_place(tmp_path):
+    """Else the check of a refactor would fail on the source before it."""
+    runtime = forge()
+    repo = unit_repo(tmp_path, SECTION)
+    (repo / "src").mkdir()
+    (repo / "src/old.py").write_text("value = 1\n" * 9)
+    commit(repo, "the source to move")
+    set_up(runtime, repo)
+    argv = [sys.executable, "-c", "import glob, sys; sys.exit(not any('value' in open(name).read() for name in glob.glob('src/*.py')))"]
+    capture(runtime, repo, SECTION, argv)
+    git(repo, "mv", "src/old.py", SOURCES[SECTION])
+    capture(runtime, repo, SECTION, argv)
+    submit(runtime, repo, SECTION, "--red-waiver", "refactor", "Only moves the file")
+    commit(repo, "move it")
+    here = checkout(repo, "clone")
+    result = follow(runtime, to_prove(runtime, here, SECTION)["commands"]["verify_before"])
+    assert (result["outcome"], result["before"]["changed"]) == ("passed", [SOURCES[SECTION], "src/old.py"])
+    (repo / "src/new.py").write_text("newer = 1\n")
+    commit(repo, "more to move")
+    (repo / "src/new.py").replace(repo / SOURCES[SECTION])  # Git sees that one is gone, not where it went.
+    result = capture(runtime, repo, SECTION, [*argv[:2], argv[2].replace("value", "newer")], "--before", "HEAD")
+    assert (result["outcome"], result["before"]["changed"]) == ("passed", [SOURCES[SECTION], "src/new.py"])
+
+
+@pytest.mark.parametrize("kept", [True, False])
+def test_a_submodule_does_not_go_back(tmp_path, kept):
+    """A copy cannot hold another commit of it: one that moved on stays as it is, and a removed one is left to the agent."""
+    runtime, local = forge(), ("-c", "protocol.file.allow=always")
+    library = new_repository(tmp_path / "library")
+    commit(library)
+    repo = unit_repo(tmp_path, SECTION)
+    git(repo, *local, "submodule", "add", "-q", str(library), "vendor")
+    commit(repo, "a library")
+    set_up(runtime, repo)
+    capture(runtime, repo, SECTION, check(SOURCES[SECTION]), ok=False)
+    write(repo, SECTION)
+    if kept:
+        commit(library, "a newer library")
+        git(repo / "vendor", *local, "pull", "-q")
+    else:
+        git(repo, "rm", "-q", "vendor")
+    capture(runtime, repo, SECTION, check(SOURCES[SECTION]))
+    submit(runtime, repo, SECTION, "--file", "vendor")
+    commit(repo, "build")
+    here = checkout(repo, "clone")
+    git(here, *local, "submodule", "update", "--init", "-q")
+    result = follow(runtime, to_prove(runtime, here, SECTION)["commands"]["verify_before"], ok=kept)
+    if kept:
+        assert result["before"]["changed"] == [SOURCES[SECTION]]
+    else:
+        assert "A copy cannot hold the earlier source (Submodule left out of the base copy: vendor)" in result["error"]
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs POSIX permissions that bind the caller")
+def test_what_a_copy_cannot_hold_stops_no_other_check(tmp_path, monkeypatch):
+    """As a folder where a database keeps its files, a large one, or the one that holds the copies. A check that needs one is told."""
+    runtime = forge()
+    repo = unit_repo(tmp_path, SECTION)
+    (repo / ".gitignore").write_text("data/\nlarge/\nscratch/\nsecret.key\n")
+    (repo / ".env").write_text("KEY=1\n")
+    commit(repo, "ignore local files")
+    set_up(runtime, repo)
+    build(runtime, repo, SECTION)
+    commit(repo, "build")
+    here = checkout(repo, "clone")
+    before = to_prove(runtime, here, SECTION)["commands"]["verify_before"]
+    for name, size in (("large", 2 << 20), ("scratch", 1)):
+        (here / name).mkdir()
+        (here / name / "file").write_bytes(b" " * size)
+    (here / ".env").unlink()
+    (here / "secret.key").touch(mode=0)
+    (here / "data").mkdir(mode=0)
+    monkeypatch.setattr(runtime.mutation, "IGNORED_COPY_BYTES", 1 << 20)
+    monkeypatch.setattr(tempfile, "tempdir", str(here / "scratch"))
+    try:
+        follow(runtime, before)
+        refused = capture(runtime, here, SECTION, check(SOURCES[SECTION], "scratch/file"), "--before", ok=False)
+    finally:
+        (here / "data").chmod(0o700)
+    assert re.search(r"cannot be read: secret\.key: .*, data/, large/, scratch/\. If the check needs one", refused["error"])
+    assert [path.name for path in (here / "scratch").iterdir()] == ["file"]
 
 
 @pytest.mark.parametrize("recorded", [True, False])
@@ -1006,7 +1261,8 @@ def test_a_check_that_passes_without_the_change_proves_nothing(tmp_path, monkeyp
     to_prove(runtime, here, SECTION)
     refused = capture(runtime, here, SECTION, check("source.py"), "--before", ok=False)
     assert f"gives no failure of its own without {SECTION}'s change" in refused["error"] and refused["outcome"] == "passed"
-    assert "names none" in capture(runtime, here, SECTION, check(SOURCES[SECTION]), "--before", "nowhere", ok=False)["error"]
+    assert "nowhere names no commit here" in capture(runtime, here, SECTION, check(SOURCES[SECTION]), "--before", "nowhere",
+                                                     ok=False)["error"]
     assert "goes with no option" in capture(runtime, here, SECTION, PRESERVED, "--stage", "candidate", "--before", ok=False)["error"]
     monkeypatch.setenv("EDITED", str(here / "source.py")[::-1])  # A path that nothing leads into the copy.
     edits = [sys.executable, "-c", f"import os, sys; open(os.environ['EDITED'][::-1], 'a').write('#'); "
@@ -1054,6 +1310,11 @@ def test_a_plan_set_up_here_for_the_first_checkout_says_how_to_go_on(tmp_path):
     assert targets(entry) == {str(here)} and "another checkout that holds" not in json.dumps(entry["warnings"])
     assert (entry["next_section"], entry["carried_sections"]) == (SECOND, {SECTION: str(repo / UNIT)})
     assert entry["compatibility"]["stage"] == "baseline", "the one captured there does not count"
+    path = here / RECORDS / "zagrosi_implement_state.json"
+    saved = json.loads(path.read_text())
+    saved["completed_sections"][SECTION]["verification_result"]["snapshot"]["planning_dir"] = str(here / UNIT)
+    path.write_text(json.dumps(saved))
+    assert call(runtime, here, "status")["carried_sections"] == {SECTION: str(repo)}, "saved here, but it ran there"
     assert capture(runtime, here, SECOND, PRESERVED, "--stage", "baseline")["allowance"]["limit_seconds"] == 600
 
 
@@ -1083,9 +1344,10 @@ def test_plan_and_code_that_were_both_cloned_go_on(tmp_path):
     runtime = forge()
     repo, app = unit_repo(tmp_path, SECTION, SECOND), new_repository(tmp_path / "app")
     call(runtime, repo, "implement-setup", "--target-dir", str(app), "--flight", "off")
-    capture(runtime, repo, SECTION, check(SOURCES[SECTION]), ok=False)
+    argv = check(str(app / SOURCES[SECTION]))
+    capture(runtime, repo, SECTION, argv, ok=False)
     write(app, SECTION)
-    capture(runtime, repo, SECTION, check(SOURCES[SECTION]))
+    capture(runtime, repo, SECTION, argv)
     submit(runtime, repo, SECTION)
     commit(repo, "build")
     commit(app, "build")
@@ -1101,6 +1363,10 @@ def test_plan_and_code_that_were_both_cloned_go_on(tmp_path):
     entry = call(runtime, here, "implement-setup", "--target-dir", str(code), "--flight", "off")
     assert (entry["next_section"], entry["carried_sections"]) == (SECOND, {SECTION: str(repo / UNIT)})
     assert targets(call(runtime, here, "next-section")) == {str(code)}
+    build(runtime, here, SECOND, code)
+    entry = call(runtime, here, "next-section")
+    assert entry["commands"]["verify_section"][-1] == str(code / SOURCES[SECTION])
+    follow(runtime, entry["commands"]["verify_before"])
 
 
 @pytest.mark.parametrize("how", ["moved", "removed"])
@@ -1138,7 +1404,8 @@ def test_a_pair_is_proven_with_its_checks_as_they_were(tmp_path):
     follow(runtime, baseline, ok=False)
     git(here, "checkout", "-q", older, "--", "callers.py")
     follow(runtime, baseline)
-    assert "changed since" not in call(runtime, here, "status")["next_action"]
+    action = call(runtime, here, "status")["next_action"]
+    assert "changed since" not in action and "record it, then restore callers.py, which is as it was then" in action
     for command in ("verify_before", "verify_candidate", "verify_section"):
         follow(runtime, call(runtime, here, "next-section")["commands"][command])
     submit(runtime, here, SECTION, "--file", "source.py")
@@ -1218,6 +1485,8 @@ def test_a_bug_found_in_the_first_checkout_is_fixed_here(tmp_path):
     call(runtime, repo, "debug-record", "--cause", "The word is missing", "--cites", "E1")
     commit(repo, "an open case")
     here = checkout(repo, "worktree")
+    assert call(runtime, here, "status")["debug"]["symptom"]["run"]["elsewhere"] and "elsewhere" not in json.dumps(
+        call(runtime, repo, "status")["debug"])
     fix = ("--fix", "Add the word", "--req", "REQ-001", "--", *argv)
     assert "Capture the check failing first" in call(runtime, here, "debug-record", *fix, ok=False)["error"]
     call(runtime, here, "debug-record", "--evidence", "It fails here too", "--", *argv)
@@ -1228,6 +1497,7 @@ def test_a_bug_found_in_the_first_checkout_is_fixed_here(tmp_path):
     call(runtime, here, "debug-record", "--evidence", "A wider check fails", "--", *wider)
     commit(here, "one word")
     there = checkout(here, "clone")
+    set_up(runtime, there)
     (there / "source.py").write_text("value = 1  # fixed, wide\n")
     call(runtime, there, "debug-record", "--evidence", "The reproduction passes", "--", *argv)
     commit(there, "both words")

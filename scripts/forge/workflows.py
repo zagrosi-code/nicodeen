@@ -337,13 +337,15 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
     if not state_path.exists() and legacy_state_path.exists():
         state_path = legacy_state_path
     saved = _state.load_implementation_config(planning_dir)
+    warnings = mutable_inputs.target_warnings(planning_dir, target_dir)  # Before this setup settles them.
     place: dict[str, object] = {"sections_dir": str(sections_dir), "target_dir": str(target_dir), "planning_dir": str(planning_dir)}
     if earlier := mutable_inputs.taken_over(planning_dir, target_dir):
         place[mutable_inputs.EARLIER] = earlier
         _storage.write_json(config_path, {**saved, **place})  # First, since it tells how to read what is recorded.
     readiness = _state.mutable_admitted_readiness(planning_dir, state=state, profile=args.profile,
                                                 progress=progress, admission=admission, target_dir=target_dir)
-    readiness.pop("admission")
+    for settled in ("admission", "warnings"):
+        readiness.pop(settled, None)
     selected = getattr(args, "section", None) or readiness["next_section"]
     # An unproven next_section is selected only to return its stop guidance.
     offered = [*readiness["ready_sections"], *readiness.get("carried_sections", {}), readiness["next_section"]]
@@ -367,7 +369,6 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
     # file. It also marks the run as one the rules gate holds to recorded verdicts (DEC-010). Resumed runs keep them
     # as saved.
     resumed = config_path.exists()
-    warnings: list[str] = readiness.pop("warnings", [])
     if resumed:
         config.update({key: saved[key] for key in ("base_commit", "base_tree", integrity.CHANGE_TREE, rules.CONFIG_KEY)
                        if saved.get(key)})

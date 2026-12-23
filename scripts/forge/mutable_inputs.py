@@ -268,10 +268,18 @@ def twin_target(planning_dir: Path, target_dir: Path) -> Path | None:
 
 
 def target_warnings(planning_dir: Path, target_dir: Path) -> list[str]:
-    """A warning for a plan that works on another checkout which holds it too: a setup up to 0.10.0 could leave it so."""
-    twin = twin_target(planning_dir, target_dir)
-    return [f"This plan works on {target_dir}, another checkout that holds the plan too, as its last setup said. To work on "
-            f"this one instead, run {_setup_command(planning_dir, twin)}"] if twin else []
+    """What to know about a plan's target before a check runs: that it is another checkout which holds the plan too, as a
+    setup up to 0.10.0 could leave it, or that this checkout is new to the plan."""
+    from .state import load_implementation_config
+
+    if twin := twin_target(planning_dir, target_dir):
+        return [f"This plan works on {target_dir}, another checkout that holds the plan too, as its last setup said. To work on "
+                f"this one instead, run {_setup_command(planning_dir, twin)}"]
+    last = load_implementation_config(planning_dir)
+    if (home := _left(storage.real_path(planning_dir), last.get("planning_dir"))) is None or last.get("target_dir") == str(target_dir):
+        return []
+    return [f"This plan was last set up in {home}; here it works on {target_dir}. Install the project's dependencies before a "
+            "check runs: a worktree inside another checkout may otherwise load that one's packages."]
 
 
 def _followed(here: Path, home: Path, target: str, code: dict) -> Moved:
@@ -296,13 +304,14 @@ def _moved(planning_dir: Path, named, target: str, code: dict) -> Moved | None:
     home = _left(here, named)
     if setup is None:
         return _followed(here, home, target, code) if home else None
-    home = _left(here, setup["planning_dir"]) or home  # Later than what was saved, if the plan moved in between.
+    later = _left(here, setup["planning_dir"])  # Where the plan was set up after it saved this, if it moved in between.
     try:
         now, sure = target_directory(planning_dir), True
     except TargetUnsure as exc:
         now, sure = exc.guess, False
-    if home is None and now == _saved_path(target):  # Back in the checkout it was made in.
-        return None
+    if now == _saved_path(target) and (home if isinstance(named, str) else later) is None:
+        return None  # Made here, wherever the last setup ran.
+    home = later or home
     return relocation(here, home or here, _saved_path(target), code)._replace(target=now, sure=sure)
 
 
@@ -340,9 +349,10 @@ def captured_in(result) -> str | None:
     return next((home for home in homes if isinstance(home, str)), None)
 
 
-def made_in(record: dict, moved: Moved) -> str:
-    """The planning folder a completion record was made in."""
-    return captured_in(record.get("verification_result")) or str(moved.home)
+def made_in(planning_dir: Path, record: dict, moved: Moved) -> str:
+    """The planning folder a completion record was made in or, where its run was only saved in this one, the target of it."""
+    named = captured_in(record.get("verification_result")) or str(moved.home)
+    return named if _left(storage.real_path(planning_dir), named) else record["input_snapshot"]["target_dir"]
 
 
 def recorded_move(planning_dir: Path, record: dict) -> Moved | None:

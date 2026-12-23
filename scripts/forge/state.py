@@ -105,7 +105,7 @@ def recorded_sections(planning_dir: Path, state: dict[str, Any] | None = None, *
     own = {section for section, record in recorded.items()
            if not completion_evidence_findings(planning_dir, section, record, target_dir=target_dir)}
     came = {} if target_dir is None else {
-        section: mutable_inputs.made_in(record, moved) for section, record in recorded.items()
+        section: mutable_inputs.made_in(planning_dir, record, moved) for section, record in recorded.items()
         if section not in own and isinstance(record, dict)
         and (moved := carried.came(planning_dir, section, record, target_dir))}
     if came:  # An outcome saved since, while a section was proven here, stands.

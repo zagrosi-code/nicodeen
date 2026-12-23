@@ -47,8 +47,8 @@ manual green pairs with the latest captured red of any argv, so it then needs no
 
 - `missing-red-run`: this plan folder captured none; a run copied from another path doesn't count. For a change
   that is here already, such as [a teammate's section](../../../docs/collaboration.md#record-a-teammates-section),
-  add `--before <commit>`, the commit before it. In copies of this checkout, the check then has to fail with that
-  source and pass as it is. The import error of a file the section adds counts.
+  add `--before`, naming the commit before it where the helper finds none. In copies of this checkout, the check
+  then has to fail with that source and pass as it is. The import error of a file the section adds counts.
 - `unchanged-since-red`: the check also failed on the green's own tree, so it is flaky or reads something
   outside the tree, such as a dependency installed since. Only a changed tree lifts it. A teammate's merged code,
   which has no change left to make, starts over in a new worktree.
@@ -74,10 +74,10 @@ Records from before this gate stay complete; [attestations](../../../docs/attest
 
 ## Another checkout
 
-Plans go on in any clone or worktree. `carried_sections` names each section recorded elsewhere: later ones can
-build on it, but postflight and `attest-build` count only runs made here. Once nothing else is left, `next_action`
-leads through proving each with `--before`. A required pair keeps its origin but
-needs both captures again. Where the target is unsure, commands name the setup that settles it.
+Plans go on in any clone or worktree: install its dependencies first. `carried_sections` names each section
+recorded elsewhere. Later ones can build on it; postflight and `attest-build` count only runs made here, so
+`next_action` ends by proving each with `--before`. A required pair keeps its origin but needs both captures
+again. Where the target is unsure, commands name the setup that settles it.
 
 ## Receipt history
 

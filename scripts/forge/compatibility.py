@@ -725,7 +725,8 @@ def capture(planning: Path, target: Path, section: str, stage: str, command: lis
         source, checks = _observations(where, pair["declaration"], candidate=stage == "candidate")
         if stage == "baseline":
             if source != pair["origin"]["source"]:
-                raise ValueError("Compatibility baseline requires unchanged original source; restore it explicitly before retrying.")
+                raise ValueError("Compatibility baseline requires unchanged original source; add --before to run it in a copy with "
+                                 "that source, or restore it explicitly before retrying.")
         else:
             if error := stage_error(pair, "baseline"):
                 raise ValueError(error)
@@ -855,7 +856,8 @@ def status(planning: Path, target: Path, section: str) -> dict:
             except ValueError:
                 original = False
             return {"mode": "required", "stage": "baseline" if original else "blocked", **shown,
-                    "error": error if original else error + " Original source must be restored explicitly before a new baseline."}
+                    "error": error if original else error + " The original source is not here: capture the baseline with --before, or "
+                                                         "restore it explicitly first."}
         try:
             completion_evidence(planning, target, section)
         except ValueError as exc:
