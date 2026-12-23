@@ -214,7 +214,8 @@ def implementation_commands(planning_dir: Path, section: str | None = None, *, t
                                     "else host default. The receipt must still match current inputs.")
         # After a red run, the green reruns it on the changed tree.
         commands["verify_section"] = verify_command(planning_dir, target, section,
-                                                    *(current_red(planning_dir, section) or ["--", "<command>", "<argument>"]))
+                                                    *(current_red(planning_dir, section, Path(target))
+                                                      or ["--", "<command>", "<argument>"]))
         payload["record_options"] = {"--test-file": "Repeat for actual changed test files.",
                                      "--commit": "Existing commit only; follow the user's Git authorization.",
                                      "--notes": "One string holding every justified review deferral; the whole-change review at Finish reports them.",
@@ -241,7 +242,14 @@ def implementation_commands(planning_dir: Path, section: str | None = None, *, t
                                       "that changed it, adding --base <commit> when it declares new source paths; "
                                       "implement-reanchor then needs a fresh baseline and candidate")
         elif stage == "blocked":
-            payload["next_action"] = "resolve the compatibility evidence error before implementation or completion"
+            pair = compatibility.kept_pair(planning_dir, section) if progress.get("reanchors") else None
+            if pair is not None and "baseline" not in pair and pair["reanchors"][-1]["reason"] == compatibility.CAME_ALONG:
+                commands["verify_baseline"] = verify_command(planning_dir, target, section, "--stage", "baseline", "--before", "--",
+                                                              "<command>", "<argument>")
+                payload["next_action"] = ("capture caller checks with --stage baseline --before, which runs them in a copy with the "
+                                          "original source, as it changed already; then go on with the section")
+            else:
+                payload["next_action"] = "resolve the compatibility evidence error before implementation or completion"
     else:
         from .verification import integration_report
 

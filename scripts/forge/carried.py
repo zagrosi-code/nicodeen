@@ -1,0 +1,196 @@
+"""Sections another checkout of a plan recorded. They let those that build on them be built here, and each is proven here,
+with a failing and a passing run of its own, before Finish."""
+
+from __future__ import annotations
+
+from contextlib import suppress
+import os
+from pathlib import Path
+import shlex
+from typing import Any, NamedTuple
+
+from . import compatibility, markdown, mutable_inputs, red_runs, state, storage, verification
+
+
+def came(planning_dir: Path, section: str, record: dict[str, Any], target_dir: Path) -> mutable_inputs.Moved | None:
+    """How a completion record came with its plan and this target, if it holds as it was made there and its code came
+    along."""
+    return _held(planning_dir, section, record, target_dir) if _code_came(planning_dir, record, target_dir) else None
+
+
+def _held(planning_dir: Path, section: str, record: dict[str, Any], target_dir: Path) -> mutable_inputs.Moved | None:
+    moved = mutable_inputs.recorded_move(planning_dir, record)
+    if moved is None or moved.target is None or storage.real_path(moved.target) != storage.real_path(target_dir):
+        return None
+    findings = state.completion_evidence_findings(planning_dir, section, record, target_dir=target_dir, moved=moved)
+    return None if findings else moved
+
+
+def without_code(planning_dir: Path, section: str, target_dir: Path) -> str | None:
+    """Where a section was recorded whose record came along without its code, as with an empty submodule."""
+    record = state.load_implementation_state(planning_dir).get("completed_sections", {}).get(section)
+    if not isinstance(record, dict) or _code_came(planning_dir, record, target_dir):
+        return None
+    moved = _held(planning_dir, section, record, target_dir)
+    return moved and mutable_inputs.made_in(record, moved)
+
+
+def _code_came(planning_dir: Path, record: dict[str, Any], target_dir: Path) -> bool:
+    """Whether a file that a record or one made since hashed is here, or one made since says that what this one hashed is
+    gone. Otherwise, as with a plan merged ahead of its code, nothing could build on it."""
+    since = _since(planning_dir, record)
+    files = [name for name, value in mutable_inputs.hashed_code(record).items() if value and red_runs.DIGEST.fullmatch(value)]
+    later = {name for code in since for name, value in code.items() if value and red_runs.DIGEST.fullmatch(value)}
+    return (not files or any(os.path.lexists(target_dir / name) for name in {*files, *later})
+            or any(code.get(name, "") is None for code in since for name in files))
+
+
+def _since(planning_dir: Path, record: dict[str, Any]) -> list[dict[str, str | None]]:
+    """What each record made since one hashed."""
+    made = str(record.get("completed_at") or "")  # Kept to the second.
+    entries = state.load_implementation_state(planning_dir).get("completed_sections", {}).values()
+    return [mutable_inputs.hashed_code(entry) for entry in entries
+            if isinstance(entry, dict) and entry != record and str(entry.get("completed_at") or "") >= made]
+
+
+def ran_here(planning_dir: Path, section: str | None = None, target_dir: Path | None = None) -> bool | None:
+    """Whether the current receipt of a section, or of the integration run, was captured in this folder for its target, or
+    None without one that can be read."""
+    with suppress(OSError, ValueError):
+        receipt = red_runs.load_receipt(planning_dir, verification.receipt_path(planning_dir, section))
+        if receipt is not None:
+            return red_runs.captured_here(planning_dir, mutable_inputs.target_directory(planning_dir, target_dir), receipt)
+    return None
+
+
+def finished(planning_dir: Path, section: str, target_dir: Path) -> bool:
+    """Whether what a section carried here changed is in place, tests aside: as committed or as it or a record since has it."""
+    found = proof(planning_dir, section, target_dir)
+    names = [] if found is None else [name for name in mutable_inputs.hashed_code(found.record) if not markdown.is_test_path(name)]
+    if not names or found is None:
+        return False
+    known = [mutable_inputs.hashed_code(found.record), *_since(planning_dir, found.record)]
+    if all(any(code.get(name, "") == value for code in known)
+           for name, value in mutable_inputs.code_observations(target_dir, names).items()):
+        return True
+    status = storage.git(["--literal-pathspecs", "status", "--porcelain", "--", *names], target_dir)
+    return status.returncode == 0 and not status.stdout
+
+
+BASELINE = "the baseline of its pair"
+
+
+class Proof(NamedTuple):
+    """A section to prove here: its record from another checkout, how that came, whether it keeps a compatibility pair,
+    what is still to be captured on its source as it was before the change, and its check as it runs here, unless its
+    evidence was given by hand."""
+    record: dict[str, Any]
+    moved: mutable_inputs.Moved
+    paired: bool
+    before: list[str]
+    check: list[str] | None
+
+    @property
+    def place(self) -> str:
+        return mutable_inputs.made_in(self.record, self.moved)
+
+
+def _led(argv: list[str], moved: mutable_inputs.Moved, record: dict[str, Any]) -> list[str]:
+    """A recorded check as it runs in this checkout."""
+    from . import ledger
+
+    return ledger._led(argv, moved) if str(moved.target) != record["input_snapshot"]["target_dir"] else argv
+
+
+def proof(planning_dir: Path, section: str, target_dir: Path) -> Proof | None:
+    """What a section carried from another checkout needs here, or None for any other."""
+    record = state.load_implementation_state(planning_dir).get("completed_sections", {}).get(section)
+    if (not isinstance(record, dict) or state.unproven_sections(planning_dir, [section])  # It waits for the user.
+            or not state.completion_evidence_findings(planning_dir, section, record, target_dir=target_dir)
+            or (moved := came(planning_dir, section, record, target_dir)) is None):
+        return None
+    evidence, waiver, before = record.get("compatibility"), record.get("red_waiver"), []
+    paired = isinstance(evidence, dict) and evidence.get("mode") != "not_required"
+    if paired and ((pair := compatibility.kept_pair(planning_dir, section)) is None
+                   or compatibility.stage_error(pair, "baseline")):
+        before.append(BASELINE)
+    argv = (record.get("red_run") or record["verification_result"]).get("command")
+    check = argv and _led(argv, moved, record)
+    if waiver is None or waiver.get("coverage") == "baseline":
+        ran = red_runs.before_change(planning_dir, target_dir, section, failing=waiver is None)
+        if ran is None:
+            before.append("its check")
+        check = ran or check
+    return Proof(record, moved, paired, before, check)
+
+
+def commands(planning_dir: Path, target_dir: Path, section: str, found: Proof,
+             given: dict[str, list[str]]) -> dict[str, list[str]]:
+    """The commands of a section to prove, from those `given` for any section: its recorded checks fill them."""
+    from .actions import verify_command
+    from .command_args import command
+
+    filled = dict(given)
+    if not mutable_inputs.set_up_here(planning_dir):
+        filled["activate"] = command("implement-setup", "--sections-dir", str(planning_dir / "sections"), "--target-dir",
+                                     str(target_dir), "--section", section)
+    if found.check:
+        filled["verify_section"] = verify_command(planning_dir, target_dir, section, "--", *found.check)
+    if "its check" in found.before:
+        filled["verify_before"] = verify_command(planning_dir, target_dir, section, "--before", "--",
+                                                 *(found.check or ["<command>", "<argument>"]))
+    if BASELINE in found.before and "activate" not in filled:
+        filled["verify_baseline"] = verify_command(
+            planning_dir, target_dir, section, "--stage", "baseline", "--before", "--",
+            *_led(found.record["compatibility"]["baseline"]["command"], found.moved, found.record))
+    return filled
+
+
+def next_action(planning_dir: Path, target_dir: Path, section: str, found: Proof, check_fresh: bool = True) -> str:
+    """What proving a section takes next: the runs on its source as it was, then the same checks on its change, a review
+    and its record."""
+    from .resume import start_action
+
+    record, waiver = found.record, found.record.get("red_waiver")
+    lead = _lead(planning_dir, section, found)
+    stage = compatibility.status(planning_dir, target_dir, section)["stage"] if found.paired else None
+    if stage == "activate" or not mutable_inputs.set_up_here(planning_dir):
+        return (f"{lead}set the plan up in this checkout with implement-setup --section {section}"
+                + (", which anchors its compatibility pair here" if found.paired else ""))
+    if (not found.before and not waiver and stage in (None, "complete")
+            and red_runs.green_pairing(planning_dir, section, target_dir, check_fresh)):
+        return start_action(planning_dir, section, target_dir, check_fresh)
+    source = record["verification_result"].get("source")
+    after = [*(["capture --stage candidate with the same command"] if stage not in (None, "complete") else []),
+             *(["capture each acceptance journey"] if record.get("journeys") else []),
+             f"repeat its evidence by {source}" if source in red_runs.MANUAL_SOURCES else "capture its check passing",
+             "review it", "record it" + (f" with --red-waiver {waiver['kind']} {shlex.quote(waiver['reason'])}" if waiver else "")]
+    then = f"{', '.join(after[:-1])} and {after[-1]}"
+    if not found.before:
+        return lead + then
+    return (f"{lead}capture {' and '.join(found.before)} with --before, which runs it in copies of this checkout, with the "
+            f"source from before the change and as it is, so allow twice its time; then {then}{_newer_checks(target_dir, section, found)}")
+
+
+def _lead(planning_dir: Path, section: str, found: Proof) -> str:
+    """Why a section has to be proven here, or that it need not be where the whole plan was finished elsewhere."""
+    from . import ledger
+
+    with suppress(OSError, ValueError):
+        if ledger.planned_unit(planning_dir).state == "done":
+            return (f"this plan was finished in {found.place}, so nothing is left to do; to finish it here too, as attest-build "
+                    f"needs, prove {section} here: ")
+    return (f"{section} was recorded in {found.place}, which lets later sections build on it, but only runs made here count at "
+            "Finish, so prove it here, once what its check needs is installed: ")
+
+
+def _newer_checks(target_dir: Path, section: str, found: Proof) -> str:
+    """What to do where the check files of a pair changed since it was recorded and no longer fit its original source."""
+    if BASELINE not in found.before:
+        return ""
+    recorded = found.record["compatibility"]["baseline"]["checks"]
+    now, _ = mutable_inputs.regular_tree_observations(target_dir, recorded, allow_missing=True)
+    changed = [name for name, value in recorded.items() if now[name] != value]
+    return "" if not changed else (
+        f". {', '.join(changed)} changed since: if the baseline fails with that, save any edits of your own there, put it back "
+        f"as {section} was recorded with, and restore it once the section is recorded here")

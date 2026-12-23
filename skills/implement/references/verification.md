@@ -9,15 +9,15 @@ Pass `--allowance-seconds TOTAL` to `implement-verify`. TOTAL is in seconds, for
 ordinary, integration and compatibility captures and `debug-record` runs in every host. Later calls inherit it.
 Passed, failed and timed-out runs all spend it, and zero blocks the next capture.
 
-- Only the user may raise the total, and you then pass the new total, not the extra seconds. Never lower, delete
-  or recreate the accounting in `implementation/verification/allowance.json`.
+- Only the user may raise the total: pass the new total, not the extra seconds. Never lower, delete or recreate
+  the accounting in `implementation/verification/allowance.json`.
 - A run whose time is unknown blocks further captures until the user extends the total.
 - When it blocks you, report the checks still needed and wait. Reuse fresh receipts, keep missing checks
   incomplete, and never get around it through the shell, manual evidence or a skipped check.
 - It covers the captures above, `review-findings confirm` and `review-map`, not sealed runs, the mutation gate,
   differential checks, shell commands, external CI or detached runs.
 
-For durations, repeats, review rounds and context use by section, run `build-report --planning-dir <plan>`; see
+For durations, repeats, review rounds and context use by section, see
 [build measurements](../../../docs/build-measurements.md).
 
 ## Integration
@@ -45,18 +45,18 @@ full-suite red: after a targeted red, rerun the targeted check last and record t
 Recording pairs the green with the latest earlier red of that argv on another source tree, saved as `red_run`. A
 manual green pairs with the latest captured red of any argv, so it then needs no waiver.
 
-- `missing-red-run`: this plan folder captured none; a run copied from another path doesn't count. Code that
-  arrived finished, such as [a teammate's section](../../../docs/collaboration.md#record-a-teammates-section),
-  needs its source set aside first: a moved file's old path too, and by hand where tests sit inside the source.
-  The import error of a file the section adds counts.
+- `missing-red-run`: this plan folder captured none; a run copied from another path doesn't count. For a change
+  that is here already, such as [a teammate's section](../../../docs/collaboration.md#record-a-teammates-section),
+  add `--before <commit>`, the commit before it. In copies of this checkout, the check then has to fail with that
+  source and pass as it is. The import error of a file the section adds counts.
 - `unchanged-since-red`: the check also failed on the green's own tree, so it is flaky or reads something
   outside the tree, such as a dependency installed since. Only a changed tree lifts it. A teammate's merged code,
   which has no change left to make, starts over in a new worktree.
 - `invalid-red-evidence`: a saved red run or waiver contradicts its green.
 
 When no captured check can fail first, record a waiver instead:
-`implement-record-section ... --red-waiver KIND "REASON"`, saved as `red_waiver`, with a real reason on one
-line. One that cannot stand is refused as `invalid-red-waiver`, naming the fix. A waiver never excuses
+`implement-record-section ... --red-waiver KIND "REASON"`, saved as `red_waiver`, with a one-line reason. One
+that cannot stand is refused as `invalid-red-waiver`, naming the fix. A waiver never excuses
 `unchanged-since-red`.
 
 - `docs`: every `--file` and `--test-file`, at least one, is prose, such as Markdown. Files that build tools
@@ -70,8 +70,14 @@ line. One that cannot stand is refused as `invalid-red-waiver`, naming the fix. 
   [differential check](../../cleanup/references/differential.md).
 - `manual`: an attestation or inspection green.
 
-Records saved before this gate have neither field and stay complete;
-[attestations](../../../docs/attestations.md) label them pre-gate.
+Records from before this gate stay complete; [attestations](../../../docs/attestations.md) label them pre-gate.
+
+## Another checkout
+
+Plans go on in any clone or worktree. `carried_sections` names each section recorded elsewhere: later ones can
+build on it, but postflight and `attest-build` count only runs made here. Once nothing else is left, `next_action`
+leads through proving each with `--before`. A required pair keeps its origin but
+needs both captures again. Where the target is unsure, commands name the setup that settles it.
 
 ## Receipt history
 

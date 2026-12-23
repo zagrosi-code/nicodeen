@@ -45,9 +45,12 @@ rules and the planning folder.
 
 ## Build one unit at a time
 
-Repeat this prompt for each unit. Fresh sessions are fine and, with nicodeen
-[0.9.20 or newer](/update), so is a new clone or worktree for each unit. Finish a unit where
-you started it, and commit it with the planning folder before you start the next.
+Repeat this prompt for each unit, and commit the unit with the planning folder before you start
+the next. Fresh sessions are fine and, with nicodeen [0.10.1 or newer](/update), so is a new clone
+or worktree, even in the middle of a unit. Commit what is built, install the project's dependencies
+there, then use the same prompt: nicodeen goes on with the next section. Before it calls the unit
+done, it runs the checks of the earlier sections there too, failing without their code and passing
+with it.
 
 ```text
 /nicodeen:nicodeen Plan and build the next unit of planning/shop, then stop.

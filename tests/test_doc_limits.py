@@ -15,7 +15,7 @@ CEILINGS = {
     "AGENTS.md": 1_131,
     "docs/attestations.md": 1_547,
     "docs/collaboration.md": 1_580,
-    "docs/project-ledger.md": 1_396,
+    "docs/project-ledger.md": 1_395,
     "docs/review-packet.md": 1_400,
     "docs/rules.md": 1_410,
     "docs7/guardrails.mdx": 1_129,

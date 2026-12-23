@@ -349,9 +349,11 @@ def _implement_postflight_report(
             progress_gates.append(_gates.direct_gate("lint-implementation-state", state_payload["success"], state_payload))
         if not final_state_gates:
             # State lint blocks unrecorded sections only under --flight strict, so this gate fails final postflight.
-            remaining = recording_status["remaining_sections"]
+            remaining, carried = recording_status["remaining_sections"], recording_status.get("carried_sections", {})
             reason = ({"error": "Final implementation postflight requires every section recorded complete"
-                                + (f"; remaining: {', '.join(remaining)}." if remaining else ".")} if final
+                                + (f"; remaining: {', '.join(remaining)}." if remaining else ".")
+                                + (f" Another checkout recorded {', '.join(sorted(carried))}: record each here too, with a "
+                                   "failing and a passing run of its own, as status directs." if carried else "")} if final
                       else {"deferred_gate": "lint-implementation-state",
                             "message": "Implementation state lint is deferred until all sections are recorded complete."})
             progress_gates.append(_gates.direct_gate(

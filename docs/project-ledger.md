@@ -20,7 +20,7 @@ Status writes nothing. A folder with a plan of its own keeps its usual status.
 
 ## States
 
-A unit is `missing` (no spec), `unplanned`, `planning`, `building` (from implement setup on), `finishing` (every section recorded), `done`, `untracked` (Direct or state-first) or `unreadable`. It is `done` once its whole-change review is recorded and covers each deferred section review, and a passing integration run started after the evidence each record cites, or ran on the same tree, as a last section's `--integration` capture does.
+A unit is `missing` (no spec), `unplanned`, `planning`, `building` (from implement setup on), `finishing` (every section recorded), `done`, `untracked` (Direct or state-first) or `unreadable`. It is `done` once its recorded whole-change review covers each deferred section review, and one checkout holds a record of every section and a passing integration run that started after the evidence each cites, or ran on the same tree, as a last section's `--integration` capture does.
 
 A requirement takes the first state that applies. Before its unit is building, that is `changed`, else its unit's, or `unplanned` for a `missing` one. One no section names is `uncovered`, and a source ID without a unit `unowned`.
 
@@ -106,7 +106,7 @@ Each result goes to `implementation/verification/ledger/<section>.json` in the u
 - Files Git converts or leaves out read `stale` in another checkout: re-verify there.
 - A target outside the project folder's checkout is read there while it exists.
 - Where only the files show where a target went, as in a copy without Git, a changed one counts as `gone`.
-- A unit's own status keeps to the checkout of its setup and never reads re-verification: finish each unit where it started.
+- A unit's own status never reads re-verification. It goes on in [another checkout](../skills/implement/references/verification.md#another-checkout).
 - A section whose check the unit's integration suite lacks can stay `verified` once a later one edits its files: rerun it with `--section`.
 - A unit built detached (`--implementation-root`) reads `planning`: use its detached status.
 - Evidence given by hand saves whole seconds: only a run a second later proves it.

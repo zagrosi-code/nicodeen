@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from . import storage
+from . import mutable_inputs, storage
 
 
 def checked_path(planning: Path) -> Path:
@@ -33,6 +33,8 @@ class Allowance:
         identity = {"version": 1, "planning_dir": str(planning.resolve()), "target_dir": str(storage.real_path(target))}
         exists = path.exists()
         self.state = storage.load_json(path) if exists else None
+        if isinstance(self.state, dict) and mutable_inputs.came_from(planning, target, self.state, {}):
+            self.state = {**self.state, **identity}  # It goes on where its plan does, with what was spent.
         if exists:
             state = self.state
             if (not isinstance(state, dict) or type(state.get("version")) is not int

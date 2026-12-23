@@ -170,13 +170,15 @@ def _base(planning: Path, target: Path, name: str | None) -> tuple[str, str]:
     return name, base
 
 
-def _revert(target: Path, planning: Path, base: str, copy: Path, notes: list[str]) -> list[str]:
-    """Return every path the change touched to the base commit in the copy: base bytes back, added files gone."""
+def _revert(target: Path, planning: Path, base: str, copy: Path, notes: list[str],
+            wanted: Callable[[str], bool] = lambda name: True) -> list[str]:
+    """Return every wanted path the change touched to the base commit in the copy: base bytes back, added files gone."""
     prefix = mutation._planning_prefix(planning, target)
     names = {*mutation._names(target, "diff", "--name-only", "-z", "--no-renames", "--relative", base, "--", "."),
              *mutation._names(target, "ls-files", "-z", "--others", "--exclude-standard", "--", ".")}
     modes = mutation.tree_modes(mutation._git_output(target, "ls-tree", "-r", "-z", base, "--", "."))
-    reverted = sorted(name for name in names if not mutation._left_out(name, prefix) and not mutable_inputs.is_statement(name))
+    reverted = sorted(name for name in names if not mutation._left_out(name, prefix) and not mutable_inputs.is_statement(name)
+                      and wanted(name))
     # Every removal comes before any restore, so a case-only rename or a restored link never loses a restored file.
     for name in reverted:
         path = copy / name

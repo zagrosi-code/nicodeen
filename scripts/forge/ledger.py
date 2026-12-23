@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable
 from contextlib import suppress
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -61,11 +62,12 @@ def _hashed(record: Any) -> tuple[str, dict[str, Any]] | None:
 
 
 class _Integration(NamedTuple):
-    """The unit's passing integration run: when it started, the source and contract digests of its tree, and whether
-    it was captured, as only a captured run stands in for the checks of the records it tested."""
+    """The unit's passing integration run: when it started, the source and contract digests of its tree, whether it was
+    captured, as only a captured run stands in for the checks of the records it tested, and the target it ran in."""
     started: datetime
     tree: tuple[str, str]
     captured: bool
+    target: str | None = None
 
 
 def _moment(value: Any) -> datetime | None:
@@ -101,7 +103,7 @@ def _integration(unit_dir: Path) -> _Integration | None:
             return None
     except (OSError, ValueError):
         return None
-    return _Integration(started, tree, receipt["source"] == "captured")
+    return _Integration(started, tree, receipt["source"] == "captured", receipt["snapshot"].get("target_dir"))
 
 
 def _saved_at(record: dict[str, Any]) -> str:
@@ -145,6 +147,13 @@ def _baselines(records: dict[str, Any], valid: list[str],
             target, code = hashed
             latest.update(((target, path), (_saved_at(records[name]), value)) for path, value in code.items())
     return latest
+
+
+def _one_checkout(records: Iterable[dict[str, Any]], integration: _Integration | None) -> bool:
+    """Whether one checkout holds all of a unit's evidence. A unit that went on in another one is finished once that has
+    proven each section itself."""
+    targets = {snapshot.get("target_dir") for record in records if isinstance(snapshot := record.get("input_snapshot"), dict)}
+    return len(targets | ({integration.target} if integration else set())) < 2
 
 
 def _suite_covers(record: dict[str, Any]) -> bool:
@@ -299,7 +308,7 @@ def _section(name: str, unit: _Records) -> dict[str, Any]:
     return entry
 
 
-def _planned_unit(unit_dir: Path) -> Unit:
+def planned_unit(unit_dir: Path) -> Unit:
     progress = sections.check_section_progress(unit_dir)
     if progress["state"] == "no_index" and not any((unit_dir / name).is_file() for name in usage.PLAN_CONFIGS):
         return Unit("unplanned", {}, {})
@@ -327,7 +336,8 @@ def _planned_unit(unit_dir: Path) -> Unit:
     if review["state"] == "unreadable":
         return Unit("unreadable", {}, {}, f"{review['path']}: {review['error']}")
     done = (review["state"] == "done" and not review.get("uncovered_sections")
-            and all(_integration_tested(completed[name], integration) for name in valid))
+            and all(_integration_tested(completed[name], integration) for name in valid)
+            and _one_checkout((completed[name] for name in valid), integration))
     return Unit("done" if done else "finishing", entries, covers)
 
 
@@ -360,7 +370,7 @@ def read_unit(unit_dir: Path) -> Unit:
         storage.read_text(unit_dir / "spec.md")  # As the unit's own status does, through its plan.
         if mode := state_first.record_mode(unit_dir):  # Its evidence covers the tree, not each requirement.
             return Unit("untracked", {}, {}, finished=_final_passed(unit_dir, mode))
-        return _planned_unit(unit_dir)
+        return planned_unit(unit_dir)
     except (OSError, ValueError) as exc:
         return Unit("unreadable", {}, {}, str(exc))
 

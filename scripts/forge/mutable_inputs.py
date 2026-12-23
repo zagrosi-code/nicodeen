@@ -70,14 +70,34 @@ def prepared_contract(planning_dir: Path, target_dir: Path | None = None) -> dic
 
 
 def target_directory(planning_dir: Path, target_dir: Path | None = None) -> Path:
-    from .state import load_implementation_config
+    """The target given, else the one the plan was set up for, where that is now: a plan in another checkout than its
+    setup ran in works on the target there. TargetUnsure where only a guess tells that place, so that no command ever runs
+    in the wrong one."""
+    from .state import TargetUnsure, load_implementation_config
 
     if target_dir is not None:
         return storage.real_path(target_dir)
     config = load_implementation_config(planning_dir)
-    if config.get("target_dir"):
-        return storage.real_path(config["target_dir"])
-    return Path.cwd().resolve()
+    if not config.get("target_dir"):
+        return Path.cwd().resolve()
+    here, saved = storage.real_path(planning_dir), storage.real_path(config["target_dir"])
+    if (home := _left(here, config.get("planning_dir"))) is None:
+        return saved
+    moved = _followed(here, home, config["target_dir"], _recorded_code(planning_dir, config["target_dir"]))
+    if moved.sure and moved.target:
+        return storage.real_path(moved.target)
+    if os.path.isdir(saved) and (checkout := _checkout(here)) and _checkout(saved) == checkout:
+        return saved  # The plan moved within its checkout, and the code may have too.
+    raise TargetUnsure(f"This plan was set up at {moved.home} for {saved}, and nothing sure tells where that target is now. "
+                       f"Set it up here, with the folder that holds its code: {_setup_command(here, moved.target)}", moved.target)
+
+
+def _setup_command(planning_dir: Path, target_dir: Path | None) -> str:
+    from .command_args import command
+    from .output import shell_command
+
+    return shell_command(command("implement-setup", "--sections-dir", str(planning_dir / "sections"), "--target-dir",
+                                 str(target_dir or "<target>")))
 
 
 def _checkout(folder: Path) -> Path | None:
@@ -175,21 +195,171 @@ def _saved_path(path: str) -> Path:
     return Path(windows.as_posix() if windows.drive else path)
 
 
-def recorded_move(planning_dir: Path, record: dict) -> Moved | None:
-    """How a plan moved since a completion record was made, if it did, from the folder that setup saved or, without a
-    setup, the one the record's evidence names."""
+def _left(here: Path, named) -> Path | None:
+    """The folder a record names for the plan that is `here` now, or None where it names none or this one."""
+    if not isinstance(named, str) or (home := _saved_path(named)) == here:
+        return None
+    with suppress(OSError):  # A path from elsewhere may be closed to this user here.
+        if storage.same_file(home, here):
+            return None
+    return home
+
+
+def set_up_here(planning_dir: Path) -> bool:
+    """Whether the plan's last setup ran where the plan is now."""
     from .state import load_implementation_config
 
-    snapshot, result = record.get("input_snapshot"), record.get("verification_result")
+    return _left(storage.real_path(planning_dir), load_implementation_config(planning_dir).get("planning_dir")) is None
+
+
+# Setup keeps the targets of earlier setups that its own took over, each with the planning folder it was set up in.
+EARLIER = "earlier_targets"
+
+
+def _setups(planning_dir: Path) -> list[dict[str, str]]:
+    """The setups whose target is the plan's in another checkout: those the last one took over and, once the plan left the
+    folder it ran in, that one."""
+    from .state import load_implementation_config
+
+    config = load_implementation_config(planning_dir)
+    earlier = config.get(EARLIER)
+    found = [*(earlier if isinstance(earlier, list) else []),
+             *([config] if _left(storage.real_path(planning_dir), config.get("planning_dir")) else [])]
+    return [setup for setup in found if isinstance(setup, dict)
+            and all(isinstance(setup.get(key), str) for key in ("planning_dir", "target_dir"))]
+
+
+def taken_over(planning_dir: Path, target_dir: Path) -> list[dict[str, str]]:
+    """The earlier targets a setup for `target_dir` keeps: what was recorded for them was recorded for this one, in another
+    checkout. A setup for another target keeps none."""
+    from .state import load_implementation_config
+
+    config, target = load_implementation_config(planning_dir), storage.real_path(target_dir)
+    last = {key: value for key in ("planning_dir", "target_dir") if isinstance(value := config.get(key), str)}
+    if len(last) < 2 or last["target_dir"] != str(target) and not _same_target(planning_dir, target, last):
+        return []
+    kept = {setup["target_dir"]: {key: setup[key] for key in last} for setup in (*_setups(planning_dir), last)}
+    return [setup for name, setup in kept.items() if name != str(target)]
+
+
+def _same_target(planning_dir: Path, target: Path, last: dict[str, str]) -> bool:
+    """Whether a target is the last setup's in this checkout. Where the plan's move does not tell, such as for code in a
+    repository of its own that was cloned too, the files recorded in it do."""
+    here = storage.real_path(planning_dir)
+    if (home := _left(here, last["planning_dir"])) is None:  # A setup up to 0.10.0 kept the first checkout's target.
+        twin = twin_target(planning_dir, _saved_path(last["target_dir"]))
+        return twin is not None and storage.real_path(twin) == target
+    code = _recorded_code(planning_dir, last["target_dir"])
+    moved = _followed(here, home, last["target_dir"], code)
+    if moved.sure and moved.target and str(moved.target) != last["target_dir"]:
+        return storage.real_path(moved.target) == target
+    hashed = [name for name, value in code.items() if value]
+    return not hashed or any(os.path.lexists(target / name) for name in hashed)
+
+
+def twin_target(planning_dir: Path, target_dir: Path) -> Path | None:
+    """This checkout's folder at the place of a target in another checkout that holds the plan too, or None for any other
+    target."""
+    here = storage.real_path(planning_dir)
+    checkout, other = _checkout(here), _checkout(target_dir)
+    if checkout is None or other is None or checkout == other or not os.path.isdir(other / here.relative_to(checkout)):
+        return None
+    return checkout / target_dir.relative_to(other)
+
+
+def target_warnings(planning_dir: Path, target_dir: Path) -> list[str]:
+    """A warning for a plan that works on another checkout which holds it too: a setup up to 0.10.0 could leave it so."""
+    twin = twin_target(planning_dir, target_dir)
+    return [f"This plan works on {target_dir}, another checkout that holds the plan too, as its last setup said. To work on "
+            f"this one instead, run {_setup_command(planning_dir, twin)}"] if twin else []
+
+
+def _followed(here: Path, home: Path, target: str, code: dict) -> Moved:
+    """Where a plan's target is now. Until a record tells what is in it, its folder has to, unless the plan is still in the
+    first checkout too, which tells its root."""
+    moved = relocation(here, home, _saved_path(target), code)
+    if any(code.values()) or moved.sure and os.path.isdir(home):
+        return moved
+    folder = relocation(here, home, _saved_path(target), {".": "a folder"})
+    return folder if folder.sure else moved._replace(sure=False)
+
+
+def _moved(planning_dir: Path, named, target: str, code: dict) -> Moved | None:
+    """How a plan came here since it saved the folder it was in, `named`, and a target that held the files in `code`, or
+    None if it was here then. The target of an earlier setup is wherever the plan's own is now."""
+    from .state import TargetUnsure, load_implementation_config
+
+    here, config = storage.real_path(planning_dir), load_implementation_config(planning_dir)
+    setup = next((setup for setup in _setups(planning_dir) if setup["target_dir"] == target), None)
+    if setup is None and "target_dir" not in config:  # Even one that kept no target ran after what was saved before.
+        named = config.get("planning_dir", named)
+    home = _left(here, named)
+    if setup is None:
+        return _followed(here, home, target, code) if home else None
+    home = _left(here, setup["planning_dir"]) or home  # Later than what was saved, if the plan moved in between.
+    try:
+        now, sure = target_directory(planning_dir), True
+    except TargetUnsure as exc:
+        now, sure = exc.guess, False
+    if home is None and now == _saved_path(target):  # Back in the checkout it was made in.
+        return None
+    return relocation(here, home or here, _saved_path(target), code)._replace(target=now, sure=sure)
+
+
+def came_from(planning_dir: Path, target_dir: Path, saved: dict, code: dict) -> Moved | None:
+    """How a plan and this target came from the folders a saved record names, if both did. `code` holds what it hashed."""
+    if not isinstance(saved.get("target_dir"), str):
+        return None
+    moved = _moved(planning_dir, saved.get("planning_dir"), saved["target_dir"], code)
+    return moved if moved and moved.target and storage.real_path(moved.target) == storage.real_path(target_dir) else None
+
+
+def _recorded_code(planning_dir: Path, target_dir: str) -> dict[str, str | None]:
+    """The files a plan's completion records hashed in a target, each as the latest record saw it."""
+    from .state import load_implementation_state
+
+    code = {}
+    records = [record for record in load_implementation_state(planning_dir).get("completed_sections", {}).values()
+               if isinstance(record, dict)]
+    for record in sorted(records, key=lambda record: str(record.get("completed_at") or "")):
+        if hashed := hashed_code(record):
+            code.update(hashed if record["input_snapshot"].get("target_dir") == target_dir else {})
+    return code
+
+
+def hashed_code(record: dict) -> dict[str, str | None]:
+    """The files a completion record hashed, by path."""
+    snapshot = record.get("input_snapshot")
+    return snapshot["code"] if isinstance(snapshot, dict) and isinstance(snapshot.get("code"), dict) else {}
+
+
+def captured_in(result) -> str | None:
+    """The planning folder a verification result was captured or typed in, if it names one."""
+    receipt = result.get("snapshot") if isinstance(result, dict) else None
+    homes = (saved.get("planning_dir") for saved in (receipt, result) if isinstance(saved, dict))
+    return next((home for home in homes if isinstance(home, str)), None)
+
+
+def made_in(record: dict, moved: Moved) -> str:
+    """The planning folder a completion record was made in."""
+    return captured_in(record.get("verification_result")) or str(moved.home)
+
+
+def recorded_move(planning_dir: Path, record: dict) -> Moved | None:
+    """How a plan moved since a completion record was made, if it did."""
+    snapshot = record.get("input_snapshot")
     if not (isinstance(snapshot, dict) and isinstance(snapshot.get("target_dir"), str)):
         return None
-    receipt, code = result.get("snapshot") if isinstance(result, dict) else None, snapshot.get("code")
-    homes = (saved.get("planning_dir") for saved in (load_implementation_config(planning_dir), receipt, result)
-             if isinstance(saved, dict))
-    home, here = next((_saved_path(home) for home in homes if isinstance(home, str)), None), storage.real_path(planning_dir)
-    if home in (None, here):
-        return None
-    return relocation(here, home, _saved_path(snapshot["target_dir"]), code if isinstance(code, dict) else {})
+    return _moved(planning_dir, captured_in(record.get("verification_result")), snapshot["target_dir"], hashed_code(record))
+
+
+def evidence_move(planning_dir: Path, record: dict, moved: Moved | None) -> Moved | None:
+    """The move by which to read a record's compatibility pair: it names the folder the record was made in, which the plan
+    may have left before its last setup."""
+    here = storage.real_path(planning_dir)
+    if (home := _left(here, captured_in(record.get("verification_result")))) is None:
+        return moved
+    return moved._replace(home=home) if moved else Moved(home, here, here, None)
 
 
 def recorded_target(planning_dir: Path, record: dict) -> tuple[Path | None, bool]:

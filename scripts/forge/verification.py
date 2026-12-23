@@ -405,12 +405,12 @@ def redact(text: str, *, cut: bool = False) -> str:
     return text
 
 
-def _capture(command: list[str], target: Path, timeout: float, env: dict[str, str] | None = None) -> dict:
-    """Run one explicit argv; env adds variables to the inherited environment."""
+def _capture(command: list[str], target: Path, timeout: float, env: dict[str, str] | None = None, *, inherit=True) -> dict:
+    """Run one explicit argv; env adds variables to the environment, unless that is not to `inherit`."""
     from .child_process import execute
 
     started = datetime.now(timezone.utc)
-    result = execute(command, target, timeout=timeout, env=env, output_limit=2000)
+    result = execute(command, target, timeout=timeout, env=env, output_limit=2000, inherit_env=inherit)
     return {"source": "captured", "run_id": uuid.uuid4().hex,
             "started_at": started.isoformat(), "finished_at": datetime.now(timezone.utc).isoformat(),
             "command": command, "exit_code": result["returncode"],
@@ -465,6 +465,15 @@ def implement_verify(args) -> int:
             from .compatibility import require_activation
 
             require_activation(planning, args.section)
+        commit = getattr(args, "before", None)
+        if commit is not None:
+            from . import before_runs
+
+            if not args.section or args.integration or journey is not None or not command or args.stage == "candidate":
+                raise ValueError("--before needs --section and an explicit check, and goes with no option but --stage baseline.")
+            result = before_runs.capture(planning, target, args.section, command, stage=args.stage, commit=commit or None,
+                                         timeout=args.timeout, allowance_seconds=total)
+            return output.print_json({**result, **({"team": team} if team is not None else {})}, 0 if result["success"] else 1)
         if getattr(args, "stage", None):
             from .compatibility import capture
 
@@ -484,6 +493,11 @@ def implement_verify(args) -> int:
                     raise ValueError("Journey ID and explicit command must match the section declaration.")
                 receipts[journeys.receipt_path(planning, args.section, journey)] = before
                 identity = {"journey": journey, "command": command}
+            if command and args.section:
+                from . import carried
+
+                if carried.finished(planning, args.section, target):  # So its failure would show nothing.
+                    identity["finished"] = True
             if args.integration and args.section:
                 receipts[receipt_path(planning)] = {**before, "section": None}
             if command and receipt_path(planning) in receipts:

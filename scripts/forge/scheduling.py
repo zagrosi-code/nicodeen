@@ -98,7 +98,8 @@ def parallel_plan(args: argparse.Namespace) -> int:
         return _output.print_json({"planning_dir": str(planning_dir), **readiness, "layers": [],
                                    "unknown_dependencies": unknown_dependencies,
                                    "blocked_or_cyclic": sorted(readiness["blocked_sections"])}, 1)
-    completed = set(readiness["completed_sections"])
+    carried = readiness.get("carried_sections", {})
+    completed = {*readiness["completed_sections"], *carried}  # Carried ones are built: only their proof is left.
     remaining = [section for section in progress["sections"] if section not in completed]
     # Read current contracts on every invocation, including cleanup ownership added later.
     ownership = {
@@ -108,7 +109,7 @@ def parallel_plan(args: argparse.Namespace) -> int:
     if unknown := sorted(section for section, paths in ownership.items() if not paths):
         return _output.print_json({
             "success": False, "planning_dir": str(planning_dir), "layers": [],
-            "completed_sections": sorted(completed), "unknown_ownership": unknown,
+            "completed_sections": readiness["completed_sections"], "unknown_ownership": unknown,
             "unknown_dependencies": unknown_dependencies, "error_code": "unknown-section-ownership",
             "next_action": "declare valid repo-relative owned paths for the listed sections, then rerun parallel-plan",
         }, 1)
@@ -137,7 +138,8 @@ def parallel_plan(args: argparse.Namespace) -> int:
         {
             "success": success,
             "planning_dir": str(planning_dir),
-            "completed_sections": sorted(completed),
+            "completed_sections": readiness["completed_sections"],
+            **({"carried_sections": carried} if carried else {}),
             "layers": layers,
             "blocked_or_cyclic": sorted(unresolved),
             "unproven_sections": unproven,

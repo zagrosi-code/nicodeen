@@ -231,6 +231,8 @@ def format_attestation(payload: dict[str, Any]) -> list[str]:
 def format_workflow_details(payload: dict[str, Any]) -> list[str]:
     # Unproven sections lead, so the reader sees what is not done before any progress.
     lines = [f"Unproven: {unproven_summary(section, entry)}" for section, entry in (payload.get("unproven_sections") or {}).items()]
+    lines.extend(f"Recorded elsewhere, to prove here: {section} ({home})"
+                 for section, home in (payload.get("carried_sections") or {}).items())
     if "recorded" in payload:
         lines.append(f"Recorded: {'yes' if payload['recorded'] else 'no'}")
     if payload.get("section"):
@@ -828,7 +830,7 @@ _AGENT_ECHOES = frozenset({
     "record_options", "resume_step", "section_progress", "sections_dir", "seconds", "source", "stage", "state_dir",
     "state_path", "stderr_bytes", "stderr_truncated", "stdout_bytes", "stdout_truncated", "target_dir"})
 _PATH_KEYS = frozenset({"files_found", "integration_receipt_path", "planning_dir", "receipt_path", "reviews"})
-_NEXT_COMMANDS = ("retry_context", "activate", "amend", "reanchor", "verify_baseline", "verify_candidate",
+_NEXT_COMMANDS = ("retry_context", "activate", "amend", "reanchor", "verify_baseline", "verify_before", "verify_candidate",
                   "verify_section", "verify_integration", "verify_plan", "postflight")
 _WORKFLOW_COMMANDS = frozenset({*_NEXT_COMMANDS, "record", "implement_after_pass"})
 _FLIGHTS = ("preflight", "postflight", "admission")

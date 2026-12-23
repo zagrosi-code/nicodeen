@@ -266,9 +266,12 @@ def build(args) -> int:
                                                 + f". Report them and ask the user to rule: {state.RULING}.",
                            unproven_sections=unproven)
         if not status["sections_recorded_complete"]:
+            carried = status.get("carried_sections")
             return _refuse("incomplete-sections", "Every manifest section needs a current record. Record and build "
-                                                  "in the checkout where the sections ran: records bind its paths.",
-                           remaining_sections=status["remaining_sections"], pending_sections=status["pending_sections"])
+                                                  "in the checkout where the sections ran: records bind its paths."
+                                                  + (" status leads through recording the carried ones here." if carried else ""),
+                           remaining_sections=status["remaining_sections"], pending_sections=status["pending_sections"],
+                           **({"carried_sections": carried} if carried else {}))
         integration = verification.integration_report(planning, target)
         if (outcome := integration["outcome"]) in ("failed", "timed_out"):
             return _refuse("failed-integration", f"The integration run {outcome.replace('_', ' ')}: fix it, then {RECAPTURE}")

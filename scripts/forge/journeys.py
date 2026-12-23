@@ -179,8 +179,9 @@ def completion(planning: Path, target: Path, section: str) -> dict:
             for row in rows}
 
 
-def record_error(planning: Path, section: str, text: str, evidence: dict | None) -> str | None:
-    """Check the saved case results, without invalidating a record on unrelated source edits."""
+def record_error(planning: Path, section: str, text: str, evidence: dict | None, *, elsewhere: bool = False) -> str | None:
+    """Check the saved case results, without invalidating a record on unrelated source edits, or one made `elsewhere` by
+    its proof here, which reruns them."""
     from .verification import _check_managed_path
 
     cases = declarations(text)
@@ -199,7 +200,8 @@ def record_error(planning: Path, section: str, text: str, evidence: dict | None)
         if not _check_managed_path(planning, path, single_link=True):
             return f"Missing recorded receipt for acceptance journey {name}."
         current = storage.load_json(path)
-        if mutable_inputs.digest(current) != row["receipt_digest"]:
+        if mutable_inputs.digest(current) != row["receipt_digest"] and not (
+                elsewhere and mutable_inputs.captured_in(current) == str(storage.real_path(planning))):
             outcome = current.get("outcome") if isinstance(current, dict) else "invalid"
             return f"A newer receipt for acceptance journey {name} is {outcome}. Verify the case and record the section again."
     return None

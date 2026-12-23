@@ -327,15 +327,6 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
     if not admission["success"]:
         return _output.print_json({**admission, "error": f"Planning admission failed; finish {_policy.skill_ref('plan')} before implementation."}, 1)
 
-    readiness = _state.mutable_admitted_readiness(planning_dir, state=state, profile=args.profile,
-                                                progress=progress, admission=admission, target_dir=target_dir)
-    readiness.pop("admission")
-    selected = getattr(args, "section", None) or readiness["next_section"]
-    # An unproven next_section is selected only to return its stop guidance.
-    if selected and selected not in readiness["ready_sections"] and selected != readiness["next_section"]:
-        return _output.print_json({"success": False, "error": "Select a known, incomplete section whose predecessors are complete.",
-                                   "section": selected, "ready_sections": readiness["ready_sections"]}, 1)
-
     state_dir = planning_dir / "implementation"
     config_path = state_dir / "zagrosi_implement_config.json"
     state_path = state_dir / "zagrosi_implement_state.json"
@@ -345,12 +336,25 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
         config_path = legacy_config_path
     if not state_path.exists() and legacy_state_path.exists():
         state_path = legacy_state_path
+    saved = _state.load_implementation_config(planning_dir)
+    place: dict[str, object] = {"sections_dir": str(sections_dir), "target_dir": str(target_dir), "planning_dir": str(planning_dir)}
+    if earlier := mutable_inputs.taken_over(planning_dir, target_dir):
+        place[mutable_inputs.EARLIER] = earlier
+        _storage.write_json(config_path, {**saved, **place})  # First, since it tells how to read what is recorded.
+    readiness = _state.mutable_admitted_readiness(planning_dir, state=state, profile=args.profile,
+                                                progress=progress, admission=admission, target_dir=target_dir)
+    readiness.pop("admission")
+    selected = getattr(args, "section", None) or readiness["next_section"]
+    # An unproven next_section is selected only to return its stop guidance.
+    offered = [*readiness["ready_sections"], *readiness.get("carried_sections", {}), readiness["next_section"]]
+    if selected and selected not in offered:
+        return _output.print_json({"success": False, "error": "Select a known, incomplete section whose predecessors are complete.",
+                                   "section": selected, "ready_sections": readiness["ready_sections"]}, 1)
+
     from . import git_listing, integrity, rule_sources, rules, sealed
 
     config = {
-        "sections_dir": str(sections_dir),
-        "target_dir": str(target_dir),
-        "planning_dir": str(planning_dir),
+        **place,
         "test_command": progress.get("project_config", {}).get("test_command"),
         "runtime": progress.get("project_config", {}).get("runtime"),
         "profile": args.profile,
@@ -363,9 +367,8 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
     # file. It also marks the run as one the rules gate holds to recorded verdicts (DEC-010). Resumed runs keep them
     # as saved.
     resumed = config_path.exists()
-    warnings: list[str] = []
+    warnings: list[str] = readiness.pop("warnings", [])
     if resumed:
-        saved = _state.load_implementation_config(planning_dir)
         config.update({key: saved[key] for key in ("base_commit", "base_tree", integrity.CHANGE_TREE, rules.CONFIG_KEY)
                        if saved.get(key)})
     elif repo.get("head"):
@@ -495,8 +498,9 @@ def _mutable_record_section(args: argparse.Namespace) -> int | Callable[[], int]
             1,
         )
     completed = state.get("completed_sections", {})
-    completed_names = _state.completed_sections(planning_dir, state, target_dir=target_dir)
-    incomplete_predecessors = [dependency for dependency in dependencies.get(args.section, []) if dependency not in completed_names]
+    completed_names, carried = _state.recorded_sections(planning_dir, state, target_dir=target_dir)
+    incomplete_predecessors = [dependency for dependency in dependencies.get(args.section, [])
+                               if dependency not in completed_names and dependency not in carried]
     if incomplete_predecessors:
         return _output.print_json(
             {
@@ -596,7 +600,7 @@ def _mutable_record_section(args: argparse.Namespace) -> int | Callable[[], int]
     readiness = _state.mutable_readiness_snapshot(
         progress,
         dependencies,
-        _state.completed_sections(planning_dir, state, target_dir=target_dir),
+        *_state.recorded_sections(planning_dir, state, target_dir=target_dir),
         planning_dir=planning_dir,
     )
     payload = {
