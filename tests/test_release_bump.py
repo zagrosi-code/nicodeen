@@ -106,7 +106,7 @@ def test_mode_changes_and_deletions_count(tmp_path):
     git(repo, "rm", "-q", "scripts/forge/extra.py")
     git(repo, "commit", "-qm", "Delete extra")
     code, report = check(repo, "base")
-    assert code == 1 and report["unreleased"] == ["scripts/forge/extra.py", "scripts/forge/detached/sources.py"]
+    assert code == 1 and report["unreleased"] == ["scripts/forge/detached/sources.py", "scripts/forge/extra.py"]
 
 
 def test_skill_linked_docs_require_version_bump(tmp_path):

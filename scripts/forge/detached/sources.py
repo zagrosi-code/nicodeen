@@ -176,7 +176,7 @@ TEST_MANIFEST = {
     "test_red_runs.py": "1db532da107e4bc4bf02b4a6280f518fa8058ac5e12c782e494f62c97cf5ffa8",
     "test_rehearsal.py": "96e47cd35ae1313b85f4add5ad7f35ab92eb0c752bc345ddd1e01e5a0f27fb96",
     "test_release.py": "25410142c83f777e1821dd7e0b7f2c202699617793c94da860103cc7d8050a09",
-    "test_release_bump.py": "bbd0a332f97b1c889043a67a416d7fece800a7954161396603fbfc5d33795456",
+    "test_release_bump.py": "bf7b9818dbc65644d030ddcedb4f4845fd2733696d1d82b3af1a0ab12a252d9f",
     "test_release_example.py": "2e0b6c76b99e7e15e77ad7f967503c3a9c827c7f2bcb08f71a6d5c4455d964df",
     "test_release_handoff.py": "55e94f2fba503e0b19313f5b78b40457a17293c64d236390675c0b96b468bb4b",
     "test_release_identity.py": "d6564474b38894de5906fabc0a3f3f23e2d6ac8553a4926fd7157fdd4762bbc0",
