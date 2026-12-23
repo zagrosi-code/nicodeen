@@ -476,6 +476,7 @@ def _scan(store: Store, barred: dict[str, str] | None = None) -> tuple[list[str]
     left_out = dict.fromkeys(closed, UNREADABLE)
     seen: dict[str, os.stat_result] = {}
     small: list[tuple[int, str]] = []
+    replaced: set[str] = set()
     for name in (*files, *ignored):
         if HOOK_STATE.match(name):
             continue
@@ -491,7 +492,8 @@ def _scan(store: Store, barred: dict[str, str] | None = None) -> tuple[list[str]
             continue
         is_folder = stat.S_ISDIR(info.st_mode)
         if is_folder and not files.get(name, True):
-            continue  # Tracked as a file: Git lists what the folder in its place holds.
+            replaced.add(name)  # Tracked as a file: Git lists what the folder in its place holds, if anything.
+            continue
         spelled = disk.spelled(name.rstrip("/")) + ("/" if is_folder else "")
         if spelled in seen:
             continue
@@ -503,7 +505,8 @@ def _scan(store: Store, barred: dict[str, str] | None = None) -> tuple[list[str]
             small.append((info.st_size, spelled))
     for _, name in sorted(small)[IGNORED_FILES:]:
         left_out[name] = f"ignored by Git, beyond the {IGNORED_FILES} smallest"
-    taken, empty, modes = [name for name in seen if name not in left_out], disk.empty((*files, *ignored, *left_out)), {}
+    taken, modes = [name for name in seen if name not in left_out], {}
+    empty = disk.empty(name for name in (*files, *ignored, *left_out) if name not in replaced)
     if os.name == "posix":
         modes = {name: stat.S_IMODE(seen[name].st_mode) for name in taken if stat.S_ISREG(seen[name].st_mode)}
         for folder in _folders((*taken, *empty)):
@@ -828,7 +831,7 @@ def _plan(present: Present, state: dict[str, Any], names: tuple[str, ...]) -> Pl
         if covered(name) and (not os.path.lexists(store.root / name.rstrip("/")) or name.rstrip("/") in plan.does):
             plan.does[name] = "back"
     for name in [name for name, verb in plan.does.items() if verb == "back"]:
-        if why := "its folder cannot be read" if shut(name) else _in_the_way(store, name.rstrip("/"), leaving, unsaved):
+        if why := _in_the_way(store, name.rstrip("/"), leaving, unsaved):
             del plan.does[name]
             if name not in changes or not present.holds(name, changes[name].then):
                 plan.kept[name] = why
@@ -841,8 +844,9 @@ def _plan(present: Present, state: dict[str, Any], names: tuple[str, ...]) -> Pl
             plan.then[name] = change.then
             if (mode := _mode(then, name, change.then)) is not None:
                 plan.modes[name] = mode
+    links = {"": False}
     for folder in _folders(name for name, verb in plan.does.items() if verb != "removed") - present.folders:
-        made = _storage.linked(store.root / folder) or not (store.root / folder).is_dir()
+        made = _through_link(store, folder.rstrip("/"), links) or not (store.root / folder).is_dir()
         if made and (mode := _mode(then, folder)) is not None:
             plan.modes[folder] = mode
     for name, mode, hidden in _other_modes(present, then, changes, plan.ignored):
@@ -884,6 +888,8 @@ def _in_the_way(store: Store, name: str, leaving: dict[str, set[str]], unsaved: 
         at = store.root / folder
         if os.path.lexists(at) and (_storage.linked(at) or not at.is_dir()):
             return None if leaves(folder) else blocked
+        if os.path.lexists(at) and not os.access(at, os.R_OK | os.X_OK):  # Git tells of one only if it does not ignore it.
+            return "its folder cannot be read"
     if not os.path.lexists(path):
         return None
     if path.is_dir() and not _storage.linked(path):
@@ -1244,6 +1250,11 @@ def _take_away(store: Store, plan: Plan) -> dict[str, str]:
         if store.same(folder) not in stays:
             with suppress(OSError):  # Only an empty folder goes.
                 (store.root / folder).rmdir()
+    for path in (store.root / name for name in plan.then):  # One that stands where a file was makes way for it.
+        if os.path.isdir(path) and not _storage.linked(path):
+            for folder, _, _ in os.walk(path, topdown=False):
+                with suppress(OSError):
+                    os.rmdir(folder)
     return failed
 
 

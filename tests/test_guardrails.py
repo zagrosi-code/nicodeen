@@ -662,6 +662,8 @@ def test_delete_rule_knows_what_mktemp_made(guard, tree, command, why):
     ('d() { X=~; cd /; }; X=build; rm -rf "$X"', 'd() { X=~; }; X=build; d; rm -rf "$X"'),
     ('X=build; d() { local X=~; ls "$X"; }; d; rm -rf "$X"', 'X=~; d() { local X=build; ls "$X"; }; d; rm -rf "$X"'),
     ('d() { typeset X=build; rm -rf "$X"; }; d', 'X=build; d() { declare -g X=~; }; d; rm -rf "$X"'),
+    ('d() { local X=build; X=~; }; X=build; d; rm -rf "$X"', 'd() { X=~; local X=build; }; X=build; d; rm -rf "$X"'),
+    ('d() { local X=build; e; }; e() { X=~; }; X=build; d; rm -rf "$X"', 'd() { ( local X=build ); X=~; }; X=build; d; rm -rf "$X"'),
     ('X=$(mktemp -d "${TMPDIR:-/tmp}/x.XXXX"); rm -rf "$X"', 'rm -rf "${HOME:-/tmp/x}"'),
 ])
 def test_delete_rule_reads_a_function_where_it_is_called(guard, tree, harmless, dangerous):
@@ -673,9 +675,10 @@ def test_delete_rule_reads_a_function_where_it_is_called(guard, tree, harmless, 
 @pytest.mark.parametrize("command", [
     'd() { rm -rf "$1"; }; d build', 'run() { echo "+ $*"; "$@"; }; run rm -rf build', 'set -- build; shift; rm -rf "$@"',
     'rm -rf "${UNSET_X:-build}"', 'd() { rm -rf "${1-build}"; }; d ""', "ls | xargs sh -c 'rm -rf \"$@\"'",
+    'd() { if [ -d a ]; then local X=build; fi; X=~; }; X=build; d; rm -rf "$X"',
 ])
 def test_delete_rule_denies_what_a_function_or_script_is_given(guard, tree, command):
-    """The guard doesn't follow arguments."""
+    """The guard doesn't follow arguments, nor a variable that is a function's own only on some way through it."""
     assert set(rules_of(denied(guard, tree, bash(command, tree), host="claude"))) & {"delete-outside-project", "guard-error"}
 
 

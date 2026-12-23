@@ -210,8 +210,8 @@ class PublicDocs(unittest.TestCase):
             settings.with_name("settings.local.json").write_text(json.dumps(local), encoding="utf-8")
             command = [sys.executable, "-c", script]
             output = subprocess.check_output(command, cwd=settings.parents[1], env={**os.environ, "HOME": home}, text=True)
-        last = f"ok      {quoted.replace('"', "")} in .claude/settings.local.json\n"
-        self.assertEqual(output, expected + last)
+        plain = quoted.replace('"', "")
+        self.assertEqual(output, f"{expected}ok      {plain} in .claude/settings.local.json\n")
 
     def test_local_walkthrough(self):
         page = (SITE / "first-task.mdx").read_text(encoding="utf-8")

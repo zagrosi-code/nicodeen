@@ -1013,7 +1013,9 @@ class _State:
     opaque: bool = False  # Code the guard did not read ran in this shell: see `obscure`.
     pwd: tuple[str, ...] = ()  # The names the shell may give its folder.
     ansi_c: bool = True  # The shell surely reads `$'…'` quotes, which dash, one sh, doesn't.
-    locals: set[str] | None = None  # The variables that the function being read declares its own, None outside one.
+    # What each variable that the function being read declares its own was before: `()` unset, `(None,)` unknown, as
+    # when only some ways through the function declare it. None outside a function.
+    locals: dict[str, tuple[list[str] | None, ...]] | None = None
 
     @property
     def place(self) -> _Place:
@@ -1024,7 +1026,7 @@ class _State:
 
     def copy(self) -> _State:
         return _State(self.cwd, dict(self.variables), set(self.exported), list(self.stack), dict(self.functions),
-                      self.opaque, self.pwd, self.ansi_c, self.locals)
+                      self.opaque, self.pwd, self.ansi_c, None if self.locals is None else dict(self.locals))
 
     def adopt(self, other: _State) -> None:
         """Become `other`, for callers that hold this state."""
@@ -1055,6 +1057,10 @@ class _State:
             for name in joined.variables.keys() | other.variables.keys():
                 if joined.variables.get(name, _UNSET) != other.variables.get(name, _UNSET):
                     joined.variables[name] = None
+            if joined.locals is not None and other.locals is not None:
+                mine, theirs = joined.locals, other.locals
+                joined.locals = {name: mine[name] if name in mine and mine[name] == theirs.get(name) else (None,)
+                                 for name in mine | theirs}
             joined.exported |= other.exported
             joined.opaque |= other.opaque
             if joined.stack != other.stack:
@@ -1987,13 +1993,13 @@ class ShellReader:
                       if any(name in state.functions for name in names) else [])
         ends = []
         for body in bodies:
-            ran, own = state.copy(), set()
-            ran.locals = own
+            ran = state.copy()
+            ran.locals = {}
             shells = self.walk(body, ran, depth + 1)
             yield from shells if len(bodies) == 1 else _unsure(shells)
-            for name in own:  # The caller's variable of that name comes back.
+            for name, before in ran.locals.items():  # The variable that the function's own hid is seen again.
                 ran.variables.pop(name, None)
-                ran.variables |= {name: state.variables[name]} if name in state.variables else {}
+                ran.variables |= {name: value for value in before}
             ran.locals = state.locals
             ends.append(ran)
         if ends:
@@ -2066,13 +2072,13 @@ class ShellReader:
                 exports = builtin == "export" or any(re.fullmatch(r"-\w*x\w*", option) for option in options)
                 functions = any(re.fullmatch(r"-\w*f\w*", option) for option in options)
                 for word in words[1:]:
-                    assignment = _assignment(word)
+                    assignment, before = _assignment(word), dict(state.variables)
                     if assignment:
                         self._set(*assignment, state)
                     name = assignment[0] if assignment else self._declared(word, builtin, state)
                     if (state.locals is not None and builtin in ("local", "declare", "typeset")
                             and not any("g" in option for option in options)):
-                        state.locals.add(name)
+                        state.locals.setdefault(name, (before[name],) if name in before else ())
                     if exports and _NAME.fullmatch(name):
                         state.exported.add(f"function {name}" if functions else name)
         elif (command.dialect == "pwsh" and len(words) >= 2 and words[1].plain() == "="

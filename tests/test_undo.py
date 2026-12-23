@@ -933,6 +933,46 @@ def test_an_empty_folder_stays_goes_and_comes_back(project, prompt, undo):
     assert (project / "uploads").is_dir() and (project / "a/b/c").is_dir() and not (project / "new").exists()
 
 
+@pytest.mark.parametrize("paths", [[], ["--path", "src/a.txt"]])
+def test_an_empty_folder_where_a_file_was_makes_way_for_it(project, prompt, undo, paths):
+    prompt("work")
+    (project / "src/a.txt").unlink()
+    (project / "src/a.txt").mkdir()
+    done = undo("restore", *paths)
+    assert (done["back"], done["removed"], done["kept"]) == (["src/a.txt"], [], {})
+    assert (project / "src/a.txt").read_text() == "one\n"
+    undo("restore", str(done["saved_before"]))
+    assert (project / "src/a.txt").is_dir()
+
+
+@POSIX
+def test_what_git_ignores_or_a_link_to_itself_makes_way_too(project, prompt, undo):
+    write(project, {"d/e/z.txt": "z\n"})
+    (project / "build").rename(project / "built")
+    (project / "build").symlink_to("built")
+    prompt("work")
+    shutil.rmtree(project / "d")
+    (project / "d").symlink_to("d")
+    (project / "build").unlink()
+    (project / "build/deep").mkdir(parents=True)  # Git ignores a folder of this name.
+    assert undo("restore")["kept"] == {}
+    assert (project / "d/e/z.txt").read_text() == "z\n" and os.readlink(project / "build") == "built"
+
+
+@CLOSABLE
+def test_nothing_comes_back_into_a_closed_folder_that_git_ignores(project, prompt, undo):
+    write(project, {"d/e/z.txt": "z\n"})
+    prompt("work")
+    shutil.rmtree(project / "d/e")
+    write(project, {".gitignore": "d/\n", "src/a.txt": "two\n"})
+    (project / "d").chmod(0)
+    try:
+        done = undo("restore")
+    finally:
+        (project / "d").chmod(0o755)
+    assert done["kept"]["its folder cannot be read"] == alone("d/e/z.txt") and (project / "src/a.txt").read_text() == "one\n"
+
+
 @CLOSABLE
 def test_a_file_another_program_keeps_to_itself_is_left_out(forge, project, prompt, undo, monkeypatch):
     """As on Windows, where only reading such a file shows it."""
@@ -1360,6 +1400,8 @@ def work(rng, root):
             path.write_bytes(rng.choice([b"", b"x\r\n", b"y\n" * 40, b"z" * 700, b"w" * 5000]) + rng.randbytes(2))
         elif draw < .65:
             clear()
+            if rng.random() < .3:
+                path.mkdir(parents=True)
         elif draw < .73 and os.name == "posix":
             clear()
             path.parent.mkdir(parents=True, exist_ok=True)
