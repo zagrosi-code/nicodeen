@@ -1,5 +1,14 @@
 # Releases
 
+## 0.10.1 — go on with a half-built unit in another checkout
+
+- In a clone, or in the worktree Claude Code desktop gives each session, `status` and `next-section` on a plan set up elsewhere returned commands for the first checkout: its checks ran there, and their receipts were saved here. A plan now goes on in the checkout that holds it. Where only a guess tells its target, as in a copy without Git, commands stop and name the `implement-setup --target-dir` that settles it; a plan that an older setup left on the first checkout gets a warning that names it too, and a checkout new to the plan a reminder to install its dependencies first.
+- Sections another checkout recorded are listed as `carried_sections`, and the next ones can build on them at once. What another checkout ran still proves nothing here, so postflight and `attest-build` wait until each has a record from a failing and a passing run of its own. `next_action` [leads through that](../skills/implement/references/verification.md#another-checkout). A checkout is known by its path, so a fresh clone at the same path, as in a new container, still counts as the same one.
+- `implement-verify --before` captures the failing run of a change that is here already, or the baseline of its pair. It finds the commit before the change, or takes the one you name, and runs the check in copies of the checkout: it has to fail with the section's source of that commit and pass as the code is. For a section without a record, `undone` lists what it took for the change. No source here is touched, so [a teammate's merged section](collaboration.md#record-a-teammates-section) no longer needs its source set aside either.
+- `implement-setup --section` takes over a required compatibility pair of another checkout, which it used to refuse: the original source stays the one recorded there, and a baseline and a candidate have to be captured here. A saved verification allowance goes on with its limit and what was spent, and so does an open debug case.
+- A failing run counts for a section only if it ran in the target it is recorded for. Before, one saved here that ran in the first checkout did too.
+- The project ledger reads a unit as `done` once one checkout holds all its evidence, and a setup in a second checkout no longer turns the first one's records `invalid`.
+
 ## 0.10.0 — design sites that tell a story
 
 - The new [design skill](../skills/design/SKILL.md), `/nicodeen:design` in Claude Code and `$nicodeen:design` in Codex, designs and builds websites and product screens. It writes the page as a short film with one object or scene that the scroll changes, offers three first screens to choose from, each in a look of its own, takes the pictures as one shoot, builds your product as a working interface and shows you a film of the result. The router, Plan, Project and Implement hand visible work to it. Start with the [guide](https://zagrosi-code-nicodeen.docs7.io/design).

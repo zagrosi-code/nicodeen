@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 import argparse
 import hashlib
 import json
@@ -16,9 +16,22 @@ from . import quality as _quality
 from . import sections as _sections
 from . import storage as _storage
 
+if TYPE_CHECKING:
+    from .mutable_inputs import Moved
+
 
 class MutableStateError(ValueError):
     """Saved mutable workflow data cannot safely be read or replaced."""
+
+
+class TargetUnsure(MutableStateError):
+    """Only a guess, if anything, tells where the target of a plan from another checkout is now."""
+
+    code = "target-unsure"
+
+    def __init__(self, message: str, guess: Path | None):
+        super().__init__(message)
+        self.guess = guess
 
 
 def _state_object(value: Any, path: Path) -> dict[str, Any]:
@@ -76,17 +89,34 @@ def code_observations_changed(planning_dir: Path, record: dict, target_dir: Path
 
 
 def completed_sections(planning_dir: Path, state: dict[str, Any] | None = None, *, target_dir: Path | None = None) -> set[str]:
+    return recorded_sections(planning_dir, state, target_dir=target_dir)[0]
+
+
+def recorded_sections(planning_dir: Path, state: dict[str, Any] | None = None, *,
+                      target_dir: Path | None = None) -> tuple[set[str], dict[str, str]]:
+    """The sections whose completion record holds and, for a target, those carried from another checkout, each with the
+    planning folder it was recorded in. A carried one lets the sections that depend on it be built, but proves nothing
+    here: only the first count at Finish."""
+    from . import carried, mutable_inputs
+
     state = load_implementation_state(planning_dir) if state is None else validate_implementation_state(state, implementation_state_path(planning_dir))
-    completed = state.get("completed_sections", {})
-    valid = {
-        section for section, record in completed.items()
-        if section not in state.get("pending_sections", {})
-        and not completion_evidence_findings(planning_dir, section, record, target_dir=target_dir)
-    }
+    recorded = {section: record for section, record in state.get("completed_sections", {}).items()
+                if section not in state.get("pending_sections", {})}
+    own = {section for section, record in recorded.items()
+           if not completion_evidence_findings(planning_dir, section, record, target_dir=target_dir)}
+    came = {} if target_dir is None else {
+        section: mutable_inputs.made_in(planning_dir, record, moved) for section, record in recorded.items()
+        if section not in own and isinstance(record, dict)
+        and (moved := carried.came(planning_dir, section, record, target_dir))}
+    if came:  # An outcome saved since, while a section was proven here, stands.
+        unproven = unproven_sections(planning_dir, came)
+        came = {section: home for section, home in came.items() if section not in unproven}
     dependencies = _sections.dependency_graph(planning_dir)
-    while stale := {section for section in valid if any(dep not in valid for dep in dependencies.get(section, []))}:
-        valid.difference_update(stale)
-    return valid
+    while stale := {section for section in own | came.keys()
+                    if any(dep not in own and dep not in came for dep in dependencies.get(section, []))}:
+        own -= stale
+        came = {section: home for section, home in came.items() if section not in stale}
+    return own, came
 
 
 UNPROVEN_OUTCOMES = ("blocked", "disputed")
@@ -167,12 +197,12 @@ def implementation_recording_status(planning_dir: Path, state: dict[str, Any] | 
     progress = _sections.check_section_progress(planning_dir)
     sections = progress.get("sections", []) if progress.get("state") not in {"invalid_index", "no_index"} else []
     known_sections = set(sections)
-    recorded = completed_sections(planning_dir, state, target_dir=target_dir)
+    recorded, carried = recorded_sections(planning_dir, state, target_dir=target_dir)
     recorded_known = sorted(recorded & known_sections)
     remaining = [section for section in sections if section not in recorded]
     pending = sorted(state.get("pending_sections", {}))
     raw_completed = state.get("completed_sections", {})
-    invalid = sorted(set(raw_completed) - recorded - set(pending)) if isinstance(raw_completed, dict) else []
+    invalid = sorted(set(raw_completed) - recorded - carried.keys() - set(pending)) if isinstance(raw_completed, dict) else []
     sections_recorded_complete = bool(sections) and not remaining and not pending and progress.get("state") == "complete"
     if sections_recorded_complete:
         recording_state = "complete"
@@ -188,6 +218,8 @@ def implementation_recording_status(planning_dir: Path, state: dict[str, Any] | 
         "sections_recorded_complete": sections_recorded_complete,
         "recorded_sections": recorded_known,
         "remaining_sections": remaining,
+        **({"carried_sections": shown} if (shown := {section: carried[section] for section in remaining if section in carried})
+           else {}),
         "unproven_sections": unproven_sections(planning_dir, remaining),
         "pending_sections": pending,
         "invalid_completed_sections": invalid,
@@ -226,24 +258,29 @@ def mutable_readiness_snapshot(
     progress: dict[str, Any],
     dependencies: dict[str, list[str]],
     completed: set[str],
+    carried: dict[str, str],
     *,
     planning_dir: Path,
 ) -> dict[str, Any]:
-    """Unproven sections wait for the user's ruling, so ready_sections never offers them as work."""
-    ready = _sections.ready_sections(progress, dependencies, completed)
+    """Unproven sections wait for the user's ruling, so ready_sections never offers them as work. Carried ones still
+    have to be recorded here: next_section offers them once nothing else is ready."""
+    built = completed | carried.keys()
+    ready = _sections.ready_sections(progress, dependencies, built)
     remaining = [section for section in progress["sections"] if section not in completed]
     unproven = unproven_sections(planning_dir, remaining)
     actionable = [section for section in ready if section not in unproven]
+    to_prove = [section for section in remaining if section in carried]
     blocked = {
-        section: [dependency for dependency in dependencies.get(section, []) if dependency not in completed]
+        section: [dependency for dependency in dependencies.get(section, []) if dependency not in built]
         for section in remaining
-        if section not in ready
+        if section not in ready and section not in carried
     }
     return {
         # With no other ready work, next_section still names an unproven one so its stop guidance comes back.
-        "next_section": (actionable or ready or [None])[0],
+        "next_section": (actionable or to_prove or ready or [None])[0],
         "ready_sections": actionable,
         "remaining_sections": remaining,
+        **({"carried_sections": {section: carried[section] for section in to_prove}} if to_prove else {}),
         "blocked_sections": blocked,
         "completed_sections": sorted(completed),
         "unproven_sections": unproven,
@@ -252,7 +289,7 @@ def mutable_readiness_snapshot(
 
 def mutable_admitted_readiness(planning_dir: Path, *, state=None, profile=None, progress=None, admission=None,
                                target_dir: Path | None = None) -> dict[str, Any]:
-    from . import actions, flights
+    from . import actions, flights, mutable_inputs
 
     state = load_implementation_state(planning_dir) if state is None else validate_implementation_state(state, implementation_state_path(planning_dir))
     progress = _sections.check_section_progress(planning_dir) if progress is None else progress
@@ -260,13 +297,14 @@ def mutable_admitted_readiness(planning_dir: Path, *, state=None, profile=None, 
                                               target_dir=target_dir) if admission is None else admission
     readiness = mutable_readiness_snapshot(
         {**progress, "sections": progress.get("sections", [])},
-        _sections.dependency_graph(planning_dir, progress), completed_sections(planning_dir, state, target_dir=target_dir),
+        _sections.dependency_graph(planning_dir, progress), *recorded_sections(planning_dir, state, target_dir=target_dir),
         planning_dir=planning_dir,
     )
     if not admission["success"]:
         readiness.update(next_section=None, ready_sections=[])
+    warnings = mutable_inputs.target_warnings(planning_dir, target_dir, bool(readiness["ready_sections"])) if target_dir else []
     return {"success": bool(admission["success"]), "admission": admission,
-            "section_progress": progress, **readiness,
+            "section_progress": progress, **readiness, **({"warnings": warnings} if warnings else {}),
             "pending_sections": sorted(state.get("pending_sections", {}))}
 
 
@@ -320,8 +358,10 @@ def unreadable_contract(planning_dir: Path, section: str, target_dir: Path | Non
     return next((finding.message for finding in findings if finding.code == UNREADABLE_CONTRACT), None)
 
 
-def completion_evidence_findings(planning_dir: Path, section: str, record: Any, *, target_dir: Path | None = None) -> list[_models.Finding]:
-    """Use the same evidence contract for new records, legacy records, and readiness."""
+def completion_evidence_findings(planning_dir: Path, section: str, record: Any, *, target_dir: Path | None = None,
+                                 moved: Moved | None = None) -> list[_models.Finding]:
+    """Use the same evidence contract for new records, legacy records, and readiness. Asked about a target, a record
+    holds where it was made, or, with `moved`, as it was made where the plan was then."""
     path = implementation_state_path(planning_dir)
     if not _policy.SECTION_RE.fullmatch(section) or not isinstance(record, dict):
         return [_quality.finding("high", "invalid-completion-record", f"{section} completion must be an object.", path)]
@@ -354,20 +394,24 @@ def completion_evidence_findings(planning_dir: Path, section: str, record: Any, 
         findings.append(_quality.finding("high", "missing-verification", f"{section}: {verification_error}", path))
     from . import compatibility, journeys, mutable_inputs
 
+    if target_dir is None:  # A plan cloned or moved since is then judged from the folders its records name.
+        moved = mutable_inputs.recorded_move(planning_dir, record)
     section_file = planning_dir / "sections" / f"{section}.md"
     if section_file.is_file():
         try:
-            journey_error = journeys.record_error(planning_dir, section, _storage.read_text(section_file), record.get("journeys"))
+            journey_error = journeys.record_error(planning_dir, section, _storage.read_text(section_file),
+                                                  record.get("journeys"), elsewhere=moved is not None)
         except (ValueError, OSError) as exc:
             journey_error = str(exc)
         if journey_error:
             findings.append(_quality.finding("high", "invalid-journey-evidence", journey_error, path))
-    # Asked about no target, a plan cloned or moved since is judged from the folders its records name.
-    moved = mutable_inputs.recorded_move(planning_dir, record) if target_dir is None else None
-    compatibility_error = compatibility.evidence_error(
-        planning_dir, Path(record["input_snapshot"]["target_dir"]) if moved else mutable_inputs.target_directory(planning_dir, target_dir),
-        section, record.get("compatibility"), moved,
-    )
+    snapshot = record.get("input_snapshot")
+    recorded = target if isinstance(snapshot, dict) and isinstance(target := snapshot.get("target_dir"), str) else None
+    if recorded is not None and (moved is not None or target_dir is None):
+        made_for, made = Path(recorded), mutable_inputs.evidence_move(planning_dir, record, moved)
+    else:
+        made_for, made = target_dir if target_dir is not None else _setup_target(planning_dir) or planning_dir, None
+    compatibility_error = compatibility.evidence_error(planning_dir, made_for, section, record.get("compatibility"), made)
     if compatibility_error:
         findings.append(_quality.finding("high", "invalid-compatibility-evidence", f"{section}: {compatibility_error}", path))
     from .red_runs import stored_problem
@@ -376,7 +420,6 @@ def completion_evidence_findings(planning_dir: Path, section: str, record: Any, 
         findings.append(_quality.finding("high", "invalid-red-evidence", f"{section}: {red_problem}; record it again "
                                          "after a captured red run, or with a valid --red-waiver.", path))
     if "input_snapshot" in record:
-        snapshot = record["input_snapshot"]
         from .artifacts import planning_config
         from .mutable_inputs import contract_inputs
 
@@ -399,14 +442,34 @@ def completion_evidence_findings(planning_dir: Path, section: str, record: Any, 
                                              f"{section} contract changed after verification; review and record it again.", path))
         # Direct legacy callers may have recorded an explicit target without setup.
         # Compare identity whenever this invocation or the saved config selects one.
-        selected_target = target_dir if target_dir is not None else load_implementation_config(planning_dir).get("target_dir")
-        if selected_target is not None and (
-            not isinstance(snapshot, dict)
-            or snapshot.get("target_dir") != str(selected_target if moved else _storage.real_path(selected_target))
-        ):
+        if not (_for_setup_target(planning_dir, recorded, moved) if target_dir is None else
+                moved is not None or recorded == str(_storage.real_path(target_dir))):
             findings.append(_quality.finding("high", "stale-completion-target",
                                              f"{section} was verified for another target; review and record it for the selected target.", path))
     return findings
+
+
+def _for_setup_target(planning_dir: Path, recorded: str | None, moved: Moved | None) -> bool:
+    """Whether a record was made for the target of the plan's last setup, as both name it. Where a setup in another
+    checkout followed the record, both targets have to be one folder now."""
+    saved = load_implementation_config(planning_dir).get("target_dir")
+    if saved is None or recorded == str(saved if moved else _storage.real_path(saved)):
+        return True
+    now = moved.target if moved else recorded
+    if now is None or recorded == saved:
+        return False
+    target = _setup_target(planning_dir)
+    return target is not None and _storage.real_path(now) == _storage.real_path(target)
+
+
+def _setup_target(planning_dir: Path) -> Path | None:
+    """The plan's target now, if only by a guess, for records read without acting on them."""
+    from . import mutable_inputs
+
+    try:
+        return mutable_inputs.target_directory(planning_dir)
+    except TargetUnsure as exc:
+        return exc.guess
 
 
 def implementation_state_analysis(

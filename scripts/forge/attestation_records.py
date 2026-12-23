@@ -206,12 +206,10 @@ def _before(run: dict, green: dict, start: datetime) -> bool:
 
 
 def _own(run: dict, record: dict) -> bool:
-    """Whether a failing run was captured in the plan folder its section was recorded in, wherever a verifier reads
-    both. A result typed before 0.9.18 names no folder, so the checkout it was recorded for decides."""
-    if folder := plan_folder(record["verification_result"]):
-        return plan_folder(run) == folder
-    target = saved_path(record.get("input_snapshot"), "target_dir")
-    return target is None or saved_path(run["snapshot"], "target_dir") == target
+    """Whether a failing run was captured in the plan folder its section was recorded in, for the same target, wherever a
+    verifier reads both. A result typed before 0.9.18 names no folder, so the target alone decides."""
+    folder, target = plan_folder(record["verification_result"]), saved_path(record.get("input_snapshot"), "target_dir")
+    return folder in (None, plan_folder(run)) and target in (None, saved_path(run["snapshot"], "target_dir"))
 
 
 def _failures(records: Records, planning: Path, section: str, events: list, green: dict, start: datetime,

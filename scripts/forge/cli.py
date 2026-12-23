@@ -400,6 +400,8 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--section", help="Omit for the required final integration receipt.")
     p.add_argument("--journey", help="Capture one declared acceptance journey with its explicit check argv.")
     p.add_argument("--stage", choices=["baseline", "candidate"], help="Capture the declared caller checks before or after source changes.")
+    p.add_argument("--before", nargs="?", const="", metavar="COMMIT",
+                   help="Run the check on the source as it was before the section's change, in a copy of this checkout: from COMMIT, or the one its history tells.")
     p.add_argument("--integration", action="store_true", help="With --section, also record final integration from this same full-suite run.")
     p.add_argument("--timeout", type=float, default=540, help="Seconds before the check stops; the default stays under 10-minute host command limits.")
     p.add_argument("--allowance-seconds", type=float, help=ALLOWANCE_HELP)

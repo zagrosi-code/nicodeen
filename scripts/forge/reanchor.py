@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 import hashlib
 import os
@@ -61,7 +62,14 @@ def implement_reanchor(args: argparse.Namespace) -> int:
                 raise Refusal("reanchor-refused", "--base proves only newly declared source paths, and the "
                               f"declaration of {section} is unchanged; rerun without --base.")
             return _restore(planning, section, found)
-        return _reanchor(planning, target, section, found, reason, args.base)
+        saved = _reanchor(planning, target, section, found, reason, args.base)
+        entry = saved["entry"]
+        return output.print_json({
+            "success": True, "planning_dir": str(planning), "receipt_path": str(found.path),
+            "superseded_receipt": str(compatibility.history_folder(planning, section) / f"{entry['superseded']}.json"),
+            "reanchor": entry, "event": saved["event"],
+            **({"restored": saved["restored"], "note": " ".join(saved["notes"])} if saved["notes"] else {}),
+            "next_action": _next_action(target, entry["base"], found.declared)})
     except Refusal as exc:
         return state_first.failure(planning, exc.code, str(exc))
     except TimeoutError as exc:
@@ -74,6 +82,13 @@ def implement_reanchor(args: argparse.Namespace) -> int:
         return state_first.failure(planning, "reanchor-unsaved", f"The re-anchor stopped ({exc}); rerun this command "
                                    "once the plan's files can be read and written: it saves again any re-anchor the "
                                    "pair kept and progress lost.")
+
+
+def anchor_here(planning: Path, target: Path, section: str) -> dict[str, Any]:
+    """The pair of another checkout anchored in this one, for a setup that holds the verification lock. Its original
+    source stays the one hashed there; its baseline and candidate have to be captured here."""
+    found = _found(planning, target, section)
+    return _reanchor(planning, target, section, found, compatibility.CAME_ALONG, None, locked=True)["pair"]
 
 
 def _unproven(planning: Path, section: str) -> None:
@@ -95,7 +110,10 @@ def _found(planning: Path, target: Path, section: str) -> _Found:
     return _Found(path, raw, pair, recorded, declared)
 
 
-def _reanchor(planning: Path, target: Path, section: str, found: _Found, reason: str, base: str | None) -> int:
+def _reanchor(planning: Path, target: Path, section: str, found: _Found, reason: str, base: str | None, *,
+              locked: bool = False) -> dict[str, Any]:
+    """Write the pair bound to the current declaration, contract and folders, and return it with its entry, its event and
+    what the run restored. A caller may hold the verification lock already."""
     from .verification import _archive_receipts, _verification_lock
 
     old, declared = found.pair.pair, found.declared
@@ -128,9 +146,9 @@ def _reanchor(planning: Path, target: Path, section: str, found: _Found, reason:
         entry = {"reason": reason, "reanchored_at": now, "superseded": superseded,
                  "amendments": [*found.pair.amendments, *steps.unbound], "declaration": old["declaration"],
                  "base": commit}
-        pair = compatibility.reanchored_pair(planning, target, section, old, declared, origin, entry)
+        saved["pair"] = compatibility.reanchored_pair(planning, target, section, old, declared, origin, entry)
         _archive_receipts(planning, [found.path])  # The receipt stays byte for byte, under its own SHA-256.
-        storage.write_json(found.path, pair)  # Before progress: a rerun saves an event progress then lacks.
+        storage.write_json(found.path, saved["pair"])  # Before progress: a rerun saves an event progress then lacks.
         saved["event"] = {"timestamp": now, "section": section, "stage": "reanchored", "command": None,
                           "result": None, "notes": None, "reason": reason, "snapshot": snapshot,
                           "compatibility": {"superseded": superseded}}
@@ -140,15 +158,10 @@ def _reanchor(planning: Path, target: Path, section: str, found: _Found, reason:
             if steps.unbound else [])
         events.append(saved["event"])
 
-    with _verification_lock(planning):
+    with nullcontext() if locked else _verification_lock(planning):
         _unchanged_meanwhile(planning, section, found, admitted)
         storage.update_json_locked(storage.progress_path(planning / "implementation"), _new_progress, record)
-    return output.print_json({
-        "success": True, "planning_dir": str(planning), "receipt_path": str(found.path),
-        "superseded_receipt": str(compatibility.history_folder(planning, section) / f"{superseded}.json"),
-        "reanchor": saved["entry"], "event": saved["event"],
-        **({"restored": saved["restored"], "note": " ".join(saved["notes"])} if saved["notes"] else {}),
-        "next_action": _next_action(target, commit, declared)})
+    return saved
 
 
 def _next_action(target: Path, commit: str | None, declared: dict[str, Any]) -> str:

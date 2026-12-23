@@ -144,6 +144,23 @@ def _well_formed(entry: dict[str, Any]) -> bool:
             and ("reproduction" not in entry or isinstance(entry["reproduction"], (str, dict))))
 
 
+def _brought(planning: Path, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The entries as they stand in this checkout of the plan: a run in the plan's target elsewhere is one to repeat in the
+    target here, so that its case can go on here."""
+    if (own := _plan_target(planning)) is None:
+        return entries
+    home = load_implementation_config(planning).get("planning_dir")
+
+    def led(entry: dict[str, Any]) -> dict[str, Any]:
+        target = entry.get("run", {}).get("target")
+        if target in (None, str(own)) or not mutable_inputs.came_from(
+                planning, own, {"planning_dir": home, "target_dir": target}, {}):
+            return entry
+        return {**entry, "run": {**entry["run"], "target": str(own), "elsewhere": True}}
+
+    return [led(entry) for entry in entries]
+
+
 def _case(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The latest case: its symptom and everything recorded after it."""
     starts = [index for index, entry in enumerate(entries) if entry["kind"] == "symptom"]
@@ -300,18 +317,19 @@ def _admit(entries: list[dict[str, Any]], entry: dict[str, Any], check: dict[str
 
 def _reds(case: list[dict[str, Any]], check: dict[str, Any]) -> list[int]:
     """Where the check failed in this case, in the same directory and after any passing fix, so its green proves the
-    fix; a failed fix's own run counts, so the next attempt needs a change too."""
+    fix; a failed fix's own run counts, so the next attempt needs a change too. A run made elsewhere proves nothing."""
     passed = max((index for index, item in enumerate(case) if item["kind"] == "fix" and item["outcome"] == "passed"),
                  default=-1)
     return [index for index, item in enumerate(case)
-            if index > passed and "run" in item and _same(item["run"], check) and _failed(item["run"])]
+            if index > passed and "run" in item and _same(item["run"], check) and _failed(item["run"])
+            and "elsewhere" not in item["run"]]
 
 
 def _seen_passing(case: list[dict[str, Any]], red: int, check: dict[str, Any]) -> dict[str, Any] | None:
     """The latest evidence of the check passing on its tree, which that run bound, since the red run at `red`."""
     return next((item for item in reversed(case[red + 1:]) if item["kind"] == "evidence" and "tree" in item.get("run", {})
-                 and _same(item["run"], check) and _finished(item["run"], "passed") and _on_tree(item["run"], check)),
-                None)
+                 and "elsewhere" not in item["run"] and _same(item["run"], check) and _finished(item["run"], "passed")
+                 and _on_tree(item["run"], check)), None)
 
 
 def _reproduced(case: list[dict[str, Any]],
@@ -340,8 +358,8 @@ def _reproduced(case: list[dict[str, Any]],
     # The case's own reproduction must have run to its end since the check failed and since the last fix, on the tree
     # the check runs on.
     since = max([red[-1], *(index for index, item in enumerate(case) if item["kind"] == "fix")])
-    after = [item for index, item in runs if item["kind"] != "fix" and index > since and _same(item["run"], reproduction)
-             and _on_tree(item["run"], check) and (_finished(item["run"], "passed") or _failed(item["run"]))]
+    after = [item for index, item in runs if item["kind"] != "fix" and index > since and "elsewhere" not in item["run"]
+             and _same(item["run"], reproduction) and _on_tree(item["run"], check) and (_finished(item["run"], "passed") or _failed(item["run"]))]
     if after:
         return after[-1], seen
     if (where := reproduction.get("target")) and check.get("target") not in (None, where):
@@ -355,13 +373,14 @@ def _reproduced(case: list[dict[str, Any]],
 
 def _append(record: dict[str, Any], entry: dict[str, Any], planning: Path, case_id: str | None) -> None:
     entries = _entries(record, record_path(planning))
-    case = _case(entries)
+    brought = _brought(planning, entries)
+    case = _case(brought)
     if (case[0]["id"] if case else None) != case_id:
         raise ValueError("Another debug-record call changed the case while this one ran; nothing was recorded. "
                          "Check status, then record again.")
     # The check may have edited the plan while it ran, so its requirement is read again here.
     _known_requirement(planning, entry, "run" in entry)
-    _admit(entries, entry, entry.get("run"))
+    _admit(brought, entry, entry.get("run"))
     if entry["kind"] == "fix":
         # Decided under the lock, from the latest reproduction run of the case the fix lands in.
         evidence, seen = _reproduced(case, entry["run"]) if "run" in entry else (None, None)
@@ -372,7 +391,7 @@ def _append(record: dict[str, Any], entry: dict[str, Any], planning: Path, case_
         entry["outcome"] = ("passed" if "run" in entry and entry["run"]["outcome"] == "passed"
                             and (evidence is None or evidence["run"]["outcome"] == "passed") else "failed")
     if entry["kind"] == "hypothesis" and entry["rank"] is None:
-        entry["rank"] = 1 + max((item["rank"] for item in _case(entries) if item["kind"] == "hypothesis"), default=0)
+        entry["rank"] = 1 + max((item["rank"] for item in case if item["kind"] == "hypothesis"), default=0)
     entry["id"] = PREFIX[entry["kind"]] + str(1 + sum(item["kind"] == entry["kind"] for item in entries))
     entry.update(recorded_at=storage.now_iso(), previous=entries[-1]["digest"] if entries else None)
     entry["digest"] = mutable_inputs.digest(entry)
@@ -431,8 +450,7 @@ def _plan_target(planning: Path) -> Path | None:
             status = storage.load_json(planning / state_first.STATUS)
             named = status.get("target_dir") if isinstance(status, dict) else None
             return state_first.target_dir(planning, status) if isinstance(named, str) and named else None
-        configured = load_implementation_config(planning).get("target_dir")
-        return storage.real_path(configured) if configured else None
+        return mutable_inputs.target_directory(planning) if load_implementation_config(planning).get("target_dir") else None
     except (OSError, ValueError):
         return None
 
@@ -444,7 +462,8 @@ def _allowance_target(planning: Path, target: Path, total: float | None, home: s
     path = verification_allowance.checked_path(planning)
     saved = storage.load_json(path) if path.exists() else None
     if isinstance(saved, dict) and isinstance(saved.get("target_dir"), str):
-        return Path(saved["target_dir"])
+        own = _plan_target(planning)
+        return own if own and mutable_inputs.came_from(planning, own, saved, {}) else Path(saved["target_dir"])
     return (_plan_target(planning) or Path(home or target)) if total is not None else target
 
 
@@ -544,7 +563,7 @@ def _brief(entry: dict[str, Any]) -> dict[str, Any]:
     for key in ("run", "reproduction"):  # A fix saved before 0.7.31 kept its whole reproduction run.
         if isinstance(brief.get(key), dict):
             brief[key] = {name: brief[key][name] for name in (
-                "command", "target", "exit_code", "outcome", "unobserved", "unobserved_after") if name in brief[key]}
+                "command", "target", "elsewhere", "exit_code", "outcome", "unobserved", "unobserved_after") if name in brief[key]}
     return brief
 
 
@@ -670,7 +689,7 @@ def _known_requirement(planning: Path, entry: dict[str, Any], checked: bool) -> 
 def view(planning_dir: Path) -> dict[str, Any] | None:
     """The saved record for status, or None when the planning directory has none."""
     path = record_path(planning_dir)
-    entries = _load(path)
+    entries = _brought(planning_dir, _load(path))
     return summary(path, entries, _takes_req(planning_dir)) if entries else None
 
 
@@ -682,7 +701,7 @@ def debug_record(args) -> int:
     try:
         entry, command = _entry(args)
         # A capture can take minutes, so check the rules first, against the tree it runs on, and again under the lock.
-        entries = _load(path)
+        entries = _brought(planning, _load(path))
         case = _case(entries)
         _known_requirement(planning, entry, bool(command))
         if not command:
@@ -713,4 +732,4 @@ def debug_record(args) -> int:
     warnings = _warnings(entry, limit, record["entries"])
     return output.print_json({"success": True, "record_path": str(path), "entry": entry, **spent,
                               **({"warnings": warnings} if warnings else {}),
-                              "debug": summary(path, record["entries"], _takes_req(planning))})
+                              "debug": summary(path, _brought(planning, record["entries"]), _takes_req(planning))})

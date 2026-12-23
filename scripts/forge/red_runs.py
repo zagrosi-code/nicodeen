@@ -14,6 +14,7 @@ import subprocess
 from typing import Any
 
 from . import markdown, storage
+from .mutable_inputs import captured_in
 from .verification import NO_VERDICT, _argv, _check_managed_path, receipt_path
 
 WAIVER_KINDS = ("docs", "config", "refactor", "manual")
@@ -85,18 +86,30 @@ def saved_path(saved: Any, field: str) -> str | None:
 def plan_folder(result: dict) -> str | None:
     """The planning folder a result was captured or typed in, the only one a failing run counts in: one copied from a
     teammate's shows nothing about this checkout."""
-    return saved_path(result.get("snapshot"), "planning_dir") or saved_path(result, "planning_dir")
+    folder = captured_in(result)
+    return folder.casefold() if folder else None
 
 
-def _captured_here(planning_dir: Path, result: dict) -> bool:
-    return plan_folder(result) == str(storage.real_path(planning_dir)).casefold()
+def _elsewhere(planning_dir: Path, target_dir: Path, result: dict) -> str | None:
+    """Where else a result comes from, or None for one captured or typed in this plan folder, for this target."""
+    if plan_folder(result) != str(storage.real_path(planning_dir)).casefold():
+        return "it was captured in another plan folder"
+    ran_in = saved_path(result.get("snapshot"), "target_dir")
+    return None if ran_in in (None, str(storage.real_path(target_dir)).casefold()) else f"it ran in {result['snapshot']['target_dir']}"
 
 
-def _problem(planning_dir: Path, result: dict) -> str | None:
-    """Why a receipt is no red run of this plan, or None."""
-    if problem := red_problem(result):
-        return problem
-    return None if _captured_here(planning_dir, result) else "it was captured in another plan folder"
+def captured_here(planning_dir: Path, target_dir: Path, result: dict) -> bool:
+    return _elsewhere(planning_dir, target_dir, result) is None
+
+
+def _finished(result: dict) -> str | None:
+    """Why a run of a section that another checkout recorded shows nothing of it: what it changed was here already."""
+    return "it ran on the finished source: capture one with --before" if result.get("finished") else None
+
+
+def _problem(planning_dir: Path, target_dir: Path, result: dict) -> str | None:
+    """Why a receipt is no red run of this plan and target, or None."""
+    return red_problem(result) or _elsewhere(planning_dir, target_dir, result) or _finished(result)
 
 
 def precedes(red_end: datetime, green_start: datetime, exact: bool) -> bool:
@@ -106,7 +119,7 @@ def precedes(red_end: datetime, green_start: datetime, exact: bool) -> bool:
     return (red_end if exact else red_end.replace(microsecond=0)) <= green_start
 
 
-def _load(planning_dir: Path, path: Path, *, archived: bool = False) -> dict | None:
+def load_receipt(planning_dir: Path, path: Path, *, archived: bool = False) -> dict | None:
     """A receipt object, or None when missing. One that cannot be read raises its error: it may be the red run that
     refuses a green. An archived one is named for the hash of the bytes a rerun found, so one that still hashes to its
     name yet holds no receipt was damaged before that rerun: no red run is lost, and no repair could restore it.
@@ -131,19 +144,34 @@ def _receipts(planning_dir: Path, section: str) -> list[dict]:
     history = current.parent / "history" / section
     paths = storage.entries(history, "*.json") if _check_managed_path(planning_dir, history, directory=True) else []
     found = [data for path in [*paths, current]
-             if (data := _load(planning_dir, path, archived=path != current)) is not None]
+             if (data := load_receipt(planning_dir, path, archived=path != current)) is not None]
     return sorted(found, key=lambda data: _moment(data.get("finished_at") or data.get("completed_at")) or EARLIEST)
 
 
-def current_red(planning_dir: Path, section: str) -> list[str] | None:
+def current_red(planning_dir: Path, section: str, target_dir: Path | None = None) -> list[str] | None:
     """The implement-verify options and `--` argv that rerun the section's current receipt when it is a red run."""
+    from .mutable_inputs import target_directory
+
     try:
-        data = _load(planning_dir, receipt_path(planning_dir, section))
+        data = load_receipt(planning_dir, receipt_path(planning_dir, section))
+        if data is None or _problem(planning_dir, target_directory(planning_dir, target_dir), data) is not None:
+            return None
     except (OSError, ValueError):  # Recording refuses it; guidance falls back to placeholders.
         return None
-    if data is None or _problem(planning_dir, data) is not None:
-        return None
-    return _rerun(data)
+    return rerun(data)
+
+
+def _baseline(planning_dir: Path, target_dir: Path, result: dict) -> bool:
+    """Whether a run of this plan and target passed on other source than a section has now."""
+    return _passes(result) and captured_here(planning_dir, target_dir, result) and _finished(result) is None
+
+
+def before_change(planning_dir: Path, target_dir: Path, section: str, *, failing: bool) -> list[str] | None:
+    """The command of the latest run here on a section's source as it was before its change that is a red run or, without
+    `failing`, passed."""
+    runs = [data["command"] for data in _receipts(planning_dir, section)
+            if (_problem(planning_dir, target_dir, data) is None if failing else _baseline(planning_dir, target_dir, data))]
+    return runs[-1] if runs else None
 
 
 def green_pairing(planning_dir: Path, section: str, target_dir: Path | None = None,
@@ -156,23 +184,23 @@ def green_pairing(planning_dir: Path, section: str, target_dir: Path | None = No
     from .verification import receipt_error
 
     try:
-        green = _load(planning_dir, receipt_path(planning_dir, section))
+        green = load_receipt(planning_dir, receipt_path(planning_dir, section))
         if (green is None or not _passes(green) or (tree := _digest(green)) is None
                 or _moment(green.get("started_at")) is None):
             return None
-        pairing = _pairing(planning_dir, section, green, {})[2]
+        target = target_directory(planning_dir, target_dir)
+        pairing = _pairing(planning_dir, target, section, green, {})[2]
         # Rerunning a green with no red run to pair records nothing, so the costly freshness check waits for a pair.
         if not pairing:
             return None
-        if check_fresh and receipt_error(green, planning_dir, target_directory(planning_dir, target_dir),
-                                         section) is not None:
+        if check_fresh and receipt_error(green, planning_dir, target, section) is not None:
             return "stale"
     except (OSError, ValueError):  # Recording refuses it with its own reason.
         return None
     return "unchanged" if _on_tree(pairing, tree) else "paired"
 
 
-def _rerun(run: dict) -> list[str]:
+def rerun(run: dict) -> list[str]:
     """The implement-verify options and `--` argv that rerun a captured run, keeping its journey."""
     journey = run.get("journey")
     return [*(["--journey", journey] if isinstance(journey, str) and journey else []), "--", *run["command"]]
@@ -186,7 +214,7 @@ def _passes(result: dict) -> bool:
 def _verify_command(planning_dir: Path, target_dir: Path, section: str, run: dict) -> str:
     from .actions import verify_command
 
-    return shlex.join(verify_command(planning_dir, target_dir, section, *_rerun(run)))
+    return shlex.join(verify_command(planning_dir, target_dir, section, *rerun(run)))
 
 
 def _tree(planning_dir: Path, target_dir: Path, section: str, green: dict) -> str:
@@ -201,13 +229,13 @@ def _tree(planning_dir: Path, target_dir: Path, section: str, green: dict) -> st
         raise ValueError(f"Cannot read the source tree the green ran on: {exc}") from exc
 
 
-def _pairing(planning_dir: Path, section: str, green: dict, record: dict) -> tuple[list[dict], ...]:
+def _pairing(planning_dir: Path, target_dir: Path, section: str, green: dict, record: dict) -> tuple[list[dict], ...]:
     """The section's receipts up to its green, as `stored_problem` orders them, their red runs and the reds of the
     green's check (any captured red, for a manual green)."""
     captured = green.get("source") == "captured"
     start = _green_start(green, record)
     receipts = [data for data in _receipts(planning_dir, section) if start is None or _ends_by(data, start, captured)]
-    reds = [data for data in receipts if _problem(planning_dir, data) is None]
+    reds = [data for data in receipts if _problem(planning_dir, target_dir, data) is None]
     return receipts, reds, [red for red in reds if not captured or red["command"] == green["command"]]
 
 
@@ -233,7 +261,7 @@ def _ends_by(data: dict, start: datetime, exact: bool) -> bool:
 def proof(planning_dir: Path, target_dir: Path, section: str, record: dict, waiver: list[str] | None) -> dict:
     """The record field that shows red before green: {"red_run": ...} or {"red_waiver": ...}."""
     green = record["verification_result"]
-    receipts, reds, pairing = _pairing(planning_dir, section, green, record)
+    receipts, reds, pairing = _pairing(planning_dir, target_dir, section, green, record)
     # Only a paired red run that failed on the green's own tree refuses it, so the tree waits for one: a manual green
     # typed at recording has no receipt, so reading its tree hashes the whole target, under the plan's state lock.
     if pairing and (same := _on_tree(pairing, _tree(planning_dir, target_dir, section, green))):
@@ -244,7 +272,7 @@ def proof(planning_dir: Path, target_dir: Path, section: str, record: dict, waiv
             "changed source tree lifts this: make the change, or make the check independent of that outside state, "
             f"then rerun {rerun} and record again."))
     if waiver is not None:
-        field = {"red_waiver": _waiver(planning_dir, record, waiver, receipts)}
+        field = {"red_waiver": _waiver(planning_dir, target_dir, record, waiver, receipts)}
     elif pairing:
         red = pairing[-1]
         field = {"red_run": {"command": red["command"], "exit_code": red["exit_code"],
@@ -258,23 +286,26 @@ def proof(planning_dir: Path, target_dir: Path, section: str, record: dict, waiv
 
 def _missing(planning_dir: Path, target_dir: Path, section: str, record: dict, receipts: list[dict],
              reds: list[dict]) -> str:
+    from .actions import verify_command
+
     if reds:
         latest = _verify_command(planning_dir, target_dir, section, reds[-1])
         return f"The green must rerun a red check after the change: {latest}, then record with that receipt; or pass {WAIVER_HELP}."
-    failed = [problem for data in receipts if data.get("outcome") == "failed" and (problem := _problem(planning_dir, data))]
+    failed = [problem for data in receipts
+              if data.get("outcome") == "failed" and (problem := _problem(planning_dir, target_dir, data))]
     note = f" The latest failing run does not count: {failed[-1]}." if failed else ""
-    check = _verify_command(planning_dir, target_dir, section, {"command": ["<check>"]})
+    check = shlex.join(verify_command(planning_dir, target_dir, section, "--before", "<commit>", "--", "<check>"))
     source = [path for path in record["files_changed"] if path not in record["test_files"]] or ["<source file>"]
     aside = shlex.join(["git", "-C", str(target_dir), "--literal-pathspecs", "checkout", "--no-overlay", "<commit>", "--",
                         *source])
-    return (f"No captured red run precedes this green.{note} Set the change aside but keep its tests, capture the check "
-            f"failing ({check}), restore the change, rerun the same argv, then record. If the change is already "
-            f"committed, as a teammate's merged section is, set its source aside with {aside}, where the commit is the "
-            "one before the change. That overwrites uncommitted edits to those files. Before you commit anything, "
-            f"restore them with HEAD as the commit. Or pass {WAIVER_HELP}.")
+    return (f"No captured red run precedes this green.{note} Capture the check failing without the change: {check}, naming the "
+            "commit before the change, runs it in a copy with the source of that commit. Then rerun the same argv and "
+            "record. Where the check cannot run in a copy, set the change aside here but keep its tests, capture the check "
+            f"failing and restore the change. One already committed goes with {aside}, which overwrites uncommitted edits to "
+            f"those files, and comes back with HEAD as the commit, before you commit anything. Or pass {WAIVER_HELP}.")
 
 
-def _waiver(planning_dir: Path, record: dict, waiver: list[str], receipts: list[dict]) -> dict:
+def _waiver(planning_dir: Path, target_dir: Path, record: dict, waiver: list[str], receipts: list[dict]) -> dict:
     kind, reason = waiver
     field = {"kind": kind, "reason": reason.strip()}
     if problem := _waiver_problem(field, record):
@@ -287,7 +318,7 @@ def _waiver(planning_dir: Path, record: dict, waiver: list[str], receipts: list[
             differential.load_probes(planning_dir)  # Invalid probes are refused with their own reason.
             field["coverage"] = "differential"
         elif green.get("source") == "captured" and any(
-                _passes(data) and _captured_here(planning_dir, data) and data["command"] == green["command"]
+                _baseline(planning_dir, target_dir, data) and data["command"] == green["command"]
                 and _digest(data) != _digest(green) for data in receipts):
             field["coverage"] = "baseline"
         else:
