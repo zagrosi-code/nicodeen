@@ -259,7 +259,7 @@ _KEY_LINE = (rf"(?>{_NEXT_LINE}(?:(?:Proc-Type|DEK-Info|Version|Comment):[^\r\n\
              rf"(?={_BREAK}|\Z))")
 _BODY_LINE = rf"(?>{_NEXT_LINE}[A-Za-z0-9+/=]{{16,}}+[ \t]*+(?={_BREAK}|\Z))"
 # Unexpanded variables, template fields, empty markers and the place where a secret is kept are never secrets.
-_PLACEHOLDER = re.compile(r"\$\{?[A-Za-z_]\w*\}?|\$?\{\{.*\}\}|<[^<>]*>|\.env[\w.]*|op://\S+|(?i:undefined|null|nil|none|1password\S*)")
+_PLACEHOLDER = re.compile(r"\$\{?[A-Za-z_]\w*\}?|%[A-Za-z_]\w*%|\$?\{\{.*\}\}|<[^<>]*>|\.env[\w.]*|op://\S+|(?i:undefined|null|nil|none|1password\S*)")
 _AUTHORIZATION = re.compile(r"(?i)(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))(?:proxy-)?authorization\\?[\"']?[ \t]*"
                             r"(?P<separator>[:=])[ \t]*\\?[\"']?(?:(?P<scheme>[a-z][\w-]*)[ \t]+)?(?P<credential>[^\s\"'\\,;]+)")
 
@@ -280,17 +280,19 @@ TOKEN = re.compile(r"(?<![\w.-])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}
                    r"|(?:SG\.[\w-]{16,}|hv[bs]|ya29|\w{14}\.atlasv1|[MNO][\w-]{23,28}\.[\w-]{6})\.[\w-]{20,}|eyJ[\w-]{5,}\.eyJ[\w-]{5,}\.[\w-]*"
                    r"|hooks\.slack\.com/\w+/[\w/]{20,}|discord(?:app)?\.com/api/webhooks/\d+/[\w-]{20,}|(?:bot)?\d{8,10}:AA[\w-]{30,}"
                    r"|LS0tLS1CRUdJTi[A-Za-z0-9+/=]*)", re.ASCII)
-# What a command takes as a password: behind a short option only of these programs, as `-p` is a port or a path to others.
-_GAP = r"[ \t][^\r\n;|&]{0,200}?(?<=[ \t])"
+# What a command takes as a password: behind a short option only of these programs, as `-p` is a port, a path or a package to others.
+# Up to that option, a quoted argument and a line that ends in a backslash belong to the command.
+_GAP = r"(?:\.exe)?\\?[\"']?[ \t](?>\"[^\"\r\n]{0,400}\"|'[^'\r\n]{0,400}'|\\\r?\n|[^\r\n;|&]){0,400}?(?<=\s)"
 _OPTION = re.compile(
     rf"((?:\b(?:mysql|mariadb)[\w-]*{_GAP}-p|\b(?:redis|valkey)-cli{_GAP}-(?:a|-pass)[ \t]+"
-    rf"|\b(?:sshpass|mongo(?:sh|dump|restore|export|import)|login|sqlcmd){_GAP}-[pP][ \t]*"
+    rf"|\b(?:sshpass|mongo(?:sh|dump|restore|export|import)?|sqlcmd|(?:docker|podman|registry|az) login){_GAP}-[pP][ \t]*"
     r"|(?<![\w-])--(?:[\w-]+-secret|(?:[\w-]+-)?(?:password|passphrase|token|api-?key|(?:access|account|secret)-key))[ \t]+)\\?[\"']?)"
     r"(?![\d.]+:|-)(?P<value>[^\s\"'`\\$<{][^\s\"'`\\]{6,}[^\s\"'`\\;|&,)])")
 
 
 def _option(match: re.Match) -> str:
-    return match[0] if _WORDS.fullmatch(match["value"]) else match[1] + REDACTED
+    value = match["value"]
+    return match[0] if _WORDS.fullmatch(value) or _PLACEHOLDER.fullmatch(value) or _place(value) else match[1] + REDACTED
 
 
 _SECRETS = [
@@ -304,7 +306,7 @@ _SECRETS = [
     (re.compile(r"(?i)(\bbearer[ \t]+)[A-Za-z0-9._~+/-]{16,}=*"), rf"\1{REDACTED}"),
     (re.compile(r"(?<=://)([^/\s:@\"']*):[^/\s\"']+@"), rf"\1:{REDACTED}@"),
     (re.compile(r"(?<=://)[A-Za-z0-9_-]{20,}(?=@)"), REDACTED),
-    (re.compile(r"(\bcurl\b[^\r\n;|&]*?[ \t](?:-u[ \t]*|--user[ \t=]+)[\"']?[^\s\"':$]+:)[^\s\"'$<{]{4,}"), rf"\1{REDACTED}"),
+    (re.compile(rf"(\bcurl{_GAP}(?:-u[ \t]*|--user[ \t=]+)\\?[\"']?[^\s\"'\\:$]+:)[^\s\"'`$<{{\\](?:[^\s\"'`\\]|\\(?![\"'])){{3,}}"), rf"\1{REDACTED}"),
     (_OPTION, _option),
     (TOKEN, REDACTED),
 ]
@@ -372,6 +374,10 @@ def _secret_name(name: str) -> bool:
             or any(word.endswith("TOKEN") or any(stem in word for stem in _SECRET_STEMS) for word in words))
 
 
+def _place(value: str) -> bool:
+    return bool(_PATH.fullmatch(value) and "." in value.rpartition("/")[2] or _LOCATION.fullmatch(value))
+
+
 def _value_span(text: str, match: re.Match, own_line: bool, says: bool) -> tuple[int, int, bool]:
     """Return where a pair's value starts and ends, and whether it was unquoted."""
     start, name = match.end(), match.start("name")
@@ -411,7 +417,7 @@ def _redact_assignments(text: str, note: bool) -> str:
                  bare and match["colon"] and not own_line and value.isalpha() and value.islower())
         if (prose or len(value) < 8 or text.startswith(REDACTED, start)
                 or (hole := _PLACEHOLDER.match(text, start)) and hole.end() >= end
-                or (_PATH.fullmatch(value) and "." in value.rpartition("/")[2]) or _LOCATION.fullmatch(value)
+                or _place(value)
                 or bare and ((code := _CODE.match(text, start)) and (code.end() >= end or text[code.end()].isspace())
                              or _ATTRIBUTES.fullmatch(value))):
             continue
