@@ -23,7 +23,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import cached_property
-from itertools import product
+from itertools import pairwise, product
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -1607,6 +1607,8 @@ _TAR_VALUES = frozenset({"--file", "--directory", "--exclude", "--exclude-from",
                          "--blocking-factor", "--format", "--label", "--tape-length", "--volno-file", "--strip-components"})
 _GIT_READERS = frozenset({"show", "diff", "log", "blame", "annotate", "cat-file", "grep", "archive", "difftool"})
 _FIND_NAMES = frozenset({"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename"})
+_UNDO_VALUES = frozenset({"--path", "--target-dir"})
+_UNDO_NAMES = (*_UNDO_VALUES, "--passed", "--diff", "--help")
 
 
 def _home_secret(context: _Context, path: str) -> bool:
@@ -1845,6 +1847,20 @@ def _reader_values(context: _Context, shell: Shell) -> Iterator[list[Value] | No
         for index in range(1, len(shell.argv)):
             if (text := shell.text(index)) and text.startswith("if="):
                 yield [Value(text[3:])]
+    else:
+        yield from _undo_patch(context, shell)
+
+
+def _undo_patch(context: _Context, shell: Shell) -> Iterator[list[Value] | None]:
+    """The files named to the helper's `undo show --diff`, which prints their lines even where Git ignores them."""
+    start = next((index for index, words in enumerate(pairwise(_words(shell)), 2) if words == ("undo", "show")), None)
+    if start is None:
+        return
+    line = [values for index, values in enumerate(shell.argv) if shell.text(index) not in _CLI_FLAGS]
+    pairs = list(option_pairs(line, long=_UNDO_VALUES, names=_UNDO_NAMES, start=start))
+    if any(option == "--diff" for option, _ in pairs):
+        folder = next((_single(values) for option, values in reversed(pairs) if option == "--target-dir"), None)
+        yield from (_within(context, values, folder) for option, values in pairs if option == "--path")
 
 
 # Network clients: what curl, wget and PowerShell's web cmdlets read from the disk and send on. Where the guard can't
