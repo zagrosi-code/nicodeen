@@ -121,7 +121,7 @@ TEST_MANIFEST = {
     "test_journey_review.py": "d7f156fb9f62801aa341b18471ddbefca09f7d4706004bdc89096313988a3420",
     "test_leftovers.py": "60b5e95f70f5b803e3102e1dd5b111d4648e65c2d0c29cbffe417fb748f49803",
     "test_lessons.py": "a2c1fa7984bdbfbbab9b27268939aaf5ab2a30887dc828f09b2087d122648458",
-    "test_lessons_store.py": "47eb5c92f6ab984c3b03d74c1e3a34cb95a366b578442933743a54a874efedc7",
+    "test_lessons_store.py": "0a81c03db18ae1a04c1417f486f1abc0c107662589485e17566ac1cba0aa42a2",
     "test_lock_files.py": "5693f84d11f31f7c9793c9691d1b9f87983fc61782a52d72e42f6c78064b9d65",
     "test_lost_files.py": "a1e7f5f36b75e5c3f51b4fb0d8e63217ccc7a1d2e165d99801ef32a996268bca",
     "test_mutable_state.py": "98bc5468fce09a9a5255e80da0fd8144a358d2ad04e6d4a112b017b07abba9c5",
