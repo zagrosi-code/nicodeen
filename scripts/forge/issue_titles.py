@@ -1,0 +1,38 @@
+"""The same past changes in the words of the issues they closed, as GitHub knows them: how people ask who do not know the code."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from . import pull_requests as _pull_requests
+from . import replay as _replay
+from .replay import Replay, Score
+from .request_words import asked
+
+AT_ONCE = 50  # Commits in one question; GitHub refuses one that asks for too much.
+CLOSED = "object(oid: \"%s\") { ... on Commit { associatedPullRequests(first: 1) { nodes { closingIssuesReferences(first: 1) { nodes { title } } } } } }"
+
+
+def _titles(root: Path, done: Replay) -> dict[str, str]:
+    """The title of the issue that each change closed, by the start of the commit's name."""
+    whole = {commit.sha[:12]: commit.sha for commit in done.history.commits}
+    place, found = _pull_requests.repositories(root, None)[0], {}
+    for at in range(0, len(done.changes), AT_ONCE):
+        fields = " ".join(f"c{change.sha}: {CLOSED % whole[change.sha]}" for change in done.changes[at:at + AT_ONCE])
+        answer = _pull_requests._query(place, f"query($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{ {fields} }} }}")
+        for field, commit in answer.items():
+            for pull in ((commit or {}).get("associatedPullRequests") or {}).get("nodes") or []:
+                found |= {field[1:]: issue["title"] for issue in pull["closingIssuesReferences"]["nodes"]}
+    return found
+
+
+def measure(root: Path, done: Replay) -> dict[str, Any]:
+    """How the changes whose issue is known come out in the words of its title, next to those of their commits."""
+    said = {sha: title for sha, title in _titles(root, done).items() if len(asked(title)) > 1}
+    again = _replay.judged(root, done.sources, done.history, pinned=said, said=said)
+    known = {change.sha for change in again.changes}
+    before, score = Score.sum([found for change, found in zip(done.changes, done.found) if change.sha in known]), again.score
+    answer = (f"{score.of} of these changes closed an issue. In the words of its title a search finds {score.within} of them in time, in the words of the commit {before.within}."
+              if score.of else "GitHub knows of no issue that these changes closed.")
+    return {"changes": score.of, **score.as_dict(), "by_commit": before.as_dict(), "answer": answer}
