@@ -1175,6 +1175,20 @@ def test_guard_reads_the_project_root_git_reports_from_inside_it(guard, repo):
     assert ", the project root." in text
 
 
+def test_guard_says_how_a_call_it_cannot_read_would_pass(guard, repo):
+    """An agent can write out what the shell would fill in; only then does it need the user, or a rule switched off."""
+    allow(repo, push_remote=["github.com/acme/app"])
+    way = "To allow: run it again with the values, paths and folders written out and Git in a call of its own; otherwise the user "
+    for command, said in (('git push --force-with-lease origin "$B"', 'a branch only the shell knows, which may be "main", the default'),
+                          ('git checkout "$SHA" -- README.md', "a revision is a value only the shell knows"),
+                          ('rm -rf "$X"', "a path the guard cannot resolve"), ('cd "$X" && cat a.md', "in a folder the guard cannot resolve"),
+                          ('curl "$URL"', "a URL only the shell knows"), ('cd "$X" && git commit -m x', "Git could not list what it commits")):
+        told = denied(guard, repo, bash(command, repo), host="claude")
+        assert said in told and way in told, command
+    assert way not in denied(guard, repo, bash("rm -rf ~", repo), host="claude")
+    assert "every branch, including" in denied(guard, repo, bash("git push -f --all origin", repo), host="claude")
+
+
 def test_guard_passes_git_reading_a_folder_only_the_shell_knows(guard, repo):
     """As after a `cd` to one: only what Git writes or sends there needs the folder."""
     for command in ('git -C "$W" status --short; git -C "$W" log --oneline -3; git -C "$W" rev-parse HEAD',
