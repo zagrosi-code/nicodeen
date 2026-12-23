@@ -1,12 +1,16 @@
 """A branch split into steps: what the check proves, what it asks a person to look at, and that the project stays as it was."""
 
 import json
+import os
+from pathlib import Path
 import sys
+import venv
 
 import pytest
 
 from forge_test_helpers import run_raw
-from test_undo import git, write
+from test_mutation_gate import symlinks_work
+from test_undo import disk, git, write
 
 CONFTEST = "import pathlib, sys\nsys.path.insert(0, str(pathlib.Path(__file__).parents[1] / 'src'))\n"
 CHECK = ("--", sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider")
@@ -42,6 +46,15 @@ def split(root, whole, *steps, args=(), check=(), code=0):
     run = run_raw("pr", "split", "--target-dir", str(root), "--whole", whole, *named, *args, *check)
     assert run.returncode == code, run.stdout + run.stderr
     return json.loads(run.stdout) if "--pretty" not in args else run.stdout
+
+
+def python(code):
+    """A check of a few lines: it counts as one test."""
+    return ("--", sys.executable, "-c", f"import os, pathlib, shutil, sys\n{code}\nprint('Ran 1 test in 0.0s\\n\\nOK')")
+
+
+def passes(report):
+    return [row["check"]["passed"] for row in report["steps"]]
 
 
 def looks(report):
@@ -225,6 +238,22 @@ def test_a_test_that_comes_after_its_code(repo, code, test, found):
     assert looks(split(repo, "whole", "first", "second")) == [[], []]
 
 
+@pytest.mark.parametrize("base,first,gone,second", [
+    ({}, {"src/tax.py": lines(3), "tests/test_tax.py": lines(3)}, (), {"tests/test_tax.py": lines(4)}),  # The test came with its code.
+    ({"lib/tax.py": lines(9)}, {"src/tax.py": lines(9)}, ("lib/tax.py",), {"tests/test_tax.py": lines(3)}),  # Step one only moves the code.
+    ({"old/tax.py": lines(9)}, {}, ("old/tax.py",), {"new/tests/test_tax.py": lines(3)}),  # It goes.
+    ({"tax/models.py": lines(9)}, {"cart/models.py": lines(3)}, (), {"tax/tests/test_models.py": lines(3)}),  # Two parts, each with its models.
+    ({}, {"src/tax.ts": lines(3)}, (), {"tests/fixtures/tax.json": "{}\n"}),
+    ({}, {"src/tax.py": lines(3)}, (), {"src/tax.py": lines(4), "tests/test_tax.py": lines(3)})])  # The code goes on with its test.
+def test_a_test_that_came_when_it_should(repo, base, first, gone, second):
+    step(repo, "old", "main", base)
+    git(repo, "branch", "-f", "main", "old")
+    step(repo, "one", "main", first, *gone)
+    step(repo, "two", "one", second)
+    git(repo, "branch", "whole", "two")
+    assert looks(split(repo, "whole", "one", "two")) == [[], []]
+
+
 def test_packages_that_a_later_step_brings_are_named(repo):
     manifest = {"package.json": '{"dependencies": {"left-pad": "1.0.0"}}\n'}
     step(repo, "whole", "main", MONEY | manifest)
@@ -232,6 +261,203 @@ def test_packages_that_a_later_step_brings_are_named(repo):
     step(repo, "two", "one", manifest)
     report = split(repo, "whole", "one", "two", check=CHECK)
     assert looks(report) == [["packages"], []] and "A later step changes package.json" in report["steps"][0]["look_at"][0]["text"]
+
+
+EMPTY = """for entry in pathlib.Path("node_modules").iterdir():
+    shutil.rmtree(entry) if entry.is_dir() and not entry.is_symlink() else entry.unlink()"""
+
+
+def test_a_check_that_installs_leaves_the_projects_packages_alone(repo):
+    step(repo, "whole", "main", {".gitignore": "node_modules\n", "package.json": "{}\n"} | MONEY)
+    git(repo, "branch", "one")
+    write(repo, {"node_modules/pad/index.js": "pad\n", "node_modules/@shop/tax/index.js": "tax\n", "node_modules/.bin/pad": "run\n",
+                 "node_modules/.package-lock.json": "{}\n"})
+    before = disk(repo)
+    used = [f"assert pathlib.Path('node_modules/{name}').read_text() == '{said}\\n'" for name, said in (("pad/index.js", "pad"), ("@shop/tax/index.js", "tax"))]
+    report = split(repo, "whole", "one", check=python("\n".join([*used, EMPTY, "assert not os.listdir('node_modules')"])))
+    assert passes(report) == [True] and disk(repo) == before
+
+
+@pytest.mark.parametrize("absolute", [False, True])
+def test_a_package_of_the_workspace_is_the_steps_own(repo, tmp_path, absolute):
+    if not symlinks_work(tmp_path):
+        pytest.skip("Links are unavailable")
+    money = "packages/money/index.js"
+    step(repo, "whole", "main", {money: "euros\n", "package.json": "{}\n", ".gitignore": "node_modules\n"})
+    step(repo, "one", "main", {money: "dollars\n", "package.json": "{}\n", ".gitignore": "node_modules\n"})
+    step(repo, "two", "one", {money: "euros\n"})
+    (repo / "node_modules").mkdir()
+    (repo / "node_modules/money").symlink_to(repo / "packages/money" if absolute else Path("..", "packages", "money"), target_is_directory=True)
+    report = split(repo, "whole", "one", "two", check=python("assert pathlib.Path('node_modules/money/index.js').read_text() == 'euros\\n'"), code=1)
+    assert passes(report) == [False, True]
+
+
+@pytest.mark.parametrize("where", ["argument", "text", "variable"])
+def test_a_path_into_the_project_leads_into_the_step(repo, monkeypatch, where):
+    step(repo, "whole", "main", {"tools/later.py": "print('Ran 1 test in 0.0s\\n\\nOK')\n"} | MONEY)
+    step(repo, "one", "main", MONEY)
+    step(repo, "two", "one", {"tools/later.py": "print('Ran 1 test in 0.0s\\n\\nOK')\n"})
+    if where == "variable":
+        monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(repo.parent), str(repo / "tools")]))
+    check = {"argument": ("--", sys.executable, str(repo / "tools/later.py")), "variable": python("import later"),
+             "text": python(f"exec(open({str(repo / 'tools/later.py')!r}).read())")}[where]
+    assert passes(split(repo, "whole", "one", "two", check=check, code=1)) == [False, True]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a script with an interpreter line")
+def test_a_script_that_a_later_step_brings_does_not_run_from_the_project(repo):
+    script = {"tools/check": f"#!{sys.executable}\nprint('Ran 1 test in 0.0s\\n\\nOK')\n"}
+    step(repo, "whole", "main", MONEY)
+    step(repo, "one", "main", MONEY)
+    for name in ("whole", "two"):
+        git(repo, "switch", "-qc", f"{name}-script", {"whole": "whole", "two": "one"}[name])
+        write(repo, script)
+        (repo / "tools/check").chmod(0o755)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "script")
+    report = split(repo, "whole-script", "one", "two-script", check=("--", "tools/check"), code=1)
+    assert passes(report) == [False, True] and report["steps"][0]["check"]["exit_code"] == 127
+
+
+@pytest.fixture
+def environment(repo):
+    """An environment in the project, whose editable install leads to a package of it."""
+    venv.create(repo / ".venv", symlinks=os.name != "nt")
+    packages = [*repo.glob(".venv/lib/python*/site-packages"), repo / ".venv/Lib/site-packages"][0]
+    write(packages, {"_shop.pth": f"{repo / 'packages/shop/src'}\n"})
+    write(repo, {".gitignore": ".venv\n", "packages/shop/src/shop/__init__.py": "", "packages/shop/src/shop/cart.py": "price = 1\n"})
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "shop")
+    return str(Path(".venv", "Scripts", "python.exe") if os.name == "nt" else Path(".venv/bin/python")), packages / "_shop.pth"
+
+
+FINDER = """import sys
+from importlib.util import spec_from_file_location
+MAPPING = {{"shop": {0!r}}}
+
+
+class Finder:
+    @classmethod
+    def find_spec(cls, name, path=None, target=None):
+        return spec_from_file_location(name, MAPPING[name] + "/__init__.py") if name in MAPPING else None
+
+
+def install():
+    sys.meta_path.append(Finder)
+"""
+USES = "import shop.cart; print(f'Ran {shop.cart.price} tests in 0.0s\\n\\nOK')"
+
+
+@pytest.mark.parametrize("finder", [False, True])
+def test_an_editable_install_leads_to_the_step(repo, environment, finder):
+    cart = "packages/shop/src/shop/cart.py"
+    if finder:  # What setuptools writes for a project whose packages don't fill a folder of their own.
+        name = "__editable___shop_1_0_finder"
+        write(environment[1].parent, {"_shop.pth": f"import {name}; {name}.install()\n", f"{name}.py": FINDER.format(str(repo / "packages/shop/src/shop"))})
+    step(repo, "whole", "main", {cart: "price = 3\n"} | MONEY)
+    step(repo, "one", "main", {cart: "price = 2\n"} | MONEY)
+    step(repo, "two", "one", {cart: "price = 3\n"})
+    report = split(repo, "whole", "one", "two", check=("--", environment[0], "-c", USES))
+    assert [row["check"]["tests"]["passed"] for row in report["steps"]] == [2, 3] and looks(report) == [[], []]
+
+
+@pytest.mark.parametrize("name,said", [("tax/__init__.py", "tax"), ("tax.py", "tax"), ("acme/tax.py", "acme.tax")])
+def test_a_module_that_only_the_project_has_proves_nothing(repo, environment, name, said):
+    source = "packages/shop/src/"
+    step(repo, "old", "main", {source + "acme/rates.py": "rate = 1\n"})
+    git(repo, "branch", "-f", "main", "old")
+    step(repo, "whole", "main", {source + "shop/cart.py": f"import json, {said}\nprice = {said}.price\n", source + name: "price = 2\n"})
+    step(repo, "one", "main", {source + "shop/cart.py": f"import json, {said}\nprice = {said}.price\n"})
+    step(repo, "two", "one", {source + name: "price = 2\n"})
+    report = split(repo, "whole", "one", "two", check=("--", environment[0], "-c", USES), code=1)
+    assert passes(report) == [True, True] and looks(report) == [["borrowed"], []] and "an environment of its own" in report["next_action"]
+    assert report["steps"][0]["look_at"][0]["text"].startswith(f"It imports {said}, which it lacks. The check may have used {source}{name} of the project")
+    assert report["findings"] == [{"kind": "step-unproved", "step": 1, "text": "Step 1, one, may pass only with a later one's code."}]
+
+
+def test_a_check_that_installs_itself_into_the_project_is_named(repo, environment):
+    python_path, link = environment
+    step(repo, "whole", "main", MONEY)
+    git(repo, "branch", "one")
+    install = f"import os, pathlib; pathlib.Path({str(link)!r}).write_text(os.getcwd()); print('Ran 1 test in 0.0s\\n\\nOK')"
+    report = split(repo, "whole", "one", check=("--", python_path, "-c", install), code=1)
+    assert report["findings"][0]["kind"] == "installed" and "Install the project there again" in report["next_action"]
+
+
+def test_what_the_check_starts_with(repo, tmp_path, monkeypatch):
+    step(repo, "whole", "main", MONEY | {"notes.txt": "one\ntwo\n"})
+    git(repo, "branch", "one")
+    write(tmp_path, {"config": f"[core]\n\tautocrlf = true\n\thooksPath = {(tmp_path / 'hooks').as_posix()}\n[commit]\n\tgpgSign = true\n[merge]\n\tff = only\n"})
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "config"))
+    monkeypatch.setenv("SHOP_API_TOKEN", "made up")
+    monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "active"))
+    held = "assert not {'SHOP_API_TOKEN', 'VIRTUAL_ENV'} & set(os.environ) and pathlib.Path('notes.txt').read_bytes() == b'one\\ntwo\\n'"
+    assert passes(split(repo, "whole", "one", check=python(held))) == [True]
+    failed = split(repo, "whole", "one", check=python("sys.exit(os.environ.get('SHOP_API_TOKEN', 'no token'))"), code=1)
+    assert "SHOP_API_TOKEN" in failed["steps"][0]["check"]["dropped_env"] and failed["steps"][0]["check"]["output"] == "no token"
+
+
+def test_the_count_covers_the_whole_output_or_is_left_out(repo):
+    step(repo, "whole", "main", MONEY)
+    git(repo, "branch", "one")
+    said = "print('Ran 40 tests in 0.1s\\n\\nOK\\n' + 'a line of a package\\n' * {}); print('Ran 2 tests in 0.1s\\n\\nOK')"
+    for lines_between, tests in ((400, 43), (40_000, None)):
+        ran = split(repo, "whole", "one", check=python(said.format(lines_between)))["steps"][0]["check"]
+        assert ran["passed"] and (ran["tests"] or {}).get("passed") == tests
+
+
+def test_a_secret_that_a_failing_check_prints_is_taken_out(repo):
+    step(repo, "whole", "main", MONEY)
+    git(repo, "branch", "one")
+    key = "sk_" + "live_" + "a1B2" * 6
+    said = split(repo, "whole", "one", check=python(f"sys.exit('no payment with ' + 'sk_' + 'live_' + {key[8:]!r})"), code=1)["steps"][0]["check"]["output"]
+    assert said == "no payment with [REDACTED]"
+
+
+def test_the_next_step_fits_the_step_that_fails(repo):
+    tools = {"check.py": "import pathlib\nassert pathlib.Path('src/money.py').exists() or not pathlib.Path('tests/test_money.py').exists()\n"}
+    step(repo, "whole", "main", tools | MONEY)
+    step(repo, "one", "main", tools)
+    step(repo, "two", "one", {"tests/test_money.py": MONEY["tests/test_money.py"]})
+    step(repo, "three", "two", {"src/money.py": MONEY["src/money.py"]})
+    report = split(repo, "whole", "one", "two", "three", check=("--", sys.executable, "check.py"), code=1)  # Step one brings the check.
+    assert passes(report) == [True, False, True] and report["next_action"].startswith("Give step 2 what it needs from a later one")
+    slow = split(repo, "whole", "three", args=["--timeout", "0.2"], check=python("import time; time.sleep(9)"), code=1)
+    assert slow["next_action"].startswith("Step 1 needs more than 0.2 seconds: give it more with --timeout")
+
+
+def test_a_loss_that_numbers_do_not_show(repo):
+    write(repo, {"logo.png": b"\0one", "run.py": "print()\n", ".gitmodules": '[submodule "lib"]\n\tpath = lib\n\turl = ./lib\n\tignore = all\n'})
+    (repo / "lib").mkdir()
+
+    def hold(name, start, logo, mode, commit):
+        git(repo, "switch", "-qc", name, start)
+        write(repo, {"logo.png": logo})
+        git(repo, "add", "logo.png", "run.py", ".gitmodules")
+        git(repo, "update-index", f"--chmod={mode}", "run.py")
+        git(repo, "update-index", "--add", "--cacheinfo", f"160000,{commit * 40},lib")
+        git(repo, "commit", "-qm", name)
+        git(repo, "reset", "-q", "--hard")
+
+    hold("old", "main", b"\0one", "-x", "1")
+    git(repo, "branch", "-f", "main", "old")
+    hold("whole", "main", b"\0two", "+x", "2")
+    step(repo, "one", "main", {"README.md": "Shop\n"})
+    report = split(repo, "whole", "one", code=1)
+    assert {item["path"]: (item["missing"], item["extra"]) for item in report["differs"]} == {"lib": (1, 1), "logo.png": (0, 0), "run.py": (0, 0)}
+    assert "  run.py: its bytes or its mode differ" in split(repo, "whole", "one", args=["--pretty"], code=1)
+
+
+def test_a_tag_with_the_name_of_a_branch(repo):
+    git(repo, "tag", "whole")
+    git(repo, "tag", "one")
+    step(repo, "whole", "main", MONEY)
+    step(repo, "one", "main", MONEY)
+    write(repo, {"näme with space.txt": "mine\n"})
+    report = split(repo, "whole", "one")
+    assert report["same"] and "uncommitted" not in report  # What lies around belongs to the branch that is checked out.
+    git(repo, "switch", "-q", "whole")
+    assert split(repo, "whole", "one")["uncommitted"] == ["näme with space.txt"]
 
 
 @pytest.mark.parametrize("args,said", [

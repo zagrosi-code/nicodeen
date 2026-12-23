@@ -13,9 +13,12 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shlex
+import shutil
 from typing import Any
 
+from . import child_process as _child_process
 from . import integrity as _integrity
+from . import leftovers as _leftovers
 from . import markdown as _markdown
 from . import mutation as _mutation
 from . import mutation_stryker as _mutation_stryker
@@ -26,6 +29,7 @@ from . import pull_requests as _pull_requests
 from . import rehearsal as _rehearsal
 from . import run_counts as _run_counts
 from . import sealed as _sealed
+from . import verification as _verification
 
 SHOWN = 20
 REWRITTEN = 5  # Lines of one step that a later one may change before a reviewer has read them for nothing.
@@ -33,6 +37,12 @@ MOVED = 10  # Lines that may change in a file while it moves.
 TAIL = 1500  # Characters of a failing check's output.
 TEST_WORDS = re.compile(r"(?i:(?:^|[._-])(?:tests?|spec|e2e)(?=$|[._-]))|(?<=[a-z0-9])(?:Tests?|Spec)$")
 COMMON = {"", "app", "index", "init", "layout", "lib", "main", "mod", "page", "route"}  # Names that many folders hold.
+PLACES = frozenset("__tests__ app e2e java kotlin lib main spec specs src test tests".split())  # Folders that don't say what of.
+# Where a Python imports from. An editable install adds a folder to its path or, with setuptools, a finder that knows each package.
+IMPORTS = """import os, sys
+for finder in sys.meta_path:
+    sys.path += map(os.path.dirname, getattr(sys.modules.get(getattr(finder, "__module__", "")), "MAPPING", {}).values())
+print(*sys.path, sep="\\n")"""
 PACKAGES = re.compile(_pull_requests.RISKS["dependencies"] + r"|(?:^|/)(?:package-lock\.json|[\w-]+\.lock|[\w-]+-lock\.yaml|go\.sum)$")
 
 
@@ -65,7 +75,7 @@ def _read(checkout: Path, setup: dict[str, str], *args: str) -> str:
 
 def _numbers(checkout: Path, setup: dict[str, str], before: str, after: str) -> list[dict[str, Any]]:
     """Each file that differs, with its lines added and removed and its earlier name."""
-    fields = iter(_read(checkout, setup, "diff", "--numstat", "--find-renames", "-z", before, after, "--").split("\0"))
+    fields = iter(_read(checkout, setup, "diff", "--numstat", "--ignore-submodules=none", "--find-renames", "-z", before, after, "--").split("\0"))
     rows = []
     for field in fields:
         if not field:
@@ -82,6 +92,12 @@ def _subject(path: str) -> tuple[str, str]:
     """What a test file's name shares with that of the code it tests, and the folder where many folders use the name."""
     name = re.sub(r"[^a-z0-9]", "", TEST_WORDS.sub("", PurePosixPath(path).name.split(".", 1)[0]).lower())
     return name, PurePosixPath(path).parent.as_posix() if name in COMMON else ""
+
+
+def _belongs(test: str, code: str) -> bool:
+    """Whether a test can be that of a file with its name: each part of a project may have a models.py."""
+    one, other = ({*PurePosixPath(path).parent.parts} - PLACES for path in (test, code))
+    return one <= other or other <= one
 
 
 def _rewritten(checkout: Path, setup: dict[str, str], chain: list[str]) -> list[tuple[int, dict[str, Any]]]:
@@ -119,17 +135,55 @@ def _leads(changes: list[list[dict[str, Any]]]) -> list[tuple[int, dict[str, Any
             if row["old"] and count > MOVED and _pr_ready.kind(row["path"]) in ("code", "tests"):
                 found.append((index, {"kind": "moved-and-changed", "path": row["path"], "lines": count,
                                       "text": f"{row['old']} becomes {row['path']} and changes {count} lines: move it in a step of its own."}))
-            if _pr_ready.kind(row["path"]) == "code":
+            if _pr_ready.kind(row["path"]) == "code" and row["added"]:
                 code.setdefault(_subject(row["path"]), {})[index] = row["path"]
         for row in rows:
-            homes = code.get(_subject(row["path"]), {}) if _markdown.is_test_path(row["path"]) and row["added"] else {}
-            if homes and index not in homes:  # A test that comes before its code holds down what was there: that is no lead.
-                found.append((max(homes), {"kind": "test-apart", "path": row["path"],
-                                           "text": f"The test of {homes[max(homes)]}, {row['path']}, comes only in step {index}: put them together."}))
+            path, homes = row["path"], {}
+            if _markdown.is_test_path(path) and row["added"] and PurePosixPath(path).suffix.lower() in _leftovers.HASH | _leftovers.SLASH:
+                homes = {step: name for step, name in code.get(_subject(path), {}).items() if _belongs(path, name)}
+            if index in homes:
+                continue
+            homes = {step: name for step, name in homes.items() if all(path != other["path"] for other in changes[step - 1])}
+            if homes:  # A test that comes before its code holds down what was there: that is no lead.
+                found.append((max(homes), {"kind": "test-apart", "path": path,
+                                           "text": f"The test of {homes[max(homes)]}, {path}, comes only in step {index}: put them together."}))
     return found
 
 
-def _check(target: Path, checkout: Path, setup: dict[str, str], commit: str, name: str, argv: list[str], timeout: float) -> dict[str, Any]:
+def _editable(target: Path, argv: list[str]) -> set[str]:
+    """Folders of the project that the Python of the check imports from: an editable install leads there, not to a step."""
+    program = os.path.join(target, argv[0]) if os.path.dirname(argv[0]) else shutil.which(argv[0]) or ""
+    places = {"", os.path.dirname(program), *(str(target / folder) for folder in (".venv/bin", ".venv/Scripts", "venv/bin", "venv/Scripts"))}
+    folders = set()
+    for python in {shutil.which(os.path.join(place, name)) for place in places for name in ("python", "python3")} - {None}:
+        said = _child_process.execute([python, "-c", IMPORTS], target, env={"PYTHONPATH": "", "PYTHONIOENCODING": "utf-8"})["stdout"]
+        folders |= {Path(os.path.realpath(line)) for line in said.splitlines() if os.path.isabs(line)}
+    inside = {folder.relative_to(target).as_posix() for folder in folders if folder.is_relative_to(target) and folder.is_dir()}
+    return {folder for folder in inside if not _sealed._cache(folder)}
+
+
+def _borrowed(target: Path, copy: Path, folders: set[str]) -> tuple[str, str] | None:
+    """A module that a step imports and lacks, and the project's file that an editable install offers instead."""
+    imported = set()
+    for line in (_provenance.git(copy, "grep", "-hE", "^[[:space:]]*(from|import)[[:space:]]", "--", "*.py", check=False) or "").splitlines():
+        verb, first, *more = re.findall(r"[\w.]+", line) + [""]
+        for name in (first, *(f"{first}.{word}" if verb == "from" else word for word in more)):
+            imported |= {name[:end.start()] for end in re.finditer(r"\.|$", name)}
+    for folder in sorted(folders):
+        for name in _mutation._names(target, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", folder):
+            if not name.endswith(".py") or (copy / name).exists():
+                continue
+            above = [part for part in (*reversed(PurePosixPath(name).parents), PurePosixPath(name)) if PurePosixPath(folder) in part.parents]
+            held = [part for part in above if (copy / part).exists()]
+            lacks = above[len(held)].relative_to(folder)
+            module = ".".join((lacks.parent if lacks.name == "__init__.py" else lacks.with_suffix("")).parts)
+            if module in imported and not any((copy / part / "__init__.py").exists() for part in held):  # Else its own package comes first.
+                return module, name
+    return None
+
+
+def _check(target: Path, checkout: Path, setup: dict[str, str], commit: str, name: str, argv: list[str], timeout: float,
+           folders: set[str]) -> dict[str, Any]:
     """Run the check on one commit, in a checkout of its own with the packages that are installed in the project."""
     copy = checkout.parent / name / "target"
     copy.parent.mkdir()
@@ -138,16 +192,23 @@ def _check(target: Path, checkout: Path, setup: dict[str, str], commit: str, nam
     _rehearsal._git(copy, setup, "checkout", "--detach", commit)
     packages = [{"package": str(path.parent.relative_to(copy))} for path in sorted(copy.rglob("package.json"))]
     _mutation_stryker.link_packages(target, copy, packages)
-    env, dropped, _ = _mutation._environment(copy, [])
-    ran = _mutation._run(_mutation._program(argv, copy, target), copy, env, timeout)
-    tests = _run_counts.read(ran["stdout"], ran["stderr"])
+    env, dropped, _ = _mutation._environment(copy, [], target)
+    env = {name: value for name, value in env.items() if name not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")}  # uv would install there.
+    env["PYTHONPATH"] = os.pathsep.join([env["PYTHONPATH"], *(str(copy / folder) for folder in sorted(folders))])
+    inside = re.compile(r"(?<![\w.-])" + re.escape(str(target)).replace(r"\\", r"[\\/]+") + r"(?![\w.-])[^\s\"'`;|&()<>:,=]*")
+    argv = [inside.sub(lambda path: _mutation._in_copy(path[0], copy, target).replace(os.sep, "/"), word) for word in argv]  # Also in code.
+    ran = _child_process.execute(_mutation._program(argv, copy, target), copy, timeout=timeout, env=env, inherit_env=False,
+                                 output_limit=_run_counts.LIMIT)
+    cut = ran.get("stdout_truncated") or ran.get("stderr_truncated")
+    tests = None if cut else _run_counts.read(ran["stdout"], ran["stderr"])  # What is cut off may name tests that ran.
     nothing = _run_counts.problem(tests) if _mutation._passed(ran) else None
     passed = _mutation._passed(ran) and not nothing
     result = {"passed": passed, "exit_code": ran["returncode"], "timed_out": ran["timed_out"], "seconds": ran["seconds"], "tests": tests}
-    if not passed:
-        result |= {"output": (ran["stdout"] + ran["stderr"]).strip()[-TAIL:], **({"problem": nothing} if nothing else {}),
-                   **({"dropped_env": dropped} if dropped else {})}
-    return result
+    if passed:
+        return result | ({"borrowed": borrowed} if folders and (borrowed := _borrowed(target, copy, folders)) else {})
+    said = (ran["stdout"] + ran["stderr"]).strip()
+    return result | {"output": _verification.redact(said[-TAIL:], cut=len(said) > TAIL), **({"problem": nothing} if nothing else {}),
+                     **({"dropped_env": dropped} if dropped else {})}
 
 
 def check(root: Path, whole: str, steps: list[str], base: str | None, argv: list[str], timeout: float) -> dict[str, Any]:
@@ -156,7 +217,7 @@ def check(root: Path, whole: str, steps: list[str], base: str | None, argv: list
     into = base or re.sub(r"^refs/(?:heads|remotes)/", "", _mutation._first_ref(root, _provenance.DEFAULT_REFS) or "")
     if not into:
         raise ValueError("Say with --base which branch they go into.")
-    tips = {name: _provenance.commit_id(root, name) or "" for name in (into, whole, *steps)}
+    tips = {name: _provenance.commit_id(root, f"refs/heads/{name}") or _provenance.commit_id(root, name) or "" for name in (into, whole, *steps)}
     if missing := [name for name, tip in tips.items() if not tip]:
         raise ValueError(f"{', '.join(missing)} names no commit here.")
     start = _start(root, tips[into], {name: tips[name] for name in (whole, *steps)})
@@ -165,7 +226,7 @@ def check(root: Path, whole: str, steps: list[str], base: str | None, argv: list
     report: dict[str, Any] = {"success": False, "whole": {"name": whole, "commit": tips[whole]}, "base": {"name": into, "commit": start},
                               "steps": [], "findings": []}
     findings = report["findings"]
-    dirty = [line[3:] for line in (_provenance.git(root, "status", "--porcelain") or "").splitlines()]
+    dirty = [entry[3:] for entry in (_provenance.git(root, "status", "--porcelain", "--no-renames", "-z") or "").split("\0") if entry]
     if dirty and _provenance.commit_id(root, "HEAD") == tips[whole]:
         report["uncommitted"] = dirty[:SHOWN]
     with _rehearsal.scratch(root, dict(os.environ)) as (checkout, setup):
@@ -195,9 +256,10 @@ def check(root: Path, whole: str, steps: list[str], base: str | None, argv: list
             row |= {"files": len(changes[-1]), "lines": sum(change["added"] + change["removed"] for change in changes[-1]), "look_at": []}
         for index, lead in [*_leads(changes), *_rewritten(checkout, setup, chain)]:
             report["steps"][index - 1]["look_at"].append(lead)
-        differs = _numbers(checkout, setup, git("rev-parse", "HEAD^{tree}"), wanted)
-        report["same"] = not differs
-        if differs:
+        ends = git("rev-parse", "HEAD^{tree}")
+        report["same"] = ends == wanted
+        if ends != wanted:
+            differs = _numbers(checkout, setup, ends, wanted)
             report["differs"] = [{"path": item["path"], "missing": item["added"], "extra": item["removed"]} for item in differs[:SHOWN]]
             findings.append({"kind": "not-the-same", "text": f"The steps don't end in what {whole} holds: {_output.plural(len(differs), 'file')} differ"
                                                               f"{'s' if len(differs) == 1 else ''}."})
@@ -212,22 +274,37 @@ def check(root: Path, whole: str, steps: list[str], base: str | None, argv: list
 
 def _run_checks(root: Path, checkout: Path, setup: dict[str, str], report: dict[str, Any], heads: list[str], start: str, argv: list[str],
                 timeout: float) -> str | None:
-    """Run the check on every step, and say what to do about the first that fails."""
+    """Run the check on every step, and say what to do about the first that it doesn't prove."""
     report["command"] = argv
+    rows, findings, folders = report["steps"], report["findings"], _editable(root, argv)
     lists = [{row["path"] for row in _numbers(checkout, setup, head, heads[-1]) if PACKAGES.search(row["path"])} for head in heads]
-    for row, head, other in zip(report["steps"], heads, lists, strict=True):
-        row["check"] = _check(root, checkout, setup, head, f"step-{row['step']}", argv, timeout)
+    for row, head, other in zip(rows, heads, lists, strict=True):
+        row["check"] = _check(root, checkout, setup, head, f"step-{row['step']}", argv, timeout, folders)
         if other:
-            row["look_at"].append({"kind": "packages", "text": f"A later step changes {', '.join(sorted(other)[:3])}, and this check used the packages "
-                                                               "that are installed now."})
-    bad = [row for row in report["steps"] if not row["check"]["passed"]]
+            row["look_at"].append({"kind": "packages", "text": f"A later step changes {', '.join(sorted(other)[:3])}, and this check started with the "
+                                                               "packages that are installed now."})
+        if borrowed := row["check"].pop("borrowed", None):
+            row["look_at"].append({"kind": "borrowed", "path": borrowed[1],
+                                   "text": f"It imports {borrowed[0]}, which it lacks. The check may have used {borrowed[1]} of the project: the Python "
+                                           "environment has an editable install that leads there."})
+    if _editable(root, argv) != folders:
+        findings.append({"kind": "installed", "text": "The check installed its temporary copy into the Python environment of the project."})
+        return f"{findings[-1]['text']} Install the project there again, such as with pip install -e ., and leave the installing out of the check."
+    bad = [row for row in rows if not row["check"]["passed"]]
     if not bad:
-        return None
-    report["findings"] += [{"kind": "step-fails", "step": row["step"], "text": f"Step {row['step']}, {row['name']}, doesn't pass on its own."} for row in bad]
-    report["before"] = _check(root, checkout, setup, start, "before", argv, timeout)
-    if not report["before"]["passed"]:
-        return "The check fails before the first step too. Choose one that passes there, or install what it needs in the same command."
+        borrowing = [row for row in rows if any(lead["kind"] == "borrowed" for lead in row["look_at"])]
+        findings += [{"kind": "step-unproved", "step": row["step"], "text": f"Step {row['step']}, {row['name']}, may pass only with a later one's code."}
+                     for row in borrowing]
+        return ("Run this again with a check in an environment of its own, such as uv run pytest, where the project isn't installed." if borrowing
+                else None)
+    findings += [{"kind": "step-fails", "step": row["step"], "text": f"Step {row['step']}, {row['name']}, doesn't pass on its own."} for row in bad]
     first = bad[0]["step"]
+    if bad[0]["check"]["timed_out"]:
+        return f"Step {first} needs more than {_output.plural(timeout, 'second')}: give it more with --timeout, or choose a faster check."
+    if first == 1:
+        report["before"] = _check(root, checkout, setup, start, "before", argv, timeout, folders)
+        if not report["before"]["passed"]:
+            return "The check fails before the first step too. Choose one that passes there."
     if first == len(heads):
         return f"The last step fails, and it is the same as {report['whole']['name']}: mend that branch first, or choose another check."
     return f"Give step {first} what it needs from a later one, or join it with step {first + 1}. Then run this again."
