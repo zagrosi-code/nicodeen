@@ -117,13 +117,17 @@ def test_a_check_that_never_passed_or_ran_nothing_proves_nothing(repo):
 
 
 def test_a_check_that_mends_a_step_first_proves_nothing(repo):
-    """Such as a formatter: what passed then is in no commit. A file of its own is no change."""
-    step(repo, "whole", "main", MONEY | CART)
-    step(repo, "one", "main", MONEY)
+    """Such as a formatter, however many files it mends: what passed then is in no commit. A file of its own is no change."""
+    many = {f"src/{'long_name_' * 6}{number}.py": "x = 1\n" for number in range(250)}
+    step(repo, "whole", "main", MONEY | CART | many)
+    step(repo, "one", "main", MONEY | many)
     step(repo, "two", "one", CART)
-    report = split(repo, "whole", "one", "two", check=python("path = pathlib.Path('src/cart.py'); path.write_text(path.read_text() + '# neat\\n')"), code=1)
+    neat = "[path.write_text(path.read_text() + '# neat\\n') for path in pathlib.Path('src').glob({})]"
+    report = split(repo, "whole", "one", "two", check=python(neat.format("'cart.py'")), code=1)
     assert passes(report) == [False, False] and report["steps"][0]["check"]["changed"] == ["src/cart.py"]
     assert report["next_action"].startswith("Step 1 passes only with what the check changed in src/cart.py: put that into the step")
+    report = split(repo, "whole", "one", "two", check=python(neat.format("'long*.py'")), code=1)
+    assert passes(report) == [False, False] and set(report["steps"][0]["check"]["changed"]) < set(many)
     assert passes(split(repo, "whole", "one", "two", check=python("pathlib.Path('built.txt').write_text('x')"))) == [True, True]
 
 

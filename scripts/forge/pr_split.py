@@ -185,10 +185,7 @@ def _borrowed(target: Path, copy: Path, folders: set[str]) -> tuple[str, str] | 
 
 def _rewritten_by_check(copy: Path, setup: dict[str, str], commit: str) -> list[str]:
     """The files of the commit that the check changed, such as by formatting them, before it passed."""
-    if not _rehearsal._changed(copy, setup, commit):
-        return []
-    names = _rehearsal._git(copy, setup, "diff", "--name-only", "-z", commit, "--").split("\0")
-    return [name for name in names if name] or ["what the step holds"]
+    return [name for name in _read(copy, setup, "diff", "--name-only", "-z", commit, "--").split("\0") if name]
 
 
 def _check(target: Path, checkout: Path, setup: dict[str, str], commit: str, name: str, argv: list[str], timeout: float,

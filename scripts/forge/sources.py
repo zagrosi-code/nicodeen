@@ -152,7 +152,7 @@ TEST_MANIFEST = {
     "test_portable_gate_batch.py": "a6846a59a8fd19bbf0b3de1f31b44193a7a75e84bc9f9a6eb266087587fd753d",
     "test_portable_providers.py": "a2c482bc8914195c777283fc632cbe8f7866fd4fd5b4a8d964aa1919882fd402",
     "test_pr_conflicts.py": "a03076788ff04fb7a6508bb4b2b1c60b3e5a1b862a9544c5e0de35707b417c3c",
-    "test_pr_split.py": "41f1e73395975a7f7750228fec4cef17d9e9c6da3cd4660be54608259dce0a11",
+    "test_pr_split.py": "422337822b8203d017ae4ffa110aacc73b01932150685dc69fe592637e4cc8fa",
     "test_pretty_workflows.py": "390e10b57f942cf257ee3d6b7ceb884f8837221c3480d0adecdf22af15cf37a2",
     "test_prevention.py": "4165980132473ff46d4bbbe6b1acac2903dbf3b6b6f1abc2089773d419192eb7",
     "test_project_commands.py": "0be00a8dd394da140e405ee64d8013fa7230b8cf5a5fc5caff4e7cafc39aba6f",
