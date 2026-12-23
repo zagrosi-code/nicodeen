@@ -354,7 +354,8 @@ def find(search: Search, out: Path) -> dict[str, Any]:
     result: dict[str, Any] = {"files": files, "looked_in": looked_in}
     if unread:
         result["not_read"] = unread
-    if not files and "Git" in looked_in and search.root.is_dir() and (unnamed := _unnamed(search, out / "unnamed")):
+    known = {blob for rows in seen.values() for _, blob, _, _ in rows}
+    if "Git" in looked_in and search.root.is_dir() and (unnamed := _unnamed(search, out / "unnamed", known)):
         result["unnamed"] = unnamed
     if search.old:
         search.notes.append(f"{_output.plural(search.old, 'older session record')} not read; --days N reads those of the last N days.")
@@ -472,13 +473,13 @@ def _read(git: Callable[..., bytes], blobs: list[str], sizes: dict[str, int]) ->
         yield blob, raw[start:end - 1]
 
 
-def _unnamed(search: Search, folder: Path) -> dict[str, Any] | None:
-    """Content staged once and never committed, which Git keeps without its name: the newest pieces of it."""
+def _unnamed(search: Search, folder: Path, known: set[str]) -> dict[str, Any] | None:
+    """Content staged once and never committed, which Git keeps without its name: the newest pieces of it that no file found holds."""
     objects = _undo._asked(search.root, "rev-parse", "--git-path", "objects")
     if not objects:
         return None
     dated = []
-    for blob in search.lost.get("blob", []):
+    for blob in {*search.lost.get("blob", [])} - known:
         try:
             dated.append(((search.root / objects / blob[:2] / blob[2:]).stat().st_mtime, blob))
         except OSError:

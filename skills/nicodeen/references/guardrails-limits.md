@@ -27,7 +27,7 @@ The guard is best effort. It never gives full protection:
   path that may hold secrets, such as `config.json`, are denied when they depend on one, and so is Git that commits,
   pushes or discards changes after a `source`d file or `eval`: run it in a separate call. What a function or script is
   given as arguments is unknown too. But `eval "$X"` and `bash -c "$X"` themselves pass unread, and paths are judged as they stand
-  when the call starts. `secret-read` and `guard-tamper` deny it only when the command names a secret file, the
+  when the call starts. `secret-read` and `guard-tamper` deny an unknown value only when the command names a secret file, the
   config or a settings file, or runs `hooks` followed by a word only the shell knows. The activate script of a
   virtual environment that exists, as in `source .venv/bin/activate`, is safe.
 - **Syntax it refuses.** A `trap`, an `alias`, `declare -n`, `enable`, `mapfile -C`, a `coproc` of a compound

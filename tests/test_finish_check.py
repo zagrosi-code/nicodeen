@@ -7,7 +7,6 @@ import signal
 import subprocess
 import sys
 import time
-from pathlib import Path
 
 import pytest
 
@@ -393,7 +392,7 @@ def test_a_command_that_picks_its_tests_may_run_fewer(root, stop, option, said):
 @pytest.mark.parametrize("does, saved", [
     ("pathlib.Path('.coverage').write_text('x')", True), ("pathlib.Path('report.xml').write_text('x')", True),
     ("pathlib.Path('coverage').mkdir(); pathlib.Path('coverage/sorter.js').write_text('x')", True),
-    ("pathlib.Path('src/app.py').write_text('b = 2')", False)])
+    ("pathlib.Path('src/app.py').write_text('b = 2')", False), ("pathlib.Path('seed.sql').write_text('x')", False)])
 def test_a_pass_is_saved_unless_code_changed_during_it(root, stop, forge, does, saved):
     write(root, {".gitignore": ".coverage\n", "src/app.py": "a = 1\n", "src/do.py": does})
     assert stop() is None
@@ -468,6 +467,26 @@ def test_a_run_that_mends_what_it_complains_about_is_asked_again(root, stop, for
     assert stop(again=True) is None and runs(root) == 2 and forge.finish_check.proof(root)
 
 
+def test_a_known_failure_that_a_later_turn_brings_back_is_told_again(root, stop, prompt):
+    prompt("one")
+    write(root, {"src/a.txt": "bad\n"})
+    assert stop()["decision"] == "block" and "fails" in stop(again=True)["systemMessage"]
+    write(root, {"src/a.txt": "good\n"})
+    prompt("two")
+    write(root, {"src/a.txt": "bad\n"})
+    assert stop()["decision"] == "block" and "fails" in stop(again=True)["systemMessage"]
+    prompt("three")
+    assert stop() is None  # This one changed nothing.
+
+
+def test_files_that_fail_after_all_are_proved_no_longer(root, stop, forge):
+    """As when the check needs something that Git ignores, such as a running database."""
+    write(root, {".gitignore": "ready\n", "ready": "", "src/do.py": "assert pathlib.Path('ready').exists()\n"})
+    assert stop() is None and forge.finish_check.proof(root)
+    (root / "ready").unlink()
+    assert stop(session=forge.policy.SELF_TEST_SESSION)["decision"] == "block" and forge.finish_check.proof(root) is None
+
+
 def test_a_failure_the_self_test_saw_is_older_than_the_turn(root, stop, prompt, forge):
     write(root, {"src/a.txt": "bad\n"})
     for number in ("test one", "test two"):  # A second self-test asks again, and answers for no other session.
@@ -511,8 +530,12 @@ def test_going_back_to_the_last_files_that_passed(root, stop, forge, capsys):
     assert forge.entrypoint.main(["undo", "restore", "--passed", "--target-dir", str(root)]) == 0
     assert json.loads(capsys.readouterr().out)["state"]["label"] == CHECK
     assert (root / "src/a.txt").read_text() == "passes\n"
-    assert forge.entrypoint.main(["undo", "show", "--passed", "--target-dir", str(root)]) == 1
-    assert "No other saved state passed" in json.loads(capsys.readouterr().out)["error"]
+    write(root, {"src/a.txt": "passes too\n"})
+    assert stop() is None  # Two passed: with the newer in place, there is nothing to go back to.
+    capsys.readouterr()
+    assert forge.entrypoint.main(["undo", "restore", "--passed", "--target-dir", str(root)]) == 1
+    assert "as the finish check last passed them" in json.loads(capsys.readouterr().out)["error"]
+    assert (root / "src/a.txt").read_text() == "passes too\n"
 
 
 @pytest.mark.parametrize("host", ["claude", "codex"])

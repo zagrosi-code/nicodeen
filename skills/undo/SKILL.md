@@ -50,7 +50,7 @@ If the list also holds their own edits or another session's work, limit it with 
 | The last turn gone | `undo show`, then its `next_command` |
 | One file or folder back | Add `--path "src/cart.py"`; repeat it for more |
 | Part of a file back | `undo show --path "src/cart.py" --diff`, then edit by hand: `-` lines are the present, `+` lines the saved state |
-| A `.env` or another file Git ignores | Name it with `--path`; an undo of everything leaves it alone |
+| A `.env` or another file Git ignores | Name it with `--path`; otherwise undo only brings back a deleted one |
 | An earlier point | Find it in `undo list`, which shows what changed after each state, and pass its number |
 | The last version that worked | `undo show --passed`: the newest state that passed the [finish check](../guardrails/SKILL.md) |
 | One build section gone | The state from before it, `after <previous section>`; later sections go too |

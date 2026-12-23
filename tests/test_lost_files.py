@@ -102,6 +102,8 @@ def test_content_staged_and_never_committed_is_offered_without_a_name(root, find
     lost = find("src/plan.txt")
     assert not lost["files"] and lost["unnamed"]["count"] == 1
     assert [path.read_text() for path in Path(lost["unnamed"]["folder"]).iterdir()] == ["only ever staged\n"]
+    older = find("src/a.txt", out="older")  # What a commit holds of a file is not all that was staged.
+    assert len(bodies(older)["src/a.txt"]) == 1 and older["unnamed"]["count"] == 1
 
 
 def test_a_saved_state_is_found_by_a_bare_name_and_a_glob(forge, root, find):

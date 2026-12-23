@@ -39,6 +39,7 @@ OURS = re.compile(rf"(?:^|/)(?:{'|'.join(map(re.escape, _policy.STATE_DIRS))})/"
 WAITING = ("subagent", "teammate", "workflow")  # Work the session waits for; a dev server is a `shell` task.
 TURNS, TURN_AGE = 50, timedelta(days=1)  # The turns noted, and for how long one that was cut short is waited for.
 RIGHT = "it is right as it is, for example because no check is lost or the user asked for it, say why in your answer and stop again."
+WRITTEN = _integrity.CODE_SUFFIXES | {".css", ".scss", ".sass", ".less", ".sql", ".prisma", ".proto"}  # By people, not by a check that runs.
 REPORTS = re.compile(r"(?:^|/)(?:coverage|htmlcov|lcov-report|\.nyc_output|playwright-report|test-results)/")
 # Runs that pick their tests by what changed or failed, so that two of them can't be compared by their number of tests.
 PICKS = re.compile(r"--(?:only-?changed|changed\w*|find-?related-?tests|only-?failures|last-failed|failed|lf|sw|stepwise|stale|since"
@@ -209,7 +210,7 @@ def _decide(project: _Project, commands: tuple[str, ...], session: str | None, *
         answered(now, **failed["answer"])
         return {"systemMessage": f"{_policy.PRODUCT}: {failed['note']}"}
     if not forced:
-        if now == known:
+        if now == known and (now == began or not record.get("failing")):  # A failure this turn brought back is news to it.
             answered(now)
             return None
         # An agent that only plans may change nothing, so what changed is the user's or another session's.
@@ -230,6 +231,9 @@ def _decide(project: _Project, commands: tuple[str, ...], session: str | None, *
         if own:
             _undo.save(project.folder, "passed", " and ".join(commands), session)
         return None
+    if problem["failing"] and (held := record.get("passed_tree")) and _idle(store, held, now):  # The very files that passed.
+        record = {name: value for name, value in record.items() if name not in ("passed", "passed_tree")}
+        _storage.write_json(project.record, record)
     if forced and problem["failing"]:  # Before any work, so that no later turn takes the blame.
         _storage.write_json(project.record, {**record, "failing": True})
     count = failed["count"] + 1 if failed and again else 1
@@ -348,7 +352,7 @@ def _apart(store: _undo.Store, commit: str | None) -> set[str]:
 
 def _code(store: _undo.Store, names: list[str]) -> bool:
     """Whether somebody wrote code in one of these files."""
-    return any(PurePosixPath(name).suffix in _integrity.CODE_SUFFIXES and not _made(store, name) for name in names)
+    return any(PurePosixPath(name).suffix in WRITTEN and not _made(store, name) for name in names)
 
 
 def _made(store: _undo.Store, name: str) -> bool:

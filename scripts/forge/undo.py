@@ -635,12 +635,13 @@ def _holds_all(store: Store, state: dict[str, Any], tree: str, facts: dict[str, 
 def _save(store: Store, saved: dict[str, Any], kind: str, label: str = "", session: str | None = None,
           present: tuple[str, dict[str, Any]] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     """Save the present state and return it with its facts. A state that holds the same files stands for a command or
-    for the present before going back, and a turn that changed nothing gives its place to the next one. The caller holds
-    the lock."""
+    for the present before going back, and a turn that changed nothing gives its place to the session's next one. The caller
+    holds the lock."""
     tree, facts = present or _observe(store)
     latest = saved["states"][-1] if saved["states"] else None
     number = saved["next"]
-    merges = kind in ("command", "undo") or kind == "turn" and latest and latest["kind"] in ("turn", "command")
+    merges = kind in ("command", "undo") or kind == "turn" and latest and (
+        latest["kind"] == "command" or latest["kind"] == "turn" and latest["session"] == session)
     if latest and merges and _holds_all(store, latest, tree, facts):
         if kind != "turn":
             return latest, facts
@@ -949,10 +950,11 @@ def _picks(present: Present, saved: dict[str, Any], number: int | None, names: l
             return [(state, names)]
         raise UndoError("undo-unknown-state", f"No saved state {number}. See them with undo list.")
     if passed:
-        if state := next((state for state in reversed(states) if state["kind"] == "passed" and present.plan(state, names).does), None):
+        state = next((state for state in reversed(states) if state["kind"] == "passed"), None)
+        if state and present.plan(state, names).does:
             return [(state, names)]
-        raise UndoError("undo-nothing-to-undo", "No other saved state passed the finish check; hooks install --check runs one.",
-                        next_action=RESCUE)
+        raise UndoError("undo-nothing-to-undo", f"The files are as the finish check last passed them, in state {state['id']}; undo list shows "
+                        "older ones." if state else "No saved state passed the finish check; hooks install --check runs one.", next_action=RESCUE)
     found: dict[int, Pick] = {}
     for name in names or [None]:
         if state := _last(present, states, name):

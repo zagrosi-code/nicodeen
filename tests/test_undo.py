@@ -1109,6 +1109,19 @@ def test_the_ignored_files_past_the_limit_are_named(forge, project, undo, monkey
     assert undo("save")["left_out"].keys() == {"ignored by Git, beyond the 2 smallest", "a folder Git ignores"}
 
 
+def test_a_prompt_of_another_session_leaves_this_ones_turn(project, prompt, undo, monkeypatch):
+    """Though it finds the same files, as a question asked beside the work does."""
+    mine, other = "11111111-0000-0000-0000-000000000000", "22222222-0000-0000-0000-000000000000"
+    prompt("first", session=mine)
+    write(project, {"src/a.txt": "two\n"})
+    prompt("second", session=mine)
+    prompt("a question", session=other)
+    write(project, {"src/a.txt": "three\n"})
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", mine)
+    assert undo("restore")["state"]["label"] == "second" and (project / "src/a.txt").read_text() == "two\n"
+
+
 def test_several_sessions_get_their_own_turn_and_a_warning(forge, project, prompt, undo, monkeypatch):
     first, second = (f"{digit * 8}-0000-0000-0000-000000000000" for digit in "12")
     prompt("mine", session=first)
