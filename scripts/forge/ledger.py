@@ -506,10 +506,10 @@ def _evidence_action(project_dir: Path,
     """The first step section evidence asks for, across units in manifest order: a failing rerun, changed evidence
     of a done unit, a record that no longer validates, then a section waiting for the user's ruling. A unit still
     building or finishing reaches changed evidence through its own Finish, whose integration run follows its last
-    record."""
+    record. One that needs the person's answer first is left alone until then."""
     for wanted in EVIDENCE_ORDER:
         for split, unit, row in units:
-            if wanted == "stale" and unit.state != "done":
+            if "waits_for" in row or wanted == "stale" and unit.state != "done":
                 continue
             names = [name for name, entry in unit.sections.items()
                      if entry["state"] == wanted and entry["status"] != questions.WAITING]
@@ -631,7 +631,8 @@ def project_ledger(project_dir: Path) -> dict[str, Any]:
         started = [split for split, unit, row in units if "waits_for" not in row and (
             unit.finished or unit.state not in NOT_STARTED | {"unreadable", "untracked"})]
         turn = [split for row in workable(rows)[:1] if (split := row["unit"]) not in unread]
-        action, argv = (_settle_action(project_dir, [change for change in changes if change.split not in unread])
+        later = unread.keys() | {row["unit"] for row in rows if "waits_for" in row}
+        action, argv = (_settle_action(project_dir, [change for change in changes if change.split not in later])
                         or next(iter(held), None) or _rework_action(project_dir, started, changes) or _evidence_action(project_dir, units)
                         or _rework_action(project_dir, turn, changes)
                         or _unsaved_action(project_dir, rows, unsaved) or _unit_action(rows, requirements, unchecked))

@@ -11,6 +11,7 @@ from . import storage as _storage
 
 MARKER = "NICODEEN_UNATTENDED"  # In the environment of a run's sessions: the run's folder.
 APPROVED = "approved.json"  # There: the policy, and the commands a session may give the helper to run, or null for any.
+LOOK = .5  # Seconds: another look at the same lock is over long before.
 ANSWERS = "answers"  # There too: what the person answered while a session ran, which the runner takes in after it.
 
 
@@ -31,7 +32,7 @@ def running(target: Path) -> Path | None:
     if not (place / "run.lock").exists():
         return None
     try:
-        with _storage.file_lock(place / "run", 0):
+        with _storage.file_lock(place / "run", LOOK):
             return None
     except TimeoutError:
         return place

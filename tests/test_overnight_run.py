@@ -1,0 +1,330 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import shutil
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from attestation_support import commit, forge, git, run
+from test_answers import answer
+from test_project_ledger import AUTH, BILLING, UNITS, build_auth, project_repo
+from test_questions import SOURCE, ask
+
+REPORTS = "03-reports"
+THREE = (*UNITS, (REPORTS, "REQ-003", "none", "src/reports.py"))
+
+
+class Night:
+    """A run whose sessions are functions. Each does to the project what a session might, and returns how that ended."""
+
+    def __init__(self, tmp_path: Path, monkeypatch, **asked):
+        self.runtime, self.patch = forge(), monkeypatch
+        self.root, self.project = project_repo(tmp_path, THREE, SOURCE.replace("REQ-004: Report.\n", ""))
+        (self.root / ".gitignore").write_text("*.lock\n", encoding="utf-8")
+        git(self.root, "switch", "-q", "-c", "night")
+        commit(self.root, "Start")
+        self.folder = self.runtime.unattended.folder(self.root)
+        self.asked = {"project": "project", "branch": "night", "host": "claude", "model": None, "each": "unit", "commands": [["pytest"]],
+                      "outside": [], "sandbox": False, "network": False, "hours": 8.0, "until": None, "max_usd": None, "max_tokens": None,
+                      "session_usd": 20.0, "decisions": self.runtime.decision_policy.read(self.root), **asked}
+        self.sessions, self.prompts, self.commands, self.now = [], [], [], time.time()
+        headless, runner = self.runtime.headless, self.runtime.overnight_run
+        monkeypatch.setattr(headless, "start", self._start)
+        monkeypatch.setattr(headless, "running", lambda folder: False)
+        monkeypatch.setattr(headless, "read", lambda folder: self.ending)
+        monkeypatch.setattr(headless, "program", lambda host: host)
+        monkeypatch.setattr(runner, "time", SimpleNamespace(time=lambda: self.now, sleep=self._sleep, monotonic=time.monotonic))
+
+    def _start(self, folder, host, argv, cwd, prompt, env):
+        folder.mkdir(parents=True)
+        (folder / self.runtime.headless.OUT).touch()
+        assert (cwd, env["NICODEEN_UNATTENDED"]) == (self.root, str(self.folder))
+        self.prompts.append(prompt)
+        self.commands.append(argv)
+        self.ending = self.ended(**(self.sessions.pop(0)() or {}))
+
+    def ended(self, **how):
+        return self.runtime.headless.Ending(**{"how": "finished", "session": "s", "dollars": 1.0, "tokens": 10, **how})
+
+    def _sleep(self, seconds: float):
+        self.now += seconds
+
+    def go(self, *sessions, hours: float = 8):
+        """Run it with these sessions, and at most those. Returns how it ended and its rounds."""
+        self.sessions = [*sessions, lambda: pytest.fail(f"one session too many: {self.prompts[-1]}")]
+        end = self.run(self.now + hours * 3600)
+        assert len(self.sessions) == 1, f"{len(self.sessions) - 1} sessions never started: {end.how}: {end.said}"
+        return end, self.state()["rounds"]
+
+    def run(self, ends: float):
+        return self.runtime.overnight_run.go(self.root, self.project, self.asked, "approval", ends, None,
+                                             ["python3", "helper", "overnight", "start"])
+
+    def state(self) -> dict:
+        return json.loads((self.folder / "run.json").read_text(encoding="utf-8"))
+
+    def keep(self, state: dict) -> None:
+        (self.folder / "run.json").write_text(json.dumps(state), encoding="utf-8")
+
+    def build(self, *units: str, **how):
+        """A session that builds units the short way, whose own record then holds a passed final suite."""
+        def session():
+            for unit in units:
+                (self.root / f"src/{unit}.py").parent.mkdir(exist_ok=True)
+                (self.root / f"src/{unit}.py").write_text("DONE = True\n", encoding="utf-8")
+                (self.project / unit / "status.json").write_text(json.dumps({
+                    "version": 1, "mode": "state-first", "final": {"source": "captured", "outcome": "passed"}}), encoding="utf-8")
+            return how
+        return session
+
+    def log(self) -> list[str]:
+        return git(self.root, "log", "--reverse", "--format=%s").splitlines()
+
+    def question(self, name: str) -> dict:
+        return json.loads((self.project / f".zagrosi-project/questions/{name}.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def night(tmp_path, monkeypatch):
+    return Night(tmp_path, monkeypatch)
+
+
+def nothing(**how):
+    return lambda: how
+
+
+def test_a_fresh_session_builds_each_unit_until_the_project_is_complete(night):
+    def auth():
+        build_auth(night.runtime, night.root, night.project)
+        (night.root / "src/left.py").write_text("LEFT = True\n", encoding="utf-8")
+        return {"said": "Built it.\n\nCommit: `feat(auth): sign users in`"}
+
+    end, rounds = night.go(auth, night.build(BILLING), night.build(REPORTS))
+    assert end.how == "complete" and end.said.startswith("project complete")
+    assert [(entry["unit"], entry["state"]) for entry in rounds] == [(AUTH, "done"), (BILLING, "done"), (REPORTS, "done")]
+    assert rounds[0]["recorded"] == ["section-01-normalize"]
+    assert night.log()[-3:] == ["feat(auth): sign users in", f"chore: keep what the session on {BILLING} left uncommitted",
+                                f"chore: keep what the session on {REPORTS} left uncommitted"]
+    assert not git(night.root, "status", "--porcelain")
+    assert night.prompts[0].startswith(f"/nicodeen:nicodeen Build unit {AUTH} of the project in project until its ledger counts that unit")
+    assert "references/overnight.md first" in night.prompts[0] and "`pytest`" in night.prompts[0]
+    assert night.commands[0][:2] == ["claude", "-p"] and "20" in night.commands[0]
+
+
+def test_a_question_holds_back_its_unit_only_and_an_answer_meanwhile_lets_it_go_on(night):
+    def asks():
+        assert ask(night.project / BILLING, "return-shipping", "money", "--requirement", "REQ-002")[0] == 0
+
+    def answers():
+        night.build(REPORTS)()
+        assert "current session" in answer("return-shipping", "b", path=night.project)[1]["next_action"]
+
+    end, rounds = night.go(night.build(AUTH), asks, answers, night.build(BILLING))
+    assert end.how == "complete" and [entry["unit"] for entry in rounds] == [AUTH, BILLING, REPORTS, BILLING]
+    assert rounds[1]["asked"] == ["return-shipping"] and "parked" not in rounds[1]
+    assert "docs: take in the answer to return-shipping" in night.log()
+    assert "The shop pays return shipping." in (night.project / BILLING / "spec.md").read_text(encoding="utf-8")
+
+
+def test_a_run_ends_when_everything_left_waits_for_the_person(night):
+    def asks():
+        ask(night.project / BILLING, "return-shipping", "money", "--requirement", "REQ-002")
+
+    end, _ = night.go(night.build(AUTH), asks, night.build(REPORTS))
+    assert end.how == "waiting" and end.said.endswith("return-shipping")
+    assert night.question("return-shipping")["state"] == "open" and night.state()["ended"]["how"] == "waiting"
+
+
+def test_a_unit_that_gets_nowhere_is_asked_about_and_its_files_make_room_for_the_next(night):
+    def nowhere():
+        (night.root / "src/billing.py").write_text("HALF = True\n", encoding="utf-8")
+        (night.root / "src/auth.py").write_text("BROKEN = True\n", encoding="utf-8")
+
+    def builds_reports():
+        assert not (night.root / "src/billing.py").exists() and (night.root / "src/auth.py").read_text() == "DONE = True\n"
+        return night.build(REPORTS)()
+
+    def auth():
+        night.build(AUTH)()
+        (night.root / "src/auth.py").write_text("DONE = True\n", encoding="utf-8")
+
+    end, rounds = night.go(auth, nowhere, builds_reports)
+    assert end.how == "waiting" and rounds[1]["parked"] == f"{BILLING}-stuck" and rounds[1]["aside"]["files"] == 2
+    stuck = night.question(f"{BILLING}-stuck")
+    assert stuck["blocks"] == [BILLING] and "nothing that the ledger counts changed" in stuck["question"]
+    assert f"docs: ask how {BILLING} should go on" in night.log()
+    code, said = run(night.runtime, "undo", "restore", str(rounds[1]["aside"]["state"]), "--target-dir", str(night.root))
+    assert code == 0, said
+    assert (night.root / "src/billing.py").read_text(encoding="utf-8") == "HALF = True\n"
+
+
+def test_an_answer_lets_a_stuck_unit_start_again_and_reaches_the_next_session(night):
+    night.go(night.build(AUTH), nothing(), night.build(REPORTS))
+    assert answer(f"{BILLING}-stuck", "Leave", "the", "tax", "out.", path=night.project)[0] == 0
+    commit(night.root, "Answer")
+    end, rounds = night.go(night.build(BILLING))
+    assert end.how == "complete" and [entry["number"] for entry in rounds] == [1]
+    assert "Their answer: “Leave the tax out.”" in night.prompts[-1]
+
+
+@pytest.mark.parametrize("how", ["budget", "cut"])
+def test_a_session_that_was_cut_off_is_gone_on_with_once_from_its_files(night, how):
+    def half():
+        (night.root / "src").mkdir(exist_ok=True)
+        (night.root / "src/half.py").write_text("HALF = True\n", encoding="utf-8")
+        return {"how": how}
+
+    end, rounds = night.go(half, half, night.build(BILLING, REPORTS))
+    assert "cut off" not in night.prompts[0] and "Its unfinished changes are still here" in night.prompts[1]
+    assert "parked" not in rounds[0] and rounds[1]["parked"] == f"{AUTH}-stuck" and end.how == "waiting"
+
+
+def test_a_usage_limit_is_waited_out(night):
+    reset = night.now + 3600
+    end, rounds = night.go(nothing(how="limit", resets_at=reset), night.build(AUTH, BILLING), night.build(REPORTS))
+    assert end.how == "complete" and night.now >= reset + 60 and rounds[0]["how"] == "limit" and night.state()["waiting"] is None
+
+
+def test_a_limit_without_a_time_is_tried_again_later_and_later(night):
+    start, spent = night.now, nothing(how="limit")
+    night.go(spent, spent, spent, night.build(AUTH, BILLING, REPORTS))
+    assert 60 + 300 + 900 <= night.now - start < 60 + 300 + 900 + 60
+
+
+def test_a_limit_that_outlasts_the_run_ends_it(night):
+    end, _ = night.go(nothing(how="limit", resets_at=night.now + 9 * 3600))
+    assert end.how == "limit" and "your Claude Code plan's usage ran out" in end.said
+
+
+def test_usage_that_is_paid_beyond_the_plan_is_the_persons_to_allow(tmp_path, monkeypatch):
+    night = Night(tmp_path, monkeypatch)
+    start = night.now
+    night.go(night.build(AUTH, extra=True, resets_at=night.now + 3600), night.build(BILLING, REPORTS))
+    assert night.now - start >= 3600
+    night.asked["decisions"] = {**night.asked["decisions"], "money": "decide"}
+    (night.project / BILLING / "status.json").unlink()
+    commit(night.root, "Again")
+    start = night.now
+    night.go(night.build(BILLING, extra=True, resets_at=night.now + 3600))
+    assert night.now - start < 60
+
+
+@pytest.mark.parametrize("asked, sessions, how", [
+    ({}, [{"how": "account", "error": "Please run /login"}], "account"),
+    ({}, [{"how": "failed", "error": "no such model"}], "failed"),
+    ({"max_usd": 1.5}, [{}], "budget"), ({"max_tokens": 10}, [{}], "budget")])
+def test_a_run_ends_when_only_the_person_can_help(tmp_path, monkeypatch, asked, sessions, how):
+    night = Night(tmp_path, monkeypatch, **asked)
+    end, _ = night.go(*(night.build(AUTH, **ended) for ended in sessions))
+    assert end.how == how and (sessions[0].get("error") or "you set") in end.said
+
+
+def test_a_failure_later_on_is_tried_once_more(night):
+    broken = {"how": "failed", "error": "it broke"}
+    end, rounds = night.go(night.build(AUTH), nothing(**broken), night.build(BILLING), nothing(**broken), nothing(**broken))
+    assert end.how == "failed" and [entry["how"] for entry in rounds] == ["finished", "failed", "finished", "failed", "failed"]
+
+
+def test_the_deadline_and_a_stop_end_a_run_between_sessions(night):
+    def long():
+        night.now += 8 * 3600 - 300
+        return night.build(AUTH)()
+
+    assert night.go(long)[0].how == "deadline"
+
+    def stopped():
+        night.build(BILLING)()
+        (night.folder / "stop.json").write_text('{"after_session": true}', encoding="utf-8")
+
+    end, _ = night.go(stopped)
+    assert end.how == "stopped" and night.go(night.build(REPORTS))[0].how == "complete"
+
+
+@pytest.mark.parametrize("does, said", [
+    (lambda night: git(night.root, "switch", "-q", "-c", "other"), "left night for other"),
+    (lambda night: git(night.root, "commit", "-q", "--amend", "-m", "Mine"), "rewrote night"),
+    (lambda night: (night.folder / "approved.json").write_text('{"commands": null}'), "changed what it may do")])
+def test_a_session_that_leaves_its_place_ends_the_run(night, does, said):
+    def oversteps():
+        does(night)
+
+    end, _ = night.go(oversteps)
+    assert end.how == "moved" and said in end.said
+
+
+def test_what_only_the_person_changes_is_put_back(night):
+    brief, config = night.project / "requirements.md", night.root / ".nicodeen/config.json"
+    ask(night.project / BILLING, "return-shipping", "money", "--requirement", "REQ-002")
+    commit(night.root, "Ask")
+    before = brief.read_bytes()
+
+    def oversteps():
+        brief.write_text("REQ-001: Anything goes.\n", encoding="utf-8")
+        config.parent.mkdir(exist_ok=True)
+        config.write_text('{"decisions": {"money": "decide"}}', encoding="utf-8")
+        path = night.project / ".zagrosi-project/questions/return-shipping.json"
+        path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "state": "answered"}), encoding="utf-8")
+        return night.build(AUTH)()
+
+    _, rounds = night.go(oversteps, night.build(REPORTS))
+    assert brief.read_bytes() == before and not config.exists() and night.question("return-shipping")["state"] == "open"
+    assert len(rounds[0]["put_back"]) == 3 and "answered the question return-shipping" in rounds[0]["put_back"][2]
+    assert (night.folder / "rounds/0001/changed/requirements.md").read_text(encoding="utf-8") == "REQ-001: Anything goes.\n"
+
+
+def test_a_run_that_was_killed_goes_on_where_it_was(night):
+    class Killed(BaseException):
+        pass
+
+    def killed():
+        night.build(AUTH)()
+        raise Killed
+
+    with pytest.raises(Killed):
+        night.go(killed)
+    state = night.state()
+    assert not state["ended"] and "ended_at" not in state["rounds"][0]
+    night.ending = night.ended()
+    end, rounds = night.go(night.build(BILLING), night.build(REPORTS), hours=1)
+    assert end.how == "complete" and [entry["unit"] for entry in rounds] == [AUTH, BILLING, REPORTS]
+    assert night.state()["ends"] == state["ends"] and rounds[0]["how"] == "finished"
+
+
+def test_a_run_killed_before_its_session_could_speak_tries_that_again(night):
+    night.go(night.build(AUTH), night.build(BILLING), night.build(REPORTS))
+    state = night.state()
+    first = {key: state["rounds"][0][key] for key in ("number", "unit", "action", "started_at", "from", "was")}
+    git(night.root, "reset", "-q", "--hard", first["from"])
+    night.keep({**state, "ended": None, "rounds": [first]})
+    for later in ("0002", "0003"):
+        shutil.rmtree(night.folder / "rounds" / later)
+    night.ending = night.runtime.headless.Ending()
+    end, rounds = night.go(night.build(AUTH), night.build(BILLING), night.build(REPORTS))
+    assert end.how == "complete" and [entry["how"] for entry in rounds] == ["cut", "finished", "finished", "finished"]
+
+
+def test_only_one_run_works_on_a_checkout(night):
+    def second():
+        with pytest.raises(ValueError, match="going on already"):
+            night.run(night.now + 3600)
+        return night.build(AUTH, BILLING, REPORTS)()
+
+    assert night.go(second)[0].how == "complete"
+
+
+def test_a_commit_that_git_refuses_is_told_to_the_next_session(night):
+    hook = night.root / ".git/hooks/pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\necho 'lint: src/01-auth.py needs a docstring' >&2\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+
+    def fixes():
+        hook.unlink()
+        return night.build(BILLING, REPORTS)()
+
+    _, rounds = night.go(night.build(AUTH), fixes)
+    assert "needs a docstring" in rounds[0]["commit_error"] and "needs a docstring" in night.prompts[1]
+    assert not git(night.root, "status", "--porcelain")

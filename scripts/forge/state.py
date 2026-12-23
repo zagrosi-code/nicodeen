@@ -142,8 +142,8 @@ def unproven_sections(planning_dir: Path, sections) -> dict[str, dict[str, Any]]
     except (OSError, ValueError):
         return waiting
     latest = {event["section"]: event for event in events if isinstance(event, dict) and isinstance(event.get("section"), str)}
-    return waiting | {section: {"outcome": event["stage"], "reason": event.get("reason"), "evidence": event.get("evidence")}
-            for section in sections if (event := latest.get(section)) and event.get("stage") in UNPROVEN_OUTCOMES}
+    return {section: {"outcome": event["stage"], "reason": event.get("reason"), "evidence": event.get("evidence")}
+            for section in sections if (event := latest.get(section)) and event.get("stage") in UNPROVEN_OUTCOMES} | waiting
 
 
 def reopen_error(planning_dir: Path, section: str, stage: str | None = None) -> str | None:

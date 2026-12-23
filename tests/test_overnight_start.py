@@ -1,0 +1,276 @@
+"""Starting, stopping and killing a real run, whose sessions are a stand-in for the host's program."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+
+import pytest
+
+from attestation_support import commit, forge, git, run
+from forge_test_helpers import SCRIPT
+from test_headless import wait_until
+from test_policy import config
+from test_project_ledger import AUTH, BILLING, SECTION, plan_auth, project_repo
+
+HOST = '''
+import json, pathlib, sys, time
+here, args = pathlib.Path(__file__).parent, sys.argv[1:]
+if args[0] in ("auth", "login"):
+    print((here / "account").read_text())
+    raise SystemExit
+prompt = sys.stdin.buffer.read().decode("utf-8")
+with (here / "calls").open("a", encoding="utf-8") as calls:
+    calls.write(json.dumps([args, prompt]) + "\\n")
+print(json.dumps({"type": "system", "subtype": "init", "session_id": "s"}), flush=True)
+while (here / "gate").exists():
+    time.sleep(.05)
+unit = prompt.partition("Build unit ")[2].split()[0]
+status = {"version": 1, "mode": "state-first", "final": {"source": "captured", "outcome": "passed"}}
+(pathlib.Path("project") / unit / "status.json").write_text(json.dumps(status), encoding="utf-8")
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": f"Commit: feat: build {unit}",
+                  "session_id": "s", "total_cost_usd": .5}))
+'''
+PLAN = '{"loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "max"}'
+
+
+class House:
+    """A project on its own branch, and a host program that builds a unit whenever it is asked to."""
+
+    def __init__(self, tmp_path: Path, monkeypatch):
+        self.root, self.project = project_repo(tmp_path)
+        (self.root / ".gitignore").write_text("*.lock\n", encoding="utf-8")
+        (self.root / "package.json").write_text('{"scripts": {"test": "node --test"}}', encoding="utf-8")
+        git(self.root, "switch", "-q", "-c", "night")
+        commit(self.root, "Start")
+        self.hosts = tmp_path / "hosts"
+        self.hosts.mkdir()
+        (self.hosts / "host.py").write_text(HOST, encoding="utf-8")
+        for name in ("claude", "codex"):
+            if os.name == "nt":
+                (self.hosts / f"{name}.cmd").write_text(f'@"{sys.executable}" "{self.hosts / "host.py"}" %*\n', encoding="utf-8")
+            else:
+                (self.hosts / name).write_text(f'#!/bin/sh\nexec "{sys.executable}" "{self.hosts / "host.py"}" "$@"\n', encoding="utf-8")
+                (self.hosts / name).chmod(0o755)
+        self.account(PLAN)
+        monkeypatch.setenv("PATH", f"{self.hosts}{os.pathsep}{os.environ['PATH']}")
+        for name in ("ANTHROPIC_API_KEY", "CODEX_SANDBOX", "SANDBOX_RUNTIME"):
+            monkeypatch.delenv(name, raising=False)
+
+    def account(self, said: str) -> None:
+        (self.hosts / "account").write_text(said, encoding="utf-8")
+
+    def start(self, *options: str) -> tuple[int, dict]:
+        return run(forge(), "overnight", "start", "--path", str(self.project), *options)
+
+    def helper(self, *args: str) -> dict:
+        """As an agent or a terminal runs it: a process that is over long before the run is."""
+        done = subprocess.run([sys.executable, str(SCRIPT), "overnight", args[0], "--path", str(self.project), *args[1:]],
+                              capture_output=True, text=True, encoding="utf-8", timeout=180)
+        return json.loads(done.stdout)
+
+    def approved(self, *options: str) -> list[str]:
+        return [*options, "--approve", self.start(*options)[1]["next_command"].split()[-1]]
+
+    def calls(self) -> list:
+        path = self.hosts / "calls"
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+    @property
+    def state(self) -> dict:
+        return json.loads((self.root / ".git/nicodeen/overnight/run.json").read_text(encoding="utf-8"))
+
+    def over(self) -> bool:
+        return wait_until(lambda: self.state["ended"] and forge().unattended.running(self.root) is None, 120)
+
+
+@pytest.fixture
+def house(tmp_path, monkeypatch):
+    return House(tmp_path, monkeypatch)
+
+
+def test_nothing_starts_before_the_person_agrees_to_exactly_what_it_may_do(house):
+    code, said = house.start("--until", "07:00")
+    assert code == 1 and said["error_code"] == "approval-required" and not house.calls()
+    assert said["units_left"] == [AUTH, BILLING] and said["first_step"].startswith(f"plan unit {AUTH}")
+    assert said["may"][1] == "run `npm run test`, with any arguments" and "push, release, deploy or publish" in said["never"]
+    assert "07:00" in said["ends"][0] and "--max-budget-usd 20" in said["session_command"]
+    assert any("cannot install packages" in note for note in said["notes"])
+    agreed = said["next_command"].split()[-1]
+    code, other = house.start("--until", "07:00", "--allow", "npm install", "--approve", agreed)
+    assert code == 1 and "That approval is for something else" in other["error"] and not house.calls()
+    assert other["may"][1] == "run `npm install`, `npm run test`, with any arguments"
+    assert other["next_command"].split()[-1] != agreed
+
+
+def test_a_run_goes_on_by_itself_and_tells_what_it_did(house):
+    house.helper("report")
+    said = house.helper("start", *house.approved())
+    assert said["started"] and "overnight stop" in said["stop_command"], said
+    assert house.over(), house.state
+    assert house.state["ended"]["how"] == "complete" and [entry["unit"] for entry in house.state["rounds"]] == [AUTH, BILLING]
+    assert git(house.root, "log", "-2", "--format=%s").splitlines() == [f"feat: build {BILLING}", f"feat: build {AUTH}"]
+    (args, prompt), _ = house.calls()
+    assert args[0] == "-p" and str(house.root / ".git/nicodeen/overnight/settings.json") in args and AUTH in prompt
+    report = house.helper("report")
+    assert report["run"]["how"] == "complete" and report["cost"]["dollars"] == 1.0
+    code, said = house.start()
+    assert code == 1 and "nothing to build now" in said["error"]
+
+
+def test_a_killed_run_goes_on_with_the_session_that_outlived_it(house):
+    gate = house.hosts / "gate"
+    gate.touch()
+    go = house.approved()
+    house.helper("start", *go)
+    assert wait_until(house.calls)
+    os.kill(house.state["pid"], signal.SIGTERM)
+    assert wait_until(lambda: forge().unattended.running(house.root) is None)
+    assert house.helper("report")["run"] | {"state": "cut off", "session_still_works": True} == house.helper("report")["run"]
+    deadline = house.state["ends"]
+    house.helper("start", *go)
+    gate.unlink()
+    assert house.over() and house.state["ended"]["how"] == "complete"
+    assert [entry["how"] for entry in house.state["rounds"]] == ["finished", "finished"] and len(house.calls()) == 2
+    assert house.state["ends"] == deadline
+
+
+def test_a_run_is_stopped_together_with_its_session(house):
+    (house.hosts / "gate").touch()
+    go = house.approved()
+    house.helper("start", *go)
+    assert wait_until(house.calls)
+    assert "is going on here already" in house.helper("start", *go)["error"]
+    assert house.helper("stop")["stopped"] and house.state["ended"]["how"] == "stopped"
+    folder = house.root / ".git/nicodeen/overnight/rounds/0001"
+    assert not forge().headless.running(folder) and house.state["rounds"][0]["how"] == "stopped"
+    assert house.helper("stop")["next_action"].startswith("nothing to stop")
+
+
+def test_a_run_in_a_terminal_can_let_its_session_finish(house):
+    (house.hosts / "gate").touch()
+    process = subprocess.Popen([sys.executable, str(SCRIPT), "overnight", "start", "--path", str(house.project), *house.approved(),
+                                "--foreground"], stdout=subprocess.PIPE)
+    assert wait_until(house.calls)
+    assert not house.helper("stop", "--after-session")["stopped"]
+    (house.hosts / "gate").unlink()
+    said = json.loads(process.communicate(timeout=120)[0])
+    assert said["ended"] == "stopped" and [entry["how"] for entry in house.state["rounds"]] == ["finished"]
+
+
+def changed(house) -> None:
+    (house.root / "notes.txt").write_text("Mine.\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("prepare, options, said", [
+    (lambda house: git(house.root, "branch", "-m", "main"), (), "make one with `git switch -c overnight/project`"),
+    (lambda house: git(house.root, "switch", "-q", "--detach"), (), "No branch is checked out here"),
+    (changed, (), "Commit your own changes first, or put them where Git ignores them, since sessions commit what they find: notes.txt"),
+    (lambda house: os.environ.update(CODEX_SANDBOX="seatbelt"), (), "itself runs in a sandbox"),
+    (lambda house: house.account('{"loggedIn": false}'), (), "run `claude auth login` first"),
+    (lambda house: house.account('{"loggedIn": true, "authMethod": "api_key"}'), (),
+     "billed to your api_key account: say the most it may use with --max-usd"),
+    (lambda house: os.environ.update(ANTHROPIC_API_KEY="set"), (), "billed to ANTHROPIC_API_KEY"),
+    (None, ("--allow", "git push"), "`git push` reaches others, and what is published waits for you"),
+    (None, ("--allow", "*"), "--allow takes the words a command starts with"),
+    (None, ("--until", "late"), "--until takes a time such as 07:00"), (None, ("--hours", "0"), "--hours takes up to 168"),
+    (None, ("--network",), "--network opens Codex's sandbox"), (None, ("--host", "codex", "--sandbox"), "--sandbox is Claude Code's"),
+    (None, ("--host", "codex", "--allow", "npm test"), "--allow is for Claude Code"),
+    (None, ("--host", "codex", "--max-usd", "5"), "use --max-tokens instead")])
+def test_what_cannot_go_well_is_refused_before_anything_runs(house, monkeypatch, prepare, options, said):
+    monkeypatch.setattr(os, "environ", os.environ.copy() if os.name == "nt" else os.environ)
+    for name in ("CODEX_SANDBOX", "ANTHROPIC_API_KEY"):  # Set again by a case, and gone with the test.
+        monkeypatch.setenv(name, "")
+    if prepare:
+        prepare(house)
+    code, payload = house.start(*options)
+    assert code == 1 and said in payload["error"], payload
+    assert not (house.root / ".git/nicodeen/overnight/run.json").exists()
+
+
+def test_a_plan_on_its_own_is_no_run(house):
+    unit = house.root / "alone"
+    unit.mkdir()
+    (unit / "spec.md").write_text("REQ-001: Build it.\n", encoding="utf-8")
+    code, said = run(forge(), "overnight", "start", "--path", str(unit))
+    assert code == 1 and "is no project: a run builds one unit after another" in said["error"]
+
+
+def test_the_policy_decides_whether_sessions_may_publish(house):
+    config(house.root, {"publishing": "decide", "money": "decide"})
+    commit(house.root, "Let it publish")
+    _, said = house.start("--allow", "git push")
+    assert said["error_code"] == "approval-required" and "`git push`" in said["may"][1]
+    assert not any("push, release" in line for line in said["never"])
+    assert any("your policy leaves money to the agent" in note for note in said["notes"])
+
+
+def test_a_changed_policy_needs_the_persons_yes_again(house):
+    go = house.approved()
+    house.helper("start", *go)
+    assert house.over()
+    (house.project / BILLING / "status.json").unlink()
+    config(house.root, {"security": "decide"})
+    commit(house.root, "Again")
+    code, said = house.start(*go)
+    assert code == 1 and said["changed_since_last_run"] == ["security: decide (was wait)"]
+
+
+def test_a_codex_run_works_in_its_sandbox_and_leaves_the_commit_to_the_run(house):
+    house.account("Logged in using ChatGPT")
+    _, said = house.start("--host", "codex")
+    assert "run any command in a sandbox, which writes only in this checkout and reaches no network" in said["may"]
+    assert "codex exec --json -s workspace-write" in said["session_command"].replace(str(house.hosts) + os.sep, "")
+    asked = {"host": "codex", "project": "project", "each": "unit", "commands": None, "network": False}
+    session = forge().overnight_session
+    prompt = session.prompt(asked, forge().overnight_units.Step(AUTH, "plan it"), "07:00")
+    assert "skills/nicodeen/SKILL.md and follow it" in prompt.replace(os.sep, "/") and "`Commit: `" in prompt
+    house.account("Logged in using an API key")
+    assert "say the most it may use with --max-tokens" in house.start("--host", "codex")[1]["error"]
+
+
+def test_the_checks_a_plan_names_are_offered_without_what_they_ran_on(house):
+    unit = plan_auth(house.root, house.project)
+    section = unit / "sections" / f"{SECTION}.md"
+    section.write_text(section.read_text(encoding="utf-8") + "\nCommand: `node --test test/cart.test.js`\nCommand: <test command>\n",
+                       encoding="utf-8")
+    session = forge().overnight_session
+    found = session.checks(house.root, house.project)
+    assert ["node", "--test"] in found and ["npm", "run", "test"] in found
+    assert session._stem(["pytest", "tests/test_a.py", "-q"]) == ["pytest"]
+    assert session._stem(["uv", "run", "pytest", "-q", "tests"]) == ["uv", "run", "pytest", "-q", "tests"]
+
+
+def test_a_session_gets_its_rules_from_the_run(house):
+    runtime = forge()
+    asked = {"commands": [["npm", "test"], ["sh", "-c", "cd web && npm test"]], "outside": [], "sandbox": False, "host": "claude",
+             "decisions": runtime.decision_policy.read(house.root)}
+    folder, brief = house.root / ".git/nicodeen/overnight", house.project / "requirements.md"
+    rules = runtime.overnight_session.rules(asked, house.root, folder, [brief])
+    allow, deny = rules["permissions"]["allow"], rules["permissions"]["deny"]
+    assert "Bash(npm test *)" in allow and not any("sh -c" in rule for rule in allow)
+    assert f'Bash(python3 "{SCRIPT}" *)' in allow and "Bash(git commit *)" in allow
+    assert "Bash(git push *)" in deny and "Bash(git commit * --amend*)" in deny
+    assert any(rule.startswith("Edit(//") and rule.endswith("/project/requirements.md)") for rule in deny)
+    assert rules["hooks"]["PreToolUse"] and "sandbox" not in rules
+    asked |= {"commands": None, "outside": [["docker", "compose"]], "sandbox": True}
+    sandbox = runtime.overnight_session.rules(asked, house.root, folder, [brief])["sandbox"]
+    assert sandbox["allowUnsandboxedCommands"] is False and sandbox["excludedCommands"] == ["docker compose *"]
+    assert sandbox["filesystem"]["denyWrite"] == [str(folder)]
+
+
+def test_what_the_persons_own_settings_allow_is_said(house, monkeypatch, tmp_path):
+    home = tmp_path / "claude"
+    home.mkdir()
+    (home / "settings.json").write_text('{"permissions": {"allow": ["Bash(brew install:*)", "WebSearch"]}}', encoding="utf-8")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home))
+    assert any("already allow 1 command in every session, here too: brew install:*." in note for note in house.start()[1]["notes"])
+
+
+def test_the_time_a_run_ends_is_the_next_one_on_the_clock():
+    until, now = forge().overnight_start._until, time.time()
+    assert all(now < until(f"{hour:02}:30").timestamp() <= now + 25 * 3600 for hour in range(24))

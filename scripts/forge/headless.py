@@ -137,6 +137,23 @@ def running(folder: Path) -> bool:
     return False
 
 
+def beyond_plan(folder: Path, since: int = 0) -> tuple[bool, int]:
+    """Whether a session said that usage credits pay for it now that the plan ran out, and where to read on from."""
+    try:
+        with (folder / OUT).open("rb") as out:
+            out.seek(since)
+            said = out.read()
+    except FileNotFoundError:
+        return False, since
+    said = said[:said.rfind(b"\n") + 1]
+    paying = False
+    for line in said.splitlines():
+        if b'"isUsingOverage"' in line:
+            with suppress(ValueError, AttributeError):
+                paying = paying or bool((json.loads(line).get("rate_limit_info") or {}).get("isUsingOverage"))
+    return paying, since + len(said)
+
+
 def _record(folder: Path) -> dict[str, Any]:
     try:
         return _storage.load_json(folder / RECORD)
