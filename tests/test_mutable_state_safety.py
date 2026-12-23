@@ -240,7 +240,7 @@ LOCK_SITES = {
     ("rules.py", "check_command"): {"code_review/rules.json.lock"},
     ("scheduling.py", "_save_amendment"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
     ("scheduling.py", "implement_progress"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
-    **{("undo.py", name): set() for name in ("current", "restore", "save", "show")},  # Its store, outside any plan.
+    **{("undo.py", name): set() for name in ("current", "open_store", "restore", "save", "show")},  # Its store, outside any plan.
     ("usage.py", "_add"): set(),
     ("verification.py", "_verification_lock"): {".mutable-state.lock"},
     ("workflows.py", "_mutable_lifecycle"): {".mutable-state.lock"},
