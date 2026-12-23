@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -47,6 +48,12 @@ def unit_repo(tmp_path: Path, *sections: str, **edits: str) -> Path:
     return repo
 
 
+def own(repo: Path, section: str, *paths: str) -> None:
+    """A section owns these files in place of its own one."""
+    page = repo / UNIT / "sections" / f"{section}.md"
+    page.write_text(page.read_text().replace(SOURCES[section], "\n".join(paths)))
+
+
 def checkout(repo: Path, kind: str) -> Path:
     """Another checkout that commits as the first does: a clone takes none of its settings along."""
     here = other_checkout(repo, kind)
@@ -72,10 +79,22 @@ def capture(runtime, root: Path, section: str | None, argv: list[str], *options:
     return call(runtime, root, "implement-verify", *(("--section", section) if section else ()), *options, "--", *argv, ok=ok)
 
 
-def submit(runtime, root: Path, section: str, *args: str, ok: bool = True) -> dict:
+def record(runtime, root: Path, section: str, *args: str, ok: bool = True) -> dict:
+    """Records a section with its last run."""
     receipt = root / RECORDS / "verification" / f"{section}.json"
     return call(runtime, root, "implement-record-section", "--section", section, "--review-status", "pass", "--flight", "off",
-                "--verification-receipt", str(receipt), "--file", SOURCES[section], *args, ok=ok)
+                "--verification-receipt", str(receipt), *args, ok=ok)
+
+
+def submit(runtime, root: Path, section: str, *args: str, ok: bool = True) -> dict:
+    return record(runtime, root, section, "--file", SOURCES[section], *args, ok=ok)
+
+
+def confirm(runtime, root: Path, section: str) -> dict:
+    """Records a section that someone read."""
+    return call(runtime, root, "implement-record-section", "--section", section, "--review-status", "pass", "--flight", "off",
+                "--verification-source", "inspection", "--verification-outcome", "passed", "--verification", "Read the page aloud",
+                "--file", SOURCES[section], "--red-waiver", "manual", "Only a reader can tell")
 
 
 def write(root: Path, section: str) -> None:
@@ -296,6 +315,22 @@ def test_a_plan_committed_without_its_code_says_so(tmp_path):
     assert list(call(runtime, here, "status")["carried_sections"]) == [SECTION, SECOND]
 
 
+def test_tests_that_came_alone_are_no_sign_of_the_source(tmp_path):
+    runtime = forge()
+    repo = unit_repo(tmp_path, SECTION, SECOND)
+    set_up(runtime, repo)
+    capture(runtime, repo, SECTION, check(SOURCES[SECTION]), ok=False)
+    write(repo, SECTION)
+    (repo / "tests").mkdir(exist_ok=True)
+    (repo / "tests/test_auth.py").write_text("def test_sign_in(): pass\n")
+    capture(runtime, repo, SECTION, check(SOURCES[SECTION]))
+    submit(runtime, repo, SECTION, "--test-file", "tests/test_auth.py")
+    git(repo, "add", "project", "tests")
+    git(repo, "commit", "-q", "-m", "the plan and the tests")
+    status = call(runtime, checkout(repo, "clone"), "status")
+    assert status["next_section"] == SECTION and "carried_sections" not in status
+
+
 def test_a_section_that_changed_nothing_is_carried_too(tmp_path):
     """As one that only confirms what is there."""
     runtime = forge()
@@ -303,9 +338,7 @@ def test_a_section_that_changed_nothing_is_carried_too(tmp_path):
     write(repo, SECTION)
     commit(repo, "older source")
     set_up(runtime, repo)
-    call(runtime, repo, "implement-record-section", "--section", SECTION, "--review-status", "pass", "--flight", "off",
-         "--verification-source", "inspection", "--verification-outcome", "passed", "--verification", "Read the page aloud",
-         "--file", SOURCES[SECTION], "--red-waiver", "manual", "Only a reader can tell")
+    confirm(runtime, repo, SECTION)
     commit(repo, "confirm")
     assert list(call(runtime, checkout(repo, "clone"), "status")["carried_sections"]) == [SECTION]
 
@@ -517,9 +550,7 @@ def test_waived_sections_are_proven_as_they_were(tmp_path):
     runtime = forge()
     repo = started(runtime, tmp_path)
     write(repo, SECTION)
-    call(runtime, repo, "implement-record-section", "--section", SECTION, "--review-status", "pass", "--flight", "off",
-         "--verification-source", "inspection", "--verification-outcome", "passed", "--verification", "Read the page aloud",
-         "--file", SOURCES[SECTION], "--red-waiver", "manual", "Only a reader can tell")
+    confirm(runtime, repo, SECTION)
     capture(runtime, repo, SECOND, check("source.py"))
     write(repo, SECOND)
     capture(runtime, repo, SECOND, check("source.py"))
@@ -529,9 +560,7 @@ def test_waived_sections_are_proven_as_they_were(tmp_path):
     entry = to_prove(runtime, here, SECTION)
     assert "verify_before" not in entry["commands"]
     assert "--red-waiver manual 'Only a reader can tell'" in entry["next_action"]
-    call(runtime, here, "implement-record-section", "--section", SECTION, "--review-status", "pass", "--flight", "off",
-         "--verification-source", "inspection", "--verification-outcome", "passed", "--verification", "Read the page aloud",
-         "--file", SOURCES[SECTION], "--red-waiver", "manual", "Only a reader can tell")
+    confirm(runtime, here, SECTION)
     capture(runtime, here, SECOND, check("source.py"))
     entry = call(runtime, here, "next-section")
     assert entry["next_section"] == SECOND and "with --before" in entry["next_action"], "it ran on the finished source"
@@ -775,7 +804,8 @@ def test_nothing_here_is_touched_and_only_source_goes_back(tmp_path):
     set_up(runtime, repo)
     argv = [sys.executable, "-c", f"""import os, sys
 if os.environ.get("REPORT"):
-    report = {{name: open(name).read() for name in ("src/test_auth.py", "src/cases.py", "src/local.ini", "build/lib", ".env", "nested/other/.git/HEAD", "nested/task/file") if os.path.exists(name)}}
+    names = ("src/test_auth.py", "src/cases.py", "src/local.ini", "build/lib", ".env", "nested/other/.git/HEAD", "nested/task/file")
+    report = {{name: open(name).read() for name in names if os.path.exists(name)}}
     open(os.environ["REPORT"], "a").write(repr([os.path.exists("{SOURCES[SECTION]}"), report]) + "\\n")
 sys.exit(not os.path.isfile("{SOURCES[SECTION]}"))"""]
     capture(runtime, repo, SECTION, argv, ok=False)
@@ -1090,24 +1120,40 @@ def test_source_goes_back_to_right_before_its_section(tmp_path, since, shared):
         "commit": git(repo, "rev-parse", "HEAD^"), "changed": [*both[:1], SOURCES[SECOND]]}
 
 
-def test_a_commit_that_brought_work_of_two_sections_is_the_change_of_both(tmp_path):
+def test_of_a_commit_with_two_sections_a_begun_one_changed_what_the_other_did_not_record(tmp_path):
     runtime = forge()
     repo = shared_repo(tmp_path, "src/api.py")
+    add(repo, "start", to="src/api.py")
+    commit(repo, "a file to change")
     set_up(runtime, repo)
-    build(runtime, repo, SECTION)
-    (repo / "src/api.py").write_text("api = 1\n")
-    commit(repo, "build the first and the second")
-    before = capture(runtime, repo, SECOND, check("src/api.py"), "--before")["before"]
-    assert before == {"commit": git(repo, "rev-parse", "HEAD^"), "changed": ["src/api.py", SOURCES[SECTION]]}
+    built(runtime, repo, SECTION, "one")
+    add(repo, "two", to="src/api.py")
+    commit(repo, "the first, and the second as far as it is")
+    before = capture(runtime, repo, SECOND, says("one", "two"), "--before")["before"]
+    assert before == {"commit": git(repo, "rev-parse", "HEAD^"), "changed": ["src/api.py"]}
+    refused = capture(runtime, repo, SECOND, says("one"), "--before", ok=False)["error"]
+    assert f"passes without any source in the files {SECOND} changed, so it tests other code" in refused
 
 
-def shared_repo(tmp_path: Path, *more: str) -> Path:
-    """Two sections that own one file."""
+def make_independent(repo: Path) -> None:
+    """The second section does not wait for the first."""
+    index = repo / UNIT / "sections/index.md"
+    index.write_text(index.read_text().replace(f"| {SECOND} | {SECTION} |", f"| {SECOND} | none |"))
+
+
+def shared_repo(tmp_path: Path, *more: str, waits: bool = True) -> Path:
+    """Two sections that own one file. The second waits for the first, or not."""
     repo = unit_repo(tmp_path, SECTION, SECOND)
-    section = repo / UNIT / "sections" / f"{SECOND}.md"
-    section.write_text(section.read_text().replace(SOURCES[SECOND], "\n".join([SOURCES[SECTION], *more])))
+    own(repo, SECOND, SOURCES[SECTION], *more)
+    if not waits:
+        make_independent(repo)
     commit(repo, "both own one file")
     return repo
+
+
+def keep_records_out(repo: Path) -> None:
+    """The plan's records are in no commit."""
+    (repo / ".git/info/exclude").write_text(f"{RECORDS}/\n")
 
 
 def test_a_change_committed_before_its_failing_run_is_found(tmp_path):
@@ -1122,8 +1168,13 @@ def test_a_change_committed_before_its_failing_run_is_found(tmp_path):
     (repo / SOURCES[SECTION]).write_text("def sign_in(): return\n")
     assert "somewhere else" in capture(runtime, repo, SECOND, check("source.py"), "--before", ok=False)["error"]
     argv = [sys.executable, "-c", f"import sys; sys.exit('def' not in open('{SOURCES[SECTION]}').read())"]
-    before = capture(runtime, repo, SECOND, argv, "--before")["before"]  # The last edit alone breaks nothing.
-    assert before == {"commit": git(repo, "rev-parse", "HEAD^"), "changed": [SOURCES[SECTION]]}
+    result = capture(runtime, repo, SECOND, argv, "--before")
+    assert (result["outcome"], result["undone"]) == ("passed", ["not committed yet"]), "the last edit alone breaks nothing"
+    assert "name an older commit with --before <commit>" in result["next_action"]
+    result = capture(runtime, repo, SECOND, argv, "--before", "HEAD^")
+    assert result["before"] == {"commit": git(repo, "rev-parse", "HEAD^"), "changed": [SOURCES[SECTION]]}
+    assert result["undone"] == [git(repo, "log", "-1", "--format=%h %s"), "not committed yet"] and "next_action" not in result
+    assert capture(runtime, repo, SECOND, says("return"), "--before", "HEAD^")["outcome"] == "failed", "the change goes on uncommitted"
     capture(runtime, repo, SECOND, argv)
     submit(runtime, repo, SECOND, "--file", SOURCES[SECTION])
 
@@ -1132,13 +1183,9 @@ def test_a_change_committed_before_its_failing_run_is_found(tmp_path):
 def test_what_an_earlier_section_built_never_goes_back(tmp_path, records):
     """Else a check would fail for want of that and stand for a section that changed nothing."""
     runtime = forge()
-    repo = shared_repo(tmp_path)
-    if records == "of independent sections":
-        index = repo / UNIT / "sections/index.md"
-        index.write_text(index.read_text().replace(f"| {SECOND} | {SECTION} |", f"| {SECOND} | none |"))
-        commit(repo, "neither waits for the other")
+    repo = shared_repo(tmp_path, waits=records != "of independent sections")
     if records == "never":
-        (repo / ".git/info/exclude").write_text(f"{RECORDS}/\n")
+        keep_records_out(repo)
     start = git(repo, "rev-parse", "HEAD")
     set_up(runtime, repo)
     capture(runtime, repo, SECTION, check(SOURCES[SECTION]), ok=False)
@@ -1155,7 +1202,7 @@ def test_what_an_earlier_section_built_never_goes_back(tmp_path, records):
     refused = capture(runtime, repo, SECOND, check(SOURCES[SECTION]), "--before", ok=False)
     assert "changed nothing yet" in refused["error"]
     refused = capture(runtime, repo, SECOND, check(SOURCES[SECTION]), "--before", start, ok=False)
-    assert f"What changed first after {start} in the files of {SECOND} is the work of {SECTION}" in refused["error"]
+    assert f"What {SECTION} built in the files of {SECOND} came after {start}" in refused["error"]
     argv = [sys.executable, "-c", f"import sys; sys.exit('def' not in open('{SOURCES[SECTION]}').read())"]
     capture(runtime, repo, SECOND, argv, ok=False)
     (repo / SOURCES[SECTION]).write_text("def sign_in(): pass\n")
@@ -1174,6 +1221,400 @@ def test_what_an_earlier_section_built_never_goes_back(tmp_path, records):
     before = follow(runtime, call(runtime, here, "next-section")["commands"]["verify_before"])["before"]
     assert before == {"commit": first, "changed": [SOURCES[SECTION]]}
     assert capture(runtime, here, SECOND, argv, "--before", start)["before"]["commit"] == start, "as asked for"
+
+
+def says(*marks: str, folder: str = "src") -> list[str]:
+    """A check that these words are somewhere in the source."""
+    return [sys.executable, "-B", "-c", """import pathlib, sys
+text = "".join(path.read_text() for path in pathlib.Path(sys.argv[1]).rglob("*") if path.is_file())
+sys.exit(not all(mark in text for mark in sys.argv[2:]))""", folder, *marks]
+
+
+def add(root: Path, *marks: str, to: str = SOURCES[SECTION]) -> None:
+    (root / to).parent.mkdir(parents=True, exist_ok=True)
+    with (root / to).open("a") as file:
+        file.write("".join(f"{mark}\n" for mark in marks))
+
+
+def built(runtime, root: Path, section: str, mark: str, *options: str) -> None:
+    """A section that adds a word to the first one's file, with its runs and its record."""
+    capture(runtime, root, section, says(mark), ok=False)
+    add(root, mark)
+    capture(runtime, root, section, says(mark))
+    submit(runtime, root, section, "--file", SOURCES[SECTION], *options)
+
+
+@pytest.mark.parametrize("history", ["after another's edit", "in two commits", "formatted, its record apart", "formatted, its record in no commit",
+                                     "recorded by its folder", "recorded by its folder alone, before the code"])
+@pytest.mark.parametrize("waits", [True, False])
+def test_work_of_another_section_is_never_taken_for_its_own(tmp_path, history, waits):
+    """The second section changed nothing yet, whatever became of the first one's work in their file."""
+    runtime = forge()
+    repo = shared_repo(tmp_path, waits=waits)
+    add(repo, "start")
+    commit(repo, "a file to change")
+    if history == "formatted, its record in no commit":
+        keep_records_out(repo)
+    set_up(runtime, repo)
+    if history == "after another's edit":
+        add(repo, "edited")
+        commit(repo, "an edit of someone else")
+    if history == "in two commits":
+        add(repo, "part")
+        commit(repo, "a part of the first")
+    if history == "recorded by its folder alone, before the code":
+        own(repo, SECTION, "src")
+        commit(repo, "the first owns a folder")
+        capture(runtime, repo, SECTION, says("one"), ok=False)
+        add(repo, "one")
+        capture(runtime, repo, SECTION, says("one"))
+        record(runtime, repo, SECTION, "--file", "src")
+        git(repo, "add", "project")
+        git(repo, "commit", "-q", "-m", "the records")
+    else:
+        built(runtime, repo, SECTION, "one", *(("--file", "src") if history == "recorded by its folder" else ()))
+    if history.startswith("formatted"):
+        add(repo, "formatted")
+        git(repo, "add", "src")
+        git(repo, "commit", "-q", "-m", "as a commit hook left it")
+    if history != "formatted, its record in no commit":
+        commit(repo, "the first with its record")
+    refused = capture(runtime, repo, SECOND, says("one"), "--before", ok=False)["error"]
+    if not waits and history in ("after another's edit", "in two commits"):  # What came first may be the change of the second.
+        assert f"The check fails with {SECOND}'s change alone too" in refused
+        return
+    assert "changed nothing yet" in refused
+    if history == "in two commits":
+        refused = capture(runtime, repo, SECOND, says("one"), "--before", "HEAD~2", ok=False)["error"]
+        assert f"What {SECTION} built in the files of {SECOND} came after HEAD~2" in refused
+
+
+@pytest.mark.parametrize("history", ["recorded with later work", "proven here first", "proven here first, in no commit", "committed together"])
+def test_a_begun_change_is_found_beside_recorded_work(tmp_path, history):
+    runtime = forge()
+    repo = shared_repo(tmp_path)
+    add(repo, "start")
+    commit(repo, "a file to change")
+    if history == "proven here first, in no commit":
+        keep_records_out(repo)
+    set_up(runtime, repo)
+    capture(runtime, repo, SECTION, says("one"), ok=False)
+    add(repo, "one")
+    if history == "recorded with later work":
+        commit(repo, "the first")
+    capture(runtime, repo, SECTION, says("one"))
+    submit(runtime, repo, SECTION)
+    if history.startswith("proven here first"):
+        commit(repo, "the first with its record")
+    add(repo, "two")
+    commit(repo, "the second, not recorded yet")
+    here = checkout(repo, "clone")
+    if history == "proven here first, in no commit":
+        shutil.copytree(repo / RECORDS, here / RECORDS)
+    if history.startswith("proven here first"):
+        set_up(runtime, here)
+        capture(runtime, here, SECTION, says("one"), "--before")
+        capture(runtime, here, SECTION, says("one"))
+        submit(runtime, here, SECTION)
+    if history == "proven here first":
+        commit(here, "a second record, of the file as it is now")
+    # No one but the agent can tell them apart there.
+    named = ("HEAD^",) if history in ("committed together", "proven here first, in no commit") else ()
+    if named:
+        assert "changed nothing yet" in capture(runtime, here, SECOND, says("one", "two"), "--before", ok=False)["error"]
+    result = capture(runtime, here, SECOND, says("one", "two"), "--before", *named)
+    assert (result["outcome"], result["before"]["commit"]) == ("failed", git(repo, "rev-parse", "HEAD^"))
+    assert result["undone"] == [git(repo, "log", "-1", "--format=%h %s")]
+
+
+@pytest.mark.parametrize("recorded", ["other files, proven in a copy", "their folder", "the file as it was"])
+def test_a_section_that_changed_none_of_the_files_does_not_matter(tmp_path, recorded):
+    """Even where nothing in Git tells when it was done."""
+    runtime = forge()
+    repo = unit_repo(tmp_path, SECTION, SECOND)
+    keep_records_out(repo)
+    own(repo, SECTION, *{"their folder": ["src"], "the file as it was": [SOURCES[SECTION], SOURCES[SECOND]]}.get(recorded, [SOURCES[SECTION]]))
+    add(repo, "start", to=SOURCES[SECOND])
+    commit(repo, "a file to change")
+    set_up(runtime, repo)
+    if recorded == "other files, proven in a copy":
+        add(repo, "one")
+        commit(repo, "the first")
+        capture(runtime, repo, SECTION, says("one"), "--before")
+        capture(runtime, repo, SECTION, says("one"))
+        submit(runtime, repo, SECTION)
+    else:
+        built(runtime, repo, SECTION, "one")
+        commit(repo, "the first")
+    add(repo, "two", to=SOURCES[SECOND])
+    commit(repo, "the second, not recorded yet")
+    before = capture(runtime, repo, SECOND, says("one", "two"), "--before")["before"]
+    assert before == {"commit": git(repo, "rev-parse", "HEAD^"), "changed": [SOURCES[SECOND]]}
+
+
+def test_a_record_made_again_after_later_work_does_not_hide_that(tmp_path):
+    """The history holds only that record of the first section, with its files as the second left them."""
+    runtime = forge()
+    repo = shared_repo(tmp_path, "notes.txt")
+    add(repo, "start", to="notes.txt")
+    commit(repo, "a file to change")
+    set_up(runtime, repo)
+    capture(runtime, repo, SECTION, says("one"), ok=False)
+    add(repo, "one")
+    add(repo, "one", to="notes.txt")
+    capture(runtime, repo, SECTION, says("one"))
+    submit(runtime, repo, SECTION, "--file", "notes.txt")
+    git(repo, "add", "src", "notes.txt")
+    git(repo, "commit", "-q", "-m", "the first")
+    capture(runtime, repo, SECOND, says("two"), ok=False)
+    add(repo, "two")
+    git(repo, "add", "src")
+    git(repo, "commit", "-q", "-m", "the second")
+    add(repo, "two", to="notes.txt")
+    capture(runtime, repo, SECOND, says("two"))
+    submit(runtime, repo, SECOND, "--file", "notes.txt")
+    capture(runtime, repo, SECTION, says("one"))
+    submit(runtime, repo, SECTION, "--file", "notes.txt")
+    commit(repo, "its notes, and the records")
+    result = capture(runtime, checkout(repo, "clone"), SECOND, says("two"), "--before")
+    assert (result["outcome"], result["before"]["commit"]) == ("failed", git(repo, "rev-parse", "HEAD~2"))
+
+
+def test_an_edit_still_open_does_not_hide_a_committed_change(tmp_path):
+    runtime = forge()
+    repo = shared_repo(tmp_path, "notes.txt")
+    set_up(runtime, repo)
+    built(runtime, repo, SECTION, "one")
+    commit(repo, "the first")
+    add(repo, "two")
+    commit(repo, "the second, not recorded yet")
+    (repo / "notes.txt").write_text("an open edit\n")
+    result = capture(runtime, repo, SECOND, says("one", "two"), "--before")
+    assert result["before"] == {"commit": git(repo, "rev-parse", "HEAD^"), "changed": ["notes.txt", SOURCES[SECTION]]}
+
+
+@pytest.mark.parametrize("history", ["over two commits", "formatted after another's edit", "over two commits after another's edit",
+                                     "its test extended since"])
+def test_a_refactor_is_proven_wherever_its_change_is(tmp_path, history):
+    runtime = forge()
+    repo = shared_repo(tmp_path)
+    add(repo, "start")
+    (repo / "test_start.py").write_text("start\n")
+    commit(repo, "a file to change")
+    set_up(runtime, repo)
+    argv = [sys.executable, "-B", "-c", "import sys; text = open('src/auth.py').read(); sys.exit(not all(line.strip() in text for line in open('test_start.py')))"]
+    waiver = ("--red-waiver", "refactor", "Keeps what it does")
+    if history.endswith("after another's edit"):
+        add(repo, "edited")
+        (repo / "test_start.py").write_text("start\nedited\n")
+        commit(repo, "an edit of someone else")
+    start = git(repo, "rev-parse", "HEAD")
+    capture(runtime, repo, SECTION, argv)
+    add(repo, "tidied")
+    if history.startswith("over two commits"):
+        commit(repo, "the code")
+        (repo / "notes.txt").write_text("tidied\n")
+    capture(runtime, repo, SECTION, argv)
+    submit(runtime, repo, SECTION, "--file", "notes.txt", *waiver)
+    if history == "formatted after another's edit":
+        add(repo, "formatted")
+    commit(repo, "the first with its record")
+    if history == "its test extended since":
+        built(runtime, repo, SECOND, "two")
+        (repo / "test_start.py").write_text("start\ntwo\n")
+        commit(repo, "the second, tested in the same file")
+    result = capture(runtime, checkout(repo, "clone"), SECTION, argv, "--before")
+    assert (result["outcome"], result["before"]["commit"]) == ("passed", start)
+
+
+@pytest.mark.parametrize("name", ["openapi/spec.yaml", "packages/test-utils/index.js", "e2e/data.py"])
+@pytest.mark.parametrize("option", ["--file", "--test-file"])
+def test_a_section_that_changed_only_what_looks_like_tests_is_proven(tmp_path, name, option):
+    runtime = forge()
+    repo = unit_repo(tmp_path, SECTION)
+    own(repo, SECTION, name)
+    commit(repo, "own it")
+    set_up(runtime, repo)
+    argv = says("one", folder=Path(name).parts[0])
+    capture(runtime, repo, SECTION, argv, ok=False)
+    add(repo, "one", to=name)
+    capture(runtime, repo, SECTION, argv)
+    record(runtime, repo, SECTION, option, name)
+    commit(repo, "build")
+    result = follow(runtime, to_prove(runtime, checkout(repo, "clone"), SECTION)["commands"]["verify_before"])
+    assert (result["outcome"], result["before"]["changed"]) == ("failed", [name])
+
+
+def test_a_test_named_as_source_stays_with_its_check(tmp_path):
+    """The change extended it, so as it was before it would pass."""
+    runtime = forge()
+    repo = unit_repo(tmp_path, SECTION)
+    test = "tests/test_auth.py"
+    add(repo, "start")
+    add(repo, "start", to=test)
+    commit(repo, "a file and its test")
+    set_up(runtime, repo)
+    argv = [sys.executable, "-B", "-c", f"import sys; sys.exit(open({SOURCES[SECTION]!r}).read() != open({test!r}).read())"]
+    add(repo, "one", to=test)
+    capture(runtime, repo, SECTION, argv, ok=False)
+    add(repo, "one")
+    capture(runtime, repo, SECTION, argv)
+    submit(runtime, repo, SECTION, "--file", test)
+    commit(repo, "build")
+    result = follow(runtime, to_prove(runtime, checkout(repo, "clone"), SECTION)["commands"]["verify_before"])
+    assert (result["outcome"], result["before"]["changed"]) == ("failed", [SOURCES[SECTION]])
+
+
+def test_a_test_in_a_folder_of_tests_stays_with_its_check(tmp_path):
+    """Its own name does not say so. Without it, the check would fail for want of itself."""
+    runtime = forge()
+    repo = unit_repo(tmp_path, SECTION)
+    own(repo, SECTION, SOURCES[SECTION], "e2e/login.py")
+    commit(repo, "own it")
+    set_up(runtime, repo)
+    add(repo, "irrelevant")
+    add(repo, "pass", to="e2e/login.py")
+    assert capture(runtime, repo, SECTION, [sys.executable, "e2e/login.py"], "--before")["outcome"] == "passed"
+
+
+def test_a_pass_right_before_the_change_is_the_answer(tmp_path):
+    """What fails on an older source may be the work of someone else. The agent sees what went back and may name a commit."""
+    runtime = forge()
+    repo = shared_repo(tmp_path, waits=False)
+    add(repo, "start")
+    commit(repo, "a file to change")
+    set_up(runtime, repo)
+    add(repo, "part")
+    commit(repo, "the second begins")
+    built(runtime, repo, SECTION, "one")
+    commit(repo, "the first")
+    add(repo, "two")
+    commit(repo, "the second goes on")
+    result = capture(runtime, repo, SECOND, says("part"), "--before")
+    assert (result["outcome"], [line.partition(" ")[2] for line in result["undone"]]) == ("passed", ["the second goes on"])
+    result = capture(runtime, repo, SECOND, says("part"), "--before", "HEAD~3")
+    assert (result["outcome"], len(result["undone"])) == ("failed", 3)
+
+
+def test_work_in_no_commit_yet_is_proven_in_a_copy_of_the_folder(tmp_path):
+    runtime = forge()
+    repo = shared_repo(tmp_path)
+    add(repo, "start")
+    commit(repo, "a file to change")
+    set_up(runtime, repo)
+    built(runtime, repo, SECTION, "one")
+    built(runtime, repo, SECOND, "two")
+    here = tmp_path / "copy"
+    shutil.copytree(repo, here, symlinks=True)
+    for section in (SECTION, SECOND):
+        result = follow(runtime, to_prove(runtime, here, section)["commands"]["verify_before"])
+        assert (result["outcome"], result["before"]["commit"]) == ("failed", git(repo, "rev-parse", "HEAD"))
+        assert "undone" not in result, "its record tells what it changed"
+        follow(runtime, call(runtime, here, "next-section")["commands"]["verify_section"])
+        submit(runtime, here, section)
+
+
+def test_signatures_and_a_sparse_checkout_do_not_matter(tmp_path):
+    runtime = forge()
+    repo = shared_repo(tmp_path)
+    add(repo, "start")
+    add(repo, "guide", to="docs/guide.md")
+    commit(repo, "a file to change")
+    set_up(runtime, repo)
+    built(runtime, repo, SECTION, "one")
+    commit(repo, "the first")
+    add(repo, "two")
+    commit(repo, "the second, not recorded yet")
+    signed = git(repo, "cat-file", "commit", "HEAD").replace(
+        "\n\n", "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n -----END PGP SIGNATURE-----\n\n", 1)
+    made = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--stdin"], cwd=repo, input=f"{signed}\n".encode(),
+                          capture_output=True, check=True)
+    git(repo, "update-ref", "HEAD", made.stdout.decode().strip())
+    git(repo, "config", "gpg.program", "git")
+    git(repo, "config", "log.showSignature", "true")
+    assert len(git(repo, "log", "-1", "--format=%H").splitlines()) > 1, "the setting shows here"
+    git(repo, "sparse-checkout", "set", "src", "project")
+    add(repo, "new", to="docs/new.md")
+    result = capture(runtime, repo, SECOND, says("one", "two"), "--before")
+    assert result["before"] == {"commit": git(repo, "rev-parse", "HEAD^"), "changed": [SOURCES[SECTION]]}
+    assert [line.partition(" ")[2] for line in result["undone"]] == ["the second, not recorded yet"]
+
+
+@pytest.mark.parametrize("ok", [True, False])
+def test_a_copy_that_a_check_installed_is_named(tmp_path, monkeypatch, ok):
+    """An active environment then leads to a folder that is gone. One that uv is to make stays in the copy."""
+    runtime = forge()
+    repo = unit_repo(tmp_path, SECTION)
+    set_up(runtime, repo)
+    write(repo, SECTION)
+    environment = tmp_path / "environment"
+    for name in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT"):
+        monkeypatch.setenv(name, str(environment))
+    argv = [sys.executable, "-c", """import os, pathlib, sys
+place = pathlib.Path(os.environ["VIRTUAL_ENV"], "lib/python3/site-packages/demo-1.dist-info")
+place.mkdir(parents=True, exist_ok=True)
+(place / "direct_url.json").write_text(pathlib.Path.cwd().as_uri())
+sys.exit("UV_PROJECT_ENVIRONMENT" in os.environ or not os.path.exists(sys.argv[1]))""", SOURCES[SECTION] if ok else "missing"]
+    warning, = capture(runtime, repo, SECTION, argv, "--before", ok=ok)["warnings"]
+    assert f"installed a copy, which is gone now, into {environment}" in warning
+
+
+def test_a_project_whose_first_commit_holds_the_plan_goes_on(tmp_path):
+    runtime = forge()
+    repo = unit_repo(tmp_path, SECTION, SECOND)
+    settings = {key: git(repo, "config", key) for key in ("user.email", "user.name", "commit.gpgsign", "core.autocrlf", "core.longpaths")}
+    (repo / ".git").rename(tmp_path / "the history before")
+    git(repo, "init", "-q")
+    for setting in settings.items():
+        git(repo, "config", *setting)
+    set_up(runtime, repo)
+    build(runtime, repo, SECTION)
+    commit(repo, "first commit")
+    here = checkout(repo, "clone")
+    build(runtime, here, SECOND)
+    prove(runtime, here, SECTION)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs links, which Windows gives only to some users")
+def test_links_and_folders_go_back_and_come_along(tmp_path):
+    """A link that Git ignores comes into a copy, and what is a folder or a link to one now was something else before."""
+    runtime = forge()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "set.csv").write_text("1\n")
+    repo = unit_repo(tmp_path, SECTION)
+    own(repo, SECTION, "bin/tool/main", "src/current")
+    for name in ("bin/tool", "src/one/value", "src/two/value"):
+        add(repo, name, to=name)
+    (repo / "src/current").symlink_to("one", target_is_directory=True)
+    (repo / "config").symlink_to("../outside")
+    (repo / ".gitignore").write_text("data\nloop\n")
+    commit(repo, "a tool and a link")
+    set_up(runtime, repo)
+    for name, leads in (("data", outside), ("loop", "loop")):
+        (repo / name).symlink_to(leads)
+    (repo / "bin/tool").unlink()
+    add(repo, "bin/tool", to="bin/tool/main")
+    (repo / "src/current").unlink()
+    (repo / "src/current").symlink_to("two", target_is_directory=True)
+    argv = [sys.executable, "-c", """import os, sys
+print(os.path.isdir("bin/tool"), os.readlink("src/current"), os.path.exists("data/set.csv"), os.path.exists("config/set.csv"))
+sys.exit(os.readlink("src/current") != "two")"""]
+    result = capture(runtime, repo, SECTION, argv, "--before")
+    assert result["stdout_tail"].split() == ["False", "one", "True", "True"]
+    assert result["before"]["changed"] == ["bin/tool", "bin/tool/main", "src/current"]
+
+
+def test_code_written_anew_under_another_name_is_no_failure_before(tmp_path):
+    """Nothing tells where it was, but on the whole source of then the check passes."""
+    runtime = forge()
+    repo = unit_repo(tmp_path, SECTION)
+    add(repo, *["ready = 1"] * 40, to="src/older.py")
+    commit(repo, "the source to replace")
+    set_up(runtime, repo)
+    (repo / "src/older.py").unlink()
+    add(repo, *["ready = True  # written anew"] * 9)
+    assert capture(runtime, repo, SECTION, says("ready"), "--before")["outcome"] == "passed"
 
 
 def test_only_the_change_of_a_section_goes_back(tmp_path):
@@ -1284,6 +1725,43 @@ def test_a_failure_before_is_found_where_a_later_section_took_the_code(tmp_path,
         assert result["before"] == {"commit": git(repo, "rev-parse", "HEAD~2"), "changed": [SOURCES[SECTION], SOURCES[SECOND]]}
 
 
+@pytest.mark.parametrize("ways", ["in one file", "in files of their own"])
+def test_a_check_of_what_a_later_section_built_shows_nothing_of_an_earlier_one(tmp_path, ways):
+    """It fails without the earlier change too, as the later one goes back with it. With the earlier change alone it has to
+    pass, unless it is the check that the section was recorded with, which failed before that change once."""
+    runtime = forge()
+    repo = shared_repo(tmp_path)
+    source = SOURCES[SECTION] if ways == "in one file" else SOURCES[SECOND]
+    set_up(runtime, repo)
+    says = {name: [sys.executable, "-c", f"""import glob, os, sys
+if "nicodeen-before-" in os.getcwd() and len(os.listdir("../..")) > 1:
+    sys.exit("more than one copy")
+sys.exit({name!r} not in "".join(open(source).read() for source in glob.glob("src/*.py")))"""]
+            for name in ("sign_in", "sign_out", "sign")}
+    capture(runtime, repo, SECTION, says["sign_in"], ok=False)
+    (repo / "src").mkdir()
+    (repo / SOURCES[SECTION]).write_text("def sign_in(): pass\n")
+    capture(runtime, repo, SECTION, says["sign_in"])
+    submit(runtime, repo, SECTION)
+    commit(repo, "build the first")
+    capture(runtime, repo, SECOND, says["sign_out"], ok=False)
+    (repo / SOURCES[SECTION]).write_text("def sign_in(): pass\n" + ("def sign_out(): pass\n" if source == SOURCES[SECTION] else ""))
+    if source != SOURCES[SECTION]:
+        (repo / source).write_text("def sign_out(): pass\n")
+    capture(runtime, repo, SECOND, says["sign_out"])
+    submit(runtime, repo, SECOND, "--file", source)
+    if ways == "in one file":
+        refused = capture(runtime, repo, SECTION, says["sign_out"], "--before", ok=False)["error"]
+        assert f"fails with {SECTION}'s change alone too" in refused, "nor before the later one is committed"
+    commit(repo, "build the second")
+    here = checkout(repo, "clone")
+    before = to_prove(runtime, here, SECTION)["commands"]["verify_before"]
+    refused = capture(runtime, here, SECTION, says["sign_out"], "--before", ok=False)["error"]
+    assert f"fails with {SECTION}'s change alone too, on the source of {git(repo, 'rev-parse', 'HEAD^')[:12]}" in refused
+    assert capture(runtime, here, SECTION, says["sign"], "--before")["before"]["changed"][0] == SOURCES[SECTION]
+    follow(runtime, before)
+
+
 def test_a_failure_for_want_of_other_work_is_not_taken_for_one_before(tmp_path):
     """Until a record tells that a section's check failed before its change, only that change goes back."""
     runtime = forge()
@@ -1298,16 +1776,20 @@ def test_a_failure_for_want_of_other_work_is_not_taken_for_one_before(tmp_path):
     assert submit(runtime, repo, SECTION, ok=False)["error_code"] == "missing-red-run"
 
 
-def test_a_teammates_change_is_captured_beside_a_section_recorded_here(tmp_path):
+@pytest.mark.parametrize("lists", ["its own file", "the teammate's too"])
+def test_a_teammates_change_is_captured_beside_a_section_recorded_here(tmp_path, lists):
+    """Also where that one names a file of the change, which it did not touch."""
     runtime = forge()
     repo = unit_repo(tmp_path, SECTION, SECOND)
-    index = repo / UNIT / "sections/index.md"
-    index.write_text(index.read_text().replace(f"| {SECOND} | {SECTION} |", f"| {SECOND} | none |"))
+    make_independent(repo)
     commit(repo, "neither waits for the other")
     set_up(runtime, repo)
     write(repo, SECTION)
     commit(repo, "a teammate's change")
-    build(runtime, repo, SECOND)
+    capture(runtime, repo, SECOND, check(SOURCES[SECOND]), ok=False)
+    write(repo, SECOND)
+    capture(runtime, repo, SECOND, check(SOURCES[SECOND]))
+    submit(runtime, repo, SECOND, *(("--file", SOURCES[SECTION]) if lists == "the teammate's too" else ()))
     commit(repo, "build the second")
     capture(runtime, repo, SECTION, check(SOURCES[SECTION]), "--before", "HEAD~2")
     capture(runtime, repo, SECTION, check(SOURCES[SECTION]))
@@ -1772,9 +2254,7 @@ def test_evidence_that_names_no_folder_is_carried_past_a_setup(tmp_path):
     runtime = forge()
     repo = started(runtime, tmp_path)
     write(repo, SECTION)
-    call(runtime, repo, "implement-record-section", "--section", SECTION, "--review-status", "pass", "--flight", "off",
-         "--verification-source", "inspection", "--verification-outcome", "passed", "--verification", "Read the page aloud",
-         "--file", SOURCES[SECTION], "--red-waiver", "manual", "Only a reader can tell")
+    confirm(runtime, repo, SECTION)
     path = repo / RECORDS / "zagrosi_implement_state.json"
     saved = json.loads(path.read_text())
     del saved["completed_sections"][SECTION]["verification_result"]["planning_dir"]
@@ -1784,6 +2264,23 @@ def test_evidence_that_names_no_folder_is_carried_past_a_setup(tmp_path):
     for _ in range(2):
         assert call(runtime, here, "status")["carried_sections"] == {SECTION: str(repo / UNIT)}
         set_up(runtime, here)
+
+
+def test_damaged_evidence_of_another_checkout_is_captured_anew(tmp_path):
+    runtime = forge()
+    repo = pair_repo(runtime, tmp_path, recorded=True)
+    build(runtime, repo, SECOND)
+    commit(repo, "build the second")
+    here = checkout(repo, "clone")
+    pair, saved = (here / RECORDS / name for name in (f"verification/{SECTION}-compatibility.json", "zagrosi_implement_state.json"))
+    damaged = json.loads(pair.read_text())
+    damaged["declaration"] = {}
+    pair.write_text(json.dumps(damaged))
+    assert f"{SECTION} was recorded in" in call(runtime, here, "status")["next_action"]
+    damaged = json.loads(saved.read_text())
+    damaged["completed_sections"][SECTION]["input_snapshot"]["code"]["source.py"] = {}
+    saved.write_text(json.dumps(damaged))
+    call(runtime, here, "status")
 
 
 def test_a_record_whose_postflight_failed_elsewhere_needs_runs_made_here(tmp_path):

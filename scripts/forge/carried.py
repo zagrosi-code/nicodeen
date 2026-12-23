@@ -35,6 +35,13 @@ def without_code(planning_dir: Path, section: str, target_dir: Path) -> str | No
     return moved and mutable_inputs.made_in(planning_dir, record, moved)
 
 
+def changed_source(record: dict[str, Any]) -> list[str]:
+    """The files a completion record hashed, without its tests: those recorded as such or named like some. A section with
+    nothing else changed only them."""
+    names, tests = mutable_inputs.hashed_code(record), record.get("test_files") or []
+    return [name for name in names if name not in tests and not markdown.is_test_path(name)] or list(names)
+
+
 def _code_came(planning_dir: Path, record: dict[str, Any], target_dir: Path) -> bool:
     """Whether what a section changed came along. Otherwise, as with a plan merged ahead of its code, nothing could build on
     it. It did if its files are as recorded, if a record made since says that one is gone, or if one is new or changed since the
@@ -42,7 +49,7 @@ def _code_came(planning_dir: Path, record: dict[str, Any], target_dir: Path) -> 
     changed, one that is here is enough."""
     since = _since(planning_dir, record)
     code = mutable_inputs.hashed_code(record)
-    files = [name for name, value in code.items() if value and red_runs.DIGEST.fullmatch(value)]
+    files = [name for name in changed_source(record) if (value := code[name]) and red_runs.DIGEST.fullmatch(value)]
     if not files or any(made.get(name, "") is None for made in since for name in files):
         return True
     here = [name for name in files if os.path.lexists(target_dir / name)]
@@ -79,7 +86,7 @@ def ran_here(planning_dir: Path, section: str | None = None, target_dir: Path | 
 def finished(planning_dir: Path, section: str, target_dir: Path) -> bool:
     """Whether what a section carried here changed is in place, tests aside: as committed or as it or a record since has it."""
     found = proof(planning_dir, section, target_dir)
-    names = [] if found is None else [name for name in mutable_inputs.hashed_code(found.record) if not markdown.is_test_path(name)]
+    names = [] if found is None else changed_source(found.record)
     if not names or found is None:
         return False
     known = [mutable_inputs.hashed_code(found.record), *_since(planning_dir, found.record)]

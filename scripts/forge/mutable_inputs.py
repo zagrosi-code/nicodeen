@@ -340,7 +340,8 @@ def _recorded_code(planning_dir: Path, target_dir: str) -> dict[str, str | None]
 def hashed_code(record: dict) -> dict[str, str | None]:
     """The files a completion record hashed, by path."""
     snapshot = record.get("input_snapshot")
-    return snapshot["code"] if isinstance(snapshot, dict) and isinstance(snapshot.get("code"), dict) else {}
+    code = snapshot.get("code") if isinstance(snapshot, dict) else None
+    return code if isinstance(code, dict) and all(value is None or isinstance(value, str) for value in code.values()) else {}
 
 
 def captured_in(result) -> str | None:
@@ -406,7 +407,7 @@ def _code_observation(target_dir: Path, path: Path) -> str | None:
             if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
                 raise ValueError(f"Observed code path is not a regular file: {name}")
             return hashlib.file_digest(handle, "sha256").hexdigest()
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):  # A file may have taken the place of its folder.
         return None
 
 
