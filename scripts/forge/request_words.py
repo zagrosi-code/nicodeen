@@ -8,6 +8,7 @@ import re
 from . import leftovers as _leftovers
 
 NAME = re.compile(r"[A-Za-z][\w$]*")
+SAID = re.compile(rf"{NAME.pattern}(?:-{NAME.pattern})*")  # In a sentence, `rate-limit` is one name.
 # Words that say what is done to the code or hold a sentence together: nobody would search for them.
 COMMON = frozenset(stem for word in """
     a about after again all also always an and any are as at avoid back be because been before being better between both but by can cannot
@@ -30,12 +31,12 @@ PLACES = re.compile(r"https?://\S+|\b[\w.@-]*(?:/[\w.@-]+)*\.(?:[cm]?[jt]sx?|pyi
 @functools.lru_cache(maxsize=None)
 def stems(name: str) -> tuple[str, ...]:
     """The words in a name without their endings, so `users` meets `getUser`, then each two neighbours as one word: a search for
-    `openapi` finds `OpenApi`."""
-    words = [word.lower() for word in _leftovers.WORD.findall(name) if len(word) > 1]
-    return tuple(stem for word in [*words, *map("".join, zip(words, words[1:]))] for stem in _leftovers._words(word))
+    `openapi` finds `OpenApi`, and one for `oauth` finds `OAuth`."""
+    words = [word.lower() for word in _leftovers.WORD.findall(name)]
+    return tuple(stem for word in [*(word for word in words if len(word) > 1), *map("".join, zip(words, words[1:]))] for stem in _leftovers._words(word))
 
 
 def asked(text: str) -> tuple[str, ...]:
     """What a search for these words would look for, each once: neither a place they name nor a word that says nothing about it."""
     said = PLACES.sub(" ", FRONT.sub("", text, count=1))
-    return tuple(dict.fromkeys(stem for name in NAME.findall(said) for stem in stems(name) if stem not in COMMON))
+    return tuple(dict.fromkeys(stem for name in SAID.findall(said) for stem in stems(name) if stem not in COMMON))

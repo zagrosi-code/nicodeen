@@ -19,7 +19,7 @@ from . import past_changes as _past_changes
 from . import provenance as _provenance
 from . import purpose as _purpose
 from . import test_finder as _test_finder
-from .request_words import COMMON, NAME, stems
+from .request_words import COMMON, SAID, stems
 
 NAMED = 3  # Definitions, tests and other files named with a place.
 STRETCH = 120  # Lines without a definition after which another stretch of code begins.
@@ -29,7 +29,7 @@ ALIKE = .3  # How much of the words an older change has to share to be a reason.
 
 def looked_for(words: str) -> dict[str, str]:
     """The words as the names in code hold them, each with how it was typed. Common ones count only where there are no others."""
-    found = {stem: name for name in NAME.findall(words) for stem in stems(name)}
+    found = {stem: name for name in SAID.findall(words) for stem in stems(name)}
     return {stem: name for stem, name in found.items() if stem not in COMMON} or found
 
 
