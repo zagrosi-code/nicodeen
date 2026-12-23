@@ -529,7 +529,7 @@ COMMAND_CATALOG = [
     },
     {
         "name": "workflow", "phase": "utility",
-        "summary": "Forecast a change and compare outcomes",
+        "summary": "Plan and check edits",
         "aliases": [], "examples": ["workflow brief --file src/orders.py --target-dir ."],
     },
     {
