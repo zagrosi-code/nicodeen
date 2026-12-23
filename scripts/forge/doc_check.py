@@ -59,6 +59,7 @@ OWN = frozenset("""access add audit bin build-info cache ci config create dedupe
     uninstall unplug up update upgrade version versions view why workspace workspaces x env licenses server sbom -v""".split())
 RUNNERS = re.compile(r"^(?:python(?:3(?:\.\d+)?)?|node|bash|sh|zsh|ruby|php|tsx|ts-node|deno run|uv run(?: python)?|bun)\s+"
                      r"(?:-(?![mce]\b)[\w-]+\s+)*(?P<path>[\w.@][\w./@-]*\.\w+)(?=\s|$)")
+TESTS = re.compile(r"^(?:(?:python3?\s+-m|(?:uv|poetry) run(?:\s+python3?\s+-m)?|npx|bunx)\s+)?(?:pytest|vitest|jest|mocha)(?P<rest>\s.*)")
 HOOKS = (("--check", re.compile(r"\b(?:run|pass\w*|ensure|make sure|green)\b.*\b(?:tests?|lint\w*|type-?check\w*|build)\b.*\b(?:before|after|when|until)\b"
                                 r"|\bbefore (?:finishing|you finish|you stop|saying|you say|completing|declaring)\b.*\b(?:tests?|lint|type-?check|build)\b", re.I)),
          ("--guardrails", re.compile(r"\b(?:never|do not|don'?t|must not)\b.*(?:\bforce[- ]push|\bpush (?:directly )?to (?:main|master)\b|\brm -rf\b|"
@@ -243,13 +244,20 @@ def _command(report: Report, project: Project, command: str, number: int, bases:
             report.checked["commands"] += 1
             if project.find(match["path"], bases) is None:
                 report.add("no-such-command", number, part, project.elsewhere(match["path"]), match["path"])
+        elif match := TESTS.match(part):
+            words = match["rest"].split()
+            for path in (word.split("::")[0] for before, word in zip(["", *words], words) if not re.match(r"--[\w-]+$|-[ckmopt]$", before)):
+                if FILE.match(path) or FOLDER.match(path):
+                    report.checked["commands"] += 1
+                    if project.find(path, bases) is None:
+                        report.add("no-such-command", number, part, project.elsewhere(path), path)
 
 
 def _quoted(report: Report, project: Project, quoted: str, number: int, bases: list[str], own: set[str]) -> None:
     quoted = quoted.strip()
     if MADE_UP.search(quoted) or HOST.match(quoted) or quoted.startswith(("~", "/", "-", "@", "http")):
         return
-    if re.match(r"(?:npm|pnpm|yarn|bun|make|just|python3?|node|bash|sh|uv run)\s|\./", quoted):
+    if re.match(r"(?:npm|pnpm|yarn|bunx?|make|just|python3?|node|bash|sh|(?:uv|poetry) run|npx|pytest|vitest|jest|mocha)\s|\./", quoted):
         _command(report, project, quoted, number, bases)
     elif CITED.fullmatch(quoted):
         return  # Read from the line as a whole.

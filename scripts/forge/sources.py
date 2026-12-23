@@ -82,7 +82,7 @@ TEST_MANIFEST = {
     "test_direct_routing.py": "5f5df2f78ca1696f8a260e86133cda874528c73895376a4e5b9c5111cb8b458a",
     "test_direct_trials.py": "58eb467db4ba289ac9a94d1ea6ec92b87ba957ff1efc3eeeca9ece7153aa643a",
     "test_directory_observations.py": "8a444d00cf2273f5e32f0722de4efe23b008e22e325ac8c5f431f2f62e2692fa",
-    "test_doc_check.py": "b99e2de30e430f2d815ae0c78c21142d55637c5731239d63615549434d4fc6df",
+    "test_doc_check.py": "82fa785bb84779590202aa8ecca3134e43dd0fd19bd2846c50a94f7ac98cdde2",
     "test_doc_limits.py": "a87a0ba8854634af2a0f104f137ca4f4a740eff4f7b980e5fdcdc53d4832f343",
     "test_engineering_guidance.py": "6b4cd2be8cc5d2726a8745074981e84d03f1733674d6acd966fd8c92ecc17bd7",
     "test_evaluation_docs.py": "9494a7f95f4058d91c32a9834998fcd0430f784d48c03e38189ab034c8a7b483",
