@@ -7,6 +7,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+import functools
 import hashlib
 from pathlib import Path, PurePosixPath
 import posixpath
@@ -448,7 +449,6 @@ class Sources:
                     self.code[name] = text
         self._read: dict[str, Code] = {}
         self._imports: dict[str, dict[str, tuple[str, str]]] = {}
-        self._defined: dict[str, list[tuple[str, int]]] | None = None
 
     def text(self, name: str) -> str:
         """The text of a file, "" when it is larger than 1 MiB or no text."""
@@ -494,8 +494,6 @@ class Sources:
     def _place(self, words: list[str], near: str) -> tuple[str, int] | None:
         """Where the function or class is written: where this file imports it from, in this file, beside it, in the file or folder its name
         begins with, or in the only file that has it. None where that leaves several."""
-        if self._defined is None:
-            self._index()
         module, own = self._imported(near).get(words[0], ("", ""))
         folder, places = PurePosixPath(near).parent, self._defined.get(words[-1], [])
         part = len(words) > 1  # `orders.list`: the import may name a file, or a folder that holds it.
@@ -507,17 +505,19 @@ class Sources:
                 return some[0] if len(some) == 1 else None
         return None
 
-    def _index(self) -> None:
-        """Note where every function and class is written, and what each script hands out by default."""
-        self._defined = {}
+    @functools.cached_property
+    def _defined(self) -> dict[str, list[tuple[str, int]]]:
+        """Where every function and class is written, and what each script hands out by default."""
+        found: dict[str, list[tuple[str, int]]] = {}
         for file, text in self.code.items():
             own: dict[str, int] = {}
             for match in DEFINED.finditer(text):
                 if not text[text.rfind("\n", 0, match.start()) + 1:match.end()].lstrip().startswith(("//", "#", "*", "/*")):
                     own.setdefault(match["name"] or match["member"], match.start())
-                    self._defined.setdefault(match["name"] or match["member"], []).append((file, match.start()))
+                    found.setdefault(match["name"] or match["member"], []).append((file, match.start()))
             if (given := DEFAULT.search(text)) and (at := own.get(given["same"]) if given["same"] else given.start()) is not None:
-                self._defined.setdefault("default", []).append((file, at))
+                found.setdefault("default", []).append((file, at))
+        return found
 
     def definition(self, word: str, near: str) -> Answer:
         """What a function or class named here does, with the decorators above it, or nothing where it is not clear which one is meant."""
