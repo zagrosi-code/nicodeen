@@ -1,4 +1,7 @@
-"""Set up and record each phase: `project-setup`, `plan-setup`, `implement-setup` and `implement-record-section`."""
+"""Set up each phase and record a built section.
+
+The commands are `project-setup`, `project-create-dirs`, `plan-setup`, `implement-setup` and `implement-record-section`.
+"""
 
 from __future__ import annotations
 

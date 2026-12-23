@@ -1,4 +1,7 @@
-"""Install nicodeen in Codex, look for an update and check a release: `install`, `update-check`, `release-check`."""
+"""Install nicodeen in Codex, compare what is installed with this source, check a release.
+
+The commands are `install`, `update-check` and `release-check`; `auto_update` is the one that looks for new releases.
+"""
 
 from __future__ import annotations
 

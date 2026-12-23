@@ -1,4 +1,4 @@
-"""The command line: every command's options and the module that handles it. Start here to find a command."""
+"""The command line: most commands' options, and the modules that register the rest. Start here to find a command."""
 
 from __future__ import annotations
 
@@ -87,6 +87,24 @@ def add_flight_args(parser: argparse.ArgumentParser) -> None:
         default="auto",
         help="Run phase-aware flight gates automatically.",
     )
+
+
+def add_comparison_args(parser: argparse.ArgumentParser, *, performance: bool) -> None:
+    """What `review-diff` and `performance` take: two revisions to compare and a probe to run on both."""
+    parser.add_argument("--target-dir", default=".")
+    parser.add_argument("--base", required=performance, help="Baseline revision or PR target branch.")
+    parser.add_argument("--timeout", type=float, default=60, help="Seconds per check.")
+    revisions = parser.add_mutually_exclusive_group()
+    revisions.add_argument("--head", help="Candidate revision. Defaults to the working tree.")
+    if performance:
+        parser.add_argument("--runs", type=int, default=3)
+        parser.add_argument("--max-queries", type=int)
+        parser.add_argument("--max-network-calls", type=int)
+        parser.add_argument("--max-slowdown-pct", type=float)
+    else:
+        revisions.add_argument("--pr", type=int, help="Read a remote pull request. Requires --base.")
+        parser.add_argument("--remote", default="origin")
+    parser.add_argument("argv", nargs=argparse.REMAINDER, help="Explicit trusted probe after --, run in copies.")
 
 
 def command_help(name: str) -> str | None:
@@ -207,11 +225,8 @@ def add_plan_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--planning-dir", required=True)
     p.set_defaults(func=invoke_command, handler=('plan.prompts', 'deep_plan_check_sections'))
 
-    p = sub.add_parser(
-        "plan-generate-section-prompts",
-        aliases=["zagrosi-plan-generate-section-prompts", "deep-plan-generate-section-prompts"],
-        help=command_help("plan-generate-section-prompts"),
-    )
+    p = sub.add_parser("plan-generate-section-prompts", help=command_help("plan-generate-section-prompts"),
+                       aliases=["zagrosi-plan-generate-section-prompts", "deep-plan-generate-section-prompts"])
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES), default=_policy.DEFAULT_DEPTH)
     p.add_argument("--batch-size", type=int, default=4)
@@ -367,11 +382,8 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     )
     p.set_defaults(func=invoke_command, handler=('detached.handoff', 'detached_implement_evidence_handoff'))
 
-    p = sub.add_parser(
-        "implement-record-section",
-        aliases=["zagrosi-implement-record-section", "deep-implement-record-section"],
-        help=command_help("implement-record-section"),
-    )
+    p = sub.add_parser("implement-record-section", help=command_help("implement-record-section"),
+                       aliases=["zagrosi-implement-record-section", "deep-implement-record-section"])
     p.add_argument("--sections-dir", required=True)
     p.add_argument("--section", required=True)
     p.add_argument("--commit")
@@ -675,23 +687,13 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--head", help="Candidate revision. Defaults to the working tree.")
     p.set_defaults(func=invoke_command, handler=("changes.leftovers", "run"))
 
-    for name, module in (("review-diff", "review.review_diff"), ("performance", "checks.performance")):
-        p = sub.add_parser(name, help=command_help(name))
-        p.add_argument("--target-dir", default=".")
-        p.add_argument("--base", required=name == "performance", help="Baseline revision or PR target branch.")
-        p.add_argument("--timeout", type=float, default=60, help="Seconds per check.")
-        revisions = p.add_mutually_exclusive_group()
-        revisions.add_argument("--head", help="Candidate revision. Defaults to the working tree.")
-        if name == "review-diff":
-            revisions.add_argument("--pr", type=int, help="Read a remote pull request. Requires --base.")
-            p.add_argument("--remote", default="origin")
-        else:
-            p.add_argument("--runs", type=int, default=3)
-            p.add_argument("--max-queries", type=int)
-            p.add_argument("--max-network-calls", type=int)
-            p.add_argument("--max-slowdown-pct", type=float)
-        p.add_argument("argv", nargs=argparse.REMAINDER, help="Explicit trusted probe after --, run in copies.")
-        p.set_defaults(func=invoke_command, handler=(module, "run"))
+    p = sub.add_parser("review-diff", help=command_help("review-diff"))
+    add_comparison_args(p, performance=False)
+    p.set_defaults(func=invoke_command, handler=("review.review_diff", "run"))
+
+    p = sub.add_parser("performance", help=command_help("performance"))
+    add_comparison_args(p, performance=True)
+    p.set_defaults(func=invoke_command, handler=("checks.performance", "run"))
 
     p = sub.add_parser("provider-status", help="Show optional reviewer availability without making model requests.")
     p.add_argument("--check-cli", action="store_true", help="Check native CLI version and review flags using bounded offline help probes.")

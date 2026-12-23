@@ -1,4 +1,4 @@
-"""What Git says changed: names in a diff and hidden files, for `patch-scope`, `commit-message`, `implementation-drift`."""
+"""What Git says changed, for `patch-scope` and `implementation-drift`; also drafts a section's `commit-message`."""
 
 from __future__ import annotations
 

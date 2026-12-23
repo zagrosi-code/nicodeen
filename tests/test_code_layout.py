@@ -171,6 +171,13 @@ def test_every_import_names_a_module():
     assert [f"{'/'.join(path)}.py:{line}" for path in modules() for line, found in imports(path) if not found] == []
 
 
+def test_a_search_finds_every_command():
+    """AGENTS.md leads from a command to its code by a search for `add_parser("undo"`."""
+    source = {path: path.read_text(encoding="utf-8") for path in FORGE.rglob("*.py")}
+    names = re.findall(r'"name": "([\w-]+)"', source[FORGE / "core/policy.py"])
+    assert names and [name for name in names if not any(f'add_parser("{name}"' in text for text in source.values())] == []
+
+
 def test_core_imports_from_no_other_folder():
     assert [f"{'/'.join(path)}.py:{line} imports {'.'.join(found)}" for path in modules() if path[0] == "core"
             for line, found in imports(path) if found and found[0] != "core"] == []

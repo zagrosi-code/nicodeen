@@ -1,4 +1,4 @@
-"""Hand a group of a committed plan's sections to another checkout and verify what comes back: `section-group`."""
+"""Hand a group of a plan's sections to another checkout, which checks it on that exact commit: `section-group`."""
 from __future__ import annotations
 
 import argparse
@@ -11,7 +11,7 @@ import uuid
 
 
 def add_commands(sub, invoke_command):
-    command = sub.add_parser('section-group', help='Hand off and verify selected sections on an exact Git tree.')
+    command = sub.add_parser("section-group", help="Hand off and verify selected sections on an exact Git tree.")
     actions = command.add_subparsers(dest='group_action', required=True)
     for action in ('create', 'inspect', 'verify'):
         parser = actions.add_parser(action)

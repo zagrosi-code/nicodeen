@@ -7,8 +7,6 @@ this file; Claude Code loads it through [`.claude/CLAUDE.md`](.claude/CLAUDE.md)
 
 - `skills/`: the seventeen skills, each with a `SKILL.md`, a Codex listing in
   `agents/openai.yaml` and usually a `references/` folder read on demand.
-  `nicodeen` routes a request through `project`, `plan` and `implement`; the others
-  also run on their own.
 - `agents/`: Claude Code's subagents.
 - `scripts/zagrosi_skills.py`: the helper every skill runs, with
   [its modules](#modules) in `scripts/forge/`. It uses only the Python 3.11
@@ -28,7 +26,8 @@ this file; Claude Code loads it through [`.claude/CLAUDE.md`](.claude/CLAUDE.md)
 
 ### Modules
 
-Each folder of `scripts/forge/` names the module to open first in its `__init__.py`:
+Each folder of `scripts/forge/` but `stable_update` names the module to open first in
+its `__init__.py`:
 
 - `core`: files, output, Markdown, running programs; imports no other folder
 - `guard`: commands an agent may not run
@@ -48,7 +47,8 @@ Each folder of `scripts/forge/` names the module to open first in its `__init__.
 - `install`: hosts, updates, `doctor`; it schedules `stable_update`
 
 To find a command's code, search for `add_parser("undo"`: `handler` below it names the
-module and function. To find a module's tests, search `tests/` for `.undo.`
+module and function. An alias such as `install` stands beside the name. To find a
+module's tests, search `tests/` for `.undo`, or for its command.
 
 ## Checks
 
@@ -115,8 +115,7 @@ tag, since npm would pack a checkout's untracked files.
 
 Each pull request runs every module on Linux with Python 3.12. Windows and macOS
 also check installation, updates, host detection, paths, undo and rendering. macOS
-runs the native process tests. Linux checks the CLI and TypeScript on Python 3.11
-and the latest stable Python and Node.
+runs the native process tests.
 
 Pushes to `main` run the full suite on all five combinations. To do that before
 merging, choose **Actions → Validate nicodeen → Run workflow** and select the
@@ -127,7 +126,8 @@ List a new test module in one pytest step of `.github/workflows/validate.yml`.
 split a slow job before it reaches 30 minutes. `tests/test_ci_coverage.py` checks each
 schedule independently of the shards: update its job counts when splitting a job, its
 expected modules when changing the targeted PR checks, and `LINUX_ONLY` or `POSIX_ONLY`
-for modules other systems cannot run.
+for modules other systems cannot run. Guard a Linux-only step with
+`runner.os == 'Linux'`; modules Windows cannot run go in `Check POSIX-only modules`.
 
 ## Writing rules
 

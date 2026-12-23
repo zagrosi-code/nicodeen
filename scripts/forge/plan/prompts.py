@@ -1,4 +1,7 @@
-"""Write prompts for agents: `agent-prompts`, one for each section, `extract-requirements` and `trace-export`."""
+"""Write the prompts agents work from: `agent-prompts` and `plan-generate-section-prompts`.
+
+It also answers `plan-check-sections`, `extract-requirements` and `trace-export`.
+"""
 
 from __future__ import annotations
 
