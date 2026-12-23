@@ -22,8 +22,8 @@ def matrix(event: str):
         return
 
     # Keep the browser jobs separate on Windows. On macOS the page checks fill a runner alone.
-    yield from jobs("windows", "3.12", "shared-1", "shared-2", "shared-3", "shared-4 aliases", "shared-5", "shared-6",
-                    "portable-1", "portable-2 junctions", "runtime platform undo", "team branches", "project finish")
+    yield from jobs("windows", "3.12", "shared-1", "shared-2", "shared-3", "shared-4 aliases", "shared-5",
+                    "shared-6 junctions", "portable-1", "portable-2", "runtime platform undo", "team branches", "project finish")
     yield from jobs("macos", "3.12", "shared-1 shared-6 team", "shared-2 shared-4 aliases branches", "shared-3 portable-1 project",
                     "shared-5", "portable-2 native posix runtime platform junctions undo finish")
     for python in ("3.x", "3.11", "3.12"):
