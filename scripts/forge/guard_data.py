@@ -12,6 +12,7 @@ import fnmatch
 from functools import lru_cache
 import glob
 import hashlib
+from itertools import takewhile
 import os
 import re
 from typing import NamedTuple
@@ -54,6 +55,7 @@ PRETENDS = r"-h|--?help|--dry-?run(?:=(?!none\b|false\b).*)?|--generate-cli-skel
 
 # Programs that run the command named after them, here or in the place they work on.
 CONTAINERS = frozenset({"docker", "docker-compose", "podman"})
+ENGINE_COMMANDS = frozenset({"compose", "container", "down", "exec", "run", "system", "volume"})  # Before these stand the engine's own options.
 PLACES = frozenset({"aws", "dokku", "fly", "flyctl", "gcloud", "heroku", "kamal", "railway"})  # These work on their own computers.
 RUNNERS = frozenset({*"""npm pnpm yarn bun doppler infisical op dotenv dotenvx env-cmd cross-env mise asdf poetry uv pipenv bundle chamber aws-vault
     direnv symfony sail ddev lando herd su py python php ruby node ssh kubectl oc""".split(), *CONTAINERS, *PLACES,
@@ -62,7 +64,7 @@ SHELL_TEXT = r"-\w*c|-C|--command|--call"  # Options whose value is shell text.
 # Options whose next word is their value, which would otherwise read as part of the command.
 VALUED = frozenset("""-n --namespace --context --cluster --kubeconfig --region --profile --project --output -o --config --schema --subscription --resource-group
     -g --account --org -e --env --env-file --stack -s --app -a --endpoint-url --workdir --cwd --filter -C --dir --server -f --file --url --db-url
-    --database-url -u -H""".split())
+    --database-url -u -H --host -c --connection --log-level --tlscacert --tlscert --tlskey""".split())
 SSH_VALUED = frozenset(f"-{letter}" for letter in "BbcDEeFIiJLlmOopPQRSWw")
 URLS = frozenset({"--url", "-url", "--db-url", "--database-url", "-database", "-u"})  # Options of project tools whose value is an address.
 FOLDERS = frozenset({"-C", "--dir", "--cwd", "--prefix", "--schema", "--config", "--project-directory"})
@@ -156,8 +158,9 @@ CLIENTS: dict[str, list[Client]] = _by_tool(
     ("sqlcmd", "-S --server", "", "-U --user-name -P -d --database-name -Q --query -q --initial-query -i --input-file -o --output-file -v",
      "SQLCMDSERVER"),
     ("usql", "", "", "-c --command -f --file -o --out -v --set --variable", "", True),
-    ("clickhouse|clickhouse-client", "-h --host", "", "-u --user --password --port -d --database -q --query", "", True),
+    ("clickhouse|clickhouse-client", "-h --host", "", "-u --user --password --port -d --database -q --query", "CLICKHOUSE_HOST", True),
     ("redis-cli|valkey-cli", "-h", "-u", "-p -a --pass --user -n -s -r -i"), ("sqlite3|duckdb", ""))
+NICKNAMES = frozenset({"--login-path", "--connection"})  # Options that name a server only the client's own files know.
 TOOLS = frozenset({*CLOUD, *DATABASE, *SENDERS, *CLIENTS})
 JUDGED = RUNNERS | TOOLS
 
@@ -246,8 +249,8 @@ def _pairs(words: list[str], valued: Collection[str] = ()) -> Iterator[tuple[str
 
 
 def _option(words: list[str], *names: str) -> str:
-    """The value of the first of these options, "" without one."""
-    return next((value for option, value in _pairs(words, names) if option in names), "")
+    """The value of the last of these options, the one that counts, "" without one."""
+    return ([value for option, value in _pairs(words, names) if option in names] or [""])[-1]
 
 
 def _does(rows: Iterable[Wipe], call: Call) -> str | None:
@@ -460,14 +463,16 @@ def _client(context: ShellReader, call: Call, around: tuple[Call, ...]) -> tuple
     [client] = CLIENTS[call.tool]
     named, addresses = client.host.split(), client.address.split()
     words = [word for word in call.words if word != "-p" or client.values is not _MYSQL]  # That one asks for a password.
-    pairs = list(_pairs(words, {*named, *addresses, *client.values.split()}))
+    pairs = list(_pairs(words, {*named, *addresses, *client.values.split(), *NICKNAMES}))
     if not (what := _wiped(call, pairs)):
         return None
     if place := _elsewhere(context, around):
         return f"it runs {what} on a database elsewhere.", place
     settings, hosts = _settings(context, call, around), []
     for option, value in pairs:
-        if option in named:
+        if option in NICKNAMES:
+            hosts.append(UNKNOWN)
+        elif option in named:
             host = _filled(value, settings)
             hosts.append(_bare(host.rpartition("/")[2] if call.tool.startswith("mongo") else host))
         elif option in addresses or not option and (client.words or re.search(OPTIONS, value, re.IGNORECASE)):
@@ -484,10 +489,7 @@ def _client(context: ShellReader, call: Call, around: tuple[Call, ...]) -> tuple
 
 
 def _kept(context: ShellReader, call: Call, given: dict[str, str], settings: Settings) -> list[str]:
-    """The servers MySQL's option files name: the one at home and any the call adds, or only the one it says to read instead. Nobody
-    else can read a login path."""
-    if "--login-path" in given:
-        return [UNKNOWN]
+    """The servers MySQL's option files name: the one at home and any the call adds, or only the one it says to read instead."""
     files = [given["--defaults-file"]] if "--defaults-file" in given else [given.get("--defaults-extra-file", ""), "~/.my.cnf"]
     group = rf"(?ms)^\[(?:client|mysql)(?:{re.escape(given.get('--defaults-group-suffix', ''))})?\](.*?)(?=^\[|\Z)"
     paths = [re.sub(r"^~(?=[/\\])", lambda _: context.home or "~", _filled(file, settings)) for file in files if file]  # MySQL knows it too.
@@ -502,41 +504,65 @@ def _operand(words: list[str], valued: Collection[str], at: int = 1) -> int:
     return at
 
 
+def _engines(context: ShellReader, call: Call, given: dict[str, str]) -> list[str]:
+    """Where the container engine of a command may run, as an address, "" for the usual place: its options decide, then the environment,
+    then its own files. An option with a name counts before any address, and `default` is no name."""
+    podman, home = call.tool == "podman", context.home or ""
+    options = list(takewhile(lambda word: word not in ENGINE_COMMANDS, call.words))
+    name, host = _option(options, "-c", "--context", "--connection"), _option(options, "-H", "--host", "--url")
+    folder = _option(options, "--config") or given.get("DOCKER_CONFIG") or context.path.join(home, ".docker")
+    if podman:
+        folder = context.path.join(home, ".config", "containers")
+
+    def kept(*parts: str) -> str:
+        return _text(context.resolve(context.path.join(folder, *parts), call.cwd or context.cwd))
+
+    if name in ("", "default") and not host:  # Docker goes by DOCKER_HOST before DOCKER_CONTEXT, and its pages say the reverse: both count.
+        host = given.get("CONTAINER_HOST" if podman else "DOCKER_HOST", "")
+        name = name or given.get("CONTAINER_CONNECTION" if podman else "DOCKER_CONTEXT", "")
+    if not name and not host:
+        chosen = (_matches(r"\b(?:docker\s+context\s+use|podman\s+system\s+connection\s+default)\s+[\"']?([^\s\"';&|]+)", context.command_text)
+                  or re.findall(r'"(?:currentContext|Default)"\s*:\s*"([^"]+)"', kept("podman-connections.json" if podman else "config.json")) or [""])
+        name = chosen[-1]
+    if name in ("", "default"):
+        return [host]
+    # Docker keeps the address of each under a hash of its name.
+    found = (re.findall(rf'"{re.escape(name)}"\s*:\s*\{{[^{{}}]*?"URI"\s*:\s*"([^"]+)"', kept("podman-connections.json")) if podman else
+             re.findall(r'"Host"\s*:\s*"([^"]+)"', kept("contexts", "meta", hashlib.sha256(name.encode()).hexdigest(), "meta.json")))
+    return [host, found[0] if found else UNKNOWN]
+
+
 def _here(context: ShellReader, call: Call) -> bool:
     """Whether a tool works on this computer: over `ssh localhost`, on an emulator, or on a cluster or container engine that runs here."""
     words, given, join = call.words, {**context.env, **_given(context.command_text)}, context.path.join
     if call.tool == "ssh":
         host = "".join(words[_operand(words, SSH_VALUED):][:1])
         return re.fullmatch(rf"(?:ssh://)?(?:[^@]*@)?(?:{LOOPBACK})(?::\d+)?/?", host, re.IGNORECASE) is not None
-    if call.tool == "aws":
+    if call.tool == "aws":  # LocalStack's guide keeps its address in a profile.
         service = "".join(words[_operand(words, VALUED):][:1]).removesuffix("api").upper()
-        url = _option(words, "--endpoint-url") or given.get(f"AWS_ENDPOINT_URL_{service}") or given.get("AWS_ENDPOINT_URL")
-        if not url:  # LocalStack's guide keeps it in a profile.
-            profile = _option(words, "--profile") or given.get("AWS_PROFILE") or given.get("AWS_DEFAULT_PROFILE") or "default"
-            kept = _text(context.resolve(given.get("AWS_CONFIG_FILE") or join(context.home or "", ".aws", "config"), call.cwd or context.cwd))
-            url = "".join(re.findall(rf"(?m)^\[(?:profile[ \t]+)?{re.escape(profile)}\][^\[]*?^endpoint_url[ \t]*=[ \t]*(\S+)", kept)[:1])
+        profile = _option(words, "--profile") or given.get("AWS_PROFILE") or given.get("AWS_DEFAULT_PROFILE") or "default"
+        kept = _text(context.resolve(given.get("AWS_CONFIG_FILE") or join(context.home or "", ".aws", "config"), call.cwd or context.cwd))
+        section = re.findall(rf"(?ms)^\[(?:profile[ \t]+)?{re.escape(profile)}\](.*?)(?=^\[|\Z)", kept)
+        own = dict(re.findall(r"(?m)^(\w+)[ \t]*=[ \t]*(\S+)", "".join(section[:1])))
+        ignored = given.get("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS") or own.get("ignore_configured_endpoint_urls") or ""
+        url = _option(words, "--endpoint-url") or ignored.lower() != "true" and (
+            given.get(f"AWS_ENDPOINT_URL_{service}") or given.get("AWS_ENDPOINT_URL") or own.get("endpoint_url"))
         return bool(url) and _local(_server(url, "https?") or UNKNOWN)
     if call.tool == "firebase":
         host = given.get("FIRESTORE_EMULATOR_HOST" if "firestore:delete" in words else "FIREBASE_DATABASE_EMULATOR_HOST")
         return bool(host) and _local(_bare(host))
     if call.tool in ("kubectl", "oc"):
-        if server := _option(words, "--server"):
+        words = words[:words.index("--")] if "--" in words else words
+        if server := _option([word for word in words if not re.match("-[^-s]", word)], "-s", "--server"):  # No `s` of `-nshop`.
             return _local(_server(server, "https?") or UNKNOWN)
         path = _option(words, "--kubeconfig") or given.get("KUBECONFIG", "").partition(os.pathsep)[0]
         kept = _text(context.resolve(path or join(context.home or "", ".kube", "config"), call.cwd or context.cwd))
         chosen = (_matches(r"\b(?:use-context|kubectx)\s+[\"']?([^\s\"';&|]+)", context.command_text)
                   or re.findall(r"(?m)^current-context:\s*[\"']?([^\s\"']+)", kept) or [""])
-        return re.fullmatch(LOCAL_CLUSTER, _option(words, "--context") or chosen[-1]) is not None
+        return re.fullmatch(LOCAL_CLUSTER, _option(words, "--cluster") or _option(words, "--context") or chosen[-1]) is not None
     if call.tool in CONTAINERS:
-        folder = given.get("DOCKER_CONFIG") or join(context.home or "", ".docker")
-        host = _option(words, "-H", "--host") or given.get("DOCKER_HOST") or ""
-        chosen = [] if host else [_option(words, "--context") or given.get("DOCKER_CONTEXT") or ""]
-        if chosen == [""]:
-            chosen = re.findall(r'"currentContext"\s*:\s*"([^"]+)"', _text(join(folder, "config.json")))
-        if chosen and chosen != ["default"]:  # Docker keeps each context's address under a hash of its name.
-            kept = _text(join(folder, "contexts", "meta", hashlib.sha256(chosen[0].encode()).hexdigest(), "meta.json"))
-            host = "".join(re.findall(r'"Host"\s*:\s*"([^"]+)"', kept)[:1]) or UNKNOWN
-        return re.fullmatch(rf"|(?:unix|npipe|fd):.*|tcp://(?:{LOOPBACK})(?::\d+)?/?", host) is not None
+        return all(re.fullmatch(rf"|(?:unix|npipe|fd):.*|(?:tcp|ssh|https?)://(?:[^@/]*@)?(?:{LOOPBACK})(?::\d+)?(?:/.*)?", place)
+                   for place in _engines(context, call, given))
     return call.tool not in CLOUD and call.tool not in PLACES
 
 

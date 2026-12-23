@@ -54,7 +54,7 @@ def root(tmp_path, monkeypatch):
         monkeypatch.setenv(name, str(temp))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / ".claude"))
     monkeypatch.setenv("CODEX_HOME", str(home / ".codex"))
-    for name in ("DATABASE_URL", "PGHOST", "PGHOSTADDR", "PGSERVICE", "MYSQL_HOST", "KUBECONFIG", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "AWS_ENDPOINT_URL",
+    for name in ("DATABASE_URL", "PGHOST", "PGHOSTADDR", "PGSERVICE", "MYSQL_HOST", "KUBECONFIG", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "CONTAINER_HOST", "CONTAINER_CONNECTION", "CLICKHOUSE_HOST", "AWS_ENDPOINT_URL",
                  "AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_CONFIG_FILE", "FIRESTORE_EMULATOR_HOST", "FIREBASE_DATABASE_EMULATOR_HOST"):
         monkeypatch.delenv(name, raising=False)  # They name the database, cluster or engine a developer works on.
     return Path(os.path.realpath(tmp_path / "work/repo"))
@@ -3982,6 +3982,7 @@ REMOTE = "postgres://app:pw@db.shop.io:5432/main"
     ("DATABASE_URL='postgresql://localhost/main?hostaddr=10.20.30.40' npx prisma migrate reset", "10.20.30.40"), ("psql 'postgresql://db.shop.io/main?hostaddr=127.0.0.1' -c 'drop table users'", "db.shop.io"),
     ("PGHOSTADDR=127.0.0.1 dropdb -h db.shop.io main", "db.shop.io"), ("psql 'postgresql:///main?service=shop' -c 'drop table users'", "psql"), ("PGHOST=localhost PGSERVICE=shop psql -c 'drop table users'", "psql"),
     ("clickhouse-client clickhouse://app@db.shop.io/main -q 'drop table users'", "db.shop.io"), ("mysql --login-path=shop -e 'drop table users'", "mysql"),
+    ("CLICKHOUSE_HOST=db.shop.io clickhouse-client -q 'drop table users'", "db.shop.io"), ("clickhouse-client --connection shop -q 'drop table users'", "clickhouse-client"),
     ("flyway -url='jdbc:sqlserver://;serverName=db.shop.io;databaseName=main' clean", "db.shop.io"),
     # SQL handed to a project's own tool.
     (f"echo 'drop table users' | DATABASE_URL={REMOTE} npx prisma db execute --stdin", "db.shop.io"), (f"DATABASE_URL={REMOTE} python manage.py dbshell -- -c 'drop table users'", "db.shop.io"),
@@ -4084,7 +4085,11 @@ def test_wipe_data_never_waits_for_a_pipe(guard, root):
     ("railway run npx prisma migrate reset --force", "railway"), ("fly ssh console -C 'bin/rails db:drop'", "fly"), ("kamal app exec 'bin/rails db:drop'", "kamal"),
     ("kubectl exec db-0 -- dropdb main", "kubectl"), ("kubectl exec deploy/web -- sh -c 'bin/rails db:reset'", "kubectl"), ("gcloud compute ssh db --command='dropdb main'", "gcloud"),
     ("docker -H ssh://prod exec db dropdb main", "docker"), ("DOCKER_HOST=ssh://prod docker compose down -v", "docker compose down"), ("docker --context prod volume rm data", "docker volume rm"),
-    ("docker -H tcp://localhost.shop.io:2375 volume rm data", "docker volume rm"), ("kubectl --context minikube.shop.io delete ns demo", "kubectl delete ns")])
+    ("docker -H tcp://localhost.shop.io:2375 volume rm data", "docker volume rm"), ("kubectl --context minikube.shop.io delete ns demo", "kubectl delete ns"),
+    ("docker --tlscacert ca.pem --tlscert cert.pem --tlskey key.pem -H tcp://shop.io:2376 volume rm data", "docker volume rm"), ("docker-compose -c prod -f a.yml down -v", "docker-compose down"),
+    ("kubectl --context kind-dev --cluster prod delete ns demo", "kubectl delete ns"), ("kubectl --context kind-dev --context prod delete ns demo", "kubectl delete ns"), ("kubectl --context kind-dev -s https://shop.io:6443 delete ns demo", "kubectl delete ns"),
+    ("kubectl --context prod exec db-0 -- sqlcmd --server http://localhost -Q 'DROP DATABASE shop'", "kubectl"), ("podman --url ssh://core@shop.io/run/podman.sock volume rm data", "podman volume rm"),
+    ("CONTAINER_HOST=ssh://core@shop.io podman volume prune", "podman volume prune")])
 def test_wipe_data_denies_what_runs_on_another_computer(guard, root, command, entry):
     (root / ".env").write_text(f"DATABASE_URL={LOCAL}\n", encoding="utf-8")  # It says nothing about the database there.
     text = denied(guard, root, bash(command, root))
@@ -4094,7 +4099,10 @@ def test_wipe_data_denies_what_runs_on_another_computer(guard, root, command, en
 @pytest.mark.parametrize("command", [
     "ssh localhost 'dropdb main'", "ssh prod 'docker compose up -d'", "heroku run rails db:migrate", "docker compose exec db sh -c 'dropdb -U $POSTGRES_USER $POSTGRES_DB'", "docker compose exec web bin/rails db:reset",
     "docker compose exec web sh -c 'f() echo hi; f'", "kubectl --server https://127.0.0.1:6443 delete ns demo", "kubectl --context kind-dev exec db-0 -- dropdb main", "kubectl --context minikube delete ns demo", "kubectl config use-context k3d-dev && kubectl delete ns demo", "docker volume rm data",
-    "docker -H tcp://127.0.0.1:2375 volume rm data", "kubectl --context colima-dev delete ns demo"])
+    "docker -H tcp://127.0.0.1:2375 volume rm data", "kubectl --context colima-dev delete ns demo", "kubectl --context kind-dev -nshops delete pvc data", "kubectl --context kind-dev --cluster kind-dev -ojson delete ns demo",
+    "podman volume rm data", "podman --url ssh://core@127.0.0.1:53685/run/user/501/podman/podman.sock volume rm data",
+    # What follows the engine's command belongs to the client in the container.
+    "docker exec db psql --host localhost -c 'drop table users'", "docker compose exec db mysql --host db -e 'drop table users'", "docker run --rm --context x db redis-cli flushall"])
 def test_wipe_data_leaves_clusters_and_containers_on_this_computer_alone(guard, root, command):
     assert guard.decide(bash(command, root), root) is None
 
@@ -4111,17 +4119,44 @@ def test_wipe_data_asks_kubectl_and_docker_where_they_work(guard, root):
             assert (guard.decide(bash(command, root), root) is None) is here, (command, cluster)
 
 
+def test_wipe_data_finds_a_container_engine_as_its_client_does(guard, root):
+    """In the order Docker's and Podman's own clients follow. Docker's pages put DOCKER_CONTEXT before DOCKER_HOST, so there either counts."""
+    home, wipe = Path(os.environ["HOME"]), "volume rm data"
+    for name, address in (("here", "unix:///run/user/1000/docker.sock"), ("prod", "ssh://prod")):
+        record = home / f".docker/contexts/meta/{hashlib.sha256(name.encode()).hexdigest()}/meta.json"
+        record.parent.mkdir(parents=True)
+        record.write_text(json.dumps({"Name": name, "Endpoints": {"docker": {"Host": address}}}), encoding="utf-8")
+    here, prod = "DOCKER_HOST=unix:///var/run/docker.sock", "DOCKER_HOST=ssh://prod"
+    (root / "ci").mkdir()
+    for file, current in ((home / ".docker/config.json", "here"), (root / "ci/config.json", "prod")):
+        file.write_text(json.dumps({"currentContext": current}), encoding="utf-8")
+    podman = home / ".config/containers/podman-connections.json"
+    podman.parent.mkdir(parents=True)
+    podman.write_text(json.dumps({"Connection": {"Default": "machine", "Connections": {
+        "machine": {"URI": "ssh://core@127.0.0.1:53685/run/podman.sock", "IsMachine": True}, "prod": {"URI": "ssh://core@shop.io/run/podman.sock"}}}}), encoding="utf-8")
+    allowed = (f"docker {wipe}", f"{prod} docker --context here {wipe}", f"{prod} docker -c here {wipe}", f"DOCKER_CONTEXT=prod docker -H unix:///var/run/docker.sock {wipe}", f"DOCKER_CONTEXT=here docker {wipe}",
+               f"DOCKER_CONTEXT=prod docker --context default {wipe}", f"docker --config ci -H unix:///var/run/docker.sock {wipe}", f"docker context use prod && docker context use here && docker {wipe}",
+               f"podman {wipe}", f"podman -c machine {wipe}", f"CONTAINER_CONNECTION=machine podman {wipe}")
+    denied_ = (f"{here} docker --context prod {wipe}", f"{here} docker -c prod {wipe}", f"{here} docker --context=prod compose down -v", f"{here} DOCKER_CONTEXT=prod docker {wipe}", f"DOCKER_CONTEXT=prod docker {wipe}",
+               f"{prod} docker {wipe}", f"{prod} docker --context default {wipe}", f"{prod} DOCKER_CONTEXT=here docker {wipe}", f"docker --context gone {wipe}", f"docker -c here -c prod {wipe}", f"docker --config ci {wipe}", f"DOCKER_CONFIG=ci docker {wipe}",
+               f"docker context use prod && docker {wipe}", f"podman --connection prod {wipe}", f"CONTAINER_CONNECTION=prod podman {wipe}", f"podman system connection default prod; podman {wipe}")
+    for command in allowed:
+        assert guard.decide(bash(command, root), root) is None, command
+    for command in denied_:
+        assert rules_of(denied(guard, root, bash(command, root))) == ["wipe-data"], command
+
+
 def test_wipe_data_knows_the_emulators_of_a_cloud(guard, root, monkeypatch):
     """By the address in a profile, as LocalStack's guide keeps it, or in a variable that Firebase's own tool follows."""
     config = Path(os.environ["HOME"], ".aws/config")
     config.parent.mkdir()
     config.write_text("[default]\nregion = eu-west-1\n\n[profile localstack]\nregion = us-east-1\nendpoint_url = http://localhost:4566\n\n"
-                      "[profile lab]\nendpoint_url = https://s3.shop.io\n", encoding="utf-8")
+                      "[profile lab]\nendpoint_url = https://s3.shop.io\n\n[profile real]\nendpoint_url = http://localhost:4566\nignore_configured_endpoint_urls = true\n", encoding="utf-8")
     wipe, delete = "aws s3 rb s3://shop --force", "firebase firestore:delete --all-collections -f"
     for command in (f"AWS_PROFILE=localstack {wipe}", f"{wipe} --profile localstack", f"FIRESTORE_EMULATOR_HOST=localhost:8080 {delete}",
                     "FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9000 firebase database:remove / -f"):
         assert guard.decide(bash(command, root), root) is None, command
-    for command in (wipe, f"AWS_PROFILE=lab {wipe}", f"AWS_PROFILE=gone {wipe}", f"AWS_ENDPOINT_URL=https://s3.shop.io {wipe} --profile localstack",
+    for command in (wipe, f"AWS_PROFILE=real {wipe}", f"AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true AWS_ENDPOINT_URL=http://localhost:4566 {wipe}", f"AWS_PROFILE=lab {wipe}", f"AWS_PROFILE=gone {wipe}", f"AWS_ENDPOINT_URL=https://s3.shop.io {wipe} --profile localstack",
                     delete, f"FIRESTORE_EMULATOR_HOST=db.shop.io:80 {delete}", f"FIREBASE_DATABASE_EMULATOR_HOST=localhost:9000 {delete}"):
         assert rules_of(denied(guard, root, bash(command, root))) == ["wipe-data"], command
     monkeypatch.setenv("AWS_PROFILE", "localstack")
