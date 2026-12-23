@@ -214,6 +214,7 @@
   "scripts/forge/mutation_gaps.py",
   "scripts/forge/mutation_plan.py",
   "scripts/forge/mutation_stryker.py",
+  "scripts/forge/mutation_workspace.py",
   "scripts/forge/outcomes.py",
   "scripts/forge/output.py",
   "scripts/forge/ownership.py",

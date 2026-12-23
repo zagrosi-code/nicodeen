@@ -246,9 +246,10 @@ RUNTIME_MANIFEST = {
     "forge/mutable_inputs.py": "f3eea52022baffa6ef052e39221513cb6f0b3b52ae35ea8f696a3d473b32b64e",
     "forge/mutants.py": "1ed8a0e9b9dddf1797637b0a56e2b9d591b1897e4b4c44215fe307a9b1167df7",
     "forge/mutation.py": "bbd66eb8bb29479919283dfbed501ac62de54c45fd650883849c9646d564da57",
-    "forge/mutation_gaps.py": "03edcfb58e99282881874b51abd867af425fdd5f2a2283addc182d3027f655fe",
+    "forge/mutation_gaps.py": "1ac95b077818cbbf9c1b00dc3c21fb1188f9566317e92101fbb719ba185eb43d",
     "forge/mutation_plan.py": "6327a566ddb39cebf75629cf844ed4f39eb96a6ff4de453a541a6bc63bef55d4",
     "forge/mutation_stryker.py": "605b4b3408175b3d7403804d084df659eaf011f6af108ac790059eb0606a9d2e",
+    "forge/mutation_workspace.py": "2db98a18e37ee3a55091dfcee8b786068e27959c612051500204e9ce72176cdd",
     "forge/outcomes.py": "e5298421d866efb26d39f4ab734686c5d59faa24509a25d1d058a7e1b0fe84c1",
     "forge/output.py": "f878f0beb3afb9b67abec6ce15a55ce35a9bff14b990fb035f22710053c8fc45",
     "forge/ownership.py": "5bd6dceb29dc38eeda347540c36536987d4c162ffe1ccfa31591fdd90ee449a9",
@@ -301,7 +302,7 @@ RUNTIME_MANIFEST = {
     "forge/security_scan.py": "7327dc814a4f5ba3b6d7d06e6aba6fd5a6dde0a00d0cc25907fca7539f45b139",
     "forge/security_sheet.py": "b318509cfb2021a2add7eecba1ae9dc7ad6e3e4f27cb214d935dbf9b2eb01d22",
     "forge/session.py": "87d35fb6a68e016f6480d7fa083842022f535e4c5385529202498f71b4bbbc02",
-    "forge/sources.py": "945e9302539a36ae7b31a1e4859985e78aad857b0856487911981b0d49f35a1b",
+    "forge/sources.py": "9b7cf404e082eb33784fb7195aa4cc51ae583942852bc08e01d1b872f5510eb3",
     "forge/stable_update/__init__.py": "d5653e1f10d102baf2fe62e636d87b8547c4af98f11598af591e06561c6b6b9b",
     "forge/stable_update/claude_updater.py": "0cce34934a6fce3b71ee0ac40ce714a3ec19904349437f58ec15f65d22beca3d",
     "forge/stable_update/codex_updater.py": "5487c19b728c0869b0436d67717f6f9868e73daf5451a4e0279107e67cb221b0",
@@ -472,17 +473,24 @@ def leave_old_python(raw_args: list[str]) -> int | None:
 
 
 class HostStop(BaseException):
-    """SIGTERM from the host; unlike SystemExit, in-process gates cannot record it as a result."""
+    """SIGTERM from the host or SIGHUP from a closing terminal; unlike SystemExit, in-process gates cannot record it as a result."""
 
 
 def run_program() -> int:
-    """Run main() as a program, unwinding on SIGTERM so execute() stops its own child group."""
+    """Run main() as a program, unwinding on SIGTERM and SIGHUP so execute() stops its own child group and no copy stays behind."""
+    stops = [signal.SIGTERM]
+    if hasattr(signal, "SIGHUP") and signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:  # Windows has none, and nohup ignores it.
+        stops.append(signal.SIGHUP)
+
     def stop(signum: int, _frame: object) -> None:
+        for number in stops:  # A closing terminal says it more than once, which must not cut the clearing up short.
+            signal.signal(number, signal.SIG_IGN)
         raise HostStop(128 + signum)
 
     if (code := leave_old_python(sys.argv[1:])) is not None:
         return code
-    signal.signal(signal.SIGTERM, stop)
+    for number in stops:
+        signal.signal(number, stop)
     try:
         return main()
     except HostStop as stopped:
