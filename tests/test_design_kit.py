@@ -410,6 +410,7 @@ def test_a_reader_without_a_network_gets_the_pictures_once_it_is_back(browser, t
     (tmp_path / "index.html").write_text("""<!doctype html><html lang=en><title>t</title><style>body{margin:0}div{width:300px;height:200px}</style><div id=one></div><div id=two></div><script type=module>import { take } from './take.js';
       if (location.hash === '#flat') { const real = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...more) { return kind === 'webgl2' ? null : real.call(this, kind, ...more); }; }
       const later = setTimeout; window.setTimeout = (run, wait) => later(run, wait / 50); // It is patient, the test is not.
+      window.refused = 0; addEventListener('error', () => refused++, true); const get = fetch; window.fetch = async (...asked) => { const got = await get(...asked); refused += !got.ok; return got; };
       window.takes = []; for (const [box, src] of [[one, 'missing.png'], [two, 'green.png']]) takes.push(await take(box, { pictures: { a: { src: 'red.png' }, b: { src, beside: 'a' } }, path: () => [[0, { in: 'a', width: .5 }], [1, { in: 'b', width: .5 }]], grain: 0, sway: 0 }));</script>""", encoding="utf-8")
     page = browser.page()
     try:
@@ -421,7 +422,7 @@ def test_a_reader_without_a_network_gets_the_pictures_once_it_is_back(browser, t
             corners = lambda: dots(browser, page.capture(), [3, 203], [296, 396])
             assert until(browser, lambda: page.evaluate("() => window.takes?.length === 2"))
             page.evaluate("() => { takes[0].at = 1; }")
-            assert until(browser, lambda: asked("missing.png") == 5)  # The server says that it is not there.
+            assert until(browser, lambda: page.evaluate("() => refused") == 5)  # The server says that it is not there.
             network(False)
             page.evaluate("() => { takes[1].at = 1; }")
             assert until(browser, lambda: asked("green.png") > 7) and all(dot[0] > 120 > 60 > dot[2] for dot in corners())

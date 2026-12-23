@@ -111,11 +111,9 @@ npm trust github nicodeen --repo zagrosi-code/nicodeen --file publish.yml --allo
 The `compatibility` job of `.github/workflows/validate.yml` runs the suite five
 times: on Linux with Python 3.11, 3.12 and the latest stable Python and Node, and on
 macOS and Windows with 3.12. Its `Check shared shard N` and `Check portable shard N`
-steps list the modules, and each run takes every step once, split across jobs. On
-Linux, `linux-1` takes shared shards 1, 2, 6 and portable shard 1, and `linux-2` the
-rest. macOS pairs shared shards 1 and 6, 2 and 5, 3 and 4, and both portable shards,
-and Windows gives each step its own job. A failing step skips the later ones in its
-job.
+steps list the modules, and each run takes every step once, split across jobs as the
+steps' conditions say. Windows gives each step its own job. A failing step skips the
+later ones in its job.
 
 Add a new `tests/test_*.py` module to exactly one of those steps, keeping them balanced
 by their duration on Windows. `tests/test_ci_coverage.py` fails when a run takes a

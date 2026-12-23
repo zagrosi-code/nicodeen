@@ -24,7 +24,7 @@ POSIX_ONLY: dict[str, str] = {
 }
 NATIVE = "tests/test_native_process.py"
 NATIVE_STEP = "Check native processes"
-NATIVE_CONDITION = "runner.os == 'macOS' && matrix.shard == 'portable' || matrix.shard == 'linux-2'"
+NATIVE_CONDITION = "runner.os == 'macOS' && matrix.shard == 'shared-5' || matrix.shard == 'linux-2'"
 POSIX_STEP = "Check POSIX-only modules"
 RUNNER_OS = {"ubuntu-latest": "Linux", "macos-latest": "macOS", "windows-latest": "Windows"}
 REPORTING = ("--durations=20", "--durations-min=1")
@@ -123,7 +123,7 @@ def test_every_test_module_runs_once_on_each_platform():
     rows = matrix_rows(text)
     selected = {(row["os"], row["python"]): Counter() for row in rows}
     assert Counter((row["os"], row["python"]) for row in rows) == {
-        ("ubuntu-latest", "3.11"): 2, ("ubuntu-latest", "3.12"): 2, ("ubuntu-latest", "3.x"): 2,
+        ("ubuntu-latest", "3.11"): 3, ("ubuntu-latest", "3.12"): 3, ("ubuntu-latest", "3.x"): 3,
         ("macos-latest", "3.12"): 4, ("windows-latest", "3.12"): 8}, "Lose no shard, and count the rows of a new one here"
     steps = pytest_steps(compatibility, COMPATIBILITY_PREFIX)
     assert steps[NATIVE_STEP] == (NATIVE_CONDITION, [NATIVE]), "Native process coverage must select its test module exactly once"
