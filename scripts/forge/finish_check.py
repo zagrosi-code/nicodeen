@@ -42,7 +42,8 @@ RIGHT = "it is right as it is, for example because no check is lost or the user 
 REPORTS = re.compile(r"(?:^|/)(?:coverage|htmlcov|lcov-report|\.nyc_output|playwright-report|test-results)/")
 # Runs that pick their tests by what changed or failed, so that two of them can't be compared by their number of tests.
 PICKS = re.compile(r"--(?:only-?changed|changed\w*|find-?related-?tests|only-?failures|last-failed|failed|lf|sw|stepwise|stale|since"
-                   r"|affected|picked|testmon|rerun-failed)\b|--filter\S*\[|\b(?:affected|related)\b", re.I)
+                   r"|affected|picked|testmon|rerun-failed|last-?commit|dirty)\b|(?:--filter|-F)[\s=]*\S*\[|\b(?:affected|related)\b"
+                   r"|\bjest\b[^\n|;&]*\s-o\b", re.I)
 
 
 def run_hook(args: argparse.Namespace, limit: int) -> int:
@@ -432,13 +433,15 @@ def _run(folder: Path, commands: tuple[str, ...]) -> tuple[dict[str, Any] | None
                     "then": "Fix the cause in the code, not in the test, unless the test still expects what the user asked to change. If it "
                             "can't be fixed here, isn't yours or should fail for now, say in your answer what fails and why, then stop again."
                     }, tests
+        # npm and its like first print the command behind a script.
+        behind = [line for name in ("stdout", "stderr") for line in ran[name][:SHOWN].splitlines() if line.startswith((">", "$"))]
+        if PICKS.search("\n".join((command, *behind))):
+            continue  # It may well find none to run.
         if empty := _run_counts.problem(counts):
             return {"failing": True, "says": f"`{command}` exits 0, but {empty}, so it proves nothing.\n\n{_said(ran)}",
                     "note": f"`{command}` proves nothing: {empty}.",
                     "then": "Find why no test ran. If the command itself is wrong, tell the user which one to install instead, then stop again."}, tests
-        # npm and its like first print the command behind a script.
-        behind = [line for name in ("stdout", "stderr") for line in ran[name][:SHOWN].splitlines() if line.startswith((">", "$"))]
-        if counts and not PICKS.search("\n".join((command, *behind))):
+        if counts:
             tests[command] = _run_counts.executed(counts)
     return None, tests
 

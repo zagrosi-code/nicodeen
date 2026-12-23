@@ -380,11 +380,14 @@ def test_fewer_tests_after_the_users_own_edits(root, stop, prompt, between, blam
     assert (stop() is not None) is blamed
 
 
-@pytest.mark.parametrize("option, said", [("--changed", ""), ("", "> vitest related src/a.ts\n")])
+@pytest.mark.parametrize("option, said", [
+    ("--changed", ""), ("", "> vitest related src/a.ts\n"), ('--filter "...[origin/main]"', ""), ("", "> app@1.0.0 test\n> jest --ci -o\n")])
 def test_a_command_that_picks_its_tests_may_run_fewer(root, stop, option, said):
     for count in (5, 3):
         write(root, summary(count, said))
         assert stop(f"{CHECK} {option}") is None
+    write(root, {"src/do.py": f"print({said + 'no tests ran in 0.01s'!r})\n"})
+    assert stop(f"{CHECK} {option}") is None  # Nothing it knows of is affected.
 
 
 @pytest.mark.parametrize("does, saved", [
