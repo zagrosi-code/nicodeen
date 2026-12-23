@@ -258,8 +258,8 @@ _NEXT_LINE = rf"{_BREAK}(?:(?P=prefix))?[ \t]*+"
 _KEY_LINE = (rf"(?>{_NEXT_LINE}(?:(?:Proc-Type|DEK-Info|Version|Comment):[^\r\n\\]*+|[A-Za-z0-9+/=]*+[ \t]*+)"
              rf"(?={_BREAK}|\Z))")
 _BODY_LINE = rf"(?>{_NEXT_LINE}[A-Za-z0-9+/=]{{16,}}+[ \t]*+(?={_BREAK}|\Z))"
-# Unexpanded variables, template fields and empty markers explain a failure; they are never secrets.
-_PLACEHOLDER = re.compile(r"\$\{?[A-Za-z_]\w*\}?|\{\{.*\}\}|<[^<>]*>|(?i:undefined|null|nil|none)")
+# Unexpanded variables, template fields, empty markers and the place where a secret is kept are never secrets.
+_PLACEHOLDER = re.compile(r"\$\{?[A-Za-z_]\w*\}?|\$?\{\{.*\}\}|<[^<>]*>|\.env[\w.]*|op://\S+|(?i:undefined|null|nil|none|1password\S*)")
 _AUTHORIZATION = re.compile(r"(?i)(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))(?:proxy-)?authorization\\?[\"']?[ \t]*"
                             r"(?P<separator>[:=])[ \t]*\\?[\"']?(?:(?P<scheme>[a-z][\w-]*)[ \t]+)?(?P<credential>[^\s\"'\\,;]+)")
 
@@ -273,9 +273,12 @@ def _authorization(match: re.Match) -> str:
 
 
 # What services issue, told by its form alone.
-TOKEN = re.compile(r"(?<![\w.-])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|glpat-[\w-]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}"
-                   r"|sk-[\w-]{20,}|[rs]k_(?:live|test)_[A-Za-z0-9]{10,}|whsec_[A-Za-z0-9+/]{20,}|sb_secret_[\w-]{20,}|A(?:KI|SI)A[A-Z0-9]{16}|AIza[\w-]{35}"
-                   r"|npm_[A-Za-z0-9]{20,}|pypi-[\w-]{20,}|hf_[A-Za-z0-9]{20,}|eyJ[\w-]{5,}\.eyJ[\w-]{5,}\.[\w-]*"
+TOKEN = re.compile(r"(?<![\w.-])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|(?:xox[abeoprs]|xapp)-[A-Za-z0-9-]{10,}"
+                   r"|sk-[\w-]{20,}|[rs]k_(?:live|test)_[A-Za-z0-9]{10,}|whsec_[A-Za-z0-9+/]{20,}|A(?:KI|SI)A[A-Z0-9]{16}|AIza[\w-]{35}"
+                   r"|(?:do[opr]_v1|gsk|hf|lin_(?:api|oauth|wh)|napi|nfp|npm|ntn|r8|re_(?=\w*\d)[A-Za-z0-9]{8}|rubygems|sbp|shp(?:at|ca|pa|ss)|vc[a-z])_[A-Za-z0-9]{20,}"
+                   r"|(?:(?:gl(?:cbt|dt|ft|pat|ptt|rt|soat)|GOCSPX|HRKU|PMAK|pypi)-|(?:dckr_pat|figd|glsa|pscale_[a-z]+|sb_secret|sntry[su])_)[\w-]{20,}"
+                   r"|(?:SG\.[\w-]{16,}|hv[bs]|ya29|\w{14}\.atlasv1|[MNO][\w-]{23,28}\.[\w-]{6})\.[\w-]{20,}|eyJ[\w-]{5,}\.eyJ[\w-]{5,}\.[\w-]*"
+                   r"|hooks\.slack\.com/\w+/[\w/]{20,}|discord(?:app)?\.com/api/webhooks/\d+/[\w-]{20,}|(?:bot)?\d{8,10}:AA[\w-]{30,}"
                    r"|LS0tLS1CRUdJTi[A-Za-z0-9+/=]*)", re.ASCII)
 _SECRETS = [
     (re.compile(rf"{_BEGIN}{_KEY_LINE}*{_NEXT_LINE}-----END {_LABEL}", re.MULTILINE), rf"\g<prefix>{REDACTED}"),
@@ -288,11 +291,17 @@ _SECRETS = [
     (re.compile(r"(?i)(\bbearer[ \t]+)[A-Za-z0-9._~+/-]{16,}=*"), rf"\1{REDACTED}"),
     (re.compile(r"(?<=://)([^/\s:@\"']*):[^/\s\"']+@"), rf"\1:{REDACTED}@"),
     (re.compile(r"(?<=://)[A-Za-z0-9_-]{20,}(?=@)"), REDACTED),
+    (re.compile(r"(\bcurl\b[^\r\n;|&]*?[ \t](?:-u[ \t]*|--user[ \t=]+)[\"']?[^\s\"':$]+:)[^\s\"'$<{]{4,}"), rf"\1{REDACTED}"),
     (TOKEN, REDACTED),
 ]
 # `name=value`, `"name": "value"` and `name: value` pairs; the name decides, and values need 8+ characters.
-_ASSIGNMENT = re.compile(r"(?<![\w./])(?<![\w.]-)(?P<name>[A-Za-z_][\w.-]*)(?P<close>\\?[\"'])?[ \t]*"
-                         r"(?:=>|=(?!=)|(?P<colon>:)(?!:))[ \t]*", re.ASCII)
+_NAME = r"(?<![\w./])(?<![\w.]-)(?P<name>[A-Za-z_][\w.-]*(?: (?i:key))?)(?P<close>\\?[\"'])?"
+_ASSIGNMENT = re.compile(_NAME + r"[ \t]*(?:=>|=(?!=)|(?P<colon>:)(?!:))[ \t]*", re.ASCII)
+# In a note, Markdown marks stand around both, and a value may stand in the next cell of a table, or in a sentence.
+_NOTED = re.compile(_NAME + r"[*`]*(?:(?:[ \t]+(?:\([^()\r\n]*\)|(?:for|of|on)(?:[ \t]+[\w.@-]+){1,4}?)[*`]*)?"
+                    r"(?:[ \t]*(?P<pair>=>|=(?!=)|(?P<colon>[:|])(?!:))|[ \t]+(?:is|was|to)[ \t]+)|[ \t]+)[*` \t]*", re.ASCII)
+_WORDS = re.compile(r"[^\d!@#$%^&*+=]+")
+_MIXED = re.compile(r"\d[^\d]*[A-Za-z][^\d]*\d")
 _QUOTED = re.compile(r"(?P<quote>[\"'])(?P<value>(?:(?!(?P=quote))[^\\\r\n]|\\[^\r\n])*)")
 _ESCAPED = re.compile(r"\\(?P<quote>[\"'])(?P<value>(?:[^\\\r\n]|\\(?!(?P=quote)))*)")
 _BARE = re.compile(r"(?:[^\s\"'`\\&;,]|[&;,](?![A-Za-z_][\w.-]*=))+", re.ASCII)
@@ -312,7 +321,7 @@ _NOT_SECRET_LAST = {"ARN", "AT", "COUNT", "DATE", "DIR", "DIRECTORY", "ENABLED",
                     "LOCATION", "MODE", "NAME", "ON", "PATH", "PORT", "PREFIX", "PROVIDER", "REF", "REGION", "SIZE",
                     "TIME", "TIMESTAMP", "TTL", "TYPE", "URI", "URL", "USER", "USERNAME", "VAR", "VERSION", "WARNING"}
 _FILE_SUFFIXES = {"c", "cfg", "conf", "cpp", "cs", "css", "env", "go", "h", "html", "ini", "java", "js", "json", "jsx",
-                  "kt", "lock", "log", "md", "mjs", "php", "py", "rb", "rs", "sh", "sql", "toml", "ts", "tsx", "txt",
+                  "kt", "lock", "log", "md", "mjs", "pem", "php", "py", "rb", "rs", "sh", "sql", "toml", "ts", "tsx", "txt",
                   "xml", "yaml", "yml"}
 # File locations such as `auth.py:42` or `config/sa.json`, and attribute chains such as `user.auth_token`.
 _LOCATION = re.compile(rf"(?:[\w.@+-]*/)*[\w.@+-]+\.(?:{'|'.join(sorted(_FILE_SUFFIXES))})(?::\d+)*", re.ASCII)
@@ -346,14 +355,14 @@ def _secret_name(name: str) -> bool:
             or any(word.endswith("TOKEN") or any(stem in word for stem in _SECRET_STEMS) for word in words))
 
 
-def _value_span(text: str, match: re.Match, own_line: bool) -> tuple[int, int, bool]:
+def _value_span(text: str, match: re.Match, own_line: bool, says: bool) -> tuple[int, int, bool]:
     """Return where a pair's value starts and ends, and whether it was unquoted."""
     start, name = match.end(), match.start("name")
     line_end = text.find("\n", start)
     # Windows output ends its lines with \r\n; the \r stays with the line ending.
     line_end = len(text) if line_end < 0 else line_end - text.endswith("\r", 0, line_end)
     opening = _OPENING.search(text, max(0, name - 3), name)
-    if opening and not match["close"] and not match["colon"]:
+    if opening and not match["close"] and not match["colon"] and not says:
         # A quoted `NAME=value`, as in `-e "PASSWORD=..."` or `'--password=...'`, runs to its closing quote.
         end = text.find(opening[1], start, line_end)
         end = line_end if end < 0 else end
@@ -369,32 +378,36 @@ def _value_span(text: str, match: re.Match, own_line: bool) -> tuple[int, int, b
     return start, start + len(text[start:end].rstrip().rstrip(",;)]}>")), True
 
 
-def _redact_assignments(text: str) -> str:
+def _redact_assignments(text: str, note: bool) -> str:
     parts, done, position = [], 0, 0
-    while match := _ASSIGNMENT.search(text, position):
+    while match := (_NOTED if note else _ASSIGNMENT).search(text, position):
         position = match.end()
         if not _secret_name(match["name"]):
             continue
         line_start = text.rfind("\n", 0, match.start()) + 1
-        own_line = _OWN_LINE.fullmatch(text, line_start, match.start("name")) is not None
-        start, end, bare = _value_span(text, match, own_line)
+        says = note and not match[0].endswith("=")  # Unlike `NAME=value`, it may say in words where the secret is kept.
+        own_line = not says and _OWN_LINE.fullmatch(text, line_start, match.start("name")) is not None
+        start, end, bare = _value_span(text, match, own_line, says)
         value = text[start:end]
-        if (len(value) < 8 or text.startswith(REDACTED, start) or _PLACEHOLDER.fullmatch(value)
+        # `token: expected a JWT` is prose, not a pair.
+        prose = (_WORDS.fullmatch(value) or not match["pair"] and not _MIXED.search(value) if says else
+                 bare and match["colon"] and not own_line and value.isalpha() and value.islower())
+        if (prose or len(value) < 8 or text.startswith(REDACTED, start)
+                or (hole := _PLACEHOLDER.match(text, start)) and hole.end() >= end
                 or (_PATH.fullmatch(value) and "." in value.rpartition("/")[2]) or _LOCATION.fullmatch(value)
-                # `token: expected a JWT` is prose, not a pair.
-                or bare and ((code := _CODE.match(text, start)) and code.end() >= end or _ATTRIBUTES.fullmatch(value)
-                             or match["colon"] and not own_line and value.isalpha() and value.islower())):
+                or bare and ((code := _CODE.match(text, start)) and (code.end() >= end or text[code.end()].isspace())
+                             or _ATTRIBUTES.fullmatch(value))):
             continue
         parts += [text[done:start], REDACTED]
         done = position = end
     return "".join(parts) + text[done:]
 
 
-def redact(text: str, *, cut: bool = False) -> str:
+def redact(text: str, *, cut: bool = False, note: bool = False) -> str:
     """Replace secrets in captured output with a marker; deterministic and idempotent, and only secrets change,
     so line endings stay as captured.
 
-    `cut` says the text is a tail whose start the output limit removed.
+    `cut` says the text is a tail whose start the output limit removed, and `note` that somebody wrote it in Markdown.
     """
     if cut and (key := _CUT_KEY.match(text)):
         text = REDACTED + text[key.end():]
@@ -402,7 +415,7 @@ def redact(text: str, *, cut: bool = False) -> str:
         previous = text
         for pattern, replacement in _SECRETS:
             text = pattern.sub(replacement, text)
-        text = _redact_assignments(text)
+        text = _redact_assignments(text, note)
         if text == previous:
             break
     if cut:
