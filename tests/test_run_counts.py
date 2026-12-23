@@ -28,6 +28,10 @@ SUMMARIES = {
     "unittest none": ("Ran 0 tests in 0.000s\n\nOK", (0, 0, 0)),
     "unittest none, 3.12": ("Ran 0 tests in 0.000s\n\nNO TESTS RAN", (0, 0, 0)),
     "unittest windows": ("Ran 4 tests in 0.000s\r\n\r\nOK (skipped=2)\r\n", (2, 0, 2)),
+    "unittest skipped": ("ss\n------\nRan 2 tests in 0.000s\n\nOK (skipped=2)", (0, 0, 2)),
+    "unittest verbose skipped": ("test_a (t.A.test_a) ... skipped 'x'\ntest_b (t.A.test_b)\nSays b. ... skipped 'y'\n\n------\n"
+                                 "Ran 2 tests in 0.000s\n\nOK (skipped=2)", (0, 0, 2)),
+    "unittest subtests failing": ("Ran 1 test in 0.000s\n\nFAILED (failures=3)", (0, 1, 0)),
     "jest": ("Test Suites: 1 passed, 1 total\nTests:       1 failed, 2 skipped, 1 todo, 3 passed, 7 total", (3, 1, 3)),
     "jest filter": ("Test Suites: 1 skipped, 0 of 1 total\nTests:       5 skipped, 5 total", (0, 0, 5)),
     "jest unloadable": ("Test Suites: 1 failed, 1 total\nTests:       0 total", (0, 1, 0)),
@@ -38,6 +42,13 @@ SUMMARIES = {
     "node": ("✔ one (0.2ms)\n﹣ two (0.03ms) # SKIP\n✔ none.test.js (21.0ms)\n" + NODE.format(3, 2, 0, 1), (1, 0, 1)),
     "node none": ("✔ a.test.js (29.4ms)\n✔ none.test.js (22.2ms)\n" + NODE.format(2, 2, 0, 0), (0, 0, 0)),
     "node tap": ("ok 1 - none.test.js\n1..1\n" + NODE.format(1, 1, 0, 0).replace("ℹ", "#"), (0, 0, 0)),
+    "node suite named like a file": ("▶ cart.js\n  ✔ adds (0.3ms)\n✔ cart.js (0.9ms)\n" + NODE.format(1, 1, 0, 0), (1, 0, 0)),
+    "node tap suite named like a file": ("# Subtest: cart.js\n    # Subtest: adds\n    ok 1 - adds\n    1..1\nok 1 - cart.js\n1..1\n"
+                                         + NODE.format(1, 1, 0, 0).replace("ℹ", "#"), (1, 0, 0)),
+    "node tap skipped suite": ("# Subtest: cart\n    ok 1 - adds # SKIP\n    1..1\nok 1 - cart\n1..1\n"
+                               + NODE.format(1, 0, 0, 1).replace("ℹ", "#"), (0, 0, 1)),
+    "node workspaces": ("✔ adds (0.3ms)\n" + NODE.format(1, 1, 0, 0) + "\n✔ a.test.js (20ms)\n✔ none.test.js (21ms)\n"
+                        + NODE.format(2, 2, 0, 0), (1, 0, 0)),
     "tape": ("# tests 3\n# pass  3\n\n# ok", (3, 0, 0)),
     "mocha": ("\n  3 passing (5ms)\n  1 pending\n  2 failing\n", (3, 2, 1)),
     "mocha none": ("\n\n  0 passing (1ms)\n", (0, 0, 0)),
@@ -48,6 +59,7 @@ SUMMARIES = {
     "deno filter": ("ok | 0 passed | 0 failed | 2 filtered out (1ms)", (0, 0, 0)),
     "cargo": ("test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s\n   Doc-tests a\n"
               "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out", (2, 0, 1)),
+    "cargo bench": ("test result: ok. 0 passed; 0 failed; 1 ignored; 2 measured; 0 filtered out; finished in 1.00s", (2, 0, 1)),
     "cargo filter": ("test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 41 filtered out; finished in 0.00s", (0, 0, 0)),
     "nextest": ("     Summary [   0.005s] 3 tests run: 3 passed, 1 skipped", (3, 0, 1)),
     "rspec": ("3 examples, 1 failure, 1 pending", (1, 1, 1)),
@@ -61,6 +73,8 @@ SUMMARIES = {
     "phpunit issues": ("OK, but some tests were skipped!\nTests: 3, Assertions: 5, Skipped: 1.", (2, 0, 1)),
     "phpunit none": ("No tests executed!", (0, 0, 0)),
     "pest": ("\n  Tests:    1 skipped, 2 passed (3 assertions)\n  Duration: 0.1s", (2, 0, 1)),
+    "pest deprecated": ("\n  Tests:    35 deprecated, 1 warnings, 2 notices, 1 risky, 2 todos (80 assertions)", (39, 0, 2)),
+    "pest skipped": ("\n  Tests:    3 skipped (0 assertions)", (0, 0, 3)),
     "dotnet": ("Passed!  - Failed:     0, Passed:     3, Skipped:     1, Total:     4, Duration: 5 ms - a.dll", (3, 0, 1)),
     "dotnet logger": ("Test summary: total: 4, failed: 1, succeeded: 2, skipped: 1, duration: 1.2s", (2, 1, 1)),
     "dotnet platform": ("Test run summary: Passed! - a.dll (net9.0|arm64)\n  total: 4\n  failed: 0\n  succeeded: 3\n  skipped: 1",
@@ -74,13 +88,33 @@ SUMMARIES = {
     "xctest": ("Test Suite 'a' passed at x\n\t Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds\n"
                "Test Suite 'All tests' passed at 2026-12-23.\n"
                "\t Executed 2 tests, with 1 test skipped and 0 failures (0 unexpected) in 0.001 (0.002) seconds", (1, 0, 1)),
+    "xctest failing": ("Test Suite 'All tests' failed at x\n\t Executed 1 test, with 3 failures (0 unexpected) in 0.1 (0.2) seconds",
+                       (0, 1, 0)),
     "swift testing": ("✔ Test run with 3 tests in 1 suite passed after 0.001 seconds.", (3, 0, 0)),
     "flutter": ("00:01 +3 ~1: All tests passed!", (3, 0, 1)),
+    "flutter skipped": ("00:01 +0 ~3: All tests skipped.", (0, 0, 3)),
     "flutter failing": ("00:01 +3 ~1 -2: Some tests failed.", (3, 2, 1)),
     "go none": ("ok  \texample.com/a\t0.055s [no tests to run]\n?   \texample.com/a/b\t[no test files]", (0, 0, 0)),
     "go verbose": ("--- SKIP: TestSkip (0.00s)\n--- PASS: TestOne (0.00s)\n    --- PASS: TestOne/sub (0.00s)\nPASS", (1, 0, 1)),
     "go json": ('{"Action":"pass","Package":"a","Test":"TestOne","Elapsed":0}\n'
                 '{"Action":"pass","Package":"a","Test":"TestOne/sub","Elapsed":0}\n{"Action":"pass","Package":"a"}', (1, 0, 0)),
+    "go printing": ("=== RUN   TestOne\nloading--- PASS: TestOne (0.00s)\n=== RUN   TestSkip\n--- SKIP: TestSkip (0.00s)\nPASS", (1, 0, 1)),
+    "go json printing": ('{"Action":"output","Package":"a","Test":"TestOne","Output":"--- PASS: TestOne (0.00s)\\n"}\n'
+                         '{"Action":"pass","Package":"a","Test":"TestOne","Elapsed":0}', (1, 0, 0)),
+    # A zero that may be wrong: skipped classes and subtests are counted with tests, and some tests ran uncounted.
+    "unittest skipped class": ("s.\n------\nRan 1 test in 0.000s\n\nOK (skipped=1)", None),
+    "unittest skipped subtests": ("test_all (t.F.test_all) ... \n  test_all (t.F.test_all) (kind='avif') ... skipped 'no codec'\n"
+                                  "test_all (t.F.test_all) ... ok\n\n------\nRan 1 test in 0.000s\n\nOK (skipped=1)", None),
+    "phpunit skipped class": ("OK, but some tests were skipped!\nTests: 1, Assertions: 1, Skipped: 1.", None),
+    "phpunit skipped": ("OK, but some tests were skipped!\nTests: 2, Assertions: 0, Skipped: 2.", (0, 0, 2)),
+    "rspec pending that ran": ("  1) Cart adds\n     Failure/Error: expect(1).to eq 2\n\n2 examples, 0 failures, 2 pending", None),
+    "rspec pending": ("  1) Cart adds\n     # Temporarily skipped with xit\n\n2 examples, 0 failures, 2 pending", (0, 0, 2)),
+    "exunit doctests": ("2 doctests, 3 tests, 0 failures, 3 skipped", None),
+    "go verbose in part": ("ok  \texample.com/a\t0.1s\n--- SKIP: TestDatabase (0.00s)\nPASS\nok  \texample.com/b\t0.1s", None),
+    "go verbose skipped": ("?   \texample.com/a\t[no test files]\n--- SKIP: TestDatabase (0.00s)\nPASS\nok  \texample.com/b\t0.1s", (0, 0, 1)),
+    "go unread result": ('=== RUN   TestOne\n{"a": 1}--- PASS: TestOne (0.00s)\n=== RUN   TestSkip\n--- SKIP: TestSkip (0.00s)', None),
+    "cargo with its own harness": ("     Running unittests src/lib.rs (target/debug/deps/a-6ee1)\n     Running tests/own.rs (target/debug/deps/own-3aa7)\n"
+                                   "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out", None),
     # Nothing to count: a runner that names packages only, other checks, and an application's own words.
     "go": ("ok  \texample.com/a\t0.155s\n?   \texample.com/a/b\t[no test files]", None),
     "go cached": ("ok  \texample.com/a\t(cached)", None),
@@ -132,26 +166,77 @@ def record(ws, capsys, *extra):
                 SECTION, "--review-status", "pass", "--flight", "off", "--verification-receipt", receipt, *extra)
 
 
+@pytest.fixture(scope="module")
+def folder(tmp_path_factory):
+    """Where a command ran: two test files in which Node found nothing to run."""
+    root = tmp_path_factory.mktemp("ran")
+    (root / "a.test.js").write_text("import {test} from 'node:test';\ntest('adds', () => {});\n")
+    (root / "none.test.js").write_text("")
+    return root
+
+
+def counted(forge, folder, *streams):
+    counts = forge.run_counts.read(*streams, root=folder)
+    return None if counts is None else tuple(counts.values())
+
+
 @pytest.mark.parametrize("name", SUMMARIES)
-def test_each_runners_summary_is_counted(forge, name):
+def test_each_runners_summary_is_counted(forge, folder, name):
     text, expected = SUMMARIES[name]
-    counts = forge.run_counts.read(text, "")
-    assert (None if counts is None else tuple(counts.values())) == expected
+    assert counted(forge, folder, text, "") == expected
 
 
-def test_counts_add_up_over_every_summary_and_both_streams(forge):
+def test_counts_add_up_over_every_summary_and_both_streams(forge, folder):
     out = "2 passed in 0.10s\nno tests ran in 0.01s\n"
-    assert forge.run_counts.read(out, "Ran 3 tests in 0.001s\n\nOK (skipped=1)\n") == {"passed": 4, "failed": 0, "skipped": 1}
+    assert counted(forge, folder, out, "Ran 3 tests in 0.001s\n\nOK (skipped=1)\n") == (4, 0, 1)
 
 
-@pytest.mark.parametrize("line, count", [
-    ("a", 1), ("12 ", 1), ("  3 passed\n", 1), (" 3 pass\n", 1), ("ok 1 - a.js\n", 1), ("ℹ pass 1\n", 1), ("1 passed, ", 1),
-    ("=", 1), ("Test run summary: \n", 1), ("1 doctest, ", 1), ("+3 ", 1), ("{\"Action\":\"pass\" ", 1),
+@pytest.mark.parametrize("source, expected", [
+    ("", (0, 0, 0)), ("// TODO: write these\n", (0, 0, 0)), ("describe.only('cart', () => {});\n", (0, 0, 0)),
+    ("import assert from 'node:assert';\nassert.ok(/b/.test('b'));\n", (1, 0, 0)),  # A script of plain assertions is a test.
+    ("test('cart.test.js', () => {});\n", None),  # A test with the file's name looks the same.
+    (None, None),  # A command that changed folder names a file that isn't here.
+], ids=["empty", "comment", "none selected", "plain assertions", "same name", "elsewhere"])
+def test_a_file_that_node_counts_as_a_test_is_read(forge, tmp_path, source, expected):
+    if source is not None:
+        (tmp_path / "cart.test.js").write_text(source)
+    assert counted(forge, tmp_path, "✔ cart.test.js (21.0ms)\n" + NODE.format(1, 1, 0, 0)) == expected
+
+
+@pytest.mark.parametrize("says, ran", [
+    ("  Total:     3\n  Passed:    3\n  Skipped:   0", True),  # uvu
+    ("3 specs, 0 failures", True),  # Jasmine
+    ("TOTAL: 42 SUCCESS", True),  # Karma
+    ("Total tests: 42\n     Passed: 42", True),  # vstest
+    ("[2/2] Testing ShopTests.ShopTests/testAdds", True),  # swift test --parallel
+    ("> Task :app:test\n\nBUILD SUCCESSFUL in 5s", True),  # Gradle
+    ("[  PASSED  ] 3 tests.", True),  # GoogleTest
+    ("[info] Tests: succeeded 3, failed 0", True),  # sbt
+    ("│              assertions │               5 │                0 │", True),  # Newman
+    ("1..2\nok 1 adds\nok 2 removes # skip no database", True),  # Bats into a pipe
+    ("1..1\nok 1 removes # skip no database", False),
+    ("│              assertions │               0 │                0 │", False),
+    ("> Task :app:test NO-SOURCE", False),
+    (" ↓ a.test.ts (3 tests | 3 skipped)\n   Duration  245ms (transform 20ms, tests 3ms)", False),
+    ("Build succeeded in 2.3s\n  api succeeded (3.1s) → bin/api.dll", False),
+    ("[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 2, Time elapsed: 0.01 s -- in a.B", False),
+    (" Tasks:    3 successful, 3 total\nCached:    1 cached, 3 total", False),  # Turborepo counts scripts
+    (" NX   Successfully ran target test for 3 projects (2s)", False),
+    ("Running 3 tests using 1 worker\nGET /health 200 OK", False),
 ])
-def test_a_full_buffer_is_read_quickly(forge, line, count):
+def test_one_runners_zero_is_not_the_whole_runs(forge, folder, says, ran):
+    """`npm test` can run several runners: one that found nothing says nothing about one that isn't read here."""
+    assert counted(forge, folder, says, "No tests found, exiting with code 0") == (None if ran else (0, 0, 0))
+
+
+@pytest.mark.parametrize("line", [
+    "a", "12 ", "  3 passed\n", " 3 pass\n", "ok 1 - a.js\n", "ℹ pass 1\n", "1 passed, ", "=", "Test run summary: \n", "1 doctest, ",
+    "+3 ", "{\"Action\":\"pass\" ", "7", " ", "--- ", "--- PASS: a", "passed ", " x\n", "ok a 1s\n",
+])
+def test_a_full_buffer_is_read_quickly(forge, folder, line):
     text = (line * (forge.run_counts.LIMIT // len(line.encode())))[:forge.run_counts.LIMIT]
     started = time.perf_counter()
-    forge.run_counts.read(text)
+    forge.run_counts.read(text, "\nno tests ran in 0.01s\n" + text, root=folder)
     assert time.perf_counter() - started < 5  # Milliseconds here; a pattern that backtracks takes minutes.
 
 
@@ -159,6 +244,8 @@ def test_a_full_buffer_is_read_quickly(forge, line, count):
     "3 skipped in 0.01s", "Ran 0 tests in 0.000s\n\nOK", SUMMARIES["cargo filter"][0], SUMMARIES["node none"][0],
 ], ids=["all skipped", "none found", "filter matches nothing", "empty files"])
 def test_a_pass_that_ran_no_test_is_refused(ws, capsys, text):
+    for name in ("a.test.js", "none.test.js"):
+        (ws[2] / name).touch()
     says(ws, "1 failed in 0.01s", 1)
     assert verify(ws, capsys)[1]["tests"] == {"passed": 0, "failed": 1, "skipped": 0}
     says(ws, text)

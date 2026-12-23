@@ -140,7 +140,7 @@ def _check(target: Path, checkout: Path, setup: dict[str, str], commit: str, nam
     _mutation_stryker.link_packages(target, copy, packages)
     env, dropped, _ = _mutation._environment(copy, [])
     ran = _mutation._run(_mutation._program(argv, copy, target), copy, env, timeout)
-    tests = _run_counts.read(ran["stdout"], ran["stderr"])
+    tests = _run_counts.read(ran["stdout"], ran["stderr"], root=copy)
     nothing = _run_counts.problem(tests) if _mutation._passed(ran) else None
     passed = _mutation._passed(ran) and not nothing
     result = {"passed": passed, "exit_code": ran["returncode"], "timed_out": ran["timed_out"], "seconds": ran["seconds"], "tests": tests}

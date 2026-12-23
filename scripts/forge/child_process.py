@@ -15,6 +15,7 @@ import threading
 import time
 
 OUTPUT_LIMIT = 12000
+LINGER = 2  # Seconds that output may still take to arrive once the command itself has ended.
 
 
 class _Tail:
@@ -145,18 +146,24 @@ def execute(argv: list[str], workspace: Path, *, prompt: str | None = None,
                     result["cancelled"] = False
                 return result
             ready.set()
-            # Pipes inherited by descendants keep the deadline active after leader exit.
-            while process.poll() is None or any(reader.is_alive() for reader in readers):
-                remaining = timeout - (time.monotonic() - start)
+            deadline, ended = start + timeout, False
+            while True:
+                open_reader = next((reader for reader in readers if reader.is_alive()), None)
+                if not ended and process.poll() is not None:
+                    # Its last output is there to read, but a child that outlives it can hold its pipes open for good.
+                    deadline, ended = time.monotonic() + LINGER, True
+                if ended and open_reader is None:
+                    break
+                remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    timed_out = True
-                    termination_error = _terminate(process)
+                    if not ended:
+                        timed_out = True
+                        termination_error = _terminate(process)
                     break
                 if cancel_event is not None and cancel_event.is_set():
                     cancelled = True
                     termination_error = _terminate(process)
                     break
-                open_reader = next((reader for reader in readers if reader.is_alive()), None)
                 if open_reader is not None:
                     # A reader ends at EOF when the last writer exits, so the join wakes at once;
                     # short slices keep cancellation, signals and Windows Ctrl-C responsive.

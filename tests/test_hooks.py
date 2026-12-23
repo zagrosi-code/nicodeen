@@ -82,7 +82,7 @@ KEPT_ARGUMENTS = {
     "brief": ("--host", "{host}", "--target-dir", "{root}", "--session-limit", "48000"),
     "brief-reset": ("--host", "{host}", "--target-dir", "{root}"),
     "undo": ("--host", "{host}", "--target-dir", "{root}"), "undo-command": ("--host", "{host}", "--target-dir", "{root}"),
-    "check": ("--host", "{host}", "--target-dir", "{root}")}
+    "check-start": ("--host", "{host}", "--target-dir", "{root}"), "check": ("--host", "{host}", "--target-dir", "{root}")}
 
 
 def runtime_copy(folder: Path) -> Path:
@@ -1171,7 +1171,7 @@ def test_context_hooks_and_briefs_outlive_an_update(project, capsys, tmp_path, h
     code, out, _ = cli(new, capsys, "hooks", "self-test", "--host", host, "--target-dir", str(root))
     report = json.loads(out)
     assert code == 0 and report["missing"] == [], report
-    assert {item["hook"] for item in report["hooks"]} == set(new.hooks.HOOKS) - {"guard", "undo", "undo-command", "check"}
+    assert {item["hook"] for item in report["hooks"]} == set(new.hooks.HOOKS) - {"guard", *new.hooks.UNDO, *new.hooks.CHECKS}
 
 
 @pytest.mark.parametrize("host", ["claude", "codex"])

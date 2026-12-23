@@ -64,13 +64,15 @@ HOOKS = {
     "brief-reset": ("SessionStart", "compact", "compact", 30),
     "undo": ("UserPromptSubmit", None, None, 60),
     "undo-command": ("PreToolUse", "^(Bash|PowerShell)$", "^Bash$", 60),
+    "check-start": ("UserPromptSubmit", None, None, 30),
     "check": ("Stop", None, None, 600),
 }
 CORE = ("permission", "compact", "scope")  # The context hooks but the optional Stop gate.
 CONTEXT = (*CORE, "stop")  # Answered from a run's records; the others read the project.
 BRIEFS = ("brief", "brief-reset")
 UNDO = ("undo", "undo-command")
-PROJECT = ("guard", *BRIEFS, *UNDO, "check")  # Hooks installed with a host and the project they read.
+CHECKS = ("check-start", "check")
+PROJECT = ("guard", *BRIEFS, *UNDO, *CHECKS)  # Hooks installed with a host and the project they read.
 SETTINGS = {"claude": (".claude", "settings.json"), "codex": (".codex", "hooks.json")}
 READ_ONLY = (("status",), ("next-section",), ("resume",), ("team", "status"))
 ENTRY = re.compile(rf"zagrosi_skills\.py[\"']? hooks run ({'|'.join(map(re.escape, HOOKS))})(?![\w-])")
@@ -171,7 +173,7 @@ def run_undo(argv: list[str]) -> int:
 
 
 def run_check(argv: list[str]) -> int:
-    """`hooks run check` ARGV, parsed on its own as the guard's is."""
+    """`hooks run check` or `check-start` ARGV, parsed on its own as the guard's is."""
     try:
         args = _run_arguments(argparse.ArgumentParser(prog="hooks run")).parse_args(argv)
     except SystemExit as exc:
@@ -203,7 +205,7 @@ def run(args: argparse.Namespace) -> int:
             return _answer_brief(args)
         if args.hook in UNDO:
             return _answer_undo(args)
-        if args.hook == "check":
+        if args.hook in CHECKS:
             return _answer_check(args)
         return _answer_guard(args) if args.hook == "guard" else _answer_event(args)
     try:
@@ -923,11 +925,11 @@ def install(args: argparse.Namespace) -> int:
     if args.undo:
         chosen += [(hook, target) for hook in UNDO]
     if checks:
-        chosen.append(("check", target))
+        chosen += [(hook, target) for hook in CHECKS]
     document, original = _load(path, args.host)
     # Only the kinds this install writes are replaced; each other kind keeps its entries.
     replaced = {*(CONTEXT if args.planning_dir else ()), *(("guard",) if args.guardrails else ()),
-                *(BRIEFS if args.rule_briefs else ()), *(UNDO if args.undo else ()), *(("check",) if checks else ())}
+                *(BRIEFS if args.rule_briefs else ()), *(UNDO if args.undo else ()), *(CHECKS if checks else ())}
     session_limit = args.brief_session_limit
     if session_limit is None:  # A reinstall keeps the limit the installed brief carries.
         session_limit = next((_installed_limit(handler) for *_, handler, hook in _forge_entries(document)
@@ -983,7 +985,7 @@ def uninstall(args: argparse.Namespace) -> int:
     path = _settings_path(args)
     document, original = _load(path, args.host)
     names = (*(("guard",) if args.guardrails else ()), *(BRIEFS if args.rule_briefs else ()),
-             *(UNDO if args.undo else ()), *(("check",) if args.check else ())) or tuple(HOOKS)
+             *(UNDO if args.undo else ()), *(CHECKS if args.check else ())) or tuple(HOOKS)
     return _publish(args, path, original, _replaced(document, names),
                     {"removed_entries": sum(entry[3] in names for entry in _forge_entries(document))})
 
@@ -1176,8 +1178,8 @@ def _probe(args: argparse.Namespace, target: Path, entry: tuple[str, Any, dict[s
         return {**report, "passed": not report["problems"], "checks": len(cases)}
     if hook in UNDO:
         return _probe_undo(args, target, report, event, hook)
-    if hook == "check":
-        return _probe_check(args, target, report, checks)
+    if hook in CHECKS:
+        return _probe_start(args, target, report) if hook == "check-start" else _probe_check(args, target, report, checks)
     helper = f'{_command_args.INTERPRETER} "{CLI_PATH}"'
     cases = {
         "permission": [{"tool_name": "Bash", "tool_input": {"command": f'{helper} status --path "{target}"'}},
@@ -1207,6 +1209,19 @@ def _probe_undo(args: argparse.Namespace, target: Path, report: dict[str, Any], 
     return {**report, "passed": not report["problems"], "checks": 1}
 
 
+def _probe_start(args: argparse.Namespace, target: Path, report: dict[str, Any]) -> dict[str, Any]:
+    """The installed command notes the files as this prompt finds them, silently."""
+    from . import finish_check
+
+    case = {"prompt": f"{_policy.PRODUCT} hooks self-test"}
+    payload = {"session_id": _policy.SELF_TEST_SESSION, "cwd": str(target), "hook_event_name": "UserPromptSubmit", **case}
+    _compare(report, hook_argv("check-start", target, args.host), target, case, payload, None, HOOKS["check-start"][3])
+    if not report["problems"] and not finish_check.begun(target):
+        report["problems"].append("answered, but the files it noted are not the present ones; run self-test while nothing "
+                                  "changes the project")
+    return {**report, "passed": not report["problems"], "checks": 1}
+
+
 def _probe_check(args: argparse.Namespace, target: Path, report: dict[str, Any], checks: tuple[str, ...]) -> dict[str, Any]:
     """The installed command runs the check, whatever changed. A check that fails now is the project's news, not a fault
     of the hook."""
@@ -1220,7 +1235,7 @@ def _probe_check(args: argparse.Namespace, target: Path, report: dict[str, Any],
                                    "actual": result["stdout"].strip(), "stderr": result["stderr"][-500:]})
         return {**report, "passed": False, "checks": 1}
     said = json.loads(result["stdout"]) if result["stdout"].strip() else {}
-    note = said.get("systemMessage") or (finish_check.failing(target, checks) if said else None)
+    note = said.get("systemMessage") or (finish_check.failing(target) if said else None)
     return {**report, "passed": True, "checks": 1, **({"check_fails_now": note} if note else {})}
 
 
@@ -1291,9 +1306,9 @@ def _self_test_text(payload: dict[str, Any]) -> list[str]:
 
 
 def _missing(names: set[str]) -> list[str]:
-    """The absent hooks of each kind installed: the core context hooks, the rule briefs' pair and undo's; the guard is
-    one entry. With nothing installed, the core context hooks."""
-    kinds = ((CONTEXT, CORE), (BRIEFS, BRIEFS), (UNDO, UNDO))
+    """The absent hooks of each kind installed: the core context hooks, and the pairs of the rule briefs, undo and the finish
+    check; the guard is one entry. With nothing installed, the core context hooks."""
+    kinds = ((CONTEXT, CORE), (BRIEFS, BRIEFS), (UNDO, UNDO), (CHECKS, CHECKS))
     wanted = {hook for members, required in kinds if names & set(members) for hook in required} if names else set(CORE)
     return sorted(wanted - names)
 
@@ -1309,8 +1324,8 @@ def _repair(path: Path, reports: list[dict[str, Any]], missing: list[str]) -> st
     steps = [f"fix {config_path(path.parents[1])} (the guard ignores it while it is invalid)"
              for report in reports if "config_error" in report]
     if missing or any(report["problems"] for report in reports):
-        flags = " and ".join(sorted({"--rule-briefs" if hook in BRIEFS else "--undo" if hook in UNDO else "--planning-dir"
-                                     for hook in missing}))
+        flags = " and ".join(sorted({"--rule-briefs" if hook in BRIEFS else "--undo" if hook in UNDO else
+                                     "--check COMMAND" if hook in CHECKS else "--planning-dir" for hook in missing}))
         steps.append(f"run hooks install for this project{f' with {flags}' if flags else ''}")
     if silent := sorted({rule for report in reports for rule in report.get("silent", [])}):
         steps.append(f"find why {', '.join(silent)} denied none of the probes, such as a variable that changes how "

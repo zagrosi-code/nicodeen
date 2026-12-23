@@ -422,7 +422,7 @@ def _capture(command: list[str], target: Path, timeout: float, env: dict[str, st
     started = datetime.now(timezone.utc)
     result = execute(command, target, timeout=timeout, env=env, output_limit=run_counts.LIMIT)
     outcome = "timed_out" if result["timed_out"] else "passed" if result["returncode"] == 0 else "failed"
-    tests = run_counts.read(result["stdout"], result["stderr"])
+    tests = run_counts.read(result["stdout"], result["stderr"], root=target)
     idle = run_counts.problem(tests)
     if idle and (outcome == "timed_out" or result.get("stdout_truncated") or result.get("stderr_truncated")):
         tests = idle = None  # The part that is missing may name tests that ran.

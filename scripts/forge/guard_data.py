@@ -6,195 +6,556 @@ unread."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from bisect import bisect_left
+from collections.abc import Collection, Iterable, Iterator
 import fnmatch
+from functools import lru_cache
+import glob
+import hashlib
+import os
 import re
-from typing import TYPE_CHECKING, NamedTuple
+from typing import NamedTuple
 
-if TYPE_CHECKING:
-    from .guard_shell import Shell, ShellReader
+from .guard_shell import GuardError, Shell, ShellReader, _program, _State, parse
 
 SETTINGS_LIMIT = 256 * 1024
 ADDRESS = re.compile(r"\b(?P<scheme>[a-z][\w+]*)://(?:[^/\s:@\"'`$<{]*(?::(?P<word>[^/\s@\"'`$<{]+))?@)?(?P<host>\[[\da-f:]+\]|[\w.-]+)", re.IGNORECASE)
 LOCAL_HOST = re.compile(r"^(?:localhost|127\.|0\.0\.0\.0|\[?::1\]?$|host\.docker|/|[a-z][\w-]*$)|(?:^|\.)(?:local|test|localhost|example(?:\.\w+)?)$", re.IGNORECASE)
-SETTING = re.compile(r"^\s*(?:export\s+)?(?P<name>\w+)\s*=\s*[\"']?(?P<value>[^\s\"'#]+)", re.MULTILINE)
-DATABASES = re.compile(r"^(?:postgres(?:ql)?|mysql|mariadb|mongodb|libsql|sqlserver|cockroachdb)(?:\+\w+)?$", re.IGNORECASE)
+SETTING = re.compile(r"^[ \t]*(?:export[ \t]+)?(?P<name>\w+)[ \t]*=[ \t]*(?P<quote>[\"'`])?(?P<value>(?(quote)(?:(?!(?P=quote)).)+|[^\s\"'#]+))", re.MULTILINE)
 HOSTS = frozenset({"DB_HOST", "DATABASE_HOST", "PGHOST", "POSTGRES_HOST", "MYSQL_HOST", "MONGO_HOST"})
-LOADED = (".env.development.local", ".env.local", ".env.development", ".env")  # What a project's own tools read in development.
+AGREED = HOSTS | {"DATABASE_URL", "DB_URL"}  # The variables that name a project's own database.
 
-# Programs that run the command named after them.
-RUNNERS = frozenset("""npm pnpm yarn bun docker docker-compose podman heroku railway fly flyctl doppler infisical op dotenv dotenvx mise asdf poetry uv
-    pipenv bundle chamber aws-vault direnv kubectl python python3 php mix ruby node""".split())
+# Patterns that few calls need, compiled when one does.
+UNKNOWN = "$"  # Where a variable or a command fills in the rest.
+SPELLED = r"(?:\"(?:\$\([^)]*\)|[^\"\\]|\\.)*+\"|'[^']*'|\$\([^)]*\)|`[^`]*`|\\.|[^\s\"'`\\;&|<>()])++"  # A word as a call spells it,
+QUOTED = r"\"((?:\$\([^)]*\)|[^\"\\]|\\.)*+)\"|'([^']*)'|\\(.)"  # and the parts of one that lose their quotes.
+VARIABLE = r"\$\{(\w+)(?::?[-=]([^{}]*))?[^{}]*\}|\$(?:env:)?(\w+)"
+GIVEN = r"(?<![\w-])(?P<name>[A-Z][A-Z\d_]*)=(?P<quote>[\"'])?(?P<value>(?(quote)(?:(?!(?P=quote)).)+|[^\s\"';&|]+))"
+ENV_FILE = r"(?<![\w.~/\\:-])[\w.~/\\:-]*\.env[\w.-]*"
+NO_ADDRESS = r"(?:NAME|USER|PORT|PASS|PASSWORD|PWD?|ROLE|SCHEMA|TABLES?|PGDATABASE|_DATABASE|(?:^|_)DB)$"  # Variables by these names hold none,
+OPTIONS = r"^\$\{?\w*(?:ARG|OPT|FLAG|PARAM|CONN|HOST|URL)\w*\}?$"  # and by these perhaps several words, `-h HOST` among them.
+# A password may hold any character but a slash, so the host follows the last `@`.
+URL = r"(?:jdbc:)?(?P<scheme>[a-z][\w+]*)://(?P<authority>[^/?]*)(?P<rest>.*)"
+STORES = r"(?!sqlite|file).*"  # Whatever a client connects to.
+DATABASES = r"(?:prisma|(?:prisma\+)?(?:postg\w+|pgsql|cockroach\w*|timescale\w*|redshift|mysql\w*|mariadb|trilogy|mssql\w*|sqlserver|mongodb|libsql))(?:\+\w+)?"
+# What empties a database when a client is handed it, and what only speaks of it: comments and text in quotes.
+WIPING = (r"\bdrop\s+(?:database|schema|table|owned)\b|\btruncate\s+(?:table\s+)?[\w\"`.$]|\bdelete\s+from\s+[\w.\"`${}]+\s*(?:;|\Z)"
+          r"|\bdropDatabase\s*\(|\bdb(?:\.\w+(?:\([^)]*\))?|\[[^\]]*\])+\.drop\s*\(|\b(?:deleteMany|remove)\s*\(\s*\{\s*\}|(?m:^\s*flush(?:all|db)(?!\S))")
+SAID = r"--[^\n]*|/\*(?!!)(?:[^*]|\*(?!/))*+(?:\*/|\Z)|'(?:[^';\\]|\\.|'')*+'?"
+PRETENDS = r"-h|--?help|--dry-?run(?:=(?!none\b|false\b).*)?"
+
+# Programs that run the command named after them, here or in the place they work on.
+CONTAINERS = frozenset({"docker", "docker-compose", "podman"})
+PLACES = frozenset({"aws", "dokku", "fly", "flyctl", "gcloud", "heroku", "kamal", "railway"})  # These work on their own computers.
+RUNNERS = frozenset({*"""npm pnpm yarn bun doppler infisical op dotenv dotenvx env-cmd cross-env mise asdf poetry uv pipenv bundle chamber aws-vault
+    direnv symfony sail ddev lando herd su py python php ruby node ssh kubectl oc""".split(), *CONTAINERS, *PLACES,
+                     *ShellReader.WRAPPERS, *ShellReader.SHELLS, ""})  # And one only the shell knows, as in `$RUN psql`.
+SHELL_TEXT = r"-\w*c|-C|--command|--call"  # Options whose value is shell text.
 # Options whose next word is their value, which would otherwise read as part of the command.
-VALUED = frozenset("""-n --namespace --context --cluster --kubeconfig --region --profile --project --output -o --config --schema --subscription --resource-group -g
-    --account --org -e --env --env-file --stack -s --app -a --endpoint-url --workdir --cwd --filter -C --dir""".split())
+VALUED = frozenset("""-n --namespace --context --cluster --kubeconfig --region --profile --project --output -o --config --schema --subscription --resource-group
+    -g --account --org -e --env --env-file --stack -s --app -a --endpoint-url --workdir --cwd --filter -C --dir --server -f --file --url --db-url
+    --database-url -u -H""".split())
+SSH_VALUED = frozenset(f"-{letter}" for letter in "BbcDEeFIiJLlmOopPQRSWw")
+URLS = frozenset({"--url", "-url", "--db-url", "--database-url", "-database", "-u"})  # Options of project tools whose value is an address.
+FOLDERS = frozenset({"-C", "--dir", "--cwd", "--prefix", "--schema", "--config", "--project-directory"})
+PACKAGES = frozenset({"--filter", "-F", "--workspace", "-w", "workspace"})
+KEPT = r"ns|namespaces?|pvc?s?|persistentvolume(?:claim)?s?|statefulsets?|sts"  # The kinds of a cluster that hold data.
+LOCAL_CLUSTER = r"kind-|k3d-|colima|minikube|(?:docker-desktop|docker-for-desktop|orbstack|rancher-desktop|microk8s)$"
 
 
 class Wipe(NamedTuple):
-    """A command by its words, with the options it needs to destroy anything."""
-    tool: str
+    """What a tool does to destroy something, by its words and the options it needs for it."""
     does: str
     options: str = ""
 
 
+class Client(NamedTuple):
+    """How a database client learns its server: from options that name it, from options that may hold a whole address and, where `words`
+    is set, from its other words, or from a variable. What its other options with a value hold says nothing about it."""
+    host: str
+    address: str = ""
+    values: str = ""
+    variable: str = ""
+    words: bool = False
+
+
+class Call(NamedTuple):
+    """A command as this rule reads it. A word only the shell knows stands as the call spells it, `$` included."""
+    words: list[str]
+    cwd: str | None
+    reads: list[str]
+
+    @property
+    def tool(self) -> str:
+        return _tool(self.words[0])
+
+
+def _by_tool(kind: type, *rows: tuple) -> dict[str, list]:
+    found: dict[str, list] = {}
+    for names, *row in rows:
+        for name in names.split("|"):
+            found.setdefault(name, []).append(kind(*row))
+    return found
+
+
 # What these destroy lives elsewhere, whatever this project's settings say.
-CLOUD = tuple(Wipe(*row) for row in (
-    ("terraform|tofu|terragrunt", "destroy"), ("terraform|tofu|terragrunt", "apply", "--?destroy"), ("terragrunt", "run-all destroy|run --all destroy"),
-    ("pulumi|cdk", "destroy"), ("sst|serverless|sls", "remove"),
-    ("aws", r"(?:rds|redshift|docdb|neptune|elasticache|efs|fsx|backup) delete-\S+|dynamodb delete-(?:table|backup)|s3api delete-(?:bucket|objects)|s3 rb"
-            r"|ec2 (?:delete-(?:volume|snapshot)|terminate-instances)|cloudformation delete-stack|kms schedule-key-deletion"),
+CLOUD: dict[str, list[Wipe]] = _by_tool(
+    Wipe, ("terraform|tofu|terragrunt", "destroy"), ("terraform|tofu|terragrunt", "apply", "--?destroy"), ("pulumi", "destroy|down|dn"),
+    ("cdk|cdktf", "destroy"), ("sst|serverless|sls", "remove"), ("sam", "delete"), ("azd", "down"), ("eksctl", "delete cluster"),
+    ("aws", r"(?:rds|redshift|docdb|neptune|elasticache|efs|fsx|backup) delete-\S+|dynamodb delete-(?:table|backup)|s3 rb"
+            r"|s3api delete-(?:bucket|objects)|ec2 (?:delete-(?:volume|snapshot)|terminate-instances)|cloudformation delete-stack"
+            r"|eks delete-cluster|kms schedule-key-deletion"),
     ("aws", "s3 rm", "--recursive"),
-    ("gcloud", r"(?:sql (?:instances|databases|backups)|projects|storage buckets|firestore databases|spanner (?:instances|databases)|bigtable (?:instances|tables)"
-               r"|compute (?:disks|snapshots|instances)) delete"), ("gcloud", "storage rm", "-r|-R|--recursive"), ("gsutil", "rb"), ("gsutil", "rm", "-r|-R|-a"), ("bq", "rm"),
-    ("az", r"(?:group|sql (?:db|server)|storage (?:account|container)|cosmosdb|postgres \S+|mysql \S+|disk|snapshot|vm) delete"),
-    ("kubectl|oc", "delete (?:ns|namespaces?|pvc?|persistentvolume(?:claim)?s?|statefulsets?|sts)"), ("kubectl|oc", "delete", "--all"),
-    ("railway", "volume delete"), ("fly|flyctl", "(?:apps?|volumes?|vol|postgres|pg|mpg) destroy"), ("heroku", "pg:reset|apps:destroy|addons:destroy"),
-    ("neon|neonctl", "(?:projects?|branch(?:es)?|databases?) delete"), ("turso", "(?:db|group) destroy"), ("pscale", "(?:database|branch) delete"),
-    ("supabase", "projects delete"), ("supabase", "db reset", "--linked"), ("firebase", "firestore:delete|database:remove"),
-    ("wrangler", "d1 delete|r2 bucket delete|kv namespace delete"), ("doctl", "(?:databases|projects|compute volume) delete"), ("gh|glab", "repo delete")))
+    ("gcloud", r"(?:sql (?:instances|databases|backups)|projects|storage buckets|firestore databases|spanner (?:instances|databases)"
+               r"|bigtable (?:instances|tables)|compute (?:disks|snapshots|instances)|container clusters) delete"),
+    ("gcloud", "storage rm", "-r|-R|--recursive"), ("gsutil", "rb"), ("gsutil", "rm", "-r|-R|-a"), ("bq", "rm"),
+    ("az", r"(?:group|aks|sql (?:db|server)|storage (?:account|container)|cosmosdb|postgres \S+|mysql \S+|disk|snapshot|vm) delete"),
+    ("kubectl|oc", f"delete (?:{KEPT})"), ("kubectl|oc", "delete", "--all"), ("railway", "volume delete"),
+    ("fly|flyctl", "(?:apps?|volumes?|vol|postgres|pg|mpg) destroy"), ("heroku", "pg:reset|apps:destroy|addons:destroy"),
+    ("neon|neonctl", "(?:projects?|branch(?:es)?|databases?) delete"), ("turso", "(?:db|group) destroy"),
+    ("pscale", "(?:database|branch) delete"), ("supabase", "projects delete"), ("supabase", "db reset", "--linked"),
+    ("firebase", "firestore:delete|database:remove"), ("wrangler", "d1 delete|r2 bucket delete|kv namespace delete"),
+    ("doctl", "(?:databases|projects|compute volume|kubernetes cluster) delete"), ("gh|glab", "repo delete"),
+    # On another computer's engine, that is.
+    ("docker|docker-compose|podman", "(?:compose )?down", "-v|--volumes"), ("docker|podman", "volume (?:rm|remove|prune)"),
+    ("docker|podman", "system prune", "--volumes"))
 # These wipe the database that the project's settings name.
-DATABASE = tuple(Wipe(*row) for row in (
-    ("prisma", "migrate reset"), ("prisma", "db push", "--force-reset|--accept-data-loss"), ("drizzle-kit", "push", "--force"),
-    (r"typeorm\S*", "schema:drop"), ("sequelize|sequelize-cli", "db:drop"), ("rails|rake", r"db:(?:drop|reset|purge|truncate_all|migrate:reset)(?::\S+)?"),
-    ("artisan", "migrate:(?:fresh|refresh|reset)|db:wipe"), ("manage.py|django-admin", "flush|reset_db"), ("supabase", "db reset", "--db-url"),
-    ("mix", r"ecto\.(?:drop|reset)"), ("flyway", "clean"), ("dbmate", "drop")))
-CLIENTS = frozenset({"psql", "pgcli", "mysql", "mariadb", "mycli", "mongosh", "mongo", "sqlcmd", "usql", "clickhouse-client", "redis-cli", "dropdb", "mysqladmin"})
-ELSEWHERE = frozenset({"kubectl", "oc", "ssh", "heroku", "railway", "fly", "flyctl", "turso", "pscale", "wrangler"})  # They hand SQL to a database elsewhere.
-SQL_OPTIONS = frozenset({"-c", "-e", "-Q", "-q", "--command", "--execute", "--eval", "--query"})
-CLIENT_HOSTS = {"psql": "PGHOST", "pgcli": "PGHOST", "dropdb": "PGHOST", "mysql": "MYSQL_HOST", "mariadb": "MYSQL_HOST", "mycli": "MYSQL_HOST", "mysqladmin": "MYSQL_HOST"}
-# What empties a database when a client is handed it.
-WIPING = re.compile(r"\bdrop\s+(?:database|schema|table|owned)\b|\btruncate\s+(?:table\s+)?[\w\"`.]|\bdelete\s+from\s+[\w.\"`]+\s*(?:;|\Z)"
-                    r"|\bdropDatabase\s*\(|\bdb\.\w+\.drop\s*\(|\bdeleteMany\s*\(\s*\{\s*\}|^flush(?:all|db)$", re.IGNORECASE)
-PRETENDS = re.compile(r"^(?:--help|--dry-?run(?:=.*)?)$")
+DATABASE: dict[str, list[Wipe]] = _by_tool(
+    Wipe, ("prisma", "migrate reset"), ("prisma", "db push", "--force-reset|--accept-data-loss"), ("drizzle-kit", "push", "--force"),
+    ("typeorm|typeorm-ts-node-commonjs|typeorm-ts-node-esm", "schema:drop"), ("knex", "migrate:rollback", "--all"),
+    ("sequelize|sequelize-cli", "db:drop|db:migrate:undo:all"), ("artisan", "migrate:(?:fresh|refresh|reset)|db:wipe"),
+    ("rails|rake", r"db:(?:drop|reset|purge|truncate_all|migrate:reset|schema:load)(?::\S+)?"), ("alembic", "downgrade base"),
+    ("manage.py|django|django-admin", "flush|reset_db"), ("console", "doctrine:(?:database|schema):drop", "--force|-f"),
+    ("supabase", "db reset", "--db-url"), ("mix", r"ecto\.(?:drop|reset)"), ("flyway", "clean"), ("dbmate", "drop"),
+    ("migrate", "drop", "--?database"))
+# These hand SQL to a database elsewhere.
+SENDERS: dict[str, list[Wipe]] = _by_tool(
+    Wipe, ("turso|pscale", r"\S+"), ("wrangler", "d1 execute", "--remote"), ("heroku", "pg:psql"), ("railway", "connect"),
+    ("gcloud", "sql connect"), ("fly|flyctl", "(?:postgres|pg|mpg) (?:connect|import)"))
+_POSTGRES = "-U --username -u --user -p --port -c --command -f --file -v --set --variable -o --output -L --log-file -P --pset -F -R -T"
+_MYSQL = "-u --user -p -P --port -D --database -e --execute -S --socket --protocol --defaults-file --defaults-extra-file"
+CLIENTS: dict[str, list[Client]] = _by_tool(
+    Client, ("psql|pgcli", "-h --host", "-d --dbname", _POSTGRES, "PGHOST", True),
+    ("dropdb", "-h --host", "--maintenance-db", "-U --username -p --port", "PGHOST"),
+    ("mysql|mariadb|mysqladmin", "-h --host", "", _MYSQL, "MYSQL_HOST"), ("mycli", "-h --host", "-d --dsn", _MYSQL, "MYSQL_HOST", True),
+    ("mongosh|mongo", "--host", "", "-u --username -p --password --port --eval -f --file --authenticationDatabase", "", True),
+    ("sqlcmd", "-S --server", "", "-U --user-name -P -d --database-name -Q --query -q --initial-query -i --input-file -o --output-file -v",
+     "SQLCMDSERVER"),
+    ("usql", "", "", "-c --command -f --file -o --out -v --set --variable", "", True),
+    ("clickhouse|clickhouse-client", "-h --host", "", "-u --user --password --port -d --database -q --query"),
+    ("redis-cli|valkey-cli", "-h", "-u", "-p -a --pass --user -n -s -r -i"), ("sqlite3|duckdb", ""))
+TOOLS = frozenset({*CLOUD, *DATABASE, *SENDERS, *CLIENTS})
+JUDGED = RUNNERS | TOOLS
+
+Settings = list[tuple[str, dict[str, str]]]
 
 
-def _words(shell: Shell) -> list[str | None]:
-    return [shell.text(index) for index in range(len(shell.argv))]
+# Words.
+
+def _tool(word: str) -> str:
+    """The program a command word runs, without what its installer adds, `python` for `python3.12`; "" for one only the shell knows."""
+    name = _program(word).removesuffix(".js").removesuffix(".ps1")
+    return "" if UNKNOWN in name else name.rstrip("0123456789.") if name.startswith(("python", "php", "ruby")) else name
 
 
-def _match(wipes: tuple[Wipe, ...], shell: Shell, words: list[str | None]) -> str | None:
-    """The words of the first of these that the command runs, such as `terraform destroy`."""
-    options = [word for word in words if word and word.startswith("-")]
-    if any(PRETENDS.match(option) for option in options):
-        return None
+def _call(shell: Shell, text: str) -> Call:
+    """A command of the shell text `text`."""
+    source, reads = shell, []
+    while source is not None:  # A here-document, or the text that `echo` or a PowerShell string pipes to it.
+        reads += [value.text for value in source.stdin or []]
+        source = source.feed
+        if source is not None and (source.program in ("echo", "printf", "print", "write-output") or " " in (source.text(0) or "")):
+            reads += [_word(source, text, index) for index in range(len(source.argv))]
+    return Call([_word(shell, text, index) for index in range(len(shell.argv))], shell.cwd, reads)
+
+
+def _word(shell: Shell, text: str, index: int) -> str:
+    """An argument's values, joined by commas as hosts and kinds may be; one only the shell knows as `text` spells it, without its quotes."""
+    if values := shell.argv[index]:
+        return UNKNOWN if values[0].feed else ",".join(value.text for value in values[:20])
+    for at in (index + step for near in range(1, 9) for step in (-near, near)):  # It stands beside the nearest word whose place is known.
+        if 0 <= at < len(shell.argv) and (values := shell.argv[at]) and values[0].span:
+            spelled = _spelled(text)
+            place = bisect_left(spelled, values[0].span[0], key=lambda word: word[0]) + index - at
+            if 0 <= place < len(spelled) and re.search(r"[$`]", spelled[place][1]):
+                return re.sub(QUOTED, lambda part: re.sub(r"\\([$`\"\\])", r"\1", part[1] or "") or part[2] or part[3] or "", spelled[place][1])
+    return ((shell.heads[index] if index < len(shell.heads) else None) or "") + _likely(text)  # It stands in text inside other text.
+
+
+@lru_cache(maxsize=4)
+def _spelled(text: str) -> list[tuple[int, str]]:
+    """Each word of a text with its place."""
+    return [(match.start(), match[0]) for match in re.finditer(SPELLED, text)]
+
+
+@lru_cache(maxsize=4)
+def _matches(pattern: str, text: str) -> list[str]:
+    """What a pattern finds in the whole text of a call, which each of its commands asks."""
+    return re.findall(pattern, text)
+
+
+@lru_cache(maxsize=4)
+def _likely(text: str) -> str:
+    """The one variable in a text that may hold an address, or any where none may."""
+    used = {match[0]: _harmless(match[0]) for match in re.finditer(rf"{VARIABLE}|\$\(|`", text)}
+    likely = [name for name in used if not used[name]] or list(used)[:1]
+    return likely[0] if len(likely) == 1 else UNKNOWN
+
+
+def _harmless(word: str) -> bool:
+    """Whether what only the shell knows of a word holds no address, by the names of its variables."""
+    names = [match[1] or match[3] for match in re.finditer(VARIABLE, word)]
+    return bool(names) and not re.search(r"\$\(|`", word) and all(re.search(NO_ADDRESS, name, re.IGNORECASE) for name in names)
+
+
+def _pairs(words: list[str], valued: Collection[str] = ()) -> Iterator[tuple[str, str]]:
+    """Each option with its value, "" for one that is neither `valued` nor written with `=`, and each other word after an empty option."""
+    option = ""
+    for word in words[1:]:
+        name, equals, value = word.partition("=")
+        if option:
+            yield option, word
+            option = ""
+        elif not word.startswith("-"):
+            yield "", word
+        elif name in valued and not equals:
+            option = name
+        elif name in valued or word.startswith("--"):
+            yield name, value
+        elif at := next((at for at in range(1, len(word)) if f"-{word[at]}" in valued), 0):  # `-qtc SQL` and `-hHOST` hold several.
+            option, value = f"-{word[at]}", word[at + 1:].removeprefix("=")
+            if value:
+                yield option, value
+                option = ""
+        else:
+            yield name, value
+
+
+def _option(words: list[str], *names: str) -> str:
+    """The value of the first of these options, "" without one."""
+    return next((value for option, value in _pairs(words, names) if option in names), "")
+
+
+def _does(rows: Iterable[Wipe], call: Call) -> str | None:
+    """The words of the first of these that a tool runs, such as `terraform destroy`."""
+    options = [word for word in call.words[1:] if word.startswith("-")]
     plain, value = [], False
-    for word in words:
-        if not value and not (word or "").startswith("-"):
-            plain.append(re.sub(r"\s", "\0", word or "\0"))  # A quoted sentence stays one word.
+    for word in call.words[1:]:
+        if not value and not word.startswith("-"):
+            plain.append(re.sub(r"\s", "\0", word))  # A quoted sentence stays one word.
         value = not value and word in VALUED
-    for at, word in enumerate(plain[:12] if shell.program in RUNNERS else plain[:1]):
-        tool = re.sub(r"\.(?:exe|cmd|js)$", "", re.split(r"[\\/]", word)[-1].lower())
-        rest = " ".join(plain[at + 1:])
-        for wipe in wipes:
-            if re.fullmatch(wipe.tool, tool) and (found := re.match(rf"(?:\S+ ){{0,2}}?({wipe.does})(?= |\Z)", rest)) and (
-                    not wipe.options or any(re.fullmatch(wipe.options, option.partition("=")[0]) for option in options)):
-                return f"{tool} {found[1]}"
-    return None
-
-
-def _file(path: str | None) -> dict[str, str]:
-    """The settings a file holds."""
-    try:
-        with open(path or "", "rb") as stream:
-            text = stream.read(SETTINGS_LIMIT).decode("utf-8", "replace")
-    except (OSError, ValueError):
-        return {}
-    return {match["name"]: match["value"] for match in SETTING.finditer(text)}
-
-
-def _settings(context: ShellReader, shell: Shell, words: list[str | None]) -> list[tuple[str, dict[str, str]]]:
-    """What may tell a tool its database, nearest first: the command itself, then a settings file it names, or else the
-    environment and the files a project's tools read in development."""
-    before = {match["name"]: match["value"] for match in re.finditer(r"(?<![\w-])(?P<name>[A-Z][A-Z\d_]*)=[\"']?(?P<value>[^\s\"';&|]+)", context.command_text)}
-    named = [word.partition("=")[2] or word for word in words if word and re.search(r"(?:^|[/=])\.env[\w.-]*$", word)]
-    if named:
-        return [("the command", before), *((name, _file(context.resolve(name, shell.cwd))) for name in named)]
-    folders = dict.fromkeys(folder for folder in (shell.cwd, context.target) if folder)
-    return [("the command", before), ("the environment", context.env), *((name, _file(context.path.join(folder, name))) for folder in folders for name in LOADED)]
-
-
-def _host(value: str, name: str = "", *, any_scheme: bool = False) -> str | None:
-    """The host of the database a setting names, on this computer or not."""
-    if name in HOSTS:
-        return value
-    address = ADDRESS.match(value)
-    return address["host"] if address and (any_scheme or DATABASES.match(address["scheme"])) else None
-
-
-def _configured(settings: list[tuple[str, dict[str, str]]]) -> tuple[str, str] | None:
-    """The database on another computer that the nearest settings name, and where they say so."""
-    for source, values in settings:
-        found = [(host, f"{name} in {source}") for name, value in values.items() if (host := _host(value, name))]
-        if found:
-            return next(((host, where) for host, where in found if not LOCAL_HOST.search(host)), None)
-    return None
-
-
-def _handed(shell: Shell) -> Iterator[str]:
-    """What a client reads: its own words, a here-document, or what `echo` pipes to it."""
-    for source in (shell, shell.feed):
-        if source is not None:
-            yield from (text for text in (*_words(source)[1:], *source.heads) if text)
-            yield from (value.text for value in source.stdin or [])
-
-
-def _wiped(shell: Shell, words: list[str | None]) -> str | None:
-    """What a client is told to wipe."""
-    program = shell.program or ""
-    if program == "dropdb" or program == "mysqladmin" and "drop" in words:
-        return program if program == "dropdb" else "mysqladmin drop"
-    found = next((match for text in _handed(shell) if (match := WIPING.search(text))), None)
-    return f"{program} with {' '.join(found[0].split()).upper().rstrip('; ')}" if found else None
-
-
-def _asked(context: ShellReader, words: list[str | None], settings: list[tuple[str, dict[str, str]]]) -> Iterator[str | None]:
-    """The hosts a client's own words name; None for one only the shell knows."""
-    for before, word in zip(words, words[1:]):
-        if before in SQL_OPTIONS:
-            continue
-        if word is None:  # A variable may still be read where its value is kept.
-            held = [host for name in re.findall(r"\$\{?(\w+)", context.command_text) for _, values in settings
-                    if name in values and (host := _host(values[name], any_scheme=True))]
-            yield from held or [None]
-        elif before in ("-h", "--host", "-S", "--server"):
-            yield word
-        elif found := re.match(r"(?:-h|--host=|--server=)([^\s=]+)$", word) or re.search(r"(?:^|\s)host=(\S+)", word):
-            yield found[1]
-        elif host := _host(word, any_scheme=True):
-            yield host
-
-
-def _client(context: ShellReader, shell: Shell, words: list[str | None]) -> tuple[str, str] | None:
-    """Why a database client's command is refused, and the entry that would allow it."""
-    what, program = _wiped(shell, words), shell.program or ""
-    if not what or program == "wrangler" and "--remote" not in words:
+    if "help" in plain or any(re.fullmatch(PRETENDS, option) for option in options):
         return None
-    if program in ELSEWHERE:
-        return f"it runs {what} on a database elsewhere.", program
-    settings = _settings(context, shell, words)[:2]  # The command and the environment: clients read no settings file.
-    asked = list(_asked(context, words, _settings(context, shell, words)))
-    if not asked:
-        variable = CLIENT_HOSTS.get(program, "")
-        asked = [values[variable] for _, values in settings if variable in values][:1]
-    if None in asked:
-        return f"it runs {what} on a database only the shell knows.", program
-    host = next((host for host in asked if host and not LOCAL_HOST.search(host)), None)
-    return (f"it runs {what} on the database at {host}.", host) if host else None
+    if call.tool in ("kubectl", "oc") and "delete" in plain:  # It takes `pvc data`, `pvc/data`, `deploy,pvc` and `statefulset.apps/db`.
+        named = plain[plain.index("delete") + 1:]
+        kinds = [re.split(r"[./]", item)[0] for at, word in enumerate(named) if not at or "/" in word for item in word.split(",")]
+        plain = ["delete", *sorted(kinds, key=lambda kind: not re.fullmatch(KEPT, kind))]
+    flags = {flag for option in options if not option.endswith("=false")
+             for flag in (option.partition("=")[0], *(f"-{letter}" for letter in option[1:] if option[1] != "-"))}
+    for wipe in rows:
+        found = re.match(rf"(?:\S+ ){{0,2}}?({wipe.does})(?=[ ,]|\Z)", " ".join(plain))
+        if found and (not wipe.options or any(re.fullmatch(wipe.options, flag) for flag in flags)):
+            return f"{call.tool} {found[1]}"
+    return None
 
 
-def wipes(context: ShellReader, commands: list[Shell]) -> Iterator[tuple[str, str]]:
+# Addresses.
+
+def _server(text: str, schemes: str = DATABASES) -> str | None:
+    """The host an address of these schemes names, "" when it names none, as for a socket; None for any other text."""
+    address = re.match(URL, text, re.IGNORECASE)
+    if not address or not re.fullmatch(schemes, address["scheme"], re.IGNORECASE):
+        return None
+    if named := re.search(r"[?&]host=([^&\s]+)", address["rest"]):
+        return named[1]
+    authority = address["authority"].partition(";")[0] if "sqlserver" in address["scheme"].lower() else address["authority"]
+    return _bare(authority.rpartition("@")[2])
+
+
+def _bare(hosts: str) -> str:
+    """The host that decides in `HOST:PORT,HOST:PORT` or SQL Server's `tcp:HOST\\INSTANCE,PORT`."""
+    found = []
+    for host in re.sub(r"^(?:tcp|np|lpc|admin):", "", hosts).split(","):
+        if host.startswith((".", "(local")):  # SQL Server's names for this computer.
+            host = ""
+        elif host.startswith("["):
+            host = host.partition("]")[0] + "]"
+        elif host.count(":") < 2:  # No bare IPv6 address.
+            host = re.split(r"[:\\]", host)[0]
+        found += [] if host.isdigit() else [host]
+    return _farthest(found or [""])
+
+
+def _local(host: str) -> bool:
+    """Whether a host is this computer or a container on it, whose name is one word but none that speaks of production."""
+    return not host or host.lower().startswith("%2f") or LOCAL_HOST.search(host) is not None and (
+        "." in host or not re.search(r"(?<![a-z])(?:prod|production|prd|staging|live)(?![a-z])", host, re.IGNORECASE))
+
+
+def _farthest(hosts: list[str]) -> str:
+    """The one of these hosts that decides: one elsewhere, else one that is known."""
+    return min(hosts, key=lambda host: 2 if UNKNOWN in host or "`" in host else int(_local(host)))
+
+
+# Settings.
+
+def _text(path: str | None) -> str:
+    """The text of a small file, "" without one: a pipe may wait for ever."""
+    try:
+        if path and os.path.isfile(path):
+            with open(path, "rb") as stream:
+                return stream.read(SETTINGS_LIMIT).decode("utf-8-sig", "replace")
+    except (OSError, ValueError):
+        pass
+    return ""
+
+
+@lru_cache(maxsize=4)
+def _given(text: str) -> dict[str, str]:
+    """The variables a call sets, also in a file it writes, as it spells them. Of several values, one elsewhere counts."""
+    given: dict[str, str] = {}
+    for match in re.finditer(GIVEN, re.sub(r"\$env:(\w+)\s*=\s*", r"\1=", text)):
+        name, value = match["name"], match["value"]
+        if name not in given or _local(_host(name, given[name]) or ""):
+            given[name] = value
+    return given
+
+
+def _folders(context: ShellReader, call: Call, words: list[str]) -> list[str]:
+    """Where a tool may keep its settings, nearest first: a folder or a workspace package the command names, the script's folder, its own
+    folder, the project."""
+    join, dirname, cwd, found = context.path.join, context.path.dirname, call.cwd or context.cwd, []
+    if call.cwd is None:  # An option of npx, which is not among these words, moved it.
+        words = _matches(SPELLED, context.command_text)
+    for before, word in zip(words, words[1:]):
+        option, equals, value = word.partition("=")
+        if not equals or not option.startswith("-"):
+            option, value = before, word
+        value = value.strip("{}!^\"'")
+        if option in PACKAGES and not value.startswith(".") and (name := glob.escape(value.strip(".").rpartition("/")[2])):
+            found += [path for pattern in (name, join("*", name)) for path in sorted(glob.glob(join(glob.escape(context.target), pattern)))]
+        elif option in FOLDERS | PACKAGES and (path := context.resolve(value, cwd)):
+            folder = path if os.path.isdir(path) else dirname(path)
+            found += [folder, dirname(folder)] if context.path.basename(folder) == "prisma" else [folder]
+    if "/" in call.words[0] and (path := context.resolve(call.words[0], cwd)):  # `api/manage.py` or `api/bin/rails`.
+        found += [dirname(path), dirname(dirname(path))]
+    return list(dict.fromkeys([*found, cwd, context.target]))
+
+
+def _settings(context: ShellReader, call: Call, around: tuple[Call, ...]) -> Settings:
+    """What may tell a tool its database, nearest first: the call itself, the settings files it names, the environment, and the files
+    the tool reads in development."""
+    given, words = _given(context.command_text), [word for each in (*around, call) for word in each.words]
+    known = {**context.env, **given}
+    stage = _option(call.words, "--env") or next(
+        (known[name] for name in ("RAILS_ENV", "RACK_ENV", "NODE_ENV", "APP_ENV", "MIX_ENV") if name in known), "development")
+    loaded = {"prisma": (".env", "prisma/.env"), "artisan": (f".env.{stage}", ".env"),
+              **dict.fromkeys(("manage.py", "django", "django-admin", "dbmate"), (".env",))}.get(
+                  call.tool, (f".env.{stage}.local", ".env.local", f".env.{stage}", ".env"))
+
+    def read(paths: Iterable[str | None]) -> Settings:
+        return [(context.path.relpath(path, context.target) if context.inside(path, context.target) else path,
+                 {match["name"]: match["value"] for match in SETTING.finditer(_text(path))}) for path in dict.fromkeys(paths) if path]
+
+    named = [*re.findall(ENV_FILE, "\n".join(words)), *_matches(ENV_FILE, context.command_text)]
+    return [("the command", given), *read(context.resolve(name, folder or context.cwd) for name in named for folder in (call.cwd, None)),
+            ("the environment", context.env),
+            *read(context.path.join(folder, name) for folder in _folders(context, call, words) for name in loaded)]
+
+
+def _filled(text: str, settings: Settings) -> str:
+    """A text with the variables in it that the settings hold, which may hold others in turn."""
+    def value(used: re.Match[str]) -> str:
+        name = used[1] or used[3]
+        return next((values[name] for _, values in settings if used[0] not in values.get(name, used[0])), used[2] or used[0])
+    for _ in range(3):
+        text = re.sub(VARIABLE, value, text)
+    return text
+
+
+def _host(name: str, value: str) -> str | None:
+    """The host a setting names, "" for a database in a file; None when it names no database."""
+    host = _server(value, STORES if name in HOSTS else DATABASES)
+    if host is not None or name not in AGREED:
+        return host
+    return _bare(value) if name in HOSTS else UNKNOWN if re.search(r"[$`]", value) else ""
+
+
+def _configured(settings: Settings) -> tuple[str, str]:
+    """The host of the project's database, and where the nearest settings name it: by the variables tools agree on, else by any address."""
+    for agreed in (True, False):
+        for source, values in settings:
+            found = {host: f"{name} in {source}" for name, value in values.items() if (name in AGREED) is agreed
+                     and (host := _host(name, _filled(value, settings))) is not None}
+            if found:
+                return (host := _farthest(list(found))), found[host]
+    return "", ""
+
+
+# The rule.
+
+def _addressed(tool: str, word: str) -> str | None:
+    """The host in a word that may hold an address: `postgres://…`, `host=… dbname=…`, or mongosh's `host/database`; None without one."""
+    if (host := _server(word, STORES)) is not None:
+        return host
+    if named := re.search(r"(?:^|\s)(?:host(?:addr)?|(service))\s*=\s*'?([^\s']+)", word):
+        return UNKNOWN if named[1] else _bare(named[2])
+    if tool.startswith("mongo") and re.fullmatch(r"[\w.-]+(?::\d+)?(?:/\S*)?", word) and re.search(r"[.:/]", word) and not word.endswith(".js"):
+        return _bare(word.partition("/")[0])
+    return UNKNOWN if word.startswith("-") or re.search(r"[$`]", word) and not _harmless(word) else None  # A variable may hold options too.
+
+
+def _refused(what: str, host: str, entry: str, where: str = "") -> tuple[str, str] | None:
+    if UNKNOWN in host or "`" in host:
+        return f"it runs {what} on a database only the shell knows.", entry
+    return None if _local(host) else (f"it runs {what} on the database at {host}{f', which {where} names' if where else ''}.", host)
+
+
+def _wiped(call: Call, pairs: Iterable[tuple[str, str]]) -> str | None:
+    """What a client is told to wipe."""
+    tool, pairs = call.tool, list(pairs)
+    plain = [value for option, value in pairs if not option]
+    if tool == "dropdb" and plain or tool == "mysqladmin" and "drop" in plain:
+        return tool if tool == "dropdb" else "mysqladmin drop"
+    given = plain[:1] if tool in ("redis-cli", "valkey-cli") else [value for _, value in pairs]  # The first word is Redis's command.
+    for text in (*given, *call.reads):
+        if not tool.startswith("mongo") and not re.search(r"\b(?:exec(?:ute)?|prepare)\b", text, re.IGNORECASE):
+            text = re.sub(SAID, " ", text)
+        if found := re.search(WIPING, text, re.IGNORECASE):
+            return f"{tool} with {' '.join(found[0].split()).upper().rstrip('; ')}"
+    return None
+
+
+def _client(context: ShellReader, call: Call, around: tuple[Call, ...]) -> tuple[str, str] | None:
+    """Why a database client's command is refused, and the entry that would allow it. A server it names decides; what else only the
+    shell knows, such as a user, a port or a password, does not."""
+    [client] = CLIENTS[call.tool]
+    named, addresses = client.host.split(), client.address.split()
+    words = [word for word in call.words if word != "-p" or client.values is not _MYSQL]  # That one asks for a password.
+    pairs = list(_pairs(words, {*named, *addresses, *client.values.split()}))
+    if not (what := _wiped(call, pairs)):
+        return None
+    if place := _elsewhere(context, around):
+        return f"it runs {what} on a database elsewhere.", place
+    settings, hosts = _settings(context, call, around), []
+    for option, value in pairs:
+        if option in named:
+            host = _filled(value, settings)
+            hosts.append(_bare(host.rpartition("/")[2] if call.tool.startswith("mongo") else host))
+        elif option in addresses or not option and (client.words or re.search(OPTIONS, value, re.IGNORECASE)):
+            hosts.append(_addressed(call.tool, _filled(value, settings)))
+    if not (known := [host for host in hosts if host is not None]):  # Then a variable names it. A container has none of this computer's.
+        contained = any(outer.tool in CONTAINERS | {"kubectl", "oc"} for outer in around)
+        for values in (settings[0][1], {} if contained else context.env):
+            known = known or [_filled(values[client.variable], settings)] if client.variable in values else known
+    return _refused(what, _farthest(known), call.tool) if known else None
+
+
+def _operand(words: list[str], valued: Collection[str], at: int = 1) -> int:
+    """The position from `at` of the first word that is neither an option nor the value of one of these."""
+    while at < len(words) and words[at].startswith("-"):
+        at += 2 if words[at] in valued else 1
+    return at
+
+
+def _here(context: ShellReader, call: Call) -> bool:
+    """Whether a tool works on this computer: over `ssh localhost`, on an emulator, or on a cluster or container engine that runs here."""
+    words, given, join = call.words, {**context.env, **_given(context.command_text)}, context.path.join
+    if call.tool == "ssh":
+        host = " ".join(words[_operand(words, SSH_VALUED):])
+        return re.match(r"(?:ssh://)?(?:[^@\s]*@)?(?:localhost|127\.|\[?::1)", host) is not None
+    if call.tool == "aws":
+        service = "".join(words[_operand(words, VALUED):][:1]).removesuffix("api").upper()
+        url = _option(words, "--endpoint-url") or given.get(f"AWS_ENDPOINT_URL_{service}") or given.get("AWS_ENDPOINT_URL")
+        return bool(url) and _local(_server(url, "https?") or UNKNOWN)
+    if call.tool in ("kubectl", "oc"):
+        if server := _option(words, "--server"):
+            return _local(_server(server, "https?") or UNKNOWN)
+        path = _option(words, "--kubeconfig") or given.get("KUBECONFIG", "").partition(os.pathsep)[0]
+        kept = _text(context.resolve(path or join(context.home or "", ".kube", "config"), call.cwd or context.cwd))
+        chosen = (_matches(r"\b(?:use-context|kubectx)\s+[\"']?([^\s\"';&|]+)", context.command_text)
+                  or re.findall(r"(?m)^current-context:\s*[\"']?([^\s\"']+)", kept) or [""])
+        return re.match(LOCAL_CLUSTER, _option(words, "--context") or chosen[-1]) is not None
+    if call.tool in CONTAINERS:
+        folder = given.get("DOCKER_CONFIG") or join(context.home or "", ".docker")
+        host = _option(words, "-H", "--host") or given.get("DOCKER_HOST") or ""
+        chosen = [] if host else [_option(words, "--context") or given.get("DOCKER_CONTEXT") or ""]
+        if chosen == [""]:
+            chosen = re.findall(r'"currentContext"\s*:\s*"([^"]+)"', _text(join(folder, "config.json")))
+        if chosen and chosen != ["default"]:  # Docker keeps each context's address under a hash of its name.
+            kept = _text(join(folder, "contexts", "meta", hashlib.sha256(chosen[0].encode()).hexdigest(), "meta.json"))
+            host = "".join(re.findall(r'"Host"\s*:\s*"([^"]+)"', kept)[:1]) or UNKNOWN
+        return re.match(r"$|unix:|npipe:|fd:|tcp://(?:localhost|127\.)", host) is not None
+    return call.tool not in CLOUD and call.tool not in PLACES
+
+
+def _elsewhere(context: ShellReader, around: tuple[Call, ...]) -> str:
+    """The first of the commands around another that runs it on another computer, "" where none does."""
+    return next((outer.tool for outer in around if not _here(context, outer)), "")
+
+
+def _inner(context: ShellReader, call: Call) -> Iterator[Call]:
+    """The commands a program such as `pnpm exec`, `docker run` or `ssh` runs: one from each of the first two words that name a tool, since
+    the first may name a project or a container, and those in its shell text."""
+    words, texts, found = call.words, [], 0
+    if call.tool == "ssh":  # It joins the words after the host.
+        texts = [" ".join(words[_operand(words, SSH_VALUED, _operand(words, SSH_VALUED) + 1):])]
+    for index in range(words.index("--") + 1 if call.tool in ("kubectl", "oc") and "--" in words else 1, 0 if texts else len(words)):
+        before, word = words[index - 1], words[index]
+        if word.startswith("-"):
+            before, _, word = word.partition("=")
+        if re.search(r"\s", word.strip()):
+            if call.tool in ("dokku", "heroku", "kamal", "railway") or call.tool not in ("py", "python") and re.fullmatch(SHELL_TEXT, before):
+                texts.append(word)
+        elif word and found < 2 and _tool(word) in TOOLS:
+            found += 1
+            yield call._replace(words=[word, *words[index + 1:]])
+    if call.tool == "ssh" or any(word and _tool(word) in context.SHELLS for word in words[1:]):
+        texts += call.reads
+    for text in filter(str.strip, texts):
+        try:
+            shells = list(context.walk(parse(text, "posix", 1, spans=True), _State(call.cwd, pwd=(call.cwd,) if call.cwd else ()), 1))
+        except GuardError:  # What can't be read stays unread, as in a script.
+            continue
+        for shell in shells:
+            if shell.argv and not shell.wrapper:
+                inner = _call(shell, text)
+                yield inner._replace(reads=inner.reads or call.reads)
+
+
+def _judged(context: ShellReader, call: Call, around: tuple[Call, ...] = ()) -> Iterator[tuple[str, str]]:
+    """As `wipes`, for one command and those it runs. `around` holds the commands that run it, outermost first."""
+    tool = call.tool
+    if tool in RUNNERS and len(around) < 6:
+        for inner in _inner(context, call):
+            yield from _judged(context, inner, (*around, call))
+    if tool in CLIENTS:
+        if refused := _client(context, call, around):
+            yield refused
+    elif (what := _does(CLOUD.get(tool, ()), call)) and (_elsewhere(context, around) or not _here(context, call)):
+        yield f"it runs {what}, which destroys what Git cannot bring back.", what
+    elif _does(SENDERS.get(tool, ()), call) and (what := _wiped(call, _pairs(call.words))):
+        if not any(_local(host) for word in call.words if (host := _server(word, "https?|libsql")) is not None):
+            yield f"it runs {what} on a database elsewhere.", tool
+    elif what := _does(DATABASE.get(tool, ()), call):
+        if place := _elsewhere(context, around):
+            yield f"it runs {what} on a database elsewhere.", place
+            return
+        settings, told = _settings(context, call, around), []
+        for option, value in _pairs(call.words, URLS):
+            address = _filled(value, settings)
+            if (host := _server(address)) is not None or option in URLS and UNKNOWN in address:
+                told.append(UNKNOWN if host is None else host)
+        host, where = (_farthest(told), "") if told else _configured(settings)
+        if refused := _refused(what, host, what, where):
+            yield refused
+
+
+def wipes(context: ShellReader, commands: Iterable[Shell]) -> Iterator[tuple[str, str]]:
     """Each command that destroys data elsewhere: why, as a sentence, and the entry that would allow it."""
     for shell in commands:
-        words = _words(shell)
-        if shell.program in CLIENTS | ELSEWHERE and (refused := _client(context, shell, words)):
-            yield refused
-        elif (what := _match(CLOUD, shell, words)) and not any(word and re.search(r"//(?:localhost|127\.0\.0\.1)\b", word) for word in words):
-            yield f"it runs {what}, which destroys what Git cannot bring back.", what
-        elif what := _match(DATABASE, shell, words):
-            url = next((host for word in words if word and (host := _host(word))), None)
-            host, where = (url, "") if url else _configured(_settings(context, shell, words)) or (None, "")
-            if host and not LOCAL_HOST.search(host):
-                yield f"it runs {what} on the database at {host}{f', which {where} names' if where else ''}.", host
+        if shell.argv and _tool(_word(shell, context.command_text, 0)) in JUDGED:
+            yield from _judged(context, _call(shell, context.command_text))
 
 
 def allowed(entry: str, allow: list[str]) -> bool:

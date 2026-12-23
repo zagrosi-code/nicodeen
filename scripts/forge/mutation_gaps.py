@@ -113,7 +113,7 @@ def find(target: Path, argv: list[str], changed: dict[str, set[int]], *, budget:
             return _mutation._passed(_mutation._altered(copy, [name], lambda _name, _raw: text.encode("utf-8"), command, env, limit))
 
         first = _child_process.execute(command, copy, timeout=budget, env=env, inherit_env=False, output_limit=TAIL)
-        tests = _run_counts.read(first["stdout"], first["stderr"])
+        tests = _run_counts.read(first["stdout"], first["stderr"], root=copy)
         about |= {key: value[-2000:] if isinstance(value, str) else value for key, value in _mutation._tails(first).items()}
         if first["timed_out"]:
             raise _sealed.SealError("tests-too-slow", f"One run of the tests took more than the {budget:g} seconds there were. Name the tests that "

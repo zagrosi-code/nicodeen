@@ -29,12 +29,14 @@ Fix the cause in the code, not in the test. If it can't be fixed here, say in yo
 
 The agent also goes back to work when:
 
-- the command passed but ran no tests;
+- the command passed but ran no tests, or fewer than at its last pass;
 - the change skipped, deleted or loosened tests, or silenced a checker, to make it pass.
 
 It gets a failure back at most three times a turn, and may stop sooner if it says what it can't fix.
 Either way you see what still fails.
-A turn that changed nothing, or only Markdown, isn't checked.
+
+Only a turn that changed code is checked. Questions, Markdown, files that Git ignores and what you
+edited yourself before the prompt don't start it.
 
 ## Choose the command
 

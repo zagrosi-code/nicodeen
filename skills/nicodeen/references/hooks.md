@@ -12,6 +12,7 @@ which answers from records, plain rules or the user's own command, never from a 
 | `guard` | `PreToolUse`, matcher `^(Bash\|PowerShell\|Read\|Grep\|Write\|Edit\|MultiEdit\|NotebookEdit)$` | `PreToolUse`, matcher `^(Bash\|apply_patch)$` | Deny, or nothing; see [Guardrails](guardrails.md) |
 | `undo` | `UserPromptSubmit` | `UserPromptSubmit` | Nothing; saves the files, see [Undo](#undo) |
 | `undo-command` | `PreToolUse`, matcher `^(Bash\|PowerShell)$` | `PreToolUse`, matcher `^Bash$` | Nothing; saves the files |
+| `check-start` | `UserPromptSubmit` | `UserPromptSubmit` | Nothing; notes the files |
 | `check` | `Stop` | `Stop` | Hand a failing check back, or nothing; see [Finish check](#finish-check) |
 | `brief` | `PostToolUse`, matcher `^(Read\|Bash)$` | `PostToolUse`, matcher `^(Bash\|apply_patch)$` | The rules for the files read; see [Rule briefs](#rule-briefs) |
 | `brief-reset` | `SessionStart`, matcher `compact` | `SessionStart`, matcher `compact` | Nothing; files get briefs again |
@@ -53,10 +54,9 @@ prints text instead of JSON.
 | `--guardrails` | Adds `guard`, alone or with the others |
 | `--rule-briefs` | Adds `brief` and `brief-reset`; `--brief-session-limit N` sets their limit |
 | `--undo` | Adds `undo` and `undo-command` |
-| `--check COMMAND` | Adds `check`; repeat it for more commands |
+| `--check COMMAND` | Adds `check-start` and `check`; repeat it for more commands |
 
-- Install replaces only nicodeen's entries, Forge-era ones included. `changes` says whether the file changes,
-  `written` whether it did, and `replaced_entries` how many entries changed. Follow `next_steps`.
+- Install replaces only nicodeen's entries, Forge-era ones included. Follow `next_steps`.
 - `hooks uninstall --host <host> --target-dir "{target_dir}"` removes nicodeen's entries, counted in
   `removed_entries`. Add `--guardrails`, `--rule-briefs`, `--undo` or `--check` to remove only those.
 - `hooks self-test` sends each installed entry sample events and compares its answers with nicodeen's own. It
@@ -104,16 +104,15 @@ checkout saved too. Install takes the first state and names the folder in `undo_
 
 ## Finish check
 
-`--check "npm test"` installs `check`. When the agent stops after changing more than Markdown, it runs the command
-in the project, or in the linked worktree the session works in, for up to 9 minutes in all. A pass is saved as a
-state `undo restore --passed` can go back to.
+`--check "npm test"` installs `check-start`, which notes the files each prompt finds, and `check`. When the agent stops
+after a turn that changed more than Markdown, `check` runs the command in the project, or in the session's linked
+worktree, for up to 9 minutes in all. A pass is a state `undo restore --passed` can go back to.
 
-- **Handed back, at most 3 times a turn:** a failure, with the end of the output and whether it failed before this
-  change; a run that executed no tests; and a pass whose change skipped, deleted or loosened tests or silenced a checker.
+- **Handed back, at most 3 times a turn:** a failure, with the end of the output; a run of no tests, or of fewer than at
+  the last pass; and a pass whose change skipped, deleted or loosened tests or silenced a checker.
 - **Let through:** a stop without a change since the last answer. The user then sees what still fails, as after the third
-  failure or a run that took too long.
-- Choose a command that is quick and works from the project folder: a focused suite, a type check, a script.
-  `hooks self-test` runs it once and reports a failure in `check_fails_now`.
+  failure or a run that took too long. While background agents work, the check waits for them.
+- `hooks self-test` runs the command once and reports a failure in `check_fails_now`.
 
 ## Rule briefs
 
@@ -133,8 +132,7 @@ changes a tool's output.
   and a reinstall keeps it (`brief_session_limit`). At the limit, one notice names `rules select`.
 - **Records.** One file per session and agent in `.nicodeen/briefs/`, the newest 256, which ignores itself in
   Git.
-- **Errors.** The hook prints the reason and exits 1 on every call until the cause is gone. To see why a file
-  got a brief or none, start the host with `NICODEEN_BRIEF_DEBUG=1`; Claude Code shows it only with
+- **Why a file got a brief or none:** start the host with `NICODEEN_BRIEF_DEBUG=1`; Claude Code shows it only with
   [debug logging](https://code.claude.com/docs/en/hooks#debug-hooks) on.
 
 Each matched call takes about 0.15 seconds.

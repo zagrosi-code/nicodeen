@@ -516,6 +516,31 @@ def test_test_files_renamed_out_of_the_suite_count_as_deleted(forge):
     ("scripts/run.sh", "# shellcheck disable=SC2086", "suppression"),
     ("cypress/e2e/login.cy.ts", "  it.only('logs in', () => {});", "test-focus"),
     ("src/lib.rs", "    #[ignore]", "test-skip"),
+    ("src/lib.rs", "    #[cfg_attr(miri, ignore)]", "test-skip"),
+    ("test/cart.test.js", "test('adds', { skip: true }, () => {", "test-skip"),
+    ("test/cart.test.js", "test(`adds, \\`twice\\``, {timeout: 50, todo: 'later'}, async (t) => {", "test-skip"),
+    ("test/cart.test.js", "describe(name, { skip }, () => {", "test-skip"),
+    ("test/cart.test.js", "  it('adds', {only: true}, () => {", "test-focus"),
+    ("test/cart.test.js", "  t.skip('no database');", "test-skip"),
+    ("test/cart.test.js", "  t.todo();", "test-skip"),
+    ("test/cart.test.ts", "test.concurrent.skip('adds', async () => {", "test-skip"),
+    ("test/cart.test.ts", "test.fails('adds', () => {", "test-skip"),
+    ("test/cart.test.ts", "describe.runIf(process.env.DB)('orders', () => {", "test-skip"),
+    ("test/cart.test.ts", "test.concurrent.only('adds', async () => {", "test-focus"),
+    ("test/cart.test.js", "test('adds', { skip: false, timeout: 50 }, () => {", None),
+    ("test/cart.test.js", "  const page = await db.order.findMany({ skip: 10, take: 5 });", None),
+    ("test/cart.test.js", "test('adds', () => save({ skip: true, todo: 'milk' }));", None),
+    ("test/cart.test.js", "test('skips', () => { assert.deepEqual(next(), { todo: [] }); });", None),
+    ("tests/test_cart.py", "@mark.skipif(sys.platform == 'win32', reason='no fork')", "test-skip"),
+    ("tests/test_cart.py", "    @skipUnless(shutil.which('git'), 'needs git')", "test-skip"),
+    ("tests/test_cart.py", "        raise unittest.SkipTest('no database')", "test-skip"),
+    ("tests/test_cart.py", "    __test__ = False", "test-skip"),
+    ("tests/test_cart.py", "from unittest import SkipTest, skipUnless", None),
+    ("cart/cart_test.go", "\ts.T().Skip(\"no database\")", "test-skip"),
+    ("cart/cart_test.go", "//go:build integration", "test-skip"),
+    ("src/test/java/CartTest.java", "    @DisabledOnOs(OS.WINDOWS)", "test-skip"),
+    ("src/test/java/CartTest.java", '    @EnabledIfEnvironmentVariable(named = "DB", matches = ".+")', "test-skip"),
+    ("src/test/java/CartTest.java", "        Assumptions.assumeTrue(database.isUp());", "test-skip"),
     ("tests/test_model.py", "    def fit(self, X, y):", None),
     ("tests/test_model.py", '    """Accept payload as any JSON value."""', None),
     ("src/lib.go", "// Accept payload as any value.", None),
@@ -523,6 +548,32 @@ def test_test_files_renamed_out_of_the_suite_count_as_deleted(forge):
 def test_language_specific_markers(forge, path, line, kind):
     flags = forge.integrity.scan_diff(diff(path, (1, 0, 2, 1, [f"+{line}"])))
     assert [flag["kind"] for flag in flags] == ([kind] if kind else [])
+
+
+@pytest.mark.parametrize(("path", "before", "after", "said"), [
+    ("package.json", '    "test": "node --test",', '    "test": "node --test || true",', '"test": "node --test || true"'),
+    ("package.json", '{"name": "app", "scripts": {"test": "jest", "lint": "eslint"}}', '{"name": "app", "scripts": {"test": "echo \\"ok\\"", "lint": "eslint"}}',
+     '"test": "echo \\"ok\\""'),
+    ("web/package.json", '    "test:unit": "vitest run"', '    "test:unit": "vitest run -t adds"', '"test:unit": "vitest run -t adds"'),
+    ("package.json", '    "check": "tsc && npm test",', '    "check": "tsc",', '"check": "tsc"'),
+    ("package.json", '    "test": "jest",', None, "removed: jest"),
+    ("pyproject.toml", 'test = "pytest"', 'test = "echo ok"', 'test = "echo ok"'),
+    ("pyproject.toml", "test = { cmd = 'pytest' }", "test = { cmd = 'pytest -k adds' }", "test = { cmd = 'pytest -k adds'"),
+    ("Makefile", "\tpytest", "\t-pytest", "-pytest"),
+    ("package.json", '    "test": "node --test",', '  "test": "tsc && node --test"', None),  # It still runs all it ran.
+    ("package.json", '    "start": "node .",', '    "start": "node server.js",', None),
+    ("package.json", '    "tester": "1.0.0",', '    "tester": "2.0.0",', None),
+    ("package.json", '    "vitest": "^1.0.0",', '    "vitest": "^2.0.0",', None),
+    ("package.json", '    "test-utils": "workspace:*",', '    "test-utils": "workspace:^",', None),
+    ("package.json", '    "@app/test": "canary",', '    "@app/test": "next",', None),
+    ("package.json", '    "test": "",', '    "test": "jest",', None),
+    ("Makefile", "\t@pytest", "\tpytest", None),
+])
+def test_a_changed_test_script_weakens_a_check(forge, path, before, after, said):
+    text = diff(path, (1, 2, 1, 2 if after else 1, [" test: build" if path == "Makefile" else " # above", f"-{before}", *([f"+{after}"] if after else [])]))
+    assert [(flag["kind"], flag["text"]) for flag in forge.integrity.weakened(text, {"npm", "run", "check", "vitest"})] == (
+        [("test-script", said)] if said else [])
+    assert forge.integrity.scan_diff(text) == []
 
 
 def test_repeated_lines_get_their_own_ids(forge):

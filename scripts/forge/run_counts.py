@@ -2,11 +2,12 @@
 
 A check can exit 0 having run nothing: a filter that matches no test, files the runner never found, every test
 skipped. Runners say so only in their summary, so this reads the summaries of the common ones. Output without a
-summary it knows, such as a type check's, stays uncounted rather than guessed.
+summary it knows, such as a type check's, stays uncounted rather than guessed, and so does a zero that may be wrong.
 """
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 KINDS = ("passed", "failed", "skipped")
 # Bytes of each stream kept for counting; a receipt keeps a far shorter tail.
@@ -15,10 +16,10 @@ LIMIT = 512 * 1024
 # retry. Words that count something else, such as warnings or deselected tests, are left out.
 _WORDS = {
     "passed": ("passed", "pass", "passing", "succeeded", "xfailed", "xpassed", "expected fail", "expected failures",
-               "flaky", "+"),
+               "flaky", "measured", "+"),
     "failed": ("failed", "fail", "failing", "failure", "failures", "error", "errors", "cancelled",
                "unexpected successes", "-"),
-    "skipped": ("skipped", "skip", "skips", "ignored", "pending", "pendings", "omissions", "todo", "incomplete",
+    "skipped": ("skipped", "skip", "skips", "ignored", "pending", "pendings", "omissions", "todo", "todos", "incomplete",
                 "did not run", "~"),
 }
 _KIND = {word: kind for kind, words in _WORDS.items() for word in words}
@@ -31,17 +32,21 @@ _LISTED = r"\d+ [a-z]+(?: [a-z]+)?"
 
 # One pattern per summary, each tied to a whole line or to words only its runner prints, so that an application's own
 # output is not taken for one. `items` lists counts by result; `total` says how many there were in all, for runners
-# that name only what did not pass; a pattern with neither says that nothing ran.
+# that name only what did not pass; a pattern with neither says that nothing ran. `asserted` is proof that something did.
+_UNITTEST = rf"^Ran (?P<total>\d+) tests? in {_SECONDS}s\s+(?:OK|FAILED|NO TESTS RAN)(?: \((?P<items>[^)\n]*)\))?$"
+_RSPEC = (r"^(?P<total>\d+) examples?, "
+          r"(?P<items>\d+ failures?(?:, \d+ pending)?(?:, \d+ errors? occurred outside of examples)?)$")
+_CARGO = r"^test result: (?:ok|FAILED)\. (?P<items>\d+ passed; \d+ failed; \d+ ignored(?:; \d+ measured)?)"
 _SUMMARIES = [re.compile(pattern, re.M) for pattern in (
     # pytest: `== 1 failed, 2 passed in 0.12s ==` or `no tests ran in 0.01s`, and what --collect-only prints.
     rf"^(?:=+ )?(?P<items>(?:no tests ran|{_LISTED})(?:, {_LISTED})*) in {_SECONDS}s(?: \([\w:, ]+\))?(?: =+)?$",
     rf"^(?:=+ )?\d+/\d+ tests? collected(?: \([^)\n]*\))? in {_SECONDS}s(?: =+)?$",
     # unittest and Django.
-    rf"^Ran (?P<total>\d+) tests? in {_SECONDS}s\s+(?:OK|FAILED|NO TESTS RAN)(?: \((?P<items>[^)\n]*)\))?$",
-    # Jest, Vitest, then Pest and `artisan test`.
+    _UNITTEST,
+    # Jest, Vitest, then Pest and `artisan test`, which names a test that ran by what it raised.
     r"^Tests: +(?P<items>(?:\d+ [a-z]+, )*)\d+ total$",
     rf"^ +Tests {{2}}(?P<items>no tests|{_LISTED}(?: \| {_LISTED})*)(?: \(\d+\))?$",
-    r"^ +Tests: +(?P<items>\d+ [a-z]+(?:, \d+ [a-z]+)*) \(\d+ assertions?\)$",
+    r"^ +Tests: +(?P<pest>\d+ [a-z]+(?:, \d+ [a-z]+)*) \((?P<asserted>\d+) assertions?\)$",
     r"^No test(?:s| files) found, exiting with code \d+",
     # Mocha, Playwright and AVA: one indented line per result.
     r"^ {2}(?P<items>\d+ (?:passing|pending|failing|passed|failed|flaky|skipped|did not run|tests? (?:passed|failed|skipped)))"
@@ -51,15 +56,16 @@ _SUMMARIES = [re.compile(pattern, re.M) for pattern in (
     r"^(?P<items>(?: *\d+ (?:pass|fail|skip|todo|filtered out|errors?|snapshots?[^\n]*|expect\(\) calls)\n){1,9})Ran \d+ tests? across ",
     r"^(?:ok|FAILED) \| (?P<items>\d+ passed[^\n]*) \([^)\n]*\)$",
     # cargo test, one line per binary, and cargo-nextest.
-    r"^test result: (?:ok|FAILED)\. (?P<items>\d+ passed; \d+ failed; \d+ ignored)",
+    _CARGO,
     rf"^ *Summary \[ *{_SECONDS}s\] \d+(?:/\d+)? tests? run: (?P<items>[^\n]+)$",
     # RSpec, minitest and Rails, test-unit, then ExUnit and Bats.
-    r"^(?P<total>\d+) examples?, (?P<items>\d+ failures?(?:, \d+ pending)?(?:, \d+ errors? occurred outside of examples)?)$",
-    r"^(?P<total>\d+) (?:runs|tests), \d+ assertions, (?P<items>\d+ failures, \d+ errors, \d+ (?:skips|pendings, \d+ omissions))",
-    r"^(?:\d+ (?:doctests?|propert(?:y|ies)), )*(?P<total>\d+) tests?, (?P<items>\d+ failures?(?:, \d+ [a-z]+)*)$",
+    _RSPEC,
+    r"^(?P<total>\d+) (?:runs|tests), (?P<asserted>\d+) assertions, "
+    r"(?P<items>\d+ failures, \d+ errors, \d+ (?:skips|pendings, \d+ omissions))",
+    r"^(?:(?P<asserted>\d+) (?:doctests?|propert(?:y|ies)), )*(?P<total>\d+) tests?, (?P<items>\d+ failures?(?:, \d+ [a-z]+)*)$",
     # PHPUnit.
     r"^OK \((?P<total>\d+) tests?, \d+ assertions?\)$",
-    r"^Tests: (?P<total>\d+), Assertions: \d+(?P<items>(?:, [A-Za-z ]+: \d+)*)\.$",
+    r"^Tests: (?P<total>\d+), Assertions: (?P<asserted>\d+)(?P<items>(?:, [A-Za-z ]+: \d+)*)\.$",
     r"^No tests executed!$",
     # dotnet test, whose summary has three layouts.
     r"^(?:Passed|Failed|Skipped)! +- (?P<items>Failed: +\d+, Passed: +\d+, Skipped: +\d+), Total: +\d+",
@@ -76,60 +82,136 @@ _SUMMARIES = [re.compile(pattern, re.M) for pattern in (
     r"^Test Suite '(?:All|Selected) tests' (?:passed|failed)[^\n]*\n\s*Executed (?P<total>\d+) tests?, with (?P<items>[^(\n]+)",
     r"Test run with (?P<total>\d+) tests? (?:in \d+ suites? )?(?:passed|failed) after",
     # Dart and Flutter.
-    r"^\d\d:\d\d (?P<items>\+\d+(?: ~\d+)?(?: -\d+)?): (?:All tests passed!|Some tests failed\.)$",
+    r"^\d\d:\d\d (?P<items>\+\d+(?: ~\d+)?(?: -\d+)?): (?:All tests passed!|All tests skipped\.|Some tests failed\.)$",
     r"^No tests ran\.$",
 )]
-# node --test and tape. Node counts a file in which no test ran as one passing test, named after the file.
+_PEST_RAN = re.compile(r"\b(?:deprecated|warnings?|notices?|risky)\b")
+# node --test and tape. Node counts a file in which no test ran as one passing test, named after the file. A suite or a
+# test with that name differs: the line above closes something inside it.
 _NODE = re.compile(r"^(?:ℹ|#) tests +\d+\n(?P<items>(?:(?:ℹ|#) (?:suites|pass|fail|cancelled|skipped|todo) +\d+\n?)+)", re.M)
-_NODE_FILE = re.compile(r"^(?:✔|ok \d+ -) \S+\.[cm]?[jt]sx?(?: \([\d.]+m?s\))?$", re.M)
+_NODE_FILE = re.compile(r"^(?P<parent>[ \t]+\S[^\n]*\n)?(?:✔|ok \d+ -) (?P<name>\S+\.[cm]?[jt]sx?)(?: \([\d.]+m?s\))?$", re.M)
+_NODE_TEST = re.compile(r"\bnode:test\b|(?<!function )(?<![\w.$])(?:test|it|describe|suite)(?:\.\w+)*\s*\(")
+_COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 # A test file that could not load, for Jest and Vitest, whose test counts leave it out.
 _FILES = re.compile(r"^(?:Test Suites: | *Test Files {2})(?P<items>[^\n]+)$", re.M)
-# go test, whose plain output names packages only; -v and -json name the tests.
-_GO_TEST = re.compile(r'^(?:--- (?P<plain>PASS|FAIL|SKIP): '
+# go test, whose plain output names packages only; -v and -json name the tests. A result follows what the test printed.
+_GO_TEST = re.compile(r'^(?:(?!\{)[^\n]*?--- (?P<plain>PASS|FAIL|SKIP): [^\s/]+ \(\d'
                       r'|\{(?=[^\n]*"Action":"(?P<event>pass|fail|skip)")(?=[^\n]*"Test":"[^"/]+"))', re.M)
+_GO_RUN = re.compile(r"^=== RUN +[^\s/]+$", re.M)
 _GO_PACKAGE = re.compile(r"^(?:\?\s+\S+\s+\[no test files\]|(?:ok|FAIL)\s+\S+\s+(?:\(cached\)|[\d.]+s|\[\w+ failed\])"
                          r"(?P<ran>(?![^\n]*\[no tests to run\]))?)", re.M)
+# What cargo prints as it starts a test binary, and what other runners print about tests that passed.
+_CARGO_BINARY = re.compile(r"^ +(?:Running [^\n]*\([^)\n]*deps[^)\n]*\)|Doc-tests \S+)$", re.M)
+_PASSES = r"(?:pass(?:ed|es|ing)?|succeeded|success(?:es|ful)?)"
+_OTHERS = re.compile(
+    rf"(?<![\d./])(?!20\d ok)[1-9]\d{{0,8}} (?:\w{{1,20}} )?(?:{_PASSES}|ok|specs?|scenarios?|examples?|assert(?:ion)?s)\b"
+    rf"|\b(?:{_PASSES}(?: \w{{1,20}})?|tests?|assertions)\s{{0,20}}[:=\]]\s{{0,40}}[1-9]"
+    rf"|\b{_PASSES} [1-9]\d{{0,8}}\b(?! ?(?:m?s|sec|min|m|h)\b)"
+    r"|\bassertions\s{0,20}[|│]\s{0,40}[1-9]"  # Newman's table.
+    r"|^\[\d+/\d+\] Testing "  # swift test --parallel.
+    r"|^> Task :\S*test\S*(?: UP-TO-DATE| FROM-CACHE)?$", re.I | re.M)
+_TAP = re.compile(r"^ok [1-9](?![^\n]*# (?:SKIP|TODO))", re.I | re.M)
+_TASKS = re.compile(r"^ *Tasks: [^\n]+$", re.M)  # Turborepo counts the scripts it ran.
 
 
 def _counts(match: re.Match) -> dict[str, int]:
     groups = match.groupdict()
     found = dict.fromkeys(KINDS, 0)
-    for item in _ITEM.finditer(groups.get("items") or ""):
+    for item in _ITEM.finditer(groups.get("items") or _PEST_RAN.sub("passed", groups.get("pest") or "")):
         found[_KIND[(item["word"] or item["name"] or item["sign"]).lower()]] += int(item["count"] or item["value"])
-    if groups.get("total"):
-        found["passed"] = max(int(groups["total"]) - found["failed"] - found["skipped"], 0)
+    if total := int(groups.get("total") or 0):
+        found["failed"] = min(found["failed"], total)  # One test can fail in several places.
+        found["passed"] = max(total - found["failed"] - found["skipped"], 0)
     return found
 
 
-def _go(text: str) -> tuple[bool, list[dict[str, int]]]:
-    """Whether `go test` ran tests it did not count, and the counts it gave."""
-    results = [(match["plain"] or match["event"]).lower() for match in _GO_TEST.finditer(text)]
-    if results:
-        return False, [{"passed": results.count("pass"), "failed": results.count("fail"), "skipped": results.count("skip")}]
+def _go(text: str) -> tuple[list[dict[str, int]] | None, bool]:
+    """The tests `go test` named, or None when it ran a package without naming them."""
+    start = 0
     packages = list(_GO_PACKAGE.finditer(text))
-    if any(match["ran"] is not None for match in packages):
-        return True, []
-    return False, [dict.fromkeys(KINDS, 0)] if packages else []
+    for package in packages:
+        if package["ran"] is not None and not _GO_TEST.search(text, start, package.start()):
+            return None, False
+        start = package.end()
+    results = [(match["plain"] or match["event"]).lower() for match in _GO_TEST.finditer(text)]
+    counts = {"passed": results.count("pass"), "failed": results.count("fail"), "skipped": results.count("skip")}
+    return [counts] if results or packages else [], len(_GO_RUN.findall(text)) > len(results)
 
 
-def read(*streams: str) -> dict[str, int] | None:
+def _each_skipped(progress: str, ran: int) -> bool:
+    """Whether unittest's progress shows `ran` skipped tests: it counts skipped classes and subtests with them."""
+    line = progress.rstrip("\n").rsplit("\n", 2)[-2:-1]  # The one above the dashes.
+    return line == ["s" * ran] or progress.count(" ... skipped ") == ran and " ... ok\n" not in progress
+
+
+def _listed(text: str) -> tuple[list[dict[str, int]], bool]:
+    counts, unsure = [], False
+    for pattern in _SUMMARIES:
+        start = 0
+        for match in pattern.finditer(text):
+            counts.append(_counts(match))
+            asserted = int(match.groupdict().get("asserted") or 0)
+            if pattern.pattern == _UNITTEST and (ran := int(match["total"])):
+                unsure |= not _each_skipped(text[start:match.start()], ran)
+            elif asserted or pattern.pattern == _RSPEC and "Failure/Error:" in text:  # A pending example failed as it should.
+                unsure = True
+            start = match.end()
+    if not any(count["failed"] for count in counts):
+        counts += [{**dict.fromkeys(KINDS, 0), "failed": _counts(match)["failed"]} for match in _FILES.finditer(text)]
+    return counts, unsure
+
+
+def _script(path: Path) -> bool | None:
+    """Whether a file that Node reports as one passing test is a test itself, a script of plain assertions; None when
+    its text can't tell."""
+    try:
+        source = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+    except OSError:
+        source = None
+    if source is None or any(f"{quote}{path.name}{quote}" in source for quote in "'\"`"):  # A test may have its name.
+        return None
+    return bool(_COMMENT.sub("", source).strip()) and not _NODE_TEST.search(source)
+
+
+def _node(text: str, root: Path) -> tuple[list[dict[str, int]], bool]:
+    counts, unsure, start = [], False, 0
+    for match in _NODE.finditer(text):
+        node = _counts(match)
+        for file in _NODE_FILE.finditer(text, start, match.start()):
+            if not file["parent"] and not (ran := _script(root / file["name"])):
+                node["passed"] = max(node["passed"] - 1, 0)
+                unsure |= ran is None
+        counts.append(node)
+        start = match.end()
+    return counts, unsure
+
+
+def _others(texts: list[str]) -> bool:
+    """Whether a runner whose summary isn't read here says that it ran tests."""
+    if sum(len(_CARGO_BINARY.findall(text)) for text in texts) > sum(len(re.findall(_CARGO, text, re.M)) for text in texts):
+        return True
+    for text in texts:
+        tap = not _NODE.search(text) and _TAP.search(text)
+        for pattern in (*_SUMMARIES, _NODE, _FILES, _TASKS):
+            text = pattern.sub("", text)
+        if tap or _OTHERS.search(text):
+            return True
+    return False
+
+
+def read(*streams: str, root: Path) -> dict[str, int] | None:
     """The tests that passed, failed and were skipped, over every summary in the output, or None when no runner known
-    here printed one."""
-    found = []
-    for stream in streams:
-        text = _ANSI.sub("", stream).replace("\r\n", "\n")
-        uncounted, counts = _go(text)
-        if uncounted:
-            return None
-        counts += [_counts(match) for pattern in _SUMMARIES for match in pattern.finditer(text)]
-        for match in _NODE.finditer(text):
-            node = _counts(match)
-            files = len(_NODE_FILE.findall(text))
-            counts.append({**node, "passed": max(node["passed"] - files, 0)})
-        if not any(count["failed"] for count in counts):
-            counts += [{**dict.fromkeys(KINDS, 0), "failed": _counts(match)["failed"]} for match in _FILES.finditer(text)]
-        found += counts
-    return {kind: sum(count[kind] for count in found) for kind in KINDS} if found else None
+    here printed one or when some ran that it doesn't count. `root` is the folder the command ran in."""
+    texts = [_ANSI.sub("", stream).replace("\r\n", "\n") for stream in streams]
+    found, unsure = [], False
+    for text in texts:
+        for counts, doubt in (_go(text), _listed(text), _node(text, root)):
+            if counts is None:
+                return None
+            found += counts
+            unsure |= doubt
+    tests = {kind: sum(count[kind] for count in found) for kind in KINDS}
+    return tests if found and (executed(tests) or not unsure and not _others(texts)) else None
 
 
 def executed(tests: dict[str, int]) -> int:

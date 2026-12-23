@@ -795,7 +795,7 @@ def test_an_added_lesson_is_loaded_for_the_work_it_names(forge, tmp_path):
 @pytest.mark.parametrize("title, args, why", [
     ("Store all times in UTC", (), "The lessons already say this; edit that entry instead: .nicodeen/lessons.md:1 Store times in UTC"),
     ("Use one date library", ("--level", "MUST"), "id"), ("Use one date library", ("--file", "../notes"), "cannot name a lessons file"),
-    ("Use one date library", ("--text", "Why\n\n## Another\n"), "must read as one entry"), ("Use one date library", ("--text", "x" * 70_000), "full"),
+    ("Use one date library", ("--text", "Why\n\n## Another\n"), "must read as one entry"), ("Use one date library", ("--text", "x" * 13_000), "full"),
     ("Always store your times in UTC", (), "edit that entry instead"), ("Use one date library", ("--text", "Such as:\n\n```python\nnow(UTC)"), "left open"),
     ("Use one date library", ("--text", "<!-- Not yet"), "left open"), ("", (), "Give the lesson a title"), ("  ... ", (), "Give the lesson a title"),
     ("Use one date library", ("--text", "The key is " + "sk_" + "live_" + "a1B2" * 6), "looks like it holds a secret"),
