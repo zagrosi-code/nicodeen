@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Collection, Generator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
 import hashlib
@@ -53,17 +53,23 @@ CI_DIRECTORIES = (".github/workflows/", ".circleci/")
 
 # Blocking kinds loosen what the change's own checks prove; `todo` and `stub` are listed only.
 SKIP = re.compile(
-    r"\bpytest\.mark\.(?:skip|skipif|xfail)\b|\bpytest\.(?:skip|xfail|importorskip)\("
-    r"|\bunittest\.(?:skip|skipIf|skipUnless|expectedFailure)\b|\bself\.skipTest\("
-    r"|\bt\.Skip(?:f|Now)?\(|@(?:Disabled|Ignore)\b|\[Ignore\b|\b(?:Fact|Theory)\s*\([^)]*\bSkip\s*="
+    r"\b(?:pytest\.)?mark\.(?:skip|skipif|xfail)\b|\bpytest\.(?:skip|xfail|importorskip)\(|^\s*__test__\s*=\s*False\b"
+    r"|\bunittest\.(?:skip|skipIf|skipUnless|expectedFailure)\b|^\s*@(?:skip(?:If|Unless)?|expectedFailure)\b"
+    r"|\bself\.skipTest\(|\braise\s+(?:\w+\.)*SkipTest\b|\b(?:[bft]|T\(\))\.Skip(?:f|Now)?\(|^//(?:go:build| \+build)\b"
+    r"|@(?:Disabled|Ignore|IgnoreIf)\b|@(?:Disabled|Enabled)(?:On|If|For)\w*|\bassume(?:True|False|That)\("
+    r"|\[Ignore\b|\b(?:Fact|Theory)\s*\([^)]*\bSkip\s*="
     r"|\bmarkTest(?:Skipped|Incomplete)\(|\bXCTSkip(?:If|Unless)?\b"
 )
-JS_SKIP = re.compile(r"\b(?:it|test|describe|context|suite|specify)\.(?:skip|skipIf|todo|fixme)\b"
-                     r"|\bthis\.skip\("
-                     r"|(?<![\w.$])x(?:it|test|describe|context|specify)\s*\(")
+JS_TEST = r"\b(?:it|test|describe|context|suite|specify)(?:\.(?:concurrent|sequential|serial|parallel|describe))*"
+# An options object right after a test's title, as node:test and Vitest take it. Anywhere else, `skip` can be an offset.
+JS_OPTION = (r"\b(?:it|test|describe|suite)\s*\(\s*(?:(?:\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`|[\w.$]+)\s*,\s*)?"
+             r"\{{[^{{}}]*?(?<![\w.$])[\"']?(?:{})[\"']?\s*(?::(?!\s*(?:false|undefined|null|0)\b)|[,}}])")
+JS_SKIP = re.compile(rf"{JS_TEST}\.(?:skip|skipIf|runIf|todo|fixme|fails|failing)\b"
+                     r"|\bthis\.skip\(|(?<![\w.$])(?:t|ctx|testInfo)\.(?:skip|todo|fixme)\("
+                     r"|(?<![\w.$])x(?:it|test|describe|context|specify)\s*\(|" + JS_OPTION.format("skip|todo"))
 # Rust tests also live in `#[cfg(test)]` modules of ordinary source files.
-RUST_IGNORE = re.compile(r"#\[ignore\b")
-FOCUS = re.compile(r"\b(?:it|test|describe|context|suite|specify)\.only\b|(?<![\w.$])f(?:it|describe|context)\s*\(")
+RUST_IGNORE = re.compile(r"#\[(?:ignore\b|cfg_attr\([^\n]*\bignore\b)")
+FOCUS = re.compile(rf"{JS_TEST}\.only\b|(?<![\w.$])f(?:it|describe|context)\s*\(|" + JS_OPTION.format("only"))
 SUPPRESSION = re.compile(
     r"eslint-disable|@ts-(?:ignore|expect-error|nocheck)\b|#\s*(?:(?:ruff|flake8):\s*)?noqa\b|#\s*type:\s*ignore\b"
     r"|#\s*pyright:\s*ignore\b|#\s*mypy:\s*ignore-errors\b|#\s*pylint:\s*(?:disable|skip-file)\b"
@@ -114,6 +120,12 @@ THRESHOLD = re.compile(
 # Comment lines in the config formats scanned; `--` starts an option there, as in pytest's `addopts`.
 CONFIG_COMMENT = re.compile(r"\s*(?:#|;|//|/\*|\*\s)")
 SECONDS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
+# Files whose `test` entry says what a test command runs: a line of its own, or the recipe below it.
+SCRIPT_FILES = frozenset({"package.json", "composer.json", "deno.json", "deno.jsonc", "pyproject.toml"})
+RECIPE_FILES = frozenset({"Makefile", "makefile", "GNUmakefile", "justfile", "Justfile"})
+SCRIPT = re.compile(r"""\s*["']?(?P<name>[\w:.-]+)["']?\s*[:=]\s*["'](?P<command>.*)["']\s*,?\s*""")
+RECIPE = re.compile(r"(?P<name>[\w.-]+)[^:=]*:(?!=)")
+TEST_SCRIPT = re.compile(r"(?:pre|post)?test(?:[:_-].+)?")
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 # The mode Git ends a header line with for a nested repository's commit, a submodule's.
 GITLINK = " 160000"
@@ -442,12 +454,43 @@ def scan_diff(text: str) -> list[dict[str, Any]]:
     return scan(parse_diff(text))
 
 
-def weakened(text: str) -> list[dict[str, Any]]:
+def _script(name: str, text: str, number: int, side: dict[int, str]) -> tuple[str, list[str]] | None:
+    """The script or Make target a line belongs to, and the commands it runs."""
+    if name in SCRIPT_FILES:
+        return (match["name"], [part.strip() for part in match["command"].split("&&")]) if (match := SCRIPT.fullmatch(text)) else None
+    if text.startswith((" ", "\t")) and text.strip():
+        while (above := side.get(number := number - 1)) is not None:
+            if above.strip() and not above.startswith((" ", "\t", "#")):
+                return (match["name"], [text.strip().removeprefix("@")]) if (match := RECIPE.match(above)) else None
+    return None
+
+
+def _script_flags(change: FileChange, scripts: Collection[str]) -> list[dict[str, Any]]:
+    """Scripts that no longer run each command they ran, by the first line that says what they run now."""
+    file = PurePosixPath(change.path).name
+    if file not in SCRIPT_FILES | RECIPE_FILES or change.status == "D":
+        return []
+    before: dict[str, list[str]] = {}
+    after: dict[str, list[str]] = {}
+    shown: dict[str, tuple[int, str]] = {}
+    for hunk in change.hunks:
+        for found, lines, side in ((before, hunk.removed, hunk.old_side), (after, hunk.added, hunk.new_side)):
+            for number, text in lines:
+                if (script := _script(file, text, number, side)) and (script[0] in scripts or TEST_SCRIPT.fullmatch(script[0])):
+                    found.setdefault(script[0], []).extend(script[1])
+                    if found is after:
+                        shown.setdefault(script[0], (number, text))
+    return [_flag("test-script", change.path, *shown.get(name, (None, f"removed: {' && '.join(commands)}")))
+            for name, commands in before.items() if not set(commands) <= set(after.get(name, ()))]
+
+
+def weakened(text: str, scripts: Collection[str] = ()) -> list[dict[str, Any]]:
     """The blocking flags of a diff that take something away from checks that were there: a test the diff itself adds may
-    skip a platform."""
+    skip a platform. `scripts` names those a check runs beside the ones called `test`, whose commands it may not lose."""
     changes = parse_diff(text)
     new = {change.path for change in changes if change.status == "A"}
-    return [flag for flag in scan(changes) if flag["blocking"] and not (flag["kind"] == "test-skip" and flag["path"] in new)]
+    return [*(flag for flag in scan(changes) if flag["blocking"] and not (flag["kind"] == "test-skip" and flag["path"] in new)),
+            *(flag for change in changes for flag in _script_flags(change, scripts))]
 
 
 def _git(target_dir: Path, *args: str, env: dict[str, str] | None = None,
