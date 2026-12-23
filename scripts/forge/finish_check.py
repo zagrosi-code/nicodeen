@@ -181,7 +181,7 @@ def _run(root: Path, commands: tuple[str, ...]) -> dict[str, Any] | None:
             return {"over": True, "failing": True, "note": f"`{command}` did not finish within {SECONDS // 60} minutes, so nothing is "
                     "proved. Install the check again with a faster command."}
         whole = not (ran["stdout_truncated"] or ran["stderr_truncated"])
-        counts = _run_counts.read(ran["stdout"], ran["stderr"]) if whole else None  # What is cut off may name tests that ran.
+        counts = _run_counts.read(ran["stdout"], ran["stderr"], root=root) if whole else None  # What is cut off may name tests that ran.
         if ran["returncode"]:
             said = f"`{command}` fails (exit {ran['returncode']})"
             tests = f": {counts['failed']} of {_output.plural(_run_counts.executed(counts), 'test')} failed" if counts and counts["failed"] else ""
