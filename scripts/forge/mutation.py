@@ -819,7 +819,7 @@ def run(args) -> int:
                 before = mutable_inputs.verification_snapshot(planning, target)
                 notes = [] if args.estimate and args.report else _copy(target, planning, copy)
             env, dropped, kept = _environment(copy, args.keep_env, target)
-            command = _program(argv, copy, target)
+            command = _command(argv, copy, target)
             try:
                 found = (_external(copy, env, command, args.report, changed, args.timeout, args.estimate) if args.report
                          else _automatic(copy, target, env, command, changed, args, wrong, archive.threshold))

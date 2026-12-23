@@ -449,6 +449,16 @@ def test_nothing_to_mutate_ranges_must_be_well_formed(forge, tmp_path, lines):
         forge.proof_inputs.load_mutations(path)
 
 
+def test_a_suite_named_by_its_full_path_runs_in_the_copy(forge, capsys, project):
+    (project.target / "check.py").write_text("import pathlib, sys, unittest\nsys.path.insert(0, str(pathlib.Path(__file__).parent))\n"
+                                             "unittest.main(None, argv=['check', 'discover', '-s', 'tests'])\n")
+    git(project.target, "add", "-A")
+    git(project.target, "commit", "-qm", "check")
+    build(forge, capsys, project, STRONG)
+    status, result = gate(forge, capsys, project, suite=[sys.executable, str(project.target / "check.py")])
+    assert status == 0 and result["outcome"] == "passed", result
+
+
 def test_strong_tests_pass_and_the_record_follows_review_map_v1(forge, capsys, project):
     build(forge, capsys, project, STRONG)
     status, result = gate(forge, capsys, project)

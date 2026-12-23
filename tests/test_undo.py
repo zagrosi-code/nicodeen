@@ -1492,7 +1492,7 @@ def simulate(forge, root, seed, rounds=6):
             work(rng, root)
         store, draw, half, warnings = undo.find_store(root), rng.random(), None, []
         if draw < .4:
-            undo.save(root, rng.choice(["turn", "command", "section", "saved"]))
+            undo.save(root, rng.choice(["turn", "command", "section", "saved"]), session=rng.choice("ab"))
             continue
         if draw < .5:
             age(store, rng.choice([.5, 20]))
