@@ -200,8 +200,13 @@ def _decide(project: _Project, commands: tuple[str, ...], session: str | None, *
                 _keep(project, "passed", tree)
         _note(project, session, {"number": turn["number"], "open": False, "waiting": False, "tree": tree, "since": _point(store, tree)})
 
+    # An agent that stops again and changed nothing has said why, or gave up. What the failing run wrote is no change of its own, though the
+    # next run may answer otherwise for it, as after a tool that mends the files it complains about.
+    wrote = _changed(store, failed["found"], failed["tree"]) or [] if failed else []
+    edited = _changed(store, failed["tree"], now) if failed else None
+    stuck = edited is not None and set(edited) <= set(wrote) and not _code(store, edited)
     if not forced:
-        if failed and failed["tree"] == now:  # It stopped again and changed nothing: it has said why, or gave up.
+        if stuck and not wrote:
             answered(now, **failed["answer"])
             return {"systemMessage": f"{_policy.PRODUCT}: {failed['note']}"}
         if now == known:
@@ -219,8 +224,7 @@ def _decide(project: _Project, commands: tuple[str, ...], session: str | None, *
     if problem is None:
         # A check may write files of its own, such as snapshots; code that changed meanwhile is somebody's edit, which didn't pass.
         wrote = _changed(store, now, after)
-        own = wrote is not None and not any(PurePosixPath(name).suffix in _integrity.CODE_SUFFIXES and not _made(store, name)
-                                            for name in wrote)
+        own = wrote is not None and not _code(store, wrote)
         passed = after if own else now
         answered(passed, passed=_storage.now_iso(), passed_tree=passed, failing=False, tests={"tree": passed, "ran": tests})
         if own:
@@ -228,11 +232,11 @@ def _decide(project: _Project, commands: tuple[str, ...], session: str | None, *
         return None
     count = failed["count"] + 1 if failed and again else 1
     answer = {"failing": True} if problem["failing"] else {"failing": False, "tests": {"tree": after, "ran": tests}}
-    if problem.get("over") or count > TRIES:
+    if problem.get("over") or count > TRIES or stuck:
         answered(after, **answer)
         return {"systemMessage": f"{_policy.PRODUCT}: {problem['note']}"}
     _note(project, session, {**turn, "open": True, "failed": {
-        "tree": after, "commands": list(commands), "count": count, "note": problem["note"], "answer": answer}})
+        "found": now, "tree": after, "commands": list(commands), "count": count, "note": problem["note"], "answer": answer}})
     parts = [problem["says"], _before(store, record, turn, now) if problem["failing"] else "", problem["then"],
              f"This is attempt {count} of {TRIES}: stop patching and find the cause first, as {_policy.PRODUCT}'s debug skill does."
              if count == TRIES else ""]
@@ -338,6 +342,11 @@ def _apart(store: _undo.Store, commit: str | None) -> set[str]:
     listings = [("ls-files", "--others", "--exclude-standard", "-z")]
     listings.append(("diff", "--no-ext-diff", "--name-only", "--no-renames", "--relative", "-z", commit, "--") if commit else ("ls-files", "-z"))
     return {name for listing in listings for name in _undo._names(_undo._git(store.root, *listing))}
+
+
+def _code(store: _undo.Store, names: list[str]) -> bool:
+    """Whether somebody wrote code in one of these files."""
+    return any(PurePosixPath(name).suffix in _integrity.CODE_SUFFIXES and not _made(store, name) for name in names)
 
 
 def _made(store: _undo.Store, name: str) -> bool:

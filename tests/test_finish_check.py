@@ -451,6 +451,22 @@ def test_an_agent_that_only_plans_is_not_sent_to_fix_what_others_edit(root, stop
     assert stop(permission_mode="acceptEdits")["decision"] == "block"
 
 
+def test_what_the_failing_run_wrote_is_no_new_try(root, stop):
+    """An agent that runs the tests once more to say what fails renews their report too."""
+    write(root, {"src/a.txt": "bad\n", "src/do.py": "import time; pathlib.Path('report.xml').write_text(str(time.time_ns()))"})
+    assert stop()["decision"] == "block"
+    write(root, {"report.xml": "renewed\n"})
+    assert stop(again=True) == {"systemMessage": f"nicodeen: `{CHECK}` fails (exit 1)."} and runs(root) == 2
+
+
+def test_a_run_that_mends_what_it_complains_about_is_asked_again(root, stop, forge):
+    """As pre-commit does: it fails, but the files it leaves pass."""
+    write(root, {"src/a.txt": "messy\n", "src/app.py": "a=1\n", "src/do.py": "if said == 'messy': pathlib.Path('src/a.txt').write_text('tidy'); "
+                 "pathlib.Path('src/app.py').write_text('a = 1\\n'); sys.exit(1)"})
+    assert stop()["decision"] == "block"
+    assert stop(again=True) is None and runs(root) == 2 and forge.finish_check.proof(root)
+
+
 def test_a_check_that_takes_too_long_is_reported_and_not_repeated(root, stop, forge, monkeypatch):
     monkeypatch.setattr(forge.finish_check, "SECONDS", 1)
     write(root, {"check.py": "import time; time.sleep(30)"})
