@@ -280,6 +280,19 @@ TOKEN = re.compile(r"(?<![\w.-])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}
                    r"|(?:SG\.[\w-]{16,}|hv[bs]|ya29|\w{14}\.atlasv1|[MNO][\w-]{23,28}\.[\w-]{6})\.[\w-]{20,}|eyJ[\w-]{5,}\.eyJ[\w-]{5,}\.[\w-]*"
                    r"|hooks\.slack\.com/\w+/[\w/]{20,}|discord(?:app)?\.com/api/webhooks/\d+/[\w-]{20,}|(?:bot)?\d{8,10}:AA[\w-]{30,}"
                    r"|LS0tLS1CRUdJTi[A-Za-z0-9+/=]*)", re.ASCII)
+# What a command takes as a password: behind a short option only of these programs, as `-p` is a port or a path to others.
+_GAP = r"[ \t][^\r\n;|&]{0,200}?(?<=[ \t])"
+_OPTION = re.compile(
+    rf"((?:\b(?:mysql|mariadb)[\w-]*{_GAP}-p|\b(?:redis|valkey)-cli{_GAP}-(?:a|-pass)[ \t]+"
+    rf"|\b(?:sshpass|mongo(?:sh|dump|restore|export|import)|login|sqlcmd){_GAP}-[pP][ \t]*"
+    r"|(?<![\w-])--(?:[\w-]+-secret|(?:[\w-]+-)?(?:password|passphrase|token|api-?key|(?:access|account|secret)-key))[ \t]+)\\?[\"']?)"
+    r"(?![\d.]+:|-)(?P<value>[^\s\"'`\\$<{][^\s\"'`\\]{6,}[^\s\"'`\\;|&,)])")
+
+
+def _option(match: re.Match) -> str:
+    return match[0] if _WORDS.fullmatch(match["value"]) else match[1] + REDACTED
+
+
 _SECRETS = [
     (re.compile(rf"{_BEGIN}{_KEY_LINE}*{_NEXT_LINE}-----END {_LABEL}", re.MULTILINE), rf"\g<prefix>{REDACTED}"),
     (re.compile(rf"-----BEGIN {_LABEL}[ \t]++[A-Za-z0-9+/=]{{16,}}+(?:[ \t]++[A-Za-z0-9+/=]++)*+[ \t]++-----END {_LABEL}"),
@@ -292,6 +305,7 @@ _SECRETS = [
     (re.compile(r"(?<=://)([^/\s:@\"']*):[^/\s\"']+@"), rf"\1:{REDACTED}@"),
     (re.compile(r"(?<=://)[A-Za-z0-9_-]{20,}(?=@)"), REDACTED),
     (re.compile(r"(\bcurl\b[^\r\n;|&]*?[ \t](?:-u[ \t]*|--user[ \t=]+)[\"']?[^\s\"':$]+:)[^\s\"'$<{]{4,}"), rf"\1{REDACTED}"),
+    (_OPTION, _option),
     (TOKEN, REDACTED),
 ]
 # `name=value`, `"name": "value"` and `name: value` pairs; the name decides, and values need 8+ characters.
