@@ -125,17 +125,17 @@ def test_term_findings_teach_a_passing_line(forge, tmp_path, capsys):
 
 
 def test_every_term_example_passes_its_groups(forge, tmp_path):
-    policy = forge.policy
-    for groups in (policy.LEAN_PLAN_TERMS, policy.STANDARD_PLAN_TERMS, policy.LEAN_SECTION_TERMS, policy.SECTION_INDEX_TERMS,
-                   policy.READINESS_TERMS, policy.EVIDENCE_TERMS, policy.SPLIT_SPEC_TERMS, policy.PROJECT_MANIFEST_TERMS,
-                   policy.REVIEW_INTEGRATION_TERMS):
+    term_groups = forge.term_groups
+    for groups in (term_groups.LEAN_PLAN_TERMS, term_groups.STANDARD_PLAN_TERMS, term_groups.LEAN_SECTION_TERMS,
+                   term_groups.SECTION_INDEX_TERMS, term_groups.READINESS_TERMS, term_groups.EVIDENCE_TERMS,
+                   term_groups.SPLIT_SPEC_TERMS, term_groups.PROJECT_MANIFEST_TERMS, term_groups.REVIEW_INTEGRATION_TERMS):
         for label, terms in groups.items():
             found = []
-            forge.quality.add_term_findings(found, policy.TERM_EXAMPLES[label], {label: terms}, tmp_path, "medium")
-            assert not found, (label, policy.TERM_EXAMPLES[label])
+            forge.quality.add_term_findings(found, term_groups.TERM_EXAMPLES[label], {label: terms}, tmp_path, "medium")
+            assert not found, (label, term_groups.TERM_EXAMPLES[label])
             forge.quality.add_term_findings(found, "", {label: terms}, tmp_path, "medium")
             advice = found[0].recommendation
-            assert policy.TERM_EXAMPLES[label] in advice, advice
+            assert term_groups.TERM_EXAMPLES[label] in advice, advice
             # Words as the matcher reads them: "rg " keeps its space; a `Test discovery:` line needs a test name.
             assert "`Test discovery:`" in advice if label == "test-discovery" else all(term in advice for term in terms), advice
 
@@ -305,7 +305,7 @@ def test_largest_part_names_a_part_to_shorten(forge, text, part):
 ])
 def test_placeholder_fields_cover_no_term(forge, tmp_path, groups, label, line):
     found = []
-    forge.quality.add_term_findings(found, f"## Notes\n{line}\n", {label: getattr(forge.policy, groups)[label]}, tmp_path)
+    forge.quality.add_term_findings(found, f"## Notes\n{line}\n", {label: getattr(forge.term_groups, groups)[label]}, tmp_path)
     assert [item.message for item in found] == [f"Missing {label.replace('-', ' ')}. `{line}` is unfinished."]
 
 

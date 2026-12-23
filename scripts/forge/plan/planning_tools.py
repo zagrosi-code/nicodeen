@@ -10,6 +10,7 @@ import re
 from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import policy as _policy
+from . import prompt_texts as _prompt_texts
 from ..core import quality as _quality
 from ..core import storage as _storage
 from . import artifacts as _artifacts
@@ -128,7 +129,7 @@ def review_board_prompts(args: argparse.Namespace) -> int:
         encoding="utf-8",
     )
     prompts: list[str] = []
-    for review_pass in _policy.REVIEW_BOARD_PASSES:
+    for review_pass in _prompt_texts.REVIEW_BOARD_PASSES:
         path = prompts_dir / f"{review_pass}.md"
         path.write_text(
             (

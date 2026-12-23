@@ -19,6 +19,11 @@ from . import ownership as _ownership
 from . import planning_contract as _contract
 from . import sections as _sections
 
+COMPACT_PLAN_HEADINGS = {
+    "review": "review", "integration_notes": "review", "tdd": "tests first",
+    "research": "evidence", "decisions": "decisions", "risks": "risks",
+}
+
 INCOMPLETE_SECTIONS = "Compact plan requires a valid, complete section manifest."
 
 def artifact(path: Path, names: Sequence[str]) -> Path | None:
@@ -153,7 +158,7 @@ def compact_heading(compact: dict[str, Any], name: str) -> str:
     """The compact plan heading that holds an artifact; tests prefer `## Contract` when the plan has one."""
     if name == "tdd" and compact["headings"].get("contract"):
         return "contract"
-    return _policy.COMPACT_PLAN_HEADINGS[name]
+    return COMPACT_PLAN_HEADINGS[name]
 
 
 def planning_artifact_text(planning_dir: Path, name: str, path: Path | None = None) -> str:
@@ -161,7 +166,7 @@ def planning_artifact_text(planning_dir: Path, name: str, path: Path | None = No
     if not path or not path.is_file():
         return ""
     compact = compact_plan_descriptor(planning_dir)
-    if compact and path == compact["path"] and name in _policy.COMPACT_PLAN_HEADINGS:
+    if compact and path == compact["path"] and name in COMPACT_PLAN_HEADINGS:
         return compact["headings"].get(compact_heading(compact, name), "")
     return _storage.read_text(path)
 
@@ -435,7 +440,7 @@ def planning_artifacts(planning_dir: Path) -> dict[str, Path | None]:
     }
     compact = compact_plan_descriptor(planning_dir)
     if compact and not compact["errors"]:
-        for name, heading in _policy.COMPACT_PLAN_HEADINGS.items():
+        for name, heading in COMPACT_PLAN_HEADINGS.items():
             if compact["headings"].get(heading) and not (paths.get(name) and paths[name].exists()):
                 paths[name] = compact["path"]
         if compact["headings"].get("contract") and not paths["tdd"]:

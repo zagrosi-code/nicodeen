@@ -9,6 +9,21 @@ from ..core import markdown as _markdown
 from ..core import policy as _policy
 from ..core import session as _session
 
+OWNERSHIP_TITLE_RE = re.compile(
+    r"\b(?:exact(?:\s+(?:file|path))?\s+ownership|(?:file|path)\s+ownership|owned\s+(?:files|paths))\b",
+    re.IGNORECASE,
+)
+
+OWNERSHIP_DECLARATION_RE = re.compile(
+    r"\b(?:(?:this|the)\s+section|it)\s+owns\s+exactly(?:\s+\w+){0,3}\s+(?:files?|paths?)\b"
+    r"|\bonly these(?:\s+\w+){0,3}\s+paths?\s+may change\b",
+    re.IGNORECASE,
+)
+
+SHELL_FENCE_LANGUAGES = frozenset({"bash", "sh", "shell", "zsh"})
+
+SHELL_HEREDOC_DELIMITER_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+
 _OWNERSHIP_CACHE_LIMIT = 256
 
 def extract_file_paths(text: str) -> list[str]:
@@ -38,7 +53,7 @@ def ownership_declaration_end(text: str) -> int | None:
                 active_fence = None
         elif opening := _markdown.markdown_fence_opening(line):
             active_fence = opening[:2]
-        elif match := _policy.OWNERSHIP_DECLARATION_RE.search(line):
+        elif match := OWNERSHIP_DECLARATION_RE.search(line):
             return offset + match.end()
         offset += len(line)
     return None
@@ -98,7 +113,7 @@ def _ownership_bodies(text: str) -> list[str]:
         declaration_end = ownership_declaration_end(body)
         if declaration_end is not None:
             bodies.append(body[declaration_end:])
-        elif _policy.OWNERSHIP_TITLE_RE.search(title):
+        elif OWNERSHIP_TITLE_RE.search(title):
             bodies.append(body)
     return bodies
 
@@ -204,7 +219,7 @@ def shell_line_literal_heredocs(line: str) -> tuple[list[tuple[str, bool]], bool
             delimiter_parts.append(char)
             index += 1
         delimiter = "".join(delimiter_parts)
-        if not _policy.SHELL_HEREDOC_DELIMITER_RE.fullmatch(delimiter):
+        if not SHELL_HEREDOC_DELIMITER_RE.fullmatch(delimiter):
             return [], True
         heredocs.append((delimiter, strip_tabs))
     return heredocs, False
@@ -243,7 +258,7 @@ def shell_gate_owned_path_references(text: str, owned_paths: set[str]) -> tuple[
     references: set[str] = set()
     malformed = False
     for language, lines, closed in _markdown.split_markdown_fences_with_closure(text)[0]:
-        if language not in _policy.SHELL_FENCE_LANGUAGES:
+        if language not in SHELL_FENCE_LANGUAGES:
             continue
         malformed = malformed or not closed
         lexical_lines, heredoc_malformed = shell_lines_without_literal_heredoc_bodies(lines)

@@ -8,6 +8,7 @@ import re
 from ..core import markdown as _markdown
 from ..core import policy as _policy
 from ..core import storage as _storage
+from ..core import term_groups as _term_groups
 
 DELTA_BULLET_RE = re.compile(r"( {0,3})(?:[-*+]|\d{1,9}[.)]) +(?=\S)")
 THEMATIC_BREAK_RE = re.compile(r" {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*")
@@ -95,7 +96,7 @@ def analyze_contract(source: Path, text: str, planning_dir: Path) -> dict | None
             gaps.insert(0, "Add a `Behavior:` line.")
         if gaps:
             errors.append(f"{req_id} needs Behavior, Expected, and runnable verification: {' '.join(gaps[:2])}")
-        if _policy.UNFINISHED_FIELD_RE.search(contract):
+        if _term_groups.UNFINISHED_FIELD_RE.search(contract):
             errors.append(f"{req_id} still has unfinished contract fields.")
     if not ids:
         errors.append("Contract needs visible ### REQ-* mappings.")

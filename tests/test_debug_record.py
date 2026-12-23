@@ -495,7 +495,7 @@ def test_a_rehashed_entry_with_unusable_fields_is_damaged(debug, index, field, v
 
 
 def test_debug_record_is_cataloged_with_parsable_examples(debug):
-    row = next(row for row in debug.forge.policy.COMMAND_CATALOG if row["name"] == "debug-record")
+    row = next(row for row in debug.forge.command_catalog.COMMAND_CATALOG if row["name"] == "debug-record")
     parser = debug.forge.cli.build_parser()
     assert row["summary"] and row["examples"]
     for example in row["examples"]:

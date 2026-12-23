@@ -12,6 +12,17 @@ from ..core import session as _session
 from ..core import storage as _storage
 from . import ownership as _ownership
 
+SECTION_TOKEN_RE = re.compile(r"\bsection-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\b")
+
+# Whole words and their inflections: "auth" never matches "author", nor "data" "metadata".
+RISK_TERMS = (
+    r"(?:in)?secur\w*", r"privacy", r"o?auth(?:entic\w*|ori[sz]\w*|[nz]?\d*)", r"permissions?", r"migrat\w*",
+    r"data(?:base)?s?", r"payments?", r"tokens?", r"secrets?", r"passwords?", r"credentials?", r"(?:en|de)crypt\w*",
+)
+
+RISK_TERM_RE = re.compile(r"\b(?:" + "|".join(RISK_TERMS) + r")\b", re.I)
+
+
 def check_section_progress(planning_dir: Path) -> dict[str, Any]:
     return _session.cached_analysis("section_progress", planning_dir, lambda observe: _check_section_progress(planning_dir, observe))
 
@@ -76,12 +87,12 @@ def _section_dependency_analysis(index_text: str, sections: list[str]) -> tuple[
     errors: list[str] = []
 
     def add_dependencies(dependent: str, predecessors: str) -> None:
-        candidates = set(_policy.SECTION_TOKEN_RE.findall(dependent))
+        candidates = set(SECTION_TOKEN_RE.findall(dependent))
         if len(candidates) != 1 or not candidates <= known:
             errors.append(f"Dependency row must name exactly one known section: {dependent!r}")
             return
         section = candidates.pop()
-        references = list(_policy.SECTION_TOKEN_RE.finditer(predecessors))
+        references = list(SECTION_TOKEN_RE.finditer(predecessors))
         deps = [match[0] for match in references]
         starts = {match.start() for match in references}
         if any(match.start() not in starts for match in re.finditer(r"\bsection-", predecessors)):
@@ -133,7 +144,7 @@ def _section_dependency_analysis(index_text: str, sections: list[str]) -> tuple[
                 continue
             if all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells):
                 continue
-            if dependency_column is not None and (dependency_table or _policy.SECTION_TOKEN_RE.search(cells[0])):
+            if dependency_column is not None and (dependency_table or SECTION_TOKEN_RE.search(cells[0])):
                 if len(cells) <= dependency_column:
                     errors.append(f"Dependency row has no predecessor cell: {stripped!r}")
                 else:
@@ -145,7 +156,7 @@ def _section_dependency_analysis(index_text: str, sections: list[str]) -> tuple[
         if "depends on" not in lower:
             continue
         before, after = re.split(r"\bdepends on\b", stripped, maxsplit=1, flags=re.IGNORECASE)
-        if not _policy.SECTION_TOKEN_RE.search(before):
+        if not SECTION_TOKEN_RE.search(before):
             continue
         add_dependencies(before, after)
     return dependencies, errors
@@ -179,7 +190,7 @@ def dependency_graph(planning_dir: Path, progress: dict[str, Any] | None = None)
 
 
 def risk_terms(text: str) -> list[str]:
-    return sorted({match[0].lower() for match in _policy.RISK_TERM_RE.finditer(text)})
+    return sorted({match[0].lower() for match in RISK_TERM_RE.finditer(text)})
 
 
 def _without_compatibility(text: str) -> str:

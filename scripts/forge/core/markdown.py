@@ -10,6 +10,9 @@ import re
 import shlex
 
 from . import policy as _policy
+from . import word_budgets as _word_budgets
+
+CONFIG_RE = re.compile(r"^[a-z][a-z0-9_]*:\s*.+$")
 
 # Words that stand in for a value without giving one.
 PLACEHOLDERS = frozenset({"", "none", "n/a", "tbd", "todo", "pending"})
@@ -25,7 +28,7 @@ def word_count(text: str) -> int:
 
 
 def word_budgets(depth: str) -> dict[str, int]:
-    return _policy.WORD_BUDGETS.get(depth, _policy.WORD_BUDGETS["standard"])
+    return _word_budgets.WORD_BUDGETS.get(depth, _word_budgets.WORD_BUDGETS["standard"])
 
 
 def is_lean_depth(depth: str | None) -> bool:
@@ -181,7 +184,7 @@ def parse_project_config(text: str) -> tuple[dict[str, str], list[str]]:
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
-        if not _policy.CONFIG_RE.match(line):
+        if not CONFIG_RE.match(line):
             errors.append(f"Line {line_no}: invalid config entry {line!r}")
             continue
         key, value = line.split(":", 1)

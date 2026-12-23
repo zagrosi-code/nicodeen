@@ -5,13 +5,27 @@ from __future__ import annotations
 from typing import Any
 
 from ..core import models as _models
-from ..core import policy as _policy
 from ..core import storage as _storage
 from ..plan import sections as _sections
 from . import detached_contract as _detached_contract
 from . import detached_state as _detached_state
 from . import handoff_wire as _handoff_wire
 from . import secure_io as _secure_io
+
+PINNER_STATE_RECORD_FIELDS = {
+    "completed_at",
+    "commit",
+    "commit_status",
+    "notes",
+    "files_changed",
+    "test_files",
+    "review_artifacts",
+    "evidence_rows",
+    "verification",
+    "pinner_path",
+    "pinner_file_sha256",
+}
+
 
 def verify_section_pinner_bytes(
     root_fd: int,
@@ -25,7 +39,7 @@ def verify_section_pinner_bytes(
 ) -> tuple[dict[str, Any], str]:
     if not isinstance(state_record, dict):
         raise _models.DetachedImplementationError("invalid-detached-state", f"State record is not an object: {section}", section=section)
-    _handoff_wire.require_exact_fields(state_record, _policy.PINNER_STATE_RECORD_FIELDS, f"State record for {section}")
+    _handoff_wire.require_exact_fields(state_record, PINNER_STATE_RECORD_FIELDS, f"State record for {section}")
     pinner_path = state_record.get("pinner_path")
     if not isinstance(pinner_path, str):
         raise _models.DetachedImplementationError("invalid-detached-state", f"State pinner path is invalid: {section}", section=section)
@@ -50,12 +64,12 @@ def verify_section_pinner_bytes(
     _handoff_wire.require_exact_fields(pinner, _detached_contract.SECTION_PINNER_FIELDS, f"Section pinner for {section}")
     state_projection = {
         field: pinner.get(field)
-        for field in _policy.PINNER_STATE_RECORD_FIELDS
+        for field in PINNER_STATE_RECORD_FIELDS
         if field not in {"pinner_path", "pinner_file_sha256"}
     }
     expected_state_projection = {
         field: state_record.get(field)
-        for field in _policy.PINNER_STATE_RECORD_FIELDS
+        for field in PINNER_STATE_RECORD_FIELDS
         if field not in {"pinner_path", "pinner_file_sha256"}
     }
     if (

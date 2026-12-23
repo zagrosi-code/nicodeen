@@ -18,6 +18,11 @@ from ..review.providers import PROVIDERS
 from . import codex_config as _codex_config
 from . import hosts as _hosts
 
+SENSITIVE_KEY_RE = re.compile(r"(token|secret|key|password|credential|authorization|bearer)", re.I)
+
+WORKFLOW_AMBIGUITY_TERMS = ["choose", "either", "tradeoff", "unknown", "tbd"]
+
+
 def local_tool_status(names: list[str] | None = None) -> dict[str, dict[str, Any]]:
     return {
         name: {
@@ -70,7 +75,7 @@ def mcp_transport(settings: dict[str, Any]) -> str:
 
 
 def has_sensitive_key(mapping: dict[str, Any]) -> bool:
-    return any(_policy.SENSITIVE_KEY_RE.search(str(key)) for key in mapping)
+    return any(SENSITIVE_KEY_RE.search(str(key)) for key in mapping)
 
 
 def summarize_mcp_servers(servers: Any) -> list[dict[str, Any]]:
@@ -169,7 +174,7 @@ def capability_inventory(args: argparse.Namespace) -> int:
 
 def matched_workflow_terms(text: str) -> list[str]:
     haystack = text.lower()
-    return [term for term in _policy.WORKFLOW_AMBIGUITY_TERMS if re.search(rf"\b{re.escape(term)}\b", haystack)]
+    return [term for term in WORKFLOW_AMBIGUITY_TERMS if re.search(rf"\b{re.escape(term)}\b", haystack)]
 
 
 def recommended_option(label: str, recommended: bool, rationale: str) -> dict[str, Any]:

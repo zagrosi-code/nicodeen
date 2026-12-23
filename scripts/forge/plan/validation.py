@@ -11,6 +11,7 @@ from ..core import models as _models
 from ..core import policy as _policy
 from ..core import quality as _quality
 from ..core import storage as _storage
+from ..core import term_groups as _term_groups
 from ..core import wording as _wording
 from ..project import projects as _projects
 from . import artifacts as _artifacts
@@ -18,6 +19,9 @@ from . import decisions as _decisions
 from . import ownership as _ownership
 from . import planning_contract as _contract
 from . import sections as _sections
+
+VAGUE_SECTION_NAMES = {"misc", "cleanup", "utils", "frontend", "backend", "api", "stuff", "polish"}
+
 
 def lint_plan(args: argparse.Namespace) -> int:
     findings, extras = plan_analysis(_storage.resolve_path(args.planning_dir), args.depth)
@@ -53,10 +57,10 @@ def plan_analysis(planning_dir: Path, depth: str | None = None) -> tuple[list[_m
 
     plan_words = _quality.add_budget_finding(findings, plan_text, budgets["plan"], "Implementation plan", "plan-too-large", plan_path)
     mapped = bool(descriptor and descriptor["headings"].get("contract"))
-    terms = {key: value for key, value in _policy.LEAN_PLAN_TERMS.items() if not mapped or key not in {"goal", "design-contract", "testing", "acceptance"}}
+    terms = {key: value for key, value in _term_groups.LEAN_PLAN_TERMS.items() if not mapped or key not in {"goal", "design-contract", "testing", "acceptance"}}
     _quality.add_term_findings(findings, plan_text, terms, plan_path)
     if not compact:
-        _quality.add_term_findings(findings, plan_text, _policy.STANDARD_PLAN_TERMS, plan_path)
+        _quality.add_term_findings(findings, plan_text, _term_groups.STANDARD_PLAN_TERMS, plan_path)
     if not _policy.FILE_PATH_RE.search(plan_text):
         findings.append(_quality.finding("high", "no-file-paths", "Plan does not name concrete files or paths.", plan_path))
 
@@ -220,7 +224,7 @@ def section_analysis(planning_dir: Path, depth: str | None = None, *, allow_comp
         index_path,
     )
     dependencies = _sections.parse_section_dependencies(index_text, progress["sections"])
-    _quality.add_term_findings(findings, index_text, _policy.SECTION_INDEX_TERMS, index_path)
+    _quality.add_term_findings(findings, index_text, _term_groups.SECTION_INDEX_TERMS, index_path)
 
     spec_ids, _ = _contract.requirements(planning_dir)
     all_section_text = ""
@@ -256,7 +260,7 @@ def section_analysis(planning_dir: Path, depth: str | None = None, *, allow_comp
     for section in progress["sections"]:
         section_path = planning_dir / "sections" / f"{section}.md"
         slug = section.split("-", 2)[2] if len(section.split("-", 2)) == 3 else section
-        if slug in _policy.VAGUE_SECTION_NAMES:
+        if slug in VAGUE_SECTION_NAMES:
             findings.append(
                 _quality.finding(
                     "high",
@@ -313,7 +317,7 @@ def section_analysis(planning_dir: Path, depth: str | None = None, *, allow_comp
         # A verified contract supplies tests, implementation and acceptance, as in the canonical section.
         mapped = (section_path == canonical_path and canonical["headings"].get("contract")
                   or bool(shared) and _markdown.has_verification(text))
-        terms = {key: value for key, value in _policy.LEAN_SECTION_TERMS.items() if not mapped or key == "risks"}
+        terms = {key: value for key, value in _term_groups.LEAN_SECTION_TERMS.items() if not mapped or key == "risks"}
         for term_text, groups in _quality.shared_term_texts(terms, text, shared):
             _quality.add_term_findings(findings, term_text, groups, section_path)
         if not _policy.FILE_PATH_RE.search(text):
@@ -532,7 +536,7 @@ def lint_evidence(args: argparse.Namespace) -> int:
     findings: list[_models.Finding] = []
     if not texts.get("plan"):
         findings.append(_quality.finding("critical", "missing-plan", "Implementation plan is missing.", plan_path))
-    _quality.add_term_findings(findings, combined, _policy.EVIDENCE_TERMS, plan_path, "medium")
+    _quality.add_term_findings(findings, combined, _term_groups.EVIDENCE_TERMS, plan_path, "medium")
     paths = _ownership.extract_file_paths(combined)
     if len(paths) < args.min_files:
         findings.append(
@@ -592,7 +596,7 @@ def lint_review_integration(args: argparse.Namespace) -> int:
         integration_text = ""
     else:
         integration_text = _storage.read_text(integration)
-        _quality.add_term_findings(findings, integration_text, _policy.REVIEW_INTEGRATION_TERMS, integration)
+        _quality.add_term_findings(findings, integration_text, _term_groups.REVIEW_INTEGRATION_TERMS, integration)
     if plan and plan.exists() and review_files and not _markdown.contains_any(_storage.read_text(plan), ["review integration", "review-integrated", "accepted review"]):
         findings.append(_quality.finding("medium", "plan-missing-review-integration", "Plan does not mention review integration.", plan))
     return _quality.emit_quality(

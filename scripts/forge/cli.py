@@ -15,9 +15,12 @@ import sys
 
 from .core import agent_view as _agent_view
 from .core import command_args as _command_args
+from .core import command_catalog as _command_catalog
 from .core import models as _models
 from .core import output as _output
 from .core import policy as _policy
+from .core import quality_profiles as _quality_profiles
+from .plan import prompt_texts as _prompt_texts
 from .core import session as _session
 from .core import wording as _wording
 
@@ -63,7 +66,7 @@ def command_catalog(args: argparse.Namespace) -> int:
     phase = getattr(args, "phase", None)
     commands = []
     verbose = getattr(args, "verbose", False)
-    for item in _policy.COMMAND_CATALOG:
+    for item in _command_catalog.COMMAND_CATALOG:
         if phase and item["phase"] != phase and item["phase"] not in {"all", "quality", "utility"}:
             continue
         if verbose:
@@ -75,7 +78,7 @@ def command_catalog(args: argparse.Namespace) -> int:
 
 
 def add_quality_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--profile", choices=sorted(_policy.QUALITY_PROFILES), default="solo")
+    parser.add_argument("--profile", choices=sorted(_quality_profiles.QUALITY_PROFILES), default="solo")
     parser.add_argument("--strict", action="store_true")
     parser.add_argument("--export")
     parser.add_argument("--export-format", choices=["jsonl", "sarif"], default="jsonl")
@@ -92,7 +95,7 @@ def add_flight_args(parser: argparse.ArgumentParser) -> None:
 
 
 def command_help(name: str) -> str | None:
-    return _policy.COMMAND_SUMMARIES.get(name)
+    return _command_catalog.COMMAND_SUMMARIES.get(name)
 
 
 class ZagrosiArgumentParser(argparse.ArgumentParser):
@@ -297,7 +300,7 @@ def add_plan_commands(sub: argparse._SubParsersAction) -> None:
 
     p = sub.add_parser("agent-prompts")
     p.add_argument("--planning-dir", required=True)
-    p.add_argument("--type", choices=["all", *sorted(_policy.PROMPT_TYPES)], default="all")
+    p.add_argument("--type", choices=["all", *sorted(_prompt_texts.PROMPT_TYPES)], default="all")
     p.set_defaults(func=invoke_command, handler=('plan.prompts', 'agent_prompts'))
 
     p = sub.add_parser("context-budget")
@@ -355,7 +358,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--expected-implement-skill-sha256", help=f"Exact complete-file sha256 of skills/{_policy.SKILLS['implement']}/SKILL.md required in detached mode.")
     p.add_argument("--expected-implement-test-sha256", help="Exact complete-file sha256 of tests/test_zagrosi_skills.py required in detached mode.")
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES), default=_policy.DEFAULT_DEPTH)
-    p.add_argument("--profile", choices=sorted(_policy.QUALITY_PROFILES), help="Use the saved mutable profile when omitted; new and detached workflows default to solo.")
+    p.add_argument("--profile", choices=sorted(_quality_profiles.QUALITY_PROFILES), help="Use the saved mutable profile when omitted; new and detached workflows default to solo.")
     add_flight_args(p)
     p.set_defaults(func=invoke_command, handler=('implement.workflows', 'deep_implement_setup'))
 
@@ -396,7 +399,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--commit-status")
     p.add_argument("--target-dir")
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES), default=_policy.DEFAULT_DEPTH)
-    p.add_argument("--profile", choices=sorted(_policy.QUALITY_PROFILES), help="Use the saved mutable profile when omitted; new and detached workflows default to solo.")
+    p.add_argument("--profile", choices=sorted(_quality_profiles.QUALITY_PROFILES), help="Use the saved mutable profile when omitted; new and detached workflows default to solo.")
     p.add_argument("--write-report", action="store_true")
     p.add_argument("--implementation-root", help="External detached implementation root created by implement-setup.")
     add_flight_args(p)
@@ -470,7 +473,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("next-section", help=command_help("next-section"))
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--target-dir")
-    p.add_argument("--profile", choices=sorted(_policy.QUALITY_PROFILES))
+    p.add_argument("--profile", choices=sorted(_quality_profiles.QUALITY_PROFILES))
     p.add_argument("--max-words", type=int, default=2000, help="Complete section context budget; oversized packets include an adjusted retry.")
     p.add_argument("--implementation-root", help="External detached implementation root created by implement-setup.")
     p.set_defaults(func=invoke_command, handler=('implement.scheduling', 'next_section'))
@@ -759,7 +762,7 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p.set_defaults(func=invoke_command, handler=('implement.status', 'status'))
 
     p = sub.add_parser("commands", aliases=["help-commands"], help=command_help("commands"))
-    p.add_argument("--phase", choices=sorted({item["phase"] for item in _policy.COMMAND_CATALOG}))
+    p.add_argument("--phase", choices=sorted({item["phase"] for item in _command_catalog.COMMAND_CATALOG}))
     p.add_argument("--verbose", action="store_true", help="Include aliases and examples.")
     p.set_defaults(func=invoke_command, handler=("cli", "command_catalog"))
 
@@ -768,7 +771,7 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--spec-file")
     p.add_argument("--planning-dir")
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES))
-    p.add_argument("--profile", choices=sorted(_policy.QUALITY_PROFILES), default="solo")
+    p.add_argument("--profile", choices=sorted(_quality_profiles.QUALITY_PROFILES), default="solo")
     p.set_defaults(func=invoke_command, handler=('install.capabilities', 'workflow_options'))
 
     p = sub.add_parser("capability-inventory", help=command_help("capability-inventory"))
@@ -896,7 +899,7 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("report")
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES), default=_policy.DEFAULT_DEPTH)
-    p.add_argument("--profile", choices=sorted(_policy.QUALITY_PROFILES), default="solo")
+    p.add_argument("--profile", choices=sorted(_quality_profiles.QUALITY_PROFILES), default="solo")
     p.add_argument("--output")
     p.set_defaults(func=invoke_command, handler=('plan.evaluations', 'html_report'))
 
@@ -905,7 +908,7 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--name", required=True)
     p.add_argument("--target-repo")
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES), default=_policy.DEFAULT_DEPTH)
-    p.add_argument("--profile", choices=sorted(_policy.QUALITY_PROFILES), default="solo")
+    p.add_argument("--profile", choices=sorted(_quality_profiles.QUALITY_PROFILES), default="solo")
     p.add_argument("--time-to-plan-minutes", type=float)
     p.add_argument("--implementation-success", choices=["unknown", "yes", "no", "partial"], default="unknown")
     p.add_argument("--rework-notes")
@@ -916,7 +919,7 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("eval-suite", help=command_help("eval-suite"))
     p.add_argument("--examples-dir", default="examples")
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES), default=_policy.DEFAULT_DEPTH)
-    p.add_argument("--profile", choices=sorted(_policy.QUALITY_PROFILES), default="solo")
+    p.add_argument("--profile", choices=sorted(_quality_profiles.QUALITY_PROFILES), default="solo")
     p.add_argument("--output")
     p.add_argument("--check-snapshots", action="store_true")
     p.add_argument("--update-snapshots", action="store_true")

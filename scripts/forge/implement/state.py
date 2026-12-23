@@ -12,6 +12,7 @@ from ..core import markdown as _markdown
 from ..core import models as _models
 from ..core import policy as _policy
 from ..core import quality as _quality
+from ..core import quality_profiles as _quality_profiles
 from ..core import storage as _storage
 from ..core import wording as _wording
 from ..plan import sections as _sections
@@ -63,7 +64,7 @@ def load_implementation_config(planning_dir: Path) -> dict[str, Any]:
             target = config.get("target_dir")
             if target is not None and (not isinstance(target, str) or not target.strip()):
                 raise MutableStateError(f"target_dir must be a nonempty path string: {path}")
-            if "profile" in config and (not isinstance(config["profile"], str) or config["profile"] not in _policy.QUALITY_PROFILES):
+            if "profile" in config and (not isinstance(config["profile"], str) or config["profile"] not in _quality_profiles.QUALITY_PROFILES):
                 raise MutableStateError(f"Unknown implementation profile: {path}")
             return config
     return {}

@@ -15,12 +15,24 @@ import tomllib
 from ..changes import git_listing as _git_listing
 from ..core import markdown as _markdown
 from ..core import output as _output
-from ..core import policy as _policy
 from ..core import storage as _storage
+
+EVIDENCE_IGNORE_PARTS = {
+    ".git",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".venv",
+    "__pycache__",
+    "build",
+    "dist",
+    "node_modules",
+}
+
 
 def evidence_path_ignored(relative_path: Path) -> bool:
     parts = set(relative_path.parts)
-    if parts.intersection(_policy.EVIDENCE_IGNORE_PARTS):
+    if parts.intersection(EVIDENCE_IGNORE_PARTS):
         return True
     if ".codex" in parts and "cache" in parts:
         return True
