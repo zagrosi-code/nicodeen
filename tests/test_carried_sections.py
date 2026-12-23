@@ -517,7 +517,7 @@ def test_a_carried_section_with_a_required_pair_is_proven_here(tmp_path, kind):
     whole = entry["commands"]
     for command in ("verify_baseline", "verify_before", "verify_candidate", "verify_section"):
         entry = call(runtime, here, "next-section")
-        assert next(name for name in runtime.output._NEXT_COMMANDS if name in entry["commands"]) == command
+        assert next(name for name in runtime.agent_view._NEXT_COMMANDS if name in entry["commands"]) == command
         assert entry["commands"][command] == whole[command]
         follow(runtime, whole[command])
     pair = json.loads((here / RECORDS / f"verification/{SECTION}-compatibility.json").read_text())

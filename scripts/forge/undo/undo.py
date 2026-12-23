@@ -20,6 +20,7 @@ from itertools import pairwise
 from typing import Any
 
 from ..core import output as _output
+from ..core import wording as _wording
 from .undo_pick import current_session
 from .undo_plan import by_reason, reasons, some_names
 from .undo_restore import SHOWN, public_state, restore, show, undo_command
@@ -117,12 +118,12 @@ def _title(state: dict[str, Any]) -> str:
             "command": f"before running “{label}”" if label else "before a command",
             "passed": f"passed {label}",
             "saved": f"saved as “{label}”" if label else "saved by hand"}.get(state["kind"], label)
-    return " · ".join((str(state["id"]), _output.when(datetime.fromisoformat(state["at"])), said)) + (
+    return " · ".join((str(state["id"]), _wording.when(datetime.fromisoformat(state["at"])), said)) + (
         " (taken back)" if state.get("undone") else "")
 
 
 def _saved_text(payload: dict[str, Any]) -> list[str]:
-    return _output.printable_lines([_title(payload["state"]), *(f"  left out: {line}" for line in reasons(payload["left_out"]))])
+    return _wording.printable_lines([_title(payload["state"]), *(f"  left out: {line}" for line in reasons(payload["left_out"]))])
 
 
 def _list_text(payload: dict[str, Any]) -> list[str]:
@@ -131,7 +132,7 @@ def _list_text(payload: dict[str, Any]) -> list[str]:
         lines.append(_title(state))
         if (then := state.get("then_changed")) and then["files"]:
             lines.append(f"    then changed: {some_names(then['first'], then['files'])}")
-    return _output.printable_lines([*lines, f"Kept in {payload['store']}"])
+    return _wording.printable_lines([*lines, f"Kept in {payload['store']}"])
 
 
 def _change_text(payload: dict[str, Any]) -> list[str]:
@@ -140,7 +141,7 @@ def _change_text(payload: dict[str, Any]) -> list[str]:
              for state in payload.get("states", [payload["state"]])]
     for key, words in (("changed", "changed back"), ("back", "returned"), ("removed", "removed, new since then")):
         if names := payload[key]:
-            lines.append(f"  {_output.plural(len(names), 'file')} {words}: {some_names(names[:SHOWN], len(names))}")
+            lines.append(f"  {_wording.plural(len(names), 'file')} {words}: {some_names(names[:SHOWN], len(names))}")
     if not any(payload[key] for key in ("changed", "back", "removed")):
         lines.append("  No file changes.")
     lines.extend(f"  left alone: {line}" for line in reasons(payload["kept"]))
@@ -148,4 +149,4 @@ def _change_text(payload: dict[str, Any]) -> list[str]:
     lines.append(f"To take this back: {payload['take_back']}" if done else
                  f"Nothing changed yet. To go back: {payload['next_command']}")
     lines.extend(line.expandtabs() for line in payload.get("diff", "").splitlines())
-    return _output.printable_lines(lines)
+    return _wording.printable_lines(lines)

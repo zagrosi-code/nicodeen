@@ -17,6 +17,7 @@ from ..core import child_process as _child_process
 from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import redaction as _redaction
+from ..core import wording as _wording
 from ..hooks import finish_check as _finish_check
 
 REMOTE = re.compile(r"^(?:https?://(?:[^@/]+@)?|ssh://(?:[^@/]+@)?|[^@/]+@)(?P<host>[\w.-]+)(?::\d+)?[:/](?P<owner>[\w.-]+)/(?P<name>[\w.-]+?)(?:\.git)?/?$")
@@ -245,10 +246,10 @@ def status(root: Path, name: str | None, number: int | None, logs: bool) -> dict
                for review in pull["reviews"]["nodes"] if review["body"].strip() or review["state"] in ("APPROVED", "CHANGES_REQUESTED")]
     here = _provenance.commit_id(root, "HEAD")
     unlogged = sum("log" not in check for check in failed) if logs else 0
-    left_out = [f"{_output.plural(count, what)}, older than the {read} read" if older else f"{_output.plural(count, what)} beyond the {read} that GitHub listed"
+    left_out = [f"{_wording.plural(count, what)}, older than the {read} read" if older else f"{_wording.plural(count, what)} beyond the {read} that GitHub listed"
                 for count, what, read, older in ((checks.unlisted, "check", 100, False), (_beyond(pull["reviewThreads"]), "review thread", 100, True),
                                                  (_beyond(pull["reviews"]), "review", 30, True), (_beyond(pull["comments"]), "comment", 30, True)) if count]
-    left_out += [f"the logs of {_output.plural(unlogged, 'failing check')}, which only the links show"] if unlogged else []
+    left_out += [f"the logs of {_wording.plural(unlogged, 'failing check')}, which only the links show"] if unlogged else []
     found = {"success": True, "number": number, "url": pull["url"], "title": pull["title"], "state": pull["state"].lower(), "draft": pull["isDraft"],
              "base": pull["baseRefName"], "branch": pull["headRefName"], "head": head, "checked_out": here, "here": here == head,
              "conflicts": {"CONFLICTING": True, "MERGEABLE": False}.get(pull["mergeable"]), "decision": (pull["reviewDecision"] or "none").lower(),
@@ -263,9 +264,9 @@ def _blocked(pull: dict[str, Any]) -> list[str]:
         return []
     counts = [(len(pull["checks"]["failed"]), "failing check"), (len(pull["threads"]), "open review thread")]
     return [*(["conflicts with the base"] if pull["conflicts"] else []), *(["a failing check that GitHub did not list"] if pull["checks"]["fails_unlisted"] else []),
-            *(_output.plural(count, what) for count, what in counts if count),
+            *(_wording.plural(count, what) for count, what in counts if count),
             *(["changes requested"] if pull["decision"] == "changes_requested" else []),
-            *([f"{_output.plural(len(pull['checks']['pending']), 'check')} still running"] if pull["checks"]["pending"] else []),
+            *([f"{_wording.plural(len(pull['checks']['pending']), 'check')} still running"] if pull["checks"]["pending"] else []),
             *(["review required"] if pull["decision"] == "review_required" else []), *(["still a draft"] if pull["draft"] else [])]
 
 
@@ -283,12 +284,12 @@ def _row(pull: dict[str, Any], sharing: dict[str, list[int]]) -> dict[str, Any]:
     # Rust keeps its tests in the file they test, where a path does not show them.
     tested = any(_markdown.is_test_path(path) or path.endswith(".rs") for path in paths)
     open_threads = sum(not thread["isResolved"] for thread in pull["reviewThreads"]["nodes"])
-    unread = [f"{_output.plural(count, what)} not read" for count, what in (
+    unread = [f"{_wording.plural(count, what)} not read" for count, what in (
         (max(0, pull["changedFiles"] - len(files)), "file"), (_beyond(pull["reviewThreads"]), "older thread")) if count]
     author = [*(["draft"] if pull["isDraft"] else []), *(["conflicts"] if pull["mergeable"] == "CONFLICTING" else []),
               *(["failing checks"] if checks.named("failed") or checks.fails_unlisted else []),
               *(["changes requested"] if pull["reviewDecision"] == "CHANGES_REQUESTED" else []),
-              *([_output.plural(open_threads, "open thread")] if open_threads else [])]
+              *([_wording.plural(open_threads, "open thread")] if open_threads else [])]
     missing = [*(["no description"] if len(pull["bodyText"].strip()) < 40 else []), *(["code without tests"] if code and not tested else [])]
     others = Counter(other for path in paths for other in sharing[path] if other != pull["number"])
     pile = ("waiting for the author" if author else "ask the author first" if "no description" in missing and code
@@ -323,7 +324,7 @@ def _queue_text(report: dict[str, Any]) -> list[str]:
         if rows := [row for row in report["pulls"] if row["pile"] == pile]:
             lines += ["", f"{pile.capitalize()} ({len(rows)})"]
         for row in rows:
-            lines.append(f"  #{row['number']} {_markdown.brief(row['title'], 80)} ({row['author']}, {row['opened']}, {_output.plural(row['lines'], 'line')})"
+            lines.append(f"  #{row['number']} {_markdown.brief(row['title'], 80)} ({row['author']}, {row['opened']}, {_wording.plural(row['lines'], 'line')})"
                          + (f": {', '.join(row['why'])}" if row["why"] else ""))
             also = [f"look at {_markdown.some(row['look_at'])}"] if row["look_at"] else []
             also += [f"changes files that {_markdown.some([f'#{number}' for number in row['same_files_as']])} change{'s' * (len(row['same_files_as']) == 1)} too"] if row["same_files_as"] else []

@@ -26,6 +26,7 @@ from ..core import output as _output
 from ..core import policy as _policy
 from ..core import redaction as _redaction
 from ..core import storage as _storage
+from ..core import wording as _wording
 from . import line_mutants as _line_mutants
 from . import mutants as _mutants
 from . import mutation as _mutation
@@ -105,7 +106,7 @@ def _asked(target: Path, places: list[str]) -> dict[str, set[int]]:
         first = int(found["first"] or 1)
         last = int(found["last"] or found["first"] or count)
         if found["first"] and not 1 <= first <= min(last, count):
-            raise ValueError(f"{place} names no line: {found['name']} has {_output.plural(count, 'line')}, counted from 1.")
+            raise ValueError(f"{place} names no line: {found['name']} has {_wording.plural(count, 'line')}, counted from 1.")
         lines.setdefault(path.relative_to(target).as_posix(), set()).update(range(first, min(last, count) + 1))
     return lines
 
@@ -317,7 +318,7 @@ def _text(report: dict[str, Any]) -> list[str]:
         return [report["error"], *report.get("copy_notes", []), *(["", *tail.strip().splitlines()[-20:]] if tail.strip() else [])]
     if "tried" not in report:
         return [report["note"]]
-    lines = [f"{_output.plural(report['tried'], 'small mistake')} in {_output.plural(report['files'], 'file')}, one at a time: "
+    lines = [f"{_wording.plural(report['tried'], 'small mistake')} in {_wording.plural(report['files'], 'file')}, one at a time: "
              f"the tests noticed {report['noticed']} ({report['seconds']:.0f} s)." if report["tried"] else "No mistake was tried."]
     if report["stopped_at_limit"]:
         lines.append(f"{report['stopped_at_limit']} of these only made the tests run far longer than usual, until they were stopped. On a busy computer that can happen without a mistake.")
@@ -333,7 +334,7 @@ def _text(report: dict[str, Any]) -> list[str]:
     missed = sorted(report["unnoticed"], key=lambda item: item["when"].startswith("“"))
     missed = sorted(missed[:SHOWN], key=lambda item: (item["path"], item["line"])) + missed[SHOWN:]
     group("No test notices when", [f"{item['path']}:{item['line']}  {item['when']}: {item['code']}" for item in missed])
-    group("Not tried to the end", [*([f"{_output.plural(report['lines_left'], 'line')}: the time was up. Give it more with --budget."] if report["lines_left"] else []),
+    group("Not tried to the end", [*([f"{_wording.plural(report['lines_left'], 'line')}: the time was up. Give it more with --budget."] if report["lines_left"] else []),
                                    *(f"{row['path']}: {row['why']}" for row in report["cannot_change"])])
     return lines
 

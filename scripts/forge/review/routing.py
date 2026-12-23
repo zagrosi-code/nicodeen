@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from ..core import output, storage
+from ..core import output, storage, wording
 
 ROLES = ("lookup", "research", "section-review", "whole-review", "test-author", "debug", "user-test", "writer")
 TIERS = ("fast", "economy", "mid", "capable")
@@ -249,7 +249,7 @@ def _text(route: dict) -> list[str]:
         lines.append(route["error"])
     if "output" in route:
         lines.append(route["output"])
-    return output.printable_lines(lines)
+    return wording.printable_lines(lines)
 
 
 def _reserve_retry(first: Path, identity: str) -> None:

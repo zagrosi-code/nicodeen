@@ -5,9 +5,9 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
+from ..core import wording as _wording
 
 
 def _gated_plan(planning: Path) -> Path | None:
@@ -106,4 +106,4 @@ def stop_check(planning: Path) -> tuple[str | None, str | None]:
     postflight = actions.implementation_commands(planning, target_dir=target)["commands"]["postflight"]
     restore = "Restore each file it cannot read, record" if unread else "Record"
     return (f"{_policy.PRODUCT} run {planning} is not finished ({'; '.join(found)}). {restore} each finished section, "
-            f"refresh stale receipts, then run postflight: {_output.shell_command(postflight)}"), note
+            f"refresh stale receipts, then run postflight: {_wording.shell_command(postflight)}"), note

@@ -33,6 +33,7 @@ from ..changes import provenance as _provenance
 from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..plan import evidence as _evidence
 
 SHOWN = 80
@@ -461,7 +462,7 @@ def _targets(lines: dict[int, str]) -> Iterator[tuple[int, str]]:
 def check_page(project: Project, page: str, text: str) -> Report:
     report = Report(page)
     if long := sum(len(line) > MAX_LINE for line in _integrity._lines(text)):
-        project.gaps.append(f"{page}: {_output.plural(long, 'line')} of more than {MAX_LINE:,} characters.")
+        project.gaps.append(f"{page}: {_wording.plural(long, 'line')} of more than {MAX_LINE:,} characters.")
     folder = posixpath.dirname(page) if page in project.files else ""
     bases, shell = [folder, ""], [folder, ""]
     lines, previous = {}, ""
@@ -567,8 +568,8 @@ def _text(report: dict[str, Any]) -> list[str]:
         return [report["error"]]
     if not report["pages"]:
         return ["No README, guide or instruction file was found here, so nothing was read. Name the pages to check."]
-    checked = ", ".join(_output.plural(count, what.removesuffix("s")) for what, count in report["checked"].items()) or "nothing"
-    lines = [f"{_output.plural(len(report['pages']), 'page')}, looked up {checked}."]
+    checked = ", ".join(_wording.plural(count, what.removesuffix("s")) for what, count in report["checked"].items()) or "nothing"
+    lines = [f"{_wording.plural(len(report['pages']), 'page')}, looked up {checked}."]
     page = None
     for item in (item for item in report["findings"] if item["kind"] != "no-such-name"):
         if item["page"] != page:
@@ -587,7 +588,7 @@ def _text(report: dict[str, Any]) -> list[str]:
     if report["more"]:
         lines.append(f"{report['more']} more not shown: " + ", ".join(f"{count - shown[kind]} {kind}" for kind, count in report["counts"].items() if count > shown[kind]) + ".")
     for item in report["instructions"]:
-        lines += ["", f"{item['page']}: {_output.plural(item['lines'], 'line')}" + (f", over the {READ_LINES} that agents follow well" if item["long"] else ""),
+        lines += ["", f"{item['page']}: {_wording.plural(item['lines'], 'line')}" + (f", over the {READ_LINES} that agents follow well" if item["long"] else ""),
                   *(f"  {rule['line']}: a hook can hold this ({rule['option']}): {rule['text']}" for rule in item["could_be_hooks"])]
     if report["too_much_for_codex"]:
         lines.append(f"Codex reads {READ_BYTES // 1024} KiB of AGENTS.md files and leaves out the rest: here they come to {report['for_codex'] / 1024:.0f} KiB.")

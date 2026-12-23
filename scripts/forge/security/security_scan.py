@@ -19,6 +19,7 @@ from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import redaction as _redaction
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..guard.wipe_addresses import bare_host, final_host, is_local
 from ..guard.wipe_calls import UNKNOWN
 from ..guard.wipe_settings import HOSTS, SETTING
@@ -299,8 +300,8 @@ def _text(report: dict[str, Any]) -> list[str]:
         return [report["error"]]
     rows, tables = report["doors"], [table for table in report["tables"] if table["problems"]]
     unasked, asked = [row for row in rows if not row["check"]], [row for row in rows if row["check"]]
-    lines = [f"{_output.plural(len(rows), 'door')}, {len(unasked)} with no check in sight. {_output.plural(len(report['tables']), 'table')}, {len(tables)} open. "
-             f"{_output.plural(len(report['findings']) + report['more'], 'other lead')}."]
+    lines = [f"{_wording.plural(len(rows), 'door')}, {len(unasked)} with no check in sight. {_wording.plural(len(report['tables']), 'table')}, {len(tables)} open. "
+             f"{_wording.plural(len(report['findings']) + report['more'], 'other lead')}."]
 
     def group(title: str, items: list[str], more: int = 0) -> None:
         more += max(0, len(items) - SHOWN)

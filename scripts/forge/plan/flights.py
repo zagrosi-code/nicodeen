@@ -13,6 +13,7 @@ from ..core import models as _models
 from ..core import output as _output
 from ..core import policy as _policy
 from ..core import quality as _quality
+from ..core import readable_run as _readable_run
 from ..core import session as _session
 from ..core import storage as _storage
 from ..implement import state as _state
@@ -416,7 +417,7 @@ def _implement_postflight_report(
     if final and recording_status["unproven_sections"]:
         progress_path = _storage.progress_path(planning_dir / "implementation")
         gates.append(_gates.direct_gate("unproven-sections", False, {
-            "findings": [_quality.finding("high", f"section-{entry['outcome']}", _output.unproven_summary(section, entry),
+            "findings": [_quality.finding("high", f"section-{entry['outcome']}", _readable_run.unproven_summary(section, entry),
                                           progress_path, f"Ask the user to rule: {_state.RULING}.").to_dict()
                          for section, entry in recording_status["unproven_sections"].items()],
             "message": "Blocked and disputed sections are unproven: report them first and claim only recorded sections done.",

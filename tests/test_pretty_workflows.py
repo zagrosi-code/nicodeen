@@ -100,7 +100,7 @@ def test_resume_retains_changed_inputs_and_pending_verification(forge):
                                 "--section", SECTION, "--flight", "strict"]},
         "packet": {"content": "FULL-CONTEXT-DO-NOT-ECHO" * 500},
     }
-    pretty = forge.output.format_pretty(payload)
+    pretty = forge.readable.format_pretty(payload)
     for detail in (payload["next_action"], "implementation-drift", "code:src/labels.py",
                    "Preserve the public error message.", "implement-record-section", "--flight", "strict"):
         assert detail in pretty
@@ -117,7 +117,7 @@ def test_context_retry_keeps_error_and_complete_command(forge):
         "commands": {"retry_context": ["python", "/plugin with spaces/forge.py", "next-section",
                                        "--planning-dir", "/work/plan with spaces", "--max-words", "3150"]},
     }
-    pretty = forge.output.format_pretty(payload)
+    pretty = forge.readable.format_pretty(payload)
     assert payload["packet"]["error"] in pretty
     assert payload["next_action"] in pretty
     for value in ("next-section", "/plugin with spaces/forge.py", "/work/plan with spaces", "--max-words", "3150"):
@@ -131,7 +131,7 @@ def test_saved_record_and_failed_next_entry_stay_distinct(forge):
                   "error": "Cannot read linked contract.",
                   "commands": {"retry_context": ["python", "forge.py", "next-section", "--planning-dir", "/work/plan"]}},
     }
-    pretty = forge.output.format_pretty(payload)
+    pretty = forge.readable.format_pretty(payload)
     assert "Recorded: yes" in pretty
     assert "Next entry: BLOCKED" in pretty
     assert payload["entry"]["next_action"] in pretty
@@ -161,7 +161,7 @@ def test_provider_status_displays_readiness_without_auth_calls(forge, monkeypatc
 
 
 def test_api_review_requires_a_model_in_the_readable_report(forge):
-    pretty = forge.output.format_pretty({
+    pretty = forge.readable.format_pretty({
         "schema": "forge-provider-review-v1", "provider": "grok", "transport": "api",
         "success": False, "requested_model": None, "observed_models": [],
     })
@@ -179,7 +179,7 @@ def test_provider_review_preserves_model_identity_and_result_location(forge, ide
         "output": "/work/reviews/claude review.json", "review": "REVIEW-BODY-DO-NOT-ECHO" * 500,
         "error": "Reported model differs." if observed else None,
     }
-    pretty = forge.output.format_pretty(payload)
+    pretty = forge.readable.format_pretty(payload)
     for value in ("claude", "requested-exact-model", identity, payload["output"], *observed):
         assert value in pretty
     if payload["error"]:
@@ -194,7 +194,7 @@ def test_bounded_readable_diagnostics_retain_full_report(forge, tmp_path):
     report.write_text(json.dumps({"findings": findings}))
     payload = {"success": False, "next_section": None, "next_action": "repair the listed contracts",
                "diagnostics": findings, "full_report": str(report)}
-    pretty = forge.output.format_pretty(payload)
+    pretty = forge.readable.format_pretty(payload)
     assert "failure-00" in pretty
     assert "more finding(s)" in pretty
     assert "failure-19" not in pretty
@@ -234,7 +234,7 @@ def test_provider_recovery_keeps_reason_and_safe_cleanup_diagnostic(forge):
     payload = {"schema": "forge-provider-review-v1", "success": False, "provider": "codex",
                "failure_kind": "timeout", "recovery": "Use a smaller packet or a longer deadline.",
                "termination_error": "process group termination unconfirmed"}
-    pretty = forge.output.format_pretty(payload)
+    pretty = forge.readable.format_pretty(payload)
     assert "Failure: timeout" in pretty
     assert payload["recovery"] in pretty
     assert payload["termination_error"] in pretty
@@ -244,7 +244,7 @@ def test_provider_preflight_keeps_uncertainty_visible(forge):
     payload = {"success": True, "providers": [{"provider": "claude", "available": True,
                "authentication": "unchecked", "cli": {"status": "unknown", "version": "2.1.285",
                "reason": "Help does not validate arguments."}}]}
-    pretty = forge.output.format_pretty(payload)
+    pretty = forge.readable.format_pretty(payload)
     assert "CLI: unknown (2.1.285)" in pretty
     assert "Help does not validate arguments." in pretty
     assert "authentication: unchecked" in pretty
@@ -296,7 +296,7 @@ def test_agent_view_sends_each_packet_once(forge, tmp_path, capsys, monkeypatch)
     monkeypatch.setenv("CODEX_THREAD_ID", "agent-thread")
     assert agent_run(forge, capsys, *setup_args())[1]["packet"]["content"]
     code, activated = agent_run(forge, capsys, *setup_args("--section", SECTION))
-    assert code == 0 and activated["next_command"] and activated["packet"] == forge.output.PACKET_SENT
+    assert code == 0 and activated["next_command"] and activated["packet"] == forge.agent_view.PACKET_SENT
     # A fresh session may start with next-section before any progress exists.
     code, fresh = agent_run(forge, capsys, "next-section", "--planning-dir", "planning")
     assert code == 0 and fresh["next_command"] and fresh["packet"]["content"]
@@ -318,7 +318,7 @@ def test_agent_view_dedupes_files_and_omits_passed_gates(forge, tmp_path, monkey
     plan = str(tmp_path / "plan" / "codex-plan.md")
     passed = {"name": "lint-plan", "success": True, "score": 100}
     failed = {"name": "traceability", "success": False, "payload": {"findings": [{"code": "orphan-sections"}]}}
-    view = forge.output.agent_view({
+    view = forge.agent_view.agent_view({
         "success": True, "files_found": {"research": plan, "spec": str(tmp_path / "spec.md"), "plan": plan},
         "preflight": {"success": True, "phase": "plan", "gates": [passed], "blocking_gates": []},
         "admission": {"success": False, "stage": "admission", "gates": [passed, failed], "blocking_gates": ["traceability"]},
@@ -335,4 +335,4 @@ def test_agent_view_dedupes_files_and_omits_passed_gates(forge, tmp_path, monkey
     # With several ready sections, the earlier entry may have sent another section's packet.
     packet = {"success": True, "section": SECTION, "content": "brief"}
     parallel = {"success": True, "ready_sections": [SECTION, "section-02-other"], "packet": packet}
-    assert forge.output.agent_view(parallel, repeat_packet=True)["packet"] == {"content": "brief"}
+    assert forge.agent_view.agent_view(parallel, repeat_packet=True)["packet"] == {"content": "brief"}

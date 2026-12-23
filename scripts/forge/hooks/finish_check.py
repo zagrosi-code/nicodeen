@@ -24,9 +24,9 @@ from typing import Any
 from ..changes import integrity as _integrity
 from ..checks import run_counts as _run_counts
 from ..core import child_process as _child_process
-from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..undo import undo_save as _undo_save
 from ..undo import undo_scan as _undo_scan
 from ..undo import undo_store as _undo_store
@@ -421,7 +421,7 @@ def _fewer(store: _undo_store.Store, before: dict[str, Any] | None, start: str, 
     if not fewer or (others := _changed(store, before["tree"], start)) is None or any(
             _integrity._file_class(name) in ("test", "config") for name in others):
         return []
-    return [f"- `{command}` ran {_output.plural(count, 'test')}; when it last passed it ran {last}. Name the tests that are gone or "
+    return [f"- `{command}` ran {_wording.plural(count, 'test')}; when it last passed it ran {last}. Name the tests that are gone or "
             "skipped, and why." for command, count, last in fewer]
 
 
@@ -464,7 +464,7 @@ def _run(folder: Path, commands: tuple[str, ...]) -> tuple[dict[str, Any] | None
                         "then": "A program it needs is missing, which no change to the code mends. Install it if that is part of your work, as "
                                 "in a new worktree; if not, say in your answer what is missing. Then stop again."}, tests
             said = f"`{command}` fails (exit {ran['returncode']})"
-            failed = f": {counts['failed']} of {_output.plural(_run_counts.executed(counts), 'test')} failed" if counts and counts["failed"] else ""
+            failed = f": {counts['failed']} of {_wording.plural(_run_counts.executed(counts), 'test')} failed" if counts and counts["failed"] else ""
             return {"failing": True, "says": f"{said}{failed}, so this isn't finished.\n\n{_said(ran)}", "note": f"{said}{failed}.",
                     "then": "Fix the cause in the code, not in the test, unless the test still expects what the user asked to change. If it "
                             "can't be fixed here, isn't yours or should fail for now, say in your answer what fails and why, then stop again."

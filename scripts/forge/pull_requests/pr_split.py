@@ -24,6 +24,7 @@ from ..core import child_process as _child_process
 from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import redaction as _redaction
+from ..core import wording as _wording
 from ..testing import mutation as _mutation
 from ..testing import mutation_stryker as _mutation_stryker
 from ..testing import sealed as _sealed
@@ -268,7 +269,7 @@ def check(root: Path, whole: str, steps: list[str], base: str | None, argv: list
         if ends != wanted:
             differs = _numbers(checkout, setup, ends, wanted)
             report["differs"] = [{"path": item["path"], "missing": item["added"], "extra": item["removed"]} for item in differs[:SHOWN]]
-            findings.append({"kind": "not-the-same", "text": f"The steps don't end in what {whole} holds: {_output.plural(len(differs), 'file')} differ"
+            findings.append({"kind": "not-the-same", "text": f"The steps don't end in what {whole} holds: {_wording.plural(len(differs), 'file')} differ"
                                                               f"{'s' if len(differs) == 1 else ''}."})
             return report | {"differing": len(differs),
                              "next_action": "Put what is missing into the step it belongs to, take out what is extra, then run this again."}
@@ -307,7 +308,7 @@ def _run_checks(root: Path, checkout: Path, setup: dict[str, str], report: dict[
     findings += [{"kind": "step-fails", "step": row["step"], "text": f"Step {row['step']}, {row['name']}, doesn't pass on its own."} for row in bad]
     first = bad[0]["step"]
     if bad[0]["check"]["timed_out"]:
-        return f"Step {first} needs more than {_output.plural(timeout, 'second')}: give it more with --timeout, or choose a faster check."
+        return f"Step {first} needs more than {_wording.plural(timeout, 'second')}: give it more with --timeout, or choose a faster check."
     if changed := bad[0]["check"].get("changed"):
         return (f"Step {first} passes only with what the check changed in {', '.join(changed[:3])}: put that into the step, or leave the changing "
                 "out of the check. Then run this again.")
@@ -324,16 +325,16 @@ def _text(report: dict[str, Any]) -> list[str]:
     if "steps" not in report:
         return [report["error"]]
     command = shlex.join(report.get("command", []))
-    lines = [f"{report['whole']['name']} ({report['whole']['commit'][:12]}) in {_output.plural(len(report['steps']), 'step')}, "
+    lines = [f"{report['whole']['name']} ({report['whole']['commit'][:12]}) in {_wording.plural(len(report['steps']), 'step')}, "
              f"from {report['base']['name']} at {report['base']['commit'][:12]}"]
     for row in report["steps"]:
         if "conflicts" in row:
             lines.append(f"{row['step']}. {row['name']} · conflicts in {', '.join(row['conflicts'][:5])}")
             continue
         ran = row.get("check")
-        said = [row["name"], _output.plural(row["commits"], "commit"), _output.plural(row["files"], "file"), _output.plural(row["lines"], "changed line")]
+        said = [row["name"], _wording.plural(row["commits"], "commit"), _wording.plural(row["files"], "file"), _wording.plural(row["lines"], "changed line")]
         if ran:
-            count = f", {_output.plural(_run_counts.executed(ran['tests']), 'test')}" if ran["tests"] else ""
+            count = f", {_wording.plural(_run_counts.executed(ran['tests']), 'test')}" if ran["tests"] else ""
             why = ran.get("problem") or ("time was up" if ran["timed_out"] else f"exit {ran['exit_code']}")
             said.append(f"passes{count}, {ran['seconds']:.1f} s" if ran["passed"] else f"FAILS ({why})")
         lines.append(f"{row['step']}. {' · '.join(said)}")
@@ -354,8 +355,8 @@ def _text(report: dict[str, Any]) -> list[str]:
 
 
 def _difference(item: dict[str, Any]) -> str:
-    said = [f"{_output.plural(item['missing'], 'line')} in no step"] * bool(item["missing"])
-    said += [f"{_output.plural(item['extra'], 'line')} that the branch doesn't have"] * bool(item["extra"])
+    said = [f"{_wording.plural(item['missing'], 'line')} in no step"] * bool(item["missing"])
+    said += [f"{_wording.plural(item['extra'], 'line')} that the branch doesn't have"] * bool(item["extra"])
     return ", ".join(said) or "its bytes or its mode differ"
 
 

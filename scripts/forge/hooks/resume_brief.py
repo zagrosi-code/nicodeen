@@ -9,7 +9,9 @@ from typing import Any
 from ..core import command_args as _command_args
 from ..core import output as _output
 from ..core import policy as _policy
+from ..core import readable_run as _readable_run
 from ..core import storage as _storage
+from ..core import wording as _wording
 from .hook_table import BRIEF_LIMIT
 
 
@@ -40,7 +42,7 @@ def _no_brief(planning: Path) -> dict[str, Any]:
         if not gate["success"]:
             return answer | gate["payload"]
     return answer | {"error": f"{answer['error']} {hint}",
-                     "next_command": _output.shell_command(_command_args.command(*command))}
+                     "next_command": _wording.shell_command(_command_args.command(*command))}
 
 
 def _run_folder(path: Path) -> Path:
@@ -79,7 +81,7 @@ def _open_rulings(payload: dict[str, Any]) -> list[str]:
     debug = payload.get("debug") or {}
     if debug.get("probe_required") or debug.get("state") in {"escalate", "awaiting_user", "damaged"}:
         rulings.append(f"debug case {debug['state']}: {debug.get('next_action')}")
-    rulings.extend(f"unproven {_output.unproven_summary(section, entry)}"
+    rulings.extend(f"unproven {_readable_run.unproven_summary(section, entry)}"
                    for section, entry in (payload.get("unproven_sections") or {}).items())
     return rulings
 
@@ -121,7 +123,7 @@ def brief_text(view: dict[str, Any]) -> str:
     section = view["section"] or ("Direct change" if view["mode"] == "direct" else "none active")
     stage = f" (stage {view['stage']})" if view["stage"] else ""
     rulings = [ruling if len(ruling) <= 600 else ruling[:597] + "..." for ruling in view["open_rulings"][:5]]
-    status = _output.shell_command(_command_args.command("status", "--path", view["planning_dir"]))
+    status = _wording.shell_command(_command_args.command("status", "--path", view["planning_dir"]))
     lines = [f"{_policy.PRODUCT} records for {view['planning_dir']} ({view['mode']}):",
              f"- Section: {section}{stage}",
              f"- Next action: {view['next_action']}",

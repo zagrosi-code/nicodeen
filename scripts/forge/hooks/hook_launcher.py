@@ -8,8 +8,8 @@ from pathlib import Path
 
 from .. import CLI_PATH
 from ..core import command_args as _command_args
-from ..core import output as _output
 from ..core import policy as _policy
+from ..core import wording as _wording
 
 _VERSION = "[0-9]+([.][0-9]+){2}"
 # Picks the copy an entry runs. One installed from a host's plugin cache holds `*` where the version's folder stood,
@@ -60,4 +60,4 @@ def running_helper(entry: str) -> str:
 
 def user_command(*args: str) -> str:
     """A hooks command for the user, through the copy the installed entries run."""
-    return _output.shell_command([_command_args.INTERPRETER, running_helper(entry_helper()), "hooks", *args])
+    return _wording.shell_command([_command_args.INTERPRETER, running_helper(entry_helper()), "hooks", *args])

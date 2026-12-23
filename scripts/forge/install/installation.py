@@ -20,6 +20,7 @@ from ..core import command_args as _command_args
 from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..plan import gates as _gates
 from . import codex_config as _codex_config
 from . import hosts as _hosts
@@ -191,7 +192,7 @@ def update_check(args: argparse.Namespace) -> int:
     restart_required = not codex_current or claude["current"] is False or "legacy" in claude
     next_steps: list[str] = []
     if not codex_current:
-        command = _output.shell_command([
+        command = _wording.shell_command([
             _command_args.INTERPRETER, str(plugin_root / "scripts/zagrosi_skills.py"), "self-update",
             "--plugin-root", str(plugin_root), "--config", str(config_path),
         ])

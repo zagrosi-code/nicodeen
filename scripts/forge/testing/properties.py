@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 from ..checks import mutable_inputs
-from ..core import output, storage
+from ..core import output, storage, wording
 
 SUCCESS = ("passed", "model_checked")
 LIMIT = 1 << 20
@@ -333,7 +333,7 @@ def _summary(report):
     if status == "stale":
         return "Property report is stale. Recheck the current sources."
     if status == "error":
-        return output.printable_text(report["error"])
+        return wording.printable_text(report["error"])
     if report["mode"] == "formal":
         summary = f"Model only ({status}). Implementation correspondence needs independent verification."
     elif report["mode"] == "replay":

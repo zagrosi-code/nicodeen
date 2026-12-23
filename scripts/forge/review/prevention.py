@@ -10,7 +10,7 @@ import re
 import subprocess
 
 from ..checks.debt import ratchet as ratchet
-from ..core import markdown, output, storage
+from ..core import markdown, output, storage, wording
 
 NOTES = Path("implementation/code_review/prevention.json")
 MANUAL = ("judgement", "deferred")
@@ -276,7 +276,7 @@ def _summary(report: dict) -> list[str]:
              f"{item['cause']}. {item.get('reason', item['gap'])}" for item in report["incidents"]]
     lines += [f"Recurring in {item['area']} ({item['count']}): {item['cause']}. Owners: {', '.join(item['owners'])}"
               for item in report["recurring"]]
-    return output.printable_lines(lines) or ["No prevention notes."]
+    return wording.printable_lines(lines) or ["No prevention notes."]
 
 
 def status(args) -> int:

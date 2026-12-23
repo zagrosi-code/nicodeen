@@ -19,8 +19,8 @@ from ..changes import integrity as _integrity
 from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
 from ..core import markdown as _markdown
-from ..core import output as _output
 from ..core import redaction as _redaction
+from ..core import wording as _wording
 from ..plan import evidence as _evidence
 from ..testing import line_mutants as _line_mutants
 
@@ -1046,5 +1046,5 @@ def unread(sources: Sources, found: list[Door]) -> list[str]:
         rows.append(f"Not read, being larger than 1 MiB: {_some(sources.large)}.")
     code = [name for name in sources.code if PurePosixPath(name).suffix.lower() in _integrity.CODE_SUFFIXES]
     if code and not found:
-        rows.append(f"No route was found in {_output.plural(len(code), 'code file')}" + (f", though {_some(listens)} listens for requests: list them by hand." if listens else "."))
+        rows.append(f"No route was found in {_wording.plural(len(code), 'code file')}" + (f", though {_some(listens)} listens for requests: list them by hand." if listens else "."))
     return rows

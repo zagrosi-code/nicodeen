@@ -19,6 +19,7 @@ from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
 from ..core import markdown as _markdown
 from ..core import output as _output
+from ..core import wording as _wording
 from ..hooks import finish_check as _finish_check
 from ..review import doc_check as _doc_check
 from ..security import security_scan as _security_scan
@@ -315,7 +316,7 @@ def _branch_problems(root: Path, base: str, tip: str, files: list[_leftovers.Cha
     elif merged.returncode > 1:
         gaps.append("Conflicts with the base: Git could not try the merge, which takes version 2.38 or later and a shared history.")
     if dirty:
-        found.append(_problem("uncommitted", f"{_output.plural(len(dirty), 'uncommitted file')}: {_markdown.some(dirty)}.", "Commit them, or leave them out on purpose."))
+        found.append(_problem("uncommitted", f"{_wording.plural(len(dirty), 'uncommitted file')}: {_markdown.some(dirty)}.", "Commit them, or leave them out on purpose."))
     found += [_problem("weaker-tests", f"{flag['kind']}: {flag['text']}", "Undo it, or tell reviewers why.", f"{flag['path']}:{flag['line']}")
               for flag in _weaker(root, base, "HEAD")]
     paths = [file.path for file in files]
@@ -332,7 +333,7 @@ def _branch_problems(root: Path, base: str, tip: str, files: list[_leftovers.Cha
         unsigned = [line.strip() for line in _git(root, "log", "-z", "--no-merges", "--no-show-signature", "--format=%h %(trailers:key=Signed-off-by,valueonly,separator=%x2C)",
                                                   f"{base}..HEAD").split("\0") if line.strip() and " " not in line.strip()]
         if unsigned:
-            found.append(_problem("no-sign-off", f"{_output.plural(len(unsigned), 'commit')} without a sign-off: {_markdown.some(unsigned)}",
+            found.append(_problem("no-sign-off", f"{_wording.plural(len(unsigned), 'commit')} without a sign-off: {_markdown.some(unsigned)}",
                                   "The person signs off, never an agent.", f"{rule['path']}:{rule['line']}"))
     return found
 
@@ -396,7 +397,7 @@ def _text(report: dict[str, Any]) -> list[str]:
     if not report["success"]:
         return [report["error"]]
     about = report["rules"]
-    lines = [f"{_output.plural(report['files'], 'file')} since {report['base'][:12]}" + (f" on {report['compared_with']}" if report["compared_with"] else "") + ": "
+    lines = [f"{_wording.plural(report['files'], 'file')} since {report['base'][:12]}" + (f" on {report['compared_with']}" if report["compared_with"] else "") + ": "
              + ", ".join(f"{count:,} line{'s' * (count != 1)} of {kind}" for kind, count in report["lines"].items()),
              f"Finish check: {' and '.join(report['checked']['commands'])} passed at {report['checked']['passed']} on these files."
              if report["checked"] else "No check is on record for these files."]

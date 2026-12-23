@@ -426,5 +426,5 @@ def test_pretty_status_shows_plan_repairs(forge, run, workspace):
     (planning / "plan.md").write_text(PLAN.replace("## Goal\n", "## Aim\n"))
     code, payload = run("status", "--path", str(planning))
     assert code == 0 and payload["plan_errors"]
-    pretty = forge.output.format_pretty(payload)
+    pretty = forge.readable.format_pretty(payload)
     assert "Plan: needs repair" in pretty and "## Goal" in pretty and "Next action: fix plan.md" in pretty

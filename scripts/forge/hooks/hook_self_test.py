@@ -18,6 +18,7 @@ from .. import CLI_PATH
 from ..core import command_args as _command_args
 from ..core import output as _output
 from ..core import policy as _policy
+from ..core import wording as _wording
 from . import hook_calls as _hook_calls
 from .context_hooks import answer
 from .hook_entries import hook_argv, render_handler
@@ -257,19 +258,19 @@ def _problem_text(problem: str | dict[str, Any]) -> str:
 def _self_test_text(payload: dict[str, Any]) -> list[str]:
     """Readable self-test output: each installed hook with its checks or problems, then what is missing and the
     repair."""
-    lines = [f"{_policy.PRODUCT} HOOKS SELF-TEST", f"Status: {_output.plain_status(payload['success'])}",
+    lines = [f"{_policy.PRODUCT} HOOKS SELF-TEST", f"Status: {_wording.plain_status(payload['success'])}",
              f"Path: {payload['path']}"]
     for report in payload["hooks"]:
         where = f"{report['event']} {report['matcher']!r}" if report["matcher"] else report["event"]
         if "checks" in report:
             differ, checks = sum(isinstance(item, dict) for item in report["problems"]), report["checks"]
-            found = f"{differ} of {_output.plural(checks, 'check')} differ" if differ else (
-                f"{_output.plural(checks, 'check')} agree{'s' * (checks == 1)}")
+            found = f"{differ} of {_wording.plural(checks, 'check')} differ" if differ else (
+                f"{_wording.plural(checks, 'check')} agree{'s' * (checks == 1)}")
         else:  # The entry differs from a fresh install, so its probes did not run.
             found = "not probed"
         if report.get("last_called"):
-            found += f", last called {_output.when(datetime.fromisoformat(report['last_called']))}"
-        lines.append(f"[{_output.plain_status(report['passed'])}] {report['hook']} on {where}: {found}")
+            found += f", last called {_wording.when(datetime.fromisoformat(report['last_called']))}"
+        lines.append(f"[{_wording.plain_status(report['passed'])}] {report['hook']} on {where}: {found}")
         lines.extend(f"  {_problem_text(problem)}" for problem in report["problems"])
         if report.get("config_error"):
             lines.append(f"  {report['config_error']}")
@@ -288,7 +289,7 @@ def _self_test_text(payload: dict[str, Any]) -> list[str]:
         lines.append(f"Not called by {host} yet: {', '.join(idle)}. If the agent has worked here since the install, {look}.")
     if payload.get("next_action"):
         lines.append(f"Next action: {payload['next_action']}")
-    return _output.printable_lines(lines)
+    return _wording.printable_lines(lines)
 
 
 def _missing(names: set[str]) -> list[str]:

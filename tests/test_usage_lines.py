@@ -822,12 +822,12 @@ def test_usage_never_fails_its_command(surfaces, capsys, monkeypatch, tmp_path):
 
 
 def test_pretty_usage_rows():
-    output = forge().output
+    readable_run = forge().readable_run
     shown = {"lines": ["plan: 1 in (0% cached), 1 out, 1s, m"], "warnings": ["over"], "notes": ["partial"]}
-    assert output.format_usage(shown) == ["Usage:", "  plan: 1 in (0% cached), 1 out, 1s, m", "  Warning: over",
+    assert readable_run.format_usage(shown) == ["Usage:", "  plan: 1 in (0% cached), 1 out, 1s, m", "  Warning: over",
                                           "  Note: partial"]
     # Provider reviews keep provider token counts under `usage`; those are not usage lines.
-    assert output.format_usage({"input_tokens": 3, "notes": 3}) == [] == output.format_usage(None)
+    assert readable_run.format_usage({"input_tokens": 3, "notes": 3}) == [] == readable_run.format_usage(None)
 
 
 def test_state_first_and_direct_lines(tmp_path, capsys, monkeypatch):

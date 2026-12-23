@@ -24,7 +24,7 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 from ..changes import diffs
-from ..core import command_args, output, policy, redaction, storage
+from ..core import command_args, policy, redaction, storage, wording
 from ..core.child_process import execute
 from ..plan import gates
 from ..testing import mutation, proof_inputs, sealed
@@ -260,7 +260,7 @@ def _failed(result: dict, limit: float) -> str | None:
     if "stdout_bytes" not in result:
         return f"could not start: {result['stderr']}"
     if result["timed_out"]:
-        return f"timed out after {output.plural(limit, 'second')}"
+        return f"timed out after {wording.plural(limit, 'second')}"
     if result["stdout_truncated"] or result["stderr_truncated"]:
         return f"printed over {OUTPUT_LIMIT >> 20} MiB; narrow the probe"
     return result.get("termination_error")

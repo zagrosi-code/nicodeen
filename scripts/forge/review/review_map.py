@@ -19,7 +19,7 @@ from typing import Any
 import unicodedata
 
 from ..checks import mutable_inputs, verification, verification_allowance
-from ..core import command_args, output, storage
+from ..core import command_args, output, storage, wording
 from ..core.markdown import is_test_path
 from ..core.policy import ENV_PREFIXES, PLAN_OUTPUTS, STATE_DIRS
 from ..plan import sections
@@ -90,7 +90,7 @@ SQL_DDL_RE = re.compile(r"\b(?:alter|create|drop)\s+(?:table|index|column)\b|\ba
                         r"|\brename\s+(?:column|table)\b", re.I)
 
 
-_plural = output.plural  # review_packet and review_findings import it under this name
+_plural = wording.plural  # review_packet and review_findings import it under this name
 
 
 def _span(start: int, end: int) -> str:

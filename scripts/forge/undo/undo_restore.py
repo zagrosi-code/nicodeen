@@ -7,8 +7,8 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-from ..core import output as _output
 from ..core import storage as _storage
+from ..core import wording as _wording
 from .undo_pick import Pick, begin_undo, current_session, last_changed, left_alone, whole_plan
 from .undo_plan import FIRST, Entry, Plan, Present, by_reason, some_names, standing_content
 from .undo_save import head_commit, read_states, save_present, tidy
@@ -115,8 +115,8 @@ def restore(store: Store, number: int | None, paths: list[str], passed: bool = F
 def undo_command(store: Store, number: int | None, names: list[str]) -> str:
     from ..core import command_args
 
-    return _output.shell_command(command_args.command("undo", "restore", *([str(number)] if number else []), "--target-dir", str(store.root),
-                                                      *(f"--path={name}" for name in names)))
+    return _wording.shell_command(command_args.command("undo", "restore", *([str(number)] if number else []), "--target-dir", str(store.root),
+                                                       *(f"--path={name}" for name in names)))
 
 
 def _require(store: Store, plan: Plan) -> None:

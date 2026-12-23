@@ -15,6 +15,7 @@ from ..core import output as _output
 from ..core import policy as _policy
 from ..core import quality as _quality
 from ..core import storage as _storage
+from ..core import wording as _wording
 from . import artifacts as _artifacts
 from . import context_links as _context_links
 from . import ownership as _ownership
@@ -47,7 +48,7 @@ def context_budget(args: argparse.Namespace) -> int:
             _quality.finding(
                 "medium",
                 "context-budget-exceeded",
-                f"Planning artifacts total {_output.plural(total_words, 'word')}, above budget {args.max_words}.",
+                f"Planning artifacts total {_wording.plural(total_words, 'word')}, above budget {args.max_words}.",
                 planning_dir,
                 "Prefer section-specific context, summaries, and trace exports before implementation.",
             )

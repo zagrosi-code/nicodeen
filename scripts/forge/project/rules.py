@@ -20,6 +20,7 @@ from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
+from ..core import wording as _wording
 from . import lessons as _lessons
 from . import rule_sources as _rule_sources
 
@@ -197,8 +198,8 @@ def one_line(rule: dict[str, Any]) -> str:
 def label(rule: dict[str, Any]) -> str:
     """A rule as briefs and readable output name it: its level, or advisory, its id when it has one and its source
     line, each part printable."""
-    name = f"{_output.printable_text(rule['id'])} " if rule["id"] else ""
-    return f"{_output.printable_text(rule['level'] or 'advisory')} {name}({_output.printable_text(rule['source'])}:{rule['line']})"
+    name = f"{_wording.printable_text(rule['id'])} " if rule["id"] else ""
+    return f"{_wording.printable_text(rule['level'] or 'advisory')} {name}({_wording.printable_text(rule['source'])}:{rule['line']})"
 
 
 def _limit(value: str) -> int | None:
@@ -640,7 +641,7 @@ def select_command(args: argparse.Namespace) -> int:
 def _select_text(payload: dict[str, Any]) -> list[str]:
     """Readable `rules select` output: each selected rule with its level, id, source, why it matched and its text,
     or why none matched."""
-    lines = [f"{_policy.PRODUCT} RULES", f"Status: {_output.plain_status(payload['success'])}"]
+    lines = [f"{_policy.PRODUCT} RULES", f"Status: {_wording.plain_status(payload['success'])}"]
     if payload["touched"]:
         lines.append(f"Touched: {', '.join(payload['touched'])}")
     for rule in payload["rules"]:
@@ -653,7 +654,7 @@ def _select_text(payload: dict[str, Any]) -> list[str]:
     if payload["omitted"]:
         lines.append(f"Omitted: {len(payload['omitted'])}; --limit all lists every match.")
     lines.extend(f"Warning: {warning}" for warning in payload["warnings"])
-    return _output.printable_lines(lines)
+    return _wording.printable_lines(lines)
 
 
 def check_command(args: argparse.Namespace) -> int:
@@ -830,7 +831,7 @@ def _lessons_text(report: dict[str, Any]) -> list[str]:
         lines += ["", f"{item['source']}:{item['line']} ({item['match']['by']})",
                   *item["text"].expandtabs().split("\n")]
     lines += [f"Warning: {warning}" for warning in report["warnings"]]
-    return _output.printable_lines(lines + ([f"Next: {report['next_action']}"] if "next_action" in report else []))
+    return _wording.printable_lines(lines + ([f"Next: {report['next_action']}"] if "next_action" in report else []))
 
 
 def lessons_command(args: argparse.Namespace) -> int:

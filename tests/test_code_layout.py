@@ -37,7 +37,6 @@ CEILINGS = {
     "markdown": 900,
     "mutable_inputs": 800,
     "mutation": 1_000,
-    "output": 1_000,
     "policy": 1_100,
     "projects": 650,
     "provenance": 600,

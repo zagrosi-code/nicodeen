@@ -13,6 +13,7 @@ from .. import CLI_PATH
 from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
+from ..core import wording as _wording
 from . import hook_calls as _hook_calls
 from .hook_entries import entry_counts, render_group, swap_entries
 from .hook_launcher import copies_folder, user_command
@@ -66,7 +67,7 @@ def _publish_text(payload: dict[str, Any]) -> list[str]:
     """Readable install and uninstall output: what the call wrote and what to do next, then the file's text."""
     written = ("yes" if payload["written"] else "no (no change)" if not payload["changes"] else
                "no (dry run; the file would change)")
-    lines = [f"{_policy.PRODUCT} HOOKS", f"Status: {_output.plain_status(payload['success'])}",
+    lines = [f"{_policy.PRODUCT} HOOKS", f"Status: {_wording.plain_status(payload['success'])}",
              f"Path: {payload['path']}", f"Written: {written}"]
     if hooks := [f"{item['hook']} on {item['event']}" for item in payload.get("hooks", [])]:
         lines.append(f"Hooks: {', '.join(hooks)}")
@@ -90,7 +91,7 @@ def _publish_text(payload: dict[str, Any]) -> list[str]:
     lines.extend(f"Next: {step}" for step in payload.get("next_steps", []))
     if payload["content"] is not None:
         lines += ["", *payload["content"].removesuffix("\n").split("\n")]
-    return _output.printable_lines(lines)
+    return _wording.printable_lines(lines)
 
 
 def _seed(target: Path, settings: Path) -> tuple[dict[str, Any], Callable[[], None] | None]:

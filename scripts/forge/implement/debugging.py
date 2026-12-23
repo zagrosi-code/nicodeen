@@ -9,7 +9,7 @@ import subprocess
 from typing import Any
 
 from ..checks import mutable_inputs, run_counts, verification, verification_allowance
-from ..core import output, policy, storage
+from ..core import output, policy, storage, wording
 from ..plan import artifacts, planning_contract
 from . import state_first
 from .state import load_implementation_config
@@ -501,7 +501,7 @@ def _cut_short(subject: str, run: dict[str, Any], limit: float | None) -> str | 
     if limit is None or run["outcome"] != "timed_out":
         return None
     return (f"The {subject} stopped when the plan's verification allowance ran out after "
-            f"{output.plural(limit, 'second')}; raise it with --allowance-seconds, then capture it again.")
+            f"{wording.plural(limit, 'second')}; raise it with --allowance-seconds, then capture it again.")
 
 
 def _warnings(entry: dict[str, Any], limit: float | None, entries: list[dict[str, Any]]) -> list[str]:

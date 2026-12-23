@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import Any
 
 from ..core import command_args as _command_args
-from ..core import output as _output
 from ..core import policy as _policy
+from ..core import wording as _wording
 from .hook_launcher import LAUNCHER, entry_helper
 from .hook_settings import hook_name, installed_entries
 from .hook_table import BRIEF_SESSION_LIMIT, HOOKS, PROJECT, HookError
@@ -94,7 +94,7 @@ def render_handler(host: str, hook: str, where: Path, session_limit: int = BRIEF
     if host == "claude":  # Exec form: no shell, so no quoting on any platform.
         return {"type": "command", "command": argv[0], "args": argv[1:], "timeout": timeout}
     if os.name == "nt":  # The context hooks keep their documented rendering, which `tests/test_hooks.py` pins.
-        command = _cmd_line(argv) if hook in PROJECT else _output.pretty_command(argv)
+        command = _cmd_line(argv) if hook in PROJECT else _wording.pretty_command(argv)
     else:  # Between single quotes the launcher's own would each need escaping, which nobody could review in /hooks.
         command = " ".join(f'"{arg}"' if arg == LAUNCHER else shlex.quote(arg) for arg in argv)
     return {"type": "command", "command": command, "timeout": timeout}

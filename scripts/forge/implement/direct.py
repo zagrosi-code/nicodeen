@@ -18,7 +18,7 @@ from typing import Any
 
 from ..changes import diffs, integrity
 from ..checks import mutable_inputs, verification
-from ..core import markdown, output, storage
+from ..core import markdown, output, storage, wording
 from ..core.command_args import command
 from ..plan import artifacts, sections
 from . import state_first
@@ -528,7 +528,7 @@ def _convert(planning_dir: Path, record: dict[str, Any]) -> int:
                 path.unlink(missing_ok=True)
         raise
     state_first.append_note(planning_dir, "plan", "convert",
-                            f"Converted from Direct ({output.plural(len(files), 'changed file')}). "
+                            f"Converted from Direct ({wording.plural(len(files), 'changed file')}). "
                             f"{SECTION if files else 'No section'} keeps the work done; the Direct record is in "
                             f"{ARCHIVE}. Replace TODO in {state_first.PLAN}, then rerun plan-setup --state-first."
                             + (f" {warning}" if warning else ""))

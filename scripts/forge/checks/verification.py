@@ -16,7 +16,7 @@ import stat
 import subprocess
 import uuid
 
-from ..core import markdown, output, redaction, storage
+from ..core import markdown, output, redaction, storage, wording
 from ..plan import sections
 from . import mutable_inputs, run_counts, verification_allowance
 
@@ -295,7 +295,7 @@ def _fewer_tests(result: dict, replaced: dict) -> str | None:
     if not result.get("tests") or not replaced.get("tests") or replaced.get("command") != result["command"]:
         return None
     now, before = run_counts.executed(result["tests"]), run_counts.executed(replaced["tests"])
-    return None if now >= before else (f"This check ran {output.plural(now, 'test')}; its previous capture ran "
+    return None if now >= before else (f"This check ran {wording.plural(now, 'test')}; its previous capture ran "
                                        f"{before}. Name the tests that are gone or skipped, and why.")
 
 

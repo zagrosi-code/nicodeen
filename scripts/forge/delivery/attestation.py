@@ -17,7 +17,7 @@ from ..changes import git_listing
 from ..checks import mutable_inputs
 from ..checks.red_runs import precedes
 from ..checks.verification import NO_VERDICT
-from ..core import output, policy, storage
+from ..core import output, policy, readable_run, storage
 from ..core.policy import DEFERRED_REVIEW
 from ..detached.handoff_wire import reject_json_constant
 from ..implement.actions import uncovered_deferrals
@@ -265,7 +265,7 @@ def build(args) -> int:
         status = state.implementation_recording_status(planning, target_dir=target)
         if unproven := status["unproven_sections"]:
             return _refuse("unproven-sections", "Blocked and disputed sections are unproven, never finished: "
-                                                + "; ".join(output.unproven_summary(section, entry) for section, entry in unproven.items())
+                                                + "; ".join(readable_run.unproven_summary(section, entry) for section, entry in unproven.items())
                                                 + f". Report them and ask the user to rule: {state.RULING}.",
                            unproven_sections=unproven)
         if not status["sections_recorded_complete"]:

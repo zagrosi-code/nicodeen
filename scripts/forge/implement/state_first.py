@@ -16,7 +16,7 @@ import subprocess
 from typing import Any
 
 from ..checks import mutable_inputs, verification
-from ..core import markdown, output, policy, storage
+from ..core import markdown, output, policy, storage, wording
 from ..core.command_args import command
 from ..plan import artifacts, sections
 
@@ -128,7 +128,7 @@ def _section_rows(body: str | None) -> tuple[list[dict[str, Any]], list[str]]:
     seen: set[str] = set()
     for cells in table[1:]:
         if len(cells) != len(header):
-            errors.append(f"Row `| {' | '.join(cells)} |` has {output.plural(len(cells), 'cell')}; "
+            errors.append(f"Row `| {' | '.join(cells)} |` has {wording.plural(len(cells), 'cell')}; "
                           f"the header has {len(header)}.")
             continue
         name = cells[name_column].strip("`* ")

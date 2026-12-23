@@ -8,10 +8,10 @@ import argparse
 
 from ..core import markdown as _markdown
 from ..core import models as _models
-from ..core import output as _output
 from ..core import policy as _policy
 from ..core import quality as _quality
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..project import projects as _projects
 from . import artifacts as _artifacts
 from . import decisions as _decisions
@@ -539,7 +539,7 @@ def lint_evidence(args: argparse.Namespace) -> int:
             _quality.finding(
                 "medium",
                 "thin-file-evidence",
-                f"Only {_output.plural(len(paths), 'concrete file path')} found; expected at least {args.min_files}.",
+                f"Only {_wording.plural(len(paths), 'concrete file path')} found; expected at least {args.min_files}.",
                 plan_path,
                 "Name inspected files, tests, config files, and implementation targets.",
             )

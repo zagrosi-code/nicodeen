@@ -358,7 +358,7 @@ def test_stop_gate_blocks_unrecorded_work_once_with_the_postflight_command(forge
     postflight = forge.actions.implementation_commands(planning)["commands"]["postflight"]
     assert code == 0 and answer["decision"] == "block"
     assert f"unrecorded sections: {SECTION}; stale receipts: integration" in answer["reason"]
-    assert answer["reason"].endswith(forge.output.shell_command(postflight))
+    assert answer["reason"].endswith(forge.wording.shell_command(postflight))
     assert run_hook(forge, capsys, monkeypatch, "stop", {**stop, "stop_hook_active": True}, planning)[:2] == (0, None)
 
 
@@ -1252,7 +1252,7 @@ def test_self_test_names_the_copy_the_hooks_run(project, capsys, tmp_path):
     old, new = (cache_copy(tmp_path / "plugins", version) for version in ("0.9.9", "0.9.10"))
     forge = load_runtime(old)
     code, payload = install(forge, capsys, root, planning, "claude")
-    command = forge.output.shell_command([forge.command_args.INTERPRETER, str(new), "hooks", "self-test", "--host",
+    command = forge.wording.shell_command([forge.command_args.INTERPRETER, str(new), "hooks", "self-test", "--host",
                                           "claude", "--target-dir", str(root)])
     assert code == 0 and payload["next_steps"][-1].endswith(command), payload
     code, out, _ = cli(forge, capsys, "hooks", "self-test", "--host", "claude", "--target-dir", str(root))

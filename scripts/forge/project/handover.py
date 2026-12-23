@@ -23,6 +23,7 @@ from ..core import output as _output
 from ..core import policy as _policy
 from ..core import redaction as _redaction
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..hooks import finish_check as _finish_check
 from ..review import doc_check as _doc_check
 from ..team import team_git as _team_git
@@ -205,7 +206,7 @@ def save(target: Path, note: str) -> dict[str, Any]:
     state = {"branch": branch, "commit": commit, "dirty": {name: _mark(root / name, len(dirty) > MANY) for name in dirty},
              "saved": now.isoformat(timespec="seconds"), "named": sorted({item["text"] for item in stale}), "checked": proof}
     line = f"Saved {now:%Y-%m-%d %H:%M}" + (f" at {_git(root, 'log', '-1', '--format=%h “%s”').strip()}" if commit else "")
-    line += f", with {_output.plural(len(dirty), 'file')} not committed" if dirty else ""
+    line += f", with {_wording.plural(len(dirty), 'file')} not committed" if dirty else ""
     line += f". {' and '.join(proof['commands'])} passed on these files." if proof else "."
     path = _place(root, branch, commit)
     _storage.ignored_folder(str(root / _policy.STATE_DIRS[0]), FOLDER)

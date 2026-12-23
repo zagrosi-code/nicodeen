@@ -604,7 +604,7 @@ def test_exhibits_are_listed_apart_and_verify_nothing(forge, tmp_path, monkeypat
     (evidence / "gone.png").unlink()
     code, result = packet(forge, repo)
     assert code == 0 and result["exhibits_not_here"] == ["E2 run.log (changed)", "E3 gone.png (missing)"], result
-    assert "Exhibits not here: E2 run.log (changed), E3 gone.png (missing)" in forge.output.format_pretty(result)
+    assert "Exhibits not here: E2 run.log (changed), E3 gone.png (missing)" in forge.readable.format_pretty(result)
     text = body(repo)
     rows = part(text, "Runtime exhibits (non-verifying)")
     assert rows[0] == forge.review_packet.NON_VERIFYING and "verify nothing" in rows[0]
@@ -663,7 +663,7 @@ def test_bundle_copies_checked_exhibits_outside_the_repository(forge, tmp_path):
     copies = ["exhibits/E1-home.png", "exhibits/E2-run.log", "exhibits/E3-my-shot-1-.png"]
     assert code == 0 and result["bundle"]["exhibits"] == copies, result
     assert result["bundle"]["unscanned"] == ["E1 home.png", "E3 my shot (1).png"]
-    assert "Unscanned: E1 home.png, E3 my shot (1).png\nNothing was uploaded" in forge.output.format_pretty(result)
+    assert "Unscanned: E1 home.png, E3 my shot (1).png\nNothing was uploaded" in forge.readable.format_pretty(result)
     assert (share / copies[0]).read_bytes() == PNG == (share / copies[2]).read_bytes()
     assert (share / copies[1]).read_text(encoding="utf-8") == "Opened the page.\n"
     shared = (share / "review-packet.md").read_text(encoding="utf-8")

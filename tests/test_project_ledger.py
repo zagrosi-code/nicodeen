@@ -173,7 +173,7 @@ def test_status_reads_each_requirement_of_a_project(tmp_path):
     assert payload["ledger"]["findings"] == []
     assert payload["next_action"] == f"plan unit {BILLING}: /nicodeen:plan {BILLING}/spec.md"
     assert "next_command" not in payload
-    assert runtime.output.agent_view(payload) == payload
+    assert runtime.agent_view.agent_view(payload) == payload
 
 
 def test_ledger_lists_unowned_uncovered_and_untracked_requirements(tmp_path):
@@ -210,7 +210,7 @@ def test_edited_evidence_turns_its_requirement_stale(tmp_path):
     reverify = payload["ledger"]["units"][0]["commands"]["reverify"]
     assert reverify[2:] == ["project-reverify", "--planning-dir", str(project), "--unit", AUTH]
     assert payload["next_action"] == f"re-verify {AUTH}: files its evidence hashed changed (src/auth.py)"
-    assert payload["next_command"] == runtime.output.shell_command(reverify)
+    assert payload["next_command"] == runtime.wording.shell_command(reverify)
 
     (repo / "tests/test_auth.py").unlink()
     assert ledger(runtime, project)[1]["REQ-001"]["stale_files"] == ["src/auth.py", "tests/test_auth.py"]
@@ -271,7 +271,7 @@ def test_unobservable_evidence_reads_stale_with_its_error(tmp_path):
     assert "reverify" not in payload["ledger"]["units"][0]["commands"]  # No rerun can hash it.
     repair = f"repair what {AUTH}'s {SECTION} cannot read or write: "
     assert payload["next_action"].startswith(repair)
-    assert payload["next_command"] == runtime.output.shell_command(payload["ledger"]["units"][0]["commands"]["status"])
+    assert payload["next_command"] == runtime.wording.shell_command(payload["ledger"]["units"][0]["commands"]["status"])
     code, result = reverify(runtime, project)
     assert code == 1 and result["error"].startswith(f"Nothing can re-verify {AUTH}: {repair}")
     code, result = reverify(runtime, project, "--section", SECTION)
@@ -299,7 +299,7 @@ def test_pretty_ledger_prints_a_line_per_unit_and_requirement(tmp_path):
     lines = buffer.getvalue().splitlines()
     assert lines[:3] == [f"Project re-verification · {AUTH} · approval needed",
                          f"{SECTION} · stale: src/auth.py · in {repo}",
-                         f"  {runtime.output.pretty_command(list(CHECK))}"]
+                         f"  {runtime.wording.pretty_command(list(CHECK))}"]
     assert lines[3].startswith("Checks digest: ") and lines[-1].startswith("Next command: ")
     assert lines[4] == "Approval: Recorded checks never run unseen: check what these run, then run next_command."
 
@@ -538,7 +538,7 @@ def test_unproven_sections_ask_for_the_users_ruling(tmp_path, outcome):
     later = rows["REQ-001"]["sections"][1]
     assert (later["status"], later["state"], rows["REQ-001"]["state"]) == (outcome, "blocked", "blocked")
     assert payload["next_action"] == f"ask the user to rule on {AUTH}'s blocked or disputed {SECOND}"
-    assert payload["next_command"] == runtime.output.shell_command(payload["ledger"]["units"][0]["commands"]["status"])
+    assert payload["next_command"] == runtime.wording.shell_command(payload["ledger"]["units"][0]["commands"]["status"])
 
 
 def test_a_ruling_outranks_a_record_that_lapsed(tmp_path):
@@ -827,7 +827,7 @@ def test_reverify_lists_recorded_checks_then_reruns_them_on_approval(tmp_path, m
     assert (listed["section"], listed["target_dir"], listed["checks"]) == (SECTION, str(repo), [list(CHECK)])
     approval = runtime.command_args.command("project-reverify", "--planning-dir", str(project), "--unit", AUTH,
                                             "--timeout", "540", "--approve", listing["checks_sha256"])
-    assert listing["next_command"] == runtime.output.shell_command(approval)
+    assert listing["next_command"] == runtime.wording.shell_command(approval)
     assert listing["reasons"] == {SECTION: {"state": "stale", "stale_files": ["src/auth.py"]}}
     assert not (unit / "implementation/verification/ledger").exists()
 
@@ -863,7 +863,7 @@ def test_a_failing_rerun_reads_failing_until_a_rerun_passes(tmp_path, monkeypatc
               "it, then rerun project-reverify")
     assert code == 1 and result["sections"][0]["outcome"] == "failed" and result["next_action"] == failed
     assert result["error"] == f"Re-verification of {AUTH} did not pass: {SECTION} failed."
-    listing = runtime.output.shell_command(runtime.command_args.command("project-reverify", "--planning-dir",
+    listing = runtime.wording.shell_command(runtime.command_args.command("project-reverify", "--planning-dir",
                                                                         str(project), "--unit", AUTH))
     assert result["next_command"] == listing
     payload, rows = ledger(runtime, project)
@@ -1104,7 +1104,7 @@ def test_pretty_reruns_show_each_outcome_with_its_output_and_record(tmp_path, mo
                                         "--approve", listing["checks_sha256"], "--pretty"]) == 1
     lines = buffer.getvalue().splitlines()
     assert lines[:5] == [f"Project re-verification · {AUTH}", f"{SECTION} · failed",
-                         f"  {runtime.output.pretty_command(list(CHECK))} · failed (exit 1)", "    check exited 1",
+                         f"  {runtime.wording.pretty_command(list(CHECK))} · failed (exit 1)", "    check exited 1",
                          f"  Record: {unit / 'implementation/verification/ledger' / f'{SECTION}.json'}"]
     assert "REQ-001 · failing" in lines and f"Error: Re-verification of {AUTH} did not pass: {SECTION} failed." in lines
 
@@ -1120,7 +1120,7 @@ def test_pretty_reruns_show_each_outcome_with_its_output_and_record(tmp_path, mo
     with redirect_stdout(buffer):
         runtime.entrypoint.main(["project-reverify", "--planning-dir", str(project), "--unit", AUTH, "--approve",
                                  approved, "--pretty"])
-    assert (f"  {runtime.output.pretty_command(list(CHECK))} · no verdict (exit 127: the command never started)"
+    assert (f"  {runtime.wording.pretty_command(list(CHECK))} · no verdict (exit 127: the command never started)"
             in buffer.getvalue().splitlines())
 
 

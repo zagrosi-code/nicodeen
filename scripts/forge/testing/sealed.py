@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from ..checks import mutable_inputs, verification
-from ..core import output, storage
+from ..core import output, storage, wording
 from ..core.policy import CANARY_PREFIXES, PRODUCT, REQUIREMENT_MARKERS, REQ_ID_RE, SEALED_REFS
 from ..plan import artifacts, gates, sections
 
@@ -484,7 +484,7 @@ def _discovery(argv: list[str], target: Path, files: dict[str, bytes],
             missed[reason] = missed.get(reason, 0) + 1
         else:
             reached.add(name)
-    return (packages, [f"{output.plural(count, 'sealed test file')}: {reason}" for reason, count in missed.items()],
+    return (packages, [f"{wording.plural(count, 'sealed test file')}: {reason}" for reason, count in missed.items()],
             reached)
 
 
@@ -739,7 +739,7 @@ def seal(args) -> int:
         found, missed, reached = _discovery(project, target, files, folders)
         warnings = [f"The plan's test_command will not run {item}." for item in missed]
         if loops := _reruns(project, files, reached):
-            warnings.append(f"The plan's test_command reaches {output.plural(loops, 'sealed test file')} holding every "
+            warnings.append(f"The plan's test_command reaches {wording.plural(loops, 'sealed test file')} holding every "
                             "word of that command and calling no skip, a match by text alone; a test that starts the "
                             "command inside its own run starts another each run, so have the author make the nested "
                             "run skip it, then seal again.")

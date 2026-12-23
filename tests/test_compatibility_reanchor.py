@@ -117,7 +117,7 @@ def test_declaration_change_carries_the_origin_verbatim(forge, tmp_path, capsys)
     assert commands["commands"]["reanchor"][-4:] == ["--section", SECTION, "--reason", "<finding>"]
     assert "implement-reanchor" in commands["next_action"]
     code, payload = invoke(forge, capsys, "next-section", "--planning-dir", str(planning))
-    assert code == 0 and "implement-reanchor" in forge.output.agent_view(payload)["next_command"], payload
+    assert code == 0 and "implement-reanchor" in forge.agent_view.agent_view(payload)["next_command"], payload
     code, payload = reanchor(forge, capsys, planning)
     assert code == 0, payload
     pair = saved_pair(forge, planning)

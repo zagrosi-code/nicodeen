@@ -24,6 +24,7 @@ from ..changes import provenance as _provenance
 from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import redaction as _redaction
+from ..core import wording as _wording
 from . import merge_case as _merge_case
 from . import merge_leads as _merge_leads
 from . import merge_loss as _loss
@@ -180,7 +181,7 @@ def _shown(lines: list[str], most: int = LINES) -> list[str]:
     """The first lines of a block, without secrets; a key goes over many lines, so the lines are read as one text."""
     read = _redaction.redact("\n".join(line[:4 * WIDTH] for line in lines[:4 * LINES]), part=True).split("\n") if lines else []
     more = len(lines) - most
-    return [*(line if len(line) <= WIDTH else line[:WIDTH] + " …" for line in read[:most]), *([f"… {_output.plural(more, 'more line')}"] if more > 0 else [])]
+    return [*(line if len(line) <= WIDTH else line[:WIDTH] + " …" for line in read[:most]), *([f"… {_wording.plural(more, 'more line')}"] if more > 0 else [])]
 
 
 def _marks(change: _integrity.FileChange) -> list[tuple[int, str]]:
@@ -373,7 +374,7 @@ def _found(finding: dict[str, Any]) -> list[str]:
     for side in finding["sides"]:
         commits = f" · {'; '.join(side['commits'])}" if side["commits"] else ""
         if side["gone"]:
-            lines += [f"  gone: {side['lost']} of {_output.plural(side['wrote'], 'line')} from {side['name']}{commits}", *_quoted(side["gone"])]
+            lines += [f"  gone: {side['lost']} of {_wording.plural(side['wrote'], 'line')} from {side['name']}{commits}", *_quoted(side["gone"])]
         if side["back"]:
             lines += [f"  back, though {side['name']} had removed it{commits}", *_quoted(side["back"])]
     for key, said in (("dropped", "gone, though neither side had touched it"), ("written", "written in the merge, on neither side")):
@@ -388,9 +389,9 @@ def _text(report: dict[str, Any]) -> list[str]:
     if report["state"] == "settled" and report["wrote"]:
         lines += [f"{report['kept']:,} of the {report['wrote']:,} lines they wrote are there"]
     lines += [line for finding in report.get("findings", []) if finding["kind"] != "joined" for line in _found(finding)]
-    lines += ["", f"And {_output.plural(report['more_findings'], 'more place')}"] if report.get("more_findings") else []
+    lines += ["", f"And {_wording.plural(report['more_findings'], 'more place')}"] if report.get("more_findings") else []
     if clashes := report["clashes"]:
-        lines += ["", f"They clash in {'more than ' if report['more_clashes'] else ''}{_output.plural(len(clashes), 'place')}"]
+        lines += ["", f"They clash in {'more than ' if report['more_clashes'] else ''}{_wording.plural(len(clashes), 'place')}"]
         for clash in clashes:
             lines += ["", f"{clash['path']}:{clash['line']}" if clash["line"] else clash["path"], *([f"  {clash['text']}"] if clash["text"] else [])]
             for side in clash["sides"]:
@@ -412,7 +413,7 @@ def _text(report: dict[str, Any]) -> list[str]:
                         (report["generated"], "Not compared, because a tool writes them. Make them anew with it"),
                         (report.get("not_added"), "Not added yet")):
         lines += ["", f"{said}: {_markdown.some(names)}"] if names else []
-    return _output.printable_lines([*lines, "", f"Next: {report['next_action']}"])
+    return _wording.printable_lines([*lines, "", f"Next: {report['next_action']}"])
 
 
 def run(args: argparse.Namespace) -> int:

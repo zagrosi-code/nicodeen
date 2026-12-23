@@ -97,7 +97,7 @@ def target_directory(planning_dir: Path, target_dir: Path | None = None) -> Path
 
 def _setup_command(planning_dir: Path, target_dir: Path | None) -> str:
     from ..core.command_args import command
-    from ..core.output import shell_command
+    from ..core.wording import shell_command
 
     return shell_command(command("implement-setup", "--sections-dir", str(planning_dir / "sections"), "--target-dir",
                                  str(target_dir or "<target>")))

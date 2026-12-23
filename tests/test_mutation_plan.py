@@ -239,10 +239,10 @@ def test_preflight_lists_the_packages_beside_a_folder_it_cannot_list(forge, caps
     plan = result["mutation_plan"]
     assert [row["package"] for row in plan["packages"]] == [".", "web"] and not plan["ready"], plan
     assert plan["warnings"] == [f"Not inspected: [Errno 13] Permission denied: '{tmp_path / 'data'}'"], plan
-    assert plan["warnings"][0] in forge.output.format_pretty(result)
+    assert plan["warnings"][0] in forge.readable.format_pretty(result)
     # An agent sees a preflight only for what it asks of it, such as this, even where no package was found.
     flight = {"success": True, "preflight": {**result, "mutation_plan": {**plan, "packages": []}}}
-    assert forge.output.agent_view(flight)["preflight"]["mutation_plan"]["warnings"] == plan["warnings"]
+    assert forge.agent_view.agent_view(flight)["preflight"]["mutation_plan"]["warnings"] == plan["warnings"]
 
 
 def test_preflight_narrows_the_brief_to_declared_section_files_before_implementation(forge, capsys, tmp_path):

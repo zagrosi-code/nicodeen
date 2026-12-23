@@ -13,11 +13,13 @@ import argparse
 import json
 import sys
 
+from .core import agent_view as _agent_view
 from .core import command_args as _command_args
 from .core import models as _models
 from .core import output as _output
 from .core import policy as _policy
 from .core import session as _session
+from .core import wording as _wording
 
 ALLOWANCE_HELP = "Optional total seconds for this plan's checks; persists across calls. Raise the total to continue."
 
@@ -68,7 +70,7 @@ def command_catalog(args: argparse.Namespace) -> int:
             commands.append({key: value for key, value in item.items() if key != "verbose_only"})
         elif not item.get("verbose_only"):
             commands.append({key: item[key] for key in ("name", "phase", "summary")})
-    start = {"examples_start_with": _output.shell_command([_command_args.INTERPRETER, str(CLI_PATH)])} if verbose else {}
+    start = {"examples_start_with": _wording.shell_command([_command_args.INTERPRETER, str(CLI_PATH)])} if verbose else {}
     return _output.print_json({"success": True, "phase_filter": phase, **start, "commands": commands})
 
 
@@ -993,7 +995,7 @@ def main(argv: list[str] | None = None) -> int:
     pretty = pretty or getattr(args, "pretty", False)
     agent_view = None
     subcommand = raw_args[0]  # implement-progress --command reuses args.command.
-    if (not (pretty or full_output) and subcommand in _output.AGENT_VIEW_COMMANDS
+    if (not (pretty or full_output) and subcommand in _agent_view.AGENT_VIEW_COMMANDS
             and not getattr(args, "implementation_root", None)):
         from .install.hosts import detect_host
 

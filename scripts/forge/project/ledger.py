@@ -12,7 +12,7 @@ import subprocess
 from typing import Any, NamedTuple
 
 from ..checks import mutable_inputs, verification
-from ..core import markdown, models, output, storage
+from ..core import markdown, models, output, readable_run, storage, wording
 from ..core.command_args import command
 from ..implement import actions, state, state_first, usage
 from ..plan import ownership, sections
@@ -627,7 +627,7 @@ def project_ledger(project_dir: Path) -> dict[str, Any]:
                        "summary": dict(Counter(row["state"] for row in requirements)),
                        **({"brief_changes": loose} if loose else {}),
                        "findings": [item.to_dict() for item in findings]},
-            "next_action": action, **({"next_command": output.shell_command(argv)} if argv else {})}
+            "next_action": action, **({"next_command": wording.shell_command(argv)} if argv else {})}
 
 
 def _eligible(project_dir: Path, split: str) -> Unit:
@@ -847,7 +847,7 @@ def _approval(args, project_dir: Path, unit: Unit, runs: list[dict[str, Any]], d
     reasons = {run["section"]: {key: unit.sections[run["section"]][key] for key in ("state", "stale_files")
                                 if key in unit.sections[run["section"]]} for run in runs}
     return {"success": False, "mode": MODE, "error_code": APPROVAL, "error": error, "unit": split,
-            "checks_sha256": digest, "runs": runs, "reasons": reasons, "next_command": output.shell_command(argv)}
+            "checks_sha256": digest, "runs": runs, "reasons": reasons, "next_command": wording.shell_command(argv)}
 
 
 def _rerun_action(project_dir: Path, split: str, reported: list[dict[str, Any]],
@@ -858,8 +858,8 @@ def _rerun_action(project_dir: Path, split: str, reported: list[dict[str, Any]],
     def listed(entries: list[dict[str, Any]]) -> str:
         return ", ".join(entry["section"] for entry in entries)
 
-    status = output.shell_command(command("status", "--path", str(project_dir / split)))
-    again = output.shell_command(command("project-reverify", "--planning-dir", str(project_dir), "--unit", split))
+    status = wording.shell_command(command("status", "--path", str(project_dir / split)))
+    again = wording.shell_command(command("project-reverify", "--planning-dir", str(project_dir), "--unit", split))
     if not reported:
         after = f"; next, {ledger['next_action']}" if ledger.get("next_action") else ""
         return f"nothing to re-verify: no section of {split} is failing or stale{after}", ledger.get("next_command")
@@ -1008,7 +1008,7 @@ def rerun_text(payload: dict[str, Any]) -> list[str]:
         files = f": {', '.join(reason['stale_files'])}" if reason.get("stale_files") else ""
         why = f" · {reason['state']}{files}" if reason.get("state") else ""
         lines.append(f"{run['section']}{why} · in {run['target_dir']}" + ("" if run["checks"] else " · nothing reruns"))
-        lines.extend(f"  {output.pretty_command(argv)}" for argv in run["checks"])
+        lines.extend(f"  {wording.pretty_command(argv)}" for argv in run["checks"])
     for entry in payload.get("sections", []):
         changed = f" · changed: {', '.join(entry['changed_files'])}" if entry.get("changed_files") else ""
         lines.append(f"{entry['section']} · {entry['outcome']}{changed}")
@@ -1019,7 +1019,7 @@ def rerun_text(payload: dict[str, Any]) -> list[str]:
         if entry.get("error"):
             lines.append(f"  {entry['error']}")
         for check in entry["checks"]:
-            lines.append(f"  {output.pretty_command(check['command'])} · {_verdict(check)}")
+            lines.append(f"  {wording.pretty_command(check['command'])} · {_verdict(check)}")
             lines.extend(f"    {line}" for key in ("stderr_tail", "stdout_tail")
                          for line in str(check.get(key) or "").splitlines()[-TAIL_LINES:])
         if entry.get("record_path"):
@@ -1048,5 +1048,5 @@ def _closing(lines: list[str], payload: dict[str, Any]) -> list[str]:
         lines.append(f"Next action: {payload['next_action']}")
     if payload.get("next_command"):
         lines.append(f"Next command: {payload['next_command']}")
-    lines.extend(output.format_usage(payload.get("usage")))
-    return output.printable_lines(lines)
+    lines.extend(readable_run.format_usage(payload.get("usage")))
+    return wording.printable_lines(lines)

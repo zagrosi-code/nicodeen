@@ -15,9 +15,9 @@ from pathlib import Path
 from typing import Any
 
 from ..core import command_args as _command_args
-from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..project import rule_sources as _rule_sources
 from ..project import rules as _rules
 from . import hook_calls as _hook_calls
@@ -87,11 +87,11 @@ def _paths(event: dict[str, Any], host: str) -> list[str] | str:
     if name is None:
         return "the event has no hook_event_name"
     if name != "PostToolUse":
-        return f"{_output.printable_text(name)} is not PostToolUse"
+        return f"{_wording.printable_text(name)} is not PostToolUse"
     if tool is None:
         return "the event has no tool_name"
     if tool not in TOOLS[host]:
-        return f"{_output.printable_text(tool)} is not a tool {host} briefs"
+        return f"{_wording.printable_text(tool)} is not a tool {host} briefs"
     if event.get("tool_target_is_remote") is True:
         return "the call ran on a remote target"
     tool_input = event.get("tool_input")
@@ -151,8 +151,8 @@ def _rule_line(rule: dict[str, Any], quoted: bool) -> str:
 
 
 def _select_command(target: Path, touched: str) -> str:
-    return _output.shell_command(_command_args.command("rules", "select", "--target-dir", str(target), "--touched",
-                                                       touched, "--limit", "all"))
+    return _wording.shell_command(_command_args.command("rules", "select", "--target-dir", str(target), "--touched",
+                                                        touched, "--limit", "all"))
 
 
 def _block(target: Path, relative: str, selected: list[dict[str, Any]], more: int, quoted: set[str],

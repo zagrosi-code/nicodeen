@@ -608,7 +608,7 @@ def test_readable_output_shows_the_case(debug):
     text = pretty("status", "--path", str(debug.record))
     assert f"Debug record: {debug.status()['debug']['error']}" in text and "gate-error" not in text
     # A state-first progress entry is not a next-section entry.
-    assert "Next entry" not in debug.forge.output.format_pretty(
+    assert "Next entry" not in debug.forge.readable.format_pretty(
         {"success": True, "section": "section-01", "stage": "done", "entry": {"state": "done"}})
 
 

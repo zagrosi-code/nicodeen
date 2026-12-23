@@ -172,7 +172,7 @@ def test_check_marks_findings_without_matching_evidence_unsupported(forge, repo,
     assert code == 0, result
     assert result["fix_loop"] == [] and unsupported(result) == [("F1", [reason])]
     assert result["next_action"].startswith("Rule each unsupported finding disputed as unsupported")
-    shown = forge.output.format_pretty(result)  # --pretty names each unsupported finding and the next action
+    shown = forge.readable.format_pretty(result)  # --pretty names each unsupported finding and the next action
     assert f"Unsupported F1: {reason}: " in shown and "Next action: Rule each unsupported" in shown
     assert record(report)["findings"][0]["status"] == "unsupported"
 
@@ -267,7 +267,7 @@ def test_no_findings_and_items_after_the_summary_are_not_findings(forge, repo):
     code, result = findings(forge, repo, report)
     assert code == 0 and result["findings"] == 0 and result["fix_loop"] == [], result
     assert result["unread_items"].startswith("Not read as findings: 1 item numbered after Reviewed or Limits"), result
-    assert result["unread_items"] in forge.output.format_pretty(result)
+    assert result["unread_items"] in forge.readable.format_pretty(result)
     assert record(report)["findings"] == []
 
 
@@ -443,7 +443,7 @@ def test_summaries_keep_the_reviewers_words_without_the_severity_tag(forge, repo
         "1. `src/app.py:2` **High**: the  limit  wins.\n   - Quote: `if amount < limit:`\n"
         "2. `src/app.py:5` — `low` – high-water mark kept.\n   - Quote: `return limit`\n" + LIMITS))
     result = findings(forge, repo, report)[1]
-    assert result["supported"] == ["F1", "F2"] and "Supported: F1, F2" in forge.output.format_pretty(result), result
+    assert result["supported"] == ["F1", "F2"] and "Supported: F1, F2" in forge.readable.format_pretty(result), result
     assert [(item["severity"], item["summary"]) for item in record(report)["findings"]] == [
         ("high", "the  limit  wins."), ("low", "high-water mark kept.")]
 
@@ -460,7 +460,7 @@ def test_the_latest_check_decides_and_shows_its_output(forge, repo):
     assert status == 0 and result["status"] == "confirmed" and result["fix_loop"] == ["F1", "F2"], result
     assert result["output_tail"] == ["expected 5, got 4"], result
     assert result["next_action"].startswith("Check that the output shows the failure F1 names."), result
-    assert "Check output:\n  expected 5, got 4" in forge.output.format_pretty(result)
+    assert "Check output:\n  expected 5, got 4" in forge.readable.format_pretty(result)
     # A later pass withdraws a confirmation.
     for finding, status_after, advice in (("F1", "unsupported", "out of the fix loop"),
                                           ("F2", "supported", "verify it before fixing it")):

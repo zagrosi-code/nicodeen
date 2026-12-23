@@ -10,10 +10,10 @@ import json
 
 from ..core import markdown as _markdown
 from ..core import models as _models
-from ..core import output as _output
 from ..core import policy as _policy
 from ..core import quality as _quality
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..plan import sections as _sections
 
 if TYPE_CHECKING:
@@ -333,7 +333,7 @@ def compact_section_evidence(record: dict[str, Any]) -> str:
         ("verification", "verification"),
     ):
         values = _markdown.normalize_repeated(record.get(key, [])) if isinstance(record, dict) else []
-        rendered = _output.compact_values(values, label)
+        rendered = _wording.compact_values(values, label)
         if rendered:
             parts.append(rendered)
     return "; ".join(parts) if parts else "-"

@@ -183,7 +183,7 @@ def _dispatch(args):
 
 
 def run(args):
-    from ..core import output, session
+    from ..core import output, readable_run, session
     from .team_state import TeamError
 
     try:
@@ -221,8 +221,8 @@ def run(args):
                              f"{item['accepted_by'] or item['recipient']}: {item['text']}")
                 if item["result"]:
                     lines.append(f"  Result: {item['result']}")
-        lines.extend(output.format_dependency_awareness(result))
-        lines.extend(output.format_actions(result))
+        lines.extend(readable_run.format_dependency_awareness(result))
+        lines.extend(readable_run.format_actions(result))
         lines.extend(result[key] for key in ("note", "hooks_notice") if result.get(key))
         lines.append("Editing clearance: " + ("current reservation checked" if result.get("clearance") else "not established"))
         output.print_pretty("\n".join(lines))

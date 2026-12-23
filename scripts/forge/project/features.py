@@ -7,7 +7,7 @@ import re
 from subprocess import TimeoutExpired
 import unicodedata
 
-from ..core import output, policy, storage
+from ..core import output, policy, storage, wording
 
 MAP = ".nicodeen/features.json"
 BINDING = {"plan", "section", "journey"}
@@ -218,7 +218,7 @@ def _text(report: dict) -> list[str]:
     lines.extend(report.get("choices", report.get("features", [])))
     for key, names in report.get("ambiguous", {}).items():
         lines.append(f"{key} matches {', '.join(names)}")
-    return output.printable_lines(lines)
+    return wording.printable_lines(lines)
 
 
 def lookup(target: Path, query: str | None) -> dict:

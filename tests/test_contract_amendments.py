@@ -234,7 +234,7 @@ def test_a_stopped_step_is_bound_before_evidence(forge, tmp_path, capsys, monkey
     code, payload = invoke(forge, capsys, "next-section", "--planning-dir", str(planning))
     assert code == 0 and "--stage amended" in payload["next_action"], payload
     assert payload["commands"]["amend"][-6:] == ["--planning-dir", str(planning), "--section", SECTION, "--stage", "amended"]
-    assert forge.output.agent_view(payload)["next_command"].endswith(f"--section {SECTION} --stage amended")
+    assert forge.agent_view.agent_view(payload)["next_command"].endswith(f"--section {SECTION} --stage amended")
     events = planning / "implementation/nicodeen-progress.json"
     saved = events.read_bytes()
     events.write_text("{")  # Evidence reads progress, so unreadable progress fails naming its file.

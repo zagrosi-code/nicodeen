@@ -27,6 +27,7 @@ from urllib.parse import unquote, urlsplit
 
 from ..core import output as _output
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..install import hosts as _hosts
 from . import undo_pick as _undo_pick
 from . import undo_plan as _undo_plan
@@ -364,9 +365,9 @@ def find(search: Search, out: Path) -> dict[str, Any]:
     if "Git" in looked_in and search.root.is_dir() and (unnamed := _unnamed(search, out / "unnamed", known)):
         result["unnamed"] = unnamed
     if search.old:
-        search.notes.append(f"{_output.plural(search.old, 'older session record')} not read; --days N reads those of the last N days.")
+        search.notes.append(f"{_wording.plural(search.old, 'older session record')} not read; --days N reads those of the last N days.")
     if search.large:
-        search.notes.append(f"{_output.plural(search.large, 'version')} over {SIZE // 1024 // 1024} MB not copied.")
+        search.notes.append(f"{_wording.plural(search.large, 'version')} over {SIZE // 1024 // 1024} MB not copied.")
     if search.notes:
         result["notes"] = search.notes
     return result
@@ -460,7 +461,7 @@ def _contents(search: Search, blobs: Iterable[str], held: dict[str, bytes]) -> I
                 else:
                     yield blob, data
     if missing:
-        search.notes.append(f"{_output.plural(len(missing), 'version')} not copied: Git lost the content.")
+        search.notes.append(f"{_wording.plural(len(missing), 'version')} not copied: Git lost the content.")
 
 
 def _read(git: Callable[..., bytes], blobs: list[str], sizes: dict[str, int]) -> Iterator[tuple[str, bytes | None]]:
@@ -550,19 +551,19 @@ def _text(payload: dict[str, Any]) -> list[str]:
         lines.append(f"{file['path']} ({'present' if file['present'] else 'missing'})")
         for version in file["versions"]:
             since = f" (since {_local(version['since'])})" if "since" in version else ""
-            lines.append(f"  {_local(version['at'])}{since} · {version['source']} · {_output.plural(version['bytes'], 'byte')}"
+            lines.append(f"  {_local(version['at'])}{since} · {version['source']} · {_wording.plural(version['bytes'], 'byte')}"
                          f"{' · same as the present file' if version.get('same_as_present') else ''}")
             lines.append(f"    {version['copy']}")
         if more := file.get("left_out"):
-            lines.append(f"  {_output.plural(more, 'more version')} not copied; --limit 0 copies all.")
+            lines.append(f"  {_wording.plural(more, 'more version')} not copied; --limit 0 copies all.")
     if not payload["files"]:
         lines.append("No version was found.")
     if unnamed := payload.get("unnamed"):
-        lines.append(f"{_output.plural(unnamed['count'], 'nameless piece')} in {unnamed['folder']}: {unnamed['what']}.")
+        lines.append(f"{_wording.plural(unnamed['count'], 'nameless piece')} in {unnamed['folder']}: {unnamed['what']}.")
     lines.append(f"Looked in {', '.join(payload['looked_in'])}.")
     lines.extend(f"Not read: {place}: {why}" for place, why in payload.get("not_read", {}).items())
     lines.extend(f"Note: {note}" for note in payload.get("notes", []))
-    return _output.printable_lines(lines)
+    return _wording.printable_lines(lines)
 
 
 def _local(at: str) -> str:

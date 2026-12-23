@@ -25,6 +25,7 @@ from typing import Any
 from ..checks import mutable_inputs as _mutable_inputs
 from ..core import markdown as _markdown
 from ..core import output as _output
+from ..core import wording as _wording
 from ..testing import mutation as _mutation
 from . import change_snapshot as _change_snapshot
 from . import git_listing as _git_listing
@@ -834,7 +835,7 @@ def start_of(root: Path, name: str | None, head: str = "HEAD") -> Start:
         return Start(tip, _named(chosen), f"This checkout shares no history with {_named(chosen) or chosen[:12]}, as in "
                      "a shallow clone, so the two were compared as they stand.", tip)
     behind = ask("rev-list", "--count", f"{full}..{chosen}") if chosen != full else ""
-    return Start(best, _named(chosen), f"{_named(full)} here is {_output.plural(int(behind), 'commit')} behind {_named(chosen)}, so the change was compared with that one."
+    return Start(best, _named(chosen), f"{_named(full)} here is {_wording.plural(int(behind), 'commit')} behind {_named(chosen)}, so the change was compared with that one."
                  if behind.isdigit() and int(behind) else None, _provenance.commit_id(root, chosen))
 
 
@@ -916,7 +917,7 @@ def scan(root: Path, base: str | None = None, head: str | None = None, *, whole:
     findings = judge(files, project, whole=whole)
     named = {file.path for file in files}
     closed = sorted(name for name in project.unread if name not in named and PurePosixPath(name).suffix.lower() in _integrity.CODE_SUFFIXES)
-    gaps = project.gaps + ([f"{_output.plural(len(closed), 'other code file')} could not be searched for callers and copies, such as {closed[0]} ({project.unread[closed[0]]})."] if closed else [])
+    gaps = project.gaps + ([f"{_wording.plural(len(closed), 'other code file')} could not be searched for callers and copies, such as {closed[0]} ({project.unread[closed[0]]})."] if closed else [])
     return {"success": True, "base": start.commit, "compared_with": start.ref, "note": start.note, "head": head and _provenance.commit_id(root, head),
             "whole": whole, "last_commit": start.commit == _provenance.commit_id(root, head or "HEAD"), "files": len(files),
             "read": sum(not file.unread for file in files), "unread": unread(files),
@@ -935,16 +936,16 @@ def unread_line(groups: list[dict[str, Any]]) -> list[str]:
     if not groups:
         return []
     told = [f"{group['why']} ({group['files']}: {', '.join(group['such_as'] + ['...'][:group['files'] - len(group['such_as'])])})" for group in groups[:6]]
-    return [f"Only the names of {_output.plural(sum(group['files'] for group in groups), 'file')} were read: {'; '.join(told)}"
-            + (f"; and {_output.plural(len(groups) - 6, 'more reason')}" if len(groups) > 6 else "") + "."]
+    return [f"Only the names of {_wording.plural(sum(group['files'] for group in groups), 'file')} were read: {'; '.join(told)}"
+            + (f"; and {_wording.plural(len(groups) - 6, 'more reason')}" if len(groups) > 6 else "") + "."]
 
 
 def _text(report: dict[str, Any]) -> list[str]:
     if not report["success"]:
         return [report["error"]]
     where = f"the last commit, {report['base'][:12]}" if report["last_commit"] else report["base"][:12] + (f" on {report['compared_with']}" if report["compared_with"] else "")
-    lines = [f"{_output.plural(report['files'], 'file')} in the whole project, {report['added']:,} lines" if report["whole"]
-             else f"{_output.plural(report['files'], 'file')} changed since {where}, +{report['added']} -{report['removed']}"]
+    lines = [f"{_wording.plural(report['files'], 'file')} in the whole project, {report['added']:,} lines" if report["whole"]
+             else f"{_wording.plural(report['files'], 'file')} changed since {where}, +{report['added']} -{report['removed']}"]
     lines += [report["note"]] if report["note"] else []
     lines += unread_line(report["unread"])
     for kind, meaning in KINDS.items():
@@ -957,7 +958,7 @@ def _text(report: dict[str, Any]) -> list[str]:
     elif not report["files"]:
         lines.append("Nothing was read, because no file differs. To read commits, name where they start with --base COMMIT; to read the whole project, use --all.")
     elif not report["findings"]:
-        lines.append(f"Nothing left behind that these rules can see in the {_output.plural(report['read'], 'file')} they read." if report["read"]
+        lines.append(f"Nothing left behind that these rules can see in the {_wording.plural(report['read'], 'file')} they read." if report["read"]
                      else "These rules read none of the changed files, so this says nothing about them.")
     return lines + [f"Not covered: {gap}" for gap in report["gaps"]]
 
