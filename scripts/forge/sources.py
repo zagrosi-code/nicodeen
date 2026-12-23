@@ -116,7 +116,7 @@ TEST_MANIFEST = {
     "test_install_config_safety.py": "36590afa78055dc5d151346bedf486acecde17537e4c77da103b1e36dc69fb65",
     "test_installation.py": "6f2ad36ac27ed1ff7b15b3da8a910a6cd03085f20ce9df0ee27745aed0ed1fec",
     "test_installation_contract.py": "e661cf924a63638850767fcc2afda237b73724f417938dff37b3b6e90a857013",
-    "test_integrity.py": "ccf5ddda9d6317ac6521ca6aef3db0b9871530ab71007ade3e56f555448682d5",
+    "test_integrity.py": "a7dee51339cf1e757b87e269bc75f024a06bc12c7573e780926208a099ca1cfa",
     "test_intent_blame.py": "a320d70326142cab064f63102910aa1b2e7467b347482ef8fdb822d42e55c769",
     "test_interview.py": "1a42006678a45d36068c8e5743340c11df3526b8a540f124b274ec84978884f6",
     "test_invoice_contract.py": "a78e5abb2e7f3bc8fcc7304b1303f5dd3febed403840c9c59df69b0575ff9488",

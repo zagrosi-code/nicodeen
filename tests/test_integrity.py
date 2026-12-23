@@ -577,6 +577,63 @@ def test_a_changed_test_script_weakens_a_check(forge, path, before, after, said)
     assert forge.integrity.scan_diff(text) == []
 
 
+def weaker(forge, folder, before, after):
+    """What `weakened` says of a change from one set of files to another, by the diff the finish check makes."""
+    for name, files in (("a", before), ("b", after)):
+        for path, text in files.items():
+            (folder / name / path).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name / path).write_text(text, encoding="utf-8")
+        (folder / name).mkdir(exist_ok=True)
+    text = subprocess.run(["git", "diff", "--no-index", "--unified=1", "--inter-hunk-context=0", "--find-renames", "--no-prefix", "a", "b"],
+                          cwd=folder, capture_output=True, text=True, encoding="utf-8").stdout
+    return [(flag["kind"], flag["path"]) for flag in forge.integrity.weakened(text)]
+
+
+CART = "from shop import cart\n\n\ndef test_adds():\n    assert cart.add(1, 2) == 3\n\n\ndef test_tax():\n    assert cart.tax(10) == 2\n"
+
+
+def test_a_test_file_whose_assertions_move_to_others_is_not_lost(forge, tmp_path):
+    """As when a file is split, merged into another or converted to another language."""
+    add, tax = CART.split("\n\n\ndef test_tax")
+    split = {"tests/test_add.py": add + "\n", "tests/test_tax.py": "from shop import cart\n\n\ndef test_tax" + tax}
+    assert weaker(forge, tmp_path / "1", {"tests/test_cart.py": CART}, split) == []
+    assert weaker(forge, tmp_path / "2", split, {"tests/test_cart.py": CART}) == []
+    del split["tests/test_tax.py"]
+    assert weaker(forge, tmp_path / "3", {"tests/test_cart.py": CART}, {**split, "tests/test_more.py": "def test_more():\n    assert 1\n" * 9}) == [
+        ("assertion-removed", "tests/test_add.py")]  # Git calls it renamed.
+    # What one deleted file hands on makes up for no other.
+    copies = {"tests/test_one.py": CART, "tests/test_two.py": CART + "\n\nX = 1\n"}
+    assert weaker(forge, tmp_path / "4", copies, {"tests/unit/test_all.py": "import os\n" * 40 + CART}) == [("test-deleted", "tests/test_two.py")]
+
+
+@pytest.mark.parametrize("path, text, held", [
+    ("tests/__init__.py", "", False), ("tests/factories.py", "def make_order(n):\n    return {'n': n}\n", False),
+    ("tests/fixtures/app.js", "module.exports = { a: 1 }\n", False), ("tests/conftest.py", "import pytest\n\n@pytest.fixture\ndef db():\n    yield 1\n", False),
+    ("tests/test_imports.py", "def test_imports():\n    import shop\n", True), ("web/a.test.ts", "it('renders', () => { render(App) })\n", True),
+    ("cart/cart_test.go", "func TestAdds(t *testing.T) {\n\tadd(1)\n}\n", True), ("tests/smoke.rs", "#[test]\nfn runs() {\n    shop::run();\n}\n", True),
+    ("src/test/java/CartTest.java", "class CartTest {\n  @Test\n  void adds() { cart.add(1); }\n}\n", True),
+    ("spec/cart_spec.rb", "it 'adds' do\n  cart.add(1)\nend\n", True), ("tests/CartTests.cs", "[Fact]\npublic void Adds() { cart.Add(1); }\n", True)])
+def test_only_a_file_that_held_tests_is_missed(forge, tmp_path, path, text, held):
+    """Not a helper, a fixture or an empty file beside them."""
+    assert weaker(forge, tmp_path / "gone", {path: text, "a.txt": "a"}, {"a.txt": "a"}) == [("test-deleted", path)] * held
+
+
+@pytest.mark.parametrize("path, before, after, blamed", [
+    ("tests/test_a.py", "", "\n\n@pytest.mark.skipif(os.name == 'nt', reason='forks')\n@pytest.mark.slow\ndef test_forks():\n    assert forks()\n", False),
+    ("tests/test_a.py", "", "\n\ndef test_links():\n    if os.name == 'nt':\n        pytest.skip('no links')\n    assert links()\n", False),
+    ("web/a.test.ts", "", "\nit.skip('waits for the API', () => { expect(1).toBe(1) })\n", False),
+    ("cart/a_test.go", "", "\nfunc TestLinks(t *testing.T) {\n\tt.Skip(\"no links\")\n}\n", False),
+    ("src/a.rs", "", "\n#[test]\n#[ignore] // Needs a built binary.\nfn runs() {\n    run();\n}\n", False),
+    ("tests/test_a.py", "\n\ndef test_b():\n    assert b()\n", "\n\n@pytest.mark.skip\ndef test_b():\n    assert b()\n", True),
+    ("tests/test_a.py", "\n\ndef test_b():\n    assert b()\n", "\n\ndef test_c():\n    assert c()\n\n\n@pytest.mark.skip\ndef test_b():\n    assert b()\n", True),
+    ("tests/test_a.py", "\n\ndef test_b():\n    assert b()\n", "\n\ndef test_b():\n    pytest.skip('later')\n    assert b()\n", True),
+    ("web/a.test.ts", "\nit('adds', () => { expect(1).toBe(1) })\n", "\nit.skip('adds up', () => { expect(1).toBe(1) })\n", True),
+    ("tests/test_a.py", "", "\n\npytestmark = pytest.mark.skip\n", True)])
+def test_a_new_test_may_skip_a_platform_in_an_old_file_too(forge, tmp_path, path, before, after, blamed):
+    top = "one\ntwo\nthree\n"
+    assert weaker(forge, tmp_path / "skip", {path: top + before}, {path: top + after}) == [("test-skip", path)] * blamed
+
+
 def test_repeated_lines_get_their_own_ids(forge):
     flags = forge.integrity.scan_diff(diff("tests/test_api.py", (3, 0, 4, 1, ['+@pytest.mark.skip(reason="flaky")']),
                                            (9, 0, 11, 1, ['+@pytest.mark.skip(reason="flaky")'])))

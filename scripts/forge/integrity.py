@@ -67,6 +67,12 @@ JS_OPTION = (r"\b(?:it|test|describe|suite)\s*\(\s*(?:(?:\"(?:[^\"\\]|\\.)*\"|'(
 JS_SKIP = re.compile(rf"{JS_TEST}\.(?:skip|skipIf|runIf|todo|fixme|fails|failing)\b"
                      r"|\bthis\.skip\(|(?<![\w.$])(?:t|ctx|testInfo)\.(?:skip|todo|fixme)\("
                      r"|(?<![\w.$])x(?:it|test|describe|context|specify)\s*\(|" + JS_OPTION.format("skip|todo"))
+# What gives a function, a class or a test its name, and what looks like a test in any language.
+DECLARATION = re.compile(r"\b(?:def|fn|func|fun|function|class|void|Task)\s+(?:\([^)]*\)\s*)?(?P<name>`[^`]+`|\w+)"
+                         r"|\bx?(?:it|test|describe|context|suite|specify)\b[\w.]*\s*\(\s*(?P<title>\"[^\"]*\"|'[^']*'|`[^`]*`)")
+TEST = re.compile(r"(?i:\b_*test\w*\s*[(!{:\"']|[@#\[]\s*\[?(?:\w+(?:::|\.))*test)|@\w*Test\b|\w*Tests?\w*\s*\("
+                  r"|\b(?:it|describe|specify|scenario|feature|example|context|should|[Ff]act|[Tt]heory|property)\b\s*[(\"'`{\]]")
+MARKER = re.compile(r"\s*(?:@|#\[|\[)")
 # Rust tests also live in `#[cfg(test)]` modules of ordinary source files.
 RUST_IGNORE = re.compile(r"#\[(?:ignore\b|cfg_attr\([^\n]*\bignore\b)")
 FOCUS = re.compile(rf"{JS_TEST}\.only\b|(?<![\w.$])f(?:it|describe|context)\s*\(|" + JS_OPTION.format("only"))
@@ -380,6 +386,15 @@ def _assertion_flags(change: FileChange, removed_texts: set[str], moved: Counter
     return flags
 
 
+def _taken_over(change: FileChange, moved: Counter[str]) -> bool:
+    """Whether other test files get every assertion of one that goes, as when tests are split, merged or converted."""
+    held = Counter(text for hunk in change.hunks for _, text in _assertions(hunk.removed))
+    if not held or held - moved:
+        return False
+    moved.subtract(held)
+    return True
+
+
 def _limit(match: re.Match[str]) -> float:
     value = math.prod(float(factor.replace("_", "")) for factor in match["value"].split("*"))
     return value * SECONDS.get((match["unit"] or "").lower(), 1.0)
@@ -446,9 +461,9 @@ def scan(changes: list[FileChange]) -> list[dict[str, Any]]:
         found: list[dict[str, Any]] = []
         old_path = change.old_path or change.path
         if file_class == "test" and change.status == "D":
-            found.append(_flag("test-deleted", change.path, None, ""))
+            found.extend([] if _taken_over(change, moved) else [_flag("test-deleted", change.path, None, "")])
         elif file_class == "test" and any(hunk.empties_file for hunk in change.hunks):
-            found.append(_flag("test-emptied", change.path, None, ""))
+            found.extend([] if _taken_over(change, moved) else [_flag("test-emptied", change.path, None, "")])
         elif old_path != change.path and _file_class(old_path) == "test" and _leaves_suite(old_path, change.path):
             found.append(_flag("test-deleted", old_path, None, f"renamed to {change.path}"))
         elif file_class == "test":
@@ -497,11 +512,44 @@ def _script_flags(change: FileChange, scripts: Collection[str]) -> list[dict[str
 
 def weakened(text: str, scripts: Collection[str] = ()) -> list[dict[str, Any]]:
     """The blocking flags of a diff that take something away from checks that were there: a test the diff itself adds may
-    skip a platform. `scripts` names those a check runs beside the ones called `test`, whose commands it may not lose."""
+    skip a platform, and a file that held no test, such as a helper or a fixture, may go. `scripts` names those a check runs
+    beside the ones called `test`, whose commands it may not lose."""
     changes = parse_diff(text)
-    new = {change.path for change in changes if change.status == "A"}
-    return [*(flag for flag in scan(changes) if flag["blocking"] and not (flag["kind"] == "test-skip" and flag["path"] in new)),
+    named = {name for change in changes for hunk in change.hunks for _, line in hunk.removed for name in _declared(line)}
+    files = {change.path: change for change in changes}
+    return [*(flag for flag in scan(changes) if flag["blocking"] and not (
+                flag["kind"] == "test-skip" and _adds_test(files[flag["path"]], flag["line"], named)
+                or flag["kind"] in ("test-deleted", "test-emptied") and flag["path"] in files and not _held_test(files[flag["path"]]))),
             *(flag for change in changes for flag in _script_flags(change, scripts))]
+
+
+def _declared(line: str) -> list[str]:
+    """The names or titles a line gives to functions, classes or tests."""
+    return [match["name"] or match["title"] for match in DECLARATION.finditer(line)]
+
+
+def _held_test(change: FileChange) -> bool:
+    """Whether a file that goes held an assertion or a test, as far as its lines tell."""
+    removed = [line for hunk in change.hunks for line in hunk.removed]
+    return bool(_assertions(removed)) or any(TEST.search(text) for _, text in removed if not COMMENT.match(text))
+
+
+def _adds_test(change: FileChange, number: int, named: Collection[str]) -> bool:
+    """Whether the skip on this line belongs to a test the change adds: one declared in the same run of added lines, where none
+    goes, by a name no removed line had."""
+    if change.status == "A":
+        return True
+    hunk = next((hunk for hunk in change.hunks if any(line == number for line, _ in hunk.added)), None)
+    if hunk is None or any(_declared(line) for _, line in hunk.removed):
+        return False
+    added = dict(hunk.added)
+    indent = len(added[number]) - len(added[number].lstrip())
+    names = _declared(added[number])
+    step = 1 if MARKER.match(added[number]) else -1  # A decorator stands above its test, a call in the body below its head.
+    while not names and (number := number + step) in added:
+        if step > 0 or len(added[number]) - len(added[number].lstrip()) < indent:
+            names = _declared(added[number])
+    return bool(names) and not named.intersection(names)
 
 
 def _git(target_dir: Path, *args: str, env: dict[str, str] | None = None,
