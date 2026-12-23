@@ -573,6 +573,24 @@ def test_a_gitignore_that_another_run_replaces_is_looked_at_again(forge, monkeyp
     assert forge.storage.ignored_folder(str(repo / ".nicodeen"), "briefs") == folder and len(looks) > 1
 
 
+def test_a_gitignore_that_windows_shuts_while_another_run_replaces_it_is_read_again(forge, monkeypatch, repo):
+    real, refused = forge.storage.read_no_follow, []
+
+    def replacing(path, limit):
+        if len(refused) < 2:
+            refused.append(path)
+            raise PermissionError(errno.EACCES, "Permission denied", path)
+        return real(path, limit)
+
+    monkeypatch.setattr(forge.storage, "read_no_follow", replacing)
+    monkeypatch.setattr(forge.storage, "REPLACE_WAIT_SECONDS", 30.0)
+    assert Path(forge.storage.ignored_folder(str(repo / ".nicodeen"), "briefs")).is_dir() and len(refused) == 2
+    monkeypatch.setattr(forge.storage, "REPLACE_WAIT_SECONDS", 0.0)
+    refused.clear()
+    with pytest.raises(PermissionError):  # Elsewhere it stays shut, and no hook waits for it.
+        forge.storage.ignored_folder(str(repo / ".nicodeen"), "briefs")
+
+
 def test_a_gitignore_link_made_after_the_check_is_replaced_not_written_through(forge, monkeypatch, repo):
     """A link that appears between the existence check and the rename goes whole, since a rename never follows the
     name it replaces, so the file it led to keeps its bytes."""

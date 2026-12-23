@@ -1469,6 +1469,8 @@ def mark(args: Any) -> None:
 
     try:
         planning = _storage.resolve_path(args.sections_dir).parent
+        if args.target_dir is None and not state.load_implementation_config(planning).get("target_dir"):
+            return  # Setup, which notes the project that a plan builds, never ran, and the current folder may be another.
         target = mutable_inputs.target_directory(planning, args.target_dir)
         if args.handler[1] == "deep_implement_record_section":
             label = f"after {args.section}"

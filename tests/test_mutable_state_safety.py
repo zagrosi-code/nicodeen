@@ -230,9 +230,10 @@ LOCK_SITES = {
     ("delivery.py", "edit_ledger"): set(),
     ("event_intake.py", "_reproduce"): set(),  # Per fingerprint under the common Git directory, outside any plan.
     ("exhibits.py", "record"): {"code_review/exhibits.json.lock"},
-    **{("finish_check.py", name): set() for name in ("_note", "_present")},  # In undo's store, as below.
+    **{("finish_check.py", name): set() for name in ("_note", "_present", "_put")},  # In undo's store, as below.
     ("installation.py", "install_codex"): set(),
     ("integrity.py", "integrity_scan"): {"code_review/integrity.json.lock"},
+    ("lessons.py", "add"): set(),  # In the folder of the briefs, which Git ignores.
     ("plugin_cache.py", "materialize_plugin_cache"): set(),
     ("reanchor.py", "_reanchor"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
     ("reanchor.py", "_restore"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},

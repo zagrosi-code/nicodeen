@@ -3955,6 +3955,10 @@ REMOTE = "postgres://app:pw@db.shop.io:5432/main"
     ("redis-cli -h cache.shop.io flushall", "cache.shop.io"), ("dropdb -h db.shop.io main", "db.shop.io"), ('psql "$UNKNOWN_URL" -c "drop table users"', "psql"),
     ('kubectl exec pod -- psql -c "drop table users"', "kubectl"), ("ssh prod 'psql -c \"drop table users\"'", "ssh"), ('wrangler d1 execute shop --remote --command "drop table users"', "wrangler"),
     (f"DATABASE_URL={REMOTE} npx prisma migrate reset --force", "db.shop.io"), ("supabase db reset --db-url " + REMOTE, "db.shop.io"),
+    # Names that only begin like this computer's, or end like one kept for examples.
+    ('psql -h localhost.shop.io -c "drop table users"', "localhost.shop.io"), ('psql -h 127.shop.io -c "drop table users"', "127.shop.io"),
+    ('psql -h host.docker.shop.io -c "drop table users"', "host.docker.shop.io"), ('psql -h 0.0.0.0.shop.io -c "drop table users"', "0.0.0.0.shop.io"),
+    ("DATABASE_URL=postgres://a@db.example.io/x npx prisma migrate reset", "db.example.io"), ("ssh app@localhost.shop.io 'dropdb main'", "ssh"),
     # Options joined to their value, several in one word, and addresses in every form a client reads.
     (f'psql --dbname={REMOTE} -c "drop table users"', "db.shop.io"), (f'psql -d{REMOTE} -c "drop table users"', "db.shop.io"), (f'psql {REMOTE} -qtc "drop table users"', "db.shop.io"),
     ("psql 'postgres://app:p$w@db.shop.io/main' -c 'drop table users'", "db.shop.io"), ("psql 'postgres://app:p@ss@db.shop.io/main' -c 'drop table users'", "db.shop.io"),
@@ -3992,6 +3996,8 @@ def test_wipe_data_denies_wiping_a_database_elsewhere(guard, root, command, host
     'dropdb "${APP}_test"', 'redis-cli -p "$REDIS_PORT" flushall', 'psql "postgres://$U:$P@localhost:$PORT/$D" -c "drop table users"', 'psql "host=localhost password=$P" -c "drop table users"',
     'sqlcmd -S . -Q "DROP DATABASE shop"', 'sqlcmd -S ".\\SQLEXPRESS" -Q "DROP DATABASE shop"', 'sqlcmd -S "(localdb)\\MSSQLLocalDB" -Q "DROP DATABASE shop"', "mongosh localhost/main --eval 'db.dropDatabase()'",
     'turso db shell http://127.0.0.1:8080 "drop table users"', "AWS_ENDPOINT_URL=http://localhost:4566 aws dynamodb delete-table --table-name t", "aws --endpoint-url http://localstack:4566 s3 rb s3://b",
+    "aws --endpoint-url http://s3.localhost.localstack.cloud:4566 s3 rb s3://b", 'psql -h host.docker.internal -c "drop table users"', 'psql -h db.localhost -c "drop table users"',
+    'psql -h db.example.com -c "drop table users"', "ssh -p 2222 me@127.0.0.1 'dropdb main'",
     "DATABASE_URL=postgres://a:b@[::1]:5432/x npx prisma migrate reset", "bash -c 'psql -h localhost -U \"$DB_USER\" -c \"drop table users\"'",
     "DATABASE_URL=mongodb://mongo1:27017,mongo2:27017/x npx prisma migrate reset", "DATABASE_URL=file:./dev.db npx prisma migrate reset", "psql -lqt | cut -d'|' -f1 | xargs -n1 dropdb",
     "npx prisma db execute --stdin <<< 'drop table users'",
@@ -4059,7 +4065,8 @@ def test_wipe_data_never_waits_for_a_pipe(guard, root):
     ("ssh prod 'docker compose down -v'", "docker compose down"), ("heroku run rails db:drop --app shop", "heroku"), ("heroku run 'rails db:drop' --app shop", "heroku"),
     ("railway run npx prisma migrate reset --force", "railway"), ("fly ssh console -C 'bin/rails db:drop'", "fly"), ("kamal app exec 'bin/rails db:drop'", "kamal"),
     ("kubectl exec db-0 -- dropdb main", "kubectl"), ("kubectl exec deploy/web -- sh -c 'bin/rails db:reset'", "kubectl"), ("gcloud compute ssh db --command='dropdb main'", "gcloud"),
-    ("docker -H ssh://prod exec db dropdb main", "docker"), ("DOCKER_HOST=ssh://prod docker compose down -v", "docker compose down"), ("docker --context prod volume rm data", "docker volume rm")])
+    ("docker -H ssh://prod exec db dropdb main", "docker"), ("DOCKER_HOST=ssh://prod docker compose down -v", "docker compose down"), ("docker --context prod volume rm data", "docker volume rm"),
+    ("docker -H tcp://localhost.shop.io:2375 volume rm data", "docker volume rm"), ("kubectl --context minikube.shop.io delete ns demo", "kubectl delete ns")])
 def test_wipe_data_denies_what_runs_on_another_computer(guard, root, command, entry):
     (root / ".env").write_text(f"DATABASE_URL={LOCAL}\n", encoding="utf-8")  # It says nothing about the database there.
     text = denied(guard, root, bash(command, root))
@@ -4068,7 +4075,8 @@ def test_wipe_data_denies_what_runs_on_another_computer(guard, root, command, en
 
 @pytest.mark.parametrize("command", [
     "ssh localhost 'dropdb main'", "ssh prod 'docker compose up -d'", "heroku run rails db:migrate", "docker compose exec db sh -c 'dropdb -U $POSTGRES_USER $POSTGRES_DB'", "docker compose exec web bin/rails db:reset",
-    "docker compose exec web sh -c 'f() echo hi; f'", "kubectl --server https://127.0.0.1:6443 delete ns demo", "kubectl --context kind-dev exec db-0 -- dropdb main", "kubectl --context minikube delete ns demo", "kubectl config use-context k3d-dev && kubectl delete ns demo", "docker volume rm data"])
+    "docker compose exec web sh -c 'f() echo hi; f'", "kubectl --server https://127.0.0.1:6443 delete ns demo", "kubectl --context kind-dev exec db-0 -- dropdb main", "kubectl --context minikube delete ns demo", "kubectl config use-context k3d-dev && kubectl delete ns demo", "docker volume rm data",
+    "docker -H tcp://127.0.0.1:2375 volume rm data", "kubectl --context colima-dev delete ns demo"])
 def test_wipe_data_leaves_clusters_and_containers_on_this_computer_alone(guard, root, command):
     assert guard.decide(bash(command, root), root) is None
 

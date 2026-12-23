@@ -1377,6 +1377,16 @@ def test_a_build_saves_its_start_and_each_section(repo, forge, capsys, undo, tmp
     assert done["state"]["label"] == f"after {SECTION}" and (repo / "src/a.txt").read_text() == "section 1\n"
 
 
+def test_a_section_of_a_plan_that_names_no_project_saves_none_of_the_current_one(repo, forge, capsys, undo, tmp_path, monkeypatch):
+    """As when this suite records sections of its own plans: the folder it runs in is no part of them."""
+    plan = two_sections(tmp_path / "labels")
+    monkeypatch.chdir(repo)
+    code, payload = invoke(forge, capsys, "implement-record-section", "--sections-dir", str(plan / "sections"), "--section", SECTION, "--flight", "off",
+                           "--review-status", "pass", "--verification-outcome", "passed", "--verification-source", "attestation",
+                           "--verification", "pytest -q", *MANUAL_WAIVER)
+    assert code == 0 and undo("list", code=1)["error_code"] == "undo-nothing-saved", payload
+
+
 def test_a_build_outside_a_repository_or_beside_a_closed_one_goes_on(forge, project, capsys, monkeypatch, tmp_path):
     """Saving is a convenience there: it makes no folder in a project without Git, and never fails the build."""
     plan = two_sections(tmp_path / "labels")

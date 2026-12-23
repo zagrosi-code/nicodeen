@@ -19,7 +19,10 @@ from typing import NamedTuple
 from .guard_shell import GuardError, Shell, ShellReader, _program, _State, parse
 
 SETTINGS_LIMIT = 256 * 1024
-LOCAL_HOST = re.compile(r"^(?:localhost|127\.|0\.0\.0\.0|\[?::1\]?$|host\.docker|/|[a-z][\w-]*$)|(?:^|\.)(?:local|test|localhost|example(?:\.\w+)?)$", re.IGNORECASE)
+# Whole names: anybody may own one that only begins like these, such as `localhost.shop.io`.
+LOOPBACK = r"localhost|127(?:\.\d{1,3}){1,3}|\[?::1\]?"
+LOCAL_HOST = re.compile(rf"{LOOPBACK}|0\.0\.0\.0|host\.docker\.internal|/.*|[a-z][\w-]*"
+                        r"|(?:.*\.)?(?:local|test|localhost(?:\.localstack\.cloud)?|example(?:\.(?:com|net|org))?)", re.IGNORECASE)
 SETTING = re.compile(r"^[ \t]*(?:export[ \t]+)?(?P<name>\w+)[ \t]*=[ \t]*(?P<quote>[\"'`])?(?P<value>(?(quote)(?:(?!(?P=quote)).)+|[^\s\"'#]+))", re.MULTILINE)
 HOSTS = frozenset({"DB_HOST", "DATABASE_HOST", "PGHOST", "POSTGRES_HOST", "MYSQL_HOST", "MONGO_HOST"})
 AGREED = HOSTS | {"DATABASE_URL", "DB_URL"}  # The variables that name a project's own database.
@@ -62,7 +65,7 @@ URLS = frozenset({"--url", "-url", "--db-url", "--database-url", "-database", "-
 FOLDERS = frozenset({"-C", "--dir", "--cwd", "--prefix", "--schema", "--config", "--project-directory"})
 PACKAGES = frozenset({"--filter", "-F", "--workspace", "-w", "workspace"})
 KEPT = r"ns|namespaces?|pvc?s?|persistentvolume(?:claim)?s?|statefulsets?|sts"  # The kinds of a cluster that hold data.
-LOCAL_CLUSTER = r"kind-|k3d-|colima|minikube|(?:docker-desktop|docker-for-desktop|orbstack|rancher-desktop|microk8s)$"
+LOCAL_CLUSTER = r"(?:kind|k3d|colima|minikube)(?:-.*)?|docker-desktop|docker-for-desktop|orbstack|rancher-desktop|microk8s"
 
 
 class Wipe(NamedTuple):
@@ -297,7 +300,7 @@ def _bare(hosts: str) -> str:
 
 def _local(host: str) -> bool:
     """Whether a host is this computer or a container on it, whose name is one word but none that speaks of production."""
-    return not host or host.lower().startswith("%2f") or LOCAL_HOST.search(host) is not None and (
+    return not host or host.lower().startswith("%2f") or LOCAL_HOST.fullmatch(host) is not None and (
         "." in host or not re.search(r"(?<![a-z])(?:prod|production|prd|staging|live)(?![a-z])", host, re.IGNORECASE))
 
 
@@ -473,8 +476,8 @@ def _here(context: ShellReader, call: Call) -> bool:
     """Whether a tool works on this computer: over `ssh localhost`, on an emulator, or on a cluster or container engine that runs here."""
     words, given, join = call.words, {**context.env, **_given(context.command_text)}, context.path.join
     if call.tool == "ssh":
-        host = " ".join(words[_operand(words, SSH_VALUED):])
-        return re.match(r"(?:ssh://)?(?:[^@\s]*@)?(?:localhost|127\.|\[?::1)", host) is not None
+        host = "".join(words[_operand(words, SSH_VALUED):][:1])
+        return re.fullmatch(rf"(?:ssh://)?(?:[^@]*@)?(?:{LOOPBACK})(?::\d+)?/?", host, re.IGNORECASE) is not None
     if call.tool == "aws":
         service = "".join(words[_operand(words, VALUED):][:1]).removesuffix("api").upper()
         url = _option(words, "--endpoint-url") or given.get(f"AWS_ENDPOINT_URL_{service}") or given.get("AWS_ENDPOINT_URL")
@@ -493,7 +496,7 @@ def _here(context: ShellReader, call: Call) -> bool:
         kept = _text(context.resolve(path or join(context.home or "", ".kube", "config"), call.cwd or context.cwd))
         chosen = (_matches(r"\b(?:use-context|kubectx)\s+[\"']?([^\s\"';&|]+)", context.command_text)
                   or re.findall(r"(?m)^current-context:\s*[\"']?([^\s\"']+)", kept) or [""])
-        return re.match(LOCAL_CLUSTER, _option(words, "--context") or chosen[-1]) is not None
+        return re.fullmatch(LOCAL_CLUSTER, _option(words, "--context") or chosen[-1]) is not None
     if call.tool in CONTAINERS:
         folder = given.get("DOCKER_CONFIG") or join(context.home or "", ".docker")
         host = _option(words, "-H", "--host") or given.get("DOCKER_HOST") or ""
@@ -503,7 +506,7 @@ def _here(context: ShellReader, call: Call) -> bool:
         if chosen and chosen != ["default"]:  # Docker keeps each context's address under a hash of its name.
             kept = _text(join(folder, "contexts", "meta", hashlib.sha256(chosen[0].encode()).hexdigest(), "meta.json"))
             host = "".join(re.findall(r'"Host"\s*:\s*"([^"]+)"', kept)[:1]) or UNKNOWN
-        return re.match(r"$|unix:|npipe:|fd:|tcp://(?:localhost|127\.)", host) is not None
+        return re.fullmatch(rf"|(?:unix|npipe|fd):.*|tcp://(?:{LOOPBACK})(?::\d+)?/?", host) is not None
     return call.tool not in CLOUD and call.tool not in PLACES
 
 
