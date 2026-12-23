@@ -72,7 +72,7 @@ def kinds(forge, root):
 
 def test_the_check_runs_only_after_a_change_to_more_than_docs(root, stop):
     assert stop() is None and runs(root) == 0
-    write(root, {"README.md": "new words\n", "docs/guide.rst": "x"})
+    write(root, {"README.md": "new words\n", "docs/guide.rst": "x", ".nicodeen/handover/.gitignore": "*\n"})
     assert stop() is None and runs(root) == 0
     write(root, {"src/a.txt": "fine\n"})
     assert stop() is None and stop() is None and runs(root) == 1

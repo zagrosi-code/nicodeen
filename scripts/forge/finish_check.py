@@ -151,7 +151,7 @@ def _only_docs(store: _undo.Store, before: str, now: str) -> bool:
         names = _undo._names(store.git("diff-tree", "-r", "-z", "--name-only", before, now))
     except _undo.UndoError:  # The earlier files are past their time.
         return False
-    return all(PurePosixPath(name).suffix.lower() in DOCS for name in names)
+    return all(PurePosixPath(name).suffix.lower() in DOCS or _policy.STATE_DIRS[0] in PurePosixPath(name).parts for name in names)
 
 
 def _weaker(store: _undo.Store, before: str, now: str) -> list[str]:

@@ -108,20 +108,24 @@ class Repository:
             raise TeamError("team-repository", "Team collaboration requires a Git working tree with an initial commit.") from exc
 
 
-def local_state(parent: Path) -> Path | None:
-    """Where the checkout rooted at `parent` would keep a team's local state, in the Git folder its worktrees share;
-    None where no checkout is."""
+def admin_folder(parent: Path) -> Path | None:
+    """The Git folder of the checkout rooted at `parent`, found without running Git; None where no checkout is."""
     admin = storage.looked_up(parent / ".git")
     if admin.is_file():
         # Git owns these tiny path files; discovery validates them if opted in.
         raw = storage.read_text(admin) if admin.stat().st_size < 4096 else ""
-        if raw.startswith("gitdir: "):
-            admin = storage.real_path(parent / raw[8:].strip())
-            common = storage.looked_up(admin / "commondir")
-            if common.is_file() and common.stat().st_size < 4096:
-                admin = storage.real_path(admin / storage.read_text(common).strip())
-    elif not admin.is_dir():
+        return storage.real_path(parent / raw[8:].strip()) if raw.startswith("gitdir: ") else admin
+    return admin if admin.is_dir() else None
+
+
+def local_state(parent: Path) -> Path | None:
+    """Where the checkout rooted at `parent` would keep a team's local state, in the Git folder its worktrees share;
+    None where no checkout is."""
+    if (admin := admin_folder(parent)) is None:
         return None
+    common = storage.looked_up(admin / "commondir")
+    if common.is_file() and common.stat().st_size < 4096:
+        admin = storage.real_path(admin / storage.read_text(common).strip())
     return admin / "forge-team/state.json"
 
 

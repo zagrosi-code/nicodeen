@@ -255,7 +255,11 @@ def run(args) -> int:
         if not target.is_dir():
             raise ValueError("Choose a project directory with --target-dir.")
         plans, warnings = _plans(target, args.plan_path)
-        notes = list(handover.notes(target))[:MAX_PLANS]
+        try:
+            notes = handover.current(target)[:MAX_PLANS]
+        except (OSError, ValueError) as exc:
+            notes = []
+            warnings.append(str(exc))
         topic = _topic(args.topic, args.question, plans + notes)
         tools = {key: row["available"] for key, row in
                  capabilities.local_tool_status(["git", "node", "npm", "uv", *policy.LOCAL_TOOL_NAMES]).items()}

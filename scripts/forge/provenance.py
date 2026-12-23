@@ -75,7 +75,7 @@ def git_bytes(root: Path, *args: str, data: bytes | None = None, check: bool = T
     if listing := "--others" in args:
         environment.update(_git_listing.C_LOCALE)
     try:
-        result = subprocess.run(["git", "--no-optional-locks", *args], cwd=root, env=environment, input=data,
+        result = subprocess.run(["git", "--no-optional-locks", "-c", "log.showSignature=false", *args], cwd=root, env=environment, input=data,
                                 capture_output=True, timeout=timeout, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
         raise ValueError(f"Git is unavailable: {exc}") from exc
