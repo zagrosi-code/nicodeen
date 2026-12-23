@@ -93,6 +93,9 @@ def _check_release(previous, state, messages):
 
     update_json(state, save)
     if verified:
+        if not is_ahead("0.11.1", release.version) and (not previous or is_ahead("0.11.1", previous["version"])):
+            messages.append("Check AGENTS.md and CLAUDE.md with doc-check. Replace $nicodeen:usertest with "
+                            "$nicodeen:user-testing and /nicodeen:usertest with /nicodeen:user-testing.")
         messages.append(f"Verified {PLUGIN_ID} stable release {release.tag} at {release.commit[:7]}.")
     return _report("checked", messages, release.version, release.commit)
 

@@ -223,3 +223,14 @@ def test_this_repository_keeps_its_own_word():
     from forge_test_helpers import ROOT
     report = json.loads(run_raw("doc-check", "--target-dir", str(ROOT)).stdout)
     assert not [item for item in report["findings"] if item["kind"] in ("broken-link", "broken-import", "no-such-line", "moved-line")]
+
+
+@pytest.mark.parametrize("name,prefix", [("/nested/AGENTS.md", "$"), ("/dist/CLAUDE.local.md", "/")])
+def test_retired_usertest_instructions_suggest_the_right_host_spelling(repo, name, prefix):
+    old = prefix + "nicodeen:usertest"
+    page = f"<!-- {old} -->\nRun `{old}` before shipping.\nUse {old} today.\n{old}-exhibit {old}_v2 /other:usertest"
+    expected = [(n, old, f"use {prefix}nicodeen:user-testing") for n in (2, 3)]
+    assert [(line, text, hint) for kind, line, text, hint in found(check(repo, page, name=name))
+            if kind == "retired-skill"] == expected
+    assert expected[0][2] in check(repo, page, name=name, args=("--pretty",))
+    assert not found(check(repo, f"Replaced `{old}` in 0.11.0.", name="/docs/releases.md"))

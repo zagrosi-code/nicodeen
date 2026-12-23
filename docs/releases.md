@@ -1,5 +1,11 @@
 # Releases
 
+## 0.11.1 — verify before publishing
+
+- The release command and npm workflow check the latest main push and final validation job for the exact commit. A missing, pending or failed check stops publication.
+- `doc-check` flags retired user test calls in saved instructions. The stable updater explains the [replacement commands](upgrading.md) without editing instructions.
+- Windows runs browser-heavy CLI tests in sequence. A failed check now shows its original diagnostics.
+
 ## 0.11.0 — say what you need, and seven new skills
 
 Say “use nicodeen to …” and it picks the skill. The [guides](https://zagrosi-code-nicodeen.docs7.io/) now start with sentences to say, with the commands beside them, and there is [one page for agents](https://zagrosi-code-nicodeen.docs7.io/agents).

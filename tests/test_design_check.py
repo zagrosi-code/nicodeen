@@ -1189,18 +1189,33 @@ def test_a_thing_is_dragged_by_a_finger_or_held_in_the_hand_and_a_dead_one_is_to
         pass
 
 
+# Each of these CLI calls can start four browsers. Keep the batches on one Windows worker.
+browser_batch = (pytest.mark.xdist_group(name="design-cli") if os.name == "nt" and os.environ.get("PYTEST_XDIST_WORKER")
+                 else lambda test: test)
+
+
+def _checked_pages(done, expected=1):
+    context = f"exit {done.returncode}\n{done.stdout}\n{done.stderr}"
+    assert done.returncode == expected, context
+    data = json.loads(done.stdout)
+    assert data.get("success") is (expected == 0) and isinstance(data.get("pages"), list) and data["pages"], context
+    return data["pages"]
+
+
+@browser_batch
 def test_what_a_script_places_when_it_is_seen_is_not_called_cut_off(tmp_path):
     (tmp_path / "index.html").write_text(SOUND.replace("</main>", """</main><div style="height:3000px"></div><p id=tag style="position:absolute;left:0;top:2900px;white-space:nowrap">Four roof panels</p>
       <script>new IntersectionObserver(all => { if (all.at(-1).isIntersecting) tag.style.left = `${innerWidth - 180}px`; }).observe(tag); addEventListener('resize', () => { if (tag.getBoundingClientRect().top < innerHeight) tag.style.left = `${innerWidth - 180}px`; })</script>"""), encoding="utf-8")
     done = run_raw("design", "check", str(tmp_path / "index.html"), timeout=200)
-    assert "cut-off" not in {row["rule"] for row in json.loads(done.stdout)["pages"][0]["findings"]}, done.stdout
+    assert "cut-off" not in {row["rule"] for row in _checked_pages(done, expected=0)[0]["findings"]}, done.stdout
 
 
+@browser_batch
 def test_a_state_only_a_phone_has_is_read_there(tmp_path):
     (tmp_path / "index.html").write_text(SOUND.replace("</style>", "#burger{display:none}@media(max-width:600px){#burger{display:block}}</style>").replace("<main>", """<main><button id=burger onclick="menu.hidden = !menu.hidden">Menu</button><p id=menu hidden style="color:#ccc">Fares coming soon</p>"""), encoding="utf-8")
     (tmp_path / "design.json").write_text(json.dumps({"version": 1, "screens": {"home": {"open": "index.html", "never": dict.fromkeys(("empty", "loading", "error", "long"), "One page of words."), "states": {"menu open": {"do": [{"click": "#burger"}]}}}}}), encoding="utf-8")
     done = run_raw("design", "check", "--plan", str(tmp_path / "design.json"), "--screen", "home (menu open)", timeout=200)
-    [page] = json.loads(done.stdout)["pages"]
+    [page] = _checked_pages(done)
     assert {row["rule"]: row["widths"] for row in page["findings"]} == {"low-contrast": [390], "placeholder-text": [390], "partial-state": [820, 1440]} and "#burger" in page["findings"][-1]["note"], page
     assert page["widths"] == [320, 384, 390, 448, 512, 576]
     look = run_raw("design", "look", "--plan", str(tmp_path / "design.json"), "--screen", "home (menu open)", "--out", str(tmp_path / "look"), timeout=200)
@@ -1208,14 +1223,16 @@ def test_a_state_only_a_phone_has_is_read_there(tmp_path):
     assert look.returncode == 0 and any("1440 px: Step" in note for note in seen["notes"]) and any("390" in path for item in seen["pictures"] for path in item["files"]), look.stdout
 
 
+@browser_batch
 def test_a_screen_no_width_can_reach_is_lost_and_not_partly_there(tmp_path):
     (tmp_path / "index.html").write_text(SOUND, encoding="utf-8")
     (tmp_path / "design.json").write_text(json.dumps({"version": 1, "screens": {"home": {"open": "index.html", "do": [{"click": "text=No such button"}], "never": dict.fromkeys(("empty", "loading", "error", "long"), "One page of words.")}}}), encoding="utf-8")
     done = run_raw("design", "check", "--plan", str(tmp_path / "design.json"), timeout=200)
-    [page] = json.loads(done.stdout)["pages"]
+    [page] = _checked_pages(done)
     assert done.returncode == 1 and [row["rule"] for row in page["findings"]] == ["lost-state"], page
 
 
+@browser_batch
 def test_a_state_that_is_lost_does_not_hide_the_others(tmp_path):
     (tmp_path / "index.html").write_text(SOUND, encoding="utf-8")
     plan = tmp_path / "design.json"
@@ -1223,7 +1240,7 @@ def test_a_state_that_is_lost_does_not_hide_the_others(tmp_path):
     plan.write_text(json.dumps({"version": 1, "screens": {"home": {"open": "index.html", "never": never, "states": {
         "gone": {"do": [{"click": "text=Buy a boat"}]}, "fares hidden": {"do": [{"click": "text=Show or hide fares"}]}}}}}), encoding="utf-8")
     done = run_raw("design", "check", "--plan", str(plan), "--screen", "home (gone)", "--screen", "home (fares hidden)", timeout=180)
-    pages = json.loads(done.stdout)["pages"]
+    pages = _checked_pages(done)
     assert done.returncode == 1 and [(page["page"], [row["rule"] for row in page["findings"]]) for page in pages] == [("home (gone)", ["lost-state"]), ("home (fares hidden)", [])]
     assert "Buy a boat" in pages[0]["findings"][0]["note"] and done.stderr.count(": done") == 2
 
@@ -1697,3 +1714,11 @@ def test_a_browser_that_is_missing_is_no_verdict_on_the_page(tmp_path):
     page.write_text(SOUND, encoding="utf-8")
     done = run_raw("design", "check", str(page), "--browser", str(tmp_path / "none"))
     assert done.returncode == 126 and json.loads(done.stdout)["error_code"] == "browser-unavailable"
+
+
+@pytest.mark.parametrize("code", [2, 126])
+def test_phone_error_keeps_the_failed_cli_diagnostic(code):
+    done = subprocess.CompletedProcess([], code, '{"success":false,"error":"original error"}', "browser details")
+    with pytest.raises(AssertionError, match="original error") as failure:
+        _checked_pages(done)
+    assert "browser details" in str(failure.value)

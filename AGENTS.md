@@ -76,11 +76,11 @@ For a runtime change:
    `.codex-plugin/plugin.json`, `package.json` and `gemini-extension.json`.
 3. Add a `## X.Y.Z — title` entry at the top of `docs/releases.md`.
 
-Publishing a stable GitHub release also publishes that version to npm.
-`.github/workflows/publish.yml` fails unless the tag is `v` plus the package
-version, and skips a version npm already has. npm never replaces a version: fix a
-bad release with the next patch, never by moving its tag. To publish by hand, use
-a fresh clone of the tag, since npm would pack a checkout's untracked files.
+Run `python3 tools/release_gate.py` on clean main. Add `--create` only with
+release approval. It checks the latest main push and its final validate job for
+that commit. The stable GitHub release triggers `.github/workflows/publish.yml`,
+which rechecks the tag, version and CI before publishing to npm. It skips published
+versions. Never move a tag or reuse a published version. Cut the next patch instead and recheck both host installations.
 
 npm trusts this repository and that file name to publish, so no token is stored. If
 the file is renamed or npm asks the workflow for a login, an owner of the package
