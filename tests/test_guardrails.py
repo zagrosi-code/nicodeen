@@ -667,6 +667,7 @@ def test_delete_rule_knows_what_mktemp_made(guard, tree, command, why):
     ('X=build; d() { if a; then local X="$X"; fi; ls "$X"; }; d; rm -rf "$X"', 'X=build; d() { local X=tmp; declare -g X=~; }; d; rm -rf "$X"'),
     ('X=~; d() { local X=tmp; declare -g X=build; }; d; rm -rf "$X"', 'd() { local X=~; typeset -g X=build; rm -rf "$X"; }; d'),
     ('X=$(mktemp -d "${TMPDIR:-/tmp}/x.XXXX"); rm -rf "$X"', 'rm -rf "${HOME:-/tmp/x}"'),
+    ('d() { local -i n=1; declare -g -i X=2; }; d; rm -rf "$X"', 'd() { local -r n=1; declare -g -r X=~; }; d; rm -rf "$X"'),
 ])
 def test_delete_rule_reads_a_function_where_it_is_called(guard, tree, harmless, dangerous):
     """Declaring one changes nothing, and what it calls its own ends with it."""

@@ -108,32 +108,43 @@ def repositories(root: Path, name: str | None) -> list[tuple[str, str, str]]:
         return [(host, owner, repository)]
     if not (found := _remotes(root)):
         raise ValueError("No remote here points at a GitHub repository; name it with --repo OWNER/NAME.")
-    return found
+    return list(dict.fromkeys(found.values()))
 
 
-def _remotes(root: Path) -> list[tuple[str, str, str]]:
-    """The GitHub repositories that the remotes point at."""
-    found = []
-    for remote in ("upstream", "origin", *(_provenance.git(root, "remote", check=False) or "").split()):
-        url = (_provenance.git(root, "remote", "get-url", "--", remote, check=False) or "").strip()
-        if (match := REMOTE.match(url)) and (place := (match["host"], match["owner"], match["name"])) not in found:
-            found.append(place)
-    return found
+def _place(url: str) -> tuple[str, str, str] | None:
+    match = REMOTE.match(url)
+    return (match["host"], match["owner"], match["name"]) if match else None
+
+
+def _remotes(root: Path) -> dict[str, tuple[str, str, str]]:
+    """The GitHub repository that each remote points at."""
+    names = dict.fromkeys(("upstream", "origin", *(_provenance.git(root, "remote", check=False) or "").split()))
+    return {name: place for name in names if (place := _place((_provenance.git(root, "remote", "get-url", "--", name, check=False) or "").strip()))}
+
+
+def _followed(root: Path, branch: str) -> list[str]:
+    """The remotes, or their addresses, whose branch of the same name this one follows or is pushed to."""
+    said = _provenance.git(root, "config", "-z", "--get-regexp", r"^(branch\..*\.(remote|merge|pushremote)|remote\.pushdefault)$", check=False) or ""
+    kept = {name: value for name, _, value in (row.partition("\n") for row in said.split("\0"))}
+    remote, merge, push = (kept.get(f"branch.{branch}.{what}") for what in ("remote", "merge", "pushremote"))
+    return [name for name in (remote if merge == f"refs/heads/{branch}" else None, push or kept.get("remote.pushdefault")) if name]
 
 
 def _own(root: Path, places: list[tuple[str, str, str]]) -> tuple[tuple[str, str, str], int]:
     """The pull request of the branch checked out here. Any fork may have a branch of its name, so those that stand at this commit or come from a
-    repository that a remote here points at go first, and of these the open ones."""
+    repository that a remote here points at go first, of these the open ones, and of these the one of the branch that this one follows."""
     branch = (_provenance.git(root, "symbolic-ref", "--short", "-q", "HEAD", check=False) or "").strip()
     if not branch:
         raise ValueError("No branch is checked out; give the pull request's number.")
-    head, here = _provenance.commit_id(root, "HEAD"), {"/".join(place[1:]).lower() for place in _remotes(root)}
-    found: list[tuple[tuple[bool, bool, bool], tuple[str, str, str], int]] = []
+    head, remotes = _provenance.commit_id(root, "HEAD"), _remotes(root)
+    followed = {"/".join(place[1:]).lower() for remote in _followed(root, branch) if (place := remotes.get(remote) or _place(remote))}
+    here = followed | {"/".join(place[1:]).lower() for place in remotes.values()}
+    found: list[tuple[tuple[bool, ...], tuple[str, str, str], int]] = []
     for place in places:
         for row in _query(place, FIND, branch=branch)["pullRequests"]["nodes"]:
-            moved, home = row["headRefOid"] != head, (row.get("headRepository") or {}).get("nameWithOwner") or ""
-            found.append(((moved and home.lower() not in here, row["state"] != "OPEN", moved), place, row["number"]))
-        if any(not (foreign or closed) for (foreign, closed, _), *_ in found):
+            moved, home = row["headRefOid"] != head, ((row.get("headRepository") or {}).get("nameWithOwner") or "").lower()
+            found.append(((moved and home not in here, row["state"] != "OPEN", home not in followed, moved), place, row["number"]))
+        if any(not (foreign or closed) for (foreign, closed, *_), *_ in found):
             break
     if not found:
         raise ValueError(f"No pull request comes from the branch {branch}.")
@@ -186,7 +197,7 @@ def _checks(pull: dict[str, Any]) -> Checks:
             replaced.append(older)
         rows[key] = row
     found = Checks(list(rows.values()), _beyond(rollup["contexts"]), rollup.get("state"))
-    if found.state in BAD and not found.named("failed"):  # It still counts one that seems replaced.
+    if found.state in BAD and not (found.named("failed") or found.unlisted):  # It still counts one that seems replaced.
         found.rows.extend(row for row in replaced if row["outcome"] == "failed")
     return found
 

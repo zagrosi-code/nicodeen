@@ -487,6 +487,24 @@ def test_files_that_fail_after_all_are_proved_no_longer(root, stop, forge):
     assert stop(session=forge.policy.SELF_TEST_SESSION)["decision"] == "block" and forge.finish_check.proof(root) is None
 
 
+def test_a_slow_failure_takes_no_newer_pass_away(root, stop, forge, monkeypatch):
+    """Another session's work may pass while the check still runs on what came before it."""
+    assert stop(session="other") is None
+    write(root, {"src/b.txt": "first\n"})
+    assert stop(session="other") is None and forge.finish_check.proof(root)
+    execute = forge.finish_check._run
+
+    def slow(*args):
+        monkeypatch.setattr(forge.finish_check, "_run", execute)
+        write(root, {"src/b.txt": "second\n"})
+        assert stop(session="other") is None
+        return {"failing": True, "says": "It fails.", "then": "", "note": "it fails"}, None
+
+    monkeypatch.setattr(forge.finish_check, "_run", slow)
+    assert stop(session=forge.policy.SELF_TEST_SESSION)["decision"] == "block"
+    assert forge.finish_check.proof(root)
+
+
 def test_a_failure_the_self_test_saw_is_older_than_the_turn(root, stop, prompt, forge):
     write(root, {"src/a.txt": "bad\n"})
     for number in ("test one", "test two"):  # A second self-test asks again, and answers for no other session.

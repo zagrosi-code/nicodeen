@@ -2079,12 +2079,14 @@ class ShellReader:
                     if assignment:
                         self._set(*assignment, state)
                     name = assignment[0] if assignment else self._declared(word, builtin, state)
+                    if not _NAME.fullmatch(name):  # An option.
+                        continue
                     if state.locals is not None and builtin in ("local", "declare", "typeset"):
                         if not any("g" in option for option in options):
                             state.locals.setdefault(name, (before[name],) if name in before else ())
                         elif name in state.locals:  # It sets the one that the function's own hides.
                             state.locals[name], state.variables[name] = (state.variables[name],), before.get(name)
-                    if exports and _NAME.fullmatch(name):
+                    if exports:
                         state.exported.add(f"function {name}" if functions else name)
         elif (command.dialect == "pwsh" and len(words) >= 2 and words[1].plain() == "="
               and len(words[0].parts) == 1 and words[0].parts[0][0] == "var"):

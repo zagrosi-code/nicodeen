@@ -428,6 +428,16 @@ def test_the_commit_takes_each_file_as_it_was_added(parted, tool):
         assert report["next_action"].startswith(step) and report.get("unknown") == (["note.md"] if found else None)
 
 
+def test_nobody_is_told_to_add_what_still_holds_markers(clashing, tool):
+    """What was added may be whole while the file on disk is not."""
+    merge(clashing, {"shop.py": BODY + OURS + THEIRS})
+    git(clashing, "add", "shop.py")
+    write(clashing, own({"shop.py": f"{BODY}<<<<<<< HEAD\n{OURS}=======\n{THEIRS}>>>>>>> main\n"}))
+    report = tool.check(clashing)
+    assert report["state"] == "open" and [clash["path"] for clash in report["clashes"]] == ["shop.py"]
+    assert report["next_action"].startswith("Settle what still clashes")
+
+
 def test_work_after_the_merge(clashing, tool):
     """The merge is judged as it was committed. What is put right since then is no news, and what isn't has moved to another line."""
     merge(clashing, {"shop.py": BODY + OURS.replace(LAST, "") + THEIRS})

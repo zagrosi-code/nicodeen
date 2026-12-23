@@ -1122,6 +1122,16 @@ def test_a_prompt_of_another_session_leaves_this_ones_turn(project, prompt, undo
     assert undo("restore")["state"]["label"] == "second" and (project / "src/a.txt").read_text() == "two\n"
 
 
+def test_sessions_that_only_talk_push_no_saved_state_out(project, prompt, undo):
+    write(project, {"src/a.txt": "a draft\n"})
+    undo("save", "--label", "draft")
+    write(project, {"src/a.txt": "now\n"})
+    for number in range(3):
+        for session in "ab":
+            prompt(f"{session} {number}", session=session)
+    assert [state["label"] for state in undo("list")["states"]] == ["b 2", "a 2", "draft"]
+
+
 def test_several_sessions_get_their_own_turn_and_a_warning(forge, project, prompt, undo, monkeypatch):
     first, second = (f"{digit * 8}-0000-0000-0000-000000000000" for digit in "12")
     prompt("mine", session=first)

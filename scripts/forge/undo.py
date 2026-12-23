@@ -29,7 +29,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from functools import cached_property
-from itertools import pairwise
+from itertools import pairwise, takewhile
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -638,19 +638,20 @@ def _save(store: Store, saved: dict[str, Any], kind: str, label: str = "", sessi
     for the present before going back, and a turn that changed nothing gives its place to the session's next one. The caller
     holds the lock."""
     tree, facts = present or _observe(store)
-    latest = saved["states"][-1] if saved["states"] else None
-    number = saved["next"]
-    merges = kind in ("command", "undo") or kind == "turn" and latest and (
-        latest["kind"] == "command" or latest["kind"] == "turn" and latest["session"] == session)
-    if latest and merges and _holds_all(store, latest, tree, facts):
-        if kind != "turn":
-            return latest, facts
-        number = saved["states"].pop()["id"]
+    states, number = saved["states"], saved["next"]
+    alike = takewhile(lambda state: _holds_all(store, state, tree, facts), reversed(states))
+    if kind in ("command", "undo") and (latest := next(alike, None)):
+        return latest, facts
+    if kind == "turn":  # Other sessions' turns may stand between its own two.
+        for state in [state for place, state in enumerate(alike) if
+                      (state["kind"], state["session"]) == ("turn", session) or state["kind"] == "command" and not place]:
+            number = state["id"] if state is states[-1] else number
+            states.remove(state)
     said = store.word("hash-object", "-w", "--stdin", data=json.dumps(facts, sort_keys=True).encode())
     _name(store, f"{store.refs}/{number}", store.word("mktree", data=f"100644 blob {said}\tfacts\n040000 tree {tree}\tfiles\n".encode()))
     state = {"id": number, "at": _storage.now_iso(), "kind": kind, "label": _label(label), "session": session, "head": _head(store),
              "tree": tree, "facts": said}
-    saved["states"].append(state)
+    states.append(state)
     saved |= {"next": max(saved["next"], number + 1), "root": str(store.root)}  # A project that moved takes its states along.
     _storage.write_json(store.log, saved)
     return state, facts

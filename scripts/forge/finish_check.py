@@ -196,7 +196,7 @@ def _decide(project: _Project, commands: tuple[str, ...], session: str | None, *
     def answered(tree: str, **answer: Any) -> None:
         """These files have their answer, and later ones are compared with them."""
         if answer:
-            _storage.write_json(project.record, {**record, "tree": tree, **answer})
+            _put(project, commands, {"tree": tree, **answer})
             if "tests" in answer:  # Later runs are compared with this one, also after failures.
                 _keep(project, "passed", tree)
         _note(project, session, {"number": turn["number"], "open": False, "waiting": False, "tree": tree, "since": _point(store, tree)})
@@ -231,11 +231,8 @@ def _decide(project: _Project, commands: tuple[str, ...], session: str | None, *
         if own:
             _undo.save(project.folder, "passed", " and ".join(commands), session)
         return None
-    if problem["failing"] and (held := record.get("passed_tree")) and _idle(store, held, now):  # The very files that passed.
-        record = {name: value for name, value in record.items() if name not in ("passed", "passed_tree")}
-        _storage.write_json(project.record, record)
-    if forced and problem["failing"]:  # Before any work, so that no later turn takes the blame.
-        _storage.write_json(project.record, {**record, "failing": True})
+    if problem["failing"]:  # Before any work, it is said at once, so that no later turn takes the blame.
+        _put(project, commands, {"failing": True} if forced else {}, failed=now)
     count = failed["count"] + 1 if failed and again else 1
     answer = {"failing": True} if problem["failing"] else {"failing": False, "tests": {"tree": after, "ran": tests}}
     if problem.get("over") or count > TRIES or stuck:
@@ -257,10 +254,19 @@ def _load(project: _Project, commands: tuple[str, ...]) -> dict[str, Any]:
     return {"version": 1, "commands": list(commands)}
 
 
+def _put(project: _Project, commands: tuple[str, ...], answer: dict[str, Any], failed: str | None = None) -> None:
+    """Add to the last answer, which another session may have changed since this one read it. If these very files failed now, they no longer passed."""
+    with _storage.file_lock(project.record):
+        record = _load(project, commands)
+        if failed and (held := record.get("passed_tree")) and _idle(project.store, held, failed):
+            del record["passed"], record["passed_tree"]
+        _storage.write_json(project.record, {**record, **answer})
+
+
 def start(target: Path, commands: tuple[str, ...]) -> None:
     """Take the files as they stand at install for checked, so that only later changes count."""
     project = _project(target)
-    _storage.write_json(project.record, {**_load(project, commands), "tree": _present(project.store)})
+    _put(project, commands, {"tree": _present(project.store)})
 
 
 def begun(target: Path) -> bool:

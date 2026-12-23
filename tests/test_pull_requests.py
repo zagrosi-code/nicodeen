@@ -451,6 +451,7 @@ def test_a_very_long_talk_is_cut_with_a_word(github):
     ([("lint", "FAILURE", 4), ("test", "FAILURE", 5), ("test", "SUCCESS", 9, "CI", 2)], {}, ["CI / lint (push)", "CI / test (push)"], "2 failing checks"),  # or share a name.
     ([("test", "FAILURE", 5), ("test", "SUCCESS", 9)], {"state": "SUCCESS"}, [], None), ([("test", "FAILURE", 5), ("test", "SUCCESS", 9)], {}, ["CI / test (push)"], "1 failing check"),
     ([("test", "SUCCESS", 5), ("test", "FAILURE", 9)], {}, ["CI / test (push)"], "1 failing check"),
+    ([("test", "FAILURE", 5), ("test", "SUCCESS", 9)], {"beyond": 40}, [], "a failing check that GitHub did not list"),
     ([("lint", "SUCCESS", 1)], {"beyond": 40}, [], "a failing check that GitHub did not list"), ([("lint", "SUCCESS", 1)], {"beyond": 40, "state": "SUCCESS"}, [], None)])
 def test_no_failing_check_is_hidden_by_another(github, items, options, failed, blocked):
     github.answer([pull(7, reviewDecision=None, commits=checks(*items, **options))])
@@ -510,6 +511,18 @@ def test_status_guesses_at_no_pull_request_of_another_fork(github, repo, rows, p
         assert github("status")["number"] == picked
     else:
         assert "come from a branch side: acme/app#22, acme/app#11. Give the number of the one you mean." in github("status", code=1)["error"]
+
+
+@pytest.mark.parametrize("remote", ["origin", "https://github.com/Ana/app.git"], ids=["a remote", "an address, as `gh pr checkout` leaves it"])
+def test_status_takes_the_pull_request_of_the_branch_that_this_one_follows(github, repo, remote):
+    """Another fork may hold the very commit that is checked out here."""
+    git(repo, "switch", "-qc", "side")
+    git(repo, "remote", "set-url", "origin", "https://github.com/ana/app.git")
+    for name, value in (("remote", remote), ("merge", "refs/heads/side")):
+        git(repo, "config", f"branch.side.{name}", value)
+    github.answer([pull(22)], found=[{"number": number, "state": "OPEN", "headRefOid": commit, "headRepository": {"nameWithOwner": home}} for number, commit, home in (
+        (31, git(repo, "rev-parse", "HEAD").strip(), "ben/app"), (22, "b" * 40, "ana/app"))])
+    assert github("status", "--repo", "acme/app")["number"] == 22
 
 
 def test_queue_sorts_by_who_acts_next_and_what_a_mistake_would_cost(github):

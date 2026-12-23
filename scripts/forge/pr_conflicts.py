@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import functools
 from itertools import chain, islice, repeat
 from pathlib import Path, PurePosixPath
@@ -295,11 +295,11 @@ def _ahead(git: Git, case: Case, trial: Trial) -> tuple[dict[str, Any], Iterator
 
 
 def _behind(git: Git, case: Case, trial: Trial, changes: list[_loss.Changes], merged: _loss.Changes, later: _loss.Changes | None,
-            ) -> tuple[dict[str, Any], Iterator[Place]]:
-    """What the merge has lost, what of it is not added yet, and where it still holds conflict markers."""
-    rows = [] if case.result else git.names("diff", "--name-status", "--no-renames", "--ignore-submodules=all", "-z")
-    unmerged = [name for how, name in zip(rows[::2], rows[1::2]) if how == "U"]
-    edited = dict.fromkeys(rows[1::2])  # Since they were added.
+            differs: list[str]) -> tuple[dict[str, Any], Iterator[Place]]:
+    """What the merge has lost, what of it is not added yet, and where it still holds conflict markers. `differs` lists how each file on disk
+    differs from what was added, and its name."""
+    unmerged = [name for how, name in zip(differs[::2], differs[1::2]) if how == "U"]
+    edited = dict.fromkeys(differs[1::2])
     touched = {*unmerged, *(name for side in changes for start, change in side.items() for name in (start, change.path))}
     marked = _marked(changes, merged)
     if later is not None:
@@ -326,10 +326,14 @@ def check(root: Path, base: str | None = None, commit: str | None = None, before
             tree = trial.tree
             found, places = _ahead(git, case, trial)
         else:
-            merged = _on_disk(git, case, changes) if case.result is None else _changes(git, *_made(case, case.start), "--")
+            differs = [] if case.result else git.names("diff", "--name-status", "--no-renames", "--ignore-submodules=all", "-z")
+            disk = _on_disk(git, case, changes) if differs or case.result is None else {}
+            if _marked(changes, disk):  # What was added may be whole, but `git add` would put these markers into it.
+                case = replace(case, result=None)
+            merged = disk if case.result is None else _changes(git, *_made(case, case.start), "--")
             later = _on_disk(git, case, changes) if case.result and _provenance.is_ancestor(root, case.result, "HEAD") else None
             result, tree = (merged, case.result) if later is None else (later, None)
-            found, places = _behind(git, case, trial, changes, merged, later)
+            found, places = _behind(git, case, trial, changes, merged, later, differs)
         clashes = list(islice(places, SHOWN + 1))
         most = max(3, min(LINES, 5 * LINES // max(1, len(clashes))))
         leads = _merge_leads.find(git, case, changes, result, tree)
