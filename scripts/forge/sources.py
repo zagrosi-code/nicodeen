@@ -83,7 +83,7 @@ TEST_MANIFEST = {
     "test_direct_trials.py": "58eb467db4ba289ac9a94d1ea6ec92b87ba957ff1efc3eeeca9ece7153aa643a",
     "test_directory_observations.py": "8a444d00cf2273f5e32f0722de4efe23b008e22e325ac8c5f431f2f62e2692fa",
     "test_doc_check.py": "1ad7a92bda88206042179a2e854649e6e74f403930cff558f30c4385aaeea50b",
-    "test_doc_limits.py": "a87a0ba8854634af2a0f104f137ca4f4a740eff4f7b980e5fdcdc53d4832f343",
+    "test_doc_limits.py": "09e529c0bb5453f7ff336404a70c9e7e41efb1953de6b74c0114c83616465788",
     "test_engineering_guidance.py": "6b4cd2be8cc5d2726a8745074981e84d03f1733674d6acd966fd8c92ecc17bd7",
     "test_evaluation_docs.py": "9494a7f95f4058d91c32a9834998fcd0430f784d48c03e38189ab034c8a7b483",
     "test_evaluations.py": "731d12e672044f1c94f58bf61c8ed9221d04496de2237e8b49955c275fdde09d",

@@ -18,7 +18,7 @@ CEILINGS = {
     "docs/project-ledger.md": 1_396,
     "docs/review-packet.md": 1_400,
     "docs/rules.md": 1_410,
-    "docs7/guardrails.mdx": 1_044,
+    "docs7/guardrails.mdx": 1_041,
     "docs7/update.mdx": 1_085,
     "skills/implement/references/compatibility.md": 1_805,
     "skills/implement/references/detached-protocol.md": 3_177,

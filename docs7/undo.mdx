@@ -11,7 +11,7 @@ back. It never moves a commit, a branch or a stash.
 Use nicodeen to undo your last turn. Show me what would change first.
 ```
 
-## Take changes back
+## Revert an agent's changes
 
 | You want back | Say “Use nicodeen to …” |
 | --- | --- |
@@ -51,7 +51,7 @@ helper=$(command ls -t ~/.claude/plugins/cache/zagrosi/nicodeen/*/scripts/zagros
 python3 "$helper" hooks install --host claude --target-dir "$PWD" --undo --pretty
 ```
 
-For Codex, write `~/.codex` and `--host codex`. Saved states stay on your computer, beside the Git
+For Codex, write `~/.codex` and `--host codex`. Saved states, your checkpoints, stay on this computer, beside the Git
 history, for 14 days and at most 200 of them. They leave out files over 20 MB and ignored folders
 such as `node_modules`. They can hold small ignored files such as `.env`; deleting the folder that
 `undo list` names removes them all.

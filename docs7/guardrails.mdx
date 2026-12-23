@@ -4,8 +4,8 @@ sidebarTitle: Guardrails
 description: Stop dangerous commands before they run. A hook refuses deletes outside the project, force pushes, `.env` reads, binary commits and database wipes; allow what your project needs.
 ---
 
-A guardrail checks each command before it runs and refuses the ones that can't be taken back. Plain
-rules decide, never a model.
+A guardrail checks each command before it runs and refuses destructive ones. Plain rules decide, never
+a model.
 
 ```text
 Use nicodeen to block risky commands in this project.
@@ -24,7 +24,7 @@ or remove it. Guardrails are off until you ask, and they are not a sandbox.
 | `secret-read` | Reading `.env` files, private keys and credential files. Samples such as `.env.example` pass |
 | `binary-commit` | Committing a new image or video, or a binary of 5 MiB or more |
 | `guard-tamper` | Changing the guardrails file or hook settings |
-| `wipe-data` | Emptying a database on another computer, or destroying cloud resources, as `terraform destroy` does |
+| `wipe-data` | Dropping or emptying a database on another computer, or destroying cloud resources, as `terraform destroy` does |
 
 Deletes inside the project pass, such as `rm -rf src`. Turn on [undo](/undo#turn-it-on) as well to get
 those files back.
