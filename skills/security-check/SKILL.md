@@ -37,7 +37,7 @@ pre-approvals match. Under `run_workflow.py`, use its supplied Python.
 python3 "{plugin_root}/scripts/zagrosi_skills.py" security-scan --target-dir "{target_dir}" --sheet --pretty
 ```
 
-It reads the code only, and writes one row per route, table and lead to `.nicodeen/security/check.md`, which Git ignores.
+It only reads code, and writes one row per route, reachable table and lead to `.nicodeen/security/check.md`, which Git ignores.
 Each row is a question, not a verdict. List routes it has “Not looked at” with the framework's own command and add rows
 by hand. Open each check it counted: does it really ask? Read the project's notes on who may do what, then tell the user
 what you found, worst first. `leftovers --all` adds stand-ins and test data that would go live.

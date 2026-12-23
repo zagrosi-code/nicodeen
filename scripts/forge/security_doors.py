@@ -376,6 +376,11 @@ def _whose(text: str, given: set[str]) -> tuple[bool, bool]:
     return any(ID.search(name) and not NOT_THEIRS.search(name) for name in sent), bool(OWNER.search(rest))
 
 
+def hashed(*texts: str) -> str:
+    """What tells this code from any other, however it is laid out."""
+    return hashlib.sha256(" ".join("\n".join(texts).split()).encode()).hexdigest()[:12]
+
+
 @dataclass
 class Door:
     """One place a request can reach, with the code that answers it."""
@@ -387,6 +392,7 @@ class Door:
     front: str = ""  # Code that runs before it.
     missing: str | None = None
     sent: tuple[str, ...] = ()  # Names of what the caller sends that its text does not show.
+    above: str = ""  # The checks further up its file that stand in front of it.
     check: str | None = field(init=False)
     takes_id: bool = field(init=False)
     owner: bool = field(init=False)
@@ -415,7 +421,7 @@ class Door:
 
     @property
     def fingerprint(self) -> str:
-        return hashlib.sha256(" ".join(f"{self.text}\n{self.front}".split()).encode()).hexdigest()[:12]
+        return hashed(self.text, self.front, self.above)
 
     def as_dict(self) -> dict[str, Any]:
         return {"method": self.method, "path": self.path, "file": self.file, "line": self.line, "check": self.check, "takes_id": self.takes_id, "owner": self.owner,
@@ -653,14 +659,17 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
         chains.append((2, scope._replace(asks=""), end + 1))
         if match["name"]:
             made[match["name"]] = scope
-    for match in MOUNT.finditer(code.bare):  # `app.use("/admin", requireAdmin, admin)` holds for every route of `admin`.
+    mounted: dict[str, list[Scope]] = {}
+    for match in MOUNT.finditer(code.bare):  # `app.use("/admin", requireAdmin, admin)` holds for every route of `admin`, and there can be several.
         spans = code.parts(match.start("open"))
-        if len(spans) > 1 and (held := made.get(code.text[slice(*spans[-1])])) and (paths := _paths(code, *spans[0], False)):
-            made[held.name] = held._replace(prefix=_joined(paths[0], held.prefix), asks=code.text[match.start():match.end()] + code.text[spans[0][1]:spans[-1][0]] + held.asks)
+        if len(spans) > 1 and (held := made.get(code.text[slice(*spans[-1])])):
+            asks = code.text[match.start():match.end()] + code.text[spans[0][1]:spans[-1][0]] + held.asks
+            mounted.setdefault(held.name, []).extend(held._replace(prefix=_joined(path, held.prefix), asks=asks) for path in _paths(code, *spans[0], False))
     for match in ON.finditer(code.bare):
         on = match["on"]
         if not CLIENTS.match(on) or on in made:
-            chains.append((2 if on in made else 1 if ROUTERS.match(on) else 0, made.get(on, Scope(0, 0, on)), match.end()))
+            sure = 2 if on in made else 1 if ROUTERS.match(on) else 0
+            chains.extend((sure, scope, match.end()) for scope in mounted.get(on) or [made.get(on, Scope(0, 0, on))])
     for sure, scope, start in chains:
         path: list[str] | None = None
         asks = scope.asks
@@ -962,11 +971,12 @@ def shared(sources: Sources) -> list[dict[str, Any]]:
     """Checks that stand in front of several doors, so a door without its own may still be covered."""
     rows = []
 
-    def row(name: str, at: int, text: str, note: str = "", under: str | None = None) -> bool:
+    def row(name: str, at: int, text: str, note: str = "", under: str | None = None, whole: str | None = None) -> bool:
         plain = PUBLIC.sub("", text)
         found = CHECK.search(_line_mutants.code(plain, PurePosixPath(name).suffix.lower())) or CHECK_TEXT.search(plain)
         if found:
-            rows.append({"file": name, "line": sources.line(name, at), "text": _shown(plain[slice(*found.span())]) + note, **({} if under is None else {"under": under})})
+            shown = _shown(plain[slice(*found.span())]) + note
+            rows.append({"file": name, "line": sources.line(name, at), "text": shown, **({} if under is None else {"under": under}), "fingerprint": hashed(shown, text if whole is None else whole)})
         return bool(found)
 
     for name, text in sources.code.items():
@@ -976,12 +986,13 @@ def shared(sources: Sources) -> list[dict[str, Any]]:
         code = sources.read(name)
         if front:
             note = ", before the addresses it is set for"
+            whole = "" if re.search(r"layout[\w.]*$", name) else code.text  # A middleware says anywhere in it whom it lets through and where, and a layout mostly draws.
             if found := CHECK.search(code.bare) or CHECK_TEXT.search(code.text):
-                row(name, found.start(), code.text[found.start():found.start() + 200], note)
+                row(name, found.start(), code.text[found.start():found.start() + 200], note, whole=whole)
             elif found := HANDED_ON.search(code.text):
-                rows.append({"file": name, "line": sources.line(name, found.start()), "text": f"{found[0]}{note}"})
+                rows.append({"file": name, "line": sources.line(name, found.start()), "text": f"{found[0]}{note}", "fingerprint": hashed(found[0], whole)})
             else:
-                row(name, 0, "\n".join(sources.definition(word, name).text for word in dict.fromkeys(WORD.findall(code.bare)) if word not in NO_NAME), note)
+                row(name, 0, "\n".join(sources.definition(word, name).text for word in dict.fromkeys(WORD.findall(code.bare)) if word not in NO_NAME), note, whole=whole)
             continue
         for match in IN_FRONT.finditer(code.text):
             opening = match.start("open") if match["open"] else match.start("call") if match["call"] else None
@@ -993,14 +1004,16 @@ def shared(sources: Sources) -> list[dict[str, Any]]:
                 row(name, match.start(), match["set"] or match["classes"] or match["django"])
             elif match["given"] or match["made"]:
                 if asks := re.search(r"\b(?:dependencies|auth)\s*=[\s\S]*", code.text[opening:code.end(opening)]):
-                    row(name, match.start(), asks[0])
+                    row(name, match.start(), asks[0], whole=f"{asks[0]}\n{sources.in_front(asks[0], name)}")
             else:
                 spans = code.parts(opening)
                 under = (_paths(code, *spans[0], False) or [""])[0].rstrip("/*") if spans else ""
                 # A bare `auth` in a list of arguments is a check, unless it is the router for /auth.
                 call = f",{code.text[opening + 1:code.end(opening)]}" + ("" if under.endswith("auth") else ",")
                 note = f", for {under}" if under else ""
-                row(name, match.start() + 1, call, note, under) or row(name, match.start() + 1, "\n".join(sources.follow(name, code, spans)[:2]), note, under)
+                own, first = sources.follow(name, code, spans)[:2]
+                whole = "\n".join([call, first, "" if ROUTE_CALL.search(own) else own])  # The routes it stands in front of are no part of a check.
+                row(name, match.start() + 1, call, note, under, whole) or row(name, match.start() + 1, f"{own}\n{first}", note, under, whole)
     return rows
 
 

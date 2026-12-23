@@ -14,7 +14,7 @@ import re
 from typing import Any
 
 from . import leftovers as _leftovers
-from .guard_data import HOSTS, LOCAL_HOST, SETTING
+from .guard_data import HOST_AFTER, HOSTS, LOCAL_HOST, SETTING, _local
 from . import line_mutants as _line_mutants
 from . import markdown as _markdown
 from . import output as _output
@@ -226,10 +226,11 @@ def _reach(sources: _doors.Sources) -> list[dict[str, Any]]:
     production = {value for file, _, _, value in settings if "production" in file}
     rows = []
     for file, number, name, value in settings:
-        address = ADDRESS.match(value)
-        remote = not LOCAL_HOST.search(address["host"] if address else value.partition(":")[0])
+        scheme, _, rest = value.partition("://")
+        address, named = ADDRESS.match(value), re.search(HOST_AFTER, rest)
+        remote = not _local(named[1] if named and "$" not in named[1] else address["host"] if address else value.partition(":")[0])
         what = ("a database that is not on this computer" + (", the one production uses" if "production" not in file and value in production else "")
-                if remote and (DATABASES.match(address["scheme"]) if address else name.upper() in HOSTS) else "a hosted Supabase project" if remote and address and "SUPABASE" in name.upper() else
+                if remote and (DATABASES.match(scheme) if rest else name.upper() in HOSTS) else "a hosted Supabase project" if remote and address and "SUPABASE" in name.upper() else
                 "live payments" if re.match(r"[rs]k_live_", value) else "a service that sends real messages"
                 if MESSAGES.match(name) and len(value) > 12 and not MADE_UP.search(value) or remote and MAIL_HOST.search(name) and not MAIL_TRAP.search(value) else None)
         if what:
@@ -264,14 +265,15 @@ def scan(root: Path) -> tuple[dict[str, Any], list[_sheet.Row]]:
     worst = list(dict.fromkeys(["secret", "open-rules", "any-account-rules", *(kind for kind, _, _ in RISKS)]))
     findings = sorted([*_secrets(sources), *rules, *_risks(sources, {door.file for door in doors})], key=lambda row: worst.index(row["kind"]))
     rows = [door.as_dict() for door in doors]
-    for row in rows:
-        above = [one for one in shared if one["file"] == row["file"] and "under" in one and row["path"].startswith(one["under"])
-                 and (one["line"] < row["line"] or row["file"].endswith(".rs"))]  # In Rust it follows the routes it covers.
-        if above and not row["check"]:
+    for door, row in zip(doors, rows):
+        above = [one for one in shared if one["file"] == door.file and "under" in one and door.path.startswith(one["under"])
+                 and (one["line"] < door.line or door.file.endswith(".rs"))]  # In Rust it follows the routes it covers.
+        door.above = " ".join(one["fingerprint"] for one in above)
+        if above and not door.check:
             row["maybe"] = f"{above[-1]['text'].partition(', for ')[0]} in line {above[-1]['line']}"
     report = {"success": True, "doors": rows, "shared_checks": shared, "tables": [table.as_dict() for table in tables], "findings": findings[:SHOWN], "more": max(0, len(findings) - SHOWN),
               "starting_it_touches": _reach(sources), "absent": _absent(sources) if doors else [], "gaps": gaps + unknown + _doors.unread(sources, doors)}
-    return report, _sheet.rows(doors, [table.as_dict() for table in tables], findings, sources)
+    return report, _sheet.rows(doors, tables, findings, sources)
 
 
 def _where(row: dict[str, Any]) -> str:
@@ -313,7 +315,7 @@ def run(args: argparse.Namespace) -> int:
         root = _storage.listed(_storage.resolve_path(args.target_dir))
         report, ways_in = scan(root)
         if args.sheet:
-            report["sheet"] = _sheet.update(root, ways_in)
+            report["sheet"] = _sheet.update(root, ways_in, report["shared_checks"])
             report["success"] = report["sheet"]["complete"]
     except (OSError, ValueError) as exc:
         return _output.print_json({"success": False, "error": str(exc)}, 1, text=_text)

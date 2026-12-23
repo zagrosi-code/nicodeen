@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -13,7 +14,7 @@ import pytest
 import test_lessons as lesson_tests
 import test_rules as rule_tests
 import test_usertest_exhibits as exhibit_tests
-from attestation_support import new_repository
+from attestation_support import git, new_repository
 from forge_test_helpers import ROOT, load_zagrosi_module, run_raw
 from test_compact_plan import make_plan
 
@@ -792,6 +793,23 @@ def test_an_added_lesson_is_loaded_for_the_work_it_names(forge, tmp_path):
     assert "Round prices half to even" in json.dumps(chosen)
 
 
+@pytest.mark.parametrize("state", [".nicodeen", ".forge"])
+def test_lessons_added_at_the_same_time_all_stay(forge, tmp_path, monkeypatch, state):
+    """Each waits for the one before it, by a lock that Git never lists."""
+    def one(number):
+        return forge.lessons.add(tmp_path, f"Keep metric {number}", applies_when="reporting", retire_when="nobody reads it")["path"]
+
+    git(tmp_path, "init", "-q")
+    write(tmp_path, f"{state}/lessons.md", entry("Retry queues twice"))
+    with ThreadPoolExecutor(8) as pool:
+        assert set(pool.map(one, range(8))) == {f"{state}/lessons.md"} and forge.lessons.check(tmp_path)["entries"] == 9
+    assert git(tmp_path, "status", "--porcelain", "-uall") == f"?? {state}/lessons.md"
+    lock = forge.storage.file_lock
+    monkeypatch.setattr(forge.storage, "file_lock", lambda path: lock(path, 0.1))
+    with lock(tmp_path / state / "briefs/lessons"), pytest.raises(TimeoutError, match="Timed out waiting for state lock: .*lessons.lock"):
+        one(8)
+
+
 @pytest.mark.parametrize("title, args, why", [
     ("Store all times in UTC", (), "The lessons already say this; edit that entry instead: .nicodeen/lessons.md:1 Store times in UTC"),
     ("Use one date library", ("--level", "MUST"), "id"), ("Use one date library", ("--file", "../notes"), "cannot name a lessons file"),
@@ -804,7 +822,7 @@ def test_a_lesson_that_would_not_load_or_is_said_already_is_refused(tmp_path, ti
     path = tmp_path / add(tmp_path)["path"]
     before = path.read_bytes()
     assert why in add(tmp_path, title, *args, code=1)["error"]
-    assert path.read_bytes() == before and [item.name for item in path.parent.iterdir()] == ["lessons.md"]
+    assert path.read_bytes() == before and [item.name for item in path.parent.iterdir() if item.is_file()] == ["lessons.md"]
 
 
 @pytest.mark.parametrize("title", ["Store prices in cents", "Never store times in UTC", "Store times in UTF", "Store times in UTC as text"])

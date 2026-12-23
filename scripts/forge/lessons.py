@@ -385,47 +385,49 @@ def _unfit(words: str) -> str | None:
 
 def add(target_dir: Path, title: str, *, file: str | None = None, text: str = "", **fields: str | None) -> dict[str, Any]:
     """Write one entry at the end of `lessons.md`, or of `lessons/FILE.md`, once the store would load it. Raises for
-    one that is said already, would not parse, holds a secret, or would take the file over its caps, and then writes nothing."""
-    store = _store(target_dir)
-    if store and store.unread:
-        raise ValueError(store.unread[0][1])
+    one that is said already, would not parse, holds a secret, or would take the file over its caps, and then leaves the store as it is."""
     state = next((state for state, _, _ in _held(target_dir)), _policy.STATE_DIRS[0])
     name = f"{state}/lessons/{file.removesuffix('.md')}.md" if file else f"{state}/lessons.md"
     if file and (not _rule_sources.ID.fullmatch(file) or not is_lesson_path(name)):
         raise ValueError(f"{file!r} cannot name a lessons file; use letters, digits, '-', '_' or '.', such as jobs.")
-    files = {item.path: item for item in store.files} if store else {}
     title, text = " ".join(title.split()), text.replace("\r\n", "\n").strip()
     if not _sense(title):
         raise ValueError("Give the lesson a title that says what to do.")
     given = [f"{field}: {' '.join(value.split())}" for field in FIELD_NAMES if (value := fields.get(field))]
     if problem := _unfit("\n".join([title, *given, text])):
         raise ValueError(problem)
-    likeness = sorted(((difflib.SequenceMatcher(None, title.casefold(), entry["title"].casefold()).ratio(), item.path, entry)
-                       for item in files.values() for entry in item.entries), key=lambda row: -row[0])
-    if same := next((f"{path}:{entry['line']} {entry['title']}" for _, path, entry in likeness if _sense(entry["title"]) == _sense(title)), None):
-        raise ValueError(f"The lessons already say this; edit that entry instead: {_markdown.shown(same)}")
-    near = [f"{path}:{entry['line']} {entry['title']}" for score, path, entry in likeness if score >= 0.5][:3]
-    kept = files.get(name)
-    if kept and (kept.text is None or kept.problems):
-        raise ValueError(kept.problems[-1])
-    before = (kept.text or "").rstrip() if kept else ""
-    added = "\n".join([f"## {title}", *given, *(["", text] if text else [])]) + "\n"
-    after = f"{before}\n\n{added}" if before else added
-    owners = {entry["fields"]["id"]: (entry["title"], path) for path, item in files.items() if path != name
-              for entry in item.entries if "id" in entry["fields"]}
-    entries, _ = _entries(after, name, dict(owners))
-    # A code block or comment left open would swallow whatever lesson comes after this one.
-    following, _ = _entries(f"{after}\n## Next\n", name, owners)
-    if [len(entries), len(following)] != [count := (len(kept.entries) if kept else 0) + 1, count + 1] or entries[-1]["title"] != title:
-        raise ValueError("The lesson must read as one entry: a plain title, no heading in its text, and no comment or code block left open in it or before it.")
-    if problems := entries[-1]["problems"] + entries[-1]["warnings"]:
-        raise ValueError(" ".join(problems))
-    if len(entries) > MAX_ENTRIES or len(after.encode()) > MAX_BYTES:
-        raise ValueError(f"{name} is full. {FULL.format(folder=f'{state}/lessons')}")
-    path = target_dir / name
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # What the file holds stays as it is, down to its byte order mark and line endings.
-    held = path.read_bytes().rstrip() if before else b""
-    ending = b"\r\n" if b"\r\n" in held else b"\n"
-    _storage.write_bytes(path, held + (ending * 2 if held else b"") + added.encode().replace(b"\n", ending))
-    return _markdown.shown({"success": True, "path": name, "line": entries[-1]["line"], "text": entries[-1]["text"], "near": near})
+    # Two runs at once would each write what they read, and lose the other's lesson. Git ignores the lock in this folder, and receipts skip it.
+    with _storage.file_lock(Path(_storage.ignored_folder(str(target_dir / state), "briefs")) / "lessons"):
+        store = _store(target_dir)
+        if store and store.unread:
+            raise ValueError(store.unread[0][1])
+        files = {item.path: item for item in store.files} if store else {}
+        likeness = sorted(((difflib.SequenceMatcher(None, title.casefold(), entry["title"].casefold()).ratio(), item.path, entry)
+                           for item in files.values() for entry in item.entries), key=lambda row: -row[0])
+        if same := next((f"{path}:{entry['line']} {entry['title']}" for _, path, entry in likeness if _sense(entry["title"]) == _sense(title)), None):
+            raise ValueError(f"The lessons already say this; edit that entry instead: {_markdown.shown(same)}")
+        near = [f"{path}:{entry['line']} {entry['title']}" for score, path, entry in likeness if score >= 0.5][:3]
+        kept = files.get(name)
+        if kept and (kept.text is None or kept.problems):
+            raise ValueError(kept.problems[-1])
+        before = (kept.text or "").rstrip() if kept else ""
+        added = "\n".join([f"## {title}", *given, *(["", text] if text else [])]) + "\n"
+        after = f"{before}\n\n{added}" if before else added
+        owners = {entry["fields"]["id"]: (entry["title"], path) for path, item in files.items() if path != name
+                  for entry in item.entries if "id" in entry["fields"]}
+        entries, _ = _entries(after, name, dict(owners))
+        # A code block or comment left open would swallow whatever lesson comes after this one.
+        following, _ = _entries(f"{after}\n## Next\n", name, owners)
+        if [len(entries), len(following)] != [count := (len(kept.entries) if kept else 0) + 1, count + 1] or entries[-1]["title"] != title:
+            raise ValueError("The lesson must read as one entry: a plain title, no heading in its text, and no comment or code block left open in it or before it.")
+        if problems := entries[-1]["problems"] + entries[-1]["warnings"]:
+            raise ValueError(" ".join(problems))
+        if len(entries) > MAX_ENTRIES or len(after.encode()) > MAX_BYTES:
+            raise ValueError(f"{name} is full. {FULL.format(folder=f'{state}/lessons')}")
+        path = target_dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # What the file holds stays as it is, down to its byte order mark and line endings.
+        held = path.read_bytes().rstrip() if before else b""
+        ending = b"\r\n" if b"\r\n" in held else b"\n"
+        _storage.write_bytes(path, held + (ending * 2 if held else b"") + added.encode().replace(b"\n", ending))
+        return _markdown.shown({"success": True, "path": name, "line": entries[-1]["line"], "text": entries[-1]["text"], "near": near})

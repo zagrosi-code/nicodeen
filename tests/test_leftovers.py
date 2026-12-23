@@ -172,7 +172,8 @@ def test_functions_that_nothing_calls(forge, repo):
         "src/pay.py": "def _fee(amount):\n    return amount\n\n\ndef _tax(amount):\n    return amount\n\n\ndef pay(amount):\n    return _fee(amount)\n",
         "src/new.ts": "function unusedFee(a: number) {\n  return a;\n}\nfunction usedFee(a: number) {\n  return a;\n}\nexport const all = [1].map(usedFee);\nexport function shared() {\n  return 1;\n}\n",
         "src/kinds.py": "def _read_json(path):\n    return path\n\n\ndef read(kind):\n    return globals()['_read_' + kind]\n",
-        "src/hooks.py": "@app.route('/')\ndef _home():\n    return 1\n"}) == [("unused", "src/new.ts", 1), ("unused", "src/pay.py", 5)]
+        "src/hooks.py": "@app.route('/')\ndef _home():\n    return 1\n\n\n@app.route(\n    '/up',\n    methods=['GET'],\n)\ndef _up():\n    return 1\n\n\nSIZES = dict(\n    a=1,\n)\ndef _size():\n    return SIZES\n"}) == [
+            ("unused", "src/hooks.py", 17), ("unused", "src/new.ts", 1), ("unused", "src/pay.py", 5)]
 
 
 def test_a_new_package_that_nothing_names_is_told_apart(forge, repo):

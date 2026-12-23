@@ -72,8 +72,8 @@ EVIDENCE_DIRS = tuple(f"{name}/evidence" for name in STATE_DIRS)
 PLAN_OUTPUTS = ("packets", "tdd-skeletons", "scores", "report.html", "trials")
 
 
-# Folders inside a state folder that hooks write at any time: the guard's log, the briefs' records, when each hook was
-# last called and, in a project without Git, the saved states. Receipts and team plans skip them.
+# Folders inside a state folder that hooks write at any time: the guard's log, the briefs' records and the lock on the
+# lessons, when each hook was last called and, in a project without Git, the saved states. Receipts and team plans skip them.
 HOOK_FOLDERS = ("guardrails", "briefs", "hooks", "undo")
 
 

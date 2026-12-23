@@ -35,6 +35,7 @@ NO_ADDRESS = r"(?:NAME|USER|PORT|PASS|PASSWORD|PWD?|ROLE|SCHEMA|TABLES?|PGDATABA
 OPTIONS = r"^\$\{?\w*(?:ARG|OPT|FLAG|PARAM|CONN|HOST|URL)\w*\}?$"  # and by these perhaps several words, `-h HOST` among them.
 # A password may hold any character but a slash, so the host follows the last `@`.
 URL = r"(?:jdbc:)?(?P<scheme>[a-z][\w+]*)://(?P<authority>[^/?]*)(?P<rest>.*)"
+HOST_AFTER = r"[?&]host=([^&\s]+)"  # PostgreSQL connects to this one, whatever stands before it.
 STORES = r"(?!sqlite|file).*"  # Whatever a client connects to.
 DATABASES = r"(?:prisma|(?:prisma\+)?(?:postg\w+|pgsql|cockroach\w*|timescale\w*|redshift|mysql\w*|mariadb|trilogy|mssql\w*|sqlserver|mongodb|libsql))(?:\+\w+)?"
 # What empties a database when a client is handed it, and what only speaks of it: comments and text in quotes.
@@ -274,7 +275,7 @@ def _server(text: str, schemes: str = DATABASES) -> str | None:
     address = re.match(URL, text, re.IGNORECASE)
     if not address or not re.fullmatch(schemes, address["scheme"], re.IGNORECASE):
         return None
-    if named := re.search(r"[?&]host=([^&\s]+)", address["rest"]):
+    if named := re.search(HOST_AFTER, address["rest"]):
         return named[1]
     authority = address["authority"].partition(";")[0] if "sqlserver" in address["scheme"].lower() else address["authority"]
     return _bare(authority.rpartition("@")[2])

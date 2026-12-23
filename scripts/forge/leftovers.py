@@ -637,8 +637,10 @@ def _unused(files: list[Changed], texts: dict[str, bytes]) -> Iterator[Finding]:
             if not (match := private.match(file.line(number))) or not file.bare(number).strip():
                 continue
             above = next((text for at in range(number - 1, 0, -1) if (text := file.bare(at).strip())), "")
+            # A decorator can take several lines, and only the first one shows it.
+            opening = next((text for at in range(number - 1, 0, -1) if re.match(r"[^\s)\]}]", text := file.bare(at))), "") if file.suffix == ".py" else ""
             name = next(group for group in match.groups() if group)
-            if not (CONTINUED.search(above) or above.startswith("@") or name.startswith(pieces)):
+            if not (CONTINUED.search(above) or opening.startswith("@") or name.startswith(pieces)):
                 held.setdefault(name, []).append((file, number))
     seen = Counter(word for data in texts.values() for word in re.findall(r"[\w$]+", data.decode("utf-8", "replace")) if word in held) if held else {}
     for name, places in held.items():

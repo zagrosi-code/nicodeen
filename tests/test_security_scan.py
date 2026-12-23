@@ -92,6 +92,8 @@ def listed(report):
       'app.put(`${API}/d`, (req, res) => res.end());\napp.post(ROUTES.pay, (req, res) => res.end());\napp.use("/raw", (req, res) => res.json(1));\napp.use("/log", (req, res, next) => next());\n'},
      "ALL /raw, GET /a, GET /b, GET /fly$/, POST ${ROUTES.pay}, POST /api/c, PUT /api/d"),
     ({"app.js": 'const app = express();\nconst admin = express.Router();\nadmin.get("/users", (req, res) => res.end());\napp.use("/admin", requireAdmin, admin);\n'}, "GET /admin/users asks"),
+    ({"app.js": 'const app = express(), api = new Router({ prefix: "/api" });\napi.get("/me", (req, res) => res.end());\napp.use("/v1", api);\napp.use(["/v2", "/v3"], requireUser, api);\n'},
+     "GET /v1/api/me, GET /v2/api/me asks, GET /v3/api/me asks"),
     ({"src/orders.ts": 'export default async function orders(app: FastifyInstance) {\n  app.route({\n    method: ["POST", "PUT"],\n    url: "/pay",\n    async handler(req) { return 1; },\n  });\n'
       '  app.get<{ Params: P }>("/x", { onRequest: [app.authenticate] }, async (req) => 1);\n}\n'}, "GET /x asks, POST /pay, PUT /pay"),
     ({"src/app.ts": 'const api = new Hono().basePath("/api");\napi.on(["PUT", "DELETE"], "/post", (c) => c.text("x"));\nconst authed = new Hono().use(authMiddleware);\nauthed.get("/me", (c) => c.text("x"));\n'},
@@ -323,6 +325,12 @@ def test_what_else_the_browsers_key_reaches(scan, files, found):
     assert [table["table"] for table in scan(files)["tables"] if table["problems"]] == found
 
 
+@pytest.mark.parametrize("file,tables", [("tests/teardown.sql", ["notes"]), ("supabase/tests/x.sql", ["notes"]), ("supabase/migrations/2_test.sql", [])])
+def test_sql_that_only_tests_run_changes_no_table(scan, file, tables):
+    files = {**SUPABASE, "supabase/migrations/1.sql": "create table notes (id int);", file: "drop table notes;"}
+    assert [table["table"] for table in scan(files)["tables"]] == tables
+
+
 def test_row_security_that_a_loop_turns_on_is_named(scan):
     loop = "do $$ declare t text; begin for t in select tablename from pg_tables loop execute format('alter table %I enable row level security', t); end loop; end $$;"
     assert "supabase/1.sql turns on row security in a loop" in scan({**SUPABASE, "supabase/1.sql": f"create table notes (id int);\n{loop}"})["gaps"][0]
@@ -473,7 +481,9 @@ def test_what_starting_the_project_would_touch_is_named_without_its_value(scan):
 
 
 @pytest.mark.parametrize("line,named", [
-    ("PGHOST=db.shop.io", "a database"), ("DB_HOST='db.shop.io'", "a database"), (f"REDIS_URL=rediss://:{WORD}@cache.shop.io:6379", "a database"), (f"DATABASE_URL=postgres://a:{ODD[:5]}/29ds@db.shop.io/main", "a database"),
+    ("PGHOST=db.shop.io", "a database"), ("DB_HOST='db.shop.io'", "a database"), ("DB_HOST=db-production", "a database"), (f"REDIS_URL=rediss://:{WORD}@cache.shop.io:6379", "a database"), (f"DATABASE_URL=postgres://a:{ODD[:5]}/29ds@db.shop.io/main", "a database"),
+    ("DATABASE_URL=postgresql:///main?host=db.shop.io", "a database"), ("DATABASE_URL=postgresql://localhost/main?sslmode=require&host=db.shop.io", "a database"),
+    ("DATABASE_URL=postgresql:///main?host=/var/run/postgresql", None), ("DATABASE_URL=postgresql:///main?host=%2Ftmp", None), ("DATABASE_URL=postgresql:///main?host=${HOST}", None),
     ("export DATABASE_URL=mysql://a:b@10.20.30.40/main", "a database"), ("SMTP_HOST=smtp.shop.io", "a service that sends real messages"), ("PGHOST=localhost", None), ("SMTP_HOST=sandbox.smtp.mailtrap.io", None),
     ("DATABASE_URL=postgres://a:b@127.0.0.1/main", None), ("DATABASE_URL=file:./dev.db", None), ("API_URL=https://api.shop.io", None)])
 def test_a_server_somewhere_else_is_named_by_host_or_address(scan, line, named):
@@ -549,7 +559,8 @@ def sheet(forge, scan):
                 [at] = [number for number, line in enumerate(lines) if line.startswith(f"| {start}")]
                 lines[at] = " | ".join([*lines[at].split(" | ")[:2], verdict, f"{shown} |"])
             path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        return forge.security_sheet.update(scan.root, forge.security_scan.scan(scan.root)[1])
+        report, ways_in = forge.security_scan.scan(scan.root)
+        return forge.security_sheet.update(scan.root, ways_in, report["shared_checks"])
 
     run.path = path
     return run
@@ -582,6 +593,58 @@ def test_changed_code_is_asked_about_again_and_moved_code_is_not(sheet):
     assert sheet(moved)["complete"] and "src/app.js:4" in sheet.path.read_text(encoding="utf-8")
     report = sheet({"src/app.js": moved["src/app.js"].replace("drop(q", "archive(); drop(q")})
     assert report["changed"] == [DELETE] and not report["complete"]
+
+
+ANSWERS = {"GET": ("public", "home page"), "DELETE": ("refused", "tests/access.test.js:2")}
+
+
+@pytest.mark.parametrize("files,asked", [
+    ({"src/app.js": APP["src/app.js"].replace("\n", "\napp.use(requireAdmin);\n", 1)}, [DELETE, GET]),
+    ({"src/app.js": APP["src/app.js"].replace("\n", "\napp.use((req, res, next) => req.user?.staff ? next() : res.end());\n", 1)}, [DELETE, GET]),
+    ({"src/app.js": APP["src/app.js"].replace("\n", '\napp.use("/users", requireAdmin);\n', 1)}, [DELETE]), ({"src/app.js": APP["src/app.js"] + "app.use(requireAdmin);\n"}, []),
+    ({"src/server.js": 'app.use("/api", staffOnly, routes);\n', "src/staff.js": "export function staffOnly(req, res, next) { return req.user?.staff ? next() : res.end(); }\n"}, []),
+    ({"api/main.py": "app.include_router(orders.router, dependencies=[Depends(get_current_user)])\n"}, [])], ids=["above", "written there", "for some", "below", "in another file", "in Python"])
+def test_a_check_that_comes_asks_again_about_what_it_covers_and_one_that_goes_about_all(sheet, files, asked):
+    """A new one opens no door, while one that went may have closed any, in whichever file."""
+    sheet({**APP, **TEST})
+    assert sheet(**ANSWERS)["complete"]
+    assert sheet(files)["changed"] == asked
+    assert sheet(**ANSWERS)["complete"]
+    changed = {name: text.replace("requireAdmin", "requireUser").replace("user?.staff", "user").replace("get_current", "get_optional_current") for name, text in files.items()}
+    assert sheet(changed)["changed"] == [DELETE, GET]
+    assert sheet(**ANSWERS)["complete"]
+    assert sheet({**dict.fromkeys(files, ""), **APP})["changed"] == [DELETE, GET]
+
+
+def test_a_middleware_that_lets_more_addresses_through_asks_again(sheet):
+    gate = 'import { NextResponse } from "next/server";\nexport async function middleware(req) {\n  await requireUser(req);\n}\nexport const config = { matcher: ["/users/:path*"] };\n'
+    layout = "export default async function Layout() {\n  await requireUser();\n  return <p>a</p>;\n}\n"
+    sheet({**APP, **TEST, "middleware.ts": gate, "app/(shop)/layout.tsx": layout})
+    assert sheet(**ANSWERS)["complete"]
+    assert sheet({"middleware.ts": "// a note\n" + gate, "app/(shop)/layout.tsx": layout.replace("<p>a", "<p>b")})["complete"]
+    assert sheet({"middleware.ts": gate.replace("/users", "/admin")})["changed"] == [DELETE, GET]
+
+
+def test_a_check_before_a_whole_router_is_no_part_of_its_routes(sheet):
+    routes = 'export function routes() {\n  const api = Router();\n  api.get("/a", (q, r) => r.end("a"));\n  api.get("/b", (q, r) => r.end("b"));\n  return api;\n}\n'
+    asks = "export function onlyUs(req, res, next) {\n  return req.user ? next() : res.end();\n}\n"
+    sheet({"src/server.js": 'app.use("/api", onlyUs, routes());\n', "src/routes.js": routes, "src/asks.js": asks})
+    answers = {"GET /a": ("public", "home page"), "GET /b": ("public", "home page")}
+    assert sheet(**answers)["complete"]
+    assert sheet({"src/routes.js": routes.replace('end("a")', 'end("A")')})["changed"] == ["GET /a in src/routes.js"]
+    assert sheet(**answers)["complete"]
+    assert sheet({"src/asks.js": asks.replace("req.user", "req.user || req.query.demo")})["changed"] == ["GET /a in src/routes.js", "GET /b in src/routes.js"]
+
+
+def test_a_table_that_a_browser_reaches_wants_an_answer(sheet):
+    file = "supabase/migrations/1.sql"
+    own = ENABLED + "create policy p on notes for select to authenticated using (auth.uid() = owner);\n"
+    assert sheet({**SUPABASE, **TEST, file: own})["unanswered"] == [f"table notes in {file}"]
+    assert sheet(table=("refused", "tests/access.test.js:2"))["complete"]
+    assert sheet({file: "-- a note\n" + own})["complete"]
+    assert sheet({file: own.replace("= owner", "= author")})["changed"] == [f"table notes in {file}"]
+    for closed in (ENABLED, own.replace("authenticated", "service_role"), own + "revoke all on table notes from anon, authenticated;"):
+        assert sheet({file: closed})["rows"] == 0
 
 
 def answer(sheet, **by_line):

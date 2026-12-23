@@ -7,7 +7,8 @@ from pathlib import PurePosixPath
 import re
 from typing import Any
 
-from .security_doors import Code, Sources
+from . import markdown as _markdown
+from .security_doors import Code, Sources, hashed
 
 _ID = r"(?:\"[^\"\n]+\"|\w+)"
 NAME = rf"(?:(?P<schema>{_ID})\s*\.\s*)?(?P<name>{_ID})"
@@ -72,6 +73,17 @@ class Table:
                  *(_allows(policy, self.name.startswith("storage.")) for policy in self.policies.values())]
         return [problem for problem in found if problem]
 
+    @property
+    def reached(self) -> bool:
+        """Whether a browser gets at any of it, be it only at someone's own rows."""
+        return bool(self.problems) or self.closed_to < ROLES and any(map(_people, self.policies.values()))
+
+    @property
+    def fingerprint(self) -> str:
+        """All that decides who gets at it, wherever that is written."""
+        policies = ("\n".join(f"{key} {said}" for key, said in sorted(policy.items()) if key != "where") for policy in self.policies.values())
+        return hashed(str(self.row_security), self.problem or "", *sorted(self.closed_to), *sorted(policies))
+
     def as_dict(self) -> dict[str, Any]:
         return {"table": self.name, "file": self.file, "line": self.line, "problems": self.problems}
 
@@ -112,11 +124,16 @@ def _clauses(code: Code, match: re.Match[str]) -> dict[str, str]:
     return {**{name: found[1].lower() for name, found in said.items() if found}, **{found["kind"][-5:].lower(): code.text[found.end():code.end(found.start("open"))] for found in conditions}}
 
 
-def _allows(policy: dict[str, str], files: bool) -> str | None:
-    """What a policy lets too many people do. A restrictive one only takes away."""
+def _people(policy: dict[str, str]) -> str | None:
+    """Whom of those in a browser a policy lets in. A restrictive one only takes away."""
     roles = re.findall(r"\w+", policy.get("roles", "public"))
-    people = next((who for role, who in PEOPLE.items() if role in roles), None)
-    for (action, kind), what in ALLOWED.items() if people and "restrictive" not in policy else ():
+    return next((who for role, who in PEOPLE.items() if role in roles and "restrictive" not in policy), None)
+
+
+def _allows(policy: dict[str, str], files: bool) -> str | None:
+    """What a policy lets too many people do."""
+    people = _people(policy)
+    for (action, kind), what in ALLOWED.items() if people else ():
         if action != policy.get("action", "all") or kind not in policy:
             continue
         plain = re.sub(r"\(\s*select\s+(auth\.\w+\(\))(?:\s+as\s+\w+)?\s*\)", r"\1", re.sub(r"::\s*\w+", "", policy[kind].replace('"', "")), flags=re.IGNORECASE)
@@ -241,7 +258,8 @@ def tables(sources: Sources) -> tuple[list[Table], list[str]]:
     """What a Supabase project hands to the browser. Any other database only answers the server."""
     if not _supabase(sources):
         return [], []
-    scripts = sorted(name for name in sources.names if name.endswith(".sql"))
+    # What a test sets up or drops is no part of the schema. A migration may have the word in its name.
+    scripts = sorted(name for name in sources.names if name.endswith(".sql") and not _markdown.is_test_path(f"{PurePosixPath(name).parent}/x"))
     gaps = [] if scripts else ["The database's tables and policies are not in this project: ask Supabase's security advisor about them."]
     database = Database()
     for name in sources.names:
@@ -258,7 +276,7 @@ def tables(sources: Sources) -> tuple[list[Table], list[str]]:
     for name, text in sources.code.items():
         for match in BUCKET_CALL.finditer(text):
             database.bucket(match["name"], True, name, sources.line(name, match.start()))
-    return [table for table in database.tables.values() if table.made or table.problems], gaps
+    return [table for table in database.tables.values() if table.made or table.reached], gaps
 
 
 def rules(sources: Sources) -> tuple[list[dict[str, Any]], list[str]]:

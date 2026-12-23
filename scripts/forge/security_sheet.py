@@ -17,6 +17,7 @@ from . import policy as _policy
 from . import storage as _storage
 
 if TYPE_CHECKING:
+    from .security_data import Table
     from .security_doors import Door, Sources
 
 FOLDER = "security"
@@ -26,6 +27,7 @@ PROVEN = ("refused", "fixed")
 SAID = ("public", "harmless", "unseen")
 VERDICTS = (*PROVEN, *SAID, "open")
 ADDED = "added"  # A row a person or an agent wrote, for a way in the scan does not know.
+SHARED = ("", "")  # Where the state keeps the checks that stand in front of several doors, in place of a name and a file.
 STATE = re.compile(r"<!-- nicodeen-security ([\[{].*[\]}]) -->")
 LINES = re.compile(r":(\d+)(?:, \d+)*(?: #\d+)?$")
 CITED = re.compile(r"(?P<path>[\w@.()\[\]/-]*[\w\]]\.\w+)(?::(?P<line>\d+))?")
@@ -66,13 +68,13 @@ def _hash(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:12]
 
 
-def rows(doors: list[Door], tables: list[dict[str, Any]], findings: list[dict[str, Any]], sources: Sources) -> list[Row]:
+def rows(doors: list[Door], tables: list[Table], findings: list[dict[str, Any]], sources: Sources) -> list[Row]:
     found, seen = [], Counter()
     for door in doors:
         where = f"{door.file}:{door.line}"
         seen[door.name, where] += 1  # Two of one name can stand on one line.
         found.append(Row(door.name, where + (f" #{count}" if (count := seen[door.name, where]) > 1 else ""), door.fingerprint, "door"))
-    found += [Row(f"table {table['table']}", f"{table['file']}:{table['line']}", _hash("".join(table["problems"])), "table") for table in tables if table["problems"]]
+    found += [Row(f"table {table.name}", f"{table.file}:{table.line}", table.fingerprint, "table") for table in tables if table.reached]
     grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for finding in findings:
         grouped.setdefault((finding["kind"], finding["file"]), []).append(finding)
@@ -107,8 +109,8 @@ def _cells(line: str) -> list[str]:
     return [cell.strip("| ").replace("\0", "|") for cell in (*cells, *[""] * (len(COLUMNS) - len(cells)))]
 
 
-def _read(text: str) -> tuple[str, list[Answered], str]:
-    """What someone wrote above the table, its rows, each with what the last run saved about it, and what stands below."""
+def _read(text: str) -> tuple[str, list[Answered], str, list[str]]:
+    """What someone wrote above the table, its rows, each with what the last run saved about it, what stands below, and the shared checks of that run."""
     lines, rows = STATE.sub("", text).split("\n"), []
     start = next((at for at, line in enumerate(lines) if _cells(line)[:3] == COLUMNS[:3]), len(lines))
     end = next((at for at in range(start, len(lines)) if not lines[at].lstrip().startswith("|")), len(lines))
@@ -125,7 +127,7 @@ def _read(text: str) -> tuple[str, list[Answered], str]:
         rows = [row for row in rows if names[_place(row)] == 1]
         saved = [[row.name, row.where, *entry[:2], *(entry[2:] or ["door"])] for row in rows if (entry := saved.get(" in ".join(_place(row))))]
     about = {tuple(entry[:2]): entry[2:] for entry in saved if isinstance(entry, list) and all(isinstance(part, str) for part in entry)}
-    return above, [Answered(*row[:4], *about.get((row.name, row.where), ())[:3]) for row in rows], below
+    return above, [Answered(*row[:4], *about.get((row.name, row.where), ())[:3]) for row in rows], below, about.get(SHARED, [])
 
 
 def _matched(ways_in: list[Row], answered: list[Answered]) -> dict[int, Answered]:
@@ -177,20 +179,22 @@ def _wrong(root: Path, row: Row, verdict: str, shown: str) -> str | None:
     return "name the test that shows it"
 
 
-def update(root: Path, ways_in: list[Row]) -> dict[str, Any]:
-    """Write the sheet for the code as it is now, and say what still wants an answer."""
+def update(root: Path, ways_in: list[Row], shared: list[dict[str, Any]]) -> dict[str, Any]:
+    """Write the sheet for the code as it is now, and say what still wants an answer. `shared` are the checks that stand in front of several doors."""
     path = Path(_storage.ignored_folder(str(root / _policy.STATE_DIRS[0]), FOLDER)) / NAME
-    above, answered, below = _read(_storage.read_text(path) if path.exists() else "")
+    above, answered, below, stood = _read(_storage.read_text(path) if path.exists() else "")
+    stand = [check["fingerprint"] for check in shared]
+    gone = Counter(stood) - Counter(stand)  # It may have closed any door, in whichever file, while a new one opens none.
     ways_in = ways_in + _by_hand(root, answered, {_place(row) for row in ways_in})
     matched, names = _matched(ways_in, answered), Counter(map(_place, ways_in))
-    lines, state = [f"| {' | '.join(COLUMNS)} |", "|---|---|---|---|"], []
+    lines, state = [f"| {' | '.join(COLUMNS)} |", "|---|---|---|---|"], [[*SHARED, *stand]] if stand else []
     report: dict[str, Any] = {"path": path.relative_to(root).as_posix(), "rows": len(ways_in), "unanswered": [], "changed": [], "unproven": [], "open": [], "unseen": []}
     for index, row in enumerate(ways_in):
         title = f"{row.name} in {row.where if names[_place(row)] > 1 else _place(row)[1]}"
         before = matched.get(index, Answered(row.name, row.where, "", ""))
         verdict, shown = before.verdict, before.shown
         # An answer that stood at the last run was about the code of that run; one written since is about today's.
-        if verdict and before.answer == _hash(verdict + shown) and before.fingerprint != row.fingerprint:
+        if verdict and before.answer == _hash(verdict + shown) and (before.fingerprint != row.fingerprint or gone and row.kind == "door"):
             report["changed"].append(title)
             verdict = shown = ""
         elif not verdict:
