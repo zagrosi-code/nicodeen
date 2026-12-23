@@ -208,6 +208,7 @@
   "scripts/forge/locks.py",
   "scripts/forge/lost_files.py",
   "scripts/forge/markdown.py",
+  "scripts/forge/merge_case.py",
   "scripts/forge/merge_leads.py",
   "scripts/forge/merge_loss.py",
   "scripts/forge/models.py",

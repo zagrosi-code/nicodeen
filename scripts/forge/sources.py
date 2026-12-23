@@ -150,7 +150,7 @@ TEST_MANIFEST = {
     "test_planning_contract.py": "47918f071a0b918771f50918a4734fb23a14cb4ccdf8ad6c825bc0226dac6297",
     "test_portable_gate_batch.py": "a6846a59a8fd19bbf0b3de1f31b44193a7a75e84bc9f9a6eb266087587fd753d",
     "test_portable_providers.py": "a2c482bc8914195c777283fc632cbe8f7866fd4fd5b4a8d964aa1919882fd402",
-    "test_pr_conflicts.py": "1fbf962533e4efa9599447ae79e6ba0b2bde76c2dcca3d3a8bc340a20ffceec0",
+    "test_pr_conflicts.py": "c62f1d33b5812bb9ffbab84ffb60f421514d848716b0c7900d9a042bbb99b4ba",
     "test_pr_split.py": "b4246655261586d5ba8de43bb2c5d6d52492d5557c3a987d4646cb4dd80dd21b",
     "test_pretty_workflows.py": "53583f00bf3664a74894978aa0e4a03649f68d2944162ace2aef0e7a674d550f",
     "test_prevention.py": "4165980132473ff46d4bbbe6b1acac2903dbf3b6b6f1abc2089773d419192eb7",
