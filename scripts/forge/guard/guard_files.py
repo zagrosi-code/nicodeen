@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from ..core import policy as _policy
 from .guard_config import runtime
-from .guard_context import Context, once, same_file
+from .guard_context import Context, once, names_same_file
 from .guard_edits import hook_settings
 
 _PATHEXT = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"  # Windows' default.
@@ -59,7 +59,7 @@ def host_settings(context: Context) -> list[HostSettings]:
 
 
 def host_settings_at(context: Context, path: str) -> HostSettings | None:
-    return next((item for item in host_settings(context) if same_file(context, path, item.path)), None)
+    return next((item for item in host_settings(context) if names_same_file(context, path, item.path)), None)
 
 
 def starts_guard(context: Context, path: str) -> bool:
@@ -68,7 +68,7 @@ def starts_guard(context: Context, path: str) -> bool:
     moves there, and where cmd and libuv look before `PATH`."""
     folder = context.path.dirname(path)
     return interpreter_name(context, context.path.basename(path)) and (
-        context.inside(folder, context.target) or same_file(context, folder, context.cwd))
+        context.inside(folder, context.target) or names_same_file(context, folder, context.cwd))
 
 
 def interpreter_name(context: Context, name: str) -> bool:
@@ -83,7 +83,7 @@ def interpreter_name(context: Context, name: str) -> bool:
 
 def changes_guard(context: Context, path: str) -> str | None:
     """What a write to `path` would change about the guard: `C`, a host settings file, or the program it starts."""
-    if same_file(context, path, context.config_file):
+    if names_same_file(context, path, context.config_file):
         return "the guardrails config"
     if host_settings_at(context, path):
         return "a host settings file"
@@ -99,9 +99,9 @@ def changes_copy(context: Context, path: str) -> str | None:
     followed = context.resolve(path, None, follow=True) or path
     lineage = dict.fromkeys([*context.lineage(path), *context.lineage(followed)])
     for copies in _copies(context):
-        if any(same_file(context, folder, copies) for folder in lineage):
+        if any(names_same_file(context, folder, copies) for folder in lineage):
             return f"a copy of {_policy.PRODUCT} the guard may start"
-        if any(same_file(context, path, folder) for folder in context.lineage(copies)[1:4]):
+        if any(names_same_file(context, path, folder) for folder in context.lineage(copies)[1:4]):
             return f"a folder above the copies of {_policy.PRODUCT} the guard may start"
     return None
 

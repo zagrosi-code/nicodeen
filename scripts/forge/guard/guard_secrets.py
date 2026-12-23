@@ -20,7 +20,7 @@ from .guard_powershell import (GET_CONTENT, GET_CONTENT_VALUES, PWSH_COPIERS, PW
 from .shell_globs import braces
 from .shell_options import FILE_OPTIONS, PATTERN_OPTIONS, PATTERN_READERS, option_pairs
 from .shell_state import Shell, Value, single
-from .guard_text import CLI_FLAGS, PLAIN_READERS, command_words, outside_messages
+from .guard_text import CLI_FLAGS, PLAIN_READERS, cli_words, outside_messages
 from .guard_wget import WEB_CMDLETS, read_web_cmdlet, read_wget
 
 _SECRET_NAME = re.compile(r"\.env(?!(?:\..+)?\.(?:example|sample|template|dist)$).*|(?!(?:example|sample|template)\.).+\.env"
@@ -213,7 +213,7 @@ def _reader_values(context: Context, shell: Shell) -> Iterator[list[Value] | Non
 
 def _undo_patch(context: Context, shell: Shell) -> Iterator[list[Value] | None]:
     """The files named to the helper's `undo show --diff`, which prints their lines even where Git ignores them."""
-    words = command_words(shell)
+    words = cli_words(shell)
     start = next((index for index in range(3, len(words) + 1) if words[index - 2:index] == ["undo", "show"]), None)
     if start is None or shell.program in PLAIN_READERS or not (words[start - 3] or "nicodeen").endswith(
             ("nicodeen", "zagrosi_skills.py")):

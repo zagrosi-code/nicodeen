@@ -7,7 +7,7 @@ from collections.abc import Iterator
 
 from ..core import policy as _policy
 from .guard_config import RULES
-from .guard_context import Context, Finding, acts, quoted, same_file, sentence
+from .guard_context import Context, Finding, acts, quoted, names_same_file, sentence
 from .guard_copies import COPIERS, copied_arguments
 from .guard_edits import current_text, text_after, tool_writes
 from .guard_files import (changes_copy, changes_guard, changes_hooks, guard_files, host_settings, host_settings_at,
@@ -18,7 +18,7 @@ from .guard_git_options import REWRITERS
 from .guard_powershell import ITEM_CHANGERS, PWSH_COPIERS, WINDOWS_CHANGERS, changer_feed, piped_items
 from .guard_rewrites import read_rewrite, rewritten_files
 from .shell_state import Shell, Value
-from .guard_text import WRITES, command_words, only_reads, outside_messages
+from .guard_text import WRITES, cli_words, only_reads, outside_messages
 
 _HOOKS_ACTION = r"\bhooks(?:\W+--(?:pretty|full-output))*\W+{}\b"
 # The hooks install options that take a value.
@@ -36,7 +36,7 @@ def _tamper_tool(context: Context) -> Iterator[Finding]:
     how = context.how_user(rule, "makes this change")
     for raw, operation in tool_writes(context):
         path = context.resolve(raw, context.cwd) or raw
-        if same_file(context, path, context.config_file):
+        if names_same_file(context, path, context.config_file):
             yield Finding(rule, f"it writes {quoted(context.config_file)}, the guardrails config.", how)
             continue
         if starts_guard(context, path):
@@ -107,7 +107,7 @@ def _tamper_shell(context: Context) -> Iterator[Finding]:
     texts = outside_messages(context)
     unsafe = [shell for shell in context.commands if acts(shell) and not only_reads(context, shell)]
     # The helper's `hooks <action>` and the words after it, as the shell splits them and its CLI reads them.
-    actions = [(line[index + 1], line[index + 2:]) for line in map(command_words, unsafe)
+    actions = [(line[index + 1], line[index + 2:]) for line in map(cli_words, unsafe)
                for index, word in enumerate(line[:-1]) if word == "hooks"]
     uninstalls = any(re.search(_HOOKS_ACTION.format("uninstall"), text) for text in texts) or any(
         name == "uninstall" for name, _ in actions)
@@ -167,7 +167,7 @@ def _tamper_shell(context: Context) -> Iterator[Finding]:
                 continue
             if what := changes_guard(context, target.path):
                 yield Finding(rule, f"it runs {program} on {quoted(target.path)}, {what}.", how)
-            elif not target.contents and any(same_file(context, target.path, folder) for folder in folders):
+            elif not target.contents and any(names_same_file(context, target.path, folder) for folder in folders):
                 # A filtered listing's items are judged above by its filters.
                 yield Finding(rule, f"it runs {program} on {quoted(target.path)}, which holds hook settings.", how)
         for target in (target for values in _changed_arguments(context, shell)

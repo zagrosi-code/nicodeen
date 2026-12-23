@@ -159,7 +159,7 @@ def _anchor(context: Context, path: str) -> tuple[tuple[int, int] | None, tuple[
     return None, ()
 
 
-def same_file(context: Context, path: str, other: str) -> bool:
+def names_same_file(context: Context, path: str, other: str) -> bool:
     """Whether two paths name one file: as written or through links, as one existing file, or, while either is
     missing, by names below one existing folder that differ only in case, as on case-insensitive disks."""
     (keys, found), (other_keys, other_found) = file_identity(context, path), file_identity(context, other)

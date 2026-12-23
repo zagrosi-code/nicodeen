@@ -19,7 +19,9 @@ from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import redaction as _redaction
 from ..core import storage as _storage
-from ..guard.guard_data import HOSTS, SETTING, UNKNOWN, _bare, _led, _local
+from ..guard.wipe_addresses import bare_host, final_host, is_local
+from ..guard.wipe_calls import UNKNOWN
+from ..guard.wipe_settings import HOSTS, SETTING
 from ..testing import line_mutants as _line_mutants
 from . import security_data as _data
 from . import security_doors as _doors
@@ -127,8 +129,8 @@ def _token(token: str, text: str) -> str | None:
 def _password(address: re.Match[str]) -> bool:
     """Whether an address holds the password of a server that is not on this computer. One of a few letters is made up, but GitHub
     warns about any at MongoDB's own hosts."""
-    word, host = address["word"], _led(address["host"], address["options"]).lower()
-    return bool(word and (len(word) > 4 or host.endswith(".mongodb.net")) and not _local(host) and not MADE_UP.search(address[0])
+    word, host = address["word"], final_host(address["host"], address["options"]).lower()
+    return bool(word and (len(word) > 4 or host.endswith(".mongodb.net")) and not is_local(host) and not MADE_UP.search(address[0])
                 and not NO_PASSWORD.fullmatch(word))
 
 
@@ -140,7 +142,7 @@ def _settings(text: str) -> Iterator[tuple[int, str, str]]:
 def holds_secrets(text: str) -> bool:
     """Whether a settings file such as `.env` has a real value for a secret."""
     rows = [(name.upper(), value) for _, name, value in _settings(text)]
-    servers = [(found[1], _local(_bare(value))) for name, value in rows if (found := SERVER_SETTING.match(name))]
+    servers = [(found[1], is_local(bare_host(value))) for name, value in rows if (found := SERVER_SETTING.match(name))]
 
     def here(name: str) -> bool:
         """Whether a password opens nothing beyond this computer: it is for the server named alike or, without one, for a database when all of them run here."""
@@ -238,8 +240,8 @@ def _reach(sources: _doors.Sources) -> list[dict[str, Any]]:
     for file, number, name, value in settings:
         scheme, _, rest = value.partition("://")
         address = ADDRESS.match(value)
-        host = _led(address["host"] if address else value, rest)
-        remote = UNKNOWN not in host and not _local(host)
+        host = final_host(address["host"] if address else value, rest)
+        remote = UNKNOWN not in host and not is_local(host)
         what = ("a database that is not on this computer" + (", the one production uses" if "production" not in file and value in production else "")
                 if remote and (DATABASES.match(scheme) if rest else name.upper() in HOSTS) else "a hosted Supabase project" if remote and address and "SUPABASE" in name.upper() else
                 "live payments" if re.match(r"[rs]k_live_", value) else "a service that sends real messages"

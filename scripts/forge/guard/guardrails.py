@@ -30,7 +30,7 @@ from .guard_secrets import secret_rule
 from .shell_state import Shell
 from .shell_words import GuardError
 from .guard_tamper import tamper_rule
-from .guard_text import PLAIN_READERS, command_words
+from .guard_text import PLAIN_READERS, cli_words
 
 ERROR_RULE = "guard-error"
 SELF_TEST_SESSION = _policy.SELF_TEST_SESSION
@@ -193,7 +193,7 @@ def run_event(target_dir: str | os.PathLike[str], *, host: str | None = None,
 def _searches(shell: Shell) -> bool:
     """Whether `sls` is PowerShell's Select-String, which takes `-Pattern`, a path or a pipe, and not Serverless with
     its `--stage` or `-s`."""
-    words = [word or "" for word in command_words(shell)[1:]] if shell.program == "sls" else []
+    words = [word or "" for word in cli_words(shell)[1:]] if shell.program == "sls" else []
     options = [word for word in words if word.startswith("-")]
     return any(re.match("-[a-z]{2}", option) for option in options) or (
         shell.dialect == "pwsh" and not options and (shell.feed is not None or words[:1] == ["remove"] != words))

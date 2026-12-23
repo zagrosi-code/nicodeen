@@ -57,7 +57,7 @@ def only_reads(context: Context, shell: Shell) -> bool:
                         for text in call.texts()))  # `git grep -O` opens what it finds in a program.
 
 
-def command_words(shell: Shell) -> list[str | None]:
+def cli_words(shell: Shell) -> list[str | None]:
     """A command's words, lowercased, without the flags the helper's CLI drops. A word only the shell knows, a
     wildcard among them, is None, unless it stays one word starting `--name=`, all the CLI reads of an option: then
     that start."""

@@ -4020,7 +4020,7 @@ def test_wipe_data_reads_an_address_as_postgresqls_own_library_does(forge):
     library = ctypes.util.find_library("pq")
     if not library:
         pytest.skip("libpq is not installed")
-    data, parse, pick = forge.guard_data, ctypes.CDLL(library).PQconninfoParse, random.Random(7).choice
+    parse, pick = ctypes.CDLL(library).PQconninfoParse, random.Random(7).choice
     parse.restype, parse.argtypes = ctypes.POINTER(LibpqOption), [ctypes.c_char_p, ctypes.c_void_p]
     hosts = ("localhost", "%6cocalhost", "127.0.0.1", "db", "[::1]", "%2Ftmp", "db.shop.io", "db.shop%2Eio", "10.20.30.40", "%2Fcloudsql%2Facme", "localhost,db.shop.io", "localhost%2Cdb.shop.io", "")
     options = ("host=", "%68ost=", "hostaddr=", "host%61ddr=", "user=", "application_name=x%26host%3D")
@@ -4031,9 +4031,9 @@ def test_wipe_data_reads_an_address_as_postgresqls_own_library_does(forge):
         if found := parse(address.encode(), None):  # Nothing for one it refuses.
             rows = itertools.takewhile(lambda row: row.keyword, map(found.__getitem__, itertools.count()))
             given = {row.keyword: (row.val or b"").decode() for row in rows}
-            elsewhere = any(not data._local(host) for name in (b"host", b"hostaddr") for host in given[name].split(","))
+            elsewhere = any(not forge.wipe_addresses.is_local(host) for name in (b"host", b"hostaddr") for host in given[name].split(","))
             compared[elsewhere] += 1
-            assert not elsewhere or not data._local(data._addressed("psql", address)), address
+            assert not elsewhere or not forge.wipe_addresses.is_local(forge.guard_data._addressed("psql", address)), address
     assert min(compared.values()) > 500
 
 
@@ -4293,7 +4293,7 @@ def test_wipe_data_finds_the_address_behind_a_variable(guard, root, monkeypatch)
 
 
 def test_wipe_data_is_loaded_for_every_program_it_judges(forge, guard):
-    assert not forge.guard_data.JUDGED & guard._WIPE_SAFE
+    assert not forge.wipe_tools.JUDGED & guard._WIPE_SAFE
 
 
 @pytest.mark.parametrize("entry", ["terraform destroy", "TERRAFORM DESTROY", "terraform *"])

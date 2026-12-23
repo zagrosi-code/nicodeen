@@ -29,7 +29,6 @@ CEILINGS = {
     "example_rounds": 900,
     "finish_check": 550,
     "flights": 550,
-    "guard_data": 800,
     "handoff_host": 750,
     "hooks": 1_350,
     "integrity": 900,

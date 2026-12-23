@@ -14,7 +14,7 @@ from itertools import dropwhile
 
 from .shell_effects import ShellEffects
 from .shell_parse import parse
-from .shell_scopes import Scope, Scopes, is_step, list_end, script_slice, unsure
+from .shell_scopes import Scope, Scopes, stands_alone, list_end, script_slice, unsure
 from .shell_state import Shell, State
 from .shell_words import NAME, NESTING_LIMIT, Command, Group, GuardError, Pipeline, Word, read_assignment
 
@@ -135,7 +135,7 @@ class ShellReader(ShellEffects):
             sure = (not member and certain and not coprocess and function is None
                     and all(scope.kind == "{" for scope in scopes) and list_end(script, index) != "&")
             needs = chain if before == "&&" and not keywords and certain else frozenset()
-            step = object() if is_step(pipeline, before) else None
+            step = object() if stands_alone(pipeline, before) else None
             chain = needs | {step} if step else needs
             for shell in self._pipeline(pipeline, current.copy() if coprocess else current, depth, step):
                 shell.sure &= sure

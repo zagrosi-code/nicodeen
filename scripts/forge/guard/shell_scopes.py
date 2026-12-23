@@ -116,7 +116,7 @@ def list_end(script: list, index: int) -> str | None:
     return None
 
 
-def is_step(pipeline: list, before: str | None) -> bool:
+def stands_alone(pipeline: list, before: str | None) -> bool:
     """Whether a pipeline's success shows that its one command ran and succeeded, so the commands `&&` joins after
     it need it: no `!`, `coproc` or text no parser read stands between, no `||` comes before it, and it follows no
     keyword closing a compound command, whose operator the parser drops."""
