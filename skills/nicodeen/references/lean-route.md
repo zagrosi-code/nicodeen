@@ -1,13 +1,12 @@
 # Lean route
 
-A feature or a fix with a known cause: one section, one fresh review;
-not for state-first, Direct, detached or sealed runs.
+A feature or known-cause fix; not for state-first, Direct, detached or sealed runs.
 
 ## Commands
 
 Prefix each with `python3 "{plugin_root}/scripts/zagrosi_skills.py"`; follow its output.
 
-1. `team status --target-dir "{target_dir}"`; work solo on `unconfigured`.
+1. `team status --target-dir "{target_dir}"`; solo on `unconfigured`.
    Save a chat brief as `{planning_dir}/spec.md`, then
    `plan-setup --file "{spec_file}" --plugin-root "{plugin_root}" --target-dir "{target_dir}" --depth lean --model "{model}"`.
 2. Delete the `NICODEEN_SCAFFOLD` lines. In `sections/index.md`,
@@ -54,11 +53,11 @@ Command: pytest -q tests/test_labels.py
 
 ## Compatibility
 ```json
-{"version": 1, "mode": "not_required", "reason": "New function; no caller."}
+{"version":1,"mode":"not_required","reason":"New function; no caller."}
 ```
 
 ## Evidence
-src/labels.py: no caller; `rules select --touched src/labels.py`: no rule. Risk: a caller needing edge spaces. Rollback: revert both files.
+src/labels.py: no caller; `rules select --touched src/labels.py`: no rule. Risk: callers needing edge spaces. Rollback: revert both.
 
 ## Review
 Verdict: pass
@@ -67,7 +66,8 @@ Reviewed: REQ-001, edge cases and rollback; no findings.
 
 ## Read only when
 
-- [Plan](../../plan/references/plan-format.md) and [section](../../plan/references/section-format.md)
-  formats: several sections or acceptance journeys.
-- [Elicitation](elicitation.md): a choice costly to reverse.
-- [Review map](../../implement/references/review-map.md): proof for a PR body; [packet](../../../docs/review-packet.md) for its approver.
+- [Plan](../../plan/references/plan-format.md), [section](../../plan/references/section-format.md)
+  formats: several sections or journeys.
+- [Packs](../../plan/SKILL.md): sign-in, payments, migration, infra, AI, UI, upgrades/ports.
+- [Elicitation](elicitation.md): costly choices.
+- [Review map](../../implement/references/review-map.md): proof for a PR body; [packet](../../../docs/review-packet.md) for approvers.

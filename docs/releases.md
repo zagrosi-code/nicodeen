@@ -13,7 +13,8 @@ Say “use nicodeen to …” and it picks the skill. The [guides](https://zagro
 - **[Explain code](https://zagrosi-code-nicodeen.docs7.io/explain-code)** and **[AGENTS.md, CLAUDE.md and docs](https://zagrosi-code-nicodeen.docs7.io/agents-md):** `doc-check` looks up every path, command, link, line and name a page mentions. `lessons add` keeps a correction for the files it concerns.
 - **[Guardrails](https://zagrosi-code-nicodeen.docs7.io/guardrails)** have a skill of their own and a seventh rule, `wipe-data`, against emptying a database on another computer or destroying cloud resources. The self-test now sends eight sample calls. An installed hook takes the rule from the update by itself.
 - A check that ran no tests no longer counts as proof, in builds, red runs and gates. The report says how many tests ran.
-- For an app that strangers can reach, a plan names the safeguards the request left out, such as an owner check on every record and limits on sign-in and paid calls.
+- For an app that strangers can reach, a plan names the safeguards the request left out, such as an owner check on every record and limits on sign-in and paid calls. The default lean route now reaches the notes for sign-in, payments, migrations and infrastructure too, and there is one for upgrades and ports.
+- Every build, fix and cleanup closes in ten plain lines at most, result first.
 - **Gemini CLI** installs nicodeen in one command: `gemini extensions install https://github.com/zagrosi-code/nicodeen`. After `npx skills add zagrosi-code/nicodeen`, a skill offers to fetch the helper it runs instead of stopping.
 - An older `python3`, such as the one macOS ships, hands over to a newer Python on the computer. If there is none, it says what to install.
 - **Changed name:** the skill `usertest` is now `user-testing`: type `/nicodeen:user-testing` or `$nicodeen:user-testing`. The old name is gone.

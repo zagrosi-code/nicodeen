@@ -266,14 +266,14 @@ def test_finish_postflight_reports_map_errors_without_failing(tmp_path, capsys, 
     record_section(forge, capsys, planning, repo)
 
     def unavailable(*args, **kwargs):
-        raise ValueError("Provenance needs a Git target.")
+        raise ValueError("This needs a Git repository.")
 
     monkeypatch.setattr(forge.provenance, "record_map", unavailable)
     code, result = run(forge, capsys, "postflight", "--phase", "implement", "--planning-dir", str(planning),
                        "--target-dir", str(repo), "--strict")
 
     assert code == 0 and result["success"] is True, result
-    assert result["provenance"] == {"success": False, "error": "Provenance needs a Git target."}
+    assert result["provenance"] == {"success": False, "error": "This needs a Git repository."}
     assert not (planning / "implementation/provenance.json").exists()
 
 

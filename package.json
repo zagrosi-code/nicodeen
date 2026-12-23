@@ -54,6 +54,7 @@
     "skills/",
     "tests/",
     "NOTICE.md",
+    "gemini-extension.json",
     "pyproject.toml",
     "tools/sync_release.py",
     "tools/update_runtime_manifest.py",

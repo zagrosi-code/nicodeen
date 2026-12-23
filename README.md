@@ -53,7 +53,7 @@ Read https://zagrosi-code-nicodeen.docs7.io/agents.md and install nicodeen for m
 Or run the commands, then start a fresh session. nicodeen needs Python 3.11+.
 
 ```bash
-# Claude Code
+# Claude Code 2.1.292 or newer
 claude plugin install nicodeen --marketplace zagrosi-code/nicodeen
 ```
 
@@ -70,7 +70,7 @@ gemini extensions install https://github.com/zagrosi-code/nicodeen
 
 [Updates](https://zagrosi-code-nicodeen.docs7.io/update) can run daily.
 [Other CLIs](docs/provider-workflows.md) need one setting, or `npx skills add zagrosi-code/nicodeen`.
-Coming from Forge? [Upgrade](docs/upgrading.md) with a prompt.
+[Coming from Forge?](docs/upgrading.md)
 
 ## What it catches
 

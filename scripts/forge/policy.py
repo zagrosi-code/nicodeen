@@ -528,12 +528,12 @@ COMMAND_CATALOG = [
     },
     {
         "name": "doc-check", "phase": "utility",
-        "summary": "Check what docs say against the code",
+        "summary": "Check docs against code",
         "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py doc-check AGENTS.md --target-dir . --pretty"],
     },
     {
         "name": "security-scan", "phase": "utility",
-        "summary": "List routes, tables and secrets to test",
+        "summary": "List ways into an app",
         "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py security-scan --target-dir . --pretty"],
     },
     {
@@ -543,7 +543,7 @@ COMMAND_CATALOG = [
     },
     {
         "name": "pr", "phase": "utility",
-        "summary": "Ready, check or sort pull requests",
+        "summary": "Check or sort PRs",
         "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py pr ready --target-dir . --pretty"],
     },
     {
@@ -553,7 +553,7 @@ COMMAND_CATALOG = [
     },
     {
         "name": "undo", "phase": "utility",
-        "summary": "Take changes back or find lost files",
+        "summary": "Undo or find lost files",
         "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py undo show --target-dir ."],
     },
     {

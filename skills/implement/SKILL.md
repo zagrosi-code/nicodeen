@@ -110,4 +110,4 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" postflight --phase implement -
 ```
 
 Require success; report changes, verification, `usage` lines, `warnings`, residual risks, and user-facing
-changes no user test exercised.
+changes no user test exercised, in ten plain lines, result first.

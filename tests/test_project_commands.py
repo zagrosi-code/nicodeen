@@ -1600,7 +1600,7 @@ def test_commands_catalog_outputs_grouped_json_and_pretty_text() -> None:
         assert entry["summary"]
         assert "aliases" not in entry
         assert "examples" not in entry
-    assert len(json.dumps(catalog)) < 4000
+    assert len(json.dumps(catalog)) < 77 * len(catalog["commands"])  # Agents read it whole: one short line each.
 
     verbose = run_cmd("commands", "--verbose")
     verbose_by_name = {entry["name"]: entry for entry in verbose["commands"]}

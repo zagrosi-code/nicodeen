@@ -102,9 +102,9 @@ def repo_root(path: Path) -> Path:
     try:
         top = (git(directory, "rev-parse", "--show-toplevel") or "").strip() if directory.is_dir() else ""
     except ValueError as exc:
-        raise ValueError(f"Provenance needs a Git target: {path} ({exc})") from exc
+        raise ValueError(f"This needs a Git repository: {path} ({exc})") from exc
     if not top:
-        raise ValueError(f"Provenance needs a Git target: {path}")
+        raise ValueError(f"This needs a Git repository: {path}")
     return Path(top).resolve()
 
 

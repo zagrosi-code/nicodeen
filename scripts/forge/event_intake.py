@@ -40,7 +40,7 @@ def _events(path) -> list[dict]:
         # The body, arbitrary commands and delivery permissions never leave the input.
         identity = json.dumps([kind, key.strip(), revision]).encode()
         drafts.append({"row": index, "kind": kind, "fingerprint": sha256(identity).hexdigest(), "revision": revision,
-                       "workflow": "usertest" if kind == "release" else "debug"})
+                       "workflow": "user-testing" if kind == "release" else "debug"})
     return drafts
 
 

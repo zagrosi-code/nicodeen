@@ -82,5 +82,5 @@ integration suite once after the final changes and capture its receipt. Where pu
 declare [differential probes](references/differential.md) before that capture and run `differential-check` after
 it; final postflight gates them. Later fixes need fresh evidence.
 
-Report what became simpler, preserved behavior and measured checks, pre-existing failures, and remaining debt.
-Do not claim improved performance without measuring it. Follow existing authorization for commits/PRs.
+Report in ten plain lines at most: what became simpler, preserved behavior and measured checks, pre-existing
+failures, and remaining debt. Do not claim improved performance without measuring it. Follow existing authorization for commits/PRs.

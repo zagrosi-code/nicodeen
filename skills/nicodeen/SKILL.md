@@ -20,7 +20,7 @@ allowed-tools:
 
 For a Git target, run nicodeen’s `team status --target-dir "{target_dir}"` before work or resume and, unless it
 reports `unconfigured`, follow [team coordination](references/collaboration.md), reusing one task across phases
-and delegated agents. Read-only routes skip it.
+and delegated agents.
 
 Resolve `plugin_root` to an absolute path: the plugin folder two levels above this skill's, holding
 `scripts/zagrosi_skills.py`, never the target repo. Claude Code fills it in here: `${CLAUDE_PLUGIN_ROOT}`. If that
@@ -40,7 +40,7 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 |---|---|
 | What nicodeen can do | [Help](../help/SKILL.md) |
 | Review an existing PR or diff without changes | [Review](../review/SKILL.md) |
-| Several products or planning units | [Project](../project/SKILL.md), then each ready unit |
+| Several products or planning units | [Project](../project/SKILL.md), then each ready unit; resume from its ledger |
 | Bug, failing test or crash of unknown cause, or an unresolved `debug` case in `status` | [Debug](../debug/SKILL.md); it fixes through Plan and Implement, tied to a `REQ-*` |
 | Feature, bug with a known cause, or coherent change without an admitted plan | At `lean`, the [lean route](references/lean-route.md) first; [Plan](../plan/SKILL.md), then Implement |
 | Unfinished or unadmitted plan | [Plan](../plan/SKILL.md); finish its existing contract |
@@ -61,7 +61,7 @@ Load a phase by invoking its skill, such as `nicodeen:plan`, where the host supp
 its `SKILL.md`.
 
 Resume a project with `status --path "{project_dir}"`, the folder of its `project-manifest.md`. Its ledger
-gives each `REQ-*` its unit, state and evidence; follow each call's `next_action`, which takes failing
+gives each `REQ-*` its unit, state and evidence; follow the `next_action` each call returns, which takes failing
 and stale evidence first, after any changed requirement. `project-reverify` first lists a unit's recorded checks:
 approve only test commands the unit's plan or journeys name, asking the user about any other, by running its
 `next_command` with a host timeout above `--timeout` times its checks, or in the background. Debug a failing rerun
@@ -81,23 +81,22 @@ materially affect the result. The user's authorization governs commits and publi
 
 ## Quality and review
 
-Apply the shared [engineering standard](../implement/references/engineering.md) throughout. Repair bad code on
+Apply the shared [engineering standard](../implement/references/engineering.md). Repair bad code on
 the task's path, with before/after checks. Before delivery, review the changed code and
 its callers once for regressions and needless complexity; record other debt separately.
 
-When the user requests multiple providers/models, or another provider's perspective addresses a concrete risk,
+When asked for several providers/models, or for a concrete risk,
 use [provider reviews](references/providers.md) with one primary writer. Never substitute a provider/model
 silently or treat reviewer agreement as proof. Run delegated agents on the
 [model tier](references/providers.md) their role sets. Use `route-model` before delegating when preferences,
-risk or availability affect the choice ([examples](../../docs/routing.md)); report selected and observed models
-separately.
+risk or availability affect the choice ([examples](../../docs/routing.md)); report selected and observed models.
 
 | Need | Use |
 |---|---|
-| A PR that delivers part of a larger plan | [Section groups](../../docs/section-groups.md) |
+| A PR for part of a plan | [Section groups](../../docs/section-groups.md) |
 | Stacked PRs or environment handoffs | [Delivery status](../../docs/delivery.md), citing each outcome |
 | Reporting effort | [Build measurements](../../docs/build-measurements.md), naming missing observations |
 | Binding a plan's evidence to its PR | [Attestations](../../docs/attestations.md) |
 
-Finish with the result, what was checked, what remains and where it is saved. Name
+Finish in ten plain lines at most: the result, what was checked, what needs the user, where it is saved. Name
 runnable user-facing changes no user test exercised. Tell code completion, PR/CI state and deployment apart.

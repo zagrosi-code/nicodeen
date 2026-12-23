@@ -98,11 +98,11 @@ npm trust github nicodeen --repo zagrosi-code/nicodeen --file publish.yml --allo
   `scripts/forge/**/*.py` in `scripts/zagrosi_skills.py` and of `tests/*.py` in
   `scripts/forge/sources.py`. The helper loads only modules whose hashes match.
 - **Package:** `tools/update_package_manifest.py` writes
-  `.codex-plugin/package-files.json`, the files the helper's `install` copies, from
-  the Git index: tracked files under `.agents/`, `.claude-plugin/`,
-  `.codex-plugin/`, `agents/`, `assets/`, `docs/`, `examples/`, `scripts/`,
-  `skills/` and `tests/`, plus `README.md`, `NOTICE.md`, `LICENSE`, `package.json`,
-  `pyproject.toml` and the two tools `release-check` runs. npm ships the same files
+  `.codex-plugin/package-files.json`, the tracked files the helper's `install` copies:
+  those under `.agents/`, `.claude-plugin/`, `.codex-plugin/`, `agents/`, `assets/`,
+  `docs/`, `examples/`, `scripts/`, `skills/` and `tests/`, plus `README.md`,
+  `NOTICE.md`, `LICENSE`, `package.json`, `pyproject.toml`, `gemini-extension.json`
+  and the two tools `release-check` runs. npm ships the same files
   through the `files` list in `package.json`, and `tests/test_npm_package.py` fails
   when the two differ.
 

@@ -8,8 +8,8 @@ import subprocess
 ROOTS = {".agents", ".codex-plugin", ".claude-plugin", "agents", "assets", "docs", "examples", "scripts", "skills", "tests"}
 # release-check runs these two tools from an installed package; the rest of tools/ is development-only.
 # npm packs the same files: keep package.json's `files` in step with these rules.
-FILES = {"README.md", "NOTICE.md", "LICENSE", "package.json", "pyproject.toml", "tools/sync_release.py",
-         "tools/update_runtime_manifest.py"}
+FILES = {"README.md", "NOTICE.md", "LICENSE", "package.json", "pyproject.toml", "gemini-extension.json",
+         "tools/sync_release.py", "tools/update_runtime_manifest.py"}
 # Local reports and the coding-trial harness inputs stay in the repository.
 EXCLUDED = ("docs/development/", "examples/evals/coding/", "examples/evals/session-break-protocol.md")
 MANIFEST = ".codex-plugin/package-files.json"

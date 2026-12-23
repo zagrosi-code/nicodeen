@@ -225,6 +225,14 @@ def test_lean_route_references_stay_small() -> None:
         assert len(path.read_text(encoding="utf-8")) <= cap, path
 
 
+def test_plan_lists_every_domain_pack_and_the_lean_route_points_to_them() -> None:
+    plan = (ROOT / "skills/plan/SKILL.md").read_text(encoding="utf-8")
+    packs = sorted((ROOT / "skills/plan/references").glob("domain-*.md"))
+    assert packs and [pack.name for pack in packs if f"](references/{pack.name})" not in plan] == []
+    # The default route never opens Plan, so without this line it would build a payment or an upgrade without its pack.
+    assert "[Packs](../../plan/SKILL.md)" in LEAN_ROUTE.read_text(encoding="utf-8")
+
+
 def test_skill_descriptions_say_when_to_use_and_when_not() -> None:
     for skill in sorted((ROOT / "skills").glob("*/SKILL.md")):
         frontmatter, _ = skill_parts(skill)

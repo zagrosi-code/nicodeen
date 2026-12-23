@@ -82,8 +82,8 @@ exists, start with [`features lookup`](../../docs/features.md) and treat matches
 
 Load only applicable packs: [auth](references/domain-auth.md), [frontend](references/domain-frontend.md),
 [payments](references/domain-payments.md), [migration](references/domain-data-migration.md),
-[AI](references/domain-ai-products.md), [infra](references/domain-infra.md), or
-[separate ledgers](references/governance.md).
+[AI](references/domain-ai-products.md), [infra](references/domain-infra.md),
+[upgrades and ports](references/domain-upgrades.md), or [separate ledgers](references/governance.md).
 
 ## Verify
 

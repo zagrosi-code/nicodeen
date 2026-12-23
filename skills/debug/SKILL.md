@@ -120,5 +120,5 @@ asks.
 
 ## Report
 
-Report the symptom, cause and evidence, refuted hypotheses, fix and receipts, review rulings, lesson, remaining
-risks and record path.
+Report in ten plain lines, cause first: its evidence, refuted hypotheses, fix and receipts, review rulings, lesson,
+remaining risks and record path.

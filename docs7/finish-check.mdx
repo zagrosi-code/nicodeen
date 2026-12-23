@@ -32,7 +32,8 @@ The agent also goes back to work when:
 - the command passed but ran no tests;
 - the change skipped, deleted or loosened tests, or silenced a checker, to make it pass.
 
-It is handed back at most three times a turn. After that it may stop, and you see what still fails.
+It gets a failure back at most three times a turn, and may stop sooner if it says what it can't fix.
+Either way you see what still fails.
 A turn that changed nothing, or only Markdown, isn't checked.
 
 ## Choose the command

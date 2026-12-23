@@ -18,6 +18,9 @@ allowed-tools:
 
 This skill changes no files. A reader can't tell a confident guess from something you read, so show which is which.
 
+For a Git target, run nicodeen’s `team status --target-dir "{target_dir}"` first and, unless it reports
+`unconfigured`, follow [team coordination](../nicodeen/references/collaboration.md), reading only.
+
 Resolve `plugin_root` to an absolute path: the plugin folder two levels above this skill's, holding
 `scripts/zagrosi_skills.py`, never the target repo. Claude Code fills it in here: `${CLAUDE_PLUGIN_ROOT}`. If that
 is still literal text, derive the path; no such shell variable exists. Without `scripts/zagrosi_skills.py` there,
