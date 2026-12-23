@@ -114,6 +114,7 @@ ASKS = {
     "scope": ["Keep pull requests small and focused.", "Please update the documentation."]}
 # Sentences on the same topics that ask nothing, or not of them, or only sometimes.
 ASKS_NOTHING = [
+    "Tests and tools alone need no release and no changelog entry.",
     "You do not need to add a changelog entry.", "Don't update the changelog.", "Maintainers add the changelog entry at release.", "The release manager updates CHANGES.",
     "If your change is user-facing, add a changelog entry.", "We will write the release notes.", "A changelog entry is not required.", "Only features need a changelog entry.", "See the changelog for what is new.",
     "For large changes, open an issue first.", "Before you open an issue, search the existing ones.", "Include the version and steps to reproduce in your issue.",

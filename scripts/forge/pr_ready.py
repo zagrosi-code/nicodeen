@@ -69,7 +69,7 @@ EXCUSED = re.compile(rf"\bif\b(?! (?:none|there (?:is no|isn'?t)|you have(?:n'?t
                      r"|\b(?:take|requires?) (?:an? )?(?:significant|considerable|lot|large)\b|\bbest practice\b|^(?:\W*\b\w+\b){1,5} (?:can|may|might|could)\b"
                      r"|\b(?:discuss|propos\w+) (?:large\w*|big\w*|major|significant|substantial|non-?trivial)\b"
                      r"|\b(?:maintainers?|reviewers?|committers?|approvers?|triagers?|the (?:bot|team|release)|release managers?|a bot|core team)\b|\bwe(?:'ll| will|'ve| have|'re| are| do| can| may| also| then| use| follow| run| try| attempt)\b"
-                     r"|(?:\bno|\bnot|n'?t) (?:need(?:ed)?|required?|necessary|have to|worry|be (?:required|needed))\b|\bneedn'?t\b|\bno (?:\w+ ){1,4}(?:needed|required|necessary)\b"
+                     r"|(?:\bno|\bnot|n'?t) (?:need(?:ed)?|required?|necessary|have to|worry|be (?:required|needed))\b|\bneed(?:n'?t|s? no)\b|\bno (?:\w+ ){1,4}(?:needed|required|necessary)\b"
                      r"|\b(?:you|it) (?:can|may|might|could)\b|\bfeel free\b|\bconsider\b|\b(?:is|'s) (?:\w+ )?(?:best|helpful|recommended|encouraged|nice|good)\b|\bwe (?:recommend|encourage|suggest|prefer)\b"
                      r"|^\W*(?:\(?[a-d]\)|I\b|(?:in order )?to (?:run|test|build|lint)\b)|:\W*$|^\W*\[[^\]]*\][(\[][^)\]]*[)\]]\W*$"
                      r"|^\W*(?:please )?(?:see|refer|consult|visit|check our|for (?:more|tips|details|further))\b|\bbug reports?\b|\bfor the issue\b|\bsuggestions?\b|\bthat (?:close|fix|resolve)(?:s|es)? (?:an? |the )?(?:\w+ )?issues?\b", re.IGNORECASE)
