@@ -53,7 +53,7 @@ def found(report):
     "See [setup](docs/setup.md#first-run-1), [the code](src/app.py:4) and [lines](src/app.py#L4-L9).", "Run `npm test`, `npm run build` and `make test`.",
     "Then `npm ci`, `npm install left-pad` and `yarn add x`, or `npx serve`.", "The build writes `dist/app.js` and reads `.env.local`.",
     "It keeps `cache.json` beside your files.", "Ask https://example.com/src/none.py:12 or `api.example.com/v1`.", "Copy `path/to/file.py` to `<name>.py` or `*.py`.",
-    "Set `API_TOKEN` first.", "At 10:30 the ratio was 3:1 in v1.2:3.", "```python\nopen('src/none.py')\n```", "Run `bash scripts/release.sh` or `./scripts/release.sh`.",
+    "Set `API_TOKEN` and `S3BUCKET` first.", "At 10:30 the ratio was 3:1 in v1.2:3.", "```python\nopen('src/none.py')\n```", "Run `bash scripts/release.sh` or `./scripts/release.sh`.",
     "<!-- src/none.py:1 -->", "[Report it](../../issues/new) or [write](mailto:a@example.com).", "`python -m http.server 80` and `node -e 1`."])
 def test_what_is_true_or_no_claim_at_all_passes(repo, line):
     assert found(check(repo, line + "\n")) == []
@@ -73,6 +73,54 @@ def test_what_is_true_or_no_claim_at_all_passes(repo, line):
 def test_what_the_project_does_not_hold(repo, line, finding):
     [(kind, _, text, hint)] = found(check(repo, "# A\n\n" + line + "\n", name="/PAGE.md"))
     assert (kind, text, hint) == finding
+
+
+def told(repo, cases):
+    """What one run says of each case, every case on a page of its own at the top of the project."""
+    for number, case in enumerate(cases):
+        write(repo, {f"case{number}.md": case + "\n"})
+    report = json.loads(run_raw("doc-check", *(str(repo / f"case{number}.md") for number in range(len(cases))), "--target-dir", str(repo)).stdout)
+    assert report["success"] and not report["more"]
+    said = {number: [] for number in range(len(cases))}
+    for item in report["findings"]:
+        said[int(item["page"][4:-3])].append((item["kind"], item["line"], item["text"]))
+    return [(case, said[number]) for number, case in enumerate(cases)]
+
+
+@pytest.mark.parametrize("cases", [
+    # Headings, as sites turn them into anchors: each page links only to what stands on it.
+    ["# A & B\n\n[x](#a--b)", "# C++ / *Foo* `bar_baz`\n\n[x](#c--foo-bar_baz)", "# \u00dcn\u00ef \u2014 C\u00f8d\u00e9\n\n[x](#\u00fcn\u00ef--c\u00f8d\u00e9)", "# R\u00e9sum\u00e9\n\n[x](#resume)", "# 1. First\n\n[x](#1-first)",
+     "# Same\n\n# Same\n\n[x](#same-1) [y](#same_1)", "Title\n=====\n\n[x](#title)", "<h2 align=\"center\">Our <b>way</b></h2>\n\n[x](#our-way)", "# X {#custom}\n\n[a](#custom) [b](#x)",
+     "<a id='here'></a>\n\n[x](#here)", "<a name=there></a>\n\n[x](#There)", "- ## In a list\n\n[x](#in-a-list)", "> ## Quoted\n\n[x](#quoted)", "# [Link](https://x.org/a_(b)) here\n\n[x](#link-here)",
+     "# :rocket: Go\n\n[x](#rocket-go) [y](#go) [z](#-go)", "# Foo <small>bar</small>\n\n[x](#foo-bar)", "<Accordion title=\"How it works\">\n\n[x](#how-it-works)", "# ![logo](src/app.py) Shop\n\n[x](#shop) [y](#-shop) [z](#logo-shop)",
+     "(label)=\n# Z\n\n[x](#label)", "# A &amp; B\n\n[x](#a--b)", "Words.\n\n[x](#top) [y](#readme)", "{% include 'x.md' %}\n\n[x](#anything)", "import X from './x.mdx'\n\n[x](#anything)", "# Set up\r\n\r\n[x](#set-up)\r"],
+    # Links and paths.
+    ["[x](docs/setup)", "[x](docs/)", "[x](./docs/setup.md 'T')", "[x](<docs/my setup.md>)", "[x](docs/my%20setup.md)", "[x](docs/setup.html)", "[x](../../wiki/Foo) [y](../)", "[x](tel:123) [y](#) [z]()", "![x](src/app.py?raw=true)",
+     "[^1]: src/gone.py", "[note]: this is something", "[//]: # (comment)", "<img src=\"{{ url }}\">", "`[x](gone.md)` and ``[x](gone.md)``", "[Set up][s]\n\n[s]: docs/setup.md#first-run \"T\"", "| [x](docs/setup.md) | `src/app.py` |",
+     "It fails:\n\n    src/gone.py:12 [x](gone.md)\n\n    `src/gone.py`", "`dist/app.js` and `target/release/app.d`", "`node_modules/.bin/tsc` and `.venv/bin/x.py`", "`vercel/next.js`, `Next.js` and `lodash.js`", "`feature/`, `fix/` and `release/3.x`", "`text/event.stream`", "`left-pad/lib/pad.css`",
+     "`process.env`, `fetch()`, `os.path.join` and `isinstance()`", "Ask db.internal:5432, redis.local:6379 or `localhost:3000`.", "```js\nimport x from './gone'\n```\n\n[x](docs/setup.md#first-run)"],
+    # Commands.
+    ["```bash\n" + block + "\n```" for block in (
+        "git clone https://example.com/acme/app.git\ncd app\nnpm run build", "npx create-thing my-app\ncd my-app\nnpm run dev:all\nmake go", "cd /tmp\nmake thing", "cd ~/x && make thing", "cd web\nnpm run dev\ncd ..\nnpm run build",
+        "pnpm vitest\nyarn run vitest\nbun run tsc", "npm run build -- --watch", "npm run foo", "npm test\nyarn test\npnpm test", "(cd web && npm run dev)", "python -m pytest\nuv run pytest", "mkdir out && cd out && cmake .. && make && sudo make install",
+        "./configure --prefix=/usr\nmake install", "node server.mjs")]])
+def test_lines_that_are_true_or_claim_nothing_here_raise_no_alarm(repo, cases):
+    write(repo, {"docs/my setup.md": "# x\n", "package.json": '{"scripts": {"test": "vitest", "build": "tsc"}, "dependencies": {"left-pad": "1"}}\n'})
+    # A name the code never uses is told apart, and is no alarm.
+    assert [(case, alarms) for case, said in told(repo, cases) if (alarms := [item for item in said if item[0] != "no-such-name"])] == []
+
+
+def test_every_way_to_write_a_link_a_path_or_a_command_is_looked_up(repo):
+    cases = {"[x][s]\n\n[s]: docs/gone.md": 3, "<a href=\"docs/gone.md\">x</a>": 1, "<img\n  src=\"assets/gone.svg\">": 2, "[a\nb](docs/gone.md)": 2, "[![b](assets/gone.svg)](docs/setup.md)": 1, "[x](docs/gone.md 'T')": 1,
+             "[x](docs/gone)": 1, "`src/App.js`": 1, "`docs/gone/`": 1, "```bash\npnpm run deploy\n```": 2, "```bash\nyarn lint:js\n```": 2, "```bash\ncd web && npm run nope\n```": 2, "```bash\nbash scripts/gone.sh\n```": 2,
+             "- a\n\n    `src/gone.py`": 3, "\x0c\n\u2028\n`src/gone.py`": 3, "# A\r\n\r\n[x](#b)\r": 3}
+    assert [(case, [item[1] for item in said if item[0] != "no-such-name"]) for case, said in told(repo, cases)] == [(case, [line]) for case, line in cases.items()]
+
+
+def test_a_file_named_without_a_folder_may_be_the_readers_own(repo):
+    assert [kind for kind, *_ in found(check(repo, "Name it `config.py`, then run `python main.py`.\n"))] == ["no-such-name", "no-such-name"]
+    write(repo, {"package.json": "{}\n", "web/package.json": "{}\n"})  # Without scripts here, a page may speak of theirs.
+    assert [(kind, text) for kind, _, text, _ in found(check(repo, "Run `npm test`.\n"))] == [("no-such-name", "npm test")]
 
 
 def test_commands_in_a_shell_block_follow_the_folder_they_move_to(repo):
@@ -96,7 +144,7 @@ def test_agent_instructions(repo):
     first, second = report["instructions"]
     assert (first["long"], second["long"]) == (True, False)
     assert [(rule["line"], rule["option"]) for rule in first["could_be_hooks"]] == [(6, "--guardrails"), (7, "--check")]
-    assert report["said_twice"] == [{"page": "CLAUDE.md", "line": 3, "text": "prefer small functions that do one thing and say so in their name.", "also": "AGENTS.md:8"}]
+    assert report["said_twice"] == [{"page": "CLAUDE.md", "line": 3, "text": "Prefer small functions that do one thing and say so in their name.", "also": "AGENTS.md:8"}]
     assert report["too_much_for_codex"] is False
     text = run_raw("doc-check", "--target-dir", str(repo), "--pretty").stdout
     assert "over the 200 that agents follow well" in text and "a hook can hold this (--guardrails)" in text and "CLAUDE.md:3 repeats AGENTS.md:8" in text
@@ -129,9 +177,40 @@ def test_the_text_says_what_was_looked_up(repo):
     assert "1: [no-such-file] src/gone.py" in text and "Names the code never uses" in text
 
 
+def test_it_never_vouches_for_what_it_did_not_look_up(repo, tmp_path):
+    vouched = "path, link, line and command leads somewhere."
+    text = check(repo, "Words, and nothing else.\n", args=("--pretty",))
+    assert "looked up nothing" in text and "so this says nothing about them." in text and vouched not in text
+    text = check(repo, "`load_everything()` and `src/app.py`\n", args=("--pretty",))
+    assert f"Apart from the names below, every {vouched}" in text and vouched not in check(repo, "`load_config()`\n", args=("--pretty",))
+    text = check(repo, "[x](#gone) " + "word " * 2100 + "\n`src/app.py`\n", args=("--pretty",))
+    assert "Not covered: " in text and "NOTE.md: 1 line of more than 10,000 characters." in text
+    write(tmp_path / "bare", {"main.py": "a = 1\n"})
+    assert "so nothing was read. Name the pages to check." in run_raw("doc-check", "--target-dir", str(tmp_path / "bare"), "--pretty").stdout
+
+
+def test_a_page_shows_no_secret_and_nothing_a_terminal_acts_on(repo):
+    key = "sk_" + "live_" + "a1B2" * 6
+    page = f"`docs/{key}.md` [x](docs/gone\x1b[2J.md)\n- Never commit secrets such as {'x' * 150} {key}\n"
+    write(repo, {"AGENTS.md": page, "CLAUDE.md": page})
+    for text in (run_raw("doc-check", "--target-dir", str(repo), "--pretty").stdout, run_raw("doc-check", "--target-dir", str(repo)).stdout):
+        assert "[REDACTED]" in text and "docs/gone" in text and "--guardrails" in text
+        assert not [word for word in (key, key.lower(), key[:12], "\x1b", "\\u001b") if word in text]
+
+
+def test_codex_reads_the_instructions_of_one_folder_and_those_above_it(repo):
+    write(repo, {"AGENTS.md": "word " * 3000, "web/AGENTS.md": "word " * 3000, "src/AGENTS.md": "word " * 3000})
+    assert json.loads(run_raw("doc-check", "--target-dir", str(repo)).stdout)["too_much_for_codex"] is False
+    write(repo, {"web/app/AGENTS.md": "word " * 3000})
+    assert "Codex reads 32 KiB of AGENTS.md files and leaves out the rest: here they come to 44 KiB." in run_raw("doc-check", "--target-dir", str(repo), "--pretty").stdout
+
+
 def test_many_findings_are_counted_and_a_missing_page_is_an_error(repo):
     report = check(repo, "".join(f"`src/gone{number}.py`\n" for number in range(100)))
     assert (len(report["findings"]), report["more"]) == (80, 20)
+    # A long kind leaves room for a short one, and the cut is counted by kind.
+    text = check(repo, "".join(f"`src/gone{number}.py`\n" for number in range(100)) + "[x](#gone)\n", args=("--pretty",))
+    assert "101: [broken-link] #gone (no such heading)" in text and "21 more not shown: 21 no-such-file." in text
     assert not json.loads(run_raw("doc-check", str(repo / "none.md"), "--target-dir", str(repo)).stdout)["success"]
     assert not json.loads(run_raw("doc-check", "--target-dir", str(repo / "none")).stdout)["success"]
 

@@ -26,9 +26,21 @@ def repo(tmp_path):
     return root
 
 
-def leads(forge, repo, files):
+def leads(forge, repo, files, **options):
     write(repo, files)
-    return [(item["kind"], item["path"], item["line"]) for item in forge.leftovers.scan(repo)["findings"]]
+    return [(item["kind"], item["path"], item["line"]) for item in forge.leftovers.scan(repo, **options)["findings"]]
+
+
+def commit(repo, files, message="change"):
+    write(repo, files)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", message)
+
+
+def shown(repo, *args):
+    run = run_raw("leftovers", "--target-dir", str(repo), "--pretty", *args)
+    assert run.returncode == 0, run.stdout + run.stderr
+    return run.stdout
 
 
 COMMENTS = [
@@ -109,6 +121,151 @@ def test_stand_ins_in_code(forge, repo):
             ("placeholder", "src/new.py", 2), ("placeholder", "src/new.ts", 1), ("placeholder", "src/new.ts", 2)]
 
 
+# Code that stands in for work, in each language's own words.
+UNWRITTEN = {
+    "a.ts": "throw new Error('Not implemented');", "b.ts": "throw new Error(`TODO: implement refunds`);", "c.js": "return Promise.reject(new Error('not yet implemented'));",
+    "d.js": "throw 'Not implemented';", "a.go": "\tpanic(\"not implemented\")", "b.go": "\treturn errors.New(\"not implemented\")", "c.go": "\treturn fmt.Errorf(\"TODO: implement\")",
+    "A.java": "        throw new UnsupportedOperationException(\"Not implemented yet\");", "A.cs": "        throw new NotImplementedException();",
+    "A.kt": "    TODO(\"refunds\")", "B.kt": "    TODO()", "a.swift": "    fatalError(\"not implemented\")", "a.rs": "    todo!()", "b.rs": "    unimplemented!();",
+    "a.php": "    throw new Exception('Not implemented');", "b.py": "def pay():\n    raise NotImplementedError('not implemented yet')", "a.rb": "def pay\n  raise NotImplementedError",
+    "c.py": "    # TODO: ask the bank\n    return 0", "d.py": "mock_users = [{'name': 'Ada'}]", "d.ts": "const mockOrders = [{ id: 1 }];", "E.kt": "val fakeOrders = listOf(1, 2)"}
+# What reads alike and is finished: nobody can write it better.
+WRITTEN = {
+    "Base.py": "class Store:\n    def get(self, key):\n        raise NotImplementedError('subclasses must implement get')",
+    "wide.py": "class Files(\n    BaseStore,\n    Generic[Key],\n):\n    size = 1\n\n    def get(\n        self,\n    ):\n        raise NotImplementedError", "parts.py": "class Part:\n    def a(self):\n        raise NotImplementedError\n\n    def b(self):\n        raise NotImplementedError",
+    "abc.py": "@overload\ndef get(key: str) -> str: ...",
+    "calls.ts": "throw new Error('Not implemented for bigint');", "init.swift": "  required init?(coder: NSCoder) { fatalError(\"init(coder:) has not been implemented\") }",
+    "case.rs": "    unimplemented!(\"refunds in {}\", currency);", "case.py": "def pay(kind):\n    raise NotImplementedError(kind)",
+    "mode.ts": "const mockMode = process.env.MOCK === '1';", "caught.py": "try:\n    run()\nexcept NotImplementedError as error:\n    raise ValueError(error) from error"}
+
+
+def test_unwritten_code_in_every_language(forge, repo):
+    write(repo, {f"src/{name}": body + "\n" for name, body in (UNWRITTEN | WRITTEN).items()})
+    found = {item["path"].removeprefix("src/"): item["kind"] for item in forge.leftovers.scan(repo)["findings"]}
+    assert {name for name in UNWRITTEN if found.pop(name, None) != "placeholder"} == set() and found == {}
+
+
+# Ordinary lines of released packages, each of which once was a lead.
+FINE = {
+    "src/licence.js": "/**\n * @license\n * Copyright 2020 The Authors\n * Licensed under the MIT License: now with fixes as requested\n */\nexport const one = 1;\n",
+    "src/docs.go": "// Load loads the settings.\nfunc Load() {}\n", "src/lint.py": "import os  # noqa: F401\nvalue = os.name  # type: ignore[attr-defined]\n",
+    "src/doc.py": 'def show():\n    """Prints a table.\n\n    >>> print("debug")\n    """\n    return 1\n', "debug_test.go": "package main\n", "Cargo.toml.orig": "[package]\n",
+    "src/shape.py": "class Shape(ABC):\n    @abstractmethod\n    def area(self):\n        raise NotImplementedError\n", "src/list.py": "# Colors\nNAMES = [\n    'red',\n]\n",
+    "src/built.js": "const page = " + "[1,2,3]," * 2000 + "0;\nconsole.log(page);\n"}
+
+
+def test_ordinary_code_of_released_packages_is_left_alone(forge, repo):
+    assert leads(forge, repo, FINE) == []
+
+
+def test_two_builds_of_one_source_are_no_copies_and_a_whole_project_lists_no_packages_or_open_notes(forge, repo):
+    body = "".join(f"  total{number} = priceOf(item{number}) * quantityOf(item{number});\n" for number in range(14))
+    twins = {f"lib/{kind}/total.{end}": f"function total() {{\n{body}}}\n" for kind, end in (("cjs", "cjs"), ("esm", "mjs"))}
+    commit(repo, {**twins, "src/open.py": "# TODO: read it in blocks\nvalue = 1\n", "requirements.txt": "requests\n"})
+    assert leads(forge, repo, {}, whole=True) == []
+    assert ("repeats", "src/total.js", 2) in leads(forge, repo, {"src/total.js": f"function sum() {{\n{body}}}\n"})
+
+
+def test_functions_that_nothing_calls(forge, repo):
+    commit(repo, {"src/pay.py": "def _fee(amount):\n    return amount\n\n\ndef pay(amount):\n    return _fee(amount)\n"})
+    assert leads(forge, repo, {
+        "src/pay.py": "def _fee(amount):\n    return amount\n\n\ndef _tax(amount):\n    return amount\n\n\ndef pay(amount):\n    return _fee(amount)\n",
+        "src/new.ts": "function unusedFee(a: number) {\n  return a;\n}\nfunction usedFee(a: number) {\n  return a;\n}\nexport const all = [1].map(usedFee);\nexport function shared() {\n  return 1;\n}\n",
+        "src/kinds.py": "def _read_json(path):\n    return path\n\n\ndef read(kind):\n    return globals()['_read_' + kind]\n",
+        "src/hooks.py": "@app.route('/')\ndef _home():\n    return 1\n"}) == [("unused", "src/new.ts", 1), ("unused", "src/pay.py", 5)]
+
+
+def test_a_new_package_that_nothing_names_is_told_apart(forge, repo):
+    write(repo, {"package.json": '{"dependencies": {"left-pad": "1", "react": "19", "zod": "4"}, "devDependencies": {"@types/node": "24"}}\n', "src/shape.ts": "import { z } from 'zod';\n"})
+    assert sorted(item["text"] for item in forge.leftovers.scan(repo)["findings"]) == ["@types/node", "left-pad, which no other file here names", "zod"]
+
+
+def test_a_lead_shows_no_secret_and_nothing_a_terminal_acts_on(repo):
+    key = "sk_" + "live_" + "a1B2" * 6
+    write(repo, {"src/pay.ts": f'export function pay() {{\n  console.log("debug", "{key}");\n}}\n', "src/new.py": "# As requested \x1b[2J\u202egnp.exe\x07\na = 1\n"})
+    for output in (shown(repo), run_raw("leftovers", "--target-dir", str(repo)).stdout):
+        assert "[REDACTED]" in output and "As requested gnp.exe" in output
+        assert not [word for word in (key, "\x1b", "\\u001b", "\u202e", "\\u202e", "\x07", "\\u0007") if word in output]
+
+
+def test_it_never_calls_what_it_did_not_read_clean(repo):
+    clean = "Nothing left behind"
+    text = shown(repo)
+    assert clean not in text and "Nothing was read, because no file differs" in text and "--base COMMIT" in text
+    write(repo, {"deploy.yml": "a: 1\n", "job.sql": "select 1;\n"})
+    text = shown(repo)
+    assert clean not in text and "no rules for .yml files (1: deploy.yml)" in text and "says nothing about them" in text
+    write(repo, {"src/new.py": "a = 1\n"})
+    text = shown(repo)
+    assert clean + " that these rules can see in the 1 file they read" in text and "Only the names of 2 files were read" in text
+    git(repo, "branch", "-m", "trunk")
+    assert "No remote branch, main or master is known here" in shown(repo)
+
+
+def test_work_that_others_merged_is_not_blamed_on_this_change(forge, repo):
+    def scan(base=None):
+        report = forge.leftovers.scan(repo, base)
+        return [item["path"] for item in report["findings"]], report["compared_with"], report["note"]
+
+    git(repo.parent, "clone", "-q", "--bare", str(repo), "away")
+    git(repo, "remote", "add", "origin", str(repo.parent / "away"))
+    git(repo, "switch", "-qc", "side")
+    commit(repo, {"src/theirs.py": "# As requested\na = 1\n"})
+    git(repo, "push", "-q", "origin", "side:main")
+    git(repo, "fetch", "-q")
+    commit(repo, {"src/mine.py": "# As requested\nb = 2\n"})
+    assert scan() == (["src/mine.py"], "origin/main", None)
+    behind = "main here is 1 commit behind origin/main, so the change was compared with that one."
+    assert scan("main") == (["src/mine.py"], "origin/main", behind) and behind in shown(repo, "--base", "main")
+    # On the default branch itself, the change is what the remote does not have yet.
+    git(repo, "branch", "-qf", "main", "side")
+    git(repo, "switch", "-q", "main")
+    assert scan()[:2] == scan("main")[:2] == (["src/mine.py"], "origin/main")
+    git(repo, "switch", "-q", "side")
+    git(repo, "branch", "-qD", "main")  # As in a clone of one branch, which CI makes.
+    assert scan("main") == (["src/mine.py"], "origin/main", None)
+    git(repo, "switch", "-q", "--orphan", "fresh")
+    commit(repo, {"src/fresh.py": "# As requested\nc = 3\n"})
+    assert "shares no history with origin/main" in scan()[2]
+
+
+def test_large_files_and_pictures_cost_a_name_and_not_the_answer(forge, repo, monkeypatch):
+    monkeypatch.setattr(forge.change_snapshot, "MAX_TEXT", 4000)
+    monkeypatch.setattr(forge.change_snapshot, "MAX_BYTES", 5000)
+    monkeypatch.setattr(forge.change_snapshot, "MAX_FILES", 1)
+    commit(repo, {**{f"data/{number}.json": "[1]\n" * 900 for number in range(4)}, "video.mp4": b"\0" * 9000})
+    write(repo, {"src/new.py": "# As requested\na = 1\n", "src/huge.py": "a = 1\n" * 900, "film.mp4": b"\0" * 9000, "src/blob.py": b"a\0b"})
+    report = forge.leftovers.scan(repo)
+    assert [(item["kind"], item["path"]) for item in report["findings"]] == [("chat-note", "src/new.py"), ("stray-file", "film.mp4")]
+    assert {(row["why"], row["such_as"][0]) for row in report["unread"]} == {("over 1 MiB", "src/huge.py"), ("not text", "film.mp4")} and report["read"] == 1
+
+
+def test_lines_are_numbered_as_git_numbers_them(forge, repo):
+    commit(repo, {"src/page.py": "a = 1\n\x0c\nb = '\u2028'\n\x0b\nc = 3\n"})
+    assert leads(forge, repo, {"src/page.py": "a = 1\n\x0c\nb = '\u2028'\n\x0b\n# As requested\nc = 3\n"}) == [("chat-note", "src/page.py", 5)]
+
+
+def test_a_line_of_data_is_passed_over(forge, repo):
+    row = "user = 1;" * 60_000
+    assert leads(forge, repo, {"src/data.py": f"# As requested {row}\n# As requested\na = 1\n"}) == [("chat-note", "src/data.py", 2)]
+
+
+def test_file_names_from_other_systems_do_not_stop_it(forge, repo):
+    blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=repo, input=b"# As requested\na = 1\n", capture_output=True, check=True).stdout.strip()
+    names = [b"back\\slash.py", b"caf\xe9.py", b"new\nline.py", "\u00fcber.py".encode()]
+    rows = b"".join(b"100644 blob %s\t%s\0" % (blob, name) for name in sorted(names))
+    tree = subprocess.run(["git", "mktree", "-z"], cwd=repo, input=rows, capture_output=True, check=True).stdout.decode().strip()
+    head = git(repo, "commit-tree", tree, "-p", "HEAD", "-m", "odd names").strip()
+    report = forge.leftovers.scan(repo, "HEAD", head)
+    assert report["counts"] == {"chat-note": 4} and "\u00fcber.py" in [item["path"] for item in report["findings"]]
+
+
+def test_a_long_kind_never_hides_a_short_one(repo):
+    write(repo, {"src/a.ts": "".join(f"try {{ a{number}(); }} catch {{}}\n" for number in range(120)), "src/z.ts": "// As requested\nexport const z = 1;\n"})
+    text = shown(repo)
+    assert "(120, the first 79 shown)" in text and "src/z.ts:1" in text and "41 more are not shown" in text
+
+
 def test_files_nobody_asked_for(forge, repo):
     stray = ["IMPLEMENTATION_SUMMARY.md", "debug_login.py", "docs/FIX_NOTES.md", "screen.png", "src/app.py.bak", "src/app_new.py", "test_quick.py"]
     kept = ["CHANGELOG.md", "docs/summary.md", "docs/screen.png", "src/new.py", "src/plan_v2.py", "tests/test_quick.py"]
@@ -152,7 +309,7 @@ def test_new_packages_are_named(forge, repo, name, before, after):
     git(repo, "commit", "-qm", "manifest", "--allow-empty")
     write(repo, {name: after})
     [found] = forge.leftovers.scan(repo)["findings"]
-    assert (found["kind"], found["path"], found["text"]) == ("dependency", name, "left-pad") and found["line"]
+    assert (found["kind"], found["path"], found["text"].partition(",")[0]) == ("dependency", name, "left-pad") and found["line"]
 
 
 def test_generated_files_and_unchanged_lines_are_left_out(forge, repo):
@@ -197,4 +354,5 @@ def test_a_new_repository_and_a_folder_without_git(forge, tmp_path):
     write(root, {"a.py": "# As requested\nb = 1\n"})
     assert "Git" in json.loads(run_raw("leftovers", "--target-dir", str(root)).stdout)["error"]
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-    assert [item["kind"] for item in forge.leftovers.scan(root)["findings"]] == ["chat-note"]
+    found = forge.leftovers.scan(root)
+    assert [item["kind"] for item in found["findings"]] == ["chat-note"] and "every file counts as new" in found["note"]

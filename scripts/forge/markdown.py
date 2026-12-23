@@ -37,11 +37,35 @@ def contains_any(text: str, terms: list[str]) -> bool:
     return any(term.lower() in haystack for term in terms)
 
 
+def shown(value: Any) -> Any:
+    """What a report may print of words it did not write, alone or inside lists and mappings: no secret, and no character that moves
+    the cursor, hides text or turns it round. Secrets go last, so that a hidden character inside one does not save it."""
+    if isinstance(value, dict):
+        return {key: shown(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [shown(item) for item in value]
+    if not isinstance(value, str):
+        return value
+    from . import run_counts, verification
+
+    text = run_counts._ANSI.sub("", value.replace("\r\n", "\n"))
+    return verification.redact("".join(char if char.isprintable() or char == "\n" else " " if char.isspace() else "" for char in text))
+
+
+def brief(text: str, limit: int) -> str:
+    """`shown` words on one line; the cut comes last, so it never leaves half a secret that nothing recognizes."""
+    line = " ".join(shown(text).split())
+    return line if len(line) <= limit else line[:limit - 3].rstrip() + "..."
+
+
+def some(names: Sequence[str], most: int = 5) -> str:
+    """The first few of a list, and how many more there are."""
+    return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
+
+
 def is_test_path(text: str) -> bool:
     filename = text.rsplit("/", 1)[-1]
-    if filename.lower().endswith(
-        (".stories.js", ".stories.jsx", ".stories.mjs", ".stories.ts", ".stories.tsx")
-    ):
+    if re.search(r"\.(?:stories\.(?:mjs|[jt]sx?)|cy\.[cm]?[jt]sx?)$", filename, re.IGNORECASE):  # Storybook's and Cypress's names.
         return True
     test_tokens = {"test", "tests", "spec", "specs"}
     if any(

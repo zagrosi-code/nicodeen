@@ -795,7 +795,11 @@ def test_an_added_lesson_is_loaded_for_the_work_it_names(forge, tmp_path):
 @pytest.mark.parametrize("title, args, why", [
     ("Store all times in UTC", (), "The lessons already say this; edit that entry instead: .nicodeen/lessons.md:1 Store times in UTC"),
     ("Use one date library", ("--level", "MUST"), "id"), ("Use one date library", ("--file", "../notes"), "cannot name a lessons file"),
-    ("Use one date library", ("--text", "Why\n\n## Another\n"), "must read as one entry"), ("Use one date library", ("--text", "x" * 70_000), "full")])
+    ("Use one date library", ("--text", "Why\n\n## Another\n"), "must read as one entry"), ("Use one date library", ("--text", "x" * 70_000), "full"),
+    ("Always store your times in UTC", (), "edit that entry instead"), ("Use one date library", ("--text", "Such as:\n\n```python\nnow(UTC)"), "left open"),
+    ("Use one date library", ("--text", "<!-- Not yet"), "left open"), ("", (), "Give the lesson a title"), ("  ... ", (), "Give the lesson a title"),
+    ("Use one date library", ("--text", "The key is " + "sk_" + "live_" + "a1B2" * 6), "looks like it holds a secret"),
+    ("Use one\x1b[2J date library", (), "control characters")])
 def test_a_lesson_that_would_not_load_or_is_said_already_is_refused(tmp_path, title, args, why):
     path = tmp_path / add(tmp_path)["path"]
     before = path.read_bytes()
@@ -803,9 +807,21 @@ def test_a_lesson_that_would_not_load_or_is_said_already_is_refused(tmp_path, ti
     assert path.read_bytes() == before and [item.name for item in path.parent.iterdir()] == ["lessons.md"]
 
 
-def test_a_lesson_close_to_another_is_added_and_names_it(tmp_path):
+@pytest.mark.parametrize("title", ["Store prices in cents", "Never store times in UTC", "Store times in UTF", "Store times in UTC as text"])
+def test_a_lesson_close_to_another_is_added_and_names_it(tmp_path, title):
     add(tmp_path)
-    assert add(tmp_path, "Store prices in cents")["near"] == [".nicodeen/lessons.md:1 Store times in UTC"]
+    assert add(tmp_path, title)["near"] == [".nicodeen/lessons.md:1 Store times in UTC"]
+
+
+def test_an_added_lesson_leaves_the_rest_of_the_file_as_it_is(forge, tmp_path):
+    kept = b"\xef\xbb\xbf" + entry("Retry queues twice").replace("\n", "\r\n").encode()
+    path = tmp_path / ".nicodeen/lessons.md"
+    path.parent.mkdir()
+    path.write_bytes(kept)
+    add(tmp_path, "Store times in UTC", "--text", "One.\nTwo.")
+    after = path.read_bytes()
+    assert after == kept.rstrip() + ("\r\n\r\n## Store times in UTC\r\napplies_when: writing a date\r\nretire_when: the database stores zones\r\n\r\nOne.\r\nTwo.\r\n").encode()
+    assert forge.lessons.check(tmp_path)["entries"] == 2
 
 
 def test_a_lesson_joins_the_store_a_project_has(tmp_path):

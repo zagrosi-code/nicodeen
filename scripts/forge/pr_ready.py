@@ -13,34 +13,71 @@ from pathlib import Path, PurePosixPath
 import re
 from typing import Any
 
+from . import change_snapshot as _change_snapshot
+from . import doc_check as _doc_check
 from . import finish_check as _finish_check
 from . import integrity as _integrity
 from . import leftovers as _leftovers
 from . import markdown as _markdown
-from . import mutation as _mutation
 from . import output as _output
 from . import provenance as _provenance
 
 LONG_TEXT = 3000
 LARGE = 400  # Changed lines of code beyond which reviewers miss more and wait longer.
 MAX_RULES = 40
+MAX_LEADS = 40
 RULE_FILE = re.compile(r"^(?:(?:\.github|docs|\.gitlab)/)?(?:contributing|ai[-_ ]?(?:policy|usage|guidelines)|review|agents|claude|"
                        r"code[-_]?review|pull[-_]?requests?|developing|development)(?:\.(?:md|rst|txt|adoc|markdown))?$", re.IGNORECASE)
 TEMPLATE = re.compile(r"^(?:(?:\.github|docs)/)?pull_request_template(?:\.(?:md|txt)|/[^/]+\.md)$", re.IGNORECASE)
-DUTY = re.compile(r"\b(?:must|should|shall|requires?|required|never|do not|don'?t|please|always|need(?:s)? to|only|expect(?:ed)?|we ask|"
-                  r"not (?:allowed|accepted|permitted)|forbidden|prohibited|will be closed|starts? with|ends? with|at (?:most|least)|before opening)\b",
-                  re.IGNORECASE)
+# What a guide may ask of whoever sends a change, by topic, as a sentence that asks says it. The first four are held against the change.
+_LOG = r"(?:(?i:change[- ]?logs?|changesets?|news ?fragments?|release notes?|towncrier)|CHANGES)\b"
+_ISSUE = r"(?:issues?|tickets?|discussions?|proposals?|RFCs?)\b"
+_MAKER = r"(?:an? |any |the )?(?:generative |automated |autonomous )*(?:AI|LLMs?|(?i:artificial intelligence|copilot|chatgpt|coding agents?|automated agents?|generative models?))\b"
+_BOUND = r"\b(?i:must|shall|should|needs?(?: to)?|ha(?:ve|s) to|require[sd]?|expect(?:s|ed)?|please|make sure|ensure|be sure|always|don'?t forget|remember|we ask)\b"
+_DO = (r"^\W*(?i:(?:please|also|always|and|then|finally|kindly)\W+)*(?i:add|avoid|break|build|check(?! out)|commit(?! messages?\b| logs?\b)|cover|create|describe|do|don'?t|document|explain|extend|fill|follow|format(?! of)|"
+       r"give|include|install|keep|label|limit|link|lint|list|make|name|open|prefix|provide|push|put|rebase|reference|run|send|separate|sign|split|squash|start|"
+       r"state|submit|target|test|update|use|verify|wrap|write)\b")
 TOPICS = {
-    "ai": re.compile(r"\b(?:AI|LLMs?|(?i:artificial intelligence|(?:coding|autonomous|AI) agents?|copilot|chatgpt|claude|codex|generative|"
-                     r"(?:machine|auto|AI)[- ]generated|disclos\w+))\b"),
-    "changelog": re.compile(r"\b(?:change ?logs?|changesets?|news ?fragments?|release notes?|towncrier|CHANGES)\b", re.IGNORECASE),
-    "issue": re.compile(r"\b(?:issues?|tickets?|discuss(?:ion|ed)?|proposal|RFC)\b", re.IGNORECASE),
-    "sign-off": re.compile(r"\b(?:sign(?:ed)?[- ]?off|DCO|CLA|contributor license)\b", re.IGNORECASE),
-    "commits": re.compile(r"\b(?:commits?|squash|rebase|conventional|title|branch(?:es)?)\b", re.IGNORECASE),
-    "tests": re.compile(r"\b(?:tests?|coverage|lint(?:er|ing)?|format(?:ter|ting)?|type[- ]?check|CI)\b", re.IGNORECASE),
-    "scope": re.compile(r"\b(?:pull requests?|PRs?|patch(?:es)?|changes?|descriptions?|screenshots?|docs?|documentation|small|focused|"
-                        r"one thing|unrelated)\b", re.IGNORECASE),
+    "ai": re.compile(rf"\A(?=.*(?:\b(?i:polic(?:y|ies)|disclos\w+|welcome|allow\w*|accept\w*|permit\w*|authori[sz]ed|prohibit\w*|forbid\w*|banned?|reject\w*|closed|must|should|shall|"
+                     rf"required?|responsib\w+|label\w*|declare|please|never|do not|don'?t)\b))(?:.*(?:{_MAKER}[- ](?i:generated|assisted|written|authored|aided|tools?|assistan\w+|help|polic\w+|"
+                     rf"usage|use|contributions?|content|code|slop|systems?|agents?)|\b(?i:us(?:e|age|ing)|help|assist\w*|aid|generated|written|produced|created)\b(?: \w+)? {_MAKER})"
+                     r"|(?!.*\b(?i:secur|vulnerab)).*\b(?i:disclos\w+)\b.*\b(?i:tools?|assist\w*|generat\w*)\b)"),
+    "changelog": re.compile(rf"\b(?i:add|update|include|create|write|record|document|mention|describe|append|provide|put|run)\b[^.;]{{0,60}}\b{_LOG}"
+                            rf"|\b(?i:(?:must|should) be|needs? to be) (?i:recorded|added|documented|mentioned|listed|described|noted)\b[^.;]{{0,40}}\b{_LOG}"
+                            rf"|\b(?i:needs?|requires?|(?:must|should) (?:have|include|come with|contain))\b[^.;]{{0,40}}\b{_LOG}"
+                            rf"|\b{_LOG}[^.;]{{0,30}}\b(?i:is|are) (?i:required|mandatory|expected)\b"),
+    "issue": re.compile(rf"\b(?i:link|reference|refer|mention|include|note|cite|associate|attach|tie|quote)\b[^.;]{{0,60}}\b(?i:{_ISSUE})"
+                        rf"|\b(?i:(?:must|should|needs? to|has to) be (?:linked|tied|associated|attached)|(?:corresponding|existing|linked|associated) issue)\b"
+                        rf"|\b(?i:open|file|raise|create|submit|start|write|propose|discuss)\b[^.;]{{0,60}}\b(?i:{_ISSUE})[^.;]*\b(?i:first|beforehand|before)\b"
+                        rf"|\b(?i:first|before)\b[^.;]*\b(?i:open|file|raise|create|submit|start|discuss\w*|look for)\b[^.;]{{0,60}}\b(?i:{_ISSUE})"
+                        r"|\b(?i:be sure|make sure|ensure)\b[^.;]{0,20}\b(?i:an? (?:open |existing |corresponding )?issue (?:describes|exists|is))\b", re.DOTALL),
+    "sign-off": re.compile(rf"{_BOUND}[^.;]*\b(?:(?i:sign(?:ed)?[- ]?off|developer certificate)|DCO|CLA|(?i:contributor licen[cs]e))\b"
+                           r"|\b(?:(?i:sign(?:ed)?[- ]?off|developer certificate[^.;]*)|DCO|CLA)\b[^.;]*\b(?i:is|are) (?i:required|mandatory)\b"
+                           r"|^\W*(?i:please )?(?i:sign (?:off )?(?:your|our|all|every|each|the))\b[^.;]*\b(?i:commits?|work|patch(?:es)?|agreement|CLA)\b"),
+    "commits": re.compile(rf"\A(?=.*\b(?i:commit messages?|commit titles?|(?:conventional|logical|atomic|separate|one|single|fixup|merge) commits?|commits? (?:together|directly|to `?(?:main|master))|"
+                          rf"squash\w*|rebas\w+|force[- ]?push\w*|titles?|branch(?:es)? names?|separate branch\w*)\b)(?:.*{_BOUND}|{_DO})"),
+    "tests": re.compile(rf"\A(?=.*\b(?:(?i:tests?|coverage|lint(?:er|ing|s)?|format(?:ter|ting|ted)?|type[- ]?checks?)|CI)\b)(?:.*{_BOUND}|{_DO})"),
+    "scope": re.compile(r"\A(?=.*\b(?i:descriptions?|screenshots?|focused|(?:small|separate|individual|draft) (?:pull requests?|merge requests?|PRs?|patches|changes)|unrelated|documentation|docs|templates?|"
+                        rf"(?:one|single) (?:thing|feature|change|concern|bug|issue|topic)|(?:pull requests?|PRs?|patch(?:es)?) (?:small|short|focused))\b)(?:.*{_BOUND}|{_DO})"),
 }
+# What asks nothing of them after all: it holds only sometimes, is somebody else's part, frees them of a duty or is only advice. A guide's
+# rule is quoted at them, so a sentence that may be one of these is left out.
+SENDING = r"(?:you(?:'re| are)? )?(?:submit|open|send|creat|mak|contribut|propos)\w*(?: an?| your| the)?(?: new)? (?:pull|merge|PR|patch|change|contribution)"
+EXCUSED = re.compile(rf"\bif\b(?! (?:none|there (?:is no|isn'?t)|you have(?:n'?t| not) (?:already|yet|signed)))|\b(?:when(?:ever)?|once)\b(?! {SENDING})|\b(?:unless|whether|depending|in case|optional(?:ly)?|"
+                     r"(?:as|where|when) (?:needed|necessary|applicable|appropriate|possible)|for (?:an? |any |the )?(?:\W*)(?:\w+ )?(?:large\w*|big\w*|major|significant|substantial|complex|breaking|"
+                     r"new features?|features?|bug ?fix\w*))\b"
+                     r"|\b(?:take|requires?) (?:an? )?(?:significant|considerable|lot|large)\b|\bbest practice\b|^(?:\W*\b\w+\b){1,5} (?:can|may|might|could)\b"
+                     r"|\b(?:discuss|propos\w+) (?:large\w*|big\w*|major|significant|substantial|non-?trivial)\b"
+                     r"|\b(?:maintainers?|reviewers?|committers?|approvers?|triagers?|the (?:bot|team|release)|release managers?|a bot|core team)\b|\bwe(?:'ll| will|'ve| have|'re| are| do| can| may| also| then| use| follow| run| try| attempt)\b"
+                     r"|(?:\bno|\bnot|n'?t) (?:need(?:ed)?|required?|necessary|have to|worry|be (?:required|needed))\b|\bneedn'?t\b|\bno (?:\w+ ){1,4}(?:needed|required|necessary)\b"
+                     r"|\b(?:you|it) (?:can|may|might|could)\b|\bfeel free\b|\bconsider\b|\b(?:is|'s) (?:\w+ )?(?:best|helpful|recommended|encouraged|nice|good)\b|\bwe (?:recommend|encourage|suggest|prefer)\b"
+                     r"|^\W*(?:\(?[a-d]\)|I\b|(?:in order )?to (?:run|test|build|lint)\b)|:\W*$|^\W*\[[^\]]*\][(\[][^)\]]*[)\]]\W*$"
+                     r"|^\W*(?:please )?(?:see|refer|consult|visit|check our|for (?:more|tips|details|further))\b|\bbug reports?\b|\bfor the issue\b|\bsuggestions?\b|\bthat (?:close|fix|resolve)(?:s|es)? (?:an? |the )?(?:\w+ )?issues?\b", re.IGNORECASE)
+# A guide that says not to do it, which for these topics means that nothing is owed.
+WAIVED = re.compile(r"\b(?:do not|don'?t(?! forget)|never|only|avoid|prefer not|without|rather than|no longer|instead of)\b", re.IGNORECASE)
+# Where the issue is itself what gets written.
+REPORTING = re.compile(r"\bin (?:the|your|this) (?:issue|ticket)\b|\b(?:before|when) (?:you )?(?:fil|open|creat|submit|ask|report|post)\w* (?:an? |any |new |another )*(?:issue|question|bug|ticket|report)", re.IGNORECASE)
+SIGNED = re.compile(r"\bsign(?:ed)?[- ]?off|\bDCO\b|\bdeveloper certificate\b|\bsign your work\b", re.IGNORECASE)
 CLAIM = re.compile(r"\b(?:(?:all )?(?:the )?(?:unit |existing |new |integration )?(?:tests?|checks|CI|suite) (?:all )?(?:are |is )?(?:now )?"
                    r"(?:pass(?:es|ed|ing)?|green)|tested (?:locally|manually|on|with|against|in)|(?:manually |locally )?verified|"
                    r"no (?:breaking|behaviou?r(?:al)?|functional) changes?|backwards?[- ]compatible|fully (?:tested|covered)|"
@@ -55,6 +92,9 @@ SIGNATURE = re.compile(r"^\s*(?:signed-off-by|co-authored-by):.*|generated (?:wi
 QUOTED = re.compile(r"`([^`\n]{2,200})`")
 PATH = re.compile(r"^(?:[\w@.-]+/)*[\w@.-]+\.[A-Za-z]\w{0,9}$")
 IDENTIFIER = re.compile(r"^[A-Za-z_$][\w$]*(?:(?:\.|::)[A-Za-z_$][\w$]*)*(?:\(\))?$")
+# A test inside the file it tests, or under a name that no path tells.
+INLINE_TEST = re.compile(r"^\s*(?:#\[(?:\w+::)*(?:test|rstest|test_case|bench)\b|(?:it|test|describe)(?:\.\w+)*\(\s*[\"'`]|func (?:Test|Benchmark|Fuzz|Example)\w*\(|@(?:Test|ParameterizedTest)\b"
+                         r"|\[(?:Fact|Theory|Test|TestMethod|TestCase)\b|(?:async )?def test_\w+\(|test \"|unittest\b|>>> |import\.meta\.vitest|Scenario(?: Outline)?:)")
 ISSUE = re.compile(r"(?<![\w/])#\d+\b|\b[A-Z][A-Z0-9]+-\d+\b|/issues/\d+")
 # What a reviewer should hear about even when the text is short.
 NOTABLE = (("database migration", re.compile(r"(?:^|/)migrations?/|(?:^|/)schema\.(?:sql|prisma|rb)$"), r"migrat|schema|database|table|column"),
@@ -93,7 +133,7 @@ def _sentences(text: str) -> Iterator[tuple[int, str]]:
     """A Markdown page's sentences with the line each starts on; wrapped lines are joined and code blocks left out."""
     unit: list[tuple[int, str]] = []
     fenced = False
-    for number, line in enumerate([*text.splitlines(), ""], 1):
+    for number, line in enumerate([*_integrity._lines(text), ""], 1):
         fence = line.lstrip().startswith(("```", "~~~"))
         fenced ^= fence
         if unit and (fence or fenced or not line.strip() or re.match(r"\s*(?:[-*+]|\d+[.)]|#+|\|)\s", line)):
@@ -111,16 +151,26 @@ def _sentences(text: str) -> Iterator[tuple[int, str]]:
             unit.append((number, re.sub(r"^\s*(?:[-*+>]|\d+[.)]|#+)\s+", "", line).strip()))
 
 
+def _topic(sentence: str) -> str | None:
+    """What a sentence clearly asks of whoever sends a change, or None; a missed rule still stands in the file, which the report names."""
+    plain = re.sub(r"(?<!\w)[_*]+|[_*]+(?!\w)", "", re.sub(r"`[^`]*\s[^`]*`", "``", sentence))  # A command in the text asks for nothing by its words.
+    if not 12 < len(plain) <= 600 or EXCUSED.search(plain):
+        return None
+    for topic, asks in TOPICS.items():
+        if asks.search(plain):
+            waived = topic in ("changelog", "issue", "sign-off") and (WAIVED.search(plain) or REPORTING.search(plain))
+            return None if waived else topic
+    return None
+
+
 def rules(root: Path, base: str) -> dict[str, Any]:
     """What the project asks of a pull request, quoted with its place, and its template."""
     names = _names(root, base)
     found: list[dict[str, Any]] = []
     for name in (name for name in names if RULE_FILE.match(name)):
         for number, text in _sentences(_git(root, "show", f"{base}:{name}")):
-            topic = next((topic for topic, words in TOPICS.items() if words.search(text)), None)
-            # A rule about AI often says what happens without a word like "must".
-            if topic and len(text) > 12 and (DUTY.search(text) or topic == "ai" and re.search(r"\b(?:policy|disclos|welcome)", text, re.IGNORECASE)):
-                found.append({"path": name, "line": number, "about": topic, "text": text[:300]})
+            if topic := _topic(text):
+                found.append({"path": name, "line": number, "about": topic, "text": _markdown.brief(text, 300)})
     order = list(TOPICS)
     found.sort(key=lambda rule: order.index(rule["about"]))
     templates = [name for name in names if TEMPLATE.match(name)]
@@ -129,14 +179,15 @@ def rules(root: Path, base: str) -> dict[str, Any]:
 
 
 def _headings(text: str) -> list[str]:
-    return [match[1].strip().lower() for match in re.finditer(r"^#{1,6}\s+(.+?)\s*#*$", re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL), re.MULTILINE)]
+    lines = _integrity._lines(_doc_check.uncommented(text))
+    return [match[1].rstrip(" \t\r#").strip().lower() for line in lines if (match := re.match(r"#{1,6}\s+(.+)", line))]
 
 
 def _problem(kind: str, text: str, fix: str, where: str | None = None) -> dict[str, Any]:
-    return {"kind": kind, "text": " ".join(text.split())[:300], "fix": fix} | ({"where": where} if where else {})
+    return {"kind": kind, "text": _markdown.brief(text, 300), "fix": fix} | ({"where": where} if where else {})
 
 
-def _text_problems(root: Path, body: str, title: str, files: list[_leftovers.Changed], present: dict[str, bytes], base: str,
+def _text_problems(root: Path, body: str, title: str, files: list[_leftovers.Changed], present: _change_snapshot.Look, base: str,
                    about: dict[str, Any], packages: list[str], proof: dict[str, Any] | None) -> list[dict[str, Any]]:
     """Where the text and the change disagree."""
     found = []
@@ -144,21 +195,28 @@ def _text_problems(root: Path, body: str, title: str, files: list[_leftovers.Cha
     changed = {file.path for file in files}
     old = set(_names(root, base))
     source = "\n".join(line for file in files for line in (file.path, *file.removed, *(file.line(number) for number in file.added)))
+    quotes = [quoted.strip() for quoted in dict.fromkeys(QUOTED.findall(body))]
+    paths = {quoted: quoted.removeprefix("./").split(":", 1)[0] for quoted in quotes}
+    ignored = _doc_check.ignored(root, sorted(name for name in paths.values() if PATH.match(name)))  # Built files, which Git leaves out.
+    refs = set(_git(root, "for-each-ref", "--format=%(refname:lstrip=2)%0a%(refname:lstrip=3)").split())
+    endings = _integrity.CODE_SUFFIXES | _doc_check.DATA | {PurePosixPath(name).suffix.lower() for name in present.names}
+    imported = {package for path, data in present.texts.items() for package in _leftovers.dependencies(path, data.decode("utf-8", "replace"))}
     everything: str | None = None
-    for quoted in dict.fromkeys(QUOTED.findall(body)):
-        name = quoted.strip().removeprefix("./").split(":", 1)[0]
-        if PATH.match(name) and ("/" in name or name in present or name in old):
-            ends = [path for path in {*present, *old} if path == name or path.endswith("/" + name)]
-            if not ends:
+    for quoted, name in paths.items():
+        if quoted in refs or name.split("/", 1)[0] in imported or any(pattern.search(name) for pattern in (_doc_check.MADE_UP, _doc_check.HOST, _doc_check.NO_PATH)):
+            continue
+        if PATH.match(name) and ("/" in name or name in present.names or name in old):
+            ends = [path for path in {*present.names, *old} if path == name or path.endswith("/" + name)]
+            if not ends and name not in ignored and PurePosixPath(name).suffix.lower() in endings:
                 found.append(_problem("no-such-file", f"The text names `{name}`, which is not in the project.", "Correct or drop it."))
-            elif not changed & set(ends):
+            elif ends and not changed & set(ends):
                 found.append(_problem("untouched-file", f"The text names `{name}`, which this change does not touch.",
                                       "Drop it, unless it explains something."))
-        elif IDENTIFIER.match(quoted) and re.search(r"[a-z][A-Z]|_|\(\)|\.", quoted):
+        elif IDENTIFIER.match(quoted) and re.search(r"[a-z][A-Z]|_|\(\)|\.", quoted) and not _doc_check.PLATFORM.match(quoted):
             word = re.split(r"\.|::", quoted.removesuffix("()"))[-1]
             if not re.search(rf"\b{re.escape(word)}\b", source):
                 if everything is None:
-                    everything = "\n".join(data.decode("utf-8", "replace") for data in present.values() if b"\0" not in data[:8000])
+                    everything = "\n".join(data.decode("utf-8", "replace") for data in present.texts.values())
                 if word not in everything:
                     found.append(_problem("no-such-name", f"The text names `{quoted}`, which is nowhere in the project.", "Correct or drop it."))
     for package in packages:
@@ -171,12 +229,12 @@ def _text_problems(root: Path, body: str, title: str, files: list[_leftovers.Cha
     gone = sorted(file.path for file in files if file.status == "D" and file.code)
     if gone and not re.search(r"\b(?:remov|delet|drop|replac|mov|merg|clean)", said, re.IGNORECASE):
         found.append(_problem("unsaid", f"The change deletes {len(gone)} file{'s' * (len(gone) > 1)}, and the text doesn't say so.", "Say why.", gone[0]))
-    for number, line in enumerate(body.splitlines(), 1):
+    for number, line in enumerate(_integrity._lines(body), 1):
         where = f"text line {number}"
         if (claim := CLAIM.search(line)) and not (proof and TESTS_PASS.search(line)):
-            found.append(_problem("claim", f"\u201c{line.strip()[:200]}\u201d", "Name the command and its result, or drop the claim.", where))
+            found.append(_problem("claim", f"\u201c{_markdown.brief(line, 200)}\u201d", "Name the command and its result, or drop the claim.", where))
         if VAGUE.search(line):
-            found.append(_problem("vague", f"\u201c{line.strip()[:200]}\u201d", "Say what changes for whom, or drop it.", where))
+            found.append(_problem("vague", f"\u201c{_markdown.brief(line, 200)}\u201d", "Say what changes for whom, or drop it.", where))
         if SIGNATURE.search(line):
             found.append(_problem("signature", line, "Only the person may sign; keep it if the project's rules and the person want it.", where))
         if re.match(r"\s*[-*]\s+\[[xX]\]", line):
@@ -197,92 +255,129 @@ def _text_problems(root: Path, body: str, title: str, files: list[_leftovers.Cha
     return found
 
 
-def _branch_problems(root: Path, base: str, tip: str, files: list[_leftovers.Changed], about: dict[str, Any]) -> list[dict[str, Any]]:
+def _weaker(root: Path, base: str, head: str) -> list[dict[str, Any]]:
+    return _integrity.weakened(_leftovers.diff(root, base, head))
+
+
+def _branch_problems(root: Path, base: str, tip: str, files: list[_leftovers.Changed], about: dict[str, Any], body_file: Path | None,
+                     gaps: list[str]) -> list[dict[str, Any]]:
     found = []
-    merged = _integrity._git(root, "merge-tree", "--write-tree", "--name-only", "--no-messages", tip, "HEAD")
-    if merged.returncode == 1 and (names := merged.stdout.decode("utf-8", "replace").splitlines()[1:]):
-        found.append(_problem("conflict", f"It conflicts with the base in {', '.join(names[:5])}.", "Merge the base in and settle it."))
-    if dirty := [line[3:] for line in _git(root, "status", "--porcelain").splitlines()]:
-        found.append(_problem("uncommitted", f"{len(dirty)} uncommitted file{'s' * (len(dirty) > 1)}: {', '.join(dirty[:5])}.", "Commit them, or leave them out on purpose."))
-    diff = _git(root, "-c", "core.quotePath=false", "diff", "--unified=1", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", base, "HEAD", "--")
+    merged = _integrity._git(root, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", tip, "HEAD")
+    if merged.returncode == 1 and (names := [name for name in merged.stdout.decode("utf-8", "replace").split("\0")[1:] if name]):
+        found.append(_problem("conflict", f"It conflicts with the base in {_markdown.some(names)}.", "Merge the base in and settle it."))
+    elif merged.returncode > 1:
+        gaps.append("Conflicts with the base: Git could not try the merge, which takes version 2.38 or later and a shared history.")
+    dirty, rows = [], iter(_git(root, "status", "--porcelain", "-z", "--untracked-files=all").split("\0"))
+    for row in filter(None, rows):
+        if set(row[:2]) & {"R", "C"}:
+            next(rows, None)  # The name it had before.
+        if body_file is None or (root / row[3:]).resolve() != body_file.resolve():
+            dirty.append(row[3:])
+    if dirty:
+        found.append(_problem("uncommitted", f"{_output.plural(len(dirty), 'uncommitted file')}: {_markdown.some(dirty)}.", "Commit them, or leave them out on purpose."))
     found += [_problem("weaker-tests", f"{flag['kind']}: {flag['text']}", "Undo it, or tell reviewers why.", f"{flag['path']}:{flag['line']}")
-              for flag in _integrity.weakened(diff)]
+              for flag in _weaker(root, base, "HEAD")]
     paths = [file.path for file in files]
-    if any(file.code and not file.test and file.added for file in files) and not any(map(_markdown.is_test_path, paths)):
+    tested = any(file.test or file.path.endswith(".feature") or any(number > file.shipped or INLINE_TEST.match(file.line(number)) for number in file.added)
+                 for file in files)
+    if not tested and any(file.code and file.suffix not in _leftovers.STYLES and file.added and not file.unread for file in files):
         found.append(_problem("no-tests", "Code changes without a test.", "Add one that fails without the change, or say why none is needed."))
     if (rule := next((rule for rule in about["rules"] if rule["about"] == "changelog"), None)) and not any(
-            TOPICS["changelog"].search(re.sub(r"[-_./]", " ", path)) or ".changeset/" in path for path in paths):
+            re.search(_LOG, re.sub(r"[-_./]", " ", path)) or re.search(r"(?:^|/)\.?change(?:sets?|logs?)/|(?:^|/)news(?:fragments)?/", path, re.IGNORECASE) for path in paths):
         found.append(_problem("no-changelog", f"No changelog entry, and the project says: {rule['text']}", "Add one if this change needs it.",
                               f"{rule['path']}:{rule['line']}"))
-    if rule := next((rule for rule in about["rules"] if rule["about"] == "sign-off" and re.search(r"sign(?:ed)?[- ]?off|DCO", rule["text"], re.I)), None):
-        unsigned = [line for line in _git(root, "log", "--format=%h %(trailers:key=Signed-off-by,valueonly,separator=%x2C)", f"{base}..HEAD").splitlines()
-                    if " " not in line.strip()]
+    if rule := next((rule for rule in about["rules"] if rule["about"] == "sign-off" and SIGNED.search(rule["text"])), None):
+        # A merge has no author's work of its own, and the checks that ask for sign-offs pass over it.
+        unsigned = [line.strip() for line in _git(root, "log", "-z", "--no-merges", "--no-show-signature", "--format=%h %(trailers:key=Signed-off-by,valueonly,separator=%x2C)",
+                                                  f"{base}..HEAD").split("\0") if line.strip() and " " not in line.strip()]
         if unsigned:
-            found.append(_problem("no-sign-off", f"{len(unsigned)} commit{'s' * (len(unsigned) > 1)} without a sign-off: {', '.join(unsigned[:5])}",
+            found.append(_problem("no-sign-off", f"{_output.plural(len(unsigned), 'commit')} without a sign-off: {_markdown.some(unsigned)}",
                                   "The person signs off, never an agent.", f"{rule['path']}:{rule['line']}"))
     return found
 
 
 def _since(root: Path, seen: str, base: str) -> list[dict[str, Any]]:
-    """What a round of fixes must not do: rewrite what reviewers saw, or drop what the change had added."""
+    """What a round of fixes must not do: rewrite what reviewers saw, drop what the change had added, or weaken its own tests."""
     if (commit := _provenance.commit_id(root, seen)) is None:
         raise ValueError(f"{seen} names no commit here.")
     if not _provenance.is_ancestor(root, commit, "HEAD"):
         return [_problem("rewritten", f"The history no longer holds {seen[:12]}, which reviewers saw.", "Add commits instead of rewriting them.")]
-    added = {name for name in _git(root, "diff", "-z", "--name-only", "--diff-filter=A", base, commit).split("\0") if name}
+    # The base may have moved into the branch since, and what came from there is not this round's.
+    before = _git(root, "merge-base", base, commit).strip() or base
+    added = {name for name in _git(root, "diff", "-z", "--name-only", "--no-renames", "--diff-filter=A", before, commit).split("\0") if name}
+    # Each renamed file is three parts: how alike the two are, the old name and the new.
+    moved = _git(root, "diff", "-z", "--name-status", "--find-renames", "--diff-filter=R", commit, "HEAD").split("\0")[1::3]
     now = set(_names(root, "HEAD"))
-    lost = sorted(added - now) + sorted(name for name in added & now if not _git(root, "show", f"HEAD:{name}").strip()
-                                        and _git(root, "show", f"{commit}:{name}").strip())
+    lost = [name for name in sorted(added) if name not in now and name not in moved]
+    lost += [name for name in sorted(added & now) if not _git(root, "show", f"HEAD:{name}").strip() and _git(root, "show", f"{commit}:{name}").strip()]
+    theirs = {(flag["kind"], flag["path"], flag["text"]) for flag in _weaker(root, before, base)} if before != base else set()
     return [_problem("lost", f"{name} was part of the change when reviewers saw it, and is gone or empty now.",
-                     "Restore it, unless a reviewer asked for that.", name) for name in lost]
+                     "Restore it, unless a reviewer asked for that.", name) for name in lost] + [
+        _problem("weaker-tests", f"{flag['kind']}: {flag['text']}", "It changed after reviewers looked: undo it, or tell them why.", f"{flag['path']}:{flag['line']}")
+        for flag in _weaker(root, commit, "HEAD") if (flag["kind"], flag["path"], flag["text"]) not in theirs]
 
 
-def check(root: Path, base: str | None, body: str | None, title: str, since: str | None) -> dict[str, Any]:
-    start = _leftovers.base_commit(root, base)
-    into = base or _mutation._first_ref(root, _provenance.DEFAULT_REFS)
-    tip = into and _provenance.commit_id(root, into) or start
-    files, present, gaps = _leftovers.changed_files(root, start, "HEAD")
+def check(root: Path, base: str | None, body: str | None, title: str, since: str | None, body_file: Path | None = None) -> dict[str, Any]:
+    if _provenance.commit_id(root, "HEAD") is None:
+        raise ValueError("Nothing is committed here yet. Commit the change first.")
+    start = _leftovers.start_of(root, base)
+    files, present = _leftovers.changed_files(root, start.commit, "HEAD")
     if not files:
-        raise ValueError("Nothing is committed here that the base does not have.")
+        raise ValueError(start.note if start.note and not start.ref else f"Nothing is committed here that {start.ref or 'the last commit'} does not have. "
+                         "Commit the change first, or name the branch it goes into with --base.")
     leads = _leftovers.judge(files, present)
-    packages = [lead.text for lead in leads if lead.kind == "dependency"]
-    about = rules(root, tip)
+    packages = [lead.text.partition(",")[0] for lead in leads if lead.kind == "dependency"]
+    tip = start.tip or start.commit
+    about, gaps = rules(root, tip), list(present.gaps)
     proof = _finish_check.proof(root)
-    problems = _branch_problems(root, start, tip, files, about) + (_since(root, since, start) if since else [])
+    problems = _branch_problems(root, start.commit, tip, files, about, body_file, gaps)
+    if since:
+        told = {(problem["kind"], problem["text"]) for problem in problems}
+        problems += [problem for problem in _since(root, since, start.commit) if (problem["kind"], problem["text"]) not in told]
     if body is not None:
-        problems += _text_problems(root, body, title, files, present, start, about, packages, proof)
+        problems += _text_problems(root, body, title, files, present, start.commit, about, packages, proof)
     sizes: Counter[str] = Counter()
     for file in files:
-        sizes[kind(file.path)] += len(file.added) + len(file.removed)
+        sizes["generated" if file.unread == "generated" else kind(file.path)] += len(file.added) + len(file.removed)
     if sizes["code"] > LARGE:
         problems.append(_problem("large", f"{sizes['code']:,} changed lines of code.", "Split it into steps that each work, or say where to look first."))
-    return {"success": True, "base": start, "head": _provenance.commit_id(root, "HEAD"), "files": len(files), "lines": dict(sizes),
-            "problems": problems, "leftovers": [lead.as_dict() for lead in leads if lead.kind != "dependency"][:40], "dependencies": packages,
-            "rules": about, "checked": proof, "gaps": gaps[:5]}
+    left = [lead for lead in leads if lead.kind != "dependency"]
+    return {"success": True, "base": start.commit, "compared_with": start.ref, "note": start.note, "head": _provenance.commit_id(root, "HEAD"),
+            "files": len(files), "lines": dict(sizes), "problems": problems,
+            "leftovers": [lead.as_dict() for lead in _leftovers.fair(left, MAX_LEADS)], "more_leftovers": max(0, len(left) - MAX_LEADS),
+            "dependencies": packages, "rules": about, "checked": proof, "unread": _leftovers.unread(files), "gaps": _leftovers.few(gaps)}
 
 
 def _text(report: dict[str, Any]) -> list[str]:
     if not report["success"]:
         return [report["error"]]
-    lines = [f"{report['files']} files, " + ", ".join(f"{count:,} lines of {kind}" for kind, count in report["lines"].items()),
+    about = report["rules"]
+    lines = [f"{_output.plural(report['files'], 'file')} since {report['base'][:12]}" + (f" on {report['compared_with']}" if report["compared_with"] else "") + ": "
+             + ", ".join(f"{count:,} line{'s' * (count != 1)} of {kind}" for kind, count in report["lines"].items()),
              f"Finish check: {' and '.join(report['checked']['commands'])} passed at {report['checked']['passed']} on these files."
              if report["checked"] else "No check is on record for these files."]
+    lines += [report["note"]] if report["note"] else []
     if report["problems"]:
         lines += ["", "To settle", *(f"  [{item['kind']}] {item.get('where', '')}{': ' if item.get('where') else ''}{item['text']} {item['fix']}"
                                      for item in report["problems"])]
     if report["leftovers"]:
         lines += ["", "Left behind", *(f"  [{item['kind']}] {item['path']}{':' + str(item['line']) if item['line'] else ''} {item['text']}"
                                        for item in report["leftovers"])]
-    if report["rules"]["rules"]:
-        lines += ["", "What the project asks", *(f"  {rule['path']}:{rule['line']} ({rule['about']}) {rule['text']}" for rule in report["rules"]["rules"])]
-    return lines
+        lines += [f"  {report['more_leftovers']} more: run `leftovers`."] if report["more_leftovers"] else []
+    if about["rules"]:
+        lines += ["", "What the project asks", *(f"  {rule['path']}:{rule['line']} ({rule['about']}) {rule['text']}" for rule in about["rules"])]
+        lines += [f"  {about['more']} more in these files."] if about["more"] else []
+    closing = [f"Read these too, since only clear requests are quoted here: {', '.join(about['files'])}"] if about["files"] else []
+    closing += [f"Template: {', '.join(about['templates'])}"] if about["templates"] else []
+    closing += _leftovers.unread_line(report["unread"]) + [f"Not covered: {gap}" for gap in report["gaps"]]
+    return lines + (["", *closing] if closing else [])
 
 
 def run(args: argparse.Namespace) -> int:
     try:
         root = _provenance.repo_root(Path(args.target_dir).resolve())
-        body = Path(args.body_file).read_text(encoding="utf-8-sig") if args.body_file else None
-        report = check(root, args.base, body, args.title, args.since)
+        body_file = Path(args.body_file) if args.body_file else None
+        report = check(root, args.base, body_file and body_file.read_text(encoding="utf-8-sig"), args.title, args.since, body_file)
     except (OSError, ValueError, _integrity.IntegrityError) as exc:
-        return _output.print_json({"success": False, "error": str(exc)}, 1, text=_text)
-    return _output.print_json(report, text=_text)
+        report = {"success": False, "error": str(exc)}
+    return _output.print_json(_markdown.shown(report), 0 if report["success"] else 1, text=_text)

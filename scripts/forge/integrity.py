@@ -74,9 +74,16 @@ SUPPRESSION = re.compile(
 )
 AS_ANY = re.compile(r"\bas\s+any\b")
 TODO = re.compile(r"\b(?:TODO|FIXME|XXX|HACK)\b")
+# Words that only say nobody wrote this yet. A message that names a case without support is an answer, not a stand-in, and Xcode writes
+# the one about `init(coder:)` itself.
+UNWRITTEN = (r"[\"'`]\W*(?i:(?-i:TODO|FIXME)\b|todo\W*[\"'`:]|implement me\b|(?!init\(coder)(?:(?:this|the)\s)?(?:[\w.#$():]+\s){0,2}(?:(?:is|are|was|has)\s)?"
+             r"(?:not\s(?:been\s)?implemented|unimplemented)\W*(?:[\"'`]|[:\u2013-]\s)"
+             r"|[^\"'`\n]{0,80}\bnot\s(?:(?:been\s)?implemented\syet|yet\s(?:been\s)?implemented)\b)")
 STUB = re.compile(
-    r"\braise\s+NotImplementedError\b|\bthrow\s+new\s+Error\(\s*[\"'`](?i:not\s+implemented)"
-    r"|\b(?:todo|unimplemented)!\(|\bpanic\(\s*\"(?i:todo|not\s+implemented)"
+    r"\braise\s+NotImplementedError\b|\bthrow\s+(?:new\s+)?(?:\w+\.)*(?:Not|Un)[Ii]mplemented(?:Error|Exception)\b"
+    r"|\b(?:todo|unimplemented)!\(|\bTODO\((?:\)|\")"
+    r"|(?:\bthrow(?:\s+(?:new\s+)?[\w.\\:]+)?|\bnew\s+\w*(?:Error|Exception)|\braise(?:\s+[\w.]+)?|\bpanic!?|\berrors\.New|\bfmt\.Errorf"
+    rf"|\b(?:fatalError|preconditionFailure))\s*\(?\s*{UNWRITTEN}"
 )
 # kind: (blocking, ((pattern, suffixes it applies to or None for any code file, test files only), ...))
 LINE_KINDS: dict[str, tuple[bool, tuple[tuple[re.Pattern[str], frozenset[str] | None, bool], ...]]] = {
