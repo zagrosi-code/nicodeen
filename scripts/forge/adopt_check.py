@@ -10,6 +10,7 @@ import difflib
 from pathlib import Path
 from typing import Any
 
+from . import adopt_structure as _structure
 from . import adopt_ways as _ways
 from . import adopted as _adopted
 from . import code_places as _places
@@ -147,6 +148,8 @@ def check(target: Path, given: str | None = None, only: str | None = None) -> di
     findings = [f"{own} has an entry in {count} areas." for own, count in owners.items() if count > 1]
     if only is None:
         findings += [f"{own} stands in the brief, but no area and no planned unit has it." for own in product.said if own not in owners and own not in product.planned]
+        broken, unread = _structure.broken(target, project)
+        findings, gaps = findings + broken, gaps + unread
     clean = not findings and not any(area["findings"] for area in areas)
     return {"success": clean, "status": "clean" if clean else "findings", "folder": str(product.folder), "areas": areas, "findings": findings, "waiting": waiting,
             "in_no_area": {"ways": len(nowhere), "examples": [way.name for way in nowhere[:SHOWN]]}, "gaps": gaps, "next_action": _next(areas, waiting, nowhere, clean)}
@@ -177,13 +180,10 @@ def _rule(product: Product, name: str, area: Area, saved: dict[str, Any]) -> Pat
             break
         told, left = f"{told}; {own} {behavior.title}" if told else f"{own} {behavior.title}", left - 1
     source = (_projects.requirement_source(product.folder) or product.folder / "requirements.md").relative_to(product.target).as_posix()
-    quoted = "\n".join("      - '" + one.replace("'", "''") + "'" for one in paths)
-    text = (f"---\nmetadata:\n  scope:\n    paths:\n{quoted}\n  actual:\n    status: active\n---\n# What {name} does today\n\nWritten by `adopt record`; do not edit.\n\n### Rules\n\n"
-            f"- **OBSERVED-{name}** MUST: Keep what these files do today, as `{source}` words it: {told}{f'; and {left} more' if left else ''}. "
-            f"Change one only when the user says so: reword it there, then run `adopt record` and `adopt prove` for it.\n")
-    if not path.exists() or path.read_text(encoding="utf-8") != text:
-        _storage.write_bytes(path, text.encode(), new_mode=0o644)
-    return path
+    return _adopted.write_rule(
+        product.target, path.stem, paths, f"What {name} does today", "Written by `adopt record`; do not edit.",
+        f"- **OBSERVED-{name}** MUST: Keep what these files do today, as `{source}` words it: {told}{f'; and {left} more' if left else ''}. "
+        "Change one only when the user says so: reword it there, then run `adopt record` and `adopt prove` for it.")
 
 
 def protect(product: Product, area: Area, saved: dict[str, Any]) -> Path | None:

@@ -33,6 +33,7 @@ TEST_MANIFEST = {
     "test_adopt_ledger.py": "f38a8c9abab4c2970640b015340c06da056be82b98a126125a867fa971e02775",
     "test_adopt_proof.py": "a9bb9286938e5abd40dab79c7e94a9d6c2d3f003125243308db0c190efd03734",
     "test_adopt_records.py": "34ed3416d7a0e6410e487ca28f4324dd7e88d566648fa2204ac42e12b04a8176",
+    "test_adopt_structure.py": "860f1548f034daa9dd253edadd1084557f6ce66e9e37cd73774c6b498675fab0",
     "test_adopt_survey.py": "86200c380540953db6dbc4a796cc0ff3ac60063c31afe0a656ab24b49d40aeee",
     "test_antigravity_host.py": "f65f1d5e0d195e4a08dfc5d5d8cdc1a5261730bd692bb0c4b543cbff19f2d1c5",
     "test_antigravity_reviewer.py": "b8f838a80ff5673decdf47da605a74d51d376fdab6b3c3162bc70771dd0bc9a9",

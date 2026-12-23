@@ -17,6 +17,7 @@ from . import observed as _observed
 from . import policy as _policy
 from . import projects as _projects
 from . import provenance as _provenance
+from . import rule_sources as _rule_sources
 from . import storage as _storage
 from .observed import Area
 
@@ -110,6 +111,16 @@ def area(product: Product, name: str | None, asked: list[str]) -> Area:
 def locked(target: Path, name: str) -> AbstractContextManager[None]:
     """Hold a file that several agents may write at once: the manifest, or the record of one area."""
     return _storage.file_lock(Path(_storage.ignored_folder(str(target / ".nicodeen"), "adopt")) / name)
+
+
+def write_rule(target: Path, name: str, paths: list[str], title: str, note: str, rule: str) -> Path:
+    """Write a file with one rule that later plans, builds and reviews of these paths are held to."""
+    path = target / _rule_sources.OWN_RULE_FOLDER / f"{name}.md"
+    quoted = "\n".join("      - '" + one.replace("'", "''") + "'" for one in paths)
+    text = f"---\nmetadata:\n  scope:\n    paths:\n{quoted}\n  actual:\n    status: active\n---\n# {title}\n\n{note}\n\n### Rules\n\n{rule}\n"
+    if not path.exists() or path.read_text(encoding="utf-8") != text:
+        _storage.write_bytes(path, text.encode(), new_mode=0o644)
+    return path
 
 
 def _edit(folder: Path, target: Path, change: Callable[[list[str], list[str], slice], None]) -> None:

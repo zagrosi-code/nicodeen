@@ -21,6 +21,10 @@ def add_commands(sub: Any, invoke_command: Any) -> None:
     survey.add_argument("--covers", action="append", metavar="GLOB", help="List what a glob covers: files, addresses such as '/api/cart/*', or names such as 'command *'. Repeatable.")
     survey.add_argument("--all", action="store_true", help="List every way in.")
 
+    structure = action("structure", "adopt_structure", "List what the code's structure keeps to today, and make a rule of what the user confirms.")
+    structure.add_argument("--confirm", action="append", default=[], metavar="ID", help="Hold later work to this line, once the user has said that it is meant. Repeatable.")
+    structure.add_argument("--all", action="store_true", help="List the weaker lines too.")
+
     def listed(name: str, module: str, help_text: str) -> Any:
         parser = action(name, module, help_text)
         parser.add_argument("--planning-dir", help="Folder that holds the list, docs/product unless the project has another.")
