@@ -771,3 +771,24 @@ def test_failed_claude_marketplace_pin_restores_user_settings(claude, monkeypatc
         "extraKnownMarketplaces": {"zagrosi": entry},
         "keep": "concurrent edit",
     }
+
+
+@pytest.mark.parametrize("old_runner", [True, False])
+def test_migration_reminder_follows_the_first_verified_copy_once(engine, schedule, release, capsys, old_runner):
+    update = schedule.update
+    update.latest_release.return_value = replace(release, tag="v0.11.1", version="0.11.1")
+    if old_runner:
+        schedule.state.parent.mkdir(parents=True)
+        schedule.state.write_text(json.dumps({"plugin_id": PLUGIN, "version": "0.11.1", "commit": COMMIT,
+                                             "last_success_date": "2026-12-14"}))
+    else:
+        update.update_codex.return_value = newer(engine, "Codex", "0.12.0")
+        update.update_claude.return_value = newer(engine, "Claude user", "0.12.0")
+        assert schedule.check(14) == "checked"
+        update.update_codex.return_value = engine.common.HostResult(True, [])
+    for day in (15, 16):
+        update.datetime.now.return_value = datetime(2026, 12, day, 9)
+        assert update.main(scheduled=True) == 0
+        messages = "\n".join(json.loads(capsys.readouterr().out)["messages"])
+        for prefix in ("$", "/"):
+            assert messages.count(prefix + "nicodeen:user-testing") == (1 if day == 15 else 0)

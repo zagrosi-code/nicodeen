@@ -234,3 +234,10 @@ def test_retired_usertest_instructions_suggest_the_right_host_spelling(repo, nam
             if kind == "retired-skill"] == expected
     assert expected[0][2] in check(repo, page, name=name, args=("--pretty",))
     assert not found(check(repo, f"Replaced `{old}` in 0.11.0.", name="/docs/releases.md"))
+
+
+@pytest.mark.parametrize("name,prefix", [(".claude/rules/team/review.md", "/"), (".codex/AGENTS.md", "$")])
+def test_retired_call_in_a_personal_instruction_file_beside_the_checkout(repo, name, prefix):
+    old = prefix + "nicodeen:usertest"
+    report = check(repo, f"Run {old}.\n", name=name)
+    assert ("retired-skill", 1, old, f"use {prefix}nicodeen:user-testing") in found(report)

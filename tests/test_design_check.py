@@ -1194,11 +1194,20 @@ browser_batch = (pytest.mark.xdist_group(name="design-cli") if os.name == "nt" a
                  else lambda test: test)
 
 
-def _checked_pages(done):
+def _design_result(done, expected_exit):
     context = f"exit {done.returncode}\n{done.stdout}\n{done.stderr}"
-    assert done.returncode == 1, context
-    data = json.loads(done.stdout)
-    assert data.get("success") is False and isinstance(data.get("pages"), list) and data["pages"], context
+    assert done.returncode == expected_exit, context
+    try:
+        data = json.loads(done.stdout)
+    except json.JSONDecodeError as error:
+        raise AssertionError(context) from error
+    assert isinstance(data, dict) and data.get("success") is (expected_exit == 0), context
+    return data
+
+
+def _checked_pages(done):
+    data = _design_result(done, 1)
+    assert isinstance(data.get("pages"), list) and data["pages"], (done.stdout, done.stderr)
     return data["pages"]
 
 
@@ -1220,8 +1229,8 @@ def test_a_state_only_a_phone_has_is_read_there(tmp_path):
     assert {row["rule"]: row["widths"] for row in page["findings"]} == {"low-contrast": [390], "placeholder-text": [390], "partial-state": [820, 1440]} and "#burger" in page["findings"][-1]["note"], page
     assert page["widths"] == [320, 384, 390, 448, 512, 576]
     look = run_raw("design", "look", "--plan", str(tmp_path / "design.json"), "--screen", "home (menu open)", "--out", str(tmp_path / "look"), timeout=200)
-    seen = json.loads(look.stdout)
-    assert look.returncode == 0 and any("1440 px: Step" in note for note in seen["notes"]) and any("390" in path for item in seen["pictures"] for path in item["files"]), look.stdout
+    seen = _design_result(look, 0)
+    assert any("1440 px: Step" in note for note in seen["notes"]) and any("390" in path for item in seen["pictures"] for path in item["files"]), look.stdout
 
 
 @browser_batch
@@ -1723,3 +1732,12 @@ def test_phone_error_keeps_the_failed_cli_diagnostic(code):
     with pytest.raises(AssertionError, match="original error") as failure:
         _checked_pages(done)
     assert "browser details" in str(failure.value)
+
+
+@pytest.mark.parametrize("text", ["", "not JSON", "null"])
+def test_phone_error_preserves_stderr_without_a_report(text):
+    done = subprocess.CompletedProcess([], 1, text, "browser startup failed")
+    with pytest.raises(AssertionError, match="browser startup failed"):
+        _checked_pages(done)
+    with pytest.raises(AssertionError, match="browser startup failed"):
+        _design_result(done, 0)

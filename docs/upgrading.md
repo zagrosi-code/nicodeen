@@ -12,7 +12,8 @@ Once upgraded, Mac users can [enable automatic updates](automatic-updates.md).
 In Codex, change `$nicodeen:usertest` to `$nicodeen:user-testing`. In Claude Code, change
 `/nicodeen:usertest` to `/nicodeen:user-testing`. Run `doc-check` in each project and also
 give it the paths of your personal instruction files if you use them. Look for `retired-skill`.
-The updater reminds you on the first verified upgrade to 0.11.1 or later. It leaves your instructions alone.
+On Mac, run `auto-update install` from the upgraded plugin to [refresh the standalone updater](automatic-updates.md).
+The updated runner includes a reminder in its first verified check of 0.11.1 or later. It leaves your instructions alone.
 
 ## Let your agent do it
 

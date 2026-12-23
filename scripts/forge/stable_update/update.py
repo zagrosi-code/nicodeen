@@ -82,6 +82,10 @@ def _check_release(previous, state, messages):
         "commit": release.commit,
         "last_success_date": datetime.now().date().isoformat(),
     }
+    # A standalone runner from before 0.11.1 may already have installed this version.
+    remind = verified and not is_ahead("0.11.1", release.version) and not previous.get("user_testing_reminded")
+    if remind:
+        stamp["user_testing_reminded"] = True
     # The commits of newer releases withdrawn since, so that none returns on another commit unnoticed.
     withdrawn = {version: commit for version, commit in known.items() if is_ahead(version, release.version)}
 
@@ -93,7 +97,7 @@ def _check_release(previous, state, messages):
 
     update_json(state, save)
     if verified:
-        if not is_ahead("0.11.1", release.version) and (not previous or is_ahead("0.11.1", previous["version"])):
+        if remind:
             messages.append("Check AGENTS.md and CLAUDE.md with doc-check. Replace $nicodeen:usertest with "
                             "$nicodeen:user-testing and /nicodeen:usertest with /nicodeen:user-testing.")
         messages.append(f"Verified {PLUGIN_ID} stable release {release.tag} at {release.commit[:7]}.")

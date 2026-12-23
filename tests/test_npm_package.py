@@ -138,3 +138,42 @@ def test_stable_release_gate_rejects_moved_tag_and_non_main_checkout():
     for published in (True, False):
         with pytest.raises(ValueError, match="commit"):
             verify("v1.2.3", SHA, published, wrong_commit)
+
+
+def test_release_retries_after_tag_creation_without_moving_a_ref(monkeypatch):
+    main = gate()["main"]
+    calls, tags = [], {}
+    tag = "v" + json.loads((ROOT / "package.json").read_text())["version"]
+    ref = "refs/tags/" + tag
+    def run(*args):
+        if args[:2] == ("git", "rev-parse"):
+            return SHA
+        if args[:2] == ("git", "status"):
+            return ""
+        calls.append(args[:3])
+        if args[:2] == ("gh", "api"):
+            if ref in tags:
+                raise subprocess.CalledProcessError(1, args)
+            tags[ref] = SHA
+        return ""
+    def read(path):
+        assert path == f"/git/matching-refs/tags/{tag}"
+        return [{"ref": key} for key in [ref + "0", *tags]]
+    def verify(name, sha, published):
+        if published:
+            if len(calls) == 1 and not verifications:
+                verifications.append(name)
+                raise TimeoutError("interrupted after tagging")
+            if tags[ref] != sha:
+                raise ValueError("wrong tag")
+        return {"html_url": "https://example.org/validate", "run_attempt": 1}
+    verifications = []
+    monkeypatch.setattr("sys.argv", ["release_gate.py", "--create"])
+    main.__globals__.update(run=run, api=read, verify=verify)
+    with pytest.raises(TimeoutError):
+        main()
+    main()
+    tags[ref] = "b" * 40
+    with pytest.raises(ValueError, match="wrong tag"):
+        main()
+    assert [args[:2] for args in calls] == [("gh", "api"), ("gh", "release")]
