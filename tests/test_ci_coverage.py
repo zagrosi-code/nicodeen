@@ -1,6 +1,6 @@
-"""CI runs every test module on each platform, bounds every job, gates the required check on every job and cancels
-superseded PR runs."""
+"""Check full PR coverage on Linux and exhaustive release coverage on every supported runtime."""
 from collections import Counter
+from functools import cache
 import json
 import os
 import re
@@ -13,6 +13,7 @@ import pytest
 from forge_test_helpers import ROOT
 
 WORKFLOW = ROOT / ".github/workflows/validate.yml"
+MATRIX = ROOT / "tools/ci_matrix.py"
 # Modules that only Linux can run; a step that only a Linux shard runs lists them.
 LINUX_ONLY: dict[str, str] = {}
 # Modules that cannot run on Windows; macOS and Linux run them in POSIX_STEP.
@@ -24,14 +25,14 @@ POSIX_ONLY: dict[str, str] = {
 }
 NATIVE = "tests/test_native_process.py"
 NATIVE_STEP = "Check native processes"
-NATIVE_CONDITION = "runner.os == 'macOS' && matrix.shard == 'shared-5' || matrix.shard == 'linux-2'"
+NATIVE_CONDITION = "contains(matrix.suites, 'native')"
+POSIX_CONDITION = "contains(matrix.suites, 'posix')"
 POSIX_STEP = "Check POSIX-only modules"
 RUNNER_OS = {"ubuntu-latest": "Linux", "macos-latest": "macOS", "windows-latest": "Windows"}
 REPORTING = ("--durations=20", "--durations-min=1")
 # Scheduling options never narrow the selection; each accepts only its vetted value.
 SCHEDULING = {"-n": "auto", "--dist": "loadgroup"}
-CONDITION_TERM = re.compile(r"(runner\.os|matrix\.shard) == '([^']+)'")
-CONDITION = re.compile(rf"{CONDITION_TERM.pattern}(?: (?:&&|\|\|) {CONDITION_TERM.pattern})*")
+CONDITION = re.compile(r"(runner\.os == 'Linux' && )?contains\(matrix\.suites, '([a-z0-9-]+)'\)")
 COMPATIBILITY_PREFIX = "python -m pytest -q"
 CHECKS_PREFIX = "uv run --with pytest python -m pytest -q"
 # The modules a step can select: test_*.py, at most one folder below tests/.
@@ -93,20 +94,48 @@ def pytest_selectors(name, command, prefix):
     return selectors
 
 
-def matrix_rows(text):
-    matrix = job(text, "compatibility").split("include:\n", 1)[1].split("    runs-on:", 1)[0]
-    return [dict(re.findall(r"^\s*(os|python|shard): [\"']?([^\s\"']+)", item, re.M))
-            for item in re.split(r"^          - ", matrix, flags=re.M)[1:]]
+@cache
+def matrix_rows(event):
+    """Execute the same producer as checks, including the single-line GitHub output format."""
+    result = subprocess.run([sys.executable, str(MATRIX)], cwd=MATRIX.parent.parent,
+                            env={**os.environ, "GITHUB_EVENT_NAME": event},
+                            text=True, capture_output=True, check=True, timeout=30)
+    line, = result.stdout.splitlines()
+    assert line.startswith("matrix=")
+    matrix = json.loads(line.removeprefix("matrix="))
+    assert matrix.keys() == {"include"}
+    return matrix["include"]
 
 
-def runs(condition, row):
-    """Evaluate a step condition made of `==` terms joined by `&&` and `||`."""
-    if condition is None:
-        return True
-    assert CONDITION.fullmatch(condition), f"Unsupported step condition: {condition!r}"
-    values = {"runner.os": RUNNER_OS[row["os"]], "matrix.shard": row["shard"]}
-    return any(all(values[key] == value for key, value in CONDITION_TERM.findall(alternative))
-               for alternative in condition.split(" || "))
+def scheduled_modules(steps, rows, expected_runners):
+    assert Counter((row["os"], row["python"]) for row in rows) == expected_runners, "Lose no shard or runtime"
+    selected = {key: Counter() for key in expected_runners}
+    for row in rows:
+        suites = row["suites"]
+        # contains() on a string would match substrings. Keep whole, distinct names.
+        assert isinstance(suites, list) and suites and len(set(suites)) == len(suites), row
+        running = set()
+        for condition, selectors in steps.values():
+            match = CONDITION.fullmatch(condition or "")
+            assert match and selectors, f"Expected a named suite with explicit modules: {condition!r}"
+            linux_only, suite = match.groups()
+            if suite in suites and (not linux_only or row["os"] == "ubuntu-latest"):
+                running.add(suite)
+                selected[row["os"], row["python"]].update(selectors)
+        assert running == set(suites), f"No pytest step for {set(suites) - running}"
+    return selected
+
+
+def test_matrix_drives_compatibility():
+    text = WORKFLOW.read_text()
+    assert "on:\n  pull_request:\n  push:\n    branches: [main]\n" in text
+    assert "  workflow_dispatch:\n" in text, "Keep the full release matrix available before merge"
+    checks = job(text, "checks")
+    assert "    outputs:\n      matrix: ${{ steps.schedule.outputs.matrix }}\n" in checks
+    assert [step.splitlines()[1:] for step in job_steps(checks) if "ci_matrix.py" in step] == [
+        ["        id: schedule", '        run: python tools/ci_matrix.py >> "$GITHUB_OUTPUT"']]
+    compatibility = job(text, "compatibility")
+    assert "    strategy:\n      fail-fast: false\n      matrix: ${{ fromJSON(needs.checks.outputs.matrix) }}\n" in compatibility
 
 
 def test_every_test_module_runs_once_on_each_platform():
@@ -118,15 +147,28 @@ def test_every_test_module_runs_once_on_each_platform():
     assert "continue-on-error" not in text and "PYTEST_ADDOPTS" not in text, "A test run could fail or narrow unseen"
     compatibility = job(text, "compatibility")
     assert dict(re.findall(r"^    ([a-z-]+):(.*)$", compatibility, re.M)) == {
-        "timeout-minutes": " 30", "strategy": "", "runs-on": " ${{ matrix.os }}", "steps": ""}, (
+        "name": " compatibility (${{ matrix.os }}, ${{ matrix.python }}, ${{ join(matrix.suites, ' + ') }})",
+        "needs": " checks", "timeout-minutes": " 30", "strategy": "", "runs-on": " ${{ matrix.os }}", "steps": ""}, (
         "Shards run as their rows say, so the job takes no `if` or `env`; near the limit, add a shard and keep the limit")
-    rows = matrix_rows(text)
-    selected = {(row["os"], row["python"]): Counter() for row in rows}
-    assert Counter((row["os"], row["python"]) for row in rows) == {
-        ("ubuntu-latest", "3.11"): 3, ("ubuntu-latest", "3.12"): 3, ("ubuntu-latest", "3.x"): 3,
-        ("macos-latest", "3.12"): 4, ("windows-latest", "3.12"): 8}, "Lose no shard, and count the rows of a new one here"
     steps = pytest_steps(compatibility, COMPATIBILITY_PREFIX)
     assert steps[NATIVE_STEP] == (NATIVE_CONDITION, [NATIVE]), "Native process coverage must select its test module exactly once"
+    modules = all_modules()
+    condition, selectors = steps[POSIX_STEP]
+    assert (condition, sorted(selectors)) == (POSIX_CONDITION, sorted(POSIX_ONLY)), (
+        "macOS and Linux run POSIX-only modules in their step")
+    expected = {("ubuntu-latest", "3.11"): 3, ("ubuntu-latest", "3.12"): 3, ("ubuntu-latest", "3.x"): 3,
+                ("macos-latest", "3.12"): 5, ("windows-latest", "3.12"): 11}
+    assert matrix_rows("workflow_dispatch") == matrix_rows("push"), "Manual runs must use the release matrix"
+    selected = scheduled_modules(steps, matrix_rows("push"), expected)
+    excused = {"Linux": set(), "macOS": {*LINUX_ONLY}, "Windows": {*LINUX_ONLY, *POSIX_ONLY, NATIVE}}
+    for (system, python), counts in selected.items():
+        platform = RUNNER_OS[system]
+        assert counts.keys() == modules - excused[platform], (
+            f"Run every module on {platform} {python}; LINUX_ONLY and POSIX_ONLY explain the ones macOS or Windows cannot run")
+        assert set(counts.values()) == {1}, f"Run each module once per platform and Python, not twice on {platform} {python}"
+
+
+def all_modules():
     # Test packages such as tests/sealed_rules count too: pytest collects both name patterns from tests/.
     modules = {path.relative_to(ROOT).as_posix()
                for pattern in ("test_*.py", "*_test.py") for path in (ROOT / "tests").rglob(pattern)}
@@ -137,20 +179,31 @@ def test_every_test_module_runs_once_on_each_platform():
         "LINUX_ONLY names existing modules with a reason")
     assert POSIX_ONLY.keys() <= modules - LINUX_ONLY.keys(), "POSIX_ONLY names existing modules outside LINUX_ONLY"
     assert all(reason.strip() for reason in POSIX_ONLY.values()), "POSIX_ONLY gives each module a reason"
-    condition, selectors = steps[POSIX_STEP]
-    assert (condition, sorted(selectors)) == (NATIVE_CONDITION, sorted(POSIX_ONLY)), (
-        "macOS and Linux run POSIX-only modules in their step")
-    for row in rows:
-        running = [selectors for condition, selectors in steps.values() if runs(condition, row)]
-        assert running and all(running), f"{row}: shard steps select modules explicitly"
-        for selectors in running:
-            selected[row["os"], row["python"]].update(selectors)
-    excused = {"Linux": set(), "macOS": {*LINUX_ONLY}, "Windows": {*LINUX_ONLY, *POSIX_ONLY, NATIVE}}
-    for (system, python), counts in selected.items():
-        platform = RUNNER_OS[system]
-        assert counts.keys() == modules - excused[platform], (
-            f"Run every module on {platform} {python}; LINUX_ONLY and POSIX_ONLY explain the ones macOS or Windows cannot run")
-        assert set(counts.values()) == {1}, f"Run each module once per platform and Python, not twice on {platform} {python}"
+    return modules
+
+
+def test_pr_covers_every_module_and_platform_smokes():
+    steps = pytest_steps(job(WORKFLOW.read_text(), "compatibility"), COMPATIBILITY_PREFIX)
+    expected = {("ubuntu-latest", "3.11"): 1, ("ubuntu-latest", "3.12"): 10, ("ubuntu-latest", "3.x"): 1,
+                ("macos-latest", "3.12"): 2, ("windows-latest", "3.12"): 4}
+    selected = scheduled_modules(steps, matrix_rows("pull_request"), expected)
+    assert selected["ubuntu-latest", "3.12"] == Counter(all_modules()), "Run every module once on PRs"
+    # Pin the checks off the primary platform, even if a file moves between shards.
+    platform = Counter(f"tests/test_{name}.py" for name in (
+        "providers", "automatic_updates", "stable_update", "helper_termination",
+        "lock_files", "install_config_safety", "repository_paths", "native_host_selection", "design_kit",
+        "undo", "lost_files", "finish_check", "hook_calls", "handover"))
+    windows = Counter(f"tests/test_{name}.py" for name in (
+        "attestation_records", "verification_history", "rule_briefs", "workflow_efficiency"))
+    aliases = Counter(f"tests/test_{name}.py" for name in (
+        "guardrails", "certificates", "external_plans", "review_packet", "detached_recording", "routing", "runtime_binding"))
+    assert selected["windows-latest", "3.12"] == platform + windows
+    assert selected["macos-latest", "3.12"] == platform + aliases + Counter([NATIVE])
+    runtime = Counter(f"tests/test_{name}.py" for name in (
+        "runtime_loading", "runtime_performance", "typescript_contract", "cross_host_resume",
+        "installation_contract", "compatibility_checks"))
+    for python in ("3.11", "3.x"):
+        assert selected["ubuntu-latest", python] == runtime
 
 
 def test_jobs_are_bounded_and_superseded_pull_requests_cancel():
@@ -271,7 +324,9 @@ def ci_guard_workflow(tmp_path, monkeypatch):
     def check(text):
         fixture.write_text(text)
         monkeypatch.setitem(globals(), "WORKFLOW", fixture)
+        test_matrix_drives_compatibility()
         test_every_test_module_runs_once_on_each_platform()
+        test_pr_covers_every_module_and_platform_smokes()
         test_jobs_are_bounded_and_superseded_pull_requests_cancel()
         test_latest_runtimes_run_the_full_suite()
         test_compatibility_checks_out_the_release_tags()
@@ -353,15 +408,9 @@ def test_ci_guard_rejects_an_unlisted_module(ci_guard_workflow):
 
 
 @pytest.mark.parametrize(("old", "new", "message"), [
-    pytest.param("'shared-1' || matrix.shard == 'linux-1'\n", "'shared-1'\n", "Run every module on Linux 3.11",
-                 id="step in no Linux shard"),
-    pytest.param("'shared-1' || matrix.shard == 'linux-1'\n",
-                 "'shared-1' || matrix.shard == 'linux-1' || matrix.shard == 'linux-2'\n", "not twice on Linux 3.11",
-                 id="step in both Linux shards"),
-    pytest.param('"3.x"\n            shard: linux-2\n', '"3.x"\n            shard: linux-1\n',
-                 "Run every module on Linux 3.x", id="one shard twice"),
-    pytest.param('          - os: ubuntu-latest\n            python: "3.x"\n            shard: linux-2\n', "",
-                 "Lose no shard", id="lost shard"),
+    pytest.param('python tools/ci_matrix.py >> "$GITHUB_OUTPUT"', 'echo matrix=none', ".*", id="no producer"),
+    pytest.param('matrix: ${{ fromJSON(needs.checks.outputs.matrix) }}', 'matrix: {}', ".*", id="no consumer"),
+    pytest.param("  workflow_dispatch:\n", "", "full release matrix", id="no manual run"),
     pytest.param("    runs-on: ${{ matrix.os }}\n", "    runs-on: ubuntu-latest\n", "as their rows say", id="one system"),
     pytest.param("python -m pytest -q tests/test_ci_coverage.py\n", "python -m pytest -q\n", "this module and no other",
                  id="suite in checks"),
@@ -434,7 +483,7 @@ def test_linux_only_entries_must_be_real_explained_and_run_only_on_linux(ci_guar
     with pytest.raises(AssertionError, match="Run every module on Linux 3.11"):
         check(unlisted)
     step = f"      - name: {NATIVE_STEP}\n"
-    check(unlisted.replace(step, "      - name: Counter-example's own step\n        if: matrix.shard == 'linux-2'\n"
+    check(unlisted.replace(step, "      - name: Counter-example's own step\n        if: runner.os == 'Linux' && contains(matrix.suites, 'shared-1')\n"
                                  f"        run: python -m pytest -q {module}\n" + step, 1))
 
 
@@ -477,10 +526,10 @@ def test_ci_guard_requires_native_process_selection(ci_guard_workflow):
 
 
 @pytest.mark.parametrize(("old", "new"), [
-    *((f"      - name: {step}\n        if: {NATIVE_CONDITION}",
-       f"      - name: {step}\n        if: runner.os == 'macOS'") for step in (NATIVE_STEP, POSIX_STEP)),
-    ("        if: matrix.shard == 'shared-1'", "        if: matrix.shard != 'shared-1'"),
-    ("        if: matrix.shard == 'shared-1'", "        if: contains(matrix.shard, 'shared')"),
+    (f"        if: {NATIVE_CONDITION}", "        if: runner.os == 'macOS'"),
+    (f"        if: {POSIX_CONDITION}", "        if: runner.os == 'macOS'"),
+    ("if: contains(matrix.suites, 'shared-1')", "if: !contains(matrix.suites, 'shared-1')"),
+    ("if: contains(matrix.suites, 'shared-1')", "if: contains(matrix.suites, 'shared')"),
 ])
 def test_ci_guard_evaluates_step_conditions(ci_guard_workflow, old, new):
     _ci_rejects(ci_guard_workflow, old, new)
@@ -492,3 +541,30 @@ def test_ci_guard_evaluates_step_conditions(ci_guard_workflow, old, new):
 ])
 def test_ci_guard_requires_bounds_and_pull_request_only_cancellation(ci_guard_workflow, old, new):
     _ci_rejects(ci_guard_workflow, old, new)
+
+
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+@pytest.mark.parametrize("defect", ["missing job", "repeated job", "missing suite", "extra suite", "string"])
+def test_ci_guard_rejects_broken_schedules(monkeypatch, event, defect):
+    rows = matrix_rows(event)
+    # Mutate a copy so the next test sees the real schedule. Keep dispatch in sync with push.
+    broken = [{**row, "suites": row["suites"].copy()} for row in rows]
+    primary = [row for row in broken if row["os"] == "ubuntu-latest" and row["python"] == "3.12"]
+    first, second = primary[:2]
+    if defect == "missing job":
+        broken.remove(first)
+    elif defect == "repeated job":
+        second["suites"] = first["suites"]
+    elif defect == "missing suite":
+        first["suites"].pop()
+    elif defect == "extra suite":
+        second["suites"].append(first["suites"][0])
+    else:
+        first["suites"] = " ".join(first["suites"])
+    actual = matrix_rows
+    monkeypatch.setitem(globals(), "matrix_rows", lambda trigger: broken if actual(trigger) == rows else actual(trigger))
+    with pytest.raises(AssertionError):
+        if event == "push":
+            test_every_test_module_runs_once_on_each_platform()
+        else:
+            test_pr_covers_every_module_and_platform_smokes()

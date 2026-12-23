@@ -18,7 +18,7 @@ from pathlib import Path, PureWindowsPath
 
 import pytest
 
-from runtime_support import load_runtime, runtime_scope
+from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 from test_hooks import cache_copy, posix_command, runtime_copy, update
 from test_project_commands import UNKNOWN_HOME
@@ -27,11 +27,14 @@ ROOT = Path(__file__).resolve().parents[1]
 TOKEN = "abcdefghijklmnopqrstuvwxyz012345"
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def forge():
-    # Each case loads a fresh source snapshot. Release it before the next case starts.
-    with runtime_scope():
-        yield load_runtime(ROOT / "scripts/zagrosi_skills.py")
+    # Share only the verified runtime. Each case owns its filesystem, environment and patches.
+    runtime = load_runtime(ROOT / "scripts/zagrosi_skills.py")
+    # Hooks import the interpreter and file replacement defaults. Resolve both on the real host
+    # before the first case on this worker can change os.name to simulate Windows.
+    _ = runtime.hooks
+    return runtime
 
 
 @pytest.fixture
@@ -3189,7 +3192,8 @@ def guard_group(root: Path, host: str) -> dict:
 
 
 def guard_argv(forge, host: str, root: Path) -> list[str]:
-    return [forge.command_args.INTERPRETER, "-I", "-c", forge.hooks.LAUNCHER, str(forge.package.CLI_PATH), "hooks",
+    interpreter = "python" if os.name == "nt" else "python3"
+    return [interpreter, "-I", "-c", forge.hooks.LAUNCHER, str(forge.package.CLI_PATH), "hooks",
             "run", "guard", "--host", host, "--target-dir", str(root)]
 
 

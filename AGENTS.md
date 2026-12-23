@@ -108,24 +108,26 @@ npm trust github nicodeen --repo zagrosi-code/nicodeen --file publish.yml --allo
 
 ## Tests and CI shards
 
-The `compatibility` job of `.github/workflows/validate.yml` runs the suite five
-times: on Linux with Python 3.11, 3.12 and the latest stable Python and Node, and on
-macOS and Windows with 3.12. Its `Check shared shard N` and `Check portable shard N`
-steps list the modules, and each run takes every step once, split across jobs as the
-steps' conditions say. Windows gives each step its own job. A failing step skips the
-later ones in its job.
+Each pull request runs every module on Linux with Python 3.12. Windows and macOS
+also check installation, updates, host detection, paths, undo and rendering. macOS
+runs the native process tests. Linux checks the CLI and TypeScript on Python 3.11
+and the latest stable Python and Node.
 
-Add a new `tests/test_*.py` module to exactly one of those steps, keeping them balanced
-by their duration on Windows. `tests/test_ci_coverage.py` fails when a run takes a
-module twice or never, and `checks` runs that test outside the shards, so none can drop
-it. When a job nears its 30-minute limit, add a shard, counting its rows in that test,
-rather than raise the limit: GitHub's runners differ in speed by about 1.7 times.
+Pushes to `main` run the full suite on all five combinations. To do that before
+merging, choose **Actions → Validate nicodeen → Run workflow** and select the
+branch. The required `validate` check waits for every scheduled job to pass.
 
-A module that only Linux can run needs a `LINUX_ONLY` entry in that test, with a
-reason, and a step that only a Linux shard runs. One that only Windows cannot run, such
-as a sealed test written for POSIX shells, needs a `POSIX_ONLY` entry with a reason and
-goes in the `Check POSIX-only modules` step instead of a shard step. Windows also leaves
-out `tests/test_native_process.py`, which has its own step.
+List a new module in one pytest step of `.github/workflows/validate.yml`.
+`tools/ci_matrix.py` groups those steps into jobs. Balance them using the step
+times, especially on Windows. Split a slow job before it reaches 30 minutes.
+`tests/test_ci_coverage.py` checks each schedule independently of the shards.
+Update its job counts when splitting a job and its expected modules when
+changing the targeted PR checks.
+
+Explain Linux-only modules in `LINUX_ONLY` there and guard their step with
+`runner.os == 'Linux'`. Modules that cannot run on Windows need a `POSIX_ONLY`
+entry and belong in `Check POSIX-only modules`. Native processes have their own
+step on Linux and macOS.
 
 ## Writing rules
 
