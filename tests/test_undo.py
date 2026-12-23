@@ -1194,26 +1194,27 @@ def test_what_a_killed_save_leaves_does_not_stop_the_next(forge, project, prompt
     assert not any(path.exists() for path in (*left, packed)) and other.exists()
 
 
-def worktree(repo, path, *branch):
-    """A linked worktree, made an hour ago."""
+def worktree(repo, path, *branch, made=0.0):
+    """A linked worktree, made then or an hour ago."""
     git(repo, "worktree", "add", "-q", str(path), *branch)
-    os.utime(repo / ".git/worktrees" / path.name / "commondir", (time.time() - 3600,) * 2)
+    os.utime(repo / ".git/worktrees" / path.name / "commondir", (made or time.time() - 3600,) * 2)
 
 
-def test_a_worktree_with_the_name_of_one_that_is_gone_has_states_of_its_own(forge, repo, monkeypatch, capsys, tmp_path):
-    """Git uses the same folder for it. What the earlier one held is still found."""
-    tree = tmp_path / "tree"
+@pytest.mark.parametrize("later", [.5, 3600])
+def test_a_worktree_with_the_name_of_one_that_is_gone_has_states_of_its_own(forge, repo, monkeypatch, capsys, tmp_path, later):
+    """Git uses the same folder for it, perhaps within the same second. What the earlier one held is still found."""
+    tree, made = tmp_path / "tree", 1_790_000_000.25
 
     def undo(*args, code=0):
         capsys.readouterr()
         assert forge.entrypoint.main(["undo", *args, "--target-dir", str(tree)]) == code
         return json.loads(capsys.readouterr().out)
 
-    worktree(repo, tree, "-b", "one")
+    worktree(repo, tree, "-b", "one", made=made)
     write(tree, {"one.txt": "of one\n"})
     hook(forge, monkeypatch, capsys, "undo", tree, {"prompt": "one"})
     git(repo, "worktree", "remove", "--force", str(tree))
-    git(repo, "worktree", "add", "-q", str(tree), "-b", "two")
+    worktree(repo, tree, "-b", "two", made=made + later)
     failed = undo("list", code=1)
     assert failed["error_code"] == "undo-nothing-saved" and str(tree) not in failed["error"]
     hook(forge, monkeypatch, capsys, "undo", tree, {"prompt": "two"})

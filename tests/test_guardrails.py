@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import ctypes
+import ctypes.util
 import hashlib
 import io
+import itertools
 import json
 import ntpath
 import os
+import random
 import re
 import shlex
 import subprocess
@@ -4006,6 +4010,32 @@ REMOTE = "postgres://app:pw@db.shop.io:5432/main"
 def test_wipe_data_denies_wiping_a_database_elsewhere(guard, root, command, host):
     text = denied(guard, root, bash(command, root))
     assert rules_of(text) == ["wipe-data"] and f'adds "{host}" to rules.wipe-data.allow' in text and "pw@" not in text
+
+
+class LibpqOption(ctypes.Structure):
+    _fields_ = [*((name, ctypes.c_char_p) for name in ("keyword", "envvar", "compiled", "val", "label", "dispchar")), ("dispsize", ctypes.c_int)]
+
+
+def test_wipe_data_reads_an_address_as_postgresqls_own_library_does(forge):
+    """Random ones, where libpq is installed, as on CI's Linux. It only takes them apart and connects to nothing."""
+    library = ctypes.util.find_library("pq")
+    if not library:
+        pytest.skip("libpq is not installed")
+    data, parse, pick = forge.guard_data, ctypes.CDLL(library).PQconninfoParse, random.Random(7).choice
+    parse.restype, parse.argtypes = ctypes.POINTER(LibpqOption), [ctypes.c_char_p, ctypes.c_void_p]
+    hosts = ("localhost", "%6cocalhost", "127.0.0.1", "db", "[::1]", "%2Ftmp", "db.shop.io", "db.shop%2Eio", "10.20.30.40", "%2Fcloudsql%2Facme", "localhost,db.shop.io", "localhost%2Cdb.shop.io", "")
+    options = ("host=", "%68ost=", "hostaddr=", "host%61ddr=", "user=", "application_name=x%26host%3D")
+    compared = {True: 0, False: 0}
+    for _ in range(4000):
+        address = f"postgresql://{pick(('', 'app@', 'app:pw@', 'app:p?ss@', 'app:p#ss@', 'app:x=y@', 'a?b@'))}{pick(hosts)}{pick(('', ':5432'))}{pick(('', '/main', '/ma#in'))}"
+        address += "".join(f"{'&' if at else '?'}{pick(options)}{pick(hosts).strip('[]')}" for at in range(pick((0, 0, 1, 2))))
+        if found := parse(address.encode(), None):  # Nothing for one it refuses.
+            rows = itertools.takewhile(lambda row: row.keyword, map(found.__getitem__, itertools.count()))
+            given = {row.keyword: (row.val or b"").decode() for row in rows}
+            elsewhere = any(not data._local(host) for name in (b"host", b"hostaddr") for host in given[name].split(","))
+            compared[elsewhere] += 1
+            assert not elsewhere or not data._local(data._addressed("psql", address)), address
+    assert min(compared.values()) > 500
 
 
 @pytest.mark.parametrize("command", [

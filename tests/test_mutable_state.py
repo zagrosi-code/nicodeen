@@ -262,7 +262,7 @@ raise SystemExit(forge.entrypoint.main([
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                  for name in (SECTION, second)]
     for process in processes:
-        stdout, stderr = process.communicate(timeout=10)
+        stdout, stderr = process.communicate(timeout=60)  # A busy Windows runner took more than ten.
         assert process.returncode == 0, stdout + stderr
     state = json.loads((planning / "implementation/zagrosi_implement_state.json").read_text())
     assert set(state["completed_sections"]) == {SECTION, second}

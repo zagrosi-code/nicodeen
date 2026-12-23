@@ -269,7 +269,7 @@ def _placed(target: str | os.PathLike[str]) -> Store:
         return earlier
     common, git_folder = (asked / folder for folder in folders)  # The first relative to the folder, from older Git too.
     return Store(top, common.resolve() / "nicodeen/undo", True, asked, "" if _storage.same_file(common, git_folder) else
-                 f"{git_folder.name} {int((git_folder / 'commondir').stat().st_mtime)}")  # Git writes that file once.
+                 f"{git_folder.name} {(git_folder / 'commondir').stat().st_mtime_ns}")  # Git writes that file once.
 
 
 def _beside(root: Path, asked: Path) -> Store:
