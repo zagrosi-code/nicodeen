@@ -1,7 +1,7 @@
 ---
 title: "Spec-driven development with Claude Code or Codex: build a large project from a PRD"
 sidebarTitle: Build a large project
-description: Split a long brief into units, settle the architecture first, then build unit by unit. A ledger shows what is built, what a change touches and what to check again.
+description: Split a long brief into units, settle the architecture first, then build unit by unit, overnight if you like. A ledger shows what is built, what a change touches and what to check again.
 ---
 
 A long brief, such as a PRD, is too much for one session: the agent forgets the start before it reaches
@@ -90,6 +90,28 @@ Use nicodeen to follow the next action of planning/shop, then stop.
 ```
 
 To let it carry on, write `until it reads project complete` instead of `then stop`.
+
+## Let it build overnight
+
+One long session forgets; a new one for each unit doesn't, because the ledger tells it where to go on. This script for
+Claude Code starts sessions until the project is complete, a decision is yours, or a session got nowhere:
+
+```bash
+helper=$(command ls -t ~/.claude/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+ledger() { python3 "$helper" status --path planning/shop | jq -S 'del(.usage)'; }
+now=$(ledger) before=
+while [ "$now" != "$before" ] && ! jq -e '.next_action | test("^(project complete|ask the user)")' <<< "$now" > /dev/null; do
+  claude -p "/nicodeen:nicodeen Follow the next action of planning/shop until that unit is done. Where the brief leaves
+    a choice open, take what fits the architecture and note it in the plan. Commit the unit with planning/shop." \
+    --permission-mode acceptEdits --permission-prompts none --max-budget-usd 20 \
+    --allowedTools "Bash(python3 \"$helper\" *)" "Bash(npm test *)" "Bash(git add *)" "Bash(git commit *)"
+  before=$now now=$(ledger)
+done
+jq -r .next_action <<< "$now"
+```
+
+Name your own test command, settle the architecture first, and use a branch in a spare worktree or a container. Watch
+one round before you leave it alone: the limit of 20 dollars is per session.
 
 ## Change a requirement after it is built
 
