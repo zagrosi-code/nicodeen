@@ -470,7 +470,10 @@ def test_a_run_that_mends_what_it_complains_about_is_asked_again(root, stop, for
 
 def test_a_failure_the_self_test_saw_is_older_than_the_turn(root, stop, prompt, forge):
     write(root, {"src/a.txt": "bad\n"})
-    assert stop(session=forge.policy.SELF_TEST_SESSION)["decision"] == "block"
+    for number in ("test one", "test two"):  # A second self-test asks again, and answers for no other session.
+        prompt(number, session_id=forge.policy.SELF_TEST_SESSION)
+        assert stop(session=forge.policy.SELF_TEST_SESSION)["decision"] == "block"
+    assert runs(root) == 2 and stop(session="at work")["decision"] == "block"
     prompt("one")
     write(root, {"src/b.txt": "more\n"})
     assert "It also failed when it last ran, before this change, so part of this may not be yours." in stop()["reason"]

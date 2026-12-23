@@ -204,11 +204,11 @@ def _decide(project: _Project, commands: tuple[str, ...], session: str | None, *
     # next run may answer otherwise for it, as after a tool that mends the files it complains about.
     wrote = _changed(store, failed["found"], failed["tree"]) or [] if failed else []
     edited = _changed(store, failed["tree"], now) if failed else None
-    stuck = edited is not None and set(edited) <= set(wrote) and not _code(store, edited)
+    stuck = not forced and edited is not None and set(edited) <= set(wrote) and not _code(store, edited)
+    if stuck and not wrote:
+        answered(now, **failed["answer"])
+        return {"systemMessage": f"{_policy.PRODUCT}: {failed['note']}"}
     if not forced:
-        if stuck and not wrote:
-            answered(now, **failed["answer"])
-            return {"systemMessage": f"{_policy.PRODUCT}: {failed['note']}"}
         if now == known:
             answered(now)
             return None
