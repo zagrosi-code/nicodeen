@@ -3131,7 +3131,8 @@ _TAMPER_SAFE = frozenset({"cat", "bat", "batcat", "less", "more", "head", "tail"
                           "where", "which", "get-command", "gcm"})
 # Bash evaluates an array subscript, running any `$(…)` or backquote in it, where these take a name or number.
 _SUBSCRIPTED = frozenset({"[[", "[", "test", "printf", "read", "unset", "wait", "shift"})
-_TAMPER_GIT = frozenset({"status", "diff", "log", "show", "blame", "add", "commit"})
+_TAMPER_GIT = frozenset({"status", "diff", "log", "show", "blame", "add", "commit", "ls-files", "ls-tree", "check-ignore", "grep",
+                         "rev-parse"})
 _WRITES = re.compile(r"&?>>?[|&!]?|<>")  # Redirections that write a file: >, >>, >|, >!, >&, &>, &>> and <>.
 _REWRITERS = {  # Per command: short options taking a value, long ones taking a value, every other long option, and
     # the long name of each short option the guard reads.
@@ -3195,7 +3196,8 @@ def _tamper_safe(context: _Context, shell: Shell) -> bool:
         return shell.program in _TAMPER_SAFE
     moved = {"-c", "--config-env", "--git-dir", "--work-tree"} & set(call.options[::2])
     return (call.command in _TAMPER_GIT and not moved
-            and not any(text and text.startswith(("--output", "--ext-diff")) for text in call.texts()))
+            and not any(text and (text.startswith(("--output", "--ext-diff")) or call.command == "grep" and re.match(r"-\w*O|--op", text))
+                        for text in call.texts()))  # `git grep -O` opens what it finds in a program.
 
 
 def _hook_settings(text: str | None, toml: bool) -> dict[str, Any]:

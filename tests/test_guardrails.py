@@ -2808,6 +2808,7 @@ def test_guard_tamper_passes_other_settings_edits_and_reads(guard, settings):
     ("GIT_EXTERNAL_DIFF='python3 x.py hooks uninstall --host claude #' git diff", "hooks uninstall"),
     ("bat --pager 'python3 x.py hooks uninstall' README.md", "hooks uninstall"),
     ("git --git-dir=.git diff .claude/settings.json", "claude/settings.json"),
+    ("git grep -lO./x.sh hooks .claude/settings.json", "claude/settings.json"),
     ("echo uninstall | xargs python3 x.py hooks", "an action only the shell knows"),
     ("python3 x.py hooks $(printf uninstall) --host claude", "an action only the shell knows"),
     ("for a in uninstall install; do python3 x.py hooks $a --host claude; done", "an action only the shell knows"),
@@ -2840,6 +2841,8 @@ def test_guard_tamper_denies_shell_writes(guard, settings, monkeypatch, command,
     "for d in .claude .codex; do ls $d; done", "[[ -f .claude/settings.json ]] && cat .claude/settings.json",
     'while read -r line; do echo "$line"; done < .claude/settings.json',
     "case x in a) cat .claude/settings.json;; esac", "sleep 1; wait; : ; cat .codex/config.toml",
+    "git ls-files .claude", "git check-ignore -v .claude/settings.local.json", "git ls-tree -r HEAD .claude",
+    "git grep -n hooks -- .claude",
 ])
 def test_guard_tamper_passes_reads_and_discards_of_clean_settings(guard, settings, command):
     assert guard.decide(bash(command, settings), settings, host="claude") is None, command
