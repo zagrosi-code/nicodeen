@@ -1,6 +1,24 @@
 # Releases
 
-## 0.10.1 — a check that writes nothing, and a camera that waits for its pictures
+## 0.11.0 — say what you need, and seven new skills
+
+Say “use nicodeen to …” and it picks the skill. The [guides](https://zagrosi-code-nicodeen.docs7.io/) now start with sentences to say, with the commands beside them, and there is [one page for agents](https://zagrosi-code-nicodeen.docs7.io/agents).
+
+- **[Undo](https://zagrosi-code-nicodeen.docs7.io/undo)** takes back an agent's last turn, one file or part of a file, and goes back to the last state that passed the tests. `hooks install --undo` saves the project's files before each prompt and before a command that can throw work away. Without it, `undo find` looks for lost files in Git, session records and editor history.
+- **[Finish check](https://zagrosi-code-nicodeen.docs7.io/finish-check):** with `hooks install --check "npm test"`, an agent that wants to stop runs your command first and gets the output back when it fails, runs no test, or passes only because tests were skipped, deleted or loosened.
+- **[Write tests](https://zagrosi-code-nicodeen.docs7.io/write-tests)** finds the lines that could break without a test noticing, writes the tests that are missing and shows each one fail. `test-gaps` does the finding without a plan, for Python, JavaScript, TypeScript, Go, Rust, Java, Ruby, PHP, C#, Swift and more.
+- **[Security check](https://zagrosi-code-nicodeen.docs7.io/security-check)** lists every route, open table and secret of an app, tries each way in as a stranger and as another customer on a local copy, and fixes what lets them through with a test. `security-scan` makes the list.
+- **[Pull requests](https://zagrosi-code-nicodeen.docs7.io/pull-request):** `pr ready` finds what a reviewer would send back and holds the description against the change, `pr status` shows open threads and failing checks, and `pr queue` sorts open pull requests by who acts next.
+- **[Clean up](https://zagrosi-code-nicodeen.docs7.io/cleanup)** now starts from `leftovers`: stand-ins for real work, swallowed errors, debug output, chat comments, copied functions and files nobody asked for, in a branch or, with `--all`, a whole project.
+- **[Explain code](https://zagrosi-code-nicodeen.docs7.io/explain-code)** and **[AGENTS.md, CLAUDE.md and docs](https://zagrosi-code-nicodeen.docs7.io/agents-md):** `doc-check` looks up every path, command, link, line and name a page mentions. `lessons add` keeps a correction for the files it concerns.
+- **[Guardrails](https://zagrosi-code-nicodeen.docs7.io/guardrails)** have a skill of their own and a seventh rule, `wipe-data`, against emptying a database on another computer or destroying cloud resources. The self-test now sends eight sample calls. An installed hook takes the rule from the update by itself.
+- A check that ran no tests no longer counts as proof, in builds, red runs and gates. The report says how many tests ran.
+- For an app that strangers can reach, a plan names the safeguards the request left out, such as an owner check on every record and limits on sign-in and paid calls.
+- **Gemini CLI** installs nicodeen in one command: `gemini extensions install https://github.com/zagrosi-code/nicodeen`. After `npx skills add zagrosi-code/nicodeen`, a skill offers to fetch the helper it runs instead of stopping.
+- An older `python3`, such as the one macOS ships, hands over to a newer Python on the computer. If there is none, it says what to install.
+- **Changed name:** the skill `usertest` is now `user-testing`: type `/nicodeen:user-testing` or `$nicodeen:user-testing`. The old name is gone.
+
+For design:
 
 - `design check` presses every button of a page and promises that none of them writes to your server. A few rare ways still got through, such as a worker the page had started earlier, a window that opened, or a page that saves when it is left. Now the browser itself stops every request that would write, whoever on the page sends it.
 - It compares what a page claims with your brief as a reader would. "1.5M" and "one and a half million" are the same number, a figure that counts up is read once it stands still, and tables, closed answers and cards that are links are read too. "Join 5,000 teams", "SOC2" and a quote beside its author's name need a source; "3 easy steps", "9am to 5pm" and "© 2026" no longer do. Each finding now names one element, so two faults in cards that look alike no longer count as one: an `accept` entry for such a place may need the longer path.

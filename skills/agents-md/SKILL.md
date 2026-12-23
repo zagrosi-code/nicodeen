@@ -56,7 +56,8 @@ pre-approvals match. Under `run_workflow.py`, use its supplied Python.
   here. Start with those answers and the commands you ran, in under 40 lines. Never fill it with a description of the
   code: such files cost time in every session and don't help.
 - **One source for every tool:** rules go in `AGENTS.md`, and `CLAUDE.md` holds `@AGENTS.md` plus what only Claude Code
-  needs. Rules for one folder go in an `AGENTS.md` there.
+  needs. Rules for one folder go in an `AGENTS.md` there; Codex reads it only when
+  started in that folder.
 - Put what matters most first, one rule to a line, in words that can be checked: "Run `npm test` before you finish",
   not "test properly". Stay under 200 lines.
 - Run `doc-check` again on what you wrote.

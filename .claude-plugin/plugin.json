@@ -1,8 +1,8 @@
 {
   "name": "nicodeen",
   "displayName": "nicodeen: Spec-Driven Development, TDD and Code Review",
-  "version": "0.10.1",
-  "description": "Claude Code and Codex plugin for test-driven development (TDD) and spec-driven development: plan, build test-first, code review, debugging, refactoring, user testing, security check, undo agent changes, block dangerous commands.",
+  "version": "0.11.0",
+  "description": "Claude Code and Codex plugin for test-driven development (TDD) and spec-driven development: plan, build test-first, code review, debugging, refactoring, unit tests, user testing, security check, undo agent changes, block dangerous commands.",
   "author": {
     "name": "Zagrosi",
     "url": "https://github.com/zagrosi-code"
@@ -16,9 +16,9 @@
     "codex",
     "codex-plugin",
     "agent-skills",
-    "skills",
     "tdd",
     "test-driven-development",
+    "unit-testing",
     "spec-driven-development",
     "code-review",
     "debugging",

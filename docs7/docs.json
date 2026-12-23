@@ -38,6 +38,10 @@
       "title": "Copy Claude Code commands",
       "copy": "claude plugin marketplace add zagrosi-code/nicodeen\nclaude plugin install nicodeen@zagrosi"
     },
+    {
+      "title": "Copy Gemini CLI command",
+      "copy": "gemini extensions install https://github.com/zagrosi-code/nicodeen"
+    },
     { "title": "Copy prompts to say", "href": "/prompts" },
     { "title": "Turn on daily updates", "href": "/update" }
   ],
