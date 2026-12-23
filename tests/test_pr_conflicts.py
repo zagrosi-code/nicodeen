@@ -248,7 +248,8 @@ LEADS = [
     ("method", {"shop.py": METHODS.format("open")}, {"shop.py": METHODS.format("start")}, {"use.py": "def go(shop):\n    shop.open(1)\n    return shop.open_order_@(1)\n"},
      "gone open_order_method use.py:3"),
     ("local", {"a.rb": "def names_@\n  1\nend\n"}, {"a.rb": "x = 1\n"}, {"b.rb": "names_@ = [1]\nputs names_@.first\nrows.each do |names_@|\n  puts(names_@)\nend\n"}, ""),
-    ("builtin", {"a.py": "def filter(x):\n    return x\n"}, {"a.py": "x = 1\n"}, {"b.py": "import os\n\nprint(filter(None, os.environ))\n"}, ""),
+    ("builtin", {"a.py": "def filter(x):\n    return x\n"}, {"a.py": "x = 1\n"}, {"b.py": "import os\n\nprint(filter(None, os.environ))\n", "c.py": "print(filter(None, [1]))\n"}, ""),
+    ("reopened", {"a.rb": "class Object\n  def blank_@\n  end\nend\n"}, {"a.rb": "x = 1\n"}, {"b.rb": "puts Object.new\n"}, ""),
     # What one side took out of a file that the other side uses there: an import, a variable, a parameter.
     ("import", {"a.py": "import json\nimport os\n" + KEPT}, {"a.py": "import os\n" + KEPT}, {"a.py": f"import json\nimport os\n{KEPT}\n\ndef dump_@(rows):\n    return json.dumps(rows)\n"},
      "gone json a.py:14"),
@@ -305,12 +306,14 @@ def test_before_the_merge_it_shows_both_sides_whole(clashing, tool):
         ("work", lines(OURS), ["ours"]), ("main", lines(THEIRS), ["theirs"])]
     # Nothing is written, not even an object that no one needs.
     assert before == [git(clashing, *command) for command in (("show-ref",), ("status", "--porcelain"), ("ls-files", "--stage"), ("count-objects", "-v"))]
-    # While the markers stand it shows the same, by the lines of the file on disk.
+    # While the markers stand it shows the same, by the lines of the file on disk, which Git writes with CRLF on Windows.
+    git(clashing, "config", "core.autocrlf", "true")
     merge(clashing, {})
+    assert b"=======\r\n" in (clashing / "shop.py").read_bytes()
     report = tool.check(clashing)
     [there] = report["clashes"]
     assert report["state"] == "open" and there["line"] == 9 and there["sides"] == clash["sides"] and not report["findings"]
-    assert "still hold conflict markers" in report["next_action"]
+    assert "still clashes or holds conflict markers" in report["next_action"]
     for mark in ("=======", "||||||| 1234567", ">>>>>>> main"):  # One that was forgotten.
         write(clashing, own({"shop.py": BODY + OURS + mark + "\n" + THEIRS}))
         report = tool.check(clashing)
@@ -329,12 +332,16 @@ def test_clashes_that_are_not_about_lines(parted, tool):
 
     assert clashes(tool.check(root, "main")) == said
     merge(root, {})
-    assert clashes(tool.check(root)) == said
+    report = tool.check(root)
+    assert clashes(report) == said and report["state"] == "open"
     git(root, "rm", "-qf", "shop.py")
     report = tool.check(root)
+    assert list(clashes(report)) == report["unmerged"] == ["logo.png"] and report["state"] == "open"
+    git(root, "add", "logo.png")
+    report = tool.check(root)
+    assert not clashes(report) and report["state"] == "settled"
     assert told(report) == {"shop.py": [("lost", None, ("main", "gone", lines(THEIRS)[2:]))],
                             "logo.png": [("file", None, "both sides changed it, and the version from main is out")]}
-    assert list(clashes(report)) == report["unmerged"] == ["logo.png"]
 
 
 def test_changes_that_no_line_shows(parted, tool):
@@ -440,6 +447,22 @@ def test_a_file_that_goes_by_another_name(parted, tool):
     assert not report["findings"] and not report["leads"] and not report["strays"]
     write(root, own({"a/shop.py": longer}))
     assert told(tool.check(root)) == {"a/shop.py": [("lost", 5, ("main", "gone", ["    result_a = sum(rows, 1)"]), ("main", "back", ["    result_a = sum(rows)"]))]}
+
+
+def test_what_comes_in_by_its_name(clashing, tool):
+    """Another branch on the same commit, before it in the alphabet, is no name for what was merged."""
+    git(clashing, "branch", "another", "main")
+    full = git(clashing, "rev-parse", "main").strip()
+    for how, name in ((("main",), "main"), (("another",), "another"), ((full,), full[:12]), (("-m", "take it in", "another"), "main"), (("--squash", "another"), "main")):
+        merge(clashing, {}, how=("merge", *how))
+        assert [side["name"] for side in tool.check(clashing)["sides"]] == ["work", name]
+        git(clashing, "reset", "-q", "--hard")
+    merge(clashing, {"shop.py": BODY + OURS + THEIRS}, how=("merge", "-m", "take it in", "another"))
+    git(clashing, "commit", "-qam", "take it in")
+    assert [side["name"] for side in tool.check(clashing)["sides"]] == ["work", "main"]
+    git(clashing, "reset", "-q", "--soft", "HEAD~1")
+    git(clashing, "commit", "-qm", "all of it")
+    assert [side["name"] for side in tool.check(clashing, "another", "HEAD")["sides"]] == ["work", "another"]
 
 
 def test_a_squashed_merge(clashing, tool):

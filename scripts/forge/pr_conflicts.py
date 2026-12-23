@@ -32,8 +32,8 @@ from .merge_leads import WIDTH
 
 SHOWN = 20
 LINES = 12  # Lines shown of one block, and fewer when there are many.
-Place = tuple[str, int | None, list[list[str]], str]  # A file, a line in it, both versions with what stood there before between them, and a remark.
-MARKER = re.compile(r"(?:<{7,8}|>{7,8}|\|{7,8})(?: |\r?$)|={7,8}\r?$")  # One longer in a file that both sides renamed.
+Place = tuple[list[str], int | None, list[list[str]], str]  # A file by all its names, a line in it, both versions with the one before between them, and a remark.
+MARKER = re.compile(r"(?:<{7,8}|>{7,8}|\|{7,8})(?: |$)|={7,8}$")  # One longer in a file that both sides renamed.
 KEY_BODY = re.compile(r"^(?:\s*[A-Za-z0-9+/]{60,}={0,2}(?:\n|\Z))+(?:\s*[A-Za-z0-9+/]+={0,2}$)?", re.MULTILINE)  # Two keys share their first line.
 PAIRS = ("()", "[]", "{}")
 BRACKETS = _integrity.CODE_SUFFIXES | _leftovers.STYLES | {".json", ".jsonc", ".json5", ".tf", ".hcl", ".proto", ".graphql", ".prisma", ".sol", ".zig"}
@@ -79,7 +79,7 @@ class Trial:
     """What Git makes of both sides by itself: a tree, the files that clash in it, and a sentence for each clash that isn't about lines."""
     tree: str | None = None
     clashing: tuple[str, ...] = ()
-    said: tuple[tuple[str, str], ...] = ()  # A file and its sentence.
+    said: tuple[tuple[list[str], str], ...] = ()  # A file by all its names, and its sentence.
 
 
 def _try(git: Git, case: Case) -> Trial:
@@ -95,15 +95,15 @@ def _try(git: Git, case: Case) -> Trial:
     tree, *rest = ran.stdout.decode("utf-8", "replace").split("\0")
     stages = [entry.partition("\t") for entry in rest[:rest.index("")]]
     lineless = "Both sides changed it, and it has no lines to merge, so only one version can stay."
-    said = {path: lineless for mode, _, path in stages if mode.startswith(("120000", "160000"))}  # Links and nested repositories.
+    said = {path: ([path], lineless) for mode, _, path in stages if mode.startswith(("120000", "160000"))}  # Links and nested repositories.
     records = iter(rest[rest.index("") + 1:])
     while count := next(records, ""):
         paths, kind, text = [next(records) for _ in range(int(count))], next(records), " ".join(next(records).split())
         if kind == "CONFLICT (binary)":
-            said[paths[0]] = lineless
+            said[paths[0]] = paths, lineless
         elif kind.startswith("CONFLICT") and kind != "CONFLICT (contents)":
-            said[paths[0]] = functools.reduce(lambda text, side: text.replace(side[1], side[0]), case.sides, text)
-    return Trial(tree, tuple(dict.fromkeys(path for _, _, path in stages)), tuple(said.items()))
+            said[paths[0]] = paths, functools.reduce(lambda text, side: text.replace(side[1], side[0]), case.sides, text)
+    return Trial(tree, tuple(dict.fromkeys(path for _, _, path in stages)), tuple(said.values()))
 
 
 def _blocks(lines: list[str]) -> Iterator[tuple[int, int, list[str], list[str], list[str]]]:
@@ -135,7 +135,7 @@ def _planned(git: Git, case: Case, trial: Trial, path: str) -> Iterator[Place]:
         found = _at(ours, parts[0] or before, seen)
         if found is not None:
             seen = found + len(parts[0] or before)
-        yield path, None if found is None else (found if parts[0] else seen) + 1, parts, ""
+        yield [path], None if found is None else (found if parts[0] else seen) + 1, parts, ""
 
 
 def _standing(git: Git, trial: Trial, path: str, lines: list[str]) -> Iterator[Place]:
@@ -144,13 +144,13 @@ def _standing(git: Git, trial: Trial, path: str, lines: list[str]) -> Iterator[P
     for start, _, *parts in _blocks(lines):
         around = next((block for block in tried if _at(block[0], parts[0]) is not None and _at(block[2], parts[2]) is not None), parts)
         if around is not last:
-            yield path, start, around, ""
+            yield [path], start, around, ""
         last = around
 
 
 def _lineless(trial: Trial, paths: list[str]) -> Iterator[Place]:
     """The clashes that aren't about lines, such as a file that one side deleted and the other changed."""
-    return ((path, None, [[], [], []], said) for path, said in trial.said if path in paths)
+    return ((names, None, [[], [], []], said) for names, said in trial.said if names[0] in paths)
 
 
 def _commits(git: Git, case: Case, side: int, paths: list[str], lines: list[str]) -> list[str]:
@@ -163,10 +163,10 @@ def _commits(git: Git, case: Case, side: int, paths: list[str], lines: list[str]
 
 
 def _clash(git: Git, case: Case, changes: list[_loss.Changes], most: int, place: Place) -> dict[str, Any]:
-    path, line, (ours, before, theirs), said = place
-    start = next((name for side in changes for name, change in side.items() if change.path == path), path)
-    return {"path": path, "line": line, "text": said, "before": _shown(before, most), "sides": [
-        {"name": name, "lines": _shown(block, most), "commits": _commits(git, case, index, sorted({path, start}), block)}
+    names, line, (ours, before, theirs), said = place
+    known = sorted({*names, *(name for side in changes for name, change in side.items() if change.path in names)})
+    return {"path": names[0], "line": line, "text": said, "before": _shown(before, most), "sides": [
+        {"name": name, "lines": _shown(block, most), "commits": _commits(git, case, index, known, block)}
         for index, ((name, _), block) in enumerate(zip(case.sides, (ours, theirs)))]}
 
 
@@ -174,7 +174,7 @@ def _clash(git: Git, case: Case, changes: list[_loss.Changes], most: int, place:
 
 def _shown(lines: list[str], most: int = LINES) -> list[str]:
     """The first lines of a block, without secrets; a key goes over many lines, so the lines are read as one text."""
-    text = _verification.redact("\n".join(line.rstrip("\r")[:4 * WIDTH] for line in lines[:4 * LINES]))
+    text = _verification.redact("\n".join(line[:4 * WIDTH] for line in lines[:4 * LINES]))
     read, more = KEY_BODY.sub(_verification.REDACTED + "\n", text).removesuffix("\n").split("\n") if lines else [], len(lines) - most
     return [*(line if len(line) <= WIDTH else line[:WIDTH] + " …" for line in read[:most]), *([f"… {_output.plural(more, 'more line')}"] if more > 0 else [])]
 
@@ -300,7 +300,7 @@ def _behind(git: Git, case: Case, trial: Trial, changes: list[_loss.Changes], me
     texts = git.read(case.result if later is None else None, marked)
     inside = {(path, number) for path, lines in texts.items() for start, end, *_ in _blocks(lines) for number in range(start, end + 1)}
     report = _judged(git, case, trial, changes, merged, later) | {
-        "state": "open" if marked else "settled", "unmerged": [name for name in unmerged if name not in marked],
+        "state": "open" if marked or any(_lineless(trial, unmerged)) else "settled", "unmerged": [name for name in unmerged if name not in marked],
         "markers": [f"{path}:{number}" for path, numbers in marked.items() for number in numbers if (path, number) not in inside]}
     if not case.result and any(finding["kind"] == "lost" for finding in report["findings"]):
         report["unknown"] = git.names("ls-files", "--others", "--exclude-standard", "--directory", "--no-empty-directory", "-z")
@@ -339,7 +339,7 @@ def _next(case: Case, report: dict[str, Any]) -> str:
         return (f"Run `git merge --no-commit {shlex.quote(theirs)}` and settle each place so that it does what both sides wanted. "
                 "Where they contradict each other, ask the user. Then run this again before you commit.")
     if report["state"] == "open":
-        return "Settle the places that still hold conflict markers, then run this again."
+        return "Settle what still clashes or holds conflict markers and `git add` it, then run this again."
     if report["leads"] or report["strays"] or any(finding["kind"] != "joined" for finding in report["findings"]):
         return f"Go through the list: put back what should be there, and tell the user what stays out on purpose and why. Then run {tests}."
     return f"Nothing is lost. Run {tests}: two changes can still contradict each other."

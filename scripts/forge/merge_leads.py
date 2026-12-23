@@ -42,6 +42,8 @@ NESTED = re.compile(r"\([^()\[\]{}]*\)|\[[^()\[\]{}]*\]|\{[^()\[\]{}]*\}|<[^<>()
 NUMBERED = re.compile(r"[Vv](\d+)__|(?!(?:19|20)\d\d\D)(\d{2,})[_-]")  # Never the year of a dated file.
 FOLLOWS = re.compile(r"down_revision\b[^=]*=\s*['\"](\w+)['\"]")  # Alembic's files name the one before them.
 IMPORTING = (".js", ".py")  # Families of languages where a name from another file needs an import.
+RUBYS = frozenset(("Array Class Comparable Dir Enumerable Exception File Float Hash IO Integer Kernel Module NilClass Numeric Object Proc Process Range Regexp "
+                   "Set StandardError String Struct Symbol Thread Time").split())  # A file that opens one of Ruby's own classes doesn't define it.
 TYPED = frozenset({".java", ".cs", ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".m", ".mm", ".dart", ".groovy", ".php"})  # `int rows`, not `rows: int`.
 At = tuple[str, int, str]  # A file, a line in it and its text.
 
@@ -242,7 +244,7 @@ def _means(code: Code, number: int, name: str, path: str, method: bool, files: d
     module = file.parent.name if file.suffix == ".go" or file.stem in ("index", "__init__", "mod") else file.name.split(".")[0]
     if plain(module) in map(plain, before) and (lines or code.family not in IMPORTING):
         return True
-    if lines or code.imports and not method and code.family in IMPORTING:
+    if lines or not method and code.family in IMPORTING and (code.imports or code.family == ".py"):  # A script in a page may use another one's names.
         return False  # It comes from a library, or it is a name of the file's own.
     if before and not method or name in code.bound and not code.inside(number, name, CALLED):
         return False
@@ -327,7 +329,8 @@ class Look:
         for start, was in old.items():
             still = new.get(mine[start].path) or Code(mine[start].path, [])
             suspects += [(name, was, still if self.result is None else self.together(still.path)) for name in sorted(was.defines.keys() & self.uses.keys())
-                         if len(name) > 2 and (name not in still.defines or was.takes(name)[1] != still.takes(name)[1])]
+                         if len(name) > 2 and not (was.suffix == ".rb" and name in RUBYS)
+                         and (name not in still.defines or was.takes(name)[1] != still.takes(name)[1])]
         elsewhere = self.defining({name for name, *_ in suspects})
         for name, was, still in suspects:
             at, before = was.takes(name)

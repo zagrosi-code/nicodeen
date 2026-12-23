@@ -30,7 +30,7 @@ class Git:
         objects = (root / (_provenance.git(root, "rev-parse", "--git-path", "objects") or "").strip()).resolve()
         # What Git says is read, so it stays English; and a merge may need objects that a partial clone fetches when asked.
         self.env = {key: value for key, value in os.environ.items() if key not in _REPOSITORY_ENV and key != "GIT_DIFF_OPTS"} | {
-            "GIT_OBJECT_DIRECTORY": own, "GIT_ALTERNATE_OBJECT_DIRECTORIES": json.dumps(objects.as_posix(), ensure_ascii=False),
+            "GIT_OBJECT_DIRECTORY": Path(own).as_posix(), "GIT_ALTERNATE_OBJECT_DIRECTORIES": json.dumps(objects.as_posix(), ensure_ascii=False),
             "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
 
     def run(self, *args: str, fetch: bool = False, stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
@@ -49,14 +49,14 @@ class Git:
         return [name for name in self.text(*args).split("\0") if name]
 
     def read(self, commit: str | None, paths: Iterable[str]) -> dict[str, list[str]]:
-        """The lines of many files at once, in a commit or on disk; a file that isn't there is left out."""
+        """The lines of many files at once, in a commit or on disk, where Git may have written them with CRLF; a file that isn't there is left out."""
         if commit is None:
-            return {path: lines for path in paths if (lines := _provenance.file_lines(self.root / path)) is not None}
+            return {path: [line.removesuffix("\r") for line in lines] for path in paths if (lines := _provenance.file_lines(self.root / path)) is not None}
         asked, found = [path for path in dict.fromkeys(paths) if "\n" not in path], {}
         told = io.BytesIO(self.run("cat-file", "--batch", stdin="".join(f"{commit}:{path}\n" for path in asked).encode()).stdout if asked else b"")
         for path in asked:
             if (size := told.readline().rpartition(b" ")[2].strip()).isdigit():
-                found[path] = told.read(int(size) + 1)[:-1].decode("utf-8", "replace").removesuffix("\n").split("\n")
+                found[path] = [line.removesuffix("\r") for line in told.read(int(size) + 1)[:-1].decode("utf-8", "replace").removesuffix("\n").split("\n")]
         return found
 
     def lines(self, path: str, commit: str | None) -> list[str]:
@@ -79,10 +79,17 @@ def _commit(git: Git, name: str) -> str:
     return commit
 
 
-def _name(git: Git, commit: str) -> str:
-    """The branch that ends in a commit, or the commit's short name."""
-    refs = git.ask("for-each-ref", f"--points-at={commit}", "--format=%(refname:lstrip=2)", "refs/heads", "refs/remotes").split()
-    return next((ref for ref in refs if not ref.endswith("/HEAD")), commit[:12])
+def _short(name: str) -> str:
+    """A name as people read it: 12 characters of a commit's 40 or 64."""
+    return name[:12] if re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", name) else name
+
+
+def _name(git: Git, commit: str, said: re.Match[str] | None) -> str:
+    """What comes in: as the merge's message calls it, else a branch that ends in the commit, the default one first, or the commit."""
+    if said:
+        return _short(said["name"] or said["pull"])
+    refs = [ref for ref in git.ask("for-each-ref", f"--points-at={commit}", "--format=%(refname)", "refs/heads", "refs/remotes").split() if not ref.endswith("/HEAD")]
+    return next((ref.split("/", 2)[2] for ref in (*_provenance.DEFAULT_REFS, *refs) if ref in refs), commit[:12])
 
 
 def _joint(git: Git, one: str, other: str) -> str:
@@ -105,14 +112,17 @@ def _carried(git: Git, head: str, here: str) -> Case | None:
     return None
 
 
-def _coming_in(git: Git) -> str | None:
-    """The commit that a merge under way takes in, also with `--squash`."""
+def _coming_in(git: Git) -> tuple[str, str] | None:
+    """The name and the commit of what a merge under way takes in, also with `--squash`."""
+    def note(name: str) -> str:
+        path = git.root / git.ask("rev-parse", "--git-path", name)
+        return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+
     if other := _provenance.commit_id(git.root, "MERGE_HEAD"):
-        return other
-    notes = git.root / git.ask("rev-parse", "--git-path", "SQUASH_MSG")  # It may stay when the squash is thrown away.
-    if notes.is_file() and git.run("diff", "--cached", "--quiet").returncode:
-        if took := re.search(r"^commit ([0-9a-f]{40,64})$", notes.read_text(encoding="utf-8", errors="replace"), re.MULTILINE):
-            return _provenance.commit_id(git.root, took[1])
+        return _name(git, other, MERGED.match(note("MERGE_MSG"))), other
+    took = re.search(r"^commit ([0-9a-f]{40,64})$", note("SQUASH_MSG"), re.MULTILINE)  # It may stay when the squash is thrown away.
+    if took and git.run("diff", "--cached", "--quiet").returncode and (other := _provenance.commit_id(git.root, took[1])):
+        return _name(git, other, None), other
     return None
 
 
@@ -130,14 +140,15 @@ def find(git: Git, base: str | None = None, commit: str | None = None, before: s
 
     def merged(merge: str) -> Case:
         _, *parents = git.ask("rev-list", "--parents", "-n", "1", merge).split()
-        if len(parents) == 1 and base:
+        squashed = _short(base) if base and len(parents) == 1 else ""
+        if squashed:
             parents.append(_commit(git, base))
         if len(parents) != 2:
             squash = " If it is a squashed one, name the branch it took in with --base." if len(parents) == 1 and not cut else ""
             raise ValueError(f"{merge[:12]} is no merge of two branches.{shallow}{squash}")
         said = MERGED.match(git.ask(*SUBJECT, merge))
-        into, name = (said["into"], said["name"] or said["pull"]) if said else (None, None)
-        return between((here if merge == head else into or "the branch it went into", parents[0]), (name or _name(git, parents[1]), parents[1]), result=merge)
+        into = here if merge == head else said and said["into"] or "the branch it went into"
+        return between((into, parents[0]), (squashed or _name(git, parents[1], said), parents[1]), result=merge)
 
     if commit:
         return merged(_commit(git, commit))
@@ -145,13 +156,13 @@ def find(git: Git, base: str | None = None, commit: str | None = None, before: s
         if carried := _carried(git, head, here):
             return carried
         if other := _coming_in(git):
-            return between((here, head), (_name(git, other), other))
+            return between((here, head), other)
         if git.ask("ls-files", "--unmerged"):
             raise ValueError("Files clash here, but no merge, rebase, cherry-pick or revert is under way, so the two sides are unknown. "
                              "`git stash pop` and `git checkout --merge` leave that behind: settle the files by hand.")
     default = base or _mutation._first_ref(git.root, _provenance.DEFAULT_REFS)
     tip = _commit(git, default) if default else head
-    into = re.sub(r"^([0-9a-f]{12})[0-9a-f]{28,52}$", r"\1", base or git.ask("rev-parse", "--abbrev-ref", default or head) or here)
+    into = _short(base or git.ask("rev-parse", "--abbrev-ref", default or head) or here)
     if before:
         return between((f"{here} before", _commit(git, before)), (into, git.ask("merge-base", head, tip)), result=head)
     if not _provenance.is_ancestor(git.root, tip, head):
