@@ -208,6 +208,17 @@ def test_a_check_runs_once_git_dropped_the_noted_files(root, stop, prompt, forge
     assert stop()["decision"] == "block"
 
 
+def test_undos_housekeeping_leaves_what_the_next_answer_needs(root, stop, prompt, forge):
+    write(root, {**summary(5), ".gitignore": ".env\n", ".env": "A=1\n"})  # A saved state holds the ignored file too.
+    assert stop() is None
+    write(root, {"src/b.txt": "the user's own\n"})
+    prompt("one")
+    forge.undo.find_store(root).git("prune")
+    write(root, {**summary(3), "tests/test_a.py": SKIPPED})
+    told = stop()["reason"]
+    assert "(test-skip)" in told and "ran 3 tests; when it last passed it ran 5" in told
+
+
 @GIT
 def test_a_check_for_one_package_runs_there(root, fire, forge):
     pay = root / "packages/pay"

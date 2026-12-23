@@ -9,12 +9,14 @@ fails.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import signal
 import sys
-from dataclasses import dataclass, replace
+from contextlib import suppress
+from dataclasses import dataclass, fields
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -34,7 +36,7 @@ DOCS = {".md", ".mdx", ".rst", ".adoc"}  # Not .txt, which also names requiremen
 IDLE = {*DOCS, ".log"}  # Files no check reads.
 OURS = re.compile(rf"(?:^|/)(?:{'|'.join(map(re.escape, _policy.STATE_DIRS))})/")  # Handover notes, lessons, logs and settings.
 WAITING = ("subagent", "teammate", "workflow")  # Work the session waits for; a dev server is a `shell` task.
-TURNS, TURN_AGE = 50, timedelta(days=1)  # Git may drop the noted files of a turn after a day.
+TURNS, TURN_AGE = 50, timedelta(days=1)  # The turns noted, and for how long one that was cut short is waited for.
 REPORTS = re.compile(r"(?:^|/)(?:coverage|htmlcov|lcov-report|\.nyc_output|playwright-report|test-results)/")
 # Runs that pick their tests by what changed or failed, so that two of them can't be compared by their number of tests.
 PICKS = re.compile(r"--(?:only-?changed|changed\w*|find-?related-?tests|only-?failures|last-failed|failed|lf|sw|stepwise|stale|since"
@@ -66,7 +68,9 @@ class _Project:
 
     @property
     def key(self) -> str:
-        return replace(self.store, root=self.folder).key
+        """Of this folder in this checkout; others may have a check of their own."""
+        place = os.path.relpath(self.folder, self.store.root)
+        return hashlib.sha256(os.fsencode(f"{self.store.key}/{place}")).hexdigest()[:16]
 
     @property
     def record(self) -> Path:
@@ -140,6 +144,14 @@ def _note(project: _Project, session: str | None, turn: dict[str, Any]) -> None:
         saved["turns"] = [*others, {**turn, "session": session, "project": project.key}][-TURNS:]
 
     _storage.update_json_locked(project.store.folder / "turns.json", lambda: {"version": 1, "turns": []}, change)
+    _keep(project, "since", turn["since"]["tree"])
+
+
+def _keep(project: _Project, name: str, tree: str | None) -> None:
+    """Name noted files in undo's store, whose housekeeping drops what has no name. What it dropped before stays gone."""
+    if tree:
+        with suppress(_undo.UndoError):
+            project.store.git("update-ref", f"refs/present/index-{project.store.key}-check-{project.key}-{name}", tree)
 
 
 def _point(store: _undo.Store, tree: str | None) -> dict[str, Any]:
@@ -181,6 +193,7 @@ def _decide(project: _Project, commands: tuple[str, ...], session: str | None, *
         """These files have their answer, and later ones are compared with them."""
         if answer:
             _storage.write_json(project.record, {**record, "tree": tree, **answer})
+            _keep(project, "answered", tree)
         _note(project, session, {"number": turn["number"], "open": False, "waiting": False, "tree": tree, "since": _point(store, tree)})
 
     if not forced:
@@ -190,7 +203,7 @@ def _decide(project: _Project, commands: tuple[str, ...], session: str | None, *
         if now == known:
             answered(now)
             return None
-        if now == began or (_idle(store, began, now) if began else _committed(project, session)):
+        if now == began or (_idle(store, began, now) if began else _committed(project, session, now)):
             if began in (None, turn["since"]["tree"]):  # Else work cut short before this turn still waits for a check.
                 answered(now)
             return None
@@ -271,7 +284,7 @@ class _Files(_undo.Store):
 
 def _present(store: _undo.Store) -> str:
     """The project's own files as a tree, by what Git doesn't ignore."""
-    files = _Files(**vars(store))
+    files = _Files(**{field.name: getattr(store, field.name) for field in fields(store)})
     with _storage.file_lock(store.folder / f"check-{store.key}", _undo.LOCK_SECONDS):
         try:
             return _read(files)
@@ -303,19 +316,23 @@ def _idle(store: _undo.Store, before: str, now: str) -> bool:
     return names is not None and all(PurePosixPath(name).suffix.lower() in IDLE for name in names)
 
 
-def _committed(project: _Project, session: str | None) -> bool:
+def _committed(project: _Project, session: str | None, now: str) -> bool:
     """Whether the files are the last commit's, as in a new worktree, and the session didn't make that commit in this turn."""
-    if not project.store.in_git:
+    store = project.store
+    made = store.in_git and _undo._asked(store.root, "rev-list", "-1", "--timestamp", "HEAD")
+    if not made:
         return False
-    root = project.store.root
-    try:
-        listed = _undo._names(_undo._git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--", "."))
-        made = int(_undo._git(root, "rev-list", "-1", "--timestamp", "HEAD").split()[0])
-    except _undo.UndoError:  # No commit yet.
-        return False
-    changed = [name for entry in listed if not (OURS.search(name := entry[3:]) or _undo.PROTECTED.match(name))]
+    held = set(_undo._names(store.git("ls-tree", "-r", "-z", "--name-only", now)))
+    changed = [name for name in _apart(store, "HEAD") if name in held or not os.path.lexists(store.root / name)]
     return all(PurePosixPath(name).suffix.lower() in IDLE for name in changed) and all(
-        made < _time(turn["since"]["at"]).timestamp() for turn in _turns(project) if turn["session"] == session)
+        int(made.split()[0]) < _time(turn["since"]["at"]).timestamp() for turn in _turns(project) if turn["session"] == session)
+
+
+def _apart(store: _undo.Store, commit: str | None) -> set[str]:
+    """The files that differ from a commit's; without one, all."""
+    listings = [("ls-files", "--others", "--exclude-standard", "-z")]
+    listings.append(("diff", "--no-ext-diff", "--name-only", "--no-renames", "--relative", "-z", commit, "--") if commit else ("ls-files", "-z"))
+    return {name for listing in listings for name in _undo._names(_undo._git(store.root, *listing))}
 
 
 def _made(store: _undo.Store, name: str) -> bool:
@@ -344,7 +361,8 @@ def _weaker(store: _undo.Store, commands: tuple[str, ...], since: dict[str, Any]
         return None
     flags = [flag for flag in _integrity.weakened(diff, set(re.findall(r"[\w:.-]+", " ".join(commands)))) if not _made(store, flag["path"])]
     if moved and flags:
-        own = _own(store, since["at"])
+        # The files this turn changed itself differ from the newest commit older than it.
+        own = _apart(store, _undo._asked(store.root, "rev-list", "-1", "--first-parent", f"--before={since['at']}", "HEAD"))
         flags = [flag for flag in flags if flag["path"] in own]
     lines = [f"- {flag['path']}{':' + str(flag['line']) if flag['line'] else ''} ({flag['kind']}) {flag['text']}".rstrip() for flag in flags]
     lines = lines[:8] + ([f"- and {len(lines) - 8} more"] if len(lines) > 8 else [])
@@ -383,14 +401,6 @@ def _moved(store: _undo.Store, since: dict[str, Any]) -> str | None:
     if walked is not None and all(side.startswith(">") and int(stamp) >= began for stamp, side in map(str.split, walked.splitlines())):
         return None
     return f"{before[:7]} to {now[:7]}"
-
-
-def _own(store: _undo.Store, at: str) -> set[str]:
-    """The files this turn changed itself: those that differ from the newest commit older than it."""
-    older = _undo._asked(store.root, "rev-list", "-1", "--first-parent", f"--before={at}", "HEAD")
-    listings = [("ls-files", "--others", "--exclude-standard", "-z")]
-    listings.append(("diff", "--no-ext-diff", "--name-only", "--no-renames", "--relative", "-z", older, "--") if older else ("ls-files", "-z"))
-    return {name for listing in listings for name in _undo._names(_undo._git(store.root, *listing))}
 
 
 # The commands.
