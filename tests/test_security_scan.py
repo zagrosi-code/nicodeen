@@ -357,7 +357,8 @@ HEX = hashlib.sha256(b"nicodeen").hexdigest()
 @pytest.mark.parametrize("name,text,kind", [
     ("src/pay.ts", f'const key = "{STRIPE}";\n', "a key that starts with sk_l"), ("src/pay.ts", f'const key = "{STRIPE.replace("live", "test")}";\n', "a test key"),
     ("tests/pay.test.ts", f'const key = "{STRIPE}";\n', "in a test"), ("lib/db.ts", f'createClient(url, "{SERVICE}");\n', "skips every row rule"),
-    ("config.py", f'URL = "postgres://admin:{WORD}@db.shop.io/main"\n', "a password inside an address"), ("key.pem", f"{PRIVATE}\n{KEY_BODY}\n", "a private key"),
+    ("config.py", f'URL = "postgres://admin:{WORD}@db.shop.io/main"\n', "a password inside an address"), ("config.py", f'URL = "postgres://admin:{WORD}@%2Fcloudsql%2Facme/main"\n', "a password inside an address"),
+    ("key.pem", f"{PRIVATE}\n{KEY_BODY}\n", "a private key"),
     ("maps.ts", f'const key = "AIza{KEY_BODY[20:55]}";\n', "a Google key")])
 def test_secrets_are_named_and_never_shown(scan, name, text, kind):
     report = scan({name: text})
@@ -489,7 +490,8 @@ def test_what_starting_the_project_would_touch_is_named_without_its_value(scan):
     ("PGHOST=db.shop.io", "a database"), ("DB_HOST='db.shop.io'", "a database"), ("DB_HOST=db-production", "a database"), (f"REDIS_URL=rediss://:{WORD}@cache.shop.io:6379", "a database"), (f"DATABASE_URL=postgres://a:{ODD[:5]}/29ds@db.shop.io/main", "a database"),
     ("DATABASE_URL=postgresql:///main?host=db.shop.io", "a database"), ("DATABASE_URL=postgresql://localhost/main?sslmode=require&host=db.shop.io", "a database"),
     ("DATABASE_URL=postgresql:///main?hostaddr=10.20.30.40", "a database"), ("DATABASE_URL=postgresql://localhost/main?hostaddr=10.20.30.40", "a database"), ("DB_HOST=[::1]:5432", None), ("DB_HOST=$OTHER", None),
-    ("DATABASE_URL=postgresql:///main?host=/var/run/postgresql", None), ("DATABASE_URL=postgresql:///main?host=%2Ftmp", None), ("DATABASE_URL=postgresql:///main?host=${HOST}", None),
+    ("DATABASE_URL=postgresql://app@%2Fcloudsql%2Facme/main", "a database"), ("DATABASE_URL=postgresql://localhost/main?%68ost=db.shop.io", "a database"),
+    ("DATABASE_URL=postgresql:///main?host=/var/run/postgresql", None), ("DATABASE_URL=postgresql:///main?host=%2Ftmp", None), ("DATABASE_URL=postgresql://app@%2Ftmp/main", None), ("DATABASE_URL=postgresql:///main?host=${HOST}", None),
     ("export DATABASE_URL=mysql://a:b@10.20.30.40/main", "a database"), ("SMTP_HOST=smtp.shop.io", "a service that sends real messages"), ("PGHOST=localhost", None), ("SMTP_HOST=sandbox.smtp.mailtrap.io", None),
     ("DATABASE_URL=postgres://a:b@127.0.0.1/main", None), ("DATABASE_URL=file:./dev.db", None), ("API_URL=https://api.shop.io", None)])
 def test_a_server_somewhere_else_is_named_by_host_or_address(scan, line, named):

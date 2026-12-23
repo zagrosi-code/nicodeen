@@ -16,6 +16,7 @@ from itertools import takewhile
 import os
 import re
 from typing import NamedTuple
+from urllib.parse import unquote
 
 from .guard_shell import GuardError, Shell, ShellReader, _program, _State, parse
 
@@ -27,7 +28,7 @@ LOCAL_HOST = re.compile(rf"{LOOPBACK}|0\.0\.0\.0|host\.docker\.internal"
 # A socket, a container or a name this computer gives itself, unless it speaks of production. Google's proxy keeps its sockets in
 # `/cloudsql`, and `sql01.corp.local` is a company's.
 LIKELY_HOST = re.compile(r"(?!.*(?:prod|production|prd|staging|(?<![a-z])live)(?![a-z]))(?:/(?!cloudsql/).*|[a-z][\w-]*(?:\.local)?)", re.IGNORECASE)
-SETTING = re.compile(r"^[ \t]*(?P<export>export[ \t]+)?(?P<name>\w+)[ \t]*=[ \t]*(?P<quote>[\"'`])?(?P<value>(?(quote)(?:(?!(?P=quote)).)+|[^\s\"'#]+))", re.MULTILINE)
+SETTING = re.compile(r"^[ \t]*(?P<export>export[ \t]+)?(?P<name>\w+)(?:[ \t]*=|:(?=[ \t]))[ \t]*(?P<quote>[\"'`])?(?P<value>(?(quote)(?:(?!(?P=quote)).)+|[^\s\"'#]+))", re.MULTILINE)
 HOSTS = frozenset({"DB_HOST", "DATABASE_HOST", "PGHOST", "PGHOSTADDR", "POSTGRES_HOST", "MYSQL_HOST", "MONGO_HOST"})
 AGREED = HOSTS | {"DATABASE_URL", "DB_URL"}  # The variables that name a project's own database.
 
@@ -40,11 +41,13 @@ GIVEN = r"(?<![\w-])(?P<name>[A-Z][A-Z\d_]*)=(?P<quote>[\"'])?(?P<value>(?(quote
 ENV_FILE = r"(?<![\w.~/\\:-])[\w.~/\\:-]*\.env[\w.-]*"
 SOURCED = rf"(?<![^\s\"'`;&|(){{}}])(?:source|\.)\s+[\"']?({ENV_FILE})"  # It hands a tool only what it exports itself,
 EXPORTED = r"(?s)(?:\bset\s+-\w*a|\ballexport)\b(.*?)(?=\bset\s+\+|\Z)"  # except where the shell exports all.
+UNSET = r"\bunset\s+(?:-v\s+)?(\w+(?:[ \t]+\w+)*)|(?<![$\w])(?i:env):\\?(\w+)"  # The second is PowerShell's `Remove-Item Env:NAME`.
 NO_ADDRESS = r"(?:NAME|USER|PORT|PASS|PASSWORD|PWD?|ROLE|SCHEMA|TABLES?|PGDATABASE|_DATABASE|(?:^|_)DB)$"  # Variables by these names hold none,
 OPTIONS = r"^\$\{?\w*(?:ARG|OPT|FLAG|PARAM|CONN|HOST|URL)\w*\}?$"  # and by these perhaps several words, `-h HOST` among them.
-# A password may hold any character but a slash, so the host follows the last `@`.
-URL = r"(?:jdbc:)?(?P<scheme>[a-z][\w+]*)://(?P<authority>[^/?]*)(?P<rest>.*)"
-ASKED = r"(?:^|[?&\s])(hostaddr|host|service)\s*=\s*'?([^&\s']+)"  # What PostgreSQL goes by, in `?host=…` as in `host=… dbname=…`.
+# An address, and what follows the name and password in it. Some tools let a password hold a `?` or a `/`, unless a port stands before it.
+URL = r"(?s)(?P<java>jdbc:(?:[\w+.-]+:)*)?(?P<scheme>[a-z][\w+]*)://(?P<body>(?:(?:[^:/@[]*:(?!\d+[,/])[^@]*|[^/@]*)@)?(?P<rest>.*))"
+PAIR = r"(\w+)\s*=\s*(?:'((?:[^'\\]|\\.)*+)|((?:[^\s\\]|\\.)*+))"  # One of PostgreSQL's `host=… dbname=…`.
+ASKED = frozenset({"host", "hostaddr", "service"})  # Those that tell it where to connect.
 STORES = r"(?!sqlite|file).*"  # Whatever a client connects to.
 DATABASES = r"(?:prisma|(?:prisma\+)?(?:postg\w+|pgsql|cockroach\w*|timescale\w*|redshift|mysql\w*|mariadb|trilogy|mssql\w*|sqlserver|mongodb|libsql))(?:\+\w+)?"
 # What empties a database when a client is handed it, and what only speaks of it: comments and text in quotes.
@@ -240,10 +243,13 @@ def _harmless(word: str) -> bool:
 
 
 def _pairs(words: list[str], valued: Collection[str] = ()) -> Iterator[tuple[str, str]]:
-    """Each option with its value, "" for one that is neither `valued` nor written with `=`, and each other word after an empty option."""
+    """Each option with its value, "" for one that is neither `valued` nor written with `=`, and each other word after an empty option.
+    Many clients take `--hos` for `--host`."""
     option = ""
     for word in words[1:]:
         name, equals, value = word.partition("=")
+        if name not in valued and re.match(r"--\w", name):
+            name = min((long for long in valued if long.startswith(name)), default=name)
         if option:
             yield option, word
             option = ""
@@ -298,20 +304,32 @@ def _does(rows: Iterable[Wipe], call: Call) -> str | None:
 def _server(text: str, schemes: str = DATABASES) -> str | None:
     """The host an address of these schemes names, "" when it names none, as for a socket; None for any other text."""
     address = re.match(URL, text, re.IGNORECASE)
-    if not address or not re.fullmatch(schemes, address["scheme"], re.IGNORECASE):
+    if not address or not address["java"] and not re.fullmatch(schemes, address["scheme"], re.IGNORECASE):
         return None
-    authority = address["authority"]
     if "sqlserver" in address["scheme"].lower():
-        authority, _, options = authority.partition(";")
-        authority = authority or "".join(re.findall(r"(?i)(?:^|;)server(?:name)?=([^;]+)", options)[:1])
-    return _asked(address["rest"], authority.rpartition("@")[2])
+        host = re.split("[/?;]", address["body"])[0].rpartition("@")[2]
+        return _bare(",".join([host, *re.findall(r"(?i);server(?:name)?=([^;]+)", address["body"])]))
+    found = []
+    for part in (address["body"].partition("#")[0], address["rest"]):  # Others end the host there, and the address at a `#`: both count.
+        host = re.split("[/?#]", part)[0]
+        found.append(_led(host.rpartition("@")[2], part[len(host):]))
+    return min(found, key=_local)
 
 
-def _asked(options: str, host: str = "") -> str:
+def _led(host: str, rest: str) -> str:
+    """Where an address leads, by its host and what follows. Any part of it may be encoded, as in `?%68ost=…`."""
+    return _asked({unquote(name): unquote(value) for option in re.split("[?&]", rest) for name, _, value in [option.partition("=")]}, unquote(host))
+
+
+def _keywords(text: str) -> dict[str, str]:
+    """What PostgreSQL's `host=… dbname=…` sets."""
+    return {name: re.sub(r"(?s)\\(.)", r"\1", quoted or bare) for name, quoted, bare in re.findall(PAIR, text)}
+
+
+def _asked(given: dict[str, str], host: str = "") -> str:
     """The server these options name, else the host that stands before them; "" for a socket. PostgreSQL connects to `hostaddr`, but a
     host elsewhere beside one of this computer is where a tunnel leads."""
-    given = dict(re.findall(ASKED, options))
-    hosts = [_bare(one) for one in (given.get("host", host), given.get("hostaddr")) if one]
+    hosts = [found for one in (given.get("host", host), given.get("hostaddr", "")) if (found := _bare(one))]
     return _farthest(hosts) if hosts else UNKNOWN if "service" in given else ""
 
 
@@ -332,7 +350,6 @@ def _bare(hosts: str) -> str:
 
 def _local(host: str) -> bool:
     """Whether a host is this computer or a container on it."""
-    host = re.sub("%2f", "/", host, flags=re.IGNORECASE)
     return not host or (LOCAL_HOST.fullmatch(host) or LIKELY_HOST.fullmatch(host)) is not None
 
 
@@ -400,24 +417,26 @@ def _told(context: ShellReader, call: Call, around: tuple[Call, ...] = ()) -> Se
     loads, any of which may win, and what it only writes or names."""
     text, words = context.command_text, [word for each in (*around, call) for word in each.words]
     given, sets, sourced = _given(text), {*call.sets, *_matches(r"\$(?i:env):(\w+)\s*=", text)}, _matches(SOURCED, text)
-    last = call.unseen if sourced else sets  # A file may set again what was exported before the shell sources it.
+    dropped = {*(call.sets - given.keys()), *" ".join(name for names in _matches(UNSET, text) for name in names).split()}  # `env -u` too.
+    last = {*call.unseen, *(() if sourced else sets - dropped)}  # A file may set again what was exported before the shell sources it.
     loaded = [*re.findall(ENV_FILE, "\n".join(words)), *(name for part in _matches(EXPORTED, text) for name in re.findall(SOURCED, part))]
     spoken = [name for name in _matches(ENV_FILE, text) if name not in loaded]
 
     def found(names: list[str], sure: bool = True, exported: bool = False) -> list[Source]:
         return _read(context, (context.resolve(name, folder or context.cwd) for name in names for folder in (call.cwd, None)), sure, exported)
 
-    def said(names: Collection[str], sure: bool = True) -> Source:
-        return Source("the command", {name: given[name] for name in given if name in names}, sure)
+    def some(where: str, values: dict[str, str], names: Collection[str], sure: bool = True) -> Source:
+        return Source(where, {name: value for name, value in values.items() if name in names}, sure)
 
-    near = [Source("the environment", context.env), *found(loaded), *found(sourced, exported=True), said(sets - last),
-            *found(spoken, sure=False), said(given.keys() - sets, sure=False)]
+    near = [some("the environment", context.env, context.env.keys() - dropped), some("the environment", context.env, dropped, sure=False),
+            *found(loaded), *found(sourced, exported=True), some("the command", given, sets - last), *found(spoken, sure=False),
+            some("the command", given, given.keys() - sets, sure=False), Source("the command", dict.fromkeys(dropped, ""), sure=False)]
     for at, word in enumerate(words):
         if _tool(word) == "dotenv" and (stage := _option(words[at:at + _operand(words[at:], VALUED)], "-c")):  # It loads four files,
             files = [source for source in found([f".env.{stage}.local", ".env.local", f".env.{stage}", ".env"]) if source.values]
             values = {name: value for file in reversed(files) for name, value in file.values.items()}  # of which the first wins.
             near.append(Source(" or ".join(file.where for file in files), values))
-    return [[said(last)], near]
+    return [[some("the command", given, last)], near]
 
 
 def _settings(context: ShellReader, call: Call, around: tuple[Call, ...]) -> Settings:
@@ -467,25 +486,26 @@ def _host(name: str, value: str) -> str | None:
     host = _server(value, STORES if name in HOSTS else DATABASES)
     if host is not None or name not in AGREED:
         return host
-    return _bare(value) if name in HOSTS else UNKNOWN if re.search(r"[$`]", value) else _asked(value)
+    return _bare(value) if name in HOSTS else UNKNOWN if re.search(r"[$`]", value) else _asked(_keywords(value))
 
 
 def _configured(tool: str, settings: Settings) -> tuple[str, str]:
     """The host of the project's database, and where the settings name it: by the variables tools agree on, else by the nearest address. Which
     of those variables a tool reads is unknown, so the nearest value of each counts, but its own address counts before a host behind it."""
+    found: dict[str, str] = {}
     for agreed in (True, False):
-        found, hidden = {}, set()
+        hidden: set[str] = set()
         for sources in settings:
-            told = [(host, name, source) for source in sources for name, value in source.values.items() if (name in AGREED) is agreed
+            told = [(host, name, source) for source in sources for name, value in source.values.items() if value and (name in AGREED) is agreed
                     and name not in hidden and (host := _host(name, _filled(value, settings))) is not None]
             found = {**{host: f"{name} in {source.where}" for host, name, source in told}, **found}
             sure = {name for _, name, source in told if source.sure}
             hidden |= sure | (HOSTS if ("DB_URL" if tool == "artisan" else "DATABASE_URL") in sure else set())
             if sure and not agreed:
                 break
-        if found:
-            return (host := _farthest(list(found))), found[host]
-    return "", ""
+        if hidden:
+            break
+    return ((host := _farthest(list(found))), found[host]) if found else ("", "")
 
 
 # The rule.
@@ -494,8 +514,8 @@ def _addressed(tool: str, word: str) -> str | None:
     """The host in a word that may hold an address: `postgres://…`, `host=… dbname=…`, or mongosh's `host/database`; None without one."""
     if (host := _server(word, STORES)) is not None:
         return host
-    if re.search(ASKED, word):
-        return _asked(word)
+    if ASKED & (given := _keywords(word)).keys():
+        return _asked(given)
     if tool.startswith("mongo") and re.fullmatch(r"[\w.-]+(?::\d+)?(?:/\S*)?", word) and re.search(r"[.:/]", word) and not word.endswith(".js"):
         return _bare(word.partition("/")[0])
     return UNKNOWN if word.startswith("-") or re.search(r"[$`]", word) and not _harmless(word) else None  # A variable may hold options too.
@@ -583,7 +603,7 @@ def _operand(words: list[str], valued: Collection[str], at: int = 1) -> int:
 def _engines(context: ShellReader, call: Call, given: dict[str, str]) -> list[str]:
     """Where the container engine of a command may run, as an address, "" for the usual place: its options decide, then the environment,
     then its own files. An option with a name counts before any address, and `default` is no name."""
-    podman, home = call.tool == "podman", context.home or ""
+    podman, home, names = call.tool == "podman", context.home or "", []
     options = list(takewhile(lambda word: word not in ENGINE_COMMANDS, call.words))
     name, host = _option(options, "-c", "--context", "--connection"), _option(options, "-H", "--host", "--url")
     folder = _option(options, "--config") or given.get("DOCKER_CONFIG") or context.path.join(home, ".docker")
@@ -597,15 +617,20 @@ def _engines(context: ShellReader, call: Call, given: dict[str, str]) -> list[st
         host = given.get("CONTAINER_HOST" if podman else "DOCKER_HOST", "")
         name = name or given.get("CONTAINER_CONNECTION" if podman else "DOCKER_CONTEXT", "")
     if not name and not host:
-        chosen = (_matches(r"\b(?:docker\s+context\s+use|podman\s+system\s+connection\s+default)\s+[\"']?([^\s\"';&|]+)", context.command_text)
-                  or re.findall(r'"(?:currentContext|Default)"\s*:\s*"([^"]+)"', kept("podman-connections.json" if podman else "config.json")) or [""])
-        name = chosen[-1]
-    if name in ("", "default"):
-        return [host]
+        names = _chosen(context, r"context\s+use|system\s+connection\s+default", r"--config\b|DOCKER_CONFIG", re.findall(
+            r'"(?:currentContext|Default)"\s*:\s*"([^"]+)"', kept("podman-connections.json" if podman else "config.json")))
     # Docker keeps the address of each under a hash of its name.
-    found = (re.findall(rf'"{re.escape(name)}"\s*:\s*\{{[^{{}}]*?"URI"\s*:\s*"([^"]+)"', kept("podman-connections.json")) if podman else
-             re.findall(r'"Host"\s*:\s*"([^"]+)"', kept("contexts", "meta", hashlib.sha256(name.encode()).hexdigest(), "meta.json")))
-    return [host, found[0] if found else UNKNOWN]
+    found = [re.findall(rf'"{re.escape(name)}"\s*:\s*\{{[^{{}}]*?"URI"\s*:\s*"([^"]+)"', kept("podman-connections.json")) if podman else
+             re.findall(r'"Host"\s*:\s*"([^"]+)"', kept("contexts", "meta", hashlib.sha256(name.encode()).hexdigest(), "meta.json"))
+             for name in [name, *names] if name not in ("", "default")]
+    return [host, *(addresses[0] if addresses else UNKNOWN for addresses in found)]
+
+
+def _chosen(context: ShellReader, does: str, files: str, kept: list[str]) -> list[str]:
+    """The names a client may go by: the last one the call chooses for it, else the one its settings keep. Where the call speaks of other
+    settings files, it may have changed another than the client reads, and all count."""
+    used = _matches(rf"\b(?:{does})\s+[\"']?([^\s\"';&|]+)", context.command_text)
+    return used[-1:] if used and not re.search(files, context.command_text) else [*used, *kept[:1]]
 
 
 def _here(context: ShellReader, call: Call) -> bool:
@@ -638,11 +663,11 @@ def _runs_here(context: ShellReader, call: Call, given: dict[str, str]) -> bool:
         words = words[:words.index("--")] if "--" in words else words
         if server := _option([word for word in words if not re.match("-[^-s]", word)], "-s", "--server"):  # No `s` of `-nshop`.
             return _local(_server(server, "https?") or UNKNOWN)
-        path = _option(words, "--kubeconfig") or given.get("KUBECONFIG", "").partition(os.pathsep)[0]
-        kept = _text(context.resolve(path or join(context.home or "", ".kube", "config"), call.cwd or context.cwd))
-        chosen = (_matches(r"\b(?:use-context|kubectx)\s+[\"']?([^\s\"';&|]+)", context.command_text)
-                  or re.findall(r"(?m)^current-context:\s*[\"']?([^\s\"']+)", kept) or [""])
-        return re.fullmatch(LOCAL_CLUSTER, _option(words, "--cluster") or _option(words, "--context") or chosen[-1]) is not None
+        files = _option(words, "--kubeconfig") or given.get("KUBECONFIG") or join(context.home or "", ".kube", "config")
+        kept = [name for file in files.split(os.pathsep) for name in re.findall(  # The first of them to name one counts.
+            r"(?m)^current-context:\s*[\"']?([^\s\"']+)", _text(context.resolve(file, call.cwd or context.cwd)))]
+        name = _option(words, "--cluster") or _option(words, "--context")
+        return all(re.fullmatch(LOCAL_CLUSTER, one) for one in ([name] if name else _chosen(context, "use-context|kubectx", "(?i)kubeconfig", kept) or [""]))
     if call.tool in CONTAINERS:
         return all(re.fullmatch(rf"|(?:unix|npipe|fd):.*|(?:tcp|ssh|https?)://(?:[^@/]*@)?(?:{LOOPBACK})(?::\d+)?(?:/.*)?", place)
                    for place in _engines(context, call, given))

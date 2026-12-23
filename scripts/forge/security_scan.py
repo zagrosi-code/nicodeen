@@ -14,7 +14,7 @@ import re
 from typing import Any
 
 from . import leftovers as _leftovers
-from .guard_data import HOSTS, SETTING, UNKNOWN, _asked, _bare, _local
+from .guard_data import HOSTS, SETTING, UNKNOWN, _bare, _led, _local
 from . import line_mutants as _line_mutants
 from . import markdown as _markdown
 from . import output as _output
@@ -74,8 +74,8 @@ KEY_HEAD = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
 TOKEN = re.compile(rf"{_verification.TOKEN.pattern}|(?<![\w.-])(?:xai-[A-Za-z0-9]{{40,}}|SK[a-f0-9]{{32}}|key-[a-f0-9]{{32}})", re.ASCII)
 TOKEN_START = re.compile(r"[A-Za-z]+_(?:live|test|secret|pat|v1)_|sk-(?:proj|svcacct|admin|ant)-|A[KS]IA|LS0t|SK|[A-Za-z\d]+[-_.]")
 MADE_UP = re.compile(r"x{4}|example|placeholder|your[-_ ]|change|replace|insert|<|\$\{|\.\.\.|dummy|fake|sample|1234567", re.IGNORECASE)
-# An address, with the password in it. A `$` belongs to the password unless a variable is all there is, and a `/` unless a port stands before it.
-ADDRESS = re.compile(r"\b(?P<scheme>[a-z][\w+]*)://(?:[^/\s:@\"'`<{]*(?::(?P<word>(?!\d+/)[^\s\"'`<{]{1,200}))?@)?(?P<host>\[[\da-f:]+\]|[\w.-]+)(?=(?P<options>[^\s\"'`<]{0,2000}))", re.IGNORECASE)
+# An address, with the password in it. A `$` belongs to the password unless a variable is all there is, and so does all but a port before the `@`.
+ADDRESS = re.compile(r"\b(?P<scheme>[a-z][\w+]*)://(?:[^/\s:@\"'`<{]*(?::(?P<word>(?!\d+[/;,])[^\s\"'`<{]{1,200}))?@)?(?P<host>\[[\da-f:]+\]|[\w.%-]+)(?=(?P<options>[^\s\"'`<]{0,2000}))", re.IGNORECASE)
 NO_PASSWORD = re.compile(r"\$\w+|%\w+%?|\*+|(?:pass(?:word|wd)?|secret|user|postgres|root|admin|mysql|mongo|redis|guest|test|local|dev)\w{0,4}", re.IGNORECASE)
 PASSWORD = re.compile(r"\b\w*(?:password|passwd|pwd)\b[\"']?\s*(?::|=>?)\s*[\"'](?P<value>(?=[^\"'\s]*\d)(?=[^\"'\s]*[A-Za-z])[^\"'\s(){}|<>]{8,})[\"']", re.IGNORECASE)
 WORDS = re.compile(r"[/$.]|[a-z]+(?:[-_.:/][a-z\d]+)+$|.*(?:://|p[a@]ss|test|demo|admin|qwert)", re.IGNORECASE)  # A path, a class name, a hash or a password for show.
@@ -127,7 +127,7 @@ def _token(token: str, text: str) -> str | None:
 def _password(address: re.Match[str]) -> bool:
     """Whether an address holds the password of a server that is not on this computer. One of a few letters is made up, but GitHub
     warns about any at MongoDB's own hosts."""
-    word, host = address["word"], _asked(address["options"], address["host"]).lower()
+    word, host = address["word"], _led(address["host"], address["options"]).lower()
     return bool(word and (len(word) > 4 or host.endswith(".mongodb.net")) and not _local(host) and not MADE_UP.search(address[0])
                 and not NO_PASSWORD.fullmatch(word))
 
@@ -236,7 +236,7 @@ def _reach(sources: _doors.Sources) -> list[dict[str, Any]]:
     for file, number, name, value in settings:
         scheme, _, rest = value.partition("://")
         address = ADDRESS.match(value)
-        host = _asked(rest, address["host"] if address else value)
+        host = _led(address["host"] if address else value, rest)
         remote = UNKNOWN not in host and not _local(host)
         what = ("a database that is not on this computer" + (", the one production uses" if "production" not in file and value in production else "")
                 if remote and (DATABASES.match(scheme) if rest else name.upper() in HOSTS) else "a hosted Supabase project" if remote and address and "SUPABASE" in name.upper() else

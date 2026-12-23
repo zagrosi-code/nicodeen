@@ -3975,7 +3975,7 @@ REMOTE = "postgres://app:pw@db.shop.io:5432/main"
     ("sqlcmd -S sql01.corp.local -Q 'DROP DATABASE shop'", "sql01.corp.local"), ("psql -h db.shop.svc.cluster.local -c 'drop table users'", "db.shop.svc.cluster.local"),
     ("sqlcmd -S SQLPROD01 -Q 'DROP DATABASE shop'", "SQLPROD01"), ("psql -h prod-db.local -c 'drop table users'", "prod-db.local"),
     ("psql 'postgresql://app@localhost/main?host=/cloudsql/acme:us-central1:main' -c 'drop table users'", "/cloudsql/acme:us-central1:main"),
-    ("psql 'postgresql://%2Fcloudsql%2Facme/main' -c 'drop table users'", "%2Fcloudsql%2Facme"),
+    ("psql 'postgresql://%2Fcloudsql%2Facme/main' -c 'drop table users'", "/cloudsql/acme"),
     # What PostgreSQL connects to before the host, or in its place.
     ("psql 'postgresql:///main?hostaddr=10.20.30.40' -c 'drop table users'", "10.20.30.40"), ("psql 'postgresql://localhost/main?host=localhost&hostaddr=10.20.30.40' -c 'drop table users'", "10.20.30.40"),
     ("psql 'host=localhost hostaddr=10.20.30.40' -c 'drop table users'", "10.20.30.40"), ("PGHOSTADDR=10.20.30.40 psql -h localhost -c 'drop table users'", "10.20.30.40"),
@@ -3986,7 +3986,14 @@ REMOTE = "postgres://app:pw@db.shop.io:5432/main"
     ("sqlcmd -S 'np:\\\\db.shop.io\\pipe\\sql\\query' -Q 'DROP DATABASE shop'", "db.shop.io"),
     ("clickhouse-client clickhouse://app@db.shop.io/main -q 'drop table users'", "db.shop.io"), ("mysql --login-path=shop -e 'drop table users'", "mysql"),
     ("CLICKHOUSE_HOST=db.shop.io clickhouse-client -q 'drop table users'", "db.shop.io"), ("clickhouse-client --connection shop -q 'drop table users'", "clickhouse-client"),
-    ("flyway -url='jdbc:sqlserver://;serverName=db.shop.io;databaseName=main' clean", "db.shop.io"),
+    ("flyway -url='jdbc:sqlserver://;serverName=db.shop.io;databaseName=main' clean", "db.shop.io"), ("flyway -url='jdbc:sqlserver://localhost;serverName=db.shop.io' clean", "db.shop.io"),
+    ("flyway -url=jdbc:aws-wrapper:postgresql://db.shop.io/main clean", "db.shop.io"), ("flyway -url=jdbc:mysql:loadbalance://localhost,db.shop.io/main clean", "db.shop.io"),
+    ("psql --hos=db.shop.io -c 'drop table users'", "db.shop.io"), ("dropdb --ho db.shop.io main", "db.shop.io"), (f"psql --dbn {REMOTE} -c 'drop table users'", "db.shop.io"),
+    # Any part of an address may be encoded, and to some tools a `?` or a `/` in the password doesn't end it.
+    ("psql 'postgresql://localhost/main?%68ost=10.20.30.40' -c 'drop table users'", "10.20.30.40"), ("psql 'postgresql://localhost/main?host%61ddr=10.20.30.40' -c 'drop table users'", "10.20.30.40"),
+    ("psql 'postgresql://localhost%2Cdb.shop.io/main' -c 'drop table users'", "db.shop.io"), ("psql 'postgresql://app:p?ss@db.shop.io?user=a@b' -c 'drop table users'", "db.shop.io"),
+    ("psql 'postgresql://localhost/main#?host=db.shop.io' -c 'drop table users'", "db.shop.io"), ("DATABASE_URL='postgresql://app:p/ss@db.shop.io/main' alembic downgrade base", "db.shop.io"),
+    ("psql \"dbname='main'host=db.shop.io\" -c 'drop table users'", "db.shop.io"), ("psql 'host=10\\.20.30.40' -c 'drop table users'", "10.20.30.40"),
     # SQL handed to a project's own tool.
     (f"echo 'drop table users' | DATABASE_URL={REMOTE} npx prisma db execute --stdin", "db.shop.io"), (f"DATABASE_URL={REMOTE} python manage.py dbshell -- -c 'drop table users'", "db.shop.io"),
     (f"DATABASE_URL={REMOTE} bin/rails db <<< 'drop table users'", "db.shop.io"), (f"DATABASE_URL={REMOTE} php bin/console dbal:run-sql 'truncate users'", "db.shop.io"),
@@ -4023,6 +4030,8 @@ def test_wipe_data_denies_wiping_a_database_elsewhere(guard, root, command, host
     "redis-cli --cluster call 127.0.0.1:7000 flushall", "redis-cli --cluster call cache.shop.io:6379 get flushall",
     "PGHOST=db.shop.io psql 'postgres:///main?host=/tmp' -c 'drop table users'", "SQLCMDSERVER=db.shop.io sqlcmd -S . -Q 'DROP DATABASE shop'", "sqlcmd -S 'np:\\\\.\\pipe\\sql\\query' -Q 'DROP DATABASE shop'",
     "psql 'postgresql://%2Fvar%2Frun%2Fpostgresql/main' -c 'drop table users'", "clickhouse-client -q 'drop table users'", "flyway -url='jdbc:sqlserver://;serverName=localhost;databaseName=main' clean",
+    "flyway -url='jdbc:sqlserver://localhost:1433;user=sa;password=p@ss.io' clean", "psql 'postgresql://app:p@ss@%6cocalhost/main?application_name=x%26host%3Ddb.shop.io' -c 'drop table users'",
+    "psql 'postgresql://localhost:5432/main?application_name=me@shop.io' -c 'drop table users'", "psql \"password='x host=db.shop.io' host=localhost\" -c 'drop table users'",
     # Words that speak of it, and commands that only show what they would do.
     f"DATABASE_URL={REMOTE} npx prisma db execute --stdin <<< 'select 1'", f"DATABASE_URL={REMOTE} bin/rails generate migration 'drop table users'",
     "terraform destroy -help", "redis-cli -h cache.shop.io --scan --pattern 'flushall*'", "redis-cli -h cache.shop.io get flushall", f"psql {REMOTE} -c \"select query from pg_stat_activity where query ilike '%drop table%'\"", f"psql {REMOTE} -c 'select 1 -- drop table users'",
@@ -4055,7 +4064,8 @@ def test_wipe_data_reads_which_database_the_project_uses(guard, root, command, r
 @pytest.mark.parametrize("settings, wiped", [
     (f"DATABASE_URL={LOCAL}\nPROD_DATABASE_URL={REMOTE}\nMONGODB_URI=mongodb://db.shop.io/x\n", False), (f"DATABASE_URL=file:./dev.db\nPROD_DATABASE_URL={REMOTE}\n", False),
     (f"DB_HOST=127.0.0.1\nREPORTS_URL={REMOTE}\n", False), (f"POSTGRES_PRISMA_URL={REMOTE}\n", True), ('HOST=db.shop.io\nDATABASE_URL="postgres://$USER:p#w@${HOST}/x"\n', True),
-    ('DATABASE_URL="postgres://u:p@${DB_SERVER:-localhost}/x"\n', False), ('DATABASE_URL="postgres://u:p@$NOWHERE/x"\n', True), (f"# DATABASE_URL={REMOTE}\nDATABASE_URL={LOCAL}\n", False)])
+    ('DATABASE_URL="postgres://u:p@${DB_SERVER:-localhost}/x"\n', False), ('DATABASE_URL="postgres://u:p@$NOWHERE/x"\n', True), (f"# DATABASE_URL={REMOTE}\nDATABASE_URL={LOCAL}\n", False),
+    (f"DATABASE_URL: {REMOTE}\n", True), (f"DATABASE_URL: '{LOCAL}'\n", False)])
 def test_wipe_data_goes_by_the_variable_that_names_the_projects_database(guard, root, settings, wiped):
     (root / ".env").write_text(settings, encoding="utf-8")
     assert (guard.decide(bash("npx prisma migrate reset", root), root) is not None) is wiped
@@ -4121,7 +4131,8 @@ def test_wipe_data_asks_kubectl_and_docker_where_they_work(guard, root):
     for cluster, engine, here in (("prod", "ssh://prod", False), ("kind-dev", "unix:///run/user/1000/docker.sock", True)):
         (home / ".kube/config").write_text(f"apiVersion: v1\ncurrent-context: {cluster}\n", encoding="utf-8")
         (home / ".docker" / record).write_text(json.dumps({"Endpoints": {"docker": {"Host": engine}}}), encoding="utf-8")
-        for command in ("kubectl delete ns demo", "docker compose down -v"):
+        for command in ("kubectl delete ns demo", "docker compose down -v", "kubectl config use-context kind-dev --kubeconfig ci.yml; kubectl delete ns demo",
+                        f'KUBECONFIG="ci.yml{os.pathsep}{(home / ".kube/config").as_posix()}" kubectl delete ns demo'):
             assert (guard.decide(bash(command, root), root) is None) is here, (command, cluster)
 
 
@@ -4145,7 +4156,8 @@ def test_wipe_data_finds_a_container_engine_as_its_client_does(guard, root):
                f"podman {wipe}", f"podman -c machine {wipe}", f"CONTAINER_CONNECTION=machine podman {wipe}")
     denied_ = (f"{here} docker --context prod {wipe}", f"{here} docker -c prod {wipe}", f"{here} docker --context=prod compose down -v", f"{here} DOCKER_CONTEXT=prod docker {wipe}", f"DOCKER_CONTEXT=prod docker {wipe}",
                f"{prod} docker {wipe}", f"{prod} docker --context default {wipe}", f"{prod} DOCKER_CONTEXT=here docker {wipe}", f"docker --context gone {wipe}", f"docker -c here -c prod {wipe}", f"docker --config ci {wipe}", f"DOCKER_CONFIG=ci docker {wipe}",
-               f"docker context use prod && docker {wipe}", f"podman --connection prod {wipe}", f"CONTAINER_CONNECTION=prod podman {wipe}", f"podman system connection default prod; podman {wipe}")
+               f"docker context use prod && docker {wipe}", f"docker context use here; docker --config ci {wipe}", f"docker context use prod; docker --config ci context use here; docker {wipe}",
+               f"{here} docker context use prod; unset DOCKER_HOST; docker {wipe}", f"export {here}; unset DOCKER_HOST; docker --config ci {wipe}", f"podman --connection prod {wipe}", f"CONTAINER_CONNECTION=prod podman {wipe}", f"podman system connection default prod; podman {wipe}")
     for command in allowed:
         assert guard.decide(bash(command, root), root) is None, command
     for command in denied_:
@@ -4192,6 +4204,8 @@ REMOTE_HOSTS = {"PGHOST": "db.shop.io", "MYSQL_HOST": "db.shop.io", "DOCKER_HOST
     ({}, {".env.test": HERE, ".env": AWAY}, f"set -a && . ./.env.test && set +a && {RESET}", False), (AWAY, {}, f"export DATABASE_URL={LOCAL} && {RESET}", False),
     ({}, {".env": AWAY}, f"docker compose exec -e DATABASE_URL={LOCAL} web {RESET}", False), ({}, {".env": AWAY}, f"npx cross-env DATABASE_URL={LOCAL} prisma migrate reset", False),
     ({}, {".env": AWAY}, f"pwsh -Command '$Env:DATABASE_URL = \"{LOCAL}\"; {RESET}'", False), ({}, {".env": AWAY}, f"DATABASE_URL={LOCAL} bash -c '{RESET}'", False),
+    (HERE, {".env": AWAY}, f"unset DATABASE_URL && {RESET}", True), (HERE, {".env": AWAY}, f"env -u DATABASE_URL {RESET}", True), (HERE, {".env": AWAY}, f"pwsh -Command 'Remove-Item Env:DATABASE_URL; {RESET}'", True),
+    (HERE, {".env": AWAY}, f"unset PGHOST; {RESET}", False), (HERE, {".env": {"POSTGRES_URL": REMOTE}}, f"unset DATABASE_URL; {RESET}", True), (AWAY, {".env": HERE}, f"unset DATABASE_URL; DATABASE_URL={LOCAL} {RESET}", False),
     # A tool may not read what stands nearest, and its own address comes before a host.
     ({"DB_URL": LOCAL}, {".env": AWAY}, "bin/rails db:drop", True), ({"DB_URL": LOCAL}, {".env": {"DB_HOST": "db.shop.io"}}, "bin/rails db:drop", True), (HERE, {".env": {"DB_HOST": "db.shop.io"}}, "bin/rails db:drop", False),
     (HERE, {".env": {"DB_HOST": "db.shop.io"}}, "php artisan migrate:fresh", True), ({"DB_URL": LOCAL}, {".env": {"DB_HOST": "db.shop.io"}}, "php artisan migrate:fresh", False),
