@@ -34,7 +34,7 @@
     "To block dangerous commands: `hooks install --host claude --target-dir <project> --guardrails` (or `--host codex`), then `hooks self-test`. The user allows more in `.nicodeen/guardrails.json`; agents can't.",
     "To keep an agent working until tests pass, install the finish check: `hooks install --host claude --target-dir <project> --check \"npm test\"`.",
     "To find lines no test guards: `test-gaps --file src/cart.js --pretty -- npm test`. Without `--file` it takes what the branch changed. It works in a copy and needs no plan.",
-    "Read-only looks at a change: `review-diff` (affected callers), `leftovers` (junk left behind), `pr ready` (is the branch ready), `doc-check` (docs against code), `security-scan` (routes and tables to test).",
+    "Read-only looks at a change: `review-diff` (affected callers), `leftovers` (junk left behind), `pr ready` (is the branch ready), `pr conflicts` (what a merge lost), `doc-check` (docs against code), `security-scan` (routes and tables to test).",
     "A successful inspection means a report was generated. Check its findings and next action before claiming a pass.",
     "Plans and records are plain files in the planning directory; resume in any session or host with “Use nicodeen to carry on where we left off”, or `status` and `next-section`.",
     "Update nicodeen in Codex with `codex plugin marketplace upgrade zagrosi`. In Claude Code, run `claude plugin marketplace update zagrosi`, then `claude plugin update nicodeen@zagrosi`. Start a fresh session in each host afterwards.",
