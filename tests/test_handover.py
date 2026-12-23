@@ -127,6 +127,20 @@ def test_notes_that_were_replaced_are_kept(repo, monkeypatch):
     assert kept.count("# Handover: main\n") == 2 and "the final" in kept and "the draft" in kept
 
 
+@POSIX
+@pytest.mark.parametrize("link, target", [("handover/feature", ""), ("handover/feature/x.md", "x.md"), ("handover/feature/x~old.md", "x.md"), ("handover", "")])
+def test_a_link_that_came_with_the_project_leads_no_note_out_of_it(repo, tmp_path, link, target):
+    outside = tmp_path / "outside"
+    write(outside, {"x.md": "mine\n"})
+    path = repo / ".nicodeen" / link
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.symlink_to(outside / target)
+    git(repo, "switch", "-qc", "feature/x")
+    for said in (save(repo, code=1), show(repo, code=1)):
+        assert "is a symbolic link or junction" in said["error"]
+    assert [file.name for file in outside.iterdir()] == ["x.md"] and (outside / "x.md").read_text(encoding="utf-8") == "mine\n"
+
+
 def test_on_no_branch_a_commit_has_a_note_of_its_own(repo):
     handover = load_runtime(SCRIPT).handover
     git(repo, "switch", "-q", "--detach")

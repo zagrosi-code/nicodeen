@@ -253,7 +253,23 @@ def test_it_says_when_files_changed_before_the_turn_too(root, stop, prompt):
     write(root, {"src/b.txt": "the user's own\n"})
     prompt("one")
     write(root, {"src/a.txt": "bad\n"})
-    assert "; files also changed between that and this turn, so part of this may not be yours." in stop()["reason"]
+    assert ("; files also changed between that and this turn, so part of this may not be yours. Changed since this turn began: src/a.txt. "
+            "Leave alone what you didn't change yourself.") in stop()["reason"]
+
+
+def test_a_failure_names_what_changed_and_allows_for_what_is_not_the_agents_to_fix(root, stop, prompt):
+    """The user or another session may edit files while the agent answers a question, a test may expect what the user asked to
+    change, and one written first fails on purpose."""
+    prompt("one")
+    write(root, {"src/a.txt": "bad\n", **{f"src/b{number}.txt": "x" for number in range(9)}})
+    told = stop()["reason"]
+    assert "Changed since this turn began: src/a.txt, src/b0.txt, " in told and "src/b6.txt and 2 more. Leave alone" in told
+    assert "unless the test still expects what the user asked to change" in told and "isn't yours or should fail for now" in told
+    assert stop(again=True)["systemMessage"]
+    prompt("two")
+    write(root, {"src/b0.txt": "y"})
+    assert "Changed since this turn began: src/b0.txt. Leave" in stop()["reason"]
+    assert "Changed since the last check: src/b0.txt. Leave" in stop(session="another")["reason"]
 
 
 def test_an_agent_that_stops_again_without_a_change_gets_through_and_the_user_hears(root, stop):
@@ -286,9 +302,11 @@ def test_after_three_failures_in_one_turn_it_lets_go(root, stop):
 def test_a_pass_that_weakens_the_tests_goes_back_once(root, stop):
     write(root, {"src/a.txt": "new\n", "tests/test_a.py": SKIPPED})
     told = stop()["reason"]
-    assert "passes, but this change weakens what it checks:\n- tests/test_a.py:3 (test-skip) @pytest.mark.skip" in told
+    assert "passes, but this change may weaken what it checks:\n- tests/test_a.py:3 (test-skip) @pytest.mark.skip" in told
     assert "It passed" not in told
-    assert stop(again=True)["systemMessage"].endswith("the change weakens tests: tests/test_a.py:3 (test-skip) @pytest.mark.skip")
+    assert told.endswith("Undo that and fix the code instead. If it is right as it is, for example because no check is lost or the user "
+                         "asked for it, say why in your answer and stop again.")
+    assert stop(again=True)["systemMessage"].endswith("the change may weaken tests: tests/test_a.py:3 (test-skip) @pytest.mark.skip")
     assert stop() is None
     (root / "tests/test_a.py").unlink()
     assert "- tests/test_a.py (test-deleted)" in stop()["reason"]
@@ -328,7 +346,7 @@ def test_tests_another_branch_lacks_are_not_blamed_on_the_turn(root, stop, promp
     git(root, "switch", "-q", "side")
     write(root, {"tests/test_a.py": SKIPPED + "\ndef test_b():\n    assert 2\n"})
     told = stop()["reason"]
-    assert "checks less than when this turn began:\n- tests/test_a.py:3 (test-skip)" in told
+    assert "may check less than when this turn began:\n- tests/test_a.py:3 (test-skip)" in told
     assert "HEAD moved from" in told and "Undo that" not in told
 
 
@@ -345,7 +363,7 @@ def test_fewer_tests_than_at_the_last_pass_go_back_once(root, stop):
     assert stop() is None
     write(root, summary(3))
     said = f"`{CHECK}` ran 3 tests; when it last passed it ran 5. Name the tests that are gone or skipped, and why."
-    assert f"weakens what it checks:\n- {said}" in stop()["reason"]
+    assert f"may weaken what it checks:\n- {said}" in stop()["reason"]
     assert stop(again=True)["systemMessage"].endswith(said)
     write(root, {"src/b.txt": "more\n"})
     assert stop() is None
@@ -362,11 +380,14 @@ def test_fewer_tests_after_the_users_own_edits(root, stop, prompt, between, blam
     assert (stop() is not None) is blamed
 
 
-@pytest.mark.parametrize("option, said", [("--changed", ""), ("", "> vitest related src/a.ts\n")])
+@pytest.mark.parametrize("option, said", [
+    ("--changed", ""), ("", "> vitest related src/a.ts\n"), ('--filter "...[origin/main]"', ""), ("", "> app@1.0.0 test\n> jest --ci -o\n")])
 def test_a_command_that_picks_its_tests_may_run_fewer(root, stop, option, said):
     for count in (5, 3):
         write(root, summary(count, said))
         assert stop(f"{CHECK} {option}") is None
+    write(root, {"src/do.py": f"print({said + 'no tests ran in 0.01s'!r})\n"})
+    assert stop(f"{CHECK} {option}") is None  # Nothing it knows of is affected.
 
 
 @pytest.mark.parametrize("does, saved", [
@@ -412,6 +433,50 @@ def test_a_check_that_leaves_a_process_behind_has_passed(root, stop, forge, monk
     monkeypatch.setattr(forge.child_process, "execute", lambda *args, **more: {**execute(*args, **more), "returncode": 125, **left})
     write(root, {"src/a.txt": "new\n"})
     assert (stop() is None) is passes
+
+
+@pytest.mark.skipif(os.name != "posix", reason="cmd.exe says 1, as for a failure.")
+def test_a_command_that_is_not_there_is_not_blamed_on_the_code(root, stop):
+    """As in a new worktree without node_modules."""
+    write(root, {"src/a.txt": "new\n"})
+    told = stop("no-such-runner run")["reason"]
+    assert "can't run here (exit 127), so nothing is checked." in told and "Fix the cause in the code" not in told
+
+
+def test_an_agent_that_only_plans_is_not_sent_to_fix_what_others_edit(root, stop, prompt):
+    prompt("one")
+    write(root, {"src/a.txt": "bad\n"})
+    assert stop(permission_mode="plan") is None and runs(root) == 0
+    prompt("two")
+    write(root, {"src/b.txt": "more\n"})
+    assert stop(permission_mode="acceptEdits")["decision"] == "block"
+
+
+def test_what_the_failing_run_wrote_is_no_new_try(root, stop):
+    """An agent that runs the tests once more to say what fails renews their report too."""
+    write(root, {"src/a.txt": "bad\n", "src/do.py": "import time; pathlib.Path('report.xml').write_text(str(time.time_ns()))"})
+    assert stop()["decision"] == "block"
+    write(root, {"report.xml": "renewed\n"})
+    assert stop(again=True) == {"systemMessage": f"nicodeen: `{CHECK}` fails (exit 1)."} and runs(root) == 2
+
+
+def test_a_run_that_mends_what_it_complains_about_is_asked_again(root, stop, forge):
+    """As pre-commit does: it fails, but the files it leaves pass."""
+    write(root, {"src/a.txt": "messy\n", "src/app.py": "a=1\n", "src/do.py": "if said == 'messy': pathlib.Path('src/a.txt').write_text('tidy'); "
+                 "pathlib.Path('src/app.py').write_text('a = 1\\n'); sys.exit(1)"})
+    assert stop()["decision"] == "block"
+    assert stop(again=True) is None and runs(root) == 2 and forge.finish_check.proof(root)
+
+
+def test_a_failure_the_self_test_saw_is_older_than_the_turn(root, stop, prompt, forge):
+    write(root, {"src/a.txt": "bad\n"})
+    for number in ("test one", "test two"):  # A second self-test asks again, and answers for no other session.
+        prompt(number, session_id=forge.policy.SELF_TEST_SESSION)
+        assert stop(session=forge.policy.SELF_TEST_SESSION)["decision"] == "block"
+    assert runs(root) == 2 and stop(session="at work")["decision"] == "block"
+    prompt("one")
+    write(root, {"src/b.txt": "more\n"})
+    assert "It also failed when it last ran, before this change, so part of this may not be yours." in stop()["reason"]
 
 
 def test_a_check_that_takes_too_long_is_reported_and_not_repeated(root, stop, forge, monkeypatch):

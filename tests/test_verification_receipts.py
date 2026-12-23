@@ -856,3 +856,14 @@ def test_redaction_stays_fast_on_adversarial_output(workspace):
         redact(blob, cut=True)
         redact(blob, note=True)
     assert time.perf_counter() - started < 2
+
+
+def test_redaction_stays_fast_on_a_long_list(workspace):
+    """Each of its lines could be the first of a key whose start was cut off."""
+    redact, footer = workspace[0].verification.redact, "-----END " + "PRIVATE KEY-----"
+    numbers = "\n".join(map(str, range(20_000)))
+    started = time.perf_counter()
+    assert redact(numbers) == numbers and redact(f"{footer}\n{numbers}") == f"{footer}\n{numbers}"
+    shown = redact(f"one\n{numbers}\n{footer}\ntwo")
+    assert shown.startswith("one\n0\n1\n") and shown.endswith("\n[REDACTED]\ntwo") and "19500" not in shown
+    assert time.perf_counter() - started < 2

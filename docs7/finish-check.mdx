@@ -22,9 +22,9 @@ runs it once and shows you the hook before it installs it.
 ✖ describes an order (0.482958ms)
   AssertionError [ERR_ASSERTION]: 'Mug: $125.00' == 'Mug: $12.50'
 
-It passed at 2026-12-23 04:24, before this change.
+It passed at 2026-12-23 04:24, before this change. Changed since this turn began: src/order.js. Leave alone what you didn't change yourself.
 
-Fix the cause in the code, not in the test. If it can't be fixed here, say in your answer what fails and why, then stop again.
+Fix the cause in the code, not in the test, unless the test still expects what the user asked to change. If it can't be fixed here, isn't yours or should fail for now, say in your answer what fails and why, then stop again.
 ```
 
 The agent also goes back to work when:
@@ -33,10 +33,10 @@ The agent also goes back to work when:
 - it passes only with skipped tests, deleted tests, looser ones, a changed test script or a silenced
   checker.
 
-It gets a failure back at most three times a turn, and may stop sooner if it says what it can't fix.
-Either way you see what still fails.
+It gets a failure back at most three times a turn, and may stop sooner if it says what it can't fix, or why
+a check was right to go. Either way you see what still fails.
 
-Only a turn that changed code is checked. Questions, Markdown, files that Git ignores and what you
+Only a turn that changed code is checked. Questions, plan mode, Markdown, files that Git ignores and what you
 edited yourself before the prompt don't start it.
 
 ## Choose the command

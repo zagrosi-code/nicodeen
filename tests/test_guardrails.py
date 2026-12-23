@@ -54,7 +54,8 @@ def root(tmp_path, monkeypatch):
         monkeypatch.setenv(name, str(temp))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / ".claude"))
     monkeypatch.setenv("CODEX_HOME", str(home / ".codex"))
-    for name in ("DATABASE_URL", "PGHOST", "MYSQL_HOST", "KUBECONFIG", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "AWS_ENDPOINT_URL"):
+    for name in ("DATABASE_URL", "PGHOST", "MYSQL_HOST", "KUBECONFIG", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "AWS_ENDPOINT_URL",
+                 "AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_CONFIG_FILE", "FIRESTORE_EMULATOR_HOST", "FIREBASE_DATABASE_EMULATOR_HOST"):
         monkeypatch.delenv(name, raising=False)  # They name the database, cluster or engine a developer works on.
     return Path(os.path.realpath(tmp_path / "work/repo"))
 
@@ -3972,6 +3973,23 @@ def test_wipe_data_asks_kubectl_and_docker_where_they_work(guard, root):
         (home / ".docker" / record).write_text(json.dumps({"Endpoints": {"docker": {"Host": engine}}}), encoding="utf-8")
         for command in ("kubectl delete ns demo", "docker compose down -v"):
             assert (guard.decide(bash(command, root), root) is None) is here, (command, cluster)
+
+
+def test_wipe_data_knows_the_emulators_of_a_cloud(guard, root, monkeypatch):
+    """By the address in a profile, as LocalStack's guide keeps it, or in a variable that Firebase's own tool follows."""
+    config = Path(os.environ["HOME"], ".aws/config")
+    config.parent.mkdir()
+    config.write_text("[default]\nregion = eu-west-1\n\n[profile localstack]\nregion = us-east-1\nendpoint_url = http://localhost:4566\n\n"
+                      "[profile lab]\nendpoint_url = https://s3.shop.io\n", encoding="utf-8")
+    wipe, delete = "aws s3 rb s3://shop --force", "firebase firestore:delete --all-collections -f"
+    for command in (f"AWS_PROFILE=localstack {wipe}", f"{wipe} --profile localstack", f"FIRESTORE_EMULATOR_HOST=localhost:8080 {delete}",
+                    "FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9000 firebase database:remove / -f"):
+        assert guard.decide(bash(command, root), root) is None, command
+    for command in (wipe, f"AWS_PROFILE=lab {wipe}", f"AWS_PROFILE=gone {wipe}", f"AWS_ENDPOINT_URL=https://s3.shop.io {wipe} --profile localstack",
+                    delete, f"FIRESTORE_EMULATOR_HOST=db.shop.io:80 {delete}", f"FIREBASE_DATABASE_EMULATOR_HOST=localhost:9000 {delete}"):
+        assert rules_of(denied(guard, root, bash(command, root))) == ["wipe-data"], command
+    monkeypatch.setenv("AWS_PROFILE", "localstack")
+    assert guard.decide(bash(wipe, root), root) is None
 
 
 def test_wipe_data_reads_a_settings_file_the_command_names(guard, root):

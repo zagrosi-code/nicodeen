@@ -470,7 +470,14 @@ def _here(context: ShellReader, call: Call) -> bool:
     if call.tool == "aws":
         service = "".join(words[_operand(words, VALUED):][:1]).removesuffix("api").upper()
         url = _option(words, "--endpoint-url") or given.get(f"AWS_ENDPOINT_URL_{service}") or given.get("AWS_ENDPOINT_URL")
+        if not url:  # LocalStack's guide keeps it in a profile.
+            profile = _option(words, "--profile") or given.get("AWS_PROFILE") or given.get("AWS_DEFAULT_PROFILE") or "default"
+            kept = _text(context.resolve(given.get("AWS_CONFIG_FILE") or join(context.home or "", ".aws", "config"), call.cwd or context.cwd))
+            url = "".join(re.findall(rf"(?m)^\[(?:profile[ \t]+)?{re.escape(profile)}\][^\[]*?^endpoint_url[ \t]*=[ \t]*(\S+)", kept)[:1])
         return bool(url) and _local(_server(url, "https?") or UNKNOWN)
+    if call.tool == "firebase":
+        host = given.get("FIRESTORE_EMULATOR_HOST" if "firestore:delete" in words else "FIREBASE_DATABASE_EMULATOR_HOST")
+        return bool(host) and _local(_bare(host))
     if call.tool in ("kubectl", "oc"):
         if server := _option(words, "--server"):
             return _local(_server(server, "https?") or UNKNOWN)

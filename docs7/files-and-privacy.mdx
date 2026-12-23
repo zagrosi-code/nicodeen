@@ -25,8 +25,8 @@ Your coding agent still sends what it reads to its own model, as it does without
 | `~/Library/LaunchAgents`, `~/Library/Logs/nicodeen` | [Daily updates](/update), if you turned them on | – |
 
 Undo states last 14 days, at most 200 of them, and can hold small ignored files such as `.env`. A project
-without Git keeps them in `.nicodeen/undo`, also after a later `git init`. Those of a Git project are inside
-`.git`, so deleting that folder deletes them too. Copies made for a test run are deleted when it ends.
+without Git keeps them in `.nicodeen/undo`, also after a later `git init`: leave that folder out when you zip or
+upload such a project. Those of a Git project are inside `.git`, so deleting that folder deletes them too. Copies made for a test run are deleted when it ends.
 
 The output of a check is saved with its result. There and in notes, keys and tokens in a known form are masked,
 but look through a plan folder before you share it outside your team.

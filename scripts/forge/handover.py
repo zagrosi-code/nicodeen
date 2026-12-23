@@ -108,7 +108,12 @@ def _place(root: Path, branch: str | None, commit: str | None) -> Path:
     """Where a branch's note is kept: under the branch's own name, as Git keeps the branch, or else under the commit's."""
     if branch and _provenance.git(root, "check-ref-format", f"refs/heads/{branch}", check=False) is None:
         raise ValueError(f"{branch} is no name for a branch.")
-    return root / _policy.STATE_DIRS[0] / FOLDER / f"{branch or (commit or 'HEAD')[:12]}.md"
+    top = root / _policy.STATE_DIRS[0] / FOLDER
+    path = top / f"{branch or (commit or 'HEAD')[:12]}.md"
+    for part in (path, _older(path), *path.parents[:len(path.relative_to(top).parts)]):
+        if _storage.linked(part):  # One that came with the project could lead anywhere.
+            raise ValueError(f"{part} is a symbolic link or junction")
+    return path
 
 
 def _older(path: Path) -> Path:

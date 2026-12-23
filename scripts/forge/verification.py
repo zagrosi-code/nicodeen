@@ -290,18 +290,40 @@ _OPTION = re.compile(
     r"(?![\d.]+:|-)(?P<value>[^\s\"'`\\$<{][^\s\"'`\\]{6,}[^\s\"'`\\;|&,)])")
 
 
+# A key without its start: base64 lines behind one repeated prefix, up to its last line.
+_FOOTER = re.compile(rf"-----END {_LABEL}")
+_FOOTED_KEY = re.compile(rf"^(?P<prefix>[^\r\n]{{0,64}}?[ \t]*+)(?>[A-Za-z0-9+/=]++[ \t]*+{_BREAK}(?P=prefix))+-----END {_LABEL}", re.MULTILINE)
+_KEY_LINES = 1000  # More than the longest key has.
+
+
+def _redact_footed_keys(text: str) -> str:
+    """Look only above a key's last line, as far up as a key goes: in a long list, where each line could be its first, a search from
+    the top takes time that grows with the square of the list."""
+    parts, done, start = [], 0, 0
+    for footer in _FOOTER.finditer(text):
+        top = footer.start()
+        for _ in range(_KEY_LINES):
+            if (top := text.rfind("\n", start, top)) < 0:
+                break
+        if key := _FOOTED_KEY.search(text, max(top, start), footer.end()):
+            parts += [text[done:key.start()], key["prefix"], REDACTED]
+            done = key.end()
+        start = footer.end()
+    return "".join(parts) + text[done:]
+
+
 def _option(match: re.Match) -> str:
     value = match["value"]
     return match[0] if _WORDS.fullmatch(value) or _PLACEHOLDER.fullmatch(value) or _place(value) else match[1] + REDACTED
 
 
-_SECRETS = [
+_KEYS = [
     (re.compile(rf"{_BEGIN}{_KEY_LINE}*{_NEXT_LINE}-----END {_LABEL}", re.MULTILINE), rf"\g<prefix>{REDACTED}"),
     (re.compile(rf"-----BEGIN {_LABEL}[ \t]++[A-Za-z0-9+/=]{{16,}}+(?:[ \t]++[A-Za-z0-9+/=]++)*+[ \t]++-----END {_LABEL}"),
      REDACTED),
     (re.compile(rf"{_BEGIN}{_KEY_LINE}*{_BODY_LINE}", re.MULTILINE), rf"\g<prefix>{REDACTED}"),
-    (re.compile(rf"^(?P<prefix>[^\r\n]{{0,64}}?[ \t]*+)(?>[A-Za-z0-9+/=]++[ \t]*+{_BREAK}(?P=prefix))+-----END {_LABEL}",
-                re.MULTILINE), rf"\g<prefix>{REDACTED}"),
+]
+_SECRETS = [
     (_AUTHORIZATION, _authorization),
     (re.compile(r"(?i)(\bbearer[ \t]+)[A-Za-z0-9._~+/-]{16,}=*"), rf"\1{REDACTED}"),
     (re.compile(r"(?<=://)([^/\s:@\"']*):[^/\s\"']+@"), rf"\1:{REDACTED}@"),
@@ -439,6 +461,9 @@ def redact(text: str, *, cut: bool = False, note: bool = False, part: bool = Fal
         text = REDACTED + text[key.end():]
     for _ in range(4):
         previous = text
+        for pattern, replacement in _KEYS:
+            text = pattern.sub(replacement, text)
+        text = _redact_footed_keys(text)
         for pattern, replacement in _SECRETS:
             text = pattern.sub(replacement, text)
         text = _redact_assignments(text, note)
