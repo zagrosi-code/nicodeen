@@ -387,7 +387,9 @@ export async function take(
     cuts = true;
     for (const one of ready.splice(0)) one.bits.close();
     stand = box.appendChild(document.createElement('div'));
-    const images = {};
+    const images = {},
+      views = {},
+      loaded = name => images[name].complete && images[name].naturalWidth;
     let drawn, front;
     Object.assign(stand.style, { position: 'absolute', inset: 0, overflow: 'hidden', isolation: 'isolate' });
     const add = one => {
@@ -404,18 +406,20 @@ export async function take(
       return stand.appendChild(image);
     };
     return () => {
-      const old = live.view;
       live.view = here();
       each(live);
       const [x, y, width] = live.view,
         [w, h] = [width / 2, (width / 2) * shape()],
         fills = one =>
           one.x <= x - w * 0.99 && one.x + one.w >= x + w * 0.99 && one.y <= y - h * 0.97 && one.y + one.w * one.ratio >= y + h * 0.97,
-        best = list.filter(one => fills(one) && live.show[one.name] > 0.5).at(-1) ?? list[0],
-        next = (images[best.name] ??= add(best));
-      if (next.complete && next.naturalWidth) front = best.name;
-      else if (front) {
-        live.view = keep(old);
+        best = list.filter(one => fills(one) && live.show[one.name] > 0.5).at(-1) ?? list[0];
+      images[best.name] ??= add(best);
+      views[best.name] = live.view;
+      // The visitor may move on before even the first image decodes. Keep each image with its own camera.
+      if (loaded(best.name)) front = best.name;
+      else front ??= Object.keys(images).find(loaded);
+      if (front && front !== best.name) {
+        live.view = keep(views[front]);
         each(live);
       }
       const key = `${front} ${live.view} ${box.clientWidth} ${box.clientHeight}`;

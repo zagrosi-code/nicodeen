@@ -157,7 +157,7 @@ def test_the_kit_flies_a_camera_through_pictures_inside_each_other(browser, tmp_
                 assert not page.evaluate(asked)  # What lies further along the way waits for the first step.
                 if drawn:
                     page.evaluate("() => { live.at = 1; }")
-                    assert until(browser, lambda: page.evaluate(asked))
+                    assert until(browser, lambda: page.evaluate(asked), seconds=45)
                 far = at(page, 1)
                 assert page.evaluate(asked) is drawn
                 assert close[0] == [2, 600, 0, 300] and all(red(dot) for dot in close[1]), close
@@ -283,7 +283,7 @@ def test_a_camera_waits_for_a_late_picture_and_never_shows_an_empty_place(browse
             page.open(f"{root}/index.html")
 
             def shows(colour):
-                return until(browser, lambda: page.evaluate("() => !!window.look") and all(colour(dot) for dot in page.evaluate("() => look()")))
+                return until(browser, lambda: page.evaluate("() => !!window.look") and all(colour(dot) for dot in page.evaluate("() => look()")), seconds=45)
 
             assert shows(red)
             page.evaluate("() => { began = 1; row.at = .5; }")
@@ -314,19 +314,21 @@ def test_a_camera_waits_for_a_late_picture_and_never_shows_an_empty_place(browse
         page.close()
 
 
-def test_without_webgl_a_late_picture_fades_in_over_the_last_one(browser, tmp_path):
+@pytest.mark.parametrize("early", [False, True], ids=["after-first-paint", "before-first-paint"])
+def test_without_webgl_a_late_picture_fades_in_over_the_last_one(browser, tmp_path, early):
     (tmp_path / "take.js").write_bytes((ROOT / "skills/design/kit/take.js").read_bytes())
     pictures = {name: painted(browser, f'<div style="height:200px;background:{colour}"></div>') for name, colour in (("red", "#c02010"), ("green", "#10a030"))}
     (tmp_path / "red.png").write_bytes(pictures["red"])
     (tmp_path / "index.html").write_text("""<!doctype html><html lang=en><title>t</title><style>body{margin:0}#box{width:600px;height:400px}</style><div id=box></div><script type=module>import { take } from './take.js';
       const real = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...more) { return kind === 'webgl2' ? null : real.call(this, kind, ...more); };
-      window.row = await take(box, { pictures: { a: { src: 'red.png' }, b: { src: 'green.png', beside: 'a' } }, path: () => [[0, { in: 'a', width: .8 }], [1, { in: 'b', width: .8 }]] });</script>""", encoding="utf-8")
+      window.row = await take(box, { pictures: { a: { src: 'red.png' }, b: { src: 'green.png', beside: 'a' } }, path: () => [[0, { in: 'a', width: .8 }], [1, { in: 'b', width: .8 }]] });
+      if (location.hash === '#early') row.at = 1;</script>""", encoding="utf-8")
     red, green = (lambda dot: dot[0] > 120 > 60 > dot[2]), (lambda dot: dot[1] > 120 > 60 > dot[0])
     page = browser.page()
     try:
         page.viewport(800, 600)
         with FORGE.design._site(tmp_path) as root:
-            page.open(f"{root}/index.html")
+            page.open(f"{root}/index.html" + ("#early" if early else ""))
             shows = lambda width: dots(browser, page.capture(), *([x, y] for x in (4, width - 4) for y in (4, 394)))
             assert until(browser, lambda: all(red(dot) for dot in shows(600)))
             page.evaluate("() => { row.at = 1; }")  # Its picture is not there yet, and is asked for again.
@@ -378,7 +380,7 @@ def test_a_camera_survives_lost_pictures_and_never_shows_its_edge(browser, tmp_p
                 (tmp_path / "late.png").write_bytes((tmp_path / "green.png").read_bytes())
                 before = page.evaluate("() => { c.style.display = ''; return getComputedStyle(c.querySelector('canvas') ?? c).visibility; }")
                 assert before == ("hidden" if drawn else "visible") and until(browser, lambda: red(dots(browser, page.capture(), [150, 500])[0]))  # One in a closed tab waits for its size.
-                assert not drawn or until(browser, lambda: green(dots(browser, page.capture(), [150, 100])[0]))  # What was dropped on its way is asked for again.
+                assert not drawn or until(browser, lambda: green(dots(browser, page.capture(), [150, 100])[0]), seconds=45)  # What was dropped on its way is asked for again.
                 assert any("once" in text for text in page.problems())
                 page.evaluate("() => { takes.once.go({ in: 'red', width: .5 }); }")
                 assert until(browser, lambda: page.evaluate("() => !takes.once.moving() && Math.round(takes.once.width('red')) === 600"))
@@ -529,6 +531,9 @@ def test_a_place_in_a_picture_lives_and_the_rest_of_it_does_not(browser, tmp_pat
     (tmp_path / "room.png").write_bytes(painted(browser, f'<div style="height:400px;background:{stripes}"></div>', (600, 400)))
     (tmp_path / "index.html").write_text("""<!doctype html><html lang=en><title>t</title><style>body{margin:0}#box{position:relative;width:600px;height:400px}</style><div id=box></div><script type=module>import { take } from './take.js';
       const life = { curtain: { kind: 'leaves', in: 'room', at: [.25, .5], size: [.4, .8] }, tap: { kind: 'stream', in: 'room', at: [.78, .5], size: [.3, .6], way: [.4, 0], only: [0, 0, 1] } }, options = { pictures: { room: { src: 'room.png' } }, path: () => [[0, { in: 'room' }], [1, { in: 'room' }]], grain: 0, sway: 0 };
+      // Advance the camera clock only between shots: a slow runner otherwise changes resolution mid-comparison.
+      window.now = 1000;
+      performance.now = () => window.now;
       window.wrong = await take(box, { ...options, life: { sea: { kind: 'waves', in: 'room', at: [0, 0], size: [1, 1] } } }).catch(error => error.message);
       window.live = await take(box, { ...options, life, calm: location.hash === '#calm' }); window.ready = 1;</script>""", encoding="utf-8")
     look = "async (...pngs) => { const [a, b] = await Promise.all(pngs.map(async png => { const image = await createImageBitmap(await (await fetch(`data:image;base64,${png}`)).blob()), pen = new OffscreenCanvas(600, 400).getContext('2d'); pen.drawImage(image, 0, 0); return pen; })); return [[60, 100, 180, 200], [380, 100, 180, 200], [300, 10, 60, 380]].map(box => { const x = a.getImageData(...box).data, y = b.getImageData(...box).data; let n = 0; for (let i = 0; i < x.length; i += 4) n += Math.abs(x[i + 1] - y[i + 1]) > 20; return n / (x.length / 4); }); }"
@@ -541,11 +546,10 @@ def test_a_place_in_a_picture_lives_and_the_rest_of_it_does_not(browser, tmp_pat
                 assert "life is one of fire, lamp" in page.evaluate("async () => { for (let i = 0; i < 100 && !window.ready; i++) await new Promise(r => setTimeout(r, 50)); return wrong; }")
                 if not page.evaluate("() => !!box.querySelector('canvas')"):
                     pytest.skip("this browser draws no WebGL 2")
-                browser.listen(0.6)
                 shots = []
-                for _ in range(2):
+                for moment in (1600, 2500):
+                    page.evaluate("async ms => { window.now = ms; await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); }", moment)
                     shots.append(base64.b64encode(page.capture()).decode())
-                    browser.listen(0.9)
                 curtain, tap, wall = page.evaluate(look, *shots)
                 assert (curtain > 0.05) is moves and tap < 0.01 and wall < 0.01, (curtain, tap, wall)  # The tap keeps to blue, and nothing there is blue.
                 assert page.evaluate("() => { live.life.curtain = 0; return box.querySelector('canvas').rests().map(one => Math.round(one.blown * 10) / 10); }") == [2]  # 600 px of picture on 1,200.

@@ -401,7 +401,9 @@ def _draws(page: _browser.Page, script: str, how: dict[str, Any], way: str, late
     # Hold existing loops still on this disposable page so they cannot hide what the click draws.
     page.evaluate("() => { for (const a of document.getAnimations()) if (a.effect?.getTiming().iterations === Infinity) a.pause(); }")
     before = [page.capture()]
-    page.browser.listen(1.2)  # Longer than the next wait: what a clock changes in that time, no button did.
+    # Let the page's own timers and paint run before the second baseline, even on a busy renderer.
+    page.evaluate("() => new Promise(done => setTimeout(done, 1200))")
+    page.frame()
     before.append(page.capture())
     restless = page.evaluate(script, "heard") > asked
     page.point(spot["x"], spot["y"], click=True)

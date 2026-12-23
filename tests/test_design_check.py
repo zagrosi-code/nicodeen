@@ -294,9 +294,13 @@ def test_nothing_a_button_starts_is_written_whoever_would_send_it(browser, shop,
       for (const [name, act] of Object.entries(acts)) document.getElementById(name).onclick = event => {{ if (event.isTrusted || !{str(genuine).lower()}) act(); }};</script>"""
     with FORGE.design_look.shown(browser, root, LAPTOP, {}) as page:  # Left alone they do write, or this would prove nothing.
         page.evaluate("async own => { if (own) await navigator.serviceWorker.ready; }", by == "workers")
+        # Let each frame or worker finish its own request before another opens a window.
         for name in does:
+            before = len(asked)
             page.evaluate("name => { try { acts[name](); } catch { /* The socket is closed. */ } }", name)
-        assert until(browser, lambda: len(asked) >= writes), asked
+            if name != "socket":
+                assert until(browser, lambda: len(asked) > before), (name, asked)
+        assert len(asked) == writes, asked
     asked.clear()
     done, dead = pressed(browser, root)
     browser.listen(0.5)
