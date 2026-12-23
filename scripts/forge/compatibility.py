@@ -856,8 +856,8 @@ def status(planning: Path, target: Path, section: str) -> dict:
             except ValueError:
                 original = False
             return {"mode": "required", "stage": "baseline" if original else "blocked", **shown,
-                    "error": error if original else error + " The original source is not here: capture the baseline with --before, or "
-                                                         "restore it explicitly first."}
+                    "error": error if original else error + " Capture a new baseline with --before, which runs it in a copy of the "
+                                                         "original. Original source must be restored explicitly only without it."}
         try:
             completion_evidence(planning, target, section)
         except ValueError as exc:

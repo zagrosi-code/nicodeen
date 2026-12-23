@@ -82,13 +82,15 @@ def capture(planning: Path, target: Path, section: str, command: list[str], *, s
     lacks = _lacking(planning, target, section) if stage is None else lambda commit: None  # A pair's origin tells.
     if commit and _resolved(target, commit) is None:
         raise ValueError(f"{commit} names no commit here: {_otherwise(target)}")
-    if commit and (builder := lacks(commit)):
+    # One commit may have brought a recorded section's change along with earlier ones. Without a record, there may be none.
+    if commit and section not in _records(planning) and (builder := lacks(commit)):
         raise ValueError(f"Nothing shows that {commit} holds what {builder} built in files that {section} changes too, so a check "
                          f"failing there would tell nothing of {section}: {_otherwise(target)}")
     commits = [found for name in ([commit] if commit else _commits(planning, target, section, stage, lacks))
                if (found := _resolved(target, name))]
     if not commits:
-        raise ValueError(f"No commit here shows the source right before {section}'s change: {_otherwise(target)}")
+        raise ValueError(f"No commit here shows the source right before {section}'s change, with what earlier sections built in the "
+                         f"same files: {_otherwise(target)}")
     with tempfile.TemporaryDirectory(prefix="nicodeen-before-", ignore_cleanup_errors=True) as temporary:
         folder, number = Path(temporary).resolve(), count()
 

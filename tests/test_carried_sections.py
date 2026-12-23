@@ -511,6 +511,8 @@ def test_waived_sections_are_proven_as_they_were(tmp_path):
     capture(runtime, here, SECOND, check("source.py"))
     entry = call(runtime, here, "next-section")
     assert entry["next_section"] == SECOND and "with --before" in entry["next_action"], "it ran on the finished source"
+    refused = capture(runtime, here, SECOND, check(SOURCES[SECOND]), "--before", ok=False)
+    assert f"does not pass without {SECOND}'s change" in refused["error"]
     assert follow(runtime, entry["commands"]["verify_before"])["outcome"] == "passed"
     capture(runtime, here, SECOND, check("source.py"))
     submit(runtime, here, SECOND, "--red-waiver", "refactor", "Only moves code")
@@ -1070,11 +1072,38 @@ def test_a_change_committed_before_its_failing_run_is_found(tmp_path):
     commit(repo, "build the first")
     (repo / SOURCES[SECTION]).write_text("def sign_in(): pass\n")
     commit(repo, "build the second")
+    (repo / SOURCES[SECTION]).write_text("def sign_in(): return\n")
+    assert "somewhere else" in capture(runtime, repo, SECOND, check("source.py"), "--before", ok=False)["error"]
     argv = [sys.executable, "-c", f"import sys; sys.exit('def' not in open('{SOURCES[SECTION]}').read())"]
-    before = capture(runtime, repo, SECOND, argv, "--before")["before"]
+    before = capture(runtime, repo, SECOND, argv, "--before")["before"]  # The last edit alone breaks nothing.
     assert before == {"commit": git(repo, "rev-parse", "HEAD^"), "changed": [SOURCES[SECTION]]}
     capture(runtime, repo, SECOND, argv)
     submit(runtime, repo, SECOND, "--file", SOURCES[SECTION])
+
+
+def test_what_an_earlier_section_removed_stays_removed(tmp_path):
+    """The plan's start still held it, so it shows less than right before the change. A shallow clone may lack the rest."""
+    runtime = forge()
+    repo = unit_repo(tmp_path, SECTION, SECOND)
+    (repo / "old.py").write_text("old = 1\n")
+    commit(repo, "to remove")
+    start = git(repo, "rev-parse", "HEAD")
+    set_up(runtime, repo)
+    capture(runtime, repo, SECTION, check(SOURCES[SECTION]), ok=False)
+    write(repo, SECTION)
+    git(repo, "rm", "-q", "old.py")
+    capture(runtime, repo, SECTION, check(SOURCES[SECTION]))
+    submit(runtime, repo, SECTION, "--file", "old.py")
+    commit(repo, "build the first")
+    build(runtime, repo, SECOND)
+    commit(repo, "build the second")
+    here = checkout(repo, "clone")
+    assert capture(runtime, here, SECOND, check(SOURCES[SECOND]), "--before")["before"]["changed"] == [SOURCES[SECOND]]
+    result = capture(runtime, here, SECOND, check(SOURCES[SECOND]), "--before", start)
+    assert result["before"]["changed"] == ["old.py", SOURCES[SECOND]], "only when asked for"
+    git(repo, "clone", "-q", "--depth", "1", f"file://{repo.as_posix()}", str(tmp_path / "shallow"))
+    refused = capture(runtime, tmp_path / "shallow", SECOND, check(SOURCES[SECOND]), "--before", ok=False)
+    assert "run git fetch --unshallow, as this clone is shallow, or name the commit" in refused["error"]
 
 
 @pytest.mark.parametrize("records", ["with the code", "at the end", "with the code, in one commit"])
@@ -1108,7 +1137,9 @@ def test_what_an_earlier_section_built_never_goes_back(tmp_path, records):
     commit(here, "prove the first, whose file is as the second left it")
     before = call(runtime, here, "next-section")["commands"]["verify_before"]
     if records == "with the code, in one commit":
-        assert f"No commit here shows the source right before {SECOND}" in follow(runtime, before, ok=False)["error"]
+        refused = follow(runtime, before, ok=False)["error"]
+        assert f"No commit here shows the source right before {SECOND}'s change, with what earlier" in refused and "--unshallow" not in refused
+        assert capture(runtime, here, SECOND, argv, "--before", start)["before"] == {"commit": start, "changed": [SOURCES[SECTION]]}
     else:
         assert follow(runtime, before)["before"] == {"commit": first, "changed": [SOURCES[SECTION]]}
 
