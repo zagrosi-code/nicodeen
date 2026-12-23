@@ -17,6 +17,8 @@ def test_maintenance_trial_requires_two_frozen_versions_and_blind_preference(sho
         return workflow(root, "trial", action, "--trial-dir", str(folder), *args, status=status)
     request = ("--task", "Accept an optional order number", "--command", surprise)
     run(shop, "freeze", "--candidate", "author_sun", "--command", original)
+    assert (folder / "trial.json.lock").is_file()
+    assert not (shop / "trial.json.lock").exists()
     assert "two" in run(shop, "reveal", *request, status=1)["error"]
     run(peer, "freeze", "--candidate", "author_moon", "--command", original)
     for root, name in ((shop, "author_sun"), (peer, "author_moon")):
@@ -30,3 +32,9 @@ def test_maintenance_trial_requires_two_frozen_versions_and_blind_preference(sho
     assert "load_order" in (folder / "blind/A.diff").read_text()
     assert run(shop, "judge", "--preference", "A")["preferred"] in ("author_sun", "author_moon")
     assert "already" in run(shop, "judge", "--preference", "B", status=1)["error"]
+
+
+def test_trial_refuses_to_create_a_lock_in_the_checkout(shop):
+    folder = shop / "implementation"
+    report = workflow(shop, "trial", "compare", "--trial-dir", str(folder), status=1)
+    assert "external trial" in report["error"] and not folder.exists()
