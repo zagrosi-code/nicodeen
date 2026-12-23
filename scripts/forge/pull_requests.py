@@ -23,8 +23,9 @@ REMOTE = re.compile(r"^(?:https?://(?:[^@/]+@)?|ssh://(?:[^@/]+@)?|[^@/]+@)(?P<h
 SAID = 2000  # Characters of one comment.
 TOLD = 60_000  # Characters of all comments and reviews that the text report prints.
 LOG = 3000  # Characters of a failing job's log.
+BAD = ("FAILURE", "ERROR")  # GitHub's word for checks of which one failed.
 CHECKS = """commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename
-  ... on CheckRun { name status conclusion detailsUrl databaseId checkSuite { app { name } workflowRun { event workflow { name } } } }
+  ... on CheckRun { name status conclusion detailsUrl databaseId checkSuite { app { name } workflowRun { event workflow { id name } } } }
   ... on StatusContext { context state targetUrl } } } } } } }"""
 COMMENTS = "totalCount nodes { author { __typename login } body createdAt url }"
 STATUS = f"""query($owner: String!, $name: String!, $number: Int!) {{ repository(owner: $owner, name: $name) {{ pullRequest(number: $number) {{
@@ -34,7 +35,8 @@ STATUS = f"""query($owner: String!, $name: String!, $number: Int!) {{ repository
   reviews(last: 30) {{ totalCount nodes {{ author {{ __typename login }} state body submittedAt url commit {{ oid }} }} }}
   {CHECKS} }} }} }}"""
 FIND = """query($owner: String!, $name: String!, $branch: String!) { repository(owner: $owner, name: $name) {
-  pullRequests(headRefName: $branch, first: 10, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number state headRefOid } } } }"""
+  pullRequests(headRefName: $branch, first: 100, orderBy: {field: CREATED_AT, direction: DESC}) { nodes {
+    number state headRefOid headRepository { nameWithOwner } } } } }"""
 QUEUE = f"""query($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{
   pullRequests(states: OPEN, first: 50, orderBy: {{field: CREATED_AT, direction: ASC}}) {{ totalCount nodes {{
     number title url isDraft mergeable reviewDecision createdAt updatedAt additions deletions changedFiles bodyText author {{ login }}
@@ -104,30 +106,43 @@ def repositories(root: Path, name: str | None) -> list[tuple[str, str, str]]:
             raise ValueError("Name the repository as OWNER/NAME.")
         host, owner, repository = parts if len(parts) == 3 else ["github.com", *parts]
         return [(host, owner, repository)]
+    if not (found := _remotes(root)):
+        raise ValueError("No remote here points at a GitHub repository; name it with --repo OWNER/NAME.")
+    return found
+
+
+def _remotes(root: Path) -> list[tuple[str, str, str]]:
+    """The GitHub repositories that the remotes point at."""
     found = []
     for remote in ("upstream", "origin", *(_provenance.git(root, "remote", check=False) or "").split()):
         url = (_provenance.git(root, "remote", "get-url", "--", remote, check=False) or "").strip()
         if (match := REMOTE.match(url)) and (place := (match["host"], match["owner"], match["name"])) not in found:
             found.append(place)
-    if not found:
-        raise ValueError("No remote here points at a GitHub repository; name it with --repo OWNER/NAME.")
     return found
 
 
 def _own(root: Path, places: list[tuple[str, str, str]]) -> tuple[tuple[str, str, str], int]:
-    """The pull request of the branch checked out here, an open one first."""
+    """The pull request of the branch checked out here. Any fork may have a branch of its name, so those that stand at this commit or come from a
+    repository that a remote here points at go first, and of these the open ones."""
     branch = (_provenance.git(root, "symbolic-ref", "--short", "-q", "HEAD", check=False) or "").strip()
     if not branch:
         raise ValueError("No branch is checked out; give the pull request's number.")
-    held = []
+    head, here = _provenance.commit_id(root, "HEAD"), {"/".join(place[1:]).lower() for place in _remotes(root)}
+    found: list[tuple[tuple[bool, bool, bool], tuple[str, str, str], int]] = []
     for place in places:
-        rows = _query(place, FIND, branch=branch)["pullRequests"]["nodes"]
-        held += [(place, row) for row in rows]
-        if opened := next((row for row in rows if row["state"] == "OPEN"), None):
-            return place, opened["number"]
-    if not held:
+        for row in _query(place, FIND, branch=branch)["pullRequests"]["nodes"]:
+            moved, home = row["headRefOid"] != head, (row.get("headRepository") or {}).get("nameWithOwner") or ""
+            found.append(((moved and home.lower() not in here, row["state"] != "OPEN", moved), place, row["number"]))
+        if any(not (foreign or closed) for (foreign, closed, _), *_ in found):
+            break
+    if not found:
         raise ValueError(f"No pull request comes from the branch {branch}.")
-    return held[0][0], held[0][1]["number"]
+    best = min(found)[0]
+    own, *others = [(place, number) for rank, place, number in found if rank == best]
+    if others and not best[1]:  # Of closed ones the newest counts.
+        named = _markdown.some([f"{'/'.join(place[1:])}#{number}" for place, number in (own, *others)])
+        raise ValueError(f"Several open pull requests come from a branch {branch}: {named}. Give the number of the one you mean.")
+    return own
 
 
 class Checks(NamedTuple):
@@ -141,31 +156,39 @@ class Checks(NamedTuple):
 
     @property
     def fails_unlisted(self) -> bool:
-        return bool(self.unlisted) and self.state in ("FAILURE", "ERROR") and not self.named("failed")
+        return bool(self.unlisted) and self.state in BAD and not self.named("failed")
 
 
 def _checks(pull: dict[str, Any]) -> Checks:
-    """The head's checks, each passed, failed or pending. Two workflows may name a job alike, and only a newer run of the same one counts."""
+    """The head's checks, each passed, failed or pending. Two workflows may name a job alike, and even share a name: only a newer run of the same
+    one counts instead of an older."""
     rollup = next((node["commit"]["statusCheckRollup"] for node in pull["commits"]["nodes"]), None)
     if not rollup:
         return Checks([])
-    rows: dict[tuple[str, ...], dict[str, Any]] = {}
+    rows: dict[tuple[Any, ...], dict[str, Any]] = {}
+    replaced = []
     for item in rollup["contexts"]["nodes"]:
         if item["__typename"] == "CheckRun":
             outcome = ("pending" if item["status"] != "COMPLETED"
                        else "passed" if item["conclusion"] in ("SUCCESS", "NEUTRAL", "SKIPPED") else "failed")
             suite = item.get("checkSuite") or {}
             run = suite.get("workflowRun") or {}
-            workflow, event = (run.get("workflow") or {}).get("name") or "", run.get("event") or ""
-            key = (workflow or (suite.get("app") or {}).get("name") or "", event, item["name"])
+            source, event = run.get("workflow") or {}, run.get("event") or ""
+            workflow = source.get("name") or ""
+            key = (source.get("id") or workflow or (suite.get("app") or {}).get("name"), event, item["name"])
             name = (f"{workflow} / " if workflow else "") + item["name"] + (f" ({event})" if event else "")
             row = {"name": name, "outcome": outcome, "url": item["detailsUrl"], "job": item["databaseId"]}
         else:
             outcome = {"SUCCESS": "passed", "PENDING": "pending", "EXPECTED": "pending"}.get(item["state"], "failed")
             key, row = (item["context"],), {"name": item["context"], "outcome": outcome, "url": item["targetUrl"], "job": None}
-        if key not in rows or (row["job"] or 0) >= (rows[key]["job"] or 0):
-            rows[key] = row
-    return Checks(list(rows.values()), _beyond(rollup["contexts"]), rollup.get("state"))
+        if key in rows:
+            older, row = sorted((rows[key], row), key=lambda each: each["job"] or 0)
+            replaced.append(older)
+        rows[key] = row
+    found = Checks(list(rows.values()), _beyond(rollup["contexts"]), rollup.get("state"))
+    if found.state in BAD and not found.named("failed"):  # It still counts one that seems replaced.
+        found.rows.extend(row for row in replaced if row["outcome"] == "failed")
+    return found
 
 
 def _beyond(connection: dict[str, Any]) -> int:

@@ -295,7 +295,18 @@ def _secrets(root: Path, base: str, files: list[_leftovers.Changed], gaps: list[
     return problems
 
 
-def _branch_problems(root: Path, base: str, tip: str, files: list[_leftovers.Changed], about: dict[str, Any], body_file: Path | None,
+def _uncommitted(root: Path, body_file: Path | None) -> list[str]:
+    """The files that differ from the last commit, without the one that holds the text."""
+    found, rows = [], iter(_git(root, "status", "--porcelain", "-z", "--untracked-files=all").split("\0"))
+    for row in filter(None, rows):
+        if set(row[:2]) & {"R", "C"}:
+            next(rows, None)  # The name it had before.
+        if body_file is None or (root / row[3:]).resolve() != body_file.resolve():
+            found.append(row[3:])
+    return found
+
+
+def _branch_problems(root: Path, base: str, tip: str, files: list[_leftovers.Changed], about: dict[str, Any], dirty: list[str],
                      gaps: list[str]) -> list[dict[str, Any]]:
     found = []
     merged = _integrity._git(root, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", tip, "HEAD")
@@ -303,12 +314,6 @@ def _branch_problems(root: Path, base: str, tip: str, files: list[_leftovers.Cha
         found.append(_problem("conflict", f"It conflicts with the base in {_markdown.some(names)}.", "Merge the base in and settle it."))
     elif merged.returncode > 1:
         gaps.append("Conflicts with the base: Git could not try the merge, which takes version 2.38 or later and a shared history.")
-    dirty, rows = [], iter(_git(root, "status", "--porcelain", "-z", "--untracked-files=all").split("\0"))
-    for row in filter(None, rows):
-        if set(row[:2]) & {"R", "C"}:
-            next(rows, None)  # The name it had before.
-        if body_file is None or (root / row[3:]).resolve() != body_file.resolve():
-            dirty.append(row[3:])
     if dirty:
         found.append(_problem("uncommitted", f"{_output.plural(len(dirty), 'uncommitted file')}: {_markdown.some(dirty)}.", "Commit them, or leave them out on purpose."))
     found += [_problem("weaker-tests", f"{flag['kind']}: {flag['text']}", "Undo it, or tell reviewers why.", f"{flag['path']}:{flag['line']}")
@@ -340,9 +345,10 @@ def _since(root: Path, seen: str, base: str) -> list[dict[str, Any]]:
         return [_problem("rewritten", f"The history no longer holds {seen[:12]}, which reviewers saw.", "Add commits instead of rewriting them.")]
     # The base may have moved into the branch since, and what came from there is not this round's.
     before = _git(root, "merge-base", base, commit).strip() or base
-    added = {name for name in _git(root, "diff", "-z", "--name-only", "--no-renames", "--diff-filter=A", before, commit).split("\0") if name}
+    asked = ("diff", "-z", "--ignore-submodules=none")
+    added = {name for name in _git(root, *asked, "--name-only", "--no-renames", "--diff-filter=A", before, commit).split("\0") if name}
     # Each renamed file is three parts: how alike the two are, the old name and the new.
-    moved = _git(root, "diff", "-z", "--name-status", "--find-renames", "--diff-filter=R", commit, "HEAD").split("\0")[1::3]
+    moved = _git(root, *asked, "--name-status", "--find-renames", "--diff-filter=R", commit, "HEAD").split("\0")[1::3]
     now = set(_names(root, "HEAD"))
     lost = [name for name in sorted(added) if name not in now and name not in moved]
     lost += [name for name in sorted(added & now) if not _git(root, "show", f"HEAD:{name}").strip() and _git(root, "show", f"{commit}:{name}").strip()]
@@ -365,8 +371,10 @@ def check(root: Path, base: str | None, body: str | None, title: str, since: str
     packages = [lead.text.partition(",")[0] for lead in leads if lead.kind == "dependency"]
     tip = start.tip or start.commit
     about, gaps = rules(root, tip), list(present.gaps)
-    proof = _finish_check.proof(root)
-    problems = _secrets(root, start.commit, files, gaps) + _branch_problems(root, start.commit, tip, files, about, body_file, gaps)
+    dirty = _uncommitted(root, body_file)
+    # A check that ran on code which the commit lacks proves nothing about the commit.
+    proof = _finish_check.proof(root) if all(PurePosixPath(name).suffix.lower() in _finish_check.IDLE or _finish_check.OURS.search(name) for name in dirty) else None
+    problems = _secrets(root, start.commit, files, gaps) + _branch_problems(root, start.commit, tip, files, about, dirty, gaps)
     if since:
         told = {(problem["kind"], problem["text"]) for problem in problems}
         problems += [problem for problem in _since(root, since, start.commit) if (problem["kind"], problem["text"]) not in told]

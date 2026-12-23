@@ -302,7 +302,8 @@ class Look:
     def defining(self, names: set[str]) -> dict[str, set[str]]:
         """The files that define each of these names now."""
         found: dict[str, set[str]] = defaultdict(set)
-        told = self.git.run("grep", "-I", "-w", "-F", "--null", "-f", "-", *([self.tree] if self.tree else []), "--", stdin="\n".join(names).encode()) if names else None
+        within = [] if self.tree is None else [self.tree or "--cached"]
+        told = self.git.run("grep", "-I", "-w", "-F", "--null", "-f", "-", *within, "--", stdin="\n".join(names).encode()) if names else None
         for row in told.stdout.decode("utf-8", "replace").split("\n") if told else ():
             path, _, text = row.partition("\0")
             found[_loss.defined(text)[0]].add(path.removeprefix(f"{self.tree}:"))
@@ -371,8 +372,8 @@ def _twins(changes: list[_loss.Changes], result: _loss.Changes | None) -> Iterat
 
 
 def find(git: Git, case: Case, changes: list[_loss.Changes], result: _loss.Changes | None, tree: str | None) -> list[dict[str, Any]]:
-    """The leads, given both sides' changes, what became of these (None before the merge), and the tree that holds the result, or None for
-    the files on disk."""
+    """The leads, given both sides' changes, what became of these (None before the merge), and the tree that holds the result, "" for the index
+    or None for the files on disk."""
     files: dict[str, list[str]] = defaultdict(list)  # By the last part of what an import calls them.
     for path in git.names(*(["ls-tree", "-r", "-z", "--name-only", tree] if tree else ["ls-files", "-z"])):
         files[posixpath.basename(_stem(path))].append(path)

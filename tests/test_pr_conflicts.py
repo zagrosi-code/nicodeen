@@ -149,6 +149,11 @@ SETTLED = [
     ("guard.py", LOAD, GUARD, LOAD.replace("(path)\n    save", "(path, 1)\n    save"), GUARD.replace("(path)\n    save", "(path, 1)\n    save"), []),
     ("unguarded.py", LOAD, GUARD, LOAD.replace("(path)\n    save", "(path, 1)\n    save"), GUARD,
      [("lost", 3, ("main", "gone", ["    data_unguarded = load(path, 1)"]))]),
+    # Spaces count in a string, and not between two apostrophes.
+    ("city.py", 'CITY_@ = "NewYork"\n', 'CITY_@ = "New York"\n', 'CITY_@ = "NewYork"\nTAX_@ = 1\n', 'CITY_@ = "NewYork"\nTAX_@ = 1\n',
+     [("lost", 1, ("work", "gone", ['CITY_city = "New York"']), ("work", "back", ['CITY_city = "NewYork"']))]),
+    ("table.md", "| It's @ | can't |\n| b | c |\n", "| It's @ | can't |\n| bb @   | c     |\n", "| It's @ | can't |\n| b | c |\n| longer @ | d |\n",
+     "| It's @   | can't |\n| bb @     | c     |\n| longer @ | d     |\n", []),
     # Both kept: two classes with the same methods, and a page about conflict markers.
     ("jobs.py", "import os\n", *("import os\n" + jobs for jobs in (JOB.format("Mail"), JOB.format("Text"), JOB.format("Mail") + JOB.format("Text"))), []),
     # An import that both sides added counts once, wherever each of them put it.
@@ -178,7 +183,7 @@ def test_what_a_resolution_lost(parted, tool, monkeypatch):
     report = tool.check(root)
     assert told(report) == {row[0]: row[5] for row in SETTLED if row[5]} and report["state"] == "settled"
     lost = [finding for finding in report["findings"] if finding["kind"] == "lost"]
-    assert report["wrote"] - report["kept"] == sum(side["lost"] for finding in lost for side in finding["sides"]) == 20
+    assert report["wrote"] - report["kept"] == sum(side["lost"] for finding in lost for side in finding["sides"]) == 21
     # Once it is committed it still says so, and also when more work follows.
     git(root, "add", "-A")
     git(root, "commit", "-qm", "Merge branch 'main' into work")
@@ -354,7 +359,7 @@ def test_clashes_that_are_not_about_lines(parted, tool):
     assert clashes(report) == said and report["state"] == "open"
     git(root, "rm", "-qf", "shop.py")
     report = tool.check(root)
-    assert list(clashes(report)) == report["unmerged"] == ["logo.png"] and report["state"] == "open"
+    assert list(clashes(report)) == report["not_added"] == ["logo.png"] and report["state"] == "open"
     git(root, "add", "logo.png")
     report = tool.check(root)
     assert not clashes(report) and report["state"] == "settled"
@@ -382,23 +387,45 @@ def test_changes_that_no_line_shows(parted, tool):
     git(root, "update-index", "--cacheinfo", f"160000,{second},lib")
     git(root, "commit", "-q", "--amend", "--no-edit")
     git(root, "reset", "-q", "--hard")
+    git(root, "config", "diff.ignoreSubmodules", "all")
     assert told(tool.check(root)) == {path: [("file", None, f"main {text}")] for path, text in {
         "lib": "changed it, and the result has another version", "logo.png": "changed it, and the result has another version", "new.png": "added it, and it is gone",
         "old.png": "had deleted it, and it is back", "pkg/__init__.py": "added it, and it is gone", "run.sh": "made it executable, and it is not",
         "shop.py": "had renamed it to store.py, and it has its old name"}.items()}
 
 
-def test_a_nested_repository_that_goes_back(parted, tool):
-    """A merge leaves the old commit checked out, and `git add -A` then puts it into the merge."""
-    root = parted({}, {}, {"note.md": "x\n"})
+@pytest.mark.parametrize("how, clash", [("--no-commit", False), ("--no-commit", True), ("--squash", False)])
+def test_a_nested_repository_that_goes_back(parted, tool, how, clash):
+    """A merge leaves the old commit checked out, and `git add -A` then puts it into the merge, also where a setting hides that."""
+    root = parted({"note.md": "y\n"} if clash else {}, {"note.md": "z\n"}, {"note.md": "x\n"})
+    git(root, "config", "diff.ignoreSubmodules", "all")
     [old, new] = (git(root, "rev-parse", name).strip() for name in ("main~1", "main"))
     for branch, linked in (("main", new), ("work", old)):
         git(root, "switch", "-q", branch)
         commit(root, "link", {}, links=[("lib", linked)] if branch == "main" else [])
-    git(root, "merge", "-q", "--no-commit", "main")
+    merge(root, {"note.md": "y\nz\n"} if clash else None, how=("merge", "-q", how, "main"))
     assert not tool.check(root)["findings"]
     git(root, "update-index", "--cacheinfo", f"160000,{old},lib")
     assert told(tool.check(root)) == {"lib": [("file", None, "main changed it, and the result has another version")]}
+
+
+def test_the_commit_takes_each_file_as_it_was_added(parted, tool):
+    """A repair that only stands on disk is not in it, and neither is an edit of a file that no side touched."""
+    root = parted({"shop.py": BODY + OURS}, {"shop.py": BODY + THEIRS}, {"shop.py": BODY, "note.md": "x\n"})
+    whole, lost = BODY + OURS + THEIRS, {"shop.py": [("lost", 7, ("main", "gone", lines(THEIRS)[2:]))]}
+    merge(root, {"shop.py": whole})
+    for added, now, found, state, step in (
+            (None, whole, {}, "settled", "`git add` what is not added yet"), (whole, whole, {}, "settled", "Nothing is lost."),
+            (BODY + OURS, whole, lost, "settled", "`git add` what is not added yet"), (BODY + OURS, BODY + OURS, lost, "settled", "Go through the list"),
+            (BODY + OURS + "=======\n" + THEIRS, whole, {}, "open", "Settle what still clashes")):
+        if added:
+            write(root, own({"shop.py": added}))
+            git(root, "add", "shop.py")
+            write(root, {"note.md": "y\n"})
+        write(root, own({"shop.py": now}))
+        report = tool.check(root)
+        assert (told(report), report["state"], report["not_added"], report["strays"]) == (found, state, [] if added == now else ["shop.py"], [])
+        assert report["next_action"].startswith(step) and report.get("unknown") == (["note.md"] if found else None)
 
 
 def test_work_after_the_merge(clashing, tool):
@@ -468,6 +495,7 @@ def test_a_file_that_goes_by_another_name(parted, tool):
     report = tool.check(root)
     assert not report["findings"] and not report["leads"] and not report["strays"]
     write(root, own({"a/shop.py": longer, "db/0008_fee.sql": table.replace("7", "8")}))
+    git(root, "add", "-A")
     assert told(tool.check(root)) == {
         "a/shop.py": [("lost", 5, ("main", "gone", ["    result_a = sum(rows, 1)"]), ("main", "back", ["    result_a = sum(rows)"]))],
         "db/0008_fee.sql": [("lost", 3, ("main", "gone", ["select 7;"]), ("written", ["select 8;"]))]}
@@ -696,5 +724,6 @@ def test_random_merges(parted, tool, monkeypatch):
         if mine := [index for index, line in enumerate(text) if "ours_" in line or "theirs_" in line]:
             taken[name] = [text.pop(random.Random(name).choice(mine)).rstrip()]
             write(root, {name: "".join(text)})
+    git(root, "add", "-A")
     assert len(taken) > 30 and {name: [line for _, _, *parts in rows for _, kind, gone in parts if kind == "gone" for line in gone]
                                 for name, rows in told(tool.check(root)).items()} == taken

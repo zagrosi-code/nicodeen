@@ -37,7 +37,7 @@ MARKER = re.compile(r"(?:<{7,8}|>{7,8}|\|{7,8})(?: |$)|={7,8}$")  # One longer i
 PAIRS = ("()", "[]", "{}")
 BRACKETS = _integrity.CODE_SUFFIXES | _leftovers.STYLES | {".json", ".jsonc", ".json5", ".tf", ".hcl", ".proto", ".graphql", ".prisma", ".sol", ".zig"}
 DIFF = ("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--full-index", "--unified=0", "--inter-hunk-context=0", "--find-renames",
-        "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short")
+        "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short", "--ignore-submodules=none")
 
 
 def add_command(actions, invoke_command) -> None:
@@ -51,7 +51,7 @@ def add_command(actions, invoke_command) -> None:
 
 
 def _changes(git: Git, *between: str) -> _loss.Changes:
-    """What changed from one commit to another, or to the files on disk that Git knows."""
+    """What changed from one commit to another, to the index, or to the files on disk that Git knows."""
     ran = _integrity._checked(git.run(*DIFF, *between, fetch=True), "compare the sides")
     changes = {change.old_path or change.path: change for change in _integrity.parse_diff(ran.stdout.decode("utf-8", "replace"))}
     for change in changes.values():
@@ -69,6 +69,11 @@ def _on_disk(git: Git, case: Case, changes: list[_loss.Changes]) -> _loss.Change
     """The files on disk; and a nested repository as the index has it, because a merge doesn't check it out."""
     links = _links(changes)
     return _changes(git, "--ignore-submodules=all", case.start, "--") | (_changes(git, "--cached", case.start, "--", *links) if links else {})
+
+
+def _made(case: Case, start: str) -> list[str]:
+    """What Git compares to hold the result against a commit or a tree: a commit too, or the index."""
+    return [start, case.result] if case.result else ["--cached", start]
 
 
 # Where the sides clash.
@@ -250,8 +255,8 @@ def _by_hand(git: Git, case: Case, trial: Trial, changes: list[_loss.Changes]) -
     """The files that clash or that the result has otherwise than Git merges them by itself, if this Git can tell."""
     if not trial.tree:
         return None
-    asked, links = ("diff", "--name-only", "--no-renames", "-z"), [] if case.result else _links(changes)
-    return {*trial.clashing, *git.names(*asked, *(["--ignore-submodules=all", trial.tree] if case.result is None else [trial.tree, case.result]), "--"),
+    asked, links = ("diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z"), _links(changes) if case.result is None else []
+    return {*trial.clashing, *git.names(*asked, *(["--ignore-submodules=all", trial.tree] if case.result is None else _made(case, trial.tree)), "--"),
             *(git.names(*asked, "--cached", trial.tree, "--", *links) if links else [])}
 
 
@@ -291,18 +296,23 @@ def _ahead(git: Git, case: Case, trial: Trial) -> tuple[dict[str, Any], Iterator
 
 def _behind(git: Git, case: Case, trial: Trial, changes: list[_loss.Changes], merged: _loss.Changes, later: _loss.Changes | None,
             ) -> tuple[dict[str, Any], Iterator[Place]]:
-    """What the merge has lost, and where it still holds conflict markers."""
-    unmerged = [] if case.result else git.names("diff", "--name-only", "--diff-filter=U", "-z")
+    """What the merge has lost, what of it is not added yet, and where it still holds conflict markers."""
+    rows = [] if case.result else git.names("diff", "--name-status", "--no-renames", "--ignore-submodules=all", "-z")
+    unmerged = [name for how, name in zip(rows[::2], rows[1::2]) if how == "U"]
+    edited = dict.fromkeys(rows[1::2])  # Since they were added.
+    touched = {*unmerged, *(name for side in changes for start, change in side.items() for name in (start, change.path))}
     marked = _marked(changes, merged)
     if later is not None:
         marked = {path: numbers for path, numbers in _marked(changes, later).items() if path in marked}
     texts = git.read(case.result if later is None else None, marked)
     inside = {(path, number) for path, lines in texts.items() for start, end, *_ in _blocks(lines) for number in range(start, end + 1)}
     report: dict[str, Any] = _judged(git, case, trial, changes, merged, later) | {
-        "state": "open" if marked or any(_lineless(trial, unmerged)) else "settled", "unmerged": [name for name in unmerged if name not in marked],
+        "state": "open" if marked or any(_lineless(trial, unmerged)) else "settled",
+        "not_added": [name for name in edited if name in touched and (case.result == "" or name not in marked)],
         "markers": [f"{path}:{number}" for path, numbers in marked.items() for number in numbers if (path, number) not in inside]}
     if not case.result and any(finding["kind"] == "lost" for finding in report["findings"]):
-        report["unknown"] = git.names("ls-files", "--others", "--exclude-standard", "--directory", "--no-empty-directory", "-z")
+        report["unknown"] = [*(name for name in edited if case.result == "" and name not in touched),
+                             *git.names("ls-files", "--others", "--exclude-standard", "--directory", "--no-empty-directory", "-z")]
     return report, chain(_lineless(trial, unmerged), chain.from_iterable(_standing(git, trial, path, lines) for path, lines in texts.items()))
 
 
@@ -316,14 +326,14 @@ def check(root: Path, base: str | None = None, commit: str | None = None, before
             tree = trial.tree
             found, places = _ahead(git, case, trial)
         else:
-            merged = _changes(git, case.start, case.result, "--") if case.result else _on_disk(git, case, changes)
+            merged = _on_disk(git, case, changes) if case.result is None else _changes(git, *_made(case, case.start), "--")
             later = _on_disk(git, case, changes) if case.result and _provenance.is_ancestor(root, case.result, "HEAD") else None
             result, tree = (merged, case.result) if later is None else (later, None)
             found, places = _behind(git, case, trial, changes, merged, later)
         clashes = list(islice(places, SHOWN + 1))
         most = max(3, min(LINES, 5 * LINES // max(1, len(clashes))))
         leads = _merge_leads.find(git, case, changes, result, tree)
-        report = {"success": True, "sides": [{"name": name, "commit": side} for name, side in case.sides], "start": case.start, "result": case.result,
+        report = {"success": True, "sides": [{"name": name, "commit": side} for name, side in case.sides], "start": case.start, "result": case.result or None,
                   "generated": sorted(name for name in changes[0].keys() & changes[1].keys() if _loss.generated(name)), **found,
                   "clashes": [_clash(git, case, changes, most, place) for place in clashes[:SHOWN]], "more_clashes": len(clashes) > SHOWN,
                   "leads": leads[:SHOWN], "more_leads": max(0, len(leads) - SHOWN)}
@@ -339,7 +349,10 @@ def _next(case: Case, report: dict[str, Any]) -> str:
                 "Where they contradict each other, ask the user. Then run this again before you commit.")
     if report["state"] == "open":
         return "Settle what still clashes or holds conflict markers and `git add` it, then run this again."
-    if report["leads"] or report["strays"] or any(finding["kind"] != "joined" for finding in report["findings"]):
+    lost = report["leads"] or report["strays"] or any(finding["kind"] != "joined" for finding in report["findings"])
+    if report["not_added"] and (case.result == "" or not lost):
+        return "`git add` what is not added yet, because the commit takes each file as it was added. Then run this again."
+    if lost:
         return f"Go through the list: put back what should be there, and tell the user what stays out on purpose and why. Then run {tests}."
     return f"Nothing is lost. Run {tests}: two changes can still contradict each other."
 
@@ -390,10 +403,10 @@ def _text(report: dict[str, Any]) -> list[str]:
     joined = [f"{finding['path']}:{finding['line']}" for finding in report.get("findings", []) if finding["kind"] == "joined"]
     for names, said in ((joined, "Put together by hand, with every word that both sides brought in"),
                         (report.get("strays"), "Changed in the merge, though neither side had touched it"),
-                        (report.get("unknown"), "Not compared, because Git doesn't know them yet. `git add` them and run this again if lines went there"),
+                        (report.get("unknown"), "Not compared, because they are not added. `git add` them and run this again if lines went there"),
                         (report.get("markers"), "Conflict markers left over"),
                         (report["generated"], "Not compared, because a tool writes them. Make them anew with it"),
-                        (report.get("unmerged"), "Not added yet")):
+                        (report.get("not_added"), "Not added yet")):
         lines += ["", f"{said}: {_markdown.some(names)}"] if names else []
     return _output.printable_lines([*lines, "", f"Next: {report['next_action']}"])
 

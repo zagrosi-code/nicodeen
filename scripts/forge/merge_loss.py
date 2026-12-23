@@ -40,6 +40,8 @@ DEFINED = re.compile(
 # Files that a tool writes, beyond the lock files that `review_map` knows.
 MADE = re.compile(r"\.(?:lock|lockb|lockfile|snap|map|min\.\w+|(?:g|pb|gen)\.\w+)$|_pb2(?:_grpc)?\.pyi?$|(?:^|/)(?:dist|vendor|node_modules|__generated__)/"
                   r"|(?:^|/)(?:Package\.resolved|packages\.lock\.json|db/(?:schema\.rb|structure\.sql))$")
+# Strings come first, because the spaces in them count. The apostrophe of `don't` begins none, unlike the quote in `f'…'`.
+SPACES = re.compile(r"""("[^"]*"|(?<!\w\w)'[^']*'|`[^`]*`)|\s+""")
 Changes = dict[str, _integrity.FileChange]  # What became of each file, under its name at the start.
 
 
@@ -64,8 +66,9 @@ class Block:
 
 @functools.lru_cache(maxsize=1 << 16)
 def _key(text: str) -> str:
-    """A line without its spaces and its kind of quotes, so that code which was only formatted anew is still there; empty when it holds no word."""
-    return re.sub(r"\s+", "", text).replace("'", '"') if re.search(r"\w", text) else ""
+    """A line without its kind of quotes and the spaces outside of them, so that code which was only formatted anew is still there; empty when
+    it holds no word."""
+    return SPACES.sub(r"\1", text).replace("'", '"') if re.search(r"\w", text) else ""
 
 
 def _keys(lines: Iterable[tuple[int, str]]) -> Counter[str]:

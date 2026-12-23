@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import functools
 import io
 import json
@@ -49,7 +49,8 @@ class Git:
         return [name for name in self.text(*args).split("\0") if name]
 
     def read(self, commit: str | None, paths: Iterable[str]) -> dict[str, list[str]]:
-        """The lines of many files at once, in a commit or on disk, where Git may have written them with CRLF; a file that isn't there is left out."""
+        """The lines of many files at once, in a commit, in the index if it is "", or on disk, where Git may have written them with CRLF; a file that
+        isn't there is left out."""
         if commit is None:
             return {path: [line.removesuffix("\r") for line in lines] for path in paths if (lines := _provenance.file_lines(self.root / path)) is not None}
         asked, found = [path for path in dict.fromkeys(paths) if "\n" not in path], {}
@@ -65,7 +66,8 @@ class Git:
 
 @dataclass(frozen=True)
 class Case:
-    """Two sides, each a name and a commit, where they part, and what became of them: a commit, or None for the files on disk."""
+    """Two sides, each a name and a commit, where they part, and what became of them: a commit, "" for the index, which the next commit takes, or
+    None for the files on disk."""
     start: str
     sides: tuple[tuple[str, str], tuple[str, str]]
     result: str | None = None
@@ -121,7 +123,7 @@ def _coming_in(git: Git) -> tuple[str, str] | None:
     if other := _provenance.commit_id(git.root, "MERGE_HEAD"):
         return _name(git, other, MERGED.match(note("MERGE_MSG"))), other
     took = re.search(r"^commit ([0-9a-f]{40,64})$", note("SQUASH_MSG"), re.MULTILINE)  # It may stay when the squash is thrown away.
-    if took and git.run("diff", "--cached", "--quiet").returncode and (other := _provenance.commit_id(git.root, took[1])):
+    if took and git.run("diff", "--cached", "--quiet", "--ignore-submodules=none").returncode and (other := _provenance.commit_id(git.root, took[1])):
         return _name(git, other, None), other
     return None
 
@@ -154,11 +156,13 @@ def find(git: Git, base: str | None = None, commit: str | None = None, before: s
     if commit:
         return merged(_commit(git, commit))
     if not before:
+        clashing = git.ask("ls-files", "--unmerged")
+        result = None if clashing else ""  # Git commits nothing while a file clashes, so until then the files on disk count.
         if carried := _carried(git, head, here):
-            return carried
+            return replace(carried, result=result)
         if other := _coming_in(git):
-            return between((here, head), other)
-        if git.ask("ls-files", "--unmerged"):
+            return between((here, head), other, result=result)
+        if clashing:
             raise ValueError("Files clash here, but no merge, rebase, cherry-pick or revert is under way, so the two sides are unknown. "
                              "`git stash pop` and `git checkout --merge` leave that behind: settle the files by hand.")
     default = base or _mutation._first_ref(git.root, _provenance.DEFAULT_REFS)

@@ -36,7 +36,8 @@ nowhere: no conflict, no diff that anyone reads, often no failing test.
 
 ## Check before you commit
 
-`git add` the files you settled, by name, and run the command again without `--base`:
+`git add` the files you settled, by name, and run the command again without `--base`. It reads what the commit
+would take, and names the files that you edited after adding them:
 
 | It says | Do |
 |---|---|

@@ -296,11 +296,15 @@ def test_a_round_of_fixes_weakens_no_test_that_reviewers_saw(repo):
 
 def test_a_round_of_fixes_keeps_what_reviewers_saw(repo):
     branch(repo, {**CHANGE, "src/extra.py": "a = 1\n", "src/kept.py": "b = 1\n"})
+    git(repo, "update-index", "--add", "--cacheinfo", f"160000,{'a' * 40},lib")  # A nested repository.
+    git(repo, "commit", "-q", "--amend", "--no-edit")
     seen = git(repo, "rev-parse", "HEAD").strip()
     commit(repo, {"src/extra.py": "\n"})
     git(repo, "rm", "-q", "src/kept.py")
     git(repo, "commit", "-qm", "clear the finding")
-    assert [(problem["kind"], problem["where"]) for problem in ready(repo, "--since", seen)["problems"]] == [("lost", "src/kept.py"), ("lost", "src/extra.py")]
+    git(repo, "config", "diff.ignoreSubmodules", "all")
+    assert [(problem["kind"], problem["where"]) for problem in ready(repo, "--since", seen)["problems"]] == [
+        ("lost", "lib"), ("lost", "src/kept.py"), ("lost", "src/extra.py")]
     git(repo, "commit", "--amend", "-qm", "again")
     git(repo, "reset", "-q", "--soft", "main")
     git(repo, "commit", "-qm", "squashed")
@@ -318,9 +322,14 @@ def test_a_finish_check_that_passed_on_these_files_backs_the_claim(repo, forge):
     report = ready(repo, body=body)
     assert report["checked"] == {"commands": ["npm test"], "passed": "2026-12-23T01:00:00Z"} and report["problems"] == []
     commit(repo, {"README.md": "words\n"})
-    assert ready(repo, body=body)["checked"]
+    write(repo, {"README.md": "more words\n"})
+    report = ready(repo, body=body)
+    assert report["checked"] and kinds(report) == ["uncommitted"]  # No check reads a page.
     commit(repo, {"src/app.py": "load = 1\n"})
     assert ready(repo, body=body)["checked"] is None
+    write(repo, CHANGE)  # What passed, and what the commit lacks.
+    report = ready(repo, body=body)
+    assert report["checked"] is None and kinds(report) == ["uncommitted", "claim"]
 
 
 def test_nothing_to_check(repo, tmp_path):
@@ -347,11 +356,12 @@ def pull(number, **changes):
 
 
 def checks(*items, state="FAILURE", beyond=0):
-    """A head commit's checks, each a name, its conclusion or None while it runs, the job and perhaps the workflow; GitHub counts `beyond` more."""
+    """A head commit's checks, each a name, its conclusion or None while it runs, the job, and perhaps the workflow's name and number; GitHub
+    counts `beyond` more."""
     nodes = [{"__typename": "CheckRun", "name": name, "status": "COMPLETED" if conclusion else "IN_PROGRESS", "conclusion": conclusion,
               "detailsUrl": f"https://github.com/acme/app/actions/runs/1/job/{job}", "databaseId": job,
-              "checkSuite": {"app": {"name": "GitHub Actions"}, "workflowRun": {"event": "push", "workflow": {"name": (*workflow, "CI")[0]}}}}
-             for name, conclusion, job, *workflow in items]
+              "checkSuite": {"app": {"name": "GitHub Actions"}, "workflowRun": {"event": "push", "workflow": {"id": known, "name": workflow}}}}
+             for name, conclusion, job, workflow, known in ((*item, "CI", 1)[:5] for item in items)]
     nodes.append({"__typename": "StatusContext", "context": "deploy", "state": "SUCCESS", "targetUrl": None})
     return {"nodes": [{"commit": {"oid": "a" * 40, "statusCheckRollup": {"state": state, "contexts": {"totalCount": len(nodes) + beyond, "nodes": nodes}}}}]}
 
@@ -370,13 +380,13 @@ def github(forge, repo, monkeypatch, capsys):
     """Answers in GitHub's place, and what was asked."""
     asked = []
 
-    def answer(pulls=(), found=(), log="", beyond=0):
+    def answer(pulls=(), found=(), log="", beyond=0):  # `found` comes from the branch, all of it in the parent's repository.
         def gh(host, *args):
             asked.append((host, args))
             if args[1] != "graphql":
                 return log
             query = next(word for word in args if word.startswith("query="))
-            rows = {"totalCount": len(pulls) + beyond, "nodes": list(pulls)} if "states: OPEN" in query else {"nodes": list(found)}
+            rows = {"totalCount": len(pulls) + beyond, "nodes": list(pulls)} if "states: OPEN" in query else {"nodes": list(found) if "owner=acme" in args else []}
             data = {"pullRequest": pulls[0] if pulls else None} if "pullRequest(number: $number)" in query else {"pullRequests": rows}
             return json.dumps({"data": {"repository": data}})
         monkeypatch.setattr(forge.pull_requests, "_gh", gh)
@@ -437,8 +447,10 @@ def test_a_very_long_talk_is_cut_with_a_word(github):
 
 
 @pytest.mark.parametrize("items,options,failed,blocked", [
-    ([("test", "FAILURE", 5), ("test", "SUCCESS", 9, "Docs")], {}, ["CI / test (push)"], "1 failing check"),  # Two workflows may name a job alike.
-    ([("test", "FAILURE", 5), ("test", "SUCCESS", 9)], {}, [], None), ([("test", "SUCCESS", 5), ("test", "FAILURE", 9)], {}, ["CI / test (push)"], "1 failing check"),
+    ([("test", "FAILURE", 5), ("test", "SUCCESS", 9, "Docs", 2)], {}, ["CI / test (push)"], "1 failing check"),  # Two workflows may name a job alike,
+    ([("lint", "FAILURE", 4), ("test", "FAILURE", 5), ("test", "SUCCESS", 9, "CI", 2)], {}, ["CI / lint (push)", "CI / test (push)"], "2 failing checks"),  # or share a name.
+    ([("test", "FAILURE", 5), ("test", "SUCCESS", 9)], {"state": "SUCCESS"}, [], None), ([("test", "FAILURE", 5), ("test", "SUCCESS", 9)], {}, ["CI / test (push)"], "1 failing check"),
+    ([("test", "SUCCESS", 5), ("test", "FAILURE", 9)], {}, ["CI / test (push)"], "1 failing check"),
     ([("lint", "SUCCESS", 1)], {"beyond": 40}, [], "a failing check that GitHub did not list"), ([("lint", "SUCCESS", 1)], {"beyond": 40, "state": "SUCCESS"}, [], None)])
 def test_no_failing_check_is_hidden_by_another(github, items, options, failed, blocked):
     github.answer([pull(7, reviewDecision=None, commits=checks(*items, **options))])
@@ -481,6 +493,23 @@ def test_status_finds_the_branchs_own_pull_request(github, repo):
     assert "No pull request comes from the branch side" in github("status", code=1)["error"]
     git(repo, "switch", "-q", "--detach")
     assert "give the pull request's number" in github("status", code=1)["error"]
+
+
+@pytest.mark.parametrize("rows,picked", [
+    ([(22, "b", "ana/app"), (11, "HEAD", "ben/app")], 11), ([(22, "b", "ana/app"), (11, "c", "Fork/app")], 11),
+    ([(22, "b", "ana/app"), (12, "c", "fork/app", "MERGED"), (11, "d", "fork/app", "MERGED")], 12), ([(22, "b", "ana/app")], 22),
+    ([(22, "b", "ana/app"), (11, "c", None)], None), ([(22, "HEAD", "fork/app"), (11, "HEAD", "fork/app"), (9, "b", "ana/app")], None)],
+    ids=["this commit", "this clone's fork", "merged", "the only one", "two others'", "one branch into two"])
+def test_status_guesses_at_no_pull_request_of_another_fork(github, repo, rows, picked):
+    """Any fork may have a branch of this name."""
+    git(repo, "switch", "-qc", "side")
+    head = git(repo, "rev-parse", "HEAD").strip()
+    github.answer([pull(picked or 1)], found=[{"number": number, "state": (*state, "OPEN")[0], "headRefOid": head if commit == "HEAD" else commit * 40,
+                                               "headRepository": home and {"nameWithOwner": home}} for number, commit, home, *state in rows])
+    if picked:
+        assert github("status")["number"] == picked
+    else:
+        assert "come from a branch side: acme/app#22, acme/app#11. Give the number of the one you mean." in github("status", code=1)["error"]
 
 
 def test_queue_sorts_by_who_acts_next_and_what_a_mistake_would_cost(github):
