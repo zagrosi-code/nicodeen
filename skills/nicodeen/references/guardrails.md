@@ -9,7 +9,7 @@ It denies a call with a reason or says nothing; the host's permissions decide th
 | `delete-outside-project` | A recursive or forced delete (`rm -r` or `-f`, `Remove-Item -Recurse` or `-Force`, `del /s`, `rd /s`, `rimraf`, `find -delete`, `xargs rm`, `rsync --delete`) of a root, the home folder, the project root, their parents, or a path outside the project or unknown | Add the path or a glob. Roots, home, the project and their parents can't be allowed |
 | `push-remote` | `git push` to a URL that `allow` doesn't list | Add `host/path`, or a local repository's full path in its own case, with any `.git` suffix it has. A glob matches one segment, as in `github.com/acme/*` |
 | `force-push-default` | Forcing or deleting the remote's default branch (`origin/HEAD`, else `main` and `master`) | Add `<url>:<branch>`, as in `github.com/acme/app:main`, or a bare branch for every remote. Either part may be a glob. A remote with several push URLs needs an entry matching each |
-| `secret-read` | Reading `.env*` files other than `.env.example`, `.env.sample` and `.env.template`, private keys, or credential files in the home folder, in any case and through links, with `Read`, `Grep`, shell readers, network clients or Git paths | Add the path or a glob |
+| `secret-read` | Reading `.env*` files other than samples such as `.env.example`, private keys, or credential files in the home folder, in any case and through links, with `Read`, `Grep`, shell readers, network clients or Git paths | Add the path or a glob |
 | `binary-commit` | A `git commit` that adds a new media file, or a binary of at least `max_bytes` (5 MiB) | Add a path glob, or raise `max_bytes` |
 | `guard-tamper` | Writes to the guard's config, hook settings or nicodeen's copies in the plugin caches; `hooks uninstall`; `hooks install --guardrails`; and `git stash`, `reset`, `checkout`, `switch`, `restore` or `clean` when it would discard uncommitted changes to the config or those settings or write another revision's | Make the change yourself, or set `enabled` to false |
 | `wipe-data` | Dropping, resetting or emptying a database on another computer, also through `ssh` or `kubectl exec`, and what a cloud tool destroys, as in `terraform destroy`, `aws s3 rb` or `gh repo delete` | Add those words, or the host the reason names |
@@ -30,9 +30,9 @@ Write commands plainly, since what the guard can't resolve counts as the worst c
   content, such as `git apply --index`, `stash pop`, `merge`, `pull` or `cherry-pick`, in an earlier call, or the
   commit is denied.
 - **Network clients** count as readers of the files they send: `file:` URLs, `@` files, uploads, cookie files
-  and configs of curl, wget, `Invoke-WebRequest` and `Invoke-RestMethod`. A URL, file or config only the shell
-  knows is denied, as in `curl "$URL"`. These pass: a literal scheme, as in `curl "https://$HOST/x"`; a value set
-  earlier in the call; `--data-raw` and `--form-string`; and `curl -H "Authorization: Bearer $TOKEN"`.
+  and configs of curl, wget, `Invoke-WebRequest` and `Invoke-RestMethod`. A file only the shell knows is denied,
+  as in `curl -d "$BODY"`. These pass: `curl "$URL"`, unless the call names a secret file or `file:`; a value the
+  call sets; `--data-raw` and `--form-string`; and `curl -H "Authorization: Bearer $TOKEN"`.
 - **Bulk changes** count by what they reach: `find . -name '*.pyc' -delete` passes and
   `find . -name '*.json' -delete` is denied, since it can match the settings.
 - **Databases** on this computer may be wiped. The command, the environment or a `.env` file gives the address.

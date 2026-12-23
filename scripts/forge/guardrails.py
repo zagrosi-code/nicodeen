@@ -460,7 +460,7 @@ class _Context(ShellReader):
         push destinations and aliases apply, and the guard's own come last, so no setting of the command runs a
         program here."""
         if call.cwd is None:
-            raise GuardError("the command runs Git in a folder the guard cannot resolve")
+            raise GuardError(call.lost or "the command runs Git in a folder the guard cannot resolve")
         pairs = list(zip(call.options[::2], call.options[1::2], strict=True))
         if any(name in ("-c", "--config-env") and _GIT_INCLUDES.match(value) for name, value in pairs):
             raise GuardError("the command includes Git configuration from a file the guard does not read")
@@ -491,20 +491,21 @@ class _Context(ShellReader):
     def git_call(self, shell: Shell) -> _GitCall | None:
         """`git` with its global options read: the folder `-C` names, the options as (name, value) pairs, the subcommand
         after aliases, and the options that set what pathspecs match, those standing for the variables Git inherits
-        first. A word only the shell knows before the subcommand, a shell alias, a variable the command sets that moves
-        Git to another repository or configuration or changes what pathspecs match, or a misspelling Git may correct,
-        is a GuardError."""
+        first. A word only the shell knows before the subcommand, a shell alias or a misspelling Git may correct is a
+        GuardError. A variable the command sets that moves Git to another repository or configuration, or changes what
+        pathspecs match, leaves its folder unknown and, for a word that may be an alias there, is a GuardError too."""
         if shell.program != "git":
             return None
-        if "*" in shell.environment:
-            raise GuardError("Git may run with variables the guard does not know, which may move it")
-        if moved := sorted(name for name in shell.environment
-                           if GIT_ENVIRONMENT.fullmatch(name) or name.upper() in _GIT_MATCHING):
-            raise GuardError(f"the command sets {moved[0]} for Git, which the guard does not follow")
+        moved = sorted(name for name in shell.environment
+                       if GIT_ENVIRONMENT.fullmatch(name) or name.upper() in _GIT_MATCHING)
+        lost = ("Git may run with variables the guard does not know, which may move it" if "*" in shell.environment
+                else f"the command sets {moved[0]} for Git, which the guard does not follow" if moved else None)
         words = [shell.text(index) for index in range(1, len(shell.argv))]
         cwd, options, modes, index = self._git_options(words, shell.cwd)
-        call = _GitCall(cwd, tuple(options), words[index] if index < len(words) else None, shell.argv[index + 2:],
-                        (*self._pathspec_modes(), *modes))
+        call = _GitCall(None if lost else cwd, tuple(options), words[index] if index < len(words) else None,
+                        shell.argv[index + 2:], (*self._pathspec_modes(), *modes), lost)
+        if lost and call.command and call.command not in _GIT_COMMANDS:
+            raise GuardError(lost)
         for _ in range(NESTING_LIMIT):
             if call.command is None or call.command in _GIT_COMMANDS or call.cwd is None or self._known(call):
                 return call
@@ -589,6 +590,7 @@ class _GitCall:
     command: str | None
     args: list[list[Value] | None]
     modes: tuple[str, ...] = ()  # Global options the guard passes: how Git matches pathspecs, or reads objects.
+    lost: str | None = None  # Why the guard can't tell the repository, where a variable may move Git.
 
     def texts(self) -> list[str | None]:
         return [values[0].text if values and len(values) == 1 and values[0].feed is None else None
@@ -687,8 +689,17 @@ def _git_lines(output: str) -> list[str]:
     return output.removesuffix("\n").split("\n") if output else []
 
 
+def _standing(context: _Context, call: _GitCall) -> _GitCall:
+    """The call from the nearest folder that exists, where Git can answer for one that an earlier command makes."""
+    folder = call.cwd
+    while folder and not os.path.isdir(folder) and (above := context.path.dirname(folder)) != folder:
+        folder = above
+    return replace(call, cwd=folder)
+
+
 def _top(context: _Context, call: _GitCall) -> str | None:
     """The top of the command's work tree as Git prints it, spaces ending its name included, or None outside Git."""
+    call = _standing(context, call)
     result = context.git(call, "rev-parse", "--show-toplevel")
     if result.returncode and b"not a git repository" in result.stderr:
         return None
@@ -1598,9 +1609,18 @@ def _force_push_rule(context: _Context) -> Iterator[Finding]:
 
 # Rule secret-read.
 
-_SECRET_NAME = re.compile(r"\.env(?!\.(?:example|sample|template)$).*|.+\.env|id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?"
+_SECRET_NAME = re.compile(r"\.env(?!(?:\..+)?\.(?:example|sample|template|dist)$).*|(?!(?:example|sample|template)\.).+\.env"
+                          r"|id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?"
                           r"|.+\.(?:pem|key|p12|pfx|p8|jks|keystore|ppk)|[._]netrc|\.git-credentials|\.pgpass|\.pypirc",
                           re.IGNORECASE)
+# What no program keeps a credential in, whatever the folder: source code, a page, a log, a project's own folders and
+# build files, or the 600 of `tail -c 600`.
+_NO_SECRET = re.compile(
+    r"\d+|.*\.(?:adoc|astro|bash|c|cc|cjs|cpp|cs|css|cts|cxx|dart|diff|erl|exs?|fs|gif|go|graphql|groovy|h|hpp|html?"
+    r"|ipynb|java|jpe?g|jsx?|kts?|less|log|lua|mdx?|mjs|mm?|mts|out|patch|pdf|php|png|prisma|proto|pyi?|rb|rs|rst"
+    r"|s[ac]ss|scala|sh|sql|svelte|svg|swift|tf|tsx?|txt|vue|webp|xml|zsh)"
+    r"|(?!.*\.\.)(?:.*/)?(?:\.github(?:/.*)?|(?:docs|lib|scripts|src|tests?)/?|dockerfile[\w.-]*|makefile|\.\w+ignore"
+    r"|package(?:-lock)?\.json|tsconfig[\w.-]*\.json|pyproject\.toml|pytest\.ini|ruff\.toml)", re.IGNORECASE)
 _HOME_SECRET_DIRS = (".aws", ".azure", ".config/gcloud", ".gnupg")
 _HOME_SECRET_FILES = (".kube/config", ".docker/config.json", ".npmrc", ".yarnrc.yml", ".config/gh/hosts.yml",
                       ".terraform.d/credentials.tfrc.json", ".vault-token", ".codex/auth.json",
@@ -1836,6 +1856,8 @@ def _reader_values(context: _Context, shell: Shell) -> Iterator[list[Value] | No
         pairs = list(option_pairs(shell.argv, short=short, long=frozenset(long), start=1))
         given = any(option in PATTERN_OPTIONS or option in FILE_OPTIONS for option, _ in pairs)
         operands = [values for option, values in pairs if option is None]
+        if name == "sed" and any(option == "-i" for option, _ in pairs) and operands and _single(operands[0]) == "":
+            operands = operands[1:]  # macOS' `sed -i ''` names no backup; the script comes after it.
         yield from operands[0 if given else 1:]
         yield from (values for option, values in pairs if option in FILE_OPTIONS)
     elif name in ("select-string", "sls"):
@@ -2141,15 +2163,17 @@ class _Curl:
 
     def url(self, values: list[Value] | None, head: str | None) -> None:
         """The files a URL reads: a file: URL's, or with --proto-default file, those of a URL without a scheme."""
-        nt = self.context.nt
+        nt, start = self.context.nt, (head or "").lower()
         if values is None:
-            if _url_scheme(head or "", nt) in (None, "file"):
+            if self.as_file or start and "file:".startswith(start[:5]) or "file:" in self.context.command_text.lower():
                 self.deny("it gives curl a URL only the shell knows, which may be a file: URL reading secrets.")
+            elif _url_scheme(start, nt) is None:
+                self.fetch.files.append(None)
             return
         for value in values:
             if value.feed is not None:
                 if value.feed.program != "find":
-                    self.deny("it gives curl URLs another command hands on, which may be file: URLs reading secrets.")
+                    self.url(None, None)
                 elif self.as_file:
                     self.fetch.files.append([value])
                 continue
@@ -2533,9 +2557,10 @@ def _wget(context: _Context, shell: Shell, fetch: _Fetch) -> None:
             options = False
         elif text is None:
             if (any(value.feed is None and value.text.startswith("-") for value in values) if values is not None
-                    else not _wget_known(head)):
+                    else head and not _wget_known(head)):
                 fetch.opaque.append("it gives wget an argument only the shell knows, which may be an option reading "
                                     "a file holding secrets.")
+            fetch.files += [None] if values is None and not head else []
         elif text.startswith("--"):
             name, equals, value = text[2:].partition("=")
             defaults &= name != "no-config"
@@ -2714,14 +2739,14 @@ def _secret_rule(context: _Context) -> Iterator[Finding]:
                     if target.path is not None:
                         reads.append(target.path)
                     elif target.unplaced:
-                        unplaced.append(target.shown)
+                        unplaced += [] if _NO_SECRET.fullmatch(target.shown) else [target.shown]
                     else:
                         unknown = True
             call = context.git_call(shell)
             if call and call.command in _GIT_READERS:
                 for path in _git_read_paths(call):
                     if call.cwd is None and context.absolute(path, None) is None:
-                        unplaced.append(path)
+                        unplaced += [path] if _named_secret(path) else []  # Nobody keeps ~/.aws in a repository.
                     else:
                         reads.append(context.resolve(path, call.cwd) or path)
     for pattern in dict.fromkeys(patterns):
@@ -3110,6 +3135,8 @@ def _binary_rule(context: _Context) -> Iterator[Finding]:
             removals.clear()  # An intervening command could stage a file again.
         if call is None:
             continue
+        if not any(text is None or ".." in re.split(r"[\\/]", text) for text in call.texts()):
+            call = _standing(context, call)
         if call.command in ("add", "stage"):
             adds.setdefault(shell.reading, []).append((call, shell.sure))
             continue
@@ -3205,8 +3232,9 @@ class _Guarded:
 def _tamper_safe(context: _Context, shell: Shell) -> bool:
     """A plain reader, or Git reading or staging in its own repository, without settings, options or variables that
     run a program or write a file: a variable such as PATH, PAGER or GIT_EXTERNAL_DIFF can make a reader run one, and
-    a word holding `$(` can run in an array subscript bash evaluates."""
-    if any(not _PLAIN_VARIABLES.fullmatch(name) for name in shell.environment):
+    a word holding `$(` can run in an array subscript bash evaluates. Variables that a sourced file may set don't count:
+    it could run that program itself."""
+    if any(not _PLAIN_VARIABLES.fullmatch(name) for name in shell.environment - {"*"}):
         return False
     if not shell.argv:
         return True  # Redirections alone run nothing; the write check reads them.
@@ -3588,7 +3616,7 @@ def _commit(context: _Context, call: _GitCall, name: str | None, kind: str = "co
     has; None when it names none."""
     if name is None:
         raise GuardError("a revision is a value only the shell knows")
-    name = "@{-1}" if name == "-" else name
+    name, call = "@{-1}" if name == "-" else name, _standing(context, call)
     result = context.git(call, "rev-parse", "--verify", "-q", "--end-of-options", f"{name}^{{{kind}}}")
     if not result.returncode:
         return result.stdout.decode("utf-8", "surrogateescape").strip()
@@ -3672,12 +3700,15 @@ def _rewritten(context: _Context, call: _GitCall, rewrite: _Rewrite) -> Iterator
     """(path, what happens) for `C` and each project settings file in the command's repository that the command
     would change, by discarding its uncommitted state or by writing another revision's version: any change of `C`,
     and the hook settings of the others."""
+    if not rewrite.kinds and rewrite.revision is None:
+        return
     top = _top(context, call)
     config = _Guarded(context.config_file, False, True)
     items = [item for item in (*context.guarded, config) if item.project and top and context.inside(item.path, top)
              and _covered(context, item.path, rewrite.specs, call.cwd)]
     if not items or top is None:
         return
+    call = _standing(context, call)
     if rewrite.kinds:
         output = context.git_text(call, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored",
                                   "--", *(item.path for item in items))
@@ -4208,6 +4239,9 @@ def _tamper_shell(context: _Context) -> Iterator[Finding]:
             continue
         call = context.git_call(shell)
         if call is not None and call.command in _REWRITERS:  # Read exactly: what it discards or writes.
+            if call.cwd and _top(context, call) is None and not any(_below(context, path, call.cwd) for path in (
+                    context.config_file, *(item.path for item in context.guarded))):
+                continue  # Outside Git, unless the call makes a repository there, which would hold no guard file.
             for _, what in _rewritten(context, call, _rewrite(context, call)):
                 yield Finding(rule, f"git {call.command} {what}.", how)
             continue

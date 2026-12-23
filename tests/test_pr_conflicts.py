@@ -546,6 +546,18 @@ def test_a_commit_that_is_carried_over(clashing, tool, how, sides):
     assert all(part in side["name"] for part, side in zip(sides, report["sides"])) and [kind for kind, *_ in told(report)["shop.py"]] == ["lost"]
 
 
+def test_a_commit_carried_over_brings_nothing_else_along(parted, tool, tmp_path):
+    """The other changes of its branch take no part, whatever the project's folder is called."""
+    root = parted({"shop.py": BODY + OURS, "notes.txt": "ours\n"}, {"notes.txt": "theirs\n"}, {"shop.py": BODY, "notes.txt": "first\n"})
+    root = root.rename(tmp_path / "Läden")
+    git(root, "switch", "-q", "main")
+    commit(root, "fee", {"shop.py": BODY + THEIRS})
+    git(root, "switch", "-q", "work")
+    assert [clash["path"] for clash in tool.check(root, "main")["clashes"]] == ["notes.txt", "shop.py"]
+    merge(root, {}, how=("cherry-pick", "main"))
+    assert [clash["path"] for clash in tool.check(root)["clashes"]] == ["shop.py"]
+
+
 def test_settings_change_nothing(parted, tool, tmp_path, monkeypatch):
     """What people set for their own eyes, or for Git's own merges."""
     root = parted({"grüße 1.py": BODY + OURS, "a.py": None, "b.py": BODY.replace("@", "a")}, {"grüße 1.py": BODY + THEIRS, "a.py": BODY.replace("sum(", "max(")},
@@ -560,6 +572,7 @@ def test_settings_change_nothing(parted, tool, tmp_path, monkeypatch):
         "log.decorate": "full", "status.short": "true", "grep.lineNumber": "true", "grep.column": "true", "grep.fullName": "true"}.items()), encoding="utf-8")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(settings))
     monkeypatch.setenv("GIT_DIFF_OPTS", "--unified=9")
+    monkeypatch.setenv("GIT_DIR", str(tmp_path))  # As a hook of another repository sets it.
     assert tool.check(root, "main") == plain
 
 
@@ -602,6 +615,10 @@ def test_no_line_of_a_key_is_shown(parted, tool, size):
 
 
 def test_what_it_cannot_compare(clashing, tool, tmp_path, monkeypatch):
+    git(clashing, "switch", "-q", "main")
+    for args, said in (((), "Say with --base which branch comes into main."), (("main",), "main already holds all of main, and no merge is on this")):
+        with pytest.raises(ValueError, match=said):
+            tool.check(clashing, *args)
     git(clashing, "switch", "-q", "--orphan", "alone")
     commit(clashing, "alone", {"a.txt": "a\n"})
     git(clashing, "switch", "-qf", "work")

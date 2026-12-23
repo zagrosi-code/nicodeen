@@ -23,13 +23,15 @@ The guard is best effort. It never gives full protection:
   requests to a cloud API. An address on this computer counts as local even when a tunnel leads elsewhere, and a
   cluster by its context's name.
 - **Values only the shell knows.** A path built as the command runs is unknown, and so is a folder after a
-  skipped branch, a failed `cd`, a `..` past a link or a `source`d file. Deletes, commits and relative reads
-  that depend on one are denied, and so is every Git command after a `source`d file or `eval`: run Git in a
-  separate call. But `eval "$X"` and `bash -c "$X"` themselves pass unread, and paths are judged as they stand
+  skipped branch, a failed `cd`, a `..` past a link or a `source`d file. Deletes, commits and reads of a relative
+  path that may hold secrets, such as `config.json`, are denied when they depend on one, and so is Git that commits,
+  pushes or discards changes after a `source`d file or `eval`: run it in a separate call. A function is judged by the
+  words each call gives it, and by its body alone when no command calls it by name.
+  But `eval "$X"` and `bash -c "$X"` themselves pass unread, and paths are judged as they stand
   when the call starts. `secret-read` and `guard-tamper` deny it only when the command names a secret file, the
   config or a settings file, or runs `hooks` followed by a word only the shell knows. The activate script of a
   virtual environment that exists, as in `source .venv/bin/activate`, is safe.
-- **Syntax it refuses.** A `trap`, an `alias`, `declare -n`, `enable`, `mapfile -C`, a `coproc` of a compound
+- **Syntax it refuses.** A `trap` on anything but the shell's end, as `trap … EXIT` is, an `alias`, `declare -n`, `enable`, `mapfile -C`, a `coproc` of a compound
   command, a Git alias starting with `!`, and quotes or `printf` text that shells read differently make it deny
   the call. Write the command out instead.
 - **Git's own changes.** `git merge`, `pull`, `rebase`, `cherry-pick` and `stash apply` or `pop` can bring in
