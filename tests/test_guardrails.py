@@ -1175,6 +1175,18 @@ def test_guard_reads_the_project_root_git_reports_from_inside_it(guard, repo):
     assert ", the project root." in text
 
 
+def test_guard_passes_git_reading_a_folder_only_the_shell_knows(guard, repo):
+    """As after a `cd` to one: only what Git writes or sends there needs the folder."""
+    for command in ('git -C "$W" status --short; git -C "$W" log --oneline -3; git -C "$W" rev-parse HEAD',
+                    'for w in a b; do git -C "../$w" branch --show-current; done',
+                    'while read -r w; do git -C "$w" status -sb; git -C "$w" fetch -q; done < list.txt'):
+        assert guard.decide(bash(command, repo), repo, host="claude") is None, command
+    for command, rule in (('git -C "$W" push origin x', "push-remote"), ('git -C "$W" commit -m x', "binary-commit"),
+                          ('git -C "$W" checkout -- .', "guard-error"), ('git -C "$W" show HEAD:.env', "secret-read"),
+                          ('git --git-dir "$W" status', "guard-error")):
+        assert rules_of(denied(guard, repo, bash(command, repo), host="claude")) == [rule], command
+
+
 @pytest.mark.parametrize("command", [
     "X=build; eval 'rm -rf $X'", "export X=build; bash -c 'rm -rf $X'", "trap - EXIT; rm -rf build", "trap -p",
     "alias", "X=build; for i in 1 2; do pushd sub; popd; done; rm -rf $X", "pushd sub && rm -rf ../build && popd",

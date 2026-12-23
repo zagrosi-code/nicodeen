@@ -541,10 +541,10 @@ class _Context(ShellReader):
             name, equals, attached = text.partition("=") if text.startswith("--") else (text, "", "")
             value = attached if equals else words[index + 1] if index + 1 < len(words) else None
             index += 1 if equals or name not in _GIT_VALUES else 2
-            if name in _GIT_VALUES and value is None:
-                raise GuardError(f"git {name} takes a value only the shell knows")
             if name == "-C":
-                cwd = self.resolve(value or "", cwd, follow=True) if cwd else None
+                cwd = None if value is None or cwd is None else self.resolve(value, cwd, follow=True)
+            elif name in _GIT_VALUES and value is None:
+                raise GuardError(f"git {name} takes a value only the shell knows")
             elif name in _GIT_PATHSPECS:
                 modes.append(name)
             elif name == "--attr-source":  # The tree whose attributes `:(attr:…)` pathspecs match.
