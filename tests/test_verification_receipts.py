@@ -785,7 +785,8 @@ NAMED = fake("hunter2", "-prod-", "9f3k")
     "primary key: customer_id2", "private key: certs/server.pem", 'curl -u "$USER:$PASS" x', "curl -u admin: x", "docker run -u www-data:www-data shop"], True: [
     "Password: kept in 1Password, entry shop-db", "- DB_PASSWORD: see .env.local on this machine", "Password: at least 12 characters", "Passwords: hashed with argon2id, not bcrypt.", "Token: short-lived, refreshed hourly",
     "`token: string` becomes `token: Promise<SessionToken>` in `src/a.ts`.", "password=os.environ['DB_PASSWORD'] stays as it is.", "The token is base64url-encoded.", "| `API_TOKEN` | string, required |",
-    'It says "password must have 8 to 72 characters".', "The secret is sha256-hashed, as `auth_token` was in 2026-12-20.", "| password | varchar(255) |", "Password (staging): ask Maria"]}.items() for line in lines])
+    'It says "password must have 8 to 72 characters".', "The secret is sha256-hashed, as `auth_token` was in 2026-12-20.", "| password | varchar(255) |", "Password (staging): ask Maria",
+    "Secrets: `STRIPE_KEY_2` in Vercel", "Password hash — argon2id, 64 MiB"]}.items() for line in lines])
 def test_redaction_leaves_what_only_says_where_a_secret_is_or_what_it_is_like(workspace, note, line):
     assert workspace[0].verification.redact(line, note=note) == line
 
@@ -793,7 +794,7 @@ def test_redaction_leaves_what_only_says_where_a_secret_is_or_what_it_is_like(wo
 @pytest.mark.parametrize("line", [
     f"- **Password:** {NAMED}", f"- **DB password**: `{NAMED}`", f"- `DB_PASSWORD` is `{NAMED}`", f"| Admin password | {NAMED} |", f"The admin password is {NAMED}", f"**API key:** `{NAMED}`",
     f"Set `STRIPE_SECRET_KEY` to `{NAMED}`", f"Log in with password `{NAMED}`", f"- *Password (staging)*: *{NAMED}", f"API key for staging: {NAMED} (until Friday)", f"Password: {NAMED} for the admin",
-    f"The password for the admin user is {NAMED}", f"DB_PASSWORD (see .env): {NAMED}",
+    f"The password for the admin user is {NAMED}", f"DB_PASSWORD (see .env): {NAMED}", f"DB password — {NAMED}", f"- password -> `{NAMED}`",
     f"export DB_PASSWORD={NAMED}", f"`curl -u admin:{NAMED} https://api.shop.test`"])
 def test_redaction_reads_a_note_past_its_markdown(workspace, line):
     redact = workspace[0].verification.redact

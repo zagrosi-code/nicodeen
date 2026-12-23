@@ -139,13 +139,13 @@ def test_what_is_missing_and_what_is_extra_is_named_and_no_check_runs(repo):
 
 def test_a_step_that_conflicts_with_the_ones_before_it(repo):
     step(repo, "whole", "main", CART | MONEY)
-    step(repo, "one", "main", {"src/cart.py": CART["src/cart.py"]} | MONEY)
-    step(repo, "two", "main", {"src/cart.py": "def total(rows):\n    return 7\n"})
+    step(repo, "one", "main", {"src/cart.py": CART["src/cart.py"], "README.md": "One\n"} | MONEY)
+    step(repo, "two", "main", {"src/cart.py": "def total(rows):\n    return 7\n", "README.md": "Two\n"})
     report = split(repo, "whole", "one", "two", check=CHECK, code=1)
-    assert report["steps"][1]["conflicts"] == ["src/cart.py"] and "same" not in report
-    assert report["findings"][0]["text"] == "Step 2, two, conflicts with what comes before it in src/cart.py."
+    assert report["steps"][1]["conflicts"] == ["README.md", "src/cart.py"] and "same" not in report
+    assert report["findings"][0]["text"] == "Step 2, two, conflicts with what comes before it in README.md, src/cart.py."
     assert report["next_action"].startswith("Start two from one")
-    assert "2. two · conflicts in src/cart.py" in split(repo, "whole", "one", "two", args=["--pretty"], code=1)
+    assert "2. two · conflicts in README.md, src/cart.py" in split(repo, "whole", "one", "two", args=["--pretty"], code=1)
 
 
 def test_steps_beside_each_other_need_no_stack(repo):
@@ -183,9 +183,9 @@ def test_a_branch_that_conflicts_with_its_newer_base_is_named(repo):
 
 
 def test_what_a_reviewer_would_read_twice(repo):
-    step(repo, "whole", "main", {"src/rates.py": lines(30, "rate"), "src/keep.py": lines(30)})
-    step(repo, "one", "main", {"src/rates.py": lines(30, "draft"), "src/keep.py": lines(30)})
-    step(repo, "two", "one", {"src/rates.py": lines(30, "rate")})
+    step(repo, "whole", "main", {"src/rates.py": lines(30, "rate"), "src/keep.py": lines(30), "package-lock.json": lines(30, "two")})
+    step(repo, "one", "main", {"src/rates.py": lines(30, "draft"), "src/keep.py": lines(30), "package-lock.json": lines(30, "one")})
+    step(repo, "two", "one", {"src/rates.py": lines(30, "rate"), "package-lock.json": lines(30, "two")})
     report = split(repo, "whole", "one", "two")
     assert looks(report) == [["rewritten"], []] and report["steps"][0]["look_at"][0]["lines"] == 30
     assert "Step 2 changes or removes 30 lines of src/rates.py that this step writes." in report["steps"][0]["look_at"][0]["text"]
@@ -227,7 +227,7 @@ def test_a_move_with_changes_a_large_step_and_an_empty_one(repo):
 @pytest.mark.parametrize("code,test,found", [
     ("src/money.py", "tests/test_money.py", True), ("src/Money.java", "src/test/MoneyTest.java", True), ("src/money.ts", "src/money.test.ts", True),
     ("src/money-format.ts", "e2e/moneyFormat.spec.ts", True), ("lib/money.rb", "spec/money_spec.rb", True), ("src/latest.py", "tests/test_late.py", False),
-    ("src/cart/index.ts", "src/cart/index.test.ts", True), ("src/cart/index.ts", "src/money/index.test.ts", False)])
+    ("src/cart/index.ts", "src/cart/index.test.ts", True), ("src/cart/index.ts", "src/money/index.test.ts", False), ("src/cart/index.ts", "tests/index.test.ts", False)])
 def test_a_test_that_comes_after_its_code(repo, code, test, found):
     step(repo, "whole", "main", {code: "a\n", test: "b\n"})
     step(repo, "one", "main", {code: "a\n"})
@@ -366,13 +366,15 @@ def test_a_module_that_only_the_project_has_proves_nothing(repo, environment, na
     source = "packages/shop/src/"
     step(repo, "old", "main", {source + "acme/rates.py": "rate = 1\n"})
     git(repo, "branch", "-f", "main", "old")
-    step(repo, "whole", "main", {source + "shop/cart.py": f"import json, {said}\nprice = {said}.price\n", source + name: "price = 2\n"})
-    step(repo, "one", "main", {source + "shop/cart.py": f"import json, {said}\nprice = {said}.price\n"})
-    step(repo, "two", "one", {source + name: "price = 2\n"})
-    report = split(repo, "whole", "one", "two", check=("--", environment[0], "-c", USES), code=1)
-    assert passes(report) == [True, True] and looks(report) == [["borrowed"], []] and "an environment of its own" in report["next_action"]
-    assert report["steps"][0]["look_at"][0]["text"].startswith(f"It imports {said}, which it lacks. The check may have used {source}{name} of the project")
-    assert report["findings"] == [{"kind": "step-unproved", "step": 1, "text": "Step 1, one, may pass only with a later one's code."}]
+    late = {source + "shop/late.py": "def late():\n    from shop import fees\n"}  # Its own package comes first, so nothing is borrowed.
+    step(repo, "one", "main", MONEY | late)
+    step(repo, "two", "one", {source + "shop/cart.py": f"import json, {said}\nprice = {said}.price\n"})
+    step(repo, "three", "two", {source + name: "price = 2\n", source + "shop/fees.py": ""})
+    git(repo, "branch", "whole")
+    report = split(repo, "whole", "one", "two", "three", check=("--", environment[0], "-c", USES), code=1)
+    assert passes(report) == [True] * 3 and looks(report) == [[], ["borrowed"], []] and "an environment of its own" in report["next_action"]
+    assert report["steps"][1]["look_at"][0]["text"].startswith(f"It imports {said}, which it lacks. The check may have used {source}{name} of the project")
+    assert report["findings"] == [{"kind": "step-unproved", "step": 2, "text": "Step 2, two, may pass only with a later one's code."}]
 
 
 def test_a_check_that_installs_itself_into_the_project_is_named(repo, environment):
@@ -387,8 +389,9 @@ def test_a_check_that_installs_itself_into_the_project_is_named(repo, environmen
 def test_what_the_check_starts_with(repo, tmp_path, monkeypatch):
     step(repo, "whole", "main", MONEY | {"notes.txt": "one\ntwo\n"})
     git(repo, "branch", "one")
-    write(tmp_path, {"config": f"[core]\n\tautocrlf = true\n\thooksPath = {(tmp_path / 'hooks').as_posix()}\n[commit]\n\tgpgSign = true\n[merge]\n\tff = only\n"})
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "config"))
+    write(tmp_path, {".gitconfig": "[core]\n\tautocrlf = true\n[commit]\n\tgpgSign = true\n[merge]\n\tff = only\n"})
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
     monkeypatch.setenv("SHOP_API_TOKEN", "made up")
     monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "active"))
     held = "assert not {'SHOP_API_TOKEN', 'VIRTUAL_ENV'} & set(os.environ) and pathlib.Path('notes.txt').read_bytes() == b'one\\ntwo\\n'"
@@ -409,9 +412,12 @@ def test_the_count_covers_the_whole_output_or_is_left_out(repo):
 def test_a_secret_that_a_failing_check_prints_is_taken_out(repo):
     step(repo, "whole", "main", MONEY)
     git(repo, "branch", "one")
-    key = "sk_" + "live_" + "a1B2" * 6
-    said = split(repo, "whole", "one", check=python(f"sys.exit('no payment with ' + 'sk_' + 'live_' + {key[8:]!r})"), code=1)["steps"][0]["check"]["output"]
-    assert said == "no payment with [REDACTED]"
+
+    def said(code):
+        return split(repo, "whole", "one", check=python(f"sys.exit({code})"), code=1)["steps"][0]["check"]["output"]
+
+    assert said("'no payment with ' + 'sk_' + 'live_' + 'a1B2' * 6") == "no payment with [REDACTED]"
+    assert said("'TOKEN=' + 'a1B2' * 500 + ' is wrong'") == "[REDACTED] is wrong"  # Its name is not among the last characters.
 
 
 def test_the_next_step_fits_the_step_that_fails(repo):
@@ -422,11 +428,12 @@ def test_the_next_step_fits_the_step_that_fails(repo):
     step(repo, "three", "two", {"src/money.py": MONEY["src/money.py"]})
     report = split(repo, "whole", "one", "two", "three", check=("--", sys.executable, "check.py"), code=1)  # Step one brings the check.
     assert passes(report) == [True, False, True] and report["next_action"].startswith("Give step 2 what it needs from a later one")
-    slow = split(repo, "whole", "three", args=["--timeout", "0.2"], check=python("import time; time.sleep(9)"), code=1)
-    assert slow["next_action"].startswith("Step 1 needs more than 0.2 seconds: give it more with --timeout")
+    slow = split(repo, "whole", "three", args=["--timeout", "0.2", "--pretty"], check=python("import time; time.sleep(9)"), code=1)
+    assert "FAILS (time was up)" in slow and "Next: Step 1 needs more than 0.2 seconds: give it more with --timeout" in slow
 
 
-def test_a_loss_that_numbers_do_not_show(repo):
+@pytest.mark.parametrize("path,numbers", [("logo.png", (0, 0)), ("run.py", (0, 0)), ("lib", (1, 1))])
+def test_a_loss_that_is_easy_to_miss(repo, path, numbers):
     write(repo, {"logo.png": b"\0one", "run.py": "print()\n", ".gitmodules": '[submodule "lib"]\n\tpath = lib\n\turl = ./lib\n\tignore = all\n'})
     (repo / "lib").mkdir()
 
@@ -442,10 +449,10 @@ def test_a_loss_that_numbers_do_not_show(repo):
     hold("old", "main", b"\0one", "-x", "1")
     git(repo, "branch", "-f", "main", "old")
     hold("whole", "main", b"\0two", "+x", "2")
-    step(repo, "one", "main", {"README.md": "Shop\n"})
+    hold("one", "main", b"\0one" if path == "logo.png" else b"\0two", "-x" if path == "run.py" else "+x", "1" if path == "lib" else "2")
     report = split(repo, "whole", "one", code=1)
-    assert {item["path"]: (item["missing"], item["extra"]) for item in report["differs"]} == {"lib": (1, 1), "logo.png": (0, 0), "run.py": (0, 0)}
-    assert "  run.py: its bytes or its mode differ" in split(repo, "whole", "one", args=["--pretty"], code=1)
+    assert [(item["path"], (item["missing"], item["extra"])) for item in report["differs"]] == [(path, numbers)]
+    assert numbers[0] or f"  {path}: its bytes or its mode differ" in split(repo, "whole", "one", args=["--pretty"], code=1)
 
 
 def test_a_tag_with_the_name_of_a_branch(repo):

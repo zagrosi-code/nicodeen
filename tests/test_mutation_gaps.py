@@ -544,7 +544,7 @@ def packages(tmp_path):
     """A project and a copy of it whose packages came with npm, pnpm, a link to a folder nearby and a workspace."""
     target, copy = (tmp_path / name for name in ("shop", "copy"))
     write(target, {f"node_modules/{name}": f"{name}\n" for name in (
-        "pad/index.js", ".pnpm/tax@1/node_modules/tax/index.js", ".prisma/client/index.js", ".cache/build/one", ".package-lock.json")}
+        "pad/index.js", ".pnpm/tax@1/node_modules/tax/index.js", ".deno/fee@1/index.js", ".prisma/client/index.js", ".cache/build/one", ".package-lock.json")}
         | {"packages/cart/index.js": "the project's\n"})
     write(tmp_path, {"near/index.js": "near\n", "copy/packages/cart/index.js": "the step's\n"})
     for name, to in (("cart", "../packages/cart"), ("@shop/cart", target / "packages/cart"), ("tax", ".pnpm/tax@1/node_modules/tax"), ("near", "../../near"),
@@ -569,8 +569,11 @@ def test_where_each_package_in_the_copy_leads(forge, tmp_path, monkeypatch, link
     said = {name: (held / name / "index.js").read_text().strip() for name in ("pad", "tax", ".pnpm/node_modules/tax", ".prisma/client", "cart", "@shop/cart", "near")}
     assert said == {"pad": "pad/index.js", "tax": ".pnpm/tax@1/node_modules/tax/index.js", ".pnpm/node_modules/tax": ".pnpm/tax@1/node_modules/tax/index.js",
                     ".prisma/client": ".prisma/client/index.js", "cart": "the step's", "@shop/cart": "the step's", "near": "near"}
-    shutil.rmtree(held)
+    for folder in (".pnpm/node_modules", ".pnpm", ".deno", ".bin", "@shop", "."):  # An install empties the folders of its stores, too.
+        for entry in list((held / folder).iterdir()):
+            shutil.rmtree(entry) if entry.is_dir() and not entry.is_symlink() else entry.unlink()
     assert (target / "node_modules/.pnpm/node_modules/tax/index.js").exists() and (tmp_path / "near/index.js").exists()
+    assert (target / "node_modules/.deno/fee@1/index.js").exists() and (target / "node_modules/@shop/cart/index.js").exists()
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="needs Node.js")

@@ -299,8 +299,8 @@ _NAME = r"(?<![\w./])(?<![\w.]-)(?P<name>[A-Za-z_][\w.-]*(?: (?i:key))?)(?P<clos
 _ASSIGNMENT = re.compile(_NAME + r"[ \t]*(?:=>|=(?!=)|(?P<colon>:)(?!:))[ \t]*", re.ASCII)
 # In a note, Markdown marks stand around both, and a value may stand in the next cell of a table, or in a sentence.
 _NOTED = re.compile(_NAME + r"[*`]*(?:(?:[ \t]+(?:\([^()\r\n]*\)|(?:for|of|on)(?:[ \t]+[\w.@-]+){1,4}?)[*`]*)?"
-                    r"(?:[ \t]*(?P<pair>=>|=(?!=)|(?P<colon>[:|])(?!:))|[ \t]+(?:is|was|to)[ \t]+)|[ \t]+)[*` \t]*", re.ASCII)
-_WORDS = re.compile(r"[^\d!@#$%^&*+=]+")
+                    r"(?:[ \t]*(?P<pair>=>|=(?!=)|(?P<colon>[:|])(?!:))|[ \t]+(?:is|was|to|[-–—]>?|→)[ \t]+)|[ \t]+)[*` \t]*", re.ASCII)
+_WORDS = re.compile(r"[^\d!@#$%^&*+=]+|[A-Z][A-Z\d]*(?:_[A-Z\d]+)+")  # Also the name of a variable.
 _MIXED = re.compile(r"\d[^\d]*[A-Za-z][^\d]*\d")
 _QUOTED = re.compile(r"(?P<quote>[\"'])(?P<value>(?:(?!(?P=quote))[^\\\r\n]|\\[^\r\n])*)")
 _ESCAPED = re.compile(r"\\(?P<quote>[\"'])(?P<value>(?:[^\\\r\n]|\\(?!(?P=quote)))*)")

@@ -13,7 +13,6 @@ from . import storage
 from .child_process import execute
 from .sealed import SealError
 
-STORES = frozenset({".bin", ".bun", ".pnpm", ".store", "node_modules"})  # Folders in node_modules that hold packages, as a scope does.
 CACHES = frozenset({".cache", ".vite", ".vite-temp", ".vitest", ".vitest-cache"})
 
 
@@ -111,8 +110,8 @@ def stage(source: Path, place: Path, target: Path, copy: Path, *, copying: bool 
         elif not entry.is_dir():
             shutil.copy2(leads, here)
             continue
-        elif entry.name in STORES or entry.name.startswith("@") and source.name == "node_modules":
-            stage(leads, here, target, copy, copying=copying)
+        elif entry.name.startswith(".") or entry.name == "node_modules" or entry.name.startswith("@") and source.name == "node_modules":
+            stage(leads, here, target, copy, copying=copying)  # A store such as .pnpm or .bin, or a scope.
             continue
         if not copying:
             here.symlink_to(leads, target_is_directory=entry.is_dir())

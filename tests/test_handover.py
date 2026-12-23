@@ -145,7 +145,7 @@ def test_a_saved_note_can_be_changed_and_saved_again(repo):
     titled = "# Handover: searches\n\nSaved searches must keep working.\n\n" + NOTE  # Not a line that this command wrote.
     path = repo / save(repo, "\ufeff" + titled.replace("\n", "\r\n"))["path"]
     assert show(repo)["note"] == titled and b"\r" not in path.read_bytes()
-    path.write_text(path.read_text(encoding="utf-8").replace("Let a customer", "Let any customer"), encoding="utf-8")
+    path.write_text(path.read_text(encoding="utf-8").replace("Let a customer", "Let any customer"), encoding="utf-8-sig")  # As PowerShell does.
     assert run_cmd("handover", "save", "--target-dir", str(repo), "--note", str(path))["success"]
     text = path.read_text(encoding="utf-8")
     assert text.count("# Handover:") == 2 and text.count("nicodeen-handover") == 1 and show(repo)["note"] == titled.replace("Let a", "Let any")
@@ -182,7 +182,11 @@ def test_a_repository_inside_this_one_counts_by_its_commit_and_its_files(repo):
         commit(inner, {}, "First")
     git(repo, "add", "libs/pay")
     git(repo, "commit", "-qm", "Use it")
+    handover.save(repo, NOTE)
+    commit(linked, {"more.js": "1\n"}, "More")
+    git(repo, "commit", "-qam", "Use more")
     git(repo, "config", "diff.ignoreSubmodules", "all")  # What hides it from a person may not hide it here.
+    assert handover.show(repo, None)["changed"] == ["libs/pay"]
     write(linked, {"pay.js": "2\n"})
     assert handover.save(repo, NOTE)["uncommitted"] == ["libs/pay", "tools/own/"] and handover.show(repo, None)["changed"] == []
     write(linked, {"pay.js": "3\n"})
@@ -195,11 +199,15 @@ def test_a_repository_inside_this_one_counts_by_its_commit_and_its_files(repo):
 
 
 @POSIX
-def test_a_file_that_can_be_run_since_has_changed(repo):
+def test_a_file_that_can_be_run_and_a_link_that_leads_elsewhere_have_changed(repo):
     write(repo, {"run.sh": "npm test\n"})
+    (repo / "latest").symlink_to("releases/1")
     save(repo)
+    assert show(repo)["changed"] == []
     (repo / "run.sh").chmod(0o755)
-    assert show(repo)["changed"] == ["run.sh"]
+    (repo / "latest").unlink()
+    (repo / "latest").symlink_to("releases/2")
+    assert show(repo)["changed"] == ["latest", "run.sh"]
 
 
 def test_what_a_person_has_git_show_stays_out(repo):
