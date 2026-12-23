@@ -2,7 +2,7 @@
 from datetime import date
 import json
 
-from test_workflow_brief import shop, workflow  # noqa: F401
+from test_workflow_brief import shop as shop, workflow
 
 
 def test_every_manifest_keeps_its_constraints_lock_and_migration(shop):

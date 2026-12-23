@@ -19,7 +19,7 @@ def test_scroll_before_settling_catches_a_transient_collision(tmp_path):
     report = json.loads(done.stdout)
     assert done.returncode == 1 and any(row["rule"] == "overlap" for row in report["findings"]), done.stdout + done.stderr
     assert {frame["phase"] for frame in report["frames"]} >= {"early", "reverse", "resize"}
-    assert all("width" in frame for frame in report["frames"])
+    assert [frame["width"] for frame in report["frames"]] == [390, 390, 390, 390, 820, 820]
     page.write_text("<h1>Season tickets</h1><p>One destination</p>")
     normal = run_raw("design", "stress", str(page), timeout=100)
     assert normal.returncode == 0 and json.loads(normal.stdout)["frames"], normal.stdout

@@ -2,7 +2,7 @@
 import json
 import sys
 
-from test_workflow_brief import shop, workflow  # noqa: F401
+from test_workflow_brief import shop as shop, workflow
 
 
 def test_exact_probe_reuse_and_forced_integration(shop):

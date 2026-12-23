@@ -56,7 +56,8 @@ WATCH = r"""() => {
 
 def stress(browser, url):
     with closing(browser.page()) as page:
-        page.viewport(390, 844, touch=True)
+        # Use CSS viewport sizes. Mobile layout otherwise stays at 980 px on pages without viewport metadata.
+        page.viewport(390, 844)
         page.call("Emulation.setCPUThrottlingRate", {"rate": 4})
         page.call("Network.emulateNetworkConditions", {"offline": False, "latency": 240,
                                                         "downloadThroughput": 256000, "uploadThroughput": 128000})
@@ -69,7 +70,7 @@ def stress(browser, url):
             scrollTo({top:innerHeight,behavior:'smooth'});
         }""")
         page.browser.listen(.05)
-        page.viewport(820, 900, touch=True)
+        page.viewport(820, 900)
         page.frame()
         page.evaluate("() => window.__nicodeenTest.sample('resize')")
         page.evaluate("() => scrollTo({top:0,behavior:'instant'})")
@@ -79,8 +80,9 @@ def stress(browser, url):
             sample('interrupt');
             return {frames,findings};
         }""")
-        if len(report["frames"]) < 6:
-            raise ValueError("The page did not draw the complete stress sequence.")
+        widths = [frame["width"] for frame in report["frames"]]
+        if widths != [390] * 4 + [820] * 2:
+            raise ValueError(f"Incomplete stress sequence. Expected four 390 px and two 820 px frames, observed {widths}.")
         return report
 
 

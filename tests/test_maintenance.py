@@ -3,7 +3,7 @@ import json
 import sys
 
 from forge_test_helpers import git_out
-from test_workflow_brief import shop, workflow  # noqa: F401
+from test_workflow_brief import shop as shop, workflow
 
 
 def test_maintenance_trial_requires_two_frozen_versions_and_blind_preference(shop):
