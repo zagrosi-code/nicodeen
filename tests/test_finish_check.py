@@ -211,10 +211,12 @@ def test_a_check_runs_once_git_dropped_the_noted_files(root, stop, prompt, forge
 def test_undos_housekeeping_leaves_what_the_next_answer_needs(root, stop, prompt, forge):
     write(root, {**summary(5), ".gitignore": ".env\n", ".env": "A=1\n"})  # A saved state holds the ignored file too.
     assert stop() is None
+    write(root, {"src/a.txt": "bad\n"})
+    assert stop() and stop(again=True)["systemMessage"]
     write(root, {"src/b.txt": "the user's own\n"})
     prompt("one")
     forge.undo.find_store(root).git("prune")
-    write(root, {**summary(3), "tests/test_a.py": SKIPPED})
+    write(root, {**summary(3), "src/a.txt": "fine\n", "tests/test_a.py": SKIPPED})
     told = stop()["reason"]
     assert "(test-skip)" in told and "ran 3 tests; when it last passed it ran 5" in told
 
@@ -226,6 +228,8 @@ def test_a_check_for_one_package_runs_there(root, fire, forge):
     forge.finish_check.start(pay, (CHECK,))
     write(pay, {"src/a.txt": "fine\n"})
     assert fire("check", {"hook_event_name": "Stop"}, "--target-dir", str(pay), "--check", CHECK) == "" and runs(pay) == 1
+    records = {forge.finish_check._project(root / folder).record for folder in ("", "packages/pay", "packages/shop")}
+    assert len(records) == 3 and all(forge.undo.open_store(root / folder).key in str(records) for folder in ("", "packages/pay"))
     if forge.undo.open_store(pay).root == pay:
         pytest.skip("A change in another package shows once undo holds the whole repository.")
     write(root, {"packages/shop/cart.js": "2\n"})

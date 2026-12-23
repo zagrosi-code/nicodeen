@@ -68,9 +68,10 @@ class _Project:
 
     @property
     def key(self) -> str:
-        """Of this folder in this checkout; others may have a check of their own."""
-        place = os.path.relpath(self.folder, self.store.root)
-        return hashlib.sha256(os.fsencode(f"{self.store.key}/{place}")).hexdigest()[:16]
+        """Undo's name for this checkout, with one for the folder in it, since another folder may have a check of its own."""
+        if _storage.same_file(self.folder, self.store.root):
+            return self.store.key
+        return f"{self.store.key}-{hashlib.sha256(os.fsencode(os.path.relpath(self.folder, self.store.root))).hexdigest()[:8]}"
 
     @property
     def record(self) -> Path:
@@ -151,7 +152,7 @@ def _keep(project: _Project, name: str, tree: str | None) -> None:
     """Name noted files in undo's store, whose housekeeping drops what has no name. What it dropped before stays gone."""
     if tree:
         with suppress(_undo.UndoError):
-            project.store.git("update-ref", f"refs/present/index-{project.store.key}-check-{project.key}-{name}", tree)
+            project.store.git("update-ref", f"refs/present/index-{project.key}-check-{name}", tree)
 
 
 def _point(store: _undo.Store, tree: str | None) -> dict[str, Any]:
@@ -193,7 +194,8 @@ def _decide(project: _Project, commands: tuple[str, ...], session: str | None, *
         """These files have their answer, and later ones are compared with them."""
         if answer:
             _storage.write_json(project.record, {**record, "tree": tree, **answer})
-            _keep(project, "answered", tree)
+            if "tests" in answer:  # Later runs are compared with this one, also after failures.
+                _keep(project, "passed", tree)
         _note(project, session, {"number": turn["number"], "open": False, "waiting": False, "tree": tree, "since": _point(store, tree)})
 
     if not forced:
