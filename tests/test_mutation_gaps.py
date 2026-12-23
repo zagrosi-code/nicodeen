@@ -47,7 +47,7 @@ class CartTest(unittest.TestCase):
 UNITTEST = (sys.executable, "-m", "unittest")
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def forge():
     return load_runtime(SCRIPT)
 

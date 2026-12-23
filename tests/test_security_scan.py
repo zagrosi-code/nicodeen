@@ -17,7 +17,7 @@ STRIPE = "sk" + "_live_" + "A1b2C3d4E5f6G7h8I9j0"
 KEY_BODY = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKjMzEfYyjiWA4R4bM2bS1GB4t7NXp98C3SC6dVMvDu"
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def forge():
     return load_runtime(SCRIPT)
 
