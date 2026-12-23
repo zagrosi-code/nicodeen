@@ -57,8 +57,11 @@ def main():
     evidence = verify(tag, sha, args.verify_tag is not None)
     print(f"{tag} at {sha} passed {evidence['html_url']} (attempt {evidence['run_attempt']}).")
     if args.create:
-        # Create the ref without force. A pre-existing tag must never select a different target.
-        run("gh", "api", f"repos/{REPOSITORY}/git/refs", "-f", f"ref=refs/tags/{tag}", "-f", f"sha={sha}")
+        # A previous attempt may have created just the tag. Never move it, even on retry.
+        ref = f"refs/tags/{tag}"
+        matches = api(f"/git/matching-refs/tags/{tag}")
+        if not any(item["ref"] == ref for item in matches):
+            run("gh", "api", f"repos/{REPOSITORY}/git/refs", "-f", f"ref={ref}", "-f", f"sha={sha}")
         verify(tag, sha, True)
         print(run("gh", "release", "create", tag, "--verify-tag", "--repo", REPOSITORY, "--generate-notes"))
 

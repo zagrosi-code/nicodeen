@@ -44,7 +44,7 @@ READ_BYTES = 32 * 1024
 READ_LINES = 200
 RETIRED_SKILL = re.compile(r"(?<![\w./$])([$/])nicodeen:usertest(?![\w:/-])")
 INSTRUCTIONS = re.compile(r"(?:^|/)(?:CLAUDE(?:\.local)?|AGENTS(?:\.override)?|GEMINI)\.md$|^\.cursorrules$|^\.windsurfrules$"
-                          r"|^\.cursor/rules/.+\.mdc?$|^\.github/(?:copilot-instructions\.md|instructions/.+\.md)$|^\.claude/rules/.+\.md$")
+                          r"|^\.cursor/rules/.+\.mdc?$|^\.github/(?:copilot-instructions\.md|instructions/.+\.md)$|(?:^|/)\.claude/rules/.+\.md$")
 LOCAL = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", ".claude/CLAUDE.md", ".claude/rules/**/*.md")
 # History names files that are gone on purpose.
 HISTORY = re.compile(r"(?:^|/)(?:CHANGELOG|CHANGES|HISTORY|NEWS|releases?|release[-_]notes)\b[^/]*$|(?:^|/)(?:adrs?|decisions|rfcs?|archive|"
@@ -466,8 +466,9 @@ def check_page(project: Project, page: str, text: str) -> Report:
     folder = posixpath.dirname(page) if page in project.files else ""
     bases, shell = [folder, ""], [folder, ""]
     lines, previous = {}, ""
+    instructions = INSTRUCTIONS.search(page.replace("\\", "/"))
     for number, line, language in _units(uncommented(text)):
-        if INSTRUCTIONS.search(page):
+        if instructions:
             for match in RETIRED_SKILL.finditer(line):
                 report.checked["commands"] += 1
                 report.add("retired-skill", number, match[0], f"use {match[1]}nicodeen:user-testing")
