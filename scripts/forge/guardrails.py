@@ -23,7 +23,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import cached_property
-from itertools import pairwise, product
+from itertools import pairwise, product, takewhile
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -144,9 +144,13 @@ class Finding:
     allow: tuple[str, ...] = ()
 
 
+# What an agent can do about a call the guard can't read, before it asks the user.
+_PLAINLY = "run it again with the values, paths and folders written out and Git in a call of its own; otherwise "
+
+
 def _error(detail: Any) -> Finding:
-    return Finding(ERROR_RULE, f"the guard could not check this call: {_sentence(detail)}",
-                   "the user fixes the cause, or removes the guard by running hooks uninstall --guardrails")
+    return Finding(ERROR_RULE, f"the guard could not check this call: {_sentence(detail)}", _PLAINLY * isinstance(detail, GuardError)
+                   + "the user fixes the cause, or removes the guard by running hooks uninstall --guardrails")
 
 
 def _reason(tool: str, findings: list[Finding], config: Config | None, note: str) -> str:
@@ -377,6 +381,9 @@ class _Context(ShellReader):
     def how_user(self, rule: str, action: str = "runs it") -> str:
         return f"the user {action}, or sets rules.{rule}.enabled to false in {self.config_file}"
 
+    def how_written(self, rule: str) -> str:
+        return _PLAINLY + self.how_user(rule)
+
     def protected(self, path: str) -> str | None:
         """What a path deleting it would take with it: a root, `H`, `R` or a parent of either."""
         if self.is_root(path):
@@ -541,10 +548,10 @@ class _Context(ShellReader):
             name, equals, attached = text.partition("=") if text.startswith("--") else (text, "", "")
             value = attached if equals else words[index + 1] if index + 1 < len(words) else None
             index += 1 if equals or name not in _GIT_VALUES else 2
-            if name in _GIT_VALUES and value is None:
-                raise GuardError(f"git {name} takes a value only the shell knows")
             if name == "-C":
-                cwd = self.resolve(value or "", cwd, follow=True) if cwd else None
+                cwd = None if value is None or cwd is None else self.resolve(value, cwd, follow=True)
+            elif name in _GIT_VALUES and value is None:
+                raise GuardError(f"git {name} takes a value only the shell knows")
             elif name in _GIT_PATHSPECS:
                 modes.append(name)
             elif name == "--attr-source":  # The tree whose attributes `:(attr:…)` pathspecs match.
@@ -776,6 +783,19 @@ def _delete_operands(context: _Context, shell: Shell, name: str | None, pwsh: bo
     return forced, maybe, operands
 
 
+def _may_delete(shell: Shell, pwsh: bool) -> bool:
+    """Whether a command only the shell knows may be a delete: its words name one, as after `$SUDO`, or rm or Remove-Item
+    takes each of its options, unlike the `-m` of `$PY -m pytest -rf`."""
+    texts = [shell.text(index) or "" for index in range(1, len(shell.argv))]
+    if any(text.rpartition("/")[2].lower() in _DELETERS for text in texts):
+        return True
+    for option in (text.partition("=")[0] for text in takewhile(lambda text: text != "--", texts) if text.startswith("-")):
+        if not (re.fullmatch(r"-[dfiIPRrvWx]*", option) or option.startswith("--") and abbreviation(option, _RM_LONG)
+                or pwsh and abbreviation(option[1:].partition(":")[0].lower(), _REMOVE_ITEM)):
+            return False
+    return True
+
+
 def _rsync_deleted(context: _Context, shell: Shell) -> list[Target]:
     """What `rsync --delete` may delete: everything inside its destination on this machine."""
     short, long = _COPIERS["rsync"]
@@ -812,7 +832,7 @@ def _deleted(context: _Context, shell: Shell) -> list[Target]:
         forced, maybe, operands = _delete_operands(context, shell, name, pwsh)
         if pwsh and forced and not operands and (source := context.items_source(shell.feed)) is not None:
             return _piped_items(context, source)  # Remove-Item deletes what its pipeline hands it.
-    elif name is None and shell.argv:
+    elif name is None and shell.argv and _may_delete(shell, pwsh):
         forced, _, operands = _delete_operands(context, shell, None, pwsh)  # An unknown command with delete flags.
         maybe = False
     else:
@@ -851,7 +871,7 @@ def _delete_finding(context: _Context, target: Target) -> Finding | None:
     rule = RULES[0]
     path = target.path
     if path is None:
-        return Finding(rule, f"it deletes {target.shown}, a path the guard cannot resolve.", context.how_user(rule))
+        return Finding(rule, f"it deletes {target.shown}, a path the guard cannot resolve.", context.how_written(rule))
     kind = context.protected(path)
     if target.contents:
         if context.inside(path, context.target) or (kind is None and (
@@ -919,6 +939,7 @@ class _Push:
     defaults: frozenset[str] = _DEFAULTS
     head: _Head | None = None
     upstream: tuple[str, str] | None = None
+    unknown: bool = False  # Whether it is a refspec only the shell knows, not every branch, that a None in `branches` stands for.
 
 
 def _url(text: str, context: _Context, cwd: str | None, *, pattern: bool = False) -> str:
@@ -1473,7 +1494,7 @@ def _push(context: _Context, call: _GitCall, head: _Head | None, replay: _Replay
                     destinations.append((None, force, deletes))  # Git failed, so the pushed branch stays unknown.
             readings.append(replace(
                 push, head=replace(head, branch=branch, unnamed=True) if head and unnamed else head,
-                upstream=(state.after, branch or "") if state and state.after else None,
+                upstream=(state.after, branch or "") if state and state.after else None, unknown=None in specs and not every,
                 branches=[(name, removes) for name, forced, removes in destinations
                           if (forced or removes) and name != ""]))
     return readings
@@ -1526,7 +1547,7 @@ def _push_remote_rule(context: _Context) -> Iterator[Finding]:
         if push.urls is None or not push.urls:
             detail = push.error or "Git names no push URL"
             yield Finding(rule, f"it pushes to a destination the guard cannot resolve: {_sentence(detail)}",
-                          context.how_user(rule))
+                          context.how_written(rule))
             continue
         for url in push.urls:
             if not _url_allowed(url, context.config.allow(rule), context):
@@ -1564,9 +1585,13 @@ def _force_push_rule(context: _Context) -> Iterator[Finding]:
                 if _force_allowed(context, push, name):
                     continue
                 verb = "deletes" if removes else "force-pushes"
-                what = f"every branch, including {_quoted(name)}" if branch is None else _quoted(name)
-                # The hint scopes the entry to this destination; a bare branch would allow every remote's.
+                what = _quoted(name) if branch is not None else (
+                    f"{'a branch only the shell knows, which may be' if push.unknown else 'every branch, including'} {_quoted(name)}")
                 reason = f"it {verb} {what}, {where}."
+                if branch is None and push.unknown:
+                    yield Finding(rule, reason, context.how_written(rule))
+                    continue
+                # The hint scopes the entry to this destination; a bare branch would allow every remote's.
                 yield (context.allows(rule, reason, *(f"{url}:{name}" for url in urls)) if urls
                        else Finding(rule, reason, context.how_user(rule)))
 
@@ -2707,12 +2732,12 @@ def _secret_rule(context: _Context) -> Iterator[Finding]:
             yield context.allows(rule, f"it reads {_quoted(path)}, which may hold secrets.", path)
     for text in dict.fromkeys(unplaced):  # Any folder may be a credential folder, such as ~/.aws.
         yield Finding(rule, f"it reads {_quoted(text)} in a folder the guard cannot resolve, which may hold secrets.",
-                      context.how_user(rule))
+                      context.how_written(rule))
     for text in dict.fromkeys(opaque):
-        yield Finding(rule, text, context.how_user(rule))
+        yield Finding(rule, text, context.how_written(rule))
     if unknown and (named := next(filter(None, map(_named_secret, _outside_messages(context))), None)):
         yield Finding(rule, f"it reads a value only the shell knows, and the command names {_quoted(named)}, which "
-                            "may hold secrets.", context.how_user(rule))
+                            "may hold secrets.", context.how_written(rule))
 
 
 def _named_secret(text: str) -> str | None:
@@ -3105,11 +3130,11 @@ def _binary_rule(context: _Context) -> Iterator[Finding]:
             if (top := _top(context, call)) is None:
                 continue  # Outside Git the commit fails on its own.
             if why := _unread_before(context, call, others.get(shell.reading, [])):
-                yield Finding(rule, why, context.how_user(rule))
+                yield Finding(rule, why, context.how_written(rule))
                 continue
             candidates = _commit_candidates(context, call, top, adds.get(shell.reading, []), unstages)
         except (GuardError, OSError) as exc:
-            yield Finding(rule, f"Git could not list what it commits: {_sentence(exc)}", context.how_user(rule))
+            yield Finding(rule, f"Git could not list what it commits: {_sentence(exc)}", context.how_written(rule))
             continue
         for path, (new, size, is_binary) in sorted(candidates.items()):
             absolute = context.path.join(top, *path.split("/"))
@@ -3134,7 +3159,8 @@ _TAMPER_SAFE = frozenset({"cat", "bat", "batcat", "less", "more", "head", "tail"
                           "where", "which", "get-command", "gcm"})
 # Bash evaluates an array subscript, running any `$(…)` or backquote in it, where these take a name or number.
 _SUBSCRIPTED = frozenset({"[[", "[", "test", "printf", "read", "unset", "wait", "shift"})
-_TAMPER_GIT = frozenset({"status", "diff", "log", "show", "blame", "add", "commit"})
+_TAMPER_GIT = frozenset({"status", "diff", "log", "show", "blame", "add", "commit", "ls-files", "ls-tree", "check-ignore", "grep",
+                         "rev-parse"})
 _WRITES = re.compile(r"&?>>?[|&!]?|<>")  # Redirections that write a file: >, >>, >|, >!, >&, &>, &>> and <>.
 _REWRITERS = {  # Per command: short options taking a value, long ones taking a value, every other long option, and
     # the long name of each short option the guard reads.
@@ -3198,7 +3224,8 @@ def _tamper_safe(context: _Context, shell: Shell) -> bool:
         return shell.program in _TAMPER_SAFE
     moved = {"-c", "--config-env", "--git-dir", "--work-tree"} & set(call.options[::2])
     return (call.command in _TAMPER_GIT and not moved
-            and not any(text and text.startswith(("--output", "--ext-diff")) for text in call.texts()))
+            and not any(text and (text.startswith(("--output", "--ext-diff")) or call.command == "grep" and re.match(r"-\w*O|--op", text))
+                        for text in call.texts()))  # `git grep -O` opens what it finds in a program.
 
 
 def _hook_settings(text: str | None, toml: bool) -> dict[str, Any]:

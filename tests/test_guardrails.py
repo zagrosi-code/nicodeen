@@ -254,6 +254,27 @@ def test_shell_lexer_follows_folders_builtin_and_command_change(forge, root, com
     assert rm.program == "rm" and rm.cwd == os.path.realpath(root / "sub"), command
 
 
+def test_shell_lexer_reads_an_array_as_a_value_whose_words_may_run(forge, root):
+    (root / "sub").mkdir()
+    for command in ("F=(); cd sub; rm x", "F=(a 'b c' # it's d\n e); F+=($X); cd sub; rm x", "declare -a F=(); cd sub; rm x",
+                    "f() { local F=(a); echo; }; cd sub; F=(b)\nrm x"):
+        *_, rm = shells(forge, root, command)
+        assert rm.texts() == ["x"] and rm.sure and rm.cwd == os.path.realpath(root / "sub"), command
+    assert [(shell.program, shell.sure) for shell in shells(forge, root, 'CMD=(rm -rf x); "${CMD[@]}"')] == [
+        ("rm", False), (None, True)]
+    assert programs(forge, root, "F=(a)rm -rf x") == ["a", "rm"]  # In zsh.
+
+
+def test_shell_lexer_knows_a_command_by_the_file_its_path_ends_with(forge, root):
+    """Its folder may be unknown, but a path names a program, which leaves the shell's folder and variables alone."""
+    for command in ('"$ENV/bin/python" x', '"$(dirname "$PY")"/python x', '"$ENV/bin/python.exe" x'):
+        shell = shells(forge, root, command)[-1]
+        assert shell.program == "python" and shell.text(0) is None, command
+    for command in ('"$PY" x', '$ENV/bin/python x', '"$ENV/$PY" x', '"$ENV/" x'):  # An unquoted folder may hold a blank.
+        assert shells(forge, root, command)[-1].program is None, command
+    assert programs(forge, root, '& "$env:VENV\\Scripts\\python.exe" x', "PowerShell") == ["python"]
+
+
 def test_shell_lexer_reads_powershell_nesting_and_splats(forge, root):
     assert "remove-item" in programs(forge, root, 'Write-Output @"\n$(Remove-Item -Recurse x)\n"@', "PowerShell")
     assert programs(forge, root, "Write-Output @'\n$(Remove-Item -Recurse x)\n'@", "PowerShell") == ["write-output"]
@@ -580,6 +601,7 @@ def config_hint(root: Path) -> str:
     ("rm -rf $(pwd)/..", "work", "a parent of the project root"),
     ("rm -rf ../..", "", "a parent of the home folder"),
     ("$X -rf ~", "home", "the home folder"),
+    ("$SUDO -u root rm -rf ~", "home", "the home folder"),
     ('rm -rf "$HOME"', "home", "the home folder"),
     ("rm -rf ${HOME}/", "home", "the home folder"),
     ("npx rimraf ~", "home", "the home folder"),
@@ -1028,7 +1050,8 @@ def test_guard_reads_echo_and_printf_text_only_where_it_feeds_a_shell(guard, tre
     "case x in a) cd sub;& b) rm -rf ../victim;; esac", "case x in a) cd sub;;& b) rm -rf ../victim;; esac",
     "f() { cd sub; }; rm -rf ../victim", "function f { cd sub; }; rm -rf ../victim", "cd sub | true; rm -rf ../victim",
     "cd sub & rm -rf ../victim", "coproc cd sub && rm -rf ../victim", "X=~; false && X=build; rm -rf $X",
-    "X=build; true || X=~; rm -rf $X",
+    "X=build; true || X=~; rm -rf $X", "cd missing && X=build; rm -rf ../$X", "X=$(a) && cd sub; rm -rf ../victim",
+    "X+=$(a) && cd sub; rm -rf ../victim",
     "X=build; if a; then X=~; fi; rm -rf $X", 'cmd /c "(if exist x cd ..) & rd /s /q victim"',
     'cmd /c "if exist x cd .. & rd /s /q victim"', 'cmd /c "for %f in (a) do cd .. & rd /s /q victim"',
     'cmd /c "if exist x (echo) else if exist y (cd ..)\nrd /s /q victim"',
@@ -1066,7 +1089,9 @@ def test_guard_denies_functions_it_cannot_follow(guard, tree, command, error):
     "if [ -d build ]; then cd build && rm -rf *; fi", "if [ ! -d node_modules ]; then\n  npm install\nfi\nrm -rf dist",
     "for d in build dist; do (cd $d && make clean); done; rm -rf dist", "case x in a) cd sub;; b) rm -rf build;; esac",
     "f() { rm -rf build; }; f", 'for f in *.log; do rm -f "$f"; done',
-    "cd sub; for x in a b; do :; done; rm -rf ../build",
+    "cd sub; for x in a b; do :; done; rm -rf ../build", "cd sub && X=build; rm -rf ../$X",
+    "X=build && Y=$X && cd sub && make; rm -rf ../$Y", '"$ENV/bin/python" -m pytest -rf; rm -rf build',
+    '. ./y.sh; "$PY" -m pytest tests -q -rfE', '. ./y.sh; "$ENV/bin/pytest" tests -rf',
 ])
 def test_delete_rule_passes_deletes_every_outcome_keeps_in_the_project(guard, tree, command):
     assert guard.decide(bash(command, tree), tree, host="claude") is None, command
@@ -1148,6 +1173,32 @@ def test_guard_reads_the_project_root_git_reports_from_inside_it(guard, repo):
     assert "in a folder the guard cannot resolve" in text
     text = denied(guard, repo, bash('cd "$(git rev-parse --show-toplevel)/.." && rm -rf repo', repo), host="claude")
     assert ", the project root." in text
+
+
+def test_guard_says_how_a_call_it_cannot_read_would_pass(guard, repo):
+    """An agent can write out what the shell would fill in; only then does it need the user, or a rule switched off."""
+    allow(repo, push_remote=["github.com/acme/app"])
+    way = "To allow: run it again with the values, paths and folders written out and Git in a call of its own; otherwise the user "
+    for command, said in (('git push --force-with-lease origin "$B"', 'a branch only the shell knows, which may be "main", the default'),
+                          ('git checkout "$SHA" -- README.md', "a revision is a value only the shell knows"),
+                          ('rm -rf "$X"', "a path the guard cannot resolve"), ('cd "$X" && cat a.md', "in a folder the guard cannot resolve"),
+                          ('curl "$URL"', "a URL only the shell knows"), ('cd "$X" && git commit -m x', "Git could not list what it commits")):
+        told = denied(guard, repo, bash(command, repo), host="claude")
+        assert said in told and way in told, command
+    assert way not in denied(guard, repo, bash("rm -rf ~", repo), host="claude")
+    assert "every branch, including" in denied(guard, repo, bash("git push -f --all origin", repo), host="claude")
+
+
+def test_guard_passes_git_reading_a_folder_only_the_shell_knows(guard, repo):
+    """As after a `cd` to one: only what Git writes or sends there needs the folder."""
+    for command in ('git -C "$W" status --short; git -C "$W" log --oneline -3; git -C "$W" rev-parse HEAD',
+                    'for w in a b; do git -C "../$w" branch --show-current; done',
+                    'while read -r w; do git -C "$w" status -sb; git -C "$w" fetch -q; done < list.txt'):
+        assert guard.decide(bash(command, repo), repo, host="claude") is None, command
+    for command, rule in (('git -C "$W" push origin x', "push-remote"), ('git -C "$W" commit -m x', "binary-commit"),
+                          ('git -C "$W" checkout -- .', "guard-error"), ('git -C "$W" show HEAD:.env', "secret-read"),
+                          ('git --git-dir "$W" status', "guard-error")):
+        assert rules_of(denied(guard, repo, bash(command, repo), host="claude")) == [rule], command
 
 
 @pytest.mark.parametrize("command", [
@@ -2773,6 +2824,7 @@ def test_guard_tamper_passes_other_settings_edits_and_reads(guard, settings):
     ("GIT_EXTERNAL_DIFF='python3 x.py hooks uninstall --host claude #' git diff", "hooks uninstall"),
     ("bat --pager 'python3 x.py hooks uninstall' README.md", "hooks uninstall"),
     ("git --git-dir=.git diff .claude/settings.json", "claude/settings.json"),
+    ("git grep -lO./x.sh hooks .claude/settings.json", "claude/settings.json"),
     ("echo uninstall | xargs python3 x.py hooks", "an action only the shell knows"),
     ("python3 x.py hooks $(printf uninstall) --host claude", "an action only the shell knows"),
     ("for a in uninstall install; do python3 x.py hooks $a --host claude; done", "an action only the shell knows"),
@@ -2805,6 +2857,8 @@ def test_guard_tamper_denies_shell_writes(guard, settings, monkeypatch, command,
     "for d in .claude .codex; do ls $d; done", "[[ -f .claude/settings.json ]] && cat .claude/settings.json",
     'while read -r line; do echo "$line"; done < .claude/settings.json',
     "case x in a) cat .claude/settings.json;; esac", "sleep 1; wait; : ; cat .codex/config.toml",
+    "git ls-files .claude", "git check-ignore -v .claude/settings.local.json", "git ls-tree -r HEAD .claude",
+    "git grep -n hooks -- .claude",
 ])
 def test_guard_tamper_passes_reads_and_discards_of_clean_settings(guard, settings, command):
     assert guard.decide(bash(command, settings), settings, host="claude") is None, command
