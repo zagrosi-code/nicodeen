@@ -1,10 +1,12 @@
-"""Read a project's feature map and the areas of an adopted codebase. A journey declaration owns its check and evidence."""
+"""Read a project's feature map. A journey declaration owns its check and evidence."""
 from __future__ import annotations
 
+from collections.abc import Callable
 import json
 from pathlib import Path
 import re
 from subprocess import TimeoutExpired
+from typing import Any
 import unicodedata
 
 from . import output, policy, storage
@@ -14,6 +16,7 @@ SHOWN = 5  # Requirements of an adopted area that --pretty shows in full.
 BINDING = {"plan", "section", "journey"}
 FIELDS = BINDING | {"name", "aliases", "entry", "area", "driver", "route", "controls", "prerequisites",
                     "readiness", "cleanup"}
+Join = Callable[[Path, list[dict[str, Any]], dict[str, list[dict[str, Any]]]], Callable[[dict[str, Any], str], dict[str, Any]]]
 
 
 def add_commands(sub, invoke_command):
@@ -22,7 +25,7 @@ def add_commands(sub, invoke_command):
     for action, help_text in (("check", "Check the map's paths and journey references without running checks."),
                               ("lookup", "Find a name, alias or exact UI route without running the driver.")):
         parser = actions.add_parser(action, help=help_text)
-        parser.set_defaults(func=invoke_command, handler=("features", "run"))
+        parser.set_defaults(func=invoke_command, handler=("adopt_lookup" if action == "lookup" else "features", "run"))
         parser.add_argument("--target-dir", default=".", help=f"Project root holding {MAP}.")
         if action == "lookup":
             parser.add_argument("query", help="Full feature name, alias or route, or an adopted area, way in or requirement.")
@@ -157,46 +160,11 @@ def journey_sources(planning: Path, target: Path, rows: list[dict] | None = None
     return sources
 
 
-def _keys(behavior) -> set[str]:
-    """What finds a requirement: its ID, and each of its ways in with and without the method."""
-    named = [behavior.id, *behavior.ways, *(way.partition(" ")[2] for way in behavior.ways if " /" in way)]
-    return {key for name in named if (key := _key(name))}
-
-
-def _join(target: Path, rows: list[dict], index: dict[str, list[dict]]) -> dict[str, tuple]:
-    """Let the areas of an adopted codebase be found too, each by its name, requirements and ways in, where the map does
-    not use these already. Returns the areas by folder."""
-    from . import adopted
-
-    known, areas = set(index), {}
-    for folder in adopted.folders(target):
-        product = adopted.read(target, str(folder))
-        for split, area in product.areas.items():
-            where, name = (folder / split).relative_to(target).as_posix(), split[3:].replace("-", " ")
-            row = next((row for row in rows if row.get("area", where) == where and (_key(row["name"]) == _key(name) or "area" in row)), None)
-            if row is None:
-                rows.append(row := {"name": name, "entry": f"{where}/spec.md"})
-            row["area"], areas[where] = where, (product, area)
-            for key in {_key(name)}.union(*map(_keys, area.behaviors.values())) - known:
-                index.setdefault(key, []).append(row)
-    return areas
-
-
-def _requirements(product, area, query: str) -> list[dict]:
-    """The requirements that a query names, or all of the area."""
-    from . import code_places, observed
-
-    states = observed.states(area, observed.load(area.folder), code_places.Files(product.target), product.said)
-    asked = [own for own, behavior in area.behaviors.items() if _key(query) in _keys(behavior)]
-    return [{"id": own, "title": area.behaviors[own].title, "state": states[own][0].state, "why": states[own][0].why,
-             "says": product.said.get(own), "code": area.behaviors[own].code, "proof": area.behaviors[own].proof} for own in asked or area.behaviors]
-
-
-def _report(target: Path, query: str | None) -> dict:
+def _report(target: Path, query: str | None, join: Join | None) -> dict:
     from . import journeys
 
     rows, index = _load_map(target)
-    areas = _join(target, rows, index) if query is not None else {}
+    asked = join(target, rows, index) if join else lambda row, query: {}
     if not rows:
         return {"status": "unconfigured", "error": f"No {MAP} in this project."}
     names = [row["name"] for row in rows]
@@ -220,9 +188,7 @@ def _report(target: Path, query: str | None) -> dict:
             errors.append(message)
             continue
         if query is not None:
-            match = {"status": "matched", "feature": row}
-            if row.get("area") in areas:
-                match["requirements"] = _requirements(*areas[row["area"]], query)
+            match = {"status": "matched", "feature": row, **asked(row, query)}
             if case:
                 planning = target / row["plan"]
                 # One check can serve several features. Every mapped entry and driver must be covered.
@@ -264,10 +230,11 @@ def _text(report: dict) -> list[str]:
     return output.printable_lines(lines)
 
 
-def lookup(target: Path, query: str | None) -> dict:
-    """Resolve one name, or validate the complete map when query is None. Never run a check."""
+def lookup(target: Path, query: str | None, join: Join | None = None) -> dict:
+    """Resolve one name, or validate the complete map when query is None. Never run a check. `join` adds what the map
+    does not name to its rows and index, and returns what else to say of a matched row."""
     try:
-        report = _report(storage.existing_path(target), query)
+        report = _report(storage.existing_path(target), query, join)
     except (ValueError, RecursionError, TypeError) as exc:
         report = {"status": "invalid", "error": f"Check {MAP} and its journey declarations: {exc}"}
     except (OSError, RuntimeError, TimeoutExpired) as exc:
@@ -276,6 +243,6 @@ def lookup(target: Path, query: str | None) -> dict:
     return {"success": success, **report}
 
 
-def run(args):
-    report = lookup(Path(args.target_dir), getattr(args, "query", None))
+def run(args, join: Join | None = None):
+    report = lookup(Path(args.target_dir), getattr(args, "query", None), join)
     return output.print_json(report, 0 if report["success"] else 1, text=_text)

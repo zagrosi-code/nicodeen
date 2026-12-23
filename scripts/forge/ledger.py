@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import suppress
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -364,15 +364,17 @@ def _final_passed(unit_dir: Path, mode: str) -> bool:
     return not marks or (len(done) == len(marks) and started is not None and max(done) + SECOND <= started)
 
 
-def read_unit(unit_dir: Path) -> Unit:
-    """A unit's state and its sections' entries; it reads records and hashes only the paths they recorded."""
+def read_unit(unit_dir: Path, adopted: bool = False) -> Unit:
+    """A unit's state and its sections' entries; it reads records and hashes only the paths they recorded. The spec of
+    an adopted area says what code does already; without one, it waits to be taken over."""
     try:
         if not storage.looked_up(unit_dir / "spec.md").is_file():
             return Unit("missing", {}, {})
-        from . import adopt_ledger, observed
+        spec = storage.read_text(unit_dir / "spec.md")  # As the unit's own status does, through its plan.
+        if adopted:
+            from . import adopt_ledger, observed
 
-        if observed.is_observed(storage.read_text(unit_dir / "spec.md")):  # Its spec says what code does already.
-            return adopt_ledger.unit(unit_dir)
+            return Unit(**adopt_ledger.unit(unit_dir, projects.sentences(unit_dir.parent))) if observed.is_observed(spec) else Unit("missing", {}, {})
         if mode := state_first.record_mode(unit_dir):  # Its evidence covers the tree, not each requirement.
             return Unit("untracked", {}, {}, finished=_final_passed(unit_dir, mode))
         return planned_unit(unit_dir)
@@ -426,12 +428,13 @@ def _rerunnable(entry: dict[str, Any]) -> bool:
 
 
 def _unit_commands(project_dir: Path, split: str, unit: Unit) -> dict[str, list[str]]:
-    from . import adopt_ledger
-
     commands = {}
-    if unit.state not in {"missing", "unplanned"}:
-        commands["status"] = (adopt_ledger.check_command(project_dir / split, unit.adopted) if unit.adopted else
-                              command("status", "--path", str(project_dir / split)))
+    if unit.adopted:
+        from . import adopt_ledger
+
+        commands["status"] = adopt_ledger.check_command(project_dir / split, unit.adopted)
+    elif unit.state not in {"missing", "unplanned"}:
+        commands["status"] = command("status", "--path", str(project_dir / split))
     if any(_rerunnable(entry) for entry in unit.sections.values()):
         commands["reverify"] = command("project-reverify", "--planning-dir", str(project_dir), "--unit", split)
     return commands
@@ -469,7 +472,7 @@ def _lapsed(split: str, unit: Unit, names: list[str]) -> str:
     if unit.adopted:
         from . import adopt_ledger
 
-        return adopt_ledger.changed_action(split, unit, names)
+        return adopt_ledger.changed_action(split, unit.sections, names)
     if gone := [name for name in names if "gone" in unit.sections[name]]:
         return f"record {split}'s {', '.join(gone)} again: the files hashed as evidence are gone, or may be others"
     return _restore(split, names, unit.sections[names[0]]["error"])
@@ -612,7 +615,7 @@ def project_ledger(project_dir: Path) -> dict[str, Any]:
             changes, unsaved = compared.changes, compared.unsaved
         changed = {(change.split, change.id): change for change in changes}
         for split in manifest.splits:
-            unit = read_unit(project_dir / split)
+            unit = read_unit(project_dir / split, split in manifest.ownership.adopted)
             row = _unit_row(project_dir, split, unit, manifest)
             units.append((split, unit, row))
             for req_id in row["requirements"]:
@@ -651,8 +654,8 @@ def project_ledger(project_dir: Path) -> dict[str, Any]:
             "next_action": action, **({"next_command": output.shell_command(argv)} if argv else {})}
 
 
-def _eligible(project_dir: Path, split: str) -> Unit:
-    unit = read_unit(project_dir / split)
+def _eligible(project_dir: Path, split: str, adopted: bool = False) -> Unit:
+    unit = read_unit(project_dir / split, adopted)
     if unit.state == "untracked":
         raise ValueError(f"{split} is a Direct or state-first unit, whose evidence covers the whole tree: rerun its "
                          "checks through its own status.")
@@ -903,7 +906,7 @@ def _rerun_action(project_dir: Path, split: str, reported: list[dict[str, Any]],
     return ledger["next_action"], ledger.get("next_command")
 
 
-def _reverify(args) -> tuple[dict[str, Any], int]:
+def _reverify(args, again: Callable[..., tuple[dict[str, Any], int]]) -> tuple[dict[str, Any], int]:
     project = storage.resolve_path(args.planning_dir)
     if not 0 < args.timeout <= 86400:
         raise ValueError("Use a timeout from 1 to 86400 seconds.")
@@ -915,11 +918,9 @@ def _reverify(args) -> tuple[dict[str, Any], int]:
     split, unit_dir = args.unit, project / args.unit
     if split not in manifest.splits:
         raise ValueError(f"{split} is not a unit of {manifest.path}; its units: {', '.join(manifest.splits) or 'none'}.")
-    unit = _eligible(project, split)  # Before the lock, which writes into the unit's implementation folder.
-    if unit.adopted:
-        from . import adopt_ledger
-
-        return adopt_ledger.reverify(args, project, unit)
+    # Before the lock, which writes into the unit's implementation folder.
+    if (unit := _eligible(project, split, split in manifest.ownership.adopted)).adopted:
+        return again(args, project, unit)
     with verification._verification_lock(unit_dir):
         unit = _eligible(project, split)
         recorded = [name for name, entry in unit.sections.items() if entry["status"] == "recorded"]
@@ -960,10 +961,11 @@ def _reverify(args) -> tuple[dict[str, Any], int]:
     return _with_debug(payload, project, True), 1 if unproven else 0
 
 
-def reverify(args) -> int:
-    """`project-reverify`: list a unit's recorded checks, then rerun them once their digest comes back approved."""
+def reverify(args, again: Callable[..., tuple[dict[str, Any], int]]) -> int:
+    """List a unit's recorded checks, then rerun them once their digest comes back approved. `again` does so for an
+    adopted area."""
     try:
-        payload, code = _reverify(args)
+        payload, code = _reverify(args, again)
     except (OSError, ValueError) as exc:
         return output.print_json({"success": False, **output.error_fields(exc)}, 1)
     return output.print_json(payload, code, text=rerun_text)

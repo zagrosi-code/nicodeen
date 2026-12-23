@@ -171,7 +171,7 @@ def add_project_commands(sub: argparse._SubParsersAction) -> None:
                         "stale ones that a rerun can settle.")
     p.add_argument("--timeout", type=float, default=540, help="Seconds before each check stops, from 1 to 86400 (default 540).")
     p.add_argument("--approve", metavar="SHA256", help="The checks_sha256 of the listing these reruns match.")
-    p.set_defaults(func=invoke_command, handler=('ledger', 'reverify'))
+    p.set_defaults(func=invoke_command, handler=('adopt_rerun', 'run'))
 
     p = sub.add_parser("project-settle", help=command_help("project-settle"))
     p.add_argument("--planning-dir", required=True, help="The project directory, which holds project-manifest.md.")

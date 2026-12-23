@@ -30,6 +30,7 @@ from . import storage as _storage
 from . import verification as _verification
 from .observed import Area, Behavior, State
 
+TROUBLE = (OSError, ValueError, subprocess.SubprocessError, _integrity.IntegrityError)  # What keeps a copy from being made or read.
 NOTHING, LEFT = "Nothing here waits for a proof.", "Put right what the lines above say, then prove them."
 EACH = 8  # Mistakes that are tried for one requirement.
 CODE = 100  # Characters of a line that is shown.
@@ -356,6 +357,6 @@ def run(args: Any) -> int:
         payload = prove(_storage.existing_path(Path(args.target_dir)), args.planning_dir, args.area, args.req, argv, args.budget, args.keep_env)
     except _sealed.SealError as error:
         payload = {"success": False, "error_code": error.code, "error": str(error), **error.details}
-    except (OSError, ValueError, subprocess.SubprocessError, _integrity.IntegrityError) as error:
+    except TROUBLE as error:
         payload = {"success": False, "status": "invalid", "error": str(error)}
     return _output.print_json(payload, 0 if payload["success"] else 1, text=text)

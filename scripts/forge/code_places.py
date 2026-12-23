@@ -12,8 +12,8 @@ from pathlib import Path, PurePosixPath
 import re
 from typing import Any, NamedTuple
 
+from . import code_text as _text
 from . import line_mutants as _line_mutants
-from . import security_doors as _doors
 from . import storage as _storage
 
 LONGEST = 400  # Lines a citation may span: past that it says nothing about where a behavior lives.
@@ -23,8 +23,8 @@ LINES = re.compile(r"L(\d+)(?:-L?(\d+))?")
 ENDED = frozenset({".rb", ".rake", ".ex", ".exs", ".lua", ".cr", ".jl"})  # A block closes there with `end`.
 UNMARKED = frozenset({".kt", ".kts", ".scala", ".swift"})  # A statement ends there with its line.
 LAID_OUT = frozenset({".py", ".yml", ".yaml", ".pug", ".haml", ".slim", ".sass", ".coffee", ".nim", ".fs", ".hs"})  # Indentation has a meaning there.
-BRACES = _doors.JS | {".java", ".cs", ".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".dart", ".php", ".vue", ".svelte", ".astro", ".groovy", ".sh", ".bash"}
-SCRIPTS = _doors.JS | {".vue", ".svelte", ".astro"}
+SCRIPTS = _text.SCRIPTS
+BRACES = SCRIPTS | {".java", ".cs", ".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".dart", ".php", ".groovy", ".sh", ".bash"}
 VALUES = r"const|let|var|val|static|type"
 KINDS = (r"function\s*\*?|def|defp|defmacrop?|defmodule|fn|fun|func(?:\s*\([^)\n]*\))?|sub|class|struct|enum|interface|trait|module|mod|namespace|object|record|protocol|extension|actor"
          rf"|model|message|service|rpc|{VALUES}")
@@ -65,9 +65,9 @@ class Files:
 
     def __init__(self, root: Path) -> None:
         self.root = root
-        self._read: dict[str, _doors.Code] = {}
+        self._read: dict[str, _text.Code] = {}
 
-    def read(self, name: str) -> _doors.Code:
+    def read(self, name: str) -> _text.Code:
         if name not in self._read:
             path = PurePosixPath(name)
             if path.is_absolute() or ".." in path.parts or "\\" in name or re.match(r"[A-Za-z]:", name):
@@ -76,7 +76,7 @@ class Files:
                 raise Gone(f"{name} is not there.")
             if not _storage.holds(self.root, _storage.real_path(self.root / name)):
                 raise ValueError(f"{name} leads out of the project.")
-            self._read[name] = _doors.Code(_doors.written(self.root / name), path.suffix.lower())
+            self._read[name] = _text.Code(_text.written(self.root / name), path.suffix.lower())
         return self._read[name]
 
 
@@ -109,7 +109,7 @@ def _patterns(name: str, suffix: str) -> Iterator[tuple[str, str]]:
     yield rf"^[ \t]*(?:[\w$]+(?:\.|::))*{own}\s*(?::[^=\n]+)?=(?![=>~])", "statement"
 
 
-def _statement(code: _doors.Code, start: int) -> int:
+def _statement(code: _text.Code, start: int) -> int:
     """Where a statement ends: at its semicolon, or with the first line outside brackets that nothing carries on."""
     at = start
     while stop := STOP.search(code.bare, at):
@@ -126,21 +126,22 @@ def _statement(code: _doors.Code, start: int) -> int:
     return len(code.bare)
 
 
-def _to_end(code: _doors.Code, line: int) -> int:
+def _to_end(code: _text.Code, line: int) -> int:
     """Where the block ends that opens on this line and closes with `end` below it."""
     after = _line_end(code, line)
     opened = code.bare[line:after]
     if re.search(r"\bend\s*$|\bdo:|\bdef\s+[\w.]+[?!]?(?:\([^)]*\))?\s*=", opened):
         return after
-    closed = re.compile(rf"^{re.escape(re.match(r'[ \t]*', opened)[0])}end\b[^\n]*", re.MULTILINE).search(code.bare, after)
+    margin = re.escape(opened[:len(opened) - len(opened.lstrip(" \t"))])
+    closed = re.compile(rf"^{margin}end\b[^\n]*", re.MULTILINE).search(code.bare, after)
     return closed.end() if closed else after
 
 
-def _line_end(code: _doors.Code, at: int) -> int:
+def _line_end(code: _text.Code, at: int) -> int:
     return found if (found := code.bare.find("\n", at)) >= 0 else len(code.bare)
 
 
-def _span(code: _doors.Code, match: re.Match[str], suffix: str, how: str) -> tuple[int, int]:
+def _span(code: _text.Code, match: re.Match[str], suffix: str, how: str) -> tuple[int, int]:
     """From the marks above a definition to its end."""
     line = code.bare.rfind("\n", 0, match.start("own")) + 1
     kind = match.groupdict().get("kind") or ""
@@ -153,7 +154,7 @@ def _span(code: _doors.Code, match: re.Match[str], suffix: str, how: str) -> tup
         spans = code.parts(opening) if opening is not None else []
         return next(((start, end) for start, end in spans if start <= match.start("own") < end), (line, _statement(code, line)))
     begin = match.start() if kind and not code.python else line
-    start = _doors._first_mark(code, begin)
+    start = _text.first_mark(code, begin)
     if how == "statement" or suffix in UNMARKED or re.fullmatch(VALUES, kind) and suffix != ".rs":
         return start, _statement(code, match.start("own"))
     end = begin + len(code.block(begin))
@@ -162,14 +163,14 @@ def _span(code: _doors.Code, match: re.Match[str], suffix: str, how: str) -> tup
     return start, max(end, match.end("own"))
 
 
-def _depth(code: _doors.Code, at: int) -> int:
+def _depth(code: _text.Code, at: int) -> int:
     if code.python:
         line = code.bare.rfind("\n", 0, at) + 1
         return len(re.match(r"[ \t]*", code.bare[line:])[0])
     return sum(start < at < end for start, end in code.closing.items() if code.bare[start] == "{")
 
 
-def _spans(code: _doors.Code, suffix: str, name: str) -> list[tuple[int, int]]:
+def _spans(code: _text.Code, suffix: str, name: str) -> list[tuple[int, int]]:
     """Where a name is defined; `Cart.add` is the `add` of `Cart`."""
     holder, _, own = name.rpartition(".") if re.fullmatch(r"[\w$]+(?:\.[\w$?!]+)+", name) else ("", "", name)
     found: dict[int, tuple[int, int]] = {}
@@ -185,14 +186,14 @@ def _spans(code: _doors.Code, suffix: str, name: str) -> list[tuple[int, int]]:
     return list(dict.fromkeys(span for _, span in sorted(found.items())))
 
 
-def _impls(code: _doors.Code, suffix: str, holder: str) -> Iterator[tuple[int, int]]:
+def _impls(code: _text.Code, suffix: str, holder: str) -> Iterator[tuple[int, int]]:
     """The blocks that give a Rust type its functions."""
     if suffix == ".rs":
         for match in re.finditer(rf"\bimpl\b[^{{;]*\b{re.escape(holder)}\b[^{{;]*(\{{)", code.bare):
             yield match.start(), code.end(match.start(1))
 
 
-def _defined(code: _doors.Code, file: str, name: str) -> tuple[int, int]:
+def _defined(code: _text.Code, file: str, name: str) -> tuple[int, int]:
     """The one definition of a name that a person means by it."""
     suffix = PurePosixPath(file).suffix.lower()
     spans = _spans(code, suffix, name)
@@ -208,12 +209,12 @@ def _defined(code: _doors.Code, file: str, name: str) -> tuple[int, int]:
     if len(spans) > 1:
         lines = ", ".join(str(code.line(start)) for start, _ in spans[:5])
         raise ValueError(f"{file} defines {name} {len(spans)} times (lines {lines}): cite lines, or write Class.{name}.")
-    if spans[0][1] - spans[0][0] >= _doors.BODY_CHARS:
+    if spans[0][1] - spans[0][0] >= _text.BODY_CHARS:
         raise ValueError(f"{name} in {file} is too long to say where a behavior lives: cite the part that does it.")
     return spans[0]
 
 
-def plain(code: _doors.Code, start: int, end: int, laid_out: bool = False) -> str:
+def plain(code: _text.Code, start: int, end: int, laid_out: bool = False) -> str:
     """What this code says, without comments and layout: what stands in a string stays as it is."""
     pieces: list[str] = []
     levels: list[int] = []
@@ -242,7 +243,7 @@ def _hashed(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
-def _place(code: _doors.Code, cited: str, file: str, start: int, end: int) -> Place:
+def _place(code: _text.Code, cited: str, file: str, start: int, end: int) -> Place:
     laid_out = PurePosixPath(file).suffix.lower() in LAID_OUT
     size = sum(bool(line.strip()) for line in code.bare[start:end].split("\n"))
     if not size:
@@ -267,7 +268,7 @@ def find(files: Files, cited: str) -> Place:
     return _place(code, cited, file, code.start(first), _line_end(code, code.start(last)))
 
 
-def _shifted(code: _doors.Code, cited: str, file: str, saved: dict[str, Any]) -> Place | None:
+def _shifted(code: _text.Code, cited: str, file: str, saved: dict[str, Any]) -> Place | None:
     """The same code on other lines of its file."""
     held = [number for number, line in enumerate(code.bare.split("\n"), 1) if line.strip()]
     size = saved["size"]

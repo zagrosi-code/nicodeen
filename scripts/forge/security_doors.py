@@ -4,7 +4,6 @@ It reads the code and never runs it. What it can't read, `unread` names, so that
 
 from __future__ import annotations
 
-from bisect import bisect_right
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 import functools
@@ -23,9 +22,8 @@ from . import markdown as _markdown
 from . import output as _output
 from . import provenance as _provenance
 from . import verification as _verification
+from .code_text import BODY_CHARS, Code, PAIRS, first_mark, written
 
-BODY_CHARS = 20_000
-UNCLOSED_CHARS = 400  # Of a call or a list whose end is missing.
 SHOWN = 5  # Files that a gap names.
 JS = _integrity.JS_SUFFIXES
 READ = _integrity.CODE_SUFFIXES | {".vue", ".svelte", ".astro", ".html", ".rules", ".toml", ".yml", ".yaml"}
@@ -102,7 +100,6 @@ ANSWERS = re.compile(r"(?:async\s*)?(?:function\b\s*\w*\s*)?\(\s*\w+\s*,\s*(?!ne
 INLINE = re.compile(r"=>|\bfunc(?:tion)?\b|\blambda\b|(?:^|\bmove\s*|\basync\s*)\|")
 PREFIX = re.compile(r"\b(?:url_)?(?:prefix|path)\s*[:=]\s*[rf]?[\"'`](/[^\"'`]*)")
 FASTIFY_FIRST = ("onRequest", "preValidation", "preHandler")
-CONSTANT = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?:?=\s*[\"'`]([^\"'`\n]*)[\"'`]")
 PATH_NAME = re.compile(r"^(?:[A-Z][A-Z\d_]+(?:\.\w+)*|[\w$.]*(?:[pP]ath|[rR]oute|[uU]rl|[eE]ndpoint|[pP]refix)s?(?:\.\w+)*)$")
 ADDRESS = re.compile(r"(?:[A-Z]+ )?[/*]")  # Go's own server names the method in front of the path.
 PIECE = re.compile(r"\s*(?:(?P<text>[rRfFbB]{0,2}[\"'`])|(?P<name>[A-Za-z_$][\w$]*(?:\.\w+)*))")
@@ -234,120 +231,12 @@ ROUTE_FILE = re.compile(r"(?:^|/)routes?/(?!\+)[^/]+\.[cm]?[jt]s$|(?:^|/)routes?
 ANY_ROUTE = re.compile(r"\b(?:app|router|server|fastify)\s*\[\s*[\w.]+(?:\(\))?\s*\]\s*\(")  # `router[method](path, handler)`
 ROUTE_CALL = re.compile(r"\.\s*(?:get|post|put|patch|delete|GET|POST|PUT|PATCH|DELETE)\(\s*[\"'`]/")
 
-_BRACKET = re.compile(r"[()\[\]{}]")
-_PAIRS = {"(": ")", "[": "]", "{": "}"}
-_STEP = re.compile(r"[,(\[{]")
-_END = re.compile(r"[;()\[\]{}]")
-_LINK = re.compile(r"\s*\??\.\s*(\w+)\s*(?:<[^()]*>)?\s*\(")
-_KEY = re.compile(r"(?:async\s+)?[\"']?([\w$]+)[\"']?\s*(?::\s*)?")
-# A list of parameters and a written-out return type also close at the top, but the body follows them.
-_GOES_ON = {"}": re.compile(r"\s*(?:[>{|&]|\[\])"), ")": re.compile(r"(?![ \t]*(?:;|\n(?!\s*[{.])|\Z))"), "]": re.compile("")}
-
-
-class Code:
-    """A file without its comments. `bare` covers the inside of strings as well; both keep every character in its place."""
-
-    def __init__(self, raw: str, suffix: str) -> None:
-        self.text = _line_mutants.code(raw, suffix, strings=True)
-        self.bare = _line_mutants.code(raw, suffix)
-        self.python = suffix == ".py"
-        self.closing: dict[int, int] = {}
-        opened: list[re.Match[str]] = []
-        for bracket in _BRACKET.finditer(self.bare):
-            if bracket[0] in _PAIRS:
-                opened.append(bracket)
-            elif any(_PAIRS[one[0]] == bracket[0] for one in opened[-4:]):  # One without its partner costs only itself.
-                while _PAIRS[(last := opened.pop())[0]] != bracket[0]:
-                    pass
-                self.closing[last.start()] = bracket.start()
-        self._starts = [0, *(match.end() for match in re.finditer("\n", raw))]
-        self._constants: dict[str, str] | None = None
-
-    def line(self, at: int) -> int:
-        return bisect_right(self._starts, at)
-
-    def start(self, line: int) -> int:
-        """Where a line, counted from 1, begins."""
-        return self._starts[line - 1]
-
-    def end(self, opening: int) -> int:
-        return self.closing.get(opening, min(len(self.bare), opening + UNCLOSED_CHARS))
-
-    def constant(self, name: str, other: str) -> str:
-        """The text that this file gives a name, or `other`."""
-        if self._constants is None:
-            self._constants = {}
-            for match in CONSTANT.finditer(self.text):
-                self._constants.setdefault(match[1], match[2])
-        return self._constants.get(name, other)
-
-    def parts(self, opening: int) -> list[tuple[int, int]]:
-        """Where each argument of a call, or entry of a list or an object, begins and ends."""
-        found, start, at, end = [], opening + 1, opening + 1, self.end(opening)
-        while step := _STEP.search(self.bare, at, end):
-            if step[0] == ",":
-                found.append((start, step.start()))
-                start = at = step.end()
-            else:
-                at = self.end(step.start()) + 1
-        spans = [(first + len(part) - len(part.lstrip()), first + len(part.rstrip())) for first, last in [*found, (start, end)] if (part := self.bare[first:last]).strip()]
-        return spans
-
-    def entries(self, opening: int) -> dict[str, tuple[int, int]]:
-        """The values of an object by their names."""
-        return {key[1]: (key.end(), end) for start, end in self.parts(opening) if (key := _KEY.match(self.text, start, end))}
-
-    def links(self, at: int) -> Iterator[tuple[str, int, int]]:
-        """Each call of a chain such as `.route("/a").get(b)`: its name, where that stands and where its arguments open."""
-        while link := _LINK.match(self.bare, at):
-            yield link[1], link.start(1), link.end() - 1
-            at = self.end(link.end() - 1) + 1
-
-    def flat(self, start: int, end: int) -> str:
-        """This part with the inside of its brackets blanked."""
-        pieces, at = [], start
-        while bracket := re.compile(r"[(\[{]").search(self.bare, at, end):
-            inside = bracket.end()
-            close = max(inside, min(self.end(bracket.start()), end))
-            pieces += self.bare[at:inside], " " * (close - inside)
-            at = close
-        return "".join([*pieces, self.bare[at:end]])
-
-    def block(self, start: int) -> str:
-        """From `start` to the end of the function, class or statement that begins there."""
-        if self.python:
-            return self._indented(start)
-        at, limit = start, min(len(self.bare), start + BODY_CHARS)
-        while step := _END.search(self.bare, at, limit):
-            if step[0] in ")]}":
-                return self.text[start:step.start()]
-            if step[0] == ";":
-                return self.text[start:step.end()]
-            at = self.end(step.start()) + 1
-            if at < limit and not _GOES_ON[self.bare[at - 1]].match(self.bare, at):
-                break
-        return self.text[start:min(at, limit) if step else limit]
-
-    def _indented(self, start: int) -> str:
-        first = self.text.rfind("\n", 0, start) + 1
-        at, depth, opened = first, None, False
-        for line in self.bare[first:first + BODY_CHARS].splitlines(keepends=True):
-            indent = len(line) - len(line.lstrip())
-            depth = indent if depth is None else depth
-            # A line inside a string that spans several is covered up to its end, and may stand anywhere.
-            if opened and line.strip() and indent <= depth and not line.lstrip().startswith((")", "]")) and not re.match(r"_+(?:\s*$|[\"'])", line):
-                break
-            opened = opened or bool(re.match(r"\s*(?:async\s+def|def|class)\b", line))
-            at += len(line)
-        return self.text[first:at]
-
-
 def _shown(text: str) -> str:
     """A piece of code for a person to read, on one line and with the brackets closed that it leaves open."""
     text, opened = " ".join(text.split())[:50].strip(" ,"), []
     for letter in text:
-        if letter in _PAIRS:
-            opened.append(_PAIRS[letter])
+        if letter in PAIRS:
+            opened.append(PAIRS[letter])
         elif opened and letter == opened[-1]:
             opened.pop()
     return text + "".join(reversed(opened))
@@ -430,18 +319,6 @@ class Door:
     def as_dict(self) -> dict[str, Any]:
         return {"method": self.method, "path": self.path, "file": self.file, "line": self.line, "check": self.check, "takes_id": self.takes_id, "owner": self.owner,
                 **({"not_found": self.missing} if self.missing else {})}
-
-
-def written(path: Path) -> str:
-    """The text of a file, "" when it is larger than 1 MiB or no text."""
-    if text := _evidence.optional_text(path):
-        return text.removeprefix("\ufeff") if "\0" not in text[:8000] else ""
-    try:
-        raw = path.read_bytes() if path.stat().st_size <= 1024 * 1024 else b""
-    except OSError:
-        return ""
-    wide = raw.startswith((b"\xff\xfe", b"\xfe\xff"))  # What PowerShell writes.
-    return raw.decode("utf-16" if wide else "latin-1", "replace") if wide or b"\0" not in raw[:8000] else ""
 
 
 class Sources:
@@ -543,7 +420,7 @@ class Sources:
             return Answer()
         file, start = place
         code = self.read(file)
-        return Answer(code.block(_first_mark(code, start)), file=file)
+        return Answer(code.block(first_mark(code, start)), file=file)
 
     def in_front(self, text: str, near: str) -> str:
         """What the decorators and dependencies of a Python function do, which its own code only names."""
@@ -600,20 +477,6 @@ def _addressed(name: str) -> bool:
 
 def _makes_routes(name: str, text: str) -> bool:
     return bool({".py": PYTHON_ROUTERS, ".go": GO_MADE}.get(PurePosixPath(name).suffix, MADE).search(text) or "@Controller(" in text)
-
-
-def _first_mark(code: Code, start: int) -> int:
-    """Where the decorators or attributes above a definition begin."""
-    first = code.text.rfind("\n", 0, start) + 1
-    while first:
-        above = code.bare.rfind("\n", 0, first - 1) + 1
-        line = code.bare[above:first].strip()
-        opening = next((opening for opening, close in code.closing.items() if above <= close < first and opening < above), None) if line[:1] in (")", "]") else None
-        above = code.bare.rfind("\n", 0, opening) + 1 if opening is not None else above
-        if not code.bare[above:first].lstrip().startswith(("@", "#[")):
-            break
-        first = above
-    return min(first, start) if code.bare[first:start].strip() else start
 
 
 def _joined(prefix: str, path: str) -> str:
@@ -818,7 +681,7 @@ def _per_method(sources: Sources, name: str, at: int, path: str, answer: Answer,
     verbs = list(CLASS_VERB.finditer(text))
     head = text[:re.search(r"^[ \t]+(?:@|(?:async\s+)?def\b)", text, re.MULTILINE).start()] if verbs else text
     code = Code(text, ".py")
-    for verb, own in [(verb[1].upper(), f"{head}\n{code.block(_first_mark(code, verb.start(1)))}") for verb in verbs] or [("ALL", text)]:
+    for verb, own in [(verb[1].upper(), f"{head}\n{code.block(first_mark(code, verb.start(1)))}") for verb in verbs] or [("ALL", text)]:
         yield Door(verb, path, name, sources.line(name, at), own, f"{asks}\n{sources.in_front(own, answer.file)}")
 
 

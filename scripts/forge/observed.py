@@ -1,31 +1,30 @@
 """Read an adopted area: where its spec says each behavior lives and what proves it, and whether that still holds.
 
-An area is a unit of a project whose spec has an `Observed:` line. The brief holds each requirement's sentence, the spec
-its ways in, code and tests, and `observed.json` beside it their hashes and what the tests noticed."""
+An area is a unit of a project whose spec has an `Observed:` line. The brief holds each requirement's sentence, which
+callers hand in, the spec its ways in, code and tests, and `observed.json` beside it their hashes and what the tests noticed."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 import contextlib
-import functools
 import hashlib
 import os
 from pathlib import Path
 import re
 from typing import Any, NamedTuple
 
-from . import brief as _brief
 from . import code_places as _places
 from . import decisions as _decisions
 from . import markdown as _markdown
 from . import policy as _policy
-from . import projects as _projects
-from . import provenance as _provenance
 from . import storage as _storage
 
 RECORD = "observed.json"
 VERSION = 1  # Of the hashes and fields in `observed.json`.
-MARK = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?[*_]*Observed[*_]*:[*_]*[ \t]*(\S.*?)[ \t]*$", re.MULTILINE)
+WITHOUT_GIT = "without Git"
+# A brief may also say what was observed, so the line of an area holds the commit it was read at and nothing else.
+MARK = re.compile(rf"^[ \t]*(?:[-*+][ \t]+)?[*_]*Observed[*_]*:[*_]*[ \t]*`?([0-9a-f]{{7,64}}|{WITHOUT_GIT})`?[ \t]*$", re.MULTILINE)
+BOUNDARY = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?[*_]*Boundary[*_]*:[*_]*[ \t]*(\S.*)$", re.MULTILINE | re.IGNORECASE)
 LABEL = re.compile(r"\s*(?:[-*+]\s+)?[*_]*(ways? in|code|proof|breaks?)[*_]*\s*:[*_]*\s*(.*)", re.IGNORECASE)
 SPAN = re.compile(r"(`+)(.+?)\1(?!`)")
 ODD = re.compile(r"\bODD-[A-Z0-9][A-Z0-9-]*\b")
@@ -147,8 +146,7 @@ def read(folder: Path) -> Area:
     text = _storage.read_text(folder / "spec.md")
     lines, _ = _markdown.markdown_visible_lines(text)
     findings: list[str] = []
-    marked = MARK.search("\n".join(lines))
-    _, boundaries = _projects.split_spec_declarations("\n".join(lines))
+    marked, boundary = (line.search("\n".join(lines)) for line in (MARK, BOUNDARY))
     behaviors: dict[str, Behavior] = {}
     left_out: dict[str, str] = {}
     parts: list[tuple[int, str, list[str]]] = []
@@ -173,19 +171,7 @@ def read(folder: Path) -> Area:
     odd = list(_odd(lines, findings))
     if not behaviors:
         findings.append("No requirement has an entry yet, such as ### REQ-CART-01 Put a product in the cart.")
-    return Area(folder, marked[1] if marked else "", spans(boundaries[0]) if boundaries else [], behaviors, left_out, odd, findings)
-
-
-def sentences(project: Path) -> dict[str, str]:
-    """What the brief says of each requirement it states."""
-    source = _projects.requirement_source(project)
-    return _stated(_storage.read_text(source)) if source else {}
-
-
-@functools.lru_cache(maxsize=4)  # A ledger asks for each of its areas.
-def _stated(text: str) -> dict[str, str]:
-    rows = _brief.wordings(_brief.passages(text), _markdown.requirement_ids(text))["requirements"]
-    return {own: " ".join(said for _, said in row["wording"]) for own, row in rows.items() if row["stated"]}
+    return Area(folder, marked[1] if marked else "", spans(boundary[1]) if boundary else [], behaviors, left_out, odd, findings)
 
 
 def wording(own: str, sentence: str | None) -> str | None:
@@ -223,7 +209,9 @@ def save(folder: Path, target: Path, saved: dict[str, Any]) -> None:
 
 def target_of(folder: Path, saved: dict[str, Any]) -> Path:
     """Where an area's code is: its record says or, before there is one, the repository around it."""
-    return _storage.real_path(folder / saved["target"]) if saved["target"] else _provenance.repo_root(folder)
+    if saved["target"]:
+        return _storage.real_path(folder / saved["target"])
+    return next((parent for parent in folder.resolve().parents if (parent / ".git").exists()), folder.parent)
 
 
 def bound(files: _places.Files, behavior: Behavior, sentence: str, commit: str | None, saved: dict[str, Any] | None) -> dict[str, Any]:

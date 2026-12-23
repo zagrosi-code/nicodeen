@@ -134,7 +134,7 @@ def area(target: Path, given: str | None, name: str, covers: list[str], later: b
             _storage.write_bytes(spec, re.sub(r"(?im)^([ \t]*boundary[ \t]*:[ \t]*)[^\r\n]*", lambda match: match[1] + boundary, text, count=1).encode())
     elif not later:
         commit = _adopted.commit(target)
-        _storage.write_bytes(spec, SPEC.format(split=split, source=source, boundary=boundary, commit=commit[:12] if commit else "without Git").encode(), new_mode=0o644)
+        _storage.write_bytes(spec, SPEC.format(split=split, source=source, boundary=boundary, commit=commit[:12] if commit else _observed.WITHOUT_GIT).encode(), new_mode=0o644)
         _observed.save(spec.parent, target, _observed.load(spec.parent))  # It says where the code is.
     rated = [one for one in _survey.rate(project, ways) if any(_ways.owns(token, one.way) for token in tokens)]
     begun = _storage.has_record(spec)

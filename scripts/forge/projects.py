@@ -312,6 +312,13 @@ def requirement_source(planning_dir: Path) -> Path | None:
     return project_requirement_source(planning_dir, meta)
 
 
+def sentences(planning_dir: Path) -> dict[str, str]:
+    """What the brief says of each requirement it states."""
+    text = _storage.read_text(source) if (source := requirement_source(planning_dir)) else ""
+    rows = _brief.wordings(_brief.passages(text), _markdown.requirement_ids(text))["requirements"]
+    return {own: " ".join(said for _, said in row["wording"]) for own, row in rows.items() if row["stated"]}
+
+
 def compact_project_session(planning_dir: Path) -> bool:
     sessions = _artifacts.project_sessions(planning_dir)
     return bool(sessions and sessions[0][1].get("contract_version") == _policy.PROJECT_CONTRACT_VERSION)

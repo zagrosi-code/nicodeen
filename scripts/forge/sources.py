@@ -30,7 +30,7 @@ TEST_MANIFEST = {
     "test_activation_order.py": "c085635775089cca3fb006a6b1b4cb637bb5af76245108c133d4bbfe651345fb",
     "test_adapter_loading.py": "de795495d68b2303b6d91639163aae56ce5e689d7edcd3c28157151c4852d8dc",
     "test_additional_hosts.py": "61fec93432dab4f89b3019aaffc5953468e179735ce1ca006ea4754fa6f92851",
-    "test_adopt_ledger.py": "6df375122d97db682c9e34a4747d6f54e85fe39f9f1dee63d888ffebeccf1a45",
+    "test_adopt_ledger.py": "f38a8c9abab4c2970640b015340c06da056be82b98a126125a867fa971e02775",
     "test_adopt_proof.py": "a9bb9286938e5abd40dab79c7e94a9d6c2d3f003125243308db0c190efd03734",
     "test_adopt_records.py": "34ed3416d7a0e6410e487ca28f4324dd7e88d566648fa2204ac42e12b04a8176",
     "test_adopt_survey.py": "86200c380540953db6dbc4a796cc0ff3ac60063c31afe0a656ab24b49d40aeee",

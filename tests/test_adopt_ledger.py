@@ -233,6 +233,13 @@ def test_an_areas_own_folder_leads_to_its_check(root):
     assert code == 1 and refused["error"].startswith("01-cart/spec.md says what the code does already.") and not (root / PRODUCT / "01-cart/codex-plan.md").exists()
 
 
+def test_a_plan_may_say_what_was_observed(root):
+    planned(root)
+    write(root, {f"{PRODUCT}/02-gift/spec.md": GIFT.replace("In scope", "Observed: the total stays as it was.\n\nIn scope")})
+    assert ledger(root)["ledger"]["units"][1]["state"] == "unplanned" and postflight(root)["success"]
+    assert ask("plan-setup", "--file", root / PRODUCT / "02-gift/spec.md", "--target-dir", root)[0] == 0
+
+
 def test_a_new_brief_joins_the_one_that_is_there(root):
     code, setup = ask("project-setup", "--brief", "Build gift cards.", "--planning-dir", root / PRODUCT)
     assert Path(setup["initial_file"]) == root / SENTENCES and not (root / PRODUCT / "requirements-2.md").exists()

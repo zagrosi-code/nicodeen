@@ -35,7 +35,6 @@ class Product(NamedTuple):
     planned: set[str]  # Requirements that a planned unit owns.
 
 
-
 def commit(target: Path) -> str | None:
     """The commit the code stands at, where Git keeps it."""
     try:
@@ -95,7 +94,7 @@ def read(target: Path, given: str | None) -> Product:
                 area.findings.append(f"The row of {name} in {MANIFEST} names other requirements than its spec: adopt record --area {name} puts that right.")
         else:
             waiting[name] = _observed.spans(row["boundary"])
-    return Product(folder, target, areas, waiting, _observed.sentences(folder), planned)
+    return Product(folder, target, areas, waiting, _projects.sentences(folder), planned)
 
 
 def area(product: Product, name: str | None, asked: list[str]) -> Area:
