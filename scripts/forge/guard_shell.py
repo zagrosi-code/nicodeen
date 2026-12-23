@@ -27,6 +27,7 @@ CANDIDATES = 64  # Values one word may take before it counts as unresolvable.
 GLOB_LIMIT = 4096  # Paths one wildcard may match before it counts as unresolvable.
 PRINTED_LIMIT = 1024 * 1024  # Characters printf may pipe into a shell for the guard to read.
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_ARRAY = re.compile(r"[A-Za-z_]\w*\+?=")  # What `(` makes an array's assignment, as in `NAME=(…)`.
 _DECLARATIONS = frozenset({"export", "declare", "typeset", "local", "readonly"})
 _STACK_COMMANDS = frozenset({"pushd", "popd", "dirs", "push-location", "pop-location"})
 _LOCATION_SWITCHES = frozenset({"-path", "-literalpath", "-lp", "-pspath", "-passthru"})  # PowerShell's, read.
@@ -430,6 +431,10 @@ class _Posix(_Parser):
         text, parts, splits = self.text, [], False
         while self.pos < len(text):
             char = text[self.pos]
+            if char == "(" and len(parts) == 1 and parts[0][0] == "raw" and _ARRAY.fullmatch(parts[0][1]):
+                self.pos += 1
+                parts.append(("block", self._nested(")")))  # Its words may be a command that `"${NAME[@]}"` runs.
+                break
             if char in self.BREAK:
                 break
             if char == "\\":

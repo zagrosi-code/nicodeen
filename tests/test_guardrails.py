@@ -254,6 +254,17 @@ def test_shell_lexer_follows_folders_builtin_and_command_change(forge, root, com
     assert rm.program == "rm" and rm.cwd == os.path.realpath(root / "sub"), command
 
 
+def test_shell_lexer_reads_an_array_as_a_value_whose_words_may_run(forge, root):
+    (root / "sub").mkdir()
+    for command in ("F=(); cd sub; rm x", "F=(a 'b c' # it's d\n e); F+=($X); cd sub; rm x", "declare -a F=(); cd sub; rm x",
+                    "f() { local F=(a); echo; }; cd sub; F=(b)\nrm x"):
+        *_, rm = shells(forge, root, command)
+        assert rm.texts() == ["x"] and rm.sure and rm.cwd == os.path.realpath(root / "sub"), command
+    assert [(shell.program, shell.sure) for shell in shells(forge, root, 'CMD=(rm -rf x); "${CMD[@]}"')] == [
+        ("rm", False), (None, True)]
+    assert programs(forge, root, "F=(a)rm -rf x") == ["a", "rm"]  # In zsh.
+
+
 def test_shell_lexer_reads_powershell_nesting_and_splats(forge, root):
     assert "remove-item" in programs(forge, root, 'Write-Output @"\n$(Remove-Item -Recurse x)\n"@', "PowerShell")
     assert programs(forge, root, "Write-Output @'\n$(Remove-Item -Recurse x)\n'@", "PowerShell") == ["write-output"]
