@@ -60,7 +60,8 @@ prints text instead of JSON.
 - `hooks uninstall --host <host> --target-dir "{target_dir}"` removes nicodeen's entries, counted in
   `removed_entries`. Add `--guardrails`, `--rule-briefs`, `--undo` or `--check` to remove only those.
 - `hooks self-test` sends each installed entry sample events and compares its answers with nicodeen's own. It
-  fails when an entry differs from a fresh install or part of a set is missing.
+  fails when an entry differs from a fresh install or part of a set is missing. `last_called` is when the host itself
+  last ran each one; null once the agent has worked there means the host skips it.
 
 | Refusal | Cause |
 |---|---|

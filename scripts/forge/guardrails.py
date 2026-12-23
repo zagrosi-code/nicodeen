@@ -262,6 +262,9 @@ def run_event(target_dir: str | os.PathLike[str], *, host: str | None = None,
             answers.append(_deny(_reason("tool", failure, None, _log({}, target_dir, failure, host, run_dir))))
             return
         answers.append(decide(event, target_dir, host=host, run_dir=run_dir))
+        from . import hook_calls
+
+        hook_calls.note(event, target_dir, host, "guard")
 
     worker = threading.Thread(target=work, name=f"{_policy.PRODUCT}-guard", daemon=True)
     worker.start()

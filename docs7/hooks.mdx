@@ -47,10 +47,12 @@ The self-test sends each installed hook a sample event and ends with `Status: PA
 [PASS] check on Stop: 1 check agrees
 ```
 
-Open `/hooks` in the host to confirm that it loaded them. Claude Code entries go into
-`.claude/settings.json`. For Codex, write `~/.codex` and `--host codex`, which fills `.codex/hooks.json`,
-then approve the entries in `/hooks`. Your other settings stay. The entries hold paths from this machine,
-so keep them out of shared commits and install the hooks in every clone and linked worktree.
+A last line, `Not called by Claude Code yet: undo, check`, goes with the next prompt and answer. If it
+stays, your host skips these hooks: trust the folder or, in Codex, approve them in `/hooks`.
+
+Claude Code entries go into `.claude/settings.json`. For Codex, write `~/.codex` and `--host codex`, which
+fills `.codex/hooks.json`. Your other settings stay. The entries hold paths from this machine, so keep them
+out of shared commits and install the hooks in every clone and linked worktree.
 
 ## Install hooks for a saved plan
 
@@ -108,9 +110,10 @@ run it yourself, because agents can't.
 | `stop-gate-needs-planning-dir` | Add `--planning-dir` beside `--stop-gate` |
 | `nothing-to-install` | Pass at least one of [the options](#choose-the-hooks) |
 | `nicodeen hooks go only in project files` | Point `--target-dir` at a project, not your home folder |
-| A hook error after an update | Hooks that a version before 0.9.13 installed name its folder. Run `hooks install` once more with the same options, then the self-test |
+| A hook error after an update | Hooks that a version before 0.9.13 installed name its folder. Run `hooks install` once more with the same options, then the self-test. Other plugins' hooks [break too](/hooks-after-update) |
 | `nicodeen guard hook failed`, or another hook's name | The hook finds no copy of nicodeen, or no Python 3.11 or newer. Reinstall what is missing, run `hooks install` again if nicodeen moved, or delete its hooks from the settings file. Until then, the guard blocks every call it checks |
 | `other-copy-runs` | Run the self-test command that the error gives |
+| No message, and nothing happens | Run the [self-test](#install-hooks-yourself), which names the hooks your host skips |
 | Prompts name an old plan, or none | Run `hooks install` again with the new `--planning-dir`. Repeat `--stop-gate`, because leaving it out removes that hook |
 
 The

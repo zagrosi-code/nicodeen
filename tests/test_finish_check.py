@@ -430,9 +430,12 @@ def test_install_test_and_remove(root, forge, capsys, host):
     assert not hooks("install", "--check", CHECK, "--check", f"{PYTHON} --version")["changes"]
     [start, report] = hooks("self-test")["hooks"]
     assert start["passed"] and report["passed"] and "check_fails_now" not in report and runs(root) == 1
+    assert start["last_called"] is report["last_called"] is None
     write(root, {"src/a.txt": "bad\n"})
+    forge.hook_calls.note({}, root, host, "check")
     [start, report] = hooks("self-test")["hooks"]
     assert start["passed"] and report["passed"] and report["check_fails_now"] == f"`{CHECK}` fails (exit 1)."
+    assert start["last_called"] is None and report["last_called"].endswith("+00:00")
     document = json.loads(settings.read_text())
     settings.write_text(json.dumps({"hooks": {"Stop": document["hooks"]["Stop"]}}))
     report = hooks("self-test", code=1)

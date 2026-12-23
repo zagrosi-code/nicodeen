@@ -80,8 +80,9 @@ Path: /work/app/.claude/settings.json
 Guard rules that denied their probes: binary-commit, delete-outside-project, force-push-default, guard-tamper, push-remote, secret-read, wipe-data
 ```
 
-Open `/hooks` in the host to confirm that it loaded the hook. If the status is `FAIL`, follow
-`Next action`, usually to run `hooks install` again.
+A last line, `Not called by Claude Code yet: guard`, goes with the agent's next command. If it stays, trust
+the folder or, in Codex, approve the hook in `/hooks`. On `FAIL`, follow `Next action`, usually to run
+`hooks install` again.
 
 ## Allow a blocked command
 
@@ -116,7 +117,7 @@ fails.
 }
 ```
 
-Keep the entries that are already in the file. A rule you leave out stays on and allows nothing, so
+Keep the entries already in the file. A rule you leave out stays on and allows nothing, so
 without `push-remote` every push is blocked.
 
 ## Read what was blocked
@@ -132,8 +133,7 @@ folder.
 ## Keep guardrails through updates
 
 The hook runs the newest copy of nicodeen that the host has installed, so an update needs no reinstall and
-no new approval in Codex. Hooks from other plugins can break: see how to
-[find and fix them](/hooks-after-update).
+no new approval in Codex.
 
 Only a hook that a version before 0.9.13 installed needs [one reinstall](#install-guardrails-yourself): its
 self-test says `differs from what this nicodeen installs`. Your rules file stays as it was.

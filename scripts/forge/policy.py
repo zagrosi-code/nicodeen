@@ -72,9 +72,9 @@ EVIDENCE_DIRS = tuple(f"{name}/evidence" for name in STATE_DIRS)
 PLAN_OUTPUTS = ("packets", "tdd-skeletons", "scores", "report.html", "trials")
 
 
-# Folders inside a state folder that hooks write at any time: the guard's log, the briefs' records and, in a project
-# without Git, the saved states. Receipts and team plans skip them.
-HOOK_FOLDERS = ("guardrails", "briefs", "undo")
+# Folders inside a state folder that hooks write at any time: the guard's log, the briefs' records, when each hook was
+# last called and, in a project without Git, the saved states. Receipts and team plans skip them.
+HOOK_FOLDERS = ("guardrails", "briefs", "hooks", "undo")
 
 
 PROGRESS_FILES = ("nicodeen-progress.json", "forge-progress.json")

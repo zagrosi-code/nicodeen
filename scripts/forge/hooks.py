@@ -16,11 +16,13 @@ import tempfile
 from collections import Counter
 from collections.abc import Callable, Collection, Generator
 from contextlib import contextmanager, suppress
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import CLI_PATH
 from . import command_args as _command_args
+from . import hook_calls as _hook_calls
 from . import output as _output
 from . import policy as _policy
 from . import storage as _storage
@@ -937,6 +939,13 @@ def install(args: argparse.Namespace) -> int:
     installed = _replaced(document, replaced, [(HOOKS[hook][0], hook, _group(args.host, hook, where, session_limit, checks))
                                                for hook, where in chosen])
     seeded, create_config = _seed(target, path) if args.guardrails else ({}, None)
+    before = _forge_entries(document)
+
+    def written() -> None:
+        _hook_calls.forget(target, args.host, {entry[3] for entry in _forge_entries(installed) if entry not in before})
+        if create_config is not None:
+            create_config()
+
     review = ("Claude Code runs project hooks once the folder is trusted; check them with /hooks."
               if args.host == "claude" else
               "Codex skips new or changed hooks until you trust them by hash: open /hooks to review them.")
@@ -949,7 +958,7 @@ def install(args: argparse.Namespace) -> int:
         **({"brief_session_limit": session_limit} if args.rule_briefs else {}),
         **(_first_state(target, path, args.dry_run) if args.undo else {}),
         **(_first_check(target, path, checks, args.dry_run) if checks else {}),
-        **seeded}, create_config, review, (f"Prove the hooks answer{', which runs the check once' if checks else ''}: {self_test}",))
+        **seeded}, written, review, (f"Prove the hooks answer{', which runs the check once' if checks else ''}: {self_test}",))
 
 
 def _first_check(target: Path, settings: Path, checks: tuple[str, ...], dry_run: bool) -> dict[str, Any]:
@@ -987,7 +996,8 @@ def uninstall(args: argparse.Namespace) -> int:
     names = (*(("guard",) if args.guardrails else ()), *(BRIEFS if args.rule_briefs else ()),
              *(UNDO if args.undo else ()), *(CHECKS if args.check else ())) or tuple(HOOKS)
     return _publish(args, path, original, _replaced(document, names),
-                    {"removed_entries": sum(entry[3] in names for entry in _forge_entries(document))})
+                    {"removed_entries": sum(entry[3] in names for entry in _forge_entries(document))},
+                    lambda: _hook_calls.forget(path.parents[1], args.host, names))
 
 
 def _installed_words(handler: dict[str, Any]) -> list[Any]:
@@ -1150,6 +1160,9 @@ def _probe(args: argparse.Namespace, target: Path, entry: tuple[str, Any, dict[s
     session_limit = _installed_limit(handler) if hook == "brief" else BRIEF_SESSION_LIMIT
     checks = _installed_checks(handler) if hook == "check" else ()
     report: dict[str, Any] = {"hook": hook, "event": event, "matcher": matcher, "problems": []}
+    if hook in PROJECT:
+        called = _hook_calls.last(target, args.host, hook)
+        report["last_called"] = called and called.isoformat(timespec="seconds")
     config = None
     if hook == "guard":  # Only the guard's probe loads the guard.
         from . import guardrails
@@ -1288,6 +1301,8 @@ def _self_test_text(payload: dict[str, Any]) -> list[str]:
                 f"{_output.plural(checks, 'check')} agree{'s' * (checks == 1)}")
         else:  # The entry differs from a fresh install, so its probes did not run.
             found = "not probed"
+        if report.get("last_called"):
+            found += f", last called {_output.when(datetime.fromisoformat(report['last_called']))}"
         lines.append(f"[{_output.plain_status(report['passed'])}] {report['hook']} on {where}: {found}")
         lines.extend(f"  {_problem_text(problem)}" for problem in report["problems"])
         if report.get("config_error"):
@@ -1300,6 +1315,11 @@ def _self_test_text(payload: dict[str, Any]) -> list[str]:
         lines.append(f"Missing: {', '.join(payload['missing'])}")
     if payload.get("rules"):
         lines.append(f"Guard rules that denied their probes: {', '.join(payload['rules'])}")
+    # Compaction, which calls brief-reset, is rare.
+    if idle := [report["hook"] for report in payload["hooks"] if report.get("last_called", "") is None and report["hook"] != "brief-reset"]:
+        host, look = (("Claude Code", "see in /hooks that they are on and this folder is trusted") if payload["host"] == "claude" else
+                      ("Codex", "approve them in /hooks"))
+        lines.append(f"Not called by {host} yet: {', '.join(idle)}. If the agent has worked here since the install, {look}.")
     if payload.get("next_action"):
         lines.append(f"Next action: {payload['next_action']}")
     return _output.printable_lines(lines)

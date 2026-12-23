@@ -708,7 +708,7 @@ def test_team_plans_and_receipts_skip_every_hook_folder(forge, tmp_path):
     planning.mkdir()
     written = forge.mutable_inputs.written_records(planning, [])
     for state in (".nicodeen", ".forge"):
-        for folder in ("guardrails", "briefs"):
+        for folder in ("guardrails", "briefs", "hooks"):
             assert forge.team_plans.mutable_path(planning, planning / state / folder / "x.json"), (state, folder)
             assert planning / state / folder in written, (state, folder)
 

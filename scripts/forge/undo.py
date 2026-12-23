@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from . import git_listing as _git_listing
+from . import hook_calls as _hook_calls
 from . import output as _output
 from . import policy as _policy
 from . import storage as _storage
@@ -736,6 +737,7 @@ def run_hook(args: argparse.Namespace, limit: int) -> int:
     except ValueError:  # Too long, or no text: save all the same.
         event = {}
     event = event if isinstance(event, dict) else {}
+    _hook_calls.note(event, args.target_dir, args.host, args.hook)
     given = event.get("tool_input")
     text = event.get("prompt") if args.hook == "undo" else given.get("command") if isinstance(given, dict) else None
     text = text if isinstance(text, str) else ""

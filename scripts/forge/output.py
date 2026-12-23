@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 import json
@@ -15,6 +16,12 @@ from . import session as _session
 
 def plain_status(success: Any) -> str:
     return "PASS" if bool(success) else "FAIL"
+
+
+def when(at: datetime) -> str:
+    """A time as people here read it: the hour alone when it is today's."""
+    local = at.astimezone()
+    return local.strftime("%H:%M" if local.date() == datetime.now().astimezone().date() else "%Y-%m-%d %H:%M")
 
 
 def plural(count: float, noun: str) -> str:

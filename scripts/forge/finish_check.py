@@ -20,6 +20,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from . import child_process as _child_process
+from . import hook_calls as _hook_calls
 from . import integrity as _integrity
 from . import output as _output
 from . import policy as _policy
@@ -49,6 +50,7 @@ def run_hook(args: argparse.Namespace, limit: int) -> int:
     try:
         event = json.loads(sys.stdin.buffer.read(limit).decode("utf-8"))
         event = event if isinstance(event, dict) else {}
+        _hook_calls.note(event, args.target_dir, args.host, args.hook)
         answer = begin(event, args.target_dir) if args.hook == "check-start" else respond(event, args.target_dir, tuple(args.check))
     except (OSError, ValueError) as exc:
         print(f"{_policy.PRODUCT} {args.hook} hook: {exc}", file=sys.stderr)
