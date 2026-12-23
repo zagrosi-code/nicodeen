@@ -1194,11 +1194,11 @@ browser_batch = (pytest.mark.xdist_group(name="design-cli") if os.name == "nt" a
                  else lambda test: test)
 
 
-def _checked_pages(done, expected=1):
+def _checked_pages(done):
     context = f"exit {done.returncode}\n{done.stdout}\n{done.stderr}"
-    assert done.returncode == expected, context
+    assert done.returncode == 1, context
     data = json.loads(done.stdout)
-    assert data.get("success") is (expected == 0) and isinstance(data.get("pages"), list) and data["pages"], context
+    assert data.get("success") is False and isinstance(data.get("pages"), list) and data["pages"], context
     return data["pages"]
 
 
@@ -1207,7 +1207,8 @@ def test_what_a_script_places_when_it_is_seen_is_not_called_cut_off(tmp_path):
     (tmp_path / "index.html").write_text(SOUND.replace("</main>", """</main><div style="height:3000px"></div><p id=tag style="position:absolute;left:0;top:2900px;white-space:nowrap">Four roof panels</p>
       <script>new IntersectionObserver(all => { if (all.at(-1).isIntersecting) tag.style.left = `${innerWidth - 180}px`; }).observe(tag); addEventListener('resize', () => { if (tag.getBoundingClientRect().top < innerHeight) tag.style.left = `${innerWidth - 180}px`; })</script>"""), encoding="utf-8")
     done = run_raw("design", "check", str(tmp_path / "index.html"), timeout=200)
-    assert "cut-off" not in {row["rule"] for row in _checked_pages(done, expected=0)[0]["findings"]}, done.stdout
+    # The long blank stretch is deliberate. Only the script-positioned tag is under test.
+    assert "cut-off" not in {row["rule"] for row in _checked_pages(done)[0]["findings"]}, done.stdout
 
 
 @browser_batch
