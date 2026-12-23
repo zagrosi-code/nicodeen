@@ -427,6 +427,11 @@ def _run(folder: Path, commands: tuple[str, ...]) -> tuple[dict[str, Any] | None
         counts = _run_counts.read(ran["stdout"], ran["stderr"], root=folder) if whole else None  # What is cut off may name tests that ran.
         # A command that passed and left a server running, say, has passed all the same.
         if ran["returncode"] and not (ran["returncode"] == 125 and "termination_error" in ran):
+            if ran["returncode"] in (126, 127):
+                said = f"`{command}` can't run here (exit {ran['returncode']})"
+                return {"failing": True, "says": f"{said}, so nothing is checked.\n\n{_said(ran)}", "note": f"{said}.",
+                        "then": "A program it needs is missing, which no change to the code mends. Install it if that is part of your work, as "
+                                "in a new worktree; if not, say in your answer what is missing. Then stop again."}, tests
             said = f"`{command}` fails (exit {ran['returncode']})"
             failed = f": {counts['failed']} of {_output.plural(_run_counts.executed(counts), 'test')} failed" if counts and counts["failed"] else ""
             return {"failing": True, "says": f"{said}{failed}, so this isn't finished.\n\n{_said(ran)}", "note": f"{said}{failed}.",

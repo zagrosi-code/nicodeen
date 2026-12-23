@@ -435,6 +435,13 @@ def test_a_check_that_leaves_a_process_behind_has_passed(root, stop, forge, monk
     assert (stop() is None) is passes
 
 
+def test_a_command_that_is_not_there_is_not_blamed_on_the_code(root, stop):
+    """As in a new worktree without node_modules."""
+    write(root, {"src/a.txt": "new\n"})
+    told = stop("no-such-runner run")["reason"]
+    assert "can't run here (exit 127), so nothing is checked." in told and "Fix the cause in the code" not in told
+
+
 def test_a_check_that_takes_too_long_is_reported_and_not_repeated(root, stop, forge, monkeypatch):
     monkeypatch.setattr(forge.finish_check, "SECONDS", 1)
     write(root, {"check.py": "import time; time.sleep(30)"})
