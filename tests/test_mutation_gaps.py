@@ -501,11 +501,12 @@ def test_reading_a_long_change_leaves_time_for_the_tests(forge, timed, repo, mon
         timed(lambda text: (5, text == CART), 50)
 
 
-def test_mistakes_are_made_when_they_are_tried(forge, repo):
+def test_mistakes_are_made_when_they_are_tried(forge, tmp_path):
     """With a copy of the file for each of them, time and memory would grow with the square of its length."""
-    write(repo, {"prices.py": "".join(f"def price_{number}(n):\n    return n + 1\n\n\n" for number in range(4000))})
+    copy = tmp_path / "run/shop"
+    write(copy, {"prices.py": "".join(f"def price_{number}(n):\n    return n + 1\n\n\n" for number in range(4000))})
     started = time.perf_counter()
-    rows = forge.mutation_gaps._mistakes(forge.mutation_workspace.Workspace(repo, repo), {"prices.py": set(range(1, 16001))}, float("inf"))[0]
+    rows = forge.mutation_gaps._mistakes(forge.mutation_workspace.Workspace(copy, copy), {"prices.py": set(range(1, 16001))}, float("inf"))[0]
     assert len(rows) == 4000 and time.perf_counter() - started < 10  # Half a second here.
 
 
