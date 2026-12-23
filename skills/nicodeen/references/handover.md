@@ -28,15 +28,16 @@ One step: the file, what to change, and the command that shows it worked.
 ```
 
 Say only what you saw. Leave out secrets, the diff and praise. If a note is there already, read it first and carry over
-what still holds: saving replaces it.
+what still holds: saving replaces it, and keeps it in a file of older notes.
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" --pretty handover save --target-dir "{target_dir}" --note "{file}"
 ```
 
-`--note -` reads standard input. It looks up every file, name and command that the note gives, takes out secrets, adds
-the commit and the uncommitted files, and keeps one note per branch in `.nicodeen/handover/`, which Git ignores.
-Correct what it lists and save again. Then tell the user the next step.
+`--note -` reads standard input. It looks up every file, name and command that the note gives, takes out what looks like
+a secret and names the line, adds the commit and the uncommitted files, and keeps one note per branch, or per commit
+without one, in `.nicodeen/handover/`, which Git ignores. Correct what it lists and save again. Then tell the user the
+next step, and what it says about a worktree that will be removed.
 
 ## Go on from one
 

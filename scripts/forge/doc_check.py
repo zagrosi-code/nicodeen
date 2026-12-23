@@ -103,6 +103,9 @@ RUNNERS = re.compile(r"^(?:python(?:3(?:\.\d+)?)?|node|bash|sh|zsh|ruby|php|tsx|
 # What writes a makefile that is not here, and what gives one targets that no rule spells out.
 MAKES = re.compile(r"(?:^|/)(?:CMakeLists\.txt|[Cc]onfigure(?:\.\w+)?|Makefile\.(?:in|am|PL)|meson\.build|extconf\.rb|premake\d?\.lua|[^/]+\.(?:pro|gyp|cmake))$")
 OPEN_ENDED = re.compile(r"^\.DEFAULT\b|^[^\s#:=]*[%$][^\n:=]*:(?!=)|\$\((?:eval|call)\b|^-?s?include\s+(?P<files>.+)$", re.MULTILINE)
+# A test runner's words, and an option whose value is no file it runs.
+TESTS = re.compile(r"^(?:(?:python3?\s+-m|(?:uv|poetry) run(?:\s+python3?\s+-m)?|npx|bunx)\s+)?(?:pytest|vitest|jest|mocha)(?P<rest>\s.*)")
+VALUED = re.compile(r"--[\w-]+$|-[ckmopt]$")
 HOOKS = (("--check", re.compile(r"\b(?:run|pass\w*|ensure|make sure|green)\b.*\b(?:tests?|lint\w*|type-?check\w*|build)\b.*\b(?:before|after|when|until)\b"
                                 r"|\bbefore (?:finishing|you finish|you stop|saying|you say|completing|declaring)\b.*\b(?:tests?|lint|type-?check|build)\b", re.I)),
          ("--guardrails", re.compile(r"\b(?:never|do not|don'?t|must not)\b.*(?:\bforce[- ]push|\bpush (?:directly )?to (?:main|master)\b|\brm -rf\b|"
@@ -365,21 +368,31 @@ def _command(report: Report, project: Project, command: str, number: int, bases:
             if not project.may_have_target(match[1], match[2]):
                 report.add("no-such-command", number, part, f"no {match[1]}file here has {match[2]}")
         elif match := RUNNERS.match(part) or re.match(r"(?P<path>\./[\w./@-]+)", part):
-            path = match["path"]
-            if NO_PATH.search(path) or path.startswith("./") and any(MAKES.search(name) for name in project.ends) and "." not in path[2:]:
-                continue
-            report.checked["commands"] += 1
-            if project.find(path, bases) is None and not project.makes(path):
-                # A bare name may be the reader's own file, or a program that an earlier command built.
-                sure = "/" in path.removeprefix("./") or path in ("./gradlew", "./mvnw")
-                report.add("no-such-command" if sure else "no-such-name", number, part, project.elsewhere(path), path)
+            _run(report, project, part, match["path"], number, bases)
+        elif match := TESTS.match(part):
+            words = match["rest"].split()
+            for before, word in zip(["", *words], words):
+                path = word.split("::")[0]
+                if not VALUED.match(before) and (FILE.match(path) or FOLDER.match(path)):
+                    _run(report, project, part, path, number, bases)
+
+
+def _run(report: Report, project: Project, command: str, path: str, number: int, bases: list[str]) -> None:
+    """Look up a file that a command runs."""
+    if NO_PATH.search(path) or path.startswith("./") and any(MAKES.search(name) for name in project.ends) and "." not in path[2:]:
+        return
+    report.checked["commands"] += 1
+    if project.find(path, bases) is None and not project.makes(path):
+        # A bare name may be the reader's own file, or a program that an earlier command built.
+        sure = "/" in path.removeprefix("./") or path in ("./gradlew", "./mvnw")
+        report.add("no-such-command" if sure else "no-such-name", number, command, project.elsewhere(path), path)
 
 
 def _quoted(report: Report, project: Project, quoted: str, number: int, bases: list[str], own: set[str]) -> None:
     quoted = quoted.strip()
     if MADE_UP.search(quoted) or HOST.match(quoted) or quoted.startswith(("~", "/", "-", "@", "http")):
         return
-    if re.match(r"(?:npm|pnpm|yarn|bun|make|just|python3?|node|bash|sh|uv run)\s|\./", quoted):
+    if re.match(r"(?:npm|pnpm|yarn|bunx?|make|just|python3?|node|bash|sh|(?:uv|poetry) run|npx|pytest|vitest|jest|mocha)\s|\./", quoted):
         _command(report, project, quoted, number, list(bases))
     elif CITED.fullmatch(quoted):
         return  # Read from the line as a whole.

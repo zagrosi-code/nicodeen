@@ -568,11 +568,11 @@ def test_a_tool_run_stopped_at_the_timeout_is_refused(forge, capsys, project, tm
 
 def test_report_paths_and_rows_are_checked(forge, capsys, project, tmp_path):
     build(forge, capsys, project, STRONG)
-    (project.target / "node_modules").mkdir()
+    (project.target / "node_modules/tool").mkdir(parents=True)
     status, result = gate(forge, capsys, project, "--report", "../outside.json", suite=[sys.executable, "-c", "pass"])
     assert status == 1 and "relative to the target" in result["error"], result
     if symlinks_work(tmp_path):  # Without symlink rights node_modules is left out of the copy instead of linked.
-        status, result = gate(forge, capsys, project, "--report", "node_modules/report.json",
+        status, result = gate(forge, capsys, project, "--report", "node_modules/tool/report.json",
                               suite=[sys.executable, "-c", "pass"])
         assert status == 1 and result["error_code"] == "mutation-report-invalid", result
     name, content = report("stryker")
@@ -719,6 +719,26 @@ def test_virtual_environments_stay_out_and_run_from_the_target(forge, capsys, pr
     status, result = gate(forge, capsys, project, suite=[".venv/bin/python", "-m", "unittest", "discover", "-s", "tests"])
     assert status == 0 and result["outcome"] == "passed", result
     assert receipt(project)["command"][0] == ".venv/bin/python"
+
+
+def test_only_what_git_does_not_hold_is_used_from_the_target(forge, tmp_path, monkeypatch):
+    target, copy = ((tmp_path / name).resolve() for name in ("shop", "work/copy"))
+    for name in ("src/cart.py", "tools/check.py", ".venv/bin/python", "build/made.py", "../work/copy/src/cart.py"):
+        (target / name).parent.mkdir(parents=True, exist_ok=True)
+        (target / name).write_text("")
+    (target / ".gitignore").write_text(".venv\nbuild\n")
+    git(target, "init", "-q")
+    git(target, "add", "-A")
+    address = f"sqlite:///{target}/src/shop.db"
+    monkeypatch.setenv("SHOP_DATABASE", address)
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(target / "src"), str(target / "tools"), str(target / "build"), "lib", str(tmp_path)]))
+    env, _, _ = forge.mutation._environment(copy, [], target)
+    assert env["PYTHONPATH"].split(os.pathsep) == [
+        str(copy), str(copy / "src"), str(copy / "src"), str(copy / "tools"), str(target / "build"), "lib", str(tmp_path)]
+    assert env["SHOP_DATABASE"] == address and forge.mutation._environment(copy, [])[0]["PYTHONPATH"].endswith(os.environ["PYTHONPATH"])
+    local = [str(Path(".venv/bin/python")), "-V"]
+    assert forge.mutation._program(local, copy, target) == [str(target / ".venv/bin/python"), "-V"]
+    assert forge.mutation._program([str(Path("tools/check.py"))], copy, target) == [str(Path("tools/check.py"))]  # Another version brings it.
 
 
 def test_links_the_copy_cannot_make_become_notes(forge, capsys, project, monkeypatch):

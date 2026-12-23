@@ -103,7 +103,7 @@ def find(target: Path, argv: list[str], changed: dict[str, set[int]], *, budget:
         notes = _mutation._copy(target, None, copy)
         packages = sorted(path.parent for path in copy.rglob("package.json"))  # Each may keep packages of its own.
         _mutation_stryker.link_packages(target, copy, [{"package": str(package.relative_to(copy))} for package in packages])
-        env, dropped, _ = _mutation._environment(copy, keep)
+        env, dropped, _ = _mutation._environment(copy, keep, target)
         command = _mutation._program(argv, copy, target)
         about = {**({"copy_notes": notes[:10]} if notes else {}), **({"dropped_env": dropped} if dropped else {})}
 

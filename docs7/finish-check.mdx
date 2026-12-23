@@ -30,7 +30,7 @@ Fix the cause in the code, not in the test. If it can't be fixed here, say in yo
 The agent also goes back to work when:
 
 - the command passed but ran no tests, or fewer than at its last pass;
-- the change skipped, deleted or loosened tests, or silenced a checker, to make it pass.
+- it passes only with skipped tests, deleted tests, looser ones or a silenced checker.
 
 It gets a failure back at most three times a turn, and may stop sooner if it says what it can't fix.
 Either way you see what still fails.

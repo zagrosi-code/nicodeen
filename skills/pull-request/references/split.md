@@ -44,9 +44,12 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" --pretty pr split --target-dir
 ```
 
 It merges the steps in order in a disposable checkout and tests each one there. It exits with 1 until nothing is
-missing or extra and every step passes alone. Run it in the background when the tests take minutes. Each line under
-a step is a lead: lines that a later step writes again, a test that comes later than its code, a move with edits in it,
-a step that is still large. Settle it, or tell the person why it stays.
+missing or extra and every step passes alone. When the tests take minutes, run it in the background and raise `--timeout`,
+in seconds for each step. Each step starts with the packages that are installed now. If the project itself is installed in
+its Python environment, a step can pass with a later step's code: the report says so, and a check with an environment of
+its own, such as `uv run pytest`, settles it. Each line under a step is a lead: lines that a later step writes again, a
+test that comes later than its code, a move with edits in it, a step that is still large. Settle it, or tell the person
+why it stays.
 
 ## Hand them over
 

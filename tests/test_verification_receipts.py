@@ -745,6 +745,10 @@ REDACTIONS = {
                           + '\\\\n-----END PRIVATE KEY-----\\\\n\\"}"}',
                           '{"body": "{\\"key\\": \\"[REDACTED]\\\\n\\"}"}'),
     "unterminated quoted pair": ('run -e "PASSWORD=' + SECRETS["password"] + "\nnext", 'run -e "PASSWORD=[REDACTED]\nnext'),
+    "name of two words": (f"Invalid API key: {SECRETS['api_key']}", "Invalid API key: [REDACTED]"),
+    "user of a request": (f"+ curl -sS -u admin:{SECRETS['password']} https://api.example.com",
+                          "+ curl -sS -u admin:[REDACTED] https://api.example.com"),
+    "value like a template field": ("DB_PASSWORD=" + fake("<k3Zq9x", "PwLm"), "DB_PASSWORD=[REDACTED]"),
     "fixpoint": ("https://u:'password':'" + fake("ab/cd", "efgh") + "'@host", "https://u:'password':'[REDACTED]'@host"),
 }
 
@@ -755,6 +759,47 @@ def test_redaction_covers_printed_secret_forms(workspace, output, expected):
     assert redact(output) == expected and redact(expected) == expected
     # Windows output ends its lines with \r\n, and redaction keeps them.
     assert redact(output.replace("\n", "\r\n")) == expected.replace("\n", "\r\n")
+
+
+BODY = "a1B2c3D4e5" * 7
+ISSUED = [fake("glrt", "-", BODY[:20]), fake("xapp", "-1-A0-", BODY[:20]), fake("SG", ".", BODY[:22], ".", BODY[:43]), fake("GOCSPX", "-", BODY[:28]), fake("ya29", ".", BODY[:40]),
+          fake("sbp", "_", BODY[:40]), fake("dop", "_v1_", BODY[:64]), fake("lin", "_api_", BODY[:40]), fake("ntn", "_", BODY[:46]), fake("gsk", "_", BODY[:52]), fake("r8", "_", BODY[:37]),
+          fake("re", "_", BODY[:8], "_", BODY[:24]), fake("shp", "at_", BODY[:32]), fake("vcp", "_", BODY[:24]), fake("dckr", "_pat_", BODY[:27]), fake("figd", "_", BODY[:40]),
+          fake("hv", "s.", BODY[:24]), fake("N", BODY[:23], ".", BODY[:6], ".", BODY[:27]), fake("hooks.slack.com/", "services/T0", BODY[:8], "/B0", BODY[:8], "/", BODY[:24]),
+          fake("discord.com/", "api/webhooks/", "1234567890", "/", BODY[:60]), fake("bot", "123456789", ":AA", BODY[:33])]
+
+
+def test_redaction_knows_what_services_issue_and_not_what_only_starts_alike(workspace):
+    redact = workspace[0].verification.redact
+    assert [form for form in ISSUED if redact(f"got {form}: 401") != "got [REDACTED]: 401"] == []
+    for kept in ("npm_config_registry_of_the_project", "napi_get_value_string_utf8", "xai-grok-4-fast-reasoning-latest", "re_exported_internationalization", "bot:123456789",
+                 "hooks.slack.com/services", "Navigation-with-many-words.module.css", "do_v1_migration_of_everything_at_once"):
+        assert redact(f"got {kept}: 401") == f"got {kept}: 401"
+
+
+NAMED = fake("hunter2", "-prod-", "9f3k")
+
+
+@pytest.mark.parametrize("note,line", [(note, line) for note, lines in {False: [
+    "GH_TOKEN: ${{ github.token }}", "DB_PASSWORD=<see 1Password>", "DB_PASSWORD=op://shop/db/password", "password: 1Password", "DB_PASSWORD: .env.local", "    token = get_token(client) if client else None",
+    "primary key: customer_id2", "private key: certs/server.pem", 'curl -u "$USER:$PASS" x', "curl -u admin: x", "docker run -u www-data:www-data shop"], True: [
+    "Password: kept in 1Password, entry shop-db", "- DB_PASSWORD: see .env.local on this machine", "Password: at least 12 characters", "Passwords: hashed with argon2id, not bcrypt.", "Token: short-lived, refreshed hourly",
+    "`token: string` becomes `token: Promise<SessionToken>` in `src/a.ts`.", "password=os.environ['DB_PASSWORD'] stays as it is.", "The token is base64url-encoded.", "| `API_TOKEN` | string, required |",
+    'It says "password must have 8 to 72 characters".', "The secret is sha256-hashed, as `auth_token` was in 2026-12-20.", "| password | varchar(255) |", "Password (staging): ask Maria"]}.items() for line in lines])
+def test_redaction_leaves_what_only_says_where_a_secret_is_or_what_it_is_like(workspace, note, line):
+    assert workspace[0].verification.redact(line, note=note) == line
+
+
+@pytest.mark.parametrize("line", [
+    f"- **Password:** {NAMED}", f"- **DB password**: `{NAMED}`", f"- `DB_PASSWORD` is `{NAMED}`", f"| Admin password | {NAMED} |", f"The admin password is {NAMED}", f"**API key:** `{NAMED}`",
+    f"Set `STRIPE_SECRET_KEY` to `{NAMED}`", f"Log in with password `{NAMED}`", f"- *Password (staging)*: *{NAMED}", f"API key for staging: {NAMED} (until Friday)", f"Password: {NAMED} for the admin",
+    f"The password for the admin user is {NAMED}", f"DB_PASSWORD (see .env): {NAMED}",
+    f"export DB_PASSWORD={NAMED}", f"`curl -u admin:{NAMED} https://api.shop.test`"])
+def test_redaction_reads_a_note_past_its_markdown(workspace, line):
+    redact = workspace[0].verification.redact
+    once = redact(line, note=True)
+    assert once == line.replace(NAMED, "[REDACTED]") and redact(once, note=True) == once
+    assert redact("DB_PASSWORD=correct horse battery staple", note=True) == "DB_PASSWORD=[REDACTED]"
 
 
 def test_redaction_of_a_cut_tail_takes_its_partial_first_word(workspace):
@@ -788,6 +833,7 @@ def test_redaction_stays_fast_on_adversarial_output(workspace):
              "Authorization: " * 130, "app-1  | A\n" * 180, "password=" * 220, "\n" * 1999 + "-----END PRIVATE KEY-----",
              "-----BEGIN PRIVATE KEY-----\n" + " " * 1970 + "!", "PASSWORD=x" + " " * 1990 + "y"]
     started = time.perf_counter()
-    for blob in blobs:
+    for blob in [*blobs, "curl " * 400, "password (" * 200, "password is " * 170, "password`*" * 200, "secret for " * 180]:
         redact(blob, cut=True)
+        redact(blob, note=True)
     assert time.perf_counter() - started < 2

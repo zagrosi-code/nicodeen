@@ -54,7 +54,8 @@ def found(report):
     "Then `npm ci`, `npm install left-pad` and `yarn add x`, or `npx serve`.", "The build writes `dist/app.js` and reads `.env.local`.",
     "It keeps `cache.json` beside your files.", "Ask https://example.com/src/none.py:12 or `api.example.com/v1`.", "Copy `path/to/file.py` to `<name>.py` or `*.py`.",
     "Set `API_TOKEN` and `S3BUCKET` first.", "At 10:30 the ratio was 3:1 in v1.2:3.", "```python\nopen('src/none.py')\n```", "Run `bash scripts/release.sh` or `./scripts/release.sh`.",
-    "<!-- src/none.py:1 -->", "[Report it](../../issues/new) or [write](mailto:a@example.com).", "`python -m http.server 80` and `node -e 1`."])
+    "<!-- src/none.py:1 -->", "[Report it](../../issues/new) or [write](mailto:a@example.com).", "`python -m http.server 80` and `node -e 1`.",
+    "Run `pytest -q src/app.py::test_a src/util/`, `pytest --junitxml out/report.xml -k gone.py` or `npx vitest run io.ts --outputFile report.json`."])
 def test_what_is_true_or_no_claim_at_all_passes(repo, line):
     assert found(check(repo, line + "\n")) == []
 
@@ -69,6 +70,8 @@ def test_what_is_true_or_no_claim_at_all_passes(repo, line):
     ("Run `npm run deploy`.", ("no-such-command", "npm run deploy", "no package.json has a script deploy")),
     ("Run `make deploy`.", ("no-such-command", "make deploy", "no makefile here has deploy")),
     ("Run `bash bin/release.sh`.", ("no-such-command", "bash bin/release.sh", "scripts/release.sh")),
+    ("Run `python3 -m pytest tests/gone.py::test_a -q`.", ("no-such-command", "python3 -m pytest tests/gone.py::test_a -q", None)),
+    ("Run `npx vitest run lib/io.ts`.", ("no-such-command", "npx vitest run lib/io.ts", "src/util/io.ts")),
     ("It calls `loadEverything()`.", ("no-such-name", "loadEverything()", None)), ("It sets `retry_count`.", ("no-such-name", "retry_count", None))])
 def test_what_the_project_does_not_hold(repo, line, finding):
     [(kind, _, text, hint)] = found(check(repo, "# A\n\n" + line + "\n", name="/PAGE.md"))
