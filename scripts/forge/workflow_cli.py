@@ -2,6 +2,17 @@
 from importlib import import_module
 from pathlib import Path
 from subprocess import SubprocessError
+import sys
+
+
+def local_path(raw):
+    """Allow the system temporary directory on macOS without accepting user-created links."""
+    from . import storage
+
+    path = storage.absolute_path_no_follow(raw)
+    if sys.platform == "darwin" and path.is_relative_to("/tmp") and Path("/tmp").resolve() == Path("/private/tmp"):
+        return Path("/private/tmp") / path.relative_to("/tmp")
+    return path
 
 
 def add_commands(sub, invoke_command):

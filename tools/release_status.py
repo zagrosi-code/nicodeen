@@ -83,6 +83,11 @@ def inspect(args):
     def main():
         return api("/commits/main")["sha"]
 
+    def current_main():
+        if main() != sha:
+            return None
+        return validated(sha)["html_url"]
+
     def read(path):
         result = api(f"/contents/{path}?ref={main()}")
         return json.loads(base64.b64decode(result["content"]))
@@ -100,7 +105,7 @@ def inspect(args):
             return {"files": len(package().hashes), "commit": sha, "method": "installation bytes"}
 
     report = collect({
-        "main": lambda: validated(sha)["html_url"],
+        "main": current_main,
         "github": github,
         "npm": npm,
         "codex_market": lambda: market("codex", version, read),

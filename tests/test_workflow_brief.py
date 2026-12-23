@@ -88,3 +88,57 @@ def test_edit_in_sending_checkout_invalidates_report_for_unchanged_peer(shop):
 def test_new_commands_are_in_the_helper_catalog():
     rows = json.loads(run_raw("commands", "--verbose").stdout)["commands"]
     assert {"workflow", "design"} <= {row["name"] for row in rows}
+
+
+def test_reexported_python_and_typescript_names_find_downstream_consumers(shop):
+    for path, text in {
+        "src/__init__.py": "from .orders import load_order as fetch",
+        "payments/client.py": "from src import fetch\nfetch()",
+        "user.ts": "export class User {}",
+        "entry.ts": "export { User as Member } from './user'",
+        "tests/member.ts": "import { Member } from '../entry'\nnew Member()",
+    }.items():
+        (shop / path).parent.mkdir(exist_ok=True)
+        (shop / path).write_text(text)
+    brief = workflow(shop, "brief", "--file", "src/__init__.py", "--file", "entry.ts")
+    assert {row["path"] for row in brief["callers"]} >= {"payments/client.py", "tests/member.ts"}
+    assert brief["route"] == "deep" and "tests/member.ts" in brief["tests"]
+
+
+def test_missing_main_and_unborn_history_offer_no_accepted_precedents(shop):
+    git_out(shop, "branch", "-m", "topic")
+    fresh = shop.parent / "unborn"
+    fresh.mkdir()
+    git_out(fresh, "init", "-q", "-b", "main")
+    for checkout in (shop, fresh):
+        brief = workflow(checkout, "brief", "--file", "src/orders.py")
+        assert brief["base"] is None and not brief["examples"] and brief["gaps"]
+
+
+@pytest.mark.parametrize("name,expected", [("requirements.txt", "deep"), ("CMakeLists.txt", "deep"),
+                                          ("clock.py", "lean"), ("uv.lock", "deep"), ("README.md", "direct")])
+def test_workflow_route_treats_build_inputs_separately_from_prose(shop, name, expected):
+    assert workflow(shop, "brief", "--file", name)["route"] == expected
+
+
+def test_brief_never_refreshes_the_team_board_implicitly(shop, monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from forge_test_helpers import load_zagrosi_module
+
+    module = load_zagrosi_module().workflow_brief
+    context = {}
+    observe = Mock(return_value=None)
+    monkeypatch.setattr(module.team, "configured", lambda root: True)
+    monkeypatch.setattr(module.team, "workspace", lambda root: nullcontext(context))
+    monkeypatch.setattr(module.team, "_observe", observe)
+    module.brief(shop, SimpleNamespace(workflow_files=["ui.py"], high_risk=False, base=None))
+    observe.assert_called_once_with(context, offline=True)
+
+
+@pytest.mark.parametrize("path,source", [("entry.ts", "export * from './user'"), ("src/__init__.py", "from .orders import *")])
+def test_wildcard_exports_are_explicitly_uncertain(shop, path, source):
+    (shop / path).write_text(source)
+    brief = workflow(shop, "brief", "--file", path)
+    assert brief["route"] == "standard" and any("wildcard" in gap.lower() for gap in brief["gaps"])

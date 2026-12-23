@@ -37,3 +37,18 @@ def test_six_live_briefs_find_same_layout_even_if_copy_differs(tmp_path):
     assert len(report["pairs"]) == 15 and report["preference"] == "enterprise"
     assert any(row["similar"] for row in report["pairs"])
     assert not all(row["similar"] for row in report["pairs"])
+
+
+@pytest.mark.parametrize("action", ["stress", "diversity"])
+def test_error_response_never_counts_as_a_rendered_design(tmp_path, action):
+    from forge_test_helpers import load_zagrosi_module
+
+    with load_zagrosi_module().design._site(tmp_path) as site:
+        urls = [site + "/missing.html"]
+        if action == "diversity":
+            (tmp_path / "index.html").write_text("<h1>Books</h1>")
+            urls.extend([site + "/index.html"] * 5)
+        done = run_raw("design", action, *urls, timeout=100)
+        report = json.loads(done.stdout)
+        assert done.returncode != 0 and "404" in report.get("error", ""), done.stdout
+        assert "frames" not in report and "pairs" not in report

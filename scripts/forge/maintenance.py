@@ -10,7 +10,8 @@ from tempfile import TemporaryDirectory
 import time
 
 from . import change_snapshot, markdown, storage
-from .workflow_checks import command
+from .workflow_checks import command, command_identity
+from .workflow_cli import local_path
 
 
 def _run(snapshot, argv, timeout):
@@ -39,24 +40,40 @@ def _measure(before, after):
         if before.files.get(path) != after.files.get(path) or (path in before.executable) != (path in after.executable):
             if markdown.is_test_path(path) and path in before.files:
                 raise ValueError(f"Keep original tests intact. Add a new test file instead of changing {path}.")
+            if old == new or (path in before.executable) != (path in after.executable):
+                raise ValueError(f"The blind patch cannot represent this change to {path}. Inspect it separately.")
             files += 1
-            patch.extend(unified_diff(old, new, f"a/{path}", f"b/{path}", lineterm=""))
+            source = f"a/{path}" if path in before.files else "/dev/null"
+            target = f"b/{path}" if path in after.files else "/dev/null"
+            lines = [content.decode("utf-8").splitlines(keepends=True) for content in data]
+            for line in unified_diff(*lines, source, target):
+                patch.append(line.removesuffix("\n"))
+                if not line.endswith("\n"):
+                    patch.append(r"\ No newline at end of file")
     edits = sum(line.startswith(("+", "-")) and not line.startswith(("--- ", "+++ ")) for line in patch)
     repeated = sum(max(0, n - max(previous[key], 1)) for key, n in current.items())
     return "\n".join(patch), {"files": files, "edited_lines": edits, "added_duplicate_lines": repeated}
+
+
+def _signature(argv):
+    identity = command_identity(argv)
+    if not identity:
+        raise ValueError("Use a known executable and pass external check files as absolute paths.")
+    return identity
 
 
 def _freeze(root, args, rows, folder):
     if len(rows) >= 2 or args.candidate in rows or not args.trial_command:
         raise ValueError("Freeze two different candidates with the same original check.")
     argv = list(command(json.loads(args.trial_command)))
-    if any(row["original"] != argv or row["root"] == str(root) for row in rows.values()):
+    inputs = _signature(argv)
+    if any(row["original"] != argv or row["inputs"] != inputs or row["root"] == str(root) for row in rows.values()):
         raise ValueError("Use different worktrees and an identical original check.")
     snapshot = change_snapshot.read(root)
     if _run(snapshot, argv, args.timeout):
         raise ValueError("The original check must pass before a candidate is frozen.")
     snapshot.materialize(folder / args.candidate)
-    rows[args.candidate] = {"digest": snapshot.digest(), "root": str(root), "original": argv}
+    rows[args.candidate] = {"digest": snapshot.digest(), "root": str(root), "original": argv, "inputs": inputs}
     return {"frozen": len(rows), "digest": snapshot.digest()}
 
 
@@ -82,14 +99,19 @@ def _edit(root, folder, args, state, rows):
     row = rows.get(args.candidate)
     if not row or row["root"] != str(root):
         raise ValueError("Use the original candidate worktree.")
+    if _signature(row["original"]) != row["inputs"]:
+        raise ValueError("The original check changed. Start a new trial.")
     before = _before(folder, args.candidate, row)
     current = change_snapshot.read(root)
+    if current.gaps:
+        raise ValueError("Cannot score an incomplete checkout.")
     if args.stage == "reveal":
         if not args.trial_command or not args.task or not args.agent or args.agent in rows:
             raise ValueError("Supply a fresh editor ID, task and follow-up check.")
         if any(item.get("editor") == args.agent for item in rows.values()):
             raise ValueError("Give each copy to a different fresh editor.")
         surprise = {"task": args.task, "check": list(command(json.loads(args.trial_command)))}
+        surprise["inputs"] = _signature(surprise["check"])
         if state.setdefault("surprise", surprise) != surprise or current.digest() != row["digest"] or "start" in row:
             raise ValueError("Reveal the same task once per unmodified candidate.")
         if _run(before, surprise["check"], args.timeout) != 1:
@@ -101,6 +123,13 @@ def _edit(root, folder, args, state, rows):
     duration = time.time() - row["start"]
     if duration < 0:
         raise ValueError("Clock moved backwards during the trial.")
+    if current.digest() == row["digest"]:
+        raise ValueError("Measure only after the editor makes a change.")
+    surprise = state["surprise"]
+    if _signature(surprise["check"]) != surprise["inputs"]:
+        raise ValueError("The follow-up check changed. Start a new trial.")
+    if _run(before, row["original"], args.timeout) or not _run(before, surprise["check"], args.timeout):
+        raise ValueError("The checks no longer reproduce the frozen results.")
     diff, metrics = _measure(before, current)
     regressions = _run(current, row["original"], args.timeout)
     passed = not _run(current, state["surprise"]["check"], args.timeout)
@@ -138,8 +167,8 @@ def _score(folder, args, state, rows):
 
 
 def trial(root, args):
-    folder = storage.absolute_path_no_follow(args.trial_dir)
-    if folder.resolve() != folder or folder.is_relative_to(root) or root.is_relative_to(folder):
+    folder = local_path(args.trial_dir)
+    if folder.resolve() != folder or storage.holds(root, folder) or storage.holds(folder, root):
         raise ValueError("Use an external trial folder with no links.")
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = folder / "trial.json"

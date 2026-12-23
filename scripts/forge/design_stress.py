@@ -4,7 +4,7 @@ from contextlib import closing
 from itertools import combinations
 from statistics import mean
 
-from . import design_look
+from . import browser as _browser, design_look
 from .design_cli import DIRECTIONS
 
 # Install before the site's scripts. A settled snapshot cannot recover an early collision.
@@ -54,6 +54,19 @@ WATCH = r"""() => {
 }"""
 
 
+def _require_document(page, url):
+    """Exclude HTTP failure pages and ignore subframe and asset failures."""
+    if not url.startswith(("http://", "https://")):
+        return
+    frame = page.call("Page.getFrameTree")["frameTree"]["frame"]
+    responses = page.events("Network.responseReceived")
+    status = next((event["response"]["status"] for event in reversed(responses)
+                   if event.get("type") == "Document" and event.get("frameId") == frame["id"]
+                   and event.get("loaderId") == frame["loaderId"]), None)
+    if status is None or not 200 <= status < 300:
+        raise _browser.Unreachable(f"Cannot verify {url}. Main document HTTP status {status}.")
+
+
 def stress(browser, url):
     with closing(browser.page()) as page:
         # Use CSS viewport sizes. Mobile layout otherwise stays at 980 px on pages without viewport metadata.
@@ -63,6 +76,7 @@ def stress(browser, url):
                                                         "downloadThroughput": 256000, "uploadThroughput": 128000})
         page.before(WATCH)
         page.open(url)
+        _require_document(page, url)
         page.evaluate("""async () => {
             const end=performance.now()+4000;
             while (window.__nicodeenTest.frames.length<4 && performance.now()<end)
@@ -112,6 +126,7 @@ def diversity(browser, urls, preference):
     with closing(browser.page()) as lab:
         for name, url in zip(DIRECTIONS, urls):
             with design_look.shown(browser, url, design_look.view(1440), {}) as page:
+                _require_document(page, url)
                 grid = lab.evaluate(GRID, base64.b64encode(page.capture()).decode())
                 signatures[name] = (grid, page.evaluate(STYLE))
     pairs = []

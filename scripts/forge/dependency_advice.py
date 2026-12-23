@@ -1,11 +1,12 @@
 """Compare manifest declarations with dated catalog evidence, without installing or contacting a registry."""
 from datetime import date
 import json
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 import re
 import tomllib
 
 from . import change_snapshot, storage
+from .workflow_cli import local_path
 
 RELEASE = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
 REQUIREMENT = re.compile(r"^([\w.-]+)(?:\[[^]]+\])?\s*(.*)$")
@@ -20,6 +21,7 @@ def _allows(version, constraint, ecosystem):
     """A conservative subset. Unknown syntax must never turn into a recommendation."""
     if not constraint or constraint == "*":
         return True
+    allowed = True
     for clause in re.split(r"\s*,\s*|(?<=\d)\s+(?=[<>])", constraint):
         match = CLAUSE.fullmatch(clause.strip())
         if not match:
@@ -39,16 +41,21 @@ def _allows(version, constraint, ecosystem):
             else:
                 return None
             matches = version >= target and version[:width] == target[:width]
-        elif op is None and ecosystem == "npm":
-            matches = version[:len(digits)] == digits
-        else:
-            matches = {">=": version >= target, ">": version > target, "<=": version <= target, "<": version < target,
-                       "!=": version != target, "=": version == target, "==": version == target}.get(op)
+        elif ecosystem == "npm":
+            # Compare the specified prefix. For example, >1 starts at 2.0.0 and <=1.2 includes 1.2.9.
+            prefix = version[:len(digits)]
+            matches = {None: prefix == digits, "=": prefix == digits, ">=": prefix >= digits,
+                       ">": prefix > digits, "<=": prefix <= digits, "<": prefix < digits}.get(op)
             if matches is None:
                 return None
-        if not matches:
-            return False
-    return True
+        else:
+            matches = {">=": version >= target, ">": version > target, "<=": version <= target, "<": version < target,
+                       "!=": version != target, "==": version == target}.get(op)
+            if matches is None:
+                return None
+        # Check the grammar of later clauses even after an earlier one ruled out this version.
+        allowed = allowed and matches
+    return allowed
 
 
 def _python_name(name):
@@ -118,7 +125,7 @@ def _describe(path, ecosystem, package, spec, locks, catalog):
 
 
 def compare(root, args):
-    evidence = json.loads(storage.read_no_follow(str(Path(args.catalog).absolute()), 4 << 20))
+    evidence = json.loads(storage.read_no_follow(str(local_path(args.catalog)), 4 << 20))
     try:
         age = (date.today() - date.fromisoformat(evidence["as_of"])).days
         if age < 0 or not isinstance(evidence["packages"], dict):

@@ -2,7 +2,7 @@
 from argparse import Namespace
 from concurrent.futures import ThreadPoolExecutor
 from fnmatch import fnmatchcase
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
 import math
 import os
@@ -13,7 +13,8 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
-from . import change_snapshot, child_process, mutation, performance, storage, workflow_history
+from . import change_snapshot, child_process, mutation, performance, provenance, storage, workflow_history
+from .workflow_cli import local_path
 
 MAX_AGE = 3600
 
@@ -34,31 +35,51 @@ def _workload(row):
     return patterns, command(row.get("argv")), limits
 
 
-def _key(root, digest, argv, environment):
+def command_identity(argv):
+    """Bind the tool and explicit external scripts, including same-size replacements."""
     executable = shutil.which(argv[0])
-    if not executable or not Path(executable).is_absolute() or Path(executable).resolve().is_relative_to(root):
+    if not executable or not os.path.isabs(executable):
         return None
-    # The user-supplied environment identity must cover external tools and packages outside the copy.
-    tool = Path(executable).stat()
+    paths = [Path(executable), *(Path(arg) for arg in argv[1:] if os.path.isabs(arg))]
+    inputs = []
+    for path in paths:
+        if not path.is_file():
+            return None
+        with path.open("rb") as stream:
+            inputs.append([str(path.resolve()), file_digest(stream, "sha256").hexdigest()])
+    return inputs
+
+
+def _key(root, digest, argv, environment, timeout):
+    inputs = command_identity(argv)
+    if not inputs or storage.holds(root, Path(inputs[0][0])):
+        return None
     # Bind inherited probe inputs without retaining their values or including variables stripped by probe().
     inherited = sorted((name, value) for name, value in os.environ.items()
                        if not name.startswith("GIT_") and not mutation.SECRET_NAME.search(name)
                        and not mutation.URL_CREDENTIALS.search(value))
-    identity = [str(root), digest, argv, environment, str(Path(executable).resolve()), tool.st_mtime_ns, tool.st_size,
+    identity = [str(root), digest, argv, environment, timeout, inputs,
                 platform.system(), platform.machine(), sys.version, inherited]
     return sha256(json.dumps(identity).encode()).hexdigest()
 
 
 def _probe(root, snapshot, digest, argv, environment, timeout):
-    key = _key(root, digest, argv, environment) if environment else None
+    key = _key(root, digest, argv, environment, timeout) if environment else None
     cache = workflow_history.directory(root) / "checks"
     if cache.resolve() != cache:
         raise ValueError("A check cache cannot be a link.")
     receipt = cache / f"{key}.json"
     if key and receipt.exists():
-        recorded = json.loads(storage.read_no_follow(str(receipt), 1024))
-        if (isinstance(recorded, dict) and recorded.get("key") == key and recorded.get("exit") == 0
-                and type(recorded.get("at")) in (float, int) and 0 <= time.time() - recorded["at"] < MAX_AGE):
+        try:
+            recorded = json.loads(storage.read_no_follow(str(receipt), 1024))
+        except (OSError, ValueError):
+            if storage.linked(receipt):
+                raise ValueError("A check receipt cannot be a link.")
+            recorded = None
+        now = time.time()
+        if (isinstance(recorded, dict) and recorded.get("key") == key
+                and type(recorded.get("exit")) is int and recorded["exit"] == 0
+                and type(recorded.get("at")) in (float, int) and now - MAX_AGE < recorded["at"] <= now):
             return {"reused": True, "exit": 0, "key": key}
     with TemporaryDirectory(prefix="nicodeen-check-") as directory:
         copy = Path(directory) / "project"
@@ -70,14 +91,37 @@ def _probe(root, snapshot, digest, argv, environment, timeout):
     return {"reused": False, "exit": code, "seconds": result["seconds"], "key": key}
 
 
+def _changed(root, base, snapshot):
+    """Ignore only Git-normalised CRLF. Raw bytes still identify the exact source for probe reuse."""
+    changed = {path for path in base.files.keys() | snapshot.files.keys()
+               if base.files.get(path) != snapshot.files.get(path)}
+    candidates = {path for path in changed if b"\r\n" in snapshot.files.get(path, b"")
+                  and snapshot.files[path].replace(b"\r\n", b"\n") == base.files.get(path)}
+    if candidates:
+        autocrlf = (provenance.git(root, "config", "--get", "core.autocrlf", check=False) or "").strip().lower()
+        for entry in provenance.git(root, "ls-files", "--eol", "-z").split("\0"):
+            info, _, path = entry.partition("\t")
+            if path not in candidates:
+                continue
+            attributes = info.partition("attr/")[2].strip()
+            text = attributes.startswith("text") or (not attributes and autocrlf in ("true", "input"))
+            if text and "i/lf" in info and "w/crlf" in info:
+                changed.discard(path)
+    executable = snapshot.executable
+    if (provenance.git(root, "config", "--bool", "--get", "core.filemode", check=False) or "").strip() == "false":
+        # On filesystems without an execute bit, only the Git index can record a mode change.
+        entries = provenance.git(root, "ls-files", "--stage", "-z").split("\0")
+        executable = {entry.partition("\t")[2] for entry in entries if entry.startswith("100755 ")}
+    return changed | (base.executable ^ executable)
+
+
 def _compare(root, snapshot, specs, base_ref, timeout):
     if not specs:
         return []
     base = change_snapshot.read(root, base_ref)
     if base.gaps:
         raise ValueError("Incomplete workload baseline.")
-    changed = {path for path in base.files.keys() | snapshot.files.keys()
-               if base.files.get(path) != snapshot.files.get(path)} | (base.executable ^ snapshot.executable)
+    changed = _changed(root, base, snapshot)
     comparisons = []
     for patterns, argv, limits in specs:
         if any(fnmatchcase(path, glob) for path in changed for glob in patterns):
@@ -88,8 +132,8 @@ def _compare(root, snapshot, specs, base_ref, timeout):
 
 
 def run(root, args):
-    path = storage.absolute_path_no_follow(args.plan)
-    if path.resolve().is_relative_to(root):
+    path = local_path(args.plan)
+    if storage.holds(root, path.resolve()):
         raise ValueError("Read a trusted check plan outside the project.")
     plan = json.loads(storage.read_no_follow(str(path), 256 * 1024))
     if not isinstance(plan, dict) or not 1 <= args.jobs <= 8 or not math.isfinite(args.timeout) or not 0 < args.timeout <= 86400:
@@ -102,27 +146,38 @@ def run(root, args):
     specs = [_workload(item) for item in plan.get("workloads", [])]
     if not isinstance(plan.get("base", "HEAD"), str):
         raise ValueError("The workload base must name a revision.")
-    snapshot = change_snapshot.read(root)
-    if snapshot.gaps:
-        raise ValueError("The checkout cannot be copied completely. Run integration directly.")
-    digest = snapshot.digest()
     environment = plan.get("environment")
     if environment is not None and (not isinstance(environment, str) or not environment.strip()):
         raise ValueError("Use a nonempty environment identity or omit it to disable reuse.")
 
-    def check(argv):
-        return _probe(root, snapshot, digest, argv, environment, args.timeout)
-
-    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        checks = list(pool.map(check, distinct))
+    checks, comparisons, errors = [], [], []
+    digest = None
     try:
+        snapshot = change_snapshot.read(root)
+        if snapshot.gaps:
+            raise ValueError(f"Incomplete snapshot. {snapshot.gaps[0]}")
+        digest = snapshot.digest()
+
+        def check(argv):
+            return _probe(root, snapshot, digest, argv, environment, args.timeout)
+
+        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            checks = list(pool.map(check, distinct))
         comparisons = _compare(root, snapshot, specs, plan.get("base", "HEAD"), args.timeout)
-    except (OSError, ValueError) as exc:
-        comparisons = [{"status": "error", "error": str(exc)}]
+    except (OSError, ValueError, RecursionError) as exc:
+        errors.append(str(exc))
+
+    # A valid, trusted plan runs integration once even if the optional work could not finish.
     final = child_process.execute(list(integration), root, timeout=args.timeout)
-    after = change_snapshot.read(root)
-    current = not after.gaps and after.digest() == digest
-    passed = (current and final["returncode"] == 0 and all(row["exit"] == 0 for row in checks)
+    current = False
+    if digest:
+        try:
+            after = change_snapshot.read(root)
+            current = not after.gaps and after.digest() == digest
+        except (OSError, ValueError) as exc:
+            errors.append(str(exc))
+    passed = (current and not errors and final["returncode"] == 0 and all(row["exit"] == 0 for row in checks)
               and all(row["status"] == "passed" for row in comparisons))
     return {"success": passed, "current": current, "checks": checks, "duplicates": len(probes) - len(distinct),
-            "workloads": comparisons, "integration": {"exit": final["returncode"], "seconds": final["seconds"]}}
+            "workloads": comparisons, "integration": {"exit": final["returncode"], "seconds": final["seconds"]},
+            **({"error": " ".join(errors)} if errors else {})}

@@ -25,3 +25,26 @@ def test_every_manifest_keeps_its_constraints_lock_and_migration(shop):
     assert rows["pypi:demo-pkg"]["current"] is None
     catalog.write_text(catalog.read_text().replace(date.today().isoformat(), "2020-01-01"))
     assert workflow(shop, "dependencies", "--catalog", str(catalog))["stale"]
+
+
+def test_short_npm_comparators_cover_the_whole_named_version_line(shop):
+    cases = {">1": None, ">1.2": "1.3.1", "<=1.2": "1.2.4", "=1": "1.3.1",
+             "=1.2": "1.2.4", ">1.2.0": "1.3.1", "~1.2.1": "1.2.4"}
+    dependencies = {f"case-{i}": spec for i, spec in enumerate(cases)}
+    (shop / "package.json").write_text(json.dumps({"dependencies": dependencies}))
+    packages = {"npm:" + name: {"versions": ["1.2.0", "1.2.4", "1.3.1"]} for name in dependencies}
+    catalog = shop.parent / "lines.json"
+    catalog.write_text(json.dumps({"as_of": date.today().isoformat(), "packages": packages}))
+    report = workflow(shop, "dependencies", "--catalog", str(catalog))
+    assert {row["constraint"]: row["compatible"] for row in report["packages"]} == cases
+
+
+def test_unsupported_disjunction_is_unknown_regardless_of_catalog_contents(shop):
+    constraint = ">=9 <10 || ^1"
+    (shop / "package.json").write_text(json.dumps({"dependencies": {"lib": constraint}}))
+    catalog = shop.parent / "ranges.json"
+    for versions in (["1.8.0"], ["1.8.0", "9.0.0"]):
+        packages = {"npm:lib": {"versions": versions}}
+        catalog.write_text(json.dumps(dict(as_of=date.today().isoformat(), packages=packages)))
+        report = workflow(shop, "dependencies", "--catalog", str(catalog))
+        assert report["packages"][0]["status"] == "unknown"

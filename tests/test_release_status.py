@@ -44,3 +44,17 @@ def test_market_requires_both_the_listing_and_host_version(release_status):
         assert release_status.market(host, read("package.json")["version"], read)
         assert not release_status.market(host, "0.0.1", read)
         assert not release_status.market(host, "0.0.1", lambda _: {"plugins": []})
+
+
+def test_green_historical_commit_does_not_verify_a_different_main(release_status, monkeypatch):
+    from types import SimpleNamespace
+
+    tool = release_status
+    monkeypatch.setattr(tool, "run", lambda *args: "a" * 40)
+    monkeypatch.setattr(tool, "api", lambda path: {"sha": "b" * 40})
+    monkeypatch.setattr(tool, "validated", lambda sha: {"html_url": "green"})
+    monkeypatch.setattr(tool, "_text", lambda url: "{}")
+    args = SimpleNamespace(context7=None, codex_root=None, claude_root=None)
+    assert "main" in tool.inspect(args)["next"]
+    monkeypatch.setattr(tool, "api", lambda path: {"sha": "a" * 40})
+    assert "main" not in tool.inspect(args)["next"]

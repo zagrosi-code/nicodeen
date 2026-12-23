@@ -11,15 +11,19 @@ DEPLOY = {
     r"(^|/)(migrations?|schema)(/|\.)|\.sql$": "Check data migration order, rollback and compatibility with the previous application.",
     r"(^|/)(deploy|infra|\.github/workflows)/|Dockerfile|\.tf$": "Check deployment targets, rollout and rollback.",
     r"(^|/)(auth|permissions|billing|payments)(/|\.)": "Check privilege or money boundaries and existing callers.",
-    r"(^|/)(package\.json|pyproject\.toml|[^/]*lock[^/]*)$": "Check dependency constraints, build and installation.",
+    r"(^|/)(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|pyproject\.toml|requirements[\w.-]*\.(?:in|txt)|"
+    r"CMakeLists\.txt|pnpm-lock\.yaml|[^/]+\.lock)$": "Check dependency constraints, build and installation.",
 }
 
 
-def _symbols(name, text):
+def _symbols(name, text, *, reexports=False):
     if name.endswith(".py"):
+        if reexports:
+            return [symbol for symbol in review_diff._definitions(text) if not symbol.startswith("_")]
         return [node.name for node in ast.parse(text).body
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and not node.name.startswith("_")]
-    return [match[1] for match in review_diff.EXPORT.finditer(text)]
+    symbols = review_diff.EXPORT.findall(text)
+    return sorted(set(symbols).union(impact.exported_aliases(text))) if reexports else symbols
 
 
 def _patterns(index, sources, paths, gaps):
@@ -49,13 +53,17 @@ def _patterns(index, sources, paths, gaps):
 
 def _forecast(index, sources, paths, gaps):
     callers = {}
+    wildcard = False
     for path in paths:
         if path not in sources:
             if PurePosixPath(path).suffix not in change_snapshot.SOURCE_SUFFIXES:
                 gaps.append(f"Static import analysis does not cover {path}.")
             continue
+        if re.search(r"(?m)^\s*(?:export\s+(?:type\s+)?|from\s+[\w.]+\s+import\s+)\*", sources[path]):
+            wildcard = True
+            gaps.append(f"Inspect wildcard exports of {path}. Static tracing may miss consumers.")
         try:
-            symbols = _symbols(path, sources[path])
+            symbols = _symbols(path, sources[path], reexports=True)
         except SyntaxError:
             gaps.append(f"Check callers of {path} manually. Could not parse source.")
             continue
@@ -64,13 +72,13 @@ def _forecast(index, sources, paths, gaps):
             gaps.extend(result["gaps"])
             for caller in result["callers"]:
                 callers[caller["path"], caller["line"], caller["symbol"]] = caller
-    return list(callers.values())
+    return list(callers.values()), wildcard
 
 
-def _route(files, callers, history, risks, high_risk):
+def _route(files, callers, history, risks, high_risk, wildcard):
     if high_risk or risks:
         return "deep", "Explicit risk or deployment boundary."
-    if (len(files) > 4 or len(callers) > 5 or any(row["confidence"] == "uncertain" for row in callers)
+    if (wildcard or len(files) > 4 or len(callers) > 5 or any(row["confidence"] == "uncertain" for row in callers)
             or history["outcomes"].count("rework") > len(history["outcomes"]) / 4):
         return "standard", "Broad or uncertain reach, or frequent rework on these files."
     if len(files) == 1 and not callers and files[0].endswith((".md", ".txt")):
@@ -81,24 +89,30 @@ def _route(files, callers, history, risks, high_risk):
 def brief(root, args):
     paths = workflow_history.paths(args)
     start = leftovers.start_of(root, args.base)
-    accepted = change_snapshot.read(root, start.commit, sources_only=True)
+    accepted = (change_snapshot.read(root, start.commit, sources_only=True) if start.tip
+                else change_snapshot.Snapshot("unavailable"))
     current = change_snapshot.read(root)
     history = workflow_history.history(root, paths, current)
     gaps = history.pop("gaps")
     if start.note:
         gaps.append(start.note)
     try:
-        board = team.roster(team.read_context(root))
+        if team.configured(root):
+            with team.workspace(root) as context:
+                board = team.roster(team._observe(context, offline=True))
+            gaps.append("Check current reservations with team status. The brief only reads the local board cache.")
+        else:
+            board = team.roster(None)
     except (OSError, TeamError):
         board = {"status": "unavailable", "sessions": []}
         gaps.append("Check team reservations before editing.")
     trusted, working = accepted.sources(), current.sources()
     index = impact.Index(working, board["sessions"])
     examples = _patterns(index if working == trusted else impact.Index(trusted, []), trusted, paths, gaps)
-    callers = _forecast(index, working, paths, gaps)
+    callers, wildcard = _forecast(index, working, paths, gaps)
     affected = set(paths) | {row["path"] for row in callers}
     deployment = [note for pattern, note in DEPLOY.items() if any(re.search(pattern, name, re.I) for name in affected)]
-    route, reason = _route(paths, callers, history, deployment, args.high_risk)
+    route, reason = _route(paths, callers, history, deployment, args.high_risk, wildcard)
     try:
         rows, _ = features._load_map(root)
     except (OSError, ValueError):
@@ -107,7 +121,8 @@ def brief(root, args):
     tests = sorted(name for name in affected if markdown.is_test_path(name))
     workloads = sorted(name for name in current.files if re.search(r"(^|/)(benchmarks?|perf|workloads?)[/_.-]", name, re.I)
                        and any(PurePosixPath(target).stem.lower() in name.lower() for target in affected))
-    return {"route": route, "reason": reason, "base": start.commit, "board": board["status"],
+    return {"route": route, "reason": reason, "base": start.commit if start.tip else None,
+            "board": board["status"], "board_observed_at": board.get("observed_at"),
             "reservations": [{key: row.get(key) for key in ("name", "paths", "stale")} for row in board["sessions"]],
             "features": [row["name"] for row in rows if affected.intersection(features._sources(row))],
             "deployment": deployment, "tests": tests, "workloads": workloads, "callers": callers,

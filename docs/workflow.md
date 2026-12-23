@@ -14,7 +14,7 @@ The brief reads accepted examples from the merge base. It finds nearby public de
 
 For a bounded prose edit the brief can suggest direct work. Most changes start lean. Broad changes, uncertain calls or frequent rework suggest standard. Deployment boundaries or `--high-risk` suggest deep. Honour the user's choice. A recommendation never changes approvals.
 
-Checkpoints are local reports shared through the common Git directory. When the receiving snapshot differs, the copy is incomplete or an hour has passed, the report names checks to repeat. These are notes, never passing receipts. A fresh brief reads updated notes and reservations. Store no credentials or customer data. Only the latest 500 observations are consulted.
+Checkpoints are local reports shared through the common Git directory. When the receiving snapshot differs, the copy is incomplete or an hour has passed, the report names checks to repeat. These are notes, never passing receipts. A fresh brief reads local notes and the cached team board. Run `team status` to refresh reservations before editing. Store no credentials or customer data. Only the latest 500 observations are consulted.
 
 ## Learn from corrections
 
@@ -53,6 +53,6 @@ Write a trusted plan **outside** the checkout. `workflow checks --plan /tmp/chec
 
 Identical probes run once. Reuse is off by default. Supply an `environment` string identifying the locked tools, environment, fixtures and independent inputs only for deterministic probes. Evidence expires after one hour and changes to the source, executable or environment invalidate it. Omit this field whenever inputs are uncertain.
 
-Matching workloads run on both revisions. Emit a stable `workload`, identical `result` and integer counters including measured peak `memory_bytes`. An optional `elapsed_ms` measures application time. Unstable samples and changed answers cannot pass. Use `performance --max-memory-bytes` for a single probe. The integration command always runs on the real target after completed probes. The normal implementation verification receipt remains mandatory.
+Matching workloads run on both revisions. Emit a stable `workload`, identical `result` and integer counters including measured peak `memory_bytes`. An optional `elapsed_ms` measures application time. Unstable samples and changed answers cannot pass. Use `performance --max-memory-bytes` for a single probe. Git conversions from LF to CRLF alone do not schedule a workload. Probe receipts still bind the exact file bytes, command, tool contents and timeout. A valid plan runs integration once on the real target even if the copy or a probe fails. Incomplete evidence blocks success. The normal implementation verification receipt remains mandatory.
 
 For deeper comparisons see [maintenance trials](maintenance.md), [design stress](design-stress.md) and [release checks](release-status.md).
