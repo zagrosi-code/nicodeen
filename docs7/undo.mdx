@@ -58,7 +58,7 @@ repository, whichever folder you work in, but not files over 20 MB or ignored fo
 `node_modules`. They can hold small ignored files such as `.env`; deleting the folder that
 `undo list` names removes them all.
 
-[Builds](/build) save a state after each part even without the hooks.
+In a Git project, [builds](/build) save a state after each part even without the hooks.
 
 ## Find a lost file or uncommitted changes
 
@@ -69,8 +69,8 @@ Use nicodeen to find src/orders.js as it was yesterday. You deleted my changes.
 ```
 
 It looks in saved states, Git's reflogs, stashes and lost commits, the session records of Claude
-Code and Codex, and the local history of VS Code and editors like it. Every version it finds goes
-into a new folder outside your project, with its time and source:
+Code and Codex, and the local history of VS Code and editors like it. What it finds goes into a new
+folder outside your project, with its time and source:
 
 ```text
 src/orders.js (present)

@@ -92,8 +92,8 @@ own sections without hooks.
 
 - States last 14 days, at most 200 of them, in the local folder the answers name as `store`. It may hold small
   Git-ignored files such as `.env`; deleting that folder removes every state.
-- Files over 20 MB, ignored folders such as `node_modules` and repositories nested in the project are not saved. A
-  nested repository needs hooks of its own.
+- Files over 20 MB, ignored folders such as `node_modules`, the agent's own settings and repositories nested in the
+  project are not saved. A nested repository needs hooks of its own.
 - Codex's sandbox can keep the Git folder read-only. On `undo-store-closed`, run the same command again with the
   user's approval.
 - `undo-files-moving` means something is still writing, such as a dev server or another session: stop it first.

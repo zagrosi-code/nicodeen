@@ -20,12 +20,13 @@ Your coding agent still sends what it reads to its own model, as it does without
 | `planning/`, or the folder you name | Plans, results of checks, reviews | If your team should share them |
 | `.nicodeen/` files such as `guardrails.json`, `team.json`, `lessons.md` and `rules/` | What you allow, the team board's address, what the project learned | Yes |
 | `.nicodeen/guardrails/`, `security/`, `briefs/`, `hooks/` and `handover/` | What was blocked, the answers of a security check, rules already shown, when each hook last ran, [notes](/resume#leave-a-handoff-note-when-there-is-no-plan) for the next session | No. A `.gitignore` in each keeps them out |
-| `.git/nicodeen/undo` | States saved for [undo](/undo) | It can't be |
+| `.git/nicodeen/undo` | States saved for [undo](/undo), and what a [finish check](/finish-check) compares with | It can't be |
 | `.claude/settings.json`, `.codex/hooks.json` | The [hooks](/hooks) you installed | No. They hold paths from this computer |
 | `~/Library/LaunchAgents`, `~/Library/Logs/nicodeen` | [Daily updates](/update), if you turned them on | – |
 
-A project without Git keeps its undo states in `.nicodeen/undo`. They last 14 days, at most 200 of them, and
-can hold small ignored files such as `.env`. Copies made for a test run are deleted when it ends.
+Undo states last 14 days, at most 200 of them, and can hold small ignored files such as `.env`. A project
+without Git keeps them in `.nicodeen/undo`, also after a later `git init`. Those of a Git project are inside
+`.git`, so deleting that folder deletes them too. Copies made for a test run are deleted when it ends.
 
 The output of a check is saved with its result. There and in notes, keys and tokens in a known form are masked,
 but look through a plan folder before you share it outside your team.

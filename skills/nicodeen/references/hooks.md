@@ -97,11 +97,12 @@ symbolic link or junction on the settings path, and a file that isn't a JSON obj
 
 ## Undo
 
-`undo` and `undo-command` save the project's files, and print nothing, before each prompt and before a shell
-command that can discard work, such as `rm`, `mv`, `git checkout` or `>`. The [undo skill](../../undo/SKILL.md)
-goes back to them. States live in `nicodeen/undo` inside the Git folder, shared by its worktrees, or in
-`.nicodeen/undo` without Git. A session in a linked worktree, or in a repository inside the project, has that
-checkout saved too. Install takes the first state and names the folder in `undo_store`; uninstall keeps them.
+`undo` and `undo-command` silently save the whole work tree before each prompt and before a shell command that can
+discard work, such as `rm`, `mv`, `git checkout` or `>`. The [undo skill](../../undo/SKILL.md) goes back to these
+states. They live in `nicodeen/undo` inside the Git folder, shared by its worktrees, or in `.nicodeen/undo` without
+Git. A session in a linked worktree, or in a repository inside the project, has that checkout saved too. Install
+takes the first state and names the folder in `undo_store`, and what is left out in `undo_left_out`; uninstall
+keeps them.
 
 ## Finish check
 
@@ -118,8 +119,7 @@ worktree, for up to 9 minutes in all. A pass is a state `undo restore --passed` 
 ## Rule briefs
 
 The `brief` hook adds the [rules](../../../docs/rules.md) that govern each file the agent reads, as
-[`rules select`](../../../docs/rules.md#selecting-rules) picks them. It only adds context: it never denies or
-changes a tool's output.
+[`rules select`](../../../docs/rules.md#selecting-rules) picks them. It only adds context.
 
 - **When.** In Claude Code, after `Read` and after a `Bash` call that is one `cat`, `head`, `tail`, `sed -n`,
   `grep` or `rg` naming its files literally. In Codex, after the same shell reads and an `apply_patch`, but not
