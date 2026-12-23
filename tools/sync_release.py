@@ -97,6 +97,16 @@ def synchronize(root: Path, check: bool = False) -> list[str]:
             if not check:
                 metadata["version"] = version
                 path.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    marker = "docs7/workflow.mdx"
+    if (page := root / marker).exists():
+        text = page.read_text(encoding="utf-8")
+        updated, count = re.subn(r"nicodeen release \d+\.\d+\.\d+", f"nicodeen release {version}", text)
+        if count != 1:
+            raise ValueError(f"Expected a single release marker in {marker}")
+        if text != updated:
+            changed.append(marker)
+            if not check:
+                page.write_text(updated, encoding="utf-8")
     return changed
 
 

@@ -16,6 +16,16 @@ def add_design_commands(sub, invoke_command):
         item.add_argument("--browser", help="A Chromium-family browser; found on its own when left out.")
         return item
 
+    from .design_stress import DIRECTIONS
+
+    stress = command("stress", "Scroll during entrance, reverse, then interrupt and resize under load.")
+    stress.add_argument("page")
+    stress.add_argument("--root")
+    diversity = command("diversity", "Compare the six independent briefs in this order: " + ", ".join(DIRECTIONS))
+    diversity.add_argument("pages", nargs=len(DIRECTIONS))
+    diversity.add_argument("--root")
+    diversity.add_argument("--prefer", choices=DIRECTIONS, help="Optional preference from a human looking at the pages.")
+
     pictures = command("pictures", "Have the pictures a page needs made as one shoot, with Codex's image tool.")
     pictures.add_argument("list", help="A pictures.json: the look they share, and what each one shows.")
     pictures.add_argument("--only", action="append", default=[], metavar="NAME", help="Take this picture, again if it exists; repeat for more. Default: those not taken yet.")

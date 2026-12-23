@@ -105,3 +105,9 @@ with sqlite3.connect(':memory:') as db:
     code, result = packet(forge, repo, "--performance-report", str(report))
     assert code == 0, result
     assert "queries 2 → 102 (limit 2, regression)" in body(repo)
+
+
+def test_peak_memory_budget_requires_measured_bytes(page):
+    _, script, measure = page
+    script.write_text(script.read_text().replace("queries=2", "memory_bytes=512, queries=2"))
+    assert measure("--max-memory-bytes", "511")["status"] == "error"  # baseline did not measure it

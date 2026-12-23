@@ -1,5 +1,13 @@
 # Releases
 
+## 0.12.0 — plan with evidence from the project
+
+- [Workflow briefs](workflow.md) show accepted patterns, affected callers, likely regressions, deployment risks and a suggested route before editing. Share worktree checkpoints, learn from repeated corrections and check npm and Python versions against dated registry evidence.
+- Match performance probes to changed paths, budget peak memory alongside time, queries and network calls, and run independent checks in parallel. The integration suite still runs every time.
+- Compare two implementations with a [surprise maintenance task](maintenance.md) and anonymous diffs.
+- [Stress a page](design-stress.md) while it moves. Compare six independent briefs and record a human preference.
+- [Track a release](release-status.md) from validated main through the marketplaces, npm, public guides, index evidence and installed package contents.
+
 ## 0.11.1 — verify before publishing
 
 - The release command and npm workflow check the latest main push and final validation job for the exact commit. A missing, pending or failed check stops publication.

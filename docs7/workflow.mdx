@@ -1,0 +1,31 @@
+---
+title: Forecast changes and share progress across worktrees
+sidebarTitle: Before editing
+description: Find callers, reuse existing implementations, notice stale checks and learn from reviewer corrections.
+---
+
+This guide covers nicodeen release 0.12.0 and its workflow commands.
+
+## Before changing an API
+
+> Use nicodeen to trace the callers of our orders API before editing it. Find an existing pattern on main, show me the tests at risk and explain the least expensive workflow that covers them.
+
+The agent runs `workflow brief` with each proposed file. Its examples come from the accepted base. Its consumer list comes from your checkout. A user-specified depth takes precedence.
+
+## Moving between Claude Code and Codex
+
+> Record the decision to keep batch support and which test passed in a workflow checkpoint. In the other worktree, check that evidence against its own files before continuing.
+
+The reports share local Git storage. Use the [team board](/team) for reservations across machines. A checkpoint cannot grant permission to edit or prove that a test passed.
+
+## Avoid a repeated correction
+
+> Record the reviewer correction about reusing our amount parser for this PR. Show me whether it has happened before. Ask before changing a team rule.
+
+Two distinct cases with the same correction produce a proposal. After the team adopts it, log every reviewed opportunity, including clean reviews. Compare the number that still needed a correction with all the opportunities.
+
+## Check cost and maintainability
+
+A trusted external plan can select benchmarks by changed paths, compare memory, time and calls, run independent probes in parallel and still run the complete integration suite. Ask for a [follow-up trial](https://github.com/zagrosi-code/nicodeen/blob/main/docs/maintenance.md) to compare two implementations with fresh editors and anonymous diffs.
+
+See the [workflow examples](https://github.com/zagrosi-code/nicodeen/blob/main/docs/workflow.md) for input formats and [verification](/verification) for the final evidence.

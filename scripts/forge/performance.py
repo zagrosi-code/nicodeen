@@ -10,7 +10,7 @@ from statistics import median
 
 from . import change_snapshot, output, provenance
 
-COUNTERS = ("queries", "network_calls")
+COUNTERS = ("queries", "network_calls", "memory_bytes")
 
 
 def _number(value):
@@ -52,16 +52,21 @@ def _time(before, after, limit):
 
 
 def _compare(args):
-    budgets = {key: getattr(args, "max_" + key) for key in COUNTERS if getattr(args, "max_" + key) is not None}
+    root = provenance.repo_root(Path(args.target_dir))
+    base, head = (change_snapshot.read(root, ref) for ref in (args.base, args.head))
+    return compare_snapshots(args, base, head)
+
+
+def compare_snapshots(args, base, head):
+    """Compare a pinned pair, also used by the trusted check scheduler."""
+    budgets = {key: getattr(args, "max_" + key) for key in COUNTERS if getattr(args, "max_" + key, None) is not None}
     limit = args.max_slowdown_pct
     if not budgets and limit is None:
-        raise ValueError("Declare a query, network or timing budget.")
+        raise ValueError("Declare a query, network, memory or timing budget.")
     if not all(_number(value) for value in [*budgets.values(), *([] if limit is None else [limit])]):
         raise ValueError("Budgets must be finite and non-negative.")
     if not 3 <= args.runs <= 25 or args.argv[:1] != ["--"] or len(args.argv) < 2:
         raise ValueError("Supply 3 to 25 runs and a trusted workload command after --.")
-    root = provenance.repo_root(Path(args.target_dir))
-    base, head = (change_snapshot.read(root, ref) for ref in (args.base, args.head))
     before, after = [], []
     with tempfile.TemporaryDirectory(prefix="nicodeen-perf-") as directory:
         pair = [(Path(directory) / "base", before), (Path(directory) / "candidate", after)]

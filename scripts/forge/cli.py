@@ -685,6 +685,7 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
             p.add_argument("--remote", default="origin")
         else:
             p.add_argument("--runs", type=int, default=3)
+            p.add_argument("--max-memory-bytes", type=int, help="Budget for workload-reported peak memory_bytes.")
             p.add_argument("--max-queries", type=int)
             p.add_argument("--max-network-calls", type=int)
             p.add_argument("--max-slowdown-pct", type=float)
@@ -952,6 +953,8 @@ def build_parser() -> argparse.ArgumentParser:
     from .hooks import add_commands as add_hook_commands
     from .rules import add_commands as add_rule_commands
     from .section_groups import add_commands as add_section_groups
+    from .workflow_cli import add_commands as add_workflow_commands
+    add_workflow_commands(sub, invoke_command)
     add_delivery_commands(sub, invoke_command)
     add_design_commands(sub, invoke_command)
     add_team_commands(sub, invoke_command)
