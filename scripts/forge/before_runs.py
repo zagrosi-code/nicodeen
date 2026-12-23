@@ -12,8 +12,8 @@ import shutil
 import tempfile
 from typing import Any, NamedTuple
 
-from . import (compatibility, differential, ledger, mutable_inputs, mutation, mutation_stryker, own_change, red_runs, sealed, storage,
-               verification, verification_allowance)
+from . import (compatibility, differential, ledger, mutable_inputs, mutation, mutation_stryker, own_change, red_runs, run_counts, sealed,
+               storage, verification, verification_allowance)
 
 BY_HAND = ("put the source back by hand to what it was before the change, a moved file's old path included but its tests left as "
            "they are, capture the check without --before, then restore the source")
@@ -67,7 +67,8 @@ class Copy(NamedTuple):
         if not (found := [name for name in names if (self.target / name).is_file()]):
             return {"unread": False, "seconds": 0}
         result = mutation._altered(self.target, found, lambda name, raw: NOT_SOURCE, *self._launch(command), timeout)
-        return {"unread": mutation._passed(result), "seconds": result["seconds"]}
+        tested = not run_counts.problem(run_counts.read(result["stdout"], result["stderr"], root=self.target))
+        return {"unread": tested and mutation._passed(result), "seconds": result["seconds"]}
 
 
 def capture(planning: Path, target: Path, section: str, command: list[str], *, stage: str | None, commit: str | None,
@@ -263,6 +264,8 @@ def _check(change: own_change.Change, command: list[str], commits: list[str], ea
         return refused(f"No commit tried holds other source than here for {section}, tests aside: {_otherwise(target)}", result)
     present = copy()
     now = _charged(allowance, present.run, command, timeout)
+    if now.get("error"):  # It ran no test there.
+        return refused(now["error"], now)
     if now["outcome"] != "passed":
         left_out = (f", nor what is over {mutation.IGNORED_COPY_BYTES >> 20} MiB or cannot be read: "
                     + ", ".join(present.left_out[:5]) if present.left_out else "")

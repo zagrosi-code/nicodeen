@@ -1010,6 +1010,17 @@ sys.exit(not all(own))"""]
     assert tree() == before and (here / "node_modules/.prisma/client/index.js").read_text() == ".prisma/client/index.js"
 
 
+def test_a_check_that_runs_no_test_in_a_copy_is_told_so(tmp_path):
+    """And not that something is missing there, or read somewhere else."""
+    runtime = forge()
+    here = checkout(pair_repo(runtime, tmp_path, recorded=True), "clone")
+    set_up(runtime, here, "--section", SECTION)
+    argv = [sys.executable, "-c", "print('collected 0 items\\n\\n=== no tests ran in 0.01s ===')"]
+    for stage in ((), ("--stage", "baseline")):
+        refused = capture(runtime, here, SECTION, argv, *stage, "--before", ok=False)
+        assert refused["error"].startswith("The check ran no tests, so it shows nothing."), refused
+
+
 def test_a_check_that_reads_its_source_somewhere_else_shows_nothing(tmp_path, monkeypatch):
     """As from an installed package: a pass in the copy says nothing of the source there."""
     runtime = forge()
