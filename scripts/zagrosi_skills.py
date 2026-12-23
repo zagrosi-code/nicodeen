@@ -302,7 +302,7 @@ RUNTIME_MANIFEST = {
     "forge/security_scan.py": "7327dc814a4f5ba3b6d7d06e6aba6fd5a6dde0a00d0cc25907fca7539f45b139",
     "forge/security_sheet.py": "b318509cfb2021a2add7eecba1ae9dc7ad6e3e4f27cb214d935dbf9b2eb01d22",
     "forge/session.py": "87d35fb6a68e016f6480d7fa083842022f535e4c5385529202498f71b4bbbc02",
-    "forge/sources.py": "9b7cf404e082eb33784fb7195aa4cc51ae583942852bc08e01d1b872f5510eb3",
+    "forge/sources.py": "5e71d6406d2efb9bf662de00fdd05d4ec7b61dbdc75aa92b105266803cbb519f",
     "forge/stable_update/__init__.py": "d5653e1f10d102baf2fe62e636d87b8547c4af98f11598af591e06561c6b6b9b",
     "forge/stable_update/claude_updater.py": "0cce34934a6fce3b71ee0ac40ce714a3ec19904349437f58ec15f65d22beca3d",
     "forge/stable_update/codex_updater.py": "5487c19b728c0869b0436d67717f6f9868e73daf5451a4e0279107e67cb221b0",
