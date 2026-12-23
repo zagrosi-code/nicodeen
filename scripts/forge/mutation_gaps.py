@@ -7,6 +7,8 @@ from __future__ import annotations
 import argparse
 import codecs
 from collections import Counter, deque
+from collections.abc import Iterator
+import contextlib
 import io
 from pathlib import Path, PurePosixPath
 import platform
@@ -159,6 +161,19 @@ def _mistakes(place: _mutation_workspace.Workspace, changed: dict[str, set[int]]
     return [row for _, row in sorted(enumerate(rows), key=lambda item: item[0] * 0.6180339887 % 1)], sources, why, late
 
 
+@contextlib.contextmanager
+def _copied(target: Path, argv: list[str], keep: list[str], git: bool = True) -> Iterator[tuple[_mutation_workspace.Workspace, list[str], dict[str, str], dict[str, Any]]]:
+    """A copy of the project, the test command and its variables as they are there, and what to tell about them."""
+    with (tempfile.TemporaryDirectory(prefix=f"{_policy.PRODUCT}-gaps-", ignore_cleanup_errors=True) as temporary,
+          _mutation_workspace.cleared(Path(temporary).resolve()) as folder):
+        copy = folder / "target"
+        notes = _mutation._copy(target, None, copy) if git else _mutation_workspace.copy_folder(target, copy)
+        _mutation_workspace.link_packages(target, copy)
+        env, dropped, _ = _mutation._environment(copy, keep, target)
+        yield (_mutation_workspace.Workspace(copy, target), _mutation._command(argv, copy, target), env,
+               {**({"copy_notes": notes[:10]} if notes else {}), **({"dropped_env": dropped} if dropped else {})})
+
+
 class _Tests:
     """The test command in the copy, for as long as there is time."""
 
@@ -180,6 +195,23 @@ class _Tests:
         self.longest = self.usual = result["seconds"]
         return result
 
+    def begin(self, budget: float, about: dict[str, Any], limits: str) -> None:
+        """The first run, which has to pass, in time, having run a test."""
+        first = self.first()
+        if first["timed_out"]:
+            raise _sealed.SealError("tests-too-slow", f"One run of the tests took more than the {budget:g} seconds there were. Name the tests that "
+                                    "belong to this code instead of all of them, or give more time with --budget.", **about, **_ended(first))
+        if not _mutation._passed(first):
+            raise _sealed.SealError("tests-fail-already", f"The tests fail in the copy before anything is changed. {limits}", **about, **_ended(first))
+        about["tests"] = _run_counts.read(first["stdout"], first["stderr"], root=self.place.copy)
+        if nothing := _run_counts.problem(about["tests"]):
+            raise _sealed.SealError("no-tests-ran", f"It passed, but {nothing}. Name a command that runs the tests.", **about, **_ended(first))
+
+    def settle(self, name: str, source: Source, about: dict[str, Any]) -> None:
+        """Before the first mistake: learn how long a run takes, where a compiler has kept its work."""
+        if self.place.restore() and self.rehearse(name, source.encoded(source.text + "\n")) is False and self.passes() is False:
+            raise self.unstable(about)
+
     def rehearse(self, name: str, data: bytes) -> bool | None:
         """Learn from a change that changes nothing how long a run takes when a compiler has kept its work. The first run had to build everything."""
         self.usual = 0.0
@@ -198,7 +230,7 @@ class _Tests:
         allowed = min(self.limit, self.left() - after)
         if allowed <= 0:
             return None
-        self.last = result = _mutation._run(self.command, self.place.copy, self.env, allowed)
+        self.last = result = _child_process.execute(self.command, self.place.copy, timeout=allowed, env=self.env, inherit_env=False, output_limit=TAIL)
         if result["timed_out"] and allowed < self.limit:
             return None
         if passed := _mutation._passed(result):
@@ -265,36 +297,17 @@ def _judge(tests: _Tests, rows: list[Row], sources: dict[str, Source]) -> _Found
 
 def find(target: Path, argv: list[str], changed: dict[str, set[int]], *, budget: float, keep: list[str], git: bool = True) -> dict[str, Any]:
     started = time.monotonic()
-    with (tempfile.TemporaryDirectory(prefix=f"{_policy.PRODUCT}-gaps-", ignore_cleanup_errors=True) as temporary,
-          _mutation_workspace.cleared(Path(temporary).resolve()) as folder):
-        copy = folder / "target"
-        notes = _mutation._copy(target, None, copy) if git else _mutation_workspace.copy_folder(target, copy)
-        _mutation_workspace.link_packages(target, copy)
-        env, dropped, _ = _mutation._environment(copy, keep, target)
-        command = _mutation._command(argv, copy, target)
-        place = _mutation_workspace.Workspace(copy, target)
+    with _copied(target, argv, keep, git) as (place, command, env, about):
         took = time.monotonic() - started  # Clearing the copy away takes no longer.
         rows, sources, why, late = _mistakes(place, changed, (time.monotonic() + started + budget) / 2)
-        about: dict[str, Any] = {**({"copy_notes": notes[:10]} if notes else {}), **({"dropped_env": dropped} if dropped else {})}
         found = _Found(Counter(), Counter(), [], {}, deque())
         if rows or late:
             tests = _Tests(place, command, env, started + budget, took + SPARE)
             if not rows or tests.left() <= 0:
                 raise _sealed.SealError("copy-too-slow", f"Copying the project and reading the change took {time.monotonic() - started:.0f} of the {budget:g} seconds "
                                         "there were, which leaves too few for the tests. Give more time with --budget.", **about)
-            first = tests.first()
-            if first["timed_out"]:
-                raise _sealed.SealError("tests-too-slow", f"One run of the tests took more than the {budget:g} seconds there were. Name the tests that "
-                                        "belong to this code instead of all of them, or give more time with --budget.", **about, **_ended(first))
-            if not _mutation._passed(first):
-                raise _sealed.SealError("tests-fail-already", "The tests fail in the copy before anything is changed. "
-                                        f"{_mutation.COPY_LIMITS if git else _mutation_workspace.LIMITS}", **about, **_ended(first))
-            about["tests"] = _run_counts.read(first["stdout"], first["stderr"], root=copy)
-            if nothing := _run_counts.problem(about["tests"]):
-                raise _sealed.SealError("no-tests-ran", f"It passed, but {nothing}. Name a command that runs the tests.", **about, **_ended(first))
-            name = rows[0][0]
-            if place.restore() and tests.rehearse(name, sources[name].encoded(sources[name].text + "\n")) is False and tests.passes() is False:
-                raise tests.unstable(about)
+            tests.begin(budget, about, _mutation.COPY_LIMITS if git else _mutation_workspace.LIMITS)
+            tests.settle(rows[0][0], sources[rows[0][0]], about)
             found = _judge(tests, rows, sources)
             last = tests.passes() if found.tried else True
             if last is None:

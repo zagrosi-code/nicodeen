@@ -137,7 +137,7 @@ SKILLS = {"entry": "nicodeen", "project": "project", "plan": "plan", "implement"
           "cleanup": "cleanup", "usertest": "user-testing", "debug": "debug", "help": "help", "review": "review",
           "design": "design", "undo": "undo", "guardrails": "guardrails",
           "pull_request": "pull-request", "explain": "explain-code", "agents_md": "agents-md", "security": "security-check",
-          "tests": "write-tests"}
+          "tests": "write-tests", "adopt": "adopt"}
 
 
 def skill_ref(role: str) -> str:
@@ -150,6 +150,10 @@ SKILL_REFS = tuple(skill_ref(role) for role in SKILLS)
 
 # A split's next command may name the plan skill the way earlier releases did.
 PLAN_INVOCATIONS = (skill_ref("plan"), "zagrosi-plan")
+
+
+# The next command of an area that is taken over as it is, where a unit to build has the plan skill's.
+ADOPT_INVOCATIONS = (skill_ref("adopt"),)
 
 
 REVIEW_BOARD_PASSES = [
@@ -536,6 +540,11 @@ COMMAND_CATALOG = [
         "name": "security-scan", "phase": "utility",
         "summary": "List ways into an app",
         "aliases": [], "examples": ["security-scan --target-dir . --pretty"],
+    },
+    {
+        "name": "adopt", "phase": "project",
+        "summary": "Take over a codebase",
+        "aliases": [], "examples": ["adopt survey --target-dir . --pretty", "adopt check --target-dir . --pretty"],
     },
     {
         "name": "leftovers", "phase": "utility",

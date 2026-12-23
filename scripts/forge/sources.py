@@ -18,6 +18,7 @@ from . import storage as _storage
 
 # BEGIN TEST MANIFEST
 TEST_MANIFEST = {
+    "adopt_support.py": "89b75d39d145cea5d14b53190b1c4fc1562dd2e57bb877a32341ec33cb8f8e25",
     "attestation_support.py": "c5074c563f06e2dddf9ed5e1d35d8feec642497660ea0defc43000231cae2b0c",
     "conftest.py": "d1299a2c4d781ffd8aa1547c9d384e43eb7d24295539b2c23ee7a49a3740b710",
     "design_support.py": "1d2cdd289383fc89f07887d1bb8b2c4ba474c828d4786f0dac22811ed621dfcd",
@@ -29,6 +30,9 @@ TEST_MANIFEST = {
     "test_activation_order.py": "c085635775089cca3fb006a6b1b4cb637bb5af76245108c133d4bbfe651345fb",
     "test_adapter_loading.py": "de795495d68b2303b6d91639163aae56ce5e689d7edcd3c28157151c4852d8dc",
     "test_additional_hosts.py": "61fec93432dab4f89b3019aaffc5953468e179735ce1ca006ea4754fa6f92851",
+    "test_adopt_proof.py": "57706eeefbf70cfac5be17110b22f38c79cf9fd58f86a995b960b5b59b98f6ff",
+    "test_adopt_records.py": "15b2f287a70ef6282d8d311221585981495c35a2f4c2aad1bc942e9f20d8c8cd",
+    "test_adopt_survey.py": "86200c380540953db6dbc4a796cc0ff3ac60063c31afe0a656ab24b49d40aeee",
     "test_antigravity_host.py": "f65f1d5e0d195e4a08dfc5d5d8cdc1a5261730bd692bb0c4b543cbff19f2d1c5",
     "test_antigravity_reviewer.py": "b8f838a80ff5673decdf47da605a74d51d376fdab6b3c3162bc70771dd0bc9a9",
     "test_architecture_rules.py": "a51b63e21511d8934377285e7c679d794adddcb397e641a77bf558d6ce0734d1",
@@ -45,6 +49,7 @@ TEST_MANIFEST = {
     "test_ci_coverage.py": "f20289fe82a20d519670e3a5256261e2842e96ca5b127ab7b1db818db26dda46",
     "test_claude_plugin.py": "95a90ff0c362bd8b1d908e63e95088ff57475b594c1dd0e60b2f89eaabe62d23",
     "test_cli_helper_timeouts.py": "410b8559e77456c2c296cadd7074b905792199c3f5547c58dab7ce90520d2153",
+    "test_code_places.py": "f79d1e1a456e0aa37c014d5038f627c438188df2a7ad1a917b4dbc31da1c5617",
     "test_coding_trials.py": "6ba047af034e41a89c1a7d0440fc5246457b68d0897d7e1fa5b5b2c2f467f96a",
     "test_compact_evaluations.py": "0b6c8c448711a03e7a6586fece8c99f18fd4ff902c6399af6977511f7346f9d1",
     "test_compact_helpers.py": "cd01296d153b48d035cc31b4a95b9ca5536f963abe8e9e8cdbdd5438e214d1a8",
@@ -203,7 +208,7 @@ TEST_MANIFEST = {
     "test_sealed_tests.py": "60a9a9710122e2717771898ad1429b17d76e189716af1b748eec17e003485a21",
     "test_section_contracts.py": "de911d33ee7d8e71ba372fe540e476aac41663cce4cfc7c3a9ec100b3943ca6d",
     "test_section_groups.py": "34aba6347b79ed330b92247415ca3c2922d8a6f0c109fafd429888a98003774b",
-    "test_security_scan.py": "5e7f6702cb46b48c7ae84d0a24edb69172f0c0ae9f978f8f24aec096dc8fc645",
+    "test_security_scan.py": "9de948855beaf0357898bdc33c96a6c324ff754209009ef53fe11b33de86a828",
     "test_session_break_trials.py": "8830e36d03c479fbf5a41bde6b1727c63d43a8882d696ca79299e45944f03e00",
     "test_stable_update.py": "f7fcfdfb1fdf5c97e89fce3726a51374ecfb12b238ae5ab58d2e9922bd234903",
     "test_state_first.py": "d9db1cea313282392d255cfe62706f0cb4108c168147513aadddeb92fc9f3b9b",

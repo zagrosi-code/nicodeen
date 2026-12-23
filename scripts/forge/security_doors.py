@@ -161,13 +161,13 @@ HANDLER_NAME = re.compile(r"^\s*(?:endpoint|name|methods?|response_model|strict_
 CLASS_VERB = re.compile(r"^[ \t]+(?:async\s+)?def\s+(get|post|put|patch|delete)\b", re.MULTILINE)
 PYTHON_ROUTERS = re.compile(r"^[ \t]*(?P<name>\w+)\s*(?::[^=\n]+)?=\s*(?:\w+\.)*(?:APIRouter|FastAPI|Flask|Quart|Sanic|Blueprint|APIBlueprint|NinjaAPI|Router|Namespace|namespace|RouteTableDef)(?P<open>\()", re.MULTILINE)
 DJANGO = re.compile(r"\b(?:(?:re_)?path|url|(?P<set>\w*[rR]outer\.register))(?P<open>\()")
-DJANGO_FILE = re.compile(r"\burlpatterns\b|\brouter\.register\(")
+DJANGO_FILE = re.compile(r"\burlpatterns\b|\brouter\.register\(|\bdef get_urls\(")
 PLAIN_VIEW = re.compile(r"^(?:include|admin|RedirectView|TemplateView|static|serve)$")
 
 # Go: a method or `Handle` on a router, or on a group of one.
 _GO_VERBS = {**{form(verb): verb for verb in _VERBS for form in (str, str.title)}, "Any": "ALL", "All": "ALL"}
 GO_DOORS = {**_GO_VERBS, **dict.fromkeys(("HandleFunc", "Handle", "HandlerFunc", "Handler", "Method", "MethodFunc", "Add", "Match"), "ALL")}
-GO_ON = re.compile(rf"(?<![\w.)\]])(?P<on>[A-Za-z_]\w*(?:\.\w+)*?)(?=\s*\.\s*(?:{'|'.join(GO_DOORS)}|With|Path|PathPrefix|Methods)\s*\()")
+GO_ON = re.compile(rf"(?<![\w.)\]])(?P<on>[A-Za-z_]\w*(?:\.\w+)*?)(?=\s*\.\s*(?:{'|'.join(GO_DOORS)}|With|Group|Path|PathPrefix|Methods)\s*\()")
 GO_ROUTERS = re.compile(r"^(?:r|e|g|api|v\d|app|mux|http|router|\w*(?:[rR]outer|[gG]roup|[mM]ux))$")
 GO_MADE = re.compile(r"\b(?P<name>\w+)\s*:?=\s*(?P<on>[\w.]+)\.(?:(?P<group>Group|Party|PathPrefix)|NewRouter|NewServeMux|NewMux|Default|New)(?P<open>\()"
                      r"|\b(?P<typed>\w+)\s+\*?(?:chi\.(?:Router|Mux)|gin\.\w*(?:Engine|Group|Router|Routes)|echo\.(?:Echo|Group)|http\.ServeMux|mux\.Router|fiber\.(?:App|Router)|httprouter\.Router)\b"
@@ -265,6 +265,10 @@ class Code:
 
     def line(self, at: int) -> int:
         return bisect_right(self._starts, at)
+
+    def start(self, line: int) -> int:
+        """Where a line, counted from 1, begins."""
+        return self._starts[line - 1]
 
     def end(self, opening: int) -> int:
         return self.closing.get(opening, min(len(self.bare), opening + UNCLOSED_CHARS))
@@ -428,6 +432,18 @@ class Door:
                 **({"not_found": self.missing} if self.missing else {})}
 
 
+def written(path: Path) -> str:
+    """The text of a file, "" when it is larger than 1 MiB or no text."""
+    if text := _evidence.optional_text(path):
+        return text.removeprefix("\ufeff") if "\0" not in text[:8000] else ""
+    try:
+        raw = path.read_bytes() if path.stat().st_size <= 1024 * 1024 else b""
+    except OSError:
+        return ""
+    wide = raw.startswith((b"\xff\xfe", b"\xfe\xff"))  # What PowerShell writes.
+    return raw.decode("utf-16" if wide else "latin-1", "replace") if wide or b"\0" not in raw[:8000] else ""
+
+
 class Sources:
     """The project's own code, apart from its tests and what tools generate."""
 
@@ -458,16 +474,7 @@ class Sources:
         self._imports: dict[str, dict[str, tuple[str, str]]] = {}
 
     def text(self, name: str) -> str:
-        """The text of a file, "" when it is larger than 1 MiB or no text."""
-        path = self.root / name
-        if text := _evidence.optional_text(path):
-            return text.removeprefix("\ufeff") if "\0" not in text[:8000] else ""
-        try:
-            raw = path.read_bytes() if path.stat().st_size <= 1024 * 1024 else b""
-        except OSError:
-            return ""
-        wide = raw.startswith((b"\xff\xfe", b"\xfe\xff"))  # What PowerShell writes.
-        return raw.decode("utf-16" if wide else "latin-1", "replace") if wide or b"\0" not in raw[:8000] else ""
+        return written(self.root / name)
 
     def read(self, name: str) -> Code:
         if name not in self._read:
@@ -507,7 +514,10 @@ class Sources:
         ends = (f"/{module.lstrip('/')}", *([posixpath.normpath(f"/{module}/{own}")] if part else []))
         there = [[place for place in self._defined.get(name, []) if f"/{MODULE.sub('', place[0])}".endswith(ends)] for name in (words[-1:] if part else [own, "default"])] if module else []
         named = [place for place in places if part and words[-2] in (PurePosixPath(place[0]).stem, PurePosixPath(place[0]).parent.name)]
-        for some in (*there, [place for place in places if place[0] == near], [place for place in places if PurePosixPath(place[0]).parent == folder], named, places):
+        # `orders := api.OrderAPI{DB: db}` says in which package the methods of `orders` stand.
+        made = re.search(rf"\b{re.escape(words[0])}\s*:?=\s*&?(\w+)\.\w+\s*[{{(]", self.code[near]) if part and near.endswith(".go") else None
+        packed = [place for place in places if made and PurePosixPath(place[0]).parent.name == made[1]]
+        for some in (*there, packed, [place for place in places if place[0] == near], [place for place in places if PurePosixPath(place[0]).parent == folder], named, places):
             if some:
                 return some[0] if len(some) == 1 else None
         return None
@@ -895,13 +905,14 @@ def _go(sources: Sources, name: str, code: Code) -> Iterator[Door]:
         links = [(link, at, opening, code.parts(opening)) for link, at, opening in code.links(match.end())]
         named = [verb for link, _, opening, _ in links if link == "Methods" for verb in re.findall(r"\b(?:Method)?([A-Z][A-Za-z]{2,5})\b", text[opening:code.end(opening)].replace("http.", ""))]
         path = next((one for link, _, _, spans in links if link in ("Path", "PathPrefix") and spans for one in _paths(code, *spans[0], True)), None)
-        asks = scope.asks
+        asks, under = scope.asks, scope.prefix
         for link, at, opening, spans in links:
-            if link not in GO_DOORS or not spans:
-                asks += text[at:code.end(opening) + 1] if link == "With" else ""
+            if link not in GO_DOORS or not spans:  # `g.Group("/user").Use(requireAdmin).POST("", create)` makes its group on the way.
+                under = _joined(under, "".join(_paths(code, *spans[0], True)[:1])) if link == "Group" and spans else under
+                asks += text[at:code.end(opening) + 1] if link in ("With", "Group", "Use") else ""
                 continue
             verbs = [(found[1] or found[2]).upper() for start, end in spans[:1] if (found := GO_METHOD.match(text[start:end]))] or (
-                re.findall(r"\"([A-Z]+)\"", text[slice(*spans[0])]) if link == "Match" else [])
+                [(word or name).upper() for word, name in re.findall(r"\"([A-Z]+)\"|\bMethod([A-Z][a-z]+)\b", text[slice(*spans[0])])] if link == "Match" else [])
             rest = spans[1:] if verbs else spans
             found = [path] if path is not None else _paths(code, *rest[0], bool(scope.end)) if len(rest) > 1 else []
             behind = sources.follow(name, code, (rest[2:] + rest[1:2] if "labstack/echo" in text else rest[1:]) or rest)  # Echo names what comes first last.
@@ -909,7 +920,7 @@ def _go(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 written, _, address = one.rpartition(" ")  # Go's own server: "DELETE /orders/{id}".
                 call = "\n".join(filter(None, (asks, text[at:code.end(opening) + 1], behind.text)))
                 for verb in [written] if written in _VERBS else verbs or [verb.upper() for verb in named] or [GO_DOORS[link]]:
-                    yield Door(verb, _joined(scope.prefix, address), name, sources.line(name, rest[0][0]), call, behind.front, behind.missing)
+                    yield Door(verb, _joined(under, address), name, sources.line(name, rest[0][0]), call, behind.front, behind.missing)
 
 
 def _rust(sources: Sources, name: str, code: Code) -> Iterator[Door]:
@@ -950,7 +961,7 @@ def _rust(sources: Sources, name: str, code: Code) -> Iterator[Door]:
 
 
 READERS = {".py": _python, ".go": _go, ".rs": _rust, **dict.fromkeys(JS, _scripts)}
-HINTS = {".py": re.compile(r"@[\w.]*(?:route|get|post|put|patch|delete|websocket|on_request|on_call)\s*\(|\badd_\w+\(|\bRoute\(|\bweb\.|urlpatterns|\.register\("), ".go": re.compile(r"\.\s*(?:GET|POST|PUT|PATCH|DELETE|Any|Get|Post|Put|Patch|Delete|Handle\w*|Method\w*)\("),
+HINTS = {".py": re.compile(r"@[\w.]*(?:route|get|post|put|patch|delete|websocket|on_request|on_call)\s*\(|\badd_\w+\(|\bRoute\(|\bweb\.|urlpatterns|\bget_urls\(|\.register\("), ".go": re.compile(r"\.\s*(?:GET|POST|PUT|PATCH|DELETE|Any|Get|Post|Put|Patch|Delete|Handle\w*|Method\w*)\("),
          ".rs": re.compile(r"\broute\b|\bresource\(|#\[(?:\w+::)?(?:get|post|put|patch|delete)\("),
          **dict.fromkeys(JS, re.compile(rf"\.\s*(?:{'|'.join(METHODS)}|route|on|openapi|use)\s*[(<]|use server|rocedure\b|\bon(?:Request|Call)\b|\bdefineAction\b|\bcreateServerFn\b|@(?:\w*Controller|Route|Resolver|WebSocketGateway)\b"))}
 

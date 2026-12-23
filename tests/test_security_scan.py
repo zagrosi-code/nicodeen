@@ -135,6 +135,9 @@ def listed(report):
     ({"src/main.rs": 'fn app() -> Router {\n    let orders = Router::new().route("/", get(list).post(orders::add));\n    Router::new().nest("/orders", orders).route("/x/{id}", axum::routing::delete(drop))\n}\nasync fn drop(user: Claims) {}\n',
       "src/web.rs": 'fn app() {\n    App::new().service(web::scope("/api").service(web::resource("/pay").route(web::post().to(pay)))).route("/me", web::get().to(me));\n}\n\n#[route("/multi", method = "GET", method = "POST")]\nasync fn multi() {}\n'},
      "DELETE /x/{id} asks, GET /me, GET /orders, GET|POST /multi, POST /api/pay, POST /orders"),
+    ({"shop/apps.py": 'class Shop(AppConfig):\n    def get_urls(self):\n        return [\n            path("cart/", self.cart_view.as_view()),\n            path("mine/", login_required(self.mine_view.as_view())),\n        ]\n'}, "ALL /cart/, ALL /mine/ asks"),
+    ({"router.go": 'func Create() {\n\tg := gin.New()\n\tg.Group("/user").Use(RequireAdmin).POST("", add)\n\tg.Group("/open").GET("/a", list)\n\tg.Match([]string{http.MethodGet, "HEAD"}, "/health", health)\n}\n'},
+     "GET /health, GET /open/a, HEAD /health, POST /user asks"),
 ], ids=lambda value: next(iter(value)) if isinstance(value, dict) else "")
 def test_the_usual_ways_to_declare_a_route_are_read(scan, files, found):
     assert listed(scan(files)) == found
@@ -190,6 +193,8 @@ def test_a_function_from_another_file_is_read(scan, imported, file, text):
       "views.py": ("@login_required\n" if app == "shop" else "") + "def all(request):\n    pass\n"}.items()}, "ALL /blog/, ALL /shop/ asks"),
     ({"main.go": 'func main() {\n\tr := gin.Default()\n\tr.GET("/a", users.List)\n\tr.GET("/b", orders.List)\n}\n', "users/list.go": "package users\nfunc List(c *gin.Context) {\n\trequireUser(c)\n}\n",
       "orders/list.go": "package orders\nfunc List(c *gin.Context) {\n}\n"}, "GET /a asks, GET /b"),
+    ({"main.go": 'func List() {\n\tr := gin.Default()\n\tpeople := users.Handler{DB: db}\n\tr.GET("/a", people.List)\n}\n', "users/list.go": "package users\nfunc (h *Handler) List(c *gin.Context) {\n\trequireUser(c)\n}\n",
+      "database/list.go": "package database\nfunc (d *DB) List() {\n}\n"}, "GET /a asks"),
     ({"api/main.py": 'from core.auth import gate as asks\nfrom core import deps\n\n\n@app.get("/a")\ndef a(user=Depends(asks)):\n    pass\n', "core/auth.py": "def gate(request):\n    return request.user\n", "core/deps.py": "def gate():\n    pass\n"}, "GET /a asks"),
     ({"app.py": '@app.route("/a")\n@gate\ndef a():\n    pass\n\n\n@app.route("/b")\n@timed\ndef b():\n    pass\n', "lib/marks.py": "def gate(view):\n    @wraps(view)\n    def inner(**named):\n        if g.user is None:\n            abort(401)\n        return view(**named)\n    return inner\n\n\n"
       "def timed(view):\n    return view\n"}, "GET /a asks, GET /b")])
