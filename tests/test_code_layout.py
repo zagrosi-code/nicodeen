@@ -3,7 +3,7 @@ import ast
 from functools import cache
 import re
 
-from forge_test_helpers import ROOT, ceilings_on_main
+from forge_test_helpers import ROOT, limits_on_main
 
 FORGE = ROOT / "scripts/forge"
 # Lines a module may have.
@@ -68,11 +68,11 @@ CEILINGS = {
 CYCLES = [
     "lost_files undo",
     "session storage",
-    "hooks rule_briefs",
     "lessons rule_sources",
     "event_intake outcomes",
     "team_inbox team_state",
     "pr_split pull_requests",
+    "guardrails hooks rule_briefs",
     "actions architecture artifacts attestation attestation_records before_runs brief build_measurements carried "
     "change_snapshot compatibility context context_links debugging differential direct example_rounds features "
     "flights gates group_evidence integrity journeys ledger mutable_inputs mutation mutation_plan mutation_stryker "
@@ -104,7 +104,10 @@ def folders():
 def imports(path):
     """The line and the module of each relative import, also inside a function; None where it names no module."""
     for node in ast.walk(trees()[path]):
-        if isinstance(node, ast.ImportFrom) and node.level:
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "_runtime":  # The guard's own way to import.
+            found = tuple(node.args[0].value.split("."))
+            yield node.lineno, found if found in modules() else None
+        elif isinstance(node, ast.ImportFrom) and node.level:
             package = path[:len(path) - node.level]
             source = package + tuple(node.module.split(".") if node.module else ())
             for alias in node.names:
@@ -143,8 +146,12 @@ def test_every_module_says_what_it_is_for():
     assert problems == []
 
 
+def test_only_the_command_line_stands_outside_a_folder():
+    assert [path[0] for path in modules() if len(path) == 1] == ["cli"]
+
+
 def test_every_folder_says_which_module_to_open_first():
-    guide = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    guide = (ROOT / "AGENTS.md").read_text(encoding="utf-8").partition("### Modules\n")[2].partition("\n## ")[0]
     for folder, tree in folders().items():
         assert len(tree.body) == 1, f"{'/'.join(folder)}/__init__.py holds only its docstring: import from the module itself"
         assert f"`{folder[-1]}`" in guide, f"AGENTS.md says what {folder[-1]} is for"
@@ -194,9 +201,12 @@ def test_every_module_keeps_to_its_size():
     assert not problems, "\n".join(problems)
 
 
-def test_ceilings_only_go_down():
-    """Compared with the commit this branch left main at, no ceiling rises and no module gains one."""
-    before = ceilings_on_main("tests/test_code_layout.py")
-    raised = [f"{name}: {before.get(name, LIMIT):,} to {lines:,} lines" for name, lines in CEILINGS.items()
-              if lines > before.get(name, LIMIT)]
-    assert not raised, "A ceiling may only go down:\n" + "\n".join(raised)
+def test_limits_only_go_down():
+    """Compared with the commit this branch left main at, no ceiling rises, no module gains one and none joins a cycle."""
+    before = limits_on_main("tests/test_code_layout.py")
+    ceilings, limit = before["CEILINGS"], before["LIMIT"]
+    raised = [f"{name}: {ceilings.get(name, limit):,} to {lines:,} lines" for name, lines in CEILINGS.items()
+              if lines > ceilings.get(name, limit)]
+    assert LIMIT <= limit and not raised, "A limit may only go down:\n" + "\n".join(raised)
+    known = [set(names.split()) for names in before["CYCLES"]]
+    assert [names for names in CYCLES if not any(set(names.split()) <= cycle for cycle in known)] == []

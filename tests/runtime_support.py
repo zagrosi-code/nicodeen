@@ -58,10 +58,10 @@ def module_file(name: str, forge: Path = FORGE) -> Path:
 
 def module_name(package: ModuleType, name: str) -> str:
     """The import name of the runtime module called `name`, whichever folder holds it."""
-    for path, full in package.MODULE_NAMES.items():
-        if path.rpartition("/")[2] == f"{name}.py":
-            return full
-    raise AttributeError(f"No runtime module is called {name}")
+    found = [full for path, full in package.MODULE_NAMES.items() if path.rpartition("/")[2] == f"{name}.py"]
+    if len(found) != 1:
+        raise AttributeError(f"{len(found)} runtime modules are called {name}")
+    return found[0]
 
 
 def loaded_modules(package: ModuleType) -> set[str]:
