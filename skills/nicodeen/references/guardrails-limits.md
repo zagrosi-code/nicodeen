@@ -17,13 +17,14 @@ The guard is best effort. It never gives full protection:
   unread programs carry them on. A recursive read, such as `grep -r key .`, passes unless the folder is itself
   secret, such as `~/.ssh`. Of programs that send files, it reads only curl, wget, the web cmdlets, `scp` and `rsync`, so
   `gh gist create .env` passes.
-- **Databases behind another name.** `wipe-data` goes by the host in the command, then by `DATABASE_URL`, `DB_URL`, a host
-  variable or MySQL's option files, then by any other address in the command, the environment or a `.env` file. Prisma, artisan
-  and `manage.py` never read `.env.local`. It reads neither SQL files, scripts, `database.yml`, ClickHouse's config file, secrets managers, requests to a
-  cloud API nor a server that SQL switches to, as psql's `\connect` does. It knows the common database clients and the
-  usual migration and cloud tools, not every one. An address on this computer counts as local even when a tunnel leads
-  elsewhere, a host of one word such as `db` as a container here unless its name says `prod`, `staging` or `live`, and a
-  cluster by its context's name.
+- **Databases behind another name.** `wipe-data` goes by the host in the command, then by `DATABASE_URL`, `DB_URL`, a
+  host variable or MySQL's option files, then by any other address in the command, the environment or a `.env` file.
+  Where several may win, one elsewhere counts. Prisma, artisan and `manage.py` never read `.env.local`. It reads
+  neither SQL files, scripts, a tool's own config such as `database.yml`, secrets managers, requests to a cloud API nor
+  a server that SQL switches to, as psql's `\connect` does. It knows the common database clients and the usual
+  migration and cloud tools, not every one. An address on this computer counts as local even when a tunnel leads
+  elsewhere, a host of one word such as `db` as a container here unless its name says `prod`, `staging` or `live`, and
+  a cluster by its context's name.
 - **Values only the shell knows.** A path built as the command runs is unknown, and so is a folder after a
   skipped branch, a failed `cd`, a `..` past a link or a `source`d file. Deletes, commits and reads of a relative
   path that may hold secrets, such as `config.json`, are denied when they depend on one, and so is Git that commits,

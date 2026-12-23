@@ -3981,6 +3981,9 @@ REMOTE = "postgres://app:pw@db.shop.io:5432/main"
     ("psql 'host=localhost hostaddr=10.20.30.40' -c 'drop table users'", "10.20.30.40"), ("PGHOSTADDR=10.20.30.40 psql -h localhost -c 'drop table users'", "10.20.30.40"),
     ("DATABASE_URL='postgresql://localhost/main?hostaddr=10.20.30.40' npx prisma migrate reset", "10.20.30.40"), ("psql 'postgresql://db.shop.io/main?hostaddr=127.0.0.1' -c 'drop table users'", "db.shop.io"),
     ("PGHOSTADDR=127.0.0.1 dropdb -h db.shop.io main", "db.shop.io"), ("psql 'postgresql:///main?service=shop' -c 'drop table users'", "psql"), ("PGHOST=localhost PGSERVICE=shop psql -c 'drop table users'", "psql"),
+    ("PGHOSTADDR=127.0.0.1 PGHOST=db.shop.io dropdb main", "db.shop.io"), ("redis-cli -a pw --cluster call cache.shop.io:6379 flushall", "cache.shop.io"), ("mariadb-admin -h db.shop.io drop shop", "db.shop.io"),
+    ("PGHOST=db.shop.io psql postgres:///main -c 'drop table users'", "db.shop.io"), ("PGSERVICE=shop psql -d postgresql:///main -c 'drop table users'", "psql"),
+    ("sqlcmd -S 'np:\\\\db.shop.io\\pipe\\sql\\query' -Q 'DROP DATABASE shop'", "db.shop.io"),
     ("clickhouse-client clickhouse://app@db.shop.io/main -q 'drop table users'", "db.shop.io"), ("mysql --login-path=shop -e 'drop table users'", "mysql"),
     ("CLICKHOUSE_HOST=db.shop.io clickhouse-client -q 'drop table users'", "db.shop.io"), ("clickhouse-client --connection shop -q 'drop table users'", "clickhouse-client"),
     ("flyway -url='jdbc:sqlserver://;serverName=db.shop.io;databaseName=main' clean", "db.shop.io"),
@@ -4017,6 +4020,8 @@ def test_wipe_data_denies_wiping_a_database_elsewhere(guard, root, command, host
     "DATABASE_URL=mongodb://mongo1:27017,mongo2:27017/x npx prisma migrate reset", "DATABASE_URL=file:./dev.db npx prisma migrate reset", "psql -lqt | cut -d'|' -f1 | xargs -n1 dropdb",
     "npx prisma db execute --stdin <<< 'drop table users'",
     "psql 'postgresql:///main?hostaddr=127.0.0.1' -c 'drop table users'", "PGHOSTADDR=::1 psql -h localhost -c 'drop table users'", "PGSERVICE=shop psql -h localhost -c 'drop table users'",
+    "redis-cli --cluster call 127.0.0.1:7000 flushall", "redis-cli --cluster call cache.shop.io:6379 get flushall",
+    "PGHOST=db.shop.io psql 'postgres:///main?host=/tmp' -c 'drop table users'", "SQLCMDSERVER=db.shop.io sqlcmd -S . -Q 'DROP DATABASE shop'", "sqlcmd -S 'np:\\\\.\\pipe\\sql\\query' -Q 'DROP DATABASE shop'",
     "psql 'postgresql://%2Fvar%2Frun%2Fpostgresql/main' -c 'drop table users'", "clickhouse-client -q 'drop table users'", "flyway -url='jdbc:sqlserver://;serverName=localhost;databaseName=main' clean",
     # Words that speak of it, and commands that only show what they would do.
     f"DATABASE_URL={REMOTE} npx prisma db execute --stdin <<< 'select 1'", f"DATABASE_URL={REMOTE} bin/rails generate migration 'drop table users'",
@@ -4079,6 +4084,7 @@ def test_wipe_data_never_waits_for_a_pipe(guard, root):
 @pytest.mark.parametrize("command, entry", [
     ("ssh prod 'dropdb main'", "ssh"), ("ssh -p 22 app@shop.io 'cd app && php artisan migrate:fresh --force'", "ssh"), ("ssh prod <<'EOF'\ndropdb main\nEOF", "ssh"), ("ssh prod redis-cli flushall", "ssh"),
     ("echo 'dropdb main' | ssh prod 'cd app && bash -s'", "ssh"), ("ssh $OPTS prod <<'EOF'\ndropdb main\nEOF", "ssh"), ("ssh prod sudo -i <<'EOF'\ndropdb main\nEOF", "ssh"),
+    ("ssh -J app@shop.io localhost 'dropdb main'", "ssh"), ("ssh -o ProxyJump=shop.io localhost dropdb main", "ssh"), ("ssh -oHostName=shop.io localhost dropdb main", "ssh"),
     ("ssh prod \"$CMD\" <<< 'dropdb main'", "ssh"), ("ssh prod psql <<< 'drop table users'", "ssh"),
     ('ssh prod "mysql -uroot -p$PW -e \'drop database shop\'"', "ssh"), ("ssh prod \"su postgres -c 'dropdb main'\"", "ssh"), ("ssh prod \"sqlite3 app.db 'drop table users'\"", "ssh"),
     ("ssh prod 'docker compose down -v'", "docker compose down"), ("heroku run rails db:drop --app shop", "heroku"), ("heroku run 'rails db:drop' --app shop", "heroku"),
@@ -4097,7 +4103,7 @@ def test_wipe_data_denies_what_runs_on_another_computer(guard, root, command, en
 
 
 @pytest.mark.parametrize("command", [
-    "ssh localhost 'dropdb main'", "ssh prod 'docker compose up -d'", "heroku run rails db:migrate", "docker compose exec db sh -c 'dropdb -U $POSTGRES_USER $POSTGRES_DB'", "docker compose exec web bin/rails db:reset",
+    "ssh localhost 'dropdb main'", "ssh -p 2222 -i ~/.ssh/proxy_key app@localhost dropdb main", "ssh prod 'docker compose up -d'", "heroku run rails db:migrate", "docker compose exec db sh -c 'dropdb -U $POSTGRES_USER $POSTGRES_DB'", "docker compose exec web bin/rails db:reset",
     "docker compose exec web sh -c 'f() echo hi; f'", "kubectl --server https://127.0.0.1:6443 delete ns demo", "kubectl --context kind-dev exec db-0 -- dropdb main", "kubectl --context minikube delete ns demo", "kubectl config use-context k3d-dev && kubectl delete ns demo", "docker volume rm data",
     "docker -H tcp://127.0.0.1:2375 volume rm data", "kubectl --context colima-dev delete ns demo", "kubectl --context kind-dev -nshops delete pvc data", "kubectl --context kind-dev --cluster kind-dev -ojson delete ns demo",
     "podman volume rm data", "podman --url ssh://core@127.0.0.1:53685/run/user/501/podman/podman.sock volume rm data",
@@ -4168,6 +4174,54 @@ def test_wipe_data_reads_a_settings_file_the_command_names(guard, root):
     (root / ".env.production").write_text("DB_HOST=db.shop.io\n", encoding="utf-8")
     assert guard.decide(bash("php artisan migrate:fresh", root), root) is None
     assert "DB_HOST in .env.production" in denied(guard, root, bash("dotenv -e .env.production -- php artisan migrate:fresh", root))
+
+
+RESET = "npx prisma migrate reset"
+HERE, AWAY = {"DATABASE_URL": LOCAL}, {"DATABASE_URL": REMOTE}
+REMOTE_HOSTS = {"PGHOST": "db.shop.io", "MYSQL_HOST": "db.shop.io", "DOCKER_HOST": "ssh://prod"}
+
+
+@pytest.mark.parametrize("env, files, command, elsewhere", [
+    # A host hides no address behind it, and an address on this computer hides one elsewhere only when it is sure to win.
+    ({"PGHOST": "localhost"}, {".env": AWAY}, RESET, True), ({}, {".env": AWAY}, f"DB_HOST=localhost {RESET}", True), (AWAY, {".env.example": HERE}, f"cp .env.example .env && {RESET}", True),
+    ({}, {".env.example": HERE, ".env": AWAY}, f"cp .env.example .env.local && {RESET}", True), ({}, {".env": AWAY}, f"echo DATABASE_URL={LOCAL} > .env.local; {RESET}", True),
+    (AWAY, {}, f"echo DATABASE_URL={LOCAL} > .env; {RESET}", True), (AWAY, {".env.test": HERE}, f"npx dotenv -e .env.test -- {RESET}", True), ({}, {".env": {"DATABASE_URL": "'host=db.shop.io dbname=main'"}}, RESET, True),
+    ({}, {".env": HERE, ".env.production": AWAY}, f"npx dotenv -c production -- {RESET}", True), (AWAY, {}, f"DATABASE_URL={LOCAL} true; {RESET}", True),
+    (HERE, {".env": AWAY}, RESET, False), ({}, {".env.example": HERE}, f"cp .env.example .env && {RESET}", False), (AWAY, {".env": {**AWAY, "DB_HOST": "db.shop.io"}}, f"DATABASE_URL={LOCAL} {RESET}", False),
+    ({}, {".env.test": HERE, ".env": {**AWAY, "DB_HOST": "db.shop.io"}}, f"npx dotenv -e .env.test -- {RESET}", False), ({}, {".env.test": HERE, ".env": AWAY}, f"npx dotenv -c test -- {RESET}", False),
+    ({}, {".env.test": HERE, ".env": AWAY}, f"set -a && . ./.env.test && set +a && {RESET}", False), (AWAY, {}, f"export DATABASE_URL={LOCAL} && {RESET}", False),
+    ({}, {".env": AWAY}, f"docker compose exec -e DATABASE_URL={LOCAL} web {RESET}", False), ({}, {".env": AWAY}, f"npx cross-env DATABASE_URL={LOCAL} prisma migrate reset", False),
+    ({}, {".env": AWAY}, f"pwsh -Command '$Env:DATABASE_URL = \"{LOCAL}\"; {RESET}'", False), ({}, {".env": AWAY}, f"DATABASE_URL={LOCAL} bash -c '{RESET}'", False),
+    # A tool may not read what stands nearest, and its own address comes before a host.
+    ({"DB_URL": LOCAL}, {".env": AWAY}, "bin/rails db:drop", True), ({"DB_URL": LOCAL}, {".env": {"DB_HOST": "db.shop.io"}}, "bin/rails db:drop", True), (HERE, {".env": {"DB_HOST": "db.shop.io"}}, "bin/rails db:drop", False),
+    (HERE, {".env": {"DB_HOST": "db.shop.io"}}, "php artisan migrate:fresh", True), ({"DB_URL": LOCAL}, {".env": {"DB_HOST": "db.shop.io"}}, "php artisan migrate:fresh", False),
+    ({}, {".env.development": {"DB_HOST": "localhost"}, ".env": {"DB_HOST": "db.shop.io"}}, "php artisan migrate:fresh", True), ({"APP_ENV": "testing"}, {".env.testing": {"DB_HOST": "localhost"}, ".env": {"DB_HOST": "db.shop.io"}}, "php artisan migrate:fresh", False),
+    # `A=1 echo $A` prints what A was before, so the address may be another or none.
+    ({}, {".env": AWAY}, f"source .env; DATABASE_URL={LOCAL} psql \"$DATABASE_URL\" -c 'drop table users'", True), ({"PGHOST": "db.shop.io"}, {}, f"DATABASE_URL={LOCAL} psql \"$DATABASE_URL\" -c 'drop table users'", True),
+    ({}, {".env": AWAY}, f"source .env; npx cross-env DATABASE_URL={LOCAL} psql \"$DATABASE_URL\" -c 'drop table users'", True), ({}, {}, f"DATABASE_URL={LOCAL} psql \"$DATABASE_URL\" -c 'drop table users'", False),
+    ({"PGHOST": "db.shop.io"}, {}, f"DATABASE_URL={LOCAL} bash -c 'psql \"$DATABASE_URL\" -c \"drop table users\"'", True), ({}, {".env": AWAY}, f"DATABASE_URL={LOCAL} bash -c 'psql \"$DATABASE_URL\" -c \"drop table users\"'", False),
+    ({}, {".env": AWAY}, f"source .env; DATABASE_URL={LOCAL} dbmate --url \"$DATABASE_URL\" drop", True), ({"PGHOST": "localhost"}, {".env": {"PSQL_OPTIONS": "'-h db.shop.io'"}}, "source .env; psql $PSQL_OPTIONS -c 'drop table users'", True),
+    # What a client finds in its environment: from a file the call loads, and in a container only what the command hands it.
+    ({}, {".env.test": REMOTE_HOSTS}, "npx dotenv -c test -- psql -c 'drop table users'", True), ({}, {".env": HERE, ".env.production": AWAY}, "pnpm exec dotenv -c production prisma migrate reset", True), ({}, {".env.test": {"PGHOST": "localhost"}, ".env": REMOTE_HOSTS}, "npx dotenv -c test -- psql -c 'drop table users'", False),
+    ({}, {".env": REMOTE_HOSTS}, "set -a; source .env; set +a; psql -c 'drop table users'", True), ({}, {".env": REMOTE_HOSTS}, "npx dotenv -e .env -- dropdb main", True), ({}, {".env": REMOTE_HOSTS}, "dropdb main", False),
+    ({}, {".env": REMOTE_HOSTS}, "source .env && docker volume rm data", True), ({}, {".env": REMOTE_HOSTS}, "docker volume rm data", False), ({}, {".env": REMOTE_HOSTS}, "source .env && PGHOST=localhost dropdb main", False),
+    ({}, {".env": {"AWS_ENDPOINT_URL": "http://localhost:4566"}}, "set -a; source .env; aws s3 rb s3://data", False), ({}, {".env": {"AWS_ENDPOINT_URL": "http://localhost:4566"}}, "aws s3 rb s3://data", True),
+    # A sourced file hands on only what it exports, unless the shell exports all, and it may set again what was exported before.
+    ({}, {".env": {"AWS_ENDPOINT_URL": "http://localhost:4566"}}, "source .env && aws s3 rb s3://data", True), ({}, {".env": {"export AWS_ENDPOINT_URL": "http://localhost:4566"}}, "source .env && aws s3 rb s3://data", False),
+    ({}, {".env.test": HERE, ".env": AWAY}, f"source .env.test && {RESET}", True), ({}, {".env.test": {"export DATABASE_URL": LOCAL}, ".env": AWAY}, f". ./.env.test && {RESET}", False),
+    ({}, {".env.example": HERE, ".env": AWAY}, f"source .env.example; set -a; . ./.env.test; set +a; {RESET}", True), ({}, {".env.test": {"PGHOST": "db.shop.io"}}, "PGHOST=localhost bash -c '. ./.env.test; dropdb main'", True),
+    ({}, {".env.local": HERE, ".env": AWAY}, "rm -f .env.local && bin/rails db:drop", True), ({}, {}, "export PGHOST=${PGHOST:-localhost}; PGHOST=db.shop.io dropdb main", True), ({}, {}, "export PGHOST=${PGHOST:-localhost}; dropdb main", False),
+    ({"PGHOST": "db.shop.io"}, {".env": {"PGHOST": "db.shop.io"}}, "export PGHOST=localhost; source .env; dropdb main", True), ({"PGHOST": "db.shop.io"}, {".env": {"PGUSER": "app"}}, "source .env; PGHOST=localhost dropdb main", False),
+    (REMOTE_HOSTS, {".env.example": {"PGHOST": "localhost"}}, "cp .env.example .env; dropdb main", True), (REMOTE_HOSTS, {}, "PGHOST=localhost dropdb main", False), (REMOTE_HOSTS, {}, "export PGHOST=${PGHOST:-localhost}; dropdb main", True),
+    ({"PGHOST": "db.shop.io"}, {}, "docker run -e PGHOST --rm postgres psql -c 'drop table users'", True), ({"PGHOST": "db.shop.io"}, {}, "docker compose exec db psql -c 'drop table users'", False),
+    ({"MYSQL_HOST": "db.shop.io"}, {}, "docker compose exec db mysql -e 'drop table users'", False)])
+def test_wipe_data_goes_by_the_settings_that_reach_a_tool(guard, root, monkeypatch, env, files, command, elsewhere):
+    """As Claude Code runs them, in Git Bash on Windows too."""
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    for name, settings in files.items():
+        (root / name).write_text("".join(f"{key}={value}\n" for key, value in settings.items()), encoding="utf-8")
+    assert (guard.decide(bash(command, root), root, host="claude") is not None) is elsewhere
 
 
 @pytest.mark.parametrize("file, options, command, elsewhere", [
