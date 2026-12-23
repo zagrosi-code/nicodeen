@@ -491,6 +491,7 @@ def test_plan_records_hold_only_the_ignore_file_nicodeen_wrote(runtime, tmp_path
     ignore.write_bytes(b"*.lock\n")  # the user's own, as before this release: still a source input
     assert ignore not in runtime.mutable_inputs.planning_records(planning, [])
     ignore.unlink()
+    assert ignore in runtime.mutable_inputs.planning_records(planning, [])  # Another run may be writing it right now.
     lock(runtime, planning / "implementation/.mutable-state")
     assert ignore in runtime.mutable_inputs.planning_records(planning, [])
 

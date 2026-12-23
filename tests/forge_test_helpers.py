@@ -33,7 +33,7 @@ def expanded_section_prompt(prompt: Path) -> str:
 SCRIPT = ROOT / "scripts" / "zagrosi_skills.py"
 
 
-PLUGIN_VERSION = json.loads((ROOT / ".codex-plugin" / "plugin.json").read_text())["version"]
+PLUGIN_VERSION = json.loads((ROOT / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
 
 
 IMPLEMENTATION_SOURCE_RELATIVE_PATHS = {

@@ -226,7 +226,7 @@ def test_verbose_readable_catalog_adds_examples_only_when_requested(forge, capsy
     assert "zagrosi_skills.py" not in compact
     code, verbose = invoke(forge, capsys, "commands", "--phase", "implement", "--verbose", "--pretty")
     assert code == 0
-    assert "Examples start with: python3 " in verbose
+    assert f"Examples start with: {forge.command_args.INTERPRETER} " in verbose
     assert "\n      next-section --planning-dir" in verbose and "\n      implement-progress --planning-dir" in verbose
 
 

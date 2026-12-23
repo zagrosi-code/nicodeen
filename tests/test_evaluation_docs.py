@@ -19,14 +19,14 @@ def test_protocol_commands_match_the_harness():
     assert commands
     for command in commands:
         tool, arguments = re.search(r"tools/(\w+\.py)\s*(.*)", command).groups()
-        source = (ROOT / "tools" / tool).read_text()
+        source = (ROOT / "tools" / tool).read_text(encoding="utf-8")
         operations = re.search(r'add_argument\("operation", choices=\(([^)]*)\)', source)
         if operations:
             assert arguments.split()[0] in re.findall(r'"([a-z-]+)"', operations[1]), command
         for flag in re.findall(r"(?<!\S)(--[a-z][a-z-]*)", command):
             assert f'"{flag}"' in source, f"{tool} does not define {flag}"
     for readme in ("examples/evals/README.md", "examples/evals/coding/README.md"):
-        assert "session-break-protocol.md" in (ROOT / readme).read_text(), readme
+        assert "session-break-protocol.md" in (ROOT / readme).read_text(encoding="utf-8"), readme
     assert "../../docs/proposals/state-first-lean.md" in PROTOCOL.read_text()
 
 

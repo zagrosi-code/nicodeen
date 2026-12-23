@@ -11,6 +11,7 @@ import json
 import errno
 import fnmatch
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -129,6 +130,15 @@ def temporary_folder(path: Path) -> str | Path:
     """The folder that holds `path`, for a temporary file that replaces it. `tempfile` takes a `..` out of a folder by its
     text, which after a link leads elsewhere."""
     return os.path.realpath(path.parent) if ".." in path.parts else path.parent
+
+
+TEMPORARY = re.compile(r"\.(.+)\.[a-z0-9_]{8}")  # As `mkstemp` names it below.
+
+
+def replaced_by(path: Path) -> Path | None:
+    """The file that a temporary file of `_atomic_write` is about to replace, or None for a name it never gives."""
+    match = TEMPORARY.fullmatch(path.name) if path.name.startswith(".") else None
+    return path.with_name(match[1]) if match else None
 
 
 @contextmanager
@@ -450,7 +460,7 @@ def holds(folder: Path, path: Path) -> bool:
 
 
 def git(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, encoding="utf-8", errors="surrogateescape")
 
 
 def git_info(target_dir: Path) -> dict[str, Any]:

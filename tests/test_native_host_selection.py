@@ -81,7 +81,7 @@ def package(root):
     content = {MANIFEST: "", "README.md": "package bytes\n", ".codex-plugin/plugin.json": "{}\n",
                ".claude-plugin/plugin.json": json.dumps({"name": "nicodeen", "version": "9.9.9"}),
                "scripts/zagrosi_skills.py": "# launcher\n",
-               "scripts/forge/policy.py": (ROOT / "scripts/forge/policy.py").read_text(), **{f"skills/{name}/SKILL.md": f"# {name}\n" for name in SKILLS}}
+               "scripts/forge/policy.py": (ROOT / "scripts/forge/policy.py").read_text(encoding="utf-8"), **{f"skills/{name}/SKILL.md": f"# {name}\n" for name in SKILLS}}
     for name, text in content.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -129,7 +129,7 @@ def test_claude_only_staging_installs_natively_without_codex(tmp_path, fake_cli)
 
 def test_staging_and_session_flags_name_the_package_under_test(tmp_path, fake_cli):
     source = package(tmp_path / "source")
-    policy = (ROOT / "scripts/forge/policy.py").read_text()
+    policy = (ROOT / "scripts/forge/policy.py").read_text(encoding="utf-8")
     assert policy.count('PLUGIN = "nicodeen"') == 1
     (source / "scripts/forge/policy.py").write_text(policy.replace('PLUGIN = "nicodeen"', 'PLUGIN = "renamed"'))
     result = native.prepare_live(source, tmp_path / "staging", hosts=("claude",))

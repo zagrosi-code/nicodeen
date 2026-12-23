@@ -314,6 +314,6 @@ def test_nicodeen_team_init_retry_refuses_a_forge_era_board_that_appeared(forge,
 
 @pytest.mark.parametrize("name", ["plan-format.md", "detached-plan-format.md"])
 def test_documented_plan_templates_write_the_current_marker(forge, name):
-    text = (ROOT / "skills/plan/references" / name).read_text()
+    text = (ROOT / "skills/plan/references" / name).read_text(encoding="utf-8")
     (current, end), (forge_era, _) = forge.policy.META_BLOCKS
     assert f"{current}\n" in text and end in text and f"{forge_era}\n" not in text

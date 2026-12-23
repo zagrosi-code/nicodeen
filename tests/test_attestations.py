@@ -740,7 +740,7 @@ def test_tamper_fails_with_named_error(runtime, copy, change, expected):
 
 
 def test_documented_attestation_commands_parse(runtime, capsys):
-    doc = (ROOT / "docs/attestations.md").read_text()
+    doc = (ROOT / "docs/attestations.md").read_text(encoding="utf-8")
     commands = [match[1].split(" > ")[0] for line in doc.splitlines()
                 if (match := re.search(r'zagrosi_skills\.py"? (attest-.*)', line))]
     assert {shlex.split(command)[0] for command in commands} == {"attest-build", "attest-verify"}
@@ -771,7 +771,7 @@ def test_documented_attestation_commands_parse(runtime, capsys):
                  "--signer-workflow", "--source-ref", "id-token: write", "attestations: write", "fetch-depth: 0",
                  "persist-credentials: false", "--require-records", "-text"):
         assert text in doc
-    source = "".join((ROOT / "scripts/forge" / name).read_text() for name in ("attestation.py", "attestation_records.py"))
+    source = "".join((ROOT / "scripts/forge" / name).read_text(encoding="utf-8") for name in ("attestation.py", "attestation_records.py"))
     codes = {*re.findall(r'(?:_refuse|EvidenceError)\("([a-z-]+)"', source), *re.findall(r'f?"([a-z]+(?:-[a-z]+)+): ', source)}
     assert {"not-git", "tree-mismatch", "invalid-red", "subject-mismatch", "recollect-skipped"} <= codes, codes
     assert [code for code in sorted(codes) if f"`{code}`" not in doc] == []

@@ -218,7 +218,7 @@ RUNTIME_MANIFEST = {
     "forge/features.py": "7546125d073be257aa34b02f0e71551853c6505627ea4cae8554f612db18f1fe",
     "forge/finish_check.py": "984d4b3b841618d275ad3cf680e6bc6fd1555f8d555c36c9e384ef646a76d3bc",
     "forge/flights.py": "67f2f5da1cc327e23da73257acd2545c88fa679a0c550329e04dbba7e3dcd88b",
-    "forge/gates.py": "5fbd9a87344e780bde5b8c990038c0ccec3e8dbb39286e94525878a9b294f3aa",
+    "forge/gates.py": "b7966b997a678ed7640a1496dc6ce8a8327179633c0a3d735b90f71890b9ac86",
     "forge/git_listing.py": "bd8b9325d9864fe5d28d467d4ba63b394a553a87f2c4cc5d72887cf9990c0d79",
     "forge/group_evidence.py": "f633b27d85f0c322af1bd3d9d3bad8c51213266b1e0a6738754bc9a5890e4113",
     "forge/guard_data.py": "97ecf3d5f5c57799b50a84d1dec3b4f91f3cfd4adec028f427b3a47f20564b3f",
@@ -232,7 +232,7 @@ RUNTIME_MANIFEST = {
     "forge/hooks.py": "cb2769886cd7f1504ae8da95680eef0537957ae5fbeacc332cf1d69cc20a9300",
     "forge/hosts.py": "ed3ba20717ae29d37f8694bacdb2d574d2805ec26d323c3c81a12d831a31ad38",
     "forge/impact.py": "b73516988ff0e2ebef31c2e4dbb8a68140caca757d65191e5e8de3b01470f7d3",
-    "forge/installation.py": "417de31e21ce0bb583844bfb8aab402c531705c85a139c4feaec816a43f6955f",
+    "forge/installation.py": "9063721d13209774bb9ba75fca9a2a8e53f5aea45c086a35d5cfb7df086c587c",
     "forge/integrity.py": "422f9077cbd5ad11b52dff9bf1dce1e5da5122a33623f0e6edc4917f81c8921f",
     "forge/journeys.py": "605c0ef93b4664b0bce64bf59b7f8ae2f5d4b89482122e1dff9b91a07b8bd68a",
     "forge/json_schema.py": "757717230e0640caab7832260b31a5f0f5ccb8f77215aded9eed8437b0f74971",
@@ -246,7 +246,7 @@ RUNTIME_MANIFEST = {
     "forge/merge_leads.py": "b83553552a3d3f9e7197185367b482deb39982af9f0821f20de4474d96894f0d",
     "forge/merge_loss.py": "1f6cc15796dd9a5afd0868af4e683dcf322e4d13081e2f3a36c1037e2f034d84",
     "forge/models.py": "e5d323db12a99ab56fdb9cfae4cbb14130c6b71ef2cd6e10b270f5bc7cd155d8",
-    "forge/mutable_inputs.py": "f3eea52022baffa6ef052e39221513cb6f0b3b52ae35ea8f696a3d473b32b64e",
+    "forge/mutable_inputs.py": "8e06bd45f0bb081e65b06d6c120defae54c77e3c7389aacbed373e1a20fe7b2c",
     "forge/mutants.py": "1ed8a0e9b9dddf1797637b0a56e2b9d591b1897e4b4c44215fe307a9b1167df7",
     "forge/mutation.py": "bbd66eb8bb29479919283dfbed501ac62de54c45fd650883849c9646d564da57",
     "forge/mutation_gaps.py": "03edcfb58e99282881874b51abd867af425fdd5f2a2283addc182d3027f655fe",
@@ -305,7 +305,7 @@ RUNTIME_MANIFEST = {
     "forge/security_scan.py": "8cfd41d06b5515a53a84b04ed020d696c95de4cd89905c2dc57e30178152a23d",
     "forge/security_sheet.py": "f2cd20cc3d226bf023dd4e2845a530efd38a78e5885776d3852569cd9d2c6a78",
     "forge/session.py": "87d35fb6a68e016f6480d7fa083842022f535e4c5385529202498f71b4bbbc02",
-    "forge/sources.py": "80179ad1b5ef1c7459a8a053677da3953f3638069e3cf19953a5b59eff6ae166",
+    "forge/sources.py": "a32ee89cf9a08edbaabb41cd163ed0b1bfccf8ec626133859fb7e7e1b27256db",
     "forge/stable_update/__init__.py": "d5653e1f10d102baf2fe62e636d87b8547c4af98f11598af591e06561c6b6b9b",
     "forge/stable_update/claude_updater.py": "0cce34934a6fce3b71ee0ac40ce714a3ec19904349437f58ec15f65d22beca3d",
     "forge/stable_update/codex_updater.py": "5487c19b728c0869b0436d67717f6f9868e73daf5451a4e0279107e67cb221b0",
@@ -314,7 +314,7 @@ RUNTIME_MANIFEST = {
     "forge/state.py": "53fe4859e2bf306e8a1f470a84bd4a1c8659af29b118c11f5aaf7552545de035",
     "forge/state_first.py": "6c2ac668a7efa92d39d06ba6fa5cfc6989386d845c380e087eec76c8f62ae6a2",
     "forge/status.py": "3a361eb48c8d773bddda34899855ff9110e2eef75029adc9cd385899836a35e5",
-    "forge/storage.py": "7a9a3f562fa9b943441cd97ac4ee35769fcad2b69be171539242f000e9f57156",
+    "forge/storage.py": "42d039ff08ccab044f2cb0b9505f119f591f3b1f78ee2335a6922c0e39f55949",
     "forge/team.py": "07f31106380300a4d92d743fa115cdc7d6f42520ef6d86f7e4777f4629d1ad4d",
     "forge/team_cli.py": "6a4bd2428c0cdb36d8b40037028e4b6eccea16f8be79b8803e7ac9c7616a080c",
     "forge/team_config.py": "eaef3ea50082df7fc4a5ca7207d1990fd525fe13a4379d741c42d0dce5b673a4",
@@ -486,6 +486,10 @@ def run_program() -> int:
 
     if (code := leave_old_python(sys.argv[1:])) is not None:
         return code
+    if os.name == "nt" and "PYTHONIOENCODING" not in os.environ:
+        for stream in filter(None, (sys.stdout, sys.stderr)):  # Agents read a pipe as UTF-8. Windows gives it the region's code page.
+            if not stream.isatty():
+                stream.reconfigure(encoding="utf-8", errors=stream.errors)
     signal.signal(signal.SIGTERM, stop)
     try:
         return main()

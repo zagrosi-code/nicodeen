@@ -156,7 +156,7 @@ def test_update_check_resolves_default_codex_config_path(tmp_path: Path, use_cod
 def test_update_check_invalid_package_returns_json_without_mutation(tmp_path, manifest_text, existing_setup):
     plugin = tmp_path / "plugin"
     manifest_name = ".codex-plugin/package-files.json"
-    for name in json.loads((ROOT / manifest_name).read_text()):
+    for name in json.loads((ROOT / manifest_name).read_text(encoding="utf-8")):
         destination = plugin / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / name, destination)
@@ -363,7 +363,7 @@ def test_legacy_install_beside_a_current_one_still_needs_its_steps(tmp_path: Pat
 
 def test_legacy_marketplace_renames_the_forge_era_plugin() -> None:
     # Claude Code moves an enabled zagrosi-forge@zagrosi to the current name when the marketplace updates.
-    marketplace = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())
+    marketplace = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text(encoding="utf-8"))
     assert marketplace["renames"] == {"zagrosi-forge": marketplace["plugins"][0]["name"]}
 
 

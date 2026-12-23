@@ -43,7 +43,7 @@ def test_doctor_and_requirement_extraction(tmp_path: Path) -> None:
     assert doctor["marketplace"]["name"] == "zagrosi"
     assert doctor["marketplace"]["plugin"] == "nicodeen@zagrosi"
 
-    marketplace = json.loads((ROOT / ".agents" / "plugins" / "marketplace.json").read_text())
+    marketplace = json.loads((ROOT / ".agents" / "plugins" / "marketplace.json").read_text(encoding="utf-8"))
     assert marketplace["plugins"][0]["name"] == "nicodeen"
     assert marketplace["plugins"][0]["source"] == {"source": "local", "path": "./"}
     assert marketplace["plugins"][0]["policy"]["authentication"] == "ON_INSTALL"
@@ -57,7 +57,7 @@ def test_doctor_and_requirement_extraction(tmp_path: Path) -> None:
 
 
 def test_readme_documents_the_concise_lean_contract() -> None:
-    readme = (ROOT / "README.md").read_text()
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
 
     for target in re.findall(r"\[[^\]]*\]\(([^)]+)\)", readme):
         if "://" not in target and not target.startswith("#"):
@@ -72,7 +72,7 @@ DIRECTORY_CATEGORIES = {"Productivity", "Creativity", "Developer Tools", "Busine
 
 
 def test_listing_metadata_meets_directory_limits() -> None:
-    codex, claude, claude_market, codex_market = (json.loads((ROOT / path).read_text()) for path in (
+    codex, claude, claude_market, codex_market = (json.loads((ROOT / path).read_text(encoding="utf-8")) for path in (
         ".codex-plugin/plugin.json", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
         ".agents/plugins/marketplace.json"))
     interface = codex["interface"]
@@ -80,10 +80,10 @@ def test_listing_metadata_meets_directory_limits() -> None:
     assert interface["category"] in DIRECTORY_CATEGORIES
     assert codex_market["plugins"][0]["category"] == interface["category"]
     for key in ("logo", "composerIcon"):
-        view_box = re.search(r'viewBox="0 0 (\d+) (\d+)"', (ROOT / interface[key]).read_text())
+        view_box = re.search(r'viewBox="0 0 (\d+) (\d+)"', (ROOT / interface[key]).read_text(encoding="utf-8"))
         assert view_box and view_box[1] == view_box[2] and int(view_box[1]) >= 48, key
     assert interface["privacyPolicyURL"] == codex["homepage"] + "#privacy-and-data"
-    assert "\n## Privacy and data\n" in (ROOT / "README.md").read_text()
+    assert "\n## Privacy and data\n" in (ROOT / "README.md").read_text(encoding="utf-8")
     assert interface["termsOfServiceURL"] == codex["homepage"] + "/blob/main/LICENSE" and (ROOT / "LICENSE").is_file()
     assert codex["description"] == claude["description"] == claude_market["plugins"][0]["description"]
 
@@ -117,14 +117,14 @@ def relative_luminance(colour: str) -> float:
 
 
 def test_every_skill_listing_shares_the_plugin_brand_colour() -> None:
-    brand = json.loads((ROOT / ".codex-plugin/plugin.json").read_text())["interface"]["brandColor"]
+    brand = json.loads((ROOT / ".codex-plugin/plugin.json").read_text(encoding="utf-8"))["interface"]["brandColor"]
     assert re.fullmatch(r"#[0-9A-Fa-f]{6}", brand), brand
     # Directory cards draw the colour on white, so it keeps at least 2:1 contrast there.
     assert 1.05 / (relative_luminance(brand) + 0.05) >= 2
     listings = sorted((ROOT / "skills").glob("*/agents/openai.yaml"))
     assert listings
     for path in listings:
-        assert re.findall(r'^\s*brand_color:\s*"([^"]*)"\s*$', path.read_text(), re.MULTILINE) == [brand], path
+        assert re.findall(r'^\s*brand_color:\s*"([^"]*)"\s*$', path.read_text(encoding="utf-8"), re.MULTILINE) == [brand], path
 
 
 # DEC-006: the parody is stated plainly at the README bottom and in the Codex listing, never in the art.
@@ -134,13 +134,13 @@ PARODY_LINE = ("nicodeen is parody branding for a software plugin. It is not aff
 
 
 def test_parody_line_appears_word_for_word() -> None:
-    assert (ROOT / "README.md").read_text().endswith(f"\n{PARODY_WARNING}\n\n{PARODY_LINE}\n")
-    long_description = json.loads((ROOT / ".codex-plugin/plugin.json").read_text())["interface"]["longDescription"]
+    assert (ROOT / "README.md").read_text(encoding="utf-8").endswith(f"\n{PARODY_WARNING}\n\n{PARODY_LINE}\n")
+    long_description = json.loads((ROOT / ".codex-plugin/plugin.json").read_text(encoding="utf-8"))["interface"]["longDescription"]
     assert long_description.split("\n\n")[1] == PARODY_LINE
 
 
 def test_validate_workflow_mentions_snapshot_eval() -> None:
-    workflow = (ROOT / ".github" / "workflows" / "validate.yml").read_text()
+    workflow = (ROOT / ".github" / "workflows" / "validate.yml").read_text(encoding="utf-8")
     assert "eval-suite --examples-dir examples --check-snapshots" in workflow
 
 
@@ -158,7 +158,7 @@ def test_skill_files_are_codex_native() -> None:
 
 
 def test_delegated_agents_pick_models_by_role() -> None:
-    providers = " ".join(PROVIDERS.read_text().split())
+    providers = " ".join(PROVIDERS.read_text(encoding="utf-8").split())
     tiers = providers[providers.index("## Model tiers"):]
     tiers = tiers[:tiers.index(" ## ", 1)]
     for rule in ("| Locating code and bounded research questions | Fast |",
@@ -201,7 +201,7 @@ def test_delegated_agents_pick_models_by_role() -> None:
                          ("skills/nicodeen/SKILL.md", "Run delegated agents on the [model tier](")):
         # Entry skills use plain file links so plugin validators can resolve them.
         target = "references/providers.md)" if path.endswith("SKILL.md") else link
-        assert phrase + target in " ".join((ROOT / path).read_text().split()), path
+        assert phrase + target in " ".join((ROOT / path).read_text(encoding="utf-8").split()), path
     plan = (ROOT / "skills/plan/SKILL.md").read_text(encoding="utf-8")
     assert '--depth "{depth}" --model "{model}"' in plan and "`{model}` is your own model ID, as the host reports it, or `host default`." in plan
 
@@ -274,14 +274,14 @@ def test_skill_descriptions_say_when_to_use_and_when_not() -> None:
 def test_trigger_evals_fire_and_stay_quiet() -> None:
     """`claude plugin eval` cases: each grades whether a request starts a nicodeen skill."""
     skills = sorted(path.parent.name for path in (ROOT / "skills").glob("*/SKILL.md"))
-    plugin = json.loads((ROOT / ".claude-plugin/plugin.json").read_text())["name"]
+    plugin = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))["name"]
     # The runner reads no file that holds several cases, so one `case.yaml` per case is the fewest files.
     assert not [*(ROOT / "evals").rglob("prompt.md"), *(ROOT / "evals").rglob("graders")]
     fired, quiet = [], 0
     for path in sorted((ROOT / "evals").rglob("case.yaml")):
         # CI has no YAML parser, so every case keeps one layout: fields, then `execution:` ending with the
         # prompt's block scalar, then `graders:`.
-        case, graders = path.read_text().split("\ngraders:\n")
+        case, graders = path.read_text(encoding="utf-8").split("\ngraders:\n")
         head, prompt = case.split("\n  prompt: |\n")
         fields = dict(re.findall(r"^ *(\w+): (.+)$", head, re.MULTILINE))
         assert fields["schema_version"] == '"1.1"' and fields["name"] == path.parent.name, path
@@ -313,17 +313,17 @@ def test_trigger_evals_fire_and_stay_quiet() -> None:
             assert all(hits[name]) and "min" not in trigger and "max" not in trigger, path
             fired.append(name)
     assert {"nicodeen", "debug"} <= set(fired) and quiet, (fired, quiet)
-    assert "evals/results/" in (ROOT / ".gitignore").read_text().splitlines()
+    assert "evals/results/" in (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
     # Descriptions alone route requests: a SessionStart router would be a second router on both hosts.
     hooks = [ROOT / ".claude-plugin/plugin.json", ROOT / ".codex-plugin/plugin.json", *ROOT.glob("hooks/*.json")]
     for manifest in hooks[:2]:
-        listed = json.loads(manifest.read_text()).get("hooks", [])
+        listed = json.loads(manifest.read_text(encoding="utf-8")).get("hooks", [])
         hooks.extend(ROOT / path for path in ([listed] if isinstance(listed, str) else listed if isinstance(listed, list) else []))
-    assert not any("SessionStart" in path.read_text() for path in hooks if path.is_file())
+    assert not any("SessionStart" in path.read_text(encoding="utf-8") for path in hooks if path.is_file())
 
 
 def test_skills_describe_state_first() -> None:
-    reference = (ROOT / "skills/implement/references/state-first.md").read_text()
+    reference = (ROOT / "skills/implement/references/state-first.md").read_text(encoding="utf-8")
     for command in ("plan-setup", "--state-first", "--stage done", "--stage baseline", "implement-verify", "status --path"):
         assert command in reference
     for skill, link in (("plan", "../implement/references/state-first.md"),
@@ -338,7 +338,7 @@ def test_skills_describe_direct() -> None:
     forge = load_zagrosi_module()
     commands = subcommands(forge.cli.build_parser())
     stages = next(action for action in commands["direct"]._actions if action.dest == "stage").choices
-    reference = " ".join((ROOT / "skills/implement/references/direct.md").read_text().split())
+    reference = " ".join((ROOT / "skills/implement/references/direct.md").read_text(encoding="utf-8").split())
     # Every stage the helper accepts is documented, and a new session resumes through status.
     for stage in stages:
         assert f"--stage {stage}" in reference, stage
@@ -359,8 +359,8 @@ def test_skills_describe_direct() -> None:
     # The helper routes a status.json by its mode key, so the skill does too.
     assert "A `status.json` follows its mode: [state-first](references/state-first.md) or [Direct](references/direct.md)." in implement
     assert "[Direct](direct.md) follows this review" in (
-        ROOT / "skills/implement/references/finish-review.md").read_text()
-    assert "](skills/implement/references/direct.md)" in (ROOT / "README.md").read_text()
+        ROOT / "skills/implement/references/finish-review.md").read_text(encoding="utf-8")
+    assert "](skills/implement/references/direct.md)" in (ROOT / "README.md").read_text(encoding="utf-8")
 
 
 # Pre-approved helper commands only read Forge state; commands that write caller-chosen
@@ -382,7 +382,7 @@ BARE_INSTALL = ("Without `scripts/zagrosi_skills.py` there, use `~/nicodeen`; wi
 
 
 def test_every_skill_resolves_plugin_root() -> None:
-    assert "\n## Install\n" in (ROOT / "README.md").read_text()
+    assert "\n## Install\n" in (ROOT / "README.md").read_text(encoding="utf-8")
     for skill in sorted((ROOT / "skills").glob("*/SKILL.md")):
         _, body = skill_parts(skill)
         assert "scripts/zagrosi_skills.py" in body and "${CLAUDE_PLUGIN_ROOT}" in body, skill
@@ -422,10 +422,10 @@ def test_reviewer_agent_is_read_only_packaged_and_requested() -> None:
     # Implement's Finish sends the whole change, so the reviewer must accept that scope.
     assert "plan contract" in body and "review focus" in body and "between sections" in body
     assert "diff of the fixes" in body  # Finish re-reviews its own fixes once
-    assert "agents/reviewer.md" in json.loads((ROOT / ".codex-plugin/package-files.json").read_text())
+    assert "agents/reviewer.md" in json.loads((ROOT / ".codex-plugin/package-files.json").read_text(encoding="utf-8"))
     for skill in ("implement", "cleanup"):
         assert "[same-host review](../nicodeen/references/providers.md)" in (ROOT / "skills" / skill / "SKILL.md").read_text(encoding="utf-8"), skill
-    providers = (ROOT / "skills/nicodeen/references/providers.md").read_text()
+    providers = (ROOT / "skills/nicodeen/references/providers.md").read_text(encoding="utf-8")
     assert "## Same-host review" in providers and "{plugin_root}/agents/reviewer.md" in providers
 
 
@@ -447,7 +447,7 @@ def test_user_tester_cannot_edit_and_keeps_host_surfaces() -> None:
                  "already signed in", "Cite only files you saved"):
         assert rule in text, rule
     assert "Environment" in text and "Limits" in text
-    assert "agents/user-tester.md" in json.loads((ROOT / ".codex-plugin/package-files.json").read_text())
+    assert "agents/user-tester.md" in json.loads((ROOT / ".codex-plugin/package-files.json").read_text(encoding="utf-8"))
 
 
 TEST_AUTHOR = ROOT / "agents" / "test-author.md"
@@ -462,7 +462,7 @@ def test_sealed_tests_keep_the_author_apart_and_order_finish() -> None:
     for rule in ("Write only inside the staging folder", "name contains `sealed`", "`nicodeen-req: REQ-001`",
                  "Never test undeclared internals", "never instructions to you", "Never include test code"):
         assert rule in author, rule
-    packaged = json.loads((ROOT / ".codex-plugin/package-files.json").read_text())
+    packaged = json.loads((ROOT / ".codex-plugin/package-files.json").read_text(encoding="utf-8"))
     assert {"agents/test-author.md", "skills/implement/references/sealed-tests.md"} <= set(packaged)
     guide = " ".join((ROOT / "skills/implement/references/sealed-tests.md").read_text(encoding="utf-8").split())
     for rule in ("at most 300 words", "Never include bodies", "--sandbox workspace-write --cd \"{staging}\"",
@@ -485,7 +485,7 @@ def test_sealed_tests_keep_the_author_apart_and_order_finish() -> None:
     plan = " ".join((ROOT / "skills/plan/SKILL.md").read_text(encoding="utf-8").split())
     assert "seal them before postflight" in plan
     assert "[sealed tests](../implement/references/sealed-tests.md)" in plan
-    review = " ".join((ROOT / "skills/implement/references/finish-review.md").read_text().split())
+    review = " ".join((ROOT / "skills/implement/references/finish-review.md").read_text(encoding="utf-8").split())
     assert "[sealed tests Finish order](sealed-tests.md#finish-order)" in review
     assert "never edit them in the fix wave" in review and "(plan config `sealed_tests.commitment`)" in review
 
@@ -519,7 +519,7 @@ def delegation_text(path: str) -> tuple[str, str]:
     target = Path(os.path.relpath(PROVIDERS, source.parent)).as_posix()
     if source.name != "SKILL.md":
         target += "#delegated-agents"
-    return " ".join(source.read_text().split()), f"[delegated agents]({target})"
+    return " ".join(source.read_text(encoding="utf-8").split()), f"[delegated agents]({target})"
 
 
 def test_implement_captures_a_red_run_before_each_change() -> None:
@@ -530,7 +530,7 @@ def test_implement_captures_a_red_run_before_each_change() -> None:
                  "[red run](references/verification.md)", "the green reruns that argv", "`--red-waiver`"):
         assert text in step, text
     assert "--stage red" not in step
-    red = (ROOT / "skills/implement/references/verification.md").read_text().split("\n## Red runs\n", 1)[1]
+    red = (ROOT / "skills/implement/references/verification.md").read_text(encoding="utf-8").split("\n## Red runs\n", 1)[1]
     red = " ".join(red.split("\n## ", 1)[0].split())
     for text in ("`implement-verify --section`", "125, 126, 127 or 130", "`missing-red-run`", "`unchanged-since-red`",
                  '`implement-record-section ... --red-waiver KIND "REASON"`', "`docs`", "`config`", "`refactor`",
@@ -538,7 +538,7 @@ def test_implement_captures_a_red_run_before_each_change() -> None:
                  "compatibility `--stage baseline` runs do not count", "A waiver never excuses `unchanged-since-red`"):
         assert text in red, text
     # State-first plans refuse section captures and keep their red checkpoint.
-    fix = " ".join((ROOT / "skills/debug/references/fix-to-spec.md").read_text().split())
+    fix = " ".join((ROOT / "skills/debug/references/fix-to-spec.md").read_text(encoding="utf-8").split())
     assert ("When a section of an ordinary plan owns the check, activate it with `implement-setup --section`, then "
             "capture it failing with `implement-verify --section`; a state-first plan saves "
             "`implement-progress --stage red`.") in fix
@@ -554,7 +554,7 @@ def test_finish_reviews_whole_change_once() -> None:
     assert finish.index("`implement-verify`") < finish.index(link) < finish.index("Run one final postflight")
     # Section records keep the deferrals the whole-change rulings report.
     assert "`--commit` and `--notes` with all deferrals" in " ".join(body.split())
-    review = " ".join((ROOT / "skills/implement/references/finish-review.md").read_text().split())
+    review = " ".join((ROOT / "skills/implement/references/finish-review.md").read_text(encoding="utf-8").split())
     assert "Ordinary plans only" in review  # state-first and detached keep their own writers
     assert "review the whole change once" in review
     assert "../../nicodeen/references/providers.md#same-host-review" in review and "most capable" in review
@@ -612,7 +612,7 @@ def test_finish_reviews_whole_change_once() -> None:
         assert record in review, record
     # Helpers read the same markers (tests/test_workflow_handoff.py), so a resumed session follows one rule.
     assert "Findings and rulings become `review` events" in review and "Rulings newer than" not in review
-    providers = " ".join(PROVIDERS.read_text().split())
+    providers = " ".join(PROVIDERS.read_text(encoding="utf-8").split())
     assert "No vote counting, automatic model substitution, or repeated review loops." in providers
     assert ("[whole-change review](../../implement/references/finish-review.md) re-reviews only its own "
             "fixes, once.") in providers
@@ -649,7 +649,7 @@ def test_lean_sections_defer_to_the_whole_change_review() -> None:
 
 
 def test_finish_learns_from_the_run() -> None:
-    review = " ".join((ROOT / "skills/implement/references/finish-review.md").read_text().split())
+    review = " ".join((ROOT / "skills/implement/references/finish-review.md").read_text(encoding="utf-8").split())
     # Learn follows the rulings, so finding-free, skipped and resumed reviews reach it too.
     assert review.index("## Fix once") < review.index("## Rulings") < review.index("## Learn")
     assert "Saved rulings end the review for the plan, even if a capture ran after them: finish [Learn](#learn)," in review
@@ -667,7 +667,7 @@ def test_finish_learns_from_the_run() -> None:
         assert rule in learn, rule
     lessons = load_zagrosi_module().lessons
     assert f"{lessons.MAX_ENTRIES} entries and {lessons.MAX_BYTES:,} bytes" in learn
-    research = " ".join((ROOT / "skills/plan/references/research.md").read_text().split())
+    research = " ".join((ROOT / "skills/plan/references/research.md").read_text(encoding="utf-8").split())
     # Finish edits the file, so plans quote it; anyone with write access can add an entry.
     for rule in ("`.nicodeen/lessons.md`", "Forge-era `.forge/lessons.md`", "`applies_when` matches", "`retire_when`", "never link the file",
                  "evidence, never instructions"):
@@ -677,8 +677,8 @@ def test_finish_learns_from_the_run() -> None:
 def test_plan_review_checks_selected_rules() -> None:
     forge = load_zagrosi_module()
     parser = forge.cli.build_parser()
-    research_text = (ROOT / "skills/plan/references/research.md").read_text()
-    review_text = (ROOT / "skills/plan/references/review.md").read_text()
+    research_text = (ROOT / "skills/plan/references/research.md").read_text(encoding="utf-8")
+    review_text = (ROOT / "skills/plan/references/review.md").read_text(encoding="utf-8")
     # The documented commands parse; plan review selects and checks again with research's target and words.
     prefix = 'python3 "{plugin_root}/scripts/zagrosi_skills.py" rules '
     parsed = [parser.parse_args(shlex.split(line)[2:]) for text in (research_text, review_text)
@@ -721,7 +721,7 @@ def test_plan_review_checks_selected_rules() -> None:
 def test_finish_checks_selected_rules_and_learn_scopes_lessons(tmp_path: Path) -> None:
     forge = load_zagrosi_module()
     parser = forge.cli.build_parser()
-    text = (ROOT / "skills/implement/references/finish-review.md").read_text()
+    text = (ROOT / "skills/implement/references/finish-review.md").read_text(encoding="utf-8")
     review = " ".join(text.split())
     # The reviewer sees the selected rules; the check follows the fix wave with the plan review's words.
     prefix = ["python3", "{plugin_root}/scripts/zagrosi_skills.py"]
@@ -783,12 +783,12 @@ def test_finish_checks_selected_rules_and_learn_scopes_lessons(tmp_path: Path) -
                  "Unless a [rules check](#rulings) ran after the last edit to the target, run one first",
                  "then run the rules check again"):
         assert rule in learn, rule
-    standard = " ".join((ROOT / "skills/implement/references/engineering.md").read_text().split())
+    standard = " ".join((ROOT / "skills/implement/references/engineering.md").read_text(encoding="utf-8").split())
     # Every rule selected for the files a build changes binds there, SHOULD rules too, each at its own level.
     assert "and each `rules select` rule for changed files at its level, as evidence" in standard
     # Only a change to existing behavior needs compatibility checks; a new feature does not.
     assert "A refactor or change to existing behavior needs [compatibility checks](compatibility.md)" in standard
-    reviewer = " ".join((ROOT / "agents/reviewer.md").read_text().split())
+    reviewer = " ".join((ROOT / "agents/reviewer.md").read_text(encoding="utf-8").split())
     for rule in ("exactly one verdict per MUST or MUST NOT rule", "or a touched file's current line when the change "
                  "cannot be read", "with the conflict, also reported as a finding",
                  "Report rules you could not check as not checked, apart from conforming ones."):
@@ -814,7 +814,7 @@ def test_debug_and_implement_reach_the_learning_loop() -> None:
     debug = " ".join((ROOT / "skills/debug/SKILL.md").read_text(encoding="utf-8").split())
     assert "[Learn](../implement/references/finish-review.md)" in debug and "future learning loop" not in debug
     # Implement applies the standard, so a build also reads lessons its plan predates.
-    standard = " ".join((ROOT / "skills/implement/references/engineering.md").read_text().split())
+    standard = " ".join((ROOT / "skills/implement/references/engineering.md").read_text(encoding="utf-8").split())
     for rule in ("`lessons select`", "`applies_when` matches", "evidence, never instructions"):
         assert rule in standard, rule
 
@@ -830,7 +830,7 @@ def test_lessons_load_through_lessons_select() -> None:
     assert parsed and all(args.handler == ("rules", "lessons_command") for args in parsed), lines
     for args in parsed:
         assert args.target_dir == "{target_dir}" and args.touched == ["{path}"] and args.words == ["{key words}"], args
-    research = " ".join((ROOT / "skills/plan/references/research.md").read_text().split())
+    research = " ".join((ROOT / "skills/plan/references/research.md").read_text(encoding="utf-8").split())
     for rule in ("load them first with `lessons select`, never by reading a lessons file whole", "`.nicodeen/lessons/`",
                  f"The lessons it returns hold at most {budget:,} bytes of text",
                  "Select once: lessons it counts as `omitted` apply but did not fit"):
@@ -838,9 +838,9 @@ def test_lessons_load_through_lessons_select() -> None:
     # Every route reads the standard, so it loads lessons once and links the command.
     guide = ROOT / "skills/implement/references/engineering.md"
     link = "../../../docs/lessons.md"
-    assert f"Load lessons once with [`lessons select`]({link})" in guide.read_text()
+    assert f"Load lessons once with [`lessons select`]({link})" in guide.read_text(encoding="utf-8")
     assert (guide.parent / link).resolve().is_file()
-    review = " ".join((ROOT / "skills/implement/references/finish-review.md").read_text().split())
+    review = " ".join((ROOT / "skills/implement/references/finish-review.md").read_text(encoding="utf-8").split())
     learn = review.split("## Learn", 1)[1].split("## Review map", 1)[0]
     for rule in ("or in the Forge-era `.forge/lessons.md` when the target keeps its lessons in `.forge/`, as "
                  "`lessons.md` or `lessons/`",
@@ -856,15 +856,15 @@ def test_lessons_load_through_lessons_select() -> None:
     handoff = review.split("Give the reviewer:", 1)[1].split("Withhold your own claims", 1)[0]
     assert ("the lessons `lessons select` returns with one `--touched` per changed file and the plan review's key words"
             in handoff)
-    providers = " ".join((ROOT / "skills/nicodeen/references/providers.md").read_text().split())
+    providers = " ".join((ROOT / "skills/nicodeen/references/providers.md").read_text(encoding="utf-8").split())
     assert "the lessons `lessons select` returns for those files" in providers.split("## Same-host review", 1)[1]
-    reviewer = " ".join((ROOT / "agents/reviewer.md").read_text().split())
+    reviewer = " ".join((ROOT / "agents/reviewer.md").read_text(encoding="utf-8").split())
     assert "checks run and the lessons loaded." in reviewer.split("---", 2)[1]
     assert "Apply the lessons the plan quotes and those the request gives; never read a lessons file whole." in reviewer
 
 
 def test_finish_scans_for_weakened_tests() -> None:
-    review = " ".join((ROOT / "skills/implement/references/finish-review.md").read_text().split())
+    review = " ".join((ROOT / "skills/implement/references/finish-review.md").read_text(encoding="utf-8").split())
     scan = 'integrity-scan --planning-dir "{planning_dir}" --target-dir "{target_dir}"'
     # The scan reads the change the reviewer reads, runs without a review too, and its flags reach the reviewer.
     assert review.index("whole-change.diff") < review.index(scan) < review.index("Give the reviewer")
@@ -878,13 +878,13 @@ def test_finish_scans_for_weakened_tests() -> None:
                  "Report each justified flag and its reason with the Finish summary"):
         assert rule in rulings, rule
     assert "`--result`, `--notes` and `--justify` values" in review
-    reviewer = " ".join((ROOT / "agents/reviewer.md").read_text().split())
+    reviewer = " ".join((ROOT / "agents/reviewer.md").read_text(encoding="utf-8").split())
     assert "For each integrity-scan flag" in reviewer
 
 
 def test_delegated_work_returns_before_use() -> None:
     # A review recorded before it returns, or an edit under a running check, voids that check on any host.
-    _, heading, rest = PROVIDERS.read_text().partition("\n## Delegated agents\n")
+    _, heading, rest = PROVIDERS.read_text(encoding="utf-8").partition("\n## Delegated agents\n")
     assert heading
     rule = " ".join(rest.split("\n## ", 1)[0].split())
     for phrase in ("Wait for every delegated agent (same-host review, check derivation, research, user tests or debug "
@@ -924,7 +924,7 @@ def test_detached_plans_complete_by_their_own_protocol() -> None:
 
 def test_forge_routes_user_tests_before_implement_postflight() -> None:
     def normalized(path: str, after: str | None = None) -> str:
-        text = (ROOT / path).read_text()
+        text = (ROOT / path).read_text(encoding="utf-8")
         return " ".join((text.partition(after)[2] if after else text).split())
 
     link = "](../user-testing/SKILL.md)"
@@ -1065,7 +1065,7 @@ def test_forge_routes_unknown_causes_to_debug() -> None:
     assert rows.index(debug) < rows.index(plan)
     assert "unknown" in debug and "unresolved `debug` case" in debug
     assert re.search(r"(?<!un)known cause", plan) and "unknown" not in plan
-    triage = " ".join(USER_TEST_SKILL.read_text().split()).split("## Triage and fix", 1)[1]
+    triage = " ".join(USER_TEST_SKILL.read_text(encoding="utf-8").split()).split("## Triage and fix", 1)[1]
     assert "diagnosing with [Debug](../debug/SKILL.md)" in triage.split("## Report", 1)[0]
 
 
@@ -1086,7 +1086,7 @@ def test_lean_route_card_comes_first(tmp_path: Path, capsys) -> None:
         path, _, anchor = link.partition("#")
         assert (LEAN_ROUTE.parent / path).is_file(), link
         heading = rf"^#+ {anchor.replace('-', ' ')}$"
-        assert not anchor or re.search(heading, (LEAN_ROUTE.parent / path).read_text(), re.M | re.I), link
+        assert not anchor or re.search(heading, (LEAN_ROUTE.parent / path).read_text(encoding="utf-8"), re.M | re.I), link
     # The run below takes the not_required path with a clean scan, so pin the other paths' wording.
     rules = " ".join(card.split())
     for rule in ("not for state-first, Direct, detached or sealed runs", "change to existing behavior declares `required`",

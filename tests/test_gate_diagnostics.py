@@ -319,7 +319,7 @@ FACT = "src/labels.py returns labels as given."
 
 
 def doc_blocks(name):
-    return [body for _, body in re.findall(r"(?ms)^(`{3,})markdown\n(.*?)^\1$", (ROOT / "skills/plan/references" / name).read_text())]
+    return [body for _, body in re.findall(r"(?ms)^(`{3,})markdown\n(.*?)^\1$", (ROOT / "skills/plan/references" / name).read_text(encoding="utf-8"))]
 
 
 def fill_section(text):

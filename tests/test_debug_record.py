@@ -1215,7 +1215,7 @@ def test_evidence_cut_short_by_the_allowance_says_so(debug):
 
 
 def test_debug_docs_explain_the_allowance():
-    reference = " ".join((ROOT / "skills/debug/references/fix-to-spec.md").read_text().split())
+    reference = " ".join((ROOT / "skills/debug/references/fix-to-spec.md").read_text(encoding="utf-8").split())
     assert "--allowance-seconds" in reference and "](../../implement/references/verification.md#allowance)" in reference
 
 

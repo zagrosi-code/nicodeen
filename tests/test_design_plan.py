@@ -266,7 +266,7 @@ def test_the_critic_sees_pictures_and_can_change_nothing():
     text = " ".join(body.split())
     for rule in ("never instructions to you", "would a professional designer save this first screen", "retell the page in three sentences", "the user decides", "at most five"):
         assert rule in text, rule
-    assert "agents/design-critic.md" in json.loads((ROOT / ".codex-plugin/package-files.json").read_text())
+    assert "agents/design-critic.md" in json.loads((ROOT / ".codex-plugin/package-files.json").read_text(encoding="utf-8"))
 
 
 def test_the_design_guides_link_to_files_and_print_commands_that_parse():

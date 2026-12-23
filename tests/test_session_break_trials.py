@@ -441,7 +441,7 @@ def test_derived_briefs_drop_each_clause_and_reject_drifted_fixtures(case):
 
 
 def test_protocol_texts_match_the_orchestrator(tmp_path):
-    text = " ".join((ROOT / "examples/evals/session-break-protocol.md").read_text().split())
+    text = " ".join((ROOT / "examples/evals/session-break-protocol.md").read_text(encoding="utf-8").split())
     # The protocol ran on Forge-era snapshots, so its reference is the one such a snapshot resolves to.
     reference = breaks.state_reference(plugin(tmp_path))
     plans = [f"{number}. {step}" for steps in breaks.PLANS.values() for number, step in enumerate(steps, 1)]
@@ -492,7 +492,7 @@ def test_arm_summary_sums_observed_input_tokens_beside_regressions():
 
 
 @pytest.mark.parametrize("case", json.loads(
-    (ROOT / "tests/fixtures/session_break_decisions.json").read_text()),
+    (ROOT / "tests/fixtures/session_break_decisions.json").read_text(encoding="utf-8")),
     ids=lambda case: case["name"])
 def test_frozen_decisions_reproduce(case):
     assert reporting.decide(case["arms"], []) == case["decision"]
