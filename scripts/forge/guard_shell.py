@@ -2219,7 +2219,7 @@ class ShellReader:
         if first and dialect in ("posix", "pwsh") and text.startswith("~"):
             if re.match(r"~(?:$|/)" if not self.nt else r"~(?:$|[/\\])", text):
                 home = self._home(state)
-                heads, text = None if home is None else [home], text[1:]
+                heads, text = None if home is None else [self._posix(home) if dialect == "posix" else home], text[1:]
             elif dialect == "posix" and re.match(r"~\+(?:$|/)", text):
                 heads, text = self.variable("PWD", state, "posix"), text[2:]
             elif dialect == "posix":
@@ -2247,9 +2247,15 @@ class ShellReader:
         if name in state.variables:
             return state.variables[name]
         if name == "PWD":
-            return list(state.place[1]) or None
+            return [self._posix(path) for path in state.place[1]] or None
         found = None if state.opaque else self.env.get(name.upper() if self.nt else name)
-        return None if found is None else [found]
+        if found is None and name == "HOME" and self.nt:
+            found = self._home(state)  # Git Bash sets it where Windows does not.
+        return None if found is None else [self._posix(found) if name in ("HOME", *_TEMP_VARIABLES) else found]
+
+    def _posix(self, path: str) -> str:
+        """A folder as a POSIX shell on Windows names it, so that a script it is written into reads no escapes in it."""
+        return path.replace("\\", "/") if self.nt else path
 
     def _fallback(self, name: str, empty: bool, text: str, state: _State) -> list[str] | None:
         """What `${NAME-text}` gives: NAME's value, or the text when it has none and, with `empty`, when that is
@@ -2303,7 +2309,7 @@ class ShellReader:
             command = script[0][0]
             words = [word.plain() for word in command.words]
             if len(words) == 1 and words[0] and _program(words[0]) in ("pwd", "get-location", "gl"):
-                return list(state.place[1]) or None
+                return [self._posix(path) for path in state.place[1]] or None
             if (words == ["git", "rev-parse", "--show-toplevel"] and not command.redirects and not command.stdin
                     and state.cwd and not state.opaque
                     and not any(name == "*" or GIT_ENVIRONMENT.fullmatch(name) for name in state.exported)
@@ -2850,6 +2856,8 @@ class ShellReader:
         texts = shell.texts()
         if texts is None:
             return None
+        if shell.dialect == "posix":  # Git Bash hands `//c` on as `/c`, since it takes `/c` for a drive.
+            texts = [text[1:] if re.fullmatch(r"//[^/]+", text) else text for text in texts]
         for index, text in enumerate(texts):
             if text.lower() in ("/c", "/k", "/r"):
                 rest = texts[index + 1:]

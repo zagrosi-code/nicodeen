@@ -1400,6 +1400,10 @@ def windows(monkeypatch, tmp_path):
     ("PowerShell", "Remove-Item -Recurse -Force '\\\\localhost\\c$\\Users\\me'", "the home folder"),
     ("Bash", "rm -rf '//127.0.0.1/C$/Users/me'", "the home folder"),
     ("PowerShell", "Remove-Item -Recurse '\\\\server\\c$\\work\\app\\dist'", "outside the project"),
+    # Git Bash names folders with forward slashes, which a script they are put into keeps, and hands `//c` on as `/c`.
+    ("Bash", 'bash -c "rm -rf $HOME"', "the home folder"), ("Bash", 'X=~; eval "rm -rf $X"', "the home folder"),
+    ("Bash", 'bash -c "rm -rf $(pwd)/.."', "a parent of the project root"), ("Bash", 'bash -c "rm -rf $PWD/.."', "a parent of the project root"),
+    ("Bash", 'cmd //c "rd /s /q $USERPROFILE"', "the home folder"), ("Bash", "cmd //c rd //s //q 'C:\\Users\\me'", "the home folder"),
 ])
 def test_windows_paths_deny_protected_folders(guard, windows, tool, command, why):
     assert f", {why}." in denied(guard, windows, event(tool, {"command": command}, windows))
@@ -1410,6 +1414,7 @@ def test_windows_paths_deny_protected_folders(guard, windows, tool, command, why
     ("PowerShell", "Remove-Item -Recurse -Force C:\\Users\\me\\AppData\\Local\\Temp\\x"),
     ("Bash", "rm -rf /C/WORK/APP/build"), ("PowerShell", "Get-Content README.md"),
     ("PowerShell", "Remove-Item -Recurse '\\\\LOCALHOST\\C$\\work\\app\\dist'"),
+    ("Bash", 'bash -c "rm -rf $PWD/build $TEMP/x"'), ("Bash", 'cmd //c "rd /s /q build"'),
 ])
 def test_windows_paths_pass_project_and_temp_deletes(guard, windows, tool, command):
     assert guard.decide(event(tool, {"command": command}, windows), windows) is None
