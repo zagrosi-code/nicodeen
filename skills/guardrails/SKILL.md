@@ -1,6 +1,6 @@
 ---
 name: guardrails
-description: Stop an agent from deleting files, reading secrets, force-pushing or finishing while tests fail, and save undo points, with project hooks for Claude Code and Codex. Use when asked to block dangerous commands, protect files, secrets or a branch, require passing tests before the agent stops, or set up safety hooks. Not for a one-time check or a code review.
+description: Stop an agent from deleting files, wiping databases, reading secrets, force-pushing or finishing while tests fail, and save undo points, with project hooks for Claude Code and Codex. Use when asked to block dangerous commands, protect files, secrets or a branch, require passing tests before the agent stops, or set up safety hooks. Not for a one-time check or a code review.
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -13,7 +13,10 @@ allowed-tools:
   - Bash(py -3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" next-section *)
 ---
 
-# nicodeen guardrails
+# Guardrails for coding agents
+
+Written rules get skipped; hooks run every time. Turn what the user worries about into the hooks that answer it,
+show the change, install it on their yes, and prove that it works.
 
 For a Git target, run nicodeen’s `team status --target-dir "{target_dir}"` before changing files and, unless it
 reports `unconfigured`, follow [team coordination](../nicodeen/references/collaboration.md).
@@ -25,14 +28,11 @@ there, stop; ask the user to install nicodeen: https://github.com/zagrosi-code/n
 returned argv included, as `python3 "{plugin_root}/scripts/zagrosi_skills.py"` (Python 3.11+, `python` or
 `py -3` on Windows), the form host pre-approvals match. Under `run_workflow.py`, use its supplied Python.
 
-Written rules get skipped; hooks run every time. Turn what the user worries about into the hooks that answer it,
-show the change, install it on their yes, and prove that it works.
-
 ## Choose the hooks
 
 | The user wants | Option |
 |---|---|
-| No deletes outside the project, no reading `.env` files and keys, no push to another remote, no force push to the main branch, no screenshots or large binaries in commits | `--guardrails` |
+| No deletes outside the project, no reading `.env` files and keys, no push to another remote, no force push to the main branch, no screenshots or large binaries in commits, no wiping of remote databases or cloud resources | `--guardrails` |
 | Tests pass before the agent says it is done | `--check "npm test"`, with this project's own command |
 | Every turn can be taken back | `--undo` |
 | The rules for a file appear when it is read | `--rule-briefs`, once the project has [rules](../../docs/rules.md) |

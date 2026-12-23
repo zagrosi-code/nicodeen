@@ -18,6 +18,7 @@ from forge_test_helpers import (
     run_raw,
     run_script_raw,
 )
+from test_installation_contract import SKILLS
 
 
 def test_install_codex_updates_config(tmp_path: Path) -> None:
@@ -39,9 +40,8 @@ def test_install_codex_updates_config(tmp_path: Path) -> None:
     assert "[marketplaces.zagrosi]" not in config.read_text()
     assert dry_run["cache"]["changed"] is True
     assert not Path(dry_run["cache"]["path"]).exists()
-    skills = [f"nicodeen:{name}" for name in ("nicodeen", "project", "plan", "implement", "cleanup", "usertest", "debug", "help", "review", "design")]
-    assert dry_run["verification"]["required_skills"] == skills
-    assert all(f"${skill}" in " ".join(dry_run["next_steps"]) for skill in skills)
+    assert dry_run["verification"]["required_skills"] == SKILLS
+    assert all(f"${skill}" in " ".join(dry_run["next_steps"]) for skill in SKILLS)
 
     installed = run_cmd(
         "install",
@@ -64,8 +64,8 @@ def test_install_codex_updates_config(tmp_path: Path) -> None:
     cache_path = Path(installed["cache"]["path"])
     assert cache_path == tmp_path / "plugins" / "cache" / "zagrosi" / "nicodeen" / PLUGIN_VERSION
     assert (cache_path / ".codex-plugin" / "plugin.json").exists()
-    assert installed["verification"]["required_skills"] == skills
-    for skill in skills:
+    assert installed["verification"]["required_skills"] == SKILLS
+    for skill in SKILLS:
         assert (cache_path / "skills" / skill.split(":")[1] / "SKILL.md").exists()
 
     repeated = run_cmd(
@@ -80,7 +80,7 @@ def test_install_codex_updates_config(tmp_path: Path) -> None:
     assert repeated["changed"] is False
     assert repeated["cache"]["changed"] is False
     assert repeated["backup_path"] is None
-    assert repeated["verification"]["required_skills"] == skills
+    assert repeated["verification"]["required_skills"] == SKILLS
 
 
 def test_update_check_reports_cache_and_config_status(tmp_path: Path) -> None:
@@ -224,9 +224,7 @@ def test_install_codex_verifies_prompt_input_with_cached_plugin(tmp_path: Path) 
     fake_codex.write_text(
         "#!/bin/sh\n"
         "if [ \"$1\" = \"debug\" ] && [ \"$2\" = \"prompt-input\" ]; then\n"
-        "  printf '%s\\n' 'nicodeen:nicodeen' 'nicodeen:project' "
-        "'nicodeen:plan' 'nicodeen:implement' 'nicodeen:cleanup' "
-        "'nicodeen:usertest' 'nicodeen:debug' 'nicodeen:help' 'nicodeen:review' 'nicodeen:design'\n"
+        f"  printf '%s\\n' {' '.join(SKILLS)}\n"
         "  exit 0\n"
         "fi\n"
         "exit 2\n",

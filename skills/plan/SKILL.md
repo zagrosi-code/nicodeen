@@ -1,6 +1,6 @@
 ---
 name: plan
-description: Produce compact, reviewed implementation contracts and ordered sections, with the user's requested analysis depth. Use when asked to plan a change without building it, or to finish an unadmitted nicodeen plan. Not for starting an end-to-end build; nicodeen routes those.
+description: Plan a feature or change before coding, with requirements, files, tests and steps that are reviewed and saved. Use when asked to plan a change without building it, to write a spec, or to finish an unadmitted nicodeen plan. Not for starting an end-to-end build; nicodeen routes those.
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -13,7 +13,7 @@ allowed-tools:
   - Bash(py -3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" next-section *)
 ---
 
-# nicodeen plan
+# Plan a change before coding
 
 For a Git target, run nicodeen’s `team status --target-dir "{target_dir}"` before work or resume and, unless it
 reports `unconfigured`, follow [team coordination](../nicodeen/references/collaboration.md), reusing one task

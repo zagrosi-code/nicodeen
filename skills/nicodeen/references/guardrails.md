@@ -1,8 +1,8 @@
 # Guardrails
 
 The opt-in [hook](hooks.md) that refuses risky calls.
-It denies a call with a reason or says nothing, so the host's permissions still decide the rest. It catches honest
-mistakes. It is not a sandbox, so read its [limits](guardrails-limits.md).
+It denies a call with a reason or says nothing, so the host's permissions decide the rest. It is no sandbox: read its
+[limits](guardrails-limits.md).
 
 | Rule | Denies | To allow |
 |---|---|---|
@@ -10,11 +10,11 @@ mistakes. It is not a sandbox, so read its [limits](guardrails-limits.md).
 | `push-remote` | `git push` to a URL that `allow` doesn't list | Add `host/path`, or a local repository's full path in its own case, with any `.git` suffix it has. A glob matches one segment, as in `github.com/acme/*` |
 | `force-push-default` | Forcing or deleting the remote's default branch (`origin/HEAD`, else `main` and `master`) | Add `<url>:<branch>`, as in `github.com/acme/app:main`, or a bare branch for every remote. Either part may be a glob. A remote with several push URLs needs an entry matching each |
 | `secret-read` | Reading `.env*` files other than `.env.example`, `.env.sample` and `.env.template`, private keys, or credential files in the home folder, in any case and through links, with `Read`, `Grep`, shell readers, network clients or Git paths | Add the path or a glob |
-| `binary-commit` | A `git commit` that adds a new screenshot or other media file, or a binary of at least `max_bytes` (5 MiB) | Add a path glob, or raise `max_bytes` |
+| `binary-commit` | A `git commit` that adds a new media file, or a binary of at least `max_bytes` (5 MiB) | Add a path glob, or raise `max_bytes` |
 | `guard-tamper` | Writes to the guard's config, hook settings or nicodeen's copies in the plugin caches; `hooks uninstall`; `hooks install --guardrails`; and `git stash`, `reset`, `checkout`, `switch`, `restore` or `clean` when it would discard uncommitted changes to the config or those settings or write another revision's | Make the change yourself, or set `enabled` to false |
+| `wipe-data` | Dropping, resetting or emptying a database on another computer, and what a cloud tool destroys, as in `terraform destroy`, `aws s3 rb` or `gh repo delete` | Add those words, or the host the reason names |
 
-Each rule gets one line. It names two more findings after `Also:`, then `and N
-more`, and, when all of them can be allowed, every entry they need.
+Each rule gets one line, with two more findings after `Also:`, then `and N more`.
 
 Write commands plainly, since what the guard can't resolve counts as the worst case:
 
@@ -35,9 +35,9 @@ Write commands plainly, since what the guard can't resolve counts as the worst c
   earlier in the call; `--data-raw` and `--form-string`; and `curl -H "Authorization: Bearer $TOKEN"`.
 - **Bulk changes** count by what they reach: `find . -name '*.pyc' -delete` passes and
   `find . -name '*.json' -delete` is denied, since it can match the settings.
-- **Plugin caches:** reading, copying out and running a copy pass.
+- **Databases** on this computer may be wiped. The command, the environment or a `.env` file gives the address.
 
-Unreadable input, an error, or no answer within 20 seconds denies the call. Without a copy to run, the hook exits 2 with the cause and the way out. A copy whose files fail their integrity check denies every call.
+Unreadable input, an error or 20 seconds without an answer denies the call. Without a copy to run, the hook exits 2 with the cause and the way out. A copy that fails its integrity check denies every call.
 
 ## Config
 
@@ -62,16 +62,15 @@ stays on with nothing allowed, and each reason starts with `config ignored: <why
 Once the guard is on, only users can install or remove it, so give them the
 [guide's commands](https://zagrosi-code-nicodeen.docs7.io/guardrails).
 
-- Install creates the config while it is absent, names it in `guardrails_config`, and allows pushes to
-  `origin`'s push URLs. `push_allow` lists what the config allows, `push_allow_unlisted` the `origin` URLs it
+- Install creates a missing config, names it in `guardrails_config`, and allows pushes to `origin`. `push_allow` lists what the config allows, `push_allow_unlisted` the `origin` URLs it
   lacks, and `push_allow_skipped` why install read none. An existing config never changes. After
   `guardrails-config-failed`, every push is denied until an install creates the config.
 - Commit it, or ignore it in Git: while it is untracked, a `git clean` or `git stash -u` that reaches it is
   denied.
-- A later install without `--guardrails` keeps the guard. Uninstall keeps the config and logs.
-- `hooks self-test` runs 7 checks, one probe per rule and one harmless call, and lists the rules that denied in `rules`.
+- A later install without `--guardrails` keeps the guard.
+- `hooks self-test` runs 8 checks, one probe per rule and one harmless call, and lists the rules that denied in `rules`.
   An enabled rule that allows nothing but, in nicodeen's own answers, denied none of its probes fails the test, which
-  lists that rule in `silent`. It proves the entry answers, not that the host loaded it.
+  lists that rule in `silent`.
 
 ## Logs
 

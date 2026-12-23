@@ -104,7 +104,7 @@ Try the [first task](examples/first-task/README.md).
 /nicodeen:nicodeen Add this feature and finish verification.
 /nicodeen:cleanup Simplify this subsystem while preserving behavior.
 /nicodeen:design Design a site for our start-up.
-/nicodeen:usertest User-test this app.
+/nicodeen:user-testing User-test this app.
 /nicodeen:debug Debug this failing test.
 ```
 

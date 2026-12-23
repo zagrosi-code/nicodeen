@@ -18,6 +18,7 @@ from typing import Any
 from . import markdown as _markdown
 from . import policy as _policy
 from . import rule_sources as _rule_sources
+from . import storage as _storage
 
 # DEC-003: a Forge-era target keeps its lessons in `.forge`; receipts ignore the store's files.
 PATHS = tuple(f"{state}/lessons.md" for state in _policy.STATE_DIRS)
@@ -361,3 +362,41 @@ def loadable(target_dir: Path) -> tuple[list[dict[str, Any]], list[str], int]:
                  for rule, entry in governing if entry["lacks"]]
     return ([{**rule, "applies_when": entry["when"]} for rule, entry in governing if not entry["lacks"]],
             warnings, read)
+
+
+def add(target_dir: Path, title: str, *, file: str | None = None, text: str = "", **fields: str | None) -> dict[str, Any]:
+    """Write one entry at the end of `lessons.md`, or of `lessons/FILE.md`, once the store would load it. Raises for
+    one that is said already, would not parse, or would take the file over its caps, and then writes nothing."""
+    store = _store(target_dir)
+    if store and store.unread:
+        raise ValueError(store.unread[0][1])
+    state = next((state for state, _, _ in _held(target_dir)), _policy.STATE_DIRS[0])
+    name = f"{state}/lessons/{file.removesuffix('.md')}.md" if file else f"{state}/lessons.md"
+    if file and (not _rule_sources.ID.fullmatch(file) or not is_lesson_path(name)):
+        raise ValueError(f"{file!r} cannot name a lessons file; use letters, digits, '-', '_' or '.', such as jobs.")
+    files = {item.path: item for item in store.files} if store else {}
+    title = " ".join(title.split())
+    likeness = sorted(((difflib.SequenceMatcher(None, title.casefold(), entry["title"].casefold()).ratio(), item.path, entry)
+                       for item in files.values() for entry in item.entries), key=lambda row: -row[0])
+    near = [f"{path}:{entry['line']} {entry['title']}" for score, path, entry in likeness if score >= 0.5][:3]
+    if likeness and likeness[0][0] >= 0.85:
+        raise ValueError(f"The lessons already say this; edit that entry instead: {near[0]}")
+    kept = files.get(name)
+    if kept and (kept.text is None or kept.problems):
+        raise ValueError(kept.problems[-1])
+    before = (kept.text or "").rstrip() if kept else ""
+    given = [f"{field}: {' '.join(value.split())}" for field in FIELD_NAMES if (value := fields.get(field))]
+    after = "\n".join([*([before, ""] if before else []), f"## {title}", *given, *(["", text.strip()] if text.strip() else [])]) + "\n"
+    owners = {entry["fields"]["id"]: (entry["title"], path) for path, item in files.items() if path != name
+              for entry in item.entries if "id" in entry["fields"]}
+    entries, _ = _entries(after, name, owners)
+    if len(entries) != (len(kept.entries) if kept else 0) + 1:
+        raise ValueError("The lesson must read as one entry: no heading in its text, and no open comment or code block before it.")
+    if problems := entries[-1]["problems"] + entries[-1]["warnings"]:
+        raise ValueError(" ".join(problems))
+    if len(entries) > MAX_ENTRIES or len(after.encode()) > MAX_BYTES:
+        raise ValueError(f"{name} is full. {FULL.format(folder=f'{state}/lessons')}")
+    path = target_dir / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _storage.write_bytes(path, after.encode())
+    return {"success": True, "path": name, "line": entries[-1]["line"], "text": entries[-1]["text"], "near": near}

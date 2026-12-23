@@ -349,7 +349,7 @@ def test_every_skill_resolves_plugin_root() -> None:
 
 REVIEWER = ROOT / "agents" / "reviewer.md"
 USER_TESTER = ROOT / "agents" / "user-tester.md"
-USER_TEST_SKILL = ROOT / "skills" / "usertest" / "SKILL.md"
+USER_TEST_SKILL = ROOT / "skills" / "user-testing" / "SKILL.md"
 DEBUG_SKILL = ROOT / "skills" / "debug" / "SKILL.md"
 
 
@@ -448,7 +448,7 @@ def test_sealed_tests_keep_the_author_apart_and_order_finish() -> None:
 
 def test_user_test_skill_briefs_a_black_box_tester() -> None:
     frontmatter, body = skill_parts(USER_TEST_SKILL)
-    assert "name: usertest" in frontmatter
+    assert "name: user-testing" in frontmatter
     text = " ".join(body.split())
     # Hosts that list plugin agents run the packaged tester; others give a fresh subagent its file.
     assert "`nicodeen:user-tester`" in text and "`{plugin_root}/agents/user-tester.md`" in text
@@ -779,7 +779,7 @@ def test_lessons_load_through_lessons_select() -> None:
     forge = load_zagrosi_module()
     parser, budget = forge.cli.build_parser(), forge.lessons.BUDGET
     # Every documented command parses to the selection that keeps each load within its budget.
-    prefix = 'python3 "{plugin_root}/scripts/zagrosi_skills.py" lessons '
+    prefix = 'python3 "{plugin_root}/scripts/zagrosi_skills.py" lessons select '
     lines = [line for path in (*ROOT.glob("skills/**/*.md"), *ROOT.glob("docs/*.md"))
              for line in path.read_text(encoding="utf-8").splitlines() if line.startswith(prefix)]
     parsed = [parser.parse_args(shlex.split(line)[2:]) for line in lines]
@@ -857,7 +857,7 @@ def test_delegated_work_returns_before_use() -> None:
     for path in ("implement/SKILL.md", "implement/references/state-first.md",
                  "implement/references/finish-review.md", "implement/references/direct.md",
                  "implement/references/sealed-tests.md", "cleanup/SKILL.md",
-                 "plan/references/research.md", "usertest/SKILL.md", "debug/SKILL.md"):
+                 "plan/references/research.md", "user-testing/SKILL.md", "debug/SKILL.md"):
         text, link = delegation_text(path)
         assert f"Wait for {link} before recording or editing what they inspect." in text, path
         assert "in the foreground when offered" not in text, path
@@ -883,9 +883,9 @@ def test_forge_routes_user_tests_before_implement_postflight() -> None:
         text = (ROOT / path).read_text()
         return " ".join((text.partition(after)[2] if after else text).split())
 
-    link = "](../usertest/SKILL.md)"
+    link = "](../user-testing/SKILL.md)"
     router = normalized("skills/nicodeen/SKILL.md")
-    assert "| [User test](../usertest/SKILL.md) |" in router
+    assert "| [User test](../user-testing/SKILL.md) |" in router
     assert "Name runnable user-facing changes no user test exercised." in router
     finish = normalized("skills/implement/SKILL.md", "\n## Finish\n")
     # The user test comes first, so its fixes are reviewed and covered by the final receipt.
@@ -895,8 +895,8 @@ def test_forge_routes_user_tests_before_implement_postflight() -> None:
     assert "`standard`" in sentence and "`deep`" in sentence
     assert "user-facing changes no user test exercised" in finish
     state_first = normalized("skills/implement/references/state-first.md", "\n## Finish and resume\n")
-    assert state_first.index("](../../usertest/SKILL.md)") < state_first.index("implement-verify")
-    assert "](../../usertest/SKILL.md)" in normalized("skills/plan/references/depth-standards.md")
+    assert state_first.index("](../../user-testing/SKILL.md)") < state_first.index("implement-verify")
+    assert "](../../user-testing/SKILL.md)" in normalized("skills/plan/references/depth-standards.md")
     # Receipt history moved out of Implement to keep it under the word limit.
     assert "[receipt history](references/verification.md)" in finish
     history = normalized("skills/implement/references/verification.md", "\n## Receipt history\n")
@@ -1110,7 +1110,7 @@ def test_lean_route_card_comes_first(tmp_path: Path, capsys) -> None:
         if argv[0] == "implement-verify":
             values["receipt"] = payload["receipt_path"]
     assert called == ["team status", "plan-setup", "postflight", "implement-setup", "implement-verify",
-                      "implement-verify", "implement-record-section", "integrity-scan", "implement-progress",
+                      "implement-verify", "leftovers", "implement-record-section", "integrity-scan", "implement-progress",
                       "postflight"]
     # The saved rulings close the whole-change review; a reworded note would leave it due without failing a gate.
     assert forge.actions.whole_change_review(planning)["state"] == "done"

@@ -1,6 +1,6 @@
 ---
-name: usertest
-description: Test a running project as its users would. Personas attempt goal-based tasks through the real interface, CLI, API or device in black-box sessions, then confirmed bugs are fixed. Use when asked to user-test, dogfood, try out or QA an app or change, or when Implement calls for one. Not for unit tests or code review.
+name: user-testing
+description: User testing of a running app, site, CLI or API by agents who try real tasks as its users would, then fixes for confirmed bugs. Use when asked to user-test, dogfood, try out or QA an app or change, or when Implement calls for one. Not for unit tests or code review.
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -13,7 +13,7 @@ allowed-tools:
   - Bash(py -3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" next-section *)
 ---
 
-# nicodeen user test
+# User testing
 
 For a Git target, run nicodeen’s `team status --target-dir "{target_dir}"` before work or resume and, unless it
 reports `unconfigured`, follow [team coordination](../nicodeen/references/collaboration.md), reusing one task

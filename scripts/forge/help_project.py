@@ -21,48 +21,64 @@ from . import (
 TOPICS = {
     "updates": (r"auto(?:matic(?:ally)?)?[- ]?updat\w*|updat\w* nicodeen|nicodeen updates?|launchagent",
                 ["auto-update status", "auto-update install", "auto-update check", "auto-update uninstall"],
-                "On this Mac, set up nicodeen's daily stable updates for Codex and Claude Code and verify the job."),
+                "Set up nicodeen's daily updates for Codex and Claude Code on this Mac, and check that they run."),
     "undo": (r"undo\w*|undid|roll(?:ed|ing)?[- ]?back|revert\w*|recover\w*|restor\w*|lost (?:\w+ ){0,2}(?:files?|work|changes?|edits?)|"
              r"deleted (?:\w+ ){0,2}files?|take (?:\w+ ){0,3}back",
              ["undo show", "undo restore", "undo list", "undo find", "undo save"],
-             "Undo your last turn: show me what would change first, then put the files back."),
+             "Use nicodeen to undo your last turn: show me what would change first, then put the files back."),
+    "agents-md": (r"(?:agents|claude|gemini)\.?md|agent (?:instructions?|rules?)|(?:update|fix|check|stale|outdated|wrong) (?:\w+ ){0,3}(?:docs|documentation|readme)|"
+                  r"(?:docs|documentation|readme) (?:\w+ ){0,3}(?:stale|outdated|wrong|match\w*|drift\w*)|remember|corrections?|same mistake|lessons?",
+                  ["doc-check", "lessons add", "lessons select"],
+                  "Use nicodeen to check that CLAUDE.md, AGENTS.md and the README still match the code."),
+    "security": (r"secur\w*(?! hooks?)|vulnerab\w*|pen ?test\w*|hack\w*|(?:leak\w*|expos\w*) (?:\w+ ){0,4}(?:keys?|secrets?|data|passwords?|tokens?|databases?)|"
+                 r"safe (?:\w+ ){0,2}(?:launch|ship|release|publish|customers|users)|ready (?:to|for) (?:\w+ ){0,2}(?:launch|production|customers|users)|before (?:\w+ ){0,2}launch\w*",
+                 ["security-scan"],
+                 "Use nicodeen to check this app for security holes before launch: try every route as a stranger and as another customer."),
     "guardrails": (r"guard\w*|protect\w*|safety|safe|secrets?|dangerous|destructive|hooks?|force[- ]?push\w*|rm -rf|"
                    r"(?:block|stop|prevent) (?:\w+ ){0,4}(?:from|delet\w*|push\w*|read\w*|command\w*)|before (?:you|it|the agent) (?:stops?|finish\w*)",
                    ["hooks install", "hooks self-test", "hooks uninstall"],
-                   "Block risky commands in this project, and don't say you are done until its tests pass."),
+                   "Use nicodeen to block risky commands in this project, and to keep you working until its tests pass."),
+    "pull-request": (r"(?:open|prepare|describe|write|ready|split|answer|address|fix) (?:\w+ ){0,4}(?:prs?|pull requests?|review comments?|feedback)|"
+                     r"(?:prs?|pull requests?) (?:\w+ ){0,2}(?:ready|description|queue|comments?|blocked|green)|which (?:prs|pull requests)|"
+                     r"review comments?|(?:failing|red|green) (?:\w+ ){0,2}(?:ci|checks?|build)",
+                     ["pr ready", "pr status", "pr queue", "leftovers"],
+                     "Use nicodeen to get this branch ready for review and draft a description I can stand behind."),
+    "explain": (r"explain (?!how to)|understand\w*|walk me through|(?:code(?:base)?|project|repo\w*) tour|tour of|how (?:does|do) (?!i\b|we\b|you\b)|what (?:does|did) (?:\w+ ){1,5}(?:do|change)",
+                ["review-diff", "why", "codebase-evidence", "doc-check"],
+                "Use nicodeen to explain what this change does, in plain words, with the lines that show it."),
     "resume": (r"resume|continue|next step|left off|progress|existing plan", ["status", "next-section"],
-               "Show me where I left off and which check comes next."),
+               "Use nicodeen to show me where we left off, and carry on from there."),
     "routing": (r"models?|delegat\w*|routing|providers?|tokens?|cost", ["route-model", "provider-status"],
-                "Show which models you would choose for a quick lookup and a risky review, without sending anything."),
+                "Use nicodeen to show which models it would choose for a quick lookup and a risky review. Send nothing."),
     "team": (r"inbox|team\w*|reserv\w*|handoffs?|acknowledg\w*", ["team status", "team inbox"],
-             "Show my pending requests and current reservations. Leave messages and ownership unchanged."),
+             "Use nicodeen to show my open requests and what each of us has reserved. Change nothing."),
     "delivery": (r"deliver\w*|merge\w*|rehears\w*|ci|deploy\w*|approvals?", ["delivery sync", "delivery rehearse"],
-                 "Explain how to check CI on the landing commit and rehearse two proposed changes together."),
+                 "Use nicodeen to check CI on the commit that landed, and to rehearse merging these two changes together."),
     "performance": (r"query|queries|network|budget|performance|latency|benchmarks?", ["performance"],
-                    "Compare query and network counts for the same 100 rows before and after this change."),
+                    "Use nicodeen to compare query and network counts for the same 100 rows before and after this change."),
     "impact": (r"callers?|imports?|consumers?|impact|re-exports?", ["impact"],
-               "Find the callers and tests that depend on this export before I change it."),
-    "review": (r"reviews?|diff|pull request|pr", ["review-diff", "impact"],
-               "Review this diff read-only. Trace callers and show evidence and missing checks for each finding."),
+               "Use nicodeen to find what calls this function, and which tests cover it, before I change it."),
+    "review": (r"reviews?|diff|pull request|pr", ["review-diff", "impact", "leftovers"],
+               "Use nicodeen to review this change without editing it. Show me the caller each finding breaks."),
     "debug": (r"debug\w*|bug|crash\w*|fail\w*|broken|regression", ["debug-record"],
-              "Reproduce the failing test and explain the cause before proposing a fix."),
+              "Use nicodeen to find out why this test fails. Reproduce it and show me the cause before you fix it."),
     "usertest": (r"user[- ]?test\w*|dogfood\w*|qa", [],
-                 "Try the main user journey in a disposable project and report failures without fixing them."),
+                 "Use nicodeen to try this app the way a new customer would, and tell me where they get stuck."),
     "design": (r"redesign\w*|design\w*(?! (?:\w+ ){0,3}(?:schemas?|databases?|tables?|apis?|endpoints?|protocols?|modules?|class(?:es)?|services?|architecture|queues?|algorithms?)\b)|ui|ux|landing pages?|websites?|web pages?|look and feel|typograph\w*|responsive|dashboards?",
                ["design pictures", "design prepare", "design type", "design look", "design film", "design check"],
-               "Design and build this page: tell its story as people scroll, take its pictures and prove it at every width."),
+               "Use nicodeen to design and build this page: tell its story as people scroll, and check it at every width."),
     "verify": (r"checks?|verify|verification|tests?|testing|coverage|mutat\w*|vitest|stryker", ["mutation-plan", "mutation-gate"],
-               "Check this change with the project tests and show which changed lines still lack mutation evidence."),
-    "cleanup": (r"clean[ -]?up|refactor\w*|simplif\w*|dedup\w*", [],
-                "Find one worthwhile simplification and the checks that would protect current callers."),
+               "Use nicodeen to check this change with the project's tests, and show which changed lines nothing tests."),
+    "cleanup": (r"clean[ -]?up|refactor\w*|simplif\w*|dedup\w*|slop|junk|dead code", ["leftovers"],
+                "Use nicodeen to clean up what the last change left behind, without changing what the program does."),
     "project": (r"decompos\w*|multiple projects|split.+brief", ["project-setup"],
-                "Split this brief into independent projects and show which ones can start now."),
+                "Use nicodeen to split this brief into parts that can be built on their own, and say which can start now."),
     "plan": (r"plans?|specs?|design\w*|brief", ["workflow-options", "plan-setup"],
-             "Turn this brief into a lean plan with tests, ownership and compatibility checks. Stop after planning."),
+             "Use nicodeen to plan this change. Show me the plan and stop before you build."),
     "build": (r"build|implement\w*|feature|start|create", ["workflow-options"],
-              "Plan and implement the change described in my brief. Run the checks and stop before publication."),
+              "Use nicodeen to build this: plan it, write the tests first, and stop before you publish anything."),
     "browse": ("", ["commands", "workflow-options", "capability-inventory"],
-               "Show me how to start a small change here and which checks I would need."),
+               "Use nicodeen to tell me how to start a small change here, and which checks I would need."),
 }
 SOURCE_TOPICS = {"browse", "verify", "plan", "build"}
 PLAN_ROOTS = ("planning", ".planning", "plans", "docs/development", "docs/plans", *(f"{d}/plans" for d in policy.STATE_DIRS))
@@ -174,7 +190,7 @@ def _guidance(topic: str, plans: list[dict], packages: list[dict], tools: dict[s
     needs = []
     if topic == "resume":
         if len(plans) > 1:
-            prompt = "Show the saved plans and help me choose which one to resume."
+            prompt = "Use nicodeen to show the saved plans and help me choose which one to resume."
         elif plans:
             plan = plans[0]
             step = plan["next_action"]
@@ -189,15 +205,15 @@ def _guidance(topic: str, plans: list[dict], packages: list[dict], tools: dict[s
             name = "Project root" if package["package"] == "." else package["package"]
             needs.append(f"{name} ({tool}): {package['action']}")
         if topic == "verify" and any(package["runner"] == "vitest" for package in packages):
-            prompt = ("Check this change with Vitest and plan Stryker mutation checks. "
+            prompt = ("Use nicodeen to check this change with Vitest and plan Stryker mutation checks. "
                       "Show any missing tools and ask before downloading anything.")
             if any(package["language"] == "python" for package in packages):
                 prompt += " Include Python tests and mutations too."
         if not packages:
             needs.append("Identify the test command and affected files. No Python or TypeScript sources detected.")
-    if topic in {"review", "impact", "team", "delivery"} and not tools["git"]:
+    if topic in {"review", "impact", "team", "delivery", "pull-request"} and not tools["git"]:
         needs.append("Git is missing from PATH. Local repository checks need Git.")
-    if topic == "delivery" and not tools["gh"]:
+    if topic in {"delivery", "pull-request"} and not tools["gh"]:
         needs.append("GitHub CLI is missing from PATH. A remote status refresh requires an authorised connection.")
     if topic == "updates":
         needs.append("See docs/automatic-updates.md. Setup requires macOS, Git, curl and an enabled official "

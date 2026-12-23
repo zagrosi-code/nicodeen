@@ -16,6 +16,8 @@ The guard is best effort. It never gives full protection:
   unread programs carry them on. A recursive read, such as `grep -r key .`, passes unless the folder is itself
   secret, such as `~/.ssh`. Of programs that send files, it reads only curl, wget, the web cmdlets, `scp` and `rsync`, so
   `gh gist create .env` passes.
+- **Databases behind another name.** `wipe-data` reads neither SQL files, scripts nor requests to a cloud API, and an
+  address on this computer counts as local even when a tunnel leads elsewhere.
 - **Values only the shell knows.** A path built as the command runs is unknown, and so is a folder after a
   skipped branch, a failed `cd`, a `..` past a link or a `source`d file. Deletes, commits and relative reads
   that depend on one are denied, and so is every Git command after a `source`d file or `eval`: run Git in a

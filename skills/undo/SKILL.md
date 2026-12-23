@@ -1,6 +1,6 @@
 ---
 name: undo
-description: Undo what an agent changed, or recover lost files. Takes back the last turn, one file, part of a file or one build section, and finds deleted or discarded work in saved states, Git, session records and editor history. Use when asked to undo, revert, roll back, restore or recover changes or files. Not for reverting a pushed commit, a deploy or a database change.
+description: Undo what Claude Code or Codex changed, or recover deleted and lost files. Takes back the last turn, one file, part of a file or one build section, and finds discarded work in saved states, Git, session records and editor history. Use when asked to undo, revert, roll back, restore or recover changes or files. Not for reverting a pushed commit, a deploy or a database change.
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -13,7 +13,7 @@ allowed-tools:
   - Bash(py -3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" next-section *)
 ---
 
-# nicodeen undo
+# Undo an agent's changes and recover files
 
 For a Git target, run nicodeen’s `team status --target-dir "{target_dir}"` before changing files and, unless it
 reports `unconfigured`, follow [team coordination](../nicodeen/references/collaboration.md).

@@ -1,6 +1,6 @@
 ---
 name: debug
-description: Find and fix the root cause of a bug, failing test, crash, regression or flaky behavior whose cause is unknown, with a captured reproduction, falsifiable hypotheses and evidence before any fix. Use when asked to debug, diagnose or root-cause a failure. Not for a fix whose cause is already known.
+description: Debug a failing test, crash, error or flaky behavior by reproducing it and proving the root cause before any fix. Use when asked to debug, diagnose or root-cause a failure, or why something broke. Not for a fix whose cause is already known.
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -13,7 +13,7 @@ allowed-tools:
   - Bash(py -3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" next-section *)
 ---
 
-# nicodeen debug
+# Debug a failure to its root cause
 
 For a Git target, run nicodeen’s `team status --target-dir "{target_dir}"` before work or resume and, unless it
 reports `unconfigured`, follow [team coordination](../nicodeen/references/collaboration.md), reusing one task

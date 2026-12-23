@@ -60,7 +60,7 @@ rows need the baseline, and after any passing baseline `done` takes that same ch
 
 ## Finish and resume
 
-Run any requested [user test](../../usertest/SKILL.md) and one fresh-context review, where the host supports
+Run any requested [user test](../../user-testing/SKILL.md) and one fresh-context review, where the host supports
 subagents, first. Wait for [delegated agents](../../nicodeen/references/providers.md#delegated-agents) before
 recording or editing what they inspect.
 

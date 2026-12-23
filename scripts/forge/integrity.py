@@ -442,6 +442,14 @@ def scan_diff(text: str) -> list[dict[str, Any]]:
     return scan(parse_diff(text))
 
 
+def weakened(text: str) -> list[dict[str, Any]]:
+    """The blocking flags of a diff that take something away from checks that were there: a test the diff itself adds may
+    skip a platform."""
+    changes = parse_diff(text)
+    new = {change.path for change in changes if change.status == "A"}
+    return [flag for flag in scan(changes) if flag["blocking"] and not (flag["kind"] == "test-skip" and flag["path"] in new)]
+
+
 def _git(target_dir: Path, *args: str, env: dict[str, str] | None = None,
          stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
     try:

@@ -89,7 +89,7 @@ def _decide(store: _undo.Store, commands: tuple[str, ...], session: str | None, 
         weaker = _weaker(store, known, after) if known and not forced else []
         if not weaker:
             passed = _storage.now_iso()
-            _storage.write_json(path, {"version": 1, "commands": list(commands), "tree": after, "passed": passed})
+            _storage.write_json(path, {"version": 1, "commands": list(commands), "tree": after, "passed": passed, "passed_tree": after})
             if after == now:
                 _undo.save(store.root, "passed", " and ".join(commands), session)
             return None
@@ -135,6 +135,17 @@ def failing(target: Path, commands: tuple[str, ...]) -> str | None:
     return record["failed"]["note"] if record.get("failed") else None
 
 
+def proof(target: Path) -> dict[str, Any] | None:
+    """The commands that passed on the files as they are now, and when; None when none did."""
+    if (store := _undo.find_store(target)) is None or not (path := store.folder / f"check-{store.key}.json").exists():
+        return None
+    record = _storage.load_json(path)
+    held = record.get("passed_tree") if isinstance(record, dict) else None
+    if not held or held != (now := _present(store)) and not _only_docs(store, held, now):
+        return None
+    return {"commands": record["commands"], "passed": record["passed"]}
+
+
 def _only_docs(store: _undo.Store, before: str, now: str) -> bool:
     try:
         names = _undo._names(store.git("diff-tree", "-r", "-z", "--name-only", before, now))
@@ -150,7 +161,7 @@ def _weaker(store: _undo.Store, before: str, now: str) -> list[str]:
                          "--dst-prefix=b/", "--no-ext-diff", "--no-textconv", before, now)
     except _undo.UndoError:
         return []
-    flags = [flag for flag in _integrity.scan_diff(diff.decode("utf-8", "replace")) if flag["blocking"]]
+    flags = _integrity.weakened(diff.decode("utf-8", "replace"))
     lines = [f"- {flag['path']}{':' + str(flag['line']) if flag['line'] else ''} ({flag['kind']}) {flag['text']}".rstrip() for flag in flags]
     return lines[:8] + ([f"- and {len(lines) - 8} more"] if len(lines) > 8 else [])
 

@@ -134,8 +134,9 @@ REPOSITORY_URL = f"https://github.com/{REPOSITORY}"
 
 
 SKILLS = {"entry": "nicodeen", "project": "project", "plan": "plan", "implement": "implement",
-          "cleanup": "cleanup", "usertest": "usertest", "debug": "debug", "help": "help", "review": "review",
-          "design": "design", "undo": "undo", "guardrails": "guardrails"}
+          "cleanup": "cleanup", "usertest": "user-testing", "debug": "debug", "help": "help", "review": "review",
+          "design": "design", "undo": "undo", "guardrails": "guardrails",
+          "pull_request": "pull-request", "explain": "explain-code", "agents_md": "agents-md", "security": "security-check"}
 
 
 def skill_ref(role: str) -> str:
@@ -518,6 +519,26 @@ COMMAND_CATALOG = [
         "name": "review-diff", "phase": "utility",
         "summary": "Inspect a diff",
         "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py review-diff --help"],
+    },
+    {
+        "name": "doc-check", "phase": "utility",
+        "summary": "Check what docs say against the code",
+        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py doc-check AGENTS.md --target-dir . --pretty"],
+    },
+    {
+        "name": "security-scan", "phase": "utility",
+        "summary": "List routes, tables and secrets to test",
+        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py security-scan --target-dir . --pretty"],
+    },
+    {
+        "name": "leftovers", "phase": "utility",
+        "summary": "Find junk in a diff",
+        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py leftovers --target-dir . --pretty"],
+    },
+    {
+        "name": "pr", "phase": "utility",
+        "summary": "Ready, check or sort pull requests",
+        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py pr ready --target-dir . --pretty"],
     },
     {
         "name": "route-model", "phase": "utility",

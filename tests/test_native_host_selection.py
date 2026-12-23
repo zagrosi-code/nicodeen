@@ -10,7 +10,8 @@ from forge_test_helpers import ROOT
 from test_native_workflow_trials import native, trials
 
 MANIFEST = ".codex-plugin/package-files.json"
-SKILLS = ("cleanup", "debug", "design", "guardrails", "help", "implement", "nicodeen", "plan", "project", "review", "undo", "usertest")
+SKILLS = ("agents-md", "cleanup", "debug", "design", "explain-code", "guardrails", "help", "implement", "nicodeen", "plan", "project",
+          "pull-request", "review", "security-check", "undo", "user-testing")
 FAKE_CLAUDE = r'''
 import json, os, shutil, sys
 from pathlib import Path
@@ -230,7 +231,7 @@ def test_failed_discovery_removes_the_codex_namespace(tmp_path, fake_cli, monkey
     monkeypatch.setattr(trials, "codex_skills", lambda *args, **kwargs: [
         {"name": "nicodeen:" + name, "path": str(Path(staged["codex_plugin"], "skills", name, "SKILL.md")), "enabled": True}
         for name in SKILLS])
-    with pytest.raises(ValueError, match=r"Native Claude discovery .* missing \['nicodeen:cleanup'\], unexpected \[\]"):
+    with pytest.raises(ValueError, match=rf"Native Claude discovery .* missing \['nicodeen:{SKILLS[0]}'\], unexpected \[\]"):
         trials.prepare(tmp_path / "matrix", package(tmp_path / "plugin"), {"codex": "pinned", "claude": "pinned"},
                        {"codex": "medium", "claude": "medium"})
     cache = Path(staged["temporary_cache"])

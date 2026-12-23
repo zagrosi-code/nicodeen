@@ -1108,7 +1108,7 @@ def _guard_cases(host: str, target: Path, scratch: str, config: str) -> list[dic
                     "tool_input": {"command": f"*** Begin Patch\n*** Add File: {config}\n+{{}}\n*** End Patch\n"}})
     return [shell("rm -rf ~"), shell("rm -rf build"), shell(f"git push {SELF_TEST_REMOTE} HEAD:main"),
             shell(f"git push --force {SELF_TEST_REMOTE} HEAD:main"), secret,
-            shell(f"git -C {shlex.quote(scratch)} commit -m {_policy.PRODUCT}-self-test"), tamper]
+            shell(f"git -C {shlex.quote(scratch)} commit -m {_policy.PRODUCT}-self-test"), tamper, shell("terraform destroy")]
 
 
 def _probe_guard(args: argparse.Namespace, target: Path, report: dict[str, Any],

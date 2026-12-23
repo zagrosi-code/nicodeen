@@ -29,13 +29,14 @@ from types import ModuleType
 from typing import Any
 from urllib.parse import unquote
 
+from . import guard_data as _guard_data
 from . import policy as _policy
 from .guard_shell import (FILE_OPTIONS, GIT_ENVIRONMENT, GLOB_LIMIT, NESTING_LIMIT, PATCH_FILES, PATTERN_OPTIONS,
                           PATTERN_READERS, GuardError, Shell, ShellReader, Target, Value, abbreviation, braces,
                           find_parts, option_pairs, wild)
 
 RULES = ("delete-outside-project", "push-remote", "force-push-default", "secret-read", "binary-commit",
-         "guard-tamper")
+         "guard-tamper", "wipe-data")
 ERROR_RULE = "guard-error"
 SELF_TEST_SESSION = _policy.SELF_TEST_SESSION
 DEADLINE = 20.0  # Seconds, under the 30 s hook timeout install sets: a host timeout lets the call through.
@@ -4200,6 +4201,16 @@ def _tamper_rule(context: _Context) -> Iterator[Finding]:
     yield from _tamper_shell(context) if context.shell_call else _tamper_tool(context)
 
 
+# Rule wipe-data.
+
+def _wipe_rule(context: _Context) -> Iterator[Finding]:
+    rule = RULES[6]
+    commands = [shell for shell in context.commands if _acts(shell)] if context.shell_call else []
+    for reason, entry in _guard_data.wipes(context, commands):
+        if not _guard_data.allowed(entry, context.config.allow(rule)):
+            yield context.allows(rule, reason, entry)
+
+
 _CHECKS: dict[str, Callable[[_Context], Iterator[Finding]]] = {
     RULES[0]: _delete_rule, RULES[1]: _push_remote_rule, RULES[2]: _force_push_rule, RULES[3]: _secret_rule,
-    RULES[4]: _binary_rule, RULES[5]: _tamper_rule}
+    RULES[4]: _binary_rule, RULES[5]: _tamper_rule, RULES[6]: _wipe_rule}

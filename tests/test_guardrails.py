@@ -3414,6 +3414,7 @@ def rule_probes(repo: Path, host: str) -> list[tuple[str, dict]]:
         ("binary-commit", bash("git commit -m x", repo)),
         ("guard-tamper", event("Write", {"file_path": str(config), "content": "{}"}, repo) if host == "claude" else
          event("apply_patch", {"command": patch(f"*** Add File: {config}", "+{}")}, repo)),
+        ("wipe-data", bash("terraform destroy", repo)),
     ]
 
 
@@ -3595,7 +3596,7 @@ def test_uninstall_and_self_test_cover_the_guard(forge, guard, repo, capsys, hos
     code, report = hooks(forge, capsys, "self-test", *target)
     item, = report["hooks"]
     assert code == 0 and report["missing"] == [] and item["passed"], report
-    assert (item["hook"], item["checks"], item["rules"], report["rules"]) == ("guard", 7, sorted(guard.RULES),
+    assert (item["hook"], item["checks"], item["rules"], report["rules"]) == ("guard", 8, sorted(guard.RULES),
                                                                          sorted(guard.RULES))
     assert not (repo / ".nicodeen/guardrails/denials.jsonl").exists()
     planning = make_run(repo / ".planning", repo)
@@ -3718,10 +3719,10 @@ def test_pretty_self_test_shows_each_probe_that_answered_wrongly(forge, repo, ca
     out = capsys.readouterr().out
     lines = out.splitlines()
     assert code == 1 and "Status: FAIL" in lines, out
-    assert any(line.startswith("[FAIL] guard on PreToolUse ") and line.endswith(": 7 of 7 checks differ")
+    assert any(line.startswith("[FAIL] guard on PreToolUse ") and line.endswith(": 8 of 8 checks differ")
                for line in lines), out
     probes = [line for line in lines if line.startswith("  probe {")]
-    assert len(probes) == 7 and all(line.endswith(" exited 1: SyntaxError: invalid syntax") for line in probes), out
+    assert len(probes) == 8 and all(line.endswith(" exited 1: SyntaxError: invalid syntax") for line in probes), out
 
 
 # Docs.
@@ -3749,7 +3750,7 @@ def test_docs_name_every_rule_and_limit(guard):
                    "a locale or terminal one", "A `git commit` message counts as text",
                    "followed by a word only the shell knows", "`read-tree -u`", "as `where` does"):
         assert phrase in limits, phrase
-    for phrase in ("`github.com/acme/app:main`", "`push_allow_unlisted`", "`guardrails_config`", "7 checks",
+    for phrase in ("`github.com/acme/app:main`", "`push_allow_unlisted`", "`guardrails_config`", "8 checks",
                    "starts with `config ignored: <why>`", "after `Also:`", "holds the home folder",
                    "`guardrails-config-failed`", "lists that rule in `silent`", "lists the rules that denied in `rules`",
                    "needs an entry matching each",
@@ -3760,3 +3761,80 @@ def test_docs_name_every_rule_and_limit(guard):
     for phrase in ("Installed hooks follow updates", "(`.orphaned_at`)", "`hooks_notice`",
                    "Run `hooks uninstall` before you remove\n  nicodeen"):
         assert phrase in updates, phrase
+
+
+# Rule wipe-data.
+
+@pytest.mark.parametrize("command, entry", [
+    ("terraform destroy", "terraform destroy"), ("cd infra && terraform -chdir=prod destroy -auto-approve", "terraform destroy"), ("tofu apply -destroy", "tofu apply"),
+    ("doppler run -- terraform destroy", "terraform destroy"), ("pulumi destroy --yes", "pulumi destroy"), ("npx cdk destroy", "cdk destroy"),
+    ("aws --profile prod rds delete-db-instance --db-instance-identifier main", "aws rds delete-db-instance"), ("aws s3 rm s3://photos --recursive", "aws s3 rm"),
+    ("aws s3 rb s3://photos --force", "aws s3 rb"), ("gcloud sql instances delete main", "gcloud sql instances delete"), ("az group delete --name shop", "az group delete"),
+    ("kubectl -n shop delete pvc data", "kubectl delete pvc"), ("kubectl delete pods --all", "kubectl delete"), ("railway volume delete", "railway volume delete"),
+    ("fly volumes destroy vol_1", "fly volumes destroy"), ("heroku pg:reset DATABASE_URL --app shop", "heroku pg:reset"), ("neonctl projects delete p1", "neonctl projects delete"),
+    ("supabase db reset --linked", "supabase db reset"), ("pnpm exec wrangler d1 delete shop", "wrangler d1 delete"), ("gh repo delete acme/shop --yes", "gh repo delete"),
+    ("sudo terraform destroy", "terraform destroy"), ("bash -c 'terraform destroy'", "terraform destroy")])
+def test_wipe_data_denies_what_a_cloud_tool_destroys(guard, root, command, entry):
+    text = denied(guard, root, bash(command, root))
+    assert rules_of(text) == ["wipe-data"] and f'adds "{entry}" to rules.wipe-data.allow' in text
+
+
+REMOTE = "postgres://app:pw@db.shop.io:5432/main"
+
+
+@pytest.mark.parametrize("command, host", [
+    (f'psql {REMOTE} -c "DROP TABLE users"', "db.shop.io"), ('psql -h db.shop.io -c "truncate orders"', "db.shop.io"), ('psql "host=db.shop.io dbname=x" -c "drop schema public cascade"', "db.shop.io"),
+    ('PGHOST=db.shop.io psql -c "DELETE FROM users;"', "db.shop.io"), (f"psql {REMOTE} <<'SQL'\ndrop database main;\nSQL", "db.shop.io"), (f'echo "drop table users" | psql {REMOTE}', "db.shop.io"),
+    ('mysql -hdb.shop.io -e "drop table users"', "db.shop.io"), ('mongosh "mongodb+srv://a:b@shop.mongodb.net/x" --eval "db.dropDatabase()"', "shop.mongodb.net"),
+    ("redis-cli -h cache.shop.io flushall", "cache.shop.io"), ("dropdb -h db.shop.io main", "db.shop.io"), ('psql "$UNKNOWN_URL" -c "drop table users"', "psql"),
+    ('kubectl exec pod -- psql -c "drop table users"', "kubectl"), ("ssh prod 'psql -c \"drop table users\"'", "ssh"), ('wrangler d1 execute shop --remote --command "drop table users"', "wrangler"),
+    (f"DATABASE_URL={REMOTE} npx prisma migrate reset --force", "db.shop.io"), ("supabase db reset --db-url " + REMOTE, "db.shop.io")])
+def test_wipe_data_denies_wiping_a_database_elsewhere(guard, root, command, host):
+    text = denied(guard, root, bash(command, root))
+    assert rules_of(text) == ["wipe-data"] and f'adds "{host}" to rules.wipe-data.allow' in text and "pw@" not in text
+
+
+@pytest.mark.parametrize("command", [
+    "terraform plan -destroy", "terraform destroy --help", "kubectl delete pvc data --dry-run=client", 'git commit -m "terraform destroy docs"', "echo terraform destroy", "grep -r 'drop table' .",
+    "aws s3 ls", "aws --endpoint-url http://localhost:4566 rds delete-db-instance --db-instance-identifier x", "docker compose down -v", "supabase db reset", "dropdb main", "redis-cli flushall",
+    'psql -c "drop table users"', 'psql postgres://a:b@localhost:5432/x -c "drop table users"', 'psql -h 127.0.0.1 -c "truncate orders"', f'psql {REMOTE} -c "select 1"',
+    f'psql {REMOTE} -c "delete from users where id = 3"', 'wrangler d1 execute shop --local --command "drop table users"', "npx prisma migrate dev", "npx prisma migrate reset", "bin/rails db:reset",
+    "python manage.py flush", "gh repo view acme/shop"])
+def test_wipe_data_leaves_this_computer_and_reading_alone(guard, root, command):
+    assert guard.decide(bash(command, root), root) is None
+
+
+@pytest.mark.parametrize("command", ["npx prisma migrate reset", "pnpm prisma db push --accept-data-loss", "bin/rails db:reset", "python manage.py flush --no-input", "npx drizzle-kit push --force"])
+def test_wipe_data_reads_which_database_the_project_uses(guard, root, command):
+    (root / ".env").write_text(f'PORT=3000\nDATABASE_URL="{REMOTE}"\n', encoding="utf-8")
+    text = denied(guard, root, bash(command, root))
+    assert "on the database at db.shop.io, which DATABASE_URL in .env names" in text and "pw" not in text
+    (root / ".env.local").write_text("DATABASE_URL=postgres://a:b@localhost:5432/x\n", encoding="utf-8")
+    assert guard.decide(bash(command, root), root) is None
+
+
+def test_wipe_data_reads_a_settings_file_the_command_names(guard, root):
+    (root / ".env").write_text("DB_HOST=127.0.0.1\n", encoding="utf-8")
+    (root / ".env.production").write_text("DB_HOST=db.shop.io\n", encoding="utf-8")
+    assert guard.decide(bash("php artisan migrate:fresh", root), root) is None
+    assert "DB_HOST in .env.production" in denied(guard, root, bash("dotenv -e .env.production -- php artisan migrate:fresh", root))
+
+
+def test_wipe_data_finds_the_address_behind_a_variable(guard, root, monkeypatch):
+    command = 'psql "$STAGING_URL" -c "drop table users"'
+    (root / ".env").write_text("STAGING_URL=postgres://a:b@localhost/x\n", encoding="utf-8")
+    assert guard.decide(bash(command, root), root) is None
+    monkeypatch.setenv("STAGING_URL", REMOTE)
+    assert "db.shop.io" in denied(guard, root, bash(command, root))
+
+
+@pytest.mark.parametrize("entry", ["terraform destroy", "TERRAFORM DESTROY", "terraform *"])
+def test_wipe_data_allows_what_the_user_lists(guard, root, entry):
+    allow(root, wipe_data=[entry])
+    assert guard.decide(bash("terraform destroy", root), root) is None
+    assert "wipe-data" in denied(guard, root, bash("pulumi destroy", root))
+
+
+def test_wipe_data_can_be_turned_off(guard, root):
+    write_config(root, {"version": 1, "rules": {"wipe-data": {"enabled": False}}})
+    assert guard.decide(bash("terraform destroy", root), root) is None

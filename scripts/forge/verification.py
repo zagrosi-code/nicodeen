@@ -272,6 +272,11 @@ def _authorization(match: re.Match) -> str:
     return match[0][:match.start("credential") - match.start()] + REDACTED
 
 
+# What services issue, told by its form alone.
+TOKEN = re.compile(r"(?<![\w.-])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|glpat-[\w-]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}"
+                   r"|sk-[\w-]{20,}|[rs]k_(?:live|test)_[A-Za-z0-9]{10,}|whsec_[A-Za-z0-9+/]{20,}|sb_secret_[\w-]{20,}|A(?:KI|SI)A[A-Z0-9]{16}|AIza[\w-]{35}"
+                   r"|npm_[A-Za-z0-9]{20,}|pypi-[\w-]{20,}|hf_[A-Za-z0-9]{20,}|eyJ[\w-]{5,}\.eyJ[\w-]{5,}\.[\w-]*"
+                   r"|LS0tLS1CRUdJTi[A-Za-z0-9+/=]*)", re.ASCII)
 _SECRETS = [
     (re.compile(rf"{_BEGIN}{_KEY_LINE}*{_NEXT_LINE}-----END {_LABEL}", re.MULTILINE), rf"\g<prefix>{REDACTED}"),
     (re.compile(rf"-----BEGIN {_LABEL}[ \t]++[A-Za-z0-9+/=]{{16,}}+(?:[ \t]++[A-Za-z0-9+/=]++)*+[ \t]++-----END {_LABEL}"),
@@ -283,10 +288,7 @@ _SECRETS = [
     (re.compile(r"(?i)(\bbearer[ \t]+)[A-Za-z0-9._~+/-]{16,}=*"), rf"\1{REDACTED}"),
     (re.compile(r"(?<=://)([^/\s:@\"']*):[^/\s\"']+@"), rf"\1:{REDACTED}@"),
     (re.compile(r"(?<=://)[A-Za-z0-9_-]{20,}(?=@)"), REDACTED),
-    (re.compile(r"(?<![\w.-])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|glpat-[\w-]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}"
-                r"|sk-[\w-]{20,}|[rs]k_(?:live|test)_[A-Za-z0-9]{10,}|A(?:KI|SI)A[A-Z0-9]{16}|AIza[\w-]{35}"
-                r"|npm_[A-Za-z0-9]{20,}|pypi-[\w-]{20,}|hf_[A-Za-z0-9]{20,}|eyJ[\w-]{5,}\.eyJ[\w-]{5,}\.[\w-]*"
-                r"|LS0tLS1CRUdJTi[A-Za-z0-9+/=]*)", re.ASCII), REDACTED),
+    (TOKEN, REDACTED),
 ]
 # `name=value`, `"name": "value"` and `name: value` pairs; the name decides, and values need 8+ characters.
 _ASSIGNMENT = re.compile(r"(?<![\w./])(?<![\w.]-)(?P<name>[A-Za-z_][\w.-]*)(?P<close>\\?[\"'])?[ \t]*"

@@ -1,6 +1,6 @@
 ---
 name: project
-description: Split broad software briefs into dependency-ordered specs for the plan skill; keep coherent features together. Use when a brief spans several independent products or planning units. Not for a single feature or fix.
+description: Split a PRD or large project into ordered specs for spec-driven development, one per unit, and track what is done. Use when a brief spans several independent products or planning units. Not for a single feature or fix.
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -13,7 +13,7 @@ allowed-tools:
   - Bash(py -3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" next-section *)
 ---
 
-# nicodeen project
+# Split a large project into specs
 
 For a Git target, run nicodeen’s `team status --target-dir "{target_dir}"` before
 work or resume and, unless it reports `unconfigured`, follow [team coordination](../nicodeen/references/collaboration.md),

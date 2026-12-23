@@ -1,6 +1,6 @@
 ---
 name: cleanup
-description: Simplify existing code while preserving behavior. Use when asked to clean an AI-generated or difficult repository, split godfiles, remove duplication or dead layers, or review a PR for unnecessary complexity. Not for new features, bug fixes or intended behavior changes.
+description: Refactor, simplify or clean up code without changing what it does, from dead code and duplication to huge files and an agent's leftovers. Use when asked to refactor, simplify, clean up an AI-generated or difficult repository, split a big file, remove duplication, or review a PR for unnecessary complexity. Not for new features, bug fixes or intended behavior changes.
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -13,7 +13,7 @@ allowed-tools:
   - Bash(py -3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" next-section *)
 ---
 
-# nicodeen cleanup
+# Refactor and clean up code
 
 For a Git target, run nicodeen’s `team status --target-dir "{target_dir}"` before work or resume and, unless it
 reports `unconfigured`, follow [team coordination](../nicodeen/references/collaboration.md), reusing one task
@@ -39,8 +39,11 @@ authorization counts.
 2. For a repository cleanup, rank the highest-value problems by impact and regression risk in the existing plan:
    mixed responsibilities, repeated policy, dead or speculative layers, unclear state/side effects, misleading
    names, missing error handling, and weak tests.
-3. For a final PR pass, inspect only the diff and affected callers. Repair complexity it introduced or met; put
-   unrelated debt in the summary, and never start a second whole-repository cleanup on your own.
+3. To clean up after an agent, or for a final PR pass, inspect only the diff and affected callers. Start with
+   `leftovers --target-dir "{target_dir}" --base main`: it finds placeholders, swallowed errors, debugging, unused
+   functions, comments left from the chat, near copies, stray files and unused packages. Each is a lead: read it,
+   then remove it or say why it stays. Repair complexity the change introduced or met; put unrelated debt in the
+   summary, and never start a second whole-repository cleanup on your own.
 4. Establish existing test results, and report earlier failures apart, never as a clean baseline. Add
    characterization tests where coverage cannot protect public results, errors, ordering, exports, and side
    effects. Use [compatibility checks](../implement/references/compatibility.md) for meaningful refactors,

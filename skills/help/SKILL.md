@@ -1,6 +1,6 @@
 ---
 name: help
-description: Explain what nicodeen can do in the current project, with examples, available tools and saved work. Use when asked how to use nicodeen, which workflow to choose, how to check a change, or what a next step would be. Not for starting or resuming work, reviewing code or answering general programming questions.
+description: Show what nicodeen can do in this project, which skill fits and how to continue saved work, with examples to say. Use when asked how to use nicodeen, which workflow to choose, how to check a change, or what a next step would be. Not for starting or resuming work, reviewing code or answering general programming questions.
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -13,7 +13,7 @@ allowed-tools:
   - Bash(py -3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" next-section *)
 ---
 
-# nicodeen help
+# What nicodeen can do here
 
 Answer `/nicodeen:help`, `$nicodeen:help`, or a question like “What can nicodeen do here?” or “How do I check
 this change?”. Explain the options. Leave files, plans, the team board and the network untouched: never run a

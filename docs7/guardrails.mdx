@@ -5,8 +5,7 @@ description: Install a hook that blocks risky deletes, pushes, secret reads and 
 ---
 
 Guardrails are an opt-in hook for Claude Code and Codex. Before a tool call runs, plain
-rules either deny it with a reason or stay silent. No model decides. They catch honest
-mistakes and are not a sandbox.
+rules either deny it with a reason or stay silent. No model decides. They are not a sandbox.
 
 ## Install guardrails in Claude Code
 
@@ -56,19 +55,19 @@ Codex skips a hook until you trust it. Commit the rules file and exclude
 
 ## Check that guardrails work
 
-The self-test sends the hook seven sample calls, one that breaks each rule and one harmless
+The self-test sends the hook eight sample calls, one that breaks each rule and one harmless
 delete. Nothing in them runs. In Claude Code, expect:
 
 ```text
 nicodeen HOOKS SELF-TEST
 Status: PASS
 Path: /work/app/.claude/settings.json
-[PASS] guard on PreToolUse '^(Bash|PowerShell|Read|Grep|Write|Edit|MultiEdit|NotebookEdit)$': 7 checks agree
-Guard rules that denied their probes: binary-commit, delete-outside-project, force-push-default, guard-tamper, push-remote, secret-read
+[PASS] guard on PreToolUse '^(Bash|PowerShell|Read|Grep|Write|Edit|MultiEdit|NotebookEdit)$': 8 checks agree
+Guard rules that denied their probes: binary-commit, delete-outside-project, force-push-default, guard-tamper, push-remote, secret-read, wipe-data
 ```
 
 Open `/hooks` in the host to confirm that it loaded the hook. If the status is `FAIL`,
-follow `Next action`, which is usually to run `hooks install` again.
+follow `Next action`, usually to run `hooks install` again.
 
 ## See what each rule blocks
 
@@ -80,6 +79,7 @@ follow `Next action`, which is usually to run `hooks install` again.
 | `secret-read` | Reading `.env` files, private keys and credential files. Samples such as `.env.example` pass |
 | `binary-commit` | Committing a new image or video, or a binary of 5 MiB or more |
 | `guard-tamper` | Changing the guardrails file or hook settings |
+| `wipe-data` | Emptying a database on another computer, or destroying cloud resources, as `terraform destroy` does |
 
 A blocked call tells the agent which rule stopped it and what would allow it:
 
@@ -93,7 +93,7 @@ Logged to /work/app/.nicodeen/guardrails/denials.jsonl.
 
 Edit `.nicodeen/guardrails.json` yourself, because agents cannot. Add the value that the
 denial names to its rule's `allow` list, then ask the agent to repeat the command. The next
-call reads the new file. Relative paths start at the project root.
+call reads the new file.
 
 ```json
 {
@@ -140,7 +140,7 @@ tail -n 5 .nicodeen/guardrails/denials.jsonl
 
 The log starts with the first denial. Each line holds the time, host, session, tool, folder,
 rules and a redacted copy of the input. With [project hooks](/hooks) installed for a plan,
-the log sits in that plan's folder. Every denial names its log file.
+the log sits in that plan's folder.
 
 ## Keep guardrails through updates
 
@@ -172,7 +172,7 @@ python3 "$helper" hooks uninstall --host claude --target-dir "$PWD" --guardrails
 The rules file and the log stay. Without `--guardrails`, this removes every nicodeen hook
 for that host. For Codex, write `~/.codex` and `--host codex`.
 
-Do this before you uninstall nicodeen. A hook without a copy to run blocks every call it
+Do this before you uninstall nicodeen: a hook without a copy to run blocks every call it
 checks and says `nicodeen guard hook failed`. To end that, reinstall nicodeen or delete the
 hook's entry from the settings file yourself.
 

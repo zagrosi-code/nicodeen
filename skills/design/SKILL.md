@@ -1,6 +1,6 @@
 ---
 name: design
-description: Design and build websites, product screens and design systems at the level of the best start-up sites, with a story told by scrolling, pictures made for it, and proof from a real browser at every width and state. Use when asked to design, redesign, restyle, polish, animate or critique a page, app, dashboard, component or design system. Not for back-end work, or for a bug whose look is right.
+description: Design and build a website, landing page, dashboard or app screen at the level of the best start-up sites, with a story told by scrolling, pictures made for it and proof from a real browser. Use when asked to design, redesign, restyle, polish, animate or critique a page, app, component or design system. Not for back-end work, or for a bug whose look is right.
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -13,7 +13,7 @@ allowed-tools:
   - Bash(py -3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" next-section *)
 ---
 
-# nicodeen design
+# Design and build pages worth remembering
 
 For a Git target, run nicodeen’s `team status --target-dir "{target_dir}"` before
 work or resume and, unless it reports `unconfigured`, follow [team coordination](../nicodeen/references/collaboration.md),
