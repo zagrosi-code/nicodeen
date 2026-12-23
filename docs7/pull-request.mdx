@@ -59,8 +59,8 @@ Use nicodeen to merge main into my branch and resolve the conflicts.
 ```
 
 It reads what each side wanted, with the commits that say why, and writes the version that does both.
-If both can't hold, it asks you. Before it commits, it counts the lines both sides wrote. A line that
-got lost shows up here, though Git sees nothing wrong:
+If both can't hold, it asks you. Before it commits, it counts the lines both sides wrote. A lost
+line shows up here, though Git sees nothing wrong:
 
 ```text
 discounts and main
@@ -125,8 +125,8 @@ Then [review the first one](/review).
 Opening or editing a pull request, pushing, posting a reply and resolving a thread happen when you asked
 for them or said yes. It never merges a pull request, ticks a box for you, or force-pushes a branch under review.
 
-Claude Code can also keep watching a pull request: type `/steward` yourself. For
-several branches that depend on each other, see [stacked pull requests](/delivery).
+Claude Code can also watch a pull request: type `/steward` yourself. For branches that depend on each
+other, see [stacked pull requests](/delivery).
 
 ## Use the commands
 
@@ -142,5 +142,5 @@ python3 "$helper" pr conflicts --base origin/main --pretty
 python3 "$helper" pr split --whole big --step money-format --step cart-total --pretty -- npm test
 ```
 
-After a round of fixes, `pr ready --since COMMIT` with the commit that reviewers saw finds rewritten
-history, files that vanished and weakened tests.
+After fixes, `pr ready --since COMMIT`, with the commit that reviewers saw, finds rewritten history,
+vanished files and weakened tests.
