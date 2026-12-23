@@ -9,8 +9,12 @@ import tempfile
 from pathlib import Path
 
 from . import mutation_plan as plan
+from . import storage
 from .child_process import execute
 from .sealed import SealError
+
+STORES = frozenset({".bin", ".bun", ".pnpm", ".store", "node_modules"})  # Folders in node_modules that hold packages, as a scope does.
+CACHES = frozenset({".cache", ".vite", ".vite-temp", ".vitest"})
 
 
 def _read(argv: list[str], cwd: Path, env: dict[str, str], timeout: float) -> str:
@@ -91,6 +95,31 @@ def prepare(copy: Path, packages: list[dict], env: dict[str, str], timeout: floa
     return prepared
 
 
+def stage(source: Path, place: Path, target: Path, copy: Path, *, copying: bool = False) -> None:
+    """Give the copy a node_modules of its own whose entries lead to the installed packages, so that an install there empties none
+    of the project's folders. A link to a package of the workspace leads to the copy's."""
+    place.mkdir()
+    for entry in os.scandir(source):
+        here, leads = place / entry.name, Path(entry.path)
+        if storage.linked(leads):
+            link = os.readlink(leads)
+            leads = Path(os.path.realpath(leads) if os.path.isabs(link) else os.path.normpath(source / link))
+            if leads.is_relative_to(target) and not (copying and "node_modules" in leads.relative_to(target).parts):  # Not copied yet, maybe.
+                leads = copy / leads.relative_to(target)
+        elif entry.name in CACHES:
+            continue
+        elif not entry.is_dir():
+            shutil.copy2(leads, here)
+            continue
+        elif entry.name in STORES or entry.name.startswith("@") and source.name == "node_modules":
+            stage(leads, here, target, copy, copying=copying)
+            continue
+        if not copying:
+            here.symlink_to(leads, target_is_directory=entry.is_dir())
+        elif leads.is_dir():
+            shutil.copytree(leads, here, symlinks=True)
+
+
 def link_packages(target: Path, copy: Path, packages: list[dict]) -> None:
     """Expose installed dependencies in workspace packages as the gate already does at the root."""
     for row in packages:
@@ -99,11 +128,11 @@ def link_packages(target: Path, copy: Path, packages: list[dict]) -> None:
             destination = copy / dependency.relative_to(target)
             if dependency.is_dir() and not os.path.lexists(destination):
                 try:
-                    destination.symlink_to(dependency, target_is_directory=True)
-                except OSError:
-                    # Windows can prohibit directory symlinks. Never dereference arbitrary dependency links.
+                    stage(dependency, destination, target, copy)
+                except OSError:  # Windows can prohibit directory symlinks.
+                    shutil.rmtree(destination, ignore_errors=True)
                     try:
-                        shutil.copytree(dependency, destination, symlinks=True)
+                        stage(dependency, destination, target, copy, copying=True)
                     except OSError as exc:
                         raise SealError("mutation-tools-unavailable", f"Cannot stage {dependency} in the copy: {exc}") from exc
 

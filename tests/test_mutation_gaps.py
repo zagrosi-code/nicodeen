@@ -2,6 +2,7 @@
 
 import json
 import os
+from pathlib import Path
 import shutil
 import sys
 
@@ -9,7 +10,8 @@ import pytest
 
 from forge_test_helpers import SCRIPT, run_raw
 from runtime_support import load_runtime
-from test_undo import git, write
+from test_mutation_gate import symlinks_work
+from test_undo import disk, git, write
 
 CART = """FREE_FROM = 50
 
@@ -205,6 +207,49 @@ def test_what_people_read(repo):
     shown = run_raw("test-gaps", "--target-dir", str(repo), "--file", "cart.py:12-13", "--pretty", "--", *UNITTEST).stdout.splitlines()
     assert shown[0].startswith("3 small mistakes in 1 file, one at a time: the tests noticed 1 (")
     assert shown[1:] == ["", "No test notices when", "  cart.py:12  “<” is “<=”: if price < 0:", "  cart.py:13  this line is gone: raise ValueError(\"negative\")"]
+
+
+def test_tests_that_install_leave_the_projects_packages_alone(repo):
+    write(repo, {".gitignore": "node_modules\n", "node_modules/pad/index.js": "pad\n", "node_modules/@shop/tax/index.js": "tax\n"})
+    before = disk(repo)
+    install = """import pathlib, shutil, unittest
+for entry in pathlib.Path("node_modules").iterdir():
+    shutil.rmtree(entry) if entry.is_dir() and not entry.is_symlink() else entry.unlink()
+unittest.main(module=None, argv=["unittest"])"""
+    assert gaps(repo, "--file", "cart.py", command=(sys.executable, "-c", install))["noticed"] and disk(repo) == before
+
+
+def packages(tmp_path):
+    """A project and a copy of it whose packages came with npm, pnpm, a link to a folder nearby and a workspace."""
+    target, copy = (tmp_path / name for name in ("shop", "copy"))
+    write(target, {f"node_modules/{name}": f"{name}\n" for name in (
+        "pad/index.js", ".pnpm/tax@1/node_modules/tax/index.js", ".prisma/client/index.js", ".cache/build/one", ".package-lock.json")}
+        | {"packages/cart/index.js": "the project's\n"})
+    write(tmp_path, {"near/index.js": "near\n", "copy/packages/cart/index.js": "the step's\n"})
+    for name, to in (("cart", "../packages/cart"), ("@shop/cart", target / "packages/cart"), ("tax", ".pnpm/tax@1/node_modules/tax"), ("near", "../../near"),
+                     (".pnpm/node_modules/tax", "../tax@1/node_modules/tax"), (".bin/pad", "../pad/index.js")):
+        link = target / "node_modules" / name
+        link.parent.mkdir(exist_ok=True)
+        link.symlink_to(Path(to), target_is_directory=not name.startswith(".bin"))
+    return target.resolve(), copy.resolve()
+
+
+@pytest.mark.parametrize("links", [True, False])
+def test_where_each_package_in_the_copy_leads(forge, tmp_path, monkeypatch, links):
+    if not symlinks_work(tmp_path):
+        pytest.skip("Links are unavailable")
+    target, copy = packages(tmp_path)
+    if not links:  # Windows can refuse them; there a tool in .bin is a file.
+        (target / "node_modules/.bin/pad").unlink()
+        monkeypatch.setattr(forge.mutation_stryker.Path, "symlink_to", lambda *_args, **_options: (_ for _ in ()).throw(OSError("no right to")))
+    forge.mutation_stryker.link_packages(target, copy, [{"package": "."}])
+    held = copy / "node_modules"
+    assert not held.is_symlink() and not (held / ".cache").exists() and (held / ".package-lock.json").read_text() == ".package-lock.json\n"
+    said = {name: (held / name / "index.js").read_text().strip() for name in ("pad", "tax", ".pnpm/node_modules/tax", ".prisma/client", "cart", "@shop/cart", "near")}
+    assert said == {"pad": "pad/index.js", "tax": ".pnpm/tax@1/node_modules/tax/index.js", ".pnpm/node_modules/tax": ".pnpm/tax@1/node_modules/tax/index.js",
+                    ".prisma/client": ".prisma/client/index.js", "cart": "the step's", "@shop/cart": "the step's", "near": "near"}
+    shutil.rmtree(held)
+    assert (target / "node_modules/.pnpm/node_modules/tax/index.js").exists() and (tmp_path / "near/index.js").exists()
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="needs Node.js")
