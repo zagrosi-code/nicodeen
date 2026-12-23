@@ -377,13 +377,16 @@ def test_a_module_that_only_the_project_has_proves_nothing(repo, environment, na
     assert report["findings"] == [{"kind": "step-unproved", "step": 2, "text": "Step 2, two, may pass only with a later one's code."}]
 
 
-def test_a_check_that_installs_itself_into_the_project_is_named(repo, environment):
+@pytest.mark.parametrize("before", [True, False])
+def test_a_check_that_installs_itself_into_the_project_is_named(repo, environment, before):
     python_path, link = environment
+    if not before:
+        link.unlink()
     step(repo, "whole", "main", MONEY)
     git(repo, "branch", "one")
-    install = f"import os, pathlib; pathlib.Path({str(link)!r}).write_text(os.getcwd()); print('Ran 1 test in 0.0s\\n\\nOK')"
+    install = "import os, pathlib, site; pathlib.Path(site.getsitepackages()[-1], '_shop.pth').write_text(os.getcwd()); print('Ran 1 test in 0.0s\\n\\nOK')"
     report = split(repo, "whole", "one", check=("--", python_path, "-c", install), code=1)
-    assert report["findings"][0]["kind"] == "installed" and "Install the project there again" in report["next_action"]
+    assert link.exists() and report["findings"][0]["kind"] == "installed" and "Install the project there" in report["next_action"]
 
 
 def test_what_the_check_starts_with(repo, tmp_path, monkeypatch):

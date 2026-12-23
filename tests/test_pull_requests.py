@@ -258,14 +258,23 @@ def test_nothing_secret_and_nothing_a_terminal_acts_on_is_printed(repo):
 
 def test_a_secret_in_any_commit_is_named_and_never_shown(repo):
     word, key = "h7Gk" + "29ds", "sk_" + "live_" + "A1b2C3d4E5f6G7h8I9j0"
-    commit(repo, {"src/old.py": f'URL = "postgres://a:{word}@db.shop.io/x"\n'})
-    branch(repo, {**CHANGE, "src/pay.py": f'KEY = "{key}"\n', "tests/test_db.py": f'\nURL = "postgres://a:{word}@db.shop.io/x"\nNEXT = "postgres://b:{word}@db.shop.io/x"\n'})
+    settings = f"PASSWORD_SALT={word * 2}\n"
+    commit(repo, {"src/old.py": f'URL = "postgres://a:{word}@db.shop.io/x"\n', "src/list.py": "ONE = 1\n"})
+    branch(repo, {**CHANGE, "src/pay.py": f'KEY = "{key}"\n', "old/.env": settings, "tests/test_db.py": f'\nURL = "postgres://a:{word}@db.shop.io/x"\nNEXT = "postgres://b:{word}@db.shop.io/x"\n'})
     added = git(repo, "rev-parse", "--short", "HEAD").strip()
-    commit(repo, {"src/pay.py": "KEY = os.environ['KEY']\n", ".env": f"PASSWORD_SALT={word * 2}\n", ".env.example": "API_KEY=your-key-here\n"})
+    (repo / "old/.env").unlink()
+    commit(repo, {"src/pay.py": "KEY = os.environ['KEY']\n", ".env": settings, ".env.example": "API_KEY=your-key-here\n", "src/list.py": "ONE = 2\n"})
+    git(repo, "switch", "-q", "main")
+    commit(repo, {"src/list.py": "ONE = 3\n"})
+    git(repo, "switch", "-q", "side")
+    with pytest.raises(subprocess.CalledProcessError):
+        git(repo, "merge", "-q", "main")
+    commit(repo, {"src/list.py": f'ONE = 3\nURL = "postgres://a:{word}@db.shop.io/x"\n'}, "merge")
     report = ready(repo)
+    gone = "which the history keeps although a later commit took it out."
     assert [(problem["where"], problem["text"]) for problem in report["problems"] if problem["kind"] == "secret"] == [
-        (".env:1", "It holds the secrets of a settings file."),
-        ("src/pay.py", f"Commit {added} holds a key that starts with sk_live_, which the history keeps although it is gone from the file."),
+        (".env:1", "It holds the secrets of a settings file."), ("old/.env", f"Commit {added} holds the secrets of a settings file, {gone}"),
+        ("src/list.py:2", "It holds a password inside an address."), ("src/pay.py", f"Commit {added} holds a key that starts with sk_live_, {gone}"),
         ("tests/test_db.py:2", "It holds a password inside an address in a test, and 1 more.")]
     assert not [secret for secret in (word, key) if secret in json.dumps(report) or secret in ready(repo, "--pretty")]
 

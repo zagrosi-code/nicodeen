@@ -150,16 +150,17 @@ def _leads(changes: list[list[dict[str, Any]]]) -> list[tuple[int, dict[str, Any
     return found
 
 
-def _editable(target: Path, argv: list[str]) -> set[str]:
-    """Folders of the project that the Python of the check imports from: an editable install leads there, not to a step."""
+def _editable(target: Path, argv: list[str], scratch: Path) -> set[str]:
+    """Folders of the project that the Python of the check imports from: an editable install leads there, not to a step. Those
+    of the scratch folder count too: a check that installs itself leads the project's Python there."""
     program = os.path.join(target, argv[0]) if os.path.dirname(argv[0]) else shutil.which(argv[0]) or ""
     places = {"", os.path.dirname(program), *(str(target / folder) for folder in (".venv/bin", ".venv/Scripts", "venv/bin", "venv/Scripts"))}
     folders = set()
-    for python in {found for place in places for name in ("python", "python3") if (found := shutil.which(os.path.join(place, name)))}:
+    for python in {found for place in places for name in ("python", "python3") if (found := shutil.which(name, path=place or None))}:
         said = _child_process.execute([python, "-c", IMPORTS], target, env={"PYTHONPATH": "", "PYTHONIOENCODING": "utf-8"})["stdout"]
         folders |= {Path(os.path.realpath(line)) for line in said.splitlines() if os.path.isabs(line)}
     inside = {folder.relative_to(target).as_posix() for folder in folders if folder.is_relative_to(target) and folder.is_dir()}
-    return {folder for folder in inside if not _sealed._cache(folder)}
+    return {folder for folder in inside if not _sealed._cache(folder)} | {str(folder) for folder in folders if folder.is_relative_to(scratch)}
 
 
 def _borrowed(target: Path, copy: Path, folders: set[str]) -> tuple[str, str] | None:
@@ -276,7 +277,7 @@ def _run_checks(root: Path, checkout: Path, setup: dict[str, str], report: dict[
                 timeout: float) -> str | None:
     """Run the check on every step, and say what to do about the first that it doesn't prove."""
     report["command"] = argv
-    rows, findings, folders = report["steps"], report["findings"], _editable(root, argv)
+    rows, findings, folders = report["steps"], report["findings"], _editable(root, argv, checkout.parent)
     lists = [{row["path"] for row in _numbers(checkout, setup, head, heads[-1]) if PACKAGES.search(row["path"])} for head in heads]
     for row, head, other in zip(rows, heads, lists, strict=True):
         row["check"] = _check(root, checkout, setup, head, f"step-{row['step']}", argv, timeout, folders)
@@ -287,9 +288,9 @@ def _run_checks(root: Path, checkout: Path, setup: dict[str, str], report: dict[
             row["look_at"].append({"kind": "borrowed", "path": borrowed[1],
                                    "text": f"It imports {borrowed[0]}, which it lacks. The check may have used {borrowed[1]} of the project: the Python "
                                            "environment has an editable install that leads there."})
-    if _editable(root, argv) != folders:
+    if _editable(root, argv, checkout.parent) != folders:
         findings.append({"kind": "installed", "text": "The check installed its temporary copy into the Python environment of the project."})
-        return f"{findings[-1]['text']} Install the project there again, such as with pip install -e ., and leave the installing out of the check."
+        return f"{findings[-1]['text']} Install the project there, such as with pip install -e ., and leave the installing out of the check."
     bad = [row for row in rows if not row["check"]["passed"]]
     if not bad:
         borrowing = [row for row in rows if any(lead["kind"] == "borrowed" for lead in row["look_at"])]

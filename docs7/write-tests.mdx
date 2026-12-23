@@ -73,9 +73,10 @@ Swift, Ruby, PHP, Dart and Groovy.
 
 ## Know the limits
 
-- It works in a copy that holds your files but no ignored folders except `node_modules`, and puts the copy
-  back before each run. Your project isn't changed. A database or service your tests use is the same one as always, so point them at a
-  test copy.
+- It works in a copy that holds your files and links to the packages in `node_modules`, but no other ignored
+  folder, and puts the copy back before each run. Your project isn't changed, unless a test writes inside an
+  installed package. A database or service your tests use is the same one as always, so point them at a test
+  copy.
 - A mistake that doesn't compile counts as noticed, so a gap can stay hidden.
 - It runs your code and tests with your permissions. Use it on code you trust.
 - Tests that pass on one run and fail on the next stop it. It shows what the failed run said: fix those

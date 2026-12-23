@@ -726,7 +726,7 @@ def test_a_turn_is_saved_whole_from_any_folder_of_the_repository(forge, repo, mo
                                ("packages/pay", "packages/shop/index.js", "packages/shop/index.js"), ("packages/pay", "README.md", "README.md"),
                                ("packages/shop", str(repo / "README.md"), "README.md"), (".", "packages", everything[1:])):
         shown = undo(target, "show", "--path", path)
-        assert shown["changed"] == ([name] if isinstance(name, str) else name) and f"--target-dir {shlex.quote(str(repo))}" in shown["next_command"]
+        assert shown["changed"] == ([name] if isinstance(name, str) else name) and f"--target-dir {shlex.quote(repo.as_posix())}" in shown["next_command"]
     assert undo(second, "restore")["changed"] == everything and disk(repo) == before
 
 

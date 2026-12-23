@@ -34,10 +34,10 @@ what still holds: saving replaces it, and keeps it in a file of older notes.
 python3 "{plugin_root}/scripts/zagrosi_skills.py" --pretty handover save --target-dir "{target_dir}" --note "{file}"
 ```
 
-`--note -` reads standard input. It looks up every file, name and command that the note gives, takes out what looks like
-a secret and names the line, adds the commit and the uncommitted files, and keeps one note per branch, or per commit
-without one, in `.nicodeen/handover/`, which Git ignores. Correct what it lists and save again. Then tell the user the
-next step, and what it says about a worktree that will be removed.
+`--note -` reads standard input. It looks up the files, names and commands in backticks, takes out what looks like a
+secret and names the line, adds the commit and the uncommitted files, and keeps one note per branch, or per commit
+without one, in `.nicodeen/handover/`, which Git ignores. A linked worktree takes its notes along when it is removed.
+Correct what it lists and save again. Then tell the user the next step.
 
 ## Go on from one
 

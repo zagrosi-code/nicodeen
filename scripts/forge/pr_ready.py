@@ -234,7 +234,7 @@ def _text_problems(root: Path, body: str, title: str, files: list[_leftovers.Cha
         found.append(_problem("unsaid", f"The change deletes {len(gone)} file{'s' * (len(gone) > 1)}, and the text doesn't say so.", "Say why.", gone[0]))
     for number, line in enumerate(_integrity._lines(body), 1):
         where = f"text line {number}"
-        if (claim := CLAIM.search(line)) and not (proof and TESTS_PASS.search(line)):
+        if CLAIM.search(line) and not (proof and TESTS_PASS.search(line)):
             found.append(_problem("claim", f"\u201c{_markdown.brief(line, 200)}\u201d", "Name the command and its result, or drop the claim.", where))
         if VAGUE.search(line):
             found.append(_problem("vague", f"\u201c{_markdown.brief(line, 200)}\u201d", "Say what changes for whom, or drop it.", where))
@@ -262,28 +262,36 @@ def _weaker(root: Path, base: str, head: str) -> list[dict[str, Any]]:
     return _integrity.weakened(_leftovers.diff(root, base, head))
 
 
-def _secrets(root: Path, base: str, texts: dict[str, bytes]) -> list[dict[str, Any]]:
+def _held(path: str, text: str) -> list[tuple[int, str, str]]:
+    """The secrets in a file, or in the lines added to it: the line, what it is, and its text."""
+    if _security_scan.ENV_FILE.search(path) and _security_scan.holds_secrets(text):
+        return [(1, "the secrets of a settings file", "")]
+    return _security_scan.secrets_in(path, text, code=kind(path) in ("code", "tests"))
+
+
+def _secrets(root: Path, base: str, files: list[_leftovers.Changed], gaps: list[str]) -> list[dict[str, Any]]:
     """The files that would give a secret away. Every commit of the branch counts, as its history keeps what a later one took out."""
-    log = _git(root, "-c", "core.quotePath=true", "log", "--format=%x00%h", "--patch", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv",
-               "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short", f"{base}..HEAD", "--")
+    try:
+        log = _provenance.git(root, "-c", "core.quotePath=true", "-c", f"core.bigFileThreshold={_change_snapshot.MAX_TEXT}", "log", "--format=%x00%h", "--patch", "--unified=0",
+                              "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short", f"{base}..HEAD", "--") or ""
+    except ValueError as exc:
+        gaps.append(f"Secrets that a commit of this branch added and a later one took out: {exc}")
+        log = ""
     parts = iter(re.split(r"^\0(\w+)\n", log, flags=re.MULTILINE)[1:])
+    added = [(commit, change.path, [line for hunk in change.hunks for _, line in hunk.added]) for commit, patch in zip(parts, parts) for change in _integrity.parse_diff(patch)]
+    added += [("HEAD", file.path, [file.line(number) for number in sorted(file.added)]) for file in files if not file.unread]  # A merge can bring one too.
     found: dict[str, dict[str, tuple[str, str]]] = {}  # By file each secret, with what it is and the newest commit that added it.
-    for commit, patch in zip(parts, parts):
-        for change in _integrity.parse_diff(patch):
-            path, text = change.path, "\n".join(line for hunk in change.hunks for _, line in hunk.added)
-            if _security_scan.ENV_FILE.search(path) and _security_scan.holds_secrets(text):
-                found.setdefault(path, {})[""] = "the secrets of a settings file", commit
-                continue
-            for _, what, secret in _security_scan.secrets_in(path, text, code=kind(path) in ("code", "tests")):
-                found.setdefault(path, {}).setdefault(secret, (what, commit))
+    for commit, path, lines in added:
+        for _, what, secret in _held(path, "\n".join(lines)):
+            found.setdefault(path, {}).setdefault(secret, (what, commit))
     problems = []
     for path, secrets in sorted(found.items()):
-        now = texts[path].decode("utf-8", "replace") if path in texts else None
-        here = sorted((now.count("\n", 0, now.index(secret)) + 1, what) for secret, (what, _) in secrets.items() if secret in now) if now is not None else []
+        now = _provenance.git(root, "show", f"HEAD:{path}", check=False)
+        here = next(((line, what) for line, what, secret in _held(path, now or "") if secret in secrets), None)
         what, commit = next(iter(secrets.values()))
-        said = f"It holds {here[0][1]}" if here else f"Commit {commit} holds {what}, which the history keeps although it is gone from the file"
+        said = f"It holds {here[1]}" if here else f"Commit {commit} holds {what}, which the history keeps although a later commit took it out"
         more = len(secrets) - 1
-        problems.append(_problem("secret", said + (f", and {more} more" if more else "") + ".", SECRET, f"{path}:{here[0][0]}" if here else path))
+        problems.append(_problem("secret", said + (f", and {more} more" if more else "") + ".", SECRET, f"{path}:{here[0]}" if here else path))
     return problems
 
 
@@ -358,7 +366,7 @@ def check(root: Path, base: str | None, body: str | None, title: str, since: str
     tip = start.tip or start.commit
     about, gaps = rules(root, tip), list(present.gaps)
     proof = _finish_check.proof(root)
-    problems = _secrets(root, start.commit, present.texts) + _branch_problems(root, start.commit, tip, files, about, body_file, gaps)
+    problems = _secrets(root, start.commit, files, gaps) + _branch_problems(root, start.commit, tip, files, about, body_file, gaps)
     if since:
         told = {(problem["kind"], problem["text"]) for problem in problems}
         problems += [problem for problem in _since(root, since, start.commit) if (problem["kind"], problem["text"]) not in told]
@@ -405,7 +413,7 @@ def run(args: argparse.Namespace) -> int:
     try:
         root = _provenance.repo_root(Path(args.target_dir).resolve())
         body_file = Path(args.body_file) if args.body_file else None
-        report = check(root, args.base, body_file and body_file.read_text(encoding="utf-8-sig"), args.title, args.since, body_file)
+        report = check(root, args.base, body_file.read_text(encoding="utf-8-sig") if body_file else None, args.title, args.since, body_file)
     except (OSError, ValueError, _integrity.IntegrityError) as exc:
         report = {"success": False, "error": str(exc)}
     return _output.print_json(_markdown.shown(report), 0 if report["success"] else 1, text=_text)

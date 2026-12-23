@@ -314,6 +314,7 @@ def test_help_offers_only_the_note_of_what_is_checked_out(repo, monkeypatch):
     assert offered(side) == []
     handover.save(side, NOTE)
     assert offered(side / "src") == ["side.md"]
+    (side / ".git").unlink()  # Windows hides it, and lets nobody write to a hidden file.
     write(side, {".git": "gitdir: ../shop/.git/worktrees/side\n"})
     assert offered(side) == ["side.md"]
     git(repo, "switch", "-qc", "next")

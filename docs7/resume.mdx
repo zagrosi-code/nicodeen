@@ -32,9 +32,9 @@ Use nicodeen to write down where we are, so that a new session can go on.
 ```
 
 The note holds the goal, what was decided, what works, what was tried in vain and the one step to take
-next. nicodeen looks up every file, name and command in it and takes out what looks like a secret. It keeps
-one note per branch in `.nicodeen/handover/`, which Git ignores, and the notes it replaced beside it. In the
-new session, say:
+next. nicodeen looks up the files, names and commands in backticks and takes out what looks like a secret.
+It keeps one note per branch in `.nicodeen/handover/`, which Git ignores, and the notes it replaced beside
+it. In the new session, say:
 
 ```text
 Use nicodeen to go on from the note.
@@ -73,7 +73,7 @@ helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_sk
 python3 "$helper" help --topic resume --pretty
 ```
 
-It lists the saved plans and notes. `handover show --pretty` prints the note of this branch. Ask a plan
+It lists the saved plans and this branch's note, which `handover show --pretty` prints. Ask a plan
 where it stopped:
 
 ```bash

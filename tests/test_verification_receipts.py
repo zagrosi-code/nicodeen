@@ -794,7 +794,7 @@ def test_redaction_leaves_what_only_says_where_a_secret_is_or_what_it_is_like(wo
 @pytest.mark.parametrize("line", [
     f"- **Password:** {NAMED}", f"- **DB password**: `{NAMED}`", f"- `DB_PASSWORD` is `{NAMED}`", f"| Admin password | {NAMED} |", f"The admin password is {NAMED}", f"**API key:** `{NAMED}`",
     f"Set `STRIPE_SECRET_KEY` to `{NAMED}`", f"Log in with password `{NAMED}`", f"- *Password (staging)*: *{NAMED}", f"API key for staging: {NAMED} (until Friday)", f"Password: {NAMED} for the admin",
-    f"The password for the admin user is {NAMED}", f"DB_PASSWORD (see .env): {NAMED}", f"DB password — {NAMED}", f"- password -> `{NAMED}`",
+    f"The password for the admin user is {NAMED}", f"DB_PASSWORD (see .env): {NAMED}", f"DB password — {NAMED}", f"- password -> `{NAMED}`", f"Token → {NAMED}",
     f"export DB_PASSWORD={NAMED}", f"`curl -u admin:{NAMED} https://api.shop.test`"])
 def test_redaction_reads_a_note_past_its_markdown(workspace, line):
     redact = workspace[0].verification.redact

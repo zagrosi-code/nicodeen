@@ -179,10 +179,11 @@ def _git(search: Search) -> Iterator[Seen]:
 
 
 def _specs(want: str) -> list[str]:
-    """What Git finds a wanted file by. It takes brackets for a pattern, though some frameworks have them in names."""
+    """What Git finds a wanted file by. It takes brackets for a pattern, though some frameworks have them in names, and on Windows
+    a backslash before one for a folder."""
     if want == ".":
         return ["."]
-    return [want] if "/" in want else [want, f"*/{want}", "*/" + re.sub(r"([\[\]])", r"\\\1", want)]
+    return [want] if "/" in want else [want, f"*/{want}", "*/" + want.replace("[", "[[]")]
 
 
 def _claude(search: Search) -> Iterator[Seen]:
@@ -232,9 +233,9 @@ def _claude_copies(row: dict[str, Any], search: Search, folder: Path, session: s
         if isinstance(copy, str) and re.fullmatch(r"[\w@.-]+", copy):
             above = backup.get("realParentDir")
             name = search.name(Path(raw).name, above) if isinstance(above, str) else search.name(raw, row.get("cwd"))
-            paths = [own] if (own := folder / session / copy).is_file() else folder.glob(f"*/{copy}")
-            for path in paths if name else ():
-                yield Seen(name, _seconds(backup.get("backupTime")), "Claude Code's checkpoint", b""), path
+            if name:
+                for path in [own] if (own := folder / session / copy).is_file() else folder.glob(f"*/{copy}"):
+                    yield Seen(name, _seconds(backup.get("backupTime")), "Claude Code's checkpoint", b""), path
 
 
 def _codex(search: Search) -> Iterator[Seen]:
