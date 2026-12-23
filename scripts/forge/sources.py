@@ -92,7 +92,7 @@ TEST_MANIFEST = {
     "test_example_rulings.py": "e373ffa314bd824cf05dcf86ad3828349c042e1b6e5820c9fb63850915abd306",
     "test_external_plans.py": "72a4e60d99053bf2c65d04d9340c5e383899ea43174098fae670f20eca62af79",
     "test_features.py": "39a9dc9855a3f1cfcca40a86f2e4176af7e8f3ed8c404915821e7824451a435f",
-    "test_finish_check.py": "2b50c0fc590ebd98712b6c3c3964e311699eebee8841062779b56180bd1b99c7",
+    "test_finish_check.py": "bade23f098f30becbbdbded54950e8edba389b673628df3c3a023d504fe711ff",
     "test_gate_diagnostics.py": "f9d9d1c6729c8e3f26d178fc4d98f7427eb9e6f146567be9515fc0cea49681ec",
     "test_gate_reports.py": "ec66506cd61ee4c63e3715e412db372f089cc4d498f03f7343b8eed3e004426f",
     "test_group_binding.py": "e1d08381988dac690dee00bd95cc6cbf674d71bdc9b4b22bbdd62ed934d57b57",

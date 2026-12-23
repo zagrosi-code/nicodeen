@@ -108,6 +108,16 @@ def test_the_check_runs_only_after_a_change_to_more_than_docs(root, stop):
     assert stop(stop_hook_active=True, hook_event_name="SubagentStop") is None
 
 
+@pytest.mark.parametrize("folder", [".nicodeen", "packages/pay/.nicodeen"])
+def test_nicodeens_own_files_are_no_change(root, stop, prompt, forge, folder):
+    """Such as a handover note: it neither starts the check nor makes the last pass stale."""
+    write(root, {"src/a.txt": "fine\n"})
+    assert stop() is None and runs(root) == 1
+    prompt("one")
+    write(root, {f"{folder}/handover/.gitignore": "*.tmp\n", f"{folder}/handover/main.json": "{}", f"{folder}/guardrails.json": "{}"})
+    assert stop() is None and runs(root) == 1 and forge.finish_check.proof(root)
+
+
 @pytest.mark.parametrize("files", [{}, {"dev.log": "GET /\n"}, {"app.tsbuildinfo": "{}"}])
 def test_only_what_this_turn_changed_is_checked(root, stop, prompt, files):
     """Not the user's own edits before the prompt, nor what a server logs or Git ignores."""
@@ -161,7 +171,7 @@ def test_a_failure_that_comes_back_as_a_prompt_is_not_forgotten(root, stop, prom
 
 
 @GIT
-@pytest.mark.parametrize("files, made, checked", [({"notes.md": "words\n"}, False, False), ({"src/a.txt": "bad\n"}, False, True),
+@pytest.mark.parametrize("files, made, checked", [({"notes.md": "words\n", ".nicodeen/handover/side.json": "{}"}, False, False), ({"src/a.txt": "bad\n"}, False, True),
                                                   ({"src/a.txt": "bad\n"}, True, True)])
 @pytest.mark.parametrize("meanwhile", ["nothing", "a message", "a background agent"])
 def test_a_worktree_the_turn_made_is_compared_with_its_commit(root, stop, prompt, tmp_path, files, made, checked, meanwhile):

@@ -32,6 +32,7 @@ TRIES = 3  # Failures handed back in one turn. Claude Code itself ends a turn af
 SHOWN, WIDE = 3000, 300  # Characters of a failing command's output, and of one line; hosts cap what a hook may say at 10,000.
 DOCS = {".md", ".mdx", ".rst", ".adoc"}  # Not .txt, which also names requirements and fixtures.
 IDLE = {*DOCS, ".log"}  # Files no check reads.
+OURS = re.compile(rf"(?:^|/)(?:{'|'.join(map(re.escape, _policy.STATE_DIRS))})/")  # Handover notes, lessons, logs and settings.
 WAITING = ("subagent", "teammate", "workflow")  # Work the session waits for; a dev server is a `shell` task.
 TURNS, TURN_AGE = 50, timedelta(days=1)  # Git may drop the noted files of a turn after a day.
 REPORTS = re.compile(r"(?:^|/)(?:coverage|htmlcov|lcov-report|\.nyc_output|playwright-report|test-results)/")
@@ -261,7 +262,7 @@ def proof(target: Path) -> dict[str, Any] | None:
 # The files.
 
 class _Files(_undo.Store):
-    """Undo's store with an index of its own: these trees leave out what Git ignores, such as a log or a cache."""
+    """Undo's store with an index of its own: these trees leave out nicodeen's files and what Git ignores, such as a cache."""
 
     @property
     def index(self) -> Path:
@@ -269,7 +270,7 @@ class _Files(_undo.Store):
 
 
 def _present(store: _undo.Store) -> str:
-    """The project's files as a tree, by what Git doesn't ignore."""
+    """The project's own files as a tree, by what Git doesn't ignore."""
     files = _Files(**vars(store))
     with _storage.file_lock(store.folder / f"check-{store.key}", _undo.LOCK_SECONDS):
         try:
@@ -284,7 +285,7 @@ def _present(store: _undo.Store) -> str:
 def _read(files: _Files) -> str:
     taken, facts = _undo._scan(files)
     ignored = set(facts["ignored"])
-    return _undo._tree(files, [name for name in taken if name not in ignored])
+    return _undo._tree(files, [name for name in taken if name not in ignored and not OURS.search(name)])
 
 
 def _changed(store: _undo.Store, before: str, now: str) -> list[str] | None:
@@ -312,7 +313,7 @@ def _committed(project: _Project, session: str | None) -> bool:
         made = int(_undo._git(root, "rev-list", "-1", "--timestamp", "HEAD").split()[0])
     except _undo.UndoError:  # No commit yet.
         return False
-    changed = [name for entry in listed if not _undo.PROTECTED.match(name := entry[3:])]
+    changed = [name for entry in listed if not (OURS.search(name := entry[3:]) or _undo.PROTECTED.match(name))]
     return all(PurePosixPath(name).suffix.lower() in IDLE for name in changed) and all(
         made < _time(turn["since"]["at"]).timestamp() for turn in _turns(project) if turn["session"] == session)
 
