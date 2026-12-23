@@ -157,7 +157,7 @@ def test_the_kit_flies_a_camera_through_pictures_inside_each_other(browser, tmp_
                 assert not page.evaluate(asked)  # What lies further along the way waits for the first step.
                 if drawn:
                     page.evaluate("() => { live.at = 1; }")
-                    assert until(browser, lambda: page.evaluate(asked))
+                    assert until(browser, lambda: page.evaluate("() => live.metres() > 9"))  # It waits where it was until the picture has come.
                 far = at(page, 1)
                 assert page.evaluate(asked) is drawn
                 assert close[0] == [2, 600, 0, 300] and all(red(dot) for dot in close[1]), close
