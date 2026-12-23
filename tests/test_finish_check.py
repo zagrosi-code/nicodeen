@@ -435,6 +435,7 @@ def test_a_check_that_leaves_a_process_behind_has_passed(root, stop, forge, monk
     assert (stop() is None) is passes
 
 
+@pytest.mark.skipif(os.name != "posix", reason="cmd.exe says 1, as for a failure.")
 def test_a_command_that_is_not_there_is_not_blamed_on_the_code(root, stop):
     """As in a new worktree without node_modules."""
     write(root, {"src/a.txt": "new\n"})
