@@ -1,4 +1,4 @@
-"""Package inventory and serialized, recoverable installed-cache replacement."""
+"""Compare an installed copy of the plugin with its source, and replace it safely, one run at a time."""
 
 from __future__ import annotations
 

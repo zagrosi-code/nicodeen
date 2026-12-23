@@ -1,4 +1,4 @@
-"""Forge sections."""
+"""The sections of a plan: the manifest that lists them, dependencies, risk terms, sizes and which are ready to build."""
 
 from __future__ import annotations
 

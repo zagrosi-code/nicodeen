@@ -1,4 +1,4 @@
-"""Forge transaction io."""
+"""The file steps of a detached section record: stage, publish, roll back and clean up its transaction folder."""
 
 from __future__ import annotations
 

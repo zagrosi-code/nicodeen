@@ -1,5 +1,7 @@
-"""Rule briefs: after the agent reads a file, the lessons, rule files and ADRs that govern it, as `rules select`
-picks them, added to the model's context. Advisory only: no decision, model, network or child process."""
+"""Rule briefs: when the agent reads a file, the rules, lessons and ADRs that govern it reach the model's context.
+
+They are the ones `rules select` picks. Advisory only: no decision, model, network or child process.
+"""
 
 from __future__ import annotations
 

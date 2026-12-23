@@ -1,4 +1,4 @@
-"""Forge gates."""
+"""Run a gate command in this process or a worker, and shape the report that preflight and postflight share."""
 
 from __future__ import annotations
 

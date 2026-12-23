@@ -1,4 +1,4 @@
-"""Forge handoff host."""
+"""The host's side of a privileged hand-off: fixed programs, the gate runner, source probes and receipt checks."""
 
 from __future__ import annotations
 

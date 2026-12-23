@@ -1,4 +1,4 @@
-"""Explicit local team opt-in, durable pending work and per-checkout identity."""
+"""One checkout's part in a team: that it opted in, who it is, and work that has yet to reach the board."""
 from __future__ import annotations
 
 from contextlib import contextmanager

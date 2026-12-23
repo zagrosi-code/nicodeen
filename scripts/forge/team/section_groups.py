@@ -1,4 +1,4 @@
-"""Portable section groups bound to a committed plan and an exact Git tree."""
+"""Hand a group of a committed plan's sections to another checkout and verify what comes back: `section-group`."""
 from __future__ import annotations
 
 import argparse

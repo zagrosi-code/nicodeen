@@ -1,4 +1,4 @@
-"""Native host identity and installed Claude Code plugin state."""
+"""Which agent host runs this helper, and which copies of the plugin Claude Code has installed."""
 
 from __future__ import annotations
 

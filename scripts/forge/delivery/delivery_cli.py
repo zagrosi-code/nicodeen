@@ -1,4 +1,4 @@
-"""Command arguments for repository-local PR and delivery evidence."""
+"""Command arguments of `delivery`: track pull requests, their stages and what was released."""
 from __future__ import annotations
 
 import argparse

@@ -1,4 +1,4 @@
-"""Forge processes."""
+"""Run one child process for detached work, with a deadline, and prove that nothing it started is left."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Forge doctor."""
+"""The `doctor` command: whether the plugin's manifests, skills and version are complete and agree."""
 
 from __future__ import annotations
 

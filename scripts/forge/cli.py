@@ -1,4 +1,4 @@
-"""Forge cli."""
+"""The command line: every command's options and the module that handles it. Start here to find a command."""
 
 from __future__ import annotations
 

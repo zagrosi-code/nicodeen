@@ -1,4 +1,4 @@
-"""Git-backed cooperative work board; application refs and files remain untouched."""
+"""The team's board, kept in a Git ref of the shared repository. No branch or file of the project is touched."""
 from __future__ import annotations
 
 from dataclasses import dataclass

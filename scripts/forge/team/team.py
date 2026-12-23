@@ -1,4 +1,4 @@
-"""Opt-in team lifecycle; coordination never substitutes for local verification."""
+"""Join a team's board, claim work, check it and leave: what the `team` commands do. It never replaces local checks."""
 from __future__ import annotations
 
 from contextlib import contextmanager

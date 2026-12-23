@@ -1,5 +1,7 @@
-"""A section's check on its source as it was before its change, which this checkout already holds: in copies of the
-checkout, so that no source here is touched."""
+"""Run a section's check on the source as it was before its change, which this checkout already holds.
+
+It runs in copies of the checkout, so that no source here is touched.
+"""
 
 from __future__ import annotations
 

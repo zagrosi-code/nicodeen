@@ -1,6 +1,11 @@
 name: Publish to npm
 
-# npm trusts this repository and this file name, so no token is stored. `released` leaves prereleases out.
+# npm trusts this repository and this file name, so no token is stored. If the file is renamed or npm asks for a login,
+# an owner of the package replaces the one trust npm keeps, naming the current file (npm 11.15 or newer):
+#   npm trust list nicodeen
+#   npm trust revoke nicodeen --id <id>
+#   npm trust github nicodeen --repo zagrosi-code/nicodeen --file publish.yml --allow-publish
+# `released` leaves prereleases out.
 on:
   release:
     types: [released]
@@ -34,6 +39,6 @@ jobs:
             exit 0
           fi
           npm publish || {
-            echo "::error::npm did not publish nicodeen $version. If the log asks for a login, npm does not trust this workflow: see Releases in AGENTS.md."
+            echo "::error::npm did not publish nicodeen $version. If the log asks for a login, npm does not trust this workflow: its first lines say how to renew that."
             exit 1
           }

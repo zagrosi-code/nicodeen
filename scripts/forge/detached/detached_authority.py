@@ -1,4 +1,4 @@
-"""Forge detached authority."""
+"""Reopen a detached run's saved settings and check its target, plan and sources before anything is written."""
 
 from __future__ import annotations
 

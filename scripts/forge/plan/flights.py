@@ -1,4 +1,4 @@
-"""Forge flights."""
+"""Preflight and postflight: the gates before and after the project, plan, implement and release phases."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Bind local Forge plans to cooperative team claims at mutation boundaries."""
+"""Refuse a build command that the team's claims do not cover, before it writes anything."""
 from __future__ import annotations
 
 import hashlib

@@ -1,4 +1,4 @@
-"""Forge context."""
+"""Pick the parts of a plan that one section needs: `context-brief`, `implementation-packet`, budgets and plan diffs."""
 
 from __future__ import annotations
 

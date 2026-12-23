@@ -1,4 +1,4 @@
-"""Source-linked compact contracts and unfinished first-plan scaffolds."""
+"""A compact plan's contract: each requirement linked to its lines in the brief, and the draft a first plan starts from."""
 
 from pathlib import Path
 import json

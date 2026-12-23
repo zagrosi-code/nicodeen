@@ -1,4 +1,4 @@
-"""Forge recovery."""
+"""Finish or roll back a detached section record that was cut off, from its transaction journal."""
 
 from __future__ import annotations
 

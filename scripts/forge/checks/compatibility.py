@@ -1,4 +1,4 @@
-"""Source-bound, repeatable caller checks for explicitly declared mutable sections."""
+"""Compatibility checks: a section's callers are tested on its original source, then again on the changed one."""
 
 from __future__ import annotations
 

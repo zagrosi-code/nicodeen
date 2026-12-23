@@ -1,4 +1,4 @@
-"""Forge planning snapshot."""
+"""Fingerprint a planning folder and hold it unchanged while a detached command runs."""
 
 from __future__ import annotations
 

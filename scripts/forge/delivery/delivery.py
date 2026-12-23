@@ -1,4 +1,4 @@
-"""PR stacks and source-attributed delivery observations shared by local worktrees."""
+"""Pull request stacks and what was seen of their delivery, in a ledger that a project's worktrees share: `delivery`."""
 from __future__ import annotations
 
 from contextlib import contextmanager

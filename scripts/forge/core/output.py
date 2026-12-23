@@ -1,4 +1,4 @@
-"""Forge output."""
+"""Turn a command's result into what is printed: JSON for agents, readable text for people and failure summaries."""
 
 from __future__ import annotations
 

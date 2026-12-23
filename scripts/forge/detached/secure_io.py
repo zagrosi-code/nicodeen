@@ -1,4 +1,4 @@
-"""Forge secure io."""
+"""Read and write files below an open folder descriptor, following no link: canonical JSON and files written once."""
 
 from __future__ import annotations
 

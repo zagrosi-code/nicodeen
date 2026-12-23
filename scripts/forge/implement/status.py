@@ -1,4 +1,4 @@
-"""Forge status."""
+"""The `status` command: where a plan, a small change or a project stands, and its next step."""
 
 from __future__ import annotations
 

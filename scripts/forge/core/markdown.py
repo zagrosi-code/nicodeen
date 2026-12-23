@@ -1,4 +1,4 @@
-"""Forge markdown."""
+"""Read Markdown as plans and briefs write it: headings, fences, tables, requirement IDs and verification fields."""
 
 from __future__ import annotations
 

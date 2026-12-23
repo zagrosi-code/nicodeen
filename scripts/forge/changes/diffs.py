@@ -1,4 +1,4 @@
-"""Forge diffs."""
+"""What Git says changed: names in a diff and hidden files, for `patch-scope`, `commit-message`, `implementation-drift`."""
 
 from __future__ import annotations
 

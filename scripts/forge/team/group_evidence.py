@@ -1,4 +1,4 @@
-"""Derive portable section-group identities and validate reported check results."""
+"""Name a group of sections by its commit and contracts, and check the results another checkout reported for it."""
 from __future__ import annotations
 
 from dataclasses import replace

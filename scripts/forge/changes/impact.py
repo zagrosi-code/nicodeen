@@ -1,4 +1,4 @@
-"""Advisory reverse-import index built solely from the supplied source snapshot."""
+"""Which files import what a change touched: an advisory index built from the given source snapshot alone."""
 from __future__ import annotations
 
 import ast

@@ -1,5 +1,4 @@
-"""Read-only rule sources: lesson entries, ADRs, `.actual/rules` files and nicodeen's own `.nicodeen/rules` files, as
-rules with ids, levels and scopes.
+"""Read a project's rules where they are kept: lessons, ADRs, `.actual/rules` and `.nicodeen/rules` files.
 
 A rule is a dict: `id`, `level` (MUST, MUST NOT, SHOULD, SHOULD NOT, or None when advisory), `title`, `text`,
 `source` (a target-relative path), `line`, `root` (a target-relative folder, "" for the whole target, or None when

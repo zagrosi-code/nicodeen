@@ -1,4 +1,4 @@
-"""Forge scoring."""
+"""Score a plan's readiness: `forge-score` and `lint-implementation-readiness`."""
 
 from __future__ import annotations
 

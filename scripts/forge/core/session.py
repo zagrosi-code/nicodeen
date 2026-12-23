@@ -1,4 +1,4 @@
-"""Forge session."""
+"""What one command run remembers: the `--pretty` flag, read phases, and parsed results until their files change."""
 
 from __future__ import annotations
 

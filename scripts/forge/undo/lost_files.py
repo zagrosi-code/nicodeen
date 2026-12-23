@@ -1,6 +1,9 @@
-"""Look for lost versions of a file wherever this computer may still hold them: undo's saved states, Git's stashes, reflogs
-and unreachable objects, the records Claude Code and Codex keep of their sessions, and editors' local history. It reads
-those, and copies what it finds into a new folder; the project stays as it is."""
+"""Look for lost versions of a file wherever this computer may still hold them.
+
+Those places are undo's saved states, Git's stashes, reflogs and unreachable objects, the records Claude Code and Codex
+keep of their sessions, and editors' local history. It reads those, and copies what it finds into a new folder; the
+project stays as it is.
+"""
 
 from __future__ import annotations
 

@@ -1,8 +1,8 @@
-"""Path-scoped rules: which rules cover a change (`rules select`), one verdict per binding rule (`rules check`),
-and the final postflight's `rules` gate over the verdicts Finish recorded.
+"""Path-scoped rules: which rules cover a change (`rules select`) and a verdict on each binding one (`rules check`).
 
-Rules come from `rule_sources` and are never written. Selection is deterministic: no model, network or child
-process runs except Git reading the change."""
+The final postflight's `rules` gate reads the verdicts Finish recorded. Rules come from `rule_sources` and are never
+written. Selection is deterministic: no model, network or child process runs except Git reading the change.
+"""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Forge evidence."""
+"""The `codebase-evidence` command: a project's files and the test commands its configuration names."""
 
 from __future__ import annotations
 

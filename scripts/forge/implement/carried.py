@@ -1,5 +1,7 @@
-"""Sections another checkout of a plan recorded. They let those that build on them be built here, and each is proven here,
-with a failing and a passing run of its own, before Finish."""
+"""Sections that another checkout of a plan recorded, so that the ones that build on them can be built here.
+
+Each is proven here, with a failing and a passing run of its own, before Finish.
+"""
 
 from __future__ import annotations
 

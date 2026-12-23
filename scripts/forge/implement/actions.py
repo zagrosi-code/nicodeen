@@ -1,4 +1,4 @@
-"""Argument vectors for the next mutable-workflow action; never execute them."""
+"""The next commands of a build, as arguments to run: verify, record and finish a section or the whole change."""
 
 from __future__ import annotations
 

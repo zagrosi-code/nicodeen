@@ -1,4 +1,4 @@
-"""Bounded collaboration records and cooperative, portable path reservations."""
+"""What a team's board may hold: people, tasks and the paths each has reserved, within limits."""
 from __future__ import annotations
 
 from bisect import bisect_left

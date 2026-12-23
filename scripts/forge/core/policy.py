@@ -1,4 +1,4 @@
-"""Forge policy."""
+"""Names, limits and word lists every module shares: plan files, patterns, depth budgets and the command catalog."""
 
 from __future__ import annotations
 

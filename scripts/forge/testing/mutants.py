@@ -1,9 +1,8 @@
-"""Built-in Python mutants for changed lines: operator, constant, condition and return swaps, then
-statement mutants that drop a call, delete a statement, empty a loop or swap two statements.
+"""Small mistakes for changed Python lines: operator, constant, condition and return swaps, then statement mutants.
 
-Edits are made in the source text at AST and token positions, so formatting and line
-numbers survive. Listing mutants is cheap; `build` makes one mutated file and reports
-whether it still compiles.
+A statement mutant drops a call, deletes a statement, empties a loop or swaps two statements. Edits are made in the
+source text at AST and token positions, so formatting and line numbers survive. Listing mutants is cheap; `build` makes
+one mutated file and reports whether it still compiles.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Forge detached context."""
+"""Open everything a detached command needs, locked and checked, as one context."""
 
 from __future__ import annotations
 

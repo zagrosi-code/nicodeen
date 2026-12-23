@@ -1,4 +1,4 @@
-"""Opt-in native argument checks; no packets, authentication or model requests."""
+"""Check the options a provider's command line gets for a review, against its own help. It sends nothing."""
 from __future__ import annotations
 
 from pathlib import Path

@@ -1,4 +1,4 @@
-"""Forge detached contract."""
+"""The terms of a detached run: schema names, file paths, field sets and size caps."""
 
 from __future__ import annotations
 

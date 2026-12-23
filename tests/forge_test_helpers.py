@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import errno
 import hashlib
 import json
@@ -15,6 +16,19 @@ from types import SimpleNamespace
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def ceilings_on_main(test: str) -> dict[str, int]:
+    """The CEILINGS of a test module at the commit this branch left main at."""
+    def git(*args):
+        result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True)
+        return result.stdout.decode("utf-8") if result.returncode == 0 else ""
+
+    base = git("merge-base", "HEAD", "origin/main").strip()
+    earlier = re.search(r"^CEILINGS = (\{.*?^\})", base and git("show", f"{base}:{test}"), re.M | re.S)
+    if not earlier:
+        pytest.skip(f"Needs a Git checkout whose origin/main has {test}")
+    return ast.literal_eval(earlier[1])
 
 
 def expanded_section_prompt(prompt: Path) -> str:

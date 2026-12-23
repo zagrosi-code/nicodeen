@@ -1,4 +1,4 @@
-"""Forge evaluations."""
+"""Score example plans against saved snapshots: `eval-suite`, `html-report` and `e2e-trial-record`."""
 
 from __future__ import annotations
 

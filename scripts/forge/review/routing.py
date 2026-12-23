@@ -1,4 +1,4 @@
-"""Choose one delegation and record observations without guessing what ran."""
+"""Choose the model for one delegated task or review, and record what the host reported about it: `route-model`."""
 from __future__ import annotations
 
 import argparse

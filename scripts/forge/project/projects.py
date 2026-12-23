@@ -1,4 +1,4 @@
-"""Forge projects."""
+"""Read and check a project's files: its brief or requirements, interview, manifest and split specs."""
 
 from __future__ import annotations
 

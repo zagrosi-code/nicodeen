@@ -1,4 +1,4 @@
-"""Prospective accounting for helper-owned checks, under the mutable workflow lock."""
+"""The seconds a plan's checks may still take: each run is paid for before it starts, under the workflow lock."""
 
 from contextlib import contextmanager
 from pathlib import Path

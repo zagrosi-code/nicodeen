@@ -250,10 +250,10 @@ def test_module_change_during_detached_command_is_rechecked_before_success(bundl
 def test_detached_reopen_converts_runtime_io_error_to_closed_source_failure(bundle, monkeypatch):
     forge = load_runtime(bundle / "scripts/zagrosi_skills.py")
 
-    def unreadable(_path):
+    def unreadable(_folder, _names):
         raise PermissionError("source cannot be reopened")
 
-    monkeypatch.setattr(forge.entrypoint, "_read_source", unreadable)
+    monkeypatch.setattr(forge.entrypoint, "_read_sources", unreadable)
     with pytest.raises(forge.models.DetachedImplementationError) as caught:
         forge.sources.reopen_implementation_sources()
     assert caught.value.code == "implement-source-drift"

@@ -1,4 +1,4 @@
-"""Forge handoff."""
+"""`implement-evidence-handoff`: run the privileged gate for one section and keep its receipt."""
 
 from __future__ import annotations
 

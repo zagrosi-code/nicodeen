@@ -1,4 +1,4 @@
-"""Forge prompts."""
+"""Write prompts for agents: `agent-prompts`, one for each section, `extract-requirements` and `trace-export`."""
 
 from __future__ import annotations
 

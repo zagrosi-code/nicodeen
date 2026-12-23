@@ -1,4 +1,4 @@
-"""Forge planning tools."""
+"""Smaller planning commands: consistency, governance stubs, review-board prompts, `migrate` and section splits."""
 
 from __future__ import annotations
 

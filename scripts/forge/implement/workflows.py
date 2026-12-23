@@ -1,4 +1,4 @@
-"""Forge workflows."""
+"""Set up and record each phase: `project-setup`, `plan-setup`, `implement-setup` and `implement-record-section`."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Forge models."""
+"""Record types and errors that modules share: findings, project input and the failure payloads of detached mode."""
 
 from __future__ import annotations
 

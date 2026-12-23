@@ -1,4 +1,4 @@
-"""Forge capabilities."""
+"""What this computer offers: local tools, plugins, MCP servers and providers, and which workflow and review fit."""
 
 from __future__ import annotations
 

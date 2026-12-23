@@ -1,4 +1,4 @@
-"""Forge transaction state."""
+"""Check a detached section record's transaction: its states, its files and that no half-written stage is left."""
 
 from __future__ import annotations
 

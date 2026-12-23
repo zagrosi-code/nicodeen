@@ -1,4 +1,4 @@
-"""Forge scheduling."""
+"""Which section comes next: `next-section`, `parallel-plan`, `section-estimates` and `implement-progress`."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Forge validation."""
+"""Lint a plan: `lint-plan`, `lint-sections`, its evidence, review notes, artifacts and decision records."""
 
 from __future__ import annotations
 

@@ -1,8 +1,9 @@
-"""The architecture a project brief settles: each decision in the project's `project-architecture.md`, linked to the
-brief lines that state it and mapped to the rules that enforce it, or to why none can.
+"""The architecture a project brief settles: each decision, the lines that state it and the rules that enforce it.
 
-Project postflight's `architecture` gate reads the record against the project's requirements and the target's
-governing rules. A project set up before the gate passes without the record, with a warning."""
+The project's `project-architecture.md` holds the decisions, and why no rule can enforce one that has none. Project
+postflight's `architecture` gate reads the record against the project's requirements and the target's governing rules.
+A project set up before the gate passes without the record, with a warning.
+"""
 
 from __future__ import annotations
 

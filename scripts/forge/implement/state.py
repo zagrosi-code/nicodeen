@@ -1,4 +1,4 @@
-"""Forge state."""
+"""The saved state of a build: which sections are recorded, blocked or disputed, and whether their evidence still holds."""
 
 from __future__ import annotations
 

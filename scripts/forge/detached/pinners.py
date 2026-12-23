@@ -1,4 +1,4 @@
-"""Forge pinners."""
+"""Check the pinner files that bind each section a detached run recorded to its evidence."""
 
 from __future__ import annotations
 

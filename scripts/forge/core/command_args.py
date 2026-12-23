@@ -1,4 +1,4 @@
-"""Literal argument vectors for the verified Forge launcher; never execute them."""
+"""The command line that runs this helper again, as the arguments a printed next step holds. Nothing here runs it."""
 
 from __future__ import annotations
 

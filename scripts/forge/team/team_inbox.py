@@ -1,4 +1,4 @@
-"""Address handoffs to a particular task generation. Messages carry no authority."""
+"""Requests and answers between tasks on a team's board, each addressed to one of them. They carry no authority."""
 from __future__ import annotations
 
 import re

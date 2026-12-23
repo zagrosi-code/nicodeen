@@ -1,4 +1,4 @@
-"""Forge ownership."""
+"""Which files a section owns, read from its text, and the shell lines that touch them."""
 
 from __future__ import annotations
 

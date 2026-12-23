@@ -1,4 +1,4 @@
-"""Forge handoff wire."""
+"""The bytes of a privileged hand-off: canonical JSON and digests, its request, receipt and verification."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Forge quality."""
+"""Findings of a quality check: their form, score, JSONL or SARIF export, word budgets and missing terms."""
 
 from __future__ import annotations
 

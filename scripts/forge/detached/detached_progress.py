@@ -1,4 +1,4 @@
-"""Forge detached progress."""
+"""`next-section` and `implement-progress` for a detached run."""
 
 from __future__ import annotations
 

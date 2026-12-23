@@ -1,4 +1,4 @@
-"""Small public collaboration commands, shared by Codex and Claude Code."""
+"""The `team` commands and their options, the same for Codex and Claude Code."""
 from __future__ import annotations
 
 from pathlib import Path

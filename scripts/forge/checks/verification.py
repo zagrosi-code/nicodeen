@@ -1,4 +1,7 @@
-"""Explicit verification receipts; plan text is never executed or treated as an outcome."""
+"""Run a plan's checks and keep a receipt of what each one showed: the `implement-verify` command.
+
+Text in a plan is never executed or treated as an outcome.
+"""
 
 from __future__ import annotations
 

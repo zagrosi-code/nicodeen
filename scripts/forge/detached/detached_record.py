@@ -1,4 +1,4 @@
-"""Forge detached record."""
+"""`implement-record-section` for a detached run: check the evidence, then publish proof and state in one transaction."""
 
 from __future__ import annotations
 

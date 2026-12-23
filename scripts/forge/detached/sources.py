@@ -1,4 +1,4 @@
-"""Forge sources."""
+"""Hashes of nicodeen's tests, tool and skill that a detached run is bound to. The test manifest is generated."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ TEST_MANIFEST = {
     "design_support.py": "1d2cdd289383fc89f07887d1bb8b2c4ba474c828d4786f0dac22811ed621dfcd",
     "detached_test_support.py": "5deabb6b1dadbc155d450981e2836e730574f41f83e3feb53d7d462681467295",
     "fault_injection_support.py": "88c11d5af142b0854165ae626225e0be91c42c27b5890c31790dcabd230326f6",
-    "forge_test_helpers.py": "3e884ba0346385172115a93810009f4f4adefb6f542c24b12edccb547364b97a",
+    "forge_test_helpers.py": "daaf728d790240d74620f0eefa6b6c192a8c79e40d41313455b69b63f2d48ffe",
     "runtime_support.py": "d03b149084139ba51ec56f18e0436bb2e3ce787ddbfac39d29591f4762fb6a09",
     "test_acceptance_journeys.py": "e0253db8f0d0d3c8d2ea810a5d7715fd43593a367369c3132c274554240cc03b",
     "test_activation_order.py": "c085635775089cca3fb006a6b1b4cb637bb5af76245108c133d4bbfe651345fb",
@@ -45,6 +45,7 @@ TEST_MANIFEST = {
     "test_ci_coverage.py": "f20289fe82a20d519670e3a5256261e2842e96ca5b127ab7b1db818db26dda46",
     "test_claude_plugin.py": "95a90ff0c362bd8b1d908e63e95088ff57475b594c1dd0e60b2f89eaabe62d23",
     "test_cli_helper_timeouts.py": "410b8559e77456c2c296cadd7074b905792199c3f5547c58dab7ce90520d2153",
+    "test_code_layout.py": "09fbec3f74d7d7116e5c1fefdb0e5d5dd70e74d52d070007c088fa69013651ad",
     "test_coding_trials.py": "6ba047af034e41a89c1a7d0440fc5246457b68d0897d7e1fa5b5b2c2f467f96a",
     "test_compact_evaluations.py": "0b6c8c448711a03e7a6586fece8c99f18fd4ff902c6399af6977511f7346f9d1",
     "test_compact_helpers.py": "cd01296d153b48d035cc31b4a95b9ca5536f963abe8e9e8cdbdd5438e214d1a8",
@@ -84,7 +85,7 @@ TEST_MANIFEST = {
     "test_direct_trials.py": "58eb467db4ba289ac9a94d1ea6ec92b87ba957ff1efc3eeeca9ece7153aa643a",
     "test_directory_observations.py": "8a444d00cf2273f5e32f0722de4efe23b008e22e325ac8c5f431f2f62e2692fa",
     "test_doc_check.py": "6baacf0987d4984d1829da7e84b89a099c2b481770ebab85ff7e1deb67d2f3b3",
-    "test_doc_limits.py": "5791c8e9103f17a010f9c6dccb62e8dab13fda496a17d299f656306d82490ee9",
+    "test_doc_limits.py": "776479eb258de1f419436c766b6fb5361bdc2e5687b8ef338f06041e5900facb",
     "test_engineering_guidance.py": "6b4cd2be8cc5d2726a8745074981e84d03f1733674d6acd966fd8c92ecc17bd7",
     "test_evaluation_docs.py": "dd3b96ca05db408ee3baa7c0a5f956f4c46d2ad9a1360314ee7cd227f58fae29",
     "test_evaluations.py": "731d12e672044f1c94f58bf61c8ed9221d04496de2237e8b49955c275fdde09d",
@@ -194,7 +195,7 @@ TEST_MANIFEST = {
     "test_rule_briefs.py": "1e16424126021e0b2234c2ac637d80e4a30b839093c186708ee8052eab57be33",
     "test_rules.py": "1ffa67565f37354eec3f038d6008121e4ced05124544740f9aeb02030c47380c",
     "test_run_counts.py": "a30476620c82f8ad5b58821577de27ed536fa42b0704b3a8491c8a3f17ca6cf7",
-    "test_runtime_binding.py": "415a579714e78ab89001f8cb7a0a73d4d0f469c7916acfe7e4c07125d9444a7b",
+    "test_runtime_binding.py": "71d6c6b11101ed6dacdea2216e372056ad8377d9422ce2da5561e267dd18ba1e",
     "test_runtime_lifecycle.py": "ffd28bc6c15c09565afe3deb4fc89405598d925886bb7be659c52a7065dc4f08",
     "test_runtime_loading.py": "3a16a1a1e207893eab581c0f1f130c98e03e5d794ec1daa75f925881979f157b",
     "test_runtime_performance.py": "091cdb9d78ce592a0ca8f76bf8b2f464951200da1848baabe188900977c5aa68",

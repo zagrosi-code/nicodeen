@@ -1,4 +1,4 @@
-"""Opt-in exploration and project model checks on disposable snapshots."""
+"""Try generated sequences of actions on a project's own driver, or its model checker, in copies: `properties`."""
 from __future__ import annotations
 
 import argparse

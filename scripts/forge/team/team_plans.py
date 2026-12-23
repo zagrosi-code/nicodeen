@@ -1,4 +1,4 @@
-"""Prepare committed contracts as checkout-private, immutable plan snapshots."""
+"""Prepare a committed plan as a private, read-only copy for one checkout, and tell when it is out of date."""
 from __future__ import annotations
 
 import hashlib

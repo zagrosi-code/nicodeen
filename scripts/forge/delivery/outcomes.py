@@ -1,4 +1,4 @@
-"""Local observations, opt-in reproduction and unpublished drafts."""
+"""Measure changes and skill trials from reported results, and draft handoffs without posting them: `outcomes`."""
 
 from __future__ import annotations
 

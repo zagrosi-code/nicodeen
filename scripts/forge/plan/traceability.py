@@ -1,4 +1,4 @@
-"""Forge traceability."""
+"""Trace each requirement to its sections, tests and status: the `traceability` command and its matrix file."""
 
 from __future__ import annotations
 

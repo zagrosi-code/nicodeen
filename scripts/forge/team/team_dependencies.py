@@ -1,4 +1,4 @@
-"""Bounded, advisory overlaps between declared inputs and reserved writes."""
+"""Warn when what one task reads overlaps what another has reserved to write. It advises and never blocks."""
 from __future__ import annotations
 
 from pathlib import Path

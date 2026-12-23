@@ -1,4 +1,4 @@
-"""Read local observations without treating a measurement as completion evidence."""
+"""The `build-report` command: a build's recorded checks, review rounds, tokens and time. None of it is proof."""
 from __future__ import annotations
 
 from collections import Counter, defaultdict

@@ -1,4 +1,4 @@
-"""Forge detached setup."""
+"""`implement-setup` for a detached run: create its config, state and progress files, or check that they still match."""
 
 from __future__ import annotations
 

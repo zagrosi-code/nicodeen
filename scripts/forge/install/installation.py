@@ -1,4 +1,4 @@
-"""Forge installation."""
+"""Install nicodeen in Codex, look for an update and check a release: `install`, `update-check`, `release-check`."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Forge authority."""
+"""Prove that a detached run's folders are what they claim: root identity, no overlap with the plan or the target."""
 
 from __future__ import annotations
 

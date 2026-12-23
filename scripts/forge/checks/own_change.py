@@ -1,5 +1,7 @@
-"""What a section changed: its files, the commits that brought them, and what goes back to undo it. Other sections' work is
-found first, so that none of it is taken for this one's."""
+"""What one section changed: its files, the commits that brought them, and what goes back to undo it.
+
+Other sections' work is found first, so that none of it is taken for this one's.
+"""
 
 from __future__ import annotations
 

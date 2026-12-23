@@ -1,4 +1,4 @@
-"""Forge storage."""
+"""Read and write files safely: atomic writes, JSON records, file locks, links, closed folders and a plan's state folder."""
 
 from __future__ import annotations
 

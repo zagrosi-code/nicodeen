@@ -1,6 +1,8 @@
-"""What Git passes over without failing: a listing of untracked files leaves out a folder closed to this user with only
-a warning, and `git status`, `git diff` and `git add` leave out what it tracks there too. A command that took Git at
-its word would answer for fewer files than there are."""
+"""What Git passes over without failing, so that a command never answers for fewer files than there are.
+
+A listing of untracked files leaves out a folder closed to this user with only a warning, and `git status`, `git diff`
+and `git add` leave out what it tracks there too.
+"""
 
 from __future__ import annotations
 

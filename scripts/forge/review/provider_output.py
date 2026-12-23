@@ -1,4 +1,4 @@
-"""Normalize native CLI envelopes without interpreting a review as an approval."""
+"""Read what a provider's own command line printed as one review, never as an approval."""
 from __future__ import annotations
 
 import json

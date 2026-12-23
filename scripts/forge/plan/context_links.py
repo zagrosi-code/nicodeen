@@ -1,4 +1,4 @@
-"""Bounded, complete Markdown contracts reached through explicit local links."""
+"""Follow a plan's Markdown links to the contracts they name: whole headings, within limits."""
 
 from __future__ import annotations
 

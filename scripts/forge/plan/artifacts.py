@@ -1,4 +1,4 @@
-"""Forge artifacts."""
+"""Find and read a plan's files: `plan.md` or its older names, settings, depth, source spec and interviews."""
 
 from __future__ import annotations
 

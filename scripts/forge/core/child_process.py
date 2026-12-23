@@ -1,4 +1,4 @@
-"""Bounded subprocess output and deadline cleanup shared by checks and providers.
+"""Run a program with a deadline and capped output, then stop what it started. Checks and providers share it.
 
 POSIX owns the process group. Windows uses taskkill while the leader is present;
 descendants which detach or outlive that leader are not guaranteed to be stopped.

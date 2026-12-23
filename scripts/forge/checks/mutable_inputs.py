@@ -1,4 +1,4 @@
-"""Small content observations for mutable completion and interrupted work."""
+"""What a section's evidence was taken from: hashes of its contract and files, and where a moved plan keeps them now."""
 
 from __future__ import annotations
 

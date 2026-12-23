@@ -1,4 +1,4 @@
-"""Forge detached state."""
+"""The files in a detached run's folder: its inventory, state, progress, review rows and evidence rows."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Forge locks."""
+"""Locks of a detached run: one for the whole computer and one for recording a section."""
 
 from __future__ import annotations
 

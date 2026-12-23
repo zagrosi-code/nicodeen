@@ -1,4 +1,4 @@
-"""Small, change-aware handoff from saved progress to the next useful action."""
+"""Pick up a build after a break: what changed since progress was saved, and the next useful action."""
 
 from __future__ import annotations
 

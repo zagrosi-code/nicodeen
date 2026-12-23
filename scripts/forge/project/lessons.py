@@ -1,8 +1,8 @@
-"""Check the learning loop's lessons store: `.nicodeen/lessons.md` in the target, or a Forge-era `.forge/lessons.md`,
-and each `*.md` file directly in that state folder's `lessons/` folder.
+"""Check the lessons a project keeps for its agents: `.nicodeen/lessons.md` and the files in `.nicodeen/lessons/`.
 
-Each file keeps its caps and the store grows by adding files. An entry may open with `id:`, `level:`, `paths:` and
-`superseded_by:` lines that make it a rule; one without `level` stays advisory."""
+A Forge-era `.forge` folder is read alike. Each file keeps its caps and the store grows by adding files. An entry may
+open with `id:`, `level:`, `paths:` and `superseded_by:` lines that make it a rule; one without `level` stays advisory.
+"""
 
 from __future__ import annotations
 
