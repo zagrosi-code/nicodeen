@@ -741,6 +741,25 @@ def test_only_what_git_does_not_hold_is_used_from_the_target(forge, tmp_path, mo
     assert forge.mutation._program([str(Path("tools/check.py"))], copy, target) == [str(Path("tools/check.py"))]  # Another version brings it.
 
 
+@pytest.mark.parametrize("spelled", ["resolved", "linked"])
+def test_a_command_leads_into_the_copy_however_it_spells_the_project(forge, tmp_path, spelled):
+    if spelled == "linked" and not symlinks_work(tmp_path):
+        pytest.skip("Links are unavailable")
+    target, copy, named = ((tmp_path / name).resolve() for name in ("my shop", "run/target", "work"))
+    for name in ("my shop/src/(shop)/cart.py", "my shop/.venv/bin/python", "my shop-old/cart.py", "run/target/src/(shop)/cart.py"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("")
+    if spelled == "linked":
+        named.symlink_to(target, target_is_directory=True)
+    else:
+        named = target
+    inside, outside, new = f"{named}/src/(shop)/cart.py", f"{target}-old/cart.py", copy.as_posix()
+    given = {str(named): new, inside: f"{new}/src/(shop)/cart.py", f"--root={named}/src/(shop)/": f"--root={new}/src/(shop)/", f"-I{named}": f"-I{new}",
+             f"cd '{named}' && run x={named}/new.xml,{outside}": f"cd '{new}' && run x={new}/new.xml,{outside}", f"file://{'/' * (os.name == 'nt')}{named}/a": f"file://{'/' * (os.name == 'nt')}{new}/a",
+             f"{named}/.venv/bin/python": f"{named}/.venv/bin/python", outside: outside, "https://example.com/src": "https://example.com/src", "src/cart.py": "src/cart.py"}
+    assert forge.mutation._command(["run", *given], copy, target)[1:] == list(given.values())
+
+
 def test_links_the_copy_cannot_make_become_notes(forge, capsys, project, monkeypatch):
     build(forge, capsys, project, STRONG)
     (project.target / "docs").mkdir()

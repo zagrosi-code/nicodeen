@@ -170,6 +170,7 @@ class Hunk:
     new_side: dict[int, str] = field(default_factory=dict)
     empties_file: bool = False
     at: int = 0  # The old side's first line it shows, or the one before it when it shows none.
+    heading: str = field(default="", compare=False)  # The nearest line above it that Git takes for a name, such as a Make target's.
 
 
 @dataclass
@@ -251,7 +252,7 @@ def parse_diff(text: str) -> list[FileChange]:
         elif match := HUNK.match(line):
             old_start, old_count, new_start, new_count = (
                 int(value) if value is not None else 1 for value in match.groups())
-            hunk = Hunk(empties_file=new_start == 0 and new_count == 0, at=old_start)
+            hunk = Hunk(empties_file=new_start == 0 and new_count == 0, at=old_start, heading=line[match.end() + 1:])
             current.hunks.append(hunk)
             old_line, new_line = old_start, new_start
             old_left, new_left = old_count, new_count
@@ -369,13 +370,39 @@ def _assertions(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
             and any(_context(text, match.start()) != "string" for match in ASSERTION.finditer(text))]
 
 
-def _assertion_flags(change: FileChange, removed_texts: set[str], moved: Counter[str]) -> list[dict[str, Any]]:
-    """A removed assertion is lost unless the change adds it back anywhere or rewrites it in its own hunk."""
+def _indent(text: str) -> int:
+    return len(text) - len(text.lstrip())
+
+
+def _lost_tests(change: FileChange, added: set[str]) -> set[int]:
+    """The lines of removed tests that stand nowhere else. `added` holds the lines and names that test files gain: a test that moved
+    has its name there, or its body, of which one line in ten may differ. `assertEqual(result, 3)` alone may be any test's."""
+    lost: set[int] = set()
+    for hunk in change.hunks:
+        tests: list[tuple[list[str], dict[int, str]]] = []
+        body: dict[int, str] = {}
+        depth = 0
+        for number, text in hunk.removed:
+            if names := _declared(text):
+                body, depth = {}, _indent(text)
+                tests.append((names, body))
+            elif text.strip() and _indent(text) <= depth:
+                body = {}  # That test has ended.
+            elif text.strip():
+                body[number] = text.strip()
+        lost.update(number for names, body in tests if not added.intersection(names)
+                    and 10 * sum(text not in added for text in body.values()) > len(body) for number in body)
+    return lost
+
+
+def _assertion_flags(change: FileChange, removed_texts: set[str], moved: Counter[str], added: set[str]) -> list[dict[str, Any]]:
+    """A removed assertion is lost unless the change adds it back anywhere, and not for another test, or rewrites it in its own hunk."""
     flags, lost = [], []
+    lost_tests = _lost_tests(change, added)
     for hunk in change.hunks:
         gone = []
         for number, text in _assertions(hunk.removed):
-            if moved[text]:
+            if moved[text] and number not in lost_tests:
                 moved[text] -= 1
             else:
                 gone.append((number, text))
@@ -391,10 +418,11 @@ def _assertion_flags(change: FileChange, removed_texts: set[str], moved: Counter
     return flags
 
 
-def _taken_over(change: FileChange, moved: Counter[str]) -> bool:
+def _taken_over(change: FileChange, moved: Counter[str], added: set[str]) -> bool:
     """Whether other test files get every assertion of one that goes, as when tests are split, merged or converted."""
-    held = Counter(text for hunk in change.hunks for _, text in _assertions(hunk.removed))
-    if not held or held - moved:
+    lines = [line for hunk in change.hunks for line in _assertions(hunk.removed)]
+    held = Counter(text for _, text in lines)
+    if not held or held - moved or not _lost_tests(change, added).isdisjoint(number for number, _ in lines):
         return False
     moved.subtract(held)
     return True
@@ -456,8 +484,10 @@ def scan(changes: list[FileChange]) -> list[dict[str, Any]]:
     classes = [(change, _file_class(change.path)) for change in changes]
     removed_texts: set[str] = set()
     moved: Counter[str] = Counter()
+    added: set[str] = set()
     for change, file_class in classes:
         if file_class == "test":
+            added.update(part for hunk in change.hunks for _, text in hunk.added for part in (text.strip(), *_declared(text)))
             removed_texts.update(text for hunk in change.hunks for _, text in _assertions(hunk.removed))
             moved.update(text for hunk in change.hunks for _, text in _assertions(hunk.added))
     new_markers = _new_markers(classes)
@@ -466,13 +496,13 @@ def scan(changes: list[FileChange]) -> list[dict[str, Any]]:
         found: list[dict[str, Any]] = []
         old_path = change.old_path or change.path
         if file_class == "test" and change.status == "D":
-            found.extend([] if _taken_over(change, moved) else [_flag("test-deleted", change.path, None, "")])
+            found.extend([] if _taken_over(change, moved, added) else [_flag("test-deleted", change.path, None, "")])
         elif file_class == "test" and any(hunk.empties_file for hunk in change.hunks):
-            found.extend([] if _taken_over(change, moved) else [_flag("test-emptied", change.path, None, "")])
+            found.extend([] if _taken_over(change, moved, added) else [_flag("test-emptied", change.path, None, "")])
         elif old_path != change.path and _file_class(old_path) == "test" and _leaves_suite(old_path, change.path):
             found.append(_flag("test-deleted", old_path, None, f"renamed to {change.path}"))
         elif file_class == "test":
-            found.extend(_assertion_flags(change, removed_texts, moved))
+            found.extend(_assertion_flags(change, removed_texts, moved, added))
         found.extend(_flag(kind, change.path, number, text, LINE_KINDS[kind][0]) for kind, number, text in markers)
         if file_class == "config":
             found.extend(_threshold_flags(change))
@@ -484,14 +514,16 @@ def scan_diff(text: str) -> list[dict[str, Any]]:
     return scan(parse_diff(text))
 
 
-def _scripts(file: str, text: str, number: int, side: dict[int, str]) -> list[tuple[str, list[str], str]]:
+def _scripts(file: str, text: str, number: int, side: dict[int, str], heading: str) -> list[tuple[str, list[str], str]]:
     """The scripts on a line, or the Make target it belongs to: the name, the commands it runs, and its text."""
     if file in SCRIPT_FILES:
         return [(match["name"], [part.strip() for part in match["command"].split("&&")], match[0]) for match in SCRIPT.finditer(text)]
     if text.startswith((" ", "\t")) and text.strip():
-        while (above := side.get(number := number - 1)) is not None:
-            if above.strip() and not above.startswith((" ", "\t", "#")):
-                return [(match["name"], [text.strip().removeprefix("@")], text)] if (match := RECIPE.match(above)) else []
+        above: str | None = ""
+        while above is not None and (not above.strip() or above.startswith((" ", "\t", "#"))):
+            above = side.get(number := number - 1)
+        if match := RECIPE.match(heading if above is None else above):
+            return [(match["name"], [text.strip().removeprefix("@")], text)]
     return []
 
 
@@ -506,7 +538,7 @@ def _script_flags(change: FileChange, scripts: Collection[str]) -> list[dict[str
     for hunk in change.hunks:
         for found, lines, side in ((before, hunk.removed, hunk.old_side), (after, hunk.added, hunk.new_side)):
             for number, text in lines:
-                for name, commands, said in _scripts(file, text, number, side):
+                for name, commands, said in _scripts(file, text, number, side, hunk.heading):
                     if name in scripts or TEST_SCRIPT.fullmatch(name):
                         found.setdefault(name, []).extend(commands)
                         if found is after:
@@ -548,11 +580,11 @@ def _adds_test(change: FileChange, number: int, named: set[str]) -> bool:
     if hunk is None or any(_declared(line) for _, line in hunk.removed):
         return False
     added = dict(hunk.added)
-    indent = len(added[number]) - len(added[number].lstrip())
+    indent = _indent(added[number])
     names = _declared(added[number])
     step = 1 if MARKER.match(added[number]) else -1  # A decorator stands above its test, a call in the body below its head.
     while not names and (number := number + step) in added:
-        if step > 0 or len(added[number]) - len(added[number].lstrip()) < indent:
+        if step > 0 or _indent(added[number]) < indent:
             names = _declared(added[number])
     return bool(names) and not named.intersection(names)
 

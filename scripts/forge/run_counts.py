@@ -7,6 +7,7 @@ summary it knows, such as a type check's, stays uncounted rather than guessed, a
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from pathlib import Path
 
 KINDS = ("passed", "failed", "skipped")
@@ -89,16 +90,17 @@ _PEST_RAN = re.compile(r"\b(?:deprecated|warnings?|notices?|risky)\b")
 # node --test and tape. Node counts a file in which no test ran as one passing test, named after the file. A suite or a
 # test with that name differs: the line above closes something inside it.
 _NODE = re.compile(r"^(?:ℹ|#) tests +\d+\n(?P<items>(?:(?:ℹ|#) (?:suites|pass|fail|cancelled|skipped|todo) +\d+\n?)+)", re.M)
-_NODE_FILE = re.compile(r"^(?P<parent>[ \t]+\S[^\n]*\n)?(?:✔|ok \d+ -) (?P<name>\S+\.[cm]?[jt]sx?)(?: \([\d.]+m?s\))?$", re.M)
+_NODE_FILE = re.compile(r"^(?P<parent>[ \t]+\S[^\n]*\n)?(?:✔|ok \d+ -) (?P<name>\S[^\n]*?\.[cm]?[jt]sx?)(?: \([\d.]+m?s\))?$", re.M)
 _NODE_TEST = re.compile(r"\bnode:test\b|(?<!function )(?<![\w.$])(?:test|it|describe|suite)(?:\.\w+)*\s*\(")
 _COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 # A test file that could not load, for Jest and Vitest, whose test counts leave it out.
 _FILES = re.compile(r"^(?:Test Suites: | *Test Files {2})(?P<items>[^\n]+)$", re.M)
-# go test, whose plain output names packages only; -v and -json name the tests. A result follows what the test printed.
+# go test, whose plain output names packages only; -v and -json name the tests. A result follows what the test printed. In -json each
+# printed line stands inside another, and packages that run at the same time mix theirs.
 _GO_TEST = re.compile(r'^(?:(?!\{)[^\n]*?--- (?P<plain>PASS|FAIL|SKIP): [^\s/]+ \(\d'
                       r'|\{(?=[^\n]*"Action":"(?P<event>pass|fail|skip)")(?=[^\n]*"Test":"[^"/]+"))', re.M)
 _GO_RUN = re.compile(r"^=== RUN +[^\s/]+$", re.M)
-_GO_PACKAGE = re.compile(r"^(?:\?\s+\S+\s+\[no test files\]|(?:ok|FAIL)\s+\S+\s+(?:\(cached\)|[\d.]+s|\[\w+ failed\])"
+_GO_PACKAGE = re.compile(r'^(?P<json>\{[^\n]*"Output":")?(?:\?\s+\S+(?:\s+|\\t)\[no test files\]|(?:ok|FAIL)\s+\S+(?:\s+|\\t)(?:\(cached\)|[\d.]+s|\[\w+ failed\])'
                          r"(?P<ran>(?![^\n]*\[no tests to run\]))?)", re.M)
 # What cargo prints as it starts a test binary, and what other runners print about tests that passed.
 _CARGO_BINARY = re.compile(r"^ +(?:Running [^\n]*\([^)\n]*deps[^)\n]*\)|Doc-tests \S+)$", re.M)
@@ -128,12 +130,14 @@ def _counts(match: re.Match) -> dict[str, int]:
 def _go(text: str) -> tuple[list[dict[str, int]] | None, bool]:
     """The tests `go test` named, or None when it ran a package without naming them."""
     start = 0
-    packages = list(_GO_PACKAGE.finditer(text))
+    tests, packages = list(_GO_TEST.finditer(text)), list(_GO_PACKAGE.finditer(text))
+    places = [test.start() for test in tests]
     for package in packages:
-        if package["ran"] is not None and not _GO_TEST.search(text, start, package.start()):
+        if package["ran"] is not None and bisect_left(places, start) == bisect_left(places, package.start()):
             return None, False
-        start = package.end()
-    results = [(match["plain"] or match["event"]).lower() for match in _GO_TEST.finditer(text)]
+        if not package["json"]:
+            start = package.end()
+    results = [(test["plain"] or test["event"]).lower() for test in tests]
     counts = {"passed": results.count("pass"), "failed": results.count("fail"), "skipped": results.count("skip")}
     return [counts] if results or packages else [], len(_GO_RUN.findall(text)) > len(results)
 
@@ -161,13 +165,16 @@ def _listed(text: str) -> tuple[list[dict[str, int]], bool]:
     return counts, unsure
 
 
-def _script(path: Path) -> bool | None:
+def _script(root: Path, name: str) -> bool | None:
     """Whether a file that Node reports as one passing test is a test itself, a script of plain assertions; None when
     its text can't tell."""
+    path = root / name
     try:
         source = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
     except OSError:
         source = None
+    if source is None and " " in name:
+        return True  # No file, but a test called "loads config.js".
     if source is None or any(f"{quote}{path.name}{quote}" in source for quote in "'\"`"):  # A test may have its name.
         return None
     return bool(_COMMENT.sub("", source).strip()) and not _NODE_TEST.search(source)
@@ -178,7 +185,7 @@ def _node(text: str, root: Path) -> tuple[list[dict[str, int]], bool]:
     for match in _NODE.finditer(text):
         node = _counts(match)
         for file in _NODE_FILE.finditer(text, start, match.start()):
-            if not file["parent"] and not (ran := _script(root / file["name"])):
+            if not file["parent"] and not (ran := _script(root, file["name"])):
                 node["passed"] = max(node["passed"] - 1, 0)
                 unsure |= ran is None
         counts.append(node)

@@ -43,7 +43,7 @@ PYTHON = {"call": "this line is gone", "statement": "this line is gone", "loop":
 MARKS = {codecs.BOM_UTF8: "utf-8", codecs.BOM_UTF16_LE: "utf-16-le", codecs.BOM_UTF16_BE: "utf-16-be"}
 DECLARES = re.compile(r"\.d\.[cm]?ts$", re.IGNORECASE)
 BROKEN = {".py": 'raise RuntimeError("broken on purpose")\n', ".rb": 'raise "broken on purpose"\n', ".php": '<?php throw new \\Exception("broken on purpose");\n'}
-Row = tuple[str, int, list[tuple[str, str]]]  # A file, a line, and for each mistake what is then the case and the text with it.
+Row = tuple[str, int, list[_line_mutants.Mistake]]  # A file, a line, and the mistakes to try there.
 
 
 def add_commands(sub, invoke_command) -> None:
@@ -67,6 +67,9 @@ class Source(NamedTuple):
 
     def encoded(self, text: str) -> bytes:
         return self.mark + text.encode(self.encoding)
+
+    def edited(self, start: int, end: int, new: str) -> str:
+        return self.text[:start] + new + self.text[end:]
 
 
 def _source(raw: bytes, python: bool = False) -> Source:
@@ -107,22 +110,19 @@ def _asked(target: Path, places: list[str]) -> dict[str, set[int]]:
     return lines
 
 
-def _python(text: str, lines: set[int]) -> dict[int, list[tuple[str, str]]]:
-    """The mistakes for lines of Python, as `line_mutants.mistakes` gives them for other languages."""
+def _python(text: str, lines: set[int]) -> dict[int, list[_line_mutants.Mistake]]:
+    """The mistakes for lines of Python, as `line_mutants.mistakes` gives them for other languages. Whether one compiles, its run tells."""
     order = list(PYTHON)
-    found: dict[int, list[tuple[str, str]]] = {}
+    found: dict[int, list[_line_mutants.Mistake]] = {}
     for mutant in sorted(_mutants.mutants(text, lines), key=lambda item: order.index(item["operator"])):
         start, end, new = mutant["edit"]
         number = mutant["operator"] == "constant" and new.lstrip("-").isdigit()
-        if number and not _line_mutants.NUMBER.match(text, start):
-            continue
-        source, _, compiles = _mutants.build(text, mutant)
-        if compiles:
-            found.setdefault(mutant["line"], []).append((PYTHON[mutant["operator"]] or f"“{text[start:end]}” is “{new}”", source))
+        if not number or _line_mutants.NUMBER.match(text, start):
+            found.setdefault(mutant["line"], []).append((PYTHON[mutant["operator"]] or f"“{text[start:end]}” is “{new}”", (start, end, new)))
     return found
 
 
-def _broken(name: str, source: Source, lines: set[int]) -> dict[int, list[tuple[str, str]]]:
+def _broken(name: str, source: Source, lines: set[int]) -> dict[int, list[_line_mutants.Mistake]]:
     """The mistakes for these lines of a file. An error says in words why there are none."""
     suffix = PurePosixPath(name).suffix.lower()
     if DECLARES.search(name):
@@ -140,11 +140,15 @@ def _broken(name: str, source: Source, lines: set[int]) -> dict[int, list[tuple[
     return found
 
 
-def _mistakes(place: _mutation_workspace.Workspace, changed: dict[str, set[int]]) -> tuple[list[Row], dict[str, Source], dict[str, str]]:
-    """The mistakes to try, line by line, spread so that a short run still sees every part; their files; and why others have none."""
+def _mistakes(place: _mutation_workspace.Workspace, changed: dict[str, set[int]], until: float) -> tuple[list[Row], dict[str, Source], dict[str, str], int]:
+    """The mistakes to try, line by line, spread so that a short run still sees every part; their files; why others have none; and
+    how many lines there was no time to read."""
     rows: list[Row] = []
-    sources, why = {}, {}
+    sources, why, late = {}, {}, 0
     for name, lines in changed.items():
+        if time.monotonic() > until:
+            late += len(lines)
+            continue
         try:
             if (raw := place.read(name)) is None:
                 raise ValueError("it is left out of the copy, like ignored folders and .env files")
@@ -152,7 +156,7 @@ def _mistakes(place: _mutation_workspace.Workspace, changed: dict[str, set[int]]
             rows += [(name, line, made) for line, made in sorted(_broken(name, sources[name], lines).items())]
         except ValueError as exc:
             why[name] = str(exc)
-    return [row for _, row in sorted(enumerate(rows), key=lambda item: item[0] * 0.6180339887 % 1)], sources, why
+    return [row for _, row in sorted(enumerate(rows), key=lambda item: item[0] * 0.6180339887 % 1)], sources, why, late
 
 
 class _Tests:
@@ -234,8 +238,8 @@ def _judge(tests: _Tests, rows: list[Row], sources: dict[str, Source]) -> _Found
         name, line, made = row = found.waiting.popleft()
         if not found.loaded.get(name, True):
             continue
-        what, text = made[0]
-        passed = tests.passes(name, sources[name].encoded(text))
+        what, edit = made[0]
+        passed = tests.passes(name, sources[name].encoded(sources[name].edited(*edit)))
         if passed and not found.noticed[name] and name not in found.loaded:
             broken = tests.passes(name, sources[name].encoded(BROKEN.get(PurePosixPath(name).suffix.lower(), "}}} broken on purpose\n")))
             if broken is not None:
@@ -262,17 +266,17 @@ def find(target: Path, argv: list[str], changed: dict[str, set[int]], *, budget:
         notes = _mutation._copy(target, None, copy) if git else _mutation_workspace.copy_folder(target, copy)
         _mutation_workspace.link_packages(target, copy)
         env, dropped, _ = _mutation._environment(copy, keep, target)
-        command = _mutation._program(argv, copy, target)
+        command = _mutation._command(argv, copy, target)
         place = _mutation_workspace.Workspace(copy, target)
-        rows, sources, why = _mistakes(place, changed)
+        took = time.monotonic() - started  # Clearing the copy away takes no longer.
+        rows, sources, why, late = _mistakes(place, changed, (time.monotonic() + started + budget) / 2)
         about: dict[str, Any] = {**({"copy_notes": notes[:10]} if notes else {}), **({"dropped_env": dropped} if dropped else {})}
         found = _Found(Counter(), Counter(), [], {}, deque())
-        if rows:
-            took = time.monotonic() - started
-            tests = _Tests(place, command, env, started + budget, took + SPARE)  # Clearing the copy away takes no longer than making it did.
-            if tests.left() <= 0:
-                raise _sealed.SealError("copy-too-slow", f"Copying the project took {took:.0f} of the {budget:g} seconds there were, which leaves too few for the "
-                                        "tests. Give more time with --budget.", **about)
+        if rows or late:
+            tests = _Tests(place, command, env, started + budget, took + SPARE)
+            if not rows or tests.left() <= 0:
+                raise _sealed.SealError("copy-too-slow", f"Copying the project and reading the change took {time.monotonic() - started:.0f} of the {budget:g} seconds "
+                                        "there were, which leaves too few for the tests. Give more time with --budget.", **about)
             first = tests.first()
             if first["timed_out"]:
                 raise _sealed.SealError("tests-too-slow", f"One run of the tests took more than the {budget:g} seconds there were. Name the tests that "
@@ -298,7 +302,7 @@ def find(target: Path, argv: list[str], changed: dict[str, set[int]], *, budget:
             "unnoticed": [{"path": name, "line": line, "when": _verification.redact(what), "code": _verification.redact(" ".join(code[name][line - 1].split()))[:160]}
                           for name, line, what in sorted(found.unnoticed)],
             "not_loaded": sorted(name for name, loaded in found.loaded.items() if not loaded),
-            "lines_left": len({(name, line) for name, line, _ in found.waiting if found.loaded.get(name, True)}),
+            "lines_left": len({(name, line) for name, line, _ in found.waiting if found.loaded.get(name, True)}) + late,
             "cannot_change": [{"path": name, "why": reason} for name, reason in sorted(why.items())], **about}
 
 
@@ -350,7 +354,7 @@ def run(args: argparse.Namespace) -> int:
             changed = _asked(target, args.places)
         else:
             base = _leftovers.base_commit(target, args.base)
-            changed, generated = _mutation.changed_lines(None, target, _sealed.Archive("", {}, [], [], 0.0, base))
+            changed, generated = _mutation.changed_lines(None, target, _sealed.Archive("", {}, [], [], 0.0, base), exact=True)
             about = {"base": base, **({"generated": generated} if generated else {})}
         if not changed:
             about |= {"success": True, "note": "No line of code changed outside the tests. Name a file with --file to try one anyway."}

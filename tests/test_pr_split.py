@@ -307,14 +307,19 @@ def test_a_package_of_the_workspace_is_the_steps_own(repo, tmp_path, absolute):
     assert passes(report) == [False, True]
 
 
-@pytest.mark.parametrize("where", ["argument", "text", "variable"])
-def test_a_path_into_the_project_leads_into_the_step(repo, monkeypatch, where):
+@pytest.mark.parametrize("where", ["argument", "text", "variable", "link"])
+def test_a_path_into_the_project_leads_into_the_step(repo, tmp_path, monkeypatch, where):
+    if where == "link" and not symlinks_work(tmp_path):
+        pytest.skip("Links are unavailable")
     step(repo, "whole", "main", {"tools/later.py": "print('Ran 1 test in 0.0s\\n\\nOK')\n"} | MONEY)
     step(repo, "one", "main", MONEY)
     step(repo, "two", "one", {"tools/later.py": "print('Ran 1 test in 0.0s\\n\\nOK')\n"})
     if where == "variable":
         monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(repo.parent), str(repo / "tools")]))
+    elif where == "link":
+        (tmp_path / "work").symlink_to(repo, target_is_directory=True)
     check = {"argument": ("--", sys.executable, str(repo / "tools/later.py")), "variable": python("import later"),
+             "link": ("--", sys.executable, str(tmp_path / "work/tools/later.py")),
              "text": python(f"exec(open({str(repo / 'tools/later.py')!r}).read())")}[where]
     assert passes(split(repo, "whole", "one", "two", check=check, code=1)) == [False, True]
 

@@ -12,6 +12,7 @@ QUOTED = frozenset({".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"
 SUFFIXES = QUOTED | {".java", ".kt", ".kts", ".scala", ".go", ".rs", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".swift"}
 BARE = frozenset({".go", ".rs", ".swift", ".rb"})  # A condition stands there without brackets.
 LONGEST = 400  # Characters of a line; longer ones are generated or data.
+Mistake = tuple[str, tuple[int, int, str]]  # What is then the case, and where in the text it starts, where it ends and what stands there instead.
 
 _MARKUP = frozenset({".html", ".vue", ".svelte", ".astro"})
 _SLASHES = r"/\*[\s\S]*?\*/|(?<!:)//[^\n]*"
@@ -165,13 +166,13 @@ def _line(text: str, rows: list[str], index: int, start: int, suffix: str) -> It
         yield f"“{found[0]}” is “{int(found[0]) + 1}”", *found.span(), str(int(found[0]) + 1)
 
 
-def mistakes(text: str, suffix: str, lines: set[int]) -> dict[int, list[tuple[str, str]]]:
-    """For each of the lines, the mistakes to try in order: what is then the case, and the whole text with it."""
+def mistakes(text: str, suffix: str, lines: set[int]) -> dict[int, list[Mistake]]:
+    """For each of the lines, the mistakes to try in order."""
     rows = _running(text, suffix).split("\n")
     found, start = {}, 0
     for index, row in enumerate(rows):
         if index + 1 in lines and row.strip() and len(row) <= LONGEST:
-            made = [(what, text[:start + at] + new + text[start + end:]) for what, at, end, new in _line(text, rows, index, start, suffix)]
+            made = [(what, (start + at, start + end, new)) for what, at, end, new in _line(text, rows, index, start, suffix)]
             if made:
                 found[index + 1] = made
         start += len(row) + 1

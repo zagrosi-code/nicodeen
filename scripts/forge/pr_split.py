@@ -201,9 +201,7 @@ def _check(target: Path, checkout: Path, setup: dict[str, str], commit: str, nam
     env, dropped, _ = _mutation._environment(copy, [], target)
     env = {name: value for name, value in env.items() if name not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")}  # uv would install there.
     env["PYTHONPATH"] = os.pathsep.join([env["PYTHONPATH"], *(str(copy / folder) for folder in sorted(folders))])
-    inside = re.compile(r"(?<![\w.-])" + re.escape(str(target)).replace(r"\\", r"[\\/]+") + r"(?![\w.-])[^\s\"'`;|&()<>:,=]*")
-    argv = [inside.sub(lambda path: _mutation._in_copy(path[0], copy, target).replace(os.sep, "/"), word) for word in argv]  # Also in code.
-    ran = _child_process.execute(_mutation._program(argv, copy, target), copy, timeout=timeout, env=env, inherit_env=False,
+    ran = _child_process.execute(_mutation._command(argv, copy, target), copy, timeout=timeout, env=env, inherit_env=False,
                                  output_limit=_run_counts.LIMIT)
     cut = ran.get("stdout_truncated") or ran.get("stderr_truncated")
     tests = None if cut else _run_counts.read(ran["stdout"], ran["stderr"], root=copy)  # What is cut off may name tests that ran.

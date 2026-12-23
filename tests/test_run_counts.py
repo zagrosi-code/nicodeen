@@ -101,6 +101,10 @@ SUMMARIES = {
     "go printing": ("=== RUN   TestOne\nloading--- PASS: TestOne (0.00s)\n=== RUN   TestSkip\n--- SKIP: TestSkip (0.00s)\nPASS", (1, 0, 1)),
     "go json printing": ('{"Action":"output","Package":"a","Test":"TestOne","Output":"--- PASS: TestOne (0.00s)\\n"}\n'
                          '{"Action":"pass","Package":"a","Test":"TestOne","Elapsed":0}', (1, 0, 0)),
+    "go json none": ('{"Action":"output","Package":"a","Output":"ok  \\ta\\t0.2s [no tests to run]\\n"}\n{"Action":"pass","Package":"a","Elapsed":0.2}\n'
+                     '{"Action":"output","Package":"b","Output":"?   \\tb\\t[no test files]\\n"}\n{"Action":"skip","Package":"b","Elapsed":0}', (0, 0, 0)),
+    "go json side by side": ('{"Action":"pass","Package":"a","Test":"TestOne","Elapsed":0}\n{"Action":"output","Package":"b","Output":"ok  \\tb\\t0.1s\\n"}\n'
+                             '{"Action":"output","Package":"a","Output":"ok  \\ta\\t0.2s\\n"}', (1, 0, 0)),
     # A zero that may be wrong: skipped classes and subtests are counted with tests, and some tests ran uncounted.
     "unittest skipped class": ("s.\n------\nRan 1 test in 0.000s\n\nOK (skipped=1)", None),
     "unittest skipped subtests": ("test_all (t.F.test_all) ... \n  test_all (t.F.test_all) (kind='avif') ... skipped 'no codec'\n"
@@ -118,6 +122,8 @@ SUMMARIES = {
     # Nothing to count: a runner that names packages only, other checks, and an application's own words.
     "go": ("ok  \texample.com/a\t0.155s\n?   \texample.com/a/b\t[no test files]", None),
     "go cached": ("ok  \texample.com/a\t(cached)", None),
+    "go json benchmark": ('{"Action":"output","Package":"a","Output":"?   \\ta\\t[no test files]\\n"}\n{"Action":"run","Package":"b","Test":"BenchmarkInc"}\n'
+                          '{"Action":"output","Package":"b","Output":"ok  \\tb\\t0.6s\\n"}\n{"Action":"pass","Package":"b","Elapsed":0.6}', None),
     "go unbuildable": ("FAIL\texample.com/a [build failed]\nFAIL", None),
     "silent": ("", None),
     "ruff": ("All checks passed!", None),
@@ -203,6 +209,12 @@ def test_a_file_that_node_counts_as_a_test_is_read(forge, tmp_path, source, expe
     assert counted(forge, tmp_path, "✔ cart.test.js (21.0ms)\n" + NODE.format(1, 1, 0, 0)) == expected
 
 
+@pytest.mark.parametrize("line", ["✔ {} (21.0ms)\n", "ok 1 - {}\n"])
+def test_a_name_with_spaces_is_a_files_where_there_is_one(forge, tmp_path, line):
+    (tmp_path / "my cart.test.js").write_text("")
+    assert counted(forge, tmp_path, line.format("my cart.test.js") + line.format("loads config.js") + NODE.format(2, 2, 0, 0)) == (1, 0, 0)
+
+
 @pytest.mark.parametrize("says, ran", [
     ("  Total:     3\n  Passed:    3\n  Skipped:   0", True),  # uvu
     ("3 specs, 0 failures", True),  # Jasmine
@@ -231,13 +243,19 @@ def test_one_runners_zero_is_not_the_whole_runs(forge, folder, says, ran):
 
 @pytest.mark.parametrize("line", [
     "a", "12 ", "  3 passed\n", " 3 pass\n", "ok 1 - a.js\n", "ℹ pass 1\n", "1 passed, ", "=", "Test run summary: \n", "1 doctest, ",
-    "+3 ", "{\"Action\":\"pass\" ", "7", " ", "--- ", "--- PASS: a", "passed ", " x\n", "ok a 1s\n",
+    "+3 ", "{\"Action\":\"pass\" ", "{\"Output\":\"ok  a", "{\"Output\":\"ok  \\ta\\t1s [no tests to run]\"}\n", "✔ a b.js ", "7", " ", "--- ", "--- PASS: a", "passed ", " x\n", "ok a 1s\n",
 ])
 def test_a_full_buffer_is_read_quickly(forge, folder, line):
     text = (line * (forge.run_counts.LIMIT // len(line.encode())))[:forge.run_counts.LIMIT]
     started = time.perf_counter()
     forge.run_counts.read(text, "\nno tests ran in 0.01s\n" + text, root=folder)
     assert time.perf_counter() - started < 5  # Milliseconds here; a pattern that backtracks takes minutes.
+
+
+def test_many_packages_after_long_output_are_read_quickly(forge, folder):
+    text = " \n" * 300_000 + '{"Action":"pass","Test":"a"}\n' + '{"Output":"ok  \\ta\\t1s\\n"}\n' * 4000
+    started = time.perf_counter()
+    assert counted(forge, folder, text) == (1, 0, 0) and time.perf_counter() - started < 5
 
 
 @pytest.mark.parametrize("text", [

@@ -72,7 +72,7 @@ def tried(forge, suffix, text, line=None):
     """What each mistake makes of the line, in the order they are tried."""
     number = line or 1
     found = forge.line_mutants.mistakes(text, suffix, {number}).get(number, [])
-    return [(what, new.split("\n")[number - 1].strip()) for what, new in found]
+    return [(what, (text[:start] + new + text[end:]).split("\n")[number - 1].strip()) for what, (start, end, new) in found]
 
 
 GONE, TURNED = "this line is gone", "the condition is turned around"
@@ -185,8 +185,8 @@ def test_only_the_line_changes_and_the_grossest_mistake_comes_first(forge):
     text = 'const quote = "it\'s // not a comment";\r\nif (a > 1 && b) { /* a > 1 */ save(a); }\r\nconst after = 3;\r\n'
     made = forge.line_mutants.mistakes(text, ".ts", {2})[2]
     assert [what for what, _ in made] == ["the condition is turned around", "“>” is “>=”", "“&&” is “||”", "“1” is “2”"]
-    for _, new in made:
-        before, after = text.split("\r\n"), new.split("\r\n")
+    for _, (start, end, new) in made:
+        before, after = text.split("\r\n"), (text[:start] + new + text[end:]).split("\r\n")
         assert [index for index in range(4) if before[index] != after[index]] == [1] and "/* a > 1 */ save(a); }" in after[1]
 
 
@@ -218,6 +218,13 @@ def test_only_what_changed_since_the_branch_began_is_tried(repo):
     assert report["base"] == git(repo, "rev-parse", "main").strip() and report["files"] == 3
     assert {(item["path"], item["line"]) for item in report["unnoticed"]} == {("cart.py", 19), ("cart.py", 20)}
     assert report["not_loaded"] == ["late.py"] and [row["path"] for row in report["cannot_change"]] == ["notes.sql"]
+
+
+def test_a_base_that_is_named_is_the_one(repo):
+    write(repo, {"cart.py": CART.replace("price < 0", "price < 1")})
+    git(repo, "commit", "-qam", "stricter")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    assert "note" in gaps(repo) and gaps(repo, "--base", "HEAD~1")["lines"] == 1
 
 
 def test_named_lines(repo):
@@ -257,6 +264,12 @@ def test_a_file_that_an_earlier_run_saved_hides_nothing(tmp_path, place):
                      f"        save({place}, [1])\n        with open({place}) as file:\n            self.assertEqual(json.load(file), [1])\n"})
     report = gaps(tmp_path, "--file", "store.py")
     assert report["unnoticed"] == [] and report["noticed"] == report["tried"] > 0
+
+
+def test_tests_named_by_their_full_path_run_in_the_copy(repo):
+    write(repo, {"test_cart.py": TESTS + "\n\n__import__('pathlib').Path(__file__).with_name('ran').write_text('')\nif __name__ == '__main__':\n    unittest.main()\n"})
+    report = gaps(repo, "--file", "cart.py", command=(sys.executable, str(repo / "test_cart.py")))
+    assert len(report["unnoticed"]) == 5 and report["not_loaded"] == [] and not (repo / "ran").exists()
 
 
 def everything(folder):
@@ -393,12 +406,12 @@ ENCODED = {"mark.py": b"\xef\xbb\xbfx = 1 < 2\ny = 3\n", "latin.py": "# coding: 
 @pytest.mark.parametrize("name", ENCODED)
 def test_a_mistake_leaves_every_other_byte_alone(forge, tmp_path, name):
     write(tmp_path, {f"run/target/{name}": ENCODED[name]})
-    rows, sources, why = forge.mutation_gaps._mistakes(forge.mutation_workspace.Workspace(tmp_path / "run/target", tmp_path / "project"), {name: set(range(1, 5))})
+    rows, sources, why, _ = forge.mutation_gaps._mistakes(forge.mutation_workspace.Workspace(tmp_path / "run/target", tmp_path / "project"), {name: set(range(1, 5))}, float("inf"))
     assert rows and why == {} and sources[name].encoded(sources[name].text) == ENCODED[name]
     end = "\n".encode(sources[name].encoding)
     for _, line, made in rows:
-        for _, text in made:
-            before, after = ENCODED[name].split(end), sources[name].encoded(text).split(end)
+        for _, edit in made:
+            before, after = ENCODED[name].split(end), sources[name].encoded(sources[name].edited(*edit)).split(end)
             assert [number for number, pair in enumerate(zip(before, after, strict=True), 1) if pair[0] != pair[1]] == [line]
 
 
@@ -433,7 +446,7 @@ def timed(forge, repo, monkeypatch):
     clock = [0.0]
     monkeypatch.setattr(forge.mutation_gaps.time, "monotonic", lambda: clock[0])
 
-    def find(run, budget):
+    def find(run, budget, changed={"cart.py": set(range(1, 16))}):
         def execute(argv, workspace, *, timeout, **options):
             seconds, passed = run((workspace / "cart.py").read_text())
             write(workspace, {"target/debug/built": ""})
@@ -444,8 +457,9 @@ def timed(forge, repo, monkeypatch):
         clock[0] = 0.0
         monkeypatch.setattr(forge.mutation_gaps._child_process, "execute", execute)
         monkeypatch.setattr(forge.mutation, "execute", execute)
-        return forge.mutation_gaps.find(repo, ["test"], {"cart.py": set(range(1, 16))}, budget=budget, keep=[])
+        return forge.mutation_gaps.find(repo, ["test"], changed, budget=budget, keep=[])
 
+    find.clock = clock
     return find
 
 
@@ -464,6 +478,29 @@ def test_the_budget_is_kept(timed, budget, mistake, tried, noticed, gaps, second
     assert (report["tried"], report["noticed"], len(report["unnoticed"]), report["seconds"]) == (tried, noticed, gaps, seconds)
     assert report["stopped_at_limit"] == (noticed if mistake[0] == HANGS else 0)
     assert report["seconds"] < budget and (report["lines_left"] > 4 or report["not_loaded"]) and "note" not in report
+
+
+def test_reading_a_long_change_leaves_time_for_the_tests(forge, timed, repo, monkeypatch):
+    read = forge.mutation_gaps._source
+
+    def slowly(raw, python=False):
+        timed.clock[0] += 60
+        return read(raw, python)
+
+    monkeypatch.setattr(forge.mutation_gaps, "_source", slowly)
+    write(repo, {"late.py": "x = 1\ny = 2\n"})
+    report = timed(lambda text: (5, text == CART), 100, {"cart.py": {6}, "late.py": {1, 2}})
+    assert report["noticed"] == report["tried"] == 3 and report["lines_left"] == 2 and report["cannot_change"] == []
+    with pytest.raises(forge.sealed.SealError, match="reading the change took 60 of the 50 seconds"):
+        timed(lambda text: (5, text == CART), 50)
+
+
+def test_mistakes_are_made_when_they_are_tried(forge, repo):
+    """With a copy of the file for each of them, time and memory would grow with the square of its length."""
+    write(repo, {"prices.py": "".join(f"def price_{number}(n):\n    return n + 1\n\n\n" for number in range(4000))})
+    started = time.perf_counter()
+    rows = forge.mutation_gaps._mistakes(forge.mutation_workspace.Workspace(repo, repo), {"prices.py": set(range(1, 16001))}, float("inf"))[0]
+    assert len(rows) == 4000 and time.perf_counter() - started < 10  # Half a second here.
 
 
 def test_only_the_first_run_builds_everything(timed, repo):

@@ -258,8 +258,8 @@ _NEXT_LINE = rf"{_BREAK}(?:(?P=prefix))?[ \t]*+"
 _KEY_LINE = (rf"(?>{_NEXT_LINE}(?:(?:Proc-Type|DEK-Info|Version|Comment):[^\r\n\\]*+|[A-Za-z0-9+/=]*+[ \t]*+)"
              rf"(?={_BREAK}|\Z))")
 _BODY_LINE = rf"(?>{_NEXT_LINE}[A-Za-z0-9+/=]{{16,}}+[ \t]*+(?={_BREAK}|\Z))"
-# Unexpanded variables, template fields, empty markers and the place where a secret is kept are never secrets.
-_PLACEHOLDER = re.compile(r"\$\{?[A-Za-z_]\w*\}?|%[A-Za-z_]\w*%|\$?\{\{.*\}\}|<[^<>]*>|\.env[\w.]*|op://\S+|(?i:undefined|null|nil|none|1password\S*)")
+# Unexpanded variables, template fields, empty markers, what a form asks for and the place where a secret is kept are never secrets.
+_PLACEHOLDER = re.compile(r"\$\{?[A-Za-z_]\w*\}?|%[A-Za-z_]\w*%|\$?\{\{.*\}\}|<[^<>]*>|\.env[\w.]*|op://\S+|(?i:undefined|null|nil|none|required|optional|1password\S*)")
 _AUTHORIZATION = re.compile(r"(?i)(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))(?:proxy-)?authorization\\?[\"']?[ \t]*"
                             r"(?P<separator>[:=])[ \t]*\\?[\"']?(?:(?P<scheme>[a-z][\w-]*)[ \t]+)?(?P<credential>[^\s\"'\\,;]+)")
 
@@ -340,6 +340,7 @@ _NOTED = re.compile(_NAME + r"[*`]*(?:(?:[ \t]+(?:\([^()\r\n]*\)|(?:for|of|on)(?
                     r"(?:[ \t]*(?P<pair>=>|=(?!=)|(?P<colon>[:|])(?!:))|[ \t]+(?:is|was|to|[-–—]>?|→)[ \t]+)|[ \t]+)[*` \t]*", re.ASCII)
 _WORDS = re.compile(r"[^\d!@#$%^&*+=]+|[A-Z][A-Z\d]*(?:_[A-Z\d]+)+")  # Also the name of a variable.
 _MIXED = re.compile(r"\d[^\d]*[A-Za-z][^\d]*\d")
+_CHOSEN = re.compile(r"(?i)pass|pwd|secret")  # What a person may think up. A service puts digits into its keys and tokens.
 _QUOTED = re.compile(r"(?P<quote>[\"'])(?P<value>(?:(?!(?P=quote))[^\\\r\n]|\\[^\r\n])*)")
 _ESCAPED = re.compile(r"\\(?P<quote>[\"'])(?P<value>(?:[^\\\r\n]|\\(?!(?P=quote)))*)")
 _BARE = re.compile(r"(?:[^\s\"'`\\&;,]|[&;,](?![A-Za-z_][\w.-]*=))+", re.ASCII)
@@ -423,6 +424,14 @@ def _value_span(text: str, match: re.Match, own_line: bool, says: bool) -> tuple
     return start, start + len(text[start:end].rstrip().rstrip(",;)]}>")), True
 
 
+def _only_said(match: re.Match, value: str, bare: bool) -> bool:
+    """Whether words in a note tell where a secret is kept or what it is like. One word in quotes, as in `password: "sunflower"`,
+    is the secret."""
+    if not _WORDS.fullmatch(value):
+        return not match["pair"] and not _MIXED.search(value)
+    return bare or not match["pair"] or not _CHOSEN.search(match["name"]) or " " in value or value.isupper()
+
+
 def _redact_assignments(text: str, note: bool) -> str:
     parts, done, position = [], 0, 0
     while match := (_NOTED if note else _ASSIGNMENT).search(text, position):
@@ -435,7 +444,7 @@ def _redact_assignments(text: str, note: bool) -> str:
         start, end, bare = _value_span(text, match, own_line, says)
         value = text[start:end]
         # `token: expected a JWT` is prose, not a pair.
-        prose = (_WORDS.fullmatch(value) or not match["pair"] and not _MIXED.search(value) if says else
+        prose = (_only_said(match, value, bare) if says else
                  bare and match["colon"] and not own_line and value.isalpha() and value.islower())
         if (prose or len(value) < 8 or text.startswith(REDACTED, start)
                 or (hole := _PLACEHOLDER.match(text, start)) and hole.end() >= end

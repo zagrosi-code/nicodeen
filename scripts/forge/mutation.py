@@ -181,8 +181,9 @@ def _diff_base(target: Path, base: str) -> str:
     return tree if merged.returncode in (0, 1) and tree else base
 
 
-def changed_lines(planning: Path | None, target: Path, archive: Archive) -> tuple[dict[str, set[int]], list[str]]:
-    """Changed lines of source files outside planning, test and sealed paths, and the generated files left out."""
+def changed_lines(planning: Path | None, target: Path, archive: Archive, exact: bool = False) -> tuple[dict[str, set[int]], list[str]]:
+    """Changed lines of source files outside planning, test and sealed paths, and the generated files left out. With `exact`, those
+    that the remote default branch has as well count too."""
     prefix = _planning_prefix(planning, target)
     generated: list[str] = []
 
@@ -203,7 +204,7 @@ def changed_lines(planning: Path | None, target: Path, archive: Archive) -> tupl
     if archive.base is None:
         whole += _names(target, "ls-files", "-z", "--cached", "--", ".")
     else:
-        base = _diff_base(target, archive.base)
+        base = archive.base if exact else _diff_base(target, archive.base)
         for before, name in _changes(target, base):
             if eligible(name, base, before) and (lines := _added(target, base, sorted({before or name, name}))):
                 changed[name] = lines
@@ -290,6 +291,19 @@ def _program(argv: list[str], copy: Path, target: Path) -> list[str]:
             and not _held(target, target / program)):
         return [str(target / program), *argv[1:]]
     return argv
+
+
+def _command(argv: list[str], copy: Path, target: Path) -> list[str]:
+    """The command as it runs in the copy: a path into the target leads into the copy, through whichever link it goes and also where it is part of a word."""
+    whole = re.escape(str(target)).replace(r"\\", r"[\\/]+")  # Matched as it is, since it can hold a space.
+    root = r"[A-Za-z]:[\\/]" if os.name == "nt" else "/(?!/)"  # What follows the two slashes of a URL is no file.
+    path = re.compile(rf"(?:(?<![\w.-])|(?<=^-[A-Za-z]))(?:{whole}(?![\w.-])|{root})[^\s\"'`;|&()<>:,=]*")
+
+    def moved(found: str) -> str:
+        led = _in_copy(found, copy, target)
+        return found if led == found else led.replace(os.sep, "/") + "/" * found.endswith(("/", os.sep))  # In code, a backslash would escape.
+
+    return _program([moved(word) if os.path.lexists(word) else path.sub(lambda match: moved(match[0]), word) for word in argv], copy, target)
 
 
 def _check_keep(keep: list[str]) -> None:

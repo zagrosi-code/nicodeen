@@ -589,6 +589,13 @@ def weaker(forge, folder, before, after):
     return [(flag["kind"], flag["path"]) for flag in forge.integrity.weakened(text)]
 
 
+def test_a_command_may_go_far_below_the_name_of_its_target(forge, tmp_path):
+    recipes = ("test:\n\t@echo preparing\n\t@echo checking\n\n\t@python3 check.py\n\nclean:\n\t@echo one\n\t@echo two\n\trm -r build\n"
+               "\n%.o: %.c\n\t@echo one\n\t@echo two\n\tcc $<\n")
+    for number, (line, blamed) in enumerate({"\t@python3 check.py\n": True, "\trm -r build\n": False, "\tcc $<\n": False}.items()):
+        assert weaker(forge, tmp_path / str(number), {"Makefile": recipes}, {"Makefile": recipes.replace(line, "")}) == [("test-script", "Makefile")] * blamed, line
+
+
 CART = "from shop import cart\n\n\ndef test_adds():\n    assert cart.add(1, 2) == 3\n\n\ndef test_tax():\n    assert cart.tax(10) == 2\n"
 
 
@@ -604,6 +611,24 @@ def test_a_test_file_whose_assertions_move_to_others_is_not_lost(forge, tmp_path
     # What one deleted file hands on makes up for no other.
     copies = {"tests/test_one.py": CART, "tests/test_two.py": CART + "\n\nX = 1\n"}
     assert weaker(forge, tmp_path / "4", copies, {"tests/unit/test_all.py": "import os\n" * 40 + CART}) == [("test-deleted", "tests/test_two.py")]
+
+
+TOTAL = "    def test_total(self):\n        result = total([1, 2])\n        self.assertEqual(result, 3)\n"
+KEPT = "class Other(unittest.TestCase):\n    def test_old(self):\n        self.assertEqual(3, 3)\n"
+
+
+@pytest.mark.parametrize("added, lost", [
+    ("    def test_length(self):\n        result = len('abc')\n        self.assertEqual(result, 3)\n", True),
+    (TOTAL.replace("test_total", "test_sum"), False), (TOTAL.replace("total([1, 2])", "total([2, 1])"), False),
+    ("    def test_sums(self):\n        self.assertEqual(total([]), 0)\n        result = total([1, 2])\n        self.assertEqual(result, 3)\n", False)])
+def test_an_assertion_that_reads_the_same_does_not_stand_for_another_test(forge, tmp_path, added, lost):
+    """Unlike a test that got another name, another body or a place in a larger one."""
+    head = "import unittest\n\n\nclass Totals(unittest.TestCase):\n"
+    assert weaker(forge, tmp_path / "file", {"test_total.py": head + TOTAL, "test_other.py": KEPT}, {"test_other.py": KEPT + "\n" + added}) == [
+        ("test-deleted", "test_total.py")] * lost
+    more = "\n    def test_none(self):\n        self.assertEqual(total([]), 0)\n"
+    assert weaker(forge, tmp_path / "test", {"test_total.py": head + TOTAL + more, "test_other.py": KEPT},
+                  {"test_total.py": head + more, "test_other.py": KEPT + "\n" + added}) == [("assertion-removed", "test_total.py")] * lost
 
 
 @pytest.mark.parametrize("path, text, held", [

@@ -786,7 +786,8 @@ NAMED = fake("hunter2", "-prod-", "9f3k")
     "Password: kept in 1Password, entry shop-db", "- DB_PASSWORD: see .env.local on this machine", "Password: at least 12 characters", "Passwords: hashed with argon2id, not bcrypt.", "Token: short-lived, refreshed hourly",
     "`token: string` becomes `token: Promise<SessionToken>` in `src/a.ts`.", "password=os.environ['DB_PASSWORD'] stays as it is.", "The token is base64url-encoded.", "| `API_TOKEN` | string, required |",
     'It says "password must have 8 to 72 characters".', "The secret is sha256-hashed, as `auth_token` was in 2026-12-20.", "| password | varchar(255) |", "Password (staging): ask Maria",
-    "Secrets: `STRIPE_KEY_2` in Vercel", "Password hash — argon2id, 64 MiB"]}.items() for line in lines])
+    "Secrets: `STRIPE_KEY_2` in Vercel", "Password hash — argon2id, 64 MiB", 'It answers {"password": "required"} without one.', "| password | 'optional' |", 'password: "DB_PASSWORD"',
+    'Password: "kept in the vault"', 'token: "SessionToken"']}.items() for line in lines])
 def test_redaction_leaves_what_only_says_where_a_secret_is_or_what_it_is_like(workspace, note, line):
     assert workspace[0].verification.redact(line, note=note) == line
 
@@ -801,6 +802,12 @@ def test_redaction_reads_a_note_past_its_markdown(workspace, line):
     once = redact(line, note=True)
     assert once == line.replace(NAMED, "[REDACTED]") and redact(once, note=True) == once
     assert redact("DB_PASSWORD=correct horse battery staple", note=True) == "DB_PASSWORD=[REDACTED]"
+
+
+def test_a_password_in_quotes_may_be_one_plain_word(workspace):
+    redact, word = workspace[0].verification.redact, fake("meadow", "orchard", "lantern")
+    for line in (f'Password: "{word}"', f"- **DB password**: '{word}'", f'{{"client_secret": "{word}"}}', f'| Passphrase | "{word}" |', f'db_pass = "{word}"'):
+        assert redact(line, note=True) == line.replace(word, "[REDACTED]")
 
 
 @pytest.mark.parametrize("note", [False, True])
