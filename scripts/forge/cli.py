@@ -471,10 +471,6 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--implementation-root", help="External detached implementation root created by implement-setup.")
     p.set_defaults(func=invoke_command, handler=('scheduling', 'next_section'))
 
-    p = sub.add_parser("parallel-plan", help=command_help("parallel-plan"))
-    p.add_argument("--planning-dir", required=True)
-    p.set_defaults(func=invoke_command, handler=('scheduling', 'parallel_plan'))
-
     p = sub.add_parser("patch-scope")
     p.add_argument("--section-file", required=True)
     p.add_argument("--repo", default=".")
@@ -958,8 +954,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_section_groups(sub, invoke_command)
     add_hook_commands(sub, invoke_command)
     add_rule_commands(sub, invoke_command)
-    from . import features, handover, mutation_gaps, outcomes, prevention, properties, pull_requests, undo
-    for module in (features, handover, mutation_gaps, outcomes, prevention, properties, pull_requests, undo):
+    from . import features, handover, mutation_gaps, outcomes, parallel, prevention, properties, pull_requests, undo
+    for module in (features, handover, mutation_gaps, outcomes, parallel, prevention, properties, pull_requests, undo):
         module.add_commands(sub, invoke_command)
     return parser
 
