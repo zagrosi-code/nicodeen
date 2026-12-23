@@ -52,10 +52,11 @@ helper=$(command ls -t ~/.claude/plugins/cache/zagrosi/nicodeen/*/scripts/zagros
 python3 "$helper" hooks install --host claude --target-dir "$PWD" --undo --pretty
 ```
 
-For Codex, write `~/.codex` and `--host codex`. Saved states, your checkpoints, stay on this computer, beside the Git
-history, for 14 days and at most 200 of them. They cover the whole repository, whichever folder you
-work in, but not files over 20 MB or ignored folders such as `node_modules`. They can hold small
-ignored files such as `.env`; deleting the folder that `undo list` names removes them all.
+For Codex, write `~/.codex` and `--host codex`. Saved states, your checkpoints, stay on this
+computer, beside the Git history, for 14 days and at most 200 of them. They cover the whole
+repository, whichever folder you work in, but not files over 20 MB or ignored folders such as
+`node_modules`. They can hold small ignored files such as `.env`; deleting the folder that
+`undo list` names removes them all.
 
 [Builds](/build) save a state after each part even without the hooks.
 
@@ -78,8 +79,8 @@ src/orders.js (present)
 ```
 
 You pick one, and it is copied into place. Of a file with many versions it copies the newest 20 and
-one from each recent day, unless you ask for all. If nothing turns up, look for an editor window that is
-still open, the Local History of a JetBrains editor, or a backup such as Time Machine.
+one from each recent day, unless you ask for all. If nothing turns up, look for an editor window
+that is still open, the Local History of a JetBrains editor, or a backup such as Time Machine.
 
 ## What an undo can't reach
 
@@ -108,5 +109,5 @@ python3 "$helper" undo save --label "before the rename" --pretty
 `undo show` picks the start of the last turn that changed files, and prints the command that goes
 back. Give it a number from `undo list`, `--path` for some files, `--diff` to see the lines, or
 `--passed` for the last state that passed the [finish check](/finish-check). The lines of an ignored
-file such as `.env` show only when you name it. An undo that was stopped halfway goes on when you run
-it again.
+file such as `.env` show only when you name it. An undo that was stopped halfway goes on when you
+run it again.

@@ -42,13 +42,15 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" undo show --target-dir "{targe
 
 Compare `changed`, `back` (files that return) and `removed` (files new since then) with what the user wants gone.
 If the list also holds their own edits or another session's work, limit it with `--path`, or ask. Then run its
-`next_command`. Say which files went back, what `kept` left alone and why, and the `take_back` command.
+`next_command`. Say which files went back, what `kept` left alone and why, and the `take_back` command. On
+`undo-incomplete`, close what holds the files it names and run its `next_command`, which goes on from there.
 
 | The user wants | Do |
 |---|---|
 | The last turn gone | `undo show`, then its `next_command` |
 | One file or folder back | Add `--path "src/cart.py"`; repeat it for more |
 | Part of a file back | `undo show --path "src/cart.py" --diff`, then edit by hand: `-` lines are the present, `+` lines the saved state |
+| A `.env` or another file Git ignores | Name it with `--path`; an undo of everything leaves it alone |
 | An earlier point | Find it in `undo list`, which shows what changed after each state, and pass its number |
 | The last version that worked | `undo show --passed`: the newest state that passed the [finish check](../guardrails/SKILL.md) |
 | One build section gone | The state from before it, `after <previous section>`; later sections go too |
@@ -68,13 +70,13 @@ When no state holds a file, or it was lost before the hooks ran, look everywhere
 python3 "{plugin_root}/scripts/zagrosi_skills.py" undo find "src/cart.py" --target-dir "{target_dir}"
 ```
 
-Pass a path, a folder, a bare name or a quoted glob. It reads saved states, Git's reflogs, stashes and lost
-commits, the session records of Claude Code and Codex, and the local history of VS Code and its relatives, then
-copies every version into a new folder outside the project. Give the user each version's time and source, and copy
-the one they choose into place. `unnamed` holds content that was staged and never committed, without its name:
-search it for a line they remember. If nothing turns up, suggest an editor window that is still open, JetBrains'
-Local History, or a Time Machine or cloud backup. Copies may hold secrets: never print a `.env`, and offer to
-delete the folder afterwards.
+Pass a path, a folder, a bare name or a quoted glob. It reads saved states, Git's reflogs, stashes and lost commits,
+the session records of Claude Code and Codex, and the local history of VS Code and its relatives, then copies the
+versions into a new folder outside the project: of each file the newest 20 and one from each recent day, or all with
+`--limit 0`. Give the user each version's time and source, and copy the one they choose into place. `unnamed` holds
+content that was staged and never committed, without its name: search it for a line they remember. If nothing turns
+up, suggest an editor window that is still open, JetBrains' Local History, or a Time Machine or cloud backup. Copies
+may hold secrets: never print a `.env`, and offer to delete the folder afterwards.
 
 ## Save states from now on
 
