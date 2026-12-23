@@ -172,7 +172,7 @@ RUNTIME_MANIFEST = {
     "forge/certificate.py": "3c5930305a02bd8772fb7a6656d37f230e2ab19b8f7ad7991a6b406170825482",
     "forge/change_snapshot.py": "524ead699545db69373a28a72f2ca46e4de855c334493adf6213ac28e4c24d20",
     "forge/child_process.py": "5b327fb2b9178fabafdef62cb9209f6a10c4bb72c1839ffa675bae627c4f1825",
-    "forge/cli.py": "53558b21ea65b8c70042e1f0a4762773d9ea9bb8ad707ddd74a96346b841b1af",
+    "forge/cli.py": "282da29eaf3334a9e86b6078aa6aa0d3553f5a0367d8ba155468c03b990299a1",
     "forge/codex_config.py": "c88a739c5aaf2cc2902ad5eef6ecaf60c844966a9a46ac7c3a95ca67feee1ce6",
     "forge/command_args.py": "26db27a341349180d6b9c029be7cf5c1da3108ed14252929d9b2065b32f7a92c",
     "forge/compatibility.py": "0715b6918d2d70b34cbbd4bb4f4133def2f6382f3114398a5d264dedce1a47f3",
@@ -214,6 +214,7 @@ RUNTIME_MANIFEST = {
     "forge/exhibits.py": "612c0d2c330c501bb1c89cbe3d2f1bc3eca1cafcfb92c8e2735934ee9970b1d4",
     "forge/experiments.py": "a6092b256daa956ac96888dd4cf8226740c3fd8523927d4c965b5df8654ce8ee",
     "forge/features.py": "7546125d073be257aa34b02f0e71551853c6505627ea4cae8554f612db18f1fe",
+    "forge/finish_check.py": "da8b70454d4b05c27557c589b6e41423d6808b4679f5164091540b01bab5db77",
     "forge/flights.py": "67f2f5da1cc327e23da73257acd2545c88fa679a0c550329e04dbba7e3dcd88b",
     "forge/gates.py": "5fbd9a87344e780bde5b8c990038c0ccec3e8dbb39286e94525878a9b294f3aa",
     "forge/git_listing.py": "bd8b9325d9864fe5d28d467d4ba63b394a553a87f2c4cc5d72887cf9990c0d79",
@@ -223,8 +224,8 @@ RUNTIME_MANIFEST = {
     "forge/handoff.py": "24161c84f4c9c3df75201ea50958198ab65ec63b4ff567992571b3f6fef241da",
     "forge/handoff_host.py": "e47298e46bdaeb336e6537436cf3c77ce63ce98ab797e3ff1a26749d1a7d023f",
     "forge/handoff_wire.py": "43477d8cc74aa8c015e6f5780ee3daade133182291ce84a99acf0725952bbed0",
-    "forge/help_project.py": "c0c3d48dd63bc0a7399b0b82bbdc23eab61a9c9a90b48f121e43d4c9de33a30e",
-    "forge/hooks.py": "86ba6a6b4a854bd10266f780e4a927b1bbfa2fd33c9b11abe46eb6a764e255b3",
+    "forge/help_project.py": "f5b99398a0c81e948abca1e62cc06e55aaf9dc0dc487f338ce956f7744f3e239",
+    "forge/hooks.py": "3cd0ff8c63452f89e3219b68b99c844db35535abed0603ff147cde2e739f002b",
     "forge/hosts.py": "ed3ba20717ae29d37f8694bacdb2d574d2805ec26d323c3c81a12d831a31ad38",
     "forge/impact.py": "b73516988ff0e2ebef31c2e4dbb8a68140caca757d65191e5e8de3b01470f7d3",
     "forge/installation.py": "417de31e21ce0bb583844bfb8aab402c531705c85a139c4feaec816a43f6955f",
@@ -234,6 +235,7 @@ RUNTIME_MANIFEST = {
     "forge/ledger.py": "9b6bc141f3a5757aa313bb04e373d433fdd031bb7bd354e1d3f5d8c2218dd353",
     "forge/lessons.py": "dd7a463f3d9244f9b3b7b0a140536c21666446c6bf8c02e10d82a38c935b6fab",
     "forge/locks.py": "6e397a9f89373971dcac166c0fb71b14f8e736acac26d49ad99903fbcc9c7ff1",
+    "forge/lost_files.py": "67684b80e6a5300e9a7f9202bde4bff30bdb24b63ddd2ae95ca80cc9fe5a0e81",
     "forge/markdown.py": "781319df8e142338763d132e21162b3ab4cba4c1c62d59a698bb86d28212bfad",
     "forge/models.py": "e5d323db12a99ab56fdb9cfae4cbb14130c6b71ef2cd6e10b270f5bc7cd155d8",
     "forge/mutable_inputs.py": "f3eea52022baffa6ef052e39221513cb6f0b3b52ae35ea8f696a3d473b32b64e",
@@ -250,7 +252,7 @@ RUNTIME_MANIFEST = {
     "forge/planning_snapshot.py": "4e38bb61e6c601cfdea492c1aa74e485792592f9b6594db58ce3fd2d3635d32e",
     "forge/planning_tools.py": "3f4d599e49f380c08282d3239411ab2cb3f322e1d9c94ad39dd3cf6f3c37f38d",
     "forge/plugin_cache.py": "ae44c854446f4c191eadc301d2ec9cd42adf46286fd2472b9083b3092daf6100",
-    "forge/policy.py": "a14f80bd53ae9c57e0cc04e7fb1b7e81d4a1e585bc8a2777a7a2e15dc6abbf15",
+    "forge/policy.py": "7a225cc38dcb8e2c94c8b0e0ed6133586351cacf14fe89a363bae3d2521377e4",
     "forge/prevention.py": "b35ae3d3dfd98fd4b13e693d63abe321db664306f729a3edb45d7cb30ac87f3f",
     "forge/probe_runner.py": "e394d0764e1083c3a5adc12ac8010f2f15b32d3a286777f7461af846856400d5",
     "forge/processes.py": "c9dbfda15593d10f7904749252fe3bf05beb069cd3565a9a884ee52e2bd10e66",
@@ -287,7 +289,7 @@ RUNTIME_MANIFEST = {
     "forge/sections.py": "b6527b1a60ede90cc6a890d8e1e1b5c41f7364b2367fa35a513e10bcdd4104b0",
     "forge/secure_io.py": "2c529854508436ff083d3a01c1ad97de4b5e5a532c1365b28a173c0cd0401108",
     "forge/session.py": "87d35fb6a68e016f6480d7fa083842022f535e4c5385529202498f71b4bbbc02",
-    "forge/sources.py": "844fe866bbcf7b8e51d0c8bb86dc4df8f1105beebfe38c97e39ffbe91deda7f6",
+    "forge/sources.py": "28a3f2fc2858f865f8c0b8dc996f8e755a96a235c3aabc1025ef59d7e0612f0b",
     "forge/stable_update/__init__.py": "d5653e1f10d102baf2fe62e636d87b8547c4af98f11598af591e06561c6b6b9b",
     "forge/stable_update/claude_updater.py": "0cce34934a6fce3b71ee0ac40ce714a3ec19904349437f58ec15f65d22beca3d",
     "forge/stable_update/codex_updater.py": "5487c19b728c0869b0436d67717f6f9868e73daf5451a4e0279107e67cb221b0",
@@ -309,6 +311,7 @@ RUNTIME_MANIFEST = {
     "forge/traceability.py": "8168b9cc5823c991ea3b5700df7659877a8ac97527c7e53ee837bda7e72028fc",
     "forge/transaction_io.py": "1dad8fe6dab8d7d59b4bd12f9bbbd44200d7f661d8d1cc58c43b7cf93524a467",
     "forge/transaction_state.py": "1ee1194d0816d63b3c4afae1ffd21408ed6251a013a50eea934f894a87fc3c8b",
+    "forge/undo.py": "e3b0db52264f1cf6d401227eb83225344e4b35fed36d89efece1649ef53dbb6a",
     "forge/unit12_adapter.py": "e46f06441ddce35225be69ea559ce910b9b71c5fa5d0c5f0e98677fd8298ba36",
     "forge/usage.py": "854e1c272fdb630ad74946919a6b3bd5a324e83dde4b30fc9445e4252701aa19",
     "forge/validation.py": "9b007b116b33d050d091953a07a33263028e86d646bd7fb1b60be38dd42018af",
@@ -360,7 +363,13 @@ def load_runtime():
 GUARD_INPUT_LIMIT = 32 * 1024 * 1024  # The guard reads at most this much of an event.
 
 
-BRIEF_RUNS = (["hooks", "run", "brief"], ["hooks", "run", "brief-reset"])
+# Hooks that answer without the other commands' parsers, by the function of forge/hooks.py that runs them.
+LIGHT_RUNS = {"brief": "run_brief", "brief-reset": "run_brief", "undo": "run_undo", "undo-command": "run_undo",
+              "check": "run_check"}
+
+
+def light_run(raw_args: list[str]) -> str | None:
+    return LIGHT_RUNS.get(raw_args[2]) if raw_args[:2] == ["hooks", "run"] and len(raw_args) > 2 else None
 
 
 def guard_unavailable() -> int:
@@ -400,7 +409,7 @@ def main(argv: list[str] | None = None) -> int:
             code = 5
         elif raw_args[:3] == ["hooks", "run", "guard"]:
             return guard_unavailable()
-        elif raw_args[:3] in BRIEF_RUNS:  # No answer: hosts report exit 1 and go on.
+        elif light_run(raw_args):  # No answer: hosts report exit 1 and go on.
             print(f"nicodeen {raw_args[2]} hook: nicodeen's runtime files fail their integrity check ({exc}); "
                   "reinstall nicodeen, or in a nicodeen checkout run python3 tools/update_runtime_manifest.py.",
                   file=sys.stderr)
@@ -413,8 +422,8 @@ def main(argv: list[str] | None = None) -> int:
         return code
     if raw_args[:3] == ["hooks", "run", "guard"]:  # Hosts run it before each matched tool call; keep it light.
         return importlib.import_module(package.MODULE_NAMES["forge/hooks.py"]).run_guard(raw_args[3:])
-    if raw_args[:3] in BRIEF_RUNS:  # Hosts run it after each matched Read, Bash or apply_patch call; keep it light too.
-        return importlib.import_module(package.MODULE_NAMES["forge/hooks.py"]).run_brief(raw_args[2:])
+    if runner := light_run(raw_args):  # Hosts run these on every matched call or prompt too.
+        return getattr(importlib.import_module(package.MODULE_NAMES["forge/hooks.py"]), runner)(raw_args[2:])
     cli = importlib.import_module(package.MODULE_NAMES["forge/cli.py"])
     return cli.main(raw_args)
 

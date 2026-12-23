@@ -46,9 +46,11 @@ def invoke_command(args: argparse.Namespace) -> int:
         if not isinstance(cause, (OSError, ValueError)):
             raise
         return _output.print_json({"success": False, "error": str(cause)}, 1)
-    from . import usage
+    from . import undo, usage
 
     usage.link(args)
+    if code == 0:
+        undo.mark(args)
     return code
 
 
@@ -934,8 +936,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_section_groups(sub, invoke_command)
     add_hook_commands(sub, invoke_command)
     add_rule_commands(sub, invoke_command)
-    from . import features, outcomes, prevention, properties
-    for module in (features, outcomes, prevention, properties):
+    from . import features, outcomes, prevention, properties, undo
+    for module in (features, outcomes, prevention, properties, undo):
         module.add_commands(sub, invoke_command)
     return parser
 

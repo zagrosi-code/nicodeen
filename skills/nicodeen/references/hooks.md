@@ -1,9 +1,7 @@
 # Project hooks
 
 Opt-in hooks for Claude Code and Codex; install them only when the user asks. Each one runs nicodeen's helper,
-which answers from the run's records or plain rules, never from a model. People set them up with the
-[hooks](https://zagrosi-code-nicodeen.docs7.io/hooks) and
-[guardrails](https://zagrosi-code-nicodeen.docs7.io/guardrails) guides.
+which answers from records, plain rules or the user's own command, never from a model.
 
 | Hook | Claude Code | Codex | Answer |
 |---|---|---|---|
@@ -11,7 +9,10 @@ which answers from the run's records or plain rules, never from a model. People 
 | `compact` | `SessionStart`, matcher `compact` | `SessionStart`, matcher `^compact$` | The resume brief |
 | `scope` | `UserPromptSubmit` | `UserPromptSubmit` | One scope line |
 | `stop` | `Stop` | `Stop` | Block once, or nothing |
-| `guard` | `PreToolUse`, matcher `^(Bash\|PowerShell\|Read\|Grep\|Write\|Edit\|MultiEdit\|NotebookEdit)$` | `PreToolUse`, matcher `^(Bash\|apply_patch)$` | Deny, or nothing; see [Guardrails](#guardrails) |
+| `guard` | `PreToolUse`, matcher `^(Bash\|PowerShell\|Read\|Grep\|Write\|Edit\|MultiEdit\|NotebookEdit)$` | `PreToolUse`, matcher `^(Bash\|apply_patch)$` | Deny, or nothing; see [Guardrails](guardrails.md) |
+| `undo` | `UserPromptSubmit` | `UserPromptSubmit` | Nothing; saves the files, see [Undo](#undo) |
+| `undo-command` | `PreToolUse`, matcher `^(Bash\|PowerShell)$` | `PreToolUse`, matcher `^Bash$` | Nothing; saves the files |
+| `check` | `Stop` | `Stop` | Hand a failing check back, or nothing; see [Finish check](#finish-check) |
 | `brief` | `PostToolUse`, matcher `^(Read\|Bash)$` | `PostToolUse`, matcher `^(Bash\|apply_patch)$` | The rules for the files read; see [Rule briefs](#rule-briefs) |
 | `brief-reset` | `SessionStart`, matcher `compact` | `SessionStart`, matcher `compact` | Nothing; files get briefs again |
 
@@ -28,9 +29,9 @@ which answers from the run's records or plain rules, never from a model. People 
   It passes while the host reports `stop_hook_active` and in state-first, Direct and detached runs. Blocked and
   disputed sections only get a `systemMessage`.
 
-Without a run, `compact`, `scope` and `stop` print nothing. On an error, the first three hooks and the briefs
-exit 1, which hosts report and move past. `stop` blocks, also when a prepared team plan no longer validates.
-`guard` denies, or exits 2 when it can't start, which blocks the call.
+Without a run, `compact`, `scope` and `stop` print nothing. On an error, `stop` blocks, also when a prepared team
+plan no longer validates, and `guard` denies, or exits 2 when it can't start, which blocks the call. The other
+hooks exit 1, which hosts report and move past.
 
 ## Install
 
@@ -51,22 +52,26 @@ prints text instead of JSON.
 | `--stop-gate` | Adds `stop` |
 | `--guardrails` | Adds `guard`, alone or with the others |
 | `--rule-briefs` | Adds `brief` and `brief-reset`; `--brief-session-limit N` sets their limit |
+| `--undo` | Adds `undo` and `undo-command` |
+| `--check COMMAND` | Adds `check`; repeat it for more commands |
 
 - Install replaces only nicodeen's entries, Forge-era ones included. `changes` says whether the file changes,
   `written` whether it did, and `replaced_entries` how many entries changed. Follow `next_steps`.
 - `hooks uninstall --host <host> --target-dir "{target_dir}"` removes nicodeen's entries, counted in
-  `removed_entries`. Add `--guardrails` or `--rule-briefs` to remove only those.
+  `removed_entries`. Add `--guardrails`, `--rule-briefs`, `--undo` or `--check` to remove only those.
 - `hooks self-test` sends each installed entry sample events and compares its answers with nicodeen's own. It
   fails when an entry differs from a fresh install or part of a set is missing.
 
 | Refusal | Cause |
 |---|---|
-| `nothing-to-install` | None of `--planning-dir`, `--guardrails` and `--rule-briefs` was given |
+| `nothing-to-install` | No option names a hook |
+| `check-not-one-line` | `--check` was empty or held a line break |
+| `undo-cannot-save`, `check-cannot-start` | The project's files could not be saved, so nothing was installed |
 | `stop-gate-needs-planning-dir` | `--stop-gate` without `--planning-dir` |
 | `brief-limit-needs-rule-briefs` | `--brief-session-limit` without `--rule-briefs` |
 | `no-forge-run` | The planning directory holds no run |
 | `no-resume-brief` | The run has no brief: a plan without saved progress, or a detached root |
-| `unquotable-path` | Codex on Windows can't pass a project or helper path holding `"`, `%` or `!` |
+| `unquotable-path` | Codex on Windows can't pass a path or check holding `"`, `%` or `!`; put the check in a script |
 | `other-copy-runs` | The entries run another copy of nicodeen; run the self-test command it gives |
 
 Install also refuses user configuration (`~/.claude`, `$CLAUDE_CONFIG_DIR`, `~/.codex`, `$CODEX_HOME`), a
@@ -89,152 +94,26 @@ symbolic link or junction on the settings path, and a file that isn't a JSON obj
   nicodeen, or delete its entries afterwards.
 - Entries name this machine's paths, so keep them out of shared commits.
 
-## Guardrails
+## Undo
 
-The `guard` hook denies a call with a reason or says nothing: it never allows or asks, so the host's permissions
-still decide the rest. It catches honest mistakes. It is not a sandbox, so read its [limits](#limits).
+`undo` and `undo-command` save the project's files, and print nothing, before each prompt and before a shell
+command that can discard work, such as `rm`, `mv`, `git checkout` or `>`. The [undo skill](../../undo/SKILL.md)
+goes back to them. States live in `nicodeen/undo` inside the Git folder, shared by its worktrees, or in
+`.nicodeen/undo` without Git. A session in a linked worktree, or in a repository inside the project, has that
+checkout saved too. Install takes the first state and names the folder in `undo_store`; uninstall keeps them.
 
-| Rule | Denies | To allow |
-|---|---|---|
-| `delete-outside-project` | A recursive or forced delete (`rm -r` or `-f`, `Remove-Item -Recurse` or `-Force`, `del /s`, `rd /s`, `rimraf`, `find -delete`, `xargs rm`, `rsync --delete`) of a root, the home folder, the project root, their parents, or a path outside the project or unknown | Add the path or a glob. Roots, home, the project and their parents can't be allowed |
-| `push-remote` | `git push` to a URL that `allow` doesn't list | Add `host/path`, or a local repository's full path in its own case, with any `.git` suffix it has. A glob matches one segment, as in `github.com/acme/*` |
-| `force-push-default` | Forcing or deleting the remote's default branch (`origin/HEAD`, else `main` and `master`) | Add `<url>:<branch>`, as in `github.com/acme/app:main`, or a bare branch for every remote. Either part may be a glob. A remote with several push URLs needs an entry matching each |
-| `secret-read` | Reading `.env*` files other than `.env.example`, `.env.sample` and `.env.template`, private keys, or credential files in the home folder, in any case and through links, with `Read`, `Grep`, shell readers, network clients or Git paths | Add the path or a glob |
-| `binary-commit` | A `git commit` that adds a new screenshot or other media file, or a binary of at least `max_bytes` (5 MiB) | Add a path glob, or raise `max_bytes` |
-| `guard-tamper` | Writes to the guard's config, hook settings or nicodeen's copies in the plugin caches; `hooks uninstall`; `hooks install --guardrails`; and `git stash`, `reset`, `checkout`, `switch`, `restore` or `clean` when it would discard uncommitted changes to the config or those settings or write another revision's | Make the change yourself, or set `enabled` to false |
+## Finish check
 
-```text
-nicodeen guardrails denied this Bash call:
-- delete-outside-project: it deletes "/home/me", the home folder. To allow: the user runs it, or sets rules.delete-outside-project.enabled to false in /work/app/.nicodeen/guardrails.json.
-Logged to /work/app/.nicodeen/guardrails/denials.jsonl.
-```
+`--check "npm test"` installs `check`. When the agent stops after changing more than Markdown, it runs the command
+in the project, or in the linked worktree the session works in, for up to 9 minutes in all. A pass is saved as a
+state `undo restore --passed` can go back to.
 
-Each rule gets one line. It names two more findings after `Also:`, then `and N more`, and, when all of them can
-be allowed, every entry they need.
-
-Write commands plainly, since what the guard can't resolve counts as the worst case:
-
-- **Deletes** strictly inside a temp folder (`$TMPDIR`, `$TEMP`, `$TMP`, `/tmp`) pass, unless that folder is a
-  root or holds the home folder.
-- **Pushes** are read as Git reads them: refspecs, `remote.<name>.push`, `push.default` and upstreams, with the
-  branches and upstreams earlier commands in the call may set. `git checkout X` may name a file, so the branch
-  the call starts on still counts: write `git switch X` or `git checkout X --`, and
-  `git switch feature && git push --force origin` passes. A branch the guard can't name, as after
-  `git switch -`, counts as the default one. Name the remote and refspec. When the push remote depends on a
-  branch the call creates, setting `branch.<name>.pushRemote` or `remote.pushDefault` beforehand also works. Dry
-  runs pass.
-- **Commits** are judged by what they take: the index, what `git add` stages earlier in the call, and the work
-  tree with `-a` or paths. A file is binary when its first 8,000 bytes hold a NUL byte. Run a command that may
-  stage content the guard doesn't read, such as `git apply --index`, `update-index`, `read-tree`, `stash pop`,
-  `merge`, `pull` or `cherry-pick`, in an earlier call, or the commit is denied.
-- **Network clients** count as readers of the files they send: `file:` URLs, `@` files, uploads, cookie files
-  and configs of curl, wget, `Invoke-WebRequest` and `Invoke-RestMethod`. A URL, file or config only the shell
-  knows is denied, as in `curl "$URL"`, and so is a call that moves the configs with `CURL_HOME`, `HOME` or
-  `WGETRC`. These pass: a literal scheme, as in `curl "https://$HOST/x"`; a value set earlier in the call;
-  `--data-raw` and `--form-string`; and `curl -H "Authorization: Bearer $TOKEN"`.
-- **Bulk changes** count by what they reach: `find . -name '*.pyc' -delete` passes and
-  `find . -name '*.json' -delete` is denied, since it can match the settings.
-- **Plugin caches:** reading a copy, copying it elsewhere and running its helper pass.
-- **Windows** paths compare without case across drive letters, shares, separators and MSYS `/c/…`. `PowerShell`
-  calls read as PowerShell, Claude Code's `Bash` calls as Git Bash, and Codex's as both.
-
-Unreadable input, an error, or no answer within 20 seconds denies the call. Without a copy to run,
-the hook exits 2 with the cause and the way out. While the runtime files fail their integrity check, every call is denied
-until you reinstall nicodeen or, in a checkout, run `python3 tools/update_runtime_manifest.py`.
-
-### Config
-
-The guard reads `.nicodeen/guardrails.json` in the project on every call:
-
-```json
-{"version": 1, "rules": {
-  "push-remote": {"allow": ["github.com/acme/app"]},
-  "force-push-default": {"allow": ["github.com/acme/app:release-*"]},
-  "delete-outside-project": {"allow": ["~/scratch", "../shared-build"]},
-  "binary-commit": {"allow": ["docs/images/*.png"], "max_bytes": 10485760},
-  "secret-read": {"enabled": false}
-}}
-```
-
-Each rule takes `enabled`, true by default, and `allow`, a list of paths or globs; relative paths start at the
-project root. Any other key, a wrong type or invalid JSON makes the guard ignore the whole file: every rule
-stays on with nothing allowed, and each reason starts with `config ignored: <why>`. Only users can edit it.
-
-### Install the guard
-
-Once the guard is on, only users can install or remove it, so give them the
-[guide's commands](https://zagrosi-code-nicodeen.docs7.io/guardrails).
-
-- Install creates the config while it is absent, names it in `guardrails_config`, and allows pushes to
-  `origin`'s push URLs. `push_allow` lists what the config allows, `push_allow_unlisted` the `origin` URLs it
-  lacks, and `push_allow_skipped` why install read none, so that only pushes the config already lists pass. An
-  existing config never changes. After `guardrails-config-failed`, every push is denied until an install creates
-  the config.
-- Commit it, or ignore it in Git: while it is untracked, a `git clean` or `git stash -u` that reaches it is
-  denied.
-- A later install without `--guardrails` keeps the guard. Uninstall keeps the config and logs.
-- `hooks self-test` runs 7 checks, one probe per rule and one harmless call, and
-  lists the rules that denied in `rules`. An enabled rule that allows nothing but, in nicodeen's own answers, denied none of its probes fails
-  the test, which lists that rule in `silent`. It proves the entry answers, not that the host loaded it. On a
-  failure, follow `next_action`.
-
-### Logs
-
-Each denial appends a JSON line to `guardrails/denials.jsonl` in the run's state folder, else in `.nicodeen/`:
-the time, host, session, tool, folder, rules and redacted input, cut to 2,000 characters. When the guard can't
-log, the reason ends `Not logged: <why>.` If the folder's `.gitignore` holds anything but `*`, delete it to have
-it written again.
-
-### Limits
-
-The guard is best effort. It never gives full protection:
-
-- **Calls it never sees.** Codex Code Mode `exec` can run commands without PreToolUse
-  ([openai/codex#23411](https://github.com/openai/codex/issues/23411)), and input sent to a running command with
-  `write_stdin` goes unchecked. Codex sends `apply_patch` to PreToolUse only from 0.123
-  ([openai/codex#16732](https://github.com/openai/codex/issues/16732)). Both hosts let a call through when they
-  can't start `python3` at all or the hook runs past its 30 seconds.
-- **Code it can't read.** It doesn't follow what scripts, interpreters (`python -c`, `node -e`), MCP tools,
-  `su -c`, `docker run` or output piped into a shell, as in `curl … | sh`, do. There it judges only text naming
-  the config, a settings file, `hooks uninstall` or `hooks install --guardrails`, so a `gh pr create --body` naming one is denied; use
-  `--body-file`. A `git commit` message counts as text and may name them. Readers such as `grep` get the same
-  check when the call sets a variable other than a locale or terminal one.
-- **Secrets under other names.** `source .env && env` prints secrets, and copies made by
-  unread programs carry them on. A recursive read, such as `grep -r key .`, passes unless the folder is itself
-  secret, such as `~/.ssh`. Of programs that send files, it reads only curl, wget, the web cmdlets, `scp` and `rsync`, so
-  `gh gist create .env` passes.
-- **Values only the shell knows.** A path built as the command runs is unknown, and so is a folder after a
-  skipped branch, a failed `cd`, a `..` past a link or a `source`d file. Deletes, commits and relative reads
-  that depend on one are denied, and so is every Git command after a `source`d file or `eval`: run Git in a
-  separate call. But `eval "$X"` and `bash -c "$X"` themselves pass unread, and paths are judged as they stand
-  when the call starts. `secret-read` and `guard-tamper` deny it only when the command names a secret file, the
-  config or a settings file, or runs `hooks` followed by a word only the shell knows. The activate script of a
-  virtual environment that exists, as in `source .venv/bin/activate`, is safe.
-- **Syntax it refuses.** A `trap`, an `alias`, `declare -n`, `enable`, `mapfile -C`, a `coproc` of a compound
-  command, a Git alias starting with `!`, and quotes or `printf` text that shells read differently make it deny
-  the call. Write the command out instead.
-- **Git's own changes.** `git merge`, `pull`, `rebase`, `cherry-pick` and `stash apply` or `pop` can bring in
-  the config or hook settings, and `git apply`, `checkout-index`, `read-tree -u` and `sparse-checkout` can
-  change them. `binary-commit` misses files an earlier command in the call writes, commits these commands make
-  on their own, and what a commit hook stages.
-- **Git configuration the agent changes** with `git config` or `git remote` counts from the next call. Install
-  trusts `origin` as it stands, so check the `push_allow` it reports. Git can also run programs the repository's
-  configuration names, such as clean filters, so don't rely on the guard where an untrusted agent could change
-  `.git/config`.
-- **The guard itself.** It runs the newest version in its plugin cache folder. The host's plugin commands and
-  nicodeen's own `install` put versions there, and a program the guard can't read
-  can replace the guard by writing there, unless the host's sandbox or permissions stop it. A copy elsewhere,
-  such as a checkout, isn't protected.
-- **Shell start-up files.** It doesn't read them, so a `cd` that a profile wraps, or a `CDPATH` set there, can
-  change folders without it knowing.
-- **Windows.** The guard's command starts with `python`, which cmd and libuv look for in the working
-  folder before `PATH`. It denies commands that name a file such as `python.exe` or `python.bat` there, unless
-  they only read it or look it up, as `where` does. A share named by another address reads as another machine's path.
-- `rsync --delete` to a remote destination isn't checked. Claude Code can label a successful run as a hook error
-  ([anthropics/claude-code#17088](https://github.com/anthropics/claude-code/issues/17088)); the answer still
-  holds.
-- Each matched call takes about 0.3 seconds.
-- Users, not agents, run `hooks uninstall` and `hooks install --guardrails`; the guard denies agents that try.
+- **Handed back, at most 3 times a turn:** a failure, with the end of the output and whether it failed before this
+  change; a run that executed no tests; and a pass whose change skipped, deleted or loosened tests or silenced a checker.
+- **Let through:** a stop without a change since the last answer. The user then sees what still fails, as after the third
+  failure or a run that took too long.
+- Choose a command that is quick and works from the project folder: a focused suite, a type check, a script.
+  `hooks self-test` runs it once and reports a failure in `check_fails_now`.
 
 ## Rule briefs
 

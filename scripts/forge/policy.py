@@ -72,9 +72,9 @@ EVIDENCE_DIRS = tuple(f"{name}/evidence" for name in STATE_DIRS)
 PLAN_OUTPUTS = ("packets", "tdd-skeletons", "scores", "report.html", "trials")
 
 
-# Folders inside a state folder that hooks write at any time: the guard's log and the briefs' records. Receipts and
-# team plans skip them.
-HOOK_FOLDERS = ("guardrails", "briefs")
+# Folders inside a state folder that hooks write at any time: the guard's log, the briefs' records and, in a project
+# without Git, the saved states. Receipts and team plans skip them.
+HOOK_FOLDERS = ("guardrails", "briefs", "undo")
 
 
 PROGRESS_FILES = ("nicodeen-progress.json", "forge-progress.json")
@@ -135,7 +135,7 @@ REPOSITORY_URL = f"https://github.com/{REPOSITORY}"
 
 SKILLS = {"entry": "nicodeen", "project": "project", "plan": "plan", "implement": "implement",
           "cleanup": "cleanup", "usertest": "usertest", "debug": "debug", "help": "help", "review": "review",
-          "design": "design"}
+          "design": "design", "undo": "undo", "guardrails": "guardrails"}
 
 
 def skill_ref(role: str) -> str:
@@ -523,6 +523,11 @@ COMMAND_CATALOG = [
         "name": "route-model", "phase": "utility",
         "summary": "Choose a model",
         "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py route-model --help"],
+    },
+    {
+        "name": "undo", "phase": "utility",
+        "summary": "Take changes back or find lost files",
+        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py undo show --target-dir ."],
     },
     {
         "name": "help", "phase": "utility",

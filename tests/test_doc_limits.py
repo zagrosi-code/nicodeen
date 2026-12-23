@@ -23,7 +23,7 @@ CEILINGS = {
     "skills/implement/references/compatibility.md": 1_805,
     "skills/implement/references/detached-protocol.md": 3_177,
     "skills/implement/references/finish-review.md": 2_583,
-    "skills/nicodeen/references/hooks.md": 3_044,
+    "skills/nicodeen/references/hooks.md": 1_533,
     "skills/nicodeen/references/providers.md": 1_681,
 }
 # The changelog grows with every release, and Git ignores docs/development.

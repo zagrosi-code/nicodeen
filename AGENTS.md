@@ -6,7 +6,7 @@ this file directly; Claude Code also loads it through
 
 ## Layout
 
-- `skills/`: the ten skills, each with a `SKILL.md`, a Codex listing in
+- `skills/`: the twelve skills, each with a `SKILL.md`, a Codex listing in
   `agents/openai.yaml` and usually a `references/` folder read on demand.
   `nicodeen` routes a request through `project`, `plan` and `implement`; the others
   also run on their own.

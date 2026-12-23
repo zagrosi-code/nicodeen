@@ -22,6 +22,14 @@ TOPICS = {
     "updates": (r"auto(?:matic(?:ally)?)?[- ]?updat\w*|updat\w* nicodeen|nicodeen updates?|launchagent",
                 ["auto-update status", "auto-update install", "auto-update check", "auto-update uninstall"],
                 "On this Mac, set up nicodeen's daily stable updates for Codex and Claude Code and verify the job."),
+    "undo": (r"undo\w*|undid|roll(?:ed|ing)?[- ]?back|revert\w*|recover\w*|restor\w*|lost (?:\w+ ){0,2}(?:files?|work|changes?|edits?)|"
+             r"deleted (?:\w+ ){0,2}files?|take (?:\w+ ){0,3}back",
+             ["undo show", "undo restore", "undo list", "undo find", "undo save"],
+             "Undo your last turn: show me what would change first, then put the files back."),
+    "guardrails": (r"guard\w*|protect\w*|safety|safe|secrets?|dangerous|destructive|hooks?|force[- ]?push\w*|rm -rf|"
+                   r"(?:block|stop|prevent) (?:\w+ ){0,4}(?:from|delet\w*|push\w*|read\w*|command\w*)|before (?:you|it|the agent) (?:stops?|finish\w*)",
+                   ["hooks install", "hooks self-test", "hooks uninstall"],
+                   "Block risky commands in this project, and don't say you are done until its tests pass."),
     "resume": (r"resume|continue|next step|left off|progress|existing plan", ["status", "next-section"],
                "Show me where I left off and which check comes next."),
     "routing": (r"models?|delegat\w*|routing|providers?|tokens?|cost", ["route-model", "provider-status"],

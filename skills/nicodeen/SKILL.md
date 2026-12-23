@@ -26,7 +26,6 @@ that is still literal text, derive the path; no such shell variable exists. With
 there, stop; ask the user to install nicodeen: https://github.com/zagrosi-code/nicodeen#install. Run the helper,
 returned argv included, as `python3 "{plugin_root}/scripts/zagrosi_skills.py"` (Python 3.11+, `python` or
 `py -3` on Windows), the form host pre-approvals match. Under `run_workflow.py`, use its supplied Python.
-Install optional [project hooks](references/hooks.md) only when the user asks.
 
 Choose the shortest route that completes the user's request. Inspect repository instructions, the working tree,
 relevant callers/tests, and any existing nicodeen artifacts before creating new ones. Preserve unrelated work.
@@ -46,6 +45,8 @@ relevant callers/tests, and any existing nicodeen artifacts before creating new 
 | Design, redesign or critique a page, screen or design system | [Design](../design/SKILL.md); several screens go through Plan |
 | Simplify a repository or remove accumulated bad code, with no new feature, bug fix or intended behavior change | [Cleanup](../cleanup/SKILL.md) |
 | Test a running project or a change as its users would | [User test](../usertest/SKILL.md) |
+| Take back what an agent changed, or find lost files | [Undo](../undo/SKILL.md) |
+| Block risky commands, or require passing tests before the agent stops | [Guardrails](../guardrails/SKILL.md) |
 
 Load a phase by invoking its skill, such as `nicodeen:plan`, where the host supports it; otherwise read and
 follow its `SKILL.md`.

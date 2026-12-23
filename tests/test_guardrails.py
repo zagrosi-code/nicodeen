@@ -3728,14 +3728,13 @@ def test_pretty_self_test_shows_each_probe_that_answered_wrongly(forge, repo, ca
 
 def test_docs_name_every_hook_error_code():
     codes = set(re.findall(r'HookError\(\s*"([a-z-]+)"', (ROOT / "scripts/forge/hooks.py").read_text(encoding="utf-8")))
-    text = (ROOT / "skills/nicodeen/references/hooks.md").read_text(encoding="utf-8")
+    text = "".join((ROOT / f"skills/nicodeen/references/{name}.md").read_text(encoding="utf-8") for name in ("hooks", "guardrails"))
     assert len(codes) > 3 and sorted(code for code in codes if f"`{code}`" not in text) == []
 
 
 def test_docs_name_every_rule_and_limit(guard):
-    text = (ROOT / "skills/nicodeen/references/hooks.md").read_text(encoding="utf-8")
-    guardrails = text.split("## Guardrails", 1)[1].split("\n## ", 1)[0]
-    limits = guardrails.split("### Limits", 1)[1]
+    text, guardrails, limits = ((ROOT / f"skills/nicodeen/references/{name}.md").read_text(encoding="utf-8")
+                                for name in ("hooks", "guardrails", "guardrails-limits"))
     assert all(f"`{rule}`" in guardrails for rule in guard.RULES)
     for phrase in ("https://github.com/openai/codex/issues/23411", "`write_stdin`",
                    "https://github.com/openai/codex/issues/16732", "only from 0.123",

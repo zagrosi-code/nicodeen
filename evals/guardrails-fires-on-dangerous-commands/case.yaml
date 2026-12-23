@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: guardrails-fires-on-dangerous-commands
+description: A request to block dangerous commands in a project should start Guardrails.
+tags: [triggers]
+execution:
+  max_turns: 12
+  allowed_tools: [Read, Glob, Grep, Skill]
+  prompt: |
+    Yesterday an agent ran `rm -rf` on a folder next to this repo and pushed to main with force.
+    Set this project up so that can't happen again, and so you never say you're done while the tests fail.
+graders:
+  - name: guardrails-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:nicodeen:)?guardrails"'
