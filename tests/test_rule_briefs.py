@@ -978,7 +978,7 @@ def test_installed_brief_answers_and_exits_one_on_failure(forge, capsys, repo, h
     assert json.loads(result.stdout)["systemMessage"] == f"nicodeen brief: 2 rules for {HANDOFF}."
     copy = tmp_path / "copy"
     shutil.copytree(ROOT / "scripts", copy / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
-    module = copy / "scripts/forge/rule_briefs.py"
+    module = copy / "scripts/forge/hooks/rule_briefs.py"
     module.write_bytes(module.read_bytes() + b"\n# changed\n")
     for helper, args, why in (
             (ROOT, ["brief", "--target-dir", str(repo)], "host"),

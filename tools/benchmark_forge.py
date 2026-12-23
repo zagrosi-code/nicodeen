@@ -138,7 +138,7 @@ def skill_loads(root: Path) -> dict:
 
 def source_identity(root: Path) -> dict:
     cli = root / "scripts/zagrosi_skills.py"
-    runtime = sorted((root / "scripts/forge").glob("*.py"))
+    runtime = sorted((root / "scripts/forge").rglob("*.py"))
     revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True)
     return {"base_commit": revision.stdout.strip() if revision.returncode == 0 else None,
             "script_sha256": hashlib.sha256(cli.read_bytes()).hexdigest(),

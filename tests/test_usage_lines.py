@@ -250,7 +250,7 @@ def host(monkeypatch, tmp_path, *, claude=None, codex=None):
 def link(planning, monkeypatch, tmp_path, **sessions):
     usage = forge().usage
     host(monkeypatch, tmp_path, **sessions)
-    usage.link(SimpleNamespace(handler=("scheduling", "implement_progress"), planning_dir=str(planning)))
+    usage.link(SimpleNamespace(handler=("implement.scheduling", "implement_progress"), planning_dir=str(planning)))
 
 
 def claude_transcript(tmp_path, *rows, session=CLAUDE, name=None):
@@ -296,7 +296,7 @@ def test_links_stay_local(tmp_path, monkeypatch, capsys):
     for refused, session in ((PermissionError(errno.EPERM, "Operation not permitted"), CLAUDE),
                              (OSError(errno.EROFS, "Read-only file system"), OTHER)):
         host(monkeypatch, tmp_path, claude=session)
-        runtime.usage.link(SimpleNamespace(handler=("scheduling", "implement_progress"), planning_dir=str(planning)))
+        runtime.usage.link(SimpleNamespace(handler=("implement.scheduling", "implement_progress"), planning_dir=str(planning)))
     local = planning / "implementation/verification/usage"
     rows = json.loads((local / "nicodeen-usage.json").read_text())["plans"][str(planning.resolve())]
     assert not saved.exists() and [row["session"] for row in rows] == [CLAUDE, OTHER]
@@ -316,7 +316,7 @@ def test_links_stay_local(tmp_path, monkeypatch, capsys):
     suite = store(Path(__file__).parent)
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     monkeypatch.chdir(outside)  # A plan without a target falls back to the current directory.
-    runtime.usage.link(SimpleNamespace(handler=("scheduling", "implement_progress"), planning_dir=str(outside / "plan")))
+    runtime.usage.link(SimpleNamespace(handler=("implement.scheduling", "implement_progress"), planning_dir=str(outside / "plan")))
     assert not list(outside.rglob("nicodeen-usage.json"))
     # Nor does a test link its plans in the repository the suite runs from; keys are read parsed, since JSON
     # escapes Windows path separators.
@@ -356,7 +356,7 @@ def test_a_common_dir_naming_no_folder_is_reported(tmp_path, monkeypatch, capsys
     host(monkeypatch, tmp_path, claude=CLAUDE)
     gone = tmp_path / "gone/.git"  # Git named it, yet it opens no folder: never create one, and say so.
     monkeypatch.setattr(runtime.provenance, "git_bytes", lambda *_, **__: f"{gone}\n".encode())
-    runtime.usage.link(SimpleNamespace(handler=("scheduling", "implement_progress"), planning_dir=str(planning)))
+    runtime.usage.link(SimpleNamespace(handler=("implement.scheduling", "implement_progress"), planning_dir=str(planning)))
     assert not gone.parent.exists() and not store(planning).exists()
     assert capsys.readouterr().err.startswith("nicodeen: usage link skipped: ")
 
@@ -374,7 +374,7 @@ def test_git_before_2_31_still_links(tmp_path, monkeypatch):
 
     monkeypatch.setattr(runtime.provenance, "git_bytes", old_git)
     host(monkeypatch, tmp_path, claude=CLAUDE)
-    runtime.usage.link(SimpleNamespace(handler=("scheduling", "implement_progress"), planning_dir=str(planning)))
+    runtime.usage.link(SimpleNamespace(handler=("implement.scheduling", "implement_progress"), planning_dir=str(planning)))
     assert store(planning).is_file()
 
 @pytest.mark.parametrize("name", ["café µ", pytest.param("caf\udce9", marks=pytest.mark.skipif(
@@ -408,9 +408,9 @@ def test_deep_json_never_fails_a_command(tmp_path, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize(("handler", "extra"), [
-    (("status", "status"), {}),
-    (("flights", "postflight"), {"phase": "plan"}),
-    (("scheduling", "implement_progress"), {"implementation_root": "detached-root"}),
+    (("implement.status", "status"), {}),
+    (("plan.flights", "postflight"), {"phase": "plan"}),
+    (("implement.scheduling", "implement_progress"), {"implementation_root": "detached-root"}),
 ])
 def test_only_plan_commands_link(tmp_path, monkeypatch, handler, extra):
     planning = plan(tmp_path / "repo")

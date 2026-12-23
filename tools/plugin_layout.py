@@ -18,9 +18,9 @@ FORGE_ERA_ID = f"{FORGE_ERA['PLUGIN']}@{FORGE_ERA['MARKETPLACE']}"
 @cache
 def _names(root: Path) -> dict:
     """Literal assignments only: an evaluator never runs code from the plugin it judges."""
-    path = root / "scripts/forge/policy.py"
+    path = next((root / "scripts/forge").rglob("policy.py"), None)
     names = dict(FORGE_ERA)
-    if not path.is_file():
+    if path is None:
         return names
     for node in ast.parse(path.read_bytes(), filename=str(path)).body:
         if isinstance(node, ast.Assign) and len(node.targets) == 1:
@@ -39,6 +39,11 @@ def _names(root: Path) -> dict:
             and all(isinstance(key, str) and isinstance(value, str) for key, value in skills.items())):
         raise ValueError(f"{path}: PLUGIN, MARKETPLACE and SKILLS must be strings and a string mapping")
     return names
+
+
+def runtime_module(runtime, name: str) -> str:
+    """The import name of a loaded runtime's module, whichever folder holds it: checkouts up to 0.11.0 have no folders."""
+    return next(full for path, full in runtime.MODULE_NAMES.items() if path.rpartition("/")[2] == f"{name}.py")
 
 
 def plugin(root: Path = ROOT) -> str:

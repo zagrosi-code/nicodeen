@@ -96,7 +96,7 @@ npm trust github nicodeen --repo zagrosi-code/nicodeen --file publish.yml --allo
 
 - **Runtime:** `tools/update_runtime_manifest.py` records SHA-256 hashes of
   `scripts/forge/**/*.py` in `scripts/zagrosi_skills.py` and of `tests/*.py` in
-  `scripts/forge/sources.py`. The helper loads only modules whose hashes match.
+  `scripts/forge/detached/sources.py`. The helper loads only modules whose hashes match.
 - **Package:** `tools/update_package_manifest.py` writes
   `.codex-plugin/package-files.json`, the tracked files the helper's `install` copies:
   those under `.agents/`, `.claude-plugin/`, `.codex-plugin/`, `agents/`, `assets/`,

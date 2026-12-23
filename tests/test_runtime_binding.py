@@ -60,8 +60,8 @@ def test_ordinary_cli_accepts_symlink_aliases_and_preserves_lexical_identity(bun
 @pytest.mark.parametrize("kind", ["file", "directory"])
 def test_detached_sources_still_reject_symlink_aliases(bundle, tmp_path, kind):
     package = load_entrypoint(alias_script(bundle, tmp_path, kind)).load_runtime()
-    sources = importlib.import_module(package.MODULE_NAMES["forge/sources.py"])
-    models = importlib.import_module(package.MODULE_NAMES["forge/models.py"])
+    sources = importlib.import_module(package.MODULE_NAMES["forge/detached/sources.py"])
+    models = importlib.import_module(package.MODULE_NAMES["forge/core/models.py"])
     with pytest.raises(models.DetachedImplementationError) as caught:
         sources.reopen_implementation_sources()
     assert caught.value.code == "unsafe-implement-source"
@@ -95,7 +95,7 @@ def test_every_source_is_verified_before_package_initializer_runs(bundle, tmp_pa
     script = bundle / "scripts/zagrosi_skills.py"
     update_manifest(script)
     entrypoint = load_entrypoint(script)
-    (bundle / "scripts/forge/status.py").write_text("# unbound replacement\n")
+    (bundle / "scripts/forge/implement/status.py").write_text("# unbound replacement\n")
     assert entrypoint.main(["status", "--path", str(tmp_path)]) == 1
     assert json.loads(capsys.readouterr().out)["error_code"] == "implement-source-drift"
     assert not marker.exists()
@@ -104,7 +104,7 @@ def test_every_source_is_verified_before_package_initializer_runs(bundle, tmp_pa
 @pytest.mark.parametrize("change", ["bytes", "missing", "symlink", "hardlink", "oversize"])
 def test_untrusted_module_is_rejected_before_execution(bundle, tmp_path, capsys, change):
     entrypoint = load_entrypoint(bundle / "scripts/zagrosi_skills.py")
-    source = bundle / "scripts/forge/status.py"
+    source = bundle / "scripts/forge/implement/status.py"
     marker = tmp_path / "executed"
     if change == "bytes":
         source.write_text(f"from pathlib import Path\nPath({str(marker)!r}).touch()\n")
@@ -127,7 +127,7 @@ def test_untrusted_module_is_rejected_before_execution(bundle, tmp_path, capsys,
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFO paths require POSIX")
 def test_fifo_module_is_rejected_without_waiting_for_a_writer(bundle, tmp_path):
-    source = bundle / "scripts/forge/status.py"
+    source = bundle / "scripts/forge/implement/status.py"
     source.unlink()
     os.mkfifo(source)
     result = subprocess.run(
@@ -141,9 +141,9 @@ def test_fifo_module_is_rejected_without_waiting_for_a_writer(bundle, tmp_path):
 def test_lazy_import_executes_verified_snapshot_and_recheck_detects_drift(bundle, tmp_path, capsys):
     entrypoint = load_entrypoint(bundle / "scripts/zagrosi_skills.py")
     package = entrypoint.load_runtime()
-    source = bundle / "scripts/forge/status.py"
+    source = bundle / "scripts/forge/implement/status.py"
     source.write_text("raise AssertionError('unverified replacement executed')\n")
-    status = importlib.import_module(package.MODULE_NAMES["forge/status.py"])
+    status = importlib.import_module(package.MODULE_NAMES["forge/implement/status.py"])
     assert status.status(SimpleNamespace(path=str(save_run(tmp_path)))) == 0
     assert json.loads(capsys.readouterr().out)["success"]
     with pytest.raises(ImportError, match="Source digest mismatch"):
@@ -158,7 +158,7 @@ def test_unbound_module_cannot_enter_private_package(bundle):
 
 
 def test_cached_bytecode_cannot_replace_verified_source(bundle, tmp_path):
-    source = bundle / "scripts/forge/status.py"
+    source = bundle / "scripts/forge/implement/status.py"
     original, metadata = source.read_bytes(), source.stat()
     marker = tmp_path / "executed"
     replacement = f"from pathlib import Path\nPath({str(marker)!r}).touch()\n#".encode()
@@ -168,7 +168,7 @@ def test_cached_bytecode_cannot_replace_verified_source(bundle, tmp_path):
     source.write_bytes(original)
     os.utime(source, ns=(metadata.st_atime_ns, metadata.st_mtime_ns))
     package = load_entrypoint(bundle / "scripts/zagrosi_skills.py").load_runtime()
-    module = importlib.import_module(package.MODULE_NAMES["forge/status.py"])
+    module = importlib.import_module(package.MODULE_NAMES["forge/implement/status.py"])
     assert callable(module.status)
     assert not marker.exists()
     assert module.__cached__ is None
@@ -178,8 +178,8 @@ def test_independent_entrypoints_keep_module_and_session_identity_separate(bundl
     second = copy_implementation_plugin(tmp_path / "other")
     first_package = load_entrypoint(bundle / "scripts/zagrosi_skills.py").load_runtime()
     second_package = load_entrypoint(second / "scripts/zagrosi_skills.py").load_runtime()
-    first_session = importlib.import_module(first_package.MODULE_NAMES["forge/session.py"])
-    second_session = importlib.import_module(second_package.MODULE_NAMES["forge/session.py"])
+    first_session = importlib.import_module(first_package.MODULE_NAMES["forge/core/session.py"])
+    second_session = importlib.import_module(second_package.MODULE_NAMES["forge/core/session.py"])
     assert first_package.CLI_PATH != second_package.CLI_PATH
     assert first_session._CLI_CONTEXT is not second_session._CLI_CONTEXT
     assert first_package.__name__ != second_package.__name__
@@ -190,7 +190,7 @@ def test_portable_source_reader_preserves_binding_and_rejects_links(bundle, tmp_
     monkeypatch.setattr(os, "supports_dir_fd", set())
     package = entrypoint.load_runtime()
     package.verify_sources()
-    source = bundle / "scripts/forge/status.py"
+    source = bundle / "scripts/forge/implement/status.py"
     target = tmp_path / "source.py"
     source.rename(target)
     source.symlink_to(target)
@@ -204,7 +204,7 @@ def test_module_change_after_admission_cannot_mutate_detached_state(bundle, tmp_
     fixture = make_detached_record_fixture(tmp_path, plugin_root=bundle)
     state_before = planning_tree_snapshot(fixture.implementation_root)
     planning_before = planning_tree_snapshot(fixture.planning)
-    source = bundle / "scripts/forge/status.py"
+    source = bundle / "scripts/forge/implement/status.py"
     source.write_bytes(source.read_bytes() + b"\n# changed after admission\n")
     if refresh_manifest:
         update_manifest(fixture.script)
@@ -224,7 +224,7 @@ def test_module_change_during_detached_command_is_rechecked_before_success(bundl
     forge = load_runtime(fixture.script)
     original = forge.pinners.detached_completed_records
     state_before = planning_tree_snapshot(fixture.implementation_root)
-    source = bundle / "scripts/forge/status.py"
+    source = bundle / "scripts/forge/implement/status.py"
     changed = False
 
     def after_initial_checks(*args, **kwargs):

@@ -4,7 +4,6 @@ from __future__ import annotations
 from collections import Counter
 from contextlib import nullcontext
 from copy import deepcopy
-import importlib
 import json
 import os
 from pathlib import Path
@@ -31,7 +30,7 @@ def test_final_verification_reads_and_parses_unchanged_contract_once(tmp_path, m
     assert forge.entrypoint.main(["implement-verify", "--planning-dir", str(planning), "--target-dir", str(tmp_path),
                                   "--source", "attestation", "--outcome", "passed", "--evidence", "pytest passed"]) == 0
     capsys.readouterr()
-    inputs = importlib.import_module(forge.state.__package__ + ".mutable_inputs")
+    inputs = forge.mutable_inputs
     name = "_contract_inputs" if hasattr(inputs, "_contract_inputs") else "contract_inputs"
     analyze, read = getattr(inputs, name), Path.read_text
     calls, reads = [], Counter()
