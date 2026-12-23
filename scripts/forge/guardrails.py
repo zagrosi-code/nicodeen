@@ -23,7 +23,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import cached_property
-from itertools import pairwise, product, takewhile
+from itertools import product, takewhile
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -1900,9 +1900,11 @@ def _reader_values(context: _Context, shell: Shell) -> Iterator[list[Value] | No
 
 def _undo_patch(context: _Context, shell: Shell) -> Iterator[list[Value] | None]:
     """The files named to the helper's `undo show --diff`, which prints their lines even where Git ignores them."""
-    start = next((index for index, words in enumerate(pairwise(_words(shell)), 2) if words == ("undo", "show")), None)
-    if start is None:
-        return
+    words = _words(shell)
+    start = next((index for index in range(3, len(words) + 1) if words[index - 2:index] == ["undo", "show"]), None)
+    if start is None or shell.program in _TAMPER_SAFE or not (words[start - 3] or "nicodeen").endswith(
+            ("nicodeen", "zagrosi_skills.py")):
+        return  # `echo` only names it.
     line = [values for index, values in enumerate(shell.argv) if shell.text(index) not in _CLI_FLAGS]
     pairs = list(option_pairs(line, long=_UNDO_VALUES, names=_UNDO_NAMES, start=start))
     if any(option == "--diff" for option, _ in pairs):
@@ -4288,9 +4290,19 @@ def _tamper_rule(context: _Context) -> Iterator[Finding]:
 _WIPE_SAFE = (_TAMPER_SAFE | {"git"}) - {"sls"}  # `sls` is Serverless too.
 
 
+def _searches(shell: Shell) -> bool:
+    """Whether `sls` is PowerShell's Select-String, which takes `-Pattern`, a path or a pipe, and not Serverless with
+    its `--stage` or `-s`."""
+    words = [word or "" for word in _words(shell)[1:]] if shell.program == "sls" else []
+    options = [word for word in words if word.startswith("-")]
+    return any(re.match("-[a-z]{2}", option) for option in options) or (
+        shell.dialect == "pwsh" and not options and (shell.feed is not None or words[:1] == ["remove"] != words))
+
+
 def _wipe_rule(context: _Context) -> Iterator[Finding]:
     rule = RULES[6]
-    commands = [shell for shell in context.commands if _acts(shell) and shell.program not in _WIPE_SAFE] if context.shell_call else []
+    commands = [shell for shell in context.commands if _acts(shell) and shell.program not in _WIPE_SAFE
+                and not _searches(shell)] if context.shell_call else []
     if not commands:  # Loading the rest would only slow down every `ls`.
         return
     from . import guard_data

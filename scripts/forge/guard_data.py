@@ -40,8 +40,10 @@ DATABASES = r"(?:prisma|(?:prisma\+)?(?:postg\w+|pgsql|cockroach\w*|timescale\w*
 # What empties a database when a client is handed it, and what only speaks of it: comments and text in quotes.
 WIPING = (r"\bdrop\s+(?:database|schema|table|owned)\b|\btruncate\s+(?:table\s+)?[\w\"`.$]|\bdelete\s+from\s+[\w.\"`${}]+\s*(?:;|\Z)"
           r"|\bdropDatabase\s*\(|\bdb(?:\.\w+(?:\([^)]*\))?|\[[^\]]*\])+\.drop\s*\(|\b(?:deleteMany|remove)\s*\(\s*\{\s*\}|(?m:^\s*flush(?:all|db)(?!\S))")
-SAID = r"--[^\n]*|/\*(?!!)(?:[^*]|\*(?!/))*+(?:\*/|\Z)|'(?:[^';\\]|\\.|'')*+'?"
-PRETENDS = r"-h|--?help|--dry-?run(?:=(?!none\b|false\b).*)?"
+SAID = r"--[^\n]*|/\*(?!!)(?:[^*]|\*(?!/))*+(?:\*/|\Z)|(?<!\bdo )'(?:[^';\\]|\\.|'')*+'?"
+RUNS_TEXT = r"\b(?:exec(?:ute)?|prepare)\b"  # These, and psql's `\gexec`, do run what stands in quotes,
+PLANNED = r"(?m:^|(?<=;))\s*explain\b(?![^;\\]*\banaly[sz]e\b)[^;\\]*"  # and this one only shows how a statement would run.
+PRETENDS = r"-h|--?help|--dry-?run(?:=(?!none\b|false\b).*)?|--generate-cli-skeleton(?:=.*)?"
 
 # Programs that run the command named after them, here or in the place they work on.
 CONTAINERS = frozenset({"docker", "docker-compose", "podman"})
@@ -250,6 +252,9 @@ def _does(rows: Iterable[Wipe], call: Call) -> str | None:
     if "help" in plain or any(re.fullmatch(PRETENDS, option) for option in options):
         return None
     if call.tool in ("kubectl", "oc") and "delete" in plain:  # It takes `pvc data`, `pvc/data`, `deploy,pvc` and `statefulset.apps/db`.
+        if any(not word.startswith(("-", UNKNOWN)) and not before.startswith("-") for before, word in zip(
+                call.words, call.words[1:call.words.index("delete")])):
+            return None  # It belongs to another command, as in `auth can-i delete`.
         named = plain[plain.index("delete") + 1:]
         kinds = [re.split(r"[./]", item)[0] for at, word in enumerate(named) if not at or "/" in word for item in word.split(",")]
         plain = ["delete", *sorted(kinds, key=lambda kind: not re.fullmatch(KEPT, kind))]
@@ -422,8 +427,10 @@ def _wiped(call: Call, pairs: Iterable[tuple[str, str]]) -> str | None:
         return tool if tool == "dropdb" else "mysqladmin drop"
     given = plain[:1] if tool in ("redis-cli", "valkey-cli") else [value for _, value in pairs]  # The first word is Redis's command.
     for text in (*given, *call.reads):
-        if not tool.startswith("mongo") and not re.search(r"\b(?:exec(?:ute)?|prepare)\b", text, re.IGNORECASE):
-            text = re.sub(SAID, " ", text)
+        if not tool.startswith("mongo"):
+            bare = re.sub(SAID, " ", text, flags=re.IGNORECASE)
+            if "\\gexec" not in text and not re.search(RUNS_TEXT, bare, re.IGNORECASE):
+                text = re.sub(PLANNED, " ", bare, flags=re.IGNORECASE)
         if found := re.search(WIPING, text, re.IGNORECASE):
             return f"{tool} with {' '.join(found[0].split()).upper().rstrip('; ')}"
     return None
@@ -507,9 +514,13 @@ def _elsewhere(context: ShellReader, around: tuple[Call, ...]) -> str:
 def _inner(context: ShellReader, call: Call) -> Iterator[Call]:
     """The commands a program such as `pnpm exec`, `docker run` or `ssh` runs: one from each of the first two words that name a tool, since
     the first may name a project or a container, and those in its shell text."""
-    words, texts, found = call.words, [], 0
-    if call.tool == "ssh":  # It joins the words after the host.
-        texts = [" ".join(words[_operand(words, SSH_VALUED, _operand(words, SSH_VALUED) + 1):])]
+    words, texts, found, runs = call.words, [], 0, call.words[1:]
+    if call.tool == "ssh":  # It joins the words after the host. Without any, or where a variable may hold others, a shell reads its input.
+        host = _operand(words, SSH_VALUED)
+        texts = [" ".join(words[_operand(words, SSH_VALUED, host + 1):])]
+        runs = re.split(r"[\s;&|()]+", texts[0])
+        if not runs[0] or UNKNOWN in words[host] + runs[0]:
+            runs = ["sh"]
     for index in range(words.index("--") + 1 if call.tool in ("kubectl", "oc") and "--" in words else 1, 0 if texts else len(words)):
         before, word = words[index - 1], words[index]
         if word.startswith("-"):
@@ -520,7 +531,7 @@ def _inner(context: ShellReader, call: Call) -> Iterator[Call]:
         elif word and found < 2 and _tool(word) in TOOLS:
             found += 1
             yield call._replace(words=[word, *words[index + 1:]])
-    if call.tool == "ssh" or any(word and _tool(word) in context.SHELLS for word in words[1:]):
+    if any(word and _tool(word) in context.SHELLS | {"su", "sudo"} for word in runs):  # Those two may start one.
         texts += call.reads
     for text in filter(str.strip, texts):
         try:

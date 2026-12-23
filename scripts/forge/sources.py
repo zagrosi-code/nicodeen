@@ -96,7 +96,7 @@ TEST_MANIFEST = {
     "test_gate_diagnostics.py": "1a7f1433af83060df821dbac8e8abd1bd8ee865f488ff3d9110ca021daff595e",
     "test_gate_reports.py": "ec66506cd61ee4c63e3715e412db372f089cc4d498f03f7343b8eed3e004426f",
     "test_group_binding.py": "e1d08381988dac690dee00bd95cc6cbf674d71bdc9b4b22bbdd62ed934d57b57",
-    "test_guardrails.py": "81c8f97e4938ce00221df80c8b6c92e153e621d28c60b743a7ec720ce01e1540",
+    "test_guardrails.py": "0d5e84eac2d94da423ee71d8de3af78b9e38d09d9ed80538ae02e9813550a669",
     "test_handoff_authority.py": "ab0ede9e411b04cd61b697e39f28dd6234fcfdd323fdfeefd60aca63ef4c096c",
     "test_handoff_failures.py": "f8ecbdf7615df30cde264fffdd50efc6bb9e16e4337127731213df2b4282039d",
     "test_handoff_readiness.py": "3900fbfad48c9a562d99be0a959f00c1567c770cb21d315e3bf5e0b6b7206452",

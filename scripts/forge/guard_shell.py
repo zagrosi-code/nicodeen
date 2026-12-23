@@ -1013,8 +1013,8 @@ class _State:
     opaque: bool = False  # Code the guard did not read ran in this shell: see `obscure`.
     pwd: tuple[str, ...] = ()  # The names the shell may give its folder.
     ansi_c: bool = True  # The shell surely reads `$'…'` quotes, which dash, one sh, doesn't.
-    # What each variable that the function being read declares its own was before: `()` unset, `(None,)` unknown, as
-    # when only some ways through the function declare it. None outside a function.
+    # What each variable that the function being read declares its own was before: `()` unset, `(None,)` unknown,
+    # `(value, None)` when only some ways through the function declare it. None outside a function.
     locals: dict[str, tuple[list[str] | None, ...]] | None = None
 
     @property
@@ -1059,8 +1059,9 @@ class _State:
                     joined.variables[name] = None
             if joined.locals is not None and other.locals is not None:
                 mine, theirs = joined.locals, other.locals
-                joined.locals = {name: mine[name] if name in mine and mine[name] == theirs.get(name) else (None,)
-                                 for name in mine | theirs}
+                joined.locals = {name: before if mine.get(name) == theirs.get(name) else
+                                 (None,) if name in mine and name in theirs else (before[0] if before else None, None)
+                                 for name, before in (mine | theirs).items()}
             joined.exported |= other.exported
             joined.opaque |= other.opaque
             if joined.stack != other.stack:
@@ -1998,8 +1999,10 @@ class ShellReader:
             shells = self.walk(body, ran, depth + 1)
             yield from shells if len(bodies) == 1 else _unsure(shells)
             for name, before in ran.locals.items():  # The variable that the function's own hid is seen again.
-                ran.variables.pop(name, None)
-                ran.variables |= {name: value for value in before}
+                now = ran.variables.pop(name, None)
+                if before[1:] and now != before[0]:  # On the ways that declare none, the function may have set it.
+                    before = (None,)
+                ran.variables |= {name: value for value in before[:1]}
             ran.locals = state.locals
             ends.append(ran)
         if ends:
@@ -2076,9 +2079,11 @@ class ShellReader:
                     if assignment:
                         self._set(*assignment, state)
                     name = assignment[0] if assignment else self._declared(word, builtin, state)
-                    if (state.locals is not None and builtin in ("local", "declare", "typeset")
-                            and not any("g" in option for option in options)):
-                        state.locals.setdefault(name, (before[name],) if name in before else ())
+                    if state.locals is not None and builtin in ("local", "declare", "typeset"):
+                        if not any("g" in option for option in options):
+                            state.locals.setdefault(name, (before[name],) if name in before else ())
+                        elif name in state.locals:  # It sets the one that the function's own hides.
+                            state.locals[name], state.variables[name] = (state.variables[name],), before.get(name)
                     if exports and _NAME.fullmatch(name):
                         state.exported.add(f"function {name}" if functions else name)
         elif (command.dialect == "pwsh" and len(words) >= 2 and words[1].plain() == "="
