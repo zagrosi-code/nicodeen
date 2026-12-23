@@ -3939,7 +3939,7 @@ def test_docs_name_every_rule_and_limit(guard):
     ("kubectl delete ns/shop", "kubectl delete ns"), ("kubectl delete statefulset.apps/db", "kubectl delete statefulset"), ("kubectl delete deploy,pvc -l app=db", "kubectl delete pvc"),
     ("kubectl -n shop delete deploy/web sts/db", "kubectl delete sts"), ("kubectl delete pvc/{a,b}", "kubectl delete pvc"), ("kubectl delete pvc data --dry-run=none", "kubectl delete pvc"),
     ("kubectl auth can-i delete pvc && kubectl --as admin delete pvc data", "kubectl delete pvc"), ("kubectl $FLAGS delete ns shop", "kubectl delete ns"), ("sls remove -s prod", "sls remove"),
-    ("pwsh -Command 'sls remove --stage prod'", "sls remove"), ("aws rds delete-db-instance --cli-input-json file://main.json", "aws rds delete-db-instance")])
+    ("pwsh -Command 'sls remove --verbose'", "sls remove"), ("aws rds delete-db-instance --cli-input-json file://main.json", "aws rds delete-db-instance")])
 def test_wipe_data_denies_what_a_cloud_tool_destroys(guard, root, command, entry):
     text = denied(guard, root, bash(command, root))
     assert rules_of(text) == ["wipe-data"] and f'adds "{entry}" to rules.wipe-data.allow' in text
@@ -4011,7 +4011,9 @@ def test_wipe_data_denies_wiping_a_database_elsewhere(guard, root, command, host
     "pwsh -NoProfile -Command 'sls -Pattern remove -Path README.md'", "pwsh -Command 'sls remove README.md'", "pwsh -Command 'git branch | sls remove'",
     "echo 'terraform destroy' | ssh prod wc -l", "ssh prod 'cat > notes.md' <<'EOF'\nterraform destroy\nEOF", "ssh -p 22 app@prod tee -a runbook.md <<< 'terraform destroy'"])
 def test_wipe_data_leaves_this_computer_and_reading_alone(guard, root, command):
-    assert guard.decide(bash(command, root), root) is None
+    """As Claude Code runs them, in Git Bash on Windows too, where another host may start PowerShell, to which each line of
+    a here-document is a command."""
+    assert guard.decide(bash(command, root), root, host="claude") is None
 
 
 LOCAL = "postgres://a:b@localhost:5432/x"
