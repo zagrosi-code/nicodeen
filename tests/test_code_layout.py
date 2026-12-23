@@ -31,7 +31,6 @@ CEILINGS = {
     "flights": 550,
     "guard_data": 800,
     "guard_shell": 3_150,
-    "guardrails": 4_350,
     "handoff_host": 750,
     "hooks": 1_350,
     "integrity": 900,
@@ -104,7 +103,7 @@ def folders():
 def imports(path):
     """The line and the module of each relative import, also inside a function; None where it names no module."""
     for node in ast.walk(trees()[path]):
-        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "_runtime":  # The guard's own way to import.
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "runtime":  # The guard's own way to import.
             found = tuple(node.args[0].value.split("."))
             yield node.lineno, found if found in modules() else None
         elif isinstance(node, ast.ImportFrom) and node.level:

@@ -1603,6 +1603,7 @@ class ShellReader:
 
     def __init__(self, event: dict[str, Any], target_dir: str | os.PathLike[str], host: str | None = None):
         self.host = host
+        # Paths stay strings: pathlib picks its flavor from `os.name` per call, and tests patch it to simulate Windows.
         self.nt = os.name == "nt"
         self.path = ntpath if self.nt else posixpath
         self.env = {key.upper(): value for key, value in os.environ.items()} if self.nt else dict(os.environ)

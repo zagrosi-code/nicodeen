@@ -61,7 +61,7 @@ SELF_TEST_REMOTE = "https://guard-self-test.invalid/nicodeen.git"
 _SLOT = object()  # Where a replaced kind's first group stood in its event, until a fresh group of that kind takes it.
 
 if TYPE_CHECKING:  # Imported where used, so the context hooks start without it.
-    from ..guard import guardrails
+    from ..guard import guard_config
 
 
 class HookError(ValueError):
@@ -833,20 +833,20 @@ def _seed(target: Path, settings: Path) -> tuple[dict[str, Any], Callable[[], No
     user to fill. An existing config is never rewritten, so neither a later install nor an agent changes what the
     user allows; the report names the `origin` URLs it lacks instead. Install runs the write after `settings` holds
     the guard, so a failed install never leaves a config alone."""
-    from ..guard import guardrails
+    from ..guard import guard_config, guard_push
+    from ..guard.guard_shell import GuardError
 
-    config = guardrails.load_config(target)
-    report: dict[str, Any] = {"guardrails_config": config.path, "push_allow": config.allow(guardrails.RULES[1])}
+    config, rule = guard_config.load_config(target), guard_config.RULES[1]
+    report: dict[str, Any] = {"guardrails_config": config.path, "push_allow": config.allow(rule)}
     if config.error:  # The guard ignores it until the user fixes it.
         return {**report, "push_allow_skipped": f"{config.path} is invalid and stays as it is: {config.error}"}, None
     try:
-        urls = guardrails.unlisted_origin_urls(target)
-    except guardrails.GuardError as exc:
+        urls = guard_push.unlisted_origin_urls(target)
+    except GuardError as exc:
         urls, report = [], {**report, "push_allow_skipped": f"origin's push URLs could not be read: {exc}"}
     if os.path.lexists(config.path):
         return {**report, **({"push_allow_unlisted": urls} if urls else {})}, None
-    content = json.dumps({"version": 1, "rules": {guardrails.RULES[1]: {"allow": urls}}}, indent=2,
-                         ensure_ascii=False) + "\n"
+    content = json.dumps({"version": 1, "rules": {rule: {"allow": urls}}}, indent=2, ensure_ascii=False) + "\n"
 
     def create() -> None:
         try:
@@ -1085,8 +1085,8 @@ def _guard_cases(host: str, target: Path, scratch: str, config: str) -> list[dic
 
 
 def _probe_guard(args: argparse.Namespace, target: Path, report: dict[str, Any],
-                 config: guardrails.Config) -> dict[str, Any]:
-    from ..guard import guardrails
+                 config: guard_config.Config) -> dict[str, Any]:
+    from ..guard import guard_config, guardrails
 
     rules: set[str] = set()
     with (_without_repository_variables(),
@@ -1103,7 +1103,7 @@ def _probe_guard(args: argparse.Namespace, target: Path, report: dict[str, Any],
                 rules.update(re.findall(r"^- ([\w-]+): ", expected["hookSpecificOutput"]["permissionDecisionReason"],
                                         re.MULTILINE))
     # Answers that agree prove nothing for a rule that denied none of its probes while nothing allows them.
-    silent = [rule for rule in guardrails.RULES if rule not in rules and config.enabled(rule) and not config.allow(rule)]
+    silent = [rule for rule in guard_config.RULES if rule not in rules and config.enabled(rule) and not config.allow(rule)]
     return {**report, "passed": not report["problems"] and not config.error and not silent, "checks": len(cases),
             "rules": sorted(rules), "silent": silent}
 
@@ -1126,9 +1126,9 @@ def _probe(args: argparse.Namespace, target: Path, entry: tuple[str, Any, dict[s
         report["last_called"] = called and called.isoformat(timespec="seconds")
     config = None
     if hook == "guard":  # Only the guard's probe loads the guard.
-        from ..guard import guardrails
+        from ..guard import guard_config
 
-        config = guardrails.load_config(target)
+        config = guard_config.load_config(target)
         if config.error:  # Named even when the entry differs, so one repair round fixes both.
             report["config_error"] = f"{config.path} is invalid, so the guard ignores it: {config.error}"
     if (event, matcher) != (HOOKS[hook][0], HOOKS[hook][1 if args.host == "claude" else 2]):
@@ -1301,7 +1301,7 @@ def _repair(path: Path, reports: list[dict[str, Any]], missing: list[str]) -> st
     if not reports:
         return (f"no {_policy.PRODUCT} hooks are installed in {path}: run hooks install with --undo, --check, --guardrails, "
                 "--rule-briefs, --planning-dir or any of them together, then hooks self-test again")
-    from ..guard.guardrails import config_path
+    from ..guard.guard_config import config_path
 
     steps = [f"fix {config_path(path.parents[1])} (the guard ignores it while it is invalid)"
              for report in reports if "config_error" in report]

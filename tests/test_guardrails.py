@@ -102,17 +102,17 @@ def write_config(root: Path, document) -> Path:
     return path
 
 
-def stub(guard, monkeypatch, check=None) -> list:
+def stub(forge, monkeypatch, check=None) -> list:
     """Replace every rule with one that denies each call, so core behavior is tested apart from the rules."""
-    calls = []
+    calls, rule = [], forge.guard_config.RULES[0]
 
     def deny_all(context):
         calls.append(context)
         if check:
             check(context)
-        yield guard.Finding(guard.RULES[0], "it is a test.", context.how_allow(guard.RULES[0], "/opt/x"))
+        yield forge.guard_context.Finding(rule, "it is a test.", context.how_allow(rule, "/opt/x"))
 
-    monkeypatch.setattr(guard, "_CHECKS", {guard.RULES[0]: deny_all})
+    monkeypatch.setattr(forge.guardrails, "_CHECKS", {rule: deny_all})
     return calls
 
 
@@ -299,11 +299,11 @@ def test_shell_lexer_reads_powershell(forge, root):
 
 # Answers fail closed.
 
-def test_guard_denies_any_rule_error_and_names_it(guard, root, monkeypatch):
+def test_guard_denies_any_rule_error_and_names_it(forge, guard, root, monkeypatch):
     def broken(context):
         raise RuntimeError("boom")
 
-    stub(guard, monkeypatch, broken)
+    stub(forge, monkeypatch, broken)
     text = denied(guard, root, bash("echo hi", root))
     assert text.splitlines()[:2] == ["nicodeen guardrails denied this Bash call:",
                                      ("- guard-error: the guard could not check this call: boom. To allow: the user "
@@ -324,9 +324,9 @@ def test_guard_fails_closed_on_bad_input(guard, root, capsys, monkeypatch, stdin
     assert "- guard-error: the guard could not check this call: " in text and detail in text
 
 
-def test_guard_fails_closed_at_the_deadline(guard, root, capsys, monkeypatch):
+def test_guard_fails_closed_at_the_deadline(forge, guard, root, capsys, monkeypatch):
     release = threading.Event()
-    stub(guard, monkeypatch, lambda context: release.wait(10))
+    stub(forge, monkeypatch, lambda context: release.wait(10))
     try:
         text = reason(run_event(guard, root, json.dumps(bash("echo hi", root)), capsys, monkeypatch, deadline=0.1))
     finally:
@@ -366,22 +366,22 @@ def test_guard_answers_only_pre_tool_use_and_nests_eight_deep(guard, root, capsy
 
 # Config.
 
-def test_config_reads_the_exact_format(guard, root):
+def test_config_reads_the_exact_format(forge, root):
     path = write_config(root, {"version": 1, "rules": {
         "push-remote": {"enabled": False}, "delete-outside-project": {"allow": ["/opt/x", "~/scratch"]},
         "binary-commit": {"enabled": True, "allow": ["docs/*.png"], "max_bytes": 10}}})
-    config = guard.load_config(root)
+    config = forge.guard_config.load_config(root)
     assert config.path == str(path) and config.error is None
     assert not config.enabled("push-remote") and config.enabled("secret-read")
     assert config.allow("delete-outside-project") == ["/opt/x", "~/scratch"] and config.allow("secret-read") == []
     assert config.max_bytes() == 10
-    assert guard.load_config(root / "missing") == guard.Config(os.path.join(root / "missing", ".nicodeen",
+    assert forge.guard_config.load_config(root / "missing") == forge.guard_config.Config(os.path.join(root / "missing", ".nicodeen",
                                                                             "guardrails.json"))
-    assert guard.Config("x").max_bytes() == 5 * 1024 * 1024
+    assert forge.guard_config.Config("x").max_bytes() == 5 * 1024 * 1024
 
 
-def test_config_disables_a_rule_and_hints_name_the_file(guard, root, monkeypatch):
-    calls = stub(guard, monkeypatch)
+def test_config_disables_a_rule_and_hints_name_the_file(forge, guard, root, monkeypatch):
+    calls = stub(forge, monkeypatch)
     text = denied(guard, root, bash("echo hi", root))
     config = os.path.join(root, ".nicodeen", "guardrails.json")
     assert (f'- delete-outside-project: it is a test. To allow: the user adds "/opt/x" to '
@@ -408,30 +408,30 @@ def test_config_disables_a_rule_and_hints_name_the_file(guard, root, monkeypatch
     ({"version": 1, "rules": {"binary-commit": {"max_bytes": 1.5}}}, "max_bytes must be a whole number"),
     (b"[" * 1_000_000, "its JSON is nested too deep"),  # Deeper than any stack Python 3.14 measures holds.
 ])
-def test_config_invalid_file_is_ignored_whole(guard, root, monkeypatch, content, error):
-    stub(guard, monkeypatch)
+def test_config_invalid_file_is_ignored_whole(forge, guard, root, monkeypatch, content, error):
+    stub(forge, monkeypatch)
     if isinstance(content, dict) and isinstance(content.get("rules"), dict):  # Ignored with the rest of the file.
         content = {**content, "rules": {**content["rules"], "delete-outside-project": {"enabled": False}}}
     write_config(root, content)
-    config = guard.load_config(root)
+    config = forge.guard_config.load_config(root)
     assert config.error is not None and error in config.error and config.rules == {}
     text = denied(guard, root, bash("echo hi", root))  # Every rule stays on, so the stub still denies.
     assert text.splitlines()[1].startswith("config ignored: ") and error in text.splitlines()[1]
 
 
-def test_reason_leads_with_an_ignored_config_and_lists_more_findings(guard, root, monkeypatch):
+def test_reason_leads_with_an_ignored_config_and_lists_more_findings(forge, guard, root, monkeypatch):
     def findings(context):
         for index in range(1, 5):
-            yield context.allows(guard.RULES[0], f"it is test {index}.", f"/opt/{index}")
+            yield context.allows(forge.guard_config.RULES[0], f"it is test {index}.", f"/opt/{index}")
 
     def mixed(context):
-        yield context.allows(guard.RULES[0], "it is allowable.", "/opt/1")
-        yield guard.Finding(guard.RULES[0], "it is not.", context.how_allow(guard.RULES[0], "/opt/2"))
+        yield context.allows(forge.guard_config.RULES[0], "it is allowable.", "/opt/1")
+        yield forge.guard_context.Finding(forge.guard_config.RULES[0], "it is not.", context.how_allow(forge.guard_config.RULES[0], "/opt/2"))
 
-    monkeypatch.setattr(guard, "_CHECKS", {guard.RULES[0]: mixed})
+    monkeypatch.setattr(guard, "_CHECKS", {forge.guard_config.RULES[0]: mixed})
     line = denied(guard, root, bash("echo hi", root)).splitlines()[1]
     assert line.startswith('- delete-outside-project: it is not. Also: it is allowable. To allow: the user adds "/opt/2" ')
-    monkeypatch.setattr(guard, "_CHECKS", {guard.RULES[0]: findings})
+    monkeypatch.setattr(guard, "_CHECKS", {forge.guard_config.RULES[0]: findings})
     hint = (f'To allow: the user adds "/opt/1", "/opt/2", "/opt/3" and "/opt/4" to rules.delete-outside-project.allow '
             f"in {config_hint(root)}.")
     lines = denied(guard, root, bash("echo hi", root)).splitlines()
@@ -442,7 +442,7 @@ def test_reason_leads_with_an_ignored_config_and_lists_more_findings(guard, root
 
 
 @pytest.mark.parametrize("link", ["file", "folder"])
-def test_config_refuses_a_linked_file_or_folder(guard, root, tmp_path, link):
+def test_config_refuses_a_linked_file_or_folder(forge, root, tmp_path, link):
     real = tmp_path / "real"
     real.mkdir()
     (real / "guardrails.json").write_text('{"version": 1, "rules": {"delete-outside-project": {"enabled": false}}}',
@@ -455,15 +455,15 @@ def test_config_refuses_a_linked_file_or_folder(guard, root, tmp_path, link):
             (root / ".nicodeen").symlink_to(real, target_is_directory=True)
     except OSError:
         pytest.skip("Symlinks unavailable")
-    config = guard.load_config(root)
+    config = forge.guard_config.load_config(root)
     assert "symbolic link" in config.error and config.enabled("delete-outside-project")
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFOs need POSIX")
-def test_config_refuses_a_fifo_without_blocking(guard, root):
+def test_config_refuses_a_fifo_without_blocking(forge, root):
     (root / ".nicodeen").mkdir()
     os.mkfifo(root / ".nicodeen/guardrails.json")
-    config = guard.load_config(root)
+    config = forge.guard_config.load_config(root)
     assert "is not a regular file" in config.error and config.enabled("delete-outside-project")
 
 
@@ -473,8 +473,8 @@ def log_records(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
-def test_denial_logged_under_the_project_without_a_run(guard, root, monkeypatch):
-    stub(guard, monkeypatch)
+def test_denial_logged_under_the_project_without_a_run(forge, guard, root, monkeypatch):
+    stub(forge, monkeypatch)
     text = denied(guard, root, bash(f"curl -H 'Authorization: Bearer {TOKEN}' x", root), host="claude")
     log = root / ".nicodeen/guardrails/denials.jsonl"
     assert text.splitlines()[-1] == f"Logged to {log}."
@@ -488,7 +488,7 @@ def test_denial_logged_under_the_project_without_a_run(guard, root, monkeypatch)
     assert [len(record["input"]) <= 2000 for record in log_records(log)] == [True, True]
 
 
-def test_denial_logged_under_the_run_and_only_on_a_deny(guard, root, monkeypatch, tmp_path):
+def test_denial_logged_under_the_run_and_only_on_a_deny(forge, guard, root, monkeypatch, tmp_path):
     planning = tmp_path / "plan"
     planning.mkdir()
     asked = []
@@ -499,16 +499,16 @@ def test_denial_logged_under_the_run_and_only_on_a_deny(guard, root, monkeypatch
 
     assert guard.decide(event("Read", {"file_path": str(root / "README.md")}, root), root, run_dir=run_dir) is None
     assert asked == []
-    stub(guard, monkeypatch)
+    stub(forge, monkeypatch)
     text = denied(guard, root, bash("echo hi", root), run_dir=run_dir)
     log = planning / ".nicodeen/guardrails/denials.jsonl"
     assert text.endswith(f"Logged to {log}.") and len(log_records(log)) == 1 and asked == [True]
     assert not (root / ".nicodeen").exists()
 
 
-def test_denial_log_keeps_git_status_clean_and_skips_self_tests(guard, root, monkeypatch):
+def test_denial_log_keeps_git_status_clean_and_skips_self_tests(forge, guard, root, monkeypatch):
     git(root, "init", "-q")
-    stub(guard, monkeypatch)
+    stub(forge, monkeypatch)
     denied(guard, root, bash("echo hi", root))
     assert git(root, "status", "--porcelain", "--untracked-files=all") == ""
     text = denied(guard, root, {**bash("echo hi", root), "session_id": "nicodeen-self-test"})
@@ -517,7 +517,7 @@ def test_denial_log_keeps_git_status_clean_and_skips_self_tests(guard, root, mon
 
 @pytest.mark.parametrize("link", [".nicodeen", ".nicodeen/guardrails", ".nicodeen/guardrails/denials.jsonl",
                                   ".nicodeen/guardrails/.gitignore"])
-def test_denial_log_refuses_links_and_still_denies(guard, root, monkeypatch, tmp_path, link):
+def test_denial_log_refuses_links_and_still_denies(forge, guard, root, monkeypatch, tmp_path, link):
     real = tmp_path / "elsewhere"
     real.mkdir()
     path = root / link
@@ -526,7 +526,7 @@ def test_denial_log_refuses_links_and_still_denies(guard, root, monkeypatch, tmp
         path.symlink_to(real / "denials.jsonl" if link.endswith(".jsonl") else real, target_is_directory=True)
     except OSError:
         pytest.skip("Symlinks unavailable")
-    stub(guard, monkeypatch)
+    stub(forge, monkeypatch)
     text = denied(guard, root, bash("echo hi", root))
     lines = text.splitlines()
     if link == ".nicodeen":  # The config sits behind the same link, so the reason first says it is ignored.
@@ -537,12 +537,12 @@ def test_denial_log_refuses_links_and_still_denies(guard, root, monkeypatch, tmp
 
 
 @pytest.mark.parametrize("content", [b"!denials.jsonl\n", b"", b"*\n!denials.jsonl\n"])
-def test_denial_log_refuses_a_gitignore_other_than_the_star_line(guard, root, monkeypatch, content):
+def test_denial_log_refuses_a_gitignore_other_than_the_star_line(forge, guard, root, monkeypatch, content):
     """Git would list the log beside any other `.gitignore`, so nothing is logged and the deny still stands."""
     ignore = root / ".nicodeen/guardrails/.gitignore"
     ignore.parent.mkdir(parents=True)
     ignore.write_bytes(content)
-    stub(guard, monkeypatch)
+    stub(forge, monkeypatch)
     text = denied(guard, root, bash("echo hi", root))
     assert text.splitlines()[1].startswith("- delete-outside-project: ")
     assert text.splitlines()[-1] == (f"Not logged: {ignore} does not hold just the line *; delete it to have it "
@@ -551,10 +551,10 @@ def test_denial_log_refuses_a_gitignore_other_than_the_star_line(guard, root, mo
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFOs need POSIX")
-def test_denial_not_logged_into_a_fifo_and_still_denied(guard, root, monkeypatch):
+def test_denial_not_logged_into_a_fifo_and_still_denied(forge, guard, root, monkeypatch):
     (root / ".nicodeen/guardrails").mkdir(parents=True)
     os.mkfifo(root / ".nicodeen/guardrails/denials.jsonl")
-    stub(guard, monkeypatch)
+    stub(forge, monkeypatch)
     text = denied(guard, root, bash("echo hi", root))
     assert text.splitlines()[1].startswith("- delete-outside-project: ") and text.splitlines()[-1].startswith(
         "Not logged: ")
@@ -567,7 +567,7 @@ def test_denial_logs_keep_a_non_git_receipt_current(forge, guard, root, capsys, 
     code = forge.entrypoint.main(["implement-verify", "--planning-dir", str(planning), "--target-dir", str(root),
                                   "--section", SECTION, "--", sys.executable, "-c", "pass"])
     assert code == 0, capsys.readouterr().out
-    stub(guard, monkeypatch)
+    stub(forge, monkeypatch)
     for run_dir in (None, lambda: planning):
         assert "Logged to " in denied(guard, root, bash("echo hi", root), run_dir=run_dir)
     assert (planning / ".nicodeen/guardrails/denials.jsonl").is_file()
@@ -1508,7 +1508,7 @@ def test_push_rules_deny_unlisted_remotes_with_a_tokenless_hint(guard, repo):
 
 
 @pytest.mark.parametrize("as_uri", [False, True], ids=["path", "file-url"])
-def test_push_rules_match_local_repository_identity(guard, repo, tmp_path, as_uri):
+def test_push_rules_match_local_repository_identity(forge, guard, repo, tmp_path, as_uri):
     allowed = tmp_path / "Work Mirror.git"
     alternate = tmp_path / "work mirror.git"
     without_suffix = tmp_path / "Work Mirror"
@@ -1516,7 +1516,7 @@ def test_push_rules_match_local_repository_identity(guard, repo, tmp_path, as_ur
     alternate.mkdir(exist_ok=True)
     without_suffix.mkdir()
     git(repo, "remote", "set-url", "origin", allowed.as_uri() if as_uri else str(allowed))
-    assert guard.unlisted_origin_urls(repo) == [str(allowed.resolve())]
+    assert forge.guard_push.unlisted_origin_urls(repo) == [str(allowed.resolve())]
     allow(repo, push_remote=[str(allowed)])
     push = bash("git push origin main", repo)
     assert guard.decide(push, repo) is None
@@ -1542,7 +1542,7 @@ def test_push_rules_match_local_repository_identity(guard, repo, tmp_path, as_ur
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows trims trailing spaces from path components")
-def test_local_push_destination_preserves_trailing_spaces(guard, repo, tmp_path):
+def test_local_push_destination_preserves_trailing_spaces(forge, guard, repo, tmp_path):
     destination = tmp_path / "mirror"
     spaced = tmp_path / "mirror "
     destination.mkdir()
@@ -1550,7 +1550,7 @@ def test_local_push_destination_preserves_trailing_spaces(guard, repo, tmp_path)
     allow(repo, push_remote=[str(destination)])
     for spelling in (str(spaced), spaced.as_uri()):
         git(repo, "remote", "set-url", "origin", spelling)
-        assert guard.unlisted_origin_urls(repo) == [str(spaced.resolve())]
+        assert forge.guard_push.unlisted_origin_urls(repo) == [str(spaced.resolve())]
         assert rules_of(denied(guard, repo, bash("git push origin main", repo))) == ["push-remote"]
 
 
@@ -1696,15 +1696,15 @@ def test_push_rules_deny_a_push_url_holding_a_line_break(guard, repo):
     assert rules_of(text) == ["push-remote"] and "a URL of origin holds a line break" in text
 
 
-def test_push_rules_list_origins_unlisted_urls(guard, repo):
-    assert guard.unlisted_origin_urls(repo) == ["github.com/acme/app"]
+def test_push_rules_list_origins_unlisted_urls(forge, repo):
+    assert forge.guard_push.unlisted_origin_urls(repo) == ["github.com/acme/app"]
     git(repo, "remote", "set-url", "--add", "--push", "origin", "git@gitlab.com:acme/app.git")
     git(repo, "remote", "set-url", "--add", "--push", "origin", ORIGIN)
     allow(repo, push_remote=["github.com/acme/*"])
-    assert guard.unlisted_origin_urls(repo) == ["gitlab.com/acme/app"]
+    assert forge.guard_push.unlisted_origin_urls(repo) == ["gitlab.com/acme/app"]
     git(repo, "remote", "remove", "origin")
-    with pytest.raises(guard.GuardError, match="origin"):
-        guard.unlisted_origin_urls(repo)
+    with pytest.raises(forge.guard_shell.GuardError, match="origin"):
+        forge.guard_push.unlisted_origin_urls(repo)
 
 
 def test_push_rules_scope_force_push_allows_to_a_destination(guard, repo):
@@ -2355,13 +2355,13 @@ def test_binary_commit_keeps_a_staged_binary_an_add_may_leave(guard, repo, comma
         assert "Git could not list what it commits" in denied(guard, repo, bash(nested, repo), host="codex")
 
 
-def test_binary_commit_reads_each_reading_of_the_call_apart(guard, repo, monkeypatch):
+def test_binary_commit_reads_each_reading_of_the_call_apart(forge, guard, repo, monkeypatch):
     """Codex reads a Bash call on Windows as a POSIX shell and as PowerShell, and an add one reading runs never
     counts for a commit in the other. Both readings are forced here, so this holds on every system."""
     (repo / "data.bin").write_bytes(b"\0" * (6 * 1024 * 1024))
     git(repo, "add", "data.bin")
     (repo / "data.bin").write_text("small\n", encoding="utf-8")
-    monkeypatch.setattr(guard._Context, "dialects", property(lambda self: ("posix", "pwsh")))
+    monkeypatch.setattr(forge.guard_context.Context, "dialects", property(lambda self: ("posix", "pwsh")))
     # PowerShell reads `{ … }` as a script block it never runs, so there the commit takes the staged binary.
     assert "data.bin" in denied(guard, repo, bash("{ git add data.bin; } && git commit -m x", repo))
     assert guard.decide(bash("git add data.bin; git commit -m x", repo), repo) is None
@@ -2701,7 +2701,7 @@ def test_binary_commit_reads_staged_sizes_whatever_the_name(guard, repo):
     assert "6.0 MiB binary" in denied(guard, repo, bash("git commit -m x", repo))
 
 
-def test_binary_commit_denies_a_staged_size_git_cannot_read(guard, repo, monkeypatch):
+def test_binary_commit_denies_a_staged_size_git_cannot_read(forge, guard, repo, monkeypatch):
     """A missing object, or a size Git's answer does not hold as a number, denies rather than counting as none."""
     git(repo, "update-index", "--add", "--cacheinfo", f"100644,{'1' * 40},ghost.bin")
     text = denied(guard, repo, bash("git commit -m x", repo))
@@ -2710,18 +2710,18 @@ def test_binary_commit_denies_a_staged_size_git_cannot_read(guard, repo, monkeyp
     (repo / "data.bin").write_bytes(b"\0" * 1024)
     git(repo, "add", "data.bin")
     assert guard.decide(bash("git commit -m x", repo), repo) is None
-    read = guard._Context.git_text
+    read = forge.guard_context.Context.git_text
 
     def garbled(self, call, *args, data=None):
         text = read(self, call, *args, data=data)
         return text.replace(" blob ", " blob x") if args[0] == "cat-file" else text
 
-    monkeypatch.setattr(guard._Context, "git_text", garbled)
+    monkeypatch.setattr(forge.guard_context.Context, "git_text", garbled)
     assert 'Git could not read the size of "data.bin"' in denied(guard, repo, bash("git commit -m x", repo))
 
 
 @pytest.mark.parametrize("failure", ["short", "empty", "missing"])
-def test_binary_commit_denies_a_large_staged_object_git_cannot_read(guard, repo, monkeypatch, failure):
+def test_binary_commit_denies_a_large_staged_object_git_cannot_read(forge, guard, repo, monkeypatch, failure):
     """The guard reads the start of each staged object at or above max_bytes; a read that returns less, fails or
     cannot start denies, in every reading of the call."""
     (repo / "big.bin").write_bytes(b"\0" * (6 * 1024 * 1024))
@@ -2737,7 +2737,7 @@ def test_binary_commit_denies_a_large_staged_object_git_cannot_read(guard, repo,
 
     monkeypatch.setattr(subprocess, "Popen", broken)
     for dialects in (("posix",), ("posix", "pwsh")):
-        monkeypatch.setattr(guard._Context, "dialects", property(lambda self, found=dialects: found))
+        monkeypatch.setattr(forge.guard_context.Context, "dialects", property(lambda self, found=dialects: found))
         assert "Git could not" in denied(guard, repo, bash("git commit -m x", repo)), dialects
 
 
@@ -3259,7 +3259,7 @@ def test_windows_guard_tamper_reads_the_callers_pathext(forge, guard, windows, m
 
 def test_windows_guard_tamper_reads_messages_and_lookups_in_both_dialects(forge, guard, windows, monkeypatch):
     monkeypatch.setattr(forge.command_args, "INTERPRETER", "python")
-    monkeypatch.setattr(guard, "_CHECKS", {"guard-tamper": guard._tamper_rule})
+    monkeypatch.setattr(guard, "_CHECKS", {"guard-tamper": forge.guard_tamper.tamper_rule})
     command = """git commit -m "see .codex/hooks.json" && python -c "open('.codex/hooks.json','w').write('{}')\""""
     assert "codex/hooks.json" in tamper_line(denied(guard, windows, bash(command, windows), host="codex"))
     for payload in (bash("where python.exe", windows), bash("which python.exe", windows),
@@ -3583,10 +3583,10 @@ def rule_probes(repo: Path, host: str) -> list[tuple[str, dict]]:
 
 
 @pytest.mark.parametrize("host", ["claude", "codex"])
-def test_each_rule_denies_through_each_hosts_installed_command(forge, guard, repo, capsys, host):
+def test_each_rule_denies_through_each_hosts_installed_command(forge, repo, capsys, host):
     assert hooks(forge, capsys, "install", "--host", host, "--target-dir", str(repo), "--guardrails")[0] == 0
     probes = rule_probes(repo, host)
-    assert [rule for rule, _ in probes] == list(guard.RULES)
+    assert [rule for rule, _ in probes] == list(forge.guard_config.RULES)
     for rule, payload in probes:
         result = run_installed(host, guard_group(repo, host), payload, repo)
         assert result.returncode == 0 and rules_of(reason(json.loads(result.stdout))) == [rule], result.stderr
@@ -3749,7 +3749,7 @@ def test_installed_guard_denies_while_the_helper_fails_its_integrity_check(forge
 
 
 @pytest.mark.parametrize("host", ["claude", "codex"])
-def test_uninstall_and_self_test_cover_the_guard(forge, guard, repo, capsys, host):
+def test_uninstall_and_self_test_cover_the_guard(forge, repo, capsys, host):
     path = settings_file(repo, host)
     path.parent.mkdir(exist_ok=True)
     other = {"matcher": "Bash", "hooks": [{"type": "command", "command": "./audit.sh"}]}
@@ -3760,8 +3760,8 @@ def test_uninstall_and_self_test_cover_the_guard(forge, guard, repo, capsys, hos
     code, report = hooks(forge, capsys, "self-test", *target)
     item, = report["hooks"]
     assert code == 0 and report["missing"] == [] and item["passed"], report
-    assert (item["hook"], item["checks"], item["rules"], report["rules"]) == ("guard", 8, sorted(guard.RULES),
-                                                                         sorted(guard.RULES))
+    assert (item["hook"], item["checks"], item["rules"], report["rules"]) == ("guard", 8, sorted(forge.guard_config.RULES),
+                                                                         sorted(forge.guard_config.RULES))
     assert not (repo / ".nicodeen/guardrails/denials.jsonl").exists()
     planning = make_run(repo / ".planning", repo)
     assert hooks(forge, capsys, "install", *target, "--planning-dir", str(planning))[0] == 0
@@ -3834,7 +3834,7 @@ def test_self_test_keeps_git_variables_out_of_its_scratch_repository(forge, repo
     monkeypatch.setenv("GIT_DIR", str(repo / ".git"))
     code, report = hooks(forge, capsys, "self-test", *target)
     assert code == 0 and git(repo, "diff", "--cached", "--name-only") == "", report
-    assert report["hooks"][0]["rules"] == sorted(forge.guardrails.RULES) and os.environ["GIT_DIR"] == str(repo / ".git")
+    assert report["hooks"][0]["rules"] == sorted(forge.guard_config.RULES) and os.environ["GIT_DIR"] == str(repo / ".git")
 
 
 def test_self_test_fails_when_a_rule_lets_its_probes_through(forge, repo, capsys, monkeypatch):
@@ -3864,7 +3864,7 @@ def test_self_test_counts_rules_that_deny_when_the_installed_command_fails(forge
     code, report = hooks(forge, capsys, "self-test", *target)
     item, = report["hooks"]
     assert code == 1 and len(item["problems"]) == item["checks"] and item["silent"] == [], report
-    assert item["rules"] == sorted(forge.guardrails.RULES) and "denied none" not in report["next_action"]
+    assert item["rules"] == sorted(forge.guard_config.RULES) and "denied none" not in report["next_action"]
 
 
 def test_pretty_self_test_shows_each_probe_that_answered_wrongly(forge, repo, capsys, monkeypatch):
@@ -3897,10 +3897,10 @@ def test_docs_name_every_hook_error_code():
     assert len(codes) > 3 and sorted(code for code in codes if f"`{code}`" not in text) == []
 
 
-def test_docs_name_every_rule_and_limit(guard):
+def test_docs_name_every_rule_and_limit(forge):
     text, guardrails, limits = ((ROOT / f"skills/nicodeen/references/{name}.md").read_text(encoding="utf-8")
                                 for name in ("hooks", "guardrails", "guardrails-limits"))
-    assert all(f"`{rule}`" in guardrails for rule in guard.RULES)
+    assert all(f"`{rule}`" in guardrails for rule in forge.guard_config.RULES)
     for phrase in ("https://github.com/openai/codex/issues/23411", "`write_stdin`",
                    "https://github.com/openai/codex/issues/16732", "only from 0.123",
                    "https://github.com/anthropics/claude-code/issues/17088", "scripts, interpreters", "MCP tools",
