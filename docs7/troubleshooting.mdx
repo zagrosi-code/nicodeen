@@ -12,7 +12,8 @@ python3 "$helper" doctor --plugin-root "${helper%/scripts/*}" --pretty
 ```
 
 `Status: PASS` means the files are complete. `Findings` and `Next` name what isn't, with the command
-that fixes it.
+that fixes it. `Current: False` means that Claude Code runs a different version. For Codex, compare
+with `codex plugin list --marketplace zagrosi`.
 
 ## nicodeen doesn't start
 
@@ -59,7 +60,7 @@ enabled = false
 | `not found in marketplace "zagrosi"` | Run both [install commands](/#install-it-yourself): the first adds the marketplace. If it is there already, it is old, so [update it](/update) |
 | `python-too-old` | Install Python 3.11 or newer, for example with `brew install python` or `uv python install`. nicodeen then finds it, even when `python3` is still the old one. On Windows, use `py -3` |
 | `implement-source-drift` | Files of the plugin are missing or changed. In Codex, run `codex plugin add nicodeen@zagrosi` again. In Claude Code, run `claude plugin uninstall nicodeen@zagrosi`, then install it |
-| `No such file or directory` for the helper | nicodeen isn't installed in that host, or `CODEX_HOME` or `CLAUDE_CONFIG_DIR` points elsewhere |
+| `no matches found` or `No such file or directory`, then `can't find '__main__' module` | nicodeen isn't installed in that host, or `CODEX_HOME` or `CLAUDE_CONFIG_DIR` points elsewhere |
 | The version stays old after an update | See [a version that does not change](/update#fix-a-version-that-does-not-change) |
 
 `npm install nicodeen` downloads the files and installs nothing in your agent. Use the plugin commands.

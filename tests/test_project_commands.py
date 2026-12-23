@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1606,7 +1607,11 @@ def test_commands_catalog_outputs_grouped_json_and_pretty_text() -> None:
     verbose_by_name = {entry["name"]: entry for entry in verbose["commands"]}
     for name in required:
         assert isinstance(verbose_by_name[name]["aliases"], list)
-        assert verbose_by_name[name]["examples"]
+    assert verbose["examples_start_with"].endswith(f'"{ROOT / "scripts/zagrosi_skills.py"}"')
+    parser = load_zagrosi_module().cli.build_parser()
+    for example in (example for entry in verbose["commands"] for example in entry["examples"]):
+        words = shlex.split(example)
+        assert "--help" not in words and parser.parse_args([word for word in words if word != "--pretty"]), example
 
     plan_catalog = run_cmd("commands", "--phase", "plan")
     assert plan_catalog["commands"]

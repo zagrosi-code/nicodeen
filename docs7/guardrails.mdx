@@ -1,7 +1,7 @@
 ---
 title: Stop Claude Code or Codex from deleting files or running dangerous commands
 sidebarTitle: Guardrails
-description: Install a hook that refuses risky deletes, pushes, secret reads, binary commits and database wipes before they run, then allow what your project needs.
+description: Install a hook that refuses deletes outside the project, force pushes, `.env` reads, binary commits and database wipes before they run, then allow what your project needs.
 ---
 
 A guardrail checks each command before it runs and refuses the ones that can't be taken back. Plain
@@ -25,6 +25,9 @@ or remove it. Guardrails are off until you ask, and they are not a sandbox.
 | `binary-commit` | Committing a new image or video, or a binary of 5 MiB or more |
 | `guard-tamper` | Changing the guardrails file or hook settings |
 | `wipe-data` | Emptying a database on another computer, or destroying cloud resources, as `terraform destroy` does |
+
+Deletes inside the project pass, such as `rm -rf src`. Turn on [undo](/undo#turn-it-on) as well to get
+those files back.
 
 A blocked call tells the agent which rule stopped it and what would allow it:
 
@@ -132,9 +135,8 @@ The hook runs the newest copy of nicodeen that the host has installed, so an upd
 no new approval in Codex. Hooks from other plugins can break: see how to
 [find and fix them](/hooks-after-update).
 
-Only a hook that a version before 0.9.13 installed needs one reinstall. It stops working once an update
-removes that version, and the self-test says `differs from what this nicodeen installs`. Run
-[the install commands](#install-guardrails-yourself) again. Your rules file stays as it was.
+Only a hook that a version before 0.9.13 installed needs [one reinstall](#install-guardrails-yourself): its
+self-test says `differs from what this nicodeen installs`. Your rules file stays as it was.
 
 ## Remove guardrails
 
@@ -156,4 +158,4 @@ Guardrails read the command as written. They cannot see what a script, `python -
 it runs, and a recursive search such as `grep -r key .` passes even when a file inside holds a secret. Keep
 the host's own permissions and sandbox on. The
 [hooks reference](https://github.com/zagrosi-code/nicodeen/blob/main/skills/nicodeen/references/guardrails-limits.md)
-lists the main gaps. To get files back that a command did delete, see [Undo](/undo).
+lists the main gaps.

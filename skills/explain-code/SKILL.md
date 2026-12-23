@@ -45,8 +45,8 @@ pre-approvals match. Under `run_workflow.py`, use its supplied Python.
 3. **Follow one real path from end to end:** what starts it, each step, and what it leaves behind, such as a saved row,
    a reply or a message. Read the code at each step; a function's name is no proof of what it does. Where it is cheap
    and safe, run it and look.
-4. **Look for the reason** in the commit, the pull request, the issue, an ADR, or `why --file FILE --line N` for work
-   nicodeen built. If nobody wrote it down, say "probably" and what makes you think so.
+4. **Look for the reason** in the commit, the pull request, the issue, an ADR, or `why FILE:LINE` for work nicodeen
+   built. If nobody wrote it down, say "probably" and what makes you think so.
 
 ## Say it
 

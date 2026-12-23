@@ -1,11 +1,12 @@
 ---
-title: Run several Claude Code or Codex agents on one repository without conflicts
+title: Run several Claude Code or Codex agents in parallel on one repository
 sidebarTitle: Work as a team
 description: Reserve files before an agent edits them, see who is working on what, and hand work to a teammate, over a Git branch you already host.
 ---
 
-Two agents that edit the same file cost you a merge. With a team board, each task reserves its files
-first, and the second one is told who has them. The board is a branch in your own repository.
+Two agents that edit the same files cost you a merge, or each other's work. Give each its own clone or
+`git worktree`. On a team board, a branch in your own repository, each task also reserves its files
+first, and the second one is told who has them.
 
 ```text
 Use nicodeen to reserve src/auth and its tests for me before we start.
@@ -56,7 +57,7 @@ python3 "$helper" team start --target-dir "$PWD" \
   --path src/auth --path tests/auth --pretty
 ```
 
-The output names your session and its generation. Shortened:
+The output names your session and its generation, two IDs that the next commands need. Shortened:
 
 ```text
 nicodeen team: fresh
@@ -65,7 +66,7 @@ Alex · f6a0882f2f4f45318caa72adaf516a21 · codex · working: Improve sign-in er
 Editing clearance: current reservation checked
 ```
 
-Someone who reserves the same files now gets
+In another clone or worktree, reserving the same files now gets
 `Error: Another task reserves an overlapping path.` and
 `Editing clearance: not established`.
 

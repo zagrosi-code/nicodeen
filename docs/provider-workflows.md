@@ -1,7 +1,8 @@
 # Run nicodeen in a coding CLI
 
-Codex and Claude Code use the [plugin](../README.md#install). Every other host loads the same seventeen skills from a
-complete checkout or installation and starts through a launcher.
+Codex and Claude Code use the [plugin](../README.md#install), and Gemini CLI an [extension](#gemini-cli). Every other
+host loads the same seventeen skills from a complete checkout and can start through a launcher. For editors, Cursor and
+Windows, see [where it works](https://zagrosi-code-nicodeen.docs7.io/where-it-works).
 
 Sign in to the host and pick a model it offers. Then set `plugin_root` to nicodeen's absolute path, `TARGET` to
 your project, and the model variable below to the exact ID. The examples use a POSIX shell; in PowerShell, use
@@ -138,7 +139,9 @@ The launcher saves the task in that temporary directory and opens the interactiv
 
 ## GitHub Copilot CLI
 
-Sign in or configure a custom provider. The launcher loads nicodeen with `--plugin-dir`, and `/skills` lists it
+Copilot can [install the plugin](https://zagrosi-code-nicodeen.docs7.io/where-it-works#copilot) itself. For one task
+with a model you name, sign in or configure a custom provider and use the launcher. It loads nicodeen with
+`--plugin-dir`, and `/skills` lists it
 ([Copilot CLI](https://github.com/github/copilot-cli),
 [skills](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills)).
 

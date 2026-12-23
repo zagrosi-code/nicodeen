@@ -16,7 +16,7 @@ allowed-tools:
 
 # Plan, build, test and review a change
 
-“Use nicodeen to …” means this skill: pick the task's route below.
+“Use nicodeen to …” means this skill: pick the route below.
 
 For a Git target, run nicodeen’s `team status --target-dir "{target_dir}"` before work or resume and, unless it
 reports `unconfigured`, follow [team coordination](references/collaboration.md), reusing one task across phases
@@ -51,10 +51,10 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 | Write tests, or find what they miss | [Write tests](../write-tests/SKILL.md) |
 | Test a running project as its users would | [User test](../user-testing/SKILL.md) |
 | Take back an agent's changes, or find lost files | [Undo](../undo/SKILL.md) |
-| Block risky commands, or hold an agent until tests pass | [Guardrails](../guardrails/SKILL.md) |
-| Ready a pull request, answer its review, fix its CI | [Pull request](../pull-request/SKILL.md) |
+| Block risky commands, hold an agent until tests pass, keep plans through compaction | [Guardrails](../guardrails/SKILL.md) |
+| Ready a pull request, answer its review, fix CI | [Pull request](../pull-request/SKILL.md) |
 | Check an app's security before launch | [Security check](../security-check/SKILL.md) |
-| Explain a codebase or a change | [Explain code](../explain-code/SKILL.md) |
+| Explain code or a change | [Explain code](../explain-code/SKILL.md) |
 | Fix `AGENTS.md`, `CLAUDE.md` or docs, or keep a rule | [Agent instructions](../agents-md/SKILL.md) |
 
 Load a phase by invoking its skill, such as `nicodeen:plan`, where the host supports it; otherwise follow

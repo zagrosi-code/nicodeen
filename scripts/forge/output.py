@@ -630,6 +630,7 @@ def format_pretty(payload: dict[str, Any]) -> str:
         lines = [
             f"{_policy.PRODUCT} COMMANDS",
             f"Phase: {phase_filter}",
+            *([f"Examples start with: {payload['examples_start_with']}"] if payload.get("examples_start_with") else []),
         ]
         grouped: dict[str, list[dict[str, Any]]] = {}
         for item in payload.get("commands", []):
@@ -860,7 +861,7 @@ def shell_command(argv: list[str], roots: tuple[str, ...] = ()) -> str:
     args = [*_relative(args[:split], roots), *args[split:]]
     # Keep the launcher absolute and double-quoted as documented, so host pre-approvals match it.
     quoted = shlex.quote(launcher) if os.name != "nt" and set(launcher) & set('"$`\\') else f'"{launcher}"'
-    return f"{interpreter} {quoted} {shlex.join(args)}"
+    return " ".join([interpreter, quoted, *map(shlex.quote, args)])
 
 
 def _omitted(key: str, item: Any, value: dict[str, Any]) -> bool:

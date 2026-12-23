@@ -71,8 +71,8 @@ stays as it is, and it cannot run tests. To reproduce a finding there, read the 
 
 ## Reproduce a caller regression
 
-Take a Git copy of the [starter](/first-task) with its original files committed, and a fix that calls
-`value.strip()` before it checks the type. Run the one test about non-string methods on both revisions:
+Put one test after `--`, and it runs on the old and the new code, each in its own copy. Here, a fix to the
+[starter](/first-task) calls `value.strip()` before it checks the type:
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)

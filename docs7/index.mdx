@@ -18,8 +18,8 @@ Read https://zagrosi-code-nicodeen.docs7.io/agents.md and install nicodeen for m
 
 ## Install it yourself
 
-You need Python 3.11 or newer. Run the commands for your host in a terminal, then start a
-fresh session.
+You need Python 3.11 or newer. Run the commands for your host, the app you code in, in a
+terminal, then start a fresh session.
 
 ### Install in Claude Code
 
@@ -45,9 +45,8 @@ gemini extensions install https://github.com/zagrosi-code/nicodeen
 gemini --include-directories ~/.gemini/extensions/nicodeen
 ```
 
-For OpenCode, Copilot CLI and others, see
-[other coding CLIs](/models#run-nicodeen-in-another-coding-cli). If you still have the plugin
-under its previous name, follow the
+For VS Code, Cursor, Copilot, Windows and others, see [where it works](/where-it-works). If you
+still have the plugin under its previous name, follow the
 [migration guide](https://github.com/zagrosi-code/nicodeen/blob/main/docs/upgrading.md).
 
 ## Say what you want
@@ -71,11 +70,11 @@ Then start with the job in front of you:
 | Stop accidents | Use nicodeen to block risky commands here. | [Guardrails](/guardrails) |
 | Try the app | Use nicodeen to try this app as a new customer. | [User testing](/user-testing) |
 | Go live | Use nicodeen to check this app is safe to launch. | [Security check](/security-check) |
-| Make a page people remember | Use nicodeen to design our landing page. | [Design](/design) |
+| Design a page | Use nicodeen to design our landing page. | [Design](/design) |
 | Tidy up | Use nicodeen to clean up after the last change. | [Clean up](/cleanup) |
 
-[More prompts to copy](/prompts) covers the rest. To learn by doing, fix
-[one failing test](/first-task) in a sample project.
+Undo works once [its hooks are on](/undo#turn-it-on). [More prompts to copy](/prompts) covers the
+rest. To learn by doing, fix [one failing test](/first-task) in a sample project.
 
 Prefer commands? Each job is a skill: type `/nicodeen:review` in Claude Code or
 `$nicodeen:review` in Codex. Skip nicodeen for a typo or a one-line edit: asking your agent
@@ -91,15 +90,14 @@ codex plugin list --marketplace zagrosi
 claude plugin list
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" --version
-python3 "$helper" help --topic verify
+python3 "$helper" help --topic verify --pretty
 ```
 
 The `helper` line finds the script that the skills run, in the copy installed last. Each
 host keeps its own, in a folder named after the version, such as
 `~/.claude/plugins/cache/zagrosi/nicodeen/0.11.0`. To check one host, write `~/.codex` or
-`~/.claude` for `~/.c*`. If you set `CODEX_HOME` or `CLAUDE_CONFIG_DIR`, use that folder. On
-Windows, write `py -3` or `python` for `python3`, and in PowerShell set `$helper` to the
-script's full path.
+`~/.claude` for `~/.c*`. If you set `CODEX_HOME` or `CLAUDE_CONFIG_DIR`, use that folder. In
+PowerShell, [the line differs](/where-it-works#windows-macos-and-linux).
 
 Compare the version with the
 [latest stable release](https://github.com/zagrosi-code/nicodeen/releases/latest). To change

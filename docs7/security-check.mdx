@@ -1,7 +1,7 @@
 ---
 title: Security check before launch for an app built with Claude Code or Codex
 sidebarTitle: Security check
-description: List every route, table and secret an attacker would try first, test each one as a stranger and as another customer, and fix what lets them in. For apps built quickly with AI.
+description: List every route, table and secret an attacker would try first, test each one as a stranger and as another customer, and fix what lets them in. For vibe-coded apps and others built quickly with AI.
 ---
 
 An agent builds what you ask for, and nobody asks for the checks. So in many quickly built apps a
@@ -48,7 +48,8 @@ Nothing here
 ```
 
 Each line is a question, not a verdict. A route can be public on purpose, and one with a check in
-sight can still hand out the wrong customer's data.
+sight can still hand out the wrong customer's data. The last block lists what is missing: here,
+nothing limits how often someone may try.
 
 ## What it looks for
 
@@ -59,7 +60,7 @@ sight can still hand out the wrong customer's data.
 | Anyone who reads the page | A secret key sits in the browser's code, or signs with a default value |
 | A forged request | The price, role or user id comes from the caller, or a webhook isn't signed |
 | Someone with a script | Nothing limits sign-ins, emails or calls to a paid AI service |
-| Whoever types code | Input ends up in SQL, a shell command or the page as it is |
+| Someone who types code into a field | Input ends up in SQL, a shell command or the page as it is |
 
 It reads routes in Next.js, Express, Fastify, Hono, NestJS, SvelteKit, Remix, Nuxt, Astro, tRPC,
 FastAPI, Flask, Django, Go, Axum and Actix, and in Supabase, Firebase and Convex functions. For Rails,

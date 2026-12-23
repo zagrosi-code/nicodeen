@@ -159,49 +159,6 @@ tail -n 1 ~/Library/Logs/nicodeen/stable-update.log
 The line shows `"outcome": "already_checked"` after today's success. Otherwise the job checks
 now, or logs `before_schedule` before 09:00.
 
-## Migrate an older LaunchAgent to the bundled updater
-
-Update both hosts first: the bundled updater arrived in 0.9.1. Skip the lines for a host you
-don't use.
-
-```bash
-codex plugin marketplace upgrade zagrosi
-claude plugin marketplace update zagrosi
-claude plugin update nicodeen@zagrosi
-```
-
-Install the bundled updater, and keep your old job until this succeeds:
-
-```bash
-helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
-python3 "$helper" auto-update install
-```
-
-Unload a job you wrote yourself and move its file away, or both jobs run. Replace the sample
-name with yours.
-
-```bash
-launchctl bootout "gui/$(id -u)/com.example.old-updater"
-mv ~/Library/LaunchAgents/com.example.old-updater.plist ~/Desktop/
-```
-
-Check the versions, the schedule and the last successful check:
-
-```bash
-codex plugin list --marketplace zagrosi
-claude plugin list
-plutil -p ~/Library/LaunchAgents/com.zagrosi.nicodeen.stable-update.plist
-python3 "$helper" auto-update status --pretty
-```
-
-`install` replaces nicodeen's own earlier job, including the first version, which started
-`run-scheduled.sh`, and puts it back if the new one fails to load. If it stops with
-`Unrecognised LaunchAgent`, a job under nicodeen's name runs a different command: move that
-one away too.
-
-Plugin updates leave the scheduled copy alone. Repeat `auto-update install` for a newer
-updater, or after you move Python, a host CLI or a profile folder.
-
 ## Stop or pause automatic updates
 
 ```bash

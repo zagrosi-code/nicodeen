@@ -18,8 +18,8 @@ the lines where none failed. [Write tests](/write-tests) shows an answer and how
 | Depth | What it has to show |
 | --- | --- |
 | Lean, the default | A test that failed before the change and passes after it, then the whole suite |
-| Standard | Also acceptance tests from another author, and a mutation check with a score to reach |
-| Deep | Also failure cases, and a review from each side that carries a risk |
+| Standard | Also acceptance tests from another agent, and a mutation check with a score to reach |
+| Deep | Also failure cases, and a separate review for each real risk |
 
 ```text
 Use nicodeen to build @requirements.md at standard depth, with sealed tests.
@@ -63,7 +63,7 @@ git commit -m "test: capture the original label behaviour"
 Then ask your agent:
 
 ```text
-Use nicodeen to implement requirements.md at standard depth with sealed tests. Run python3 -m unittest discover -s tests and finish through the mutation gate and review map.
+Use nicodeen to implement requirements.md at standard depth with sealed tests. Run python3 -m unittest discover -s tests and finish through the mutation gate and the proof map.
 ```
 
 At the end, check that the failing test went green, the original non-string checks still pass and the

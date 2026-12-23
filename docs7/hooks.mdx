@@ -8,7 +8,7 @@ Hooks let Claude Code or Codex run nicodeen at fixed points in a session. They a
 them, project by project. Answers come from your files, saved plans and test results, never from a model.
 
 ```text
-Use nicodeen to block risky commands, save each turn and keep you honest with npm test.
+Use nicodeen to block risky commands, save each turn, and not stop until npm test passes.
 ```
 
 nicodeen shows you the change to your settings, installs it once you say yes and tests it.
@@ -20,7 +20,7 @@ nicodeen shows you the change to your settings, installs it once you say yes and
 | “block risky commands” | `--guardrails` | Refuses [dangerous commands](/guardrails) |
 | “save each turn” | `--undo` | Saves the project's files before each prompt and each command that can discard work, for [undo](/undo) |
 | “don't stop until the tests pass” | `--check "npm test"` | Runs your command when the agent [wants to finish](/finish-check) |
-| “bring our plan back after compaction” | `--planning-dir` | Restores the plan's section, next action and owned files, and names the active section in each prompt. Lets agents run `status`, `next-section`, `team status` and `resume` without a permission prompt when the command spells out the helper's full path |
+| “bring our plan back after compaction” | `--planning-dir` | Restores the plan's section, next action and owned files, and lets agents read its progress without a permission prompt |
 | “don't stop with unrecorded work” | `--stop-gate` | Blocks the agent's first attempt to finish while plan work is unrecorded. Needs `--planning-dir` |
 | “show me the rules for each file” | `--rule-briefs` | Gives the agent the project rules for each file it reads |
 

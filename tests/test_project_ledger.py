@@ -1738,7 +1738,7 @@ def test_the_catalog_describes_the_rerun_where_verbose_listings_show_it():
     parser = runtime.cli.build_parser()
     verbose = {row["name"]: row for row in run(runtime, "commands", "--verbose")[1]["commands"]}
     for name in ("status", "project-reverify"):
-        assert {parser.parse_args(shlex.split(example)[2:]).command for example in verbose[name]["examples"]} == {name}
+        assert {parser.parse_args(shlex.split(example)).command for example in verbose[name]["examples"]} == {name}
     assert "verbose_only" not in verbose["project-reverify"]
     assert "project-reverify" not in {row["name"] for row in run(runtime, "commands")[1]["commands"]}
     assert verbose["project-reverify"]["summary"] in " ".join(parser.format_help().split())

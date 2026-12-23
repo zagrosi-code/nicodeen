@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, NoReturn
 from importlib import import_module
 
-from . import exact_handoff_cli_shape, selects_handoff
+from . import CLI_PATH, exact_handoff_cli_shape, selects_handoff
 from .delivery_cli import add_delivery_commands
 from .design_cli import add_design_commands
 from .team_cli import add_team_commands
@@ -13,6 +13,7 @@ import argparse
 import json
 import sys
 
+from . import command_args as _command_args
 from . import output as _output
 from . import models as _models
 from . import policy as _policy
@@ -65,7 +66,8 @@ def command_catalog(args: argparse.Namespace) -> int:
             commands.append({key: value for key, value in item.items() if key != "verbose_only"})
         elif not item.get("verbose_only"):
             commands.append({key: item[key] for key in ("name", "phase", "summary")})
-    return _output.print_json({"success": True, "phase_filter": phase, "commands": commands})
+    start = {"examples_start_with": _output.shell_command([_command_args.INTERPRETER, str(CLI_PATH)])} if verbose else {}
+    return _output.print_json({"success": True, "phase_filter": phase, **start, "commands": commands})
 
 
 def add_quality_args(parser: argparse.ArgumentParser) -> None:

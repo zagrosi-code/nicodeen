@@ -44,9 +44,9 @@ one-line edit or a plain question.
 5. **Hand over.** Tell the user to start a fresh session, then to say: “Use nicodeen to show me
    what you can do in this project.”
 
-In **Gemini CLI**, run `gemini extensions install https://github.com/zagrosi-code/nicodeen`; for
-other hosts, see [other CLIs](/models#run-nicodeen-in-another-coding-cli). Never edit the host's
-plugin folders by hand. Install hooks or automatic updates only when the user asks for them.
+For Gemini CLI, Copilot, Cursor, VS Code and others, see [where it works](/where-it-works). Never
+edit the host's plugin folders by hand. Install hooks or automatic updates only when the user asks
+for them.
 
 ## Pick the skill
 
@@ -73,13 +73,13 @@ fit, or none clearly does, load `nicodeen`: it routes the request.
 | AGENTS.md, CLAUDE.md or docs written or checked | `agents-md` |
 | To know what nicodeen can do here | `help` |
 
-In a host without plugins, read the skill's file in a clone, such as `skills/review/SKILL.md`,
-or [start it from the command line](/models#run-nicodeen-in-another-coding-cli).
+In a host without plugins, read the skill's file in a clone, such as `skills/review/SKILL.md`.
 
 ## Run a command yourself
 
 The skills run a helper script. These commands change nothing in the project, and they answer in
-JSON; `--pretty` prints text.
+JSON; `--pretty` prints text. Two do more than read: `test-gaps` runs the project's tests again and
+again, so keep live services out of them, and `pr status` asks GitHub.
 
 | To learn | Command |
 | --- | --- |
@@ -99,9 +99,9 @@ helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_sk
 python3 "$helper" leftovers --base main --pretty
 ```
 
-Run them in the project, or add `--target-dir`. A failed command exits with a nonzero code and
-says why in `error` or `findings`. Follow `next_action` and `next_command` when they are there.
-[Run helper commands](/commands) has the rest.
+Run them in the project, or add `--target-dir`. Exit code 0 means that the report was made, not that
+it is clean: read what it lists. Any other code comes with an `error` or `findings`. Follow
+`next_action` and `next_command` when they are there. [Run helper commands](/commands) has the rest.
 
 ## Ask the user first
 
@@ -111,8 +111,7 @@ says why in `error` or `findings`. Follow `next_action` and `next_command` when 
 - Before you put files back: show what `undo show` lists.
 - Before anything touches a live service, a real account or a database on another computer.
 
-Report what ran and what it showed. A generated report means only that the report exists, and
-no result means the code is secure or bug-free.
+Report what ran and what it showed. No result means that the code is secure or bug-free.
 
 ## Read these guides as text
 

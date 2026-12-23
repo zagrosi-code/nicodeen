@@ -30,13 +30,8 @@ data stores and service boundaries. The split makes rules only from the brief.
 Keep auth free of billing/dashboard behavior.
 ```
 
-Then ask for the split:
-
-```text
-Use nicodeen to split @planning/shop/requirements.md into units, then stop.
-```
-
-Answer its questions, then check and correct what it wrote beside the brief:
+Then ask for the split with the prompt above. Answer its questions, and check and correct what it
+wrote beside the brief:
 
 - **`project-manifest.md`:** the units, their order and their requirements.
 - **`project-architecture.md`:** each decision, its line in the brief and the rules that
@@ -49,9 +44,8 @@ rules and the planning folder.
 
 ## Build one unit at a time
 
-Repeat this prompt for each unit. Fresh sessions are fine and, with nicodeen
-[0.9.20 or newer](/update), so is a new clone or worktree for each unit. Finish a unit where
-you started it, and commit it with the planning folder before you start the next.
+Repeat this prompt for each unit, in a fresh session, clone or worktree if you like. Finish a unit
+where you started it, and commit it with the planning folder before you start the next.
 
 ```text
 Use nicodeen to plan and build the next unit of planning/shop, then stop.
@@ -99,9 +93,8 @@ To let it carry on, write `until it reads project complete` instead of `then sto
 
 ## Change a requirement after it is built
 
-Edit the brief and ask where the project stands again. In a project split with nicodeen
-[0.9.17 or newer](/update), the requirement reads `changed`, shows what it affects and comes
-before other work:
+Edit the brief and ask where the project stands again. The requirement reads `changed`, shows what it
+affects and comes before other work:
 
 ```text
 REQ-001 · 01-authentication · changed · requirements.md#L3 · 418a307f

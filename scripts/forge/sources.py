@@ -61,7 +61,7 @@ TEST_MANIFEST = {
     "test_contract_amendments.py": "e0f70ce43404454c8933d8bfd91a0215ee16eceb66d8d2b9847112cfef73c6c7",
     "test_controlled_trials.py": "f946f9f14352387dec77cb0c82acf57fa5a37794fbbcf7a7c699a0733ff3821b",
     "test_cross_host_resume.py": "9b5259b03de79db5ac1c9524c1b1f8849f5e4be33de70ffffe273992ad2a5ba8",
-    "test_debug_record.py": "fdc3cedf7e41ea334146eef1366f2f2b591b9c15abafbf63905f0e6ca2872da4",
+    "test_debug_record.py": "ab59199b51f5ac0171259b7273a27004e6abe6f961a8ccea05fb03186bf9cad2",
     "test_delivery.py": "5e8b5e7da7a560bcc46db58b9bf6301bf8f4f988aba31582645a2b10f3972221",
     "test_delivery_artifacts.py": "193ccbf32609eba538f2c71015749420be187b59249402837ac79c12a4370994",
     "test_delivery_sync.py": "d2f2be24b3dddde4c8fd24d3c798b89bb44bff3ec551d078254b52aff5d4c6b6",
@@ -83,7 +83,7 @@ TEST_MANIFEST = {
     "test_direct_trials.py": "58eb467db4ba289ac9a94d1ea6ec92b87ba957ff1efc3eeeca9ece7153aa643a",
     "test_directory_observations.py": "8a444d00cf2273f5e32f0722de4efe23b008e22e325ac8c5f431f2f62e2692fa",
     "test_doc_check.py": "b99e2de30e430f2d815ae0c78c21142d55637c5731239d63615549434d4fc6df",
-    "test_doc_limits.py": "9143419e0b66ec5d2859ffb9217f4ca05d9c32a248f319845b2bf220ab7389d6",
+    "test_doc_limits.py": "a87a0ba8854634af2a0f104f137ca4f4a740eff4f7b980e5fdcdc53d4832f343",
     "test_engineering_guidance.py": "6b4cd2be8cc5d2726a8745074981e84d03f1733674d6acd966fd8c92ecc17bd7",
     "test_evaluation_docs.py": "9494a7f95f4058d91c32a9834998fcd0430f784d48c03e38189ab034c8a7b483",
     "test_evaluations.py": "731d12e672044f1c94f58bf61c8ed9221d04496de2237e8b49955c275fdde09d",
@@ -151,9 +151,9 @@ TEST_MANIFEST = {
     "test_portable_providers.py": "a2c482bc8914195c777283fc632cbe8f7866fd4fd5b4a8d964aa1919882fd402",
     "test_pretty_workflows.py": "4635863ae239a197ac02ac6c5c175f749eef7853cf3a94f7f3e8e760c7aa5015",
     "test_prevention.py": "4165980132473ff46d4bbbe6b1acac2903dbf3b6b6f1abc2089773d419192eb7",
-    "test_project_commands.py": "7940d2f000255c105db394948b6fc0247ebe733e4248a198657e5807c0333431",
+    "test_project_commands.py": "0be00a8dd394da140e405ee64d8013fa7230b8cf5a5fc5caff4e7cafc39aba6f",
     "test_project_contracts.py": "4e3e147ff5ef51c0eec3fc3661d154f29bc264570d6ec3214f47ebd407dbec9c",
-    "test_project_ledger.py": "e633234387418d37fc5fcd16351a3b1e0a46304e557a3b47ac086dedb54d93e6",
+    "test_project_ledger.py": "225ab5ebf14ec413888a6493f92961bf6d8dacbea60ecb13567ae3bb88c907b9",
     "test_project_session_validation.py": "4b0df28adbb0817d732f2b5e250c26727a15785fd9f31c2a5a2498e9de8cf3ca",
     "test_proof_inputs.py": "609935d4489743ee64503ad41bf19705ebbeb335e1eb1b18cc403a3f20c6975a",
     "test_properties.py": "bec669226ce20a00775171c0ff91953651d34b30f6b3751d5040433959b03faf",
@@ -243,7 +243,7 @@ TEST_MANIFEST = {
     "test_workflow_handoff.py": "a2b1b718471be6968dbbe260ef795a191e456f95266f3bc6ea25c597de157017",
     "test_workflow_providers.py": "53183fe751c3b1271e00f2a5672893e8f040f2f486bdb560381e186ea3c85d48",
     "test_workflow_sequences.py": "9a32ad1ddcd8981c2f4731c4cc8852de4a21c070c214da176b232cbe9a4605df",
-    "test_zagrosi_skills.py": "ca0f40ebeacb230ebf9406556a8e0b058fc5c214b6ee60ed147bf5396dd9290d"
+    "test_zagrosi_skills.py": "3b1bd7eb0a0b7e82b54eda9269e03e480486f3622275983cbd35ec047bb77f3f"
 }
 # END TEST MANIFEST
 

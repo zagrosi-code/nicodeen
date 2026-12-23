@@ -35,7 +35,7 @@ git commit -m "test: capture the original label behaviour"
 Then ask for standard depth:
 
 ```text
-Use nicodeen to implement @requirements.md in this repository. Use standard depth with sealed acceptance tests, and finish verification through the mutation gate and the review map.
+Use nicodeen to implement @requirements.md in this repository. Use standard depth with sealed acceptance tests, and finish verification through the mutation gate and the proof map.
 ```
 
 To resume, say “Use nicodeen to carry on where we left off, and verify the remaining

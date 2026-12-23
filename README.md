@@ -27,12 +27,12 @@ pull requests ready. It works in Claude Code, Codex and
 | add CSV export to the reports page | A plan, tests written first, the code, a fresh review | [`nicodeen`](https://zagrosi-code-nicodeen.docs7.io/build) |
 | find out why this test fails | The cause, reproduced, before any fix | [`debug`](https://zagrosi-code-nicodeen.docs7.io/debug) |
 | review this pull request | What breaks, and the caller it breaks; no edits | [`review`](https://zagrosi-code-nicodeen.docs7.io/review) |
-| write the tests my cart is missing | Lines that could break unnoticed, then tests that guard them | [`write-tests`](https://zagrosi-code-nicodeen.docs7.io/write-tests) |
-| undo your last turn | What would change, then your files back | [`undo`](https://zagrosi-code-nicodeen.docs7.io/undo) |
-| stop agents deleting my files | Dangerous commands refused; no “done” while tests fail | [`guardrails`](https://zagrosi-code-nicodeen.docs7.io/guardrails) |
+| write the tests my cart is missing | The lines no test guards, then those tests | [`write-tests`](https://zagrosi-code-nicodeen.docs7.io/write-tests) |
+| undo your last turn | Your files back, once undo is on; lost ones found without it | [`undo`](https://zagrosi-code-nicodeen.docs7.io/undo) |
+| keep agents from losing my files | Risky commands refused, each turn saved, no “done” while tests fail | [`guardrails`](https://zagrosi-code-nicodeen.docs7.io/guardrails) |
 | try this app as a new customer | Where people get stuck; confirmed bugs fixed | [`user-testing`](https://zagrosi-code-nicodeen.docs7.io/user-testing) |
 | check this app is safe to launch | Every way in, tried as a stranger | [`security-check`](https://zagrosi-code-nicodeen.docs7.io/security-check) |
-| design our landing page | A page that tells your story, checked in a real browser | [`design`](https://zagrosi-code-nicodeen.docs7.io/design) |
+| design our landing page | A page that tells your story, checked in a browser | [`design`](https://zagrosi-code-nicodeen.docs7.io/design) |
 | clean up after the last change | Less code, same behavior | [`cleanup`](https://zagrosi-code-nicodeen.docs7.io/cleanup) |
 | get this branch ready for review | An honest description, answered comments, CI's state | [`pull-request`](https://zagrosi-code-nicodeen.docs7.io/pull-request) |
 | explain this change | Plain words, with the lines that prove them | [`explain-code`](https://zagrosi-code-nicodeen.docs7.io/explain-code) |
@@ -50,7 +50,7 @@ Tell your agent:
 Read https://zagrosi-code-nicodeen.docs7.io/agents.md and install nicodeen for me.
 ```
 
-Or run the commands, then start a fresh session. nicodeen needs Python 3.11+.
+Or run the commands, then start a fresh session. Needs Python 3.11+.
 
 ```bash
 # Claude Code 2.1.292 or newer
@@ -66,18 +66,19 @@ codex plugin add nicodeen@zagrosi
 ```bash
 # Gemini CLI
 gemini extensions install https://github.com/zagrosi-code/nicodeen
+gemini --include-directories ~/.gemini/extensions/nicodeen
 ```
 
-[Updates](https://zagrosi-code-nicodeen.docs7.io/update) can run daily.
-[Other CLIs](docs/provider-workflows.md) need one setting, or `npx skills add zagrosi-code/nicodeen`.
-[Coming from Forge?](docs/upgrading.md)
+For VS Code, Cursor, Copilot, Windows and others, see
+[where it works](https://zagrosi-code-nicodeen.docs7.io/where-it-works), or run
+`npx skills add zagrosi-code/nicodeen`. [Updates](https://zagrosi-code-nicodeen.docs7.io/update)
+can run daily. [Coming from Forge?](docs/upgrading.md)
 
 ## What it catches
 
-In a [first task](examples/first-task/README.md), `return value.strip()` passed the 4 starter tests
-and 21 sealed ones, written before the build and hidden from the builder. The fresh review still
-caught that `isinstance` trusts `__class__`, so `normalize(Mock(spec=str))` returned a Mock instead
-of raising. After the fix:
+In a [first task](examples/first-task/README.md), a one-line fix passed
+the 4 starter tests and 21 sealed ones, written before the build and hidden from the builder. The
+fresh review still broke it, with an object that only pretends to be text. After the fix:
 
 > **Proof map:** 100% proven · 2 proven · 0 weak · 0 unproven of 2 changed code lines · 0 surviving mutants. Coverage: captured.
 
@@ -93,7 +94,7 @@ for one-line fixes.
 </picture>
 </p>
 
-- **Plans** name requirements, owned files and the tests that will prove them.
+- **Plans** name requirements, owned files and the tests that prove them.
 - **Builds** go test-first. For proof, add [sealed tests, a mutation gate](https://zagrosi-code-nicodeen.docs7.io/verification),
   [attestations](docs/attestations.md) and a [page for whoever approves](docs/review-packet.md).
 - **Depth** is `lean` unless you ask for `standard`, `deep` or, for small changes,
@@ -105,7 +106,7 @@ for one-line fixes.
 ## For agents
 
 Read [agents.md](https://zagrosi-code-nicodeen.docs7.io/agents.md): install steps, which skill fits,
-and what needs your user's yes. Add `.md` to any guide's address for plain text;
+what needs your user's yes. Add `.md` to any guide's address for plain text;
 [llms.txt](https://zagrosi-code-nicodeen.docs7.io/llms.txt) lists them.
 
 ## Privacy and data
@@ -114,12 +115,11 @@ nicodeen has no telemetry, accounts or servers; its helper is a standard-library
 Python script on your machine. [Every file and network call](https://zagrosi-code-nicodeen.docs7.io/files-and-privacy).
 
 - **Local:** plans, records and undo copies stay in your planning directory and `.git`.
-  `capability-inventory` reports user-level Codex and Claude Code settings, redacted.
 - **Teams (opt-in):** after you join, commands fetch `refs/heads/nicodeen/team` from your
   remote, and team updates push [what teammates see](docs/collaboration.md#what-teammates-see).
 - **Reviews (opt-in):** `provider-review` sends up to 256 KiB to the CLI or model server you
   choose. Custom `--adapter` programs run with your permissions. Keep credentials out of
-  packets. Provider terms apply.
+  packets.
 - **Design:** checks open your page in a hidden browser with an empty profile;
   `design type` loads Google Fonts; `design pictures` uses your Codex CLI.
 - **Permissions:** skills pre-approve only `status`, `next-section` and `team status`,

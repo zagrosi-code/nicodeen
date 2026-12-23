@@ -225,6 +225,33 @@ def test_lean_route_references_stay_small() -> None:
         assert len(path.read_text(encoding="utf-8")) <= cap, path
 
 
+def subcommands(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
+    return next((action.choices for action in parser._actions if isinstance(action, argparse._SubParsersAction)), {})
+
+
+def test_every_option_that_a_page_gives_a_command_exists() -> None:
+    helper = load_zagrosi_module().cli.build_parser()
+    pages = [ROOT / "README.md", *(ROOT / "docs7").glob("*.mdx"), *(ROOT / "docs").glob("*.md"), *(ROOT / "agents").glob("*.md"),
+             *(ROOT / "skills").rglob("*.md")]
+    checked, wrong = 0, []
+    for page in pages:
+        text = page.read_text(encoding="utf-8").replace("\\\n", " ")
+        prose = re.findall(r"`([^`]+)`", re.sub(r"```.*?```", "", text, flags=re.S))
+        for command in [*prose, *re.findall(r'(?:zagrosi_skills\.py|\$helper)" (?:--pretty )?([^\n`]+)', text)]:
+            parser, options = helper, {"--pretty", "--help"}
+            for word in command.split(" -- ")[0].split():
+                if word in subcommands(parser):
+                    parser = subcommands(parser)[word]
+                    options |= {name for action in parser._actions for name in action.option_strings}
+                elif parser is helper:
+                    break  # Not a command of ours.
+                elif word.startswith("--"):
+                    checked += 1
+                    wrong += [f"{page.relative_to(ROOT)}: {command}"] * (re.match(r"--[\w-]*", word)[0] not in options)
+    # Git has a `status` too, and the old release notes may name options that are gone.
+    assert checked > 500 and [line for line in wrong if "status --porcelain" not in line and "releases.md" not in line] == []
+
+
 def test_plan_lists_every_domain_pack_and_the_lean_route_points_to_them() -> None:
     plan = (ROOT / "skills/plan/SKILL.md").read_text(encoding="utf-8")
     packs = sorted((ROOT / "skills/plan/references").glob("domain-*.md"))
@@ -309,8 +336,7 @@ def test_skills_describe_state_first() -> None:
 
 def test_skills_describe_direct() -> None:
     forge = load_zagrosi_module()
-    commands = next(action for action in forge.cli.build_parser()._actions
-                    if isinstance(action, argparse._SubParsersAction)).choices
+    commands = subcommands(forge.cli.build_parser())
     stages = next(action for action in commands["direct"]._actions if action.dest == "stage").choices
     reference = " ".join((ROOT / "skills/implement/references/direct.md").read_text().split())
     # Every stage the helper accepts is documented, and a new session resumes through status.
@@ -1079,8 +1105,7 @@ def test_lean_route_card_comes_first(tmp_path: Path, capsys) -> None:
     # Run the card's commands in order on a fresh Git target, doing each step's work before its command:
     # a renamed option, a skeleton the gates reject or a lost or reordered step fails here.
     forge = load_zagrosi_module()
-    commands = next(action for action in forge.cli.build_parser()._actions
-                    if isinstance(action, argparse._SubParsersAction)).choices
+    commands = subcommands(forge.cli.build_parser())
     target, planning = tmp_path / "repo", tmp_path / "planning"
     (target / "src").mkdir(parents=True)
     (target / "tests").mkdir()

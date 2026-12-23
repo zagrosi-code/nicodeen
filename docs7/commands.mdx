@@ -4,8 +4,8 @@ sidebarTitle: Commands
 description: The commands behind the skills, for agents and for people who like to look themselves. What each one answers, how to read it and what the words in a report mean.
 ---
 
-Say what you need and nicodeen runs these for you. Run them yourself to look at a project without
-starting work: the commands in the next section change no code.
+Say what you need and nicodeen runs these for you. Run them yourself to look at a project: the
+commands in the next section change no code.
 
 ## Copy a command
 
@@ -59,15 +59,17 @@ python3 "$helper" commands --pretty
 python3 "$helper" commands --phase quality --verbose --pretty
 ```
 
-`commands` lists the main ones, and `--verbose` adds an example for each. The phases are
+`commands` lists the main ones. `--verbose` adds examples to run after the line it prints at the
+top, which names your installed copy. The phases are
 `project`, `plan`, `implement`, `debug`, `quality`, `release` and `utility`.
 `python3 "$helper" --help` names every command, and `--help` after a name shows its options.
 
 ## Read the output
 
 Commands print JSON. `--pretty` prints most results as text; `build-report` has only JSON,
-and `delivery status` takes `--format markdown`. A failed command exits with a nonzero code:
-read `error` or `findings` for the cause and `next_action` for the fix.
+and `delivery status` takes `--format markdown`. Exit code 0 means that the report was made, even
+when it lists problems. With any other code, read `error` or `findings` for the cause and
+`next_action` for the fix.
 
 | Word in a report | What it means |
 | --- | --- |
@@ -80,30 +82,7 @@ read `error` or `findings` for the cause and `next_action` for the fix.
 | Mutant, survivor | A small mistake made on purpose, and one that no test noticed |
 | Gate | A check that has to pass before the next step |
 
-## Check the installation
-
-```bash
-helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
-python3 "$helper" --version
-python3 "$helper" doctor --plugin-root "${helper%/scripts/*}" --pretty
-```
-
-A healthy installation prints the version that your host lists, then:
-
-```text
-nicodeen GATE: DOCTOR
-Status: PASS   Score: 100   Strict: False
-Path: /Users/you/.claude/plugins/cache/zagrosi/nicodeen/0.11.0
-Host: claude
-Claude Code plugin: 0.11.0 (user)   Current: True
-Findings: none
-```
-
-`Current: False` means that Claude Code has a different version, and `Next` gives the
-command to fix it. For Codex, compare with `codex plugin list --marketplace zagrosi`. If the
-status is not `PASS`, read `Findings`. To repair missing or changed files, run
-`codex plugin add nicodeen@zagrosi` again, or in Claude Code
-`claude plugin uninstall nicodeen@zagrosi` and then install it.
+To check the installation itself, see [Fix a problem](/troubleshooting).
 
 ## Trace a line to its requirement
 
@@ -156,6 +135,18 @@ python3 "$helper" build-report --planning-dir "$plan"
 ```
 
 This reports the checks a plan ran, how long they took and which ones repeated, without
-running anything. A total of `null` means that a record is missing, and the field beginning
-with `observed_` shows what was recorded. See
+running anything. A total of `null` means that a record is missing. See
 [build measurements](https://github.com/zagrosi-code/nicodeen/blob/main/docs/build-measurements.md).
+
+## Go further
+
+These jobs have a reference page instead of a guide:
+
+| To | Read |
+| --- | --- |
+| Turn a customer's words, such as “the work queue is empty”, into the feature and its check | [Features](https://github.com/zagrosi-code/nicodeen/blob/main/docs/features.md) |
+| Keep a whole kind of mistake from coming back | [Prevention](https://github.com/zagrosi-code/nicodeen/blob/main/docs/prevention.md) |
+| Deliver several parts of a plan in one pull request | [Section groups](https://github.com/zagrosi-code/nicodeen/blob/main/docs/section-groups.md) |
+| Ask for CI jobs and sign-offs before a delivery counts | [Required checks](https://github.com/zagrosi-code/nicodeen/blob/main/docs/required-checks.md) |
+| Compare recorded trials | [Outcomes](https://github.com/zagrosi-code/nicodeen/blob/main/docs/outcomes.md) |
+| Choose a practice for a hard decision | [Engineering](https://github.com/zagrosi-code/nicodeen/blob/main/docs/engineering.md) |

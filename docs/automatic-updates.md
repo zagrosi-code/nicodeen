@@ -67,3 +67,23 @@ The runner and its state live in `~/.local/share/nicodeen-stable-update/`, the j
 `~/Library/Logs/nicodeen/stable-update.log`. A failed setup can leave a host updated or pinned: fix the reported
 problem and run `install` again. To follow a branch after uninstalling, change the marketplace refs and restore
 Claude's marketplace auto-update setting.
+
+## Replace an older job
+
+nicodeen's own earlier jobs, including the first one, which started `run-scheduled.sh`, are replaced by
+`auto-update install`, and put back if the new one fails to load. A job you wrote yourself would run beside it.
+Update both hosts, install the bundled updater, then unload yours and move its file away:
+
+```sh
+codex plugin marketplace upgrade zagrosi
+claude plugin marketplace update zagrosi
+claude plugin update nicodeen@zagrosi
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" auto-update install
+launchctl bootout "gui/$(id -u)/com.example.old-updater"
+mv ~/Library/LaunchAgents/com.example.old-updater.plist ~/Desktop/
+python3 "$helper" auto-update status --pretty
+```
+
+If `install` stops with `Unrecognised LaunchAgent`, a job under nicodeen's name runs a different command: move that
+one away too. Repeat `install` after you move Python, a host CLI or a profile folder.

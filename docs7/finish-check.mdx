@@ -1,7 +1,7 @@
 ---
 title: Keep Claude Code or Codex working until the tests pass
 sidebarTitle: Finish check
-description: A hook runs your project's own test command when the agent stops, hands a failure back to it and notices tests that were skipped, deleted or loosened.
+description: Make the agent run your tests before it can say “done”. A hook runs your own test command, hands a failure back and notices tests that were skipped, deleted or loosened.
 ---
 
 “All done” is worth little when the tests fail. A finish check runs your project's own command each
@@ -73,7 +73,7 @@ Use nicodeen to go back to the last state that passed the tests.
 ```
 
 See [Undo](/undo). To refuse risky commands as well, add [guardrails](/guardrails) in the same
-request: “block risky commands, save each turn and keep me honest with `npm test`”.
+request: “block risky commands, save each turn, and don't stop until `npm test` passes”.
 
 ## Know what it proves
 

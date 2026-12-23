@@ -1,5 +1,5 @@
 ---
-title: Resume a plan in Claude Code or Codex, in a new session or the other host
+title: Resume a plan in Claude Code or Codex, in a new session or after switching between them
 sidebarTitle: Resume a saved plan
 description: Carry on after a full context, a crash or a night's sleep. The plan and what is proven sit in files, so a new session, a colleague or the other host can take over.
 ---
@@ -76,8 +76,8 @@ python3 "$helper" resume --planning-dir "$plan"
 python3 "$helper" next-section --planning-dir "$plan" --target-dir "$PWD" --pretty
 ```
 
-In a folder that holds only Markdown, `resume` answers `No resume brief` and names the `status` command to
-use instead.
+Until a build saves progress, `resume` answers `No resume brief` and names the `status` command to use
+instead.
 
 ## Keep the plan through compaction
 
