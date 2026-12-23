@@ -191,16 +191,28 @@ def pull(number, **changes):
            "files": {"nodes": [{"path": "src/app.py", "additions": 10, "deletions": 2, "changeType": "MODIFIED"},
                                {"path": "tests/test_app.py", "additions": 1, "deletions": 0, "changeType": "MODIFIED"}]},
            "closingIssuesReferences": {"totalCount": 1}, "reviewThreads": {"totalCount": 0, "nodes": []},
-           "comments": {"totalCount": 0, "nodes": []}, "reviews": {"nodes": []},
+           "comments": {"totalCount": 0, "nodes": []}, "reviews": {"totalCount": 0, "nodes": []},
            "commits": {"nodes": [{"commit": {"oid": "a" * 40, "statusCheckRollup": None}}]}}
     return row | changes
 
 
-def checks(*items):
+def checks(*items, state="FAILURE", beyond=0):
+    """A head commit's checks, each a name, its conclusion or None while it runs, the job and perhaps the workflow; GitHub counts `beyond` more."""
     nodes = [{"__typename": "CheckRun", "name": name, "status": "COMPLETED" if conclusion else "IN_PROGRESS", "conclusion": conclusion,
-              "detailsUrl": f"https://github.com/acme/app/actions/runs/1/job/{job}", "databaseId": job} for name, conclusion, job in items]
+              "detailsUrl": f"https://github.com/acme/app/actions/runs/1/job/{job}", "databaseId": job,
+              "checkSuite": {"app": {"name": "GitHub Actions"}, "workflowRun": {"event": "push", "workflow": {"name": (*workflow, "CI")[0]}}}}
+             for name, conclusion, job, *workflow in items]
     nodes.append({"__typename": "StatusContext", "context": "deploy", "state": "SUCCESS", "targetUrl": None})
-    return {"nodes": [{"commit": {"oid": "a" * 40, "statusCheckRollup": {"contexts": {"totalCount": len(nodes), "nodes": nodes}}}}]}
+    return {"nodes": [{"commit": {"oid": "a" * 40, "statusCheckRollup": {"state": state, "contexts": {"totalCount": len(nodes) + beyond, "nodes": nodes}}}}]}
+
+
+def words(text, by="ana", url="https://github.com/acme/app/pull/7#r1"):
+    return {"author": {"__typename": "User", "login": by}, "body": text, "createdAt": "2026-12-20T10:00:00Z", "url": url}
+
+
+def thread(text="Why?", **changes):
+    return {"id": "T1", "isResolved": False, "isOutdated": False, "path": "src/app.py", "line": 2, "originalLine": 2,
+            "comments": {"totalCount": 1, "nodes": [words(text)]}} | changes
 
 
 @pytest.fixture
@@ -208,21 +220,21 @@ def github(forge, repo, monkeypatch, capsys):
     """Answers in GitHub's place, and what was asked."""
     asked = []
 
-    def answer(pulls=(), found=(), log=""):
+    def answer(pulls=(), found=(), log="", beyond=0):
         def gh(host, *args):
             asked.append((host, args))
             if args[1] != "graphql":
                 return log
             query = next(word for word in args if word.startswith("query="))
-            rows = {"totalCount": len(pulls), "nodes": list(pulls)} if "states: OPEN" in query else {"nodes": list(found)}
-            data = {"pullRequest": pulls[0] if pulls else None} if "reviewThreads(first: 100)" in query else {"pullRequests": rows}
+            rows = {"totalCount": len(pulls) + beyond, "nodes": list(pulls)} if "states: OPEN" in query else {"nodes": list(found)}
+            data = {"pullRequest": pulls[0] if pulls else None} if "pullRequest(number: $number)" in query else {"pullRequests": rows}
             return json.dumps({"data": {"repository": data}})
         monkeypatch.setattr(forge.pull_requests, "_gh", gh)
 
     def run(*args, code=0):
         capsys.readouterr()
         assert forge.entrypoint.main(["pr", *args, "--target-dir", str(repo)]) == code
-        return json.loads(capsys.readouterr().out)
+        return capsys.readouterr().out if "--pretty" in args else json.loads(capsys.readouterr().out)
 
     git(repo, "remote", "add", "origin", "git@github.com:fork/app.git")
     git(repo, "remote", "add", "upstream", "https://github.com/acme/app")
@@ -231,12 +243,12 @@ def github(forge, repo, monkeypatch, capsys):
 
 
 def test_status_names_what_blocks_the_pull_request(github, repo):
-    words = {"author": {"__typename": "Bot", "login": "robot"}, "body": "This loses the error. " + "x" * 3000, "createdAt": "2026-12-20", "url": "u"}
-    thread = {"id": "T1", "isResolved": False, "isOutdated": True, "path": "src/app.py", "line": None, "originalLine": 7, "comments": {"totalCount": 1, "nodes": [words]}}
+    robot = {"author": {"__typename": "Bot", "login": "robot"}, "body": "This loses the error. " + "x" * 3000, "createdAt": "2026-12-20", "url": "u"}
+    told = thread(isOutdated=True, line=None, originalLine=7, comments={"totalCount": 1, "nodes": [robot]})
     github.answer([pull(7, mergeable="CONFLICTING", reviewDecision="CHANGES_REQUESTED", commits=checks(("test", "FAILURE", 5), ("test", "SUCCESS", 4), ("lint", None, 6)),
-                        reviewThreads={"totalCount": 2, "nodes": [thread, thread | {"isResolved": True}]},
-                        reviews={"nodes": [{**words, "state": "CHANGES_REQUESTED", "commit": {"oid": "b" * 40}, "submittedAt": "2026-12-19", "createdAt": None},
-                                           {**words, "state": "COMMENTED", "body": "", "commit": None}]})],
+                        reviewThreads={"totalCount": 2, "nodes": [told, told | {"isResolved": True}]},
+                        reviews={"totalCount": 2, "nodes": [{**robot, "state": "CHANGES_REQUESTED", "commit": {"oid": "b" * 40}, "submittedAt": "2026-12-19", "createdAt": None},
+                                                            {**robot, "state": "COMMENTED", "body": "", "commit": None}]})],
                   log="2026-12-20T00:00:00.1Z start\n2026-12-20T00:00:00.1Z E   assert 1 == 2\n2026-12-20T00:00:00.1Z ##[error]Process exited 1\n2026-12-20T00:00:00.1Z cleanup\n")
     report = github("status", "7", "--logs")
     assert report["blocked_by"] == ["conflicts with the base", "1 failing check", "1 open review thread", "changes requested", "1 check(s) still running"]
@@ -246,6 +258,69 @@ def test_status_names_what_blocks_the_pull_request(github, repo):
     assert len(open_thread["comments"][0]["text"]) == 2001 and [(review["state"], review["on_head"]) for review in report["reviews"]] == [("changes_requested", False)]
     assert report["here"] is False and github.asked[0][0] == "github.com" and "owner=acme" in github.asked[0][1]
     assert all("mutation" not in word for _, args in github.asked for word in args)
+
+
+def test_status_prints_all_that_people_said_and_where(github, repo):
+    git(repo, "switch", "-qc", "side")
+    head = git(repo, "rev-parse", "HEAD").strip()
+    review = {**words("The migration drops a column.", "lea", "https://github.com/acme/app/pull/7#review-9"), "state": "COMMENTED", "submittedAt": "2026-12-20T10:00:00Z", "commit": {"oid": "b" * 40}}
+    comment = words("Please cover partial refunds.", "sam", "https://github.com/acme/app/pull/7#issue-3")
+    talk = thread(comments={"totalCount": 40, "nodes": [words("Fees come back too?"), words("They do\nnot.", "ben")]})
+    github.answer([pull(7, headRefOid=head, reviewDecision=None, reviewThreads={"totalCount": 101, "nodes": [talk] + [thread(isResolved=True)] * 99},
+                        reviews={"totalCount": 33, "nodes": [review] * 30}, comments={"totalCount": 31, "nodes": [comment] * 30})])
+    text = github("status", "7", "--pretty")
+    for part in ("https://github.com/acme/app/pull/7\nside into main, open\n", f"Head commit {head}, which is checked out here\n", "src/app.py:2\n  ana, 2026-12-20 https://github.com/acme/app/pull/7#r1\n    Fees come back too?\n",
+                 "    They do\n    not.\n  38 more in this thread, not read.\n", "Review\n  lea commented, on an earlier commit, 2026-12-20 https://github.com/acme/app/pull/7#review-9\n    The migration drops a column.\n",
+                 "Comment\n  sam, 2026-12-20 https://github.com/acme/app/pull/7#issue-3\n    Please cover partial refunds.\n", "Not read: 1 review thread, older than the 100 read.\n",
+                 "Not read: 3 reviews, older than the 30 read.\n", "Not read: 1 comment, older than the 30 read.\n", "Blocked by: 1 open review thread\n"):
+        assert part in text, part
+    commit(repo, {"src/app.py": "load = 1\n"})
+    report = github("status", "7")
+    assert report["here"] is False and report["not_read"] == ["1 review thread, older than the 100 read", "3 reviews, older than the 30 read", "1 comment, older than the 30 read"]
+    assert f"while {git(repo, 'rev-parse', 'HEAD')[:12]} is checked out here" in github("status", "7", "--pretty")
+
+
+def test_a_very_long_talk_is_cut_with_a_word(github):
+    github.answer([pull(7, comments={"totalCount": 30, "nodes": [words("word " * 700)] * 30}, reviewThreads={"totalCount": 9, "nodes": [thread("word " * 700)] * 9})])
+    text = github("status", "7", "--pretty")
+    assert len(text) < 70_000 and "10 more threads, reviews and comments are not shown here: leave out --pretty, or read them on GitHub." in text
+
+
+@pytest.mark.parametrize("items,options,failed,blocked", [
+    ([("test", "FAILURE", 5), ("test", "SUCCESS", 9, "Docs")], {}, ["CI / test (push)"], "1 failing check"),  # Two workflows may name a job alike.
+    ([("test", "FAILURE", 5), ("test", "SUCCESS", 9)], {}, [], None), ([("test", "SUCCESS", 5), ("test", "FAILURE", 9)], {}, ["CI / test (push)"], "1 failing check"),
+    ([("lint", "SUCCESS", 1)], {"beyond": 40}, [], "a failing check that GitHub did not list"), ([("lint", "SUCCESS", 1)], {"beyond": 40, "state": "SUCCESS"}, [], None)])
+def test_no_failing_check_is_hidden_by_another(github, items, options, failed, blocked):
+    github.answer([pull(7, reviewDecision=None, commits=checks(*items, **options))])
+    report = github("status", "7")
+    assert [check["name"] for check in report["checks"]["failed"]] == failed and report["blocked_by"] == ([blocked] if blocked else [])
+    assert report["not_read"] == ([f"{options['beyond']} checks beyond the 100 that GitHub listed"] if "beyond" in options else [])
+    assert github("queue")["pulls"][0]["pile"] == ("waiting for the author" if blocked else "quick read")
+
+
+def test_only_the_first_logs_are_read_and_the_report_says_so(github):
+    github.answer([pull(7, commits=checks(*((f"part {number}", "FAILURE", number) for number in range(1, 6))))], log="2026-12-20T00:00:00.1Z broken\n")
+    text = github("status", "7", "--logs", "--pretty")
+    assert text.count("\n  broken\n") == 3 and "Not read: the logs of 2 failing checks, which only the links show.\n" in text
+    assert "Not read" not in github("status", "7", "--pretty")
+
+
+def test_what_github_sends_is_cleaned_before_it_is_shown(github):
+    key, clear = "sk_" + "live_" + "a1B2" * 6, "\x1b[2K\x1b[1A"
+    # The key stands where a comment is cut, and another where the log is.
+    github.answer([pull(7, title=f"Pay {clear}\u202egnp.exe", commits=checks(("test", "FAILURE", 5)), reviewThreads={"totalCount": 1, "nodes": [thread("x" * 1990 + f" {key} {clear}hidden")]},
+                        comments={"totalCount": 1, "nodes": [words(f"It is {key}{clear}")]})], log=f"2026-12-20T00:00:00.1Z {key} \x1b[31mred\x1b[0m\n" + "y" * 2990 + "\n##[error]Process exited 1\n")
+    for text in (github("status", "7", "--logs", "--pretty"), json.dumps(github("status", "7", "--logs")), github("queue", "--pretty"), json.dumps(github("queue"))):
+        assert "Pay" in text and not [word for word in (key, key[:12], "\x1b", "\\u001b", "\u202e", "\\u202e") if word in text]
+    assert "It is [REDACTED]" in github("status", "7", "--pretty")
+
+
+def test_only_a_log_may_be_cut_short(forge, monkeypatch):
+    monkeypatch.setattr(shutil, "which", lambda name: "/bin/gh")
+    monkeypatch.setattr(forge.child_process, "execute", lambda *args, **options: {"returncode": 0, "stdout": "the end", "stderr": "", "stdout_truncated": True})
+    assert forge.pull_requests._gh("github.com", "api", "repos/a/b/actions/jobs/1/logs") == "the end"
+    with pytest.raises(ValueError, match="longer than this command reads"):
+        forge.pull_requests._gh("github.com", "api", "graphql", "-f", "query=x")
 
 
 def test_status_finds_the_branchs_own_pull_request(github, repo):
@@ -262,7 +337,7 @@ def test_queue_sorts_by_who_acts_next_and_what_a_mistake_would_cost(github):
     risky = [{"path": "src/auth/session.py", "additions": 9, "deletions": 0, "changeType": "MODIFIED"},
              {"path": "tests/test_old.py", "additions": 0, "deletions": 9, "changeType": "DELETED"}]
     github.answer([pull(1, isDraft=True), pull(2, commits=checks(("test", "FAILURE", 1))), pull(3, files={"nodes": risky}), pull(4), pull(5, bodyText="fix"),
-                   pull(6, reviewThreads={"nodes": [{"isResolved": False}]}), pull(8, files={"nodes": [{"path": "README.md", "additions": 900, "deletions": 0, "changeType": "MODIFIED"}]})])
+                   pull(6, reviewThreads={"totalCount": 1, "nodes": [{"isResolved": False}]}), pull(8, files={"nodes": [{"path": "README.md", "additions": 900, "deletions": 0, "changeType": "MODIFIED"}]})])
     report = github("queue", "--repo", "acme/app")
     assert [(row["number"], row["pile"]) for row in report["pulls"]] == [
         (3, "read closely"), (4, "quick read"), (8, "quick read"), (5, "ask the author first"), (1, "waiting for the author"),
@@ -270,6 +345,19 @@ def test_queue_sorts_by_who_acts_next_and_what_a_mistake_would_cost(github):
     first = report["pulls"][0]
     assert first["why"] == ["sign-in or permissions", "deleted tests"] and first["look_at"] == ["src/auth/session.py"]
     assert report["pulls"][1]["same_files_as"] == [1, 2, 5, 6]
+
+
+def test_queue_says_what_it_did_not_read(github):
+    rust = {"path": "src/lib.rs", "additions": 9, "deletions": 0, "changeType": "MODIFIED"}
+    github.answer([pull(1, files={"nodes": [rust]}), pull(2, changedFiles=130), pull(3, reviewThreads={"totalCount": 70, "nodes": [{"isResolved": True}] * 50})])
+    assert [(row["number"], row["pile"], row["why"]) for row in github("queue")["pulls"]] == [
+        (2, "read closely", ["128 files not read"]), (3, "read closely", ["20 older threads not read"]), (1, "quick read", [])]
+    logins = {"nodes": [{**rust, "path": f"src/auth/{name}.go"} for name in "abcdefg"]}
+    github.answer([pull(number, files=logins, changedFiles=7) for number in range(1, 9)] + [pull(9, files={"nodes": [{**rust, "path": "src/one.rs"}]}), pull(10, files={"nodes": [{**rust, "path": "src/one.rs"}]})],
+                  beyond=87)
+    text = github("queue", "--pretty")
+    assert text.startswith("acme/app: 97 open; the 10 oldest are sorted here, and the 87 newer were not read\n") and "    changes files that #10 changes too\n" in text
+    assert "    look at src/auth/a.go, src/auth/b.go, src/auth/c.go, src/auth/d.go, src/auth/e.go and 2 more; changes files that #2, #3, #4, #5, #6 and 2 more change too\n" in text
 
 
 @pytest.mark.parametrize("url,place", [
