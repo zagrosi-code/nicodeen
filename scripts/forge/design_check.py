@@ -412,12 +412,16 @@ def _draws(page: _browser.Page, script: str, way: str, late: bool) -> bool:
         if not (moves := page.changed(last, before) > 0):
             break
     restless = page.evaluate(script, "heard") > asked
+
+    def drew() -> bool:
+        page.browser.listen(1)
+        return page.changed(before, page.capture()) > 0
+
     page.point(spot["x"], spot["y"], click=True)
-    page.browser.listen(1)
-    after = page.capture()
+    drawn = drew()
     if not restless and page.evaluate(script, "heard") > asked:  # It listens to people alone, and has just tried to tell the server something.
         return True
-    return late if moves else page.changed(before, after) > 0
+    return late if moves else drawn and drew()  # What it drew stays. Its own pressed look, which a busy computer shows late, goes.
 
 
 ROUNDS = 4  # How often a page is opened again for buttons that others took away.

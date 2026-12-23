@@ -329,6 +329,13 @@ def test_a_clock_hides_neither_a_dead_button_nor_one_that_draws(browser, tmp_pat
           return [clock, left, dead, line, draws].map(el => getComputedStyle(el).visibility); }""") == ["hidden", *["visible"] * 4]
 
 
+def test_a_button_that_looks_pressed_for_long_has_drawn_nothing(browser, tmp_path):
+    path = tmp_path / "page.html"  # As on a busy computer, which shows that look a second late.
+    path.write_text("""<!doctype html><html lang=en><title>t</title><style>#dead{background:#eee;transition:background 0s 1.3s}#dead:active{background:#000;transition:none}</style><button id=dead>Export</button>
+      <button id=draws>Draw</button><canvas id=board></canvas><script>draws.onclick = () => board.getContext('2d').fillRect(0, 0, 90, 90);</script>""", encoding="utf-8")
+    assert pressed(browser, path.as_uri())[1] == {"#dead": [1440]}
+
+
 def test_words_that_change_late_do_not_hide_what_a_button_draws(browser, tmp_path):
     path = tmp_path / "page.html"  # They change between the two pictures that would show a page standing still, as a clock does on a busy computer.
     path.write_text("""<!doctype html><html lang=en><title>t</title><p id=clock style="font-size:40px">--</p><button id=draws>Draw</button><canvas id=board></canvas>
