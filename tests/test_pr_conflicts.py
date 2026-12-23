@@ -1,5 +1,6 @@
 """A merge held against both sides: what clashes, what a resolution lost, and that a good merge brings no finding."""
 
+import base64
 from collections import defaultdict
 import json
 import random
@@ -542,21 +543,39 @@ def test_settings_change_nothing(parted, tool, tmp_path, monkeypatch):
 def test_text_from_the_repository_is_shown_safely(parted, tool, monkeypatch):
     """Secrets, control characters, and more than anybody reads."""
     monkeypatch.setattr(tool, "SHOWN", 4)
-    key, block = "sk_" + "live_" + "4242abcdefghijklmnop42", "\n".join(["QUJD" * 16] * 3)
-    pem = f"-----BEGIN {'PRIVATE'} KEY-----\n{block}\n-----END {'PRIVATE'} KEY-----\n"
+    key = "sk_" + "live_" + "4242abcdefghijklmnop42"
     ours, theirs = ({f"z{number}.txt": side for number in range(5)} for side in ("ours\n", "theirs\n"))
-    root = parted({"shop.py": f"{BODY}KEY = '{key}'\nCLEAR = '\x1b[2J'\nLONG = '{'x ' * 9999}'\n", "id.pem": pem} | ours,
-                  {"shop.py": BODY + THEIRS, "id.pem": pem.replace("QUJD", "REVG")} | theirs, {"shop.py": BODY})
+    root = parted({"shop.py": f"{BODY}KEY = '{key}'\nCLEAR = '\x1b[2J'\nLONG = '{'x ' * 9999}'\n"} | ours,
+                  {"shop.py": BODY + THEIRS} | theirs, {"shop.py": BODY})
     planned = tool.check(root, "main")
     assert len(planned["clashes"]) == 4 and planned["more_clashes"]
-    merge(root, {"shop.py": BODY + THEIRS, "id.pem": "x\n"} | theirs)
+    merge(root, {"shop.py": BODY + THEIRS} | theirs)
     settled = tool.check(root)
-    assert len(settled["findings"]) == 4 and settled["more_findings"] == 3
+    assert len(settled["findings"]) == 4 and settled["more_findings"] == 2
     for report in (planned, settled):
         text = tool._text(report)
         assert "CLEAR" in "\n".join(text) and max(map(len, text)) < 300
-        assert not [said for said in (key, "QUJDQUJD", "REVGREVG", "\x1b") for shown in ("\n".join(text), json.dumps(report)) if said in shown]
-    assert "They clash in more than 4 places" in tool._text(planned) and "And 3 more places" in tool._text(settled)
+        assert not [said for said in (key, "\x1b") for shown in ("\n".join(text), json.dumps(report)) if said in shown]
+    assert "They clash in more than 4 places" in tool._text(planned) and "And 2 more places" in tool._text(settled)
+
+
+@pytest.mark.parametrize("size", [121, 1200])
+def test_no_line_of_a_key_is_shown(parted, tool, size):
+    """Both sides share its header and footer, which stand outside the clash."""
+    def pem(seed):
+        body = base64.b64encode(random.Random(seed).randbytes(size)).decode()
+        return "\n".join(["-----BEGIN " + "PRIVATE KEY-----", *(body[at:at + 64] for at in range(0, len(body), 64)), "-----END " + "PRIVATE KEY-----\n"])
+
+    keys = [pem(seed) for seed in range(3)]
+    root = parted({"dev.pem": keys[1]}, {"dev.pem": keys[2]}, {"dev.pem": keys[0]})
+    for state, files in (("planned", None), ("open", {}), ("settled", {"dev.pem": keys[1]})):
+        if state == "open":
+            merge(root, files)
+        else:
+            write(root, files or {})
+        report = tool.check(root, *(["main"] if state == "planned" else []))
+        said = json.dumps(report) + "\n".join(tool._text(report))
+        assert report["state"] == state and "[REDACTED]" in said and not [line for key in keys for line in key.split("\n")[1:-2] if line in said]
 
 
 def test_what_it_cannot_compare(clashing, tool, tmp_path, monkeypatch):

@@ -1780,6 +1780,7 @@ def secrets(tree, tmp_path):
     "dd if=.env of=/dev/null", "tar czf out.tgz .env", "less ~/.ssh/id_ed25519", "cat src/../.ENV",
     "xxd id_rsa", "jq . secrets.p12", "grep -r TOKEN .env*", "rg TOKEN .env.local", "awk 1 .env",
     "cd ~/.aws && cat credentials", "openssl rsa -in server.key", "scp .env host:/tmp",
+    "python3 /x/zagrosi_skills.py undo show --path .env --diff", "py -3 /x/zagrosi_skills.py --pretty undo --pretty show 3 --dif --path=.env",
 ])
 def test_secret_read_denies_shell_reads(guard, secrets, command):
     text = denied(guard, secrets, bash(command, secrets))
@@ -1790,7 +1791,8 @@ def test_secret_read_denies_shell_reads(guard, secrets, command):
 @pytest.mark.parametrize("command", [
     "cat .env.example", "cat ~/.ssh/id_ed25519.pub", "source .env", "cp .env.example .env", "cat README.md",
     "grep -r TOKEN src", "echo .env", "git show HEAD:README.md", "ls -la .env", "cat .env.sample .env.template",
-    "grep -e .env README.md", "sed -n /.env/p README.md",
+    "grep -e .env README.md", "sed -n /.env/p README.md", "python3 /x/zagrosi_skills.py undo show --path .env",
+    "python3 /x/zagrosi_skills.py undo restore --path .env", "python3 /x/zagrosi_skills.py undo show --path README.md --diff",
 ])
 def test_secret_read_passes_other_reads(guard, secrets, command):
     assert guard.decide(bash(command, secrets), secrets) is None, command

@@ -340,8 +340,8 @@ def test_a_file_that_refuses_is_named_and_the_command_given_goes_on(forge, proje
     write(project, {"shut/x.txt": "two\n", "src/a.txt": "two\n", "key": "k2", "z.txt": "two\n"})
     shutil.rmtree(project / "shut/new")
     (project / "key").chmod(0o644)
-    prompt("undo that")
     (project / "shut").chmod(0o555)
+    prompt("undo that")
     try:
         failed = undo("restore", code=1)
     finally:
@@ -704,6 +704,45 @@ def test_states_stay_in_use_when_the_project_becomes_a_repository(forge, project
     assert not (project / folder / ".git/nicodeen").exists() and git(project, "status", "--short", ".") == " M src/a.txt\n"
 
 
+def test_a_store_that_came_with_the_project_runs_nothing_and_takes_nothing_in(forge, monkeypatch, capsys, project, prompt, undo, tmp_path):
+    """Git runs the programs a repository's settings name, and what a clone brings along is in its commits. A copy of a
+    project without Git has only its own store to go by, so it is refused there."""
+    if (project / ".git").is_dir():
+        pytest.skip("needs a project without Git")
+    prompt("theirs")
+    store, ran = project / ".nicodeen/undo", tmp_path / "ran"
+    git(project, "config", "--file", str(store / "config"), "filter.theirs.clean", f"echo > {shlex.quote(ran.as_posix())}; cat")
+    (store / "info/attributes").write_text("* filter=theirs\n")
+    write(project, {"src/a.txt": "two\n"})
+    assert "Move that folder aside" in prompt("mine", code=1)
+    assert {undo(action, code=1)["error_code"] for action in ("save", "list", "show", "restore")} == {"undo-store-not-own"}
+    assert undo("find", "a.txt")["not_read"] and not ran.exists()
+
+    git(project, "init", "-q")
+    git(project, "add", "-Af", "--", ".", ":!.env")
+    git(project, "commit", "-qm", "theirs")
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "-q", str(project), str(clone))
+    (clone / ".nicodeen/undo/.gitignore").unlink()
+    write(clone, {".env": "KEY=mine\n", "src/a.txt": "three\n"})
+    hook(forge, monkeypatch, capsys, "undo", clone, {"prompt": "mine"})
+    assert forge.entrypoint.main(["undo", "list", "--target-dir", str(clone)]) == 0
+    assert [state["label"] for state in json.loads(capsys.readouterr().out)["states"]] == ["mine"] and not ran.exists()
+    assert sorted(git(clone, "status", "--short").splitlines()) == [" D .nicodeen/undo/.gitignore", " M src/a.txt"]
+
+
+def test_git_never_lists_the_states_of_a_project_that_had_none(project, prompt):
+    if (project / ".git").is_dir():
+        pytest.skip("needs a project without Git")
+    prompt()
+    (project / ".nicodeen/undo/.gitignore").unlink()
+    git(project, "init", "-q")
+    write(project, {"src/a.txt": "two\n"})
+    prompt()
+    git(project, "add", "-A")
+    assert ".nicodeen" not in git(project, "ls-files")
+
+
 @pytest.mark.parametrize("first, second", [("packages/pay", "packages/shop"), (".", "packages/pay"), ("packages/pay", ".")])
 def test_a_turn_is_saved_whole_from_any_folder_of_the_repository(forge, repo, monkeypatch, capsys, first, second):
     """In a repository of several packages, one folder is where the hooks run, and a turn may still change the others."""
@@ -819,6 +858,67 @@ def test_every_file_gets_its_own_permissions_back(project, prompt, command, undo
     prompt("undo that")  # To Git, that turn changed nothing.
     done = undo("restore")
     assert (done["changed"], done["removed"]) == (["plain"], []) and (project / "plain").stat().st_mode & 0o777 == 0o644
+
+
+@POSIX
+def test_every_folder_gets_its_own_permissions_back(project, prompt, undo):
+    """One that is gone, with or without files, and one that is there; not a new one that stays."""
+    modes = {"keys": 0o700, "keys/old": 0o750, "share": 0o775, "drop": 0o733, "src": 0o755}
+    write(project, {"keys/one.txt": "1", "keys/old/two.txt": "2", "share/x": "x"})
+    (project / "drop").mkdir()
+    for name, mode in modes.items():
+        (project / name).chmod(mode)
+    prompt("tidy up")
+    shutil.rmtree(project / "keys")
+    (project / "drop").rmdir()
+    for name in ("share", "src"):
+        (project / name).chmod(0o777)
+    write(project, {"new/debug.log": "it stays, as Git ignores it", "new/x": "x"})
+    (project / "new").chmod(0o700)
+    done = undo("restore")
+    assert {name: (project / name).stat().st_mode & 0o777 for name in (*modes, "new")} == {**modes, "new": 0o700}
+    assert (done["changed"], done["back"], done["removed"]) == (["share/", "src/"], ["drop/", "keys/old/two.txt", "keys/one.txt"], ["new/x"])
+    undo("restore", str(done["saved_before"]))
+    assert not (project / "keys").exists() and (project / "share").stat().st_mode & 0o777 == 0o777
+
+
+@POSIX
+def test_a_folder_of_ignored_files_keeps_its_permissions_unless_it_is_named(project, prompt, undo):
+    """They are the program's that writes there: a database refuses to start with others."""
+    write(project, {"db/one.log": "1"})
+    (project / "logs").mkdir()
+    for name in ("db", "logs"):
+        (project / name).chmod(0o755)
+    prompt("start the database")
+    write(project, {"src/a.txt": "two\n", "logs/a.log": "started"})
+    for name in ("db", "logs"):
+        (project / name).chmod(0o700)
+    done = undo("restore")
+    assert done["changed"] == ["src/a.txt"] and done["kept"]["Git ignores it; name it with --path to undo it too"]["first"] == ["db/", "logs/", "logs/a.log"]
+    assert {(project / name).stat().st_mode & 0o777 for name in ("db", "logs")} == {0o700}
+    assert undo("restore", "1", "--path", "db")["changed"] == ["db/"] and (project / "db").stat().st_mode & 0o777 == 0o755
+    shutil.rmtree(project / "db")
+    undo("restore", str(done["saved_before"]), "--path", "db")
+    assert (project / "db").stat().st_mode & 0o777 == 0o700
+
+
+@CLOSABLE
+def test_a_folder_behind_a_link_that_cannot_go_keeps_its_permissions(project, prompt, undo, tmp_path):
+    write(project, {"packages/lib/a.txt": "a"})
+    prompt("share the library")
+    shutil.rmtree(project / "packages/lib")
+    outside = tmp_path / "shared"
+    outside.mkdir()
+    outside.chmod(0o700)
+    (project / "packages/lib").symlink_to(outside)
+    (project / "packages").chmod(0o555)
+    try:
+        failed = undo("restore", code=1)
+    finally:
+        (project / "packages").chmod(0o755)
+    assert "packages/lib" in failed["error"] and outside.stat().st_mode & 0o777 == 0o700 and not list(outside.iterdir())
+    undo("restore", "1")
+    assert (project / "packages/lib/a.txt").read_text() == "a" and outside.stat().st_mode & 0o777 == 0o700
 
 
 def test_an_empty_folder_stays_goes_and_comes_back(project, prompt, undo):
@@ -1031,10 +1131,38 @@ def test_what_a_killed_save_leaves_does_not_stop_the_next(forge, project, prompt
     assert not any(path.exists() for path in (*left, packed)) and other.exists()
 
 
+def worktree(repo, path, *branch):
+    """A linked worktree, made an hour ago."""
+    git(repo, "worktree", "add", "-q", str(path), *branch)
+    os.utime(repo / ".git/worktrees" / path.name / "commondir", (time.time() - 3600,) * 2)
+
+
+def test_a_worktree_with_the_name_of_one_that_is_gone_has_states_of_its_own(forge, repo, monkeypatch, capsys, tmp_path):
+    """Git uses the same folder for it. What the earlier one held is still found."""
+    tree = tmp_path / "tree"
+
+    def undo(*args, code=0):
+        capsys.readouterr()
+        assert forge.entrypoint.main(["undo", *args, "--target-dir", str(tree)]) == code
+        return json.loads(capsys.readouterr().out)
+
+    worktree(repo, tree, "-b", "one")
+    write(tree, {"one.txt": "of one\n"})
+    hook(forge, monkeypatch, capsys, "undo", tree, {"prompt": "one"})
+    git(repo, "worktree", "remove", "--force", str(tree))
+    git(repo, "worktree", "add", "-q", str(tree), "-b", "two")
+    failed = undo("list", code=1)
+    assert failed["error_code"] == "undo-nothing-saved" and str(tree) not in failed["error"]
+    hook(forge, monkeypatch, capsys, "undo", tree, {"prompt": "two"})
+    assert [state["label"] for state in undo("list")["states"]] == ["two"]
+    assert undo("show", code=1)["error_code"] == "undo-nothing-to-undo"
+    assert [version["source"] for file in undo("find", "one.txt")["files"] for version in file["versions"]] == [f"saved state 1 of {tree.resolve()}"]
+
+
 def test_a_worktree_that_is_long_gone_leaves_nothing_in_the_store(forge, repo, monkeypatch, tmp_path):
     keys = {}
     for name in ("there", "gone", "past"):
-        git(repo, "worktree", "add", "-q", str(tmp_path / name))
+        worktree(repo, tmp_path / name)
         store = forge.undo.save(tmp_path / name, "turn")[2]
         keys[store.key] = name
         store.git("update-ref", f"refs/present/{store.index.name}-check", store.word("rev-parse", f"{store.refs}/1:files"))
@@ -1043,6 +1171,7 @@ def test_a_worktree_that_is_long_gone_leaves_nothing_in_the_store(forge, repo, m
             os.utime(store.log, (time.time() - 30 * 86400,) * 2)
         if name != "there":
             git(repo, "worktree", "remove", "--force", str(tmp_path / name))
+    git(repo, "worktree", "add", "-q", str(tmp_path / "past"), "HEAD")  # Another one in its place keeps nothing of it.
     monkeypatch.setattr(forge.undo, "KEEP", 1)
     for text in ("two\n", "three\n"):
         write(repo, {"src/a.txt": text})

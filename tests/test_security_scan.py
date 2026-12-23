@@ -645,6 +645,33 @@ def test_a_row_added_by_hand_stays_until_someone_deletes_it(sheet):
     assert sheet()["complete"] and sheet({"src/app.js": APP["src/app.js"].splitlines()[0]})["rows"] == 1
 
 
+def test_notes_and_whole_answers_stay(sheet):
+    """Around the table, in a column of one's own, behind a bar, and in a row that lacks its last one."""
+    sheet({**APP, **TEST})
+    shown = "`curl /users/1 || exit | jq .error`, held by tests/access.test.js:2"
+    text = re.sub(r"(\| DELETE .*?\| .*?\|).*", rf"\1 refused | {shown}", sheet.path.read_text(encoding="utf-8"))
+    text = re.sub(r"(\| GET .*?\| .*?\|).*", r"\1 public | home page |", text)
+    text = text.replace("check\n", "check\n\nFor the launch on Monday.\n", 1).replace("Shown by |\n|---|", "Shown by | Asked |\n|---|---|", 1)
+    text = text.replace("\n\n<!--", "\n| the admin port | | unseen | it only opens in production | Kim |\n\n## Later\n\nThe old | new shop.\n\n<!--") + "Pay Kim.\n"
+    sheet.path.write_text(text, encoding="utf-8")
+    report = sheet()
+    assert report["complete"] and report["rows"] == 3 and report["unseen"] == ["the admin port in "]
+    kept = sheet.path.read_text(encoding="utf-8")
+    for note in ("# Security check\n\nFor the launch on Monday.\n", shown.replace("|", "\\|"), "it only opens in production \\| Kim |", "\n## Later\n\nThe old | new shop.\n", "\nPay Kim.\n"):
+        assert kept.count(note) == 1, note
+    assert sheet()["complete"] and sheet.path.read_text(encoding="utf-8") == kept
+
+
+def test_a_sheet_whose_table_is_not_found_is_kept_whole(sheet):
+    sheet({**APP, **TEST})
+    text = sheet.path.read_text(encoding="utf-8").replace("| Way in | Where |", "| Where | Way in |")
+    sheet.path.write_text(text, encoding="utf-8")
+    assert sheet()["unanswered"] == [DELETE, GET]
+    kept = sheet.path.read_text(encoding="utf-8")
+    assert kept.startswith(text.partition("\n\n<!--")[0]) and kept.count("| Way in | Where |") == 1
+    assert sheet()["unanswered"] == [DELETE, GET] and sheet.path.read_text(encoding="utf-8") == kept
+
+
 def test_the_printed_report_hides_nothing_and_no_secret(scan):
     risky = "".join(f"const a{number} = eval(text);\n" for number in range(70))
     write(scan.root, {"src/risky.js": risky, "src/app.js": f"""const app = express();

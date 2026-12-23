@@ -34,7 +34,6 @@ SHOWN = 20
 LINES = 12  # Lines shown of one block, and fewer when there are many.
 Place = tuple[list[str], int | None, list[list[str]], str]  # A file by all its names, a line in it, both versions with the one before between them, and a remark.
 MARKER = re.compile(r"(?:<{7,8}|>{7,8}|\|{7,8})(?: |$)|={7,8}$")  # One longer in a file that both sides renamed.
-KEY_BODY = re.compile(r"^(?:\s*[A-Za-z0-9+/]{60,}={0,2}(?:\n|\Z))+(?:\s*[A-Za-z0-9+/]+={0,2}$)?", re.MULTILINE)  # Two keys share their first line.
 PAIRS = ("()", "[]", "{}")
 BRACKETS = _integrity.CODE_SUFFIXES | _leftovers.STYLES | {".json", ".jsonc", ".json5", ".tf", ".hcl", ".proto", ".graphql", ".prisma", ".sol", ".zig"}
 DIFF = ("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--full-index", "--unified=0", "--inter-hunk-context=0", "--find-renames",
@@ -174,8 +173,8 @@ def _clash(git: Git, case: Case, changes: list[_loss.Changes], most: int, place:
 
 def _shown(lines: list[str], most: int = LINES) -> list[str]:
     """The first lines of a block, without secrets; a key goes over many lines, so the lines are read as one text."""
-    text = _verification.redact("\n".join(line[:4 * WIDTH] for line in lines[:4 * LINES]))
-    read, more = KEY_BODY.sub(_verification.REDACTED + "\n", text).removesuffix("\n").split("\n") if lines else [], len(lines) - most
+    read = _verification.redact("\n".join(line[:4 * WIDTH] for line in lines[:4 * LINES]), part=True).split("\n") if lines else []
+    more = len(lines) - most
     return [*(line if len(line) <= WIDTH else line[:WIDTH] + " …" for line in read[:most]), *([f"… {_output.plural(more, 'more line')}"] if more > 0 else [])]
 
 

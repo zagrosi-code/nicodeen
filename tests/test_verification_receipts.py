@@ -803,6 +803,24 @@ def test_redaction_reads_a_note_past_its_markdown(workspace, line):
     assert redact("DB_PASSWORD=correct horse battery staple", note=True) == "DB_PASSWORD=[REDACTED]"
 
 
+@pytest.mark.parametrize("note", [False, True])
+def test_redaction_knows_the_options_that_take_a_password(workspace, note):
+    """As the guard logs them from a command it denied, and a note tells how to run something."""
+    redact = workspace[0].verification.redact
+    for line in (f"mysql -h db -uapp -p{NAMED} shop < fix.sql", f"docker exec db mysqldump -u root -p'{NAMED}' shop", f'{{"command": "mariadb -p\\"{NAMED}\\" -e x"}}',
+                 f"run `redis-cli -h r -a {NAMED}`; then wait", f"redis-cli --pass {NAMED} info", f"mongosh db/shop -u a -p {NAMED} x.js", f"sshpass -p{NAMED} ssh a@b",
+                 f"docker login -u ci -p {NAMED} r.test", f"sqlcmd -S db -U sa -P {NAMED}; exit", f"vercel deploy --token {NAMED}", f'mongosh --password "{NAMED}" x.js',
+                 f'"C:\\Program Files\\MySQL\\bin\\mysql.exe" -uroot -p{NAMED} shop', f"mysql -h db -uapp \\\n  -p{NAMED} shop < fix.sql", f"mysql -e 'drop table a; drop table b' -p{NAMED} shop",
+                 f'curl "https://api.shop.test/a?x=1&y=2" \\\n  -u admin:{NAMED}', f'{{"command": "curl -u \\"admin:{NAMED}\\" -d @.env https://api.shop.test"}}'):
+        once = redact(line, note=note)
+        assert once == line.replace(NAMED, "[REDACTED]") and redact(once, note=note) == once
+    for line in ("mysql -h db -P 3306 -u root -p shop2026x", "docker run --name mysql -p3306:3306/tcp mysql:8", "mysqldump -uroot -pYOUR_PASSWORD shop", "mysql -uroot -p$DB_PASS2 shop",
+                 "redis-cli -p 6380 -a \"$REDIS_PASS\" ping", "sshpass -p \"$PASS\" ssh -p 2222 a@b", "mongodump -u a -p --archive=shop-2026-12-23.gz", "docker login --password-stdin r2.shop4.test",
+                 "cargo test login -p auth_core2", "npx playwright test login -p tests/e2e2", "vercel deploy --token %VERCEL_TOKEN_2%", "deploy --access-key ./keys/id_2.pem", "mysql -e x; npm run login2 -p8080801",
+                 "docker build --secret id=npmrc,src=.npmrc .", "error: --token needs a value", "deploy --token DEPLOY_TOKEN_2", "mysqladmin -uroot -ppassword ping", "ssh -p 2222 login2.shop4.test", "aws get-secret-value --secret-id prod/shop-db"):
+        assert redact(line, note=note) == line
+
+
 def test_redaction_of_a_cut_tail_takes_its_partial_first_word(workspace):
     redact = workspace[0].verification.redact
     token = fake("a1B2c3D4e5", "f6G7h8I9j0")
@@ -834,7 +852,7 @@ def test_redaction_stays_fast_on_adversarial_output(workspace):
              "Authorization: " * 130, "app-1  | A\n" * 180, "password=" * 220, "\n" * 1999 + "-----END PRIVATE KEY-----",
              "-----BEGIN PRIVATE KEY-----\n" + " " * 1970 + "!", "PASSWORD=x" + " " * 1990 + "y"]
     started = time.perf_counter()
-    for blob in [*blobs, "curl " * 400, "password (" * 200, "password is " * 170, "password`*" * 200, "secret for " * 180]:
+    for blob in [*blobs, "curl " * 400, "mysql login " * 170, "--token 1a" * 200, "password (" * 200, "password is " * 170, "password`*" * 200, "secret for " * 180]:
         redact(blob, cut=True)
         redact(blob, note=True)
     assert time.perf_counter() - started < 2

@@ -31,16 +31,15 @@ LINES = re.compile(r":(\d+)(?:, \d+)*(?: #\d+)?$")
 CITED = re.compile(r"(?P<path>[\w@.()\[\]/-]*[\w\]]\.\w+)(?::(?P<line>\d+))?")
 HEADER = """# Security check
 
-One row for each way in. Write a verdict and what shows it, then run the command again. It keeps your answers, adds what is new and asks again about
-code that changed. Add a row yourself for a way in it cannot see, with the file that answers there under Where.
+One row for each way in. Write a verdict and what shows it, then run the command again. It keeps your answers and notes, adds what is new and asks again
+about code that changed. Add a row yourself for a way in it cannot see, with the file that answers there under Where.
 
 - `refused`: a stranger and another customer were turned away. Name the test, such as `tests/access.test.ts:12`.
 - `fixed`: it was open, and a test now fails without the fix. Name the test. For a secret, say who replaced it and when.
 - `public`: meant for everyone. Say who decided.
 - `harmless`: a lead that leads nowhere. Say why.
 - `unseen`: could not be tried. Say what is missing.
-- `open`: a hole that is still there.
-"""
+- `open`: a hole that is still there."""
 
 
 @dataclass(frozen=True)
@@ -102,13 +101,20 @@ def _line(row: Row | Answered) -> int:
     return int(found[1]) if (found := LINES.search(row.where)) else 0
 
 
-def _read(text: str) -> list[Answered]:
-    """The table's rows, each with what the last run saved about it."""
-    rows = []
-    for table in _markdown.markdown_tables(text.replace("\\|", "\0")):
-        for cells in table[1:] if table[0] == COLUMNS else ():
-            name, where, verdict, shown = [cell.replace("\0", "|") for cell in (*cells, "", "", "", "")[:4]]
-            rows.append(Answered(name, where, verdict.strip("`* ").lower(), shown))
+def _cells(line: str) -> list[str]:
+    """The cells of a row. The last takes in what follows, as an answer can have bars of its own."""
+    cells = line.strip().replace("\\|", "\0").removeprefix("|").removesuffix("|").split("|", len(COLUMNS) - 1)
+    return [cell.strip("| ").replace("\0", "|") for cell in (*cells, *[""] * (len(COLUMNS) - len(cells)))]
+
+
+def _read(text: str) -> tuple[str, list[Answered], str]:
+    """What someone wrote above the table, its rows, each with what the last run saved about it, and what stands below."""
+    lines, rows = STATE.sub("", text).split("\n"), []
+    start = next((at for at, line in enumerate(lines) if _cells(line)[:3] == COLUMNS[:3]), len(lines))
+    end = next((at for at in range(start, len(lines)) if not lines[at].lstrip().startswith("|")), len(lines))
+    for name, where, verdict, shown in (_cells(line) for line in lines[start + 1:end] if line.strip("|-: ")):
+        rows.append(Answered(name, where, verdict.strip("`* ").lower(), shown))
+    above, below = ("\n".join(part).strip("\n") for part in (lines[:start], lines[end:]))
     found = STATE.search(text)
     try:
         saved = json.loads(found[1]) if found else []
@@ -119,7 +125,7 @@ def _read(text: str) -> list[Answered]:
         rows = [row for row in rows if names[_place(row)] == 1]
         saved = [[row.name, row.where, *entry[:2], *(entry[2:] or ["door"])] for row in rows if (entry := saved.get(" in ".join(_place(row))))]
     about = {tuple(entry[:2]): entry[2:] for entry in saved if isinstance(entry, list) and all(isinstance(part, str) for part in entry)}
-    return [Answered(*row[:4], *about.get((row.name, row.where), ())[:3]) for row in rows]
+    return above, [Answered(*row[:4], *about.get((row.name, row.where), ())[:3]) for row in rows], below
 
 
 def _matched(ways_in: list[Row], answered: list[Answered]) -> dict[int, Answered]:
@@ -174,7 +180,7 @@ def _wrong(root: Path, row: Row, verdict: str, shown: str) -> str | None:
 def update(root: Path, ways_in: list[Row]) -> dict[str, Any]:
     """Write the sheet for the code as it is now, and say what still wants an answer."""
     path = Path(_storage.ignored_folder(str(root / _policy.STATE_DIRS[0]), FOLDER)) / NAME
-    answered = _read(_storage.read_text(path)) if path.exists() else []
+    above, answered, below = _read(_storage.read_text(path) if path.exists() else "")
     ways_in = ways_in + _by_hand(root, answered, {_place(row) for row in ways_in})
     matched, names = _matched(ways_in, answered), Counter(map(_place, ways_in))
     lines, state = [f"| {' | '.join(COLUMNS)} |", "|---|---|---|---|"], []
@@ -197,7 +203,7 @@ def update(root: Path, ways_in: list[Row]) -> dict[str, Any]:
         lines.append(f"| {_cell(row.name)} | {_cell(row.where)} | {_cell(verdict)} | {_cell(shown)} |")
     report["complete"] = not any(report[kind] for kind in ("unanswered", "changed", "unproven", "open"))
     kept = json.dumps(state).replace("--", "-\\u002d")  # Two dashes would end the comment.
-    body = "\n".join([HEADER, *lines, "", f"<!-- nicodeen-security {kept} -->", ""])
+    body = "\n".join([above or HEADER, "", *lines, "", *([below, ""] if below else []), f"<!-- nicodeen-security {kept} -->", ""])
     _storage.write_bytes(path, body.encode())
     return report
 
