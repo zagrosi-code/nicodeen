@@ -47,11 +47,12 @@ def _code_came(planning_dir: Path, record: dict[str, Any], target_dir: Path) -> 
         return True
     here = [name for name in {*files, *later} if os.path.lexists(target_dir / name)]
     start = state.load_implementation_config(planning_dir).get("base_commit")
-    if not here or not isinstance(start, str) or mutable_inputs.code_observations(target_dir, code) == code:
+    if not here or not isinstance(start, str):
         return bool(here)
     older = storage.git(["--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", start, "--", *here], target_dir)
     return (older.returncode != 0 or older.stdout.count("\0") < len(here)
-            or storage.git(["--literal-pathspecs", "diff", "--quiet", start, "--", *here], target_dir).returncode != 0)
+            or storage.git(["--literal-pathspecs", "diff", "--quiet", start, "--", *here], target_dir).returncode != 0
+            or mutable_inputs.code_observations(target_dir, code) == code)
 
 
 def _since(planning_dir: Path, record: dict[str, Any]) -> list[dict[str, str | None]]:
@@ -189,10 +190,10 @@ def next_action(planning_dir: Path, target_dir: Path, section: str, found: Proof
 
 def _lead(planning_dir: Path, section: str, found: Proof) -> str:
     """Why a section has to be proven here, or that it need not be where the whole plan was finished elsewhere."""
-    from . import ledger
+    from . import actions, ledger
 
     with suppress(OSError, ValueError):
-        if ledger.planned_unit(planning_dir).state == "done":
+        if actions.whole_change_review(planning_dir)["state"] == "done" and ledger.planned_unit(planning_dir).state == "done":
             return (f"this plan was finished in {found.place}, so nothing is left to do; to finish it here too, as attest-build "
                     f"needs, prove {section} here: ")
     return (f"{section} was recorded in {found.place}, which lets later sections build on it, but only runs made here count at "

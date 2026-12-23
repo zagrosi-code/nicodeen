@@ -34,7 +34,8 @@ class Allowance:
         exists = path.exists()
         self.state = storage.load_json(path) if exists else None
         if isinstance(self.state, dict) and mutable_inputs.came_from(planning, target, self.state, {}):
-            self.state = {**self.state, **identity}  # It goes on where its plan does, with what was spent.
+            # It goes on where its plan does, with what was spent.
+            self.state.update(planning_dir=identity["planning_dir"], target_dir=identity["target_dir"])
         if exists:
             state = self.state
             if (not isinstance(state, dict) or type(state.get("version")) is not int

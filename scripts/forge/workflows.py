@@ -344,8 +344,7 @@ def _mutable_implement_setup(args: argparse.Namespace) -> int:
         _storage.write_json(config_path, {**saved, **place})  # First, since it tells how to read what is recorded.
     readiness = _state.mutable_admitted_readiness(planning_dir, state=state, profile=args.profile,
                                                 progress=progress, admission=admission, target_dir=target_dir)
-    for settled in ("admission", "warnings"):
-        readiness.pop(settled, None)
+    readiness.pop("admission")
     selected = getattr(args, "section", None) or readiness["next_section"]
     # An unproven next_section is selected only to return its stop guidance.
     offered = [*readiness["ready_sections"], *readiness.get("carried_sections", {}), readiness["next_section"]]

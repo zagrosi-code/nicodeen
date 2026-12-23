@@ -329,9 +329,9 @@ def _gone(target: Path, commit: str) -> list[str]:
 
 
 def _lacking(planning: Path, target: Path, section: str) -> Callable[[str], str | None]:
-    """Names a section built before this one whose work a commit lacks in files that go back with this one's, or that it
-    removed: a check could fail there for want of that. The commit holds it if the plan's records say so there, or if these
-    files are as they were recorded."""
+    """Names a section built before this one whose work a commit lacks in files that go back with this one's: a check could
+    fail there for want of that. The commit holds it if the plan's records say so there, or if these files are as they were
+    recorded."""
     records, source = _records(planning), _changed(planning, section)
     path = state.implementation_state_path(planning).relative_to(planning).as_posix()
 
@@ -344,7 +344,7 @@ def _lacking(planning: Path, target: Path, section: str) -> Callable[[str], str 
 
     def shared(record: Any) -> dict[str, str | None]:
         hashed = mutable_inputs.hashed_code(record) if isinstance(record, dict) else {}
-        return {name: value for name, value in hashed.items() if value is None or source(name)}
+        return {name: value for name, value in hashed.items() if source(name)}
 
     built = {}
     earlier = (sections.transitive_section_predecessors(section, sections.dependency_graph(planning)) if section in records else records)

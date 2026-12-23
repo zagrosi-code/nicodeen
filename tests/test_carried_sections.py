@@ -291,6 +291,20 @@ def test_a_plan_committed_without_its_code_says_so(tmp_path):
     assert list(call(runtime, here, "status")["carried_sections"]) == [SECTION]
 
 
+def test_a_section_that_changed_nothing_is_carried_too(tmp_path):
+    """As one that only confirms what is there."""
+    runtime = forge()
+    repo = unit_repo(tmp_path, SECTION, SECOND)
+    write(repo, SECTION)
+    commit(repo, "older source")
+    set_up(runtime, repo)
+    call(runtime, repo, "implement-record-section", "--section", SECTION, "--review-status", "pass", "--flight", "off",
+         "--verification-source", "inspection", "--verification-outcome", "passed", "--verification", "Read the page aloud",
+         "--file", SOURCES[SECTION], "--red-waiver", "manual", "Only a reader can tell")
+    commit(repo, "confirm")
+    assert list(call(runtime, checkout(repo, "clone"), "status")["carried_sections"]) == [SECTION]
+
+
 def test_records_of_several_checkouts_each_count_where_they_were_made(tmp_path):
     """The first checkout takes back what another one built on its work."""
     runtime = forge()
@@ -376,6 +390,7 @@ def test_a_carried_section_with_a_required_pair_is_proven_here(tmp_path, kind):
     assert call(runtime, here, "next-section")["compatibility"]["stage"] == "activate"
     entry = to_prove(runtime, here, SECTION)
     assert list(entry["carried_sections"]) == [SECTION] and SECOND not in entry["remaining_sections"]
+    assert "restore" not in entry["next_action"]
     whole = entry["commands"]
     for command in ("verify_baseline", "verify_before", "verify_candidate", "verify_section"):
         entry = call(runtime, here, "next-section")
@@ -408,6 +423,10 @@ def test_an_allowance_goes_on_with_what_it_spent(tmp_path, kind):
     assert (saved["planning_dir"], saved["target_dir"]) == (str(here / UNIT), str(here))
     assert saved["measured_seconds"] > spent["measured_seconds"] > 0
     assert json.loads((repo / path).read_text()) == spent
+    (here / path).write_text(json.dumps({**spent, "version": 2}))
+    refused = capture(runtime, here, SECTION, check("source.py"), ok=False)
+    assert "Malformed or mismatched" in refused["error"], "the place alone goes on"
+    (here / path).write_text(json.dumps(saved))
     refused = call(runtime, here, "implement-verify", "--section", SECTION, "--allowance-seconds", "1", "--",
                    *check("source.py"), ok=False)
     assert "cannot decrease" in refused["error"]
@@ -714,13 +733,17 @@ def test_a_baseline_that_failed_here_is_captured_again_the_same_way(tmp_path):
 
 
 def test_a_pair_whose_source_never_changed_takes_its_baseline_as_it_is(tmp_path):
+    """Its section changed another file, which the callers do not read."""
     runtime = forge()
     repo = pair_repo(runtime, tmp_path, recorded=False)
+    (repo / "notes.py").write_text("note = 1\n")
+    commit(repo, "notes")
     capture(runtime, repo, SECTION, check(SOURCES[SECTION]), ok=False)
     write(repo, SECTION)
+    (repo / "notes.py").write_text("note = 2\n")
     capture(runtime, repo, SECTION, PRESERVED, "--stage", "candidate")
     capture(runtime, repo, SECTION, check(SOURCES[SECTION]))
-    submit(runtime, repo, SECTION)
+    submit(runtime, repo, SECTION, "--file", "notes.py")
     build(runtime, repo, SECOND)
     commit(repo, "build")
     here = checkout(repo, "clone")
@@ -1069,6 +1092,7 @@ def test_a_change_committed_before_its_failing_run_is_found(tmp_path):
     repo = shared_repo(tmp_path)
     set_up(runtime, repo)
     build(runtime, repo, SECTION)
+    (repo / SOURCES[SECTION]).write_text("# formatted since it was recorded\n")
     commit(repo, "build the first")
     (repo / SOURCES[SECTION]).write_text("def sign_in(): pass\n")
     commit(repo, "build the second")
@@ -1081,36 +1105,15 @@ def test_a_change_committed_before_its_failing_run_is_found(tmp_path):
     submit(runtime, repo, SECOND, "--file", SOURCES[SECTION])
 
 
-def test_what_an_earlier_section_removed_stays_removed(tmp_path):
-    """The plan's start still held it, so it shows less than right before the change. A shallow clone may lack the rest."""
-    runtime = forge()
-    repo = unit_repo(tmp_path, SECTION, SECOND)
-    (repo / "old.py").write_text("old = 1\n")
-    commit(repo, "to remove")
-    start = git(repo, "rev-parse", "HEAD")
-    set_up(runtime, repo)
-    capture(runtime, repo, SECTION, check(SOURCES[SECTION]), ok=False)
-    write(repo, SECTION)
-    git(repo, "rm", "-q", "old.py")
-    capture(runtime, repo, SECTION, check(SOURCES[SECTION]))
-    submit(runtime, repo, SECTION, "--file", "old.py")
-    commit(repo, "build the first")
-    build(runtime, repo, SECOND)
-    commit(repo, "build the second")
-    here = checkout(repo, "clone")
-    assert capture(runtime, here, SECOND, check(SOURCES[SECOND]), "--before")["before"]["changed"] == [SOURCES[SECOND]]
-    result = capture(runtime, here, SECOND, check(SOURCES[SECOND]), "--before", start)
-    assert result["before"]["changed"] == ["old.py", SOURCES[SECOND]], "only when asked for"
-    git(repo, "clone", "-q", "--depth", "1", f"file://{repo.as_posix()}", str(tmp_path / "shallow"))
-    refused = capture(runtime, tmp_path / "shallow", SECOND, check(SOURCES[SECOND]), "--before", ok=False)
-    assert "run git fetch --unshallow, as this clone is shallow, or name the commit" in refused["error"]
-
-
-@pytest.mark.parametrize("records", ["with the code", "at the end", "with the code, in one commit"])
+@pytest.mark.parametrize("records", ["with the code", "with the code, of independent sections", "at the end", "with the code, in one commit"])
 def test_what_an_earlier_section_built_never_goes_back(tmp_path, records):
     """Else a check would fail for want of that and stand for a section that changed nothing."""
     runtime = forge()
     repo = shared_repo(tmp_path)
+    if "independent" in records:
+        index = repo / UNIT / "sections/index.md"
+        index.write_text(index.read_text().replace(f"| {SECOND} | {SECTION} |", f"| {SECOND} | none |"))
+        commit(repo, "neither waits for the other")
     start = git(repo, "rev-parse", "HEAD")
     set_up(runtime, repo)
     build(runtime, repo, SECTION)
@@ -1139,6 +1142,9 @@ def test_what_an_earlier_section_built_never_goes_back(tmp_path, records):
     if records == "with the code, in one commit":
         refused = follow(runtime, before, ok=False)["error"]
         assert f"No commit here shows the source right before {SECOND}'s change, with what earlier" in refused and "--unshallow" not in refused
+        git(repo, "clone", "-q", "--depth", "1", f"file://{here.as_posix()}", str(tmp_path / "shallow"))
+        refused = capture(runtime, tmp_path / "shallow", SECOND, argv, "--before", ok=False)["error"]
+        assert "run git fetch --unshallow, as this clone is shallow, or name the commit" in refused
         assert capture(runtime, here, SECOND, argv, "--before", start)["before"] == {"commit": start, "changed": [SOURCES[SECTION]]}
     else:
         assert follow(runtime, before)["before"] == {"commit": first, "changed": [SOURCES[SECTION]]}
@@ -1219,7 +1225,7 @@ def test_what_a_copy_cannot_hold_stops_no_other_check(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime.mutation, "IGNORED_COPY_BYTES", 1 << 20)
     monkeypatch.setattr(tempfile, "tempdir", str(here / "scratch"))
     try:
-        follow(runtime, before)
+        assert follow(runtime, before)["before"]["changed"] == [SOURCES[SECTION]], "local settings are not the section's"
         refused = capture(runtime, here, SECTION, check(SOURCES[SECTION], "scratch/file"), "--before", ok=False)
     finally:
         (here / "data").chmod(0o700)
