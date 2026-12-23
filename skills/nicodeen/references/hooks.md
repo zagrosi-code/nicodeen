@@ -97,7 +97,7 @@ symbolic link or junction on the settings path, and a file that isn't a JSON obj
 
 ## Undo
 
-`undo` and `undo-command` silently save the whole work tree before each prompt and before a shell command that can
+`undo` and `undo-command` silently save the whole work tree before each prompt and shell command that can
 discard work, such as `rm`, `mv`, `git checkout` or `>`. The [undo skill](../../undo/SKILL.md) goes back to these
 states. They live in `nicodeen/undo` inside the Git folder, shared by its worktrees, or in `.nicodeen/undo` without
 Git. A session in a linked worktree, or in a repository inside the project, has that checkout saved too. Install
@@ -108,12 +108,12 @@ keeps them.
 
 `--check "npm test"` installs `check-start`, which notes the files each prompt finds, and `check`. When the agent stops
 after a turn that changed more than Markdown, `check` runs the command in the project, or in the session's linked
-worktree, for up to 9 minutes in all. A pass is a state `undo restore --passed` can go back to.
+worktree, for up to 9 minutes. A pass is a state `undo restore --passed` can go back to.
 
 - **Handed back, at most 3 times a turn:** a failure, with the end of the output; a run of no tests, or of fewer than at
-  the last pass; and a pass whose change skipped, deleted or loosened tests or silenced a checker.
-- **Let through:** a stop without a change since the last answer. The user then sees what still fails, as after the third
-  failure or a run that took too long. While background agents work, the check waits for them.
+  the last pass; and a pass whose change skipped, deleted or loosened tests, changed the test script or silenced a checker.
+- **Let through:** a stop without a change since the prompt or the last answer. The user then sees what still fails, as after
+  the third failure or a run that took too long. The check waits for background agents.
 - `hooks self-test` runs the command once and reports a failure in `check_fails_now`.
 
 ## Rule briefs

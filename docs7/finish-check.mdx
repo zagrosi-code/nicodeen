@@ -30,7 +30,7 @@ Fix the cause in the code, not in the test. If it can't be fixed here, say in yo
 The agent also goes back to work when:
 
 - the command passed but ran no tests, or fewer than at its last pass;
-- it passes only with skipped tests, deleted tests, looser ones or a silenced checker.
+- it passes only with skipped, deleted or looser tests, a changed test script or a silenced checker.
 
 It gets a failure back at most three times a turn, and may stop sooner if it says what it can't fix.
 Either way you see what still fails.
@@ -79,6 +79,7 @@ request: “block risky commands, save each turn, and don't stop until `npm test
 
 ## Know what it proves
 
-A passing command proves what the command tests, and no more. To find lines that no test
-guards, and the tests that would, [ask for them](/write-tests). To have someone else look, [ask for a
+A passing command proves what the command tests, and no more. An expected value changed to a wrong
+result passes too, so read the tests the agent edited. To find lines that no test guards, and the
+tests that would, [ask for them](/write-tests). To have someone else look, [ask for a
 review](/review).

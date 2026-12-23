@@ -1,7 +1,7 @@
 # Guardrails
 
 The opt-in [hook](hooks.md) that refuses risky calls.
-It denies a call with a reason or says nothing, so the host's permissions decide the rest. It is no sandbox: read its
+It denies a call with a reason or says nothing; the host's permissions decide the rest. It is no sandbox: read its
 [limits](guardrails-limits.md).
 
 | Rule | Denies | To allow |
@@ -12,7 +12,7 @@ It denies a call with a reason or says nothing, so the host's permissions decide
 | `secret-read` | Reading `.env*` files other than `.env.example`, `.env.sample` and `.env.template`, private keys, or credential files in the home folder, in any case and through links, with `Read`, `Grep`, shell readers, network clients or Git paths | Add the path or a glob |
 | `binary-commit` | A `git commit` that adds a new media file, or a binary of at least `max_bytes` (5 MiB) | Add a path glob, or raise `max_bytes` |
 | `guard-tamper` | Writes to the guard's config, hook settings or nicodeen's copies in the plugin caches; `hooks uninstall`; `hooks install --guardrails`; and `git stash`, `reset`, `checkout`, `switch`, `restore` or `clean` when it would discard uncommitted changes to the config or those settings or write another revision's | Make the change yourself, or set `enabled` to false |
-| `wipe-data` | Dropping, resetting or emptying a database on another computer, and what a cloud tool destroys, as in `terraform destroy`, `aws s3 rb` or `gh repo delete` | Add those words, or the host the reason names |
+| `wipe-data` | Dropping, resetting or emptying a database on another computer, also through `ssh` or `kubectl exec`, and what a cloud tool destroys, as in `terraform destroy`, `aws s3 rb` or `gh repo delete` | Add those words, or the host the reason names |
 
 Each rule gets one line, with two more findings after `Also:`, then `and N more`.
 
@@ -55,7 +55,7 @@ The guard reads `.nicodeen/guardrails.json` in the project on every call:
 
 Each rule takes `enabled`, true by default, and `allow`, a list of paths or globs; relative paths start at the
 project root. Any other key, a wrong type or invalid JSON makes the guard ignore the whole file: every rule
-stays on with nothing allowed, and each reason starts with `config ignored: <why>`. Only users can edit it.
+stays on with nothing allowed, and each reason starts with `config ignored: <why>`.
 
 ## Install the guard
 

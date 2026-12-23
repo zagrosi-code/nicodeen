@@ -70,7 +70,8 @@ config from an agent. Give the user the command or the config change instead of 
 - A denied call names its rule and what would allow it. To allow a path, remote or branch, the user edits
   `.nicodeen/guardrails.json`.
 - The finish check hands a failure back at most three times a turn, then lets the agent stop and tells the user
-  what still fails. It also hands back a pass that skipped, deleted or loosened tests.
+  what still fails. It also hands back a pass that skipped, deleted or loosened tests, ran fewer than before or
+  changed the test script.
 - Undo covers the project's files, not databases, deployments or packages; see the [undo skill](../undo/SKILL.md).
 - Entries name this machine's paths, so keep them out of shared commits. They follow nicodeen's updates by
   themselves. Details and every option are in the [hooks reference](../nicodeen/references/hooks.md).

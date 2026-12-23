@@ -11,13 +11,17 @@ The guard is best effort. It never gives full protection:
   `su -c`, `docker run` or output piped into a shell, as in `curl … | sh`, do. There it judges only text naming
   the config, a settings file, `hooks uninstall` or `hooks install --guardrails`, so a `gh pr create --body` naming one is denied; use
   `--body-file`. A `git commit` message counts as text and may name them. Readers such as `grep` get the same
-  check when the call sets a variable other than a locale or terminal one.
+  check when the call sets a variable other than a locale or terminal one. Only `wipe-data` reads a database command
+  handed to `su -c`, `docker` or `ssh`.
 - **Secrets under other names.** `source .env && env` prints secrets, and copies made by
   unread programs carry them on. A recursive read, such as `grep -r key .`, passes unless the folder is itself
   secret, such as `~/.ssh`. Of programs that send files, it reads only curl, wget, the web cmdlets, `scp` and `rsync`, so
   `gh gist create .env` passes.
-- **Databases behind another name.** `wipe-data` reads neither SQL files, scripts nor requests to a cloud API, and an
-  address on this computer counts as local even when a tunnel leads elsewhere.
+- **Databases behind another name.** `wipe-data` goes by the host in the command, then by `DATABASE_URL`, `DB_URL` or a host
+  variable, then by any other address in the command, the environment or a `.env` file. Prisma, artisan and
+  `manage.py` never read `.env.local`. It reads neither SQL files, scripts, `database.yml`, secrets managers nor
+  requests to a cloud API. An address on this computer counts as local even when a tunnel leads elsewhere, and a
+  cluster by its context's name.
 - **Values only the shell knows.** A path built as the command runs is unknown, and so is a folder after a
   skipped branch, a failed `cd`, a `..` past a link or a `source`d file. Deletes, commits and relative reads
   that depend on one are denied, and so is every Git command after a `source`d file or `eval`: run Git in a
