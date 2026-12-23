@@ -1,5 +1,12 @@
 # Releases
 
+## 0.10.1 — a check that writes nothing, and a camera that waits for its pictures
+
+- `design check` presses every button of a page and promises that none of them writes to your server. A few rare ways still got through, such as a worker the page had started earlier, a window that opened, or a page that saves when it is left. Now the browser itself stops every request that would write, whoever on the page sends it.
+- It compares what a page claims with your brief as a reader would. "1.5M" and "one and a half million" are the same number, a figure that counts up is read once it stands still, and tables, closed answers and cards that are links are read too. "Join 5,000 teams", "SOC2" and a quote beside its author's name need a source; "3 easy steps", "9am to 5pm" and "© 2026" no longer do. Each finding now names one element, so two faults in cards that look alike no longer count as one: an `accept` entry for such a place may need the longer path.
+- A clock on the page no longer hides a dead button, or makes one that draws look dead.
+- `take.js` shows whole views only. While a picture is late the camera stays on the last complete one, also on the first screen, after a phone is turned and when day turns to night, and a reader who loses the network gets the pictures once it is back. Copy the script into your site again to have this.
+
 ## 0.10.0 — design sites that tell a story
 
 - The new [design skill](../skills/design/SKILL.md), `/nicodeen:design` in Claude Code and `$nicodeen:design` in Codex, designs and builds websites and product screens. It writes the page as a short film with one object or scene that the scroll changes, offers three first screens to choose from, each in a look of its own, takes the pictures as one shoot, builds your product as a working interface and shows you a film of the result. The router, Plan, Project and Implement hand visible work to it. Start with the [guide](https://zagrosi-code-nicodeen.docs7.io/design).
