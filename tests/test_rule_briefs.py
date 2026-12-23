@@ -558,6 +558,39 @@ def test_linked_state_exits_one_and_writes_nothing_outside(forge, capsys, monkey
     assert sorted(path.relative_to(outside) for path in outside.rglob("*")) == before
 
 
+def test_a_gitignore_that_another_run_replaces_is_looked_at_again(forge, monkeypatch, repo):
+    """Two hooks that begin at once each put theirs there; the first look may find one without a name left."""
+    folder, real, looks = os.path.join(repo / ".nicodeen", "briefs"), os.lstat, []
+    assert forge.storage.ignored_folder(str(repo / ".nicodeen"), "briefs") == folder
+
+    def replaced(path, **options):
+        info = real(path, **options)
+        if os.path.basename(path) != ".gitignore" or looks.append(path) or len(looks) > 1:
+            return info
+        return os.stat_result([*info[:3], 0, *info[4:10]])
+
+    monkeypatch.setattr(forge.storage.os, "lstat", replaced)
+    assert forge.storage.ignored_folder(str(repo / ".nicodeen"), "briefs") == folder and len(looks) > 1
+
+
+def test_a_gitignore_that_windows_shuts_while_another_run_replaces_it_is_read_again(forge, monkeypatch, repo):
+    real, refused = forge.storage.read_no_follow, []
+
+    def replacing(path, limit):
+        if len(refused) < 2:
+            refused.append(path)
+            raise PermissionError(errno.EACCES, "Permission denied", path)
+        return real(path, limit)
+
+    monkeypatch.setattr(forge.storage, "read_no_follow", replacing)
+    monkeypatch.setattr(forge.storage, "REPLACE_WAIT_SECONDS", 30.0)
+    assert Path(forge.storage.ignored_folder(str(repo / ".nicodeen"), "briefs")).is_dir() and len(refused) == 2
+    monkeypatch.setattr(forge.storage, "REPLACE_WAIT_SECONDS", 0.0)
+    refused.clear()
+    with pytest.raises(PermissionError):  # Elsewhere it stays shut, and no hook waits for it.
+        forge.storage.ignored_folder(str(repo / ".nicodeen"), "briefs")
+
+
 def test_a_gitignore_link_made_after_the_check_is_replaced_not_written_through(forge, monkeypatch, repo):
     """A link that appears between the existence check and the rename goes whole, since a rename never follows the
     name it replaces, so the file it led to keeps its bytes."""
@@ -708,7 +741,7 @@ def test_team_plans_and_receipts_skip_every_hook_folder(forge, tmp_path):
     planning.mkdir()
     written = forge.mutable_inputs.written_records(planning, [])
     for state in (".nicodeen", ".forge"):
-        for folder in ("guardrails", "briefs"):
+        for folder in ("guardrails", "briefs", "hooks"):
             assert forge.team_plans.mutable_path(planning, planning / state / folder / "x.json"), (state, folder)
             assert planning / state / folder in written, (state, folder)
 

@@ -1,6 +1,7 @@
 ---
 name: implement
-description: Build admitted nicodeen plans with minimal code, targeted TDD/review, resumable records, final verification. Use when building or resuming one. Not for unplanned work.
+description: Build a saved nicodeen plan step by step with test-driven development (TDD), review and progress that a new session can resume. Use when building or resuming an admitted plan. Not for unplanned work; nicodeen plans that first.
+license: MIT
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -13,7 +14,7 @@ allowed-tools:
   - Bash(py -3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" next-section *)
 ---
 
-# nicodeen implement
+# Build a saved plan, test first
 
 For a Git target, run nicodeen’s `team status --target-dir "{target_dir}"` before work or resume and, unless it
 reports `unconfigured`, follow [team coordination](../nicodeen/references/collaboration.md), reusing one task
@@ -25,11 +26,13 @@ every depth. Use the admitted plan's depth as `{depth}`. Require `sections/index
 [state-first](references/state-first.md) or [Direct](references/direct.md).
 
 Resolve `plugin_root` to an absolute path: the plugin folder two levels above this skill's, holding
-`scripts/zagrosi_skills.py`, never the target repo. Claude Code fills it in here: `${CLAUDE_PLUGIN_ROOT}`. If
-that is still literal text, derive the path; no such shell variable exists. Without `scripts/zagrosi_skills.py`
-there, stop; ask the user to install nicodeen: https://github.com/zagrosi-code/nicodeen#install. Run the helper,
-returned argv included, as `python3 "{plugin_root}/scripts/zagrosi_skills.py"` (Python 3.11+, `python` or
-`py -3` on Windows), the form host pre-approvals match. Under `run_workflow.py`, use its supplied Python.
+`scripts/zagrosi_skills.py`, never the target repo. Claude Code fills it in here: `${CLAUDE_PLUGIN_ROOT}`. If that
+is still literal text, derive the path; no such shell variable exists. Without `scripts/zagrosi_skills.py` there,
+use `~/nicodeen`; without that too, stop and ask the user to install nicodeen
+(https://github.com/zagrosi-code/nicodeen#install) or to let you
+`git clone https://github.com/zagrosi-code/nicodeen ~/nicodeen`. Run the helper, returned argv included, as
+`python3 "{plugin_root}/scripts/zagrosi_skills.py"` (Python 3.11+, `python` or `py -3` on Windows), the form host
+pre-approvals match. Under `run_workflow.py`, use its supplied Python.
 
 ## Mode
 
@@ -89,7 +92,7 @@ or watch without existing authorization.
 
 ## Finish
 
-Before the returned postflight action, run one [user test](../usertest/SKILL.md) when asked, or at `standard` or
+Before the returned postflight action, run one [user test](../user-testing/SKILL.md) when asked, or at `standard` or
 `deep` for runnable user-facing changes. For a visible change, `design check` with the plan's `design.json` must
 pass. Review the diff and affected callers for justified cleanup. Reuse a
 fresh integration receipt from the last section; otherwise capture the full `test_command` once with
@@ -107,4 +110,4 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" postflight --phase implement -
 ```
 
 Require success; report changes, verification, `usage` lines, `warnings`, residual risks, and user-facing
-changes no user test exercised.
+changes no user test exercised, in ten plain lines, result first.

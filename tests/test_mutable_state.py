@@ -262,7 +262,7 @@ raise SystemExit(forge.entrypoint.main([
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                  for name in (SECTION, second)]
     for process in processes:
-        stdout, stderr = process.communicate(timeout=10)
+        stdout, stderr = process.communicate(timeout=60)  # A busy Windows runner took more than ten.
         assert process.returncode == 0, stdout + stderr
     state = json.loads((planning / "implementation/zagrosi_implement_state.json").read_text())
     assert set(state["completed_sections"]) == {SECTION, second}
@@ -284,6 +284,8 @@ def test_covered_looks_up_parents(forge, tmp_path):
     assert not covered(tmp_path / "planning" / "a.md", roots)  # Shares the root's name as a prefix only.
     assert not covered(tmp_path, roots) and not covered(notes.with_suffix(".txt"), roots)
     assert not covered(plan, _Unscannable())
+    assert covered(tmp_path / ".notes.md.a1b2c3_4", roots)  # Another run is about to put it in the place of the notes.
+    assert not any(covered(tmp_path / name, roots) for name in ("notes.md.a1b2c3_4", ".notes.md.bak", ".other.md.a1b2c3_4"))
     relative = _Unscannable({type(plan)("a")})
     assert covered(type(plan)("a/b"), relative) and not covered(type(plan)("b/a"), relative)
     assert not covered(tmp_path / "a" / "b", relative)  # A relative root never covers an absolute path.

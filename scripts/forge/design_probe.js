@@ -31,22 +31,35 @@
   const findings = [];
   const say = (rule, el, note, rect) => findings.push({ rule, at: name(el), note, box: box(rect || el.getBoundingClientRect()) });
 
-  function name(el) {
+  // One step of a path. An id ends it, but not one a library counts out, which is another after the next change, or one that is used twice.
+  const steps = new Map(),
+    leads = [];
+  const step = e => {
+    if (steps.has(e)) return steps.get(e);
+    const cls = [...e.classList].find(c => /^[a-z][\w-]{1,30}$/i.test(c));
+    const twins = kids(e.parentNode).filter(x => x.localName === e.localName);
+    const own = e.id && !/\d{3,}|[:«]r|_r_/.test(e.id) && all.filter(x => x.id === e.id).length < 2;
+    steps.set(
+      e,
+      own ? "#" + e.id : e.localName + (cls ? "." + cls : "") + (twins.length > 1 ? `:nth-of-type(${twins.indexOf(e) + 1})` : ""),
+    );
+    return steps.get(e);
+  };
+  const path = (el, length) => {
     const parts = [];
-    for (let e = el; e && e !== root && e !== document.body; e = outer(e)) {
-      if (e.id && !/\d{3,}|[:«]r|_r_/.test(e.id)) {
-        // Not an id a library counts out, which is another one after the next change.
-        parts.unshift("#" + e.id);
-        break;
-      }
-      const cls = [...e.classList].find(c => /^[a-z][\w-]{1,30}$/i.test(c));
-      const twins = kids(e.parentElement).filter(x => x.localName === e.localName);
-      parts.unshift(e.localName + (cls ? "." + cls : "") + (twins.length > 1 ? `:nth-of-type(${twins.indexOf(e) + 1})` : ""));
-      if (parts.length === 3) break;
-    }
+    for (let e = el; e && e !== root && e !== document.body && parts.length < length && !parts[0]?.startsWith("#"); e = outer(e))
+      parts.unshift(step(e));
     return parts.join(" > ") || el.localName;
+  };
+  // The shortest path from three steps on that leads to this element alone. What is on screen has no say in it, for findings merge by it over the widths.
+  function name(el) {
+    for (let length = 3, at = path(el, length); ; length++) {
+      leads[length] ??= all.reduce((count, e) => count.set(path(e, length), (count.get(path(e, length)) ?? 0) + 1), new Map());
+      const longer = path(el, length + 1);
+      if (longer === at || (leads[length].get(at) ?? 0) < 2) return at;
+      at = longer;
+    }
   }
-
   const seen = el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
   const alpha = color => {
     const m = /[,/]\s*([\d.]+%?)\s*\)$/.exec(color);
@@ -330,7 +343,8 @@
           say("cut-off", run.el, `“${short(run.text)}” loses ${Math.round(over)} px at the edge`, l);
           break;
         }
-        if (l.bottom - area.bottom > l.height * 0.45 && area.bottom > l.top) {
+        // A sliver of the next line is the gap to a word that waits its turn, not a line somebody reads.
+        if (l.bottom - area.bottom > l.height * 0.45 && area.bottom > l.top + l.height * 0.22) {
           say("cut-off", run.el, `“${short(run.text)}” is cut through by the bottom of its box`, l);
           break;
         }
@@ -729,7 +743,7 @@
         say("no-name", el, "an image without a text alternative");
     for (const el of controls(laid)) {
       const named =
-        label(el) ||
+        (!el.matches("input, select, textarea") && label(el)) || // The words in a field are its value or its choices.
         el.getAttribute("aria-label") ||
         el.getAttribute("aria-labelledby") ||
         el.title ||
@@ -790,8 +804,17 @@
           continue;
         }
         if (!r.width || !el.naturalWidth || svg) continue;
-        const stretch = el.offsetWidth / el.offsetHeight / (el.naturalWidth / el.naturalHeight); // The box before any turn.
-        if (s.objectFit === "fill" && (stretch > 1.04 || stretch < 0.96))
+        // The picture's own box before any turn, without its padding and border, and a pixel of rounding on a thin one.
+        const bare = (size, ...sides) => sides.reduce((left, side) => left - px(s[`padding${side}`]) - px(s[`border${side}Width`]), size),
+          wide = bare(el.offsetWidth, "Left", "Right"),
+          tall = bare(el.offsetHeight, "Top", "Bottom"),
+          ratio = el.naturalWidth / el.naturalHeight;
+        if (
+          s.objectFit === "fill" &&
+          Math.abs(wide / tall / ratio - 1) > 0.04 &&
+          Math.abs(wide - tall * ratio) > 1 &&
+          Math.abs(tall - wide / ratio) > 1
+        )
           say(
             "stretched-image",
             el,
@@ -1097,12 +1120,12 @@
 
   /** From here on the page writes nothing, opens nothing and goes nowhere, whoever presses its buttons, and `hit` hears what it tried. */
   function hold(hit, pressed) {
-    // A form that opens a window of its own would be sent from there, out of reach.
-    const stay = (form, button) => {
-      Element.prototype.setAttribute.call(form, "target", "_self");
+    // Another window would be out of sight, so nothing opens one.
+    const stay = (el, button) => {
+      Element.prototype.setAttribute.call(el, "target", "_self");
       button?.setAttribute("formtarget", "_self");
     };
-    for (const el of all) if (el.localName === "form") stay(el);
+    for (const el of all) if (["form", "a", "area"].includes(el.localName)) stay(el);
     const rooms = place => [place, ...Array.from({ length: place.length }, (_, i) => place[i]).flatMap(rooms)]; // The page and the frames in it.
     for (const place of rooms(window))
       try {
@@ -1115,6 +1138,7 @@
           },
           true,
         );
+        place.addEventListener("click", event => event.composedPath().forEach(el => el.href && stay(el)), true);
       } catch {
         /* A frame of another site keeps to itself. */
       }
@@ -1126,30 +1150,6 @@
       if (event.cancelable) event.preventDefault();
     });
     addEventListener("submit", event => event.preventDefault());
-    for (const [on, key] of [
-      [window, "open"],
-      [window, "print"],
-      [window, "alert"],
-      [window, "confirm"],
-      [window, "prompt"],
-      [history, "back"],
-      [history, "forward"],
-      [history, "go"],
-      [navigator, "share"],
-      [navigator, "sendBeacon"],
-      [navigator.clipboard || {}, "writeText"],
-    ])
-      try {
-        Object.defineProperty(on, key, {
-          configurable: true,
-          value: () => {
-            hit();
-            return null;
-          },
-        });
-      } catch {
-        /* A browser may lock one of these. */
-      }
     for (const [on, key] of [
       [window, "fetch"],
       [XMLHttpRequest.prototype, "send"],
@@ -1283,6 +1283,17 @@
     const r = el.getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   }
+  /** From here on words that change by themselves, such as a clock's, leave this disposable page: their next change would look like an answer. */
+  function hush() {
+    const el = all.find(el => way(el) === given);
+    const own = new MutationObserver(records => {
+      for (const { target } of records) {
+        const words = target.nodeType === Node.TEXT_NODE ? target.parentElement : target;
+        if (words?.style && !words.contains(el) && !el?.contains(words)) words.style.setProperty("visibility", "hidden", "important");
+      }
+    });
+    for (const tree of [document, ...trees.slice(1)]) own.observe(tree, { subtree: true, childList: true, characterData: true });
+  }
   /** How often the page has tried something since. */
   const heard = () => globalThis[Symbol.for("nicodeen.heard")].times;
 
@@ -1292,17 +1303,32 @@
       data = "input, select, svg, canvas, output, code, pre, kbd, samp",
       lies = (el, inside) => !!closest(el, e => e.matches(inside)),
       quoted = e => e.localName === "q" && clean(e.textContent).length >= 24, // Somebody's words. A shorter one names a button.
-      boundary = e => quoted(e) || e.matches(`${data}, [data-sample]`) || /block|flex|grid|list-item|table/.test(css(e).display);
+      boundary = e =>
+        quoted(e) ||
+        e.matches(`${data}, [data-sample], blockquote cite, blockquote footer`) ||
+        (/block|flex|grid|list-item|table/.test(css(e).display) &&
+          (!/^inline-/.test(css(e).display) || e.matches("button, [role=button], a"))),
+      touches = (one, next) => {
+        const [a, b] = [one.lines.at(-1), next.lines[0]];
+        return (
+          !/\s$/.test(one.node.data) &&
+          !/^\s/.test(next.node.data) &&
+          Math.abs(b.left - a.right) < Math.min(a.height, b.height) * 0.12 &&
+          Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0
+        );
+      };
     function kind(el) {
       if (lies(el, data)) return "data";
       if (quoted(el)) return "quote";
       if (closest(el, heading)) return "heading";
-      if (lies(el, "button, [role=button], a")) return "control";
-      if (lies(el, "blockquote, q")) return "quote";
-      return lies(el, "table, dl") ? "data" : "text";
+      const control = closest(el, e => e.matches("button, [role=button], a"));
+      if (control && !control.querySelector("p, h1, h2, h3, h4, li, blockquote")) return "control"; // A card that is a link still says things.
+      return lies(el, "blockquote, q") && !lies(el, "cite, footer, figcaption") ? "quote" : "text";
     }
     // Keep calculated values and samples separate from the prose that still needs a source.
-    for (const run of textRuns(el => el.checkVisibility())) {
+    // What a closed answer holds is said as well, and is read without opening it.
+    let last;
+    for (const run of textRuns(el => el.checkVisibility() || lies(el, "details:not([open])"))) {
       const el = closest(run.el, boundary) || run.el;
       const row = blocks.get(el) || {
         at: name(el),
@@ -1313,8 +1339,10 @@
         kind: kind(el),
         sample: lies(el, "[data-sample]"),
       };
-      row.text = clean(`${row.text} ${run.text}`);
-      if (!run.el.closest("code, pre, kbd, samp")) row.prose = clean(`${row.prose} ${run.text}`);
+      const seam = last && blocks.get(el) && touches(last, run) ? "" : " "; // A number whose parts are styled apart is one number.
+      last = run;
+      row.text = clean(`${row.text}${seam}${run.text}`);
+      if (!run.el.closest("code, pre, kbd, samp")) row.prose = clean(`${row.prose}${seam}${run.text}`);
       row.size = Math.max(row.size, px(css(run.el).fontSize));
       blocks.set(el, row);
     }
@@ -1327,6 +1355,6 @@
     return { findings, blocks: [...blocks.values()] };
   }
 
-  const passes = { layout, texts, between, clashes, start, focus, structure, system, rests, press, aim, heard, words, stretch };
+  const passes = { layout, texts, between, clashes, start, focus, structure, system, rests, press, aim, hush, heard, words, stretch };
   return passes[pass]();
 };

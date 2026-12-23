@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: pull-request-fires-on-review-comments
+description: A request to answer the review comments on an open pull request should start Pull request.
+tags: [triggers]
+execution:
+  max_turns: 12
+  allowed_tools: [Read, Glob, Grep, Skill]
+  prompt: |
+    My PR got eleven review comments, half of them from bots, and the lint job is red.
+    Work through them, tell me which ones are actually right, and get it ready for another look.
+graders:
+  - name: pull-request-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:nicodeen:)?pull-request"'

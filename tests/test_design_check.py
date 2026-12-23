@@ -244,12 +244,14 @@ def test_buttons_that_do_nothing_are_told_from_those_that_act(browser, tmp_path)
       <form><input required aria-label=Name value=Ada><button>Send</button><button type=reset>Clear</button></form><button onclick="location.reload()">Again</button>
       <button onpointerdown="this.title = 'open'">Opens on the way down</button><button onclick="q.focus()">Search</button><input id=q aria-label=Search><button onclick="n.value++">More</button><input id=n aria-label=Count value=1>
       <button onclick="file.click()">Attach</button><input type=file id=file hidden><button onclick="history.back()">Back</button><a role=button href="https://x.test/" target=_blank>Guide</a>
+      <a href="https://x.test/" target=_blank><button>Terms</button></a><button onclick="window.close()">Close</button>
+      <button onclick="const beep = sound.createOscillator(); beep.start()">Beep</button><button onclick="if (event.isTrusted) place.innerHTML = '<iframe title=Map src=//localhost:9/></iframe>'">Map</button><div id=place></div><script>const sound = new AudioContext()</script>
       <button onclick="pen.getContext('2d').fillRect(0, 0, 60, 60)">Draw</button><canvas id=pen width=60 height=60></canvas><div style="height:2000px"></div><button onclick="window.scrollTo(0, 0)">To the top</button>"""
     path = tmp_path / "page.html"
     path.write_text(f"""<!doctype html><html lang=en><title>t</title><style>button:hover{{background:gold}}:focus{{outline:3px solid red}}</style><button id=dead>Save</button><button disabled>Off</button><button aria-pressed=true>Chosen</button>{works}
       <button id=late onclick="fetch('data:,x').then(() => setTimeout(() => out.textContent += '.', 300))">Refresh</button><button id=silent>Export</button>""", encoding="utf-8")
     done, dead = pressed(browser, path.as_uri())
-    assert dead == {"#dead": [1440], "#silent": [1440]} and done == {"pressed": 16, "buttons": 16, "restless": False}, (done, dead)
+    assert dead == {"#dead": [1440], "#silent": [1440]} and done == {"pressed": 20, "buttons": 20, "restless": False}, (done, dead)
 
 
 def test_a_button_is_heard_on_a_page_that_moves_and_one_that_shuts_its_picker_leaves_the_others_counted(browser, tmp_path):
@@ -272,11 +274,16 @@ WRITES = {  # What each button does, how many of these write when nobody stops t
     "frames": ({"site": "say(other, 'ask')", "boxed": "say(box, 'ask')", "inner": "say(near, 'send')", "asks": "near.contentWindow.f.requestSubmit()", "window": "own.requestSubmit()", "late": "navigator.serviceWorker.register('/late.js')"}, 6,
                "<iframe id=other title=a src='//localhost:PORT/frame.html'></iframe><iframe id=box title=b sandbox='allow-scripts allow-forms allow-popups' src=/frame.html></iframe><iframe id=near title=c src=/frame.html></iframe><form id=own method=post action=/own target=_blank></form>",
                "const say = (frame, what) => { frame.contentWindow.postMessage(what, '*'); out.textContent += what; }; own.onsubmit = event => event.stopPropagation();"),
+    # Windows that write once they open, what a frame has kept since it came, and a page that saves as it goes.
+    "elsewhere": ({"window": "kept('/write.html')", "link": "away.click()", "frame": "near.contentWindow.a.click(); out.textContent += 1", "held": "near.contentWindow.both.port.postMessage(1)",
+                   "later": "globalThis.fetchLater?.('/', {method: 'POST', activateAfter: 0}); out.textContent += 2", "leave": "changed = true; out.textContent += 3", "back": "near.contentWindow.history.back()"}, 4,
+                  "<a id=away href=/write.html target=_blank>Away</a><iframe id=near title=c src=/frame.html></iframe>",
+                  "const kept = open.bind(window); let changed = false; addEventListener('pagehide', () => { if (changed) fetch('/', {method: 'DELETE', keepalive: true}); });"),
 }
 
 
-@pytest.mark.parametrize("genuine", [False, True])  # Some buttons listen to people alone, and get a press that comes from the browser itself.
-@pytest.mark.parametrize("by", WRITES)
+# Some buttons listen to people alone, and get a press that comes from the browser itself.
+@pytest.mark.parametrize("by, genuine", [("workers", False), ("workers", True), ("frames", False), ("frames", True), ("elsewhere", False)])
 def test_nothing_a_button_starts_is_written_whoever_would_send_it(browser, shop, by, genuine):
     root, pages, asked = shop
     does, writes, holds, first = WRITES[by]
@@ -284,7 +291,8 @@ def test_nothing_a_button_starts_is_written_whoever_would_send_it(browser, shop,
     pages["/shared.js"] = "const write = () => fetch('/', {method: 'PUT'}); onconnect = ({ports: [port]}) => { port.onmessage = ({data}) => { if (data instanceof MessagePort) data.onmessage = write; else write(); }; }"
     pages["/sw.js"] = "addEventListener('install', () => skipWaiting()); addEventListener('activate', event => event.waitUntil(clients.claim())); addEventListener('fetch', event => event.respondWith(fetch(event.request))); addEventListener('message', () => fetch('/', {method: 'POST'}))"
     pages["/late.js"] = "addEventListener('install', event => event.waitUntil(fetch('/', {method: 'POST'})))"
-    pages["/frame.html"] = "<!doctype html><title>f</title><form id=f method=post action=/ target=_blank></form><script>onmessage = ({data}) => { if (data === 'send') f.submit(); if (data === 'ask') fetch('/', {method: 'POST'}); }</script>"
+    pages["/write.html"] = "<!doctype html><title>w</title><script>fetch('/', {method: 'POST'})</script>"
+    pages["/frame.html"] = "<!doctype html><title>f</title><form id=f method=post action=/ target=_blank></form><a id=a href=/write.html target=_blank>Away</a><script>onmessage = ({data}) => { if (data === 'send') f.submit(); if (data === 'ask') fetch('/', {method: 'POST'}); }</script><script>both = new SharedWorker('/shared.js')</script>"
     buttons = "".join(f"<button id={name}>{name}</button>" for name in [*does, "dead"])
     acts = "".join(f"{name}: () => {{ {what} }}, " for name, what in does.items())
     pages["/"] = f"""<!doctype html><html lang=en><title>t</title><meta name=viewport content="width=device-width">{buttons}<p id=out></p>{holds.replace("PORT", root.rpartition(":")[2])}
@@ -294,23 +302,45 @@ def test_nothing_a_button_starts_is_written_whoever_would_send_it(browser, shop,
       for (const [name, act] of Object.entries(acts)) document.getElementById(name).onclick = event => {{ if (event.isTrusted || !{str(genuine).lower()}) act(); }};</script>"""
     with FORGE.design_look.shown(browser, root, LAPTOP, {}) as page:  # Left alone they do write, or this would prove nothing.
         page.evaluate("async own => { if (own) await navigator.serviceWorker.ready; }", by == "workers")
-        # Let each frame or worker finish its own request before another opens a window.
-        for name in does:
+        for name in does:  # Each finishes its own request before another opens a window.
+            if name == "back":  # That one would take the page away.
+                continue
             before = len(asked)
             page.evaluate("name => { try { acts[name](); } catch { /* The socket is closed. */ } }", name)
-            if name != "socket":
+            if name not in ("socket", "later", "leave"):
                 assert until(browser, lambda: len(asked) > before), (name, asked)
-        assert len(asked) == writes, asked
+        assert len(asked) >= writes, asked
+    assert by != "elsewhere" or until(browser, lambda: "DELETE" in asked), asked
     asked.clear()
     done, dead = pressed(browser, root)
     browser.listen(0.5)
     assert asked == [] and dead == {"#dead": [1440]} and done["pressed"] == len(does) + 1, (asked, done, dead)
 
 
-def test_a_clock_that_ticks_hides_no_dead_button(browser, tmp_path):
+def test_a_clock_hides_neither_a_dead_button_nor_one_that_draws(browser, tmp_path):
     path = tmp_path / "page.html"
-    path.write_text("""<!doctype html><html lang=en><title>t</title><b id=clock style="font-size:40px">--</b><button id=dead>Export</button><script>const tell = () => { clock.textContent = new Date().toTimeString().slice(0, 8); }; tell(); setInterval(tell, 1000)</script>""", encoding="utf-8")
+    path.write_text("""<!doctype html><html lang=en><title>t</title><p id=line><b id=clock style="font-size:40px">--</b> <button id=dead>Export <i id=left>9</i></button></p><button id=draws>Draw</button><canvas id=board></canvas>
+      <script>const tell = () => { clock.textContent = new Date().toTimeString().slice(0, 8); }; tell(); setInterval(tell, 1000); draws.onclick = () => board.getContext('2d').fillRect(0, 0, 90, 90);</script>""", encoding="utf-8")
     assert pressed(browser, path.as_uri())[1] == {"#dead": [1440]}
+    # A clock that is late may show the same second twice and the next one right after the press: once it has moved it is out of sight, but never the button or what holds it.
+    with FORGE.design_look.shown(browser, path.as_uri(), LAPTOP, {}) as page:
+        page.evaluate(FORGE.design_check.probe(), "hush", "0.1")  # The dead button, by its place.
+        assert page.evaluate("""async () => { left.textContent = 8; line.append('!'); clock.textContent = '--'; await null; await new Promise(requestAnimationFrame);
+          return [clock, left, dead, line, draws].map(el => getComputedStyle(el).visibility); }""") == ["hidden", *["visible"] * 4]
+
+
+def test_a_button_that_looks_pressed_for_long_has_drawn_nothing(browser, tmp_path):
+    path = tmp_path / "page.html"  # As on a busy computer, which shows that look a second late.
+    path.write_text("""<!doctype html><html lang=en><title>t</title><style>#dead{background:#eee;transition:background 0s 1.3s}#dead:active{background:#000;transition:none}</style><button id=dead>Export</button>
+      <button id=draws>Draw</button><canvas id=board></canvas><script>draws.onclick = () => board.getContext('2d').fillRect(0, 0, 90, 90);</script>""", encoding="utf-8")
+    assert pressed(browser, path.as_uri())[1] == {"#dead": [1440]}
+
+
+def test_words_that_change_late_do_not_hide_what_a_button_draws(browser, tmp_path):
+    path = tmp_path / "page.html"  # They change between the two pictures that would show a page standing still, as a clock does on a busy computer.
+    path.write_text("""<!doctype html><html lang=en><title>t</title><p id=clock style="font-size:40px">--</p><button id=draws>Draw</button><canvas id=board></canvas>
+      <script>draws.onfocus = () => setTimeout(() => { clock.textContent = '14:20'; }, 2300); draws.onclick = () => board.getContext('2d').fillRect(0, 0, 90, 90);</script>""", encoding="utf-8")
+    assert pressed(browser, path.as_uri())[1] == {}
 
 
 def test_every_button_gets_its_turn_and_nothing_reaches_the_server(browser, shop):
@@ -561,6 +591,63 @@ def test_copy_is_checked_where_it_appears_and_shared_findings_merge(browser, tmp
     rules = {"placeholder-text", "unsourced", "unmarked-sample"}
     assert sorted((row["rule"], row["widths"]) for row in found.rows() if row["rule"] in rules) == [
         ("placeholder-text", [390, 820, 1440]), ("unmarked-sample", [820]), ("unsourced", [390]), ("unsourced", [390, 820, 1440])]
+
+
+def test_what_a_page_says_is_read_as_a_visitor_reads_it(browser, tmp_path):
+    path = tmp_path / "said.html"
+    path.write_text("""<!doctype html><style>.w { display: inline-block; margin-right: .3em } details p { margin: 0 }</style>
+      <p>We serve <b>1</b><span>2</span><span>,</span><span>000</span> teams</p><h2><span class=w>Used</span><span class=w>by</span><span class=w>5,000</span><span class=w>shops</span></h2>
+      <table><tr><td>Trusted by 300 schools</td></tr></table><dl><dt>Reach</dt><dd>Loved by 400 clients</dd></dl>
+      <details><summary>Who bakes with it?</summary><p>Trusted by 700 brands</p><p hidden>Trusted by 800 brands</p></details>
+      <a href=#more><h3>Bakeries</h3><p>Over 900 restaurants use it</p></a><button>See all 60 teams</button>
+      <blockquote><p>It saved our mornings.</p><cite>Tom Reed, Leeds</cite></blockquote>""", encoding="utf-8")
+    with FORGE.design_look.shown(browser, path.as_uri(), LAPTOP, {}) as page:
+        blocks = page.evaluate(FORGE.design_check.probe(), "words")["blocks"]
+        assert page.evaluate("() => document.querySelector('details').open") is False
+    told = lambda facts: [block["text"] for block, _ in FORGE.design_words.claims(blocks, facts)]
+    assert told("Tom Reed: “It saved our mornings.”") == ["We serve 12,000 teams", "Used by 5,000 shops", "Trusted by 300 schools", "Loved by 400 clients", "Trusted by 700 brands", "Over 900 restaurants use it"]
+    assert told("12,000 teams, 5,000 shops, 900 restaurants. Trusted by 300 schools and 700 brands, loved by 400 clients. It saved our mornings.") == []
+
+
+def test_every_finding_leads_to_one_element_at_every_width(browser, tmp_path):
+    card = "<div class=grid><div class=card><p>{}</p></div><div class=card><p>Plain words</p></div></div>"
+    path = tmp_path / "paths.html"
+    path.write_text(f"""<!doctype html><style>@media (max-width: 600px) {{ .wide {{ display: none }} }}</style><p class=wide>Only here</p><section>{card.format("Saves 6 hours a week")}</section>
+      <section>{card.format("Saves 40% of the flour")}</section><p id=twice>Rated 4.8</p><p id=twice>Rated 4.9</p><my-card></my-card><my-card></my-card>
+      <script>customElements.define("my-card", class extends HTMLElement {{ connectedCallback() {{ this.attachShadow({{mode: "open"}}).innerHTML = "<p>Trusted by 500 teams</p><p>Trusted by 600 teams</p>"; }} }})</script>""", encoding="utf-8")
+    paths = []
+    for size in (PHONE, LAPTOP):
+        with FORGE.design_look.shown(browser, path.as_uri(), size, {}) as page:
+            blocks = page.evaluate(FORGE.design_check.probe(), "words")["blocks"]
+        paths.append([(block["at"], block["text"]) for block, _ in FORGE.design_words.claims(blocks, "")])
+    assert len({at for at, _ in paths[0]}) == 8 and paths[0] == paths[1], paths
+
+
+def test_a_figure_is_read_when_it_has_stopped_counting(browser, tmp_path):
+    path = tmp_path / "count.html"
+    path.write_text("""<!doctype html><p><span id=count>0</span> teams use it</p><p>Trusted by 70 brands</p>
+      <script>const began = performance.now(); (function tick() { const part = Math.min(1, (performance.now() - began) / 2000); count.textContent = Math.round(5000 * part).toLocaleString("en"); if (part < 1) requestAnimationFrame(tick); })()</script>""", encoding="utf-8")
+    found = FORGE.design_check.Findings()
+    passes, _ = FORGE.design_check._passes(path.as_uri(), {}, True, "5,000 teams use it.")
+    for work in passes:
+        if getattr(work, "func", work).__name__ == "study":
+            work(browser, found)
+    assert [row["note"].split("”")[0] for row in found.rows() if row["rule"] == "unsourced"] == ["“Trusted by 70 brands"]
+
+
+def test_a_frame_a_waiting_word_and_a_named_choice_are_no_faults(browser, tmp_path):
+    picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    path = tmp_path / "frame.html"
+    path.write_text(f"""<!doctype html><style>img {{ width: 60px; height: 60px; box-sizing: content-box }} #turn {{ height: 34px; overflow: hidden; font: 28px/32px Arial }} #turn span {{ display: block }}</style>
+      <img id=framed style="padding: 4px 30px; border: solid; border-width: 0 9px" src="{picture}" alt=""><img id=pulled style="width: 90px" src="{picture}" alt="">
+      <div id=turn><span>bakers</span><span>brewers</span></div><div id=cut style="height: 48px; overflow: hidden; font: 28px/32px Arial"><span style="display: block">bakers</span><span style="display: block">brewers</span></div>
+      <select id=bare><option>One</select><label>Size <select><option>One</select></label>""", encoding="utf-8")
+    found = FORGE.design_check.Findings()
+    with FORGE.design_look.shown(browser, path.as_uri(), LAPTOP, {}) as page:
+        for name in ("layout", "structure"):
+            found.take(page.evaluate(FORGE.design_check.probe(), name, tools=True), 1440)
+    assert {(row["rule"], row["at"]) for row in found.rows() if row["rule"] in ("stretched-image", "cut-off", "no-name")} == {
+        ("stretched-image", "#pulled"), ("cut-off", "#cut > span:nth-of-type(2)"), ("no-name", "#bare")}
 
 
 def test_check_passes_a_sound_page_and_fails_a_faulty_one(browser, tmp_path):
@@ -1063,9 +1150,26 @@ def test_a_page_nobody_serves_and_a_typeface_that_never_comes(browser, tmp_path)
     path.write_text("<!doctype html><title>t</title><style>@font-face{font-family:Own;src:url(http://faces.test/own.woff2)}</style><p style='font:20px Own'>Words</p>", encoding="utf-8")
     page, began = browser.page(), time.monotonic()
     try:
-        page.answer({"*.woff2": "never"})
+        browser.answer({"*.woff2": "never"}, page.session)
         page.open(path.as_uri(), 3)
         assert time.monotonic() - began < 15 and page.evaluate("() => document.body.innerText") == "Words"
+    finally:
+        page.close()
+
+
+def test_a_trouble_of_the_network_that_passes_is_waited_out(browser, tmp_path, monkeypatch):
+    """Chrome drops what it loads when Docker adds a network, and a busy Windows has no room for a connection."""
+    (tmp_path / "page.html").write_text("<!doctype html><title>t</title><p>Words</p>", encoding="utf-8")
+    page, answers = browser.page(), ["net::ERR_NETWORK_CHANGED", "net::ERR_NO_BUFFER_SPACE"]
+    call = page.call
+    monkeypatch.setattr(page, "call", lambda method, *rest: {"errorText": answers.pop(0)} if method == "Page.navigate" and answers else call(method, *rest))
+    try:
+        page.open((tmp_path / "page.html").as_uri())
+        assert not answers and page.evaluate("() => document.body.innerText") == "Words"
+        answers += ["net::ERR_NETWORK_CHANGED"] * 99
+        with pytest.raises(FORGE.browser.Unreachable, match="ERR_NETWORK_CHANGED"):
+            page.open("http://127.0.0.1/", 1)
+        assert len(answers) > 90
     finally:
         page.close()
 

@@ -1,0 +1,59 @@
+---
+title: What nicodeen saves on your computer, and what it sends
+sidebarTitle: Files and privacy
+description: Where plans, saved states, logs and settings live, which of them to commit, what leaves your computer and only when, and how to delete everything.
+---
+
+nicodeen has no account, server or telemetry. It is a set of skills and a Python script that run on your
+computer, and what it knows is in files you can read.
+
+```text
+Use nicodeen to list every file it keeps for this project, and say which ones to commit. Change nothing.
+```
+
+Your coding agent still sends what it reads to its own model, as it does without nicodeen.
+
+## What it saves
+
+| Where | What is in it | Commit it? |
+| --- | --- | --- |
+| `planning/`, or the folder you name | Plans, results of checks, reviews | If your team should share them |
+| `.nicodeen/` files such as `guardrails.json`, `team.json`, `lessons.md` and `rules/` | What you allow, the team board's address, what the project learned | Yes |
+| `.nicodeen/guardrails/`, `security/`, `briefs/`, `hooks/` and `handover/` | What was blocked, the answers of a security check, rules already shown, when each hook last ran, [notes](/resume#leave-a-handoff-note-when-there-is-no-plan) for the next session | No. A `.gitignore` in each keeps them out |
+| `.git/nicodeen/undo` | States saved for [undo](/undo), and what a [finish check](/finish-check) compares with | It can't be |
+| `.claude/settings.json`, `.codex/hooks.json` | The [hooks](/hooks) you installed | No. They hold paths from this computer |
+| `~/Library/LaunchAgents`, `~/Library/Logs/nicodeen` | [Daily updates](/update), if you turned them on | – |
+
+Undo states last 14 days, at most 200 of them, and can hold small ignored files such as `.env`. A project
+without Git keeps them in `.nicodeen/undo`, also after a later `git init`: leave that folder out when you zip or
+upload such a project. Those of a Git project are inside `.git`, so deleting that folder deletes them too. Copies made for a test run are deleted when it ends.
+
+The output of a check is saved with its result. There and in notes, keys and tokens in a known form are masked,
+but look through a plan folder before you share it outside your team.
+
+## What it sends, and when
+
+Nothing by itself. Each of these starts with your request:
+
+| You ask for | What goes where |
+| --- | --- |
+| A [second opinion](/models#ask-another-model-for-a-second-opinion) | The packet you saw, at most 256 KiB, to the model you chose |
+| A [pull request](/pull-request), a review answered | What you approved, through your own GitHub CLI |
+| A [team board](/team) | Names, tasks, file paths and notes, to a branch of your own repository. Never source code or prompts |
+| [Pictures for a design](/design#pictures) | Your descriptions, to Codex's image tool on your account. Trying typefaces loads them from Google Fonts |
+| A [scored mutation check](/verification#check-the-mutation-tools-first) of TypeScript | A download from npm, after your yes |
+| Daily updates | A question to GitHub: what is the latest release? |
+
+Pages it checks open in a hidden browser with an empty profile, so your sign-ins stay out of it.
+
+## What it may do without asking
+
+The skills ask your host to allow three commands in advance: `status`, `next-section` and `team status`. They read
+progress and never push, run a check or call a model. Everything else goes through your host's own permission
+prompts. `capability-inventory` lists the plugins and servers set up in Codex and Claude Code, by name and without
+their keys. To refuse dangerous commands even where the host would allow them, add [guardrails](/guardrails).
+
+## Delete everything
+
+[Remove nicodeen](/troubleshooting#remove-nicodeen) first. Then, in each project, delete `.nicodeen/`,
+`.git/nicodeen/` and the planning folder. The saved states go with them, so check that you no longer need one.

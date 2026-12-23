@@ -13,13 +13,19 @@ import stat
 import subprocess
 import uuid
 
-from . import markdown, mutable_inputs, output, sections, storage, verification_allowance
+from . import markdown, mutable_inputs, output, run_counts, sections, storage, verification_allowance
 
 # Exit codes of a capture that are no verdict of the check itself: child_process reports 125 for a pass whose
 # descendants escaped cleanup, 127 for a command that never started and 130 for a cancelled run; 126, as Direct
 # counts it, is a command a shell could not run.
 NO_VERDICT = {0: "the check passed", 125: "the check passed, but child processes it started outlived it",
               126: "the command could not run", 127: "the command never started", 130: "the check was cancelled"}
+TAIL = 2000  # Bytes of each output stream that a receipt keeps.
+
+
+def no_verdict(run: dict) -> str | None:
+    """Why a captured run that did not pass says nothing about the code, or None when the check itself failed."""
+    return run_counts.problem(run.get("tests")) or NO_VERDICT.get(run.get("exit_code"))
 
 
 def receipt_path(planning_dir: Path, section: str | None = None) -> Path:
@@ -142,8 +148,8 @@ def _failure_error(result) -> str | None:
         # _capture stores 124 and the elapsed seconds for a run it stopped at its timeout.
         if exit_code != 124 or type(seconds) not in (int, float) or not (math.isfinite(seconds) and seconds > 0):
             return "A timed-out capture needs exit code 124 and its elapsed seconds; capture it again."
-    elif exit_code in NO_VERDICT:
-        return "A failed capture needs the check's own nonzero exit code; capture it again."
+    elif reason := no_verdict(result):
+        return f"A failed capture needs the check's own verdict, and {reason}; capture it again."
     return None
 
 
@@ -252,8 +258,8 @@ _NEXT_LINE = rf"{_BREAK}(?:(?P=prefix))?[ \t]*+"
 _KEY_LINE = (rf"(?>{_NEXT_LINE}(?:(?:Proc-Type|DEK-Info|Version|Comment):[^\r\n\\]*+|[A-Za-z0-9+/=]*+[ \t]*+)"
              rf"(?={_BREAK}|\Z))")
 _BODY_LINE = rf"(?>{_NEXT_LINE}[A-Za-z0-9+/=]{{16,}}+[ \t]*+(?={_BREAK}|\Z))"
-# Unexpanded variables, template fields and empty markers explain a failure; they are never secrets.
-_PLACEHOLDER = re.compile(r"\$\{?[A-Za-z_]\w*\}?|\{\{.*\}\}|<[^<>]*>|(?i:undefined|null|nil|none)")
+# Unexpanded variables, template fields, empty markers, what a form asks for and the place where a secret is kept are never secrets.
+_PLACEHOLDER = re.compile(r"\$\{?[A-Za-z_]\w*\}?|%[A-Za-z_]\w*%|\$?\{\{.*\}\}|<[^<>]*>|\.env[\w.]*|op://\S+|(?i:undefined|null|nil|none|required|optional|1password\S*)")
 _AUTHORIZATION = re.compile(r"(?i)(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))(?:proxy-)?authorization\\?[\"']?[ \t]*"
                             r"(?P<separator>[:=])[ \t]*\\?[\"']?(?:(?P<scheme>[a-z][\w-]*)[ \t]+)?(?P<credential>[^\s\"'\\,;]+)")
 
@@ -266,25 +272,75 @@ def _authorization(match: re.Match) -> str:
     return match[0][:match.start("credential") - match.start()] + REDACTED
 
 
-_SECRETS = [
+# What services issue, told by its form alone.
+TOKEN = re.compile(r"(?<![\w.-])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|(?:xox[abeoprs]|xapp)-[A-Za-z0-9-]{10,}"
+                   r"|sk-[\w-]{20,}|[rs]k_(?:live|test)_[A-Za-z0-9]{10,}|whsec_[A-Za-z0-9+/]{20,}|A(?:KI|SI)A[A-Z0-9]{16}|AIza[\w-]{35}"
+                   r"|(?:do[opr]_v1|gsk|hf|lin_(?:api|oauth|wh)|napi|nfp|npm|ntn|r8|re_(?=\w*\d)[A-Za-z0-9]{8}|rubygems|sbp|shp(?:at|ca|pa|ss)|vc[a-z])_[A-Za-z0-9]{20,}"
+                   r"|(?:(?:gl(?:cbt|dt|ft|pat|ptt|rt|soat)|GOCSPX|HRKU|PMAK|pypi)-|(?:dckr_pat|figd|glsa|pscale_[a-z]+|sb_secret|sntry[su])_)[\w-]{20,}"
+                   r"|(?:SG\.[\w-]{16,}|hv[bs]|ya29|\w{14}\.atlasv1|[MNO][\w-]{23,28}\.[\w-]{6})\.[\w-]{20,}|eyJ[\w-]{5,}\.eyJ[\w-]{5,}\.[\w-]*"
+                   r"|hooks\.slack\.com/\w+/[\w/]{20,}|discord(?:app)?\.com/api/webhooks/\d+/[\w-]{20,}|(?:bot)?\d{8,10}:AA[\w-]{30,}"
+                   r"|LS0tLS1CRUdJTi[A-Za-z0-9+/=]*)", re.ASCII)
+# What a command takes as a password: behind a short option only of these programs, as `-p` is a port, a path or a package to others.
+# Up to that option, a quoted argument and a line that ends in a backslash belong to the command.
+_GAP = r"(?:\.exe)?\\?[\"']?[ \t](?>\"[^\"\r\n]{0,400}\"|'[^'\r\n]{0,400}'|\\\r?\n|[^\r\n;|&]){0,400}?(?<=\s)"
+_OPTION = re.compile(
+    rf"((?:\b(?:mysql|mariadb)[\w-]*{_GAP}-p|\b(?:redis|valkey)-cli{_GAP}-(?:a|-pass)[ \t]+"
+    rf"|\b(?:sshpass|mongo(?:sh|dump|restore|export|import)?|sqlcmd|(?:docker|podman|registry|az) login){_GAP}-[pP][ \t]*"
+    r"|(?<![\w-])--(?:[\w-]+-secret|(?:[\w-]+-)?(?:password|passphrase|token|api-?key|(?:access|account|secret)-key))[ \t]+)\\?[\"']?)"
+    r"(?![\d.]+:|-)(?P<value>[^\s\"'`\\$<{][^\s\"'`\\]{6,}[^\s\"'`\\;|&,)])")
+
+
+# A key without its start: base64 lines behind one repeated prefix, up to its last line.
+_FOOTER = re.compile(rf"-----END {_LABEL}")
+_FOOTED_KEY = re.compile(rf"^(?P<prefix>[^\r\n]{{0,64}}?[ \t]*+)(?>[A-Za-z0-9+/=]++[ \t]*+{_BREAK}(?P=prefix))+-----END {_LABEL}", re.MULTILINE)
+_KEY_LINES = 1000  # More than the longest key has.
+
+
+def _redact_footed_keys(text: str) -> str:
+    """Look only above a key's last line, as far up as a key goes: in a long list, where each line could be its first, a search from
+    the top takes time that grows with the square of the list."""
+    parts, done, start = [], 0, 0
+    for footer in _FOOTER.finditer(text):
+        top = footer.start()
+        for _ in range(_KEY_LINES):
+            if (top := text.rfind("\n", start, top)) < 0:
+                break
+        if key := _FOOTED_KEY.search(text, max(top, start), footer.end()):
+            parts += [text[done:key.start()], key["prefix"], REDACTED]
+            done = key.end()
+        start = footer.end()
+    return "".join(parts) + text[done:]
+
+
+def _option(match: re.Match) -> str:
+    value = match["value"]
+    return match[0] if _WORDS.fullmatch(value) or _PLACEHOLDER.fullmatch(value) or _place(value) else match[1] + REDACTED
+
+
+_KEYS = [
     (re.compile(rf"{_BEGIN}{_KEY_LINE}*{_NEXT_LINE}-----END {_LABEL}", re.MULTILINE), rf"\g<prefix>{REDACTED}"),
     (re.compile(rf"-----BEGIN {_LABEL}[ \t]++[A-Za-z0-9+/=]{{16,}}+(?:[ \t]++[A-Za-z0-9+/=]++)*+[ \t]++-----END {_LABEL}"),
      REDACTED),
     (re.compile(rf"{_BEGIN}{_KEY_LINE}*{_BODY_LINE}", re.MULTILINE), rf"\g<prefix>{REDACTED}"),
-    (re.compile(rf"^(?P<prefix>[^\r\n]{{0,64}}?[ \t]*+)(?>[A-Za-z0-9+/=]++[ \t]*+{_BREAK}(?P=prefix))+-----END {_LABEL}",
-                re.MULTILINE), rf"\g<prefix>{REDACTED}"),
+]
+_SECRETS = [
     (_AUTHORIZATION, _authorization),
     (re.compile(r"(?i)(\bbearer[ \t]+)[A-Za-z0-9._~+/-]{16,}=*"), rf"\1{REDACTED}"),
     (re.compile(r"(?<=://)([^/\s:@\"']*):[^/\s\"']+@"), rf"\1:{REDACTED}@"),
     (re.compile(r"(?<=://)[A-Za-z0-9_-]{20,}(?=@)"), REDACTED),
-    (re.compile(r"(?<![\w.-])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|glpat-[\w-]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}"
-                r"|sk-[\w-]{20,}|[rs]k_(?:live|test)_[A-Za-z0-9]{10,}|A(?:KI|SI)A[A-Z0-9]{16}|AIza[\w-]{35}"
-                r"|npm_[A-Za-z0-9]{20,}|pypi-[\w-]{20,}|hf_[A-Za-z0-9]{20,}|eyJ[\w-]{5,}\.eyJ[\w-]{5,}\.[\w-]*"
-                r"|LS0tLS1CRUdJTi[A-Za-z0-9+/=]*)", re.ASCII), REDACTED),
+    (re.compile(rf"(\bcurl{_GAP}(?:-u[ \t]*|--user[ \t=]+)\\?[\"']?[^\s\"'\\:$]+:)[^\s\"'`$<{{\\](?:[^\s\"'`\\]|\\(?![\"'])){{3,}}"), rf"\1{REDACTED}"),
+    (_OPTION, _option),
+    (TOKEN, REDACTED),
 ]
 # `name=value`, `"name": "value"` and `name: value` pairs; the name decides, and values need 8+ characters.
-_ASSIGNMENT = re.compile(r"(?<![\w./])(?<![\w.]-)(?P<name>[A-Za-z_][\w.-]*)(?P<close>\\?[\"'])?[ \t]*"
-                         r"(?:=>|=(?!=)|(?P<colon>:)(?!:))[ \t]*", re.ASCII)
+_NAME = r"(?<![\w./])(?<![\w.]-)(?P<name>[A-Za-z_][\w.-]*(?: (?i:key))?)(?P<close>\\?[\"'])?"
+_ASSIGNMENT = re.compile(_NAME + r"[ \t]*(?:=>|=(?!=)|(?P<colon>:)(?!:))[ \t]*", re.ASCII)
+# In a note, Markdown marks stand around both, and a value may stand in the next cell of a table, or in a sentence.
+_NOTED = re.compile(_NAME + r"[*`]*(?:(?:[ \t]+(?:\([^()\r\n]*\)|(?:for|of|on)(?:[ \t]+[\w.@-]+){1,4}?)[*`]*)?"
+                    r"(?:[ \t]*(?P<pair>=>|=(?!=)|(?P<colon>[:|])(?!:))|[ \t]+(?:is|was|to|[-–—]>?|→)[ \t]+)|[ \t]+)[*` \t]*", re.ASCII)
+_WORDS = re.compile(r"[^\d!@#$%^&*+=]+|[A-Z][A-Z\d]*(?:_[A-Z\d]+)+")  # Also the name of a variable.
+_MIXED = re.compile(r"\d[^\d]*[A-Za-z][^\d]*\d")
+_CHOSEN = re.compile(r"(?i)pass|pwd|secret")  # What a person may think up. A service puts digits into its keys and tokens.
 _QUOTED = re.compile(r"(?P<quote>[\"'])(?P<value>(?:(?!(?P=quote))[^\\\r\n]|\\[^\r\n])*)")
 _ESCAPED = re.compile(r"\\(?P<quote>[\"'])(?P<value>(?:[^\\\r\n]|\\(?!(?P=quote)))*)")
 _BARE = re.compile(r"(?:[^\s\"'`\\&;,]|[&;,](?![A-Za-z_][\w.-]*=))+", re.ASCII)
@@ -304,7 +360,7 @@ _NOT_SECRET_LAST = {"ARN", "AT", "COUNT", "DATE", "DIR", "DIRECTORY", "ENABLED",
                     "LOCATION", "MODE", "NAME", "ON", "PATH", "PORT", "PREFIX", "PROVIDER", "REF", "REGION", "SIZE",
                     "TIME", "TIMESTAMP", "TTL", "TYPE", "URI", "URL", "USER", "USERNAME", "VAR", "VERSION", "WARNING"}
 _FILE_SUFFIXES = {"c", "cfg", "conf", "cpp", "cs", "css", "env", "go", "h", "html", "ini", "java", "js", "json", "jsx",
-                  "kt", "lock", "log", "md", "mjs", "php", "py", "rb", "rs", "sh", "sql", "toml", "ts", "tsx", "txt",
+                  "kt", "lock", "log", "md", "mjs", "pem", "php", "py", "rb", "rs", "sh", "sql", "toml", "ts", "tsx", "txt",
                   "xml", "yaml", "yml"}
 # File locations such as `auth.py:42` or `config/sa.json`, and attribute chains such as `user.auth_token`.
 _LOCATION = re.compile(rf"(?:[\w.@+-]*/)*[\w.@+-]+\.(?:{'|'.join(sorted(_FILE_SUFFIXES))})(?::\d+)*", re.ASCII)
@@ -322,6 +378,9 @@ _CUT_KEY = re.compile(
     rf"(?=[A-Za-z0-9+/=]*?[A-Z])(?=[A-Za-z0-9+/=]*?[0-9])[A-Za-z0-9+/=]{{40,}}+{_CUT_LINE_END}"
     rf"(?:{_BREAK}(?P=prefix)[A-Za-z0-9+/=]{{16,}}+{_CUT_LINE_END})*+"
     rf"(?:(?:{_BREAK}(?P=prefix)[A-Za-z0-9+/=]++)?{_BREAK}(?P=prefix)[ \t]*+-----END {_LABEL})?")
+# Lines picked from a file can be a key's without its header: such base64 with nothing else on its line, and the lines that go on.
+_KEY_PART = re.compile(r"^[ \t]*+(?=\S*?[a-z])(?=\S*?[A-Z])(?=\S*?[0-9])[A-Za-z0-9+/]{40,}+={0,2}[ \t]*+(?=\r?$)"
+                       r"(?:\r?\n[ \t]*+(?:[A-Za-z0-9+/]{16,}+={0,2}|[A-Za-z0-9+/]++={1,2})[ \t]*+(?=\r?$))*", re.MULTILINE)
 
 
 def _secret_name(name: str) -> bool:
@@ -338,14 +397,18 @@ def _secret_name(name: str) -> bool:
             or any(word.endswith("TOKEN") or any(stem in word for stem in _SECRET_STEMS) for word in words))
 
 
-def _value_span(text: str, match: re.Match, own_line: bool) -> tuple[int, int, bool]:
+def _place(value: str) -> bool:
+    return bool(_PATH.fullmatch(value) and "." in value.rpartition("/")[2] or _LOCATION.fullmatch(value))
+
+
+def _value_span(text: str, match: re.Match, own_line: bool, says: bool) -> tuple[int, int, bool]:
     """Return where a pair's value starts and ends, and whether it was unquoted."""
     start, name = match.end(), match.start("name")
     line_end = text.find("\n", start)
     # Windows output ends its lines with \r\n; the \r stays with the line ending.
     line_end = len(text) if line_end < 0 else line_end - text.endswith("\r", 0, line_end)
     opening = _OPENING.search(text, max(0, name - 3), name)
-    if opening and not match["close"] and not match["colon"]:
+    if opening and not match["close"] and not match["colon"] and not says:
         # A quoted `NAME=value`, as in `-e "PASSWORD=..."` or `'--password=...'`, runs to its closing quote.
         end = text.find(opening[1], start, line_end)
         end = line_end if end < 0 else end
@@ -361,40 +424,58 @@ def _value_span(text: str, match: re.Match, own_line: bool) -> tuple[int, int, b
     return start, start + len(text[start:end].rstrip().rstrip(",;)]}>")), True
 
 
-def _redact_assignments(text: str) -> str:
+def _only_said(match: re.Match, value: str, bare: bool) -> bool:
+    """Whether words in a note tell where a secret is kept or what it is like. One word in quotes, as in `password: "sunflower"`,
+    is the secret."""
+    if not _WORDS.fullmatch(value):
+        return not match["pair"] and not _MIXED.search(value)
+    return bare or not match["pair"] or not _CHOSEN.search(match["name"]) or " " in value or value.isupper()
+
+
+def _redact_assignments(text: str, note: bool) -> str:
     parts, done, position = [], 0, 0
-    while match := _ASSIGNMENT.search(text, position):
+    while match := (_NOTED if note else _ASSIGNMENT).search(text, position):
         position = match.end()
         if not _secret_name(match["name"]):
             continue
         line_start = text.rfind("\n", 0, match.start()) + 1
-        own_line = _OWN_LINE.fullmatch(text, line_start, match.start("name")) is not None
-        start, end, bare = _value_span(text, match, own_line)
+        says = note and not match[0].endswith("=")  # Unlike `NAME=value`, it may say in words where the secret is kept.
+        own_line = not says and _OWN_LINE.fullmatch(text, line_start, match.start("name")) is not None
+        start, end, bare = _value_span(text, match, own_line, says)
         value = text[start:end]
-        if (len(value) < 8 or text.startswith(REDACTED, start) or _PLACEHOLDER.fullmatch(value)
-                or (_PATH.fullmatch(value) and "." in value.rpartition("/")[2]) or _LOCATION.fullmatch(value)
-                # `token: expected a JWT` is prose, not a pair.
-                or bare and ((code := _CODE.match(text, start)) and code.end() >= end or _ATTRIBUTES.fullmatch(value)
-                             or match["colon"] and not own_line and value.isalpha() and value.islower())):
+        # `token: expected a JWT` is prose, not a pair.
+        prose = (_only_said(match, value, bare) if says else
+                 bare and match["colon"] and not own_line and value.isalpha() and value.islower())
+        if (prose or len(value) < 8 or text.startswith(REDACTED, start)
+                or (hole := _PLACEHOLDER.match(text, start)) and hole.end() >= end
+                or _place(value)
+                or bare and ((code := _CODE.match(text, start)) and (code.end() >= end or text[code.end()].isspace())
+                             or _ATTRIBUTES.fullmatch(value))):
             continue
         parts += [text[done:start], REDACTED]
         done = position = end
     return "".join(parts) + text[done:]
 
 
-def redact(text: str, *, cut: bool = False) -> str:
+def redact(text: str, *, cut: bool = False, note: bool = False, part: bool = False) -> str:
     """Replace secrets in captured output with a marker; deterministic and idempotent, and only secrets change,
     so line endings stay as captured.
 
-    `cut` says the text is a tail whose start the output limit removed.
+    `cut` says the text is a tail whose start the output limit removed, `note` that somebody wrote it in Markdown, and
+    `part` that it is some lines of a file.
     """
+    if part:
+        text = _KEY_PART.sub(REDACTED, text)
     if cut and (key := _CUT_KEY.match(text)):
         text = REDACTED + text[key.end():]
     for _ in range(4):
         previous = text
+        for pattern, replacement in _KEYS:
+            text = pattern.sub(replacement, text)
+        text = _redact_footed_keys(text)
         for pattern, replacement in _SECRETS:
             text = pattern.sub(replacement, text)
-        text = _redact_assignments(text)
+        text = _redact_assignments(text, note)
         if text == previous:
             break
     if cut:
@@ -406,23 +487,56 @@ def redact(text: str, *, cut: bool = False) -> str:
 
 
 def _capture(command: list[str], target: Path, timeout: float, env: dict[str, str] | None = None, *, inherit=True) -> dict:
-    """Run one explicit argv; env adds variables to the environment, unless that is not to `inherit`."""
+    """Run one explicit argv; env adds variables to the environment, unless that is not to `inherit`.
+
+    A run whose own summary says that it ran no test has failed whatever its exit code, and `error` says so."""
     from .child_process import execute
 
     started = datetime.now(timezone.utc)
-    result = execute(command, target, timeout=timeout, env=env, output_limit=2000, inherit_env=inherit)
+    result = execute(command, target, timeout=timeout, env=env, output_limit=run_counts.LIMIT, inherit_env=inherit)
+    outcome = "timed_out" if result["timed_out"] else "passed" if result["returncode"] == 0 else "failed"
+    tests = run_counts.read(result["stdout"], result["stderr"], root=target)
+    idle = run_counts.problem(tests)
+    if idle and (outcome == "timed_out" or result.get("stdout_truncated") or result.get("stderr_truncated")):
+        tests = idle = None  # The part that is missing may name tests that ran.
+    tails = {}
+    for name in ("stdout", "stderr"):
+        cut = result.get(f"{name}_bytes", 0) > TAIL
+        text = result[name].encode("utf-8")[-TAIL:].decode("utf-8", errors="replace") if cut else result[name]
+        tails[f"{name}_tail"] = redact(text, cut=cut)
+        if f"{name}_truncated" in result:
+            tails[f"{name}_truncated"] = cut
     return {"source": "captured", "run_id": uuid.uuid4().hex,
             "started_at": started.isoformat(), "finished_at": datetime.now(timezone.utc).isoformat(),
-            "command": command, "exit_code": result["returncode"],
-            "outcome": "timed_out" if result["timed_out"] else "passed" if result["returncode"] == 0 else "failed",
-            "stdout_tail": redact(result["stdout"], cut=result.get("stdout_truncated", False)),
-            "stderr_tail": redact(result["stderr"], cut=result.get("stderr_truncated", False)),
-            **{key: result[key] for key in ("seconds", "stdout_bytes", "stderr_bytes", "stdout_truncated", "stderr_truncated", "termination_error") if key in result}}
+            "command": command, "exit_code": result["returncode"], "outcome": "failed" if idle else outcome,
+            **({"tests": tests} if tests else {}),
+            **({"error": f"{idle.capitalize()}, so it shows nothing. Fix its filter or path, or run a check of this behavior."}
+               if idle else {}),
+            **tails, **{key: result[key] for key in ("seconds", "stdout_bytes", "stderr_bytes", "termination_error")
+                        if key in result}}
+
+
+def _replaced(planning: Path, path: Path) -> dict:
+    """The receipt that a new capture replaces, or an empty one when it cannot be read: archiving keeps its bytes."""
+    try:
+        receipt = storage.load_json(path) if _check_managed_path(planning, path) else None
+    except (OSError, ValueError):
+        receipt = None
+    return receipt if isinstance(receipt, dict) else {}
+
+
+def _fewer_tests(result: dict, replaced: dict) -> str | None:
+    """A note when a check ran fewer tests than its previous capture, as deleted or skipped ones leave it."""
+    if not result.get("tests") or not replaced.get("tests") or replaced.get("command") != result["command"]:
+        return None
+    now, before = run_counts.executed(result["tests"]), run_counts.executed(replaced["tests"])
+    return None if now >= before else (f"This check ran {output.plural(now, 'test')}; its previous capture ran "
+                                       f"{before}. Name the tests that are gone or skipped, and why.")
 
 
 def _capture_summary(result: dict) -> dict:
     return {key: result[key] for key in (
-        "seconds", "exit_code", "stdout_tail", "stderr_tail",
+        "seconds", "exit_code", "tests", "stdout_tail", "stderr_tail",
         "stdout_bytes", "stderr_bytes", "stdout_truncated", "stderr_truncated",
     ) if key in result}
 
@@ -507,6 +621,7 @@ def implement_verify(args) -> int:
                                      f"not {shlex.join(command)}." + (f" {host_shell_inputs(environment)}" if environment else ""))
             allowance = verification_allowance.Allowance(planning, target, total) if command else None
             timeout = allowance.reserve(args.timeout) if allowance else args.timeout
+            replaced = _replaced(planning, path)
             with allowance.preparation() if allowance else nullcontext():
                 _archive_receipts(planning, receipts)
                 for destination, snapshot in receipts.items():
@@ -536,12 +651,14 @@ def implement_verify(args) -> int:
                 result.update(outcome="failed", error=error)
             for destination, snapshot in receipts.items():
                 storage.write_json(destination, {**result, "snapshot": snapshot})
+            fewer = _fewer_tests(result, replaced)
         return output.print_json({"success": error is None, "receipt_path": str(path), "error": error,
                                   "changed_components": changed,
                                   "integration_receipt_path": str(receipt_path(planning)) if args.integration or not args.section else None,
                                   "source": result["source"], "outcome": result["outcome"],
                                   **(allowance.report() if allowance else {}),
                                   **({"team": team} if team is not None else {}),
+                                  **({"warnings": [fewer]} if fewer else {}),
                                   **_capture_summary(result)},
                                  0 if error is None else 1)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:

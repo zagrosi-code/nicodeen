@@ -104,7 +104,7 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" review-findings confirm --repo
 
 ## Runtime exhibits
 
-A [user test](../skills/usertest/SKILL.md) may leave screenshots, transcripts, clips and saved responses. Keep
+A [user test](../skills/user-testing/SKILL.md) may leave screenshots, transcripts, clips and saved responses. Keep
 them outside the repository and record each one with the requirements it shows and the commit tested:
 
 ```bash

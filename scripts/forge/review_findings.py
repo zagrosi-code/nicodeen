@@ -355,9 +355,9 @@ def setup_error(run: dict) -> bool:
 def _diagnostic_error(run: dict, expected: str | None) -> str | None:
     """Only a completed failure with a predeclared product diagnostic earns confirmation credit."""
     code = run.get("exit_code")
-    if (run.get("outcome") != "failed" or type(code) is not int or code <= 0 or code in verification.NO_VERDICT
-            or run.get("termination_error")):
-        why = verification.NO_VERDICT.get(code, "the check did not finish with its own failure")
+    reason = verification.no_verdict(run)
+    if run.get("outcome") != "failed" or type(code) is not int or code <= 0 or reason or run.get("termination_error"):
+        why = reason or "the check did not finish with its own failure"
         return f"Exit code {code}: {why}, which confirms nothing."
     if run.get("stdout_truncated") or run.get("stderr_truncated"):
         return "The output was truncated. Narrow the check so its diagnostic and any setup errors are visible."

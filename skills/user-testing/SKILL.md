@@ -1,6 +1,7 @@
 ---
-name: usertest
-description: Test a running project as its users would. Personas attempt goal-based tasks through the real interface, CLI, API or device in black-box sessions, then confirmed bugs are fixed. Use when asked to user-test, dogfood, try out or QA an app or change, or when Implement calls for one. Not for unit tests or code review.
+name: user-testing
+description: User testing of a running app, site, CLI or API by agents who try real tasks as its users would, then fixes for confirmed bugs. Use when asked to user-test, dogfood, try out or QA an app or change, or when Implement calls for one. Not for unit tests or code review.
+license: MIT
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -13,23 +14,25 @@ allowed-tools:
   - Bash(py -3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" next-section *)
 ---
 
-# nicodeen user test
+# User testing
 
 For a Git target, run nicodeen’s `team status --target-dir "{target_dir}"` before work or resume and, unless it
 reports `unconfigured`, follow [team coordination](../nicodeen/references/collaboration.md), reusing one task
 across phases and delegated agents.
 
 Resolve `plugin_root` to an absolute path: the plugin folder two levels above this skill's, holding
-`scripts/zagrosi_skills.py`, never the target repo. Claude Code fills it in here: `${CLAUDE_PLUGIN_ROOT}`. If
-that is still literal text, derive the path; no such shell variable exists. Without `scripts/zagrosi_skills.py`
-there, stop; ask the user to install nicodeen: https://github.com/zagrosi-code/nicodeen#install. Run the helper,
-returned argv included, as `python3 "{plugin_root}/scripts/zagrosi_skills.py"` (Python 3.11+, `python` or
-`py -3` on Windows), the form host pre-approvals match. Under `run_workflow.py`, use its supplied Python.
+`scripts/zagrosi_skills.py`, never the target repo. Claude Code fills it in here: `${CLAUDE_PLUGIN_ROOT}`. If that
+is still literal text, derive the path; no such shell variable exists. Without `scripts/zagrosi_skills.py` there,
+use `~/nicodeen`; without that too, stop and ask the user to install nicodeen
+(https://github.com/zagrosi-code/nicodeen#install) or to let you
+`git clone https://github.com/zagrosi-code/nicodeen ~/nicodeen`. Run the helper, returned argv included, as
+`python3 "{plugin_root}/scripts/zagrosi_skills.py"` (Python 3.11+, `python` or `py -3` on Windows), the form host
+pre-approvals match. Under `run_workflow.py`, use its supplied Python.
 
 Automated tests check what developers expected; a user test checks what users meet. Exercise the running product
 only through surfaces its users reach: web or desktop interface, CLI, HTTP API, mobile simulator, or a library's
 published API from a fresh consumer. A request only to test stops at the report; fix confirmed bugs when the
-request or existing authorization covers implementation.
+request covers it.
 
 ## Plan the session
 
@@ -50,7 +53,7 @@ request or existing authorization covers implementation.
 ## Prepare
 
 Build and start the product from the tree under test with its documented commands, installing a locally built
-package in place of a published one. Use a local or user-named test environment only when it runs that revision;
+package, not a published one. Use a local or user-named test environment only when it runs that revision;
 never production, real accounts, payments or messages to real people. Seed disposable data and test accounts
 from the project's fixtures. Give each tester a scratch directory outside the repository, with its own home
 directory when the product writes there, and run first-run tasks from a clean copy; never install globally or
@@ -82,14 +85,14 @@ friction, documentation gap, accessibility issue, environment problem, tester er
 confirmed in-scope bugs through the active plan, updating its ownership and acceptance before edits, or
 [Plan](../plan/SKILL.md) then [Implement](../implement/SKILL.md): first a failing automated check of the
 user-visible behavior, as an acceptance journey when actor or state matters, then the fix. Ask before changing
-intended behavior; report out-of-scope issues instead of fixing them. After fixes, rerun only affected tasks
+intended behavior; report out-of-scope issues, don't fix them. After fixes, rerun only affected tasks
 with a fresh tester and refresh affected verification.
 
 ## Report
 
 Save `report.md` with the evidence: environment, personas, each task's outcome (`passed`, `friction`, `failed`,
 `blocked`) and evidence, then findings with severity, steps, expected and observed results, and status (`fixed`
-with its check, `open`, `not reproduced`, `intended`). Cite only evidence files that exist. Under a plan, record
+with its check, `open`, `not reproduced`, `intended`). Cite only files that exist. Under a plan, record
 each one with [`usertest-exhibit`](../../docs/review-packet.md), its `--req` and tested `--commit`. Exhibits
 verify nothing. Limits name untested surfaces, blocked tasks and `self-run` testers. Reply with the report path,
 counts, worst open findings and fixes.

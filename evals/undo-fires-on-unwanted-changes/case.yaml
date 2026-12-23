@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: undo-fires-on-unwanted-changes
+description: A request to take back the agent's last changes should start Undo.
+tags: [triggers]
+execution:
+  max_turns: 12
+  allowed_tools: [Read, Glob, Grep, Skill]
+  prompt: |
+    That last round went wrong: you rewrote three files I never asked about, and the page is broken now.
+    Put everything back to how it was before my last message, but keep what I edited myself in `styles.css`.
+graders:
+  - name: undo-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:nicodeen:)?undo"'

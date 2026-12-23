@@ -1,0 +1,88 @@
+---
+title: Refactor and clean up AI-generated code with Claude Code or Codex
+sidebarTitle: Clean up code
+description: Refactor AI-generated code while checks prove that it still behaves the same, and clear out the AI slop an agent left behind, such as placeholders, debug output, copied or dead code and chat comments.
+---
+
+Agents leave things behind: stubs that stand in for real work, debug output, copied functions, comments about
+the chat. nicodeen finds them, and simplifies code while passing checks prove that it still does
+the same.
+
+## Clean up after a change
+
+```text
+Use nicodeen to clean up what this branch left behind.
+```
+
+It starts from a search like this one, reads each line it names, and removes it or tells you why
+it stays:
+
+```text
+3 files changed since f557440d8099 on main, +15 -0
+Only the names of 1 file were read: no rules for .md files (1: notes.md).
+
+Stand-ins for real work: finish them, or tell the user (1)
+  src/cart.js:2  In a real app, this would apply taxes
+
+Errors hidden without a word: handle them, or say why it is safe (1)
+  src/orders.js:19  } catch (e) {}
+
+Debug output (1)
+  src/orders.js:20  console.log("cancelled", id);
+
+Comments about the change or the chat: say what the code needs, or delete them (1)
+  src/orders.js:15  As requested, now uses the shared helper
+
+Files nobody asked for (1)
+  notes.md  notes about the work
+```
+
+It also finds commented-out code, comments that repeat the next line, functions that exist
+elsewhere or that nothing calls, and new packages. Agents sometimes make up a package's name, and strangers
+register such names with harmful code, so nicodeen looks each one up before you install it. Every line is a lead
+to judge, and nothing here blocks a commit. To look yourself:
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" leftovers --pretty
+```
+
+For a project somebody else built, or one you never read, ask about all of it. By hand, add
+`--all`.
+
+```text
+Use nicodeen to find what is unfinished in this whole project: stand-ins, hidden errors and test data. Change nothing.
+```
+
+## Refactor without changing behavior
+
+```text
+Use nicodeen to split orders.py into smaller parts. It must behave exactly as before.
+```
+
+1. **It runs your tests first,** and reports what fails already as a separate matter.
+2. **It fills the gaps:** where no test protects a result, an error or an order that callers rely on,
+   it writes one that passes on the old code.
+3. **It changes the code** in steps, and repeats the same checks after each.
+4. **A fresh agent compares** old and new behavior and the callers.
+5. **It reports** what became simpler, what was kept and what it left alone.
+
+Where a function's results can be compared directly, ask for more:
+
+```text
+Use nicodeen to run the old and the new version on the same inputs and show me any difference.
+```
+
+## Say what matters to you
+
+- “Only the pricing module.” It stays inside that scope and lists the rest for later.
+- “Rank the worst problems first, and stop there.” You get findings and no edits.
+- “Remove the old payment path. Nothing calls it any more.” It checks that, including names used in
+  configuration and templates.
+
+Fewer ideas and clearer responsibilities count, not fewer lines. nicodeen keeps public names, avoids
+new frameworks and says so when a messy part is better left as it is. Bugs it meets go on a list:
+fixing one changes behavior, so that is [a change of its own](/debug).
+
+To keep the mess from coming back, let a [finish check](/finish-check) run your linter and tests
+before the agent can say “done”.

@@ -1,0 +1,95 @@
+---
+title: "Install nicodeen in VS Code, Cursor, Copilot, Gemini CLI, JetBrains or on Windows"
+sidebarTitle: Where it works
+description: Install nicodeen in VS Code, Cursor, Copilot, Gemini CLI or a JetBrains editor, on Windows, macOS or Linux, and see which languages each check can read.
+---
+
+nicodeen is built for Claude Code and Codex and tested in both. Other coding agents load the same skills,
+because a skill is a folder with instructions in it. Hooks, such as [guardrails](/guardrails), run in Claude
+Code and Codex only.
+
+## Find your editor or CLI
+
+| You code in | How to install |
+| --- | --- |
+| Claude Code in a terminal, a JetBrains editor or the Claude desktop app | [Two commands](/#install-in-claude-code) |
+| Claude Code in VS Code | Type `/plugins`, add the marketplace `zagrosi-code/nicodeen`, then install nicodeen |
+| Codex in a terminal or the ChatGPT desktop app | [Two commands](/#install-in-codex) |
+| Codex in an editor | The extension [loads no plugins](https://learn.chatgpt.com/docs/plugins): run `codex` in the editor's terminal |
+| Gemini CLI | [An extension](/#install-in-gemini-cli) |
+| Copilot CLI, or Copilot in VS Code | [The same plugin](#copilot) |
+| Cursor and others that read skill folders | [A copy of the skills](#cursor-and-other-agents) |
+| OpenCode, Grok Build, Qwen Code, Kimi Code, Mistral Vibe or Antigravity | [Commands for each](https://github.com/zagrosi-code/nicodeen/blob/main/docs/provider-workflows.md) |
+
+Start a fresh session afterwards and say “Use nicodeen to show me what you can do in this project.”
+
+### Copilot
+
+Copilot reads the plugin files of Claude Code. In a terminal:
+
+```bash
+copilot plugin marketplace add zagrosi-code/nicodeen
+copilot plugin install nicodeen@zagrosi
+```
+
+In VS Code, turn on the setting `chat.plugins.enabled`, run **Chat: Install Plugin from Source** from the
+command palette and enter `https://github.com/zagrosi-code/nicodeen`.
+
+### Cursor and other agents
+
+```bash
+npx skills add zagrosi-code/nicodeen
+```
+
+This copies the skills to where your agent looks for them. The first time one needs the helper script, it asks
+for your yes to fetch nicodeen into `~/nicodeen`. Update that copy with `git -C ~/nicodeen pull`.
+
+## Windows, macOS and Linux
+
+nicodeen needs Python 3.11 or newer and is tested on all three. An older `python3`, such as the one macOS
+ships, hands over to a newer one that it finds. In WSL, follow the Linux steps.
+
+On Windows, write `py -3` for `python3`. These guides find the helper script with a line for macOS and Linux.
+In PowerShell, use this one instead, then carry on as written:
+
+```powershell
+$helper = Get-ChildItem ~/.claude/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | Sort-Object LastWriteTime | Select-Object -Last 1 -ExpandProperty FullName
+py -3 $helper help --pretty
+```
+
+For Codex, write `~/.codex`. [Daily updates](/update) run on macOS only.
+
+## Languages
+
+Plans, builds, debugging and reviews work in any language, with the test command you already use. Some checks
+read the code themselves:
+
+| Check | What it reads |
+| --- | --- |
+| [Who calls a function](/review#find-affected-callers) | Python, TypeScript and JavaScript; elsewhere the agent searches |
+| [Lines no test guards](/write-tests) | Python, JavaScript, TypeScript, Vue, Svelte, Astro, Go, Rust, Java, Kotlin, Scala, C, C++, C#, Swift, Ruby, PHP, Dart and Groovy |
+| [A mutation score](/verification#check-the-mutation-tools-first) | Python, and TypeScript with Vitest; other tools can hand in their report |
+| [Ways into an app](/security-check#what-it-looks-for) | The routes of common web frameworks, Supabase, Firebase and Convex |
+| Whether tests ran at all | What pytest, unittest, Jest, Vitest, Mocha, Playwright, Node, Bun, Deno, Go, Cargo, RSpec, minitest, PHPUnit, Pest, .NET, Maven, Swift, Dart and others print at the end |
+
+## Monorepos
+
+With several packages in one repository, name the one you mean: “Use nicodeen to add retries to `packages/pay`, and run only its tests.” The plan lists the files it may
+change, so the work stays there, while a review follows callers into the other packages. Install [hooks](/hooks) in the
+folder where you start your agent, with the test command of that package. [Undo](/undo) still saves the whole repository.
+
+## Projects without Git
+
+Planning, building, debugging, [undo](/undo) and [guardrails](/guardrails) work without Git. What compares two
+states of the code needs it: the review of a change, [leftovers](/cleanup), [pull requests](/pull-request) and
+[team boards](/team).
+
+## One project, or a whole team
+
+```bash
+claude plugin marketplace add zagrosi-code/nicodeen --scope project
+claude plugin install nicodeen@zagrosi --scope project
+```
+
+This turns nicodeen on in one repository only and writes that into its `.claude/settings.json`. Commit the file, and
+Claude Code offers nicodeen to teammates once they trust the folder.

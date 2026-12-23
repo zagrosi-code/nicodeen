@@ -672,7 +672,7 @@ def written_records(planning_dir: Path, names: list[str]) -> set[Path]:
     ))
     ignore = planning_dir / "implementation" / ".gitignore"
     with suppress(OSError):  # a user's own ignore file stays a source input, as does one nicodeen cannot read
-        if storage.owns_plan_ignore(ignore):
+        if not os.path.lexists(ignore) or storage.owns_plan_ignore(ignore):  # Missing, another run may be about to write it.
             records.add(ignore)
     records.update(planning_dir / name for name in (
         "zagrosi_plan_config.json", "deep_plan_config.json", "forge-report.md",
@@ -705,9 +705,9 @@ def plan_scope(planning_dir: Path, target_dir: Path) -> set[Path]:
 
 
 def covered(path: Path, paths: set[Path]) -> bool:
-    """Whether `path` is one of `paths` or inside one of them: a lookup for it and each of its parents, never a scan
-    of `paths`, which can hold every record of a plan."""
-    return path in paths or not paths.isdisjoint(path.parents)
+    """Whether `path` is one of `paths`, inside one of them or the temporary file with which another run replaces one: a
+    lookup for it and each of its parents, never a scan of `paths`, which can hold every record of a plan."""
+    return path in paths or not paths.isdisjoint(path.parents) or storage.replaced_by(path) in paths
 
 
 def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | None = None) -> dict:

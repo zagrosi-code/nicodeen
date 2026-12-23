@@ -14,10 +14,12 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+import unicodedata
 
 from . import markdown as _markdown
 from . import policy as _policy
 from . import rule_sources as _rule_sources
+from . import storage as _storage
 
 # DEC-003: a Forge-era target keeps its lessons in `.forge`; receipts ignore the store's files.
 PATHS = tuple(f"{state}/lessons.md" for state in _policy.STATE_DIRS)
@@ -36,6 +38,8 @@ FIELD_LINE = re.compile(r"([a-z_]+):(.*)")
 # A field written another way, in capitals, with hyphens or misspelled, never counts, so it warns.
 LOOSE_FIELD = re.compile(r"[ \t]*([A-Za-z][A-Za-z_-]*)[ \t]*:")
 WHEN = re.compile(r"applies_when:[ \t]*(\S.*)")
+# Words that a title may gain or lose and still say the same.
+FILLER = frozenset("a all always an and any are as at be each every for in is it its of on or our the their this to with your".split())
 FULL = ("Move whole entries from each file over a cap into another .md file directly in {folder}/, such as one named "
         "for the area their paths cover, and retire entries whose retire_when holds; the store has no total cap.")
 
@@ -361,3 +365,69 @@ def loadable(target_dir: Path) -> tuple[list[dict[str, Any]], list[str], int]:
                  for rule, entry in governing if entry["lacks"]]
     return ([{**rule, "applies_when": entry["when"]} for rule, entry in governing if not entry["lacks"]],
             warnings, read)
+
+
+def _sense(title: str) -> list[str]:
+    """The words of a title that carry it, in order: two lessons that share them say the same."""
+    return [word.removesuffix("s") for word in re.findall(r"\w+", title.casefold()) if word not in FILLER]
+
+
+def _unfit(words: str) -> str | None:
+    """Why these words may not enter a file that a project shares and terminals print."""
+    from . import verification as _verification
+
+    if (plain := _verification.redact(words)) != words:
+        return f"This looks like it holds a secret, and lessons are shared with the project: {_markdown.brief(plain, 200)}"
+    if any(unicodedata.category(char) == "Cc" and char not in "\n\t" for char in words):
+        return "This holds control characters, which a terminal would act on; leave them out."
+    return None
+
+
+def add(target_dir: Path, title: str, *, file: str | None = None, text: str = "", **fields: str | None) -> dict[str, Any]:
+    """Write one entry at the end of `lessons.md`, or of `lessons/FILE.md`, once the store would load it. Raises for
+    one that is said already, would not parse, holds a secret, or would take the file over its caps, and then leaves the store as it is."""
+    state = next((state for state, _, _ in _held(target_dir)), _policy.STATE_DIRS[0])
+    name = f"{state}/lessons/{file.removesuffix('.md')}.md" if file else f"{state}/lessons.md"
+    if file and (not _rule_sources.ID.fullmatch(file) or not is_lesson_path(name)):
+        raise ValueError(f"{file!r} cannot name a lessons file; use letters, digits, '-', '_' or '.', such as jobs.")
+    title, text = " ".join(title.split()), text.replace("\r\n", "\n").strip()
+    if not _sense(title):
+        raise ValueError("Give the lesson a title that says what to do.")
+    given = [f"{field}: {' '.join(value.split())}" for field in FIELD_NAMES if (value := fields.get(field))]
+    if problem := _unfit("\n".join([title, *given, text])):
+        raise ValueError(problem)
+    # Two runs at once would each write what they read, and lose the other's lesson. Git ignores the lock in this folder, and receipts skip it.
+    with _storage.file_lock(Path(_storage.ignored_folder(str(target_dir / state), "briefs")) / "lessons"):
+        store = _store(target_dir)
+        if store and store.unread:
+            raise ValueError(store.unread[0][1])
+        files = {item.path: item for item in store.files} if store else {}
+        likeness = sorted(((difflib.SequenceMatcher(None, title.casefold(), entry["title"].casefold()).ratio(), item.path, entry)
+                           for item in files.values() for entry in item.entries), key=lambda row: -row[0])
+        if same := next((f"{path}:{entry['line']} {entry['title']}" for _, path, entry in likeness if _sense(entry["title"]) == _sense(title)), None):
+            raise ValueError(f"The lessons already say this; edit that entry instead: {_markdown.shown(same)}")
+        near = [f"{path}:{entry['line']} {entry['title']}" for score, path, entry in likeness if score >= 0.5][:3]
+        kept = files.get(name)
+        if kept and (kept.text is None or kept.problems):
+            raise ValueError(kept.problems[-1])
+        before = (kept.text or "").rstrip() if kept else ""
+        added = "\n".join([f"## {title}", *given, *(["", text] if text else [])]) + "\n"
+        after = f"{before}\n\n{added}" if before else added
+        owners = {entry["fields"]["id"]: (entry["title"], path) for path, item in files.items() if path != name
+                  for entry in item.entries if "id" in entry["fields"]}
+        entries, _ = _entries(after, name, dict(owners))
+        # A code block or comment left open would swallow whatever lesson comes after this one.
+        following, _ = _entries(f"{after}\n## Next\n", name, owners)
+        if [len(entries), len(following)] != [count := (len(kept.entries) if kept else 0) + 1, count + 1] or entries[-1]["title"] != title:
+            raise ValueError("The lesson must read as one entry: a plain title, no heading in its text, and no comment or code block left open in it or before it.")
+        if problems := entries[-1]["problems"] + entries[-1]["warnings"]:
+            raise ValueError(" ".join(problems))
+        if len(entries) > MAX_ENTRIES or len(after.encode()) > MAX_BYTES:
+            raise ValueError(f"{name} is full. {FULL.format(folder=f'{state}/lessons')}")
+        path = target_dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # What the file holds stays as it is, down to its byte order mark and line endings.
+        held = path.read_bytes().rstrip() if before else b""
+        ending = b"\r\n" if b"\r\n" in held else b"\n"
+        _storage.write_bytes(path, held + (ending * 2 if held else b"") + added.encode().replace(b"\n", ending))
+        return _markdown.shown({"success": True, "path": name, "line": entries[-1]["line"], "text": entries[-1]["text"], "near": near})

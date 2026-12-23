@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from . import command_args as _command_args
+from . import hook_calls as _hook_calls
 from . import hooks as _hooks
 from . import output as _output
 from . import policy as _policy
@@ -401,6 +402,7 @@ def run(hook: str, *, host: str | None, target: str, session_limit: int) -> int:
             event = None
         if not isinstance(event, dict):
             raise BriefError("the hook input is not a JSON object")
+        _hook_calls.note(event, target, host, hook)
         if hook == "brief-reset":
             reset(event, host=host, target=target)
             return 0

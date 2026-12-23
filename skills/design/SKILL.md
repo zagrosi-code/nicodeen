@@ -1,6 +1,7 @@
 ---
 name: design
-description: Design and build websites, product screens and design systems at the level of the best start-up sites, with a story told by scrolling, pictures made for it, and proof from a real browser at every width and state. Use when asked to design, redesign, restyle, polish, animate or critique a page, app, dashboard, component or design system. Not for back-end work, or for a bug whose look is right.
+description: Design and build a website, landing page, dashboard or app screen at the level of the best start-up sites, with a story told by scrolling, pictures made for it and proof from a real browser. Use when asked to design, redesign, restyle, polish, animate or critique a page, app, component or design system. Not for back-end work, or for a bug whose look is right.
+license: MIT
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -13,24 +14,23 @@ allowed-tools:
   - Bash(py -3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" next-section *)
 ---
 
-# nicodeen design
+# Design and build pages worth remembering
 
 For a Git target, run nicodeen’s `team status --target-dir "{target_dir}"` before
 work or resume and, unless it reports `unconfigured`, follow [team coordination](../nicodeen/references/collaboration.md),
 reusing one task across phases and delegated agents.
 
-Resolve absolute `plugin_root`: the plugin directory two levels above this skill's
-folder, containing `scripts/zagrosi_skills.py`; never the target repo. Claude Code
-substitutes it when loading this skill: `${CLAUDE_PLUGIN_ROOT}`. Literal text there
-means the file was read directly: derive the path; no such shell variable exists.
-Without `scripts/zagrosi_skills.py` there, stop; ask the user to install nicodeen:
-https://github.com/zagrosi-code/nicodeen#install.
-Prefix helper calls and returned argv with `python3 "{plugin_root}/scripts/zagrosi_skills.py"`
-(Python 3.11+, `python` or `py -3` on Windows) for host pre-approvals.
-Under `run_workflow.py`, use its supplied Python.
+Resolve `plugin_root` to an absolute path: the plugin folder two levels above this skill's, holding
+`scripts/zagrosi_skills.py`, never the target repo. Claude Code fills it in here: `${CLAUDE_PLUGIN_ROOT}`. If that
+is still literal text, derive the path; no such shell variable exists. Without `scripts/zagrosi_skills.py` there,
+use `~/nicodeen`; without that too, stop and ask the user to install nicodeen
+(https://github.com/zagrosi-code/nicodeen#install) or to let you
+`git clone https://github.com/zagrosi-code/nicodeen ~/nicodeen`. Run the helper, returned argv included, as
+`python3 "{plugin_root}/scripts/zagrosi_skills.py"` (Python 3.11+, `python` or `py -3` on Windows), the form host
+pre-approvals match. Under `run_workflow.py`, use its supplied Python.
 
 The bar is this year's best start-up sites and the leaders they learn from: exact type, real product, unforgettable pictures, and one story
-the scroll tells. The user is the judge; never offer a model's ranking as proof.
+the scroll tells. The user judges; never offer a model's ranking as proof.
 
 The user's words on look, brand and content always win. In an existing product its system wins too: read its tokens, components and nearest
 screens, and extend them. For a small change there, start at step 4. A critique runs steps 5 and 6 without edits.
@@ -65,15 +65,15 @@ that never cuts. List them in `pictures.json` and take them:
 python3 "{plugin_root}/scripts/zagrosi_skills.py" --pretty design pictures pictures.json --out shots
 ```
 
-It uses Codex's image tool on the user's account: ask first. With an image tool of your own, follow the order `--print`
-gives. All `design` commands open a browser: in Codex, run them with escalated permissions. `design prepare` grades, cuts out and compresses them; `design type --over` sets the headline in several faces on
-the first picture.
+It uses Codex's image tool on the user's account: ask first. With your own, follow the order `--print` gives.
+`design` commands open a browser: in Codex, run them with escalated permissions. `design prepare` grades, cuts out
+and compresses pictures; `design type --over` sets the headline in several faces on the first.
 
 ## 4. Build
 
 Read [craft](references/craft.md), [motion](references/motion.md) for anything that moves, [one take](references/take.md) for that camera and
 [living drawings](references/drawing.md) for what is built or measured. Copy `{plugin_root}/skills/design/kit/` into the project: `scene.js` runs
-the scenes, `still.js` brings a photograph to life, `take.js` flies through many, `gather.js` orders a heap and `draw.js` builds up a drawing. Look at each part before the next: first screen, scene, product, rest, phone. Build every state.
+the scenes, `still.js` brings a photograph to life, `take.js` flies through many, `gather.js` orders a heap and `draw.js` builds up a drawing. Look at each part before the next: first screen, scene, product, rest, phone. Build all states.
 
 ## 5. Look
 
@@ -81,8 +81,8 @@ the scenes, `still.js` brings a photograph to life, `take.js` flies through many
 python3 "{plugin_root}/scripts/zagrosi_skills.py" --pretty design look index.html --out {scratch}
 ```
 
-It scrolls the page as a reader would and saves what it saw in `{scratch}`, a folder you never ship. `--at .35` shows a place between its stops. Read the `film` sheets
-first: your page as a story. Answer the questions it prints. Then fix the cheapest-looking thing and look again, three rounds at most.
+It scrolls the page as a reader would and saves what it saw in `{scratch}`, which you never ship. `--at .35` shows a place between its stops. Read the `film` sheets
+first and answer the questions it prints. Then fix the cheapest-looking thing and look again, three rounds at most.
 
 You no longer see your own page, so hand the sheets of every state and the Visitor line, never your reasons, to a fresh `nicodeen:design-critic`, or to a
 subagent with [its brief](../../agents/design-critic.md). Check each finding against the picture first: critics invent faults.
@@ -101,9 +101,9 @@ go under `accept`, with a reason.
 
 Show the user early: the first screen, the scene, then the whole, on film sheets or as a film from
 `design film PAGE --out scroll.mp4`. Their verdict decides; keep the reason for each correction as a
-[lesson](../../docs/lessons.md). At the end say what was checked and what was not (Safari never is: ask for a look on an iPhone), which pictures
-were generated, and what they must replace.
-Leave `design.md` and both JSON files for the next session.
+[lesson](../../docs/lessons.md). At the end say what was checked and what not (Safari never is: ask for a look on an iPhone), which pictures
+were generated, and what must replace them.
+Keep `design.md` and both JSON files for next time.
 
 Several screens go through [Plan](../plan/SKILL.md): its first section builds the shared system, and each later one proves its screens with
 `design check --plan design.json --screen NAME`.

@@ -61,6 +61,8 @@ It flags weakened or skipped tests, new suppressions, lowered coverage and raise
 rerun with `--base` and the commit the saved diff starts from; a base other than setup's adds a blocking
 `base-moved` flag, since the scan then skips part of the change.
 
+Run `leftovers --target-dir "{target_dir}" --base COMMIT` too. Clear what it finds or say why it stays.
+
 ## Brief the reviewer
 
 Give the reviewer:
@@ -190,14 +192,13 @@ plans: `forge-progress.json`). A passing final postflight also records the
 Unless a [rules check](#rulings) ran after the last edit to the target, run one first. After the rulings, on
 every path, including a skipped or finding-free review, route what the run taught to the cheapest durable form
 that would have caught it earlier: each confirmed finding, reverted fix, lesson in the debug record and
-surprise. Keep the regression test for a confirmed defect, and look for a correction that covers the class.
+surprise. Keep each confirmed defect's regression test, and look for a correction that covers the class.
 
 1. Remove the invalid state or duplicate path through design or types, when in scope.
 2. Otherwise use an existing compiler, architecture, lint or static check, with a diagnostic that names the
    supported replacement. Locally and in CI, rerun that check on a counterexample and an allowed control. If
    only behaviour distinguishes them, use the regression test. For a confirmed review finding, link the failure
-   and control with [`prevention record`](../../../docs/prevention.md); `prevention status` finds repeated
-   causes, and `prevention ratchet` holds existing debt.
+   and control with [`prevention record`](../../../docs/prevention.md).
 3. one line in a standards file the repository already keeps, such as `AGENTS.md`, never an ADR or a rule file
    in `.actual/rules/` or `.nicodeen/rules/`
 4. an entry in `{target_dir}/.nicodeen/lessons.md`, or in the Forge-era `.forge/lessons.md` when the target
@@ -230,7 +231,7 @@ Before adding, run `lessons select` once for the files the new lessons concern a
 entry whose `retire_when` holds, and merge overlapping ones: keep each file to 30 entries and 12,000 bytes. When
 one is full, move whole entries out of it: path-scoped ones to the file for their area, then unscoped ones on
 one topic to a file named for it. Keep project-wide lessons in `lessons.md`, which older releases read. The
-store has no total cap. The final postflight's `lessons` gate fails on a missing field, a malformed `id`,
+store has no total cap. `lessons add` writes an entry and refuses a malformed or repeated one. The final postflight's `lessons` gate fails on a missing field, a malformed `id`,
 `level` or `paths`, an `id` two entries share, or an exceeded cap. Report what you added, moved and retired.
 
 Once the user accepts a supersession, retire the lesson it supersedes or add `superseded_by:` directly under its
@@ -244,22 +245,20 @@ it. Build it again after a later capture or in a resumed session.
 
 ## Review packet
 
-Compact plans only. Build the [review packet](../../../docs/review-packet.md) for the change's approver each
-time you build the map:
+Compact plans only. Build the [review packet](../../../docs/review-packet.md) for the approver each time you
+build the map:
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" review-packet --planning-dir "{planning_dir}" --target-dir "{target_dir}"
 ```
 
-Build it before the commit. When you write a PR body under existing authorization, link the packet and paste in
-`review-map-pr.md`. When the commit leaves the planning folder out, build the packet again after it and give the
-user its path instead. Share user-test exhibits only through its opt-in `--bundle`.
+Build it before the commit. In an authorized [pull request](../../pull-request/SKILL.md), link the packet and
+paste in `review-map-pr.md`. If the commit leaves the planning folder out, rebuild it after and give the user its path. Share user-test exhibits only through its opt-in `--bundle`.
 
 ## Attest
 
-Compact plans below the target root only. Once the final postflight succeeds and the user has authorized
-commits, commit the change, then build and verify its [attestation](../../../docs/attestations.md) and commit
-the statement it writes:
+Compact plans below the target root only. After a successful final postflight and an authorized commit, build
+and verify the [attestation](../../../docs/attestations.md) and commit the statement it writes:
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" attest-build --planning-dir "{planning_dir}" --target-dir "{target_dir}"

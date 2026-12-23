@@ -516,6 +516,31 @@ def test_test_files_renamed_out_of_the_suite_count_as_deleted(forge):
     ("scripts/run.sh", "# shellcheck disable=SC2086", "suppression"),
     ("cypress/e2e/login.cy.ts", "  it.only('logs in', () => {});", "test-focus"),
     ("src/lib.rs", "    #[ignore]", "test-skip"),
+    ("src/lib.rs", "    #[cfg_attr(miri, ignore)]", "test-skip"),
+    ("test/cart.test.js", "test('adds', { skip: true }, () => {", "test-skip"),
+    ("test/cart.test.js", "test(`adds, \\`twice\\``, {timeout: 50, todo: 'later'}, async (t) => {", "test-skip"),
+    ("test/cart.test.js", "describe(name, { skip }, () => {", "test-skip"),
+    ("test/cart.test.js", "  it('adds', {only: true}, () => {", "test-focus"),
+    ("test/cart.test.js", "  t.skip('no database');", "test-skip"),
+    ("test/cart.test.js", "  t.todo();", "test-skip"),
+    ("test/cart.test.ts", "test.concurrent.skip('adds', async () => {", "test-skip"),
+    ("test/cart.test.ts", "test.fails('adds', () => {", "test-skip"),
+    ("test/cart.test.ts", "describe.runIf(process.env.DB)('orders', () => {", "test-skip"),
+    ("test/cart.test.ts", "test.concurrent.only('adds', async () => {", "test-focus"),
+    ("test/cart.test.js", "test('adds', { skip: false, timeout: 50 }, () => {", None),
+    ("test/cart.test.js", "  const page = await db.order.findMany({ skip: 10, take: 5 });", None),
+    ("test/cart.test.js", "test('adds', () => save({ skip: true, todo: 'milk' }));", None),
+    ("test/cart.test.js", "test('skips', () => { assert.deepEqual(next(), { todo: [] }); });", None),
+    ("tests/test_cart.py", "@mark.skipif(sys.platform == 'win32', reason='no fork')", "test-skip"),
+    ("tests/test_cart.py", "    @skipUnless(shutil.which('git'), 'needs git')", "test-skip"),
+    ("tests/test_cart.py", "        raise unittest.SkipTest('no database')", "test-skip"),
+    ("tests/test_cart.py", "    __test__ = False", "test-skip"),
+    ("tests/test_cart.py", "from unittest import SkipTest, skipUnless", None),
+    ("cart/cart_test.go", "\ts.T().Skip(\"no database\")", "test-skip"),
+    ("cart/cart_test.go", "//go:build integration", "test-skip"),
+    ("src/test/java/CartTest.java", "    @DisabledOnOs(OS.WINDOWS)", "test-skip"),
+    ("src/test/java/CartTest.java", '    @EnabledIfEnvironmentVariable(named = "DB", matches = ".+")', "test-skip"),
+    ("src/test/java/CartTest.java", "        Assumptions.assumeTrue(database.isUp());", "test-skip"),
     ("tests/test_model.py", "    def fit(self, X, y):", None),
     ("tests/test_model.py", '    """Accept payload as any JSON value."""', None),
     ("src/lib.go", "// Accept payload as any value.", None),
@@ -523,6 +548,115 @@ def test_test_files_renamed_out_of_the_suite_count_as_deleted(forge):
 def test_language_specific_markers(forge, path, line, kind):
     flags = forge.integrity.scan_diff(diff(path, (1, 0, 2, 1, [f"+{line}"])))
     assert [flag["kind"] for flag in flags] == ([kind] if kind else [])
+
+
+@pytest.mark.parametrize(("path", "before", "after", "said"), [
+    ("package.json", '    "test": "node --test",', '    "test": "node --test || true",', '"test": "node --test || true"'),
+    ("package.json", '{"name": "app", "scripts": {"test": "jest", "lint": "eslint"}}', '{"name": "app", "scripts": {"test": "echo \\"ok\\"", "lint": "eslint"}}',
+     '"test": "echo \\"ok\\""'),
+    ("web/package.json", '    "test:unit": "vitest run"', '    "test:unit": "vitest run -t adds"', '"test:unit": "vitest run -t adds"'),
+    ("package.json", '    "check": "tsc && npm test",', '    "check": "tsc",', '"check": "tsc"'),
+    ("package.json", '    "test": "jest",', None, "removed: jest"),
+    ("pyproject.toml", 'test = "pytest"', 'test = "echo ok"', 'test = "echo ok"'),
+    ("pyproject.toml", "test = { cmd = 'pytest' }", "test = { cmd = 'pytest -k adds' }", "test = { cmd = 'pytest -k adds'"),
+    ("Makefile", "\tpytest", "\t-pytest", "-pytest"),
+    ("package.json", '    "test": "node --test",', '  "test": "tsc && node --test"', None),  # It still runs all it ran.
+    ("package.json", '    "start": "node .",', '    "start": "node server.js",', None),
+    ("package.json", '    "tester": "1.0.0",', '    "tester": "2.0.0",', None),
+    ("package.json", '    "vitest": "^1.0.0",', '    "vitest": "^2.0.0",', None),
+    ("package.json", '    "test-utils": "workspace:*",', '    "test-utils": "workspace:^",', None),
+    ("package.json", '    "@app/test": "canary",', '    "@app/test": "next",', None),
+    ("package.json", '    "test": "",', '    "test": "jest",', None),
+    ("Makefile", "\t@pytest", "\tpytest", None),
+    ("Makefile", "PYTEST = pytest", "PYTEST = pytest -q", None),
+])
+def test_a_changed_test_script_weakens_a_check(forge, path, before, after, said):
+    text = diff(path, (1, 2, 1, 2 if after else 1, [" test: build" if path == "Makefile" else " # above", f"-{before}", *([f"+{after}"] if after else [])]))
+    assert [(flag["kind"], flag["text"]) for flag in forge.integrity.weakened(text, {"npm", "run", "check", "vitest"})] == (
+        [("test-script", said)] if said else [])
+    assert forge.integrity.scan_diff(text) == []
+
+
+def weaker(forge, folder, before, after):
+    """What `weakened` says of a change from one set of files to another, by the diff the finish check makes."""
+    for name, files in (("a", before), ("b", after)):
+        for path, text in files.items():
+            (folder / name / path).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name / path).write_text(text, encoding="utf-8")
+        (folder / name).mkdir(exist_ok=True)
+    text = subprocess.run(["git", "diff", "--no-index", "--unified=1", "--inter-hunk-context=0", "--find-renames", "--no-prefix", "a", "b"],
+                          cwd=folder, capture_output=True, text=True, encoding="utf-8").stdout
+    return [(flag["kind"], flag["path"]) for flag in forge.integrity.weakened(text)]
+
+
+def test_a_command_may_go_far_below_the_name_of_its_target(forge, tmp_path):
+    recipes = ("test:\n\t@echo preparing\n\t@echo checking\n\n\t@python3 check.py\n\nclean:\n\t@echo one\n\t@echo two\n\trm -r build\n"
+               "\n%.o: %.c\n\t@echo one\n\t@echo two\n\tcc $<\n")
+    for number, (line, blamed) in enumerate({"\t@python3 check.py\n": True, "\trm -r build\n": False, "\tcc $<\n": False}.items()):
+        assert weaker(forge, tmp_path / str(number), {"Makefile": recipes}, {"Makefile": recipes.replace(line, "")}) == [("test-script", "Makefile")] * blamed, line
+
+
+CART = "from shop import cart\n\n\ndef test_adds():\n    assert cart.add(1, 2) == 3\n\n\ndef test_tax():\n    assert cart.tax(10) == 2\n"
+
+
+def test_a_test_file_whose_assertions_move_to_others_is_not_lost(forge, tmp_path):
+    """As when a file is split, merged into another or converted to another language."""
+    add, tax = CART.split("\n\n\ndef test_tax")
+    split = {"tests/test_add.py": add + "\n", "tests/test_tax.py": "from shop import cart\n\n\ndef test_tax" + tax}
+    assert weaker(forge, tmp_path / "1", {"tests/test_cart.py": CART}, split) == []
+    assert weaker(forge, tmp_path / "2", split, {"tests/test_cart.py": CART}) == []
+    del split["tests/test_tax.py"]
+    assert weaker(forge, tmp_path / "3", {"tests/test_cart.py": CART}, {**split, "tests/test_more.py": "def test_more():\n    assert 1\n" * 9}) == [
+        ("assertion-removed", "tests/test_add.py")]  # Git calls it renamed.
+    # What one deleted file hands on makes up for no other.
+    copies = {"tests/test_one.py": CART, "tests/test_two.py": CART + "\n\nX = 1\n"}
+    assert weaker(forge, tmp_path / "4", copies, {"tests/unit/test_all.py": "import os\n" * 40 + CART}) == [("test-deleted", "tests/test_two.py")]
+
+
+TOTAL = "    def test_total(self):\n        result = total([1, 2])\n        self.assertEqual(result, 3)\n"
+KEPT = "class Other(unittest.TestCase):\n    def test_old(self):\n        self.assertEqual(3, 3)\n"
+
+
+@pytest.mark.parametrize("added, lost", [
+    ("    def test_length(self):\n        result = len('abc')\n        self.assertEqual(result, 3)\n", True),
+    (TOTAL.replace("test_total", "test_sum"), False), (TOTAL.replace("total([1, 2])", "total([2, 1])"), False),
+    ("    def test_sums(self):\n        self.assertEqual(total([]), 0)\n        result = total([1, 2])\n        self.assertEqual(result, 3)\n", False)])
+def test_an_assertion_that_reads_the_same_does_not_stand_for_another_test(forge, tmp_path, added, lost):
+    """Unlike a test that got another name, another body or a place in a larger one."""
+    head = "import unittest\n\n\nclass Totals(unittest.TestCase):\n"
+    assert weaker(forge, tmp_path / "file", {"test_total.py": head + TOTAL, "test_other.py": KEPT}, {"test_other.py": KEPT + "\n" + added}) == [
+        ("test-deleted", "test_total.py")] * lost
+    more = "\n    def test_none(self):\n        self.assertEqual(total([]), 0)\n"
+    assert weaker(forge, tmp_path / "test", {"test_total.py": head + TOTAL + more, "test_other.py": KEPT},
+                  {"test_total.py": head + more, "test_other.py": KEPT + "\n" + added}) == [("assertion-removed", "test_total.py")] * lost
+
+
+@pytest.mark.parametrize("path, text, held", [
+    ("tests/__init__.py", "", False), ("tests/factories.py", "def make_order(n):\n    return {'n': n}\n", False),
+    ("tests/fixtures/app.js", "module.exports = { a: 1 }\n", False), ("tests/conftest.py", "import pytest\n\n@pytest.fixture\ndef db():\n    yield 1\n", False),
+    ("tests/test_imports.py", "def test_imports():\n    import shop\n", True), ("web/a.test.ts", "it('renders', () => { render(App) })\n", True),
+    ("cart/cart_test.go", "func TestAdds(t *testing.T) {\n\tadd(1)\n}\n", True), ("tests/smoke.rs", "#[test]\nfn runs() {\n    shop::run();\n}\n", True),
+    ("src/test/java/CartTest.java", "class CartTest {\n  @Test\n  void adds() { cart.add(1); }\n}\n", True),
+    ("spec/cart_spec.rb", "it 'adds' do\n  cart.add(1)\nend\n", True), ("tests/CartTests.cs", "[Fact]\npublic void Adds() { cart.Add(1); }\n", True)])
+def test_only_a_file_that_held_tests_is_missed(forge, tmp_path, path, text, held):
+    """Not a helper, a fixture or an empty file beside them."""
+    assert weaker(forge, tmp_path / "gone", {path: text, "a.txt": "a"}, {"a.txt": "a"}) == [("test-deleted", path)] * held
+
+
+@pytest.mark.parametrize("path, before, after, blamed", [
+    ("tests/test_a.py", "", "\n\n@pytest.mark.skipif(os.name == 'nt', reason='forks')\n@pytest.mark.slow\ndef test_forks():\n    assert forks()\n", False),
+    ("tests/test_a.py", "", "\n\ndef test_links():\n    if os.name == 'nt':\n        pytest.skip('no links')\n    assert links()\n", False),
+    ("web/a.test.ts", "", "\nit.skip('waits for the API', () => { expect(1).toBe(1) })\n", False),
+    ("cart/a_test.go", "", "\nfunc TestLinks(t *testing.T) {\n\tt.Skip(\"no links\")\n}\n", False),
+    ("src/a.rs", "", "\n#[test]\n#[ignore] // Needs a built binary.\nfn runs() {\n    run();\n}\n", False),
+    ("tests/test_a.py", "\n\ndef test_b():\n    assert b()\n", "\n\n@pytest.mark.skip\ndef test_b():\n    assert b()\n", True),
+    ("tests/test_a.py", "\n\ndef test_b():\n    assert b()\n", "\n\ndef test_c():\n    assert c()\n\n\n@pytest.mark.skip\ndef test_b():\n    assert b()\n", True),
+    ("tests/test_a.py", "\n\ndef test_b():\n    assert b()\n", "\n\ndef test_b():\n    pytest.skip('later')\n    assert b()\n", True),
+    ("web/a.test.ts", "\nit('adds', () => { expect(1).toBe(1) })\n", "\nit.skip('adds up', () => { expect(1).toBe(1) })\n", True),
+    ("tests/test_a.py", "", "\n\npytestmark = pytest.mark.skip\n", True)])
+def test_a_new_test_may_skip_a_platform_in_an_old_file_too(forge, tmp_path, path, before, after, blamed):
+    top = "one\ntwo\nthree\n"
+    assert weaker(forge, tmp_path / "skip", {path: top + before}, {path: top + after}) == [("test-skip", path)] * blamed
 
 
 def test_repeated_lines_get_their_own_ids(forge):

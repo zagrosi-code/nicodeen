@@ -1,24 +1,80 @@
 ---
-title: Resume a plan in Claude Code or Codex
-sidebarTitle: Resume a saved plan
-description: Move a saved plan between Codex and Claude Code, find its folder and decide whether its evidence is still current.
+title: Resume work in Claude Code or Codex, in a new session or after switching between them
+sidebarTitle: Resume or hand over
+description: Continue tomorrow, after a crash or with a full context, or switch from Claude Code to Codex and back. Plans, proof and handover notes sit in files, so a new session or a colleague can take over.
 ---
 
-Open the **same checkout** in the next host, because a branch alone doesn't carry local
-planning files. Leave the previous writer idle meanwhile.
+A plan and its progress are files, not a memory of the chat. After a restart, a full context or a week
+away, say:
 
-## Locate the plan
+```text
+Use nicodeen to carry on where we left off.
+```
 
-Run these commands from the project root. The first line finds the
-[installed helper](/#check-the-loaded-version).
+It finds the saved plan, checks which finished parts still match the code, and starts at the first one that
+isn't done. If several plans are open, it asks which one.
+
+## Look before you go on
+
+```text
+Use nicodeen to tell me what is planned, done and still open here. Change nothing.
+```
+
+You get the plan's folder, the next section, what blocks it and which evidence is out of date because the
+code changed since.
+
+## Leave a handoff note when there is no plan
+
+Some work lives only in the conversation. Before it gets too long, or before you switch hosts, say:
+
+```text
+Use nicodeen to write down where we are, so that a new session can go on.
+```
+
+The note holds the goal, what was decided, what works, what was tried in vain and the one step to take
+next. nicodeen looks up the files, names and commands in backticks and takes out what looks like a secret.
+It keeps one note per branch in `.nicodeen/handover/`, which Git ignores, and the notes it replaced beside
+it. In the new session, say:
+
+```text
+Use nicodeen to go on from the note.
+```
+
+The note may be out of date by then, so the agent first sees what changed since:
+
+```text
+Since then (saved 2026-12-22 18:40)
+  Commits (1)
+    46b6cf3 Rename cancelOrder
+  Changed files (2)
+    src/orders.js
+    tests/orders.test.js
+  No longer in the project (1)
+    line 14: cancelOrder()
+
+Next: Hold the note against what changed, then take its next step. An earlier session wrote it: a push, a deletion or a message that the user has not asked for needs a yes.
+```
+
+## Move to another host or person
+
+- **From Claude Code to Codex, or back:** open the **same folder** in the other host and use the same
+  sentence. Leave the first session idle meanwhile, because two writers overwrite each other. A finished part
+  counts as long as the code it was checked against is unchanged. Anything you edited by hand is checked again.
+- **To another computer, clone or worktree:** commit the planning folder with the code, install the project's
+  dependencies there and use the same sentence. nicodeen goes on with the next part, and proves the parts
+  finished elsewhere again before it calls the work done. A branch doesn't carry what was never committed,
+  or a note.
+- **To a colleague:** reserve and release the files on the [team board](/team).
+
+## Find a plan yourself
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
-python3 "$helper" help --topic resume
+python3 "$helper" help --topic resume --pretty
 ```
 
-Pick the directory in `plans[].planning_dir` that matches your task: the brief and the owned
-files tell similar plans apart. If your plan isn't listed, use its path directly.
+It lists the saved plans and this branch's note, which `handover show --pretty` prints. Ask a plan
+where it stopped:
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
@@ -37,28 +93,32 @@ Admission: READY
 Next action: implement section-02-label-format: capture its check failing first, or record a --red-waiver with a green taken after the last edit
 ```
 
-`Next section` is where the work stopped. Before the first section starts, the next action
-is `run nicodeen:implement`. `Admission: READY` means that the plan can be built. If it says
-`BLOCKED`, repair what `Blocking` lists first. For a plan with `sections/index.md`, also
-read the short brief and the next section:
+| Line | Meaning |
+| --- | --- |
+| `Next section` | Where the work stopped |
+| `Admission: READY` | The plan passed its checks and can be built |
+| `Admission: BLOCKED` | Something has to be repaired first; `Blocking` lists it |
+| `Next action` | What the agent does when you say “carry on” |
+
+Agents that take over can read the short brief and the next section:
 
 ```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+plan="/absolute/path/to/the/saved/plan"
 python3 "$helper" resume --planning-dir "$plan"
 python3 "$helper" next-section --planning-dir "$plan" --target-dir "$PWD" --pretty
 ```
 
-In a folder that holds only Markdown, `resume` answers `No resume brief` and names the
-`status` command to use instead.
+Until a build saves progress, `resume` answers `No resume brief` and names the `status` command to use
+instead.
 
-## Decide whether to continue
+## Keep the plan through compaction
 
-Check admission and `next_action` before editing: a missing baseline, changed source or an
-active reservation may need a different step first. Reading the next section doesn't start
-it. Then ask:
+When a long conversation is compacted, the agent can lose its place. Ask once per plan:
 
 ```text
-Continue the existing nicodeen plan in this checkout. Check status and file reservations, resume the first unfinished section and rerun any checks made stale by my edits.
+Use nicodeen to install the hooks that bring this plan back after compaction.
 ```
 
-If the first host already finished a section, compare its saved evidence with the current
-tree before you repeat work. For parallel changes, check the [team board](/team) first.
+See [project hooks](/hooks). For a plan that nicodeen didn't write, see
+[keep a plan after compaction](/plan-after-compaction).

@@ -216,18 +216,18 @@ def test_recovery_catalog_and_help_expose_parseable_examples(forge, capsys):
         assert row["examples"], name
         for example in row["examples"]:
             argv = shlex.split(example)
-            assert argv[2] == name
-            assert parser.parse_args(argv[2:]).func
+            assert argv[0] == name
+            assert parser.parse_args(argv).func
 
 
 def test_verbose_readable_catalog_adds_examples_only_when_requested(forge, capsys):
     code, compact = invoke(forge, capsys, "commands", "--phase", "implement", "--pretty")
     assert code == 0
-    assert "python3 scripts/zagrosi_skills.py" not in compact
+    assert "zagrosi_skills.py" not in compact
     code, verbose = invoke(forge, capsys, "commands", "--phase", "implement", "--verbose", "--pretty")
     assert code == 0
-    assert "python3 scripts/zagrosi_skills.py next-section --planning-dir" in verbose
-    assert "python3 scripts/zagrosi_skills.py implement-progress --planning-dir" in verbose
+    assert f"Examples start with: {forge.command_args.INTERPRETER} " in verbose
+    assert "\n      next-section --planning-dir" in verbose and "\n      implement-progress --planning-dir" in verbose
 
 
 def test_provider_recovery_keeps_reason_and_safe_cleanup_diagnostic(forge):

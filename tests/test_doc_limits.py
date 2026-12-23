@@ -12,18 +12,18 @@ LIMIT = 1_000
 # Pages over the limit, at their current size. A cut lowers a page's ceiling, and nothing raises one: new text replaces
 # old text, or moves to the topic's own page.
 CEILINGS = {
-    "AGENTS.md": 1_131,
+    "AGENTS.md": 1_129,
     "docs/attestations.md": 1_547,
     "docs/collaboration.md": 1_580,
     "docs/project-ledger.md": 1_395,
     "docs/review-packet.md": 1_400,
     "docs/rules.md": 1_410,
-    "docs7/guardrails.mdx": 1_129,
-    "docs7/update.mdx": 1_283,
+    "docs7/guardrails.mdx": 1_041,
+    "docs7/update.mdx": 1_085,
     "skills/implement/references/compatibility.md": 1_805,
     "skills/implement/references/detached-protocol.md": 3_177,
     "skills/implement/references/finish-review.md": 2_583,
-    "skills/nicodeen/references/hooks.md": 3_044,
+    "skills/nicodeen/references/hooks.md": 1_530,
     "skills/nicodeen/references/providers.md": 1_681,
 }
 # The changelog grows with every release, and Git ignores docs/development.

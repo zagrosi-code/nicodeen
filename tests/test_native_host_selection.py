@@ -10,7 +10,8 @@ from forge_test_helpers import ROOT
 from test_native_workflow_trials import native, trials
 
 MANIFEST = ".codex-plugin/package-files.json"
-SKILLS = ("cleanup", "debug", "design", "help", "implement", "nicodeen", "plan", "project", "review", "usertest")
+SKILLS = ("agents-md", "cleanup", "debug", "design", "explain-code", "guardrails", "help", "implement", "nicodeen", "plan", "project",
+          "pull-request", "review", "security-check", "undo", "user-testing", "write-tests")
 FAKE_CLAUDE = r'''
 import json, os, shutil, sys
 from pathlib import Path
@@ -80,7 +81,7 @@ def package(root):
     content = {MANIFEST: "", "README.md": "package bytes\n", ".codex-plugin/plugin.json": "{}\n",
                ".claude-plugin/plugin.json": json.dumps({"name": "nicodeen", "version": "9.9.9"}),
                "scripts/zagrosi_skills.py": "# launcher\n",
-               "scripts/forge/policy.py": (ROOT / "scripts/forge/policy.py").read_text(), **{f"skills/{name}/SKILL.md": f"# {name}\n" for name in SKILLS}}
+               "scripts/forge/policy.py": (ROOT / "scripts/forge/policy.py").read_text(encoding="utf-8"), **{f"skills/{name}/SKILL.md": f"# {name}\n" for name in SKILLS}}
     for name, text in content.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -128,7 +129,7 @@ def test_claude_only_staging_installs_natively_without_codex(tmp_path, fake_cli)
 
 def test_staging_and_session_flags_name_the_package_under_test(tmp_path, fake_cli):
     source = package(tmp_path / "source")
-    policy = (ROOT / "scripts/forge/policy.py").read_text()
+    policy = (ROOT / "scripts/forge/policy.py").read_text(encoding="utf-8")
     assert policy.count('PLUGIN = "nicodeen"') == 1
     (source / "scripts/forge/policy.py").write_text(policy.replace('PLUGIN = "nicodeen"', 'PLUGIN = "renamed"'))
     result = native.prepare_live(source, tmp_path / "staging", hosts=("claude",))
@@ -230,7 +231,7 @@ def test_failed_discovery_removes_the_codex_namespace(tmp_path, fake_cli, monkey
     monkeypatch.setattr(trials, "codex_skills", lambda *args, **kwargs: [
         {"name": "nicodeen:" + name, "path": str(Path(staged["codex_plugin"], "skills", name, "SKILL.md")), "enabled": True}
         for name in SKILLS])
-    with pytest.raises(ValueError, match=r"Native Claude discovery .* missing \['nicodeen:cleanup'\], unexpected \[\]"):
+    with pytest.raises(ValueError, match=rf"Native Claude discovery .* missing \['nicodeen:{SKILLS[0]}'\], unexpected \[\]"):
         trials.prepare(tmp_path / "matrix", package(tmp_path / "plugin"), {"codex": "pinned", "claude": "pinned"},
                        {"codex": "medium", "claude": "medium"})
     cache = Path(staged["temporary_cache"])

@@ -130,13 +130,13 @@ def test_the_kit_flies_a_camera_through_pictures_inside_each_other(browser, tmp_
       <div id=box><img src=red.png alt="" width=600 height=400></div><b id=tag>x</b><div id=gone style="width:90px;height:60px"></div><div id=aside style="position:absolute;left:0;top:420px;width:150px;height:100px"></div><script type=module>import { take, flight } from './take.js';
       if (location.hash === '#flat') { const real = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...more) { return kind === 'webgl2' ? null : real.call(this, kind, ...more); }; }
       const pictures = { red: { src: 'red.png', in: 'blue', spot: [.4, .4, .2], metres: 2, cut: [0, 0, 1, .75] }, blue: { src: 'blue.png', in: 'far', spot: [.4, .4, .2] }, far: { src: 'far.png' }, green: { src: 'green.png', over: 'red', grows: [0, .5] } }, path = () => [[0, { in: 'red' }], [1, { in: 'blue' }]];
-      window.way = [0, .5, 1].map(flight([.2, .5, .01], [.8, .5, .02])); window.live = await take(box, { pictures, path, grain: 0, sway: 0, each: now => { now.show.red = window.first ? now.show.red : 0; now.pin(tag, 'red', [0, 0], [.5, 0]); } });
+      window.turns = 0; window.way = [0, .5, 1].map(flight([.2, .5, .01], [.8, .5, .02])); window.live = await take(box, { pictures, path, grain: 0, sway: 0, each: now => { turns++; now.show.red = window.first ? now.show.red : 0; now.pin(tag, 'red', [0, 0], [.5, 0]); } });
       const shot = box.querySelector('canvas'), pen = document.createElement('canvas').getContext('2d'); if (shot) pen.drawImage(shot, 300, 200, 1, 1, 0, 0, 1, 1); window.first = [...pen.getImageData(0, 0, 1, 1).data]; live.show.red = 1;
       window.row = await take(aside, { pictures: { a: { src: 'red.png' }, b: { src: 'blue.png', beside: 'a' }, c: { src: 'green.png', beside: 'b' } }, path: () => [[0, { in: 'a', at: [0, .5], width: 1 }], [1, { in: 'c', at: [1, .5], width: 1 }]], grain: 0, sway: 0 });
       window.none = await take(gone, { pictures: { a: { src: 'missing.png' } }, path: () => [[0, { in: 'a' }], [1, { in: 'a' }]] }); window.ready = 1;</script>""", encoding="utf-8")
 
     def at(page, place, show=0):
-        page.evaluate("(at, show) => { live.at = at; live.show.green = show; }", place, show)
+        page.evaluate("async (at, show) => { live.at = at; live.show.green = show; for (const from = turns; turns < from + 3; ) await new Promise(requestAnimationFrame); }", place, show)
         browser.listen(0.7)
         return page.evaluate("""() => { const spot = tag.getBoundingClientRect(); return [live.metres(), live.width('red'), spot.left, spot.width].map(v => Math.round(v * 10) / 10); }"""), dots(browser, page.capture(), [40, 200], [300, 200], [560, 200])
 
@@ -157,7 +157,7 @@ def test_the_kit_flies_a_camera_through_pictures_inside_each_other(browser, tmp_
                 assert not page.evaluate(asked)  # What lies further along the way waits for the first step.
                 if drawn:
                     page.evaluate("() => { live.at = 1; }")
-                    assert until(browser, lambda: page.evaluate(asked), seconds=45)
+                    assert until(browser, lambda: page.evaluate(asked))
                 far = at(page, 1)
                 assert page.evaluate(asked) is drawn
                 assert close[0] == [2, 600, 0, 300] and all(red(dot) for dot in close[1]), close
@@ -283,7 +283,7 @@ def test_a_camera_waits_for_a_late_picture_and_never_shows_an_empty_place(browse
             page.open(f"{root}/index.html")
 
             def shows(colour):
-                return until(browser, lambda: page.evaluate("() => !!window.look") and all(colour(dot) for dot in page.evaluate("() => look()")), seconds=45)
+                return until(browser, lambda: page.evaluate("() => !!window.look") and all(colour(dot) for dot in page.evaluate("() => look()")))
 
             assert shows(red)
             page.evaluate("() => { began = 1; row.at = .5; }")
@@ -314,33 +314,121 @@ def test_a_camera_waits_for_a_late_picture_and_never_shows_an_empty_place(browse
         page.close()
 
 
+def test_a_camera_shows_whole_views_only(browser, tmp_path):
+    """A picture that has just come, a phone that is turned, an hour that changes, a first view without all of its pictures, a long street, a picture that comes back: no empty place, no wrong one, no cut."""
+    (tmp_path / "take.js").write_bytes((ROOT / "skills/design/kit/take.js").read_bytes())
+    for name, colour, size in (("red", "#c02010", (300, 200)), ("blue", "#1020c0", (300, 200)), ("green", "#10a030", (300, 200)), ("gold", "#d0a010", (300, 200)), ("wide", "#1020c0", (5400, 4))):
+        (tmp_path / f"{name}.png").write_bytes(painted(browser, f'<div style="height:200px;background:{colour}"></div>', size))
+    (tmp_path / "index.html").write_text("""<!doctype html><html lang=en><title>t</title><style>body{margin:0}#box{position:relative}</style><div id=box></div><script type=module>import { take } from './take.js';
+      const context = HTMLCanvasElement.prototype.getContext, get = fetch, later = setTimeout, gates = {}, asked = {}, made = WebGL2RenderingContext.prototype.generateMipmap, pen = new OffscreenCanvas(8, 3).getContext('2d', { willReadFrequently: true });
+      HTMLCanvasElement.prototype.getContext = function (kind, how) { return context.call(this, kind, { ...how, preserveDrawingBuffer: true }); }; // Every frame can be read back.
+      WebGL2RenderingContext.prototype.generateMipmap = function (target) { came++; made.call(this, target); };
+      window.setTimeout = (run, wait) => later(run, wait / 50); const tick = performance.now.bind(performance); let came, turns, live, canvas, skipped = 0, stopped = 0; performance.now = () => (stopped || tick()) + skipped;
+      const hold = src => { gates[src] = {}; gates[src].open = new Promise(done => { gates[src].come = done; }); }, come = src => gates[src].come();
+      window.fetch = async src => { asked[src] = (asked[src] ?? 0) + 1; if (gates[src]?.drops) { gates[src].drops = false; throw new TypeError('Dropped'); } await gates[src]?.open; return get(src); };
+      const until = async holds => { for (const end = Date.now() + 60000; !holds() && Date.now() < end; ) await new Promise(requestAnimationFrame); }, drawn = () => { const from = turns; return until(() => turns > from + 6); }, settled = async () => { await drawn(); skipped += 1000; await drawn(); }; // Every fade is over by then.
+      const shades = { red: [192, 32, 16], blue: [16, 32, 192], green: [16, 160, 48], gold: [208, 160, 16], black: [0, 0, 0] }, far = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
+      // The colours on the screen, from its upper left corner on, or nothing as long as the camera hides.
+      const look = () => { if (canvas.style.visibility) return 'nothing'; for (let i = 0; i < 24; i++) pen.drawImage(canvas, (.02 + .96 * (i % 8) / 7) * canvas.width, [.02, .5, .98][i >> 3] * canvas.height, 1, 1, i % 8, i >> 3, 1, 1);
+        const d = pen.getImageData(0, 0, 8, 3).data; return [...new Set(Array.from({ length: 24 }, (_, i) => Object.keys(shades).sort((a, b) => far(shades[a], d.slice(i * 4, i * 4 + 3)) - far(shades[b], d.slice(i * 4, i * 4 + 3)))[0]))].join(' '); };
+      const start = async (size, pictures, path, each = () => {}) => { live?.stop(); box.style.cssText = size; came = turns = 0; live = await take(box, { pictures, path: () => path, each: now => { turns++; each(now); }, grain: 0, sway: 0 }); canvas = box.querySelector('canvas'); };
+      const red = { src: 'red.png' }, cup = { src: 'red.png', in: 'table', spot: [.3, .3, .4] };
+      window.scenes = {
+        async landed() { // Its clock stands still, so nothing has had the time to fade in.
+          hold('green.png'); await start('width:300px;height:200px', { a: red, b: { src: 'green.png', beside: 'a' } }, [[0, { in: 'a', width: .5 }], [1, { in: 'b', width: .5 }]]);
+          await until(() => asked['green.png'] || (live.at += .01) > .5); stopped = tick(); come('green.png'); await until(() => came === 2); live.at = 1; await drawn(); const seen = look(); stopped = 0; return [seen]; },
+        async turned() {
+          hold('blue.png'); await start('width:300px;height:150px', { table: { src: 'blue.png' }, cup }, [[0, { in: 'cup', width: .45 }], [1, { in: 'table', width: .4 }]]);
+          await drawn(); box.style.cssText = 'width:150px;height:300px'; await settled(); const seen = look(); come('blue.png'); await until(() => look() === 'blue red'); return [seen, look()]; },
+        async hour() {
+          hold('green.png?night'); await start('width:300px;height:200px', { table: { src: 'gold.png' }, cup, night: { src: 'green.png?night', over: 'cup' } }, [[0, { in: 'cup', width: .45 }], [1, { in: 'cup', width: .4 }]], now => { now.show.night = +(now.at > .5); now.show.cup = +(now.at <= .5); });
+          live.at = .1; await until(() => came === 2); live.at = 1; await settled(); const seen = [look()]; box.style.width = '260px'; await settled(); seen.push(look()); come('green.png?night'); await until(() => look() === 'green'); return [...seen, look()]; },
+        async first() {
+          hold('green.png?seam'); gates['green.png?seam'].drops = true; await start('width:300px;height:200px', { a: red, b: { src: 'green.png?seam', beside: 'a' } }, [[0, { in: 'b', at: [0, .5], width: .8 }]]);
+          await settled(); const seen = look(); come('green.png?seam'); await until(() => look() === 'red green'); return [seen, look()]; },
+        async street() {
+          const row = ['red', 'blue', 'green', 'gold', 'red', 'blue', 'green', 'gold'].map((name, i) => [`house${i}`, { src: `${name}.png?${i}`, ...(i && { beside: `house${i - 1}` }) }]); hold('green.png?6');
+          await start('width:480px;height:40px', Object.fromEntries(row), [[0, { in: 'house0', width: .9 }], [1, { in: 'house4', at: [0, .5], width: 8 }]]);
+          await drawn(); live.at = 1; await until(() => came === 7); await settled(); const seen = look(); come('green.png?6'); await until(() => look() === 'red blue green gold'); return [seen, look()]; },
+        async back() { // The wide one fills the memory, so the cup is dropped as soon as nobody sees it, and fetched again. While the clock stands still it has not begun to fade in.
+          // Nor would a camera that has rested for as long as a slow computer takes to get here draw again without that nudge.
+          await start('width:300px;height:200px', { table: { src: 'gold.png' }, cup: { ...cup, src: 'red.png?cup' }, far: { src: 'wide.png', in: 'table', spot: [.8, .8, .1] } }, [[0, { in: 'cup', width: .45 }], [1, { in: 'far', width: .45 }]]);
+          await until(() => came === 2); live.at = 1; await until(() => look() === 'blue'); hold('red.png?cup'); live.at = 0; await until(() => asked['red.png?cup'] === 2 && look() === 'gold'); const before = came; stopped = tick(); live.at = .001; come('red.png?cup'); await until(() => came > before); await drawn(); const seen = look(); stopped = 0; await until(() => look() === 'red'); return [seen, look()]; } };</script>""", encoding="utf-8")
+    page = browser.page()
+    try:
+        page.viewport(800, 600)
+        with FORGE.design._site(tmp_path) as root:
+            page.open(f"{root}/index.html")
+            for scene, seen in {"landed": ["green"], "turned": ["red", "blue red"], "hour": ["red", "red", "green"], "first": ["nothing", "red green"], "street": ["red", "red blue green gold"], "back": ["gold", "red"]}.items():
+                assert page.evaluate("scene => scenes[scene]()", scene) == seen, scene
+    finally:
+        page.close()
+
+
 @pytest.mark.parametrize("early", [False, True], ids=["after-first-paint", "before-first-paint"])
 def test_without_webgl_a_late_picture_fades_in_over_the_last_one(browser, tmp_path, early):
     (tmp_path / "take.js").write_bytes((ROOT / "skills/design/kit/take.js").read_bytes())
     pictures = {name: painted(browser, f'<div style="height:200px;background:{colour}"></div>') for name, colour in (("red", "#c02010"), ("green", "#10a030"))}
     (tmp_path / "red.png").write_bytes(pictures["red"])
-    (tmp_path / "index.html").write_text("""<!doctype html><html lang=en><title>t</title><style>body{margin:0}#box{width:600px;height:400px}</style><div id=box></div><script type=module>import { take } from './take.js';
+    (tmp_path / "index.html").write_text("""<!doctype html><html lang=en><title>t</title><style>body{margin:0}#box{width:600px;height:400px}#phone{position:relative;width:200px;height:100px}</style><div id=box></div><div id=phone></div><script type=module>import { take } from './take.js';
       const real = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...more) { return kind === 'webgl2' ? null : real.call(this, kind, ...more); };
-      window.row = await take(box, { pictures: { a: { src: 'red.png' }, b: { src: 'green.png', beside: 'a' } }, path: () => [[0, { in: 'a', width: .8 }], [1, { in: 'b', width: .8 }]] });
-      if (location.hash === '#early') row.at = 1;</script>""", encoding="utf-8")
+      window.dim = 0; (function each() { requestAnimationFrame(each); if (box.lastChild?.style.background && +getComputedStyle(box.querySelector('div img')).opacity < 1) dim++; })();
+      window.row = await take(box, { pictures: { a: { src: 'red.png' }, b: { src: 'green.png', beside: 'a' } }, path: () => [[0, { in: 'a', width: .8 }], [.5, { in: 'b', at: [0, .5], width: .8 }], [1, { in: 'b', width: .8 }]] }); if (location.hash === '#early') row.at = 1;
+      window.cup = await take(phone, { pictures: { table: { src: 'green.png' }, cup: { src: 'red.png', in: 'table', spot: [.3, .3, .4] } }, path: () => [[0, { in: 'cup', width: .45 }]] });</script>""", encoding="utf-8")
     red, green = (lambda dot: dot[0] > 120 > 60 > dot[2]), (lambda dot: dot[1] > 120 > 60 > dot[0])
     page = browser.page()
     try:
-        page.viewport(800, 600)
+        page.viewport(800, 700)
         with FORGE.design._site(tmp_path) as root:
             page.open(f"{root}/index.html" + ("#early" if early else ""))
             shows = lambda width: dots(browser, page.capture(), *([x, y] for x in (4, width - 4) for y in (4, 394)))
-            assert until(browser, lambda: all(red(dot) for dot in shows(600)))
-            page.evaluate("() => { row.at = 1; }")  # Its picture is not there yet, and is asked for again.
+            upright = lambda: dots(browser, page.capture(), [50, 404], [50, 500], [50, 596])
+            assert until(browser, lambda: page.evaluate("() => !!window.cup") and all(red(dot) for dot in [*shows(600), *dots(browser, page.capture(), [100, 404], [100, 496])]))
+            assert page.evaluate("() => dim") == 0  # The first one is there at once, or it would come up from black.
+            page.evaluate("() => { row.at = .5; phone.style.cssText = 'width:100px;height:200px'; }")  # Its picture is not there yet, and is asked for again.
             browser.listen(0.8)
-            assert all(red(dot) for dot in shows(600))
+            assert all(red(dot) for dot in [*shows(600), *upright()])
             page.evaluate("() => { box.style.width = '500px'; }")
             browser.listen(0.3)
             assert all(red(dot) for dot in shows(500))
             (tmp_path / "green.png").write_bytes(pictures["green"])
             seen = []
+            assert until(browser, lambda: seen.append(shows(500)) or [green(dot) for dot in seen[-1]] == [False, False, True, True])  # Both sides of a seam, and no line between them.
+            assert page.evaluate("() => { const [a, b] = [...box.querySelectorAll('img')].map(image => image.getBoundingClientRect()); return a.right - b.left; }") > 0.5
+            assert until(browser, lambda: all(green(dot) for dot in upright()))
+            page.evaluate("() => { row.at = 1; }")
             assert until(browser, lambda: seen.append(shows(500)) or all(green(dot) for dot in seen[-1]))
             assert min(max(dot) for shot in seen for dot in shot) > 60, seen
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("address", ["index.html", "index.html#flat"])
+def test_a_reader_without_a_network_gets_the_pictures_once_it_is_back(browser, tmp_path, address):
+    (tmp_path / "take.js").write_bytes((ROOT / "skills/design/kit/take.js").read_bytes())
+    for name, colour in (("red", "#c02010"), ("green", "#10a030")):
+        (tmp_path / f"{name}.png").write_bytes(painted(browser, f'<div style="height:200px;background:{colour}"></div>'))
+    (tmp_path / "index.html").write_text("""<!doctype html><html lang=en><title>t</title><style>body{margin:0}div{width:300px;height:200px}</style><div id=one></div><div id=two></div><script type=module>import { take } from './take.js';
+      if (location.hash === '#flat') { const real = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...more) { return kind === 'webgl2' ? null : real.call(this, kind, ...more); }; }
+      const later = setTimeout; window.setTimeout = (run, wait) => later(run, wait / 50); // It is patient, the test is not.
+      window.refused = 0; addEventListener('error', () => refused++, true); const get = fetch; window.fetch = async (...asked) => { const got = await get(...asked); refused += !got.ok; return got; };
+      window.takes = []; for (const [box, src] of [[one, 'missing.png'], [two, 'green.png']]) takes.push(await take(box, { pictures: { a: { src: 'red.png' }, b: { src, beside: 'a' } }, path: () => [[0, { in: 'a', width: .5 }], [1, { in: 'b', width: .5 }]], grain: 0, sway: 0 }));</script>""", encoding="utf-8")
+    page = browser.page()
+    try:
+        page.viewport(400, 500)
+        with FORGE.design._site(tmp_path) as root:
+            page.open(f"{root}/{address}")
+            asked = lambda name: sum(event["request"]["url"].endswith(name) for event in page.events("Network.requestWillBeSent"))
+            network = lambda there: page.call("Network.emulateNetworkConditions", {"offline": not there, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
+            corners = lambda: dots(browser, page.capture(), [3, 203], [296, 396])
+            assert until(browser, lambda: page.evaluate("() => window.takes?.length === 2"))
+            page.evaluate("() => { takes[0].at = 1; }")
+            assert until(browser, lambda: page.evaluate("() => refused") == 5)  # The server says that it is not there.
+            network(False)
+            page.evaluate("() => { takes[1].at = 1; }")
+            assert until(browser, lambda: asked("green.png") > 7) and all(dot[0] > 120 > 60 > dot[2] for dot in corners())
+            network(True)
+            assert until(browser, lambda: all(dot[1] > 120 > 60 > dot[0] for dot in corners())) and asked("missing.png") == 5
     finally:
         page.close()
 
@@ -352,7 +440,8 @@ def test_a_camera_survives_lost_pictures_and_never_shows_its_edge(browser, tmp_p
     (tmp_path / "index.html").write_text("""<!doctype html><html lang=en><title>t</title><style>body{margin:0;background:#fff}.box{position:relative;width:300px;height:200px}#tag{position:absolute;left:3px}</style>
       <div class=box id=a></div><div class=box id=b></div><div class=box id=c style="display:none"></div><div class=box id=d><b id=tag>x</b></div><div class=box id=e></div><script type=module>import { take } from './take.js';
       if (location.hash === '#flat') { const real = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...more) { return kind === 'webgl2' ? null : real.call(this, kind, ...more); }; }
-      const quiet = { grain: 0, sway: 0 }, red = { src: 'red.png' }, there = [[0, { in: 'red' }], [1, { in: 'red' }]]; let n = 0;
+      const quiet = { grain: 0, sway: 0 }, red = { src: 'red.png' }, there = [[0, { in: 'red' }], [1, { in: 'red' }]], later = setTimeout; let n = 0;
+      window.again = []; window.setTimeout = (run, wait) => wait < 2000 ? later(run, wait) : again.push(run); // A second try waits for the word of the test.
       window.takes = {
         late: await take(a, { ...quiet, pictures: { red, late: { src: 'late.png', in: 'red', spot: [.25, .25, .5] } }, path: () => [[0, { in: 'red' }], [1, { in: 'late' }]] }),
         lean: await take(b, { grain: 0, sway: .05, pictures: { red }, path: () => [[0, { in: 'red', width: 3 }, .2]] }),
@@ -371,16 +460,18 @@ def test_a_camera_survives_lost_pictures_and_never_shows_its_edge(browser, tmp_p
                 assert page.evaluate("async () => { for (let i = 0; i < 100 && !window.ready; i++) await new Promise(r => setTimeout(r, 50)); return Object.values(takes).every(Boolean); }")
                 drawn = page.evaluate("() => !!a.querySelector('canvas')")
                 browser.listen(0.8)
-                corners = [[2, 202], [297, 202], [2, 397], [297, 397]]
+                framed = lambda: all(red(dot) for dot in dots(browser, page.capture(), [2, 202], [297, 202], [2, 397], [297, 397]))
+                assert not drawn or until(browser, framed)
                 for _ in range(3):  # Leaning, swaying and asked for three times its width.
-                    assert not drawn or all(red(dot) for dot in dots(browser, page.capture(), *corners))
+                    assert not drawn or framed()
                     browser.listen(0.5)
-                lost, left, right = dots(browser, page.capture(), [150, 100], [40, 700], [260, 700])
-                assert red(lost) and (not drawn or green(left) and red(right)), (lost, left, right)  # A picture that is lost never turns the screen black.
+                front = lambda: [red(lost) and (not drawn or green(left) and red(right)) for lost, left, right in [dots(browser, page.capture(), [150, 100], [40, 700], [260, 700])]][0]
+                assert until(browser, front)  # A picture that is lost never turns the screen black.
                 (tmp_path / "late.png").write_bytes((tmp_path / "green.png").read_bytes())
+                page.evaluate("() => { for (const run of again.splice(0)) run(); }")
                 before = page.evaluate("() => { c.style.display = ''; return getComputedStyle(c.querySelector('canvas') ?? c).visibility; }")
                 assert before == ("hidden" if drawn else "visible") and until(browser, lambda: red(dots(browser, page.capture(), [150, 500])[0]))  # One in a closed tab waits for its size.
-                assert not drawn or until(browser, lambda: green(dots(browser, page.capture(), [150, 100])[0]), seconds=45)  # What was dropped on its way is asked for again.
+                assert not drawn or until(browser, lambda: green(dots(browser, page.capture(), [150, 100])[0]))  # What was dropped on its way is asked for again.
                 assert any("once" in text for text in page.problems())
                 page.evaluate("() => { takes.once.go({ in: 'red', width: .5 }); }")
                 assert until(browser, lambda: page.evaluate("() => !takes.once.moving() && Math.round(takes.once.width('red')) === 600"))
@@ -537,6 +628,7 @@ def test_a_place_in_a_picture_lives_and_the_rest_of_it_does_not(browser, tmp_pat
       window.wrong = await take(box, { ...options, life: { sea: { kind: 'waves', in: 'room', at: [0, 0], size: [1, 1] } } }).catch(error => error.message);
       window.live = await take(box, { ...options, life, calm: location.hash === '#calm' }); window.ready = 1;</script>""", encoding="utf-8")
     look = "async (...pngs) => { const [a, b] = await Promise.all(pngs.map(async png => { const image = await createImageBitmap(await (await fetch(`data:image;base64,${png}`)).blob()), pen = new OffscreenCanvas(600, 400).getContext('2d'); pen.drawImage(image, 0, 0); return pen; })); return [[60, 100, 180, 200], [380, 100, 180, 200], [300, 10, 60, 380]].map(box => { const x = a.getImageData(...box).data, y = b.getImageData(...box).data; let n = 0; for (let i = 0; i < x.length; i += 4) n += Math.abs(x[i + 1] - y[i + 1]) > 20; return n / (x.length / 4); }); }"
+
     for address, moves in (("index.html", True), ("index.html#calm", False)):
         page = browser.page()
         try:

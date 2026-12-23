@@ -1,0 +1,146 @@
+---
+title: "Pull requests with Claude Code or Codex: description, merge conflicts, review comments, CI"
+sidebarTitle: Pull requests
+description: Draft a short, true pull request description, split a large branch, resolve merge conflicts without losing a line, answer review comments and failing checks, and see which pull requests need you first.
+---
+
+nicodeen checks the branch, drafts a text a reviewer can read in a minute, and holds every sentence
+against the change. You decide what gets posted.
+
+```text
+Use nicodeen to get this branch ready for review and draft the description.
+```
+
+## Get a branch ready
+
+1. **It checks the branch** for secrets, leftovers, missing tests, conflicts and uncommitted files.
+2. **It reads your project's rules** and lists what the change still owes, such as a changelog entry
+   or a sign-off. If the project bans text written by AI, it gives you facts and questions instead.
+3. **It looks for the same work** in open and closed pull requests.
+4. **It asks what only you know:** why now, which choice you are least sure of, what you didn't test.
+5. **It drafts the text:** why, what changes for whom, how it was checked, where to look hardest.
+6. **It checks the draft against the code.** A claim without a result has to go:
+
+```text
+3 files since f557440d8099 on main: 3 lines of docs, 12 lines of code
+No check is on record for these files.
+
+To settle
+  [no-tests] Code changes without a test. Add one that fails without the change, or say why none is needed.
+  [no-such-name] The text names `cancelOrders()`, which is nowhere in the project. Correct or drop it.
+  [claim] text line 1: “All tests pass.” Name the command and its result, or drop the claim.
+
+Left behind
+  [debug] src/orders.js:20 console.log("cancelled", id);
+```
+
+## Split a large branch
+
+```text
+Use nicodeen to split this branch into pull requests people can review. Show me the steps first.
+```
+
+You approve the list before anything is built. The steps are made in a folder beside yours, so your
+branch stays as it is. Then nicodeen proves that they end in exactly what your branch holds, and that
+each one passes your tests without the later ones.
+
+```text
+big (9d800109f9df) in 2 steps, from main at 92a207148e8f
+1. money-format · 1 commit · 2 files · 7 changed lines · passes, 2 tests, 0.2 s
+2. cart-total · 1 commit · 2 files · 13 changed lines · passes, 3 tests, 0.2 s
+
+Nothing is lost: the steps end in exactly what big holds.
+```
+
+## Resolve merge conflicts
+
+```text
+Use nicodeen to merge main into my branch and resolve the conflicts.
+```
+
+It reads what each side wanted, with the commits that say why, and writes the version that does both.
+If both can't hold, it asks you. Before it commits, it counts the lines both sides wrote. A lost
+line shows up here, though Git sees nothing wrong:
+
+```text
+discounts and main
+5 of the 6 lines they wrote are there
+
+src/cart.js:6
+  gone: 1 of 2 lines from main · 393f3b3 fix: count each item as often as it was ordered
+    |     sum += item.price * item.quantity;
+```
+
+It also names lines that came back or stand twice, a missing brace, and what merges without a conflict and
+still breaks, such as a call to a function that the other side renamed. After a rebase, or when something
+that worked is gone, ask “Did the last merge lose anything?”
+
+## Answer a review
+
+```text
+Use nicodeen to answer the review comments on pull request 42. Show me each reply before you post it.
+```
+
+It judges each comment before it touches code: the comment applies, it doesn't (with the line that
+shows why), or it needs you. What applies is fixed one concern at a time, with a check that failed
+before. You get each comment's link, the verdict, the commit and the reply to post.
+
+When the same failure comes back, or after three rounds, it stops and says why.
+
+## Fix a failing check
+
+```text
+Use nicodeen to find out why CI fails on this pull request, and fix the cause.
+```
+
+It reads the end of up to three failed jobs' logs, reproduces the failure here, then fixes it. It never skips a
+test or silences a checker to get to green. If nobody knows the cause, it [debugs](/debug) first.
+
+## Pick what to read first
+
+```text
+Use nicodeen to tell me which open pull requests need me first.
+```
+
+```text
+acme/shop: 3 open
+
+Read closely (1)
+  #41 Let customers save a card (sam, 2026-12-19, 212 lines): payments
+    look at src/billing/card.py
+
+Quick read (1)
+  #43 Fix a typo in the footer (kim, 2026-12-21, 2 lines)
+
+Waiting for the author (1)
+  #38 Move sessions to Redis (lee, 2026-12-12, 640 lines): conflicts, 2 open threads
+
+Sorted by paths, size and state alone: this says where to look first, never that a change is safe.
+```
+
+Then [review the first one](/review).
+
+## What it asks you before doing
+
+Opening or editing a pull request, pushing, posting a reply and resolving a thread happen when you asked
+for them or said yes. It never merges a pull request, ticks a box for you, or force-pushes a branch under review.
+
+Claude Code can also watch a pull request: type `/steward` yourself. For branches that depend on each
+other, see [stacked pull requests](/delivery).
+
+## Use the commands
+
+These read your clone and GitHub, and post nothing. `pr status` and `pr queue` need the
+[GitHub CLI](https://cli.github.com), signed in.
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" pr ready --title "Cancel an order" --body-file draft.md --pretty
+python3 "$helper" pr status --logs --pretty
+python3 "$helper" pr queue --pretty
+python3 "$helper" pr conflicts --base origin/main --pretty
+python3 "$helper" pr split --whole big --step money-format --step cart-total --pretty -- npm test
+```
+
+After fixes, `pr ready --since COMMIT`, with the commit that reviewers saw, finds rewritten history,
+vanished files and weakened tests.

@@ -1,31 +1,30 @@
 ---
 title: Design a website or app with Claude Code or Codex
 sidebarTitle: Design a page
-description: Get a site that tells a story as people scroll, with pictures made for it, a real product on show and proof from a real browser at every width.
+description: Get a landing page, website or app that tells its story as people scroll, with pictures made for it, a real product on show and proof from a real browser that it is responsive.
 ---
 
 Describe the company, who comes and what they should do. The design skill writes the page as a
 short film, takes its pictures as one shoot, builds it, and keeps looking at it in a real browser.
 
 ```text
-/nicodeen:design Design a site for our start-up. We listen to subsea cables and warn their owners before a ship's anchor hits one. For network operators; they should book a test.
+Use nicodeen to design a site for our start-up. We listen to subsea cables and warn their owners before a ship's anchor hits one. For network operators; they should book a test.
 ```
 
-In Codex, start with `$nicodeen:design`. For one change to an existing product, name the
-screen: the skill reads the tokens and components you have and extends them. To hear what
-is wrong without any edits, ask for a critique.
+For one change to an existing product, name the screen: the skill reads the tokens and
+components you have and extends them. To hear what is wrong without any edits, ask for a critique.
 
 ## What you get
 
 1. **A story to approve.** Three ways to tell it, each as a real first screen in a look of its own: a documentary film, a
    hand-made model cut open, ink, paint, an old atlas. You choose.
 2. **Pictures from one shoot:** the first screen, the same scene in other states for the scroll
-   to play, the product on your page's own colour, and upright versions for phones.
+   to play, the product on your page's own color, and upright versions for phones.
 3. **The page:** a scene that holds still while the scroll explains your product, the product
    itself built as a working interface, and your real words.
 4. **A film of it** to share, and a report of what was checked, what was not, and which pictures were generated.
 
-Your own photographs, logo, colours and type win over everything the skill would choose. It never
+Your own photographs, logo, colors and type win over everything the skill would choose. It never
 invents customers, quotes or results.
 
 ## Pictures
@@ -53,24 +52,12 @@ python3 "$helper" design prepare shots/hero.png --tone "brightness(.8)" --out si
 shifts by mistake is laid back. `--sharpen hero` takes a finished picture again in four close parts and joins them to 3,072 pixels.
 `--print` gives the order in words for any other image tool.
 
-### A camera that never cuts
+### Scroll animation
 
-One picture can grow into a world. `around` paints what surrounds it, and `within` looks closer into a part of it, sharp, with
-nothing moved:
-
-```json
-"house": {"shows": "A hand-made model house, cut open like a doll's house."},
-"bath": {"within": {"house": [0.2, 0.235, 0.22]}, "shows": "The bathroom with its roll-top bath and copper pipes."}
-```
-
-Scrolling flies through it, into any room or from a cup of coffee up to the planet, while fires flicker and
-water runs. `joins` paints away the line where two stretches of one street meet.
-
-### A photograph that turns into its drawing
-
-What is built can be drawn in code. `"plan": {"page": "drawing.html"}` takes that drawing into the shoot, a picture made
-`from` it is its photograph, and nicodeen bends the photograph until every line lies on its edge. Scrolling turns one
-into the other and builds the thing in between.
+Ask for a scene the scroll flies through, such as a house cut open room by room, or a photograph that turns into its
+drawing. The skill explains how it makes
+[worlds](https://github.com/zagrosi-code/nicodeen/blob/main/skills/design/references/world.md) and
+[drawings](https://github.com/zagrosi-code/nicodeen/blob/main/skills/design/references/drawing.md).
 
 ## See it as a visitor does
 
@@ -93,9 +80,9 @@ helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_sk
 python3 "$helper" design check index.html --facts brief.md --pretty
 ```
 
-It opens the page at 30 widths from 320 to 2,560 pixels, reads the scroll on a small laptop and a sideways phone too, walks it with the
-keyboard, presses every button without letting it write to your server, asks for reduced motion and turns scripts off. It measures contrast on
-the pixels behind the words and looks for claims that `brief.md` does not hold. The answer names the
+It opens the page at 30 widths from 320 to 2,560 pixels, reads the scroll on a small laptop and a sideways phone too, presses every button
+without letting it write to your server and turns scripts off. For accessibility it walks the page with the keyboard, asks for reduced motion
+and measures contrast on the pixels behind the words. It also looks for claims that `brief.md` does not hold. The answer names the
 element, the widths and the fix:
 
 ```text
@@ -117,4 +104,4 @@ python3 "$helper" design check --plan design.json --pretty
 ```
 
 The [format](https://github.com/zagrosi-code/nicodeen/blob/main/skills/design/references/product.md) is part of the skill. In a
-[planned build](/resume), each screen's check is captured failing before the work and passing after it.
+[planned build](/build), each screen's check is captured failing before the work and passing after it.

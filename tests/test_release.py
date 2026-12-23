@@ -18,7 +18,7 @@ from test_project_commands import BOUND_BY_PERMISSIONS, assert_names_the_cause, 
 
 def package_without_examples(path):
     manifest_path = Path(".codex-plugin/package-files.json")
-    members = [name for name in json.loads((ROOT / manifest_path).read_text()) if not name.startswith("examples/")]
+    members = [name for name in json.loads((ROOT / manifest_path).read_text(encoding="utf-8")) if not name.startswith("examples/")]
     for name in members:
         target = path / name
         target.parent.mkdir(parents=True, exist_ok=True)

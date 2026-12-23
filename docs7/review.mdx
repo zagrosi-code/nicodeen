@@ -1,22 +1,38 @@
 ---
-title: Review a pull request in Claude Code or Codex
-sidebarTitle: Review a diff
-description: Trace callers, compare two revisions and reproduce a finding on any diff, without editing files or posting comments.
+title: "Code review with Claude Code or Codex: check a pull request or local diff"
+sidebarTitle: Review a change
+description: Review a pull request, a branch or uncommitted work. Each finding names the caller it breaks and the input that shows it. Nothing is edited or posted.
 ---
 
-You can review any change, even one made without nicodeen. In Codex:
+A useful finding names what breaks, for whom and with which input. nicodeen reads the change in a
+fresh context, follows it to the code that calls it, and drops what it can't back up.
 
 ```text
-Use $nicodeen:review to review this diff without editing files. Trace callers, show the failing input for each defect and flag unverified assumptions.
+Use nicodeen to review pull request 42 against main. Change nothing.
 ```
 
-In Claude Code, start the same request with `/nicodeen:review`. To inspect the evidence
-yourself, run the commands below in the Git repository root. Their first line finds the
-[installed helper](/#check-the-loaded-version).
+It works on any change, whoever or whatever wrote it. You get confirmed findings first, each with its
+file, line, confidence and the case that shows it, then what it could not check. The review never edits
+a file, posts a comment or approves.
+
+## Ask for the review you need
+
+- Use nicodeen to review my uncommitted changes before I commit.
+- Use nicodeen to compare `topic` with `main` and tell me what could break.
+- Use nicodeen to find what calls `normalize`, and what breaks if it returns null.
+- Use nicodeen to review only the database changes, and look hardest at lost data.
+- Use nicodeen to have [Codex and Claude review this separately](/models#ask-another-model-for-a-second-opinion).
+- Use nicodeen to [review each new pull request in GitHub Actions](/ci#review-each-pull-request).
+
+Then say which findings to fix: “fix the first two”. To answer comments that people left on a pull
+request, see [Pull requests](/pull-request#answer-a-review). In Claude Code the skill is
+`/nicodeen:review`, in Codex `$nicodeen:review`.
+
+To look at the evidence yourself, run the commands below in the root of the Git repository.
 
 ## Find affected callers
 
-For a function named `normalize` in `src/labels.py`:
+To see who calls a function, here `normalize` in `src/labels.py`:
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
@@ -24,9 +40,9 @@ python3 "$helper" impact --file src/labels.py --symbol normalize --pretty
 python3 "$helper" review-diff --pretty
 ```
 
-The first command finds static references; check dynamic imports yourself. The second
-compares the working tree with HEAD, including untracked files that Git does not ignore. For
-a change to one file, it prints a report like this:
+The first command finds static references; check dynamic imports yourself. The second compares the
+working tree with HEAD, including untracked files that Git does not ignore. For a change to one file, it
+prints a report like this:
 
 ```text
 1583428a048c9829e09cd3ddb90eb270c033aa0f → worktree
@@ -37,49 +53,27 @@ Linked callers · tests/test_labels.py:3
 - Gap: Static imports cannot prove runtime use, reflection, external consumers or test coverage.
 ```
 
-Open each linked caller and check that the change still suits it. A gap names something the
-report could not check. With nothing to compare, the command stops with
-`No changed files found`. Drop `--pretty` for JSON with the patches, and check excerpts for
-private data before you share a report.
+Open each linked caller and check that the change still suits it. A gap names something the report could
+not check. With nothing to compare, the command stops with `No changed files found`. Drop `--pretty` for
+JSON with the patches, and check excerpts for private data before you share a report.
 
-## Review a pull request without posting comments
-
-The review skill is read-only: it never posts a comment, approves or edits a file. Name the
-number and the target branch:
-
-```text
-/nicodeen:review Review pull request 42 against main. Trace callers and show the failing input for each defect.
-```
-
-In Codex, start with `$nicodeen:review`. The answer lists confirmed findings first, each
-with its file, line and confidence. To inspect the evidence yourself, run this in a clone
-whose `origin` holds the pull request:
-
-```bash
-helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
-python3 "$helper" review-diff --pr 42 --base main --pretty
-```
-
-It prints the same kind of report as [for a local change](#find-affected-callers). It
-fetches into a disposable repository, so your checkout stays as it is, and it cannot run
-tests. To reproduce a finding, read the branch, fetch it, then
-[run the test](#reproduce-a-caller-regression) with `--base main --head <branch>` before the
-`--`.
-
-## Compare two local branches
-
-Replace `main` and `topic` with your base and head.
+## Compare branches or a pull request
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" review-diff --base main --head topic --pretty
+python3 "$helper" review-diff --pr 42 --base main --pretty
 ```
+
+Both print the same kind of report as [for a local change](#find-affected-callers). The second needs a
+clone whose `origin` holds the pull request. It fetches into a disposable repository, so your checkout
+stays as it is, and it cannot run tests. To reproduce a finding there, read the branch, fetch it, then
+[run the test](#reproduce-a-caller-regression) with `--base main --head <branch>` before the `--`.
 
 ## Reproduce a caller regression
 
-Take a Git copy of the [starter](/first-task) with its original files committed, and a fix
-that calls `value.strip()` before it checks the type. Run the one test about non-string
-methods on both revisions:
+Put one test after `--`, and it runs on the old and the new code, each in its own copy. Here, a fix to the
+[starter](/first-task) calls `value.strip()` before it checks the type:
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
@@ -87,11 +81,11 @@ python3 "$helper" review-diff --pretty -- \
   python3 -m unittest discover -s tests -k test_non_string_methods_are_not_called
 ```
 
-The report adds a line such as `Probe exit codes before 0, after 1.` A failure only on the
-changed copy points to a regression: read the error before you blame the patch. If both
-fail, check their prerequisites first.
+The report adds a line such as `Probe exit codes before 0, after 1.` A failure only on the changed copy
+points to a regression: read the error before you blame the patch. If both fail, check their
+prerequisites first.
 
-Only probe code you trust. The two copies hold no Git metadata or ignored dependencies, but
-the probe runs with your account's permissions. See
-[change review](https://github.com/zagrosi-code/nicodeen/blob/main/docs/change-review.md)
-for the limits and the performance check.
+Only probe code you trust. The two copies hold no Git metadata or ignored dependencies, but the probe
+runs with your account's permissions. See
+[change review](https://github.com/zagrosi-code/nicodeen/blob/main/docs/change-review.md) for the limits
+and the performance check.

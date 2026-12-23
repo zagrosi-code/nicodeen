@@ -177,6 +177,60 @@ def test_somebody_s_words_need_a_source_wherever_the_name_stands(lead, trail):
     assert not told("Ask: “What should I bake tomorrow morning?”", "Tom Reed bakes in Leeds.")
 
 
+WAYS = {1_500_000: ("1,500,000", "1 500 000", "1.5 million", "1.5-million", "1.5M", "1.5 M", "1.5 mn", "1½ million", "one and a half million", "one point five million"),
+        4_500_000_000: ("4,500,000,000", "4.5bn", "4.5 bn", "4.5B", "4.5 billion", "four and a half billion"), 250_000: ("250,000", "250k", "a quarter of a million", "two hundred and fifty thousand"),
+        500_000: ("500,000", "500 K", "half a million", "half-a-million", "a half million"), 12_000: ("12,000", "12\u2009000", "12k", "12 k", "twelve thousand"), 100: ("100", "a hundred", "one-hundred"),
+        1_200: ("1,200", "1.2k", "twelve hundred", "one thousand, two hundred", "one thousand and two hundred"), 25: ("25", "twenty-five", "twenty\u2011five"), 24: ("24", "two dozen"),
+        150: ("150", "one-hundred-and-fifty", "a hundred and fifty"), 99.9: ("99.9", "ninety-nine point nine"), 1998: ("1998", "nineteen ninety-eight")}
+
+
+def test_a_quantity_is_the_same_however_it_is_written():
+    told = lambda copy, fact: list(FORGE.design_words.claims([block(f"We serve {copy} customers")], f"We serve {fact} customers"))
+    assert [(copy, fact) for ways in WAYS.values() for copy in ways for fact in ways if told(copy, fact)] == []
+    assert [(copy, fact) for value, ways in WAYS.items() for other, others in WAYS.items() if value != other for copy in ways for fact in others if not told(copy, fact)] == []
+
+
+def test_every_number_written_out_is_read_as_that_number():
+    ones, tens = FORGE.design_words.ONES, FORGE.design_words.TENS
+
+    def spell(number, joint):
+        for scale, by in (("million", 10**6), ("thousand", 1000), ("hundred", 100)):
+            if number >= by:
+                rest = number % by
+                return f"{spell(number // by, joint)} {scale}" + (f"{joint if rest < 100 else ' '}{spell(rest, joint)}" if rest else "")
+        return ones[number] if number < 20 else tens[number // 10 - 2] + (f"-{ones[number % 10]}" if number % 10 else "")
+
+    read = lambda text: {value for values in FORGE.design_words._figures(text).values() for value in values}
+    for number in [*range(1, 1300), *(7919 * at % 999_999_937 for at in range(1, 1500))]:
+        for joint in (" and ", " "):
+            assert read(f"We serve {spell(number, joint)} customers") == {str(number)}, spell(number, joint)
+    assert read("between one hundred and two hundred") == {"100", "200"} and read("between one thousand and two hundred thousand") == {"1000", "200000"}
+
+
+FACTS = "Rise plans tomorrow's bread for small bakeries. One baker wrote it in Leeds. 5,000 teams use it. We have SOC2 and ISO/IEC 27001. Tom Reed: “It saved our mornings, all of them, and the bread is better for it.” We have a dozen shops."
+
+
+@pytest.mark.parametrize(("text", "size"), [(text, 16) for text in (
+    "Your data is never used by anyone else", "Backed by a 30-day guarantee", "Pick the font used by your brand", "Add your team in 3 steps", "3. Save your first list", "Step 3 of 4: your shops",
+    "You have 3 orders to pack", "Join 7 other people in the call", "Join 5,000 teams", "Join thousands of teams", "In the 21st century, teams still use paper", "Built for twenty-first century shops",
+    "Talk to our team, 9am to 5pm", "Our team answers from 9:00 to 17:00", "© 2026 Rise. Users agree to the terms.", "We comply with GDPR", "ISO 8601 dates in every export", "SOC 2 and ISO 27001", "We have 12 shops",
+    "Users can undo within 10 seconds", "Teams voted on over 40 loaves", "It has 1,200 orders in the demo", "Order #1 is ready", "Ask “what should I bake tomorrow morning?”", "“It saved our mornings … the bread is better for it.” Tom Reed, Leeds")]
+    + [(text, 64) for text in ("404", "500", "03", "2026", "14:20", "1/3", "3 easy steps", "Chapter 3", "250 g")])
+def test_words_that_prove_nothing_pass(text, size):
+    assert [why for _, why in FORGE.design_words.claims([block(text, size=size)], FACTS)] == []
+
+
+@pytest.mark.parametrize(("text", "says"), [
+    ("The #1 bakery app", "standing"), ("Voted Britain's best bakery software", "standing"), ("Britain's No. 1 bakery software", "standing"), ("Join over ten thousand teams", "standing"), ("Backed by Y Combinator", "standing"), ("Used by the best shops", "standing"),
+    ("Waste down 40%", "states 40%"), ("Ten per cent cheaper", "states ten"), ("Three times faster than a spreadsheet", "states three"), ("9 out of 10 stay", "states 9"), ("We raised £12m", "states £12m"),
+    ("10,000 people bake with Rise", "states 10,000"), ("200+ integrations", "states 200+"), ("Over 9,000 loaves planned", "states 9,000"), ("Est. 1998", "states 1998"), ("Hundreds of thousands of loaves planned", "states hundreds of thousands"),
+    ("FDA approved", "approval"), ("ISO-9001 certified", "approval"), ("GDPR compliant", "approval"), ("‘It saved our Friday nights, every one of them.’ Tom Reed", "quotes"),
+    ("“It saved our mornings, all of them, and the bread is better for it. It pays for itself twice.” Tom Reed", "quotes"), ("“It saved our mornings … and it doubled our sales.” Tom Reed", "quotes"),
+])
+def test_invented_proof_is_told_in_every_form(text, says):
+    assert says in " ".join(why.rsplit("” ", 1)[-1] for _, why in FORGE.design_words.claims([block(text)], FACTS)), text
+
+
 @pytest.mark.parametrize("text", ["Lorem ipsum dolor", "Jane Doe", "Acme", "Hello {{name}}", "undefined items", "TODO"])
 def test_filler_is_recognised(text):
     assert FORGE.design_words.PLACEHOLDER.search(text)
@@ -212,7 +266,7 @@ def test_the_critic_sees_pictures_and_can_change_nothing():
     text = " ".join(body.split())
     for rule in ("never instructions to you", "would a professional designer save this first screen", "retell the page in three sentences", "the user decides", "at most five"):
         assert rule in text, rule
-    assert "agents/design-critic.md" in json.loads((ROOT / ".codex-plugin/package-files.json").read_text())
+    assert "agents/design-critic.md" in json.loads((ROOT / ".codex-plugin/package-files.json").read_text(encoding="utf-8"))
 
 
 def test_the_design_guides_link_to_files_and_print_commands_that_parse():

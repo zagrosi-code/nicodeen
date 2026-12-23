@@ -9,6 +9,7 @@ from functools import partial
 import hashlib
 from pathlib import Path
 import re
+import time
 from typing import Any, NamedTuple
 
 from . import browser as _browser
@@ -16,7 +17,7 @@ from . import design_plan
 from . import design_look as _look
 from . import design_words as _said
 
-PROBE, PROBE_SHA256 = "design_probe.js", "8159527ac359f625d09e4e7509bb7dc6bd4428c8dd09f37409b93f48969edead"
+PROBE, PROBE_SHA256 = "design_probe.js", "54ff100f66b7b20753022fd4db29936c55cf3727590d40255f3fec66497da2d4"
 LOW = (_look.View(844, 390, True), _look.View(1280, 640, False))  # A phone on its side, or a laptop at 200%, and a small laptop: the bar meets the headline here, and a scene its own words.
 SWEEP = (*range(320, 1921, 64), 2560)  # Widths between the usual three are where generated pages break, and then a large screen.
 LAPTOP = _look.VIEWS[-1].width
@@ -377,41 +378,50 @@ def _words(blocks: list[dict[str, Any]], sources: str | None, width: int, found:
             found.add("unsourced", block["at"], why, width, block["box"])
 
 
-def _harmless(page: _browser.Page, how: dict[str, Any]) -> None:
-    """From here on nothing the page or a frame in it asks for changes anything on a server."""
+def _harmless(page: _browser.Page) -> None:
+    """From here on nothing the page or anyone it can ask changes anything on a server."""
     page.call("Page.setInterceptFileChooserDialog", {"enabled": True})
-    page.contain({**how.get("network", {}), "*": "read"}, design_plan.GUARD, True)
+    page.browser.answer({"*": "read"})
+    page.everywhere(design_plan.GUARD, True)  # What asks for nothing, such as a socket, is stopped in the page.
 
 
-def _press(page: _browser.Page, script: str, how: dict[str, Any], tried: list[str]) -> dict[str, Any]:
+def _press(page: _browser.Page, script: str, tried: list[str]) -> dict[str, Any]:
     """Press the buttons that have not been `tried`. Nothing they would write reaches the server: a page may well be served by somebody's own."""
-    _harmless(page, how)
+    _harmless(page)
     return page.evaluate(script, "press", tried, seconds=400)
 
 
-def _draws(page: _browser.Page, script: str, how: dict[str, Any], way: str, late: bool) -> bool:
+def _draws(page: _browser.Page, script: str, way: str, late: bool) -> bool:
     """Whether a button that caused no event, no request and no change in the page answers a genuine press, or changes the picture of the page, as one that draws on a canvas does.
     On a page that moves by itself a picture proves nothing: then it counts whether it had answered `late` before."""
-    _harmless(page, how)
+    _harmless(page)
     if not (spot := page.evaluate(script, "aim", way)):
         return False
     page.point(spot["x"], spot["y"])  # What the pointer alone changes is no answer.
     page.browser.listen(0.4)
+    page.evaluate(script, "hush", way)
+    page.browser.listen(1.1)  # A clock has ticked by then.
     asked = page.evaluate(script, "heard")
     # Hold existing loops still on this disposable page so they cannot hide what the click draws.
     page.evaluate("() => { for (const a of document.getAnimations()) if (a.effect?.getTiming().iterations === Infinity) a.pause(); }")
-    before = [page.capture()]
-    # Let the page's own timers and paint run before the second baseline, even on a busy renderer.
-    page.evaluate("() => new Promise(done => setTimeout(done, 1200))")
-    page.frame()
-    before.append(page.capture())
+    before, moves = page.capture(), True
+    for _ in range(3):  # Words that change late, as a clock's do on a busy computer, leave the picture once. What still moves then moves by itself.
+        page.evaluate("() => new Promise(done => setTimeout(done, 1200))")
+        page.frame()
+        last, before = before, page.capture()
+        if not (moves := page.changed(last, before) > 0):
+            break
     restless = page.evaluate(script, "heard") > asked
+
+    def drew() -> bool:
+        page.browser.listen(1)
+        return page.changed(before, page.capture()) > 0
+
     page.point(spot["x"], spot["y"], click=True)
-    page.browser.listen(1)
-    after = page.capture()
+    drawn = drew()
     if not restless and page.evaluate(script, "heard") > asked:  # It listens to people alone, and has just tried to tell the server something.
         return True
-    return late if page.changed(*before) else page.changed(before[1], after) > 0
+    return late if moves else drawn and drew()  # What it drew stays. Its own pressed look, which a busy computer shows late, goes.
 
 
 ROUNDS = 4  # How often a page is opened again for buttons that others took away.
@@ -438,7 +448,13 @@ def _passes(url: str, how: dict[str, Any], first: bool, sources: str | None) -> 
                 found.take(page.evaluate(script, name, tools=name == "structure"), size.width)
             if size is laptop:
                 system = found.take(page.evaluate(script, "system"), size.width)
-            _words(found.take(page.evaluate(script, "words"), size.width)["blocks"], sources, size.width, found)
+            said, until = page.evaluate(script, "words"), time.monotonic() + 4
+            while time.monotonic() < until:  # A figure that is still counting up is no claim yet.
+                page.browser.listen(0.3)
+                before, said = said, page.evaluate(script, "words")
+                if [block["text"] for block in before["blocks"]] == [block["text"] for block in said["blocks"]]:
+                    break
+            _words(found.take(said, size.width)["blocks"], sources, size.width, found)
             return {"stops": _keyboard(page, script, size.width, found), **({"system": {key: system[key] for key in ("sizes", "faces", "buttons")}} if size is laptop else {})}
 
     def sweep(usual: _look.View, browser: _browser.Browser, found: Findings) -> None:
@@ -494,11 +510,11 @@ def _passes(url: str, how: dict[str, Any], first: bool, sources: str | None) -> 
             for _ in range(ROUNDS):
                 try:
                     with _look.shown(browser, url, size, {**how, "guarded": True}) as page:
-                        done = _press(page, script, how, tried)
+                        done = _press(page, script, tried)
                     for one in done["dead"]:
                         if (looks := looks + 1) <= LOOKED:
                             with _look.shown(browser, url, size, {**how, "still": True, "guarded": True}) as page:
-                                if _draws(page, script, how, one["way"], one["late"]):
+                                if _draws(page, script, one["way"], one["late"]):
                                     continue
                         found.add("dead-control", one["at"], f"“{one['text']}” does nothing when pressed", size.width, one["box"])
                 except design_plan.LostStep as exc:

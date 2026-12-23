@@ -1,99 +1,104 @@
 ---
-title: Install nicodeen in Claude Code and Codex
+title: "nicodeen: Claude Code and Codex plugin for TDD, planning and code review"
 sidebarTitle: Install nicodeen
-description: nicodeen is a plugin for Claude Code and Codex that plans, tests and reviews each change. Install it, check the version and pick a first workflow.
+description: Say “use nicodeen to …” and your coding agent plans, builds test-first, reviews, debugs, writes tests, undoes changes and blocks dangerous commands. Install it in Claude Code or Codex.
 ---
 
-nicodeen is a plugin for Claude Code and Codex. It turns a development task into a plan, a
-tested change and a review. Try it on [one failing Python test](/first-task) before you use
-it in a project. If the code already exists, you can [review the diff](/review) without a
-plan.
+nicodeen is a plugin for Claude Code and Codex. Say “use nicodeen to …” and your agent plans
+the change, writes the tests first (TDD), builds it, and has it reviewed by an agent that didn't
+write it. The same words work for a bug, a review, a security check or an undo.
 
-## Install the plugin
+## Let your agent install it
 
-Use Python 3.11 or newer and the CLI for your host. Run the commands in a terminal. On
-Windows, write `py -3` or `python` for `python3` in every example.
-
-### Install in Codex
-
-```bash
-codex plugin marketplace add zagrosi-code/nicodeen
-codex plugin add nicodeen@zagrosi
-codex plugin list
-```
-
-The last command shows the installed version. Start a fresh Codex session in your project,
-then ask for a read-only check:
+Paste this into Claude Code or Codex. It shows you the commands and waits for your yes.
 
 ```text
-Use $nicodeen:help to show which checks are available here and what is missing.
+Read https://zagrosi-code-nicodeen.docs7.io/agents.md and install nicodeen for me.
 ```
+
+## Install it yourself
+
+You need Python 3.11 or newer. Run the commands for your host, the app you code in, in a
+terminal, then start a fresh session.
 
 ### Install in Claude Code
 
 ```bash
 claude plugin marketplace add zagrosi-code/nicodeen
 claude plugin install nicodeen@zagrosi
-claude plugin list
 ```
 
-The last command shows the installed version. Start a fresh Claude Code session in your
-project, then ask:
+Claude Code 2.1.292 and newer do both in one line:
+`claude plugin install nicodeen --marketplace zagrosi-code/nicodeen`.
+
+### Install in Codex
+
+```bash
+codex plugin marketplace add zagrosi-code/nicodeen
+codex plugin add nicodeen@zagrosi
+```
+
+### Install in Gemini CLI
+
+```bash
+gemini extensions install https://github.com/zagrosi-code/nicodeen
+gemini --include-directories ~/.gemini/extensions/nicodeen
+```
+
+For VS Code, Cursor, Copilot, Windows and others, see [where it works](/where-it-works). If you
+still have the plugin under its previous name, follow the
+[migration guide](https://github.com/zagrosi-code/nicodeen/blob/main/docs/upgrading.md).
+
+## Say what you want
+
+Open your project and ask:
 
 ```text
-/nicodeen:help How can I verify this change in this project?
+Use nicodeen to show me what you can do in this project.
 ```
 
-If the marketplace already exists, check that it points to
-[zagrosi-code/nicodeen](https://github.com/zagrosi-code/nicodeen) before you add anything.
-If you still have the previous plugin name, follow the
-[migration guide](https://github.com/zagrosi-code/nicodeen/blob/main/docs/upgrading.md).
+Then start with the job in front of you:
+
+| You want to | Say | Guide |
+| --- | --- | --- |
+| Add or change something | Use nicodeen to add CSV export to the reports page. | [Plan and build](/build) |
+| Build from a long brief | Use nicodeen to split this PRD into parts and build the first. | [Large projects](/large-projects) |
+| Fix a bug | Use nicodeen to find out why this test fails. | [Debug](/debug) |
+| Check a change | Use nicodeen to review this pull request. | [Review](/review) |
+| Trust your tests | Use nicodeen to find what my tests miss, and write them. | [Write tests](/write-tests) |
+| Get something back | Use nicodeen to undo your last turn. | [Undo](/undo) |
+| Stop accidents | Use nicodeen to block risky commands here. | [Guardrails](/guardrails) |
+| Try the app | Use nicodeen to try this app as a new customer. | [User testing](/user-testing) |
+| Go live | Use nicodeen to check this app is safe to launch. | [Security check](/security-check) |
+| Design a page | Use nicodeen to design our landing page. | [Design](/design) |
+| Tidy up | Use nicodeen to clean up after the last change. | [Clean up](/cleanup) |
+
+Undo works once [its hooks are on](/undo#turn-it-on). [More prompts to copy](/prompts) covers the
+rest. To learn by doing, fix [one failing test](/first-task) in a sample project.
+
+Prefer commands? Each job is a skill: type `/nicodeen:review` in Claude Code or
+`$nicodeen:review` in Codex. Skip nicodeen for a typo or a one-line edit: asking your agent
+directly is quicker.
 
 ## Check the loaded version
 
-Look for an enabled `nicodeen@zagrosi` in the host's plugin list. Then ask the installed
-copy from your project. Skip the line for a host you don't use.
+Ask “Which version of nicodeen is installed?”, or look yourself. Skip the line for a host you
+don't use.
 
 ```bash
 codex plugin list --marketplace zagrosi
 claude plugin list
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" --version
-python3 "$helper" help --topic verify
+python3 "$helper" help --topic verify --pretty
 ```
 
 The `helper` line finds the script that the skills run, in the copy installed last. Each
-host keeps its own, in a folder named after the version, such as
-`~/.claude/plugins/cache/zagrosi/nicodeen/0.9.8`. To check one host, write `~/.codex` or
-`~/.claude` for `~/.c*`. If you set `CODEX_HOME` or `CLAUDE_CONFIG_DIR`, use that folder. In
-PowerShell, set `$helper` to the script's full path yourself.
+host keeps its own, in a folder named after the version. To check one host, write `~/.codex`
+or `~/.claude` for `~/.c*`. If you set `CODEX_HOME` or `CLAUDE_CONFIG_DIR`, use that folder.
+In PowerShell, [the line differs](/where-it-works#windows-macos-and-linux).
 
-Compare the version with the host's list and the
+Compare the version with the
 [latest stable release](https://github.com/zagrosi-code/nicodeen/releases/latest). To change
-it, see [Update nicodeen](/update). The help command reports packages and prerequisites
-without running tests.
-
-- **`can't find '__main__' module`:** the `helper` line found nothing. You may have
-  installed only the skills: install the full plugin and reopen the host.
-- **The versions disagree:** the line may have found an older copy that Claude Code keeps
-  after a switch. Set `helper` to the script in the folder named after the version your host
-  lists, or look for another installation at project or user scope.
-
-## Choose a workflow
-
-| Goal | Skill name | Result to look for |
-| --- | --- | --- |
-| Explore the project | `help` | A suggested next step and its prerequisites |
-| [Build a large project](/large-projects) | `project` | Units in build order and a ledger of their requirements |
-| Decide the approach | `plan` | A reviewed plan with checks and file ownership |
-| Build an existing plan | `implement` | Section results and integration evidence |
-| Take a task through review | `nicodeen` | A verified change and any open findings |
-| Design a site or product | `design` | A story to approve, its film and a passed browser check |
-| Reproduce a failure | `debug` | Evidence for a cause before a fix |
-| Simplify working code | `cleanup` | Before and after checks for the same behaviour |
-| Try the user journey | `usertest` | Observed results in a disposable project |
-| Check existing changes | `review` | Findings tied to callers, tests and source lines |
-
-Prefix the skill with `$nicodeen:` in Codex or `/nicodeen:` in Claude Code. For Gemini,
-Grok, Antigravity and other clients, see [workflow hosts](/models). To block risky commands
-while an agent works, [set up guardrails](/guardrails).
+it, see [Update nicodeen](/update). If something doesn't work, see
+[Fix a problem](/troubleshooting).

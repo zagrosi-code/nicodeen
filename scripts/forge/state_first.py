@@ -462,7 +462,7 @@ def capture(planning_dir: Path, target: Path, argv: list[str], timeout: float,
     record = {"source": "captured", "command": argv, "outcome": result["outcome"], "exit_code": result["exit_code"],
               "seconds": result.get("seconds"), "result": lines[-1].strip() if lines else "",
               "at": storage.now_iso(), "tree": mutable_inputs.digest(before),
-              **({"error": result["error"]} if result.get("error") else {})}
+              **{key: result[key] for key in ("tests", "error") if result.get(key)}}
     if run_id := result.get("run_id"):
         record.update({key: result[key] for key in ("run_id", "started_at", "finished_at") if key in result})
         # Status replaces the previous check. Keep its small measurement separately.

@@ -4,8 +4,12 @@ sidebarTitle: Update nicodeen
 description: Update the plugin in both hosts, turn on automatic daily updates on macOS and check whether today's update ran.
 ---
 
-Codex and Claude Code each keep their own copy of nicodeen, so update both, then start a
-fresh session in each host.
+Codex and Claude Code each keep their own copy, so update both, then start a fresh session in
+each. Your agent can do it:
+
+```text
+Update nicodeen in Claude Code and Codex, then tell me both versions.
+```
 
 [Guardrails](/guardrails) and [project hooks](/hooks) follow each update. Only hooks that a
 version before 0.9.13 installed need
@@ -18,8 +22,8 @@ codex plugin marketplace upgrade zagrosi
 codex plugin list --marketplace zagrosi
 ```
 
-The first command refreshes the marketplace and the installed plugin together. The second
-shows the version you now have. If it stays old, see
+The first command refreshes the marketplace and the plugin together. The second shows the
+version. If it stays old, see
 [Fix a version that does not change](#fix-a-version-that-does-not-change).
 
 Codex calls this `upgrade`. It rejects `codex plugin marketplace update` with
@@ -54,7 +58,7 @@ helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_sk
 python3 "$helper" auto-update check
 ```
 
-On Windows and Linux, or with a copy older than 0.9.1, follow
+On Windows, on Linux or before 0.9.1, follow
 [Pin one exact version](#pin-one-exact-version) without the tag.
 
 ## Turn on automatic updates on macOS
@@ -142,7 +146,7 @@ fixed.
 - **Login:** `"RunAtLoad" => true` starts the job at login, so it catches up when the Mac
   was off at 09:00.
 - **Sleep:** macOS runs a missed check when the Mac wakes.
-- **Once a day:** after a check succeeds, later starts that day log `already_checked`.
+- **Once a day:** after a success, later starts log `already_checked`.
 
 To start the job by hand:
 
@@ -152,51 +156,8 @@ sleep 5
 tail -n 1 ~/Library/Logs/nicodeen/stable-update.log
 ```
 
-The line shows `"outcome": "already_checked"` once today's check has succeeded. Otherwise
-the job checks now, or logs `before_schedule` before 09:00.
-
-## Migrate an older LaunchAgent to the bundled updater
-
-Update both hosts first, because the bundled updater arrived in nicodeen 0.9.1. Skip the
-lines for a host you don't use.
-
-```bash
-codex plugin marketplace upgrade zagrosi
-claude plugin marketplace update zagrosi
-claude plugin update nicodeen@zagrosi
-```
-
-Install the bundled updater, and keep your old job until this succeeds:
-
-```bash
-helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
-python3 "$helper" auto-update install
-```
-
-Unload a job you wrote yourself and move its file away, or both jobs run. Replace the sample
-name with yours.
-
-```bash
-launchctl bootout "gui/$(id -u)/com.example.old-updater"
-mv ~/Library/LaunchAgents/com.example.old-updater.plist ~/Desktop/
-```
-
-Check the versions, the schedule and the last successful check:
-
-```bash
-codex plugin list --marketplace zagrosi
-claude plugin list
-plutil -p ~/Library/LaunchAgents/com.zagrosi.nicodeen.stable-update.plist
-python3 "$helper" auto-update status --pretty
-```
-
-`install` replaces nicodeen's own earlier job, including the first version, which started
-`run-scheduled.sh`, and puts it back if the new one fails to load. If it stops with
-`Unrecognised LaunchAgent`, a job under nicodeen's name runs a different command: move that
-one away too.
-
-Plugin updates leave the scheduled copy alone. Repeat `auto-update install` to pick up a
-newer updater, or after you move Python, a host CLI or a profile folder.
+The line shows `"outcome": "already_checked"` after today's success. Otherwise the job checks
+now, or logs `before_schedule` before 09:00.
 
 ## Stop or pause automatic updates
 

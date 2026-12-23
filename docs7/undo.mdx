@@ -1,0 +1,113 @@
+---
+title: Undo what Claude Code or Codex changed, or recover deleted files
+sidebarTitle: Undo and recover files
+description: Undo an agent's last turn, rewind one file or everything to a point that worked, and restore deleted files from Git, session records and editor history. Your commits stay as they are.
+---
+
+Say what you want back. nicodeen shows what would change, waits for your word, then puts the files
+back. It never moves a commit, a branch or a stash.
+
+```text
+Use nicodeen to undo your last turn. Show me what would change first.
+```
+
+## Revert changes or go back to a working version
+
+| You want back | Say “Use nicodeen to …” |
+| --- | --- |
+| Everything from the last turn | undo your last turn |
+| One file or folder | get `src/cart.py` back as it was before this session |
+| Part of a file | show me what you changed in `src/cart.py`, and put the discount code back |
+| The last working version, which passed a [finish check](/finish-check) | go back to the last version that passed the tests |
+| An earlier point | list what I can go back to |
+| What the undo removed | undo the undo |
+
+You see the list before anything moves:
+
+```text
+Going back to 14 · 16:23 · before “rename the order fields”
+  1 file changed back: src/orders.js
+  2 files removed, new since then: notes.md, src/cart.js
+  left alone: .env (Git ignores it; name it with --path to undo it too)
+Nothing changed yet.
+```
+
+The present is saved first, so an undo can be undone. What stays as it is stands under “left alone”,
+with the reason. If the list holds edits of your own, name the files that should go back.
+
+## Turn it on
+
+nicodeen can take back a turn only if it saved the files before it. Ask once per project:
+
+```text
+Use nicodeen to save this project before each of your turns, so I can undo them.
+```
+
+That installs two small [hooks](/hooks): one saves the files before each prompt, the other before a
+command that can throw work away, such as `git reset --hard`. Codex asks you to trust them in
+`/hooks` first. By hand:
+
+```bash
+helper=$(command ls -t ~/.claude/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" hooks install --host claude --target-dir "$PWD" --undo --pretty
+```
+
+For Codex, write `~/.codex` and `--host codex`. Saved states, your checkpoints, stay on this
+computer, beside the Git history, for 14 days and at most 200 of them. They cover the whole
+repository, whichever folder you work in, but not files over 20 MB or ignored folders such as
+`node_modules`. They can hold small ignored files such as `.env`; deleting the folder that
+`undo list` names removes them all.
+
+In a Git project, [builds](/build) save a state after each part even without the hooks.
+
+## Find a lost file or uncommitted changes
+
+This works without any set-up, also for work that was lost before you installed nicodeen:
+
+```text
+Use nicodeen to find src/orders.js as it was yesterday. You deleted my changes.
+```
+
+It looks in saved states, Git's reflogs, stashes and lost commits, the session records of Claude
+Code and Codex, and the local history of VS Code and editors like it. What it finds goes into a new
+folder outside your project, with its time and source:
+
+```text
+src/orders.js (present)
+  2026-12-23 04:23:31 · Git commit 1ed0fdc46e · 441 bytes · same as the present file
+  2026-12-23 04:23:12 · saved state 1 · 280 bytes
+```
+
+You pick one, and it is copied into place. Of a file with many versions it copies the newest 20 and
+one from each recent day, unless you ask for all. If nothing turns up, look for an editor window
+that is still open, the Local History of a JetBrains editor, or a backup such as Time Machine.
+
+## What an undo can't reach
+
+- **Databases, deployments, sent messages and pushed commits.** nicodeen tells you when the turn also
+  did one of these, and how to reverse it.
+- **Installed packages.** When a list such as `package.json` goes back, it offers to install again.
+- **The conversation.** The agent still remembers the turn. In Claude Code, `/rewind` takes messages back,
+  and so does `/undo` there: nicodeen's own is `/nicodeen:undo`.
+- **Commits.** For one that should go, ask for a revert, which adds a commit instead of rewriting
+  history.
+- **Files outside the project,** and Git repositories nested in it, which need hooks of their own.
+
+To stop such accidents before they happen, [set up guardrails](/guardrails): they refuse a delete
+outside the project and commands that wipe a remote database.
+
+## Use the commands
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" undo list --pretty
+python3 "$helper" undo show --pretty
+python3 "$helper" undo find src/orders.js --pretty
+python3 "$helper" undo save --label "before the rename" --pretty
+```
+
+`undo show` picks the start of the last turn that changed files, and prints the command that goes
+back. Give it a number from `undo list`, `--path` for some files, `--diff` to see the lines, or
+`--passed` for the last state that passed the [finish check](/finish-check). The lines of an ignored
+file such as `.env` show only when you name it. An undo that was stopped halfway goes on when you
+run it again.

@@ -1,19 +1,33 @@
 ---
-title: Coordinate coding agents on one repository
-sidebarTitle: Coordinate a change
-description: Share a board over a Git branch, reserve files before editing and hand work to another engineer without overwriting their changes.
+title: Run several Claude Code or Codex agents in parallel on one repository
+sidebarTitle: Work as a team
+description: Let several agents work in parallel. Each reserves its files before it edits them, sees who is working on what, and hands work to a teammate over a Git branch you already host.
 ---
 
-The team board is a dedicated Git branch that shows who is working on what. Check it before
-you start another session. The first line finds the
-[installed helper](/#check-the-loaded-version).
+Parallel agents that edit the same files cost you a merge, or each other's work. Give each its own clone or
+`git worktree`. On a team board, a branch in your own repository, each task also reserves its files
+first, and the second one is told who has them.
+
+```text
+Use nicodeen to reserve src/auth and its tests for me before we start.
+```
+
+## Say what you need
+
+- Use nicodeen to set up a team board here on origin. Call me Alex.
+- Use nicodeen to show who is working on what. Change nothing.
+- Use nicodeen to hand `src/auth` to Sam, and say what is left.
+- Use nicodeen to share this plan with the team, so that Sam can build the second part.
+- Use nicodeen to merge both agents' branches, one at a time, and check that
+  [no line got lost](/pull-request#resolve-merge-conflicts).
+
+Once a board exists, nicodeen's own builds reserve and release files without being told. Solo work needs
+no board. To run the commands yourself, start with this one:
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" team status --target-dir "$PWD" --pretty
 ```
-
-An unconfigured board gives you no reservation, and solo work needs none.
 
 ## Set up one shared board
 
@@ -32,14 +46,11 @@ helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_sk
 python3 "$helper" team join --target-dir "$PWD" --remote origin --name Sam
 ```
 
-You can also ask for it: "Enable team collaboration here using origin; use Alex as my
-display name." Names, tasks and notes stay in the branch's history, so keep private data
-out.
+Names, tasks and notes stay in the branch's history, so keep private data out.
 
 ## Reserve files before you edit
 
-nicodeen's own workflows do this for you. For manual work, reserve the code and its tests
-together. Replace the example paths and task.
+For work outside nicodeen, reserve the code and its tests together. Replace the example paths and task.
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
@@ -48,7 +59,7 @@ python3 "$helper" team start --target-dir "$PWD" \
   --path src/auth --path tests/auth --pretty
 ```
 
-The output names your session and its generation. Shortened:
+The output names your session and its generation, two IDs that the next commands need. Shortened:
 
 ```text
 nicodeen team: fresh
@@ -57,7 +68,7 @@ Alex · f6a0882f2f4f45318caa72adaf516a21 · codex · working: Improve sign-in er
 Editing clearance: current reservation checked
 ```
 
-Someone who reserves the same files now gets
+In another clone or worktree, reserving the same files now gets
 `Error: Another task reserves an overlapping path.` and
 `Editing clearance: not established`.
 

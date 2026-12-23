@@ -280,7 +280,8 @@ export async function take(
     x + reach < left + r * wide - m &&
     y - reach > top + t * wide * ratio + m &&
     y + reach < top + b * wide * ratio - m;
-  const needs = (view, there = one => one.map && performance.now() - one.since > 300 && live.show[one.name] >= 1) => {
+  const settled = shows => one => one.map && performance.now() - one.since > 300 && shows[one.name] >= 1;
+  const needs = (view, there = settled(live.show)) => {
     const [x, y, w] = view,
       reach = (Math.hypot(1, shape()) * w) / 2,
       seen = list.filter(
@@ -294,18 +295,18 @@ export async function take(
     return [seen, seen.slice(from)];
   };
   /* Whether some place of a view would stay empty although a picture for it is still on its way. */
-  const awaits = ([x, y, w, roll]) => {
-    const [c, s] = [Math.cos(roll), Math.sin(roll)];
-    return [-0.5, -0.25, 0, 0.25, 0.5].some(u =>
-      [-0.5, 0, 0.5].some(v => {
-        const [dx, dy] = [u * w, v * w * shape()],
-          spot = [x + dx * c - dy * s, y + dx * s + dy * c],
-          there = list.filter(one => live.show[one.name] > 0 && covers(one, spot, 0, 0)),
-          fills = one => one.map && live.show[one.name] >= 1 && covers(one, spot, 0, one.in ? 1.1 * one.melt * one.w : 0);
-        // A failed fetch is still an empty place, even when a neighbouring image is ready.
-        return !there.some(fills) && there.some(one => !one.map);
-      }),
-    );
+  const awaits = ([x, y, w, roll], shows = live.show) => {
+    const [c, s] = [Math.cos(roll), Math.sin(roll)],
+      [wide, high] = [w / 2, (w / 2) * shape()],
+      spots = [-1, -0.5, 0, 0.5, 1].flatMap(u => [-1, 0, 1].map(v => [x + u * wide * c - v * high * s, y + u * wide * s + v * high * c]));
+    for (const one of list) // And the middle of each missing one, however narrow it is on the screen.
+      if (!one.map) spots.push([clamp(one.x + one.w / 2, x - wide, x + wide), clamp(one.y + (one.w * one.ratio) / 2, y - high, y + high)]);
+    return spots.some(spot => {
+      const there = list.filter(one => shows[one.name] > 0 && covers(one, spot, 0, 0)),
+        fills = one => one.map && shows[one.name] >= 1 && covers(one, spot, 0, one.in ? 1.1 * one.melt * one.w : 0);
+      // A failed fetch is still an empty place, even when a neighbouring image is ready.
+      return !there.some(fills) && there.some(one => !one.map);
+    });
   };
   /* The finest picture at fifteen places of a view, as they show just then: what decides how sharp it looks. */
   const finest = ([x, y, w], shows, pixels) => {
@@ -375,10 +376,15 @@ export async function take(
     },
   };
 
-  /* One dropped on its way is asked for again, later each time; one that is not there, not for ever. */
-  const again = (one, ask) => {
+  /* One dropped on its way is asked for again, later each time; one that is not there, not for ever. Without a network nobody can tell. */
+  const again = (one, ask, told = navigator.onLine) => {
     one.lost = (one.lost ?? 0) + 1;
-    if (one.lost < 5) setTimeout(ask, 2000 * one.lost);
+    if (one.lost < 5 || !told) setTimeout(ask, 2000 * Math.min(one.lost, 5));
+  };
+  /* The last whole view, for a window whose shape may have changed: where it would reach past what is there, it shows less. */
+  const nearer = ([x, y, w, roll], whole) => {
+    const views = Array.from({ length: 16 }, (_, i) => keep([x, y, w * 0.85 ** i, roll]));
+    return views.find(whole) ?? views[0];
   };
 
   /* Without WebGL 2: the nearest picture that fills the screen at each stop, as a plain image. The last one stays as it was until the next has come and faded in over it. */
@@ -387,10 +393,8 @@ export async function take(
     cuts = true;
     for (const one of ready.splice(0)) one.bits.close();
     stand = box.appendChild(document.createElement('div'));
-    const images = {},
-      views = {},
-      loaded = name => images[name].complete && images[name].naturalWidth;
-    let drawn, front;
+    const images = {};
+    let drawn, front, cut;
     Object.assign(stand.style, { position: 'absolute', inset: 0, overflow: 'hidden', isolation: 'isolate' });
     const add = one => {
       const image = Object.assign(new Image(), { src: one.src, alt: '', onerror: () => again(one, () => (image.src = one.src)) });
@@ -405,35 +409,61 @@ export async function take(
       });
       return stand.appendChild(image);
     };
+    /* Whether these, side by side when there are several, fill a view. */
+    const fills = (names, [x, y, width]) => {
+      const [w, h] = [width / 2, (width / 2) * shape()],
+        some = names.map(name => all[name]),
+        { y: top, w: wide, ratio } = some[0];
+      return (
+        Math.min(...some.map(one => one.x)) <= x - w * 0.99 &&
+        Math.max(...some.map(one => one.x + one.w)) >= x + w * 0.99 &&
+        top <= y - h * 0.97 &&
+        top + wide * ratio >= y + h * 0.97
+      );
+    };
+    /* The pictures that show a view: the nearest one that fills it or, on a seam, where none does alone, the row it touches. */
+    const framed = view => {
+      const [x, , width] = view,
+        shown = list.filter(one => live.show[one.name] > 0.5),
+        best = shown.filter(one => fills([one.name], view)).slice(-1),
+        row = shown.filter(one => !one.in && Math.abs(one.x + one.w / 2 - x) < (one.w + width) / 2),
+        names = [best, row, [list[0]]].find(some => some.length).map(one => one.name);
+      for (const name of names) images[name] ??= add(all[name]);
+      return { names, came: names.every(name => images[name].complete && images[name].naturalWidth) };
+    };
     return () => {
+      let old = live.view;
       live.view = here();
       each(live);
-      const [x, y, width] = live.view,
-        [w, h] = [width / 2, (width / 2) * shape()],
-        fills = one =>
-          one.x <= x - w * 0.99 && one.x + one.w >= x + w * 0.99 && one.y <= y - h * 0.97 && one.y + one.w * one.ratio >= y + h * 0.97,
-        best = list.filter(one => fills(one) && live.show[one.name] > 0.5).at(-1) ?? list[0];
-      images[best.name] ??= add(best);
-      views[best.name] = live.view;
-      // The visitor may move on before even the first image decodes. Keep each image with its own camera.
-      if (loaded(best.name)) front = best.name;
-      else front ??= Object.keys(images).find(loaded);
-      if (front && front !== best.name) {
-        live.view = keep(views[front]);
+      const next = framed(live.view);
+      if (!front && !next.came) {
+        // A reader may be faster than the pictures: until theirs has come, this shows the view it opens on.
+        old = keep(seek(at));
+        const first = framed(old);
+        if (first.came) [front, cut] = [first.names, true];
+      }
+      if (next.came) {
+        // The first one has nothing to fade in over, and one that moves cannot also stay as it was for its neighbour.
+        if (`${next.names}` !== `${front}`) cut = !front || next.names.some(name => front.includes(name));
+        front = next.names;
+      } else if (front) {
+        live.view = nearer(old, view => fills(front, view));
         each(live);
       }
       const key = `${front} ${live.view} ${box.clientWidth} ${box.clientHeight}`;
       if (!front || key === drawn) return;
       drawn = key;
       stand.style.background = `rgb(${(beyond ?? [0, 0, 0]).map(v => v * 255)})`;
-      const [left, top] = live.place(front, 0, 0);
-      Object.assign(images[front].style, {
-        width: `${live.width(front)}px`,
-        transform: `translate(${left}px, ${top}px) rotate(${-live.view[3]}rad)`,
-      });
+      for (const name of front) {
+        const [left, top] = live.place(name, 0, 0);
+        Object.assign(images[name].style, {
+          width: `${live.width(name) + 1}px`, // Neighbours overlap a little, or a line shows between them.
+          transform: `translate(${left}px, ${top}px) rotate(${-live.view[3]}rad)`,
+        });
+      }
       for (const [name, { style }] of Object.entries(images)) {
-        const shows = +(name === front);
-        Object.assign(style, { zIndex: shows, opacity: shows, transition: shows ? 'opacity .4s' : 'opacity 0s .4s' });
+        const place = front.indexOf(name) + 1;
+        Object.assign(style, { zIndex: place, opacity: +!!place, transition: cut ? 'none' : place ? 'opacity .4s' : 'opacity 0s .4s' });
       }
     };
   };
@@ -455,7 +485,7 @@ export async function take(
       if (!ready.includes(one)) ready.push(one);
     } catch (error) {
       console.error(error);
-      again(one, () => Object.assign(one, { finer: false, asked: !!(one.map || one.bits) }));
+      again(one, () => Object.assign(one, { finer: false, asked: !!(one.map || one.bits) }), !(error instanceof TypeError));
     }
     running--;
   };
@@ -491,6 +521,7 @@ export async function take(
       stood = 0,
       moved = false,
       waited = false,
+      whole = null, // The last view in which nothing was missing, and what showed in it.
       came = -1e4;
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
@@ -522,7 +553,9 @@ export async function take(
       set([...edge, ['MIN_FILTER', 'LINEAR_MIPMAP_LINEAR']]);
       one.bits.close();
       one.bits = null;
-      one.since ??= live.view ? performance.now() : -1e4;
+      let under = all[one.over] ?? all[one.in];
+      while (under && !under.map) under = all[under.in];
+      one.since ??= live.view && (one.clear || under) ? performance.now() : -1e4; // It fades in over what lies under it; over nothing it would come up from black.
       one.used = performance.now();
       drawn = '';
     };
@@ -564,8 +597,7 @@ export async function take(
         H = canvas.height,
         tall = H / W;
       const still = here(),
-        sways = calm ? 0 : sway * still[2],
-        old = live.view;
+        sways = calm ? 0 : sway * still[2];
       let view = keep([
         still[0] + Math.sin(now / 5300) * sways,
         still[1] + Math.sin(now / 4100 + 1) * sways * 0.8,
@@ -578,12 +610,16 @@ export async function take(
       const next = ready.findIndex(one => !one.map || now - rest > 150);
       if (next >= 0) upload(ready.splice(next, 1)[0]);
       const [touched, under] = needs(view),
-        visible = some => some.filter(one => live.show[one.name] > 0);
-      let shown = visible(under);
-      // While a picture for this view is on its way the camera waits where it was, or a jump would show an empty place.
-      const waits = !!old && (!shown.some(one => one.map) || (shown.some(one => !one.map) && awaits(view))),
-        held = waits ? keep(old) : null, // Fit the last picture to the current viewport if it changed while waiting.
-        stays = held ? needs(held)[1] : [];
+        visible = (some, shows) => some.filter(one => shows[one.name] > 0);
+      let shows = live.show,
+        shown = visible(under, shows);
+      // A reader may be faster than the pictures: until theirs has come, the camera shows the view it opens on.
+      if (!whole && !awaits(keep(seek(at)))) whole = { view: keep(seek(at)), shows: { ...live.show } };
+      // While a picture for this view is on its way the camera waits where it was, or a jump would show an empty place. So does the hour, when the next one's picture is late.
+      const late = one => one.over && !one.map && all[one.over].map && !(shows[one.over] > 0) && whole?.shows[one.over] > 0,
+        waits = !shown.some(one => one.map) || shown.some(late) || (shown.some(one => !one.map) && awaits(view)),
+        held = waits && whole ? nearer(whole.view, one => !awaits(one, whole.shows)) : null,
+        stays = held ? needs(held, settled(whole.shows))[1] : [];
       // Until somebody scrolls, only the pictures of the first steps are fetched, and of those only what the wider one is not sharp enough for; then all that lie on the way.
       const lacks = (some, w) =>
         some.filter(one => {
@@ -617,13 +653,15 @@ export async function take(
         gl.deleteTexture(far.map);
         far.map = null;
         far.asked = far.finer = false;
-        far.pixels = undefined;
+        far.pixels = far.since = undefined;
       }
 
+      if (waits && !whole) return; // The <img> stays until there is a whole view to show.
       if (held) {
         live.view = view = held;
         each(live);
-        shown = visible(stays);
+        shows = whole.shows;
+        shown = visible(stays, shows);
       } else if (waited && !calm) {
         // The new view comes through the last frame, with all that arrived meanwhile.
         gl.bindFramebuffer(gl.FRAMEBUFFER, stage);
@@ -633,7 +671,8 @@ export async function take(
         for (const one of shown) if (one.map) one.since = -1e4;
       }
       waited = waits;
-      const key = `${view} ${Object.values(live.show)} ${shown.map(one => +!!one.map)}`;
+      if (!waits) whole = { view, shows: { ...live.show } };
+      const key = `${view} ${Object.values(shows)} ${shown.map(one => +!!one.map)}`;
       if (key === drawn && calm) return;
       drawn = key;
       if (!shown.some(one => one.map)) return;
@@ -711,7 +750,7 @@ export async function take(
         }
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       };
-      const share = one => (one.map ? (calm ? 1 : smooth(0, 260, now - one.since)) * clamp(live.show[one.name]) : 0);
+      const share = one => (one.map ? (calm ? 1 : smooth(0, 260, now - one.since)) * clamp(shows[one.name]) : 0);
       shown.forEach((one, i) => {
         if (!one.map) return;
         let left = 1;

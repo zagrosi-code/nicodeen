@@ -885,6 +885,17 @@ def lessons_command(args: argparse.Namespace) -> int:
         **({"next_action": _omitted(omitted, left)} if omitted else {})}, text=_lessons_text)
 
 
+def add_lesson_command(args: argparse.Namespace) -> int:
+    try:
+        report = _lessons.add(_target(args, None), args.title, file=args.file, text=args.text, id=args.id, level=args.level, paths=args.paths,
+                              applies_when=args.applies_when, retire_when=args.retire_when)
+    except RuleError as exc:
+        return _refusal(exc)
+    except (OSError, ValueError) as exc:
+        return _output.print_json({"success": False, "error": str(exc)}, 1)
+    return _output.print_json(report)
+
+
 def add_commands(sub: Any, invoke_command: Any) -> None:
     command = sub.add_parser("rules", help="Select the rules covering touched files; check one verdict per MUST rule.")
     actions = command.add_subparsers(dest="rules_action", required=True)
@@ -906,8 +917,20 @@ def add_commands(sub: Any, invoke_command: Any) -> None:
         parser.add_argument("--touched", action="append", default=[], help="A touched path; repeatable.")
         if action == "check":
             parser.add_argument("--verdicts", required=True, help='JSON file holding {"verdicts": [...]}.')
-    lessons = sub.add_parser("lessons", help="Load the lessons a change needs, within a fixed byte budget.")
-    selection = lessons.add_subparsers(dest="lessons_action", required=True).add_parser(
+    lessons = sub.add_parser("lessons", help="Load the lessons a change needs, or add one.").add_subparsers(
+        dest="lessons_action", required=True)
+    addition = lessons.add_parser("add", description="Write one lesson, once it is known to load and is not said already.")
+    addition.set_defaults(func=invoke_command, handler=("rules", "add_lesson_command"))
+    addition.add_argument("--target-dir", help="The project folder that keeps the lessons; the current folder by default.")
+    addition.add_argument("--title", required=True, help="The rule in one sentence.")
+    addition.add_argument("--applies-when", required=True, help="The work this matters for.")
+    addition.add_argument("--retire-when", required=True, help="What makes it needless.")
+    addition.add_argument("--text", default="", help="The reason, and the right way.")
+    addition.add_argument("--paths", help="Globs the rule covers, separated by commas; ! excludes.")
+    addition.add_argument("--level", choices=_rule_sources.LEVELS, help="Make it a rule that plan review and Finish check. Needs --id.")
+    addition.add_argument("--id", help="A short name no other rule has.")
+    addition.add_argument("--file", help="The area it belongs to, such as jobs for lessons/jobs.md. Defaults to lessons.md.")
+    selection = lessons.add_parser(
         "select", description="Print, as JSON, the lessons that apply to the touched files and words, MUST and "
                               f"MUST NOT ones first, within {_lessons.BUDGET:,} bytes of lesson text.")
     selection.set_defaults(func=invoke_command, handler=("rules", "lessons_command"))

@@ -377,6 +377,20 @@ def test_statements_do_not_stale_receipts(runtime, tmp_path):
         assert snapshot() != baseline, name
 
 
+def test_what_another_run_is_writing_does_not_stale_receipts(runtime, tmp_path):
+    repo = new_repository(tmp_path / "repo")
+    snapshot = lambda: runtime.mutable_inputs.verification_snapshot(repo / PLAN, repo)["source_digest"]
+    before, implementation = snapshot(), repo / PLAN / "implementation"
+    implementation.mkdir(exist_ok=True)
+    with runtime.storage._atomic_write(implementation / ".gitignore", "wb"):
+        [written] = implementation.iterdir()
+        assert runtime.storage.replaced_by(written) == implementation / ".gitignore" and snapshot() == before
+    (implementation / ".gitignore").unlink()
+    assert snapshot() == before
+    (implementation / ".notes.txt.a1b2c3_4").touch()  # What replaces no record of the plan counts like any file.
+    assert snapshot() != before
+
+
 @pytest.mark.parametrize("case", ["source", "link", "folder-link"])
 def test_collect_refuses_plan_files_outside_the_target(runtime, tmp_path, case):
     repo = new_repository(tmp_path / "repo")

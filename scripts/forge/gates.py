@@ -134,7 +134,8 @@ def run_internal_gate(
                 [sys.executable, str(Path(str(CLI_PATH)).resolve()), *command, "--full-output"],
                 cwd=cwd or _storage.current_plugin_root(),
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout_seconds,
             )
     except subprocess.TimeoutExpired as exc:

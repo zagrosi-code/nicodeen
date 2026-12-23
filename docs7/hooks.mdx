@@ -1,61 +1,63 @@
 ---
 title: Project hooks for Claude Code and Codex
-sidebarTitle: Set up project hooks
-description: Restore a saved plan after context compaction, show project rules as files are read and stop an agent that leaves work unrecorded.
+sidebarTitle: Project hooks
+description: Hooks that block risky commands, save files before each turn, hold the agent until tests pass, bring a plan back after compaction and show project rules.
 ---
 
-Hooks let Claude Code or Codex run nicodeen's helper at fixed points in a session. They are
-off until you install them in a project. Answers come from saved plan records and project
-rules, never from a model.
+Hooks let Claude Code or Codex run nicodeen at fixed points in a session. They are off until you ask for
+them, project by project. Answers come from your files, saved plans and test results, never from a model.
+
+```text
+Use nicodeen to block risky commands, save each turn, and not stop until npm test passes.
+```
+
+nicodeen shows you the change to your settings, installs it once you say yes and tests it.
 
 ## Choose the hooks
 
-| Option | What it adds |
-| --- | --- |
-| `--planning-dir` | After compaction, restores the plan's section, next action and owned files. Names the active section in each prompt. Lets agents run `status`, `next-section`, `team status` and `resume` without a permission prompt when the command spells out the helper's full path |
-| `--stop-gate` | Blocks the agent's first attempt to finish while work is unrecorded. Needs `--planning-dir` |
-| `--rule-briefs` | Shows the agent the project rules for each file it reads |
-| `--guardrails` | Blocks [risky commands](/guardrails) |
+| Say | Option | What it does |
+| --- | --- | --- |
+| “block risky commands” | `--guardrails` | Refuses [dangerous commands](/guardrails) |
+| “save each turn” | `--undo` | Saves the project's files before each prompt and each command that can discard work, for [undo](/undo) |
+| “don't stop until the tests pass” | `--check "npm test"` | Runs your command when the agent [wants to finish](/finish-check) |
+| “bring our plan back after compaction” | `--planning-dir` | Restores the plan's section, next action and owned files, and lets agents read its progress without a permission prompt |
+| “don't stop with unrecorded work” | `--stop-gate` | Blocks the agent's first attempt to finish while plan work is unrecorded. Needs `--planning-dir` |
+| “show me the rules for each file” | `--rule-briefs` | Gives the agent the project rules for each file it reads |
 
-Combine the options in one command.
+## Install hooks yourself
 
-## Install hooks for a saved plan
-
-These hooks bring a nicodeen plan back after compaction. For a plan of your own, see
-[Keep a plan after compaction](/plan-after-compaction).
-
-Work from the project root and pass the folder that [`status` reads](/resume). Check that
-the version matches `claude plugin list`, then preview the change, write it and test it.
+Combine the options in one command, from the project root. Check that the version matches
+`claude plugin list`, then preview the change, write it and test it.
 
 ```bash
 helper=$(command ls -t ~/.claude/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
 python3 "$helper" --version
-plan="/absolute/path/to/the/saved/plan"
 python3 "$helper" hooks install --host claude --target-dir "$PWD" \
-  --planning-dir "$plan" --dry-run --pretty
+  --guardrails --undo --check "npm test" --dry-run --pretty
 python3 "$helper" hooks install --host claude --target-dir "$PWD" \
-  --planning-dir "$plan" --pretty
+  --guardrails --undo --check "npm test" --pretty
 python3 "$helper" hooks self-test --host claude --target-dir "$PWD" --pretty
 ```
 
-The self-test sends each installed hook a sample event. Expect:
+The self-test sends each installed hook a sample event and ends with `Status: PASS`. Among its lines:
 
 ```text
-nicodeen HOOKS SELF-TEST
-Status: PASS
-Path: /work/app/.claude/settings.json
-[PASS] permission on PermissionRequest 'Bash': 2 checks agree
-[PASS] compact on SessionStart 'compact': 2 checks agree
-[PASS] scope on UserPromptSubmit: 1 check agree
+[PASS] undo on UserPromptSubmit: 1 check agrees
+[PASS] check-start on UserPromptSubmit: 1 check agrees
+[PASS] check on Stop: 1 check agrees
 ```
 
-Open `/hooks` in the host to confirm that it loaded them. Claude Code entries go into
-`.claude/settings.json`. For Codex, write `~/.codex` and `--host codex`, which fills
-`.codex/hooks.json`, then approve the entries in `/hooks`. Your other settings stay. The
-entries hold paths from this machine, so keep them out of shared commits and install the
-hooks in every clone and linked worktree.
+A last line, `Not called by Claude Code yet: undo, check`, goes with the next prompt and answer. If it
+stays, your host skips these hooks: trust the folder or, in Codex, approve them in `/hooks`.
 
-## Stop an agent that leaves work unrecorded
+Claude Code entries go into `.claude/settings.json`. For Codex, write `~/.codex` and `--host codex`, which
+fills `.codex/hooks.json`. Your other settings stay. The entries hold paths from this machine, so keep them
+out of shared commits and install the hooks in every clone and linked worktree.
+
+## Install hooks for a saved plan
+
+These hooks bring a nicodeen plan back after compaction. For a plan of your own, see
+[Keep a plan after compaction](/plan-after-compaction). Pass the folder that [`status` reads](/resume).
 
 ```bash
 helper=$(command ls -t ~/.claude/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
@@ -65,23 +67,28 @@ python3 "$helper" hooks install --host claude --target-dir "$PWD" \
 python3 "$helper" hooks self-test --host claude --target-dir "$PWD" --pretty
 ```
 
-The self-test adds `[PASS] stop on Stop: 2 checks agree`. The hook blocks the agent's first
-attempt to finish while a started section has no recorded result, a saved check no longer
-matches the code, the final integration check is missing, or the plan's records can't be
-read. The reason ends with the command to run or names the record it can't read. A second
-attempt passes, so the agent can still stop and report a problem. Sections waiting for your
-decision never block. For Codex, write `~/.codex` and `--host codex`.
+Expect:
+
+```text
+nicodeen HOOKS SELF-TEST
+Status: PASS
+Path: /work/app/.claude/settings.json
+[PASS] permission on PermissionRequest 'Bash': 2 checks agree
+[PASS] compact on SessionStart 'compact': 2 checks agree
+[PASS] scope on UserPromptSubmit: 1 check agrees
+[PASS] stop on Stop: 2 checks agree
+```
+
+With `--stop-gate`, the agent's first attempt to finish is blocked while a started section has no recorded
+result, a saved check no longer matches the code, the final integration check is missing, or the plan's
+records can't be read. The reason ends with the command to run or names the record it can't read. A second
+attempt passes, so the agent can still stop and report a problem. Sections waiting for your decision never
+block.
 
 ## Show project rules as files are read
 
-```bash
-helper=$(command ls -t ~/.claude/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
-python3 "$helper" hooks install --host claude --target-dir "$PWD" --rule-briefs --pretty
-```
-
-This works without a plan. When the agent reads `src/jobs/retry.py`, it also gets the rules
-that cover that path, and you see `nicodeen brief: 2 rules for src/jobs/retry.py.` To write
-rules, see
+`--rule-briefs` works without a plan. When the agent reads `src/jobs/retry.py`, it also gets the rules that
+cover that path, and you see `nicodeen brief: 2 rules for src/jobs/retry.py.` To write rules, see
 [path-scoped rules](https://github.com/zagrosi-code/nicodeen/blob/main/docs/rules.md).
 
 ## Remove the hooks
@@ -91,8 +98,9 @@ helper=$(command ls -t ~/.claude/plugins/cache/zagrosi/nicodeen/*/scripts/zagros
 python3 "$helper" hooks uninstall --host claude --target-dir "$PWD"
 ```
 
-This removes nicodeen's hooks for that host and leaves all others. Add `--rule-briefs` or
-`--guardrails` to remove only those. For Codex, write `~/.codex` and `--host codex`.
+This removes nicodeen's hooks for that host and leaves all others. Add `--guardrails`, `--undo`, `--check`
+or `--rule-briefs` to remove only those. For Codex, write `~/.codex` and `--host codex`. With guardrails on,
+run it yourself, because agents can't.
 
 ## Fix a hook error
 
@@ -100,11 +108,12 @@ This removes nicodeen's hooks for that host and leaves all others. Add `--rule-b
 | --- | --- |
 | Ends `so the context hooks would stay silent` | Follow the next step it gives: pass the plan folder that `status` reads, or start that plan with nicodeen first |
 | `stop-gate-needs-planning-dir` | Add `--planning-dir` beside `--stop-gate` |
-| `nothing-to-install` | Pass `--planning-dir`, `--guardrails` or `--rule-briefs` |
+| `nothing-to-install` | Pass at least one of [the options](#choose-the-hooks) |
 | `nicodeen hooks go only in project files` | Point `--target-dir` at a project, not your home folder |
-| A hook error after an update | Hooks that a version before 0.9.13 installed name its folder. Run `hooks install` once more with the same options, then the self-test |
-| `nicodeen guard hook failed`, or another hook's name | The hook finds no copy of nicodeen, or `python3` is too old. Reinstall nicodeen with Python 3.11 or newer, run `hooks install` again if it moved, or delete its hooks from the settings file. Until then, the guard blocks every call it checks |
+| A hook error after an update | Hooks that a version before 0.9.13 installed name its folder. Run `hooks install` once more with the same options, then the self-test. Other plugins' hooks [break too](/hooks-after-update) |
+| `nicodeen guard hook failed`, or another hook's name | The hook finds no copy of nicodeen, or no Python 3.11 or newer. Reinstall what is missing, run `hooks install` again if nicodeen moved, or delete its hooks from the settings file. Until then, the guard blocks every call it checks |
 | `other-copy-runs` | Run the self-test command that the error gives |
+| No message, and nothing happens | Run the [self-test](#install-hooks-yourself), which names the hooks your host skips |
 | Prompts name an old plan, or none | Run `hooks install` again with the new `--planning-dir`. Repeat `--stop-gate`, because leaving it out removes that hook |
 
 The

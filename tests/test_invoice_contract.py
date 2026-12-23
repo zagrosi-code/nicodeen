@@ -134,5 +134,5 @@ def test_baseline_and_shared_calculation_preserve_public_contracts(workspace, ca
     selected = "cleanup" if case == "baseline" else case.removesuffix("-options")
     result = check(workspace, selected)
     assert result.returncode == 0, result.stderr
-    cases = json.loads((ROOT / "examples/evals/coding/cases.json").read_text())
+    cases = json.loads((ROOT / "examples/evals/coding/cases.json").read_text(encoding="utf-8"))
     assert json.loads(result.stdout) == {"case": selected, "assertions": cases[selected]["assertions"]}

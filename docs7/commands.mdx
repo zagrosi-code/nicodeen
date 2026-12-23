@@ -1,16 +1,16 @@
 ---
-title: Run nicodeen helper commands
-sidebarTitle: Run helper commands
-description: Copy the right nicodeen command, read its output, check an installation and trace a line back to its requirement.
+title: "nicodeen commands: check a diff, find callers, test gaps, stale docs and lost work"
+sidebarTitle: Commands
+description: The commands behind the skills, for agents and for people who like to look themselves. What each one answers, how to read it and what the words in a report mean.
 ---
 
-The skills run these commands for you. Run them yourself to inspect a project or a saved
-plan without starting work.
+Say what you need and nicodeen runs these for you. Run them yourself to look at a project: the
+commands in the next section change no code.
 
 ## Copy a command
 
 Work from the project root. The first line finds the installed copy of nicodeen. Replace the
-sample files and plan with yours.
+sample files, test command and plan with yours.
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
@@ -24,6 +24,18 @@ python3 "$helper" status --path "$plan" --pretty
 python3 "$helper" impact --file src/labels.py --symbol normalize --pretty
 # What does my uncommitted change affect?
 python3 "$helper" review-diff --pretty
+# What did this branch leave behind?
+python3 "$helper" leftovers --pretty
+# Which changed lines would no test catch?
+python3 "$helper" test-gaps --pretty -- npm test
+# Do the docs still match the code?
+python3 "$helper" doc-check --pretty
+# Which ways into this app need a check?
+python3 "$helper" security-scan --pretty
+# Is this branch ready for review?
+python3 "$helper" pr ready --pretty
+# What would an undo change?
+python3 "$helper" undo show --pretty
 # Can I run mutation checks on this file?
 python3 "$helper" mutation-plan --file src/labels.py --pretty
 # Which reviewers can I use?
@@ -34,7 +46,9 @@ python3 "$helper" team status --target-dir "$PWD" --pretty
 python3 "$helper" auto-update status --pretty
 ```
 
-The guides on [plans](/resume), [reviews](/review), [mutation checks](/verification),
+The guides on [plans](/resume), [reviews](/review), [leftovers](/cleanup),
+[test gaps](/write-tests), [docs](/agents-md), [security](/security-check),
+[pull requests](/pull-request), [undo](/undo), [mutation checks](/verification),
 [reviewers](/models), [teams](/team) and [updates](/update) explain the results.
 
 ## List the commands
@@ -45,40 +59,30 @@ python3 "$helper" commands --pretty
 python3 "$helper" commands --phase quality --verbose --pretty
 ```
 
-`commands` lists the main ones, and `--verbose` adds an example for each. The phases are
+`commands` lists the main ones. `--verbose` adds examples to run after the line it prints at the
+top, which names your installed copy. The phases are
 `project`, `plan`, `implement`, `debug`, `quality`, `release` and `utility`.
 `python3 "$helper" --help` names every command, and `--help` after a name shows its options.
 
 ## Read the output
 
 Commands print JSON. `--pretty` prints most results as text; `build-report` has only JSON,
-and `delivery status` takes `--format markdown`. A failed command exits with a nonzero code:
-read `error` or `findings` for the cause and `next_action` for the fix.
+and `delivery status` takes `--format markdown`. Exit code 0 means that the report was made, even
+when it lists problems. With any other code, read `error` or `findings` for the cause and
+`next_action` for the fix.
 
-## Check the installation
+| Word in a report | What it means |
+| --- | --- |
+| Section | One part of a plan, with its own files, tests and checks |
+| Admitted | The plan passed its checks, so building may start |
+| Red run | The new test failing, before the change that makes it pass |
+| Receipt | The saved result of a check: its command, exit code and the exact files it covers |
+| Stale | Those files changed since, so the check has to run again |
+| Sealed | Written by another agent and hidden from the builder until the end |
+| Mutant, survivor | A small mistake made on purpose, and one that no test noticed |
+| Gate | A check that has to pass before the next step |
 
-```bash
-helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
-python3 "$helper" --version
-python3 "$helper" doctor --plugin-root "${helper%/scripts/*}" --pretty
-```
-
-A healthy installation prints the version that your host lists, then:
-
-```text
-nicodeen GATE: DOCTOR
-Status: PASS   Score: 100   Strict: False
-Path: /Users/you/.claude/plugins/cache/zagrosi/nicodeen/0.9.8
-Host: claude
-Claude Code plugin: 0.9.8 (user)   Current: True
-Findings: none
-```
-
-`Current: False` means that Claude Code has a different version, and `Next` gives the
-command to fix it. For Codex, compare with `codex plugin list --marketplace zagrosi`. If the
-status is not `PASS`, read `Findings`. To repair missing or changed files, run
-`codex plugin add nicodeen@zagrosi` again, or in Claude Code
-`claude plugin uninstall nicodeen@zagrosi` and then install it.
+To check the installation itself, see [Fix a problem](/troubleshooting).
 
 ## Trace a line to its requirement
 
@@ -117,7 +121,8 @@ python3 "$helper" lessons select --touched src/labels.py --words "label format" 
 
 The first lists the project rules, decision records and lessons that cover the file, binding
 ones first. The second prints the lessons that earlier work recorded, narrowed to the file
-and words once they exceed 12,000 bytes. Both only read. See
+and words once they exceed 12,000 bytes. Both only read. To add one, say “Use nicodeen to
+remember: dates are stored in UTC”. See
 [path-scoped rules](https://github.com/zagrosi-code/nicodeen/blob/main/docs/rules.md) and
 [lessons](https://github.com/zagrosi-code/nicodeen/blob/main/docs/lessons.md).
 
@@ -130,6 +135,18 @@ python3 "$helper" build-report --planning-dir "$plan"
 ```
 
 This reports the checks a plan ran, how long they took and which ones repeated, without
-running anything. A total of `null` means that a record is missing, and the field beginning
-with `observed_` shows what was recorded. See
+running anything. A total of `null` means that a record is missing. See
 [build measurements](https://github.com/zagrosi-code/nicodeen/blob/main/docs/build-measurements.md).
+
+## Go further
+
+These jobs have a reference page instead of a guide:
+
+| To | Read |
+| --- | --- |
+| Turn a customer's words, such as “the work queue is empty”, into the feature and its check | [Features](https://github.com/zagrosi-code/nicodeen/blob/main/docs/features.md) |
+| Keep a whole kind of mistake from coming back | [Prevention](https://github.com/zagrosi-code/nicodeen/blob/main/docs/prevention.md) |
+| Deliver several parts of a plan in one pull request | [Section groups](https://github.com/zagrosi-code/nicodeen/blob/main/docs/section-groups.md) |
+| Ask for CI jobs and sign-offs before a delivery counts | [Required checks](https://github.com/zagrosi-code/nicodeen/blob/main/docs/required-checks.md) |
+| Compare recorded trials | [Outcomes](https://github.com/zagrosi-code/nicodeen/blob/main/docs/outcomes.md) |
+| Choose a practice for a hard decision | [Engineering](https://github.com/zagrosi-code/nicodeen/blob/main/docs/engineering.md) |

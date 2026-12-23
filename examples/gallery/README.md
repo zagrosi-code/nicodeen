@@ -14,6 +14,6 @@ remain `examples/saas` and `examples/typescript-app`.
 | `ai-agent-app` | AI products, auth |
 
 Pass a scenario's `requirements.md` to `nicodeen` using the
-[command for your host](../../README.md#use). The same starters work in Codex
+[command for your host](../../README.md#say-what-you-need). The same starters work in Codex
 and Claude Code. nicodeen selects the appropriate workflow; use `project`
 for decomposition alone. Request `standard` or `deep` when the scope needs more scrutiny.

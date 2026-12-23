@@ -157,7 +157,7 @@ def test_every_test_module_runs_once_on_each_platform():
     assert (condition, sorted(selectors)) == (POSIX_CONDITION, sorted(POSIX_ONLY)), (
         "macOS and Linux run POSIX-only modules in their step")
     expected = {("ubuntu-latest", "3.11"): 3, ("ubuntu-latest", "3.12"): 3, ("ubuntu-latest", "3.x"): 3,
-                ("macos-latest", "3.12"): 5, ("windows-latest", "3.12"): 11}
+                ("macos-latest", "3.12"): 5, ("windows-latest", "3.12"): 12}
     assert matrix_rows("workflow_dispatch") == matrix_rows("push"), "Manual runs must use the release matrix"
     selected = scheduled_modules(steps, matrix_rows("push"), expected)
     excused = {"Linux": set(), "macOS": {*LINUX_ONLY}, "Windows": {*LINUX_ONLY, *POSIX_ONLY, NATIVE}}
@@ -184,14 +184,15 @@ def all_modules():
 
 def test_pr_covers_every_module_and_platform_smokes():
     steps = pytest_steps(job(WORKFLOW.read_text(), "compatibility"), COMPATIBILITY_PREFIX)
-    expected = {("ubuntu-latest", "3.11"): 1, ("ubuntu-latest", "3.12"): 9, ("ubuntu-latest", "3.x"): 1,
-                ("macos-latest", "3.12"): 2, ("windows-latest", "3.12"): 3}
+    expected = {("ubuntu-latest", "3.11"): 1, ("ubuntu-latest", "3.12"): 10, ("ubuntu-latest", "3.x"): 1,
+                ("macos-latest", "3.12"): 2, ("windows-latest", "3.12"): 4}
     selected = scheduled_modules(steps, matrix_rows("pull_request"), expected)
     assert selected["ubuntu-latest", "3.12"] == Counter(all_modules()), "Run every module once on PRs"
     # Pin the checks off the primary platform, even if a file moves between shards.
     platform = Counter(f"tests/test_{name}.py" for name in (
         "providers", "automatic_updates", "stable_update", "helper_termination",
-        "lock_files", "install_config_safety", "repository_paths", "native_host_selection", "design_kit"))
+        "lock_files", "install_config_safety", "repository_paths", "native_host_selection", "design_kit",
+        "undo", "lost_files", "finish_check", "hook_calls", "handover"))
     windows = Counter(f"tests/test_{name}.py" for name in (
         "attestation_records", "verification_history", "rule_briefs", "workflow_efficiency"))
     aliases = Counter(f"tests/test_{name}.py" for name in (

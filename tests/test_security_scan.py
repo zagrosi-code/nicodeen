@@ -1,0 +1,830 @@
+"""Every way into a project is listed, harmless code is not, no secret is shown, and each way in keeps one proven answer."""
+
+import base64
+import hashlib
+import json
+import re
+
+import pytest
+
+from forge_test_helpers import ROOT, SCRIPT, run_raw
+from runtime_support import load_runtime
+from test_undo import git, write
+
+SUPABASE = {"supabase/config.toml": "project_id = 'x'\n"}
+# Joined here, so that no scanner takes this file for a leak.
+STRIPE = "sk" + "_live_" + "A1b2C3d4E5f6G7h8I9j0"
+WORD = "h7Gk29ds"
+ODD = "h7$Gk29ds"
+KEY_BODY = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKjMzEfYyjiWA4R4bM2bS1GB4t7NXp98C3SC6dVMvDu"
+
+
+@pytest.fixture(scope="module")
+def forge():
+    return load_runtime(SCRIPT)
+
+
+@pytest.fixture
+def scan(forge, tmp_path):
+    root = (tmp_path / "app").resolve()
+    root.mkdir()
+
+    def run(files):
+        write(root, files)
+        return forge.security_scan.scan(root)[0]
+
+    run.root = root
+    return run
+
+
+def doors(report):
+    return sorted((f"{row['method']} {row['path']}", bool(row["check"])) for row in report["doors"])
+
+
+@pytest.mark.parametrize("files,found", [
+    ({"app/(shop)/api/orders/[id]/route.ts": "export async function GET(req: Request): Promise<{ ok: boolean }> {\n  await requireUser();\n}\n"
+      "export const DELETE = async () => {\n  await db.drop();\n};\n"}, [("DELETE /api/orders/[id]", False), ("GET /api/orders/[id]", True)]),
+    ({"app/api/auth/route.ts": "const handler = NextAuth(options);\nexport { handler as GET, handler as POST };\n"}, [("GET /api/auth", False), ("POST /api/auth", False)]),
+    ({"pages/api/users/index.ts": "export default async function handler(req, res) {\n  const session = await getServerSession(req, res);\n}\n"}, [("ALL /api/users", True)]),
+    ({"src/routes/pay/+server.ts": "export const POST = async ({ request }) => {};\n", "src/routes/pay/+page.server.ts": "export const actions = {\n  default: async () => {},\n};\n"},
+     [("ACTIONS /pay", False), ("POST /pay", False)]),
+    ({"app/routes/orders.$id.tsx": "export async function loader() {}\nexport const action = async () => { await requireUserId(request); };\n"}, [("ACTION /orders/$id", True), ("LOADER /orders/$id", False)]),
+    ({"server/api/users.ts": "export default defineEventHandler(async (event) => {});\n"}, [("ALL /api/users", False)]),
+    ({"src/pages/feed.ts": "export async function GET() {}\n"}, [("GET /feed", False)]),
+    ({"supabase/functions/notify/index.ts": "Deno.serve(async (req) => {});\n"}, [("ALL /notify", False)]),
+    ({"src/app.js": 'const app = express();\napp.get("/me", requireAuth, show);\napp.post("/login", login);\n', "src/login.js": "function login(req, res) {\n  res.end();\n}\n"},
+     [("GET /me", True), ("POST /login", False)]),
+    ({"src/app.js": 'const app = express();\napp.put("/me", update);\n', "src/me.js": "async function update(req, res)\n{\n  if (!req.user) return res.end();\n}\n"}, [("PUT /me", True)]),
+    ({"src/app.ts": 'const app = new Hono()\n  .get("/a", (c) => c.text("a"))\n  .post("/b", authMiddleware, (c) => c.text("b"));\n'}, [("GET /a", False), ("POST /b", True)]),
+    ({"app/actions.ts": '"use server";\nexport async function rename(name: string) {\n  await db.rename(name);\n}\nexport const wipe = authedAction(async () => {});\n'},
+     [("action rename", False), ("action wipe", True)]),
+    ({"app/page.tsx": 'async function save(form: FormData) {\n  "use server";\n  await db.save(form);\n}\n'}, [("action save", False)]),
+    ({"server/post.ts": "export const post = router({\n  all: publicProcedure.query(() => []),\n  add: protectedProcedure.mutation(() => 1),\n});\n"},
+     [("protectedProcedure add", True), ("publicProcedure all", False)]),
+    ({"convex/notes.ts": "export const list = query({ args: {}, handler: async (ctx) => {} });\n"}, [("query list", False)]),
+    ({"functions/src/index.ts": "export const pay = functions.https.onCall(async (data, context) => {\n  if (!context.auth) throw new Error();\n});\n"}, [("onCall pay", True)]),
+    ({"src/users.controller.ts": '@Controller("users")\nexport class UsersController {\n  @UseGuards(JwtGuard)\n  @Get(":id")\n  one() {}\n\n  @Delete(":id")\n  drop() {}\n}\n'},
+     [("DELETE /users/:id", False), ("GET /users/:id", True)]),
+    ({"api.py": '@app.get("/items/{id}")\nasync def one(id: int, user=Depends(get_current_user)):\n    return 1\n\n\n@app.route("/pay", methods=["POST", "PUT"])\ndef pay():\n    return 2\n'},
+     [("GET /items/{id}", True), ("POST|PUT /pay", False)]),
+    ({"shop/urls.py": 'urlpatterns = [\n    path("admin/", admin.site.urls),\n    path("me/", views.me),\n    path("all/", views.All.as_view()),\n    path("api/", include("api.urls")),\n]\n',
+      "shop/views.py": "@login_required\ndef me(request):\n    return 1\n\n\nclass All(View):\n    def get(self, request):\n        return 2\n"}, [("ALL /all/", False), ("ALL /me/", True)]),
+    ({"main.go": 'func main() {\n\tmux.HandleFunc("POST /orders", create)\n\tr.Get("/me", requireUser(me))\n}\nfunc create(w http.ResponseWriter, r *http.Request) {\n\tsave(r)\n}\n'},
+     [("GET /me", True), ("POST /orders", False)]),
+    ({"src/main.rs": 'fn app() -> Router {\n    Router::new()\n        .route("/me", get(me).post(rename))\n}\nasync fn me(user: AuthUser) -> String {\n    user.name\n}\n'
+      'async fn rename(body: String) {\n    save(body);\n}\n\n#[delete("/all")]\nasync fn wipe() {\n    drop();\n}\n'}, [("DELETE /all", False), ("GET /me", True), ("POST /me", False)]),
+], ids=lambda value: next(iter(value)) if isinstance(value, dict) else "")
+def test_each_framework_shows_its_doors(scan, files, found):
+    assert doors(scan(files)) == found
+
+
+def listed(report):
+    """Every door by its method and address, and whether it asks."""
+    return ", ".join(sorted(f"{row['method']} {row['path']}" + (" asks" if row["check"] else "") for row in report["doors"]))
+
+
+@pytest.mark.parametrize("files,found", [
+    ({"routes/orders.js": 'const router = express.Router();\nconst c = require("../controllers/orders");\nrouter.route("/").get(c.list).post(c.add);\nrouter.route("/:id")\n  .all(requireUser)\n  .delete(c.drop);\n',
+      "controllers/orders.js": "exports.list = async (req, res) => res.json(1);\nexports.add = async (req, res) => {\n  if (!req.user) return res.end();\n};\n"},
+     "DELETE /:id asks, GET /, POST / asks"),
+    ({"src/server.ts": "export class Server {\n  private app = express();\n  constructor() {\n    this.app.get('/me', this.me);\n  }\n  me = async (req, res) => res.json(req.user);\n}\n"}, "GET /me asks"),
+    ({"app.js": 'const app = require("express")();\nconst API = "/api";\napp.get(["/a", "/b"], (req, res) => res.end());\napp.get(/fly$/, (req, res) => res.end());\napp.post(API + "/c", (req, res) => res.end());\n'
+      'app.put(`${API}/d`, (req, res) => res.end());\napp.post(ROUTES.pay, (req, res) => res.end());\napp.use("/raw", (req, res) => res.json(1));\napp.use("/log", (req, res, next) => next());\n'},
+     "ALL /raw, GET /a, GET /b, GET /fly$/, POST ${ROUTES.pay}, POST /api/c, PUT /api/d"),
+    ({"app.js": 'const app = express();\nconst admin = express.Router();\nadmin.get("/users", (req, res) => res.end());\napp.use("/admin", requireAdmin, admin);\n'}, "GET /admin/users asks"),
+    ({"app.js": 'const app = express(), api = new Router({ prefix: "/api" });\napi.get("/me", (req, res) => res.end());\napp.use("/v1", api);\napp.use(["/v2", "/v3"], requireUser, api);\n'},
+     "GET /v1/api/me, GET /v2/api/me asks, GET /v3/api/me asks"),
+    ({"src/orders.ts": 'export default async function orders(app: FastifyInstance) {\n  app.route({\n    method: ["POST", "PUT"],\n    url: "/pay",\n    async handler(req) { return 1; },\n  });\n'
+      '  app.get<{ Params: P }>("/x", { onRequest: [app.authenticate] }, async (req) => 1);\n}\n'}, "GET /x asks, POST /pay, PUT /pay"),
+    ({"src/app.ts": 'const api = new Hono().basePath("/api");\napi.on(["PUT", "DELETE"], "/post", (c) => c.text("x"));\nconst authed = new Hono().use(authMiddleware);\nauthed.get("/me", (c) => c.text("x"));\n'},
+     "DELETE /api/post, GET /me asks, PUT /api/post"),
+    ({"src/app.ts": 'const app = new OpenAPIHono();\nconst list = createRoute({ method: "get", path: "/users", request: {} });\napp.openapi(list, (c) => c.json(1));\n'}, "GET /users"),
+    ({"server.js": 'const orders = new Router({ prefix: "/orders" });\norders.del("/:id", async (ctx) => { ctx.body = 1; });\n'}, "DELETE /orders/:id"),
+    ({"src/a.controller.ts": 'import { Get } from "@nestjs/common";\n@Controller({ path: "a", version: "1" })\n@UseGuards(AuthGuard("jwt"))\nexport class A {\n  @Public()\n  @Get("open")\n  open() { return 1; }\n  @Delete()\n'
+      '  @ApiOperation({ summary: "}" })\n  wipe() { return 2; }\n}\n', "src/b.ts": '@Resolver()\nexport class B {\n  @Query(() => [Message])\n  all() { return 1; }\n}\n@WebSocketGateway()\nexport class C {\n'
+      '  @SubscribeMessage("wipe")\n  wipe() { return 1; }\n}\n'}, "DELETE /a asks, GET /a/open, Query all, message wipe"),
+    ({"server/users.ts": "export const users = t.router({ all: t.procedure.query(() => 1), posts: router({ list: publicProcedure.query(() => 1) }) });\nexport const drop = publicProcedure.input(z.string()).mutation(() => 1);\n"
+      "export const publicProcedure = t.procedure.use(timing);\n"}, "procedure all, publicProcedure drop, publicProcedure posts.list"),
+    ({"app/api/a/route.ts": "async function list() { await requireUser(); }\nexport { list as GET };\n", "app/api/b/route.ts": 'export { POST } from "@/lib/handlers";\n', "app/api/c/route.ts": "export const { GET } = handlers;\n",
+      "lib/handlers.ts": "export async function POST() { await auth(); }\n", "app/orders/[id]/page.tsx": "export default async function Page() { return null; }\n", "app/about/page.tsx": "export default function Page() { return null; }\n",
+      "app/live/page.tsx": '"use client";\nexport default async function Page() { return null; }\n', "pages/bill.tsx": "export async function getServerSideProps() { return {}; }\n", "pages/api/me.ts": "async function me(req) { return req.user; }\nexport default me;\n"},
+     "ALL /api/me asks, GET /api/a asks, GET /api/c, GET /bill, GET /orders/[id], POST /api/b asks"),
+    ({"app/actions.ts": '"use server";\nexport default async function wipe() {}\nasync function drop(id) {}\nexport { drop as remove };\nexport const act = actionClient.action(async () => 1);\nexport const maxDuration = 60;\n',
+      "app/form.tsx": 'const Form = () => <form action={async (data) => {\n  "use server";\n  await save(data);\n}} />;\n'}, "action act, action inline, action remove, action wipe"),
+    ({"src/routes/a/+page.server.ts": "export const load = async () => 1;\n", "src/routes/a/x.remote.ts": "export const one = query(z.string(), async (id) => 1);\nexport const drop = command(async () => 1);\n",
+      "src/routes/b/+server.ts": "export const fallback = async () => 1;\n"}, "ALL /b, LOAD /a, command drop, query one"),
+    ({"app/routes/orders/route.tsx": "export const loader = async () => 1;\n", "app/routes/_auth.orders_.$id.tsx": "export async function action() {}\n"}, "ACTION /orders/$id, LOADER /orders"),
+    ({"server/api/orders/[id].delete.ts": "export default defineEventHandler(async (event) => 1);\n", "server/routes/feed.ts": "const feed = eventHandler(() => 1);\nexport default feed;\n"}, "ALL /feed, DELETE /api/orders/[id]"),
+    ({"src/pages/api/a.ts": "export const ALL = async () => 1;\n", "src/pages/me.astro": "---\nconst me = Astro.locals.user;\n---\n<p>x</p>\n", "src/pages/index.astro": "<p>x</p>\n",
+      "src/actions/index.ts": "export const server = {\n  drop: defineAction({ handler: async () => 1 }),\n};\n"}, "ALL /api/a, GET /me asks, defineAction drop"),
+    ({"convex/http.ts": 'const http = httpRouter();\nhttp.route({ path: "/hook", method: "POST", handler: httpAction(async () => 1) });\n', "convex/a.ts": "export const a = authedQuery({});\nexport const b = internalMutation({});\n"}, "POST /hook, authedQuery a asks"),
+    ({"functions/index.js": "exports.a = onRequest(async (req, res) => res.end());\nexports.b = functions.region(\"x\").https.onCall((data) => 1);\nexports.c = onDocumentCreated(\"x\", () => 1);\n"}, "onCall b, onRequest a"),
+    ({"api/a.ts": "export default function handler(req, res) { res.end(); }\n", "netlify/functions/b.mts": "export default async (req: Request) => new Response();\n"}, "ALL /.netlify/functions/b, ALL /api/a"),
+    ({"api.py": 'router = APIRouter(\n    prefix="/orders",\n    dependencies=[Depends(get_current_user)],\n)\n\n\n@router.get(\n    "/{id}",\n    response_model=Order,\n)\nasync def one(id: int):\n    return 1\n\n\n'
+      'app.add_api_route("/report", report, methods=["POST"])\n\n\n@app.websocket("/ws")\nasync def ws(socket: WebSocket):\n    pass\n'}, "GET /orders/{id} asks, POST /report, WEBSOCKET /ws"),
+    ({"views.py": 'bp = Blueprint("x", __name__, url_prefix="/x")\n\n\n@bp.route(\n    "/a",\n    methods=["DELETE"],\n)\ndef a():\n    pass\n\n\n@bp.route("/b")\n@roles_required("admin")\ndef b():\n    pass\n\n\n'
+      'class Item(MethodView):\n    def get(self, id):\n        pass\n\n    @jwt_required()\n    def delete(self, id):\n        pass\n\n\nbp.add_url_rule("/c", view_func=Item.as_view("c"))\napi.add_resource(Item, "/d", "/e")\n'},
+     "DELETE /d asks, DELETE /e asks, DELETE /x/a, DELETE /x/c asks, GET /d, GET /e, GET /x/b asks, GET /x/c"),
+    ({"shop/urls.py": 'router.register(r"orders", views.Orders)\nurlpatterns = [\n    path("me/", login_required(views.me)),\n    path("hook/", csrf_exempt(views.hook)),\n    path("board/", login_required(TemplateView.as_view())),\n'
+      '    path("about/", TemplateView.as_view()),\n    path("staff/", views.staff),\n]\n', "shop/views.py": "def me(request):\n    pass\n\n\ndef hook(request):\n    pass\n\n\n@staff_member_required\ndef staff(request):\n    pass\n\n\n"
+      "class Orders(ModelViewSet):\n    permission_classes = [IsAuthenticated]\n"}, "ALL /board/ asks, ALL /hook/, ALL /me/ asks, ALL /orders asks, ALL /staff/ asks"),
+    ({"main.go": 'func (s *Server) routes() {\n\tr := chi.NewRouter()\n\tr.With(requireAdmin).Delete("/users/{id}", s.drop)\n\tr.Route("/orders", func(r chi.Router) {\n\t\tr.Get("/", s.list)\n\t})\n\tr.Method("DELETE", "/all", s.wipe())\n'
+      '\ts.mux.HandleFunc(\n\t\t"PUT /x", s.x)\n}\n', "gin.go": 'func gin() {\n\tr := gin.Default()\n\tauthorized := r.Group("/a")\n\tauthorized.POST("/pay", pay)\n\tadmin := r.Group("/b", AuthRequired())\n\tadmin.Any("/any", h)\n'
+      '\tr.Handle("DELETE", "/raw", h)\n}\n', "mux.go": 'func g() {\n\tr.HandleFunc("/books", add).Methods("POST")\n}\n'},
+     "ALL /b/any asks, DELETE /all, DELETE /raw, DELETE /users/{id} asks, GET /orders, POST /a/pay, POST /books, PUT /x"),
+    ({"src/main.rs": 'fn app() -> Router {\n    let orders = Router::new().route("/", get(list).post(orders::add));\n    Router::new().nest("/orders", orders).route("/x/{id}", axum::routing::delete(drop))\n}\nasync fn drop(user: Claims) {}\n',
+      "src/web.rs": 'fn app() {\n    App::new().service(web::scope("/api").service(web::resource("/pay").route(web::post().to(pay)))).route("/me", web::get().to(me));\n}\n\n#[route("/multi", method = "GET", method = "POST")]\nasync fn multi() {}\n'},
+     "DELETE /x/{id} asks, GET /me, GET /orders, GET|POST /multi, POST /api/pay, POST /orders"),
+], ids=lambda value: next(iter(value)) if isinstance(value, dict) else "")
+def test_the_usual_ways_to_declare_a_route_are_read(scan, files, found):
+    assert listed(scan(files)) == found
+
+
+def test_code_that_answers_nobody_is_no_door(scan):
+    assert doors(scan({
+        "src/client.ts": 'const users = await axios.get("/api/users", options);\nawait api.post("/api/users", body);\n// app.get("/old", old);\n',
+        "src/tasks.py": '@mock.patch("shop.pay")\ndef run():\n    pass\n\n\n@cache.get("name")\ndef other():\n    pass\n',
+        "tests/app.test.ts": 'const app = express();\napp.get("/x", (req, res) => res.end());\n', "dist/app.js": 'const app = express();\napp.get("/x", (req, res) => res.end());\n'})) == []
+
+
+@pytest.mark.parametrize("body,asks", [
+    ("await requireUser();", True), ("const { userId } = await auth();", True), ("const user = await getUser(request);", True), ("if (!req.user) return;", True),
+    ("const s = await getServerSession(options);", True), ("stripe.webhooks.constructEvent(body, sig, key);", True), ("jwt.verify(token, key);", True),
+    ("await supabase.auth.getUser();", True), ('if (request.headers.get("authorization") !== key) return;', True), ("if (!locals.user) redirect();", True),
+    ("const user = await getUserById(req.params.id);", False), ("const rows = await getUsers();", False), ("validateUserInput(body);", False), ("checkUserExists(email);", False),
+    ("await db.user.delete({ where: { id } });", False), ("return Response.json({ author: 1 });", False),
+    ("const { payload } = await jwtVerify(cookie, key);", True), ("const token = await getToken({ req });", True), ('if (key !== process.env.API_KEY) return;', True), ('throw new Error("Unauthorized");', True),
+    ("return new Response(null, { status: 401 });", True), ("const session = await getSession();", True), ("const chat = await getSession(id);", False), ("if (answer.status === 401) retry();", False),
+    ("// TODO: requireUser()\n  /* await auth(); */", False), ('log("requireUser");', False), ("const checkoutSession = await pay(items);", False), ("await withdrawUserBalance(body.amount);", False),
+    ("const token = issueToken(body.id);", False), ("save(hashToken(body.token));", False), ("await verifyCaptchaToken(body.token);", False), ("await post(url, { withCredentials: true });", False),
+    ('await send({ headers: { Authorization: "x" } });', False), ("await supabase.auth.signUp(body);", False), ("session.cart.push(1);", False)])
+def test_a_check_is_told_from_its_look_alikes(scan, body, asks):
+    assert doors(scan({"app/api/x/route.ts": f"export async function POST(request: Request) {{\n  {body}\n}}\n"})) == [("POST /api/x", asks)]
+
+
+@pytest.mark.parametrize("files", [
+    {"api.py": '@app.delete("/all")\nasync def wipe():\n    """Needs authorization: is_admin."""\n    # TODO: check_permission()\n    return 1\n'},
+    {"api.py": '@api_view(["GET"])\n@permission_classes([AllowAny])\ndef all(request):\n    pass\n', "urls.py": 'urlpatterns = [path("all/", all)]\n'},
+    {"urls.py": 'urlpatterns = [path("wipe/", Wipe.as_view())]\n', "views.py": "class Wipe(APIView):\n    authentication_classes = []\n    permission_classes = [permissions.AllowAny]\n"},
+    {"s.js": 'const app = express();\napp.delete("/authorizations/requireUser", (q, r) => drop(q));\n'}, {"a.ts": '@Controller("a")\nclass A {\n  @UseGuards(ThrottlerGuard)\n  @Get()\n  a() {}\n}\n'},
+    {"main.go": 'func f() {\n\tr := gin.Default()\n\tauthorized := r.Group("/")\n\tauthorized.POST("/pay", pay)\n}\n'}], ids=["comments", "allow any", "allow any class", "path", "throttle", "group's name"])
+def test_words_about_a_check_are_none(scan, files):
+    [row] = scan(files)["doors"]
+    assert row["check"] is None
+
+
+@pytest.mark.parametrize("imported,file,text", [
+    ('import auth from "../lib/auth";', "src/lib/auth.ts", "export default function (req, res, next) {\n  if (!req.user) return;\n}\n"),
+    ('const auth = require("../lib/auth")', "src/lib/auth/index.js", "const check = (req, res, next) => {\n  if (!req.user) return;\n};\nmodule.exports = check;\n"),
+    ('import { gate as auth } from "@/lib/gate";', "src/lib/gate.ts", "export const gate = (req, res, next) => {\n  if (!req.user) return;\n};\n"),
+    ('import type { X } from "x";\nimport {\n  other,\n  auth,\n} from "../lib/gate.js";', "src/lib/gate.ts", "export function auth(req, res, next) {\n  if (!req.user) return;\n}\n")])
+def test_a_function_from_another_file_is_read(scan, imported, file, text):
+    other = {"src/other.ts": "export const auth = 1;\nexport function drop() {}\n", "src/a/b.ts": "export function drop() {}\n"}
+    report = scan({**other, file: text, "src/routes/x.ts": f'{imported}\nconst router = Router();\nrouter.get("/", wrap(auth), (req, res) => res.end());\nrouter.put("/", drop);\n'})
+    assert listed(report) == "GET / asks, PUT /"
+    assert [row.get("not_found") for row in report["doors"]] == ["drop", None]  # Two files have one, and this file imports neither.
+
+
+@pytest.mark.parametrize("files,found", [
+    ({f"{app}/{file}": text for app in ("shop", "blog") for file, text in {"urls.py": 'from . import views\nurlpatterns = [path("' + app + '/", views.all)]\n',
+      "views.py": ("@login_required\n" if app == "shop" else "") + "def all(request):\n    pass\n"}.items()}, "ALL /blog/, ALL /shop/ asks"),
+    ({"main.go": 'func main() {\n\tr := gin.Default()\n\tr.GET("/a", users.List)\n\tr.GET("/b", orders.List)\n}\n', "users/list.go": "package users\nfunc List(c *gin.Context) {\n\trequireUser(c)\n}\n",
+      "orders/list.go": "package orders\nfunc List(c *gin.Context) {\n}\n"}, "GET /a asks, GET /b"),
+    ({"api/main.py": 'from core.auth import gate as asks\nfrom core import deps\n\n\n@app.get("/a")\ndef a(user=Depends(asks)):\n    pass\n', "core/auth.py": "def gate(request):\n    return request.user\n", "core/deps.py": "def gate():\n    pass\n"}, "GET /a asks"),
+    ({"app.py": '@app.route("/a")\n@gate\ndef a():\n    pass\n\n\n@app.route("/b")\n@timed\ndef b():\n    pass\n', "lib/marks.py": "def gate(view):\n    @wraps(view)\n    def inner(**named):\n        if g.user is None:\n            abort(401)\n        return view(**named)\n    return inner\n\n\n"
+      "def timed(view):\n    return view\n"}, "GET /a asks, GET /b")])
+def test_the_right_one_of_several_functions_of_a_name_is_read(scan, files, found):
+    assert listed(scan(files)) == found
+
+
+@pytest.mark.parametrize("handler,takes", [
+    ("db.cancel(req.body.orderId)", True), ("db.bill(req.query.id)", True), ("db.bill(req.get('x-order-id'))", False), ("db.bill(req.headers['x-request-id'])", False), ("save(req.body.name)", False),
+    ("{ const { orderId, note } = req.body; db.cancel(orderId); }", True), ("{ const { note } = req.body; save(note, valid); }", False)])
+def test_an_id_the_caller_sends_is_seen(scan, handler, takes):
+    [row] = scan({"s.js": f'const app = express();\napp.post("/x", requireUser, async (req, res) => {handler});\n'})["doors"]
+    assert row["takes_id"] is takes and row["owner"] is False
+
+
+@pytest.mark.parametrize("path,body,owner", [
+    ("[id]", "const user = await requireUser();\n  return db.order.find({ id: params.id });", False),
+    ("[id]", "const user = await requireUser();\n  return db.order.find({ id: params.id, userId: user.id });", True),
+    ("[userId]", "await requireUser();\n  return db.order.find({ userId: params.userId });", False),
+    ("[id]", "const { user } = await auth();\n  if (!user.id) return;\n  return db.order.find({ id: params.id });", False), ("[id]", "await requireOwner(params.id);\n  return db.order.find({ id: params.id });", True)])
+def test_a_check_that_forgets_the_owner_comes_first(scan, path, body, owner):
+    [row] = scan({f"app/api/orders/{path}/route.ts": f"export async function GET(req, {{ params }}) {{\n  {body}\n}}\n"})["doors"]
+    assert row["takes_id"] and row["owner"] is owner
+
+
+def test_sql_that_stops_halfway_is_read_as_far_as_it_goes(scan):
+    halves = "create table a (id int);\ngrant all on a;\nalter default privileges in schema public;\ncreate view b\n;\ndrop table;\ncreate policy c on a using (\n"
+    assert [(row["table"], row["line"]) for row in scan({"supabase/migrations/1.sql": halves, "firestore.rules": "allow read: if"})["tables"]] == [("a", 1)]
+
+
+def test_who_signs_in_is_not_whose_the_record_is(scan):
+    """A middleware that notes the caller's id has not compared it with anything yet."""
+    app = """const app = express();
+const requireAuth = (req, res, next) => {
+  const claims = jwt.verify(req.cookies.token, key);
+  req.userId = claims.userId;
+  next();
+};
+const loadOrder = async (req, res, next) => {
+  req.order = await Order.findOne({ id: req.params.id, userId: req.userId });
+  next();
+};
+app.get("/a/:id", requireAuth, (req, res) => res.json(find(req.params.id)));
+app.get("/b/:id", requireAuth, loadOrder, (req, res) => res.json(req.order));
+app.get("/c/:id", requireAuth, (req, res) => res.json(find(req.params.id, req.userId)));
+"""
+    assert {row["path"]: (row["check"], row["owner"]) for row in scan({"src/app.js": app})["doors"]} == {"/a/:id": ("requireAuth", False), "/b/:id": ("requireAuth", True), "/c/:id": ("requireAuth", True)}
+
+
+def test_doors_that_ask_nobody_and_change_something_lead_the_list(scan):
+    report = scan({"src/app.js": 'const app = express();\napp.get("/", (q, r) => r.end());\napp.get("/me", requireAuth, (q, r) => r.end());\napp.delete("/all", (q, r) => r.end());\n'})
+    assert [row["path"] for row in report["doors"]] == ["/all", "/", "/me"]
+
+
+def test_checks_in_front_of_several_doors_are_listed(scan):
+    report = scan({"middleware.ts": 'import { NextResponse } from "next/server";\nexport async function middleware(req) {\n  const token = await getToken({ req });\n  if (!token) requireLogin();\n}\n',
+                   "src/app.js": 'const app = express();\napp.use("/admin", requireAdmin);\napp.use(express.json());\n', "lib/i18n/middleware.ts": "export const x = 1;\n",
+                   "shop/settings.py": 'REST_FRAMEWORK = {"DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"]}\n'})
+    assert [(row["file"], row["line"]) for row in report["shared_checks"]] == [("middleware.ts", 3), ("shop/settings.py", 1), ("src/app.js", 2)]
+
+
+@pytest.mark.parametrize("file,text", [
+    ("src/app.ts", 'app.addHook("preHandler", async (req) => {\n  if (!req.user) throw new Error();\n});\n'), ("src/main.ts", "app.useGlobalGuards(new JwtAuthGuard());\n"),
+    ("src/app.module.ts", "@Module({ providers: [{ provide: APP_GUARD, useClass: RolesGuard }] })\nexport class AppModule {}\n"), ("middleware.ts", 'export { default } from "next-auth/middleware";\n'),
+    ("middleware.ts", 'export { auth as middleware } from "@/auth";\n'), ("app/admin/layout.tsx", "export default async function Layout() {\n  await requireAdmin();\n}\n"),
+    ("app.py", '@bp.before_request\ndef load():\n    if g.user is None:\n        abort(401)\n'), ("main.py", "app.include_router(users.router, dependencies=[Depends(get_current_user)])\n"),
+    ("main.go", "func f() {\n\tr := gin.Default()\n\tr.Use(AuthRequired())\n}\n"), ("src/main.rs", "fn app() {\n    router.route_layer(middleware::from_fn(require_auth));\n}\n"),
+    ("src/app.js", "const gate = (req, res, next) => {\n  if (!req.user) return;\n  next();\n};\napp.use(gate);\n")], ids=lambda value: value if "\n" not in value else "")
+def test_each_framework_shows_what_stands_in_front(scan, file, text):
+    [row] = scan({file: text})["shared_checks"]
+    assert row["file"] == file and row["line"] == (5 if "gate" in text else 3 if ".Use(" in text else 2 if "layout" in file or file.endswith(".rs") else 1)
+
+
+@pytest.mark.parametrize("line", ['// app.use("/admin", requireAdmin);', "app.use(express.json());", 'app.use("/auth", auth);', 'app.use(cors({ credentials: true }));', 'log("app.use(requireAdmin)");'])
+def test_what_stands_in_front_and_asks_nobody_is_no_check(scan, line):
+    assert scan({"src/app.js": f"{line}\n"})["shared_checks"] == []
+
+
+def test_a_door_behind_a_shared_check_says_so_and_stays_on_the_list(scan):
+    report = scan({"src/app.js": 'const app = express();\napp.get("/admin/early", (q, r) => r.end());\napp.use("/admin", requireAdmin);\napp.get("/admin/late", (q, r) => r.end());\napp.get("/open", (q, r) => r.end());\n'})
+    assert {row["path"]: row.get("maybe") for row in report["doors"]} == {"/admin/early": None, "/admin/late": "requireAdmin in line 3", "/open": None}
+    assert not any(row["check"] for row in report["doors"])
+
+
+ENABLED = "create table notes (id int);\nalter table notes enable row level security;\n"
+
+
+@pytest.mark.parametrize("sql,problem", [
+    ("create table public.notes (id int);", "no row security"),
+    (ENABLED + "alter table notes disable row level security;", "no row security"),
+    (ENABLED + 'create policy "all" on public.notes for select using (true);', "lets anyone read every row"),
+    (ENABLED + "create policy p on notes for update to authenticated using (true) with check (true);", "lets everyone signed in change every row"),
+    (ENABLED + "create policy p on notes using ((auth.jwt() -> 'user_metadata' ->> 'role') = 'admin');", "trusts user_metadata"),
+    ("create view v as select * from notes;", "set security_invoker"),
+    ("create or replace function all_notes() returns setof notes language sql security definer as $$ select * from notes; $$;", "anyone may call it"),
+    ('create table if not exists "public"."Notes" (id int);', "no row security"), ("create unlogged table notes as select 1;", "no row security"), ("create materialized view v as select 1;", "row security can't protect it"),
+    (ENABLED + "alter table notes rename to old;\ncreate table notes (id int);", "no row security"), (ENABLED + "create policy p on notes for select using (user_id = auth.uid() or true);", "lets anyone read every row"),
+    (ENABLED + "create policy p on notes for select using ((select auth.uid()) is not null);", "lets everyone signed in read every row"), (ENABLED + "create policy p on notes for all using (((1 = 1)));", "lets anyone read and change every row"),
+    (ENABLED + "create policy p on notes for insert with check (auth.role() = 'authenticated'::text);", "lets everyone signed in add rows in anyone's name"),
+    (ENABLED + "create policy p on notes for update using (user_id = auth.uid()) with check (true);", "turn a row of theirs into someone else's"),
+    (ENABLED + "create policy p on notes for select using (user_id = auth.uid());\nalter policy p on notes using (true);", "lets anyone read every row (supabase/migrations/1.sql:4)"),
+    (ENABLED + "create policy p on notes for select to service_role using (true);\nalter policy p on notes to anon;", "lets anyone read every row"), (ENABLED + "create policy p on notes using (true);\nalter policy p on notes rename to q;", "lets anyone read and change"),
+    ("create policy p on made_elsewhere for delete using (true);", "lets anyone delete every row"),
+    ("insert into storage.buckets (id, name, public) values ('bills', 'bills', true), ('own', 'own', false);", "is public"), ("insert into storage.buckets (id, name) values ('bills', 'bills');\nupdate storage.buckets set public = true where id = 'bills';", "is public"),
+    ("create policy p on storage.objects for select using (bucket_id = 'bills');", "lets anyone read every file"),
+    ("create function f() returns int language sql security definer as $$ select 1; $$;\nrevoke execute on function f from anon;\ngrant execute on function f to public;", "anyone may call it")])
+def test_open_tables_are_found(scan, sql, problem):
+    [table] = [table for table in scan({**SUPABASE, "supabase/migrations/1.sql": sql})["tables"] if table["problems"]]
+    assert problem in table["problems"][0]
+
+
+@pytest.mark.parametrize("sql", [
+    ENABLED, ENABLED + "create policy p on notes for select to authenticated using (auth.uid() = user_id);",
+    ENABLED + "create policy p on notes to service_role using (true);", ENABLED + "create policy p on notes to app_server using (true);",
+    ENABLED + 'create policy "all" on notes using (true);\ndrop policy if exists "all" on notes;', "create table old (id int);\ndrop table old;", "create table private.notes (id int);",
+    "-- create table notes (id int);", "create view v with (security_invoker = true) as select 1;", "create view v as select 1;\nalter view v set (security_invoker = on);",
+    "create function f() returns trigger language plpgsql security definer as $$ begin return new; end; $$;",
+    "create function f() returns int language sql security definer as $$ select 1 where auth.uid() is not null; $$;",
+    "create function f() returns int language sql security definer as $$ select 1; $$;\nrevoke execute on function f from public, anon;",
+    "alter default privileges in schema public revoke execute on functions from public;\ncreate function f() returns int language sql security definer as $$ select 1; $$;",
+    ENABLED + "alter table notes rename to old;", "create table notes (id int);\nalter table only notes add column x int, enable row level security, force row level security;", "create table notes (id int);\nalter table notes set schema private;", "create table notes (id int);\nrevoke all on table notes from anon, authenticated;",
+    ENABLED + "create policy p on notes to service_role using (true);\nalter policy p on notes using (true);", ENABLED + "create policy p on notes as restrictive for select using (true);", ENABLED + "create policy p on notes for select using (true and user_id = auth.uid());", ENABLED + "comment on table notes is 'policy p on notes using (true)';",
+    "create table parts (id int) partition by range (id);\nalter table parts enable row level security;", "insert into storage.buckets (id, name, public) values ('bills', 'bills', true);\nupdate storage.buckets set public = false where id = 'bills';"])
+def test_guarded_tables_are_left_alone(scan, sql):
+    assert [table for table in scan({**SUPABASE, "supabase/migrations/1.sql": sql})["tables"] if table["problems"]] == []
+
+
+@pytest.mark.parametrize("files,found", [
+    ({"supabase/config.toml": "[storage.buckets.bills]\nfile_size_limit = '5MiB'\npublic = true\n\n[storage.buckets.own]\npublic = false\n"}, ["bucket bills"]),
+    ({**SUPABASE, "lib/files.ts": 'await supabase.storage.createBucket("bills", { public: true });\nawait supabase.storage.createBucket("own", { public: false });\n'}, ["bucket bills"]),
+    ({"supabase/config.toml": '[api]\nschemas = ["public", "shop"]\n', "supabase/migrations/1.sql": "create table shop.notes (id int);\ncreate table hidden.notes (id int);"}, ["notes"])])
+def test_what_else_the_browsers_key_reaches(scan, files, found):
+    assert [table["table"] for table in scan(files)["tables"] if table["problems"]] == found
+
+
+@pytest.mark.parametrize("file,tables", [("tests/teardown.sql", ["notes"]), ("supabase/tests/x.sql", ["notes"]), ("supabase/migrations/2_test.sql", [])])
+def test_sql_that_only_tests_run_changes_no_table(scan, file, tables):
+    files = {**SUPABASE, "supabase/migrations/1.sql": "create table notes (id int);", file: "drop table notes;"}
+    assert [table["table"] for table in scan(files)["tables"]] == tables
+
+
+def test_row_security_that_a_loop_turns_on_is_named(scan):
+    loop = "do $$ declare t text; begin for t in select tablename from pg_tables loop execute format('alter table %I enable row level security', t); end loop; end $$;"
+    assert "supabase/1.sql turns on row security in a loop" in scan({**SUPABASE, "supabase/1.sql": f"create table notes (id int);\n{loop}"})["gaps"][0]
+
+
+def test_a_database_that_only_the_server_reaches_has_no_open_tables(scan):
+    assert scan({"db/1.sql": "create table notes (id int);"})["tables"] == []
+
+
+def test_a_project_without_its_migrations_says_so(scan):
+    assert "Supabase's security advisor" in scan({"package.json": '{"dependencies": {"@supabase/supabase-js": "2"}}'})["gaps"][0]
+
+
+def token(**claims):
+    return ".".join(base64.urlsafe_b64encode(json.dumps(part).encode()).decode().rstrip("=") for part in ({"alg": "HS256", "typ": "JWT"}, claims)) + ".c2lnbmF0dXJl"
+
+
+SERVICE = token(role="service_role", iss="supabase", ref="abcdefgh")
+PRIVATE = "-----BEGIN " + "PRIVATE KEY-----"
+MIXED = "Zq8Rt1vN4xKk7Lm2Pw9Bc3Dd5Ff6Gg0HhJj" * 3
+HEX = hashlib.sha256(b"nicodeen").hexdigest()
+
+
+@pytest.mark.parametrize("name,text,kind", [
+    ("src/pay.ts", f'const key = "{STRIPE}";\n', "a key that starts with sk_l"), ("src/pay.ts", f'const key = "{STRIPE.replace("live", "test")}";\n', "a test key"),
+    ("tests/pay.test.ts", f'const key = "{STRIPE}";\n', "in a test"), ("lib/db.ts", f'createClient(url, "{SERVICE}");\n', "skips every row rule"),
+    ("config.py", f'URL = "postgres://admin:{WORD}@db.shop.io/main"\n', "a password inside an address"), ("config.py", f'URL = "postgres://admin:{WORD}@%2Fcloudsql%2Facme/main"\n', "a password inside an address"),
+    ("key.pem", f"{PRIVATE}\n{KEY_BODY}\n", "a private key"),
+    ("maps.ts", f'const key = "AIza{KEY_BODY[20:55]}";\n', "a Google key")])
+def test_secrets_are_named_and_never_shown(scan, name, text, kind):
+    report = scan({name: text})
+    [found] = [row for row in report["findings"] if row["kind"] == "secret"]
+    assert found["file"] == name and kind in found["text"]
+    assert not any(secret in json.dumps(report) for secret in (STRIPE, STRIPE[8:], SERVICE, "h7Gk29ds", KEY_BODY, KEY_BODY[20:55]))
+    assert set(found) == {"kind", "file", "line", "text"}  # Nor a fingerprint, by which a weak one could be guessed.
+
+
+@pytest.mark.parametrize("start,rest", [
+    ("sk_" + "live_", MIXED[:24]), ("rk_" + "live_", MIXED[:24]), ("whsec_", MIXED[:32]), ("sk-" + "ant-", "api03-" + MIXED[:60]), ("sk-" + "proj-", MIXED[:60]), ("ghp_", MIXED[:36]), ("AKIA", "Q7ZT1VN4XRK7LM2P"),
+    ("SG.", f"{MIXED[:22]}.{MIXED[22:65]}"), ("GOCSPX-", MIXED[:28]), ("re_", f"{MIXED[:8]}_{MIXED[8:32]}"), ("gsk_", MIXED[:52]), ("xai-", MIXED[:80]), ("r8_", MIXED[:37]), ("shpat_", HEX[:32]), ("sbp_", HEX[:40]),
+    ("dop_" + "v1_", HEX), ("SK", HEX[:32]), ("key-", HEX[:32])])
+@pytest.mark.parametrize("line", ['const key = "{}";', "key: {}  # see https://example.com/your-test-page", 'send("https://api.shop.io/?key={}&placeholder=1")'], ids=["code", "words around it", "in an address"])
+def test_a_key_is_judged_by_itself_and_only_its_makers_mark_is_shown(scan, start, rest, line):
+    report = scan({"src/pay.ts": line.format(start + rest) + "\n"})
+    assert [(row["kind"], row["line"], start in row["text"]) for row in report["findings"]] == [("secret", 1, True)]
+    assert rest[:6] not in json.dumps(report)
+
+
+@pytest.mark.parametrize("line", ['const db = { host: "db.shop.io", password: "h7Gk29ds!x" };', 'DB_PASSWORD = "h7Gk29ds!x"', f'url = "postgres://shop:{ODD}@db.shop.io:5432/main"', f'url = "postgres://shop:{ODD}@localhost.shop.io/main"', f'url = "postgres://shop:{ODD}@prod-db/main"', f'url = "mongodb+srv://shop:{WORD}@shop.x1y2.mongodb.net/main?retryWrites=true"', f'url = "mongodb+srv://a:{WORD[0]}@shop.mongodb.net/x"'])
+def test_a_password_in_the_code_is_a_secret(scan, line):
+    [found] = scan({"src/db.py": line + "\n"})["findings"]
+    assert found["kind"] == "secret" and "a password" in found["text"] and "Gk29ds" not in json.dumps(found)
+
+
+SETTINGS = {".env": "NODE_ENV=production\nAPI_SECRET=q8Zt1vN4xRk7\n"}
+
+
+@pytest.mark.parametrize("ignored,commands,said", [
+    (False, [("init", "-q"), ("add", "-A")], "Git keeps this file"), (False, [("init", "-q")], "Git does not ignore this file, so the next commit"), (True, [("init", "-q")], None),
+    (True, [("init", "-q"), ("add", "-f", "-A")], "Git keeps this file"), (False, [], "no .gitignore names this file, so the first commit"), (True, [], None)])
+def test_a_settings_file_leaks_when_git_takes_it(scan, ignored, commands, said):
+    write(scan.root, {**SETTINGS, ".gitignore": ".env*\n" if ignored else "dist\n"})
+    for command in commands:
+        git(scan.root, *command)
+    report = scan({})
+    assert [row["text"].startswith(said) for row in report["findings"]] == ([True] if said else [])
+    assert "q8Zt1vN4xRk7" not in json.dumps(report)
+
+
+@pytest.mark.parametrize("line", ["API_SECRET=q8Zt1vN4xRk7", f"DATABASE_URL=postgres://shop:{ODD}@db.shop.io/main", "export STRIPE_KEY='q8Zt1vN4xRk7'", "SMTP_PASSWORD=h7Gk29ds", "DB_HOST=db.shop.io\nDB_PASSWORD=h7Gk29ds",
+                                  # A database on this computer says nothing about any other password.
+                                  "DB_HOST=localhost\nSMTP_HOST=smtp.shop.io\nSMTP_PASSWORD=h7Gk29ds", "DB_HOST=localhost\nADMIN_PASSWORD=h7Gk29ds", "HOST=localhost\nSMTP_PASSWORD=h7Gk29ds",
+                                  "DB_HOST=localhost\nMYSQL_HOST=db.shop.io\nMYSQL_PASSWORD=h7Gk29ds", "DB_HOST=localhost\nDB_REPLICA_HOST=db.shop.io\nDB_REPLICA_PASSWORD=h7Gk29ds",
+                                  f"DATABASE_URL=postgres://shop:{ODD}@localhost/main?host=/cloudsql/acme:us-central1:main"])
+def test_one_real_value_makes_a_settings_file_secret(scan, line):
+    assert len(scan({".env": f"# your settings, for example\nNEXT_PUBLIC_KEY=pk_{MIXED[:20]}\n{line}\n"})["findings"]) == 1
+
+
+def test_the_files_here_hold_nothing_that_github_warns_the_owner_about(forge):
+    """It goes by form alone, so a test joins its made-up keys from parts."""
+    names = json.loads((ROOT / ".codex-plugin/package-files.json").read_text(encoding="utf-8"))
+    names += [path.relative_to(ROOT).as_posix() for path in (ROOT / "docs7").glob("*.mdx")]
+    texts = {name: (ROOT / name).read_bytes().decode("utf-8", "replace") for name in names}
+    assert [(name, line, what) for name, text in texts.items() for line, what, _ in forge.security_scan.secrets_in(name, text, code=True)] == []
+
+
+@pytest.mark.parametrize("name,text", [
+    (".env.example", f"API_SECRET=q8Zt1vN4xRk7\nKEY=\"{PRIVATE}\\n...\\n-----END\"\n"), (".env", "NODE_ENV=production\nAPI_KEY=your-api-key-here\nDATABASE_URL=postgres://postgres:postgres@localhost:5432/app\n"),
+    ("src/pay.ts", 'const key = "sk_live_xxxxxxxxxxxxxxxx";\n'), ("lib/db.ts", f'createClient(url, "{token(role="anon", iss="supabase")}");\n'),
+    ("lib/local.ts", f'createClient(url, "{token(role="service_role", iss="supabase-demo")}");\n'), ("lib/pem.ts", 'const encoded = value.startsWith("LS0t' + 'LS1CRUdJTiBQ");\n'), ("docker-compose.yml", "url: postgres://app:password1@db:5432/app\n"),
+    (".env", "DATABASE_URL=mysql://root:h7Gk29ds@localhost/app\nDB_PASSWORD=${VAULT_PASSWORD}\nNEXT_PUBLIC_API_KEY=q8Zt1vN4xRk7\n"), (".env", "DB_HOST=127.0.0.1\nDB_PASSWORD=h7Gk29ds\n"), (".env", "DB_HOST=localhost:5432\nDB_PASSWORD=h7Gk29ds\n"),
+    (".env", "DB_HOST=db\nPOSTGRES_PASSWORD=h7Gk29ds\nREDIS_HOST=127.0.0.1\nREDIS_PASSWORD=h7Gk29ds\nSMTP_SERVER=localhost\nSMTP_PASS=h7Gk29ds\nPGHOST=/tmp\nPGPASSWORD=h7Gk29ds\nAPI_KEY_FILE=/run/secrets/api_key\n"),
+    ("src/db.ts", 'const url = `postgres://${user}:${password}@db.shop.io/main`;\n'), ("src/form.tsx", 'const text = { password: "auth.password.label1", newPassword: "/account/password2" };\n'),
+    ("src/fire.ts", f'const firebaseConfig = {{ authDomain: "a", apiKey: "AIza{KEY_BODY[20:55]}" }};\n'), ("src/saml.rs", f'let pem = "{PRIVATE}\\nMIIBVgIBADANBg==\\n";\n')])
+def test_what_looks_like_a_secret_and_is_none(scan, name, text):
+    assert [row for row in scan({name: text})["findings"] if row["kind"] == "secret"] == []
+
+
+@pytest.mark.parametrize("gone", [("rm", "-q", "--cached", "caf\u00e9/.env"), ("mv", "caf\u00e9/.env", "caf\u00e9/.env.example")], ids=lambda gone: gone[0])
+def test_a_deleted_settings_file_still_leaks_from_the_history(scan, gone):
+    """Also when the project is one folder of its repository."""
+    write(scan.root, {"caf\u00e9/.env": f"KEY={STRIPE}\n", "a.py": ""})
+    git(scan.root.parent, "init", "-q")
+    for command in (("add", "-A"), ("commit", "-qm", "one"), gone, ("commit", "-qm", "two")):
+        git(scan.root, *command)
+    write(scan.root, {".gitignore": ".env\n"})
+    [found] = [row for row in scan({})["findings"] if row["file"] == "caf\u00e9/.env"]
+    assert found["line"] is None and "the history still holds its secrets" in found["text"]
+
+
+@pytest.mark.parametrize("kind,name,text", [
+    ("exposed-secret", "src/a.ts", "const k = process.env.NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY;"), ("exposed-secret", "src/a.ts", "const k = import.meta.env.VITE_OPENAI_API_KEY;"),
+    ("exposed-secret", "src/a.ts", "new OpenAI({ apiKey, dangerouslyAllowBrowser: true });"), ("known-secret", "src/a.ts", 'const s = process.env.JWT_SECRET || "supersecretkey";'),
+    ("known-secret", "a.py", 'SECRET = os.getenv("SECRET_KEY", "change-me")'), ("known-secret", "shop/settings.py", 'SECRET_KEY = "django-insecure-abc"'),
+    ("known-secret", "src/a.ts", 'const t = jwt.sign({ id: 1, role: "a" }, "secret");'), ("sql-text", "src/a.ts", "await db.query(`select * from t where id = ${id}`);"),
+    ("sql-text", "a.py", 'cur.execute(f"delete from t where id = {id}")'), ("sql-text", "a.py", 'cur.execute("select * from t where id = %s" % id)'),
+    ("shell-text", "src/a.ts", "exec(`convert ${file} out.png`);"), ("raw-html", "src/a.tsx", "<div dangerouslySetInnerHTML={{ __html: post.body }} />"),
+    ("runs-code", "a.py", "value = eval(text)"), ("open-origin", "src/a.ts", "app.use(cors({ origin: true, credentials: true }));"),
+    ("no-certificate-check", "src/a.ts", "new Agent({ rejectUnauthorized: false });"), ("unverified-token", "a.py", 'jwt.decode(t, options={"verify_signature": False})'),
+    ("debug-on", "shop/settings.py", "DEBUG = True"), ("weak-cookie", "src/a.ts", "res.cookie('s', s, { httpOnly: false });"),
+    ("guessable", "src/a.ts", "const resetToken = Math.random().toString(36);"), ("weak-password-hash", "a.py", "stored = hashlib.md5(password.encode())"),
+    ("open-fetch", "src/a.ts", "const r = await fetch(req.query.url);"), ("open-redirect", "src/a.ts", "res.redirect(req.query.next);"),
+    ("trusts-caller", "app/api/x/route.ts", "export async function POST(req) { const { price } = await req.json(); }"),
+    ("open-rules", "firestore.rules", "    allow read, write: if true;"), ("open-rules", "database.rules.json", '{"rules": {".write": true}}'),
+    ("any-account-rules", "firestore.rules", "    allow read, write: if request.auth != null;"), ("open-rules", "firestore.rules", "service cloud.firestore { match /{path=**} { allow read, write: if true; } }"),
+    ("open-rules", "storage.rules", "match /{file} { allow get, list; }"), ("open-rules", "firestore.rules", "allow read, write: if request.time < timestamp.date(2027, 1, 1);"),
+    ("open-rules", "firestore.rules", "allow read: if resource.data.shared == true || (true);"), ("any-account-rules", "firestore.rules", "function known() { return request.auth.uid != null; } match /a { allow write: if known(); }"),
+    ("any-account-rules", "database.rules.json", '{"rules": {"notes": {".read": "auth !== null"}}}'), ("no-gateway-check", "supabase/config.toml", "verify_jwt = false"),
+    ("source-maps", "next.config.js", "module.exports = { productionBrowserSourceMaps: true };"), ("wipes-data", "package.json", '{"scripts": {"reset": "prisma migrate reset --force"}}'),
+    ("wipes-data", "infra/main.tf", "  deletion_protection = false")])
+def test_risky_lines_are_leads(scan, kind, name, text):
+    assert [(row["kind"], row["file"], row["line"]) for row in scan({name: text + "\n"})["findings"]] == [(kind, name, 1)]
+
+
+@pytest.mark.parametrize("name,text", [
+    ("src/a.ts", 'const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "http://localhost:54321";'), ("src/a.ts", 'const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "public-anon-key";'),
+    ("src/a.ts", 'const mode = process.env.NODE_ENV || "development";'), ("src/a.ts", "const s = process.env.JWT_SECRET;"), ("a.py", 'SECRET_KEY = os.environ["SECRET_KEY"]'),
+    ("src/a.ts", "await db.query('select * from t where id = $1', [id]);"), ("src/a.ts", "await sql`select * from t where id = ${id}`;"), ("a.py", 'cur.execute("select * from t where id = %s", (id,))'),
+    ("a.py", "jwt.decode(token, key, algorithms=['HS256'])"), ("src/a.tsx", "<script dangerouslySetInnerHTML={{ __html: JSON.stringify(ld) }} />"), ("src/a.ts", 'el.innerHTML = "";'),
+    ("src/a.tsx", "<Row key={Math.random()} />"), ("shop/settings/dev.py", "DEBUG = True"), ("src/a.ts", "// eval(text)"), ("scripts/build.py", "subprocess.run(command, shell=True)"),
+    ("tests/a.test.ts", 'const s = jwt.sign({}, "secret");'), ("src/form.tsx", "const total = input.price;"), ("firestore.rules", "    allow read: if request.auth.uid == userId;"),
+    ("firestore.rules", "// allow read: if true;"), ("firestore.rules", "allow read, write: if false;"), ("firestore.rules", "allow read: if request.auth != null && request.auth.uid == userId;"),
+    ("firestore.rules", "function mine() { return request.auth.uid == resource.data.owner; } allow read: if mine();"), ("database.rules.json", '{"rules": {".read": "auth.uid === $id", ".write": false}}'),
+    ("src/a.ts", "app.use(cors({ origin: 'https://shop.io', credentials: true }));"), ("rollup.config.js", "export default { output: { sourcemap: true } };")])
+def test_ordinary_lines_are_not(scan, name, text):
+    assert scan({name: text + "\n"})["findings"] == []
+
+
+def test_what_starting_the_project_would_touch_is_named_without_its_value(scan):
+    report = scan({".gitignore": ".env*\n", "package.json": "{}", ".env.local": f"DATABASE_URL=postgres://a:{WORD}@db.shop.io/main\nSTRIPE_KEY={STRIPE}\nRESEND_API_KEY=re_8dh3kd93kdl2\n"
+                   "REDIS_URL=redis://localhost:6379\nNEXT_PUBLIC_SUPABASE_URL=https://abcd.supabase.co\nPORT=3000\n",
+                   ".env.production": f"DATABASE_URL=postgres://a:{WORD}@db.shop.io/main\n", ".env.example": "DATABASE_URL=postgres://a:b@db.shop.io/main\n"})
+    assert [(row["file"], row["name"], row["text"]) for row in report["starting_it_touches"]] == [
+        (".env.local", "DATABASE_URL", "a database that is not on this computer, the one production uses"), (".env.local", "STRIPE_KEY", "live payments"),
+        (".env.local", "RESEND_API_KEY", "a service that sends real messages"), (".env.local", "NEXT_PUBLIC_SUPABASE_URL", "a hosted Supabase project"),
+        (".env.production", "DATABASE_URL", "a database that is not on this computer")]
+    assert "h7Gk29ds" not in json.dumps(report) and STRIPE not in json.dumps(report)
+
+
+@pytest.mark.parametrize("line,named", [
+    ("PGHOST=db.shop.io", "a database"), ("DB_HOST='db.shop.io'", "a database"), ("DB_HOST=db-production", "a database"), (f"REDIS_URL=rediss://:{WORD}@cache.shop.io:6379", "a database"), (f"DATABASE_URL=postgres://a:{ODD[:5]}/29ds@db.shop.io/main", "a database"),
+    ("DATABASE_URL=postgresql:///main?host=db.shop.io", "a database"), ("DATABASE_URL=postgresql://localhost/main?sslmode=require&host=db.shop.io", "a database"),
+    ("DATABASE_URL=postgresql:///main?hostaddr=10.20.30.40", "a database"), ("DATABASE_URL=postgresql://localhost/main?hostaddr=10.20.30.40", "a database"), ("DB_HOST=[::1]:5432", None), ("DB_HOST=$OTHER", None),
+    ("DATABASE_URL=postgresql://app@%2Fcloudsql%2Facme/main", "a database"), ("DATABASE_URL=postgresql://localhost/main?%68ost=db.shop.io", "a database"),
+    ("DATABASE_URL=postgresql:///main?host=/var/run/postgresql", None), ("DATABASE_URL=postgresql:///main?host=%2Ftmp", None), ("DATABASE_URL=postgresql://app@%2Ftmp/main", None), ("DATABASE_URL=postgresql:///main?host=${HOST}", None),
+    ("export DATABASE_URL=mysql://a:b@10.20.30.40/main", "a database"), ("SMTP_HOST=smtp.shop.io", "a service that sends real messages"), ("PGHOST=localhost", None), ("SMTP_HOST=sandbox.smtp.mailtrap.io", None),
+    ("DATABASE_URL=postgres://a:b@127.0.0.1/main", None), ("DATABASE_URL=file:./dev.db", None), ("API_URL=https://api.shop.io", None)])
+def test_a_server_somewhere_else_is_named_by_host_or_address(scan, line, named):
+    report = scan({".gitignore": ".env\n", ".env": f"PORT=3000\n{line}\n"})
+    assert [(row["line"], row["text"].startswith(named)) for row in report["starting_it_touches"]] == ([(2, True)] if named else [])
+    assert "Gk" not in json.dumps(report)
+
+
+def test_a_plan_in_a_comment_is_no_safeguard(scan):
+    door = {"src/app.js": '// TODO: helmet, zod, sentry, rate limit\nconst app = express();\napp.get("/", (q, r) => r.end());\n'}
+    assert len(scan(door)["absent"]) == 5
+
+
+def test_missing_safeguards_are_named_until_the_project_has_them(scan):
+    door = {"package.json": "{}", "src/app.js": 'const app = express();\napp.get("/", (q, r) => r.end());\n'}
+    assert len(scan(door)["absent"]) == 6
+    assert scan({"package.json": '{"dependencies": {"zod": "4", "@sentry/node": "10", "helmet": "8", "express-rate-limit": "8"}}', "package-lock.json": "{}",
+                 "tests/access.test.js": 'expect(response.status).toBe(403);\n'})["absent"] == []
+
+
+def test_routes_it_cannot_read_are_named(scan):
+    gaps = " ".join(scan({"config/routes.rb": "resources :orders\n", "package.json": '{"dependencies": {"graphql": "16"}}'})["gaps"])
+    assert "Rails routes are not in this list" in gaps and "GraphQL fields" in gaps
+
+
+@pytest.mark.parametrize("file,text,said", [
+    ("app.rb", 'require "sinatra"\nget("/") { "x" }\n', "Sinatra routes"), ("api.rb", "class API < Grape::API\nend\n", "Grape routes"), ("routes/web.php", "Route::get('/', fn () => 1);\n", "php artisan route:list"),
+    ("save.php", "<?php echo $_POST['a'];\n", "Routes in plain PHP"), ("src/A.php", "#[Route('/a')]\n", "php bin/console debug:router"), ("plugin.php", "register_rest_route('a', 'b', []);\n", "WordPress routes"),
+    ("lib/web/router.ex", "defmodule Web.Router do\n  use Phoenix.Router\nend\n", "mix phx.routes"), ("src/A.java", '@GetMapping("/a")\n', "Spring routes"), ("src/A.kt", 'routing { get("/") {} }\n', "Ktor routes"),
+    ("Program.cs", 'app.MapGet("/", () => 1);\n', "ASP.NET routes"), ("server.js", "http.createServer((req, res) => res.end()).listen(3000);\n", "tells apart itself"), ("worker.js", "export default {\n  async fetch(request, env) {}\n};\n", "a Worker tells apart"),
+    ("index.js", "exports.handler = async (event) => 1;\n", "Lambda handlers"), ("app/routes.ts", 'export default [route("/a", "a.tsx")];\n', "npx react-router routes"), ("main.py", "import tornado.web\n", "Tornado routes"),
+    ("requirements.txt", "litestar==2.1\n", "Routes in litestar"), ("package.json", '{"dependencies": {"@strapi/strapi": "5"}}', "Routes in @strapi/strapi"), ("api.proto", "service Orders {\n}\n", "gRPC services"),
+    ("src/routes/orders.js", 'module.exports = (x) => {\n  x.get("/orders", list);\n};\n', "Not every route could be read in src/routes/orders.js"), ("src/a.js", "for (const [method, path] of table) app[method](path, run);\n", "Not every route could be read in src/a.js"),
+    ("src/a.js", "app.listen(3000);\n", "No route was found in 1 code file, though src/a.js listens for requests"), ("src/a.js", "export const a = 1;\n", "No route was found in 1 code file."),
+    ("src/big.js", "//" + "x" * 1024 * 1024, "larger than 1 MiB: src/big.js"), ("src/fire.ts", 'import { getFirestore } from "firebase/firestore";\n', "Firebase's rules are not in this project")], ids=lambda value: value[:30].strip())
+def test_what_is_left_out_is_said(scan, file, text, said):
+    assert any(said in gap for gap in scan({file: text})["gaps"])
+
+
+@pytest.mark.parametrize("file,text", [("src/a.js", "// app[method](path, run) and http.createServer((req, res) => 1)\n"), ("a.py", '"""How tornado.web compares."""\n# import strawberry\n')])
+def test_a_server_in_a_comment_is_none(scan, file, text):
+    assert scan({file: text})["gaps"] == ["No route was found in 1 code file."]
+
+
+def test_a_project_whose_routes_are_all_read_has_no_gaps(scan):
+    assert scan({"package.json": '{"dependencies": {"express": "5"}}', "src/app.js": 'const app = express();\napp.get("/", (q, r) => r.end());\napp.listen(3000);\n', "tests/server.js": "http.createServer((req, res) => res.end());\n"})["gaps"] == []
+
+
+def test_doors_are_found_whatever_the_file_is_called_or_written_in(scan):
+    route = "export async function DELETE() {}\n"
+    write(scan.root, {"src/latin.js": 'const app = express();\napp.get("/caf\u00e9", (q, r) => r.end());\n'.encode("latin-1"), "src/wide.js": 'const app = express();\napp.get("/wide", (q, r) => r.end());\n'.encode("utf-16"),
+                      "app/api/test/route.ts": route, "app/api/build/[id]/route.ts": route, "app/api/orders/route.test.ts": route, "routes/test.js": 'const router = Router();\nrouter.get("/t", (q, r) => r.end());\n'})
+    git(scan.root, "init", "-q")
+    assert listed(scan({})) == "DELETE /api/build/[id], DELETE /api/test, GET /caf\u00e9, GET /t, GET /wide"
+    git(scan.root, "add", "-A")
+    (scan.root / "app/api/test/route.ts").unlink()  # Git still lists it until that is staged.
+    assert listed(scan({})) == "DELETE /api/build/[id], GET /caf\u00e9, GET /t, GET /wide"
+
+
+APP = {"src/app.js": 'const app = express();\napp.get("/", (q, r) => r.end());\napp.delete("/users/:id", (q, r) => { drop(q.params.id); r.end(); });\n'}
+
+
+@pytest.fixture
+def sheet(forge, scan):
+    """Run the sheet again, after changing files or filling in rows by the start of their first cell."""
+    path = scan.root / ".nicodeen" / "security" / "check.md"
+
+    def run(files=None, **answers):
+        write(scan.root, files or {})
+        if answers:
+            lines = path.read_text(encoding="utf-8").splitlines()
+            for start, (verdict, shown) in answers.items():
+                [at] = [number for number, line in enumerate(lines) if line.startswith(f"| {start}")]
+                lines[at] = " | ".join([*lines[at].split(" | ")[:2], verdict, f"{shown} |"])
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        report, ways_in = forge.security_scan.scan(scan.root)
+        return forge.security_sheet.update(scan.root, ways_in, report["shared_checks"])
+
+    run.path = path
+    return run
+
+
+GET, DELETE = "GET / in src/app.js", "DELETE /users/:id in src/app.js"
+TEST = {"tests/access.test.js": "// refuses\nexpect(status).toBe(403);\n"}
+
+
+def test_every_way_in_wants_an_answer_and_a_test_that_shows_it(sheet):
+    first = sheet(APP)
+    assert first["unanswered"] == [DELETE, GET] and not first["complete"]
+    second = sheet(TEST, GET=("public", "the owner said the home page is for everyone"), DELETE=("refused", "requireAdmin in src/app.js:3"))
+    assert second["unanswered"] == [] and second["unproven"] == [f"{DELETE}: name the test that shows it"]
+    assert sheet(DELETE=("fixed", "tests/access.test.js:9"))["unproven"] == [f"{DELETE}: tests/access.test.js has 2 lines"]
+    assert sheet(DELETE=("Fixed", "`tests/access.test.js:2`"))["complete"]
+
+
+@pytest.mark.parametrize("verdict,shown,listed", [("open", "", "open"), ("unseen", "needs a live account", "unseen"), ("safe", "it looks fine", "unproven"), ("public", "", "unproven")])
+def test_other_verdicts(sheet, verdict, shown, listed):
+    sheet(APP)
+    report = sheet(GET=("public", "home page"), DELETE=(verdict, shown))
+    assert len(report[listed]) == 1 and report["complete"] is (verdict == "unseen")
+
+
+def test_changed_code_is_asked_about_again_and_moved_code_is_not(sheet):
+    sheet({**APP, **TEST})
+    assert sheet(GET=("public", "home page"), DELETE=("refused", "tests/access.test.js:2"))["complete"]
+    moved = {"src/app.js": "// a note\n" + APP["src/app.js"]}
+    assert sheet(moved)["complete"] and "src/app.js:4" in sheet.path.read_text(encoding="utf-8")
+    report = sheet({"src/app.js": moved["src/app.js"].replace("drop(q", "archive(); drop(q")})
+    assert report["changed"] == [DELETE] and not report["complete"]
+
+
+FIRESTORE = "service cloud.firestore {\n  match /databases/{db}/documents {\n    match /posts/{id} {\n      allow read: if true;\n    }\n  }\n}\n"
+
+
+@pytest.mark.parametrize("name,text,old,new,kind", [
+    (".env", "NODE_ENV=production\nAPI_SECRET=q8Zt1vN4xRk7\n", "q8Zt", "t2Wq", "secret"), ("key.pem", f"{PRIVATE}\n{KEY_BODY}\n", "7VJTUt9U", "9XKUVu1V", "secret"),
+    ("firestore.rules", FIRESTORE, "/posts/", "/users/", "open-rules"), ("src/a.py", '"""\f"""\nimport os\nos.system(f"rm {name}")\n', "rm", "cat", "shell-text")])
+def test_a_lead_is_asked_about_again_when_what_it_is_about_changes(sheet, name, text, old, new, kind):
+    """Not all of that stands on the line it names."""
+    assert sheet({name: text})["unanswered"] == [f"{kind} in {name}"]
+    assert sheet(**{kind: ("harmless", "it opens nothing")})["complete"]
+    assert sheet({name: text.replace(old, new)})["changed"] == [f"{kind} in {name}"]
+
+
+def test_a_note_in_the_rules_asks_nothing_again(sheet):
+    sheet({"firestore.rules": FIRESTORE})
+    sheet(open=("public", "the owner said posts are for everyone"))
+    assert sheet({"firestore.rules": "// a note\n" + FIRESTORE})["complete"]
+
+
+def test_a_settings_file_is_asked_about_again_once_git_keeps_it(sheet, scan):
+    write(scan.root, SETTINGS)
+    git(scan.root, "init", "-q")
+    sheet()
+    assert sheet(secret=("harmless", "only this computer has it"))["complete"]
+    git(scan.root, "add", "-A")
+    assert sheet()["changed"] == ["secret in .env"]
+
+
+def test_an_answer_about_the_history_stays_until_another_secret_gets_there(sheet, scan):
+    def leak(value):
+        write(scan.root, {".env": f"API_SECRET={value}\n"})
+        for command in (("add", "-f", ".env"), ("commit", "-qm", "in"), ("rm", "-q", "--cached", ".env"), ("commit", "-qm", "out")):
+            git(scan.root, *command)
+
+    write(scan.root, {".gitignore": ".env\n"})
+    git(scan.root, "init", "-q")
+    leak("q8Zt1vN4xRk7")
+    sheet()
+    assert sheet(secret=("fixed", "the owner replaced it on 20 December"))["complete"]
+    git(scan.root, "branch", "old")
+    git(scan.root, "commit", "-q", "--amend", "-m", "the same in another commit, as a squash merge leaves it")
+    assert sheet({".env": "API_SECRET=t2Wq5pN8xRk1\n"})["complete"]
+    git(scan.root, "branch", "-qD", "old")
+    assert sheet()["complete"]
+    leak("m4Lp9sH2vTz6")
+    assert sheet()["changed"] == ["secret in .env"]
+
+
+ANSWERS = {"GET": ("public", "home page"), "DELETE": ("refused", "tests/access.test.js:2")}
+
+
+@pytest.mark.parametrize("files,asked", [
+    ({"src/app.js": APP["src/app.js"].replace("\n", "\napp.use(requireAdmin);\n", 1)}, [DELETE, GET]),
+    ({"src/app.js": APP["src/app.js"].replace("\n", "\napp.use((req, res, next) => req.user?.staff ? next() : res.end());\n", 1)}, [DELETE, GET]),
+    ({"src/app.js": APP["src/app.js"].replace("\n", '\napp.use("/users", requireAdmin);\n', 1)}, [DELETE]), ({"src/app.js": APP["src/app.js"] + "app.use(requireAdmin);\n"}, []),
+    ({"src/server.js": 'app.use("/api", staffOnly, routes);\n', "src/staff.js": "export function staffOnly(req, res, next) { return req.user?.staff ? next() : res.end(); }\n"}, []),
+    ({"api/main.py": "app.include_router(orders.router, dependencies=[Depends(get_current_user)])\n"}, [])], ids=["above", "written there", "for some", "below", "in another file", "in Python"])
+def test_a_check_that_comes_asks_again_about_what_it_covers_and_one_that_goes_about_all(sheet, files, asked):
+    """A new one opens no door, while one that went may have closed any, in whichever file."""
+    sheet({**APP, **TEST})
+    assert sheet(**ANSWERS)["complete"]
+    assert sheet(files)["changed"] == asked
+    assert sheet(**ANSWERS)["complete"]
+    changed = {name: text.replace("requireAdmin", "requireUser").replace("user?.staff", "user").replace("get_current", "get_optional_current") for name, text in files.items()}
+    assert sheet(changed)["changed"] == [DELETE, GET]
+    assert sheet(**ANSWERS)["complete"]
+    assert sheet({**dict.fromkeys(files, ""), **APP})["changed"] == [DELETE, GET]
+
+
+def test_a_middleware_that_lets_more_addresses_through_asks_again(sheet):
+    gate = 'import { NextResponse } from "next/server";\nexport async function middleware(req) {\n  await requireUser(req);\n}\nexport const config = { matcher: ["/users/:path*"] };\n'
+    layout = "export default async function Layout() {\n  await requireUser();\n  return <p>a</p>;\n}\n"
+    sheet({**APP, **TEST, "middleware.ts": gate, "app/(shop)/layout.tsx": layout})
+    assert sheet(**ANSWERS)["complete"]
+    assert sheet({"middleware.ts": "// a note\n" + gate, "app/(shop)/layout.tsx": layout.replace("<p>a", "<p>b")})["complete"]
+    assert sheet({"middleware.ts": gate.replace("/users", "/admin")})["changed"] == [DELETE, GET]
+
+
+def test_a_check_before_a_whole_router_is_no_part_of_its_routes(sheet):
+    routes = 'export function routes() {\n  const api = Router();\n  api.get("/a", (q, r) => r.end("a"));\n  api.get("/b", (q, r) => r.end("b"));\n  return api;\n}\n'
+    asks = "export function onlyUs(req, res, next) {\n  return req.user ? next() : res.end();\n}\n"
+    sheet({"src/server.js": 'app.use("/api", onlyUs, routes());\n', "src/routes.js": routes, "src/asks.js": asks})
+    answers = {"GET /a": ("public", "home page"), "GET /b": ("public", "home page")}
+    assert sheet(**answers)["complete"]
+    assert sheet({"src/routes.js": routes.replace('end("a")', 'end("A")')})["changed"] == ["GET /a in src/routes.js"]
+    assert sheet(**answers)["complete"]
+    assert sheet({"src/asks.js": asks.replace("req.user", "req.user || req.query.demo")})["changed"] == ["GET /a in src/routes.js", "GET /b in src/routes.js"]
+
+
+def test_a_table_that_a_browser_reaches_wants_an_answer(sheet):
+    file = "supabase/migrations/1.sql"
+    own = ENABLED + "create policy p on notes for select to authenticated using (auth.uid() = owner);\n"
+    assert sheet({**SUPABASE, **TEST, file: own})["unanswered"] == [f"table notes in {file}"]
+    assert sheet(table=("refused", "tests/access.test.js:2"))["complete"]
+    assert sheet({file: "-- a note\n" + own})["complete"]
+    assert sheet({file: own.replace("= owner", "= author")})["changed"] == [f"table notes in {file}"]
+    for closed in (ENABLED, own.replace("authenticated", "service_role"), own + "revoke all on table notes from anon, authenticated;"):
+        assert sheet({file: closed})["rows"] == 0
+
+
+def answer(sheet, **by_line):
+    """Fill in the rows of `src/app.js` by their lines, for doors that share a name."""
+    text = sheet.path.read_text(encoding="utf-8")
+    for line, (verdict, shown) in by_line.items():
+        text, count = re.subn(rf"(\| src/app\.js:{line[1:]} \|).*", rf"\1 {verdict} | {shown} |", text)
+        assert count == 1
+    sheet.path.write_text(text, encoding="utf-8")
+    return sheet()
+
+
+ROUTERS = 'const a = Router(), b = Router();\na.get("/", (q, r) => r.end("a"));\nb.get("/", (q, r) => r.end("b"));\n'
+
+
+def test_doors_that_share_a_name_keep_their_own_answers(sheet):
+    assert sheet({"src/app.js": ROUTERS, **TEST})["unanswered"] == ["GET / in src/app.js:2", "GET / in src/app.js:3"]
+    report = answer(sheet, _2=("public", "home page"), _3=("open", ""))
+    assert report["open"] == ["GET / in src/app.js:3"] and not report["complete"] and not report["unanswered"]
+    report = sheet({"src/app.js": "// a note\n" + ROUTERS.replace('"a"', '"A"')})
+    assert report["changed"] == ["GET / in src/app.js:3"] and report["open"] == ["GET / in src/app.js:4"]
+
+
+def test_a_door_that_takes_a_known_name_is_asked_about(sheet):
+    sheet({"src/app.js": ROUTERS, **TEST})
+    assert answer(sheet, _2=("public", "home page"), _3=("public", "the other home page"))["complete"]
+    report = sheet({"src/app.js": ROUTERS.replace("a.get(", 'b.get("/", (q, r) => r.end("new"));\na.get(')})
+    assert report["unanswered"] == ["GET / in src/app.js:2"] and report["rows"] == 3
+
+
+@pytest.mark.parametrize("code,asked", [(ROUTERS, ["GET / in src/app.js:2", "GET / in src/app.js:3"]), (ROUTERS.replace('b.get("/"', 'b.get("/b"'), [])])
+def test_an_older_sheet_keeps_an_answer_only_where_it_is_clear_whose_it_was(sheet, code, asked):
+    sheet({"src/app.js": code, **TEST})
+    assert answer(sheet, _2=("public", "home page"), _3=("public", "home page"))["complete"]
+    text = sheet.path.read_text(encoding="utf-8")
+    saved = {f"{name} in src/app.js": [code, answered, kind] for name, _, code, answered, kind in json.loads(re.search(r"nicodeen-security (.*) -->", text)[1])}
+    sheet.path.write_text(re.sub(r"(nicodeen-security ).*( -->)", lambda match: match[1] + json.dumps(saved) + match[2], text), encoding="utf-8")
+    assert sheet()["unanswered"] == asked
+
+
+def test_an_answer_written_with_its_fix_counts(sheet):
+    sheet({**APP, **TEST})
+    fixed = {"src/app.js": APP["src/app.js"].replace('"/users/:id", ', '"/users/:id", requireAdmin, ')}
+    assert sheet(fixed, GET=("public", "home page"), DELETE=("fixed", "tests/access.test.js:2"))["complete"]
+
+
+def test_a_new_door_is_added_to_a_finished_sheet(sheet):
+    sheet({**APP, **TEST})
+    sheet(GET=("public", "home page"), DELETE=("refused", "tests/access.test.js:2"))
+    assert sheet({"src/more.js": 'const app = express();\napp.post("/more", (q, r) => r.end());\n'})["unanswered"] == ["POST /more in src/more.js"]
+
+
+def test_a_row_added_by_hand_stays_until_someone_deletes_it(sheet):
+    orders = {"app/orders_controller.rb": "def create; end\n"}
+    sheet({**APP, **TEST, **orders})
+    added = "| POST /orders | app/orders_controller.rb:1 | refused | tests/access.test.js:2 |"
+    text = sheet.path.read_text(encoding="utf-8")
+    sheet.path.write_text(text.replace("\n\n<!--", f"\n{added}\n| the admin port | | unseen | it only opens in production |\n\n<!--"), encoding="utf-8")
+    report = sheet(GET=("public", "home page"), DELETE=("refused", "tests/access.test.js:2"))
+    assert report["complete"] and report["rows"] == 4 and report["unseen"] == ["the admin port in "]
+    assert sheet()["complete"] and added in sheet.path.read_text(encoding="utf-8")
+    assert sheet({"app/orders_controller.rb": "def create; Order.create!(params); end\n"})["changed"] == ["POST /orders in app/orders_controller.rb"]
+    sheet.path.write_text("".join(line for line in sheet.path.read_text(encoding="utf-8").splitlines(True) if "/orders |" not in line), encoding="utf-8")
+    assert sheet()["complete"] and sheet({"src/app.js": APP["src/app.js"].splitlines()[0]})["rows"] == 1
+
+
+def test_notes_and_whole_answers_stay(sheet):
+    """Around the table, in a column of one's own, behind a bar, and in a row that lacks its last one."""
+    sheet({**APP, **TEST})
+    shown = "`curl /users/1 || exit | jq .error`, held by tests/access.test.js:2"
+    text = re.sub(r"(\| DELETE .*?\| .*?\|).*", rf"\1 refused | {shown}", sheet.path.read_text(encoding="utf-8"))
+    text = re.sub(r"(\| GET .*?\| .*?\|).*", r"\1 public | home page |", text)
+    text = text.replace("check\n", "check\n\nFor the launch on Monday.\n", 1).replace("Shown by |\n|---|", "Shown by | Asked |\n|---|---|", 1)
+    text = text.replace("\n\n<!--", "\n| the admin port | | unseen | it only opens in production | Kim |\n\n## Later\n\nThe old | new shop.\n\n<!--") + "Pay Kim.\n"
+    sheet.path.write_text(text, encoding="utf-8")
+    report = sheet()
+    assert report["complete"] and report["rows"] == 3 and report["unseen"] == ["the admin port in "]
+    kept = sheet.path.read_text(encoding="utf-8")
+    for note in ("# Security check\n\nFor the launch on Monday.\n", shown.replace("|", "\\|"), "it only opens in production \\| Kim |", "\n## Later\n\nThe old | new shop.\n", "\nPay Kim.\n"):
+        assert kept.count(note) == 1, note
+    assert sheet()["complete"] and sheet.path.read_text(encoding="utf-8") == kept
+
+
+def test_a_sheet_whose_table_is_not_found_is_kept_whole(sheet):
+    sheet({**APP, **TEST})
+    text = sheet.path.read_text(encoding="utf-8").replace("| Way in | Where |", "| Where | Way in |")
+    sheet.path.write_text(text, encoding="utf-8")
+    assert sheet()["unanswered"] == [DELETE, GET]
+    kept = sheet.path.read_text(encoding="utf-8")
+    assert kept.startswith(text.partition("\n\n<!--")[0]) and kept.count("| Way in | Where |") == 1
+    assert sheet()["unanswered"] == [DELETE, GET] and sheet.path.read_text(encoding="utf-8") == kept
+
+
+def test_the_printed_report_hides_nothing_and_no_secret(scan):
+    risky = "".join(f"const a{number} = eval(text);\n" for number in range(70))
+    write(scan.root, {"src/risky.js": risky, "src/app.js": f"""const app = express();
+app.post("/hooks/{STRIPE}", (q, r) => r.end());
+app.put("/x", elsewhere);
+app.use("/admin", requireAdmin);
+app.get("/admin/all", (q, r) => r.end());
+app.get("/me", requireAuth, (q, r) => r.end());
+app.get("/orders/:id", requireAuth, (q, r) => r.end());
+"""})
+    text = run_raw("security-scan", "--target-dir", str(scan.root), "--pretty").stdout
+    assert text.startswith("5 doors, 3 with no check in sight. 0 tables, 0 open. 71 other leads.")
+    blocks = {block.partition("\n")[0]: block for block in text.split("\n\n")}
+    assert "POST /hooks/[REDACTED]  src/app.js:2" in text and STRIPE not in text and "  and 11 more" in blocks["Leads"]
+    assert len(blocks["No check in sight, though one further down may stand in front of it: ask as a stranger"].splitlines()) == 4
+    assert "PUT /x  src/app.js:3 (the code of elsewhere was not found)" in text and "GET /admin/all  src/app.js:5 (maybe covered by requireAdmin in line 4)" in text
+    assert blocks["Takes an id: ask for another customer's"].splitlines()[1:] == ["  GET /orders/:id  src/app.js:7 (requireAuth, no owner in sight)"]
+    assert list(blocks)[-1].startswith("Counted as checked") and list(blocks.values())[-1].splitlines()[1:] == ["  GET /me  src/app.js:6 (requireAuth)"]
+
+
+def test_the_command_prints_a_list_and_keeps_the_sheet_out_of_git(scan):
+    write(scan.root, APP)
+    git(scan.root, "init", "-q")
+    plain = run_raw("security-scan", "--target-dir", str(scan.root), "--pretty")
+    assert plain.returncode == 0 and "2 doors, 2 with no check in sight" in plain.stdout and "DELETE /users/:id  src/app.js:3" in plain.stdout
+    kept = run_raw("security-scan", "--target-dir", str(scan.root), "--sheet", "--pretty")
+    assert kept.returncode == 1 and ".nicodeen/security/check.md: 2 ways in, not finished." in kept.stdout
+    assert git(scan.root, "status", "--short", "--untracked-files=all").split() == ["??", "src/app.js"]
+    missing = run_raw("security-scan", "--target-dir", str(scan.root / "gone"))
+    assert missing.returncode == 1 and json.loads(missing.stdout)["success"] is False

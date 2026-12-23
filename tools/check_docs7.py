@@ -72,6 +72,16 @@ class PublicDocs(unittest.TestCase):
             for command in re.findall(r"^(?:codex|claude) .+", item.get("copy", ""), re.MULTILINE):
                 self.assertIn(f"\n{command}\n", contents["index"])
 
+    def test_links_to_the_guides(self):
+        """The README, the release notes and the skills give full addresses, which no page's own check sees."""
+        listed = subprocess.run(["git", "ls-files", "-z", "*.md", "*.mdx", "*.json"], cwd=ROOT, capture_output=True, encoding="utf-8", check=True).stdout
+        for name in listed.split("\0")[:-1]:
+            for page, anchor in re.findall(r"nicodeen\.docs7\.io/([a-z0-9-]++)(?!\.txt|\?)(?:#([a-z0-9-]+))?", (ROOT / name).read_text(encoding="utf-8")):
+                with self.subTest(file=name, page=page, anchor=anchor):
+                    self.assertTrue((guide := SITE / f"{page}.mdx").is_file())
+                    if anchor:
+                        self.assertIn(anchor, anchors(guide.read_text(encoding="utf-8")))
+
     def test_documented_arguments(self):
         parser = load_helper().cli.build_parser()
         commands = set()
@@ -200,8 +210,8 @@ class PublicDocs(unittest.TestCase):
             settings.with_name("settings.local.json").write_text(json.dumps(local), encoding="utf-8")
             command = [sys.executable, "-c", script]
             output = subprocess.check_output(command, cwd=settings.parents[1], env={**os.environ, "HOME": home}, text=True)
-        last = f"ok      {quoted.replace('"', "")} in .claude/settings.local.json\n"
-        self.assertEqual(output, expected + last)
+        plain = quoted.replace('"', "")
+        self.assertEqual(output, f"{expected}ok      {plain} in .claude/settings.local.json\n")
 
     def test_local_walkthrough(self):
         page = (SITE / "first-task.mdx").read_text(encoding="utf-8")

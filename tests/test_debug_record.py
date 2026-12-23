@@ -499,7 +499,7 @@ def test_debug_record_is_cataloged_with_parsable_examples(debug):
     parser = debug.forge.cli.build_parser()
     assert row["summary"] and row["examples"]
     for example in row["examples"]:
-        assert parser.parse_args(shlex.split(example)[2:]).handler == ("debugging", "debug_record"), example
+        assert parser.parse_args(shlex.split(example)).handler == ("debugging", "debug_record"), example
 
 
 def test_status_resumes_the_case_and_survives_a_damaged_record(debug):
@@ -1215,7 +1215,7 @@ def test_evidence_cut_short_by_the_allowance_says_so(debug):
 
 
 def test_debug_docs_explain_the_allowance():
-    reference = " ".join((ROOT / "skills/debug/references/fix-to-spec.md").read_text().split())
+    reference = " ".join((ROOT / "skills/debug/references/fix-to-spec.md").read_text(encoding="utf-8").split())
     assert "--allowance-seconds" in reference and "](../../implement/references/verification.md#allowance)" in reference
 
 

@@ -230,8 +230,10 @@ LOCK_SITES = {
     ("delivery.py", "edit_ledger"): set(),
     ("event_intake.py", "_reproduce"): set(),  # Per fingerprint under the common Git directory, outside any plan.
     ("exhibits.py", "record"): {"code_review/exhibits.json.lock"},
+    **{("finish_check.py", name): set() for name in ("_note", "_present", "_put")},  # In undo's store, as below.
     ("installation.py", "install_codex"): set(),
     ("integrity.py", "integrity_scan"): {"code_review/integrity.json.lock"},
+    ("lessons.py", "add"): set(),  # In the folder of the briefs, which Git ignores.
     ("plugin_cache.py", "materialize_plugin_cache"): set(),
     ("reanchor.py", "_reanchor"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
     ("reanchor.py", "_restore"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
@@ -239,6 +241,7 @@ LOCK_SITES = {
     ("rules.py", "check_command"): {"code_review/rules.json.lock"},
     ("scheduling.py", "_save_amendment"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
     ("scheduling.py", "implement_progress"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
+    **{("undo.py", name): set() for name in ("current", "open_store", "restore", "save", "show")},  # Its store, outside any plan.
     ("usage.py", "_add"): set(),
     ("verification.py", "_verification_lock"): {".mutable-state.lock"},
     ("workflows.py", "_mutable_lifecycle"): {".mutable-state.lock"},
@@ -489,6 +492,7 @@ def test_plan_records_hold_only_the_ignore_file_nicodeen_wrote(runtime, tmp_path
     ignore.write_bytes(b"*.lock\n")  # the user's own, as before this release: still a source input
     assert ignore not in runtime.mutable_inputs.planning_records(planning, [])
     ignore.unlink()
+    assert ignore in runtime.mutable_inputs.planning_records(planning, [])  # Another run may be writing it right now.
     lock(runtime, planning / "implementation/.mutable-state")
     assert ignore in runtime.mutable_inputs.planning_records(planning, [])
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -39,29 +40,40 @@ def _changed(checkout, env, commit):
     return None
 
 
-def _rehearse(repo, basis, argv, timeout):
-    source = repo.git("rev-parse", "--show-toplevel").stdout.removesuffix("\n")
-    env = {key: value for key, value in repo.env.items() if not key.startswith("GIT_")}
+@contextmanager
+def scratch(source, environment):
+    """A disposable checkout that shares the source's objects, and the environment for Git in it."""
+    env = {key: value for key, value in environment.items() if not key.startswith("GIT_")}
     # Keep hooks, merge drivers, URL rewrites and the source repository's remotes
     # out of the scratch merge. Only the explicit check runs with the user's config.
     setup = dict(env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
                  GIT_ALLOW_PROTOCOL="file", GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1",
                  GIT_AUTHOR_NAME="nicodeen", GIT_COMMITTER_NAME="nicodeen",
                  GIT_AUTHOR_EMAIL="nicodeen@example.invalid", GIT_COMMITTER_EMAIL="nicodeen@example.invalid")
-    with tempfile.TemporaryDirectory(prefix="nicodeen-rehearsal-") as directory:
-        checkout = Path(directory) / "checkout"
-        _git(Path(directory), setup, "clone", "--shared", "--no-checkout", "--template=", "--", source, str(checkout))
+    with tempfile.TemporaryDirectory(prefix="nicodeen-rehearsal-", ignore_cleanup_errors=True) as directory:
+        checkout = Path(directory).resolve() / "checkout"
+        _git(checkout.parent, setup, "clone", "--shared", "--no-checkout", "--template=", "--", str(source), str(checkout))
         _git(checkout, setup, "remote", "remove", "origin")
+        yield checkout, setup
+
+
+def merge(checkout, setup, commit):
+    """Merge a commit into the checkout, and return the paths that conflict."""
+    if _git(checkout, setup, "merge", "--no-ff", "--no-edit", "--quiet", commit, allow_conflict=True) is not None:
+        return []
+    paths = _git(checkout, setup, "diff", "--name-only", "--diff-filter=U", "-z")
+    if not paths:
+        raise ValueError("Git could not merge the selected revisions.")
+    return paths.rstrip("\0").split("\0")
+
+
+def _rehearse(repo, basis, argv, timeout):
+    source = repo.git("rev-parse", "--show-toplevel").stdout.removesuffix("\n")
+    with scratch(source, repo.env) as (checkout, setup):
         _git(checkout, setup, "checkout", "--detach", basis["base_sha"])
         for head in basis["heads"]:
-            merged = _git(checkout, setup, "merge", "--no-ff", "--no-edit", "--quiet",
-                          head["head_sha"], allow_conflict=True)
-            if merged is None:
-                paths = _git(checkout, setup, "diff", "--name-only", "--diff-filter=U", "-z")
-                if not paths:
-                    raise ValueError("Git could not merge the selected revisions.")
-                return {"outcome": "conflict", "conflicts": paths.rstrip("\0").split("\0"),
-                        "blocked_pr": head["pr"]}, None
+            if conflicts := merge(checkout, setup, head["head_sha"]):
+                return {"outcome": "conflict", "conflicts": conflicts, "blocked_pr": head["pr"]}, None
 
         commit = _git(checkout, setup, "rev-parse", "HEAD")
         tree = _git(checkout, setup, "rev-parse", "HEAD^{tree}")

@@ -21,7 +21,7 @@ def git(repo: Path, *args: str) -> None:
 
 def release(repo: Path, version: str) -> None:
     (repo / "pyproject.toml").write_text(f'[project]\nname = "example"\nversion = "{version}"\n')
-    for name in (".codex-plugin/plugin.json", ".claude-plugin/plugin.json", "package.json"):
+    for name in (".codex-plugin/plugin.json", ".claude-plugin/plugin.json", "package.json", "gemini-extension.json"):
         (repo / name).write_text(json.dumps({"name": "example", "version": version}) + "\n")
 
 

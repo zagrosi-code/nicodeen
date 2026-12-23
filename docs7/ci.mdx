@@ -1,0 +1,131 @@
+---
+title: "Run Claude Code or Codex in CI: review each pull request in GitHub Actions, cron or a script"
+sidebarTitle: CI and scripts
+description: Have nicodeen review every pull request in GitHub Actions, run it from cron or a shell script with nobody at the keyboard, and fail a build on stale docs or committed keys without a model.
+---
+
+nicodeen also runs headless, with nobody at the keyboard: in a pipeline, on a schedule or inside your own script. Your agent can
+write the job for you:
+
+```text
+Use nicodeen to add a GitHub Actions job that reviews each pull request and posts the result as a comment.
+Follow https://zagrosi-code-nicodeen.docs7.io/ci.md and show me the file before you add it.
+```
+
+You add the API key yourself, as a secret of the repository.
+
+## Choose work that needs no answers
+
+| Job | On its own? |
+| --- | --- |
+| Review a change, look for open doors, check docs and agent instructions | Yes. It reads and reports |
+| Write missing tests, clean up, upgrade a package | Yes, on a branch that somebody reviews |
+| Build a feature | Once its [plan](/build#get-only-the-plan-first) is finished, since planning asks you questions. Units of a large project can follow each other [overnight](/large-projects#let-it-build-overnight) |
+| Merge, deploy, release | No. nicodeen asks before each, and nobody is there to agree |
+
+## Review each pull request
+
+Save this as `.github/workflows/review.yml` and add the secret `ANTHROPIC_API_KEY`:
+
+```yaml
+name: review
+on:
+  pull_request:
+    types: [opened, ready_for_review]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  review:
+    # A stranger's branch can hold instructions for the agent, so only this repository's own are reviewed.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: npm install -g @anthropic-ai/claude-code
+      - run: git clone -q --depth 1 --branch v0.11.0 https://github.com/zagrosi-code/nicodeen "$RUNNER_TEMP/nicodeen"
+      - name: Review
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          BASE: ${{ github.base_ref }}
+        run: |
+          claude -p "/nicodeen:review Review this branch against origin/$BASE in at most 300 words." \
+            --plugin-dir "$RUNNER_TEMP/nicodeen" --permission-prompts none --max-budget-usd 5 \
+            --allowedTools "Bash(python3 \"$RUNNER_TEMP/nicodeen/scripts/zagrosi_skills.py\" *)" > review.md
+      - name: Post
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.number }}
+        run: gh pr comment "$NUMBER" --body-file review.md
+```
+
+The agent reads the code and runs nicodeen's own commands. Everything else that would ask for permission is refused,
+and the token that posts the comment is not in its step. The job runs once, when a pull request opens or leaves draft.
+Add `synchronize` to review every push too: each run costs money and adds a comment.
+
+Anthropic's own action takes nicodeen too: give `anthropics/claude-code-action@v1` the inputs
+`plugin_marketplaces: https://github.com/zagrosi-code/nicodeen.git`, `plugins: nicodeen@zagrosi` and
+`prompt: /nicodeen:review Review this pull request.`
+
+## Run it from a script or on a schedule
+
+[Install nicodeen](/#install-it-yourself) for the user that runs the script. Then:
+
+```bash
+nicodeen="$HOME/.claude/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py"
+claude -p "/nicodeen:agents-md Say where CLAUDE.md and the README no longer match the code. Change nothing." \
+  --allowedTools "Bash(python3 \"$nicodeen\" *)" > report.md
+```
+
+```bash
+codex exec --sandbox read-only -o report.md \
+  '$nicodeen:agents-md Say where AGENTS.md and the README no longer match the code. Change nothing.'
+```
+
+The first command lets Claude Code run nicodeen's own commands, and nothing else that needs a yes. In the second, keep
+the single quotes, or the shell removes `$nicodeen`. Name the skill, as here: plain words are enough in a conversation,
+but nobody can correct a script that picks another way.
+
+- **Another machine:** set `ANTHROPIC_API_KEY` for Claude Code or `CODEX_API_KEY` for Codex, for that command only.
+- **Changes:** give `claude` the option `--permission-mode acceptEdits` and Codex `--sandbox workspace-write`, in a
+  worktree or container of its own.
+- **Results:** both commands exit with 0 when the review found something. Read the report, or gate on the checks below.
+
+## Fail a build without a model
+
+These commands need no key and take seconds. Each prints JSON, and `jq -e` fails the step when the answer is false:
+
+```yaml
+name: docs
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: git clone -q --depth 1 --branch v0.11.0 https://github.com/zagrosi-code/nicodeen "$RUNNER_TEMP/nicodeen"
+      - run: python3 "$RUNNER_TEMP/nicodeen/scripts/zagrosi_skills.py" doc-check | jq -e '.findings == []'
+```
+
+| Command and filter | Fails when |
+| --- | --- |
+| `doc-check`, `.findings == []` | A README, `CLAUDE.md`, `AGENTS.md` or doc names a file or script that isn't there |
+| `security-scan`, `all(.findings[]; .kind != "secret")` | A file that Git keeps holds what looks like a live key |
+| `attest-verify --statement FILE` | The [record of how a change was built](https://github.com/zagrosi-code/nicodeen/blob/main/docs/attestations.md) doesn't fit the code. It needs no `jq` |
+
+`leftovers` and `test-gaps` give leads that somebody should read, so show their output rather than failing on it.
+
+## Keep it safe
+
+- **Strangers' pull requests:** leave the `if:` line in. GitHub withholds secrets from forks on `pull_request`, but
+  not on `pull_request_target` or when a comment starts the job.
+- **Versions:** the job names one release of nicodeen. Raise it as you would any dependency.
+- **Money:** `--max-budget-usd` ends a run that costs too much, and `timeout-minutes` one that hangs.
+- **Keys:** give the job none that can deploy, publish or reach production.
+- **Verdicts:** a review is advice. Require your tests to pass, not the review.

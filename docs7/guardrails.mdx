@@ -1,74 +1,18 @@
 ---
-title: Guardrail hooks for Claude Code and Codex
-sidebarTitle: Set up guardrails
-description: Install a hook that blocks risky deletes, pushes, secret reads and binary commits before they run, then allow what your project needs.
+title: Stop Claude Code or Codex from deleting files or running dangerous commands
+sidebarTitle: Guardrails
+description: Stop dangerous commands before they run. A hook refuses deletes outside the project, force pushes, `.env` reads, binary commits and database wipes; allow what your project needs.
 ---
 
-Guardrails are an opt-in hook for Claude Code and Codex. Before a tool call runs, plain
-rules either deny it with a reason or stay silent. No model decides. They catch honest
-mistakes and are not a sandbox.
-
-## Install guardrails in Claude Code
-
-Run these commands yourself from the project root. Check that the version matches
-`claude plugin list`, then preview the change, write it and test it.
-
-```bash
-helper=$(command ls -t ~/.claude/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
-python3 "$helper" --version
-python3 "$helper" hooks install --host claude --target-dir "$PWD" --guardrails --dry-run --pretty
-python3 "$helper" hooks install --host claude --target-dir "$PWD" --guardrails --pretty
-python3 "$helper" hooks self-test --host claude --target-dir "$PWD" --pretty
-```
-
-This adds a `PreToolUse` hook to `.claude/settings.json`, keeps your other settings, and
-creates `.nicodeen/guardrails.json`, which allows pushes to your `origin` remote. Claude
-Code runs project hooks once you trust the folder. From then on, agents cannot install or
-remove the hook.
-
-Then commit the rules file and keep the settings file out of Git, because it holds paths
-from this machine. Until you do both, agents cannot run `git stash -u` or `git clean -fd`,
-which would discard them.
-
-```bash
-git add .nicodeen/guardrails.json
-git commit -m "chore: add nicodeen guardrails"
-echo "$(git rev-parse --show-prefix).claude/settings.json" >> "$(git rev-parse --git-path info/exclude)"
-```
-
-If your team already tracks `.claude/settings.json`, the last line has no effect. Leave that
-change uncommitted and run such commands yourself.
-
-Install guardrails again in every clone and linked worktree, because Git carries only the
-rules file. Start Claude Code in the project root, where it reads project hooks.
-
-## Install guardrails in Codex
-
-```bash
-helper=$(command ls -t ~/.codex/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
-python3 "$helper" hooks install --host codex --target-dir "$PWD" --guardrails --pretty
-python3 "$helper" hooks self-test --host codex --target-dir "$PWD" --pretty
-```
-
-This writes `.codex/hooks.json`. Open `/hooks` in Codex and approve the new entry, because
-Codex skips a hook until you trust it. Commit the rules file and exclude
-`.codex/hooks.json`, as shown for Claude Code.
-
-## Check that guardrails work
-
-The self-test sends the hook seven sample calls, one that breaks each rule and one harmless
-delete. Nothing in them runs. In Claude Code, expect:
+A guardrail checks each command before it runs and refuses destructive ones. Plain rules decide, never
+a model.
 
 ```text
-nicodeen HOOKS SELF-TEST
-Status: PASS
-Path: /work/app/.claude/settings.json
-[PASS] guard on PreToolUse '^(Bash|PowerShell|Read|Grep|Write|Edit|MultiEdit|NotebookEdit)$': 7 checks agree
-Guard rules that denied their probes: binary-commit, delete-outside-project, force-push-default, guard-tamper, push-remote, secret-read
+Use nicodeen to block risky commands in this project.
 ```
 
-Open `/hooks` in the host to confirm that it loaded the hook. If the status is `FAIL`,
-follow `Next action`, which is usually to run `hooks install` again.
+nicodeen shows you the hook, installs it once you say yes and tests it. From then on agents can't change
+or remove it. Guardrails are off until you ask, and they are not a sandbox.
 
 ## See what each rule blocks
 
@@ -80,6 +24,10 @@ follow `Next action`, which is usually to run `hooks install` again.
 | `secret-read` | Reading `.env` files, private keys and credential files. Samples such as `.env.example` pass |
 | `binary-commit` | Committing a new image or video, or a binary of 5 MiB or more |
 | `guard-tamper` | Changing the guardrails file or hook settings |
+| `wipe-data` | Dropping or emptying a database on another computer, or destroying cloud resources, as `terraform destroy` does |
+
+Deletes inside the project pass, such as `rm -rf src`. Turn on [undo](/undo#turn-it-on) as well to get
+those files back.
 
 A blocked call tells the agent which rule stopped it and what would allow it:
 
@@ -89,11 +37,57 @@ nicodeen guardrails denied this Bash call:
 Logged to /work/app/.nicodeen/guardrails/denials.jsonl.
 ```
 
+## Install guardrails yourself
+
+Run this from the project root. For Codex, write `~/.codex` and `--host codex`.
+
+```bash
+helper=$(command ls -t ~/.claude/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" hooks install --host claude --target-dir "$PWD" --guardrails --dry-run --pretty
+python3 "$helper" hooks install --host claude --target-dir "$PWD" --guardrails --pretty
+python3 "$helper" hooks self-test --host claude --target-dir "$PWD" --pretty
+```
+
+The first `install` only shows the change. The second adds a `PreToolUse` hook to
+`.claude/settings.json`, or to `.codex/hooks.json`, keeps your other settings, and creates
+`.nicodeen/guardrails.json`, which allows pushes to your `origin` remote. Claude Code runs project hooks
+once you trust the folder. Codex skips a hook until you open `/hooks` and approve it.
+
+Then commit the rules file and keep the settings file out of Git, because it holds paths from this
+machine. Until you do both, agents cannot run `git stash -u` or `git clean -fd`, which would discard
+them. For Codex, exclude `.codex/hooks.json` instead.
+
+```bash
+git add .nicodeen/guardrails.json
+git commit -m "chore: add nicodeen guardrails"
+echo "$(git rev-parse --show-prefix).claude/settings.json" >> "$(git rev-parse --git-path info/exclude)"
+```
+
+If your team already tracks `.claude/settings.json`, the last line has no effect. Leave that change
+uncommitted and run such commands yourself. Install guardrails again in every clone and linked worktree,
+because Git carries only the rules file, and start your agent in the project root.
+
+## Check that guardrails work
+
+The self-test sends the hook eight sample calls, one that breaks each rule and one harmless delete.
+Nothing in them runs. In Claude Code, expect:
+
+```text
+nicodeen HOOKS SELF-TEST
+Status: PASS
+Path: /work/app/.claude/settings.json
+[PASS] guard on PreToolUse '^(Bash|PowerShell|Read|Grep|Write|Edit|MultiEdit|NotebookEdit)$': 8 checks agree
+Guard rules that denied their probes: binary-commit, delete-outside-project, force-push-default, guard-tamper, push-remote, secret-read, wipe-data
+```
+
+A last line, `Not called by Claude Code yet: guard`, goes with the agent's next command. If it stays, trust
+the folder or, in Codex, approve the hook in `/hooks`. On `FAIL`, follow `Next action`, usually to run
+`hooks install` again.
+
 ## Allow a blocked command
 
-Edit `.nicodeen/guardrails.json` yourself, because agents cannot. Add the value that the
-denial names to its rule's `allow` list, then ask the agent to repeat the command. The next
-call reads the new file. Relative paths start at the project root.
+Edit `.nicodeen/guardrails.json` yourself, because agents cannot. Add the value that the denial names to
+its rule's `allow` list, then ask the agent to repeat the command. The next call reads the new file.
 
 ```json
 {
@@ -107,15 +101,9 @@ call reads the new file. Relative paths start at the project root.
 }
 ```
 
-Then check that the hook can read the file:
-
-```bash
-helper=$(command ls -t ~/.claude/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
-python3 "$helper" hooks self-test --host claude --target-dir "$PWD" --pretty
-```
-
-An unknown key or invalid JSON switches off every exception. Denials then add a
-`config ignored:` line that names the problem, and the self-test fails.
+Run the self-test again to check that the hook can read the file. An unknown key or invalid JSON switches
+off every exception. Denials then add a `config ignored:` line that names the problem, and the self-test
+fails.
 
 ## Turn off one rule
 
@@ -129,8 +117,8 @@ An unknown key or invalid JSON switches off every exception. Denials then add a
 }
 ```
 
-Keep the entries that are already in the file. A rule you leave out stays on and allows
-nothing, so without `push-remote` every push is blocked.
+Keep the entries already in the file. A rule you leave out stays on and allows nothing, so
+without `push-remote` every push is blocked.
 
 ## Read what was blocked
 
@@ -138,29 +126,17 @@ nothing, so without `push-remote` every push is blocked.
 tail -n 5 .nicodeen/guardrails/denials.jsonl
 ```
 
-The log starts with the first denial. Each line holds the time, host, session, tool, folder,
-rules and a redacted copy of the input. With [project hooks](/hooks) installed for a plan,
-the log sits in that plan's folder. Every denial names its log file.
+The log starts with the first denial. Each line holds the time, host, session, tool, folder, rules and a
+redacted copy of the input. With [project hooks](/hooks) installed for a plan, the log sits in that plan's
+folder.
 
 ## Keep guardrails through updates
 
-The hook runs the newest copy of nicodeen that the host has installed, so an update needs no
-reinstall and no new approval in Codex. Hooks from other plugins can break: see how to
-[find and fix them](/hooks-after-update).
+The hook runs the newest copy of nicodeen that the host has installed, so an update needs no reinstall and
+no new approval in Codex.
 
-Only a hook that a version before 0.9.13 installed needs one reinstall. It stops working
-once an update removes that version, and the self-test says
-`differs from what this nicodeen installs`. Run this from the project root:
-
-```bash
-helper=$(command ls -t ~/.claude/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
-python3 "$helper" --version
-python3 "$helper" hooks install --host claude --target-dir "$PWD" --guardrails
-python3 "$helper" hooks self-test --host claude --target-dir "$PWD" --pretty
-```
-
-The version should match the one your host lists. For Codex, write `~/.codex` and
-`--host codex`, then approve the changed entry in `/hooks`. Your rules file stays as it was.
+Only a hook that a version before 0.9.13 installed needs [one reinstall](#install-guardrails-yourself): its
+self-test says `differs from what this nicodeen installs`. Your rules file stays as it was.
 
 ## Remove guardrails
 
@@ -169,17 +145,17 @@ helper=$(command ls -t ~/.claude/plugins/cache/zagrosi/nicodeen/*/scripts/zagros
 python3 "$helper" hooks uninstall --host claude --target-dir "$PWD" --guardrails
 ```
 
-The rules file and the log stay. Without `--guardrails`, this removes every nicodeen hook
-for that host. For Codex, write `~/.codex` and `--host codex`.
+Run it yourself: agents can't. The rules file and the log stay. Without `--guardrails`, this removes every
+nicodeen hook for that host. For Codex, write `~/.codex` and `--host codex`.
 
-Do this before you uninstall nicodeen. A hook without a copy to run blocks every call it
-checks and says `nicodeen guard hook failed`. To end that, reinstall nicodeen or delete the
-hook's entry from the settings file yourself.
+Do this before you uninstall nicodeen: a hook without a copy to run blocks every call it checks and says
+`nicodeen guard hook failed`. To end that, reinstall nicodeen or delete the hook's entry from the settings
+file yourself.
 
 ## Know the limits
 
-Guardrails read the command as written. They cannot see what a script, `python -c` or an MCP
-tool does once it runs, and a recursive search such as `grep -r key .` passes even when a
-file inside holds a secret. Keep the host's own permissions and sandbox on. The
-[hooks reference](https://github.com/zagrosi-code/nicodeen/blob/main/skills/nicodeen/references/hooks.md#limits)
+Guardrails read the command as written. They cannot see what a script, `python -c` or an MCP tool does once
+it runs, and a recursive search such as `grep -r key .` passes even when a file inside holds a secret. Keep
+the host's own permissions and sandbox on. The
+[hooks reference](https://github.com/zagrosi-code/nicodeen/blob/main/skills/nicodeen/references/guardrails-limits.md)
 lists the main gaps.

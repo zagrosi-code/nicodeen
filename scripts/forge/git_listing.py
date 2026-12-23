@@ -150,6 +150,20 @@ def _cause(top: Path, within: bytes, name: bytes, reason: bytes, env: Mapping[st
     return OSError(f"{said} It opens now: run again." if reason in _REMOVED else said)
 
 
+def _told(warnings: bytes) -> list[tuple[bytes, bytes]] | None:
+    """Each folder that Git says it could not open, with the system's reason; None when it cuts a long warning, its reason
+    first, or a name holds a line break."""
+    named = _UNOPENED.findall(warnings)
+    return None if warnings.count(_WARNING) > len(named) or _REST.search(warnings) else named
+
+
+def closed(warnings: bytes) -> list[str]:
+    """The folders Git could not open, as it names them from the top of the work tree; not one that is gone by then."""
+    if (named := _told(warnings)) is None:
+        raise OSError(f"Git could not open a folder: {shown(warnings).strip()!r}")
+    return [os.fsdecode(name) for name, reason in named if reason not in _REMOVED]
+
+
 def unopened(folder: Path, warnings: bytes | None, env: Mapping[str, str] | None = None, *,
              shared: bool = False) -> Iterator[OSError]:
     """Why Git could not open each folder below `folder` whose untracked files its listing left out, by the `warnings`
@@ -157,8 +171,8 @@ def unopened(folder: Path, warnings: bytes | None, env: Mapping[str, str] | None
     each suggests this repository's own exclude file, as an edit of the tree would itself be a change; with `shared`,
     the `.gitignore` that every checkout gets."""
     warnings, env = warnings or b"", os.environ if env is None else env
-    named = _UNOPENED.findall(warnings)
-    if warnings.count(_WARNING) > len(named) or _REST.search(warnings):  # Git cuts a long one, its reason first.
+    named = _told(warnings)
+    if named is None:
         said = shown(warnings).strip()  # Escaped, so such a name starts no line of its own, as in a brief.
         yield OSError(f"Git could not open a folder in the work tree holding {folder}: {said!r}")
         return

@@ -449,6 +449,16 @@ def test_nothing_to_mutate_ranges_must_be_well_formed(forge, tmp_path, lines):
         forge.proof_inputs.load_mutations(path)
 
 
+def test_a_suite_named_by_its_full_path_runs_in_the_copy(forge, capsys, project):
+    (project.target / "check.py").write_text("import pathlib, sys, unittest\nsys.path.insert(0, str(pathlib.Path(__file__).parent))\n"
+                                             "unittest.main(None, argv=['check', 'discover', '-s', 'tests'])\n")
+    git(project.target, "add", "-A")
+    git(project.target, "commit", "-qm", "check")
+    build(forge, capsys, project, STRONG)
+    status, result = gate(forge, capsys, project, suite=[sys.executable, str(project.target / "check.py")])
+    assert status == 0 and result["outcome"] == "passed", result
+
+
 def test_strong_tests_pass_and_the_record_follows_review_map_v1(forge, capsys, project):
     build(forge, capsys, project, STRONG)
     status, result = gate(forge, capsys, project)
@@ -568,11 +578,11 @@ def test_a_tool_run_stopped_at_the_timeout_is_refused(forge, capsys, project, tm
 
 def test_report_paths_and_rows_are_checked(forge, capsys, project, tmp_path):
     build(forge, capsys, project, STRONG)
-    (project.target / "node_modules").mkdir()
+    (project.target / "node_modules/tool").mkdir(parents=True)
     status, result = gate(forge, capsys, project, "--report", "../outside.json", suite=[sys.executable, "-c", "pass"])
     assert status == 1 and "relative to the target" in result["error"], result
     if symlinks_work(tmp_path):  # Without symlink rights node_modules is left out of the copy instead of linked.
-        status, result = gate(forge, capsys, project, "--report", "node_modules/report.json",
+        status, result = gate(forge, capsys, project, "--report", "node_modules/tool/report.json",
                               suite=[sys.executable, "-c", "pass"])
         assert status == 1 and result["error_code"] == "mutation-report-invalid", result
     name, content = report("stryker")
@@ -719,6 +729,60 @@ def test_virtual_environments_stay_out_and_run_from_the_target(forge, capsys, pr
     status, result = gate(forge, capsys, project, suite=[".venv/bin/python", "-m", "unittest", "discover", "-s", "tests"])
     assert status == 0 and result["outcome"] == "passed", result
     assert receipt(project)["command"][0] == ".venv/bin/python"
+
+
+def test_only_what_git_does_not_hold_is_used_from_the_target(forge, tmp_path, monkeypatch):
+    target, copy = ((tmp_path / name).resolve() for name in ("shop", "work/copy"))
+    for name in ("src/cart.py", "tools/check.py", ".venv/bin/python", "build/made.py", "../work/copy/src/cart.py"):
+        (target / name).parent.mkdir(parents=True, exist_ok=True)
+        (target / name).write_text("")
+    (target / ".gitignore").write_text(".venv\nbuild\n")
+    git(target, "init", "-q")
+    git(target, "add", "-A")
+    address = f"sqlite:///{target}/src/shop.db"
+    monkeypatch.setenv("SHOP_DATABASE", address)
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(target / "src"), str(target / "tools"), str(target / "build"), "lib", str(tmp_path)]))
+    env, _, _ = forge.mutation._environment(copy, [], target)
+    assert env["PYTHONPATH"].split(os.pathsep) == [
+        str(copy), str(copy / "src"), str(copy / "src"), str(copy / "tools"), str(target / "build"), "lib", str(tmp_path)]
+    assert env["SHOP_DATABASE"] == address and forge.mutation._environment(copy, [])[0]["PYTHONPATH"].endswith(os.environ["PYTHONPATH"])
+    local = [str(Path(".venv/bin/python")), "-V"]
+    assert forge.mutation._program(local, copy, target) == [str(target / ".venv/bin/python"), "-V"]
+    assert forge.mutation._program([str(Path("tools/check.py"))], copy, target) == [str(Path("tools/check.py"))]  # Another version brings it.
+
+
+@pytest.mark.parametrize("spelled", ["resolved", "linked"])
+def test_a_command_leads_into_the_copy_however_it_spells_the_project(forge, tmp_path, spelled):
+    if spelled == "linked" and not symlinks_work(tmp_path):
+        pytest.skip("Links are unavailable")
+    target, copy, named = ((tmp_path / name).resolve() for name in ("my shop", "run/target", "work"))
+    for name in ("my shop/src/(shop)/cart.py", "my shop/.venv/bin/python", "my shop-old/cart.py", "run/target/src/(shop)/cart.py"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("")
+    if spelled == "linked":
+        named.symlink_to(target, target_is_directory=True)
+    else:
+        named = target
+    inside, outside, new = f"{named}/src/(shop)/cart.py", f"{target}-old/cart.py", copy.as_posix()
+    given = {str(named): new, inside: f"{new}/src/(shop)/cart.py", f"--root={named}/src/(shop)/": f"--root={new}/src/(shop)/", f"-I{named}": f"-I{new}",
+             f"cd '{named}' && run x={named}/new.xml,{outside}": f"cd '{new}' && run x={new}/new.xml,{outside}", f"file://{'/' * (os.name == 'nt')}{named}/a": f"file://{'/' * (os.name == 'nt')}{new}/a",
+             f"{named}/.venv/bin/python": f"{named}/.venv/bin/python", outside: outside, "https://example.com/src": "https://example.com/src", "src/cart.py": "src/cart.py"}
+    assert forge.mutation._command(["run", *given], copy, target)[1:] == list(given.values())
+
+
+def test_a_link_in_the_project_leads_where_the_copy_has_it(forge, tmp_path):
+    """The copy may be of another version, or lack a link that Git ignores."""
+    if not symlinks_work(tmp_path):
+        pytest.skip("Links are unavailable")
+    target, copy = ((tmp_path / name).resolve() for name in ("shop", "run/target"))
+    for folder, leads in ((target, "new.py"), (copy, "old.py")):
+        folder.mkdir(parents=True)
+        for name in ("new.py", "old.py"):
+            (folder / name).write_text("")
+        (folder / "suite.py").symlink_to(leads)
+    (target / "ignored.py").symlink_to("new.py")
+    assert forge.mutation._command(["run", f"{target}/suite.py", f"{target}/ignored.py"], copy, target)[1:] == [
+        f"{copy.as_posix()}/suite.py", f"{copy.as_posix()}/new.py"]
 
 
 def test_links_the_copy_cannot_make_become_notes(forge, capsys, project, monkeypatch):

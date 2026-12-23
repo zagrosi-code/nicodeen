@@ -1,0 +1,86 @@
+---
+title: Keep Claude Code or Codex working until the tests pass
+sidebarTitle: Finish check
+description: Make the agent run your tests before it can say “done”. A hook runs your own test command, hands a failure back and notices tests that were skipped, deleted or loosened.
+---
+
+“All done” is worth little when the tests fail. A finish check runs your project's own command each
+time the agent wants to stop, and sends it back to work with the output if the command fails.
+
+```text
+Use nicodeen to stop you saying “done” while npm test fails.
+```
+
+nicodeen looks at your scripts and CI, picks the quickest command that would catch a broken change,
+runs it once and shows you the hook before it installs it.
+
+## What the agent gets back
+
+```text
+`npm test` fails (exit 1): 1 of 1 test failed, so this isn't finished.
+
+✖ describes an order (0.482958ms)
+  AssertionError [ERR_ASSERTION]: 'Mug: $125.00' == 'Mug: $12.50'
+
+It passed at 2026-12-23 04:24, before this change. Changed since this turn began: src/order.js. Leave alone what you didn't change yourself.
+
+Fix the cause in the code, not in the test, unless the test still expects what the user asked to change. If it can't be fixed here, isn't yours or should fail for now, say in your answer what fails and why, then stop again.
+```
+
+The agent also goes back to work when:
+
+- the command passed but ran no tests, or fewer than at its last pass;
+- it passes only with skipped tests, deleted tests, looser ones, a changed test script or a silenced
+  checker.
+
+It gets a failure back at most three times a turn, and may stop sooner if it says what it can't fix, or why
+a check was right to go. Either way you see what still fails.
+
+Only a turn that changed code is checked. Questions, plan mode, Markdown, files that Git ignores and what you
+edited yourself before the prompt don't start it.
+
+## Choose the command
+
+- **Quick:** aim for under two minutes. All commands together get nine.
+- **Yours:** a focused test suite, a type check, a linter or a script. Repeat `--check` for more
+  than one.
+- **Runs from the project folder,** without asking anything.
+
+If the command fails before any change, fix that first or choose another one.
+
+## Install it by hand
+
+```bash
+helper=$(command ls -t ~/.claude/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" hooks install --host claude --target-dir "$PWD" --check "npm test" --pretty
+python3 "$helper" hooks self-test --host claude --target-dir "$PWD" --pretty
+```
+
+The self-test runs the command once and says whether it fails now. For Codex, write `~/.codex` and
+`--host codex`, then trust the hook in `/hooks`. The entry holds paths from this computer, so keep it
+out of shared commits and install it in each clone.
+
+To take it out, ask for it, or run:
+
+```bash
+helper=$(command ls -t ~/.claude/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" hooks uninstall --host claude --target-dir "$PWD" --check
+```
+
+## Go back to the last pass
+
+Each pass is saved as a state. When a session has gone wrong, say:
+
+```text
+Use nicodeen to go back to the last state that passed the tests.
+```
+
+See [Undo](/undo). To refuse risky commands as well, add [guardrails](/guardrails) in the same
+request: “block risky commands, save each turn, and don't stop until `npm test` passes”.
+
+## Know what it proves
+
+A passing command proves what the command tests, and no more. An expected value changed to a wrong
+result passes too, so read the tests the agent edited. To find lines that no test guards, and the
+tests that would, [ask for them](/write-tests). To have someone else look, [ask for a
+review](/review).

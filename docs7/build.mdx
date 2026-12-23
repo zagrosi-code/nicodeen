@@ -1,0 +1,123 @@
+---
+title: Plan a feature and build it test-first with Claude Code or Codex
+sidebarTitle: Plan and build a change
+description: Turn a feature request into a plan you can read, tests that fail first, the code and a fresh review. Stop after the plan, choose how deep to go, or hand over a plan you already have.
+---
+
+Say what should be different when the work is done. nicodeen writes a short plan, proves with a
+failing test that the change is missing, makes it, and has it reviewed by an agent that didn't
+write it.
+
+```text
+Use nicodeen to add CSV export to the reports page. Export only the rows the filter shows.
+```
+
+Naming a skill works too: `/nicodeen:nicodeen` in Claude Code, `$nicodeen:nicodeen` in Codex.
+
+## What happens
+
+1. **It reads** your project's own instructions, the code the change touches, what calls that
+   code, and its tests.
+2. **It asks** only where a wrong guess would be costly to undo, at most five questions at a
+   time, each with a recommended answer. The plan lists the small choices it made itself.
+3. **It plans:** each requirement with the result to expect, the files it may touch and the
+   command that proves it.
+4. **It builds** test-driven (TDD): a test that fails for the right reason, the code, the same
+   test passing, then the whole suite.
+5. **It clears up** debug output, stand-ins and comments left over from the chat.
+6. **It gets a review** from a fresh agent, fixes what holds up and tests again.
+
+At the end it tells you what changed, which checks ran, what is left and where the plan is.
+
+## Get only the plan first
+
+```text
+Use nicodeen to plan CSV export for the reports page. Stop after the plan.
+```
+
+A requirement in the plan looks like this:
+
+```text
+### REQ-001
+Source: spec.md#L1-L2
+Behavior: trim_label strips edge spaces; case and inner spaces stay.
+Expected: test_trim_label maps " A  b " to "A  b"; it fails today.
+Command: pytest -q tests/test_labels.py
+```
+
+Correct it in your own words, then ask for the build:
+
+```text
+Use nicodeen to build the plan in planning/csv-export.
+```
+
+When a requirement can mean two things, you choose between examples instead of definitions: with
+`A@x.com` and `a@x.com` in the list, is that one contact or two?
+
+The plan is a folder of text files, so [another session or host can carry on](/resume).
+
+## Choose how deep to go
+
+| Say | Use it for | What changes |
+| --- | --- | --- |
+| Nothing, or “keep it lean” | Most changes | One short plan and one fresh review |
+| “Use standard depth” | A change that crosses several parts | More research, [acceptance tests from another agent and a mutation check](/verification), and a [user test](/user-testing) of what people see |
+| “Use deep” | Money, sign-in, data you can't restore | Researched decisions, failure cases and a separate review for each real risk |
+| “Go Direct” | About 100 changed lines or fewer that touch nothing risky | A short record instead of a plan |
+
+Every depth keeps the failing test, the full suite and the saved evidence. nicodeen tells you when
+a change fits Direct, and refuses it for sign-in, payments, a database schema or a public
+interface.
+
+## Hand over a plan or an issue
+
+```text
+Use nicodeen to build @PLAN.md. Tell me first what it leaves open.
+```
+
+A brief, an issue, a design note or a plan from your host's plan mode all work: name the file or
+the link. The text is kept unchanged beside the plan, so you can check that nothing got lost.
+
+For an app that strangers can reach, the plan also names the safeguards that requests leave out:
+an owner check on every record, limits on sign-in and on calls that cost money.
+
+## Upgrade, migrate or port something
+
+```text
+Use nicodeen to upgrade React to the newest major version. First list what breaks for us.
+```
+
+It reads the official notes for every version in between and names the lines of yours that each
+breaking change touches, then upgrades one step at a time. Your tests run on the old version first, so
+you can tell an old failure from a new one. The same works for a port:
+
+```text
+Use nicodeen to port billing.py to TypeScript. Run the old and the new one on the same inputs.
+```
+
+## Show that it works
+
+```text
+Use nicodeen to make the approval page for this build.
+```
+
+One page for whoever says yes: what was checked, what could not be, and where to look first. It is
+put together from the saved results, never written by a model. See
+[what is on it](https://github.com/zagrosi-code/nicodeen/blob/main/docs/review-packet.md).
+
+## Change your mind
+
+```text
+Use nicodeen to change the CSV export: people want all rows, not only the filtered ones.
+```
+
+The plan changes first, then the tests, then the code. In a [large project](/large-projects), a
+ledger also shows which finished parts the change touches.
+
+## Know when to skip it
+
+A plan, tests and a review cost more time and tokens than a plain prompt. They pay off when a
+mistake would cost you more. For a typo, a one-line edit or a throwaway script, ask your agent
+directly.
+
+To see the whole route on a small example, fix [one failing test](/first-task).

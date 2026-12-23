@@ -18,6 +18,8 @@ FOLLOWED_LINKS = (*LINK_ROOTS, "docs/")
 MARKDOWN_LINK = re.compile(r'(?<!!)\[[^\]\n]+\]\(\s*(?:<([^>\n]+)>|([^\s)]+))(?:\s+["\'][^\n]*?["\'])?\s*\)')
 # Generated hash manifests change with every test edit but ship no new behavior.
 GENERATED_MANIFESTS = {"scripts/forge/sources.py": "TEST", "scripts/zagrosi_skills.py": "RUNTIME"}
+# Each host and npm reads the version from a file of its own.
+VERSIONED = (".codex-plugin/plugin.json", ".claude-plugin/plugin.json", "package.json", "gemini-extension.json")
 
 
 def project_version(text: str) -> str:
@@ -77,24 +79,24 @@ def unreleased_changes(root: Path, base: str) -> list[str]:
         if status != "M" or old_mode != new_mode or kind is None or not manifest_only(path, kind):
             changed.append(path)
     if changed and project_version(git("show", f"{base}:pyproject.toml").decode()) == project_version(
-            (root / "pyproject.toml").read_text()):
+            (root / "pyproject.toml").read_text(encoding="utf-8")):
         return changed
     return []
 
 
 def synchronize(root: Path, check: bool = False) -> list[str]:
-    version = project_version((root / "pyproject.toml").read_text())
+    version = project_version((root / "pyproject.toml").read_text(encoding="utf-8"))
     changed = []
-    for name in (".codex-plugin/plugin.json", ".claude-plugin/plugin.json", "package.json"):
+    for name in VERSIONED:
         path = root / name
-        metadata = json.loads(path.read_text())
+        metadata = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(metadata, dict):
             raise ValueError(f"{name} must contain a JSON object")
         if metadata.get("version") != version:
             changed.append(name)
             if not check:
                 metadata["version"] = version
-                path.write_text(json.dumps(metadata, indent=2) + "\n")
+                path.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     return changed
 
 
@@ -111,7 +113,7 @@ def main() -> int:
         if args.base:
             report["unreleased"] = unreleased_changes(args.plugin_root, args.base)
             if report["unreleased"]:
-                version = project_version((args.plugin_root / "pyproject.toml").read_text())
+                version = project_version((args.plugin_root / "pyproject.toml").read_text(encoding="utf-8"))
                 report.update(success=False, error=f"Runtime or skill-linked files changed since {args.base} "
                                                    f"under release {version}; raise project.version and run "
                                                    "tools/sync_release.py.")

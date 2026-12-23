@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 import json
@@ -15,6 +16,12 @@ from . import session as _session
 
 def plain_status(success: Any) -> str:
     return "PASS" if bool(success) else "FAIL"
+
+
+def when(at: datetime) -> str:
+    """A time as people here read it: the hour alone when it is today's."""
+    local = at.astimezone()
+    return local.strftime("%H:%M" if local.date() == datetime.now().astimezone().date() else "%Y-%m-%d %H:%M")
 
 
 def plural(count: float, noun: str) -> str:
@@ -632,6 +639,7 @@ def format_pretty(payload: dict[str, Any]) -> str:
         lines = [
             f"{_policy.PRODUCT} COMMANDS",
             f"Phase: {phase_filter}",
+            *([f"Examples start with: {payload['examples_start_with']}"] if payload.get("examples_start_with") else []),
         ]
         grouped: dict[str, list[dict[str, Any]]] = {}
         for item in payload.get("commands", []):
@@ -862,7 +870,7 @@ def shell_command(argv: list[str], roots: tuple[str, ...] = ()) -> str:
     args = [*_relative(args[:split], roots), *args[split:]]
     # Keep the launcher absolute and double-quoted as documented, so host pre-approvals match it.
     quoted = shlex.quote(launcher) if os.name != "nt" and set(launcher) & set('"$`\\') else f'"{launcher}"'
-    return f"{interpreter} {quoted} {shlex.join(args)}"
+    return " ".join([interpreter, quoted, *map(shlex.quote, args)])
 
 
 def _omitted(key: str, item: Any, value: dict[str, Any]) -> bool:

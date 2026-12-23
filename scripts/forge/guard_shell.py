@@ -27,6 +27,7 @@ CANDIDATES = 64  # Values one word may take before it counts as unresolvable.
 GLOB_LIMIT = 4096  # Paths one wildcard may match before it counts as unresolvable.
 PRINTED_LIMIT = 1024 * 1024  # Characters printf may pipe into a shell for the guard to read.
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_ARRAY = re.compile(r"[A-Za-z_]\w*\+?=")  # What `(` makes an array's assignment, as in `NAME=(…)`.
 _DECLARATIONS = frozenset({"export", "declare", "typeset", "local", "readonly"})
 _STACK_COMMANDS = frozenset({"pushd", "popd", "dirs", "push-location", "pop-location"})
 _LOCATION_SWITCHES = frozenset({"-path", "-literalpath", "-lp", "-pspath", "-passthru"})  # PowerShell's, read.
@@ -40,6 +41,8 @@ _CHILD_LISTERS = frozenset({"get-childitem", "gci", "dir"})  # Get-ChildItem's n
 _PASSERS = frozenset({"where-object", "where", "?", "sort-object"})  # Cmdlets handing on the items they get, or some.
 _FOREACH = frozenset({"foreach-object", "%", "foreach"})
 _PARAMETER = re.compile(r"\$(?:([0-9@*])|\{([0-9@*])\})")  # A positional parameter, `$@` or `$*`.
+_FALLBACK = re.compile(r"\$\{([A-Za-z_]\w*)(:?)-([\w./:@%+,=-]*)\}")  # `${NAME:-text}` and `${NAME-text}`, with plain text.
+_TEMP_VARIABLES = ("TMPDIR", "TEMP", "TMP")
 _ITEM_PATH = re.compile(r"\.(?:FullName|PSPath)", re.IGNORECASE)  # The properties holding an item's path.
 GIT_ENVIRONMENT = re.compile(  # Variables that move Git to another repository or configuration.
     r"GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|NAMESPACE|CEILING_DIRECTORIES|OBJECT_DIRECTORY"
@@ -430,6 +433,10 @@ class _Posix(_Parser):
         text, parts, splits = self.text, [], False
         while self.pos < len(text):
             char = text[self.pos]
+            if char == "(" and len(parts) == 1 and parts[0][0] == "raw" and _ARRAY.fullmatch(parts[0][1]):
+                self.pos += 1
+                parts.append(("block", self._nested(")")))  # Its words may be a command that `"${NAME[@]}"` runs.
+                break
             if char in self.BREAK:
                 break
             if char == "\\":
@@ -954,6 +961,7 @@ class Shell:
     environment: frozenset[str] = frozenset()  # Variables it gets set: as a prefix, through env, or exported.
     prefixed: frozenset[str] = frozenset()  # Of those, the ones its prefix or a wrapper sets; "*" all after env -i.
     heads: tuple[str | None, ...] = ()  # Per argument, the text an unknown one that stays one word starts with.
+    tail: str | None = None  # The file a command word names in a folder only the shell knows, as in `"$BIN/tool"`.
     listed: frozenset[int] = frozenset()  # The arguments a PowerShell comma joins to the one before.
     pwd: tuple[str, ...] = ()  # The names the shell that runs it gives its folder: see `_Place`.
     # It runs whenever the call does: not after `&&` or `||`, in a branch, loop, function, block, substitution or
@@ -971,7 +979,7 @@ class Shell:
     @property
     def program(self) -> str | None:
         """The command word's basename, lowercased and without `.exe`; None while it is unknown or ambiguous."""
-        text = self.text(0)
+        text = self.text(0) if self.tail is None else self.tail
         return _program(text) if text is not None else None
 
     def text(self, index: int) -> str | None:
@@ -1005,6 +1013,9 @@ class _State:
     opaque: bool = False  # Code the guard did not read ran in this shell: see `obscure`.
     pwd: tuple[str, ...] = ()  # The names the shell may give its folder.
     ansi_c: bool = True  # The shell surely reads `$'…'` quotes, which dash, one sh, doesn't.
+    # What each variable that the function being read declares its own was before: `()` unset, `(None,)` unknown,
+    # `(value, None)` when only some ways through the function declare it. None outside a function.
+    locals: dict[str, tuple[list[str] | None, ...]] | None = None
 
     @property
     def place(self) -> _Place:
@@ -1015,12 +1026,13 @@ class _State:
 
     def copy(self) -> _State:
         return _State(self.cwd, dict(self.variables), set(self.exported), list(self.stack), dict(self.functions),
-                      self.opaque, self.pwd, self.ansi_c)
+                      self.opaque, self.pwd, self.ansi_c, None if self.locals is None else dict(self.locals))
 
     def adopt(self, other: _State) -> None:
         """Become `other`, for callers that hold this state."""
         self.cwd, self.variables, self.exported, self.pwd = other.cwd, other.variables, other.exported, other.pwd
         self.stack, self.functions, self.opaque, self.ansi_c = other.stack, other.functions, other.opaque, other.ansi_c
+        self.locals = other.locals
 
     def obscure(self) -> None:
         """Forget the folder, the saved folders and every variable, and take any variable the script sets no value
@@ -1045,6 +1057,11 @@ class _State:
             for name in joined.variables.keys() | other.variables.keys():
                 if joined.variables.get(name, _UNSET) != other.variables.get(name, _UNSET):
                     joined.variables[name] = None
+            if joined.locals is not None and other.locals is not None:
+                mine, theirs = joined.locals, other.locals
+                joined.locals = {name: before if mine.get(name) == theirs.get(name) else
+                                 (None,) if name in mine and name in theirs else (before[0] if before else None, None)
+                                 for name, before in (mine | theirs).items()}
             joined.exported |= other.exported
             joined.opaque |= other.opaque
             if joined.stack != other.stack:
@@ -1136,8 +1153,10 @@ class _Scopes(list[_Scope]):
             self.pop()
             if scope.kind != "{" and scope.entry is not None:
                 scope.stop, scope.end = at, state
-                skipped = [] if scope.otherwise else [scope.entry]  # No branch, loop pass or call ran.
-                return state.join(*scope.ends, *skipped), scope if scope.kind in ("loop", "function") else None
+                if scope.kind == "function":  # Its body runs only where it is called.
+                    return scope.entry.copy(), scope
+                skipped = [] if scope.otherwise else [scope.entry]  # No branch or loop pass ran.
+                return state.join(*scope.ends, *skipped), scope if scope.kind == "loop" else None
         return state, None
 
 
@@ -1327,6 +1346,12 @@ def _assignment(word: Word) -> tuple[str, Word | None] | None:
         return None
     rest = word.parts[0][1][match.end():]
     return match[1], None if match[2] else Word(([("raw", rest)] if rest else []) + word.parts[1:])
+
+
+def _tail(word: Word) -> str | None:
+    """The plain text after the last slash of a word that stays one word."""
+    *folders, name = re.split(r"[\\/]", "".join(value if kind in ("lit", "raw") else "\0" for kind, value in word.parts))
+    return name if folders and name and "\0" not in name and not word.splits else None
 
 
 def _split_top(text: str, separator: str) -> list[str]:
@@ -1652,7 +1677,7 @@ class ShellReader:
     def temps(self) -> list[str]:
         """Temp folders, read at call time; one that is a root, `H` or a parent of `H` is ignored."""
         if self._temps is None:
-            names = [self.env.get(name) for name in ("TMPDIR", "TEMP", "TMP")]
+            names = [self.env.get(name) for name in _TEMP_VARIABLES]
             self._temps = [path for name in [*names, *(() if self.nt else ("/tmp", "/private/tmp"))]
                            if name and (path := self.resolve(name, None, follow=True))
                            and not self.is_root(path) and not (self.home and self.inside(self.home, path))]
@@ -1873,14 +1898,15 @@ class ShellReader:
         if depth > NESTING_LIMIT:
             raise GuardError(f"commands nest deeper than {NESTING_LIMIT} levels")
         scopes, current, before = _Scopes(), state, None  # `before`: the operator before this pipeline.
-        start = succeeded = failed = current  # The state its list started from, and where the list stands so far.
+        start = succeeded = current  # The state its list started from, and where the list stands so far.
+        failed: _State | None = current  # None while nothing in the list can fail.
         chain: frozenset[object] = frozenset()  # The steps the next pipeline needs, if `&&` joins it to this one.
         for index, pipeline in enumerate(script):
             operator, keywords, certain = ((pipeline.operator, pipeline.keywords, pipeline.certain)
                                            if isinstance(pipeline, Pipeline) else (None, (), True))
             member = before in ("&&", "||")  # It runs only once the pipeline before it succeeds, or fails.
             if member:
-                current = (succeeded if before == "&&" else failed).copy()
+                current = (succeeded if before == "&&" else failed or succeeded).copy()
             for position, keyword in enumerate(keywords):
                 current, closed = scopes.enter(keyword, current, (index, position))
                 if closed is not None and closed.kind == "loop":
@@ -1898,8 +1924,8 @@ class ShellReader:
                 start = current.copy()
             prior = current.copy()
             coprocess = isinstance(pipeline, Pipeline) and pipeline.coprocess  # It runs in a subshell of its own.
-            sure = (not member and certain and not coprocess and all(scope.kind == "{" for scope in scopes)
-                    and _list_end(script, index) != "&")
+            sure = (not member and certain and not coprocess and function is None
+                    and all(scope.kind == "{" for scope in scopes) and _list_end(script, index) != "&")
             needs = chain if before == "&&" and not keywords and certain else frozenset()
             step = object() if _stepped(pipeline, before) else None
             chain = needs | {step} if step else needs
@@ -1914,17 +1940,28 @@ class ShellReader:
             # A cd `&&` follows is taken to succeed, but one into a missing folder may fail and stay put.
             missing = (operator == "&&" and current.cwd not in (None, prior.cwd) and not self.remote(current.cwd)
                        and not os.path.isdir(current.cwd))
-            fails = prior.join(current) if missing else current
+            fails = None if step and self._succeeds(pipeline[0], current) else prior.join(current) if missing else current
             if before == "&&":
-                succeeded, failed = current, failed.join(fails)
+                succeeded, failed = current, failed.join(fails) if failed and fails else failed or fails
             elif before == "||":
                 succeeded, failed = succeeded.join(current), fails
             else:
                 succeeded, failed = current, fails
             if operator not in ("&&", "||"):  # The list ends.
-                current = start if operator == "&" else succeeded if succeeded is failed else succeeded.join(failed)
+                current = (start if operator == "&" else succeeded if failed in (None, succeeded)
+                           else succeeded.join(failed))
             before = operator
         state.adopt(current)
+
+    def _succeeds(self, command: Command, state: _State) -> bool:
+        """Whether a POSIX command that left `state` can't have failed: it entered a folder that is there, or only set
+        variables, to values that run nothing."""
+        if command.dialect != "posix" or command.redirects or not command.words:
+            return False
+        if command.words[0].plain() == "cd" and "posix cd" not in state.functions:
+            return state.cwd is not None and self._enterable(state.cwd)
+        return all(_assignment(word) and all(kind in ("lit", "raw", "var", "uvar") for kind, _ in word.parts)
+                   for word in command.words)
 
     def _repeat(self, script: list, loop: _Scope, stopped: _State, depth: int) -> Generator[Shell, None, _State]:
         """A loop's condition and body may run again from where its body ended: walk them again from each state an
@@ -1958,8 +1995,15 @@ class ShellReader:
         ends = []
         for body in bodies:
             ran = state.copy()
+            ran.locals = {}
             shells = self.walk(body, ran, depth + 1)
             yield from shells if len(bodies) == 1 else _unsure(shells)
+            for name, before in ran.locals.items():  # The variable that the function's own hid is seen again.
+                now = ran.variables.pop(name, None)
+                if before[1:] and now != before[0]:  # On the ways that declare none, the function may have set it.
+                    before = (None,)
+                ran.variables |= {name: value for value in before[:1]}
+            ran.locals = state.locals
             ends.append(ran)
         if ends:
             state.adopt(ends[0].join(*ends[1:]))
@@ -2031,11 +2075,18 @@ class ShellReader:
                 exports = builtin == "export" or any(re.fullmatch(r"-\w*x\w*", option) for option in options)
                 functions = any(re.fullmatch(r"-\w*f\w*", option) for option in options)
                 for word in words[1:]:
-                    assignment = _assignment(word)
+                    assignment, before = _assignment(word), dict(state.variables)
                     if assignment:
                         self._set(*assignment, state)
                     name = assignment[0] if assignment else self._declared(word, builtin, state)
-                    if exports and _NAME.fullmatch(name):
+                    if not _NAME.fullmatch(name):  # An option.
+                        continue
+                    if state.locals is not None and builtin in ("local", "declare", "typeset"):
+                        if not any("g" in option for option in options):
+                            state.locals.setdefault(name, (before[name],) if name in before else ())
+                        elif name in state.locals:  # It sets the one that the function's own hides.
+                            state.locals[name], state.variables[name] = (state.variables[name],), before.get(name)
+                    if exports:
                         state.exported.add(f"function {name}" if functions else name)
         elif (command.dialect == "pwsh" and len(words) >= 2 and words[1].plain() == "="
               and len(words[0].parts) == 1 and words[0].parts[0][0] == "var"):
@@ -2059,7 +2110,8 @@ class ShellReader:
         cwd = state.cwd if state.pwd == (state.cwd,) or command.dialect == "posix" and not self.nt else None
         return Shell(argv, redirects, cwd, command.dialect, feed,
                      self.values(command.stdin, state, command.dialect) if command.stdin else None,
-                     environment=frozenset(prefixed | state.exported), heads=tuple(heads), prefixed=frozenset(prefixed),
+                     environment=frozenset(prefixed | state.exported), heads=tuple(heads),
+                     tail=_tail(words[0]) if argv and argv[0] is None else None, prefixed=frozenset(prefixed),
                      listed=frozenset(listed), pwd=state.place[1])
 
     def _declared(self, word: Word, builtin: str, state: _State) -> str:
@@ -2143,6 +2195,9 @@ class ShellReader:
                         for text in texts]
                     pieces = [piece for piece in expanded if piece is not None]
                     pieces = None if texts is None or len(pieces) < len(expanded) else pieces
+                elif kind == "dyn" and dialect == "posix" and (match := _FALLBACK.fullmatch(value)):
+                    texts = self._fallback(match[1], bool(match[2]), match[3], state)
+                    pieces = None if texts is None else [(text, glob.escape(text), False) for text in texts]
                 else:
                     pieces = None
                 if pieces is None:
@@ -2177,7 +2232,7 @@ class ShellReader:
         if first and dialect in ("posix", "pwsh") and text.startswith("~"):
             if re.match(r"~(?:$|/)" if not self.nt else r"~(?:$|[/\\])", text):
                 home = self._home(state)
-                heads, text = None if home is None else [home], text[1:]
+                heads, text = None if home is None else [self._posix(home) if dialect == "posix" else home], text[1:]
             elif dialect == "posix" and re.match(r"~\+(?:$|/)", text):
                 heads, text = self.variable("PWD", state, "posix"), text[2:]
             elif dialect == "posix":
@@ -2205,9 +2260,23 @@ class ShellReader:
         if name in state.variables:
             return state.variables[name]
         if name == "PWD":
-            return list(state.place[1]) or None
+            return [self._posix(path) for path in state.place[1]] or None
         found = None if state.opaque else self.env.get(name.upper() if self.nt else name)
-        return None if found is None else [found]
+        if found is None and name == "HOME" and self.nt:
+            found = self._home(state)  # Git Bash sets it where Windows does not.
+        return None if found is None else [self._posix(found) if name in ("HOME", *_TEMP_VARIABLES) else found]
+
+    def _posix(self, path: str) -> str:
+        """A folder as a POSIX shell on Windows names it, so that a script it is written into reads no escapes in it."""
+        return path.replace("\\", "/") if self.nt else path
+
+    def _fallback(self, name: str, empty: bool, text: str, state: _State) -> list[str] | None:
+        """What `${NAME-text}` gives: NAME's value, or the text when it has none and, with `empty`, when that is
+        empty. Only a temp folder's variable surely has none where the hook gets none."""
+        unset = name in _TEMP_VARIABLES and name not in state.variables and name not in self.env and not state.opaque
+        found = [text] if unset else self.variable(name, state, "posix")
+        values = None if found is None else [value or text if empty else value for value in found]
+        return values if values and all(value and not re.search(r"\s", value) and not wild(value) for value in values) else None
 
     def _cmd_variable(self, name: str, state: _State) -> str | None:
         """A `%NAME%` value: as the shell that started cmd exported it, or from the environment, since cmd expands
@@ -2246,24 +2315,39 @@ class ShellReader:
 
     def _substitution(self, script: list, state: _State) -> list[str] | None:
         """`$(pwd)` gives each name the shell may give its folder; `$(git rev-parse --show-toplevel)` the project
-        root, when Git finds it from the current folder and the command exports no variable that moves Git; and
-        `$(cat <<'EOF' … EOF)` gives a here-document or here-string that expands nothing, trailing newlines cut.
-        Other output is unknown."""
+        root, when Git finds it from the current folder and the command exports no variable that moves Git; `$(mktemp)`
+        a new path; and `$(cat <<'EOF' … EOF)` gives a here-document or here-string that expands nothing, trailing
+        newlines cut. Other output is unknown."""
         if len(script) == 1 and len(script[0]) == 1 and isinstance(script[0][0], Command):
             command = script[0][0]
             words = [word.plain() for word in command.words]
             if len(words) == 1 and words[0] and _program(words[0]) in ("pwd", "get-location", "gl"):
-                return list(state.place[1]) or None
+                return [self._posix(path) for path in state.place[1]] or None
             if (words == ["git", "rev-parse", "--show-toplevel"] and not command.redirects and not command.stdin
                     and state.cwd and not state.opaque
                     and not any(name == "*" or GIT_ENVIRONMENT.fullmatch(name) for name in state.exported)
                     and (top := self.toplevel(state.cwd)) and self.key(top) == self.key(self.target)):
                 return [self.target]  # A nested repository or submodule stays unknown.
+            if words[:1] == ["mktemp"]:
+                return self._fresh(command.words[1:], state)
             stdin = command.stdin.parts if command.stdin else []
             if (words == ["cat"] and not command.redirects and not command.stdin_expands and len(stdin) == 1
                     and stdin[0][0] == "lit"):
                 return [stdin[0][1].rstrip("\n")]
         return None
+
+    def _fresh(self, words: list[Word], state: _State) -> list[str] | None:
+        """What mktemp prints: a new path in the temp folder, or the template it is given, with the X's it replaces.
+        It prints nothing where that folder is missing, which `rm -rf "$T"/*` takes for the root."""
+        while words and re.fullmatch(r"-[dq]+|--directory|--quiet", words[0].plain() or ""):
+            words = words[1:]
+        if not words and not state.opaque and "TMPDIR" not in state.variables and self.temps():
+            made = self.path.join(self.temps()[0], "tmp.XXXXXXXXXX")
+        else:
+            found = self.values(words[0], state, "posix") if len(words) == 1 else None
+            made = found[0].text if found and len(found) == 1 and re.search(r"(?<!^)XXX[^/]*$", found[0].text) else None
+        placed = made and self.resolve(made, state.cwd)
+        return [made] if made and placed and os.path.isdir(self.path.dirname(placed)) else None
 
     def effects(self, shell: Shell, state: _State, chained: bool) -> None:
         """What a command changes for the commands after it: the folder, the folders pushd saved and variables.
@@ -2785,6 +2869,8 @@ class ShellReader:
         texts = shell.texts()
         if texts is None:
             return None
+        if shell.dialect == "posix":  # Git Bash hands `//c` on as `/c`, since it takes `/c` for a drive.
+            texts = [text[1:] if re.fullmatch(r"//[^/]+", text) else text for text in texts]
         for index, text in enumerate(texts):
             if text.lower() in ("/c", "/k", "/r"):
                 rest = texts[index + 1:]

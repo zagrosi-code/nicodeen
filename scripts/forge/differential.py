@@ -436,7 +436,7 @@ def run(args) -> int:
                                 "the check would prove nothing; name the commit before the cleanup with --base.")
             sides, dropped, kept = {}, [], []
             for name, copy in copies.items():
-                env, dropped, kept = mutation._environment(copy, args.keep_env)
+                env, dropped, kept = mutation._environment(copy, args.keep_env, target)
                 env["PYTHONHASHSEED"] = "0"  # set and dict order of strings, the same on both sides
                 # A program the change adds runs from neither side's tree, so the base cannot borrow the change's.
                 sides[name] = Side(copy, env, lambda argv: mutation._program(argv, copies["head"], target),

@@ -6,11 +6,12 @@ from datetime import datetime, timezone
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 import json
 import errno
 import fnmatch
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -22,6 +23,7 @@ from . import models as _models
 from . import policy as _policy
 from . import session as _session
 
+_Got = TypeVar("_Got")
 JUNCTION = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT; the stat module names it only on Windows.
 
 
@@ -73,11 +75,16 @@ def ignored_folder(state: str, name: str) -> str:
         write_bytes(Path(ignore), IGNORE_ALL, new_mode=0o644)  # by all, so Git run as another user still reads it.
     if linked(ignore):
         raise ValueError(f"{ignore} is a symbolic link or junction")
-    info = os.lstat(ignore)
+    for _ in range(100):
+        info = os.lstat(ignore)
+        if info.st_nlink:  # None is left while another run, begun at the same time, puts its own in place of this one.
+            break
+        time.sleep(0.01)
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
         raise ValueError(f"{ignore} is not a regular file or has another hard link")
     longest = max(map(len, IGNORES_ALL))
-    if info.st_size > longest or read_no_follow(ignore, longest) not in IGNORES_ALL:
+    if info.st_size > longest or _retry(lambda: read_no_follow(ignore, longest), REPLACE_WAIT_SECONDS,
+                                        lambda exc: isinstance(exc, PermissionError)) not in IGNORES_ALL:
         raise ValueError(f"{ignore} does not hold just the line *; delete it to have it written again")
     return folder
 
@@ -120,8 +127,8 @@ def file_signature(path: Path, current=None) -> tuple:
     return signature
 
 
-# Windows refuses to replace a file another process has open, as a reader holding no lock may for a moment; such
-# reads are short, so a write waits for them this long.
+# Windows refuses to replace a file another process has open, as a reader holding no lock may for a moment, and to open
+# one that is being replaced. Either is short, so the other waits for it this long.
 REPLACE_WAIT_SECONDS = 2.0 if os.name == "nt" else 0.0
 
 
@@ -129,6 +136,15 @@ def temporary_folder(path: Path) -> str | Path:
     """The folder that holds `path`, for a temporary file that replaces it. `tempfile` takes a `..` out of a folder by its
     text, which after a link leads elsewhere."""
     return os.path.realpath(path.parent) if ".." in path.parts else path.parent
+
+
+TEMPORARY = re.compile(r"\.(.+)\.[a-z0-9_]{8}")  # As `mkstemp` names it below.
+
+
+def replaced_by(path: Path) -> Path | None:
+    """The file that a temporary file of `_atomic_write` is about to replace, or None for a name it never gives."""
+    match = TEMPORARY.fullmatch(path.name) if path.name.startswith(".") else None
+    return path.with_name(match[1]) if match else None
 
 
 @contextmanager
@@ -239,15 +255,14 @@ def _lock_first_byte(descriptor: int, *, release: bool = False) -> None:
         fcntl.flock(descriptor, fcntl.LOCK_UN if release else fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
-def _retry(action: Callable[[], None], timeout_seconds: float, transient: Callable[[OSError], bool]) -> None:
-    """Run action, retrying with capped backoff while it fails with a transient error and the wait lasts; then raise
-    the last error."""
+def _retry(action: Callable[[], _Got], timeout_seconds: float, transient: Callable[[OSError], bool]) -> _Got:
+    """What action returns, retrying with capped backoff while it fails with a transient error and the wait lasts; then
+    raise the last error."""
     deadline = time.monotonic() + timeout_seconds
     delay = 0.01
     while True:
         try:
-            action()
-            return
+            return action()
         except OSError as exc:
             remaining = deadline - time.monotonic()
             if not transient(exc) or remaining <= 0:
@@ -450,7 +465,7 @@ def holds(folder: Path, path: Path) -> bool:
 
 
 def git(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, encoding="utf-8", errors="surrogateescape")
 
 
 def git_info(target_dir: Path) -> dict[str, Any]:

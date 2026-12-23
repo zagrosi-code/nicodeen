@@ -1,7 +1,8 @@
 # Run nicodeen in a coding CLI
 
-Codex and Claude Code use the [plugin](../README.md#install). Every other host loads the same ten skills from a
-complete checkout or installation and starts through a launcher.
+Codex and Claude Code use the [plugin](../README.md#install), and Gemini CLI an [extension](#gemini-cli). Every other
+host loads the same seventeen skills from a complete checkout and can start through a launcher. For editors, Cursor and
+Windows, see [where it works](https://zagrosi-code-nicodeen.docs7.io/where-it-works).
 
 Sign in to the host and pick a model it offers. Then set `plugin_root` to nicodeen's absolute path, `TARGET` to
 your project, and the model variable below to the exact ID. The examples use a POSIX shell; in PowerShell, use
@@ -22,9 +23,22 @@ See [Antigravity setup](provider-antigravity.md) for Google's `agy` CLI.
 
 ## Gemini CLI
 
-Follow the [Gemini CLI guide](https://zagrosi-code-nicodeen.docs7.io/models), which links the skills once with
-[`gemini skills link`](https://geminicli.com/docs/cli/skills/). The launcher passes the package with
-`--include-directories`, so Gemini can read sibling skills and the helper.
+nicodeen is a [Gemini CLI extension](https://geminicli.com/docs/extensions/). Install it once, then start Gemini in
+your project with nicodeen's folder included, because a skill may otherwise read only its own:
+
+```sh
+gemini extensions install https://github.com/zagrosi-code/nicodeen
+gemini --include-directories ~/.gemini/extensions/nicodeen
+```
+
+Then say “Use nicodeen to find and fix the failing tests.” `gemini skills list` shows the seventeen skills, and
+`gemini extensions update nicodeen` brings the next release. Gemini notes on its debug console that it can't read
+the four files in `agents/`: they are for Claude Code. The launcher does the same for one task and a model you name:
+
+```sh
+python3 ~/.gemini/extensions/nicodeen/scripts/run_workflow.py gemini --model "$GEMINI_MODEL" --target-dir "$TARGET" \
+  "Find and fix the failing tests."
+```
 
 ## Grok Build
 
@@ -125,7 +139,9 @@ The launcher saves the task in that temporary directory and opens the interactiv
 
 ## GitHub Copilot CLI
 
-Sign in or configure a custom provider. The launcher loads nicodeen with `--plugin-dir`, and `/skills` lists it
+Copilot can [install the plugin](https://zagrosi-code-nicodeen.docs7.io/where-it-works#copilot) itself. For one task
+with a model you name, sign in or configure a custom provider and use the launcher. It loads nicodeen with
+`--plugin-dir`, and `/skills` lists it
 ([Copilot CLI](https://github.com/github/copilot-cli),
 [skills](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills)).
 

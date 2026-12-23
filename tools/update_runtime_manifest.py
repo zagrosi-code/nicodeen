@@ -11,14 +11,14 @@ from pathlib import Path
 
 def update_manifest(path: Path, kind: str, manifest: dict[str, str], *, check: bool) -> bool:
     start, end = f"# BEGIN {kind} MANIFEST", f"# END {kind} MANIFEST"
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     if text.count(start) != 1 or text.count(end) != 1:
         raise ValueError(f"Expected one {kind.lower()} manifest")
     before, rest = text.split(start)
     _, after = rest.split(end)
     rendered = f"{before}{start}\n{kind}_MANIFEST = {json.dumps(manifest, indent=4, sort_keys=True)}\n{end}{after}"
     if not check and rendered != text:
-        path.write_text(rendered)
+        path.write_text(rendered, encoding="utf-8")
     return rendered == text
 
 

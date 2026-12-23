@@ -1,6 +1,7 @@
 ---
 name: cleanup
-description: Simplify existing code while preserving behavior. Use when asked to clean an AI-generated or difficult repository, split godfiles, remove duplication or dead layers, or review a PR for unnecessary complexity. Not for new features, bug fixes or intended behavior changes.
+description: Refactor, simplify or clean up code without changing what it does, from dead code and duplication to huge files and an agent's leftovers. Use when asked to refactor, simplify, clean up an AI-generated or difficult repository, split a big file, remove duplication, or review a PR for unnecessary complexity. Not for new features, bug fixes or intended behavior changes.
+license: MIT
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" status *)
@@ -13,18 +14,20 @@ allowed-tools:
   - Bash(py -3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" next-section *)
 ---
 
-# nicodeen cleanup
+# Refactor and clean up code
 
 For a Git target, run nicodeen’s `team status --target-dir "{target_dir}"` before work or resume and, unless it
 reports `unconfigured`, follow [team coordination](../nicodeen/references/collaboration.md), reusing one task
 across phases and delegated agents.
 
 Resolve `plugin_root` to an absolute path: the plugin folder two levels above this skill's, holding
-`scripts/zagrosi_skills.py`, never the target repo. Claude Code fills it in here: `${CLAUDE_PLUGIN_ROOT}`. If
-that is still literal text, derive the path; no such shell variable exists. Without `scripts/zagrosi_skills.py`
-there, stop; ask the user to install nicodeen: https://github.com/zagrosi-code/nicodeen#install. Run the helper,
-returned argv included, as `python3 "{plugin_root}/scripts/zagrosi_skills.py"` (Python 3.11+, `python` or
-`py -3` on Windows), the form host pre-approvals match. Under `run_workflow.py`, use its supplied Python.
+`scripts/zagrosi_skills.py`, never the target repo. Claude Code fills it in here: `${CLAUDE_PLUGIN_ROOT}`. If that
+is still literal text, derive the path; no such shell variable exists. Without `scripts/zagrosi_skills.py` there,
+use `~/nicodeen`; without that too, stop and ask the user to install nicodeen
+(https://github.com/zagrosi-code/nicodeen#install) or to let you
+`git clone https://github.com/zagrosi-code/nicodeen ~/nicodeen`. Run the helper, returned argv included, as
+`python3 "{plugin_root}/scripts/zagrosi_skills.py"` (Python 3.11+, `python` or `py -3` on Windows), the form host
+pre-approvals match. Under `run_workflow.py`, use its supplied Python.
 
 Produce code that is easier to understand and change, under the shared
 [engineering standard](../implement/references/engineering.md). Fewer concepts and clearer responsibilities
@@ -39,8 +42,13 @@ authorization counts.
 2. For a repository cleanup, rank the highest-value problems by impact and regression risk in the existing plan:
    mixed responsibilities, repeated policy, dead or speculative layers, unclear state/side effects, misleading
    names, missing error handling, and weak tests.
-3. For a final PR pass, inspect only the diff and affected callers. Repair complexity it introduced or met; put
-   unrelated debt in the summary, and never start a second whole-repository cleanup on your own.
+3. To clean up after an agent, or for a final PR pass, inspect only the diff and affected callers. Start with
+   `leftovers --target-dir "{target_dir}"`, or `--all` for a whole repository: it finds placeholders, swallowed errors,
+   debugging, private or unexported functions nothing calls, comments left from the chat, near copies and stray files, and
+   names the packages the change adds. Each is a lead: read it, then remove it or say why it stays. Look up a new
+   package's page, age and source before anyone installs it: agents make names up, and strangers register them. Repair
+   complexity the change introduced or met; put unrelated debt in the summary, and never start a second
+   whole-repository cleanup on your own.
 4. Establish existing test results, and report earlier failures apart, never as a clean baseline. Add
    characterization tests where coverage cannot protect public results, errors, ordering, exports, and side
    effects. Use [compatibility checks](../implement/references/compatibility.md) for meaningful refactors,
@@ -76,5 +84,5 @@ integration suite once after the final changes and capture its receipt. Where pu
 declare [differential probes](references/differential.md) before that capture and run `differential-check` after
 it; final postflight gates them. Later fixes need fresh evidence.
 
-Report what became simpler, preserved behavior and measured checks, pre-existing failures, and remaining debt.
-Do not claim improved performance without measuring it. Follow existing authorization for commits/PRs.
+Report in ten plain lines at most: what became simpler, preserved behavior and measured checks, pre-existing
+failures, and remaining debt. Do not claim improved performance without measuring it. Follow existing authorization for commits/PRs.

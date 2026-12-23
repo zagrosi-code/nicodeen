@@ -1,6 +1,8 @@
 # Check the changed packages
 
-Mutation testing changes a small piece of production code in a copy and checks whether a test notices. For a
+Mutation testing changes a small piece of production code in a copy and checks whether a test notices. To see which
+lines your tests miss, without a plan or a tool to install, use
+[`test-gaps`](https://zagrosi-code-nicodeen.docs7.io/write-tests). This page is about the scored gate of a build; for a
 first run, follow the [verification guide](https://zagrosi-code-nicodeen.docs7.io/verification). Agents run the
 gate in the [sealed tests Finish order](../skills/implement/references/sealed-tests.md#finish-order).
 

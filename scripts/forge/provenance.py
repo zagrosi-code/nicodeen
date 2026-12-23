@@ -75,7 +75,7 @@ def git_bytes(root: Path, *args: str, data: bytes | None = None, check: bool = T
     if listing := "--others" in args:
         environment.update(_git_listing.C_LOCALE)
     try:
-        result = subprocess.run(["git", "--no-optional-locks", *args], cwd=root, env=environment, input=data,
+        result = subprocess.run(["git", "--no-optional-locks", "-c", "log.showSignature=false", *args], cwd=root, env=environment, input=data,
                                 capture_output=True, timeout=timeout, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
         raise ValueError(f"Git is unavailable: {exc}") from exc
@@ -102,9 +102,9 @@ def repo_root(path: Path) -> Path:
     try:
         top = (git(directory, "rev-parse", "--show-toplevel") or "").strip() if directory.is_dir() else ""
     except ValueError as exc:
-        raise ValueError(f"Provenance needs a Git target: {path} ({exc})") from exc
+        raise ValueError(f"This needs a Git repository: {path} ({exc})") from exc
     if not top:
-        raise ValueError(f"Provenance needs a Git target: {path}")
+        raise ValueError(f"This needs a Git repository: {path}")
     return Path(top).resolve()
 
 

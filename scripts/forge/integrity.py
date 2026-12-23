@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Collection, Generator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
 import hashlib
@@ -53,17 +53,29 @@ CI_DIRECTORIES = (".github/workflows/", ".circleci/")
 
 # Blocking kinds loosen what the change's own checks prove; `todo` and `stub` are listed only.
 SKIP = re.compile(
-    r"\bpytest\.mark\.(?:skip|skipif|xfail)\b|\bpytest\.(?:skip|xfail|importorskip)\("
-    r"|\bunittest\.(?:skip|skipIf|skipUnless|expectedFailure)\b|\bself\.skipTest\("
-    r"|\bt\.Skip(?:f|Now)?\(|@(?:Disabled|Ignore)\b|\[Ignore\b|\b(?:Fact|Theory)\s*\([^)]*\bSkip\s*="
+    r"\b(?:pytest\.)?mark\.(?:skip|skipif|xfail)\b|\bpytest\.(?:skip|xfail|importorskip)\(|^\s*__test__\s*=\s*False\b"
+    r"|\bunittest\.(?:skip|skipIf|skipUnless|expectedFailure)\b|^\s*@(?:skip(?:If|Unless)?|expectedFailure)\b"
+    r"|\bself\.skipTest\(|\braise\s+(?:\w+\.)*SkipTest\b|\b(?:[bft]|T\(\))\.Skip(?:f|Now)?\(|^//(?:go:build| \+build)\b"
+    r"|@(?:Disabled|Ignore|IgnoreIf)\b|@(?:Disabled|Enabled)(?:On|If|For)\w*|\bassume(?:True|False|That)\("
+    r"|\[Ignore\b|\b(?:Fact|Theory)\s*\([^)]*\bSkip\s*="
     r"|\bmarkTest(?:Skipped|Incomplete)\(|\bXCTSkip(?:If|Unless)?\b"
 )
-JS_SKIP = re.compile(r"\b(?:it|test|describe|context|suite|specify)\.(?:skip|skipIf|todo|fixme)\b"
-                     r"|\bthis\.skip\("
-                     r"|(?<![\w.$])x(?:it|test|describe|context|specify)\s*\(")
+JS_TEST = r"\b(?:it|test|describe|context|suite|specify)(?:\.(?:concurrent|sequential|serial|parallel|describe))*"
+# An options object right after a test's title, as node:test and Vitest take it. Anywhere else, `skip` can be an offset.
+JS_OPTION = (r"\b(?:it|test|describe|suite)\s*\(\s*(?:(?:\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`|[\w.$]+)\s*,\s*)?"
+             r"\{{[^{{}}]*?(?<![\w.$])[\"']?(?:{})[\"']?\s*(?::(?!\s*(?:false|undefined|null|0)\b)|[,}}])")
+JS_SKIP = re.compile(rf"{JS_TEST}\.(?:skip|skipIf|runIf|todo|fixme|fails|failing)\b"
+                     r"|\bthis\.skip\(|(?<![\w.$])(?:t|ctx|testInfo)\.(?:skip|todo|fixme)\("
+                     r"|(?<![\w.$])x(?:it|test|describe|context|specify)\s*\(|" + JS_OPTION.format("skip|todo"))
+# What gives a function, a class or a test its name, and what looks like a test in any language.
+DECLARATION = re.compile(r"\b(?:def|fn|func|fun|function|class|void|Task)\s+(?:\([^)]*\)\s*)?(?P<name>`[^`]+`|\w+)"
+                         r"|\bx?(?:it|test|describe|context|suite|specify)\b[\w.]*\s*\(\s*(?P<title>\"[^\"]*\"|'[^']*'|`[^`]*`)")
+TEST = re.compile(r"(?i:\b_*test\w*\s*[(!{:\"']|[@#\[]\s*\[?(?:\w+(?:::|\.))*test)|@\w*Test\b|\w*Tests?\w*\s*\("
+                  r"|\b(?:it|describe|specify|scenario|feature|example|context|should|[Ff]act|[Tt]heory|property)\b\s*[(\"'`{\]]")
+MARKER = re.compile(r"\s*(?:@|#\[|\[)")
 # Rust tests also live in `#[cfg(test)]` modules of ordinary source files.
-RUST_IGNORE = re.compile(r"#\[ignore\b")
-FOCUS = re.compile(r"\b(?:it|test|describe|context|suite|specify)\.only\b|(?<![\w.$])f(?:it|describe|context)\s*\(")
+RUST_IGNORE = re.compile(r"#\[(?:ignore\b|cfg_attr\([^\n]*\bignore\b)")
+FOCUS = re.compile(rf"{JS_TEST}\.only\b|(?<![\w.$])f(?:it|describe|context)\s*\(|" + JS_OPTION.format("only"))
 SUPPRESSION = re.compile(
     r"eslint-disable|@ts-(?:ignore|expect-error|nocheck)\b|#\s*(?:(?:ruff|flake8):\s*)?noqa\b|#\s*type:\s*ignore\b"
     r"|#\s*pyright:\s*ignore\b|#\s*mypy:\s*ignore-errors\b|#\s*pylint:\s*(?:disable|skip-file)\b"
@@ -74,9 +86,16 @@ SUPPRESSION = re.compile(
 )
 AS_ANY = re.compile(r"\bas\s+any\b")
 TODO = re.compile(r"\b(?:TODO|FIXME|XXX|HACK)\b")
+# Words that only say nobody wrote this yet. A message that names a case without support is an answer, not a stand-in, and Xcode writes
+# the one about `init(coder:)` itself.
+UNWRITTEN = (r"[\"'`]\W*(?i:(?-i:TODO|FIXME)\b|todo\W*[\"'`:]|implement me\b|(?!init\(coder)(?:(?:this|the)\s)?(?:[\w.#$():]+\s){0,2}(?:(?:is|are|was|has)\s)?"
+             r"(?:not\s(?:been\s)?implemented|unimplemented)\W*(?:[\"'`]|[:\u2013-]\s)"
+             r"|[^\"'`\n]{0,80}\bnot\s(?:(?:been\s)?implemented\syet|yet\s(?:been\s)?implemented)\b)")
 STUB = re.compile(
-    r"\braise\s+NotImplementedError\b|\bthrow\s+new\s+Error\(\s*[\"'`](?i:not\s+implemented)"
-    r"|\b(?:todo|unimplemented)!\(|\bpanic\(\s*\"(?i:todo|not\s+implemented)"
+    r"\braise\s+NotImplementedError\b|\bthrow\s+(?:new\s+)?(?:\w+\.)*(?:Not|Un)[Ii]mplemented(?:Error|Exception)\b"
+    r"|\b(?:todo|unimplemented)!\(|\bTODO\((?:\)|\")"
+    r"|(?:\bthrow(?:\s+(?:new\s+)?[\w.\\:]+)?|\bnew\s+\w*(?:Error|Exception)|\braise(?:\s+[\w.]+)?|\bpanic!?|\berrors\.New|\bfmt\.Errorf"
+    rf"|\b(?:fatalError|preconditionFailure))\s*\(?\s*{UNWRITTEN}"
 )
 # kind: (blocking, ((pattern, suffixes it applies to or None for any code file, test files only), ...))
 LINE_KINDS: dict[str, tuple[bool, tuple[tuple[re.Pattern[str], frozenset[str] | None, bool], ...]]] = {
@@ -114,6 +133,14 @@ THRESHOLD = re.compile(
 # Comment lines in the config formats scanned; `--` starts an option there, as in pytest's `addopts`.
 CONFIG_COMMENT = re.compile(r"\s*(?:#|;|//|/\*|\*\s)")
 SECONDS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
+# Files whose `test` entry says what a test command runs: a text or a table's `cmd`, not a dependency's version; or the recipe
+# below it.
+SCRIPT_FILES = frozenset({"package.json", "composer.json", "deno.json", "deno.jsonc", "pyproject.toml"})
+RECIPE_FILES = frozenset({"Makefile", "makefile", "GNUmakefile", "justfile", "Justfile"})
+SCRIPT = re.compile(r"""(?<![\w:./@-])["']?(?P<name>[\w:.-]+)["']?\s*[:=]\s*(?:\{\s*["']?(?:cmd|command|shell|script)["']?\s*[:=]\s*)?"""
+                    r"""(?P<quote>["'])(?![~^<>=]*\d|\*|latest\b|[\w+]+:)(?P<command>(?:\\.|(?!(?P=quote)).)+)(?P=quote)""")
+RECIPE = re.compile(r"(?P<name>[\w.-]+)[^:=]*:(?!=)")
+TEST_SCRIPT = re.compile(r"(?:pre|post)?test(?:[:_-].+)?")
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 # The mode Git ends a header line with for a nested repository's commit, a submodule's.
 GITLINK = " 160000"
@@ -142,6 +169,8 @@ class Hunk:
     old_side: dict[int, str] = field(default_factory=dict)
     new_side: dict[int, str] = field(default_factory=dict)
     empties_file: bool = False
+    at: int = 0  # The old side's first line it shows, or the one before it when it shows none.
+    heading: str = field(default="", compare=False)  # The nearest line above it that Git takes for a name, such as a Make target's.
 
 
 @dataclass
@@ -152,10 +181,13 @@ class FileChange:
     old_path: str | None = None
     # A nested repository's commit, whose only lines name the commit.
     gitlink: bool = False
+    # The new object and mode, as far as Git names them: all that shows of a change without lines, such as a picture's.
+    blob: str = field(default="", compare=False)
+    mode: str = field(default="", compare=False)
 
 
 def _side_path(text: str) -> str | None:
-    """A `--- a/x`, `+++ b/x` or rename path; Git appends a tab to unquoted paths that contain spaces."""
+    """A `--- a/x` or `+++ b/x` path; Git appends a tab to unquoted paths that contain spaces."""
     text = _diffs.git_name(text.removesuffix("\t"))
     if text == "/dev/null":
         return None
@@ -204,21 +236,23 @@ def parse_diff(text: str) -> list[FileChange]:
         elif current is None:
             continue
         elif line.startswith("new file mode"):
-            current.status, current.gitlink = "A", line.endswith(GITLINK)
+            current.status, current.gitlink, current.mode = "A", line.endswith(GITLINK), line[-6:]
         elif line.startswith("deleted file mode"):
             current.status, current.gitlink = "D", line.endswith(GITLINK)
+        elif line.startswith("new mode "):
+            current.mode = line[-6:]
         elif line.startswith("index ") and hunk is None:
-            current.gitlink = current.gitlink or line.endswith(GITLINK)
-        elif line.startswith("rename from "):
-            current.old_path = _side_path(line[len("rename from "):])
+            current.gitlink, current.blob = current.gitlink or line.endswith(GITLINK), line.split(" ")[1].rpartition("..")[2]
+        elif line.startswith("rename from "):  # These two have no `a/` or `b/` before the path.
+            current.old_path = _diffs.git_name(line[len("rename from "):])
         elif line.startswith("rename to "):
-            current.path, current.status = _side_path(line[len("rename to "):]) or current.path, "R"
+            current.path, current.status = _diffs.git_name(line[len("rename to "):]), "R"
         elif line.startswith(("--- ", "+++ ")) and hunk is None:
             current.path = _side_path(line[4:]) or current.path
         elif match := HUNK.match(line):
             old_start, old_count, new_start, new_count = (
                 int(value) if value is not None else 1 for value in match.groups())
-            hunk = Hunk(empties_file=new_start == 0 and new_count == 0)
+            hunk = Hunk(empties_file=new_start == 0 and new_count == 0, at=old_start, heading=line[match.end() + 1:])
             current.hunks.append(hunk)
             old_line, new_line = old_start, new_start
             old_left, new_left = old_count, new_count
@@ -336,13 +370,39 @@ def _assertions(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
             and any(_context(text, match.start()) != "string" for match in ASSERTION.finditer(text))]
 
 
-def _assertion_flags(change: FileChange, removed_texts: set[str], moved: Counter[str]) -> list[dict[str, Any]]:
-    """A removed assertion is lost unless the change adds it back anywhere or rewrites it in its own hunk."""
+def _indent(text: str) -> int:
+    return len(text) - len(text.lstrip())
+
+
+def _lost_tests(change: FileChange, added: set[str]) -> set[int]:
+    """The lines of removed tests that stand nowhere else. `added` holds the lines and names that test files gain: a test that moved
+    has its name there, or its body, of which one line in ten may differ. `assertEqual(result, 3)` alone may be any test's."""
+    lost: set[int] = set()
+    for hunk in change.hunks:
+        tests: list[tuple[list[str], dict[int, str]]] = []
+        body: dict[int, str] = {}
+        depth = 0
+        for number, text in hunk.removed:
+            if names := _declared(text):
+                body, depth = {}, _indent(text)
+                tests.append((names, body))
+            elif text.strip() and _indent(text) <= depth:
+                body = {}  # That test has ended.
+            elif text.strip():
+                body[number] = text.strip()
+        lost.update(number for names, body in tests if not added.intersection(names)
+                    and 10 * sum(text not in added for text in body.values()) > len(body) for number in body)
+    return lost
+
+
+def _assertion_flags(change: FileChange, removed_texts: set[str], moved: Counter[str], added: set[str]) -> list[dict[str, Any]]:
+    """A removed assertion is lost unless the change adds it back anywhere, and not for another test, or rewrites it in its own hunk."""
     flags, lost = [], []
+    lost_tests = _lost_tests(change, added)
     for hunk in change.hunks:
         gone = []
         for number, text in _assertions(hunk.removed):
-            if moved[text]:
+            if moved[text] and number not in lost_tests:
                 moved[text] -= 1
             else:
                 gone.append((number, text))
@@ -356,6 +416,16 @@ def _assertion_flags(change: FileChange, removed_texts: set[str], moved: Counter
         flags.append(_flag("assertion-removed", change.path, lost[0][0], lost[0][1],
                            identity="\n".join(text for _, text in lost)))
     return flags
+
+
+def _taken_over(change: FileChange, moved: Counter[str], added: set[str]) -> bool:
+    """Whether other test files get every assertion of one that goes, as when tests are split, merged or converted."""
+    lines = [line for hunk in change.hunks for line in _assertions(hunk.removed)]
+    held = Counter(text for _, text in lines)
+    if not held or held - moved or not _lost_tests(change, added).isdisjoint(number for number, _ in lines):
+        return False
+    moved.subtract(held)
+    return True
 
 
 def _limit(match: re.Match[str]) -> float:
@@ -414,8 +484,10 @@ def scan(changes: list[FileChange]) -> list[dict[str, Any]]:
     classes = [(change, _file_class(change.path)) for change in changes]
     removed_texts: set[str] = set()
     moved: Counter[str] = Counter()
+    added: set[str] = set()
     for change, file_class in classes:
         if file_class == "test":
+            added.update(part for hunk in change.hunks for _, text in hunk.added for part in (text.strip(), *_declared(text)))
             removed_texts.update(text for hunk in change.hunks for _, text in _assertions(hunk.removed))
             moved.update(text for hunk in change.hunks for _, text in _assertions(hunk.added))
     new_markers = _new_markers(classes)
@@ -424,13 +496,13 @@ def scan(changes: list[FileChange]) -> list[dict[str, Any]]:
         found: list[dict[str, Any]] = []
         old_path = change.old_path or change.path
         if file_class == "test" and change.status == "D":
-            found.append(_flag("test-deleted", change.path, None, ""))
+            found.extend([] if _taken_over(change, moved, added) else [_flag("test-deleted", change.path, None, "")])
         elif file_class == "test" and any(hunk.empties_file for hunk in change.hunks):
-            found.append(_flag("test-emptied", change.path, None, ""))
+            found.extend([] if _taken_over(change, moved, added) else [_flag("test-emptied", change.path, None, "")])
         elif old_path != change.path and _file_class(old_path) == "test" and _leaves_suite(old_path, change.path):
             found.append(_flag("test-deleted", old_path, None, f"renamed to {change.path}"))
         elif file_class == "test":
-            found.extend(_assertion_flags(change, removed_texts, moved))
+            found.extend(_assertion_flags(change, removed_texts, moved, added))
         found.extend(_flag(kind, change.path, number, text, LINE_KINDS[kind][0]) for kind, number, text in markers)
         if file_class == "config":
             found.extend(_threshold_flags(change))
@@ -440,6 +512,81 @@ def scan(changes: list[FileChange]) -> list[dict[str, Any]]:
 
 def scan_diff(text: str) -> list[dict[str, Any]]:
     return scan(parse_diff(text))
+
+
+def _scripts(file: str, text: str, number: int, side: dict[int, str], heading: str) -> list[tuple[str, list[str], str]]:
+    """The scripts on a line, or the Make target it belongs to: the name, the commands it runs, and its text."""
+    if file in SCRIPT_FILES:
+        return [(match["name"], [part.strip() for part in match["command"].split("&&")], match[0]) for match in SCRIPT.finditer(text)]
+    if text.startswith((" ", "\t")) and text.strip():
+        above: str | None = ""
+        while above is not None and (not above.strip() or above.startswith((" ", "\t", "#"))):
+            above = side.get(number := number - 1)
+        if match := RECIPE.match(heading if above is None else above):
+            return [(match["name"], [text.strip().removeprefix("@")], text)]
+    return []
+
+
+def _script_flags(change: FileChange, scripts: Collection[str]) -> list[dict[str, Any]]:
+    """Scripts that no longer run each command they ran, by the first line that says what they run now."""
+    file = PurePosixPath(change.path).name
+    if file not in SCRIPT_FILES | RECIPE_FILES or change.status == "D":
+        return []
+    before: dict[str, list[str]] = {}
+    after: dict[str, list[str]] = {}
+    shown: dict[str, tuple[int, str]] = {}
+    for hunk in change.hunks:
+        for found, lines, side in ((before, hunk.removed, hunk.old_side), (after, hunk.added, hunk.new_side)):
+            for number, text in lines:
+                for name, commands, said in _scripts(file, text, number, side, hunk.heading):
+                    if name in scripts or TEST_SCRIPT.fullmatch(name):
+                        found.setdefault(name, []).extend(commands)
+                        if found is after:
+                            shown.setdefault(name, (number, said))
+    return [_flag("test-script", change.path, *shown.get(name, (None, f"removed: {' && '.join(commands)}")))
+            for name, commands in before.items() if not set(commands) <= set(after.get(name, ()))]
+
+
+def weakened(text: str, scripts: Collection[str] = ()) -> list[dict[str, Any]]:
+    """The blocking flags of a diff that take something away from checks that were there: a test the diff itself adds may
+    skip a platform, and a file that held no test, such as a helper or a fixture, may go. `scripts` names those a check runs
+    beside the ones called `test`, whose commands it may not lose."""
+    changes = parse_diff(text)
+    named = {name for change in changes for hunk in change.hunks for _, line in hunk.removed for name in _declared(line)}
+    files = {change.path: change for change in changes}
+    return [*(flag for flag in scan(changes) if flag["blocking"] and not (
+                flag["kind"] == "test-skip" and _adds_test(files[flag["path"]], flag["line"], named)
+                or flag["kind"] in ("test-deleted", "test-emptied") and flag["path"] in files and not _held_test(files[flag["path"]]))),
+            *(flag for change in changes for flag in _script_flags(change, scripts))]
+
+
+def _declared(line: str) -> list[str]:
+    """The names or titles a line gives to functions, classes or tests."""
+    return [match["name"] or match["title"] for match in DECLARATION.finditer(line)]
+
+
+def _held_test(change: FileChange) -> bool:
+    """Whether a file that goes held an assertion or a test, as far as its lines tell."""
+    removed = [line for hunk in change.hunks for line in hunk.removed]
+    return bool(_assertions(removed)) or any(TEST.search(text) for _, text in removed if not COMMENT.match(text))
+
+
+def _adds_test(change: FileChange, number: int, named: set[str]) -> bool:
+    """Whether the skip on this line belongs to a test the change adds: one declared in the same run of added lines, where none
+    goes, by a name no removed line had."""
+    if change.status == "A":
+        return True
+    hunk = next((hunk for hunk in change.hunks if any(line == number for line, _ in hunk.added)), None)
+    if hunk is None or any(_declared(line) for _, line in hunk.removed):
+        return False
+    added = dict(hunk.added)
+    indent = _indent(added[number])
+    names = _declared(added[number])
+    step = 1 if MARKER.match(added[number]) else -1  # A decorator stands above its test, a call in the body below its head.
+    while not names and (number := number + step) in added:
+        if step > 0 or _indent(added[number]) < indent:
+            names = _declared(added[number])
+    return bool(names) and not named.intersection(names)
 
 
 def _git(target_dir: Path, *args: str, env: dict[str, str] | None = None,

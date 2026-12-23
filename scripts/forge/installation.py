@@ -90,7 +90,7 @@ def _release_check(args: argparse.Namespace, config_path: Path) -> int:
         name, command = check
         check_started = time.monotonic()
         try:
-            result = subprocess.run(command, cwd=plugin_root, capture_output=True, text=True, timeout=300)
+            result = subprocess.run(command, cwd=plugin_root, capture_output=True, encoding="utf-8", errors="replace", timeout=300)
             return {
                 "name": name,
                 "command": " ".join(command),
@@ -249,7 +249,7 @@ def verify_codex_install(codex_home: Path, require_codex: bool) -> dict[str, Any
     env = os.environ.copy()
     env["CODEX_HOME"] = str(codex_home)
     try:
-        result = subprocess.run(command, capture_output=True, text=True, env=env, timeout=45)
+        result = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", env=env, timeout=45)
     except subprocess.TimeoutExpired as exc:
         return {
             "status": "failed",

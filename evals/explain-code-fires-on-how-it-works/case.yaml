@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: explain-code-fires-on-how-it-works
+description: A request to understand code should start Explain code.
+tags: [triggers]
+execution:
+  max_turns: 12
+  allowed_tools: [Read, Glob, Grep, Skill]
+  prompt: |
+    I inherited this project and an agent wrote half of it. Walk me through how a sale gets recorded and
+    where the totals come from, so that I could explain it to someone else. Don't change anything.
+graders:
+  - name: explain-code-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:nicodeen:)?explain-code"'

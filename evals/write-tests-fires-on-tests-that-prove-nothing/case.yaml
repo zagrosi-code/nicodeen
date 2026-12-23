@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: write-tests-fires-on-tests-that-prove-nothing
+description: Doubt about whether existing tests would catch anything should start Write tests.
+tags: [triggers]
+execution:
+  max_turns: 12
+  allowed_tools: [Read, Glob, Grep, Skill]
+  prompt: |
+    We have 200 tests for billing and everything is green, but last week a bug that doubled an invoice went straight
+    through. I think most of these tests check nothing. Find the holes and write the tests that are missing.
+graders:
+  - name: write-tests-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:nicodeen:)?write-tests"'

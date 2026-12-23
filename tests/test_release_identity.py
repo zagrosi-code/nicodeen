@@ -26,7 +26,8 @@ def tool(name):
 @pytest.fixture
 def metadata(tmp_path):
     for name in (".codex-plugin/plugin.json", ".agents/plugins/marketplace.json",
-                 ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", "package.json", "pyproject.toml"):
+                 ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", "package.json", "gemini-extension.json",
+                 "pyproject.toml"):
         target = tmp_path / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / name, target)
@@ -43,7 +44,8 @@ def test_doctor_reports_bad_codex_metadata_without_traceback(metadata, name, con
     assert any(item.get("path") == str(metadata / name) for item in report["findings"])
 
 
-@pytest.mark.parametrize("name", [".codex-plugin/plugin.json", ".claude-plugin/plugin.json", "package.json"])
+@pytest.mark.parametrize("name", [".codex-plugin/plugin.json", ".claude-plugin/plugin.json", "package.json",
+                                  "gemini-extension.json"])
 def test_release_version_check_and_sync_preserve_other_metadata(metadata, name):
     release = tool("sync_release")
     path = metadata / name
@@ -55,6 +57,14 @@ def test_release_version_check_and_sync_preserve_other_metadata(metadata, name):
     assert release.synchronize(metadata) == [name]
     assert json.loads(path.read_text()) == original
     assert release.synchronize(metadata, check=True) == []
+
+
+def test_gemini_extension_is_the_same_plugin_and_adds_nothing_to_a_session():
+    extension, plugin = (json.loads((ROOT / name).read_text(encoding="utf-8"))
+                         for name in ("gemini-extension.json", ".claude-plugin/plugin.json"))
+    # Gemini CLI finds `skills/` by itself. A context file or a server would load into every session.
+    assert sorted(extension) == ["description", "name", "version"] and extension["name"] == plugin["name"]
+    assert not (ROOT / "GEMINI.md").exists() and not (ROOT / "hooks").exists()
 
 
 def test_doctor_flags_release_drift(metadata):
@@ -84,7 +94,7 @@ CASED = re.compile(r"(?i)(?<!\w)nicodeen(?!\w)")
 # REQ-001's scope: tracked files only. DEC-002 keeps docs/proposals, past release notes and examples/evals but
 # its README; release notes still get the casing check.
 BRAND_PATHS = ("README.md", "NOTICE.md", "AGENTS.md", ".claude/CLAUDE.md", "context7.json", "package.json", "pyproject.toml",
-               ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", ".codex-plugin/plugin.json",
+               "gemini-extension.json", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", ".codex-plugin/plugin.json",
                ".agents/plugins/marketplace.json", ".github/workflows", ".github/ISSUE_TEMPLATE",
                ".github/pull_request_template.md", "docs", "skills", "agents", "assets", "examples")
 BRAND_KEPT = ("docs/proposals/", "docs/releases.md", "examples/evals/")
@@ -110,7 +120,6 @@ BRAND_ALLOWED = [
     (".github/workflows/validate.yml", r"test_benchmark_forge\.py", "DEC-002: tools/benchmark_forge.py's test"),
     ("AGENTS.md", r"scripts/forge/[\w./*]*", "DEC-002: kept runtime package directory"),
     ("README.md", r"Coming from Forge\?", "migration note: replacing a Forge-era install"),
-    ("README.md", r"zagrosi-forge@zagrosi", "migration note: the old plugin id"),
     ("docs/upgrading.md", r"(?i)(?<![a-z])forge(?![a-z])|zagrosi-(forge|project|plan|implement|cleanup|usertest|debug)\b",
      "migration note: the upgrade guide maps every Forge-era name to its new one"),
     ("docs/collaboration.md", r"A board Forge created|Forge clients halt", "migration note: moving a Forge-era board"),

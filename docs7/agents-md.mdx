@@ -1,0 +1,99 @@
+---
+title: Write an AGENTS.md or CLAUDE.md that coding agents follow
+sidebarTitle: AGENTS.md and CLAUDE.md
+description: Write instructions that coding agents follow, find documentation that is out of date with the code, and make a correction stick so the agent remembers it.
+---
+
+Claude Code and Codex read these files in every session. A wrong line misleads each of them, and a long
+file buries the lines that matter. nicodeen checks yours against the code, keeps what an agent can't see
+for itself and moves the rest to where it holds.
+
+```text
+Use nicodeen to check that AGENTS.md and the README still match the code.
+```
+
+## Find documentation that is out of date
+
+It looks up every path, link, command and name:
+
+```text
+1 page, looked up 2 commands, 2 paths, 1 name.
+
+AGENTS.md
+  4: [no-such-command] npm run lint (no package.json has a script lint)
+  6: [no-such-file] src/orders/store.js
+
+Names the code never uses, which is fine when they belong to another program
+  AGENTS.md:5: formatPrice
+
+AGENTS.md: 6 lines
+  3: a hook can hold this (--check): - Run `npm test` before you finish.
+```
+
+Then it runs the build and test commands your files give, and looks for rules that contradict each other or
+that the code already breaks. Whether to keep a rule of yours is your decision: you get a list.
+
+## Write a new one
+
+```text
+Use nicodeen to write an AGENTS.md for this project. Ask me what agents get wrong here.
+```
+
+It starts from your answers and commands that it ran, in under 40 lines. These are worth a line:
+
+- exact commands with their flags, and what to run before finishing;
+- a structure or convention that surprises;
+- traps, with the reason;
+- what must never be touched.
+
+A description of the code isn't: agents read the code, and the text goes stale.
+
+## Use one file for both hosts
+
+Keep the rules in `AGENTS.md`, and put this line in `CLAUDE.md`, above anything meant for Claude Code alone:
+
+```text
+@AGENTS.md
+```
+
+| | Claude Code | Codex |
+| --- | --- | --- |
+| Reads | `CLAUDE.md`, or `AGENTS.md` where there is no `CLAUDE.md` (2.1.277 and newer) | `AGENTS.md`, from the project root down to the folder it was started in |
+| A file in a subfolder | Loads when Claude opens a file there | Loads only if you started Codex in that folder or below |
+| Length | Aim for under 200 lines | 32 KiB for all files together; the rest is left out |
+
+## Make a correction stick
+
+When you have said the same thing twice, say:
+
+```text
+Use nicodeen to remember: dates are stored in UTC, because local times broke the March invoices.
+```
+
+It picks the strongest place that fits, and shows you before it saves:
+
+| The rule | Goes into |
+| --- | --- |
+| A machine can check it, such as “tests pass” or “no push to main” | A [finish check](/finish-check), [guardrails](/guardrails), a lint rule or a test |
+| It matters for some files or one kind of work | A lesson, shown to agents only when they work on those files |
+| Every session needs it and nothing can check it | One line in `AGENTS.md` |
+
+A hook runs every time, while a sentence is sometimes skipped. That is why it comes first.
+
+Lessons are kept in `.nicodeen/lessons.md`, each with the work it applies to and what would make it needless.
+Commit that file to share them.
+
+## Use the commands
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" doc-check --pretty
+python3 "$helper" doc-check docs/setup.md --pretty
+python3 "$helper" lessons add --title "Dates are stored in UTC" \
+  --text "Local times broke the March invoices. Use utc_now()." --paths "billing/**" \
+  --applies-when "storing or comparing a date" --retire-when "the database converts them"
+```
+
+A pass means that everything named exists. It can't tell whether a sentence is right, so read the page once
+yourself. For rules tied to paths, with their own checks, see
+[path-scoped rules](https://github.com/zagrosi-code/nicodeen/blob/main/docs/rules.md).

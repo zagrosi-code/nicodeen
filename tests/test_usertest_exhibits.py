@@ -362,7 +362,7 @@ def test_refusals_record_nothing(forge, repo, evidence, monkeypatch, case, error
 
 
 def test_usertest_skill_records_exhibits_that_verify_nothing():
-    path = ROOT / "skills/usertest/SKILL.md"
+    path = ROOT / "skills/user-testing/SKILL.md"
     text = " ".join(path.read_text(encoding="utf-8").split())
     assert "Never record it as delivery `acceptance` or as verification evidence" in text
     assert "usertest-exhibit" in text and "verify nothing" in text

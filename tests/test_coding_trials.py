@@ -517,17 +517,18 @@ def test_timeout_stops_descendants_even_after_leader_exit(tmp_path, monkeypatch,
               f"while not pathlib.Path({str(ready)!r}).exists(): time.sleep(.01)\n"
               "print('child ready', flush=True)\n"
               + ("pass\n" if leader_exits else "time.sleep(10)\n"))
+    process_tools = sys.modules[sys.modules[trials.execute.__module__]._execute.__module__]
+    monkeypatch.setattr(process_tools, "LINGER", .2)
     if not kill_group:
         # Negative control: the same post-return probe must detect a real survivor.
-        wrapper = sys.modules[trials.execute.__module__]
-        process_tools = sys.modules[wrapper._execute.__module__]
         monkeypatch.setattr(process_tools.os, "killpg", lambda *_: None)
     try:
-        result = trials.execute([sys.executable, "-c", leader], tmp_path, timeout=2)
+        result = trials.execute([sys.executable, "-c", leader], tmp_path, timeout=60 if leader_exits else 2)
     finally:
         release.touch()  # A marker can now only describe survival past execute().
     assert ready.exists() and "child ready" in result["stdout"]
-    assert result["returncode"] == 124
+    # A leader that ended keeps its own verdict, unless its child escapes; only one that is still running times out.
+    assert result["returncode"] == (124 if not leader_exits else 0 if kill_group else 125) and result["seconds"] < 30
     deadline = time.monotonic() + 2
     while not marker.exists() and time.monotonic() < deadline:
         try:

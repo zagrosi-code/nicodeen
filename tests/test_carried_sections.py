@@ -979,7 +979,7 @@ def test_an_install_in_a_copy_leaves_the_packages_here(tmp_path):
     build(runtime, repo, SECTION)
     commit(repo, "build")
     here = checkout(repo, "clone")
-    for name in ("lib/index.js", "@scope/lib/index.js", ".prisma/client.js", ".cache/large", ".package-lock.json",
+    for name in ("lib/index.js", "@scope/lib/index.js", ".prisma/client/index.js", ".cache/large", ".package-lock.json",
                  ".pnpm/lib@1/node_modules/lib/index.js", ".pnpm/node_modules/lib/index.js"):
         (here / "node_modules" / name).parent.mkdir(parents=True, exist_ok=True)
         (here / "node_modules" / name).write_text(name)
@@ -994,19 +994,31 @@ def test_an_install_in_a_copy_leaves_the_packages_here(tmp_path):
     argv = [sys.executable, "-c", """import os, shutil, sys
 from pathlib import Path
 modules = Path("node_modules")
-found = [name for name in ("lib/index.js", "@scope/lib/index.js", ".prisma/client.js", ".cache", ".package-lock.json")
+found = [name for name in ("lib/index.js", "@scope/lib/index.js", ".prisma/client/index.js", ".cache", ".package-lock.json")
          if (modules / name).exists()]
 for installed in ("lib@1", "node_modules/lib"):
     (modules / ".pnpm" / installed).unlink()
 own = [(modules / name / "auth.py").exists() for name in ("own", "@scope/own")]
-(modules / ".prisma/client.js").write_text("generated")
+(modules / ".prisma/client/index.js").write_text("generated")
+linked = (modules / "lib").is_symlink()
 for entry in modules.iterdir():
     entry.unlink() if entry.is_symlink() or entry.is_file() else shutil.rmtree(entry)
-print(len(found), *own)
+print(len(found), linked, *own)
 sys.exit(not all(own))"""]
     result = capture(runtime, here, SECTION, argv, "--before")
-    assert (result["outcome"], result["stdout_tail"].strip()) == ("failed", "4 False False")
-    assert tree() == before and (here / "node_modules/.prisma/client.js").read_text() == ".prisma/client.js"
+    assert (result["outcome"], result["stdout_tail"].strip()) == ("failed", "4 True False False")
+    assert tree() == before and (here / "node_modules/.prisma/client/index.js").read_text() == ".prisma/client/index.js"
+
+
+def test_a_check_that_runs_no_test_in_a_copy_is_told_so(tmp_path):
+    """And not that something is missing there, or read somewhere else."""
+    runtime = forge()
+    here = checkout(pair_repo(runtime, tmp_path, recorded=True), "clone")
+    set_up(runtime, here, "--section", SECTION)
+    argv = [sys.executable, "-c", "print('collected 0 items\\n\\n=== no tests ran in 0.01s ===')"]
+    for stage in ((), ("--stage", "baseline")):
+        refused = capture(runtime, here, SECTION, argv, *stage, "--before", ok=False)
+        assert refused["error"].startswith("The check ran no tests, so it shows nothing."), refused
 
 
 def test_a_check_that_reads_its_source_somewhere_else_shows_nothing(tmp_path, monkeypatch):

@@ -239,13 +239,13 @@ def test_blocked_outcome_needs_a_reason_and_evidence(tmp_path, capsys):
         assert "exit code 124" in refused("outcome-evidence", "blocked", *cite)
     verify("--", str(tmp_path / "missing-check"))
     assert json.loads(receipt.read_text())["exit_code"] == 127  # The check never started.
-    assert "own nonzero exit code" in refused("outcome-evidence", "blocked", *cite)
+    assert "the check's own verdict" in refused("outcome-evidence", "blocked", *cite)
     verify("--", sys.executable, "-c", "raise SystemExit(126)")  # As a shell exits when it cannot run a command.
-    assert "own nonzero exit code" in refused("outcome-evidence", "blocked", *cite)
+    assert "the check's own verdict" in refused("outcome-evidence", "blocked", *cite)
     verify("--", sys.executable, "-c", "raise SystemExit(3)")
     failing = receipt.read_bytes()
     receipt.write_text(json.dumps({**json.loads(failing), "exit_code": 0}))
-    assert "own nonzero exit code" in refused("outcome-evidence", "blocked", *cite)
+    assert "the check's own verdict" in refused("outcome-evidence", "blocked", *cite)
     receipt.write_bytes(failing)
     (tmp_path / "copy.json").write_bytes(failing)  # Only the section's own receipt path counts.
     for args in ((), ("--reason", reason), ("--reason", "TBD", "--receipt", str(receipt)),

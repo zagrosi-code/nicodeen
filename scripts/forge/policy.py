@@ -72,9 +72,9 @@ EVIDENCE_DIRS = tuple(f"{name}/evidence" for name in STATE_DIRS)
 PLAN_OUTPUTS = ("packets", "tdd-skeletons", "scores", "report.html", "trials")
 
 
-# Folders inside a state folder that hooks write at any time: the guard's log and the briefs' records. Receipts and
-# team plans skip them.
-HOOK_FOLDERS = ("guardrails", "briefs")
+# Folders inside a state folder that hooks write at any time: the guard's log, the briefs' records and the lock on the
+# lessons, when each hook was last called and, in a project without Git, the saved states. Receipts and team plans skip them.
+HOOK_FOLDERS = ("guardrails", "briefs", "hooks", "undo")
 
 
 PROGRESS_FILES = ("nicodeen-progress.json", "forge-progress.json")
@@ -134,8 +134,10 @@ REPOSITORY_URL = f"https://github.com/{REPOSITORY}"
 
 
 SKILLS = {"entry": "nicodeen", "project": "project", "plan": "plan", "implement": "implement",
-          "cleanup": "cleanup", "usertest": "usertest", "debug": "debug", "help": "help", "review": "review",
-          "design": "design"}
+          "cleanup": "cleanup", "usertest": "user-testing", "debug": "debug", "help": "help", "review": "review",
+          "design": "design", "undo": "undo", "guardrails": "guardrails",
+          "pull_request": "pull-request", "explain": "explain-code", "agents_md": "agents-md", "security": "security-check",
+          "tests": "write-tests"}
 
 
 def skill_ref(role: str) -> str:
@@ -472,102 +474,138 @@ EVIDENCE_IGNORE_PARTS = {
 }
 
 
+# `commands --verbose` names the interpreter and launcher once, for all examples.
 COMMAND_CATALOG = [
     {
         "name": "features", "phase": "quality", "verbose_only": True,
         "summary": "Look up a feature and its checks",
-        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py features --help"],
+        "aliases": [], "examples": ['features lookup "the work queue is empty"'],
     },
     {
         "name": "properties", "phase": "quality", "verbose_only": True,
         "summary": "Explore a property and replay a counterexample",
-        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py properties --help"],
+        "aliases": [], "examples": ["properties explore --spec tests/properties/updater.json -- python3 tests/properties/updater.py"],
     },
     {
         "name": "prevention", "phase": "quality", "verbose_only": True,
         "summary": "Link findings to checks and compare diagnostics",
-        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py prevention --help"],
+        "aliases": [], "examples": ["prevention status --planning-dir planning/01-auth"],
     },
     {
         "name": "outcomes", "phase": "quality", "verbose_only": True,
         "summary": "Compare trials and report observed outcomes",
-        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py outcomes --help"],
+        "aliases": [], "examples": ["outcomes compare --spec trials/plan.json --runs trials/runs.json"],
     },
     {
         "name": "design", "phase": "quality", "verbose_only": True,
         "summary": "Take a page's pictures, film it and measure it in a browser",
-        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py --pretty design check index.html",
-                                    "python3 scripts/zagrosi_skills.py design look index.html --out look"],
+        "aliases": [], "examples": ["--pretty design check index.html",
+                                    "design look index.html --out look"],
     },
     {
         "name": "mutation-plan", "phase": "utility",
         "summary": "Check tools",
-        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py mutation-plan --help"],
+        "aliases": [], "examples": ["mutation-plan --file src/labels.py"],
+    },
+    {
+        "name": "test-gaps", "phase": "utility",
+        "summary": "Find lines no test guards",
+        "aliases": [], "examples": ["test-gaps --target-dir . -- npm test"],
     },
     {
         "name": "performance", "phase": "utility",
         "summary": "Compare costs",
-        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py performance --help"],
+        "aliases": [], "examples": ["performance --base main --runs 5 --max-slowdown-pct 15 -- python3 bench/page.py"],
     },
     {
         "name": "impact", "phase": "utility",
         "summary": "Trace callers",
-        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py impact --help"],
+        "aliases": [], "examples": ["impact --file src/labels.py --symbol normalize"],
     },
     {
         "name": "review-diff", "phase": "utility",
         "summary": "Inspect a diff",
-        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py review-diff --help"],
+        "aliases": [], "examples": ["review-diff --base main"],
+    },
+    {
+        "name": "doc-check", "phase": "utility",
+        "summary": "Check docs against code",
+        "aliases": [], "examples": ["doc-check AGENTS.md --target-dir . --pretty"],
+    },
+    {
+        "name": "security-scan", "phase": "utility",
+        "summary": "List ways into an app",
+        "aliases": [], "examples": ["security-scan --target-dir . --pretty"],
+    },
+    {
+        "name": "leftovers", "phase": "utility",
+        "summary": "Find junk in a diff",
+        "aliases": [], "examples": ["leftovers --target-dir . --pretty"],
+    },
+    {
+        "name": "pr", "phase": "utility",
+        "summary": "Check or sort PRs",
+        "aliases": [], "examples": ["pr ready --target-dir . --pretty"],
+    },
+    {
+        "name": "handover", "phase": "utility",
+        "summary": "Leave or read a note",
+        "aliases": [], "examples": ["handover show --target-dir . --pretty"],
     },
     {
         "name": "route-model", "phase": "utility",
         "summary": "Choose a model",
-        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py route-model --help"],
+        "aliases": [], "examples": ["route-model --role section-review --risk high"],
+    },
+    {
+        "name": "undo", "phase": "utility",
+        "summary": "Undo or find lost files",
+        "aliases": [], "examples": ["undo show --target-dir ."],
     },
     {
         "name": "help", "phase": "utility",
         "summary": "Find a workflow",
-        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py help --help"],
+        "aliases": [], "examples": ['help --question "How do I check this change?"'],
     },
     {
         "name": "section-group", "phase": "implement",
         "summary": "Group sections",
-        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py section-group create --help"],
+        "aliases": [], "examples": ["section-group create --planning-dir planning/import --pr 12 --sections section-01-import"],
     },
     {
         "name": "delivery", "phase": "implement",
         "summary": "Track PRs",
-        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py delivery status --pr 2"],
+        "aliases": [], "examples": ["delivery status --pr 2"],
     },
     {
         "name": "journey-status", "phase": "implement",
         "summary": "Check journeys",
-        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py journey-status --planning-dir planning/import --section section-01-import"],
+        "aliases": [], "examples": ["journey-status --planning-dir planning/import --section section-01-import"],
     },
     {
         "name": "review-packet", "phase": "implement",
         "summary": "Summarize work",
-        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py review-packet --planning-dir planning/import --target-dir ."],
+        "aliases": [], "examples": ["review-packet --planning-dir planning/import --target-dir ."],
     },
     {
         "name": "build-report", "phase": "utility",
         "summary": "Measure effort",
-        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py build-report --help"],
+        "aliases": [], "examples": ["build-report --planning-dir planning/01-auth"],
     },
     {
         "name": "team", "phase": "utility",
         "summary": "Reserve paths",
-        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py team status"],
+        "aliases": [], "examples": ["team status"],
     },
     {
         "name": "provider-status", "phase": "utility",
         "summary": "List providers",
-        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py provider-status --check-auth"],
+        "aliases": [], "examples": ["provider-status --check-auth"],
     },
     {
         "name": "provider-review", "phase": "quality",
         "summary": "Get a review",
-        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py provider-review --provider claude --input packet.md --output review.json"],
+        "aliases": [], "examples": ["provider-review --provider claude --input packet.md --output review.json"],
     },
     {
         "name": "project-setup",
@@ -575,8 +613,8 @@ COMMAND_CATALOG = [
         "summary": "Split a brief",
         "aliases": ["project", "zagrosi-project-setup", "deep-project-setup"],
         "examples": [
-            "python3 scripts/zagrosi_skills.py project-setup --file planning/requirements.md",
-            "python3 scripts/zagrosi_skills.py project-setup --brief 'Build auth and billing' --planning-dir planning/app",
+            "project-setup --file planning/requirements.md",
+            "project-setup --brief 'Build auth and billing' --planning-dir planning/app",
         ],
     },
     {
@@ -584,71 +622,71 @@ COMMAND_CATALOG = [
         "phase": "project",
         "summary": "Create folders",
         "aliases": ["zagrosi-project-create-dirs", "deep-project-create-dirs"],
-        "examples": ["python3 scripts/zagrosi_skills.py project-create-dirs --planning-dir planning/app"],
+        "examples": ["project-create-dirs --planning-dir planning/app"],
     },
     {
         "name": "plan-setup",
         "phase": "plan",
         "summary": "Plan or resume",
         "aliases": ["plan", "zagrosi-plan-setup", "deep-plan-setup"],
-        "examples": ["python3 scripts/zagrosi_skills.py plan-setup --file planning/01-auth/spec.md --plugin-root ."],
+        "examples": ["plan-setup --file planning/01-auth/spec.md"],
     },
     {
         "name": "plan-check-sections",
         "phase": "plan",
         "summary": "Check files",
         "aliases": ["zagrosi-plan-check-sections", "deep-plan-check-sections"],
-        "examples": ["python3 scripts/zagrosi_skills.py plan-check-sections --planning-dir planning/01-auth"],
+        "examples": ["plan-check-sections --planning-dir planning/01-auth"],
     },
     {
         "name": "plan-generate-section-prompts",
         "phase": "plan",
         "summary": "Build prompts",
         "aliases": ["zagrosi-plan-generate-section-prompts", "deep-plan-generate-section-prompts"],
-        "examples": ["python3 scripts/zagrosi_skills.py plan-generate-section-prompts --planning-dir planning/01-auth"],
+        "examples": ["plan-generate-section-prompts --planning-dir planning/01-auth"],
     },
     {
         "name": "implement-setup",
         "phase": "implement",
         "summary": "Build or resume",
         "aliases": ["implement", "zagrosi-implement-setup", "deep-implement-setup"],
-        "examples": ["python3 scripts/zagrosi_skills.py implement-setup --sections-dir planning/01-auth/sections --target-dir ."],
+        "examples": ["implement-setup --sections-dir planning/01-auth/sections --target-dir ."],
     },
     {
         "name": "next-section", "phase": "implement",
         "summary": "Resume work",
-        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py next-section --planning-dir planning/01-auth"],
+        "aliases": [], "examples": ["next-section --planning-dir planning/01-auth"],
     },
     {
         "name": "implement-progress", "phase": "implement",
         "summary": "Save progress",
         "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py implement-progress --planning-dir planning/01-auth --section section-01-auth --stage red --command 'python3 -m pytest tests/test_auth.py' --result 'Observed regression failure'"],
+        "examples": ["implement-progress --planning-dir planning/01-auth --section section-01-auth --stage red --command 'python3 -m pytest tests/test_auth.py' --result 'Observed regression failure'"],
     },
     {
         "name": "debug-record", "phase": "debug",
         "summary": "Record a case",
         "aliases": [],
         "examples": [
-            "python3 scripts/zagrosi_skills.py debug-record --planning-dir planning/fix-login --target-dir . --symptom 'Login returns 500 for Unicode names' -- python3 -m pytest tests/test_login.py -k unicode",
-            "python3 scripts/zagrosi_skills.py debug-record --planning-dir planning/fix-login --hypothesis 'The name is encoded twice' --falsifier 'An ASCII name also fails'",
-            "python3 scripts/zagrosi_skills.py debug-record --planning-dir planning/fix-login --cause 'The session encoder escapes an escaped name' --cites E2",
+            "debug-record --planning-dir planning/fix-login --target-dir . --symptom 'Login returns 500 for Unicode names' -- python3 -m pytest tests/test_login.py -k unicode",
+            "debug-record --planning-dir planning/fix-login --hypothesis 'The name is encoded twice' --falsifier 'An ASCII name also fails'",
+            "debug-record --planning-dir planning/fix-login --cause 'The session encoder escapes an escaped name' --cites E2",
         ],
     },
     {
         "name": "context-brief", "phase": "all",
         "summary": "Read context",
-        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py context-brief --planning-dir planning/01-auth --section section-01-auth"],
+        "aliases": [], "examples": ["context-brief --planning-dir planning/01-auth --section section-01-auth"],
     },
     {
         "name": "implementation-packet", "phase": "implement",
         "summary": "Save a packet",
-        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py implementation-packet --planning-dir planning/01-auth --section section-01-auth"],
+        "aliases": [], "examples": ["implementation-packet --planning-dir planning/01-auth --section section-01-auth"],
     },
     {
         "name": "parallel-plan", "phase": "implement",
         "summary": "Find parallel work",
-        "aliases": [], "examples": ["python3 scripts/zagrosi_skills.py parallel-plan --planning-dir planning/01-auth"],
+        "aliases": [], "examples": ["parallel-plan --planning-dir planning/01-auth"],
     },
     {
         "name": "implement-evidence-handoff",
@@ -656,7 +694,7 @@ COMMAND_CATALOG = [
         "summary": "Hand off proof",
         "aliases": [],
         "examples": [
-            "python3 scripts/zagrosi_skills.py implement-evidence-handoff --implementation-root /external/implementation --section S26"
+            "implement-evidence-handoff --implementation-root /external/implementation --section S26"
         ],
     },
     {
@@ -664,21 +702,21 @@ COMMAND_CATALOG = [
         "phase": "implement",
         "summary": "Record work",
         "aliases": ["zagrosi-implement-record-section", "deep-implement-record-section"],
-        "examples": ["python3 scripts/zagrosi_skills.py implement-record-section --sections-dir planning/01-auth/sections --section section-01-auth --review-status pass --verification-receipt planning/01-auth/implementation/verification/section-01-auth.json"],
+        "examples": ["implement-record-section --sections-dir planning/01-auth/sections --section section-01-auth --review-status pass --verification-receipt planning/01-auth/implementation/verification/section-01-auth.json"],
     },
     {
         "name": "preflight",
         "phase": "all",
         "summary": "Check readiness",
         "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py preflight --phase plan --file planning/01-auth/spec.md"],
+        "examples": ["preflight --phase plan --file planning/01-auth/spec.md"],
     },
     {
         "name": "postflight",
         "phase": "all",
         "summary": "Verify results",
         "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py postflight --phase plan --planning-dir planning/01-auth --strict"],
+        "examples": ["postflight --phase plan --planning-dir planning/01-auth --strict"],
     },
     {
         "name": "implement-verify",
@@ -686,10 +724,10 @@ COMMAND_CATALOG = [
         "summary": "Capture checks",
         "aliases": [],
         "examples": [
-            "python3 scripts/zagrosi_skills.py implement-verify --planning-dir planning/01-auth --target-dir . --section section-01-auth -- python3 -m pytest tests/test_auth.py",
-            "python3 scripts/zagrosi_skills.py implement-verify --planning-dir planning/01-auth --target-dir . -- python3 -m pytest",
-            "python3 scripts/zagrosi_skills.py implement-verify --planning-dir planning/01-auth --target-dir . --section section-01-auth --integration -- python3 -m pytest",
-            "python3 scripts/zagrosi_skills.py implement-verify --planning-dir planning/01-auth --target-dir . --source attestation --outcome passed --evidence 'Full suite passed in the active host'",
+            "implement-verify --planning-dir planning/01-auth --target-dir . --section section-01-auth -- python3 -m pytest tests/test_auth.py",
+            "implement-verify --planning-dir planning/01-auth --target-dir . -- python3 -m pytest",
+            "implement-verify --planning-dir planning/01-auth --target-dir . --section section-01-auth --integration -- python3 -m pytest",
+            "implement-verify --planning-dir planning/01-auth --target-dir . --source attestation --outcome passed --evidence 'Full suite passed in the active host'",
         ],
     },
     {
@@ -698,8 +736,8 @@ COMMAND_CATALOG = [
         "summary": "Show next step",
         "aliases": [],
         "examples": [
-            "python3 scripts/zagrosi_skills.py status --path planning/01-auth",
-            "python3 scripts/zagrosi_skills.py status --path planning",
+            "status --path planning/01-auth",
+            "status --path planning",
         ],
     },
     {
@@ -708,7 +746,7 @@ COMMAND_CATALOG = [
         "phase": "project",
         "summary": "Rerun changed evidence",
         "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py project-reverify --planning-dir planning --unit 01-auth"],
+        "examples": ["project-reverify --planning-dir planning --unit 01-auth"],
         "verbose_only": True,
     },
     {
@@ -716,7 +754,7 @@ COMMAND_CATALOG = [
         "phase": "project",
         "summary": "Settle a change in the brief",
         "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py project-settle --planning-dir planning --change 7f3a91c2 --respecified"],
+        "examples": ["project-settle --planning-dir planning --change 7f3a91c2 --respecified"],
         "verbose_only": True,
     },
     {
@@ -725,8 +763,8 @@ COMMAND_CATALOG = [
         "summary": "List commands",
         "aliases": ["help-commands"],
         "examples": [
-            "python3 scripts/zagrosi_skills.py commands --pretty",
-            "python3 scripts/zagrosi_skills.py commands --phase plan",
+            "commands --pretty",
+            "commands --phase plan",
         ],
     },
     {
@@ -734,133 +772,133 @@ COMMAND_CATALOG = [
         "phase": "utility",
         "summary": "Choose depth",
         "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py workflow-options --brief 'Improve this project'"],
+        "examples": ["workflow-options --brief 'Improve this project'"],
     },
     {
         "name": "capability-inventory",
         "phase": "utility",
         "summary": "List tools",
         "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py capability-inventory --plugin-root ."],
+        "examples": ["capability-inventory"],
     },
     {
         "name": "review-capabilities",
         "phase": "utility",
         "summary": "List reviewers",
         "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py review-capabilities --planning-dir planning/01-auth"],
+        "examples": ["review-capabilities --planning-dir planning/01-auth"],
     },
     {
         "name": "planning-consistency",
         "phase": "quality",
         "summary": "Find drift",
         "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py planning-consistency --planning-dir planning/01-auth --strict"],
+        "examples": ["planning-consistency --planning-dir planning/01-auth --strict"],
     },
     {
         "name": "doctor",
         "phase": "release",
         "summary": "Check install",
         "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py doctor --plugin-root ."],
+        "examples": ["doctor --pretty"],
     },
     {
         "name": "install-codex",
         "phase": "release",
         "summary": "Install in Codex",
         "aliases": ["install", "install-plugin"],
-        "examples": ["python3 scripts/zagrosi_skills.py install --plugin-root . --dry-run"],
+        "examples": ["install --plugin-root . --dry-run"],
     },
     {
         "name": "auto-update",
         "phase": "release",
         "summary": "Schedule macOS updates",
         "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py auto-update status"],
+        "examples": ["auto-update status"],
     },
     {
         "name": "update-check",
         "phase": "utility",
         "summary": "Check version",
         "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py update-check"],
+        "examples": ["update-check"],
     },
     {
         "name": "self-update",
         "phase": "release",
         "summary": "Update Codex",
         "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py self-update --plugin-root ."],
+        "examples": ["self-update --plugin-root ."],
     },
     {
         "name": "codebase-evidence",
         "phase": "plan",
         "summary": "Inspect repo",
         "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py codebase-evidence --target-dir . --planning-dir planning/01-auth --write"],
+        "examples": ["codebase-evidence --target-dir . --planning-dir planning/01-auth --write"],
     },
     {
         "name": "lint-plan",
         "phase": "quality",
         "summary": "Review plan",
         "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py lint-plan --planning-dir planning/01-auth --depth standard --strict"],
+        "examples": ["lint-plan --planning-dir planning/01-auth --depth standard --strict"],
     },
     {
         "name": "lint-sections",
         "phase": "quality",
         "summary": "Check sections",
         "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py lint-sections --planning-dir planning/01-auth --depth standard --strict"],
+        "examples": ["lint-sections --planning-dir planning/01-auth --depth standard --strict"],
     },
     {
         "name": "lint-evidence",
         "phase": "quality",
         "summary": "Check evidence",
         "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py lint-evidence --planning-dir planning/01-auth --strict"],
+        "examples": ["lint-evidence --planning-dir planning/01-auth --strict"],
     },
     {
         "name": "lint-implementation-readiness",
         "phase": "quality",
         "summary": "Check readiness",
         "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py lint-implementation-readiness --planning-dir planning/01-auth --strict"],
+        "examples": ["lint-implementation-readiness --planning-dir planning/01-auth --strict"],
     },
     {
         "name": "lint-plan-artifacts",
         "phase": "quality",
         "summary": "Check files",
         "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py lint-plan-artifacts --planning-dir planning/01-auth --strict"],
+        "examples": ["lint-plan-artifacts --planning-dir planning/01-auth --strict"],
     },
     {
         "name": "traceability",
         "phase": "quality",
         "summary": "Trace tests",
         "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py traceability --planning-dir planning/01-auth --strict"],
+        "examples": ["traceability --planning-dir planning/01-auth --strict"],
     },
     {
         "name": "score",
         "phase": "quality",
         "summary": "Score plan",
         "aliases": ["forge-score"],
-        "examples": ["python3 scripts/zagrosi_skills.py score --planning-dir planning/01-auth --depth standard"],
+        "examples": ["score --planning-dir planning/01-auth --depth standard"],
     },
     {
         "name": "eval-suite",
         "phase": "release",
         "summary": "Score examples",
         "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py eval-suite --examples-dir examples --check-snapshots"],
+        "examples": ["eval-suite --examples-dir examples --check-snapshots"],
     },
     {
         "name": "release-check",
         "phase": "release",
         "summary": "Check release",
         "aliases": [],
-        "examples": ["python3 scripts/zagrosi_skills.py release-check --plugin-root ."],
+        "examples": ["release-check --plugin-root ."],
     },
 ]
 

@@ -685,7 +685,7 @@ def _captured(planning: Path, target: Path, command: list[str], timeout: float,
         detail = " ".join(part for part in (result.get("termination_error"),
                                             (result["stderr_tail"] or result["stdout_tail"]).strip()[-400:]) if part)
         failure = (f"timed out after {_plural(timeout, 'second')}" if result["outcome"] == "timed_out"
-                   else f"failed with exit code {result['exit_code']}")
+                   else "ran no tests" if result.get("error") else f"failed with exit code {result['exit_code']}")
         errors.append(f"Coverage command {failure}" + (f": {detail}" if detail else ""))
     current = verification.integration_report(planning, target)
     if not current["success"]:

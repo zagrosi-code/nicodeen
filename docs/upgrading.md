@@ -35,7 +35,7 @@ Rules:
    codex plugin add nicodeen@zagrosi
    If the marketplace is a local clone, run these in it instead: `git remote set-url origin https://github.com/zagrosi-code/nicodeen.git`, `git pull --ff-only`, then `python3 scripts/zagrosi_skills.py self-update --pretty`, which disables the old entry and backs up the Codex config. Pull the same way in any clone that Claude Code loads with --plugin-dir.
 
-4. Instruction files. Search ~/.claude/CLAUDE.md, ~/.claude/rules/, ~/.claude/settings.json, ~/.codex/AGENTS.md and this project's CLAUDE.md, AGENTS.md and .claude/settings.json for the old names, and propose these replacements: zagrosi-forge@zagrosi to nicodeen@zagrosi; /zagrosi-forge:zagrosi-forge to /nicodeen:nicodeen; /zagrosi-forge:zagrosi-<skill> to /nicodeen:<skill>; $zagrosi-forge:zagrosi-<skill> to $nicodeen:<skill>; zagrosi-forge:forge-<agent> to nicodeen:<agent>; zagrosi-code/zagrosi-forge to zagrosi-code/nicodeen. The skills are project, plan, implement, cleanup, usertest and debug; the agents are reviewer, test-author and user-tester.
+4. Instruction files. Search ~/.claude/CLAUDE.md, ~/.claude/rules/, ~/.claude/settings.json, ~/.codex/AGENTS.md and this project's CLAUDE.md, AGENTS.md and .claude/settings.json for the old names, and propose these replacements: zagrosi-forge@zagrosi to nicodeen@zagrosi; /zagrosi-forge:zagrosi-forge to /nicodeen:nicodeen; /zagrosi-forge:zagrosi-<skill> to /nicodeen:<skill>; $zagrosi-forge:zagrosi-<skill> to $nicodeen:<skill>; zagrosi-forge:forge-<agent> to nicodeen:<agent>; zagrosi-code/zagrosi-forge to zagrosi-code/nicodeen. The skills are project, plan, implement, cleanup and debug, and usertest is now user-testing; the agents are reviewer, test-author and user-tester.
 
 5. Check. The plugin lists show nicodeen@zagrosi 0.8.0 or newer, enabled, and no zagrosi-forge, apart from a Codex entry with enabled = false, which is fine. For Claude Code, take nicodeen's installPath from installed_plugins.json and run `python3 "<installPath>/scripts/zagrosi_skills.py" doctor --plugin-root "<installPath>" --pretty`; it should report Status: PASS. If any step fails, stop and show me its output.
 
@@ -82,7 +82,7 @@ Restart Claude Code and Codex afterwards.
 | --- | --- |
 | `zagrosi-forge@zagrosi` | `nicodeen@zagrosi` |
 | `/zagrosi-forge:zagrosi-forge` | `/nicodeen:nicodeen` |
-| `/zagrosi-forge:zagrosi-<skill>` | `/nicodeen:<skill>`, for `project`, `plan`, `implement`, `cleanup`, `usertest` and `debug` |
+| `/zagrosi-forge:zagrosi-<skill>` | `/nicodeen:<skill>`, for `project`, `plan`, `implement`, `cleanup` and `debug`; `usertest` is now `user-testing` |
 | `$zagrosi-forge:zagrosi-<skill>` in Codex | `$nicodeen:<skill>` |
 | `zagrosi-forge:forge-reviewer`, `forge-test-author`, `forge-user-tester` | `nicodeen:reviewer`, `test-author`, `user-tester` |
 
