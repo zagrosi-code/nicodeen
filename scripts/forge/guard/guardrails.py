@@ -22,11 +22,11 @@ import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
-from functools import cached_property
+from functools import cached_property, wraps
 from itertools import product, takewhile
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, TypeVar
 from urllib.parse import unquote
 
 from ..core import policy as _policy
@@ -237,7 +237,7 @@ def decide(event: Any, target_dir: str | os.PathLike[str], *, host: str | None =
             return None
         context = _Context(event, target_dir, host)
         config = context.config
-        findings = context.findings()
+        findings = _findings(context)
     except Exception as exc:  # Fail closed: a call no rule can judge is denied.
         findings = [_error(exc)]
     if not findings:
@@ -246,6 +246,20 @@ def decide(event: Any, target_dir: str | os.PathLike[str], *, host: str | None =
     tool = event.get("tool_name")
     return _deny(_reason(tool if isinstance(tool, str) else "tool", findings, config,
                          _log(event, target_dir, findings, host, run_dir)))
+
+
+def _findings(context: _Context) -> list[Finding]:
+    """Each enabled rule's findings, once each; a disabled rule is never checked. While every finding of a rule
+    can be allowed, its hint names the entries all of them need."""
+    found = list(dict.fromkeys(finding for rule, check in _CHECKS.items() if context.config.enabled(rule)
+                               for finding in check(context)))
+    hints = {}
+    for rule in dict.fromkeys(finding.rule for finding in found):
+        group = [finding for finding in found if finding.rule == rule]
+        if len(group) > 1 and all(finding.allow for finding in group):
+            entries = dict.fromkeys(entry for finding in group for entry in finding.allow)
+            hints[rule] = context.how_allow(rule, *entries)
+    return [replace(finding, how=hints[finding.rule]) if finding.rule in hints else finding for finding in found]
 
 
 def run_event(target_dir: str | os.PathLike[str], *, host: str | None = None,
@@ -283,142 +297,12 @@ def run_event(target_dir: str | os.PathLike[str], *, host: str | None = None,
     return 0
 
 
-class _Context(ShellReader):
-    """One event as the rules see it, with `C` and Git as they are now."""
+class _GitReader(ShellReader):
+    """A reader that can ask Git, as it is now, about the repository a command works in."""
 
     def __init__(self, event: dict[str, Any], target_dir: str | os.PathLike[str], host: str | None = None):
-        self.config = load_config(target_dir)
         super().__init__(event, target_dir, host)
         self._git: dict[tuple, subprocess.CompletedProcess[bytes]] = {}
-        self.inodes: dict[str, set[tuple[int, int]]] = {}
-        self.identities: dict[str, tuple[frozenset[str], tuple[int, int] | None]] = {}
-
-    def items(self, feed: Shell) -> list[Target]:
-        return _piped_items(self, feed)
-
-    def findings(self) -> list[Finding]:
-        """Each enabled rule's findings, once each; a disabled rule is never checked. While every finding of a rule
-        can be allowed, its hint names the entries all of them need."""
-        found = list(dict.fromkeys(finding for rule, check in _CHECKS.items() if self.config.enabled(rule)
-                                   for finding in check(self)))
-        hints = {}
-        for rule in dict.fromkeys(finding.rule for finding in found):
-            group = [finding for finding in found if finding.rule == rule]
-            if len(group) > 1 and all(finding.allow for finding in group):
-                entries = dict.fromkeys(entry for finding in group for entry in finding.allow)
-                hints[rule] = self.how_allow(rule, *entries)
-        return [replace(finding, how=hints[finding.rule]) if finding.rule in hints else finding for finding in found]
-
-    @cached_property
-    def guarded(self) -> list[_Guarded]:
-        return _guarded(self)
-
-    @cached_property
-    def pushes(self) -> list[_Push]:
-        """Each `git push` and `git send-pack` the call runs, read once for both push rules, with HEAD and the
-        upstreams of branches wherever the Git commands before it in the call may leave them: see `_Replay`. A
-        reading lists only branches no earlier reading of the push lists."""
-        calls = [(shell, self.git_call(shell)) for shell in self.commands] if self.shell_call else []
-        if not any(call and call.command in ("push", "send-pack") for _, call in calls):
-            return []
-        found: list[_Push] = []
-        earlier: list[tuple[Shell, _GitCall]] = []  # The Git commands before it that may move HEAD or upstreams.
-        for shell, call in calls:
-            if call is None:
-                continue
-            if call.command in ("push", "send-pack"):
-                replay = _Replay(self, shell, call, earlier)
-                seen: set[tuple[tuple[str, ...], str | None, str | None, bool]] = set()
-                for head in replay.heads:
-                    for push in _push(self, call, head, replay):
-                        key = (tuple(push.urls or ()), push.remote)
-                        push.branches = [branch for branch in push.branches if (*key, *branch) not in seen]
-                        seen.update((*key, *branch) for branch in push.branches)
-                        found.append(push)
-            if call.command in _SHIFTERS:
-                earlier.append((shell, call))
-        return found
-
-    def expand_home(self, text: str) -> str:
-        return self.home + text[1:] if self.home and re.match(r"~(?:$|[\\/])", text) else text
-
-    @cached_property
-    def host_dirs(self) -> tuple[str | None, str | None]:
-        """The user's Claude and Codex folders, found as `hosts.claude_config_dir` and
-        `codex_config.default_codex_config_path` find them, in the event's path spelling."""
-        found = []
-        for variable, name in (("CLAUDE_CONFIG_DIR", ".claude"), ("CODEX_HOME", ".codex")):
-            text = self.env.get(variable) or (self.path.join(self.home, name) if self.home else "")
-            found.append(self.resolve(self.expand_home(text), None, follow=True) if text else None)
-        return found[0], found[1]
-
-    @cached_property
-    def copies(self) -> list[str]:
-        """The folder of each host's plugin cache that holds the copies of nicodeen an installed guard starts; none when
-        this guard runs from a copy kept elsewhere, such as a checkout."""
-        hooks = _runtime("hooks.hooks")
-        if (own := hooks.copies_folder(hooks.CLI_PATH)) is None:
-            return []
-        roots = [self.path.join(folder, "plugins") for folder in self.host_dirs if folder]
-        if moved := self.env.get("CLAUDE_CODE_PLUGIN_CACHE_DIR"):  # As `hosts.claude_plugins_root` reads it.
-            roots.append(self.resolve(self.expand_home(moved), None, follow=True) or moved)
-        return list(dict.fromkeys([str(own), *(self.path.join(root, *own.parts[-3:]) for root in roots)]))
-
-    @cached_property
-    def config_file(self) -> str:
-        """`C` in the host's spelling, as hints name it."""
-        return self.path.join(self.target, _policy.STATE_DIRS[0], "guardrails.json")
-
-    def how_allow(self, rule: str, *entries: str) -> str:
-        quoted = [json.dumps(entry) for entry in entries]
-        listed = f"{', '.join(quoted[:-1])} and {quoted[-1]}" if len(quoted) > 1 else quoted[0]
-        return f"the user adds {listed} to rules.{rule}.allow in {self.config_file}"
-
-    def allows(self, rule: str, reason: str, *entries: str) -> Finding:
-        """A finding the user can allow by adding `entries` to the rule's `allow`."""
-        return Finding(rule, reason, self.how_allow(rule, *entries), entries)
-
-    def how_user(self, rule: str, action: str = "runs it") -> str:
-        return f"the user {action}, or sets rules.{rule}.enabled to false in {self.config_file}"
-
-    def how_written(self, rule: str) -> str:
-        return _PLAINLY + self.how_user(rule)
-
-    def protected(self, path: str) -> str | None:
-        """What a path deleting it would take with it: a root, `H`, `R` or a parent of either."""
-        if self.is_root(path):
-            return "a root folder"
-        for name, folder in (("the home folder", self.home), ("the project root", self.target)):
-            if folder and self.key(path) == self.key(folder):
-                return name
-            if folder and self.inside(folder, path, strict=True):
-                return f"a parent of {name}"
-        return None
-
-    def lineage(self, path: str) -> list[str]:
-        """A path and every folder above it."""
-        found = [path]
-        while (parent := self.path.dirname(found[-1])) != found[-1]:
-            found.append(parent)
-        return found
-
-    def allowed(self, rule: str, path: str) -> bool:
-        """An `allow` entry of the rule names the path or a folder above it, or is a glob matching either. Entries
-        start at `R` unless absolute or under `~`."""
-        if not self.config.allow(rule):
-            return False
-        keys = [self.key(item) for item in self.lineage(path)]
-        for entry in self.config.allow(rule):
-            text = self.expand_home(entry)
-            if wild(text):
-                pattern = self.absolute(text, self.target)
-                if pattern and any(fnmatch.fnmatchcase(key, self.key(self.path.normpath(pattern))) for key in keys):
-                    return True
-            elif (folder := self.resolve(text, self.target)) and self.key(folder) in keys:
-                return True
-        return False
-
-    # Git.
 
     def git(self, call: _GitCall, *args: str, data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
         """One read-only Git call, as `_git_command` gives it; it stops after GIT_TIMEOUT seconds. A result is reused
@@ -583,6 +467,88 @@ class _Context(ShellReader):
         return call.command in listed.stdout.decode("utf-8", "replace").split()
 
 
+T = TypeVar("T")
+
+
+def once(find: Callable[[_Context], T]) -> Callable[[_Context], T]:
+    """For what several rules ask of a call: found the first time, then kept with the context."""
+    @wraps(find)
+    def kept(context: _Context) -> T:
+        if find.__name__ not in context.found:
+            context.found[find.__name__] = find(context)
+        return context.found[find.__name__]
+
+    return kept
+
+
+class _Context(_GitReader):
+    """One event as the rules see it, with `C` and Git as they are now."""
+
+    def __init__(self, event: dict[str, Any], target_dir: str | os.PathLike[str], host: str | None = None):
+        self.config = load_config(target_dir)
+        super().__init__(event, target_dir, host)
+        self.found: dict[str, Any] = {}  # What `once` keeps.
+        self.inodes: dict[str, set[tuple[int, int]]] = {}
+        self.identities: dict[str, tuple[frozenset[str], tuple[int, int] | None]] = {}
+
+    def items(self, feed: Shell) -> list[Target]:
+        return _piped_items(self, feed)
+
+    @cached_property
+    def config_file(self) -> str:
+        """`C` in the host's spelling, as hints name it."""
+        return self.path.join(self.target, _policy.STATE_DIRS[0], "guardrails.json")
+
+    def how_allow(self, rule: str, *entries: str) -> str:
+        quoted = [json.dumps(entry) for entry in entries]
+        listed = f"{', '.join(quoted[:-1])} and {quoted[-1]}" if len(quoted) > 1 else quoted[0]
+        return f"the user adds {listed} to rules.{rule}.allow in {self.config_file}"
+
+    def allows(self, rule: str, reason: str, *entries: str) -> Finding:
+        """A finding the user can allow by adding `entries` to the rule's `allow`."""
+        return Finding(rule, reason, self.how_allow(rule, *entries), entries)
+
+    def how_user(self, rule: str, action: str = "runs it") -> str:
+        return f"the user {action}, or sets rules.{rule}.enabled to false in {self.config_file}"
+
+    def how_written(self, rule: str) -> str:
+        return _PLAINLY + self.how_user(rule)
+
+    def protected(self, path: str) -> str | None:
+        """What a path deleting it would take with it: a root, `H`, `R` or a parent of either."""
+        if self.is_root(path):
+            return "a root folder"
+        for name, folder in (("the home folder", self.home), ("the project root", self.target)):
+            if folder and self.key(path) == self.key(folder):
+                return name
+            if folder and self.inside(folder, path, strict=True):
+                return f"a parent of {name}"
+        return None
+
+    def lineage(self, path: str) -> list[str]:
+        """A path and every folder above it."""
+        found = [path]
+        while (parent := self.path.dirname(found[-1])) != found[-1]:
+            found.append(parent)
+        return found
+
+    def allowed(self, rule: str, path: str) -> bool:
+        """An `allow` entry of the rule names the path or a folder above it, or is a glob matching either. Entries
+        start at `R` unless absolute or under `~`."""
+        if not self.config.allow(rule):
+            return False
+        keys = [self.key(item) for item in self.lineage(path)]
+        for entry in self.config.allow(rule):
+            text = self.expand_home(entry)
+            if wild(text):
+                pattern = self.absolute(text, self.target)
+                if pattern and any(fnmatch.fnmatchcase(key, self.key(self.path.normpath(pattern))) for key in keys):
+                    return True
+            elif (folder := self.resolve(text, self.target)) and self.key(folder) in keys:
+                return True
+        return False
+
+
 @dataclass(frozen=True)
 class _GitCall:
     cwd: str | None
@@ -689,7 +655,7 @@ def _git_lines(output: str) -> list[str]:
     return output.removesuffix("\n").split("\n") if output else []
 
 
-def _standing(context: _Context, call: _GitCall) -> _GitCall:
+def _standing(context: _GitReader, call: _GitCall) -> _GitCall:
     """The call from the nearest folder that exists, where Git can answer for one that an earlier command makes."""
     folder = call.cwd
     while folder and not os.path.isdir(folder) and (above := context.path.dirname(folder)) != folder:
@@ -697,7 +663,7 @@ def _standing(context: _Context, call: _GitCall) -> _GitCall:
     return replace(call, cwd=folder)
 
 
-def _top(context: _Context, call: _GitCall) -> str | None:
+def _top(context: _GitReader, call: _GitCall) -> str | None:
     """The top of the command's work tree as Git prints it, spaces ending its name included, or None outside Git."""
     call = _standing(context, call)
     result = context.git(call, "rev-parse", "--show-toplevel")
@@ -856,7 +822,7 @@ def _deleted(context: _Context, shell: Shell) -> list[Target]:
     return [target for values in operands for target in context.targets(values, shell.cwd)]
 
 
-def _piped_items(context: _Context, feed: Shell) -> list[Target]:
+def _piped_items(context: ShellReader, feed: Shell) -> list[Target]:
     """What a lister hands on, through a pipe or as the output that fills a word: what find visits, the items
     Get-Item names, or those Get-ChildItem lists, which stand for their folder as a lone `*` does unless a filter
     picks among them; anything else is input the guard cannot resolve."""
@@ -1411,6 +1377,33 @@ def _head_branch(context: _Context, call: _GitCall) -> str | None:
     return found.stdout.decode("utf-8", "surrogateescape").strip() if not found.returncode else None
 
 
+@once
+def _pushes(context: _Context) -> list[_Push]:
+    """Each `git push` and `git send-pack` the call runs, read once for both push rules, with HEAD and the
+    upstreams of branches wherever the Git commands before it in the call may leave them: see `_Replay`. A
+    reading lists only branches no earlier reading of the push lists."""
+    calls = [(shell, context.git_call(shell)) for shell in context.commands] if context.shell_call else []
+    if not any(call and call.command in ("push", "send-pack") for _, call in calls):
+        return []
+    found: list[_Push] = []
+    earlier: list[tuple[Shell, _GitCall]] = []  # The Git commands before it that may move HEAD or upstreams.
+    for shell, call in calls:
+        if call is None:
+            continue
+        if call.command in ("push", "send-pack"):
+            replay = _Replay(context, shell, call, earlier)
+            seen: set[tuple[tuple[str, ...], str | None, str | None, bool]] = set()
+            for head in replay.heads:
+                for push in _push(context, call, head, replay):
+                    key = (tuple(push.urls or ()), push.remote)
+                    push.branches = [branch for branch in push.branches if (*key, *branch) not in seen]
+                    seen.update((*key, *branch) for branch in push.branches)
+                    found.append(push)
+        if call.command in _SHIFTERS:
+            earlier.append((shell, call))
+    return found
+
+
 def _push(context: _Context, call: _GitCall, head: _Head | None, replay: _Replay) -> list[_Push]:
     """The destination and branches of a `git push` or `git send-pack` with HEAD where it is when the call starts, or
     at `head`, one reading per upstream `replay` says the branch may have where the push follows upstreams. A `head`
@@ -1554,7 +1547,7 @@ def unlisted_origin_urls(target_dir: str | os.PathLike[str]) -> list[str]:
 
 def _push_remote_rule(context: _Context) -> Iterator[Finding]:
     rule = RULES[1]
-    for push in context.pushes:
+    for push in _pushes(context):
         if push.urls is None or not push.urls:
             detail = push.error or "Git names no push URL"
             yield Finding(rule, f"it pushes to a destination the guard cannot resolve: {_sentence(detail)}",
@@ -1582,7 +1575,7 @@ def _force_allowed(context: _Context, push: _Push, name: str) -> bool:
 
 def _force_push_rule(context: _Context) -> Iterator[Finding]:
     rule = RULES[2]
-    for push in context.pushes:
+    for push in _pushes(context):
         where = f"the default branch of {push.remote}" if push.remote else "a default branch"
         if push.upstream:  # Read as the upstream an earlier Git command in the call may give HEAD's branch.
             where += f" and the upstream git {push.upstream[0]} may give {_quoted(push.upstream[1])}"
@@ -1675,7 +1668,7 @@ def _secret_location(relative: str) -> bool:
 
 def _secret_folders(context: _Context) -> list[str]:
     """Credential locations outside `H`'s fixed list: Windows gcloud and the hosts' own credential files."""
-    claude, codex = context.host_dirs
+    claude, codex = _host_dirs(context)
     folders = [context.path.join(claude, ".credentials.json") if claude else None,
                context.path.join(codex, "auth.json") if codex else None]
     if context.nt and (appdata := context.env.get("APPDATA")):
@@ -1777,7 +1770,7 @@ def _zip_values(shell: Shell) -> Iterator[list[Value] | None]:
             yield shell.argv[index]
 
 
-def _pwsh_arguments(context: _Context, shell: Shell, names: tuple[str, ...], takes: tuple[str, ...]
+def _pwsh_arguments(context: ShellReader, shell: Shell, names: tuple[str, ...], takes: tuple[str, ...]
                     ) -> tuple[dict[str, list[list[Value] | None]], list[list[Value] | None]]:
     """A cmdlet's arguments as PowerShell binds them: each named parameter, cut to a unique prefix of one in `names`
     or not, with its values, then the positional arguments. Parameters in `takes` take a value, after `:` or in the
@@ -1812,7 +1805,7 @@ def _pwsh_arguments(context: _Context, shell: Shell, names: tuple[str, ...], tak
     return named, positional
 
 
-def _pwsh_sources(context: _Context, shell: Shell, names: tuple[str, ...], takes: tuple[str, ...],
+def _pwsh_sources(context: ShellReader, shell: Shell, names: tuple[str, ...], takes: tuple[str, ...],
                   first: bool) -> list[list[Value] | None]:
     """The paths a cmdlet reads: its named paths, then its first positional argument, or every one."""
     named, positional = _pwsh_arguments(context, shell, names, takes)
@@ -2824,7 +2817,7 @@ def _sniffed(path: str) -> tuple[int, bool]:
         return info.st_size, b"\0" in handle.read(_SNIFF)
 
 
-def _index_of(context: _Context, call: _GitCall) -> tuple[str, ...] | None:
+def _index_of(context: _GitReader, call: _GitCall) -> tuple[str, ...] | None:
     """The work tree, repository and index a Git command uses, after -C, --git-dir, --work-tree and the
     environment; None outside Git, where the command fails on its own."""
     query = ("rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-path", "index")
@@ -3387,12 +3380,37 @@ def _updated(text: str, hunks: list) -> str:
     return "\n".join(lines) + "\n"
 
 
+@once
+def _host_dirs(context: _Context) -> tuple[str | None, str | None]:
+    """The user's Claude and Codex folders, found as `hosts.claude_config_dir` and
+    `codex_config.default_codex_config_path` find them, in the event's path spelling."""
+    found = []
+    for variable, name in (("CLAUDE_CONFIG_DIR", ".claude"), ("CODEX_HOME", ".codex")):
+        text = context.env.get(variable) or (context.path.join(context.home, name) if context.home else "")
+        found.append(context.resolve(context.expand_home(text), None, follow=True) if text else None)
+    return found[0], found[1]
+
+
+@once
+def _copies(context: _Context) -> list[str]:
+    """The folder of each host's plugin cache that holds the copies of nicodeen an installed guard starts; none when
+    this guard runs from a copy kept elsewhere, such as a checkout."""
+    hooks = _runtime("hooks.hooks")
+    if (own := hooks.copies_folder(hooks.CLI_PATH)) is None:
+        return []
+    roots = [context.path.join(folder, "plugins") for folder in _host_dirs(context) if folder]
+    if moved := context.env.get("CLAUDE_CODE_PLUGIN_CACHE_DIR"):  # As `hosts.claude_plugins_root` reads it.
+        roots.append(context.resolve(context.expand_home(moved), None, follow=True) or moved)
+    return list(dict.fromkeys([str(own), *(context.path.join(root, *own.parts[-3:]) for root in roots)]))
+
+
+@once
 def _guarded(context: _Context) -> list[_Guarded]:
     """The host settings files whose hook keys the rule protects, project ones first."""
     project = [_Guarded(context.path.join(context.target, *relative.split("/")), relative.endswith(".toml"), True)
                for relative in (".claude/settings.json", ".claude/settings.local.json", ".codex/hooks.json",
                                 ".codex/config.toml")]
-    claude, codex = context.host_dirs
+    claude, codex = _host_dirs(context)
     user = [(claude, "settings.json"), (codex, "hooks.json"), (codex, "config.toml")]
     return project + [_Guarded(context.path.join(folder, name), name.endswith(".toml"), False)
                       for folder, name in user if folder]
@@ -3436,7 +3454,7 @@ def _same_file(context: _Context, path: str, other: str) -> bool:
 
 
 def _guarded_file(context: _Context, path: str) -> _Guarded | None:
-    return next((item for item in context.guarded if _same_file(context, path, item.path)), None)
+    return next((item for item in _guarded(context) if _same_file(context, path, item.path)), None)
 
 
 def _starts_guard(context: _Context, path: str) -> bool:
@@ -3471,11 +3489,11 @@ def _changes_copy(context: _Context, path: str) -> str | None:
     """What a write to `path` would change about the copies of nicodeen in the hosts' plugin caches, whose newest one an
     installed guard starts: the path lies among them, as written or through a link, or is a folder of the cache above
     them."""
-    if not context.copies or context.remote(path):
+    if not _copies(context) or context.remote(path):
         return None
     followed = context.resolve(path, None, follow=True) or path
     lineage = dict.fromkeys([*context.lineage(path), *context.lineage(followed)])
-    for copies in context.copies:
+    for copies in _copies(context):
         if any(_same_file(context, folder, copies) for folder in lineage):
             return f"a copy of {_policy.PRODUCT} the guard may start"
         if any(_same_file(context, path, folder) for folder in context.lineage(copies)[1:4]):
@@ -3490,7 +3508,7 @@ def _may_change_guard(context: _Context, text: str, folders: set[str]) -> str | 
     if name in ("", ".", ".."):
         return "which may hold hook settings"
     if name in {context.path.basename(path).casefold() for path in (context.config_file, *(
-            item.path for item in context.guarded))}:
+            item.path for item in _guarded(context)))}:
         return "which may be the guardrails config or a host settings file"
     if name in {context.path.basename(folder).casefold() for folder in folders}:
         return "which may hold hook settings"
@@ -3614,7 +3632,7 @@ def _split(call: _GitCall) -> tuple[dict[str, list[Value] | None], list[str | No
                                                                  if option is None], paths)
 
 
-def _commit(context: _Context, call: _GitCall, name: str | None, kind: str = "commit") -> str | None:
+def _commit(context: _GitReader, call: _GitCall, name: str | None, kind: str = "commit") -> str | None:
     """The object a revision names, as checkout and switch read it: a revision, or a branch exactly one remote
     has; None when it names none."""
     if name is None:
@@ -3707,7 +3725,7 @@ def _rewritten(context: _Context, call: _GitCall, rewrite: _Rewrite) -> Iterator
         return
     top = _top(context, call)
     config = _Guarded(context.config_file, False, True)
-    items = [item for item in (*context.guarded, config) if item.project and top and context.inside(item.path, top)
+    items = [item for item in (*_guarded(context), config) if item.project and top and context.inside(item.path, top)
              and _covered(context, item.path, rewrite.specs, call.cwd)]
     if not items or top is None:
         return
@@ -3849,7 +3867,7 @@ _GIT_RM_NAMES = _negatable("--cached", "--dry-run", "--force", "--quiet", "--ign
 _GIT_RM_ALIASES = {"-n": "--dry-run"}
 
 
-def _changer_feed(context: _Context, shell: Shell) -> Shell | None:
+def _changer_feed(context: ShellReader, shell: Shell) -> Shell | None:
     """What a PowerShell command that changes the items a pipeline hands it reads them from, if it is one, past
     Where-Object and Sort-Object."""
     changer = shell.program in _ITEM_CHANGERS or (context.nt and shell.program in _WINDOWS_CHANGERS)
@@ -3868,7 +3886,7 @@ class _Visit:
 
 def _guard_files(context: _Context) -> list[str]:
     """The guard's files that exist: `C` and the host settings files."""
-    return [path for path in dict.fromkeys((context.config_file, *(item.path for item in context.guarded)))
+    return [path for path in dict.fromkeys((context.config_file, *(item.path for item in _guarded(context))))
             if not context.remote(path) and os.path.lexists(path)]
 
 
@@ -4218,11 +4236,11 @@ def _tamper_shell(context: _Context) -> Iterator[Finding]:
     if any(name is None for name, _ in actions):
         yield Finding(rule, "it runs hooks with an action only the shell knows, which may remove or install the "
                             "guard.", how)
-    names = {"guardrails.json"} | {"/".join(re.split(r"[\\/]", item.path)[-2:]).lower() for item in context.guarded}
+    names = {"guardrails.json"} | {"/".join(re.split(r"[\\/]", item.path)[-2:]).lower() for item in _guarded(context)}
     named = sorted(name for name in names if any(name in text.replace("\\", "/") for text in texts))
     if named and unsafe:
         yield Finding(rule, f"it runs a command naming {named[0]} that is not a plain reader.", how)
-    folders = {context.path.dirname(item.path) for item in context.guarded} | {context.path.dirname(
+    folders = {context.path.dirname(item.path) for item in _guarded(context)} | {context.path.dirname(
         context.config_file)}
     folders = {folder for folder in folders if not any(
         context.key(folder) == context.key(other) for other in (context.target, context.home) if other)}
@@ -4245,7 +4263,7 @@ def _tamper_shell(context: _Context) -> Iterator[Finding]:
         call = context.git_call(shell)
         if call is not None and call.command in _REWRITERS:  # Read exactly: what it discards or writes.
             if call.cwd and _top(context, call) is None and not any(_below(context, path, call.cwd) for path in (
-                    context.config_file, *(item.path for item in context.guarded))):
+                    context.config_file, *(item.path for item in _guarded(context)))):
                 continue  # Outside Git, unless the call makes a repository there, which would hold no guard file.
             for _, what in _rewritten(context, call, _rewrite(context, call)):
                 yield Finding(rule, f"git {call.command} {what}.", how)

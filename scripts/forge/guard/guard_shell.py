@@ -1630,6 +1630,9 @@ class ShellReader:
 
     # Paths.
 
+    def expand_home(self, text: str) -> str:
+        return self.home + text[1:] if self.home and re.match(r"~(?:$|[\\/])", text) else text
+
     def absolute(self, text: str, cwd: str | None) -> str | None:
         """An absolute path in the host's flavor, or None when it depends on an unknown folder. On Windows a
         PowerShell drive or provider other than the file system's is unknown too."""
