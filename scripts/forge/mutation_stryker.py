@@ -13,7 +13,8 @@ from . import storage
 from .child_process import execute
 from .sealed import SealError
 
-CACHES = frozenset({".cache", ".vite", ".vite-temp", ".vitest", ".vitest-cache"})
+CACHES = frozenset({".cache", ".ignored", ".vite", ".vite-temp", ".vitest", ".vitest-cache"})  # In .ignored pnpm puts away what npm installed.
+STORES = frozenset({".bin", ".bun", ".deno", ".pnpm", ".store", "node_modules"})  # Each holds packages or links to them.
 
 
 def _read(argv: list[str], cwd: Path, env: dict[str, str], timeout: float) -> str:
@@ -96,7 +97,8 @@ def prepare(copy: Path, packages: list[dict], env: dict[str, str], timeout: floa
 
 def stage(source: Path, place: Path, target: Path, copy: Path, *, copying: bool = False) -> None:
     """Give the copy a node_modules of its own whose entries lead to the installed packages, so that an install there empties none
-    of the project's folders. A link to a package of the workspace leads to the copy's."""
+    of the project's folders. A link to a package of the workspace leads to the copy's, and code that a run may generate again,
+    such as in `.prisma`, is copied."""
     place.mkdir()
     for entry in os.scandir(source):
         here, leads = place / entry.name, Path(entry.path)
@@ -110,11 +112,14 @@ def stage(source: Path, place: Path, target: Path, copy: Path, *, copying: bool 
         elif not entry.is_dir():
             shutil.copy2(leads, here)
             continue
-        elif entry.name.startswith(".") or entry.name == "node_modules" or entry.name.startswith("@") and source.name == "node_modules":
-            stage(leads, here, target, copy, copying=copying)  # A store such as .pnpm or .bin, or a scope.
+        elif entry.name in STORES or entry.name.startswith("@") and source.name == "node_modules":
+            stage(leads, here, target, copy, copying=copying)
+            continue
+        elif entry.name.startswith("."):
+            shutil.copytree(leads, here, symlinks=True)
             continue
         if not copying:
-            here.symlink_to(leads, target_is_directory=entry.is_dir())
+            here.symlink_to(leads, target_is_directory=os.path.isdir(entry))  # A link may lead to itself.
         elif leads.is_dir():
             shutil.copytree(leads, here, symlinks=True)
 

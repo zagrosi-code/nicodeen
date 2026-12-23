@@ -299,6 +299,11 @@ class Look:
     def codes(self, commit: str | None, paths: Iterable[str]) -> dict[str, Code]:
         return {path: Code(path, lines) for path, lines in self.git.read(commit, filter(_code, paths)).items()}
 
+    @functools.cached_property
+    def were(self) -> dict[str, Code]:
+        """The files that this side changed, as they stood before."""
+        return self.codes(self.start, [start for start, change in self.mine.items() if change.status != "A"])
+
     def defining(self, names: set[str]) -> dict[str, set[str]]:
         """The files that define each of these names now."""
         found: dict[str, set[str]] = defaultdict(set)
@@ -312,11 +317,12 @@ class Look:
     def names(self) -> Iterator[Lead]:
         """The imports, functions, variables and parameters that this side took out of a file while the other side's new lines there use them."""
         found, written = [], {path for path, *_ in self.written}
-        both = {start: (change.path, mine) for start, change in self.brought.items() if change.path in written and (mine := self.mine.get(start))}
+        both = {start: (change.path, self.mine[start]) for start, change in self.brought.items() if change.path in written and start in self.were}
         ends = {start: mine.path if self.result is None and mine.status == "R" else path for start, (path, mine) in both.items()}
         together = self.codes(self.tree, ends.values())  # One process for all: a branch may bring thousands of files.
         for start, (path, mine) in both.items():
-            took = [((start, number, text), Code(start, [text]).bound & self.uses.keys()) for hunk in mine.hunks for number, text in hunk.removed]
+            bare = self.were[start].bare  # What stands in a comment or in a text of several lines brings in no name.
+            took = [((start, number, text), Code(start, [bare[number - 1]]).bound & self.uses.keys()) for hunk in mine.hunks for number, text in hunk.removed]
             now = together.get(ends[start]) or Code(path, [])
             for name in sorted({name for _, bound in took for name in bound} - now.bound):
                 if used := [use for use in self.uses[name] if use[0] == path and self.using[path].refers(use[1], name, alone=True)]:
@@ -326,11 +332,10 @@ class Look:
 
     def definitions(self) -> Iterator[Lead]:
         """The definitions that are gone or take other parameters, wherever the other side uses them."""
-        mine = {start: change for start, change in self.mine.items() if change.status != "A" and _code(start)}
-        old, new = self.codes(self.start, mine), self.codes(self.commit, [change.path for change in mine.values() if change.status != "D"])
+        new = self.codes(self.commit, [self.mine[start].path for start in self.were if self.mine[start].status != "D"])
         suspects = []
-        for start, was in old.items():
-            still = new.get(mine[start].path) or Code(mine[start].path, [])
+        for start, was in self.were.items():
+            still = new.get(self.mine[start].path) or Code(self.mine[start].path, [])
             suspects += [(name, was, still if self.result is None else self.stands(still.path)) for name in sorted(was.defines.keys() & self.uses.keys())
                          if len(name) > 2 and not (was.suffix == ".rb" and name in RUBYS)
                          and (name not in still.defines or was.takes(name)[1] != still.takes(name)[1])]

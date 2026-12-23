@@ -155,6 +155,15 @@ def planning_folder(path_text: str) -> Path:
     return path.parent if path.name == "sections" else path
 
 
+def _target_unsure(planning_dir: Path) -> str | None:
+    """How to settle where the plan's target is, when only a guess tells."""
+    try:
+        _mutable_inputs.target_directory(planning_dir)
+    except _state.TargetUnsure as exc:
+        return str(exc)
+    return None
+
+
 def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any]:
     """The mutable, state-first, Direct or project status of a planning path, or why it has none; the caller rules
     out detached roots. `check_fresh=False` is for callers that show no next action: it skips hashing the source tree
@@ -202,6 +211,8 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
         if _planning_contract.scaffold_unfinished(planning_dir):
             details["scaffold_unfinished"] = True
             next_action = "complete the draft plan: choose section boundaries, fill the contract, and record review"
+        elif section_progress["state"] == "complete" and (unsure := _target_unsure(planning_dir)):
+            next_action = unsure
         elif section_progress["state"] == "complete":
             target = _mutable_inputs.target_directory(planning_dir)
             readiness = _state.mutable_admitted_readiness(planning_dir, target_dir=target)

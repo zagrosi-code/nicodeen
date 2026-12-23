@@ -455,7 +455,7 @@ def stop_check(planning: Path) -> tuple[str | None, str | None]:
     reviews no whole-change rulings declare), and a note naming unproven sections. Blocked and disputed sections
     are recorded outcomes waiting for the user's ruling, not unrecorded work, so they never block, unless a contract
     document a recorded one links to cannot be read: as status says, restoring it comes before any ruling."""
-    from . import actions, mutable_inputs, sections, state, team_workflow, verification
+    from . import actions, carried, mutable_inputs, sections, state, team_workflow, verification
 
     if (planning := _gated_plan(planning)) is None:
         return None, None
@@ -481,6 +481,8 @@ def stop_check(planning: Path) -> tuple[str | None, str | None]:
     target = mutable_inputs.target_directory(planning)
     recording = state.implementation_recording_status(planning, target_dir=target)
     unproven = recording["unproven_sections"]
+    # What another checkout recorded is no work of this one until its proof begins here.
+    waiting = {section for section in recording.get("carried_sections", {}) if not carried.ran_here(planning, section, target)}
     note = (f"{_policy.PRODUCT}: unproven sections wait for the user's ruling: "
             + ", ".join(f"{section} ({entry.get('outcome')})" for section, entry in unproven.items()) + "."
             if unproven else None)
@@ -491,7 +493,7 @@ def stop_check(planning: Path) -> tuple[str | None, str | None]:
     # Pending records, completions status no longer counts, progress events and receipts all show work.
     worked.update(recording["pending_sections"], recording["invalid_completed_sections"])
     # Status's remaining sections are the plan's unrecorded ones, so integration or mutation receipts never match.
-    unrecorded = sorted(worked.intersection(recording["remaining_sections"]).difference(unproven, unread))
+    unrecorded = sorted(worked.intersection(recording["remaining_sections"]).difference(unproven, unread, waiting))
     stale, missing = [], False
     for section in unrecorded:
         path = verification.receipt_path(planning, section)
@@ -499,7 +501,8 @@ def stop_check(planning: Path) -> tuple[str | None, str | None]:
             stale.append(section)
     if not unproven:  # The run cannot finish before the user rules, so its integration receipt waits too, unread.
         integration = verification.integration_report(planning, target)
-        saved = _storage.has_record(verification.receipt_path(planning))
+        saved = _storage.has_record(verification.receipt_path(planning)) and not (
+            recording.get("carried_sections") and carried.ran_here(planning, None, target) is False)
         missing = recording["sections_recorded_complete"] and integration["outcome"] == "missing" and not saved
         if not integration["success"] and saved:
             # Changed inputs make it stale; any other reason, such as a receipt or source that cannot be read, is named.

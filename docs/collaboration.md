@@ -21,7 +21,7 @@ activity and note, and for a prepared plan its path, version and section.
 
 A task bound to a plan also advertises the `source_paths` and `check_paths` its sections declare under
 Compatibility. `team check` warns when your writes meet a teammate's reads, or the reverse. Nobody is notified,
-so run it again before you continue.
+so rerun it before you continue.
 
 | Awareness | Meaning |
 |---|---|
@@ -29,7 +29,7 @@ so run it again before you continue.
 | `partial` | Declarations are missing or incomplete, or a local alias can't be resolved |
 | `unavailable` | Offline, protocol v1, or no task selected: counts are unknown, not zero |
 
-Warnings are advisory and list up to five overlaps. No warning doesn't prove compatibility.
+Warnings are advisory and list up to five overlaps; their absence proves nothing.
 
 ## Commands when you need them
 
@@ -66,7 +66,7 @@ Never replace or downgrade the board.
 
 ### Move a Forge-era board
 
-A board Forge created keeps working at `refs/heads/forge/team` and `.forge/team.json`. To move it for good, first
+A board Forge created keeps working at `refs/heads/forge/team` and `.forge/team.json`. To move it, first
 upgrade every clone, because Forge clients halt on a moved board. Settle pending publications, read the revision
 with `team status` and run:
 
@@ -108,14 +108,14 @@ research drafts, local configuration, progress, baselines, receipts and caches p
 #### Record a teammate's section
 
 A teammate's receipts prove nothing here: record the sections yours depends on yourself. Merged code already
-passes, so its failing run needs the earlier source:
+passes: `implement-verify --before "{merge}^"` captures its failing run in a copy. A required compatibility
+pair that came without its receipt needs the earlier source here:
 
-1. Claim the section. Put its source, and later merged code that needs it, back to the commit before the change,
-   such as `{merge}^`, but keep its tests: `git checkout --no-overlay "{commit}" -- {files}`. Uncommitted edits
-   to those files are lost. Commit nothing until step 3.
-2. Only now run `implement-setup --section`: a required compatibility pair keeps the source it finds as the
-   original. If yours kept the merged source, start over in a new worktree. Capture that baseline passing and the
-   section's check failing; a refactor's passes.
+1. Claim the section. Put its source, and later merged code that needs it, back to the commit before it, keeping
+   tests: `git checkout --no-overlay "{commit}" -- {files}`. Uncommitted edits to those files are lost. Commit
+   nothing until step 3.
+2. Only now run `implement-setup --section`: the pair keeps the source it finds as original. If yours kept the
+   merged source, start over in a new worktree. Capture that baseline passing and the section's check failing.
 3. Run `git checkout --no-overlay HEAD -- {files}` and install what the code needs. Capture the candidate and the
    check passing, review and record.
 

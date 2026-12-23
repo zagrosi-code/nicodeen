@@ -588,11 +588,11 @@ def packages(tmp_path):
     """A project and a copy of it whose packages came with npm, pnpm, a link to a folder nearby and a workspace."""
     target, copy = (tmp_path / name for name in ("shop", "copy"))
     write(target, {f"node_modules/{name}": f"{name}\n" for name in (
-        "pad/index.js", ".pnpm/tax@1/node_modules/tax/index.js", ".deno/fee@1/index.js", ".prisma/client/index.js", ".cache/build/one", ".package-lock.json")}
+        "pad/index.js", ".pnpm/tax@1/node_modules/tax/index.js", ".deno/fee@1/index.js", ".prisma/client/index.js", ".cache/build/one", ".ignored/pad/index.js", ".package-lock.json")}
         | {"packages/cart/index.js": "the project's\n"})
     write(tmp_path, {"near/index.js": "near\n", "copy/packages/cart/index.js": "the step's\n"})
     for name, to in (("cart", "../packages/cart"), ("@shop/cart", target / "packages/cart"), ("tax", ".pnpm/tax@1/node_modules/tax"), ("near", "../../near"),
-                     (".pnpm/node_modules/tax", "../tax@1/node_modules/tax"), (".bin/pad", "../pad/index.js")):
+                     (".pnpm/node_modules/tax", "../tax@1/node_modules/tax"), (".bin/pad", "../pad/index.js"), ("loop", "loop")):
         link = target / "node_modules" / name
         link.parent.mkdir(exist_ok=True)
         link.symlink_to(Path(to), target_is_directory=not name.startswith(".bin"))
@@ -609,10 +609,14 @@ def test_where_each_package_in_the_copy_leads(forge, tmp_path, monkeypatch, link
         monkeypatch.setattr(forge.mutation_stryker.Path, "symlink_to", lambda *_args, **_options: (_ for _ in ()).throw(OSError("no right to")))
     forge.mutation_stryker.link_packages(target, copy, [{"package": "."}])
     held = copy / "node_modules"
-    assert not held.is_symlink() and not (held / ".cache").exists() and (held / ".package-lock.json").read_text() == ".package-lock.json\n"
+    assert not held.is_symlink() and not (held / ".cache").exists() and not (held / ".ignored").exists()
+    assert (held / ".package-lock.json").read_text() == ".package-lock.json\n"
+    assert (held / "pad").is_symlink() == links  # Whole packages are copied only where links are refused.
     said = {name: (held / name / "index.js").read_text().strip() for name in ("pad", "tax", ".pnpm/node_modules/tax", ".prisma/client", "cart", "@shop/cart", "near")}
     assert said == {"pad": "pad/index.js", "tax": ".pnpm/tax@1/node_modules/tax/index.js", ".pnpm/node_modules/tax": ".pnpm/tax@1/node_modules/tax/index.js",
                     ".prisma/client": ".prisma/client/index.js", "cart": "the step's", "@shop/cart": "the step's", "near": "near"}
+    (held / ".prisma/client/index.js").write_text("generated again")
+    assert (target / "node_modules/.prisma/client/index.js").read_text() == ".prisma/client/index.js\n"
     for folder in (".pnpm/node_modules", ".pnpm", ".deno", ".bin", "@shop", "."):  # An install empties the folders of its stores, too.
         for entry in list((held / folder).iterdir()):
             shutil.rmtree(entry) if entry.is_dir() and not entry.is_symlink() else entry.unlink()

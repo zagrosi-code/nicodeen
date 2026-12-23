@@ -31,18 +31,36 @@ NEXT_ACTION = {
 }
 
 
+ELSEWHERE = ("runs captured in another checkout do not count here, so capture its check failing again, with --before where its "
+             "change is here already, then passing")
+
+
 def resume_brief(planning_dir: Path, section: str, *, target_dir: Path | None = None,
                  check_fresh: bool = True) -> dict | None:
+    from . import carried
+
     path = planning_dir / "implementation"
     try:
         path = _storage.progress_path(path)
+        target = _mutable_inputs.target_directory(planning_dir, target_dir)
         pending = _state.load_implementation_state(planning_dir).get("pending_sections", {})
         if section in pending:
             record = pending[section]
             report = record.get("failed_postflight", {}) if isinstance(record, dict) else {}
+            elsewhere = carried.ran_here(planning_dir, section, target) is False
             return {"section": section, "evidence_current": False, "verification_pending": True,
                     "blocking_gates": report.get("blocking_gates", []) if isinstance(report, dict) else [],
-                    "next_action": f"resolve pending verification and retry recording {section} with --flight strict",
+                    "next_action": f"resolve pending verification and retry recording {section} with --flight strict"
+                                   + (f"; {ELSEWHERE}" if elsewhere else ""),
+                    "path": str(_state.implementation_state_path(planning_dir))}
+        if (proof := carried.proof(planning_dir, section, target)) is not None:
+            return {"section": section, "recorded_in": proof.place, "evidence_current": False,
+                    "next_action": carried.next_action(planning_dir, target, section, proof, check_fresh),
+                    "path": str(_state.implementation_state_path(planning_dir))}
+        if (place := carried.without_code(planning_dir, section, target)) is not None:
+            return {"section": section, "evidence_current": False,
+                    "next_action": f"{section} was recorded in {place}, but its change is not here: bring it, such as by merging "
+                                   "its branch or with git submodule update --init, or build it again",
                     "path": str(_state.implementation_state_path(planning_dir))}
         if not _storage.has_record(path):
             return None
@@ -64,7 +82,11 @@ def resume_brief(planning_dir: Path, section: str, *, target_dir: Path | None = 
         action = (start_action(planning_dir, section, target_dir, check_fresh) if stage == "started" else
                   NEXT_ACTION.get(stage, "revalidate {section} before reusing saved verification").format(section=section))
         # A started section saved no verification to revalidate: its own edits lead on to its red run and green.
-        if not fresh and stage not in {*_state.UNPROVEN_OUTCOMES, "started"}:
+        ran_here = carried.ran_here(planning_dir, section, target)
+        moved = isinstance(previous, dict) and previous.get("target_dir") != current["target_dir"]
+        if (moved or ran_here is False) and stage not in _state.UNPROVEN_OUTCOMES:
+            action = start_action(planning_dir, section, target_dir, check_fresh) + ("" if ran_here else f"; {ELSEWHERE}")
+        elif not fresh and stage not in {*_state.UNPROVEN_OUTCOMES, "started"}:
             action = (f"revalidate changed inputs for {section}; rerun targeted checks and review" if changed
                       else f"revalidate {section} before reusing saved verification")
         if stage not in _state.UNPROVEN_OUTCOMES:
@@ -94,7 +116,7 @@ def start_action(planning_dir: Path, section: str, target_dir: Path | None = Non
     `check_fresh=False` leaves the source tree unhashed and so never says a green is stale."""
     from .red_runs import current_red, green_pairing
 
-    if current_red(planning_dir, section) is not None:
+    if current_red(planning_dir, section, target_dir) is not None:
         return f"implement {section} until its captured red check passes"
     pairing = green_pairing(planning_dir, section, target_dir, check_fresh)
     if pairing == "stale":
@@ -111,7 +133,7 @@ def start_action(planning_dir: Path, section: str, target_dir: Path | None = Non
 def section_entry(planning_dir: Path, section: str, *, target_dir: Path | None = None, profile: str | None = None,
                   max_words: int = 2000) -> dict:
     packet = _context.build_context(planning_dir, section, max_words)
-    from . import team_workflow
+    from . import carried, team_workflow
 
     target = _mutable_inputs.target_directory(planning_dir, target_dir)
     team = team_workflow.guard(planning_dir, target, section) if packet["success"] else None
@@ -127,6 +149,8 @@ def section_entry(planning_dir: Path, section: str, *, target_dir: Path | None =
     if packet["success"]:
         commands = _actions.implementation_commands(planning_dir, section, target_dir=target_dir, profile=profile,
                                                     pending=bool(brief and brief.get("verification_pending")))
+        if brief and "recorded_in" in brief and (proof := carried.proof(planning_dir, section, target)) is not None:
+            commands.update(commands=carried.commands(planning_dir, target, section, proof, commands["commands"]), next_action=action)
         if brief and brief.get("stage") in _state.UNPROVEN_OUTCOMES:
             commands = {"commands": {"postflight": commands["commands"]["postflight"]}}  # It waits for the user's ruling.
         elif commands.get("compatibility", {}).get("stage") == "amend":  # Evidence waits for a rerun to bind its step.

@@ -9,8 +9,12 @@ import json
 from pathlib import Path, PurePath, PureWindowsPath
 import re
 import subprocess
+from typing import TYPE_CHECKING
 
 from . import markdown, mutable_inputs, output, policy, storage
+
+if TYPE_CHECKING:
+    from . import before_runs
 
 ORIGIN_CHANGED = "Compatibility origin has a changed contract, target, or malformed identity; it cannot be reset automatically."
 AMENDMENT_FIELDS = frozenset({"from", "to", "finding", "amended_at"})
@@ -18,6 +22,7 @@ REANCHOR_FIELDS = frozenset({"reason", "reanchored_at", "superseded", "amendment
 BROKEN_CHAIN = ("Compatibility amendments do not link the activation contract to the current one; they cannot be "
                 "repaired automatically.")
 MALFORMED_REANCHORS = "Compatibility reanchors is malformed; it cannot be reset automatically."
+CAME_ALONG = "The plan goes on in another checkout"  # The reason of a re-anchor that changes no declaration.
 _PLACEHOLDER = re.compile(r"<[^<>]*>|\{[^{}]*\}")
 UNBOUND_ACTION = ("rerun implement-progress --section {section} --stage amended, adding --reason only if the contract "
                   "changed again since: progress saved an amendment its compatibility pair does not bind yet, and "
@@ -138,6 +143,32 @@ def _identity(planning: Path, target: Path, section: str, declared: dict,
     return {"version": 1, "planning_dir": str(moved.home if moved else planning.resolve()),
             "target_dir": str(target if moved else storage.real_path(target)),
             "section": section, "declaration": declared, "contract_digest": contract_digest(planning, section, moved)}
+
+
+def _anchored(planning: Path, target: Path, section: str, declared: dict,
+              pair) -> tuple[dict, mutable_inputs.Moved | None]:
+    """What a saved pair must name, and how it came here where another checkout anchored it: it then names the folders
+    there."""
+    moved = None
+    if isinstance(pair, dict) and _declared(pair.get("declaration")):
+        paths = [*pair["declaration"]["source_paths"], *pair["declaration"]["check_paths"]]
+        moved = mutable_inputs.came_from(planning, target, pair, dict.fromkeys(paths, "protected"))
+    if moved is None:
+        return _identity(planning, target, section, declared), None
+    # The plan may have moved between that folder and its last setup.
+    moved = moved._replace(home=Path(str(pair.get("planning_dir"))))
+    return _identity(planning, Path(pair["target_dir"]), section, declared, moved), moved
+
+
+class AnchoredElsewhere(ValueError):
+    """Another checkout anchored the section's pair: setup anchors it here before anything is captured."""
+
+    code = "anchored-elsewhere"
+
+    def __init__(self, section: str):
+        super().__init__(f"Another checkout anchored the compatibility pair of {section}. Run implement-setup --section "
+                         f"{section} here: it keeps the original source the pair recorded and asks for a baseline and a "
+                         "candidate captured here.")
 
 
 def _source_paths(declared: dict, candidate: bool) -> list[str]:
@@ -434,12 +465,19 @@ def activate(planning: Path, target: Path, section: str) -> dict | None:
     declared = declaration(planning, section)
     if not declared or declared["mode"] == "not_required":
         return declared
-    identity = _identity(planning, target, section, declared)
     path = receipt_path(planning, section)
     if storage.has_record(path):
         pair = _read_pair(path)
+        identity, moved = _anchored(planning, target, section, declared, pair)
         _validate_live_pair(planning, pair, identity)
-        return pair
+        from . import state
+
+        if moved is None or state.reopen_error(planning, section):  # An unproven section waits for the user as it is.
+            return pair
+        from .reanchor import anchor_here
+
+        return anchor_here(planning, target, section)
+    identity = _identity(planning, target, section, declared)
     _require_first_activation(planning, section)
     source, _ = _observations(target, declared, allow_missing_checks=True)
     pair = {**identity, "origin": {"source": source, "captured_at": storage.now_iso()}, "prior_attempts": []}
@@ -457,7 +495,10 @@ def _load_pair(planning: Path, target: Path, section: str) -> dict:
         _require_first_activation(planning, section)  # Saved work needs its original receipt, not a new origin.
         raise ValueError("Compatibility origin is missing; activate this section before changing source.")
     pair = _read_pair(path)
-    _validate_live_pair(planning, pair, _identity(planning, target, section, declared))
+    identity, moved = _anchored(planning, target, section, declared, pair)
+    _validate_live_pair(planning, pair, identity)
+    if moved:
+        raise AnchoredElsewhere(section)
     return pair
 
 
@@ -493,7 +534,7 @@ def anchored(planning: Path, target: Path, section: str, path: Path, raw: bytes)
     pair = _read_pair(path, raw)
     if not isinstance(pair, dict) or not _declared(pair.get("declaration")):
         raise ValueError(ORIGIN_CHANGED)
-    found = AmendablePair(path, pair, _identity(planning, target, section, pair["declaration"]))
+    found = AmendablePair(path, pair, _anchored(planning, target, section, pair["declaration"], pair)[0])
     return found, check_superseded(planning, pair)
 
 
@@ -584,7 +625,7 @@ def _amendable(planning: Path, target: Path, section: str, declared: dict | None
     if pair["declaration"] != declared:
         raise ValueError(f"{keeps} If review changed what the section must preserve, re-anchor it instead: "
                          f"implement-reanchor --section {section} --reason '<finding>'.")
-    return AmendablePair(path, pair, _identity(planning, target, section, declared))
+    return AmendablePair(path, pair, _anchored(planning, target, section, declared, pair)[0])
 
 
 def amendable(planning: Path, target: Path, section: str) -> AmendablePair | None:
@@ -622,7 +663,7 @@ def amending(planning: Path, target: Path, section: str, admitted: str):
             _require_first_activation(planning, section)
             raise ValueError(f"Compatibility origin is missing for {section}; restore the original receipt at {path}.")
         found = _amendable(planning, target, section, declared, path)
-        if found.contract != admitted:
+        if contract_digest(planning, section) != admitted:
             raise ValueError(f"The contract of {section} changed while this run waited for the lock, so admission did "
                              "not check the contract it would bind; rerun this command.")
         yield found
@@ -657,9 +698,27 @@ def _stage_error(pair: dict, stage: str) -> str | None:
     return None
 
 
+def has_baseline(planning: Path, section: str) -> bool:
+    """Whether the section's pair holds a passing baseline of its original source, which a damaged one does not."""
+    try:
+        return (pair := kept_pair(planning, section)) is not None and _stage_error(pair, "baseline") is None
+    except (TypeError, KeyError):
+        return False
+
+
+def is_original(planning: Path, target: Path, section: str) -> bool:
+    """Whether a target holds the source that the section's pair recorded as its original."""
+    try:
+        pair = _read_pair(receipt_path(planning, section))
+        return _observations(target, pair["declaration"], allow_missing_checks=True)[0] == pair["origin"]["source"]
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+
+
 def capture(planning: Path, target: Path, section: str, stage: str, command: list[str], timeout: float,
-            *, allowance_seconds=None) -> dict:
-    """Run only explicit argv, publishing pending first and retaining prior attempts."""
+            *, allowance_seconds=None, copy: before_runs.Copy | None = None) -> dict:
+    """Run only explicit argv, publishing pending first and retaining prior attempts. A baseline may run in a `copy` of the
+    target that holds the original source."""
     from .verification import _capture, _capture_summary, _verification_lock, result_error
     from .verification_allowance import Allowance
 
@@ -668,12 +727,14 @@ def capture(planning: Path, target: Path, section: str, stage: str, command: lis
     if not 0 < timeout <= 86400:
         raise ValueError("Compatibility timeout must be positive and at most 86400 seconds.")
     mutable_inputs.prepared_contract(planning, target)
+    where = copy.target if copy else target
     with _verification_lock(planning):
         pair = _load_pair(planning, target, section)
-        source, checks = _observations(target, pair["declaration"], candidate=stage == "candidate")
+        source, checks = _observations(where, pair["declaration"], candidate=stage == "candidate")
         if stage == "baseline":
             if source != pair["origin"]["source"]:
-                raise ValueError("Compatibility baseline requires unchanged original source; restore it explicitly before retrying.")
+                raise ValueError("Compatibility baseline requires unchanged original source; add --before to run it in a copy with "
+                                 "that source, or restore it explicitly before retrying.")
         else:
             if error := _stage_error(pair, "baseline"):
                 raise ValueError(error)
@@ -684,7 +745,7 @@ def capture(planning: Path, target: Path, section: str, stage: str, command: lis
         timeout = allowance.reserve(timeout)
         with allowance.preparation():
             pending = {"version": 1, "source": "captured", "outcome": "pending", "command": command,
-                       "snapshot": snapshot, "protected_source": source, "checks": checks,
+                       "snapshot": copy.snapshot(snapshot) if copy else snapshot, "protected_source": source, "checks": checks,
                        "origin_digest": _origin_digest(pair)}
             if stage == "candidate":
                 pending["baseline_digest"] = mutable_inputs.digest(pair["baseline"])
@@ -698,11 +759,12 @@ def capture(planning: Path, target: Path, section: str, stage: str, command: lis
         try:
             with allowance.preparation():
                 mutable_inputs.prepared_contract(planning, target)
-            result = {**pending, **_capture(command, target, timeout), "completed_at": storage.now_iso()}
+            result = {**pending, **(copy.run(command, timeout) if copy else _capture(command, target, timeout)),
+                      "completed_at": storage.now_iso()}
             allowance.settle(result)
             error = result.get("error") or result_error(result)
             if (snapshot != mutable_inputs.verification_snapshot(planning, target, section)
-                    or (source, checks) != _observations(target, pair["declaration"], candidate=stage == "candidate")):
+                    or (source, checks) != _observations(where, pair["declaration"], candidate=stage == "candidate")):
                 error = "Compatibility inputs changed during execution; the result cannot establish preservation."
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             result, error = {**result, "outcome": "failed", "completed_at": storage.now_iso()}, str(exc)
@@ -738,17 +800,26 @@ def evidence_error(planning: Path, target: Path, section: str, evidence,
         return str(exc)
 
 
+def _generation(pair: dict) -> list:
+    entries = pair.get("reanchors", [])
+    if not _valid_reanchors(entries):
+        return entries
+    after = [*(entry["declaration"] for entry in entries[1:]), pair.get("declaration")]
+    return [entry for entry, declared in zip(entries, after) if entry["declaration"] != declared]
+
+
 def _superseded_record(planning: Path, section: str, evidence: dict) -> str | None:
     """Why a record's copied pair is superseded, if it is: it comes from another generation of the live pair.
 
     A pair's `reanchors` is its generation: each re-anchor appends one entry naming the receipt it superseded, and
     none is ever removed. A copy whose list differs from the live pair's was taken before a re-anchor, even when a
-    later re-anchor restored the declaration and contract it binds. Without a readable live pair, the copy stands."""
+    later re-anchor restored the declaration and contract it binds. One that changed no declaration only anchored the
+    pair in another checkout, so it supersedes no copy. Without a readable live pair, the copy stands."""
     try:
         live = _read_pair(receipt_path(planning, section))
     except (OSError, ValueError):
         return None
-    if not isinstance(live, dict) or live.get("reanchors", []) == evidence.get("reanchors", []):
+    if not isinstance(live, dict) or _generation(live) == _generation(evidence):
         return None
     return (f"{section} was re-anchored after it was recorded, so its record keeps a superseded pair: capture a "
             "fresh baseline on its original source and a candidate, re-anchoring first if status asks, then record "
@@ -793,13 +864,16 @@ def status(planning: Path, target: Path, section: str) -> dict:
             except ValueError:
                 original = False
             return {"mode": "required", "stage": "baseline" if original else "blocked", **shown,
-                    "error": error if original else error + " Original source must be restored explicitly before a new baseline."}
+                    "error": error if original else error + " Capture a new baseline with --before, which runs it in a copy of the "
+                                                         "original. Original source must be restored explicitly only without it."}
         try:
             completion_evidence(planning, target, section)
         except ValueError as exc:
             return {"mode": "required", "stage": "candidate", "error": str(exc), "command": pair["baseline"]["command"],
                     **shown}
         return {"mode": "required", "stage": "complete", "error": None, "command": pair["baseline"]["command"], **shown}
+    except AnchoredElsewhere:
+        return {"mode": "required", "stage": "activate", "error": None}
     except UnboundSteps as exc:
         return {"mode": "required", "stage": "amend", **output.error_fields(exc)}
     except DeclarationChanged as exc:

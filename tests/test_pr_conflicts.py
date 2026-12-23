@@ -211,6 +211,7 @@ METHODS = "class Shop_@:\n    def {0}_order_@(self, x):\n        return x\n\n   
 HOOKS = "import {{\n  useEffect,\n{0}}} from 'react';\n\nuseEffect(() => {{}});\n\nexport function A() {{\n  return null;\n}}\n"
 STEPS = "def run_@(rows{0}):\n    {1} = 3\n    a = 1\n    b = 2\n    return rows\n"
 UTIL = "export const a = 1;\nexport const b = 2;\n"
+PROSE = 'def run_@(rows):\n    """Look {0} in\n    rows, and no further."""\n    a = 1\n    b = 2\n    return rows\n'
 
 
 def takes(new, given="[1], 2"):
@@ -284,6 +285,8 @@ LEADS = [
      "gone rate a.py:5"),
     ("parameter", {"a.py": STEPS.format(", digits", "c")}, {"a.py": STEPS.format(", places", "c")},
      {"a.py": STEPS.format(", digits", "c").replace("    return", "    b = round(b, digits)\n    return")}, "gone digits a.py:5"),
+    ("prose", {"a.py": PROSE.format("for it and each of its parents")}, {"a.py": PROSE.format("it up")},
+     {"a.py": PROSE.format("for it and each of its parents").replace("return rows", "return rows and (a or each(b))")}, ""),
     # Files that moved, and files with one number.
     ("file", {"util.js": UTIL}, {"util.js": None, "lib/util.js": UTIL}, {"cart.js": "import { a } from './util';\n"}, "moved file/util.js cart.js:1"),
     ("library", {"compat/json.rb": "x = 1\n"}, {"compat/json.rb": None}, {"b.rb": "require 'json'\n"}, ""),

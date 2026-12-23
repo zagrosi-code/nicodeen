@@ -506,7 +506,8 @@ def _archive(target: Path, record: dict) -> Archive:
         raise mismatch
     found = _git(target, "rev-parse", "--verify", "-q", ref)
     if found.returncode != 0:
-        raise SealError("sealed-missing", "The sealed archive ref is missing from the target repository.")
+        raise SealError("sealed-missing", "The sealed archive ref is missing from the target repository. A clone gets it "
+                                          f"with git fetch origin {ref}:{ref}, once the checkout that sealed it pushed it.")
     if found.stdout.decode().strip() != record.get("object"):
         raise mismatch
     try:
