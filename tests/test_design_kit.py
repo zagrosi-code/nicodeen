@@ -351,8 +351,9 @@ def test_a_camera_shows_whole_views_only(browser, tmp_path):
           await start('width:480px;height:40px', Object.fromEntries(row), [[0, { in: 'house0', width: .9 }], [1, { in: 'house4', at: [0, .5], width: 8 }]]);
           await drawn(); live.at = 1; await until(() => came === 7); await settled(); const seen = look(); come('green.png?6'); await until(() => look() === 'red blue green gold'); return [seen, look()]; },
         async back() { // The wide one fills the memory, so the cup is dropped as soon as nobody sees it, and fetched again. While the clock stands still it has not begun to fade in.
+          // Nor would a camera that has rested for as long as a slow computer takes to get here draw again without that nudge.
           await start('width:300px;height:200px', { table: { src: 'gold.png' }, cup: { ...cup, src: 'red.png?cup' }, far: { src: 'wide.png', in: 'table', spot: [.8, .8, .1] } }, [[0, { in: 'cup', width: .45 }], [1, { in: 'far', width: .45 }]]);
-          await until(() => came === 2); live.at = 1; await until(() => look() === 'blue'); hold('red.png?cup'); live.at = 0; await until(() => asked['red.png?cup'] === 2 && look() === 'gold'); const before = came; stopped = tick(); come('red.png?cup'); await until(() => came > before); await drawn(); const seen = look(); stopped = 0; await until(() => look() === 'red'); return [seen, look()]; } };</script>""", encoding="utf-8")
+          await until(() => came === 2); live.at = 1; await until(() => look() === 'blue'); hold('red.png?cup'); live.at = 0; await until(() => asked['red.png?cup'] === 2 && look() === 'gold'); const before = came; stopped = tick(); live.at = .001; come('red.png?cup'); await until(() => came > before); await drawn(); const seen = look(); stopped = 0; await until(() => look() === 'red'); return [seen, look()]; } };</script>""", encoding="utf-8")
     page = browser.page()
     try:
         page.viewport(800, 600)
