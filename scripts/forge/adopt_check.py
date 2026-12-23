@@ -87,10 +87,10 @@ def _split(cited: str) -> str:
         return ""
 
 
-def _follow(product: Product, own: str, state: State, saved: dict[str, Any] | None) -> str:
+def _follow(state: State, saved: dict[str, Any] | None) -> str:
     """The command that shows what changed in a stale requirement's code."""
     commit = (saved or {}).get("commit")
-    return f" See it with git diff {commit[:9]} -- {' '.join(state.files)}." if commit and state.files and not state.rerun else ""
+    return f" See it with git diff {commit[:9]} -- {' '.join(state.changed)}." if commit and state.changed and not state.rerun else ""
 
 
 def _area(product: Product, name: str, files: _places.Files, names: set[str], coverage: list[str]) -> dict[str, Any]:
@@ -110,10 +110,10 @@ def _area(product: Product, name: str, files: _places.Files, names: set[str], co
         elif state.state == "stale":
             lost = [there for cited in behavior.code if held and cited in held["code"] and _places.compare(files, cited, held["code"][cited]).state == "gone"
                     and (there := _places.elsewhere(files, sorted(names), cited, held["code"][cited]))]
-            findings.append(f"{own} may no longer be true: {'; '.join(state.why)}.{f' The same code stands at {lost[0]} now.' if lost else ''}{_follow(product, own, state, held)}")
+            findings.append(f"{own} may no longer be true: {'; '.join(state.why)}.{f' The same code stands at {lost[0]} now.' if lost else ''}{_follow(state, held)}")
         elif state.state == "failing":
             findings.append(f"{own} fails its own tests: {state.why[0]}")
-        findings += [f"{own} cites {file}, which Git ignores or spells differently." for file in state.files if file not in names and (product.target / file).is_file()]
+        findings += [f"{own} cites {file}, which Git ignores or spells differently." for file in sorted(set(map(_split, [*behavior.code, *behavior.proof]))) if file not in names and (product.target / file).is_file()]
         notes += [f"{own}: {one}; correct the spec." for one in moved]
     for odd in area.odd:
         findings += _unclear(files, odd.id, odd.code)
@@ -196,20 +196,20 @@ def record(target: Path, given: str | None, name: str | None, again: list[str]) 
     """Bind the requirements of an area to the code they cite: new ones, and stale ones that are named."""
     product = _adopted.read(target, given)
     area = _adopted.area(product, name, again)
-    name = area.folder.name
-    saved, files, bound = _observed.load(area.folder), _places.Files(target), []
-    commit = _adopted.commit(target)
-    for own, (state, _) in _observed.states(area, saved, files, product.said).items():
-        behavior = area.behaviors[own]
-        if state.state != "pending" and own not in again or _observed.wording(own, product.said.get(own)) or not behavior.code:
-            continue
-        try:
-            saved["requirements"][own] = _observed.bound(files, behavior, product.said[own], commit, saved["requirements"].get(own))
-        except ValueError:
-            continue  # The check says why.
-        bound.append(own)
-    saved["requirements"] = {own: held for own, held in saved["requirements"].items() if own in area.behaviors}
-    _observed.save(area.folder, target, saved)
+    name, commit, bound = area.folder.name, _adopted.commit(target), []
+    with _adopted.locked(target, name):
+        saved, files = _observed.load(area.folder), _places.Files(target)
+        for own, (state, _) in _observed.states(area, saved, files, product.said).items():
+            behavior = area.behaviors[own]
+            if state.state != "pending" and own not in again or _observed.wording(own, product.said.get(own)) or not behavior.code:
+                continue
+            try:
+                saved["requirements"][own] = _observed.bound(files, behavior, product.said[own], commit, saved["requirements"].get(own))
+            except ValueError:
+                continue  # The check says why.
+            bound.append(own)
+        saved["requirements"] = {own: held for own, held in saved["requirements"].items() if own in area.behaviors}
+        _observed.save(area.folder, target, saved)
     rule = protect(product, area, saved)
     return {**check(target, given, name), "recorded": bound, "rule": rule.relative_to(target).as_posix() if rule else None}
 

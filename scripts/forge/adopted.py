@@ -6,6 +6,7 @@ them apart."""
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import NamedTuple
 
@@ -33,10 +34,6 @@ class Product(NamedTuple):
     said: dict[str, str]  # The brief's sentence for each requirement.
     planned: set[str]  # Requirements that a planned unit owns.
 
-
-def adopts(row: dict[str, str]) -> bool:
-    """Whether a manifest's row is an area to take over, not a unit to plan."""
-    return any(name in row["command"].lower() for name in _policy.ADOPT_INVOCATIONS)
 
 
 def commit(target: Path) -> str | None:
@@ -67,6 +64,11 @@ def manifests(target: Path) -> list[Path]:
     return [target / name.parent for name in _evidence.evidence_files(target) if name.name == MANIFEST]
 
 
+def folders(target: Path) -> list[Path]:
+    """Every folder in the project whose manifest names areas to adopt."""
+    return [folder for folder in manifests(target) if any(map(_projects.adopts, rows(folder)))]
+
+
 def find_folder(target: Path, given: str | None) -> Path:
     """The folder that holds the list: the one given, or the only one whose manifest names areas to adopt."""
     if given:
@@ -74,7 +76,7 @@ def find_folder(target: Path, given: str | None) -> Path:
         if not _storage.has_record(folder / MANIFEST):
             raise ValueError(f"{folder} holds no {MANIFEST}: {BEGIN}")
         return folder
-    found = [folder for folder in manifests(target) if any(map(adopts, rows(folder)))]
+    found = folders(target)
     if len(found) == 1:
         return found[0]
     raise ValueError(f"Name one with --planning-dir: {', '.join(map(str, found))}." if found else f"This codebase has no adopted area yet: {BEGIN}")
@@ -85,7 +87,7 @@ def read(target: Path, given: str | None) -> Product:
     areas, waiting, planned = {}, {}, set()
     for row in rows(folder):
         name, spec = split_name(row), folder / split_name(row) / "spec.md"
-        if not name or not adopts(row):
+        if not name or not _projects.adopts(row):
             planned.update(_markdown.requirement_ids(row["requirements"]))
         elif _storage.has_record(spec) and _observed.is_observed(_storage.read_text(spec)):
             areas[name] = area = _observed.read(spec.parent)
@@ -106,9 +108,14 @@ def area(product: Product, name: str | None, asked: list[str]) -> Area:
     return product.areas[names[0]]
 
 
+def locked(target: Path, name: str) -> AbstractContextManager[None]:
+    """Hold a file that several agents may write at once: the manifest, or the record of one area."""
+    return _storage.file_lock(Path(_storage.ignored_folder(str(target / ".nicodeen"), "adopt")) / name)
+
+
 def _edit(folder: Path, target: Path, change: Callable[[list[str], list[str], slice], None]) -> None:
     """Change the manifest's table: its lines, the names of its columns, and which lines are its rows."""
-    with _storage.file_lock(Path(_storage.ignored_folder(str(target / ".nicodeen"), "adopt")) / "manifest"):  # Several agents may take over an area each.
+    with locked(target, "manifest"):
         text = (folder / MANIFEST).read_bytes().decode("utf-8")  # Its line ends stay as they are.
         lines = text.split("\n")
         for header, _, span in _decisions.tables(_markdown.markdown_visible_lines(text)[0]):

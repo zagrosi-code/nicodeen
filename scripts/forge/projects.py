@@ -126,6 +126,9 @@ def resolve_project_input(args: argparse.Namespace, *, materialize_chat: bool = 
         if existing_file:
             input_file = existing_file
             warnings = ("Existing project session found; reusing its initial requirements file.",)
+        elif _storage.has_record(planning_dir / "project-manifest.md") and (known := requirement_source(planning_dir)):
+            input_file = known
+            warnings = (f"This folder holds a project already: add the new requirements to {known.name}, and units for them to its manifest.",)
         else:
             input_file, generated = write_chat_requirements(planning_dir, brief)
     return _models.ProjectInput(
@@ -338,6 +341,12 @@ class _ProjectOwnership(NamedTuple):
     dependencies: dict[str, list[str]]
     boundaries: dict[str, str]
     commands: dict[str, str]
+    adopted: set[str]  # Areas of existing code, whose specs say what it does today.
+
+
+def adopts(row: dict[str, str]) -> bool:
+    """Whether a manifest's row is an area of existing code to take over, not a unit to build."""
+    return any(name in row["command"].lower() for name in _policy.ADOPT_INVOCATIONS)
 
 
 def _manifest_ownership(rows, splits, manifest_path, findings) -> _ProjectOwnership:
@@ -348,8 +357,9 @@ def _manifest_ownership(rows, splits, manifest_path, findings) -> _ProjectOwners
     boundaries: dict[str, str] = {}
     commands: dict[str, str] = {}
     boundary_owners: dict[str, set[str]] = {}
+    adopted: set[str] = set()
     if rows is None:
-        return _ProjectOwnership(owned_requirements, requirement_owners, dependencies, boundaries, commands)
+        return _ProjectOwnership(owned_requirements, requirement_owners, dependencies, boundaries, commands, adopted)
     seen_rows: set[str] = set()
     for row in rows:
         row_splits = _policy.SPLIT_TOKEN_RE.findall(row["split"])
@@ -363,9 +373,11 @@ def _manifest_ownership(rows, splits, manifest_path, findings) -> _ProjectOwners
         if split in seen_rows:
             findings.append(_quality.finding("high", "duplicate-split-row", f"Manifest table repeats split: {split}.", manifest_path))
         seen_rows.add(split)
+        if adopts(row):
+            adopted.add(split)
 
         reqs = set(_markdown.requirement_ids(row["requirements"]))
-        if not reqs:
+        if not reqs and split not in adopted:  # An area that waits to be taken over has none yet.
             findings.append(_quality.finding("medium", "split-without-requirements", f"{split} owns no REQ-* IDs.", manifest_path))
         owned_requirements[split].update(reqs)
         for req_id in reqs:
@@ -386,9 +398,9 @@ def _manifest_ownership(rows, splits, manifest_path, findings) -> _ProjectOwners
                 )
             )
 
-        for path in _ownership.extract_file_paths(row["boundary"]):
+        for path in _ownership.extract_file_paths(row["boundary"]) if split not in adopted else ():  # A unit may change what an area has today.
             boundary_owners.setdefault(path, set()).add(split)
-        if not any(name in row["command"].lower() for name in _policy.PLAN_INVOCATIONS) or split not in row["command"] or "spec.md" not in row["command"]:
+        if split not in adopted and not any(name in row["command"].lower() for name in _policy.PLAN_INVOCATIONS) or split not in row["command"] or "spec.md" not in row["command"]:
             findings.append(
                 _quality.finding(
                     "medium",
@@ -418,7 +430,7 @@ def _manifest_ownership(rows, splits, manifest_path, findings) -> _ProjectOwners
                 manifest_path,
             )
         )
-    return _ProjectOwnership(owned_requirements, requirement_owners, dependencies, boundaries, commands)
+    return _ProjectOwnership(owned_requirements, requirement_owners, dependencies, boundaries, commands, adopted)
 
 
 class Manifest(NamedTuple):
@@ -465,8 +477,9 @@ def read_manifest(planning_dir: Path, findings: list[_models.Finding]) -> Manife
     modern_contract = rows is not None or compact_session
     depth = project_artifact_depth(planning_dir, meta)
     budgets = _policy.PROJECT_WORD_BUDGETS[depth]
-    if modern_contract:
-        _quality.add_budget_finding(findings, text, budgets["manifest"], "Project manifest", "project-manifest-too-large", path)
+    if modern_contract:  # An adopted area's row names whatever its code does already.
+        planned = "\n".join(line for line in text.splitlines() if not any(name in line.lower() for name in _policy.ADOPT_INVOCATIONS))
+        _quality.add_budget_finding(findings, planned, budgets["manifest"], "Project manifest", "project-manifest-too-large", path)
     if rows is None and compact_session:
         findings.append(
             _quality.finding(
@@ -517,8 +530,12 @@ def _lint_spec_declarations(text, path, split, ownership, findings):
 
 def _lint_split_spec(planning_dir, split, ownership, has_table, modern_contract, budgets, findings) -> tuple[Path, str] | None:
     """Lint one split spec; return it as a decision record when it exists."""
+    from . import observed as _observed
+
     split_dir = planning_dir / split
     spec_path = split_dir / "spec.md"
+    if split in ownership.adopted and not ownership.requirements[split] and not _storage.has_record(spec_path):
+        return None  # It waits to be taken over.
     if not _storage.looked_up(split_dir).exists():
         findings.append(_quality.finding("medium", "missing-split-dir", f"Split directory is missing: {split}", split_dir))
         return None
@@ -526,9 +543,10 @@ def _lint_split_spec(planning_dir, split, ownership, has_table, modern_contract,
     if not spec_text.strip():
         findings.append(_quality.finding("medium", "missing-split-spec", f"Split spec is missing or empty: {split}/spec.md", spec_path))
         return None
-    if modern_contract:
+    observed = split in ownership.adopted and _observed.is_observed(spec_text)
+    if modern_contract and not observed:
         _quality.add_budget_finding(findings, spec_text, budgets["spec"], f"{split}/spec.md", "split-spec-too-large", spec_path)
-    spec_ids = set(_markdown.requirement_ids(spec_text))
+    spec_ids = set(_observed.read(split_dir).behaviors) if observed else set(_markdown.requirement_ids(spec_text))
     missing_owned = sorted(ownership.requirements[split] - spec_ids)
     if missing_owned:
         findings.append(
@@ -555,7 +573,8 @@ def _lint_split_spec(planning_dir, split, ownership, has_table, modern_contract,
         )
     if has_table:
         _lint_spec_declarations(spec_text, spec_path, split, ownership, findings)
-    _quality.add_term_findings(findings, spec_text, _policy.SPLIT_SPEC_TERMS, spec_path, "low")
+    if not observed:
+        _quality.add_term_findings(findings, spec_text, _policy.SPLIT_SPEC_TERMS, spec_path, "low")
     return spec_path, spec_text
 
 

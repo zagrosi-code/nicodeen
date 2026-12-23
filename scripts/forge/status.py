@@ -194,6 +194,10 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
     files = {key: value for key, value in files.items() if value}
     has_plan = plan_config.exists() or section_progress["state"] != "no_index"
     if not (has_plan or files or _storage.has_record(_debugging.record_path(planning_dir))):
+        from . import adopt_ledger
+
+        if adopted := adopt_ledger.status(planning_dir):
+            return adopted
         return {"success": False, "path": str(path), "planning_dir": str(planning_dir), **_no_run(planning_dir)}
     if not has_plan and "project_manifest" in files:
         from . import ledger

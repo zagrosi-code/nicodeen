@@ -30,6 +30,7 @@ from . import storage as _storage
 from . import verification as _verification
 from .observed import Area, Behavior, State
 
+NOTHING, LEFT = "Nothing here waits for a proof.", "Put right what the lines above say, then prove them."
 EACH = 8  # Mistakes that are tried for one requirement.
 CODE = 100  # Characters of a line that is shown.
 UNBUILT = re.compile(r"\[(?:build|setup) failed\]|could not compile `|\berror(?:\[E\d{4}\]| (?:TS|CS|BC|FS)\d{3,5})\b|COMPILATION ERROR|[Cc]ompilation (?:failed|error)|"
@@ -195,11 +196,12 @@ def _names(tests: list[str], argv: list[str], printed: str) -> bool:
     return any(re.search(rf"(?<!\w){re.escape(' '.join(word.split()))}(?!\w)", flat) for word in words)
 
 
-def _due(area: Area, states: dict[str, tuple[State, list[str]]], said: dict[str, str], asked: list[str]) -> tuple[list[str], dict[str, str]]:
-    """The requirements to prove, and why the others are not."""
+def _due(area: Area, states: dict[str, tuple[State, list[str]]], said: dict[str, str], asked: list[str], only: list[str] | None) -> tuple[list[str], dict[str, str]]:
+    """The requirements to prove, and why the others are not. Whoever asks for one has checked its sentence; `only` just
+    leaves the others out."""
     due, left = [], {}
     for own, (state, _) in states.items():
-        if asked and own not in asked:
+        if asked and own not in asked or only is not None and own not in only:
             continue
         behavior = area.behaviors[own]
         if problem := _observed.wording(own, said.get(own)):
@@ -210,7 +212,7 @@ def _due(area: Area, states: dict[str, tuple[State, list[str]]], said: dict[str,
             due.append(own)
         elif state.state == "stale" and not state.rerun:
             left[own] = "its code or its sentence changed. Read what changed, then name it with --req if the sentence still holds."
-        elif state.state == "pending" and behavior.proof or state.rerun:
+        elif state.state == "pending" and behavior.proof or state.rerun or only is not None:
             due.append(own)
         elif state.state == "partly-proven":
             left[own] = "nothing changed since its tests last ran. Name it with --req to try others."
@@ -219,19 +221,24 @@ def _due(area: Area, states: dict[str, tuple[State, list[str]]], said: dict[str,
 
 def _save(area: Area, target: Path, own: str, held: dict[str, Any]) -> None:
     """Keep what one requirement came to, so that a run that is cut off goes on from there."""
-    saved = _observed.load(area.folder)
-    saved["requirements"][own] = held
-    _observed.save(area.folder, target, saved)
+    with _adopted.locked(target, area.folder.name):
+        saved = _observed.load(area.folder)
+        saved["requirements"][own] = held
+        _observed.save(area.folder, target, saved)
 
 
-def prove(target: Path, given: str | None, name: str | None, asked: list[str], argv: list[str], budget: float, keep: list[str]) -> dict[str, Any]:
+def prove(target: Path, given: str | None, name: str | None, asked: list[str], argv: list[str], budget: float, keep: list[str], only: list[str] | None = None) -> dict[str, Any]:
     started = time.monotonic()
     product = _adopted.read(target, given)
     area = _adopted.area(product, name, asked)
-    due, left = _due(area, _observed.states(area, _observed.load(area.folder), _places.Files(target), product.said), product.said, asked)
+
+    def waiting_in(files: _places.Files) -> tuple[list[str], dict[str, str]]:
+        return _due(area, _observed.states(area, _observed.load(area.folder), files, product.said), product.said, asked, only)
+
+    due, left = waiting_in(_places.Files(target))
     report: dict[str, Any] = {"success": True, "area": area.folder.name, "command": argv, "requirements": {}, "left": left}
     if not due:
-        return {**report, "next_action": "Nothing here waits for a proof." if not left else "Put right what the lines above say, then prove them."}
+        return {**report, "next_action": NOTHING if not left else LEFT}
     commit, git = _adopted.commit(target), _adopted.in_git(target)
     limits = _mutation.COPY_LIMITS if git else _mutation_workspace.LIMITS
     with _gaps._copied(target, argv, keep, git) as (workspace, command, env, about):
@@ -243,8 +250,13 @@ def prove(target: Path, given: str | None, name: str | None, asked: list[str], a
             tests.begin(budget, about, limits)
         except _sealed.SealError as error:
             if error.code == "tests-fail-already":
-                error.details["failing"] = _failing(area, target, argv, error.details["exit_code"])
+                error.details["failing"] = _failing(area, target, argv, error.details["exit_code"], f"{tests.last['stdout']}\n{tests.last['stderr']}")
             raise
+        if again := _passes_again(area, target, argv):  # Its proof stands, unless its code changed, which only a reader can vouch for.
+            due, left = waiting_in(prover.files)
+            report |= {"passing_again": again, "left": left}
+            if not due:
+                return {**report, "next_action": NOTHING if not left else LEFT}
         file = _places.split(area.behaviors[due[0]].code[0])[0]
         tests.settle(file, prover.source(file), about)
         waiting = list(due)
@@ -263,8 +275,9 @@ def prove(target: Path, given: str | None, name: str | None, asked: list[str], a
             waiting.remove(own)
             row = {"title": behavior.title, "state": verdict.state, "tried": verdict.tried, "noticed": verdict.noticed, "why": verdict.why}
             if verdict.state in ("verified", "partly-proven", "unproven"):
+                held.pop("failed", None)
                 if behavior.proof:
-                    held["proof"] = {"argv": argv, "tests": proof, "state": verdict.state, "why": verdict.why, "tried": verdict.tried, "noticed": verdict.noticed,
+                    held["proof"] = {"argv": argv, **({"keep_env": keep} if keep else {}), "tests": proof, "state": verdict.state, "why": verdict.why, "tried": verdict.tried, "noticed": verdict.noticed,
                                      "unnoticed": list(verdict.unnoticed), "commit": commit, "at": _storage.now_iso()}
                 _save(area, target, own, held)
                 row["why"] = verdict.why + _observed._missed(prover.files, behavior, held["code"], list(verdict.unnoticed))
@@ -275,15 +288,32 @@ def prove(target: Path, given: str | None, name: str | None, asked: list[str], a
     return {**report, **about, "waiting": waiting, "seconds": round(time.monotonic() - started, 1), "next_action": _next(report["requirements"], waiting, area)}
 
 
-def _failing(area: Area, target: Path, argv: list[str], code: int) -> list[str]:
-    """Mark the requirements whose recorded proof was this command, which passed then and fails now."""
-    saved = _observed.load(area.folder)
-    failing = [own for own, held in saved["requirements"].items() if own in area.behaviors and held.get("proof", {}).get("argv") == argv]
-    for own in failing:
-        saved["requirements"][own]["proof"] |= {"state": "failing", "why": [f"{_output.shell_command(argv)} exits {code} on the code as it is"], "unnoticed": []}
-    if failing:
-        _observed.save(area.folder, target, saved)
+def _proven_by(area: Area, saved: dict[str, Any], argv: list[str]) -> list[str]:
+    return [own for own, held in saved["requirements"].items() if own in area.behaviors and held.get("proof", {}).get("argv") == argv]
+
+
+def _failing(area: Area, target: Path, argv: list[str], code: int, printed: str) -> list[str]:
+    """Mark the requirements that this command proved and that fail now: those whose tests it names or, when it names
+    none, all of them. They read so until their code or tests change or the command passes."""
+    with _adopted.locked(target, area.folder.name):
+        saved, files = _observed.load(area.folder), _places.Files(target)
+        proven = _proven_by(area, saved, argv)
+        failing = [own for own in proven if _names(area.behaviors[own].proof, argv, printed)] or proven
+        for own in failing:
+            saved["requirements"][own]["failed"] = {"why": f"{_output.shell_command(argv)} exits {code} on the code as it is", "met": _observed.met(files, area.behaviors[own]), "at": _storage.now_iso()}
+        if failing:
+            _observed.save(area.folder, target, saved)
     return failing
+
+
+def _passes_again(area: Area, target: Path, argv: list[str]) -> list[str]:
+    """Take back that this command fails, and for which requirements."""
+    with _adopted.locked(target, area.folder.name):
+        saved = _observed.load(area.folder)
+        failed = [own for own in _proven_by(area, saved, argv) if saved["requirements"][own].pop("failed", None)]
+        if failed:
+            _observed.save(area.folder, target, saved)
+    return failed
 
 
 def _next(rows: dict[str, dict[str, Any]], waiting: list[str], area: Area) -> str:
@@ -305,6 +335,8 @@ def text(payload: dict[str, Any]) -> list[str]:
         tail = f"{payload.get('stdout_tail', '')}{payload.get('stderr_tail', '')}".strip()
         failing = [f"Failing now: {', '.join(payload['failing'])}"] if payload.get("failing") else []
         return _output.printable_lines([*lines, payload["error"], *failing, *payload.get("copy_notes", []), *(["", *tail.splitlines()[-20:]] if tail else [])])
+    if payload.get("passing_again"):
+        lines.append(f"Passing again: {', '.join(payload['passing_again'])}")
     for own, row in payload["requirements"].items():
         lines.append(f"{own} {row['title']}: {row['state']}" + (f", its tests noticed {row['noticed']} of {_output.plural(row['tried'], 'mistake')}" if row["tried"] else ""))
         lines += [f"  {why}" for why in row["why"]]

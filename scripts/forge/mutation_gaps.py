@@ -180,7 +180,7 @@ class _Tests:
     def __init__(self, place: _mutation_workspace.Workspace, command: list[str], env: dict[str, str], ends: float, spare: float) -> None:
         self.place, self.command, self.env, self.ends, self.spare = place, command, env, ends, spare
         self.longest = self.usual = 0.0  # Seconds that the first run took, and those of the longest one that passed since.
-        self.last: dict[str, Any] = {}  # How the latest run after the first one ended.
+        self.last: dict[str, Any] = {}  # How the latest run ended.
 
     @property
     def limit(self) -> float:
@@ -191,7 +191,7 @@ class _Tests:
         return self.ends - self.spare - time.monotonic()
 
     def first(self) -> dict[str, Any]:
-        result = _child_process.execute(self.command, self.place.copy, timeout=self.left(), env=self.env, inherit_env=False, output_limit=TAIL)
+        self.last = result = _child_process.execute(self.command, self.place.copy, timeout=self.left(), env=self.env, inherit_env=False, output_limit=TAIL)
         self.longest = self.usual = result["seconds"]
         return result
 

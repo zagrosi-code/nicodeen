@@ -36,7 +36,11 @@ END_MANIFEST -->
 | Split | REQ | Depends on | Owns/boundary | Next command |
 |---|---|---|---|---|
 
-Areas can be taken over in any order.
+An area says what the code does today. What is to be built gets a row of its own, with a spec and `{plan}` as its next command.
+
+- Execution order: areas in any order, then the units that change what they do.
+- Parallel: several agents can each take over an area at the same time.
+- Cross-cutting: behavior that several areas share belongs to the one that has its code.
 """
 SPEC = """# {split}
 
@@ -62,8 +66,7 @@ def _folder(target: Path, given: str | None) -> Path:
         if not _storage.holds(_repository(target), folder):
             raise ValueError(f"{folder} lies outside this repository: the list belongs to the code.")
         return folder
-    found = _adopted.manifests(target)
-    adopted = [folder for folder in found if any(map(_adopted.adopts, _adopted.rows(folder)))] or found
+    adopted = _adopted.folders(target) or _adopted.manifests(target)
     if len(adopted) > 1:
         raise ValueError(f"Name one with --planning-dir: {', '.join(map(str, adopted))}.")
     return adopted[0] if adopted else target / _adopted.DEFAULT
@@ -94,7 +97,7 @@ def _begin(folder: Path, target: Path) -> str:
         source = folder / "requirements.md"
         _storage.write_bytes(source, BRIEF.format(name=name).encode(), new_mode=0o644)
     if not _storage.has_record(folder / _adopted.MANIFEST):
-        _storage.write_bytes(folder / _adopted.MANIFEST, MANIFEST.format(name=name, source=source.name).encode(), new_mode=0o644)
+        _storage.write_bytes(folder / _adopted.MANIFEST, MANIFEST.format(name=name, source=source.name, plan=_policy.skill_ref("plan")).encode(), new_mode=0o644)
     return source.name
 
 
@@ -112,7 +115,7 @@ def area(target: Path, given: str | None, name: str, covers: list[str], later: b
     folder = _folder(target, given)
     rows = {_adopted.split_name(row): row for row in _adopted.rows(folder)} if _storage.has_record(folder / _adopted.MANIFEST) else {}
     split = next((one for one in rows if one[3:] == own), None)
-    if split and not _adopted.adopts(rows[split]):
+    if split and not _projects.adopts(rows[split]):
         raise ValueError(f"{split} is a unit that was planned here: give the area another name.")
     if not split and not covers:
         raise ValueError("Say what belongs to it, as in --covers '/api/cart' --covers 'src/cart/**' --covers 'table Cart*'.")
@@ -132,6 +135,7 @@ def area(target: Path, given: str | None, name: str, covers: list[str], later: b
     elif not later:
         commit = _adopted.commit(target)
         _storage.write_bytes(spec, SPEC.format(split=split, source=source, boundary=boundary, commit=commit[:12] if commit else "without Git").encode(), new_mode=0o644)
+        _observed.save(spec.parent, target, _observed.load(spec.parent))  # It says where the code is.
     rated = [one for one in _survey.rate(project, ways) if any(_ways.owns(token, one.way) for token in tokens)]
     begun = _storage.has_record(spec)
     return {"success": True, "status": "noted" if later or not begun else "begun", "folder": str(folder), "area": split, "spec": str(spec) if begun else None, "brief": str(folder / source),

@@ -68,7 +68,7 @@ def test_changed_code_makes_its_requirement_stale(root):
     since = json.loads((root / "docs/product/01-cart/observed.json").read_text(encoding="utf-8"))["requirements"]["REQ-CART-01"]["commit"]
     edit(root, "src/cart.ts", "count > 10", "count > 100")
     assert states(root) == {"REQ-CART-01": "stale", "REQ-CART-02": "unproven"}
-    assert found(root) == [f"REQ-CART-01 may no longer be true: src/cart.ts#addItem changed since {since[:9]}. See it with git diff {since[:9]} -- src/cart.ts tests/cart.test.ts."]
+    assert found(root) == [f"REQ-CART-01 may no longer be true: src/cart.ts#addItem changed since {since[:9]}. See it with git diff {since[:9]} -- src/cart.ts."]
     code, report = adopt(root, "record", "--area", "01-cart")  # Nobody said that they looked at it.
     assert code == 1 and report["recorded"] == []
     edit(root, PRODUCT, "at most ten", "at most a hundred")

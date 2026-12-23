@@ -5,7 +5,9 @@ its ways in, code and tests, and `observed.json` beside it their hashes and what
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
+import contextlib
+import functools
 import hashlib
 import os
 from pathlib import Path
@@ -18,6 +20,7 @@ from . import decisions as _decisions
 from . import markdown as _markdown
 from . import policy as _policy
 from . import projects as _projects
+from . import provenance as _provenance
 from . import storage as _storage
 
 RECORD = "observed.json"
@@ -70,8 +73,8 @@ class State(NamedTuple):
     """How a requirement stands, and why it is not `verified`."""
     state: str  # `verified`, `partly-proven`, `unproven`, `failing`, `stale` or `pending`.
     why: list[str]
-    files: list[str]
-    rerun: bool = False  # Only its tests changed: running them again is enough.
+    changed: Sequence[str] = ()  # The files that hold what changed.
+    rerun: bool = False  # Its code is as it was: running its tests again is enough.
 
 
 def spans(text: str) -> list[str]:
@@ -176,7 +179,11 @@ def read(folder: Path) -> Area:
 def sentences(project: Path) -> dict[str, str]:
     """What the brief says of each requirement it states."""
     source = _projects.requirement_source(project)
-    text = _storage.read_text(source) if source else ""
+    return _stated(_storage.read_text(source)) if source else {}
+
+
+@functools.lru_cache(maxsize=4)  # A ledger asks for each of its areas.
+def _stated(text: str) -> dict[str, str]:
     rows = _brief.wordings(_brief.passages(text), _markdown.requirement_ids(text))["requirements"]
     return {own: " ".join(said for _, said in row["wording"]) for own, row in rows.items() if row["stated"]}
 
@@ -202,9 +209,9 @@ def hashed(sentence: str) -> str:
 def load(folder: Path) -> dict[str, Any]:
     """What was saved of an area; a record that a later release wrote, or that is none, is refused."""
     if not (path := folder / RECORD).exists():
-        return {"version": VERSION, "target": "", "requirements": {}, "odd": {}}
+        return {"version": VERSION, "target": "", "requirements": {}}
     saved = _storage.load_json(path)
-    if not isinstance(saved, dict) or saved.get("version") != VERSION or not all(isinstance(saved.get(field), kind) for field, kind in (("target", str), ("requirements", dict), ("odd", dict))):
+    if not isinstance(saved, dict) or saved.get("version") != VERSION or not all(isinstance(saved.get(field), kind) for field, kind in (("target", str), ("requirements", dict))):
         raise ValueError(f"{path} is no record this release of {_policy.PRODUCT} can read: restore it from Git, or delete it and record the area again.")
     return saved
 
@@ -215,7 +222,8 @@ def save(folder: Path, target: Path, saved: dict[str, Any]) -> None:
 
 
 def target_of(folder: Path, saved: dict[str, Any]) -> Path:
-    return _storage.real_path(folder / saved["target"])
+    """Where an area's code is: its record says or, before there is one, the repository around it."""
+    return _storage.real_path(folder / saved["target"]) if saved["target"] else _provenance.repo_root(folder)
 
 
 def bound(files: _places.Files, behavior: Behavior, sentence: str, commit: str | None, saved: dict[str, Any] | None) -> dict[str, Any]:
@@ -223,14 +231,23 @@ def bound(files: _places.Files, behavior: Behavior, sentence: str, commit: str |
     code = {cited: _places.find(files, cited).saved() for cited in behavior.code}
     kept = saved or {"sentence": "", "code": {}}
     same = kept["sentence"] == hashed(sentence) and {one["sha"] for one in kept["code"].values()} == {one["sha"] for one in code.values()}
-    return {"sentence": hashed(sentence), "code": code, "commit": kept["commit"] if same else commit, **({"proof": kept["proof"]} if same and "proof" in kept else {})}
+    return {"sentence": hashed(sentence), "code": code, "commit": kept["commit"] if same else commit, **{field: kept[field] for field in ("proof", "failed") if same and field in kept}}
 
 
-def _changes(files: _places.Files, cited: list[str], saved: dict[str, Any], since: str) -> tuple[list[str], list[str]]:
-    """What changed in the code of these citations, and which of them only stand on other lines."""
+def met(files: _places.Files, behavior: Behavior) -> dict[str, str]:
+    """The code and the tests that a requirement cites, as they are now: what a run of its tests holds for."""
+    found = {}
+    for cited in [*behavior.code, *behavior.proof]:
+        with contextlib.suppress(ValueError):
+            found[cited] = _places.find(files, cited).sha
+    return found
+
+
+def _changes(files: _places.Files, cited: list[str], saved: dict[str, Any], since: str) -> tuple[list[str], list[str], list[str]]:
+    """What changed in the code of these citations and in which files, and which of them only stand on other lines."""
     now: dict[str, _places.Seen] = {}
     known = {one["sha"] for one in saved.values()}
-    changed, moved = [], []
+    changed, moved, held_in = [], [], []
     for one in cited:
         if one in saved:
             seen = now[one] = _places.compare(files, one, saved[one])
@@ -238,6 +255,7 @@ def _changes(files: _places.Files, cited: list[str], saved: dict[str, Any], sinc
                 moved.append(f"{one} is {seen.why}")
             elif seen.state != "same":
                 changed.append(f"{seen.why.rstrip('.')}, but was recorded" if seen.why else f"{one} changed{since}")
+                held_in.append(_places.split(one)[0])
         else:
             try:
                 place = _places.find(files, one)
@@ -249,7 +267,7 @@ def _changes(files: _places.Files, cited: list[str], saved: dict[str, Any], sinc
                 changed.append(f"{one} was not recorded")
     kept = {seen.place.sha for seen in now.values() if seen.place}
     changed += [f"{one} is no longer cited" for one, held in saved.items() if one not in cited and held["sha"] not in kept]
-    return changed, moved
+    return changed, sorted(set(held_in)), moved
 
 
 def _missed(files: _places.Files, behavior: Behavior, saved: dict[str, Any], unnoticed: list[dict[str, Any]]) -> list[str]:
@@ -260,24 +278,25 @@ def _missed(files: _places.Files, behavior: Behavior, saved: dict[str, Any], unn
 
 def state(files: _places.Files, behavior: Behavior, sentence: str | None, saved: dict[str, Any] | None) -> tuple[State, list[str]]:
     """How one requirement stands, and its citations that only stand on other lines now."""
-    cited = sorted({_places.split(one)[0] for one in [*behavior.code, *behavior.proof]})
     if not saved:
-        return State("pending", ["not recorded yet"], cited), []
+        return State("pending", ["not recorded yet"]), []
+    if (failed := saved.get("failed")) and failed["met"] == met(files, behavior):
+        return State("failing", [failed["why"]], rerun=True), []
     since = f" since {saved['commit'][:9]}" if saved.get("commit") else ""
-    changed, moved = _changes(files, behavior.code, saved["code"], since)
+    changed, held_in, moved = _changes(files, behavior.code, saved["code"], since)
     if hashed(sentence or "") != saved["sentence"]:
         changed.insert(0, f"its sentence in the brief changed{since}")
     if changed:
-        return State("stale", changed, cited), moved
+        return State("stale", changed, held_in), moved
     proof = saved.get("proof")
     if not behavior.proof:
-        return State("unproven", [behavior.reason], cited), moved
+        return State("unproven", [behavior.reason]), moved
     if not proof:
-        return State("unproven", ["its tests have not met broken code yet"], cited, True), moved
-    changed, shifted = _changes(files, behavior.proof, proof["tests"], f" since {proof['commit'][:9]}" if proof.get("commit") else "")
+        return State("unproven", ["its tests have not met broken code yet"], rerun=True), moved
+    changed, held_in, shifted = _changes(files, behavior.proof, proof["tests"], f" since {proof['commit'][:9]}" if proof.get("commit") else "")
     if changed:
-        return State("stale", changed, cited, True), moved + shifted
-    return State(proof["state"], [*proof["why"], *_missed(files, behavior, saved["code"], proof["unnoticed"])], cited, proof["state"] == "failing"), moved + shifted
+        return State("stale", changed, held_in, True), moved + shifted
+    return State(proof["state"], [*proof["why"], *_missed(files, behavior, saved["code"], proof["unnoticed"])]), moved + shifted
 
 
 def states(area: Area, saved: dict[str, Any], files: _places.Files, said: dict[str, str]) -> dict[str, tuple[State, list[str]]]:

@@ -202,9 +202,33 @@ def test_a_proof_that_fails_now_makes_its_requirement_fail(root):
     edit(root, "cart.py", "    items.append(price)\n", "    items.insert(0, price + 1)\n")
     report = prove(root, "--req", "REQ-CART-01")
     assert report["error_code"] == "tests-fail-already" and report["failing"] == ["REQ-CART-01", "REQ-CART-02"]
-    assert states(root) == {"REQ-CART-01": "stale", "REQ-CART-02": "failing", "REQ-CART-03": "pending"}
+    assert states(root) == {"REQ-CART-01": "failing", "REQ-CART-02": "failing", "REQ-CART-03": "pending"}
     edit(root, "cart.py", "    items.insert(0, price + 1)\n", "    items.append(price)\n")
-    assert {own: row["state"] for own, row in prove(root)["requirements"].items()} == {"REQ-CART-01": "verified", "REQ-CART-02": "partly-proven"}
+    assert states(root) == {"REQ-CART-01": "verified", "REQ-CART-02": "failing", "REQ-CART-03": "pending"}  # The code of the first is as it was proven.
+    report = prove(root)
+    assert (report["passing_again"], report["requirements"]) == (["REQ-CART-01", "REQ-CART-02"], {})  # What was proven stands.
+    assert states(root) == {"REQ-CART-01": "verified", "REQ-CART-02": "partly-proven", "REQ-CART-03": "pending"}
+
+
+def test_only_what_the_failing_tests_name_reads_as_failing(root):
+    prove(root)
+    edit(root, "cart.py", "subtotal * 90 / 100", "subtotal * 90 / 100\n    subtotal += 1")
+    report = prove(root, "--req", "REQ-CART-02", command=(sys.executable, "-m", "unittest", "-q"))
+    assert report["error_code"] == "tests-fail-already" and report["failing"] == []  # Another command proved them.
+    assert prove(root, "--req", "REQ-CART-02")["failing"] == ["REQ-CART-01", "REQ-CART-02"]  # `CartTest` and the file are in the name of each.
+
+
+def test_code_that_changed_while_its_tests_failed_is_read_again_first(root):
+    write(root, {"run.py": "import pathlib, subprocess, sys\nif pathlib.Path('down').exists():\n    sys.exit('test_cart.py: no database')\nsys.exit(subprocess.run([sys.executable, '-m', 'unittest', 'test_cart']).returncode)\n"})
+    command = (sys.executable, "run.py")
+    prove(root, command=command)
+    edit(root, "cart.py", "if price < 0:", "if price <= -1:")
+    write(root, {"down": ""})
+    assert prove(root, "--req", "REQ-CART-02", command=command)["failing"] == ["REQ-CART-01", "REQ-CART-02"]
+    (root / "down").unlink()
+    report = prove(root, command=command)
+    assert report["passing_again"] == ["REQ-CART-01", "REQ-CART-02"] and report["left"]["REQ-CART-01"].startswith("its code or its sentence changed.")
+    assert states(root) == {"REQ-CART-01": "stale", "REQ-CART-02": "partly-proven", "REQ-CART-03": "pending"}
 
 
 def test_a_test_that_fails_by_chance_proves_nothing(root):

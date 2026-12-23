@@ -17,7 +17,7 @@ from .command_args import command
 
 MODE = "project"
 # A covered requirement reads the first of these states that any of its sections reaches.
-PRECEDENCE = ("failing", "invalid", "blocked", "pending", "in-progress", "stale", "unchecked", "verified")
+PRECEDENCE = ("failing", "invalid", "blocked", "pending", "in-progress", "stale", "unproven", "partly-proven", "unchecked", "verified")
 NOT_STARTED = {"missing", "unplanned", "planning"}
 # What a unit's requirements read before section records can judge them.
 UNIT_READS = {"missing": "unplanned", "unplanned": "unplanned", "planning": "planning", "untracked": "untracked",
@@ -32,6 +32,7 @@ APPROVAL = "reverify-approval-needed"
 RERUN_OUTCOMES = ("passed", "failed", "timed_out")  # The outcomes a kept re-verification record holds.
 DIGEST = re.compile(r"[0-9a-f]{64}")  # A listing's checks_sha256.
 TAIL_LINES = 5  # Of each output stream of a check that did not pass, in --pretty.
+SHOWN = 2  # Reasons why an adopted requirement is not verified, in --pretty.
 SECOND = timedelta(seconds=1)  # How long a time saved in whole seconds may run on.
 
 
@@ -41,6 +42,7 @@ class Unit(NamedTuple):
     covers: dict[str, set[str]]  # The requirement IDs each section's visible text names.
     error: str | None = None
     finished: bool = False  # A Direct or state-first unit whose own record holds a passing final suite.
+    adopted: Path | None = None  # Where an adopted area's code is. Its sections are its requirements.
 
 
 def _receipt(result: Any) -> dict[str, Any] | None:
@@ -367,7 +369,10 @@ def read_unit(unit_dir: Path) -> Unit:
     try:
         if not storage.looked_up(unit_dir / "spec.md").is_file():
             return Unit("missing", {}, {})
-        storage.read_text(unit_dir / "spec.md")  # As the unit's own status does, through its plan.
+        from . import adopt_ledger, observed
+
+        if observed.is_observed(storage.read_text(unit_dir / "spec.md")):  # Its spec says what code does already.
+            return adopt_ledger.unit(unit_dir)
         if mode := state_first.record_mode(unit_dir):  # Its evidence covers the tree, not each requirement.
             return Unit("untracked", {}, {}, finished=_final_passed(unit_dir, mode))
         return planned_unit(unit_dir)
@@ -412,15 +417,21 @@ def _requirement(req_id: str, split: str, unit: Unit, change: brief.Change | Non
 
 def _rerunnable(entry: dict[str, Any]) -> bool:
     """Whether rerunning a section's checks can settle it: they failed, its files changed, or its re-verification
-    record cannot be read. Evidence that cannot be read is restored first, and evidence that is gone recorded again."""
+    record cannot be read. Evidence that cannot be read is restored first, and evidence that is gone recorded again.
+    An adopted requirement says so itself."""
+    if "rerun" in entry:
+        return entry["rerun"]
     return entry["state"] == "failing" or (entry["state"] == "stale" and "gone" not in entry and bool(
         entry.get("stale_files") or entry.get("reverification", {}).get("error")))
 
 
 def _unit_commands(project_dir: Path, split: str, unit: Unit) -> dict[str, list[str]]:
+    from . import adopt_ledger
+
     commands = {}
     if unit.state not in {"missing", "unplanned"}:
-        commands["status"] = command("status", "--path", str(project_dir / split))
+        commands["status"] = (adopt_ledger.check_command(project_dir / split, unit.adopted) if unit.adopted else
+                              command("status", "--path", str(project_dir / split)))
     if any(_rerunnable(entry) for entry in unit.sections.values()):
         commands["reverify"] = command("project-reverify", "--planning-dir", str(project_dir), "--unit", split)
     return commands
@@ -430,6 +441,8 @@ def _unit_row(project_dir: Path, split: str, unit: Unit, manifest: projects.Mani
     ownership = manifest.ownership
     row = {"unit": split, "state": unit.state, "requirements": sorted(ownership.requirements.get(split, ())),
            "depends_on": ownership.dependencies.get(split, []), "commands": _unit_commands(project_dir, split, unit)}
+    if split in ownership.adopted:
+        row.update({"adopted": True, **({"state": "waiting", "adopt_command": ownership.commands[split]} if unit.state == "missing" else {})})
     if unit.state == "unplanned" and (plan := ownership.commands.get(split, "").replace("`", "").strip()):
         row["plan_command"] = plan
     if unit.state == "untracked":
@@ -453,6 +466,10 @@ def _restore(split: str, names: list[str], error: str) -> str:
 
 def _lapsed(split: str, unit: Unit, names: list[str]) -> str:
     """The step for stale sections no rerun can settle."""
+    if unit.adopted:
+        from . import adopt_ledger
+
+        return adopt_ledger.changed_action(split, unit, names)
     if gone := [name for name in names if "gone" in unit.sections[name]]:
         return f"record {split}'s {', '.join(gone)} again: the files hashed as evidence are gone, or may be others"
     return _restore(split, names, unit.sections[names[0]]["error"])
@@ -538,8 +555,10 @@ def _unit_action(units: list[dict[str, Any]], requirements: list[dict[str, Any]]
                  unchecked: list[str]) -> tuple[str, list[str] | None]:
     """The first unit not done in manifest order. Once every unit is, a requirement no section covers, then one no
     unit owns. A Direct or state-first unit counts as done once its own final suite passed, though its records do not
-    prove each requirement; `unchecked` names done units' sections whose records hashed no files."""
-    waiting = next((unit for unit in units if unit["state"] != "done" and not unit.get("finished")), None)
+    prove each requirement; `unchecked` names done units' sections whose records hashed no files. An area that waits to
+    be taken over comes after every unit to build."""
+    waiting = min((unit for unit in units if unit["state"] != "done" and not unit.get("finished")),
+                  key=lambda unit: unit["state"] == "waiting", default=None)
     if waiting is None:
         if uncovered := [row for row in requirements if row["state"] == "uncovered"]:
             split = uncovered[0]["unit"]
@@ -561,8 +580,13 @@ def _unit_action(units: list[dict[str, Any]], requirements: list[dict[str, Any]]
             it, rests = ("it", "it rests") if len(unchecked) == 1 else ("them", "they rest")
             notes.append(f"{', '.join(unchecked)} hashed no files, so the ledger cannot see that evidence change: "
                          f"record {it} again with --file for each file {rests} on")
+        if unproven := sum(row["state"] in {"unproven", "partly-proven"} for row in requirements):
+            notes.append(f"{output.plural(unproven, 'requirement')} of adopted areas {'is' if unproven == 1 else 'are'} not fully proven: "
+                         "adopt check names what no test notices")
         return ("; ".join([head, *notes]) if notes else f"{head} and no recorded evidence changed"), None
     split, unit_state = waiting["unit"], waiting["state"]
+    if unit_state == "waiting":
+        return f"take over the next area, {split}: {waiting['adopt_command']}", None
     if unit_state == "missing":
         return f"write {split}/spec.md: the project's unit specs are unfinished", None
     if unit_state == "unplanned":
@@ -612,7 +636,7 @@ def project_ledger(project_dir: Path) -> dict[str, Any]:
         held = [_repair_action(unread[change.split]) for change in changes if change.split in unread and not change.respecified]
         started = [split for split, unit, _ in units if unit.finished or
                    unit.state not in NOT_STARTED | {"unreadable", "untracked"}]
-        turn = [split for split, unit, _ in units if unit.state != "done" and not unit.finished][:1]
+        turn = [split for split, unit, row in units if row["state"] not in {"done", "waiting"} and not unit.finished][:1]
         turn = [split for split in turn if split not in unread]
         action, argv = (_settle_action(project_dir, [change for change in changes if change.split not in unread])
                         or next(iter(held), None) or _rework_action(project_dir, started, changes) or _evidence_action(project_dir, units)
@@ -891,7 +915,11 @@ def _reverify(args) -> tuple[dict[str, Any], int]:
     split, unit_dir = args.unit, project / args.unit
     if split not in manifest.splits:
         raise ValueError(f"{split} is not a unit of {manifest.path}; its units: {', '.join(manifest.splits) or 'none'}.")
-    _eligible(project, split)  # Before the lock, which writes into the unit's implementation folder.
+    unit = _eligible(project, split)  # Before the lock, which writes into the unit's implementation folder.
+    if unit.adopted:
+        from . import adopt_ledger
+
+        return adopt_ledger.reverify(args, project, unit)
     with verification._verification_lock(unit_dir):
         unit = _eligible(project, split)
         recorded = [name for name, entry in unit.sections.items() if entry["status"] == "recorded"]
@@ -968,15 +996,17 @@ def text(payload: dict[str, Any]) -> list[str]:
     lines = [f"Project ledger · {payload['planning_dir']}"]
     for unit in ledger["units"]:
         after = f" · after {', '.join(unit['depends_on'])}" if unit["depends_on"] else ""
-        state_text = f"{unit['state']} (final suite passed)" if unit.get("finished") else unit["state"]
+        state_text = unit["state"] + (" (final suite passed)" if unit.get("finished") else " (adopted)" if unit.get("adopted") else "")
         lines.append(f"Unit {unit['unit']} · {state_text} · {', '.join(unit['requirements']) or 'no requirements'}{after}")
     for row in ledger["requirements"]:
         errors = [error for entry in row["sections"]
                   if (error := entry.get("error") or entry.get("reverification", {}).get("error"))]
         failed = [f"{entry['section']} {_verdict(check)}" for entry in row["sections"]
                   for check in entry.get("reverification", {}).get("checks", [])]
-        changed = [f"changed: {', '.join(row['stale_files'])}"] if row.get("stale_files") else []
-        detail = "".join(f" · {part}" for part in ("; ".join(failed), *changed, "; ".join(errors)) if part)
+        why = [reason for entry in row["sections"] for reason in entry.get("why", [])]  # Of an adopted requirement.
+        why[SHOWN:] = [f"and {len(why) - SHOWN} more"] if len(why) > SHOWN else []
+        changed = [f"changed: {', '.join(row['stale_files'])}"] if row.get("stale_files") and not why else []
+        detail = "".join(f" · {part}" for part in ("; ".join(failed), *changed, "; ".join([*errors, *why])) if part)
         if "change" in row:
             affects = row["affects"]
             lines.extend(_reworded(f"{row['id']} · {row['unit']}", row["change"], detail))

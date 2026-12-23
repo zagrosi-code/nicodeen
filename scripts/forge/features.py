@@ -1,4 +1,4 @@
-"""Read a project's feature map. A journey declaration owns its check and evidence."""
+"""Read a project's feature map and the areas of an adopted codebase. A journey declaration owns its check and evidence."""
 from __future__ import annotations
 
 import json
@@ -10,8 +10,9 @@ import unicodedata
 from . import output, policy, storage
 
 MAP = ".nicodeen/features.json"
+SHOWN = 5  # Requirements of an adopted area that --pretty shows in full.
 BINDING = {"plan", "section", "journey"}
-FIELDS = BINDING | {"name", "aliases", "entry", "driver", "route", "controls", "prerequisites",
+FIELDS = BINDING | {"name", "aliases", "entry", "area", "driver", "route", "controls", "prerequisites",
                     "readiness", "cleanup"}
 
 
@@ -24,7 +25,7 @@ def add_commands(sub, invoke_command):
         parser.set_defaults(func=invoke_command, handler=("features", "run"))
         parser.add_argument("--target-dir", default=".", help=f"Project root holding {MAP}.")
         if action == "lookup":
-            parser.add_argument("query", help="Full feature name, alias or route.")
+            parser.add_argument("query", help="Full feature name, alias or route, or an adopted area, way in or requirement.")
 
 
 def _key(text: str) -> str:
@@ -71,7 +72,7 @@ def _index(rows) -> dict[str, list[dict]]:
 
 
 def _declaration(target: Path, row: dict) -> dict | None:
-    from . import change_snapshot, journeys, markdown
+    from . import change_snapshot, journeys, markdown, observed
     from .verification import _check_managed_path
 
     def require(path):
@@ -87,6 +88,10 @@ def _declaration(target: Path, row: dict) -> dict | None:
     require(resolve("entry"))
     if "driver" in row:
         require(resolve("driver"))
+    if "area" in row:
+        require(spec := resolve("area") / "spec.md")
+        if not observed.is_observed(storage.read_text(spec)):
+            raise ValueError(f"{row['area']} is no adopted area. Repair its reference in {MAP}.")
     if "plan" not in row:
         return None
     planning = target if row["plan"] == "." else resolve("plan")
@@ -152,10 +157,46 @@ def journey_sources(planning: Path, target: Path, rows: list[dict] | None = None
     return sources
 
 
+def _keys(behavior) -> set[str]:
+    """What finds a requirement: its ID, and each of its ways in with and without the method."""
+    named = [behavior.id, *behavior.ways, *(way.partition(" ")[2] for way in behavior.ways if " /" in way)]
+    return {key for name in named if (key := _key(name))}
+
+
+def _join(target: Path, rows: list[dict], index: dict[str, list[dict]]) -> dict[str, tuple]:
+    """Let the areas of an adopted codebase be found too, each by its name, requirements and ways in, where the map does
+    not use these already. Returns the areas by folder."""
+    from . import adopted
+
+    known, areas = set(index), {}
+    for folder in adopted.folders(target):
+        product = adopted.read(target, str(folder))
+        for split, area in product.areas.items():
+            where, name = (folder / split).relative_to(target).as_posix(), split[3:].replace("-", " ")
+            row = next((row for row in rows if row.get("area", where) == where and (_key(row["name"]) == _key(name) or "area" in row)), None)
+            if row is None:
+                rows.append(row := {"name": name, "entry": f"{where}/spec.md"})
+            row["area"], areas[where] = where, (product, area)
+            for key in {_key(name)}.union(*map(_keys, area.behaviors.values())) - known:
+                index.setdefault(key, []).append(row)
+    return areas
+
+
+def _requirements(product, area, query: str) -> list[dict]:
+    """The requirements that a query names, or all of the area."""
+    from . import code_places, observed
+
+    states = observed.states(area, observed.load(area.folder), code_places.Files(product.target), product.said)
+    asked = [own for own, behavior in area.behaviors.items() if _key(query) in _keys(behavior)]
+    return [{"id": own, "title": area.behaviors[own].title, "state": states[own][0].state, "why": states[own][0].why,
+             "says": product.said.get(own), "code": area.behaviors[own].code, "proof": area.behaviors[own].proof} for own in asked or area.behaviors]
+
+
 def _report(target: Path, query: str | None) -> dict:
     from . import journeys
 
     rows, index = _load_map(target)
+    areas = _join(target, rows, index) if query is not None else {}
     if not rows:
         return {"status": "unconfigured", "error": f"No {MAP} in this project."}
     names = [row["name"] for row in rows]
@@ -180,6 +221,8 @@ def _report(target: Path, query: str | None) -> dict:
             continue
         if query is not None:
             match = {"status": "matched", "feature": row}
+            if row.get("area") in areas:
+                match["requirements"] = _requirements(*areas[row["area"]], query)
             if case:
                 planning = target / row["plan"]
                 # One check can serve several features. Every mapped entry and driver must be covered.
@@ -208,6 +251,10 @@ def _text(report: dict) -> list[str]:
             lines.append(f"Declared argv: {json.dumps(case['argv'])}")
             if missing := case.get("uncovered_sources"):
                 lines.append(f"Include {', '.join(missing)} in source control or section ownership and rerun the check.")
+    for own in (asked := report.get("requirements", [])):
+        lines.append(f"{own['id']} {own['title']} · {own['state']}")
+        if len(asked) <= SHOWN:
+            lines += [f"  {line}" for line in (own["says"], f"Code: {', '.join(own['code'])}", f"Proof: {', '.join(own['proof']) or 'none'}") if line]
     if "error" in report:
         lines.append(report["error"])
     lines.extend(report.get("errors", []))

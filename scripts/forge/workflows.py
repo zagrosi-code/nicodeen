@@ -170,7 +170,12 @@ def deep_plan_setup(args: argparse.Namespace) -> int:
         return _output.print_json({"success": False, "error": error}, 1)
 
     planning_dir = spec_file.parent
-    from . import direct, state_first
+    from . import direct, observed, state_first
+
+    if observed.is_observed(_storage.read_text(spec_file)):
+        return _output.print_json({"success": False, "error": (
+            f"{planning_dir.name}/{spec_file.name} says what the code does already. Plan a change to that as a unit of its own, "
+            "with a row and a spec in the same project.")}, 1)
 
     if direct.active(planning_dir):
         return direct.redirect(planning_dir)
