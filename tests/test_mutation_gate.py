@@ -770,6 +770,21 @@ def test_a_command_leads_into_the_copy_however_it_spells_the_project(forge, tmp_
     assert forge.mutation._command(["run", *given], copy, target)[1:] == list(given.values())
 
 
+def test_a_link_in_the_project_leads_where_the_copy_has_it(forge, tmp_path):
+    """The copy may be of another version, or lack a link that Git ignores."""
+    if not symlinks_work(tmp_path):
+        pytest.skip("Links are unavailable")
+    target, copy = ((tmp_path / name).resolve() for name in ("shop", "run/target"))
+    for folder, leads in ((target, "new.py"), (copy, "old.py")):
+        folder.mkdir(parents=True)
+        for name in ("new.py", "old.py"):
+            (folder / name).write_text("")
+        (folder / "suite.py").symlink_to(leads)
+    (target / "ignored.py").symlink_to("new.py")
+    assert forge.mutation._command(["run", f"{target}/suite.py", f"{target}/ignored.py"], copy, target)[1:] == [
+        f"{copy.as_posix()}/suite.py", f"{copy.as_posix()}/new.py"]
+
+
 def test_links_the_copy_cannot_make_become_notes(forge, capsys, project, monkeypatch):
     build(forge, capsys, project, STRONG)
     (project.target / "docs").mkdir()

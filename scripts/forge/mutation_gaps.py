@@ -111,7 +111,7 @@ def _asked(target: Path, places: list[str]) -> dict[str, set[int]]:
 
 
 def _python(text: str, lines: set[int]) -> dict[int, list[_line_mutants.Mistake]]:
-    """The mistakes for lines of Python, as `line_mutants.mistakes` gives them for other languages. Whether one compiles, its run tells."""
+    """The mistakes for lines of Python, as `line_mutants.mistakes` gives them for other languages. A few may not compile."""
     order = list(PYTHON)
     found: dict[int, list[_line_mutants.Mistake]] = {}
     for mutant in sorted(_mutants.mutants(text, lines), key=lambda item: order.index(item["operator"])):
@@ -239,7 +239,12 @@ def _judge(tests: _Tests, rows: list[Row], sources: dict[str, Source]) -> _Found
         if not found.loaded.get(name, True):
             continue
         what, edit = made[0]
-        passed = tests.passes(name, sources[name].encoded(sources[name].edited(*edit)))
+        text = sources[name].edited(*edit)
+        if name.lower().endswith(".py") and not _mutants.compiles(text):  # Any test that loads the file would notice.
+            if made[1:]:
+                found.waiting.appendleft((name, line, made[1:]))
+            continue
+        passed = tests.passes(name, sources[name].encoded(text))
         if passed and not found.noticed[name] and name not in found.loaded:
             broken = tests.passes(name, sources[name].encoded(BROKEN.get(PurePosixPath(name).suffix.lower(), "}}} broken on purpose\n")))
             if broken is not None:

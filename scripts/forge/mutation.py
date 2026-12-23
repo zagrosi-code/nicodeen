@@ -272,8 +272,13 @@ def _in_copy(path: str, copy: Path, target: Path) -> str:
     real = Path(os.path.realpath(path))
     if not os.path.isabs(path) or path.startswith("//") or not real.is_relative_to(target):  # A URL has two slashes.
         return path
-    moved = copy / real.relative_to(target)
-    return path if real.exists() and not moved.exists() and not _held(target, real) else str(moved)
+    # As it is written first: a link inside the target may lead elsewhere in the copy, which can hold another version.
+    top = next((folder for folder in (Path(path), *Path(path).parents) if os.path.realpath(folder) == str(target)), None)
+    ways = [*([Path(path).relative_to(top)] if top else []), real.relative_to(target)]
+    for way in ways:
+        if (copy / way).exists() or _held(target, target / way):
+            return str(copy / way)
+    return path if real.exists() else str(copy / ways[0])
 
 
 def _held(target: Path, path: Path) -> bool:

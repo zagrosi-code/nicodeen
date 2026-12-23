@@ -106,9 +106,10 @@ def repositories(root: Path, name: str | None) -> list[tuple[str, str, str]]:
             raise ValueError("Name the repository as OWNER/NAME.")
         host, owner, repository = parts if len(parts) == 3 else ["github.com", *parts]
         return [(host, owner, repository)]
-    if not (found := _remotes(root)):
+    found = {remote: place for (remote, way), place in _remotes(root).items() if way == "fetch"}
+    if not found:
         raise ValueError("No remote here points at a GitHub repository; name it with --repo OWNER/NAME.")
-    return list(dict.fromkeys(found.values()))
+    return list(dict.fromkeys([*(found[remote] for remote in ("upstream", "origin") if remote in found), *found.values()]))
 
 
 def _place(url: str) -> tuple[str, str, str] | None:
@@ -116,10 +117,10 @@ def _place(url: str) -> tuple[str, str, str] | None:
     return (match["host"], match["owner"], match["name"]) if match else None
 
 
-def _remotes(root: Path) -> dict[str, tuple[str, str, str]]:
-    """The GitHub repository that each remote points at."""
-    names = dict.fromkeys(("upstream", "origin", *(_provenance.git(root, "remote", check=False) or "").split()))
-    return {name: place for name in names if (place := _place((_provenance.git(root, "remote", "get-url", "--", name, check=False) or "").strip()))}
+def _remotes(root: Path) -> dict[tuple[str, str], tuple[str, str, str]]:
+    """The GitHub repository of each remote, by its name and `fetch` or `push`."""
+    rows = re.findall(r"^(\S+)\t(\S+) \((fetch|push)\)", _provenance.git(root, "remote", "-v", check=False) or "", re.MULTILINE)
+    return {(name, way): place for name, url, way in rows if (place := _place(url))}
 
 
 def _followed(root: Path, branch: str) -> list[str]:
@@ -137,7 +138,7 @@ def _own(root: Path, places: list[tuple[str, str, str]]) -> tuple[tuple[str, str
     if not branch:
         raise ValueError("No branch is checked out; give the pull request's number.")
     head, remotes = _provenance.commit_id(root, "HEAD"), _remotes(root)
-    followed = {"/".join(place[1:]).lower() for remote in _followed(root, branch) if (place := remotes.get(remote) or _place(remote))}
+    followed = {"/".join(place[1:]).lower() for remote in _followed(root, branch) if (place := remotes.get((remote, "push")) or _place(remote))}
     here = followed | {"/".join(place[1:]).lower() for place in remotes.values()}
     found: list[tuple[tuple[bool, ...], tuple[str, str, str], int]] = []
     for place in places:

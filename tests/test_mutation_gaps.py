@@ -227,6 +227,12 @@ def test_a_base_that_is_named_is_the_one(repo):
     assert "note" in gaps(repo) and gaps(repo, "--base", "HEAD~1")["lines"] == 1
 
 
+def test_a_mistake_that_does_not_compile_is_none(repo):
+    """Any test that loads the file would notice, whatever it checks."""
+    write(repo, {"late.py": "def outer():\n    def inner():\n        nonlocal value\n        value = 2\n    return (value := inner)\n"})
+    assert gaps(repo, "--file", "late.py:5")["tried"] == 0
+
+
 def test_named_lines(repo):
     assert {item["line"] for item in gaps(repo, "--file", "cart.py:11-12", "--file", "cart.py:4")["unnoticed"]} == {4, 12}
 

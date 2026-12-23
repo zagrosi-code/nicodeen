@@ -101,6 +101,8 @@ SUMMARIES = {
     "go printing": ("=== RUN   TestOne\nloading--- PASS: TestOne (0.00s)\n=== RUN   TestSkip\n--- SKIP: TestSkip (0.00s)\nPASS", (1, 0, 1)),
     "go json printing": ('{"Action":"output","Package":"a","Test":"TestOne","Output":"--- PASS: TestOne (0.00s)\\n"}\n'
                          '{"Action":"pass","Package":"a","Test":"TestOne","Elapsed":0}', (1, 0, 0)),
+    "go json printing a package": ('{"Action":"output","Package":"a","Test":"TestOne","Output":"ok  \\tb\\t(cached)\\n"}\n{"Action":"skip","Package":"a","Test":"TestOne"}\n'
+                                   '{"Action":"output","Package":"a","Output":"ok  \\ta\\t0.2s\\n"}', (0, 0, 1)),
     "go json none": ('{"Action":"output","Package":"a","Output":"ok  \\ta\\t0.2s [no tests to run]\\n"}\n{"Action":"pass","Package":"a","Elapsed":0.2}\n'
                      '{"Action":"output","Package":"b","Output":"?   \\tb\\t[no test files]\\n"}\n{"Action":"skip","Package":"b","Elapsed":0}', (0, 0, 0)),
     "go json side by side": ('{"Action":"pass","Package":"a","Test":"TestOne","Elapsed":0}\n{"Action":"output","Package":"b","Output":"ok  \\tb\\t0.1s\\n"}\n'

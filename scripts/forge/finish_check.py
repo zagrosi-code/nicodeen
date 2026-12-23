@@ -260,6 +260,8 @@ def _put(project: _Project, commands: tuple[str, ...], answer: dict[str, Any], f
         record = _load(project, commands)
         if failed and (held := record.get("passed_tree")) and _idle(project.store, held, failed):
             del record["passed"], record["passed_tree"]
+        elif not answer:
+            return
         _storage.write_json(project.record, {**record, **answer})
 
 

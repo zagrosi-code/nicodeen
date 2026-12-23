@@ -513,15 +513,16 @@ def test_status_guesses_at_no_pull_request_of_another_fork(github, repo, rows, p
         assert "come from a branch side: acme/app#22, acme/app#11. Give the number of the one you mean." in github("status", code=1)["error"]
 
 
-@pytest.mark.parametrize("remote", ["origin", "https://github.com/Ana/app.git"], ids=["a remote", "an address, as `gh pr checkout` leaves it"])
-def test_status_takes_the_pull_request_of_the_branch_that_this_one_follows(github, repo, remote):
+@pytest.mark.parametrize("remote, way", [("origin", ()), ("origin", ("--push",)), ("https://github.com/Ana/app.git", ())],
+                         ids=["a remote", "where a remote pushes to", "an address, as `gh pr checkout` leaves it"])
+def test_status_takes_the_pull_request_of_the_branch_that_this_one_follows(github, repo, remote, way):
     """Another fork may hold the very commit that is checked out here."""
     git(repo, "switch", "-qc", "side")
-    git(repo, "remote", "set-url", "origin", "https://github.com/ana/app.git")
+    git(repo, "remote", "set-url", *way, "origin", "https://github.com/ana/app.git")
     for name, value in (("remote", remote), ("merge", "refs/heads/side")):
         git(repo, "config", f"branch.side.{name}", value)
     github.answer([pull(22)], found=[{"number": number, "state": "OPEN", "headRefOid": commit, "headRepository": {"nameWithOwner": home}} for number, commit, home in (
-        (31, git(repo, "rev-parse", "HEAD").strip(), "ben/app"), (22, "b" * 40, "ana/app"))])
+        (31, git(repo, "rev-parse", "HEAD").strip(), "ben/app"), (22, "b" * 40, "ana/app"), *([(7, "c" * 40, "fork/app")] if way else []))])
     assert github("status", "--repo", "acme/app")["number"] == 22
 
 

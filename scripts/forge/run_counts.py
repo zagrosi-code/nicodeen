@@ -96,11 +96,11 @@ _COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 # A test file that could not load, for Jest and Vitest, whose test counts leave it out.
 _FILES = re.compile(r"^(?:Test Suites: | *Test Files {2})(?P<items>[^\n]+)$", re.M)
 # go test, whose plain output names packages only; -v and -json name the tests. A result follows what the test printed. In -json each
-# printed line stands inside another, and packages that run at the same time mix theirs.
+# printed line stands inside another that names the test it comes from, if any, and packages that run at the same time mix theirs.
 _GO_TEST = re.compile(r'^(?:(?!\{)[^\n]*?--- (?P<plain>PASS|FAIL|SKIP): [^\s/]+ \(\d'
                       r'|\{(?=[^\n]*"Action":"(?P<event>pass|fail|skip)")(?=[^\n]*"Test":"[^"/]+"))', re.M)
 _GO_RUN = re.compile(r"^=== RUN +[^\s/]+$", re.M)
-_GO_PACKAGE = re.compile(r'^(?P<json>\{[^\n]*"Output":")?(?:\?\s+\S+(?:\s+|\\t)\[no test files\]|(?:ok|FAIL)\s+\S+(?:\s+|\\t)(?:\(cached\)|[\d.]+s|\[\w+ failed\])'
+_GO_PACKAGE = re.compile(r'^(?P<json>\{(?![^\n]*"Test":)[^\n]*"Output":")?(?:\?\s+\S+(?:\s+|\\t)\[no test files\]|(?:ok|FAIL)\s+\S+(?:\s+|\\t)(?:\(cached\)|[\d.]+s|\[\w+ failed\])'
                          r"(?P<ran>(?![^\n]*\[no tests to run\]))?)", re.M)
 # What cargo prints as it starts a test binary, and what other runners print about tests that passed.
 _CARGO_BINARY = re.compile(r"^ +(?:Running [^\n]*\([^)\n]*deps[^)\n]*\)|Doc-tests \S+)$", re.M)

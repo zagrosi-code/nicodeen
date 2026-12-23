@@ -501,8 +501,10 @@ def test_a_slow_failure_takes_no_newer_pass_away(root, stop, forge, monkeypatch)
         return {"failing": True, "says": "It fails.", "then": "", "note": "it fails"}, None
 
     monkeypatch.setattr(forge.finish_check, "_run", slow)
-    assert stop(session=forge.policy.SELF_TEST_SESSION)["decision"] == "block"
-    assert forge.finish_check.proof(root)
+    assert stop(session=forge.policy.SELF_TEST_SESSION)["decision"] == "block" and forge.finish_check.proof(root)
+    write(root, {"src/b.txt": "third\n"})
+    monkeypatch.setattr(forge.finish_check, "_run", slow)  # Nor does the failure of another command.
+    assert stop("another check")["decision"] == "block" and forge.finish_check.proof(root)["commands"] == [CHECK]
 
 
 def test_a_failure_the_self_test_saw_is_older_than_the_turn(root, stop, prompt, forge):
