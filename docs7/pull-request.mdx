@@ -41,8 +41,8 @@ Use nicodeen to split this branch into pull requests people can review. Show me 
 ```
 
 You approve the list before anything is built. The steps are made in a folder beside yours, so your
-branch stays as it is. Then nicodeen proves that together they end in exactly what your branch holds,
-and that each one passes your tests without the later ones.
+branch stays as it is. Then nicodeen proves that they end in exactly what your branch holds, and that
+each one passes your tests without the later ones.
 
 ```text
 big (9d800109f9df) in 2 steps, from main at 92a207148e8f
@@ -71,9 +71,9 @@ src/cart.js:6
     |     sum += item.price * item.quantity;
 ```
 
-It also names what merges without a conflict and still breaks, such as a call to a function that the
-other side renamed. After a rebase, or when something that worked is gone, ask “Did the last merge
-lose anything?”
+It also names lines that came back or stand twice, a missing brace, and what merges without a conflict and
+still breaks, such as a call to a function that the other side renamed. After a rebase, or when something
+that worked is gone, ask “Did the last merge lose anything?”
 
 ## Answer a review
 

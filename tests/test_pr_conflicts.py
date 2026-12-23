@@ -1,43 +1,64 @@
 """A merge held against both sides: what clashes, what a resolution lost, and that a good merge brings no finding."""
 
+from collections import defaultdict
 import json
 import random
 import subprocess
 
 import pytest
 
-from forge_test_helpers import run_raw
+from forge_test_helpers import load_zagrosi_module, run_raw
 from test_undo import git, write
 
-SHOP = {"shop.py": "import os\n\n\ndef total(rows):\n    result = sum(rows)\n    return result\n", "util.js": "const a = 1;\n"}
-OURS = "\n\ndef tax(value):\n    result = value * RATE\n    return result\n"
-THEIRS = "\n\ndef fee(value):\n    result = value + FLAT\n    return result\n"
+BODY = "import os\n\n\ndef total_@(rows):\n    result_@ = sum(rows)\n    return result_@\n"  # `@` is the name of the file or folder.
+OURS = "\n\ndef tax_@(value):\n    result_@ = value * RATE_@\n    return result_@\n"
+THEIRS = "\n\ndef fee_@(value):\n    result_@ = value + FLAT_@\n    return result_@\n"
+LAST = "    return result_@\n"
 
 
-def commit(root, name, files, *gone):
-    write(root, files)
-    if gone:
-        git(root, "rm", "-q", *gone)
+@pytest.fixture(scope="module")
+def tool():
+    return load_zagrosi_module().pr_conflicts
+
+
+def own(files):
+    """Files whose lines are found nowhere else, so that many cases can share one repository."""
+    return {name: text.replace("@", name.split("/")[0].partition(".")[0]) if isinstance(text, str) else text for name, text in files.items()}
+
+
+def commit(root, name, files, links=()):
+    """Commit these files, without those whose text is None, and links to commits as a nested repository has them."""
+    write(root, own({name: text for name, text in files.items() if text is not None}))
+    for path in (path for path, text in files.items() if text is None):
+        (root / path).unlink()
     git(root, "add", "-A")
+    for path, linked in links:
+        git(root, "update-index", "--add", "--cacheinfo", f"160000,{linked},{path}")
     git(root, "commit", "-qm", name, "--allow-empty")
+    return git(root, "rev-parse", "HEAD").strip()
 
 
 @pytest.fixture
 def parted(tmp_path):
     """Two branches with a change each; `work` is checked out and `main` is to come in."""
-    def build(ours, theirs, base=None, gone=((), ())):
+    def build(ours, theirs, base):
         root = (tmp_path / "shop").resolve()
-        write(root, base or SHOP)
+        root.mkdir()
         git(root, "init", "-q", "-b", "main")
-        git(root, "add", "-A")
-        git(root, "commit", "-qm", "first")
+        commit(root, "first", base)
         git(root, "switch", "-qc", "work")
-        commit(root, "ours", ours, *gone[0])
+        commit(root, "ours", ours)
         git(root, "switch", "-q", "main")
-        commit(root, "theirs", theirs, *gone[1])
+        commit(root, "theirs", theirs)
         git(root, "switch", "-q", "work")
         return root
     return build
+
+
+@pytest.fixture
+def clashing(parted):
+    """Both sides added a function at the end of one file."""
+    return parted({"shop.py": BODY + OURS}, {"shop.py": BODY + THEIRS}, {"shop.py": BODY})
 
 
 def merge(root, files=None, how=("merge", "--no-edit", "main")):
@@ -46,235 +67,573 @@ def merge(root, files=None, how=("merge", "--no-edit", "main")):
         git(root, *how)
     except subprocess.CalledProcessError:
         assert files is not None
-    write(root, files or {})
-
-
-def conflicts(root, *args, code=0):
-    run = run_raw("pr", "conflicts", "--target-dir", str(root), *(() if "--commit" in args else ("--base", "main")), *args)
-    assert run.returncode == code, run.stdout + run.stderr
-    return run.stdout if "--pretty" in args else json.loads(run.stdout)
+    write(root, own(files or {}))
 
 
 def told(report):
-    """Each finding: its kind, file, line and what it names."""
-    rows = []
+    """What is said of each file: the kind, the line and what it names."""
+    rows = defaultdict(list)
     for found in report["findings"]:
-        parts = [(side["name"], kind, side[kind]) for side in found.get("sides", []) for kind in ("gone", "back") if side[kind]]
-        parts += [(kind, found[kind]) for kind in ("dropped", "written") if found.get(kind)]
-        rows.append((found["kind"], found["path"], found["line"], parts or found.get("lines") or found["text"]))
-    return rows
+        if "text" in found:
+            rows[found["path"]].append((found["kind"], found["line"], found["text"]))
+            continue
+        parts = [(side["name"], kind, side[kind]) for side in found["sides"] for kind in ("gone", "back") if side[kind]]
+        rows[found["path"]].append((found["kind"], found["line"], *parts, *((kind, found[kind]) for kind in ("dropped", "written") if found[kind])))
+    return dict(rows)
 
 
-def test_before_the_merge_it_shows_both_sides_whole(parted):
-    root = parted({"shop.py": SHOP["shop.py"] + OURS}, {"shop.py": SHOP["shop.py"] + THEIRS})
-    before = [git(root, *command) for command in (("show-ref",), ("status", "--porcelain"), ("ls-files", "--stage"))]
-    report = conflicts(root)
+def lines(text):
+    return text.replace("@", "shop").splitlines()
+
+
+SWITCH = "function run_@(kind) {{\n  switch (kind) {{\n{}  }}\n}}\n"
+CASE = "    case '{0}_@':\n      {0}_@();\n      break;\n"
+SPEC = "  it \"is {0} @\" do\n    expect(@).to be_{0}\n  end\n"
+FACT = "    [Fact]\n    public void {0}_@() {{\n        Go(\"{0}_@\");\n    }}\n"
+FIELDS = '[\n  {{\n    "name": "id_@",\n    "type": "text"\n  }},\n  {{\n{}    "type": "text"\n  }}\n]\n'
+RULE = ".{0}-@ {{\n  color: {0};\n}}\n"
+JOB = "\n\nclass {0}_@:\n    def __init__(self):\n        self.name = '{0}_@'\n\n    def run(self):\n        return self.name\n"
+LOAD = "def run_@(path):\n    log_@(path)\n    data_@ = load(path)\n    save_@(data_@)\n"
+GUARD = LOAD.replace("    data_@ = load(path)\n", "    if path.exists():\n        data_@ = load(path)\n")
+CALL = "const a_@ = 1;\ncall_@(alpha, beta);\nconst z_@ = 2;\n"
+PAGE = "\nGit writes this:\n\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> main\n"
+UNREADABLE = "can't be read any more, though both sides' versions can: "
+# A file, what stood there, what each side made of it, what the merge did, and what is said of that.
+SETTLED = [
+    # The last line of one of two blocks, though the other one has the same: Git shows it once, below its markers.
+    ("function.py", BODY, BODY + OURS, BODY + THEIRS, BODY + OURS.replace(LAST, "") + THEIRS, [("lost", 11, ("work", "gone", ["    return result_function"]))]),
+    ("switch.js", SWITCH.format(""), SWITCH.format(CASE.format("ours")), SWITCH.format(CASE.format("theirs")),
+     SWITCH.format(CASE.format("ours").replace("      break;\n", "") + CASE.format("theirs")), [("lost", 5, ("work", "gone", ["      break;"]))]),
+    ("shop_spec.rb", "describe @ do\nend\n", *(f"describe @ do\n{ours}{theirs}end\n" for ours, theirs in (
+        (SPEC.format("open"), ""), ("", SPEC.format("shut")), (SPEC.format("open").replace("  end\n", ""), SPEC.format("shut")))),
+     [("lost", 4, ("work", "gone", ["  end"]))]),
+    ("shop.css", RULE.format("red"), *(RULE.format("red") + rules for rules in (
+        RULE.format("blue"), RULE.format("green"), RULE.format("blue").replace("}\n", "") + RULE.format("green"))), [("broken", None, "1 } missing, or 1 { too many")]),
+    # The first line of one of two blocks.
+    ("Shop.cs", "class T {\n}\n", *(f"class T {{\n{ours}{theirs}}}\n" for ours, theirs in (
+        (FACT.format("Ours"), ""), ("", FACT.format("Theirs")), (FACT.format("Ours"), FACT.format("Theirs").replace("    [Fact]\n", "")))),
+     [("lost", 6, ("main", "gone", ["    [Fact]"]))]),
+    # One side taken whole; what a side took out is back; and a line that neither side touched.
+    ("whole.py", BODY, BODY + OURS, BODY + THEIRS, BODY + OURS,
+     [("lost", 7, ("main", "gone", ["def fee_whole(value):", "    result_whole = value + FLAT_whole", "    return result_whole"]))]),
+    ("back.py", BODY, BODY + OURS, "import os\n", BODY + OURS,
+     [("lost", 2, ("main", "back", ["def total_back(rows):", "    result_back = sum(rows)", "    return result_back"]))]),
+    ("neither.py", BODY, BODY + OURS, "import re\n" + BODY, "import re\n" + BODY.replace("import os\n", "") + OURS, [("lost", 1, ("dropped", ["import os"]))]),
+    # What stands there too often: a function that both sides brought, both versions of one line, and a name in JSON.
+    ("copied.py", BODY, BODY + OURS, OURS.lstrip() + "\n\n" + BODY, OURS.lstrip() + "\n\n" + BODY + OURS,
+     [("twice", 1, "stands 2 times, though both sides meant one: lines 1, 14")]),
+    ("settings.env", "PORT=3000\nHOST=x\n", "PORT=4000\nHOST=x\n", "PORT=5000\nHOST=x\n", "PORT=4000\nPORT=5000\nHOST=x\n",
+     [("both", 1, "has both versions of a line that each side changed: lines 1 and 2")]),
+    ("fields.json", '[\n  {\n    "name": "id_@",\n    "type": "text"\n  }\n]\n', *(
+        FIELDS.format(names) for names in ('    "name": "tax_@",\n', '    "name": "fee_@",\n', '    "name": "tax_@",\n    "name": "fee_@",\n')),
+     [("lost", 5, ("main", "gone", ['    "type": "text"'])), ("broken", None, UNREADABLE + "'name' stands twice in one object")]),
+    ("package.json", '{\n  "a": 1\n}\n', *('{\n  "a": 1,\n%s}\n' % rest for rest in ('  "axios": 1\n', '  "lodash": 1\n', '  "axios": 1\n  "lodash": 1\n')),
+     [("broken", None, UNREADABLE + "line 4: Expecting ',' delimiter")]),
+    # What the merge wrote by itself: something new, a line that joins both, and one that joins them badly.
+    ("debug.py", BODY, BODY + OURS, BODY + THEIRS, BODY + THEIRS + OURS + "DEBUG_@ = True\n", [("written", 7, ("written", ["DEBUG_debug = True"]))]),
+    ("joined.py", BODY, *(BODY.replace("(rows):", f"({rows}):") for rows in ("rows, tax", "rows, fee", "rows, tax, fee")),
+     [("joined", 4, ("work", "gone", ["def total_joined(rows, tax):"]), ("main", "gone", ["def total_joined(rows, fee):"]),
+       ("written", ["def total_joined(rows, tax, fee):"]))]),
+    ("halved.py", BODY, *(BODY.replace("sum(rows)", new) for new in ("sum(rows, 1)", "max(rows)", "sum(rows, 2)")),
+     [("lost", 5, ("work", "gone", ["    result_halved = sum(rows, 1)"]), ("main", "gone", ["    result_halved = max(rows)"]),
+       ("written", ["    result_halved = sum(rows, 2)"]))]),
+    # One side only moved or formatted what the other changed. Settled well it brings no finding, and settled badly it does.
+    ("indented.py", BODY, BODY + OURS, BODY + THEIRS, BODY + OURS + THEIRS.replace("\n    ", "\n  "), []),
+    ("endings.py", BODY, BODY.replace("\n", "\r\n"), BODY.replace("sum(rows)", "sum(rows) + 1"), BODY.replace("sum(rows)", "sum(rows) + 1").replace("\n", "\r\n"), []),
+    ("quotes.js", *(f"const a_@ = {a};\nconst b_@ = {b};\n" for a, b in (('"x"', '"y"'), ("'x'", "'y'"), ('"x"', '"why"'), ("'x'", "'why'"))), []),
+    ("wrapped.js", CALL, *(CALL.replace("(alpha, beta)", new) for new in ("(\n  alpha,\n  beta,\n)", "(alpha, beta, gamma)", "(\n  alpha,\n  beta,\n  gamma,\n)")),
+     [("joined", 2, ("main", "gone", ["call_wrapped(alpha, beta, gamma);"]), ("written", ["  gamma,"]))]),
+    ("guard.py", LOAD, GUARD, LOAD.replace("(path)\n    save", "(path, 1)\n    save"), GUARD.replace("(path)\n    save", "(path, 1)\n    save"), []),
+    ("unguarded.py", LOAD, GUARD, LOAD.replace("(path)\n    save", "(path, 1)\n    save"), GUARD,
+     [("lost", 3, ("main", "gone", ["    data_unguarded = load(path, 1)"]))]),
+    # Both kept: two classes with the same methods, and a page about conflict markers.
+    ("jobs.py", "import os\n", *("import os\n" + jobs for jobs in (JOB.format("Mail"), JOB.format("Text"), JOB.format("Mail") + JOB.format("Text"))), []),
+    ("markers.md", "A page\n", "A page\n" + PAGE, "A better page\n", "A better page\n" + PAGE, []),
+]
+
+
+def test_what_a_resolution_lost(parted, tool, monkeypatch):
+    monkeypatch.setattr(tool, "SHOWN", 100)
+    start, ours, theirs, now = ({row[0]: row[which] for row in SETTLED} for which in range(1, 5))
+    root = parted(ours, theirs, start)
+    merge(root, now)
+    report = tool.check(root)
+    assert told(report) == {row[0]: row[5] for row in SETTLED if row[5]} and report["state"] == "settled"
+    lost = [finding for finding in report["findings"] if finding["kind"] == "lost"]
+    assert report["wrote"] - report["kept"] == sum(side["lost"] for finding in lost for side in finding["sides"]) == 11
+    # Once it is committed it still says so, and also when more work follows.
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "Merge branch 'main' into work")
+    assert told(tool.check(root)) == told(report)
+    commit(root, "later", {"other.py": "x = 1\n"})
+    assert told(tool.check(root, commit="HEAD~1")) == told(report)
+
+
+READ = "def read(*streams: str):\n    return streams\n"
+MORE = READ.replace("str)", "str, root: Path)")
+COUNTS = {"run_counts.py": READ, "storage.py": "def read(path):\n    return path\n"}
+SPLIT = 'from . import {0} as _{0}\n\n\ndef split(ran):\n    return _{0}.read(ran["stdout"], ran["stderr"])\n'
+FROM = "from .{0} import read\n\n\ndef split(ran):\n    return read(ran)\n"
+LOG = {"log.py": "def log(stream):\n    return stream.read('a')\n"}
+SUM = "def total_@(rows):\n    return sum(rows)\n"
+KEPT = "\n\ndef one_@():\n    return 1\n\n\ndef two_@():\n    return 2\n"
+JS = "export function read(a) {\n  return a;\n}\n"
+RUBY = "module {0}\n  def self.read(a)\n    a\n  end\nend\n"
+ORDER = "class Order_@{0}:\n    def __init__(self, rows{1}):\n        self.rows = rows\n"
+BUY = "from shop import Order_@\n\nprint(\n    Order_@(\n        [1, 2]{0}\n    )\n)\n"
+TS = "export class Order_@ {{\n  constructor(private rows: number[]{0}) {{\n  }}\n}}\n"
+JAVA = "class Shop {{\n  static int total_@(int rows{0}) {{\n    return rows;\n  }}\n}}\n"
+GO = "package shop\n\nfunc Total_@(rows []int{0}) int {{\n\treturn 1\n}}\n"
+METHODS = "class Shop_@:\n    def {0}_order_@(self, x):\n        return x\n\n    def {0}(self, x):\n        return x\n"
+HOOKS = "import {{\n  useEffect,\n{0}}} from 'react';\n\nuseEffect(() => {{}});\n\nexport function A() {{\n  return null;\n}}\n"
+STEPS = "def run_@(rows{0}):\n    {1} = 3\n    a = 1\n    b = 2\n    return rows\n"
+UTIL = "export const a = 1;\nexport const b = 2;\n"
+
+
+def takes(new, given="[1], 2"):
+    """A function whose parameters one side changed, and a call that the other side wrote."""
+    return ({"shop.py": "def total_@(rows, digits):\n    return rows\n"}, {"shop.py": f"def total_@({new}):\n    return rows\n"},
+            {"cart.py": f"import shop\n\nprint(shop.total_@({given}))\n"})
+
+
+# A folder, what stood there, what one side made of it, what the other side brought, and the lead: its kind, its name and where that is used.
+LEADS = [
+    ("renamed", {"shop.py": SUM}, {"shop.py": SUM.replace("total", "sum")}, {"cart.py": "from shop import total_@\n\nprint(total_@([1]))\n"},
+     "gone total_renamed cart.py:1 cart.py:3"),
+    ("quoted", {"shop.py": SUM}, {"shop.py": "x = 1\n"}, {"cart.py": "# total_@(rows) was here\nprint('call total_@(rows)')\n"}, ""),
+    ("beside", {"shop.py": SUM + KEPT}, {"shop.py": SUM.replace("total", "sum") + KEPT}, {"shop.py": SUM + KEPT + "\n\ndef three_@():\n    return total_@([1])\n"},
+     "gone total_beside shop.py:14"),
+    ("language", {"shop.py": SUM}, {"shop.py": "x = 1\n"}, {"cart.js": "total_@(1);\n"}, ""),
+    # A name that several files define: the word before the dot or an import says which one is meant.
+    ("module", COUNTS, {"run_counts.py": MORE}, {"split.py": SPLIT.format("run_counts")}, "changed read split.py:5"),
+    ("other_module", COUNTS, {"run_counts.py": MORE}, {"split.py": SPLIT.format("storage")} | LOG, ""),
+    ("module_gone", COUNTS, {"run_counts.py": "x = 1\n"}, {"split.py": SPLIT.format("run_counts")}, "gone read split.py:5"),
+    ("other_module_gone", COUNTS, {"run_counts.py": "x = 1\n"}, {"split.py": SPLIT.format("storage")} | LOG, ""),
+    ("imported", COUNTS, {"run_counts.py": MORE}, {"split.py": FROM.format("run_counts")}, "changed read split.py:5"),
+    ("other_import", COUNTS, {"run_counts.py": MORE}, {"split.py": FROM.format("storage")}, ""),
+    ("moved_name", COUNTS, {"run_counts.py": "x = 1\n", "counts.py": READ}, {"split.py": FROM.format("run_counts"), "new.py": FROM.format("counts")},
+     "gone read split.py:1 split.py:5"),
+    ("passed_on", COUNTS, {"run_counts.py": "from .counts import read\n", "counts.py": READ}, {"split.py": FROM.format("run_counts")}, ""),
+    ("camel", {"runCounts.js": JS, "storage.js": JS}, {"runCounts.js": JS.replace("(a)", "(a, root)")},
+     {"use.js": 'import * as runCounts from "./runCounts";\nimport * as storage from "./storage";\n\nstorage.read(1);\nrunCounts.read(1);\n'}, "changed read use.js:5"),
+    ("pascal", {"run-counts.js": JS, "storage.js": JS}, {"run-counts.js": JS.replace("(a)", "(a, root)")},
+     {"use.js": 'import RunCounts from "./run-counts";\n\nRunCounts.read(1);\n'}, "changed read use.js:3"),
+    ("scoped", {"run_counts.rb": RUBY.format("RunCounts"), "storage.rb": RUBY.format("Storage")}, {"run_counts.rb": RUBY.format("RunCounts").replace("(a)", "(a, root)")},
+     {"use.rb": "puts Storage.read(2)\nputs RunCounts::read(1)\n"}, "changed read use.rb:2"),
+    ("barrel", {"shop/sum.ts": JS.replace("read", "total_@"), "shop/index.ts": "export { total_@ } from './sum';\n"},
+     {"shop/sum.ts": JS.replace("read", "sum_@"), "shop/index.ts": "export { sum_@ } from './sum';\n"},
+     {"use.ts": "import { total_@ } from './shop';\n\nexport const x = total_@(1);\n"}, "gone total_barrel use.ts:1 use.ts:3"),
+    # Other parameters matter to a call that fails with them or hands a value to another one.
+    ("required", *takes("rows, digits, currency"), "changed total_required cart.py:3"),
+    ("optional", *takes("rows, digits, currency='EUR', *more, **others"), ""),
+    ("keyword", *takes("rows, digits, *, currency"), "changed total_keyword cart.py:3"),
+    ("optional_keyword", *takes("rows, digits, *, currency=None"), ""),
+    ("fewer", *takes("rows"), "changed total_fewer cart.py:3"),
+    ("swapped", *takes("digits, rows"), "changed total_swapped cart.py:3"),
+    ("formatted", *takes("\n    rows: list[int],\n    digits: int,\n"), ""),
+    ("other_word", *takes("rows, places"), ""),
+    ("given_by_name", *takes("rows, places", "[1], digits=2"), "changed total_given_by_name cart.py:3"),
+    ("made", {"shop.py": ORDER.format("", "")}, {"shop.py": ORDER.format("", ", currency")}, {"cart.py": BUY.format("")}, "changed Order_made cart.py:4"),
+    ("made_right", {"shop.py": ORDER.format("", "")}, {"shop.py": ORDER.format("", ", currency")}, {"cart.py": BUY.format(", currency='EUR'")}, ""),
+    ("base_class", {"shop.py": ORDER.format("(Base)", "")}, {"shop.py": ORDER.format("(Base, Mixin)", "")}, {"cart.py": BUY.format("")}, ""),
+    ("typescript", {"order.ts": TS.format("")}, {"order.ts": TS.format(", private currency: string")},
+     {"use.ts": "import { Order_@ } from './order';\n\nexport const x = new Order_@([1]);\n"}, "changed Order_typescript use.ts:3"),
+    ("ruby", {"order.rb": "class Order_@\n  def initialize(rows)\n  end\nend\n"}, {"order.rb": "class Order_@\n  def initialize(rows, currency:)\n  end\nend\n"},
+     {"use.rb": "puts Order_@.new([1])\n"}, "changed Order_ruby use.rb:1"),
+    ("java", {"Shop.java": JAVA.format("")}, {"Shop.java": JAVA.format(", String currency")},
+     {"Use.java": "class Use {\n  int x() {\n    return Shop.total_@(1);\n  }\n}\n"}, "changed total_java Use.java:3"),
+    ("go", {"shop/shop.go": GO.format("")}, {"shop/shop.go": GO.format(", digits int")},
+     {"cart.go": 'package cart\n\nimport "example.com/x/shop"\n\nfunc X() int {\n\treturn shop.Total_@(nil)\n}\n'}, "changed Total_go cart.go:6"),
+    # A name that anybody could have says nothing by itself.
+    ("method", {"shop.py": METHODS.format("open")}, {"shop.py": METHODS.format("start")}, {"use.py": "def go(shop):\n    shop.open(1)\n    return shop.open_order_@(1)\n"},
+     "gone open_order_method use.py:3"),
+    ("local", {"a.rb": "def names_@\n  1\nend\n"}, {"a.rb": "x = 1\n"}, {"b.rb": "names_@ = [1]\nputs names_@.first\nrows.each do |names_@|\n  puts(names_@)\nend\n"}, ""),
+    ("builtin", {"a.py": "def filter(x):\n    return x\n"}, {"a.py": "x = 1\n"}, {"b.py": "import os\n\nprint(filter(None, os.environ))\n", "c.py": "print(filter(None, [1]))\n"}, ""),
+    ("reopened", {"a.rb": "class Object\n  def blank_@\n  end\nend\n"}, {"a.rb": "x = 1\n"}, {"b.rb": "puts Object.new\n"}, ""),
+    # What one side took out of a file that the other side uses there: an import, a variable, a parameter.
+    ("import", {"a.py": "import json\nimport os\n" + KEPT}, {"a.py": "import os\n" + KEPT}, {"a.py": f"import json\nimport os\n{KEPT}\n\ndef dump_@(rows):\n    return json.dumps(rows)\n"},
+     "gone json a.py:14"),
+    ("import_quoted", {"a.py": "import json\nimport os\n" + KEPT}, {"a.py": "import os\n" + KEPT},
+     {"a.py": f"import json\nimport os\n{KEPT}\n\ndef dump_@(rows):\n    return 'json.dumps(rows)'  # json.dumps(rows)\n"}, ""),
+    ("import_part", {"a.tsx": HOOKS.format("  useState,\n")}, {"a.tsx": HOOKS.format("")},
+     {"a.tsx": HOOKS.format("  useState,\n") + "\nexport function B() {\n  return useState(0);\n}\n"}, "gone useState a.tsx:13"),
+    ("variable", {"a.py": STEPS.format("", "rate")}, {"a.py": STEPS.format("", "share")}, {"a.py": STEPS.format("", "rate").replace("    return", "    b = b * rate\n    return")},
+     "gone rate a.py:5"),
+    ("parameter", {"a.py": STEPS.format(", digits", "c")}, {"a.py": STEPS.format(", places", "c")},
+     {"a.py": STEPS.format(", digits", "c").replace("    return", "    b = round(b, digits)\n    return")}, "gone digits a.py:5"),
+    # Files that moved, and files with one number.
+    ("file", {"util.js": UTIL}, {"util.js": None, "lib/util.js": UTIL}, {"cart.js": "import { a } from './util';\n"}, "moved file/util.js cart.js:1"),
+    ("library", {"compat/json.rb": "x = 1\n"}, {"compat/json.rb": None}, {"b.rb": "require 'json'\n"}, ""),
+    ("number", {"0001_a.sql": "a\n"}, {"0002_b.sql": "b\n"}, {"0002_c.sql": "c\n"}, "number 0002 0002_c.sql:1"),
+    ("date", {"2023-05-01-a.md": "a\n"}, {"2023-05-02-b.md": "b\n"}, {"2023-05-02-c.md": "c\n"}, ""),
+    ("alembic", {"a.py": "revision = 'a'\n"}, {"b.py": "revision = 'b'\ndown_revision = '@'\n"}, {"c.py": "revision = 'c'\ndown_revision: str | None = '@'\n"},
+     "after alembic c.py:1"),
+]
+
+
+def test_what_merges_cleanly_and_breaks(parted, tool, monkeypatch):
+    monkeypatch.setattr(tool, "SHOWN", 100)
+    start, ours, theirs = ({f"{row[0]}/{name}": text for row in LEADS for name, text in row[which].items()} for which in range(1, 4))
+    root = parted(ours, theirs, start)
+    expected = {row[0]: row[4] for row in LEADS if row[4]}
+
+    def leads(report):
+        found = defaultdict(list)
+        for lead in report["leads"]:
+            found[lead["used_at"][0].split("/")[0]].append(" ".join([lead["kind"], lead["name"], *(at.split("/", 1)[1] for at in lead["used_at"])]))
+        return {folder: "; ".join(rows) for folder, rows in found.items()}
+
+    report = tool.check(root, "main")
+    assert leads(report) == expected and not report["clashes"] and report["next_action"].startswith("Run `git merge --no-commit main`")
+    assert {(lead["by"], lead["used_by"]) for lead in report["leads"]} == {("work", "main")}
+    merge(root)
+    report = tool.check(root)
+    assert leads(report).keys() == expected.keys() and not report["findings"]
+    # Each goes as soon as the other side's line fits what is there now.
+    write(root, own({"renamed/cart.py": "from shop import sum_@\n\nprint(sum_@([1]))\n", "module/split.py": SPLIT.format("run_counts").replace('"])', '"], root=ran)'),
+                     "import/a.py": "import os\n", "file/cart.js": "import { a } from './lib/util';\n"}))
+    git(root, "mv", "number/0002_c.sql", "number/0003_c.sql")
+    assert expected.keys() - leads(tool.check(root)).keys() == {"renamed", "module", "import", "file", "number"}
+
+
+def test_before_the_merge_it_shows_both_sides_whole(clashing, tool):
+    before = [git(clashing, *command) for command in (("show-ref",), ("status", "--porcelain"), ("ls-files", "--stage"), ("count-objects", "-v"))]
+    report = tool.check(clashing, "main")
     [clash] = report["clashes"]
     assert report["state"] == "planned" and (clash["path"], clash["line"], clash["before"]) == ("shop.py", 7, [])
     # Git's usual view shows `return result` once, below the markers.
-    assert [(side["name"], side["lines"][2:], [line.split(" ", 1)[1] for line in side["commits"]]) for side in clash["sides"]] == [
-        ("work", OURS.splitlines()[2:], ["ours"]), ("main", THEIRS.splitlines()[2:], ["theirs"])]
-    assert before == [git(root, *command) for command in (("show-ref",), ("status", "--porcelain"), ("ls-files", "--stage"))]
-    shown = conflicts(root, "--pretty")
-    assert "They clash in 1 place" in shown and "    |     result = value * RATE" in shown and "Next: Merge main" in shown
+    assert [(side["name"], side["lines"], [line.split(" ", 1)[1] for line in side["commits"]]) for side in clash["sides"]] == [
+        ("work", lines(OURS), ["ours"]), ("main", lines(THEIRS), ["theirs"])]
+    # Nothing is written, not even an object that no one needs.
+    assert before == [git(clashing, *command) for command in (("show-ref",), ("status", "--porcelain"), ("ls-files", "--stage"), ("count-objects", "-v"))]
+    # While the markers stand it shows the same, by the lines of the file on disk, which Git writes with CRLF on Windows.
+    git(clashing, "config", "core.autocrlf", "true")
+    merge(clashing, {})
+    assert b"=======\r\n" in (clashing / "shop.py").read_bytes()
+    report = tool.check(clashing)
+    [there] = report["clashes"]
+    assert report["state"] == "open" and there["line"] == 9 and there["sides"] == clash["sides"] and not report["findings"]
+    assert "still clashes or holds conflict markers" in report["next_action"]
+    for mark in ("=======", "||||||| 1234567", ">>>>>>> main"):  # One that was forgotten.
+        write(clashing, own({"shop.py": BODY + OURS + mark + "\n" + THEIRS}))
+        report = tool.check(clashing)
+        assert report["state"] == "open" and report["markers"] == ["shop.py:12"] and not report["clashes"]
 
 
-def test_a_merge_that_keeps_both_brings_no_finding(parted):
-    root = parted({"shop.py": SHOP["shop.py"] + OURS, "util.js": "const a = 1;\nconst b = 2;\n"},
-                  {"shop.py": SHOP["shop.py"] + THEIRS, "new.py": "import os\n"})
-    merge(root, {"shop.py": SHOP["shop.py"] + THEIRS + OURS})
-    report = conflicts(root)
-    assert report["state"] == "settled" and not report["findings"] and report["kept"] == report["wrote"] == 8 and report["unmerged"] == ["shop.py"]
-    git(root, "add", "-A")
-    git(root, "commit", "-qm", "Merge branch 'main' into work")
-    report = conflicts(root)
-    assert not report["findings"] and not report["unmerged"] and report["next_action"].startswith("Nothing is lost.")
-    # Later work on the branch says nothing about the merge.
-    commit(root, "later", {"shop.py": "x = 1\n"})
-    assert not conflicts(root)["findings"] and [side["name"] for side in conflicts(root)["sides"]] == ["work", "main"]
-    assert not conflicts(root, "--commit", "HEAD~1")["findings"]
+def test_clashes_that_are_not_about_lines(parted, tool):
+    """A file that one side deleted, or that has no lines: both sides' commits say why."""
+    root = parted({"shop.py": None, "logo.png": b"\0b"}, {"shop.py": BODY + THEIRS, "logo.png": b"\0c"}, {"shop.py": BODY, "logo.png": b"\0a"})
+    said = {"shop.py": "CONFLICT (modify/delete): shop.py deleted in work and modified in main. Version main of shop.py left in tree.",
+            "logo.png": "Both sides changed it, and it has no lines to merge, so only one version can stay."}
 
+    def clashes(report):
+        assert all([line.split(" ", 1)[1] for side in clash["sides"] for line in side["commits"]] == ["ours", "theirs"] for clash in report["clashes"])
+        return {clash["path"]: clash["text"] for clash in report["clashes"]}
 
-BODY = SHOP["shop.py"]
-
-
-@pytest.mark.parametrize("ours, theirs, now, found", [
-    # The line of one of two functions, though the other one has the same.
-    (BODY + OURS, BODY + THEIRS, BODY + OURS.replace("    return result\n", "") + THEIRS,
-     [("lost", "shop.py", 7, [("work", "gone", ["    return result"])])]),
-    # Taking one side whole.
-    (BODY + OURS, BODY + THEIRS, BODY + OURS, [("lost", "shop.py", 7, [("main", "gone", THEIRS.splitlines()[2:])])]),
-    # What one side took out is back.
-    (BODY + OURS, "import os\n", BODY + OURS, [("lost", "shop.py", 2, [("main", "back", BODY.splitlines()[3:])])]),
-    # A line that neither side touched.
-    (BODY + OURS, "import re\n" + BODY, ("import re\n" + BODY + OURS).replace("import os\n", ""), [("lost", "shop.py", 1, [("dropped", ["import os"])])]),
-    # Both sides brought the same function, and it stands twice.
-    (BODY + OURS, OURS.lstrip() + "\n\n" + BODY, OURS.lstrip() + "\n\n" + BODY + OURS, [("twice", "shop.py", 1, [1, 14])]),
-    (BODY + OURS, BODY + THEIRS, BODY + THEIRS + OURS + "DEBUG = True\n", [("written", "shop.py", 7, [("written", ["DEBUG = True"])])]),
-    # One line that both changed, put together: nothing to look for.
-    (BODY.replace("(rows)", "(rows, tax)"), BODY.replace("(rows)", "(rows, fee)"), BODY.replace("(rows)", "(rows, tax, fee)"),
-     [("joined", "shop.py", 4, [("work", "gone", ["def total(rows, tax):", "    result = sum(rows, tax)"]),
-                                ("main", "gone", ["def total(rows, fee):", "    result = sum(rows, fee)"]),
-                                ("written", ["def total(rows, tax, fee):", "    result = sum(rows, tax, fee)"])])]),
-    # Put together, but without what the other side brought in.
-    (BODY.replace("sum(rows)", "sum(rows, 1)"), BODY.replace("sum(rows)", "max(rows)"), BODY.replace("sum(rows)", "sum(rows, 2)"),
-     [("lost", "shop.py", 5, [("work", "gone", ["    result = sum(rows, 1)"]), ("main", "gone", ["    result = max(rows)"]),
-                              ("written", ["    result = sum(rows, 2)"])])]),
-    # Only indented anew.
-    (BODY + OURS, BODY + THEIRS, BODY + OURS + THEIRS.replace("\n", "\n  ").rstrip() + "\n", []),
-])
-def test_what_a_resolution_lost(parted, ours, theirs, now, found):
-    root = parted({"shop.py": ours}, {"shop.py": theirs})
-    merge(root, {"shop.py": now})
-    report = conflicts(root)
-    assert told(report) == found
-    lost = [finding for finding in report["findings"] if finding["kind"] == "lost"]
-    assert report["wrote"] - report["kept"] == sum(side["lost"] for finding in lost for side in finding["sides"])
-    assert ("Nothing is lost" in report["next_action"]) == (all(kind == "joined" for kind, *_ in found))
-
-
-def test_one_closing_bracket_for_two_functions(parted):
-    """Git's usual markers leave the shared bracket below them, and taking out the markers leaves it for one function of two."""
-    start = "class Shop {\n  total() {\n    return 1;\n  }\n"
-    ours, theirs = ("  {}() {{\n    return {};\n  }}\n".format(*row) for row in (("tax", 2), ("fee", 3)))
-    root = parted({"shop.js": start + ours + "}\n"}, {"shop.js": start + theirs + "}\n"}, base={"shop.js": start + "}\n"})
+    assert clashes(tool.check(root, "main")) == said
     merge(root, {})
-    text = (root / "shop.js").read_text(encoding="utf-8")
-    assert conflicts(root)["state"] == "open" and "still hold conflict markers" in conflicts(root)["next_action"]
-    write(root, {"shop.js": "".join(line for line in text.splitlines(True) if line[:7] not in ("<<<<<<<", "=======", ">>>>>>>"))})
-    report = conflicts(root)
-    assert told(report) == [("brackets", "shop.js", None, "1 } missing, or 1 { too many")] and report["kept"] == report["wrote"]
-    write(root, {"shop.js": start + ours + theirs + "}\n"})
-    assert not conflicts(root)["findings"]
+    report = tool.check(root)
+    assert clashes(report) == said and report["state"] == "open"
+    git(root, "rm", "-qf", "shop.py")
+    report = tool.check(root)
+    assert list(clashes(report)) == report["unmerged"] == ["logo.png"] and report["state"] == "open"
+    git(root, "add", "logo.png")
+    report = tool.check(root)
+    assert not clashes(report) and report["state"] == "settled"
+    assert told(report) == {"shop.py": [("lost", None, ("main", "gone", lines(THEIRS)[2:]))],
+                            "logo.png": [("file", None, "both sides changed it, and the version from main is out")]}
 
 
-def test_code_that_moved_to_another_file_is_not_lost(parted):
-    root = parted({"money.py": "def total(rows):\n    result = sum(rows)\n    return result\n", "shop.py": "import os\n"},
-                  {"shop.py": BODY.replace("sum(rows)", "sum(rows) + shipping(rows)")})
-    merge(root, {"shop.py": "import os\n", "money.py": "def total(rows):\n    result = sum(rows) + shipping(rows)\n    return result\n"})
-    assert told(conflicts(root)) == [("joined", "money.py", 1, [("work", "gone", ["    result = sum(rows)"]),
-                                                                ("written", ["    result = sum(rows) + shipping(rows)"])])]
+def test_changes_that_no_line_shows(parted, tool):
+    """What a merge drops of a file without lines, of a mode and of a name: Git shows no line of it."""
+    root = parted({"note.md": "ours\n"}, {}, {"note.md": "x\n", "logo.png": b"\0a", "old.png": b"\0a", "run.sh": "echo\n", "shop.py": BODY})
+    [first, second] = (git(root, "rev-parse", name).strip() for name in ("main", "work"))
+    git(root, "switch", "-q", "main")
+    git(root, "mv", "shop.py", "store.py")
+    git(root, "update-index", "--chmod=+x", "run.sh")
+    git(root, "commit", "-qm", "names and modes")
+    git(root, "reset", "-q", "--hard")
+    commit(root, "files", {"logo.png": b"\0b", "new.png": b"\0n", "pkg/__init__.py": "", "old.png": None}, links=[("lib", first)])
+    git(root, "switch", "-q", "work")
+    merge(root)
+    assert not tool.check(root)["findings"]
+    git(root, "mv", "store.py", "shop.py")
+    git(root, "update-index", "--chmod=-x", "run.sh")
+    git(root, "rm", "-qf", "new.png", "pkg/__init__.py")
+    git(root, "checkout", "-q", "HEAD~1", "--", "logo.png", "old.png")
+    git(root, "update-index", "--cacheinfo", f"160000,{second},lib")
+    git(root, "commit", "-q", "--amend", "--no-edit")
+    git(root, "reset", "-q", "--hard")
+    assert told(tool.check(root)) == {path: [("file", None, f"main {text}")] for path, text in {
+        "lib": "changed it, and the result has another version", "logo.png": "changed it, and the result has another version", "new.png": "added it, and it is gone",
+        "old.png": "had deleted it, and it is back", "pkg/__init__.py": "added it, and it is gone", "run.sh": "made it executable, and it is not",
+        "shop.py": "had renamed it to store.py, and it has its old name"}.items()}
 
 
-def test_a_finished_rebase_and_one_that_waits(parted):
-    root = parted({"shop.py": BODY + OURS}, {"shop.py": BODY + THEIRS})
-    old = git(root, "rev-parse", "HEAD").strip()
-    merge(root, {}, how=("rebase", "main"))
-    report = conflicts(root)
-    assert report["state"] == "open" and [side["name"].split(" ")[0] for side in report["sides"]] == ["what", old[:12]]
-    write(root, {"shop.py": BODY + THEIRS + OURS.replace("    return result\n", "")})
-    assert [kind for kind, *_ in told(conflicts(root))] == ["lost"]
+def test_a_nested_repository_that_goes_back(parted, tool):
+    """A merge leaves the old commit checked out, and `git add -A` then puts it into the merge."""
+    root = parted({}, {}, {"note.md": "x\n"})
+    [old, new] = (git(root, "rev-parse", name).strip() for name in ("main~1", "main"))
+    for branch, linked in (("main", new), ("work", old)):
+        git(root, "switch", "-q", branch)
+        commit(root, "link", {}, links=[("lib", linked)] if branch == "main" else [])
+    git(root, "merge", "-q", "--no-commit", "main")
+    assert not tool.check(root)["findings"]
+    git(root, "update-index", "--cacheinfo", f"160000,{old},lib")
+    assert told(tool.check(root)) == {"lib": [("file", None, "main changed it, and the result has another version")]}
+
+
+def test_work_after_the_merge(clashing, tool):
+    """The merge is judged as it was committed. What is put right since then is no news, and what isn't has moved to another line."""
+    merge(clashing, {"shop.py": BODY + OURS.replace(LAST, "") + THEIRS})
+    git(clashing, "add", "-A")
+    git(clashing, "commit", "-qm", "Merge branch 'main' into work")
+    assert told(tool.check(clashing)) == {"shop.py": [("lost", 11, ("work", "gone", ["    return result_shop"]))]}
+    commit(clashing, "more", {"shop.py": "import re\n" + BODY + OURS.replace(LAST, "") + THEIRS})
+    assert told(tool.check(clashing)) == {"shop.py": [("lost", 12, ("work", "gone", ["    return result_shop"]))]}
+    commit(clashing, "right", {"shop.py": BODY.replace("sum(rows)", "sum(rows) or 0") + OURS + THEIRS})
+    report = tool.check(clashing)
+    assert not report["findings"] and report["next_action"].startswith("Nothing is lost.") and [side["name"] for side in report["sides"]] == ["work", "main"]
+    # Another branch's merge is judged by its commit alone.
+    git(clashing, "switch", "-q", "main")
+    assert len(told(tool.check(clashing, commit="work~2"))) == 1
+
+
+def test_lines_in_another_file(clashing, parted, tool):
+    """What a merge tool leaves beside a file holds both sides' lines, which are lost all the same."""
+    merge(clashing, {"shop.py": BODY + OURS, "shop.py.orig": BODY + OURS + THEIRS, "theirs/shop.py": BODY + THEIRS})
+    lost = {"shop.py": [("lost", 7, ("main", "gone", lines(THEIRS)[2:]))]}
+    report = tool.check(clashing)
+    assert told(report) == lost and report["unknown"] == ["shop.py.orig", "theirs/"] and not report["strays"]
+    git(clashing, "add", "-A")
+    report = tool.check(clashing)
+    assert told(report) == lost and report["strays"] == ["shop.py.orig", "theirs/shop.py"] and not report["unknown"]
+
+
+def test_code_that_moved_to_another_file_is_not_lost(parted, tool):
+    """One side took a function to a file of its own, and the other changed it where it stood."""
+    root = parted({"money.py": SUM, "shop.py": "import os\n"}, {"shop.py": "import os\n" + SUM.replace("sum(rows)", "sum(rows) + shipping(rows)").replace("@", "money")},
+                  {"shop.py": "import os\n" + SUM.replace("@", "money")})
+    merge(root, {"shop.py": "import os\n", "money.py": SUM.replace("sum(rows)", "sum(rows) + shipping(rows)")})
+    assert not tool.check(root)["findings"]
+    write(root, own({"money.py": SUM}))
+    assert told(tool.check(root)) == {"shop.py": [("lost", 2, ("main", "gone", ["    return sum(rows) + shipping(rows)"]))]}
+
+
+def test_files_that_a_tool_writes(parted, tool):
+    lock = "".join(f'"part-{number}": "1.0.{number}"\n' for number in range(9))
+    root = parted(*({"package-lock.json": lock.replace("1.0.4", f"1.{number}.4")} for number in (1, 2)), {"package-lock.json": lock})
+    report = tool.check(root, "main")
+    assert report["generated"] == report["clashing"] == ["package-lock.json"] and not report["clashes"]
+    merge(root, {"package-lock.json": lock})
+    report = tool.check(root)
+    assert not report["findings"] and report["wrote"] == 0 and "a tool writes them" in "\n".join(tool._text(report))
+
+
+def test_a_file_that_goes_by_another_name(parted, tool):
+    """Renamed by one side and changed by the other; renamed by both; and two migrations, of which one got the next number."""
+    longer = BODY + KEPT
+    root = parted({"a.py": None, "a/shop.py": longer, "b.py": None, "b/ours.py": longer.replace("return 1", "return 3"), "db/0007_tax.sql": "select tax_@;\n"},
+                  {"a.py": longer.replace("sum(rows)", "sum(rows, 1)"), "b.py": None, "b/theirs.py": longer.replace("return 2", "return 4"), "db/0007_fee.sql": "select fee_@;\n"},
+                  {"a.py": longer, "b.py": longer})
+    assert [clash["path"] for clash in tool.check(root, "main")["clashes"]] == ["b.py"]
+    merge(root, {})
+    git(root, "rm", "-q", "--cached", "b.py")
+    (root / "b/theirs.py").unlink()
+    git(root, "mv", "db/0007_fee.sql", "db/0008_fee.sql")
+    write(root, own({"b/ours.py": longer.replace("return 1", "return 3").replace("return 2", "return 4")}))
     git(root, "add", "-A")
-    git(root, "-c", "core.editor=true", "rebase", "--continue")
-    report = conflicts(root, "--before", old)
-    assert told(report) == [("lost", "shop.py", 7, [("work before", "gone", ["    return result"])])]
-    assert "--before" in conflicts(root, code=1)["error"]
+    report = tool.check(root)
+    assert not report["findings"] and not report["leads"] and not report["strays"]
+    write(root, own({"a/shop.py": longer}))
+    assert told(tool.check(root)) == {"a/shop.py": [("lost", 5, ("main", "gone", ["    result_a = sum(rows, 1)"]), ("main", "back", ["    result_a = sum(rows)"]))]}
+
+
+def test_what_comes_in_by_its_name(clashing, tool):
+    """Another branch on the same commit, before it in the alphabet, is no name for what was merged."""
+    git(clashing, "branch", "another", "main")
+    full = git(clashing, "rev-parse", "main").strip()
+    for how, name in ((("main",), "main"), (("another",), "another"), ((full,), full[:12]), (("-m", "take it in", "another"), "main"), (("--squash", "another"), "main")):
+        merge(clashing, {}, how=("merge", *how))
+        assert [side["name"] for side in tool.check(clashing)["sides"]] == ["work", name]
+        git(clashing, "reset", "-q", "--hard")
+    merge(clashing, {"shop.py": BODY + OURS + THEIRS}, how=("merge", "-m", "take it in", "another"))
+    git(clashing, "commit", "-qam", "take it in")
+    assert [side["name"] for side in tool.check(clashing)["sides"]] == ["work", "main"]
+    git(clashing, "reset", "-q", "--soft", "HEAD~1")
+    git(clashing, "commit", "-qm", "all of it")
+    assert [side["name"] for side in tool.check(clashing, "another", "HEAD")["sides"]] == ["work", "another"]
+
+
+def test_a_squashed_merge(clashing, tool):
+    merge(clashing, {}, how=("merge", "--squash", "main"))
+    assert [side["name"] for side in tool.check(clashing)["sides"]] == ["work", "main"]
+    lost = {"shop.py": [("lost", 11, ("work", "gone", ["    return result_shop"]))]}
+    write(clashing, own({"shop.py": BODY + OURS.replace(LAST, "") + THEIRS}))
+    assert told(tool.check(clashing)) == lost
+    git(clashing, "add", "-A")
+    git(clashing, "commit", "-qm", "all of main")
+    assert told(tool.check(clashing, "main", "HEAD")) == lost
+    with pytest.raises(ValueError, match="is no merge of two branches. If it is a squashed one, name the branch it took in with --base."):
+        tool.check(clashing, commit="HEAD")
+
+
+def test_sides_that_took_each_other_in_before(parted, tool):
+    """Two places where the sides part: what one of them took back out is not lost when it stays out."""
+    page = "".join(f"line {number}\n" for number in range(30))
+    root = parted({"a.txt": page.replace("line 5\n", "ours\n")}, {"a.txt": page.replace("line 25\n", "theirs\n")}, {"a.txt": page})
+    ours, theirs = (git(root, "rev-parse", name).strip() for name in ("work", "main"))
+    for branch, other, change in (("main", ours, ("line 15\n", "more\n")), ("work", theirs, ("theirs\n", "line 25\n"))):
+        git(root, "switch", "-q", branch)
+        git(root, "merge", "-q", "--no-edit", other)
+        commit(root, "after", {"a.txt": (root / "a.txt").read_text(encoding="utf-8").replace(*change)})
+    assert len(git(root, "merge-base", "--all", "work", "main").split()) == 2
+    merge(root)
+    report = tool.check(root)
+    assert not report["findings"] and report["kept"] == report["wrote"] == 2
+
+
+def test_a_rebase_from_its_first_stop_to_its_end(clashing, tool):
+    old = commit(clashing, "more", {"shop.py": BODY + OURS.replace("RATE", "RATE * 2")})
+    merge(clashing, {}, how=("rebase", "main"))
+    report = tool.check(clashing)
+    onto, first = (git(clashing, "rev-parse", name).strip()[:12] for name in ("main", f"{old}~1"))
+    assert report["state"] == "open" and [side["name"] for side in report["sides"]] == [f"what it goes onto ({onto})", f"{first} ours"]
+    lost = [("lost", 16, ("work before", "gone", ["    return result_shop"]))]
+    for text in (OURS, OURS.replace("RATE", "RATE * 2")):  # The second stop starts from what the first one made, and says nothing of it.
+        write(clashing, own({"shop.py": BODY + THEIRS + text.replace(LAST, "")}))
+        assert [kind for kind, *_ in told(tool.check(clashing)).get("shop.py", [])] == ["lost"] * (text == OURS)
+        git(clashing, "add", "-A")
+        merge(clashing, {}, how=("-c", "core.editor=true", "rebase", "--continue"))
+    assert not git(clashing, "status", "--porcelain")
+    for before in (old, "ORIG_HEAD", "work@{1}"):
+        assert told(tool.check(clashing, before=before)) == {"shop.py": lost}
+    with pytest.raises(ValueError, match="work already holds all of main, and no merge is on this branch. After a rebase, name .* with --before"):
+        tool.check(clashing, "main")
 
 
 @pytest.mark.parametrize("how, sides", [(("cherry-pick", "main"), ["work", "theirs"]), (("revert", "--no-edit", "HEAD~1"), ["work", "the revert of"])])
-def test_a_commit_that_is_carried_over(parted, how, sides):
-    root = parted({"shop.py": BODY + OURS}, {"shop.py": BODY + THEIRS})
+def test_a_commit_that_is_carried_over(clashing, tool, how, sides):
     if how[0] == "revert":
-        commit(root, "more", {"shop.py": BODY + OURS.replace("RATE", "RATE * 2")})
-    merge(root, {}, how=how)
-    write(root, {"shop.py": BODY + OURS})
-    report = conflicts(root)
-    assert all(part in side["name"] for part, side in zip(sides, report["sides"])) and any(kind == "lost" for kind, *_ in told(report))
+        commit(clashing, "more", {"shop.py": BODY + OURS.replace("RATE", "RATE * 2")})
+    merge(clashing, {}, how=how)
+    write(clashing, own({"shop.py": BODY + OURS}))
+    report = tool.check(clashing)
+    assert all(part in side["name"] for part, side in zip(sides, report["sides"])) and [kind for kind, *_ in told(report)["shop.py"]] == ["lost"]
 
 
-@pytest.mark.parametrize("ours, theirs, gone, leads", [
-    ({"shop.py": "import os\n\n\ndef grand_total(rows):\n    return sum(rows)\n"}, {"cart.py": "from shop import total\n\nprint(total([1]))\n"}, (),
-     [("gone", "total", "work", "main", ["cart.py:1", "cart.py:3"])]),
-    # A new parameter that a caller must give, and one that may be left out.
-    ({"shop.py": BODY.replace("(rows):", "(rows, currency):")}, {"cart.py": "import shop\n\nshop.total([1])\n"}, (),
-     [("changed", "total", "work", "main", ["cart.py:3"])]),
-    ({"shop.py": BODY.replace("(rows):", "(rows, currency='EUR', *more):")}, {"cart.py": "import shop\n\nshop.total([1])\n"}, (), []),
-    ({"src/util.js": "const a = 1;\n"}, {"cart.js": "import { a } from './util';\n"}, ("util.js",), [("moved", "util.js", "work", "main", ["cart.js:1"])]),
-    # Another file that the import may mean, and one with only the same name.
-    ({"util.ts": "const a = 1;\n"}, {"cart.js": "import { a } from './util';\n"}, ("util.js",), []),
-    ({"src/util.js": "const a = 1;\n"}, {"cart.js": "import { a } from 'lib/util';\n"}, ("util.js",), []),
-    ({"db/0007_tax.sql": "select 1;\n"}, {"db/0007_fee.sql": "select 2;\n"}, (), [("number", "0007", "work", "main", ["db/0007_fee.sql:1"])]),
-    # A name in a comment or a string counts on nothing.
-    ({"shop.py": "import os\n"}, {"cart.py": "# total(rows) was here\nprint('call total(rows)')\n"}, (), []),
-])
-def test_what_merges_cleanly_and_breaks(parted, ours, theirs, gone, leads):
-    root = parted(ours, theirs, gone=(gone, ()))
-    report = conflicts(root)
-    assert not report["clashes"] and [(lead["kind"], lead["name"], lead["by"], lead["used_by"], lead["used_at"]) for lead in report["leads"]] == leads
-    assert ("without a clash" in report["next_action"]) == (not leads)
-    merge(root)
-    assert [lead["kind"] for lead in conflicts(root)["leads"]] == [lead[0] for lead in leads]
-    if leads:
-        shown = conflicts(root, "--pretty")
-        assert "No clash for Git, but look at these" in shown and leads[0][4][0] in shown
+def test_settings_change_nothing(parted, tool, tmp_path, monkeypatch):
+    """What people set for their own eyes, or for Git's own merges."""
+    root = parted({"grüße 1.py": BODY + OURS, "a.py": None, "b.py": BODY.replace("@", "a")}, {"grüße 1.py": BODY + THEIRS, "a.py": BODY.replace("sum(", "max(")},
+                  {"grüße 1.py": BODY, "a.py": BODY})
+    plain = tool.check(root, "main")
+    assert [clash["path"] for clash in plain["clashes"]] == ["grüße 1.py"]
+    settings = tmp_path / "gitconfig"
+    settings.write_text("\n".join(f"[{name.rpartition('.')[0]}]\n\t{name.rpartition('.')[2]} = {value}" for name, value in {
+        "merge.conflictStyle": "zdiff3", "merge.renormalize": "true", "rerere.enabled": "true", "core.quotePath": "true", "color.ui": "always",
+        "diff.noprefix": "true", "diff.mnemonicPrefix": "true", "diff.context": "9", "diff.interHunkContext": "9", "diff.external": "false",
+        "diff.algorithm": "histogram", "diff.suppressBlankEmpty": "true", "diff.ignoreSubmodules": "all", "log.showSignature": "true", "log.date": "relative",
+        "log.decorate": "full", "status.short": "true", "grep.lineNumber": "true", "grep.column": "true", "grep.fullName": "true"}.items()), encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(settings))
+    monkeypatch.setenv("GIT_DIFF_OPTS", "--unified=9")
+    assert tool.check(root, "main") == plain
 
 
-def test_files_that_no_one_merges_by_hand(parted):
-    lock = "".join(f'"part-{number}": "1.0.{number}"\n' for number in range(9))
-    ours, theirs = ({"package-lock.json": lock.replace("1.0.4", f"1.{number}.4"), "logo.png": b"\0%d" % number} for number in (1, 2))
-    root = parted(ours, theirs, base=SHOP | {"package-lock.json": lock, "logo.png": b"\0"})
-    report = conflicts(root)
-    assert report["generated"] == ["package-lock.json"] and report["one_of_two"] == ["logo.png"] and not report["clashes"]
-    assert report["clashing"] == ["logo.png", "package-lock.json"] and report["next_action"].startswith("Merge main")
-    merge(root, {"package-lock.json": lock})
-    report = conflicts(root)
-    assert not report["findings"] and report["unmerged"] == ["logo.png", "package-lock.json"]
-    assert "a tool writes them" in conflicts(root, "--pretty") and "only one version can stay" in conflicts(root, "--pretty")
+def test_text_from_the_repository_is_shown_safely(parted, tool, monkeypatch):
+    """Secrets, control characters, and more than anybody reads."""
+    monkeypatch.setattr(tool, "SHOWN", 4)
+    key, block = "sk_" + "live_" + "4242abcdefghijklmnop42", "\n".join(["QUJD" * 16] * 3)
+    pem = f"-----BEGIN {'PRIVATE'} KEY-----\n{block}\n-----END {'PRIVATE'} KEY-----\n"
+    ours, theirs = ({f"z{number}.txt": side for number in range(5)} for side in ("ours\n", "theirs\n"))
+    root = parted({"shop.py": f"{BODY}KEY = '{key}'\nCLEAR = '\x1b[2J'\nLONG = '{'x ' * 9999}'\n", "id.pem": pem} | ours,
+                  {"shop.py": BODY + THEIRS, "id.pem": pem.replace("QUJD", "REVG")} | theirs, {"shop.py": BODY})
+    planned = tool.check(root, "main")
+    assert len(planned["clashes"]) == 4 and planned["more_clashes"]
+    merge(root, {"shop.py": BODY + THEIRS, "id.pem": "x\n"} | theirs)
+    settled = tool.check(root)
+    assert len(settled["findings"]) == 4 and settled["more_findings"] == 3
+    for report in (planned, settled):
+        text = tool._text(report)
+        assert "CLEAR" in "\n".join(text) and max(map(len, text)) < 300
+        assert not [said for said in (key, "QUJDQUJD", "REVGREVG", "\x1b") for shown in ("\n".join(text), json.dumps(report)) if said in shown]
+    assert "They clash in more than 4 places" in tool._text(planned) and "And 3 more places" in tool._text(settled)
 
 
-def test_one_side_deleted_what_the_other_changed(parted):
-    root = parted({"shop.py": BODY + OURS}, {}, gone=((), ("shop.py",)))
-    assert "deleted in main" in conflicts(root)["other_clashes"][0]
-    merge(root, {})
-    git(root, "rm", "-qf", "shop.py")
-    assert told(conflicts(root)) == [("lost", "shop.py", None, [("work", "gone", OURS.splitlines()[2:])])]
+def test_what_it_cannot_compare(clashing, tool, tmp_path, monkeypatch):
+    git(clashing, "switch", "-q", "--orphan", "alone")
+    commit(clashing, "alone", {"a.txt": "a\n"})
+    git(clashing, "switch", "-qf", "work")
+    for args, said in ((("gone",), "gone names no commit here."), ((None, "main"), "is no merge of two branches."), (("alone",), "work and alone share no history.")):
+        with pytest.raises(ValueError, match=said):
+            tool.check(clashing, *args)
+    # A stash, which leaves its clashes without saying what it brought.
+    write(clashing, own({"shop.py": BODY + OURS + THEIRS}))
+    git(clashing, "stash", "-q")
+    commit(clashing, "more", {"shop.py": BODY})
+    merge(clashing, {}, how=("stash", "pop"))
+    with pytest.raises(ValueError, match="no merge, rebase, cherry-pick or revert is under way"):
+        tool.check(clashing, "main")
+    # A clone without its history, and a Git from before 2.38.
+    git(tmp_path, "clone", "-q", "--depth", "1", "--no-single-branch", clashing.as_uri(), "cut")
+    with pytest.raises(ValueError, match="share no history. This clone holds only the newest commits: `git fetch --unshallow`"):
+        tool.check(tmp_path / "cut", "origin/main")
+    run = tool.Git.run
+    monkeypatch.setattr(tool.Git, "run", lambda self, *args, **rest: subprocess.CompletedProcess(args, 129, b"", b"usage: git merge-tree <base>")
+                        if "merge-tree" in args else run(self, *args, **rest))
+    git(clashing, "reset", "-q", "--hard", "HEAD~1")
+    with pytest.raises(ValueError, match="needs Git 2.38. Run `git merge --no-commit --no-ff main`"):
+        tool.check(clashing, "main")
+    merge(clashing, {"shop.py": BODY + OURS})
+    assert told(tool.check(clashing)) == {"shop.py": [("lost", 7, ("main", "gone", lines(THEIRS)[2:]))]}
 
 
-def test_text_from_the_repository_is_shown_safely(parted):
-    key = "sk_" + "live_" + "4242abcdefghijklmnop42"
-    root = parted({"shop.py": f"{BODY}KEY = '{key}'\nCLEAR = '\x1b[2J'\n"}, {"shop.py": BODY + THEIRS})
-    merge(root, {"shop.py": BODY + THEIRS})
-    shown = conflicts(root, "--pretty")
-    assert key not in shown and key not in json.dumps(conflicts(root)) and "\x1b" not in shown and "CLEAR" in shown
+def test_from_the_command_line(clashing):
+    def conflicts(*args):
+        return run_raw("pr", "conflicts", "--target-dir", str(clashing), *args)
+
+    asked = conflicts("--base", "main", "--pretty")
+    assert asked.returncode == 0 and "They clash in 1 place\n\nshop.py:7\n  work" in asked.stdout and "\nNext: Run `git merge --no-commit main`" in asked.stdout
+    merge(clashing, {"shop.py": BODY + OURS})
+    settled = conflicts()
+    assert settled.returncode == 0 and told(json.loads(settled.stdout)) == {"shop.py": [("lost", 7, ("main", "gone", lines(THEIRS)[2:]))]}
+    failed = conflicts("--commit", "main")
+    assert failed.returncode == 1 and "is no merge of two branches" in json.loads(failed.stdout)["error"]
 
 
-@pytest.mark.parametrize("args, said", [(("--base", "gone"), "gone names no commit here"), (("--commit", "main"), "is no merge of two branches"),
-                                        (("--base", "alone"), "share no history")])
-def test_what_it_cannot_compare(parted, args, said):
-    root = parted({"shop.py": BODY + OURS}, {"shop.py": BODY + THEIRS})
-    git(root, "switch", "-q", "--orphan", "alone")
-    commit(root, "alone", {"a.txt": "a\n"})
-    git(root, "switch", "-qf", "work")
-    assert said in conflicts(root, *args, code=1)["error"]
-
-
-@pytest.mark.parametrize("seed", range(8))
-def test_random_merges(parted, seed):
+def test_random_merges(parted, tool, monkeypatch):
     """What Git merges cleanly brings no finding, and a line of either side that is taken out afterwards is named."""
-    chance = random.Random(seed)
+    monkeypatch.setattr(tool, "SHOWN", 1000)
 
     def function(name):
-        body = "".join(f"    {chance.choice('abcd')}{number} = {chance.choice(['load', 'save'])}({chance.randint(0, 99)})\n"
-                       for number in range(chance.randint(1, 3)))
+        body = "".join(f"    {chance.choice('abcd')}{number} = {chance.choice(['load', 'save'])}({chance.randint(0, 99)})\n" for number in range(chance.randint(1, 3)))
         return f"def {name}(rows):\n{body}    return result\n\n\n"
 
-    start = [function(f"start_{number}") for number in range(12)]
-
-    def side(mine, name):
+    def side(start, mine, name):
         """Changes in this side's own functions, so that nothing clashes."""
         parts = list(start)
         for index in mine:
-            new = function(f"{name}_{index}")
-            parts[index] = chance.choice(["", new, parts[index].replace("(rows)", f"(rows, {name}_{index})"), parts[index] + new])
+            new = function(f"{name}_{index}_@")
+            parts[index] = chance.choice(["", new, parts[index].replace("(rows)", f"(rows, {name}_{index}_@)"), parts[index] + new])
         return "".join(parts)
 
-    root = parted({"shop.py": side((1, 2, 8), "ours")}, {"shop.py": side((5, 11), "theirs")}, base={"shop.py": "".join(start)})
-    merge(root)
-    report = conflicts(root)
-    assert not report["findings"] and report["kept"] == report["wrote"]
-    text = (root / "shop.py").read_text(encoding="utf-8").splitlines(True)
-    mine = [index for index, line in enumerate(text) if "ours_" in line or "theirs_" in line]
-    if mine:
-        line = text.pop(chance.choice(mine))
-        write(root, {"shop.py": "".join(text)})
-        assert line.rstrip() in [gone for found in conflicts(root)["findings"] for part in found["sides"] for gone in part["gone"]]
+    files = {}
+    for seed in range(40):
+        chance = random.Random(seed)
+        start = [function(f"start_{number}_@") for number in range(12)]
+        files[f"m{seed}.py"] = ["".join(start), side(start, (1, 2, 8), "ours"), side(start, (5, 11), "theirs")]
+    root = parted(*({name: texts[which] for name, texts in files.items()} for which in (1, 2, 0)))
+    ran, run = [], tool.Git.run
+    monkeypatch.setattr(tool.Git, "run", lambda *args, **rest: ran.append(args) or run(*args, **rest))
+    tool.check(root, "main")
+    merge(root, how=("merge", "--no-commit", "main"))
+    report = tool.check(root)
+    assert not report["findings"] and report["kept"] == report["wrote"] > 200
+    assert len(ran) < 2 * len(files)  # Never a process of its own for each file.
+    taken = {}
+    for name in files:
+        text = (root / name).read_text(encoding="utf-8").splitlines(True)
+        if mine := [index for index, line in enumerate(text) if "ours_" in line or "theirs_" in line]:
+            taken[name] = [text.pop(random.Random(name).choice(mine)).rstrip()]
+            write(root, {name: "".join(text)})
+    assert len(taken) > 30 and {name: [line for _, _, *parts in rows for _, kind, gone in parts if kind == "gone" for line in gone]
+                                for name, rows in told(tool.check(root)).items()} == taken

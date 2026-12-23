@@ -174,10 +174,13 @@ class FileChange:
     old_path: str | None = None
     # A nested repository's commit, whose only lines name the commit.
     gitlink: bool = False
+    # The new object and mode, as far as Git names them: all that shows of a change without lines, such as a picture's.
+    blob: str = field(default="", compare=False)
+    mode: str = field(default="", compare=False)
 
 
 def _side_path(text: str) -> str | None:
-    """A `--- a/x`, `+++ b/x` or rename path; Git appends a tab to unquoted paths that contain spaces."""
+    """A `--- a/x` or `+++ b/x` path; Git appends a tab to unquoted paths that contain spaces."""
     text = _diffs.git_name(text.removesuffix("\t"))
     if text == "/dev/null":
         return None
@@ -226,15 +229,17 @@ def parse_diff(text: str) -> list[FileChange]:
         elif current is None:
             continue
         elif line.startswith("new file mode"):
-            current.status, current.gitlink = "A", line.endswith(GITLINK)
+            current.status, current.gitlink, current.mode = "A", line.endswith(GITLINK), line[-6:]
         elif line.startswith("deleted file mode"):
             current.status, current.gitlink = "D", line.endswith(GITLINK)
+        elif line.startswith("new mode "):
+            current.mode = line[-6:]
         elif line.startswith("index ") and hunk is None:
-            current.gitlink = current.gitlink or line.endswith(GITLINK)
-        elif line.startswith("rename from "):
-            current.old_path = _side_path(line[len("rename from "):])
+            current.gitlink, current.blob = current.gitlink or line.endswith(GITLINK), line.split(" ")[1].rpartition("..")[2]
+        elif line.startswith("rename from "):  # These two have no `a/` or `b/` before the path.
+            current.old_path = _diffs.git_name(line[len("rename from "):])
         elif line.startswith("rename to "):
-            current.path, current.status = _side_path(line[len("rename to "):]) or current.path, "R"
+            current.path, current.status = _diffs.git_name(line[len("rename to "):]), "R"
         elif line.startswith(("--- ", "+++ ")) and hunk is None:
             current.path = _side_path(line[4:]) or current.path
         elif match := HUNK.match(line):
