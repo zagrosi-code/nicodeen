@@ -340,8 +340,8 @@ def test_a_file_that_refuses_is_named_and_the_command_given_goes_on(forge, proje
     write(project, {"shut/x.txt": "two\n", "src/a.txt": "two\n", "key": "k2", "z.txt": "two\n"})
     shutil.rmtree(project / "shut/new")
     (project / "key").chmod(0o644)
-    prompt("undo that")
     (project / "shut").chmod(0o555)
+    prompt("undo that")
     try:
         failed = undo("restore", code=1)
     finally:
@@ -858,6 +858,67 @@ def test_every_file_gets_its_own_permissions_back(project, prompt, command, undo
     prompt("undo that")  # To Git, that turn changed nothing.
     done = undo("restore")
     assert (done["changed"], done["removed"]) == (["plain"], []) and (project / "plain").stat().st_mode & 0o777 == 0o644
+
+
+@POSIX
+def test_every_folder_gets_its_own_permissions_back(project, prompt, undo):
+    """One that is gone, with or without files, and one that is there; not a new one that stays."""
+    modes = {"keys": 0o700, "keys/old": 0o750, "share": 0o775, "drop": 0o733, "src": 0o755}
+    write(project, {"keys/one.txt": "1", "keys/old/two.txt": "2", "share/x": "x"})
+    (project / "drop").mkdir()
+    for name, mode in modes.items():
+        (project / name).chmod(mode)
+    prompt("tidy up")
+    shutil.rmtree(project / "keys")
+    (project / "drop").rmdir()
+    for name in ("share", "src"):
+        (project / name).chmod(0o777)
+    write(project, {"new/debug.log": "it stays, as Git ignores it", "new/x": "x"})
+    (project / "new").chmod(0o700)
+    done = undo("restore")
+    assert {name: (project / name).stat().st_mode & 0o777 for name in (*modes, "new")} == {**modes, "new": 0o700}
+    assert (done["changed"], done["back"], done["removed"]) == (["share/", "src/"], ["drop/", "keys/old/two.txt", "keys/one.txt"], ["new/x"])
+    undo("restore", str(done["saved_before"]))
+    assert not (project / "keys").exists() and (project / "share").stat().st_mode & 0o777 == 0o777
+
+
+@POSIX
+def test_a_folder_of_ignored_files_keeps_its_permissions_unless_it_is_named(project, prompt, undo):
+    """They are the program's that writes there: a database refuses to start with others."""
+    write(project, {"db/one.log": "1"})
+    (project / "logs").mkdir()
+    for name in ("db", "logs"):
+        (project / name).chmod(0o755)
+    prompt("start the database")
+    write(project, {"src/a.txt": "two\n", "logs/a.log": "started"})
+    for name in ("db", "logs"):
+        (project / name).chmod(0o700)
+    done = undo("restore")
+    assert done["changed"] == ["src/a.txt"] and done["kept"]["Git ignores it; name it with --path to undo it too"]["first"] == ["db/", "logs/", "logs/a.log"]
+    assert {(project / name).stat().st_mode & 0o777 for name in ("db", "logs")} == {0o700}
+    assert undo("restore", "1", "--path", "db")["changed"] == ["db/"] and (project / "db").stat().st_mode & 0o777 == 0o755
+    shutil.rmtree(project / "db")
+    undo("restore", str(done["saved_before"]), "--path", "db")
+    assert (project / "db").stat().st_mode & 0o777 == 0o700
+
+
+@CLOSABLE
+def test_a_folder_behind_a_link_that_cannot_go_keeps_its_permissions(project, prompt, undo, tmp_path):
+    write(project, {"packages/lib/a.txt": "a"})
+    prompt("share the library")
+    shutil.rmtree(project / "packages/lib")
+    outside = tmp_path / "shared"
+    outside.mkdir()
+    outside.chmod(0o700)
+    (project / "packages/lib").symlink_to(outside)
+    (project / "packages").chmod(0o555)
+    try:
+        failed = undo("restore", code=1)
+    finally:
+        (project / "packages").chmod(0o755)
+    assert "packages/lib" in failed["error"] and outside.stat().st_mode & 0o777 == 0o700 and not list(outside.iterdir())
+    undo("restore", "1")
+    assert (project / "packages/lib/a.txt").read_text() == "a" and outside.stat().st_mode & 0o777 == 0o700
 
 
 def test_an_empty_folder_stays_goes_and_comes_back(project, prompt, undo):

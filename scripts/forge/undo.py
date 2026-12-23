@@ -224,6 +224,12 @@ def _lineage(name: str) -> list[str]:
     return [name.rstrip("/"), *_above(name)]
 
 
+def _folders(names: Iterable[str]) -> set[str]:
+    """The folders among some paths and above them, each with a slash at the end."""
+    nearest = {name[:name.rfind("/") + 1] for name in names}
+    return {f"{folder}/" for name in nearest if name for folder in _lineage(name)}
+
+
 def _located(target: str | os.PathLike[str]) -> Store:
     """Where the project's states are, or will be. A store that has settings undo did not make, or takes them from elsewhere,
     is refused: it may have come with the project's files."""
@@ -463,8 +469,8 @@ def _listed(store: Store) -> tuple[dict[str, bool], list[str], list[str]]:
 
 def _scan(store: Store, barred: dict[str, str] | None = None) -> tuple[list[str], dict[str, Any]]:
     """The paths a state takes in, and its facts: `ignored`, those of them that Git ignores; `left_out`, the others, with
-    why, and `stamps`, the size and time of each of those that is a file; `modes`, the permissions, of which Git keeps
-    two; and `empty`, the folders that hold nothing. What is `barred` is left out for the reason given."""
+    why, and `stamps`, the size and time of each of those that is a file; `modes`, the permissions of files and folders, of
+    which Git keeps two; and `empty`, the folders that hold nothing. What is `barred` is left out for the reason given."""
     files, ignored, closed = _listed(store)
     disk, links, hidden, top = Folders(store.root), {"": False}, set(ignored), f"{store.root}{os.sep}"
     left_out = dict.fromkeys(closed, UNREADABLE)
@@ -497,12 +503,16 @@ def _scan(store: Store, barred: dict[str, str] | None = None) -> tuple[list[str]
             small.append((info.st_size, spelled))
     for _, name in sorted(small)[IGNORED_FILES:]:
         left_out[name] = f"ignored by Git, beyond the {IGNORED_FILES} smallest"
-    taken = [name for name in seen if name not in left_out]
-    modes = {name: stat.S_IMODE(seen[name].st_mode) for name in taken if stat.S_ISREG(seen[name].st_mode)} if os.name == "posix" else {}
+    taken, empty, modes = [name for name in seen if name not in left_out], disk.empty((*files, *ignored, *left_out)), {}
+    if os.name == "posix":
+        modes = {name: stat.S_IMODE(seen[name].st_mode) for name in taken if stat.S_ISREG(seen[name].st_mode)}
+        for folder in _folders((*taken, *empty)):
+            with suppress(OSError):  # Gone meanwhile.
+                modes[folder] = stat.S_IMODE(os.lstat(top + folder).st_mode)
     return taken, {"ignored": sorted(name for _, name in small if name not in left_out), "left_out": left_out,
                    "stamps": {name: [seen[name].st_size, seen[name].st_mtime_ns] for name in left_out
                               if name in seen and not name.endswith("/")},
-                   "modes": _permissions(modes), "empty": disk.empty((*files, *ignored, *left_out))}
+                   "modes": _permissions(modes), "empty": empty}
 
 
 def _left_out(path: str, name: str, info: os.stat_result, hidden: bool) -> str | None:
@@ -530,13 +540,14 @@ def _through_link(store: Store, folder: str, links: dict[str, bool]) -> bool:
 
 
 def _permissions(found: dict[str, int]) -> dict[str, Any]:
-    """The files' permissions: the `usual` ones of a plain and of a runnable file, which Git tells apart, and the `other`
-    ones by file."""
+    """The permissions: the `usual` ones of a plain and of a runnable file, which Git tells apart, and of a folder, and the
+    `other` ones by path."""
+    kinds = {name: 2 if name.endswith("/") else mode & 0o100 != 0 for name, mode in found.items()}
     usual = []
-    for runs in (0, 0o100):
-        common = Counter(mode for mode in found.values() if mode & 0o100 == runs).most_common(1)
+    for kind in range(3):
+        common = Counter(mode for name, mode in found.items() if kinds[name] == kind).most_common(1)
         usual.append(common[0][0] if common else None)
-    return {"usual": usual, "other": {name: mode for name, mode in found.items() if mode != usual[mode & 0o100 != 0]}}
+    return {"usual": usual, "other": {name: mode for name, mode in found.items() if mode != usual[kinds[name]]}}
 
 
 def _tree(store: Store, taken: list[str]) -> str:
@@ -749,6 +760,10 @@ class Present:
     def entries(self) -> dict[str, Entry]:
         return _entries(self.store, self.tree)
 
+    @cached_property
+    def folders(self) -> set[str]:
+        return _folders((*self.entries, *self.facts["empty"]))
+
     def changes(self, tree: str) -> dict[str, Change]:
         if tree not in self.changed:
             self.changed[tree] = _changes(self.store, self.tree, tree)
@@ -826,9 +841,13 @@ def _plan(present: Present, state: dict[str, Any], names: tuple[str, ...]) -> Pl
             plan.then[name] = change.then
             if (mode := _mode(then, name, change.then)) is not None:
                 plan.modes[name] = mode
-    for name, mode in _other_modes(present, then):
+    for folder in _folders(name for name, verb in plan.does.items() if verb != "removed") - present.folders:
+        made = _storage.linked(store.root / folder) or not (store.root / folder).is_dir()
+        if made and (mode := _mode(then, folder)) is not None:
+            plan.modes[folder] = mode
+    for name, mode, hidden in _other_modes(present, then, changes, plan.ignored):
         if name not in changes and covered(name):
-            if name in plan.ignored and not names:
+            if hidden and not names:
                 plan.kept[name] = IGNORED
             else:
                 plan.does[name], plan.modes[name] = "changed", mode
@@ -880,20 +899,36 @@ def _in_the_way(store: Store, name: str, leaving: dict[str, set[str]], unsaved: 
     return f"its present content is not saved: {why}" if why else blocked
 
 
-def _mode(facts: dict[str, Any], name: str, entry: Entry) -> int | None:
-    """A file's permissions in a state; None for a link, and on Windows."""
+def _mode(facts: dict[str, Any], name: str, entry: Entry | None = None) -> int | None:
+    """The permissions a file, or without an entry a folder, has in a state; None for a link, and on Windows."""
+    if entry and entry.mode == "120000":
+        return None
     modes = facts["modes"]
-    return None if entry.mode == "120000" else modes["other"].get(name, modes["usual"][entry.mode == "100755"])
+    return modes["other"].get(name, modes["usual"][entry.mode == "100755" if entry else 2])
 
 
-def _other_modes(present: Present, then: dict[str, Any]) -> Iterator[tuple[str, int]]:
-    """The files whose permissions differ, with those they had."""
+def _other_modes(present: Present, then: dict[str, Any], changes: dict[str, Change], ignored: set[str]) -> Iterator[tuple[str, int, bool]]:
+    """The files and folders whose permissions differ, with those they had, and whether Git ignores the file, or all that a
+    folder holds."""
     before, now = then["modes"], present.facts["modes"]
-    for name in (*before["other"], *now["other"]) if before["usual"] == now["usual"] else present.entries:
-        if entry := present.entries.get(name):
-            mode = _mode(then, name, entry)
-            if mode is not None and mode != _mode(present.facts, name, entry):
-                yield name, mode
+    stood: set[str] = set()
+    seen: set[str] = set()
+    for name in (*before["other"], *now["other"]) if before["usual"] == now["usual"] else (*present.entries, *present.folders):
+        entry = present.entries.get(name)
+        if not entry and name not in present.folders:
+            continue
+        mode = _mode(then, name, entry)
+        if mode is None or mode == _mode(present.facts, name, entry):
+            continue
+        if entry:
+            yield name, mode, name in ignored
+            continue
+        if not stood:
+            files = {*present.entries, *changes}
+            stood = _folders((*then["empty"], *(file for file in files if file not in changes or changes[file].then)))
+            seen = _folders((*present.facts["empty"], *(files - ignored)))
+        if name in stood:  # One that is new since has none to go back to.
+            yield name, mode, name not in seen
 
 
 Pick = tuple[dict[str, Any], list[str]]  # A state to go back to, and the paths it is for; none for the whole project.
@@ -1174,11 +1209,14 @@ def _mark(store: Store, saved: dict[str, Any], picks: list[Pick]) -> None:
 
 def _apply(store: Store, plan: Plan) -> dict[str, str]:
     """Put the files back, going on past one that refuses; returns those that did not go back, with why."""
-    failed = _take_away(store, plan) | _bring_back(store, plan)
-    for name, mode in plan.modes.items():
+    failed, links = _take_away(store, plan) | _bring_back(store, plan), {"": False}
+    # Folders last, and each after those inside, as its own permissions may close it.
+    for name, mode in sorted(plan.modes.items(), key=lambda item: (item[0].endswith("/"), -item[0].count("/"))):
+        path = store.root / name
+        if name in failed or _through_link(store, name.rstrip("/"), links) or name.endswith("/") and not path.is_dir():
+            continue  # It did not come back, or a link stands there that did not go.
         try:
-            if name not in failed:
-                (store.root / name).chmod(mode)
+            path.chmod(mode)
         except OSError as exc:
             failed[name] = str(exc)
     return failed

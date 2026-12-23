@@ -231,7 +231,7 @@ TEST_MANIFEST = {
     "test_trial_realism.py": "6697ec7495d5cad90ed4061093c6daf696bec76896ac2eb1dbc9841103da084e",
     "test_trial_workspaces.py": "de9d430219737d225d3510ceee690e8018742dd1e47a712c8bc7d89f2a812ca5",
     "test_typescript_contract.py": "56505d33575982a78c65601b31e2791fd744e4e3de9a5652e2f1b30390ced3dc",
-    "test_undo.py": "bd24a3be570c6964cedcfb02ee2daf3c1b24da096ad83b9a3bd999b029e224fb",
+    "test_undo.py": "adacd82596671a938ed167551aa92b7cb83cd5724b9006a34695339d0aa5fe0c",
     "test_usage_lines.py": "aba6e180b6c4cb6e1b68e9d47e83cd03acdaad56fa954e3ace19583e91e1e648",
     "test_usertest_exhibits.py": "9feb76a9b0bcb9539b066dd85fb9fa0a3633d803dd5e47f08bc7c82f70bf44de",
     "test_verification_allowance.py": "810afedd1a0695b43b219c40d2d719f994ba0a6b4d9b882b8d10250dfc5bf2f2",
