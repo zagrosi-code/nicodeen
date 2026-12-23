@@ -302,7 +302,7 @@ def mutable_admitted_readiness(planning_dir: Path, *, state=None, profile=None, 
     )
     if not admission["success"]:
         readiness.update(next_section=None, ready_sections=[])
-    warnings = mutable_inputs.target_warnings(planning_dir, target_dir) if target_dir is not None else []
+    warnings = mutable_inputs.target_warnings(planning_dir, target_dir, bool(readiness["ready_sections"])) if target_dir else []
     return {"success": bool(admission["success"]), "admission": admission,
             "section_progress": progress, **readiness, **({"warnings": warnings} if warnings else {}),
             "pending_sections": sorted(state.get("pending_sections", {}))}

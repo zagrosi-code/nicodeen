@@ -267,19 +267,20 @@ def twin_target(planning_dir: Path, target_dir: Path) -> Path | None:
     return checkout / target_dir.relative_to(other)
 
 
-def target_warnings(planning_dir: Path, target_dir: Path) -> list[str]:
+def target_warnings(planning_dir: Path, target_dir: Path, building: bool = True) -> list[str]:
     """What to know about a plan's target before a check runs: that it is another checkout which holds the plan too, as a
-    setup up to 0.10.0 could leave it, or that this checkout is new to the plan."""
+    setup up to 0.10.0 could leave it, or, where sections are left to build, that this checkout is new to the plan."""
     from .state import load_implementation_config
 
     if twin := twin_target(planning_dir, target_dir):
         return [f"This plan works on {target_dir}, another checkout that holds the plan too, as its last setup said. To work on "
                 f"this one instead, run {_setup_command(planning_dir, twin)}"]
     last = load_implementation_config(planning_dir)
-    if (home := _left(storage.real_path(planning_dir), last.get("planning_dir"))) is None or last.get("target_dir") == str(target_dir):
+    home = _left(storage.real_path(planning_dir), last.get("planning_dir"))
+    if home is None or last.get("target_dir") == str(target_dir) or not building:
         return []
     return [f"This plan was last set up in {home}; here it works on {target_dir}. Install the project's dependencies before a "
-            "check runs: a worktree inside another checkout may otherwise load that one's packages."]
+            "check runs, as a worktree inside another checkout may otherwise load that one's packages, and run implement-setup."]
 
 
 def _followed(here: Path, home: Path, target: str, code: dict) -> Moved:

@@ -37,15 +37,18 @@ def without_code(planning_dir: Path, section: str, target_dir: Path) -> str | No
 
 def _code_came(planning_dir: Path, record: dict[str, Any], target_dir: Path) -> bool:
     """Whether what a section changed came along. Otherwise, as with a plan merged ahead of its code, nothing could build on
-    it. It did if its files are as recorded, if a record made since says that one is gone, or if one that either hashed is new
-    or changed since the plan started. Where Git does not tell that, one that is here is enough."""
+    it. It did if its files are as recorded, if a record made since says that one is gone, or if one is new or changed since the
+    plan started. Where one is not here, it may have moved, so those of later records count too. Where Git does not tell what
+    changed, one that is here is enough."""
     since = _since(planning_dir, record)
     code = mutable_inputs.hashed_code(record)
     files = [name for name, value in code.items() if value and red_runs.DIGEST.fullmatch(value)]
-    later = {name for made in since for name, value in made.items() if value and red_runs.DIGEST.fullmatch(value)}
     if not files or any(made.get(name, "") is None for made in since for name in files):
         return True
-    here = [name for name in {*files, *later} if os.path.lexists(target_dir / name)]
+    here = [name for name in files if os.path.lexists(target_dir / name)]
+    if len(here) < len(files):
+        later = {name for made in since for name, value in made.items() if value and red_runs.DIGEST.fullmatch(value)}
+        here += [name for name in later.difference(files) if os.path.lexists(target_dir / name)]
     start = state.load_implementation_config(planning_dir).get("base_commit")
     if not here or not isinstance(start, str):
         return bool(here)
@@ -103,14 +106,9 @@ class Proof(NamedTuple):
 
 
 def _led(argv: list[str], moved: mutable_inputs.Moved, record: dict[str, Any]) -> list[str]:
-    """A recorded check as it runs in this checkout: its full paths lead here, also those into a target of its own."""
     from . import ledger
 
-    target = Path(record["input_snapshot"]["target_dir"])
-    if moved.target is None or moved.target == target:
-        return argv
-    argv = ledger._led(argv, moved)
-    return argv if target.is_relative_to(moved.then) else ledger._led(argv, moved._replace(then=target, now=moved.target))
+    return ledger.led(argv, moved, record["input_snapshot"]["target_dir"])
 
 
 def proof(planning_dir: Path, section: str, target_dir: Path) -> Proof | None:
@@ -210,6 +208,14 @@ def _newer_checks(target_dir: Path, section: str, found: Proof) -> str:
     if (changed := [name for name, value in recorded.items() if now[name] != value]) and BASELINE in found.before:
         return (f". {', '.join(changed)} changed since: if the baseline fails with that, save any edits of your own there, put it "
                 f"back as {section} was recorded with, and restore it once the section is recorded here")
-    edited = [name for name in recorded if name not in changed
-              and storage.git(["--literal-pathspecs", "status", "--porcelain", "--", name], target_dir).stdout]
-    return f", then restore {', '.join(edited)}, which is as it was then" if edited else ""
+    older = [name for name in recorded if name not in changed and _older(target_dir, name)]
+    return f", then restore {', '.join(older)}, which is as it was then" if older else ""
+
+
+def _older(target_dir: Path, name: str) -> bool:
+    """Whether a file is as an earlier commit had it, unlike the last one."""
+    if not storage.git(["--literal-pathspecs", "status", "--porcelain", "--", name], target_dir).stdout:
+        return False
+    blob = storage.git(["hash-object", "--", name], target_dir)
+    return blob.returncode == 0 and bool(storage.git(["--literal-pathspecs", "log", "-1", "--format=%H",
+                                                      f"--find-object={blob.stdout.strip()}", "--", name], target_dir).stdout)

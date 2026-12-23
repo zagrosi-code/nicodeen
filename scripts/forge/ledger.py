@@ -681,6 +681,15 @@ def _led(argv: list[str], moved: mutable_inputs.Moved) -> list[str]:
     return [spelled(word) for word in argv]
 
 
+def led(argv: list[str], moved: mutable_inputs.Moved | None, target: str) -> list[str]:
+    """A recorded command as it runs where its target is now: its full paths lead there, also those into a target of its
+    own, which did not come along with the plan's folder."""
+    if moved is None or str(moved.target) == target:
+        return argv
+    argv, own = _led(argv, moved), Path(target)
+    return argv if moved.target is None or own.is_relative_to(moved.then) else _led(argv, moved._replace(then=own, now=moved.target))
+
+
 def _checks(unit_dir: Path, name: str, record: dict[str, Any]) -> list[list[str]]:
     """A section's recorded checks: its completion receipt's captured command, then each acceptance journey it
     recorded, as they run in the checkout that holds the unit. Evidence recorded as attestation or inspection has none."""
@@ -689,12 +698,11 @@ def _checks(unit_dir: Path, name: str, record: dict[str, Any]) -> list[list[str]
         return []
     cases = journeys.for_section(unit_dir, name) if record.get("journeys") else {}
     moved, target = mutable_inputs.recorded_move(unit_dir, record), record["input_snapshot"]["target_dir"]
-    came = moved is not None and str(moved.target) != target
     checks: list[list[str]] = []
     for argv in (result.get("command"), *(cases.get(case, {}).get("argv") for case in record.get("journeys") or {})):
         if not (isinstance(argv, list) and verification._argv(argv)):
             raise ValueError(f"{name}'s record names a check that is not an argument list: {argv!r}")
-        argv = _led(argv, moved) if came else argv
+        argv = led(argv, moved, target)
         if argv not in checks:
             checks.append(argv)
     return checks

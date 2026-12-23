@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import suppress
 from functools import partial
 import hashlib
-from itertools import count
+from itertools import chain, count
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -15,20 +15,20 @@ import shutil
 import tempfile
 from typing import Any, NamedTuple
 
-from . import (compatibility, differential, markdown, mutable_inputs, mutation, ownership, red_runs, sealed, sections, state,
-               storage, verification, verification_allowance)
+from . import (compatibility, differential, diffs, markdown, mutable_inputs, mutation, ownership, red_runs, sealed, state, storage,
+               verification, verification_allowance)
 
 BY_HAND = ("put the source back by hand to what it was before the change, a moved file's old path included but its tests left as "
            "they are, capture the check without --before, then restore the source")
 NOT_SOURCE = b"<<< nicodeen: no source here >>>\n"
-LEFT_OUT = "Left out of the copy: "
+LEFT_OUT = ("Left out of the copy: ", "Ignored file left out over the ")
 # The modes a checkout gives its files, which an origin from another machine keeps.
 UMASKS = (None, 0o022, 0o002, 0o077)
 
 
 class Copy(NamedTuple):
-    """The target in a copy of its checkout: as it is here or, from a commit, with the files that sections changed as they
-    were there. `reverted` holds those files as the copy has them, and `left_out` what it lacks."""
+    """The target in a copy of its checkout: as it is here or, without a section's change, with files as a commit had them.
+    `reverted` holds those files as the copy has them, and `left_out` names what it lacks."""
     here: Path
     root: Path
     folder: Path
@@ -79,45 +79,40 @@ def capture(planning: Path, target: Path, section: str, command: list[str], *, s
     """Run a section's check, or the baseline of its pair, on the source before its change, and save it as any run is. Its
     own check has to pass on the source as it is too, in a like copy, so that only the change tells them apart."""
     root, here = _placed(target)
-    lacks = _lacking(planning, target, section) if stage is None else lambda commit: None  # A pair's origin tells.
-    if commit and _resolved(target, commit) is None:
+    change, named = Change(planning, target, section), _resolved(target, commit) if commit else None
+    if commit and named is None:
         raise ValueError(f"{commit} names no commit here: {_otherwise(target)}")
-    # One commit may have brought a recorded section's change along with earlier ones. Without a record, there may be none.
-    if commit and section not in _records(planning) and (builder := lacks(commit)):
-        raise ValueError(f"Nothing shows that {commit} holds what {builder} built in files that {section} changes too, so a check "
-                         f"failing there would tell nothing of {section}: {_otherwise(target)}")
-    commits = [found for name in ([commit] if commit else _commits(planning, target, section, stage, lacks))
-               if (found := _resolved(target, name))]
+    if named and not stage and (builder := change.explained_after(named)):
+        raise ValueError(f"What changed first after {commit} in the files of {section} is the work of {builder}, so a check failing "
+                         f"there would tell nothing of {section}: {_otherwise(target)}")
+    commits = [named] if named else change.commits(stage)
     if not commits:
-        raise ValueError(f"No commit here shows the source right before {section}'s change, with what earlier sections built in the "
-                         f"same files: {_otherwise(target)}")
+        raise ValueError(f"No commit here shows the source right before {section}'s change: {_otherwise(target)}" if change.record else
+                         f"{section} changed nothing yet that a commit here shows: capture its check failing without --before, then "
+                         f"make its change. If the change is here already, {_otherwise(target)}")
     with tempfile.TemporaryDirectory(prefix="nicodeen-before-", ignore_cleanup_errors=True) as temporary:
         folder, number = Path(temporary).resolve(), count()
 
-        def copy(at: str | None = None) -> Copy:
+        def copy() -> Copy:
             place = folder / str(next(number)) / "copy"  # Names of one length, as a socket's path is short.
-            made = Copy(here, root, place, _copy(root, planning, place))
-            if at is None:
-                return made
-            source, notes = _changed(planning, section, _gone(target, at)), []
-            names = differential._revert(target, planning, at, made.target, notes,
-                                         lambda name: source(name) and not (target / name).is_dir())
-            if notes:
-                raise ValueError(f"A copy cannot hold the earlier source ({notes[0]}): {BY_HAND}.")
-            return made._replace(commit=at, reverted=mutable_inputs.code_observations(made.target, names))
+            return Copy(here, root, place, _copy(root, planning, place))
 
-        def earlier() -> Iterator[Copy]:
+        def earlier(whole: bool) -> Iterator[Copy]:
+            """Copies with only the section's own change undone, or with the `whole` source as each commit had it."""
             for at in commits:
-                made = copy(at)
-                if made.reverted or stage:  # The original source of a pair may differ from this in its modes alone.
-                    yield made
+                made, goes_back, notes = copy(), change.goes_back(at, whole), []
+                names = differential._revert(target, planning, at, made.target, notes,
+                                             lambda name: goes_back(name) and not (target / name).is_dir())
+                if notes and not whole:
+                    raise ValueError(f"A copy cannot hold the earlier source ({notes[0]}): {BY_HAND}.")
+                if not notes and (names or stage):  # The original source of a pair may differ from this in its modes alone.
+                    yield made._replace(commit=at, reverted=mutable_inputs.code_observations(made.target, names))
                 shutil.rmtree(made.folder.parent, ignore_errors=True)
 
         if stage:
-            return _baseline(planning, target, section, command, earlier(), timeout, allowance_seconds)
+            return _baseline(change, command, earlier, timeout, allowance_seconds)
         with verification._verification_lock(planning):
-            return _check(planning, target, section, command, earlier(), copy, timeout,
-                          verification_allowance.Allowance(planning, target, allowance_seconds))
+            return _check(change, command, earlier, copy, timeout, verification_allowance.Allowance(planning, target, allowance_seconds))
 
 
 def _placed(folder: Path) -> tuple[Path, Path]:
@@ -141,7 +136,7 @@ def _otherwise(target: Path) -> str:
 def _copy(root: Path, planning: Path, destination: Path) -> list[str]:
     """Copy a checkout for a check of its own code: beyond what a mutant gets, its local settings as they are and its
     ignored folders, such as installed or generated code, up to a budget. Return what was too large or closed to this user."""
-    left_out = [note.removeprefix(LEFT_OUT) for note in mutation._copy(root, planning, destination) if note.startswith(LEFT_OUT)]
+    left_out = [note.partition(": ")[2] for note in mutation._copy(root, planning, destination) if note.startswith(LEFT_OUT)]
     if (linked := destination / "node_modules").is_symlink():
         linked.unlink()
     prefix, budget = mutation._planning_prefix(planning, root), mutation.IGNORED_COPY_BYTES
@@ -205,11 +200,15 @@ def _size(folder: Path, limit: int) -> int | None:
     return total
 
 
-def _check(planning: Path, target: Path, section: str, command: list[str], earlier: Iterator[Copy], copy: Callable[[], Copy],
-           timeout: float, allowance: verification_allowance.Allowance) -> dict[str, Any]:
-    here, record = mutable_inputs.verification_snapshot(planning, target, section), _records(planning).get(section, {})
+def _check(change: Change, command: list[str], earlier: Callable[[bool], Iterator[Copy]], copy: Callable[[], Copy], timeout: float,
+           allowance: verification_allowance.Allowance) -> dict[str, Any]:
+    planning, target, section = change.planning, change.target, change.section
+    here = mutable_inputs.verification_snapshot(planning, target, section)
     # A section that has no record yet may still turn out to be a refactor, whose check passes before its change too.
-    refactor = (record.get("red_waiver") or {}).get("coverage") == "baseline" if record else None
+    refactor = (change.record.get("red_waiver") or {}).get("coverage") == "baseline" if change.record else None
+    # A failure tells of the change alone where nothing else goes back. What was built on it since may still pass or break a
+    # check then, so a recorded section, which failed before its change once, is tried on the whole earlier source too.
+    ways = (False,) if refactor is None else (True, False) if refactor else (False, True)
 
     def refused(error: str, result: dict[str, Any]) -> dict[str, Any]:
         return {"success": False, "error": error, "outcome": result["outcome"], **allowance.report(),
@@ -217,7 +216,7 @@ def _check(planning: Path, target: Path, section: str, command: list[str], earli
 
     result: dict[str, Any] = {"outcome": "missing"}
     tried, found = [], None
-    for before in earlier:
+    for before in chain.from_iterable(map(earlier, ways)):
         # The earlier source runs first: what a run leaves behind can then fail no other than the last, which has to pass.
         result = {**_charged(allowance, before.run, command, timeout), "version": 1, "completed_at": storage.now_iso(),
                   "snapshot": before.snapshot(here)}
@@ -226,15 +225,15 @@ def _check(planning: Path, target: Path, section: str, command: list[str], earli
             found = result
             break
         if refactor is not False and red_runs._passes(result):
-            if _charged(allowance, partial(before.unread, before.reverted), command, timeout)["unread"]:
+            undone = filter(change.goes_back(str(before.commit), whole=False), before.reverted)
+            if _charged(allowance, partial(before.unread, undone), command, timeout)["unread"]:
                 return refused(f"The check passes without any source in the files {section} changed, so in a copy it reads them "
                                f"somewhere else: {BY_HAND}.", result)
             found = found or result
             if refactor:
                 break
     if not tried:
-        begin = "" if record else "if it changed nothing yet, capture its check failing without --before, then make its change. Else "
-        return refused(f"No commit tried holds other source than here for {section}, tests aside: {begin}{_otherwise(target)}", result)
+        return refused(f"No commit tried holds other source than here for {section}, tests aside: {_otherwise(target)}", result)
     whole = copy()
     now = _charged(allowance, whole.run, command, timeout)
     if now["outcome"] != "passed":
@@ -245,7 +244,7 @@ def _check(planning: Path, target: Path, section: str, command: list[str], earli
                        f"{left_out}. If the check needs one, {BY_HAND}.", now)
     if found is None:
         return refused(f"The check {'does not pass' if refactor else 'gives no failure of its own'} without {section}'s change, "
-                       f"on the source of {', '.join(tried)}: {_otherwise(target)}", result)
+                       f"on the source of {', '.join(dict.fromkeys(tried))}: {_otherwise(target)}", result)
     if mutable_inputs.verification_snapshot(planning, target, section) != here:
         return refused("This checkout changed while the check ran: run it again.", found)
     path = verification.receipt_path(planning, section)
@@ -262,31 +261,51 @@ def _charged(allowance: verification_allowance.Allowance, run: Callable[[list[st
     return result
 
 
-def _baseline(planning: Path, target: Path, section: str, command: list[str], earlier: Iterator[Copy], timeout: float,
+def _baseline(change: Change, command: list[str], earlier: Callable[[bool], Iterator[Copy]], timeout: float,
               allowance_seconds: float | None) -> dict[str, Any]:
     """The baseline of a section's pair, on the first source that is the one its origin recorded."""
-    declared = compatibility.declaration(planning, section) or {}
-    for copy in earlier:
+    planning, target, section = change.planning, change.target, change.section
+    sources = (compatibility.declaration(planning, section) or {}).get("source_paths", [])
+
+    def original(copy: Copy) -> bool:
         for umask in UMASKS:
             if umask is not None:
-                _granted(_within(copy.target, declared.get("source_paths", [])), umask)
+                _granted(_within(copy.target, sources), umask)
             if compatibility.is_original(planning, copy.target, section):
-                protected = [path.relative_to(copy.target).as_posix() for path in _within(copy.target, declared["source_paths"])]
-                with verification._verification_lock(planning):
-                    unread = _charged(verification_allowance.Allowance(planning, target, allowance_seconds),
-                                      partial(copy.unread, protected), command, timeout)["unread"]
-                if unread:
-                    raise ValueError(f"The checks pass without any source in the files that {section} protects, so in a copy "
-                                     f"they read them somewhere else: {BY_HAND}.")
-                return compatibility.capture(planning, target, section, "baseline", command, timeout,
-                                             allowance_seconds=allowance_seconds, copy=copy)
-    raise ValueError(f"No commit tried holds the original source that the pair of {section} recorded: {_otherwise(target)}")
+                return True
+        return False
+
+    result = None
+    for whole in (True, False):  # The change alone where what else the commit had makes the checks fail, or cannot be had.
+        for copy in filter(original, earlier(whole)):
+            names = [path.relative_to(copy.target).as_posix() for path in _within(copy.target, sources)]
+            with verification._verification_lock(planning):
+                unread = _charged(verification_allowance.Allowance(planning, target, allowance_seconds), partial(copy.unread, names),
+                                  command, timeout)["unread"]
+            if unread:
+                raise ValueError(f"The checks pass without any source in the files that {section} protects, so in a copy they read "
+                                 f"them somewhere else: {BY_HAND}.")
+            result = compatibility.capture(planning, target, section, "baseline", command, timeout,
+                                           allowance_seconds=allowance_seconds, copy=copy)
+            break
+        if result and result["success"]:
+            break
+    if result is None:
+        raise ValueError(f"No commit tried holds the original source that the pair of {section} recorded: {_otherwise(target)}")
+    return result
 
 
 def _within(target: Path, names: list[str]) -> list[Path]:
-    """These files and folders, and what the folders hold."""
-    paths = [target / name for name in names]
-    return [*paths, *(inner for path in paths if path.is_dir() for inner in path.rglob("*"))]
+    """These files and folders and what the folders hold, as a pair observes them: no links and no installed packages, which
+    lead out of a copy."""
+    found = []
+    for path in [target / name for name in names if not (target / name).is_symlink()]:
+        found.append(path)
+        for folder, folders, files in os.walk(path):
+            folders[:] = [name for name in folders if name not in mutable_inputs._IGNORED_SOURCE_DIRECTORIES]
+            inner = [Path(folder, name) for name in [*folders, *files]]
+            found += [entry for entry in inner if not entry.is_symlink()]
+    return found
 
 
 def _granted(paths: list[Path], umask: int) -> None:
@@ -295,107 +314,140 @@ def _granted(paths: list[Path], umask: int) -> None:
             path.chmod((0o777 if path.is_dir() or os.access(path, os.X_OK) else 0o666) & ~umask)
 
 
-def _records(planning: Path) -> dict[str, dict[str, Any]]:
-    return {name: record for name, record in state.load_implementation_state(planning).get("completed_sections", {}).items()
-            if isinstance(record, dict)}
+class Change:
+    """What a section changed: its files, the commits that brought them, and what goes back to undo it."""
 
+    def __init__(self, planning: Path, target: Path, section: str):
+        self.planning, self.target, self.section = planning, target, section
+        self.records = {name: record for name, record in state.load_implementation_state(planning).get("completed_sections", {}).items()
+                        if isinstance(record, dict)}
+        self.record = self.records.get(section, {})
+        declared = compatibility.declaration(planning, section) or {}
+        paired = declared.get("mode") == "required"
+        self.sources = [*declared["source_paths"], *declared.get("source_moves", {}).values()] if paired else []
+        owned = ownership.extract_section_owned_paths(storage.read_text(planning / "sections" / f"{section}.md"))
+        self._files = {Path(name) for name in (*owned, *mutable_inputs.hashed_code(self.record), *self.sources)
+                       if not markdown.is_test_path(name)}
+        self.files = sorted(path.as_posix() for path in self._files)
+        # Tests and a pair's checks stay as they are.
+        self._kept = {Path(path) for record in self.records.values() for path in record.get("test_files") or []}
+        self._kept.update(map(Path, declared["check_paths"] if paired else []))
+        self._state = state.implementation_state_path(planning).relative_to(planning).as_posix()
+        # Other sections' versions of these files: by their present record and, as proving one here records the files as later
+        # sections left them, by the first one the plan's history has.
+        self._others = {}
+        for name, record in self.records.items():
+            if name == section or not any(map(self.owns, mutable_inputs.hashed_code(record))):
+                continue
+            first = sealed._git(planning, "log", "--reverse", "--format=%H", f'-S"{name}"', "--", self._state).stdout.decode().split()
+            versions = [record, *(self._recorded(commit).get(name) for commit in first)]
+            self._others[name] = [mutable_inputs.hashed_code(version) for version in versions if isinstance(version, dict)]
 
-def _owned(planning: Path, section: str) -> list[str]:
-    return ownership.extract_section_owned_paths(storage.read_text(planning / "sections" / f"{section}.md"))
+    def owns(self, name: str) -> bool:
+        return self._source(name) and mutable_inputs.covered(Path(name), self._files)
 
+    def _source(self, name: str) -> bool:
+        return not markdown.is_test_path(name) and not mutable_inputs.covered(Path(name), self._kept)
 
-def _changed(planning: Path, section: str, gone: Iterable[str] = ()) -> Callable[[str], bool]:
-    """Which files go back to what they were: those of the section, the source its pair protects and, as they may build on
-    it, those of recorded sections that do not come before it, and what is `gone` since. Tests and a pair's checks stay as
-    they are."""
-    records = _records(planning)
-    before = sections.transitive_section_predecessors(section, sections.dependency_graph(planning))
-    names = {*gone, *_owned(planning, section),
-             *(path for name, record in records.items() if name not in before for path in mutable_inputs.hashed_code(record))}
-    kept = {path for record in records.values() for path in record.get("test_files") or []}
-    declared = compatibility.declaration(planning, section)
-    if declared and declared["mode"] == "required":
-        names.update([*declared["source_paths"], *declared.get("source_moves", {}).values()])
-        kept.update(declared["check_paths"])
-    source, checks = {Path(name) for name in names}, {Path(name) for name in kept}
-    return lambda name: (not markdown.is_test_path(name) and mutable_inputs.covered(Path(name), source)
-                         and not mutable_inputs.covered(Path(name), checks))
+    def goes_back(self, commit: str, whole: bool) -> Callable[[str], bool]:
+        """Which files go back to what they were in a commit: all but tests and local settings or, for its change alone, the
+        section's own, with the other place of each that moved."""
+        if whole:
+            return lambda name: self._source(name) and not mutation._private(name)
+        moved = {name for places in _moves(self.target, commit) if any(map(self.owns, places)) for name in places}
+        return lambda name: self.owns(name) or name in moved and self._source(name)
 
-
-def _gone(target: Path, commit: str) -> list[str]:
-    """The files of a commit that are not here any more, as where one moved, local settings aside."""
-    names = mutation._names(target, "diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", "--relative", commit, "--", ".")
-    return [name for name in names if not mutation._private(name)]
-
-
-def _lacking(planning: Path, target: Path, section: str) -> Callable[[str], str | None]:
-    """Names a section built before this one whose work a commit lacks in files that go back with this one's: a check could
-    fail there for want of that. The commit holds it if the plan's records say so there, or if these files are as they were
-    recorded."""
-    records, source = _records(planning), _changed(planning, section)
-    path = state.implementation_state_path(planning).relative_to(planning).as_posix()
-
-    def recorded(commit: str) -> dict[str, Any]:
-        shown = sealed._git(planning, "show", f"{commit}:./{path}")
+    def _recorded(self, commit: str) -> dict[str, Any]:
+        """The sections that the plan's records in a commit list."""
+        shown = sealed._git(self.planning, "show", f"{commit}:./{self._state}")
         with suppress(ValueError):  # No JSON, as of an unfinished merge.
             if shown.returncode == 0 and isinstance(saved := json.loads(shown.stdout), dict):
                 return saved.get("completed_sections") or {}
         return {}
 
-    def shared(record: Any) -> dict[str, str | None]:
-        hashed = mutable_inputs.hashed_code(record) if isinstance(record, dict) else {}
-        return {name: value for name, value in hashed.items() if source(name)}
+    def _explained(self, commit: str | None) -> str | None:
+        """Another section whose work is all that a commit, or what is not committed yet, brought to these files: its record
+        came along, or they are as it left them. None where this section's own change may be in it, and "" where none of them
+        changed."""
+        parent = _resolved(self.target, f"{commit}^" if commit else "HEAD")
+        if not self._others or parent is None:
+            return None
+        came = self._recorded(commit).keys() - self._recorded(parent).keys() if commit else set()
+        if self.section in came:
+            return None
+        builder: str | None = ""
+        for file in self._touched(parent, commit):
+            now = _held(self.target, commit, file) if commit else mutable_inputs.code_observations(self.target, [file])[file]
+            builder = next((name for name, versions in self._others.items() if any(
+                file in files and (name in came or files[file] == now) for files in versions)), None)
+            if builder is None:
+                break
+        return builder
 
-    built = {}
-    earlier = (sections.transitive_section_predecessors(section, sections.dependency_graph(planning)) if section in records else records)
-    for name in earlier:
-        if name in records and (files := shared(records[name])):
-            # Once proven here, its record has the files as later sections left them. The first one tells how it left them.
-            first = sealed._git(planning, "log", "--reverse", "--format=%H", f'-S"{name}"', "--", path).stdout.decode().split()
-            built[name] = [files, *(found for commit in first if (found := shared(recorded(commit).get(name))))]
+    def _touched(self, parent: str, commit: str | None) -> list[str]:
+        """The section's files that a commit, or what is not committed yet, changed."""
+        names = mutation._names(self.target, "diff", "--name-only", "--no-renames", "-z", "--relative", parent,
+                                *([commit] if commit else []), "--", *self.files)
+        if commit is None:
+            names += mutation._names(self.target, "ls-files", "-z", "--others", "--exclude-standard", "--", *self.files)
+        return [name for name in names if self.owns(name)]
 
-    def lacks(commit: str) -> str | None:
-        held = recorded(commit) if built else {}
-        return next((name for name, versions in built.items() if name not in held and not any(
-            all(_held(target, commit, file) == value for file, value in files.items()) for files in versions)), None)
+    def _pending(self) -> bool:
+        return bool((head := _resolved(self.target, "HEAD")) and self._touched(head, None)) and self._explained(None) is None
 
-    return lacks
+    def explained_after(self, commit: str) -> str | None:
+        """Another section whose work changed these files first after a commit, where no record tells that this one changed
+        them too."""
+        if self.record:
+            return None
+        following = self._log(self.files, f"{commit}..HEAD")
+        return self._explained(following[0]) if following else self._explained(None) if self._touched(commit, None) else None
+
+    def _log(self, paths: list[str], *args: str) -> list[str]:
+        """The commits that changed these files, the oldest first."""
+        return mutation._git_output(self.target, "log", "--topo-order", "--reverse", "--format=%H", *args, "--",
+                                    *paths).decode().split() if paths else []
+
+    def commits(self, stage: str | None) -> list[str]:
+        """The commits that may hold the source right before the change, the likeliest first: the one before its files first
+        were as recorded and the one before the first change that no other section explains or, where it is not committed yet,
+        the last one. For a pair, whose origin tells the right one, every state of its source follows, the newest first."""
+        start = state.load_implementation_config(self.planning).get("base_commit")
+        if not isinstance(start, str) or _resolved(self.target, start) is None:  # As after a squash merge.
+            added = sealed._git(self.planning, "log", "--diff-filter=A", "--format=%H", "--", "implementation")
+            start = f"{added.stdout.decode().split()[-1]}^" if added.returncode == 0 and added.stdout.split() else None
+            start = start if start and _resolved(self.target, start) else None
+        since = self._log(self.files, *([f"{start}..HEAD"] if start else []))
+        files = {name: value for name, value in mutable_inputs.hashed_code(self.record).items()
+                 if value and red_runs.DIGEST.fullmatch(value) and not markdown.is_test_path(name)}
+        done = next((commit for commit in since if files and all(_held(self.target, commit, name) == value for name, value in files.items())), None)
+        first = next((commit for commit in since if self._explained(commit) is None), None) if start else None
+        found = [f"{commit}^" for commit in (done, first) if commit]
+        if self._pending():
+            found = [*found, "HEAD"] if self.record else ["HEAD", *found]
+        if stage:
+            states = {tuple(_held(self.target, commit, name) or sealed._git(self.target, "rev-parse", f"{commit}:./{name}").stdout
+                            for name in self.sources): commit
+                      for commit in [*(f"{commit}^" for commit in self._log(self.sources, "--max-count=50")), "HEAD"]}
+            found += reversed(states.values())
+        return list(dict.fromkeys(resolved for name in found if (resolved := _resolved(self.target, name))))
+
+
+def _moves(target: Path, commit: str) -> list[tuple[str, str]]:
+    """The files that moved since a commit, each by its old and its new place, also where Git was not told or another file was
+    there. What Git writes to find them stays out of the repository."""
+    objects = os.path.join(target, os.fsdecode(diffs._git(target, "rev-parse", "--git-path", "objects").strip()))
+    with diffs.revealed_index(target) as env, tempfile.TemporaryDirectory() as scratch:
+        env = {**env, "GIT_OBJECT_DIRECTORY": scratch, "GIT_ALTERNATE_OBJECT_DIRECTORIES": objects}
+        diffs._git(target, "add", "--intent-to-add", "--", ".", env=env)
+        fields = iter(diffs._git(target, "diff", "--name-status", "--find-renames", "--break-rewrites", "--no-rename-empty",
+                                 "--diff-filter=R", "-z", "--relative", commit, "--", ".", env=env).split(b"\0"))
+    return [(os.fsdecode(old), os.fsdecode(new)) for _, old, new in zip(fields, fields, fields)]
 
 
 def _resolved(target: Path, name: str) -> str | None:
     found = sealed._git(target, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{name}^{{commit}}")
     return found.stdout.decode().strip() if found.returncode == 0 else None
-
-
-def _commits(planning: Path, target: Path, section: str, stage: str | None, lacks: Callable[[str], str | None]) -> list[str]:
-    """The commits that may hold the source before a section's change, the likeliest first: the one before its files first
-    were as recorded, the one before any of them first changed, and the plan's start, each only if it holds what earlier
-    sections built. Without a record, the change may not be committed yet. For a pair, whose origin tells the right one,
-    every state of its source follows, the newest first."""
-    def log(paths: list[str], *args: str) -> list[str]:
-        return mutation._git_output(target, "log", "--topo-order", "--format=%H", *args, "--", *paths).decode().split() if paths else []
-
-    start = state.load_implementation_config(planning).get("base_commit")
-    if not isinstance(start, str) or _resolved(target, start) is None:  # As after a squash merge.
-        added = sealed._git(planning, "log", "--diff-filter=A", "--format=%H", "--", "implementation")
-        start = f"{added.stdout.decode().split()[-1]}^" if added.returncode == 0 and added.stdout.split() else None
-        start = start if start and _resolved(target, start) else None
-    code = mutable_inputs.hashed_code(_records(planning).get(section, {}))
-    files = {name: value for name, value in code.items() if value and red_runs.DIGEST.fullmatch(value) and not markdown.is_test_path(name)}
-    paths = [name for name in code or _owned(planning, section) if not markdown.is_test_path(name)]
-    since = log(paths, *([f"{start}..HEAD"] if start else []))[::-1]
-    done = next((commit for commit in since if files and all(_held(target, commit, name) == value for name, value in files.items())), None)
-    first = next((commit for commit in since if lacks(f"{commit}^") is None), None) if start else None
-    found = [*(["HEAD"] if not code else []), *(f"{commit}^" for commit in (done, first) if commit), *([start] if start else [])]
-    found = [commit for commit in found if lacks(commit) is None]
-    if stage:
-        declared = compatibility.declaration(planning, section) or {}
-        sources = [*declared.get("source_paths", []), *declared.get("source_moves", {}).values()]
-        states = {tuple(_held(target, commit, name) or sealed._git(target, "rev-parse", f"{commit}:./{name}").stdout
-                        for name in sources): commit
-                  for commit in reversed(["HEAD", *(f"{commit}^" for commit in log(sources, "--max-count=50"))])}
-        found += reversed(states.values())
-    return list(dict.fromkeys(resolved for name in found if (resolved := _resolved(target, name))))
 
 
 def _held(target: Path, commit: str, name: str) -> str | None:
