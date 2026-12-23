@@ -1,5 +1,5 @@
 """Documentation stays short: every page has a word limit, and the ceilings of longer pages only go down."""
-from forge_test_helpers import ROOT, ceilings_on_main
+from forge_test_helpers import ROOT, limits_on_main
 
 # Words, as `wc -w` counts them.
 LIMIT = 1_000
@@ -51,7 +51,8 @@ def test_every_page_keeps_to_its_word_limit():
 
 def test_ceilings_only_go_down():
     """Compared with the commit this branch left main at, no ceiling rises and no page gains one."""
-    before = ceilings_on_main("tests/test_doc_limits.py")
-    raised = [f"{page}: {before.get(page, LIMIT):,} to {words:,} words" for page, words in CEILINGS.items()
-              if words > before.get(page, LIMIT)]
-    assert not raised, "A ceiling may only go down:\n" + "\n".join(raised)
+    before = limits_on_main("tests/test_doc_limits.py")
+    ceilings, limit = before["CEILINGS"], before["LIMIT"]
+    raised = [f"{page}: {ceilings.get(page, limit):,} to {words:,} words" for page, words in CEILINGS.items()
+              if words > ceilings.get(page, limit)]
+    assert LIMIT <= limit and not raised, "A ceiling may only go down:\n" + "\n".join(raised)

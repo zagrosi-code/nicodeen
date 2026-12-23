@@ -198,6 +198,19 @@ def test_portable_source_reader_preserves_binding_and_rejects_links(bundle, tmp_
         package.verify_sources()
 
 
+@pytest.mark.parametrize("portable", [False, True])
+def test_a_linked_module_folder_is_refused(bundle, tmp_path, monkeypatch, portable):
+    entrypoint = load_entrypoint(bundle / "scripts/zagrosi_skills.py")
+    if portable:
+        monkeypatch.setattr(os, "supports_dir_fd", set())
+    package = entrypoint.load_runtime()
+    folder, elsewhere = bundle / "scripts/forge/implement", tmp_path / "implement"
+    folder.rename(elsewhere)
+    folder.symlink_to(elsewhere, target_is_directory=True)
+    with pytest.raises(ImportError, match="Linked source path" if portable else "Cannot safely read the sources"):
+        package.verify_sources()
+
+
 @DETACHED_POSIX_ONLY
 @pytest.mark.parametrize("refresh_manifest", [False, True])
 def test_module_change_after_admission_cannot_mutate_detached_state(bundle, tmp_path, refresh_manifest):

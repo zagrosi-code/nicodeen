@@ -1,6 +1,6 @@
 # Releases
 
-## 0.11.1 — a quicker start, and code in folders
+## 0.11.2 — a quicker start, and code in folders
 
 - Every command and hook starts with less work. nicodeen checks its own files before it runs any of them, and it now walks to each folder once instead of to every file. On a Mac, the guard's answer to a tool call takes about an eighth less processor time.
 - The runtime's 184 modules sit in folders named for what they do, such as `guard`, `undo`, `review` and `pull_requests`. Each folder names the module to open first, and each module says in its first line what it is for. [AGENTS.md](https://github.com/zagrosi-code/nicodeen/blob/main/AGENTS.md#modules) leads from a command to its code and its tests.

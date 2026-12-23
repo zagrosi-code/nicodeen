@@ -43,7 +43,7 @@ def _names(root: Path) -> dict:
 
 def runtime_module(runtime, name: str) -> str:
     """The import name of a loaded runtime's module, whichever folder holds it: checkouts up to 0.11.0 have no folders."""
-    return next(full for path, full in runtime.MODULE_NAMES.items() if path.rpartition("/")[2] == f"{name}.py")
+    return {path.rpartition("/")[2]: full for path, full in runtime.MODULE_NAMES.items()}[f"{name}.py"]
 
 
 def plugin(root: Path = ROOT) -> str:
