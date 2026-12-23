@@ -1,7 +1,7 @@
 ---
 title: Design a website or app with Claude Code or Codex
 sidebarTitle: Design a page
-description: Get a site that tells a story as people scroll, with pictures made for it, a real product on show and proof from a real browser at every width.
+description: Get a landing page, website or app that tells its story as people scroll, with pictures made for it, a real product on show and proof from a real browser at every width.
 ---
 
 Describe the company, who comes and what they should do. The design skill writes the page as a
@@ -80,9 +80,9 @@ helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_sk
 python3 "$helper" design check index.html --facts brief.md --pretty
 ```
 
-It opens the page at 30 widths from 320 to 2,560 pixels, reads the scroll on a small laptop and a sideways phone too, walks it with the
-keyboard, presses every button without letting it write to your server, asks for reduced motion and turns scripts off. It measures contrast on
-the pixels behind the words and looks for claims that `brief.md` does not hold. The answer names the
+It opens the page at 30 widths from 320 to 2,560 pixels, reads the scroll on a small laptop and a sideways phone too, presses every button
+without letting it write to your server and turns scripts off. For accessibility it walks the page with the keyboard, asks for reduced motion
+and measures contrast on the pixels behind the words. It also looks for claims that `brief.md` does not hold. The answer names the
 element, the widths and the fix:
 
 ```text

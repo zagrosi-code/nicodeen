@@ -5,7 +5,7 @@ description: Say “use nicodeen to …” and your coding agent plans, builds t
 ---
 
 nicodeen is a plugin for Claude Code and Codex. Say “use nicodeen to …” and your agent plans
-the change, writes the tests first, builds it, and has it reviewed by an agent that didn't
+the change, writes the tests first (TDD), builds it, and has it reviewed by an agent that didn't
 write it. The same words work for a bug, a review, a security check or an undo.
 
 ## Let your agent install it
@@ -94,10 +94,9 @@ python3 "$helper" help --topic verify --pretty
 ```
 
 The `helper` line finds the script that the skills run, in the copy installed last. Each
-host keeps its own, in a folder named after the version, such as
-`~/.claude/plugins/cache/zagrosi/nicodeen/0.11.0`. To check one host, write `~/.codex` or
-`~/.claude` for `~/.c*`. If you set `CODEX_HOME` or `CLAUDE_CONFIG_DIR`, use that folder. In
-PowerShell, [the line differs](/where-it-works#windows-macos-and-linux).
+host keeps its own, in a folder named after the version. To check one host, write `~/.codex`
+or `~/.claude` for `~/.c*`. If you set `CODEX_HOME` or `CLAUDE_CONFIG_DIR`, use that folder.
+In PowerShell, [the line differs](/where-it-works#windows-macos-and-linux).
 
 Compare the version with the
 [latest stable release](https://github.com/zagrosi-code/nicodeen/releases/latest). To change

@@ -1,7 +1,7 @@
 ---
 title: Undo what Claude Code or Codex changed, or recover deleted files
 sidebarTitle: Undo and recover files
-description: Take back an agent's last turn, one file or everything since a point that worked, and find lost files in Git, session records and editor history. Your commits stay as they are.
+description: Undo an agent's last turn, rewind one file or everything to a point that worked, and restore deleted files from Git, session records and editor history. Your commits stay as they are.
 ---
 
 Say what you want back. nicodeen shows what would change, waits for your word, then puts the files
@@ -84,6 +84,8 @@ still open, the Local History of a JetBrains editor, or a backup such as Time Ma
 - **Databases, deployments, sent messages and pushed commits.** nicodeen tells you when the turn also
   did one of these, and how to reverse it.
 - **Installed packages.** When a list such as `package.json` goes back, it offers to install again.
+- **The conversation.** The agent still remembers the turn. In Claude Code, `/rewind` takes messages back,
+  and so does `/undo` there: nicodeen's own is `/nicodeen:undo`.
 - **Commits.** For one that should go, ask for a revert, which adds a commit instead of rewriting
   history.
 - **Files outside the project,** and Git repositories nested in it, which need hooks of their own.

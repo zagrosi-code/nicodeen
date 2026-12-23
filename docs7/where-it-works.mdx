@@ -72,9 +72,9 @@ read the code themselves:
 | [Ways into an app](/security-check#what-it-looks-for) | The routes of common web frameworks, Supabase, Firebase and Convex |
 | Whether tests ran at all | What pytest, unittest, Jest, Vitest, Mocha, Playwright, Node, Bun, Deno, Go, Cargo, RSpec, minitest, PHPUnit, Pest, .NET, Maven, Swift, Dart and others print at the end |
 
-## Several packages in one repository
+## Monorepos
 
-Name the package: “Use nicodeen to add retries to `packages/pay`, and run only its tests.” The plan lists the files it may
+With several packages in one repository, name the one you mean: “Use nicodeen to add retries to `packages/pay`, and run only its tests.” The plan lists the files it may
 change, so the work stays there, while a review follows callers into the other packages. Install [hooks](/hooks) in the
 folder where you start your agent, with the test command of that package. [Undo](/undo) still saves the whole repository.
 
