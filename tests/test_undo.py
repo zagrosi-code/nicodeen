@@ -704,6 +704,45 @@ def test_states_stay_in_use_when_the_project_becomes_a_repository(forge, project
     assert not (project / folder / ".git/nicodeen").exists() and git(project, "status", "--short", ".") == " M src/a.txt\n"
 
 
+def test_a_store_that_came_with_the_project_runs_nothing_and_takes_nothing_in(forge, monkeypatch, capsys, project, prompt, undo, tmp_path):
+    """Git runs the programs a repository's settings name, and what a clone brings along is in its commits. A copy of a
+    project without Git has only its own store to go by, so it is refused there."""
+    if (project / ".git").is_dir():
+        pytest.skip("needs a project without Git")
+    prompt("theirs")
+    store, ran = project / ".nicodeen/undo", tmp_path / "ran"
+    git(project, "config", "--file", str(store / "config"), "filter.theirs.clean", f"echo > {shlex.quote(ran.as_posix())}; cat")
+    (store / "info/attributes").write_text("* filter=theirs\n")
+    write(project, {"src/a.txt": "two\n"})
+    assert "Move that folder aside" in prompt("mine", code=1)
+    assert {undo(action, code=1)["error_code"] for action in ("save", "list", "show", "restore")} == {"undo-store-not-own"}
+    assert undo("find", "a.txt")["not_read"] and not ran.exists()
+
+    git(project, "init", "-q")
+    git(project, "add", "-Af", "--", ".", ":!.env")
+    git(project, "commit", "-qm", "theirs")
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "-q", str(project), str(clone))
+    (clone / ".nicodeen/undo/.gitignore").unlink()
+    write(clone, {".env": "KEY=mine\n", "src/a.txt": "three\n"})
+    hook(forge, monkeypatch, capsys, "undo", clone, {"prompt": "mine"})
+    assert forge.entrypoint.main(["undo", "list", "--target-dir", str(clone)]) == 0
+    assert [state["label"] for state in json.loads(capsys.readouterr().out)["states"]] == ["mine"] and not ran.exists()
+    assert sorted(git(clone, "status", "--short").splitlines()) == [" D .nicodeen/undo/.gitignore", " M src/a.txt"]
+
+
+def test_git_never_lists_the_states_of_a_project_that_had_none(project, prompt):
+    if (project / ".git").is_dir():
+        pytest.skip("needs a project without Git")
+    prompt()
+    (project / ".nicodeen/undo/.gitignore").unlink()
+    git(project, "init", "-q")
+    write(project, {"src/a.txt": "two\n"})
+    prompt()
+    git(project, "add", "-A")
+    assert ".nicodeen" not in git(project, "ls-files")
+
+
 @pytest.mark.parametrize("first, second", [("packages/pay", "packages/shop"), (".", "packages/pay"), ("packages/pay", ".")])
 def test_a_turn_is_saved_whole_from_any_folder_of_the_repository(forge, repo, monkeypatch, capsys, first, second):
     """In a repository of several packages, one folder is where the hooks run, and a turn may still change the others."""

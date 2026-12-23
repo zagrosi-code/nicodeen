@@ -87,6 +87,8 @@ DISCARDS = re.compile("|".join((
 GIT_SETTINGS = ("core.hooksPath=/dev/null", "core.fsmonitor=false", "core.splitIndex=false", "core.longpaths=true", "core.quotePath=false",
                 "core.ignoreStat=false", "core.checkStat=default", "core.trustctime=true", "core.symlinks=true",
                 "core.logAllRefUpdates=false", "log.showRoot=true", "log.showSignature=false")
+# In the settings of a store, any section but those `git init` fills. Git runs the programs others name, such as filters and hooks.
+OTHER_SETTINGS = re.compile(r"\[(?!(?:core|extensions|receive)\])", re.I)
 LONG = 20_000  # A longer command writes files, as with a heredoc, so it is not searched.
 REMOVED_WORKTREE = re.compile(r"\bworktree\s+remove\s+(?:-\S+\s+)*(?:\"([^\"]+)\"|'([^']+)'|([^\s;&|\"')]+))")
 
@@ -222,16 +224,28 @@ def _lineage(name: str) -> list[str]:
 
 
 def _located(target: str | os.PathLike[str]) -> Store:
-    """Where the project's states are, or will be. A Git work tree is saved from its top, so that going back covers all a
-    turn changed, whichever folder was asked for. One its repository ignores keeps its states in its own state folder,
-    as a folder without Git does, and goes on there when `git init` makes a repository of it."""
+    """Where the project's states are, or will be. A store that has settings undo did not make, or takes them from elsewhere,
+    is refused: it may have come with the project's files."""
+    store = _placed(target)
+    config = store.folder / "config"
+    if (config.is_file() and OTHER_SETTINGS.search(config.read_text(encoding="utf-8", errors="replace"))
+            or any(os.path.lexists(store.folder / name) for name in ("commondir", "config.worktree"))):
+        raise UndoError("undo-store-not-own", f"{store.folder} has settings that undo did not make, by which Git could run a program. "
+                        "It may have come with the project. Move that folder aside, then run this again.")
+    return store
+
+
+def _placed(target: str | os.PathLike[str]) -> Store:
+    """A Git work tree is saved from its top, so that going back covers all a turn changed, whichever folder was asked for.
+    One its repository ignores keeps its states in its own state folder, as a folder without Git does, and goes on there
+    when `git init` makes a repository of it."""
     asked = _storage.resolve_path(target)
     if not asked.is_dir():
         raise UndoError("undo-no-project", f"No project folder at {asked}.")
     no_projects = Path(asked.anchor), Path.home().resolve()
     if asked in no_projects:
         raise UndoError("undo-not-a-project", f"{asked} is not a project folder; pass one with --target-dir.")
-    if (own := _beside(asked, asked)).log.exists():
+    if _begun(own := _beside(asked, asked)):
         return own
     said = _asked(asked, "rev-parse", "--show-toplevel", "--git-common-dir", "--git-dir")
     if said is None:
@@ -244,7 +258,7 @@ def _located(target: str | os.PathLike[str]) -> Store:
     # A repository of the whole home folder, as some keep their settings in, is not the project either.
     if top in no_projects or not _storage.same_file(top, asked) and _asked(asked, "check-ignore", "--quiet", "--", ".") is not None:
         return own
-    if (earlier := _beside(top, asked)).log.exists():
+    if _begun(earlier := _beside(top, asked)):
         return earlier
     common, git_folder = (asked / folder for folder in folders)  # The first relative to the folder, from older Git too.
     return Store(top, common.resolve() / "nicodeen/undo", True, asked,
@@ -256,6 +270,12 @@ def _beside(root: Path, asked: Path) -> Store:
     return Store(root, root / _policy.STATE_DIRS[0] / "undo", False, asked)
 
 
+def _begun(store: Store) -> bool:
+    """Whether a store beside a project holds its states. One that Git tracks came with a clone, and all it takes in would
+    go into the next commit."""
+    return store.log.exists() and not _asked(store.root, "ls-files", "--cached", "--", f":(icase){_policy.STATE_DIRS[0]}/undo")
+
+
 def find_store(target: str | os.PathLike[str]) -> Store | None:
     store = _located(target)
     return store if (store.folder / "HEAD").is_file() else None
@@ -265,7 +285,7 @@ def open_store(target: str | os.PathLike[str]) -> Store:
     """The project's store, made when missing."""
     store = _located(target)
     folder = store.folder
-    if not store.in_git and not (folder / "HEAD").is_file():
+    if not store.in_git:
         _storage.ignored_folder(str(folder.parent), folder.name)
     with _storage.file_lock(folder / "store", LOCK_SECONDS):  # Every worktree uses it, and several may begin at once.
         if (folder / "HEAD").is_file():
