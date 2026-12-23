@@ -7,11 +7,12 @@ import re
 from typing import Any
 
 from .guard_context import Context
+from .guard_files import HostSettings
 from .shell_options import PATCH_FILES
 from .shell_words import GuardError
 
 
-def hook_settings(text: str | None, toml: bool) -> dict[str, Any]:
+def _hook_settings(text: str | None, toml: bool) -> dict[str, Any]:
     """The hook keys of a settings file: top-level keys and `[features]` keys naming hooks."""
     if text is None:
         return {}
@@ -27,6 +28,10 @@ def hook_settings(text: str | None, toml: bool) -> dict[str, Any]:
     if isinstance(features := document.get("features"), dict):
         found["features"] = {key: value for key, value in features.items() if "hook" in key.lower()}
     return found
+
+
+def changes_hooks(old: str | None, new: str | None, guarded: HostSettings) -> bool:
+    return _hook_settings(old, guarded.toml) != _hook_settings(new, guarded.toml)
 
 
 def current_text(path: str) -> str | None:

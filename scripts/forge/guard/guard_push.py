@@ -39,12 +39,9 @@ def _pushes(context: Context) -> list[Push]:
     """Each `git push` and `git send-pack` the call runs, read once for both push rules, with HEAD and the
     upstreams of branches wherever the Git commands before it in the call may leave them: see `Replay`. A
     reading lists only branches no earlier reading of the push lists."""
-    calls = [(shell, context.git_call(shell)) for shell in context.commands] if context.shell_call else []
-    if not any(call and call.command in ("push", "send-pack") for _, call in calls):
-        return []
     found: list[Push] = []
     earlier: list[tuple[Shell, GitCall]] = []  # The Git commands before it that may move HEAD or upstreams.
-    for shell, call in calls:
+    for shell, call in [(shell, context.git_call(shell)) for shell in context.commands]:
         if call is None:
             continue
         if call.command in ("push", "send-pack"):

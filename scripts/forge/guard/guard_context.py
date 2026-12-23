@@ -171,3 +171,11 @@ def names_same_file(context: Context, path: str, other: str) -> bool:
         return False
     anchor = _anchor(context, path)
     return anchor[0] is not None and anchor == _anchor(context, other)
+
+
+def path_below(context: Context, path: str, folder: str) -> str | None:
+    """`path` relative to `folder` when it lies strictly inside it, as written or through links."""
+    for spelling in dict.fromkeys((path, context.resolve(path, None, follow=True) or path)):
+        if context.inside(spelling, folder, strict=True):
+            return context.path.relpath(spelling, folder)
+    return None

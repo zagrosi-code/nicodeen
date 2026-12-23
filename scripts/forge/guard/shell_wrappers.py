@@ -9,7 +9,6 @@ from dataclasses import replace
 from typing import ClassVar
 
 from .shell_expansion import ShellExpansion
-from .shell_printf import echo_output, printf_output
 from .shell_state import Shell, State, Value
 from .shell_words import GuardError
 
@@ -313,10 +312,10 @@ class ShellWrappers(ShellExpansion):
             text = shell.stdin[0].text if len(shell.stdin) == 1 else None
         elif feed is None or (words := feed.texts()) is None:
             return []
-        elif feed.program == "echo":
-            return echo_output(words)
-        elif feed.program == "printf":
-            text = printf_output(words)
+        elif feed.program in ("echo", "printf"):
+            from .shell_printf import echo_output, printf_output
+
+            return echo_output(words) if feed.program == "echo" else [printf_output(words)]
         elif feed.program == "cat" and not words and feed.stdin and len(feed.stdin) == 1:
             text = feed.stdin[0].text
         else:

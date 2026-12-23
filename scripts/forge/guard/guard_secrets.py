@@ -11,17 +11,14 @@ from collections.abc import Callable, Iterator
 from .guard_config import RULES
 from .guard_context import Context, Finding, quoted, values_within
 from .guard_copies import COPIERS, copied_arguments
-from .guard_curl import Curl
-from .guard_fetch import Fetch
 from .guard_files import host_dirs
 from .guard_git import GitCall
 from .guard_powershell import (GET_CONTENT, GET_CONTENT_VALUES, PWSH_COPIERS, PWSH_PATHS, SELECT_STRING,
-                               SELECT_STRING_VALUES, pwsh_arguments, pwsh_sources)
+                               SELECT_STRING_VALUES, WEB_CMDLETS, pwsh_arguments, pwsh_sources)
 from .shell_globs import braces
 from .shell_options import FILE_OPTIONS, PATTERN_OPTIONS, PATTERN_READERS, option_pairs
 from .shell_state import Shell, Value, single
 from .guard_text import CLI_FLAGS, PLAIN_READERS, cli_words, outside_messages
-from .guard_wget import WEB_CMDLETS, read_web_cmdlet, read_wget
 
 _SECRET_NAME = re.compile(r"\.env(?!(?:\..+)?\.(?:example|sample|template|dist)$).*|(?!(?:example|sample|template)\.).+\.env"
                           r"|id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?"
@@ -225,8 +222,16 @@ def _undo_patch(context: Context, shell: Shell) -> Iterator[list[Value] | None]:
         yield from (values_within(context, values, folder) for option, values in pairs if option == "--path")
 
 
-def _fetches(context: Context, shell: Shell) -> Fetch:
-    fetch, name = Fetch(), shell.program
+def _fetched(context: Context, shell: Shell) -> tuple[list[list[Value] | None], list[str]]:
+    """The arguments naming files a network client reads, and why it may read one the guard can't tell."""
+    name = shell.program
+    if name not in ("curl", "wget") and name not in WEB_CMDLETS:
+        return [], []
+    from .guard_curl import Curl
+    from .guard_fetch import Fetch
+    from .guard_wget import read_web_cmdlet, read_wget
+
+    fetch = Fetch()
     if name == "curl":
         Curl(context, shell, fetch).read()
     elif name == "wget":
@@ -234,7 +239,7 @@ def _fetches(context: Context, shell: Shell) -> Fetch:
     alias = shell.dialect == "pwsh" and context.nt and name in ("curl", "wget")  # Windows PowerShell's aliases.
     if alias or name in WEB_CMDLETS:
         read_web_cmdlet(context, shell, fetch, alias=alias)
-    return fetch
+    return fetch.files, fetch.opaque
 
 
 def _search_globs(shell: Shell) -> Iterator[str]:
@@ -290,9 +295,9 @@ def secret_rule(context: Context) -> Iterator[Finding]:
             if not shell.wrapper:
                 arguments.extend(_reader_values(context, shell))
                 patterns.extend(_search_globs(shell))
-                fetch = _fetches(context, shell)
-                arguments.extend(fetch.files)
-                opaque.extend(fetch.opaque)
+                files, unread = _fetched(context, shell)
+                arguments.extend(files)
+                opaque.extend(unread)
             for values in arguments:
                 for value in values or []:
                     if value.feed is not None and value.feed.program == "find":

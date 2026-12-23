@@ -21,11 +21,9 @@ from pathlib import Path
 from typing import Any
 
 from ..core import policy as _policy
-from .guard_binary import binary_rule
 from .guard_config import RULES, Config, runtime
 from .guard_context import PLAINLY, Context, Finding, acts, sentence
 from .guard_delete import delete_rule
-from .guard_push import force_push_rule, push_remote_rule
 from .guard_secrets import secret_rule
 from .shell_state import Shell
 from .shell_words import GuardError
@@ -199,11 +197,40 @@ def _searches(shell: Shell) -> bool:
         shell.dialect == "pwsh" and not options and (shell.feed is not None or words[:1] == ["remove"] != words))
 
 
+def _runs_git(context: Context, *commands: str) -> bool:
+    """Whether a shell call runs one of these Git commands."""
+    calls = map(context.git_call, context.commands) if context.shell_call else ()
+    return any(call is not None and call.command in commands for call in calls)
+
+
+# A rule that few calls can break loads its code only for those: the guard starts anew for every call.
+
+def _push_remote_rule(context: Context) -> Iterator[Finding]:
+    if _runs_git(context, "push", "send-pack"):
+        from .guard_push import push_remote_rule
+
+        yield from push_remote_rule(context)
+
+
+def _force_push_rule(context: Context) -> Iterator[Finding]:
+    if _runs_git(context, "push", "send-pack"):
+        from .guard_push import force_push_rule
+
+        yield from force_push_rule(context)
+
+
+def _binary_rule(context: Context) -> Iterator[Finding]:
+    if _runs_git(context, "commit"):
+        from .guard_binary import binary_rule
+
+        yield from binary_rule(context)
+
+
 def _wipe_rule(context: Context) -> Iterator[Finding]:
     rule = RULES[6]
     commands = [shell for shell in context.commands if acts(shell) and shell.program not in _WIPE_SAFE
                 and not _searches(shell)] if context.shell_call else []
-    if not commands:  # Loading the rest would only slow down every `ls`.
+    if not commands:
         return
     from . import guard_data
 
@@ -213,5 +240,5 @@ def _wipe_rule(context: Context) -> Iterator[Finding]:
 
 
 _CHECKS: dict[str, Callable[[Context], Iterator[Finding]]] = {
-    RULES[0]: delete_rule, RULES[1]: push_remote_rule, RULES[2]: force_push_rule, RULES[3]: secret_rule,
-    RULES[4]: binary_rule, RULES[5]: tamper_rule, RULES[6]: _wipe_rule}
+    RULES[0]: delete_rule, RULES[1]: _push_remote_rule, RULES[2]: _force_push_rule, RULES[3]: secret_rule,
+    RULES[4]: _binary_rule, RULES[5]: tamper_rule, RULES[6]: _wipe_rule}

@@ -14,7 +14,6 @@ _WGET_READS = frozenset({"input-file", "post-file", "body-file", "load-cookies",
 _WGET_SHORT = {**dict.fromkeys("aBoOPQtTUwlARDIXn", ""), "e": "execute", "i": "input-file"}
 _WGETRC_READS = frozenset({"input", "postfile", "bodyfile", "loadcookies", "inputmetalink"})  # Without case, - or _.
 _SYSTEM_WGETRC = ("/etc/wgetrc", "/usr/local/etc/wgetrc", "/opt/homebrew/etc/wgetrc")
-WEB_CMDLETS = frozenset({"invoke-webrequest", "iwr", "invoke-restmethod", "irm"})
 _WEB_VALUES = ("uri", "method", "custommethod", "body", "infile", "outfile", "headers", "contenttype", "form",
                "websession", "sessionvariable", "sv", "credential", "certificate", "certificatethumbprint",
                "useragent", "proxy", "proxycredential", "timeoutsec", "connectiontimeoutseconds",

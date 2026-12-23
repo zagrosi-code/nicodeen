@@ -320,8 +320,6 @@ def _unread_before(context: Context, call: GitCall, before: list[GitCall]) -> st
 
 def binary_rule(context: Context) -> Iterator[Finding]:
     rule = RULES[4]
-    if not context.shell_call:
-        return
     adds: dict[str, list[tuple[GitCall, bool]]] = {}  # Per reading of the call, the adds read so far.
     others: dict[str, list[GitCall]] = {}  # Per reading, the other Git commands read so far.
     limit = context.config.max_bytes()

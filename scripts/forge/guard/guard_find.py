@@ -9,7 +9,7 @@ import stat
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from .guard_context import Context
+from .guard_context import Context, path_below
 from .guard_delete import deleted_targets
 from .guard_git_options import GIT_RM_ALIASES, GIT_RM_NAMES, settled_options
 from .guard_powershell import (GET_CHILD_ITEM, GET_CHILD_ITEM_VALUES, PWSH_PATHS, changer_feed, piped_items,
@@ -45,14 +45,6 @@ class _Visit:
     printed: tuple[str, ...] | None
     kind: str | None
     depth: int
-
-
-def path_below(context: Context, path: str, folder: str) -> str | None:
-    """`path` relative to `folder` when it lies strictly inside it, as written or through links."""
-    for spelling in dict.fromkeys((path, context.resolve(path, None, follow=True) or path)):
-        if context.inside(spelling, folder, strict=True):
-            return context.path.relpath(spelling, folder)
-    return None
 
 
 def _names_below(context: Context, start: Target, path: str) -> list[str] | None:

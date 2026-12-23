@@ -34,6 +34,7 @@ SELECT_STRING = (*SELECT_STRING_VALUES, "simplematch", "casesensitive", "quiet",
                  "raw", "noemphasis", *PWSH_SWITCHES)
 ITEM_CHANGERS = frozenset({"remove-item", "ri", "move-item", "mi", "rename-item", "rni", "set-content", "sc",
                            "add-content", "ac", "clear-content", "clc", "clear-item", "cli", "set-item", "si"})
+WEB_CMDLETS = frozenset({"invoke-webrequest", "iwr", "invoke-restmethod", "irm"})
 WINDOWS_CHANGERS = frozenset({"rm", "del", "erase", "rd", "rmdir", "mv", "move", "ren"})  # Aliases on Windows.
 
 

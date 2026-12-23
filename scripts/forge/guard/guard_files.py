@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from ..core import policy as _policy
 from .guard_config import runtime
 from .guard_context import Context, once, names_same_file
-from .guard_edits import hook_settings
 
 _PATHEXT = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"  # Windows' default.
 
@@ -120,10 +119,6 @@ def may_change_guard(context: Context, text: str, folders: set[str]) -> str | No
     if interpreter_name(context, name):
         return "which may be a file Windows would run as the guard's interpreter"
     return None
-
-
-def changes_hooks(old: str | None, new: str | None, guarded: HostSettings) -> bool:
-    return hook_settings(old, guarded.toml) != hook_settings(new, guarded.toml)
 
 
 def guard_files(context: Context) -> list[str]:

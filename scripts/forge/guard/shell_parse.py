@@ -6,7 +6,6 @@ import re
 from typing import Any
 
 from .shell_globs import wild
-from .shell_windows import CmdParser, PwshParser
 from .shell_words import (CASE_ENDS, NAME, NESTING_LIMIT, Command, Group, GuardError, ParseError, Parser, Pipeline,
                           Word, merged_parts)
 
@@ -360,7 +359,13 @@ class PosixParser(Parser):
         return parse("".join(chars), self.dialect, self.depth + 1, ansi_c=self.ansi_c)
 
 
-_PARSERS = {"posix": PosixParser, "pwsh": PwshParser, "cmd": CmdParser}
+def _parser(dialect: str) -> type[Parser]:
+    """A dialect's parser. Those for Windows load when a call needs one."""
+    if dialect == "posix":
+        return PosixParser
+    from .shell_windows import CmdParser, PwshParser
+
+    return PwshParser if dialect == "pwsh" else CmdParser
 
 
 def parse(text: str, dialect: str, depth: int, *, spans: bool = False, ansi_c: bool = True) -> list:
@@ -372,7 +377,7 @@ def parse(text: str, dialect: str, depth: int, *, spans: bool = False, ansi_c: b
     found: list = []
     start = 0
     for attempt in range(_REPARSES):
-        parser = _PARSERS[dialect](text, depth, spans, start, ansi_c)
+        parser = _parser(dialect)(text, depth, spans, start, ansi_c)
         try:
             return found + parser.parse()
         except ParseError:

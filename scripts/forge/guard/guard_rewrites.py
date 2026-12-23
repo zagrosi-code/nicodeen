@@ -7,8 +7,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from .guard_context import Context, quoted, sentence
-from .guard_edits import current_text
-from .guard_files import HostSettings, changes_hooks, host_settings
+from .guard_edits import changes_hooks, current_text
+from .guard_files import HostSettings, host_settings
 from .guard_git import GitCall, git_paths, in_standing_folder, work_tree
 from .guard_git_options import named_object, rewriter_parts
 from .shell_globs import wild

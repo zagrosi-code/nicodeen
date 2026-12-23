@@ -7,16 +7,13 @@ from collections.abc import Iterator
 
 from ..core import policy as _policy
 from .guard_config import RULES
-from .guard_context import Context, Finding, acts, quoted, names_same_file, sentence
+from .guard_context import Context, Finding, acts, names_same_file, path_below, quoted, sentence
 from .guard_copies import COPIERS, copied_arguments
-from .guard_edits import current_text, text_after, tool_writes
-from .guard_files import (changes_copy, changes_guard, changes_hooks, guard_files, host_settings, host_settings_at,
-                          interpreter_name, may_change_guard, starts_guard)
-from .guard_find import path_below, traversed_guard_files
+from .guard_files import (changes_copy, changes_guard, guard_files, host_settings, host_settings_at, interpreter_name,
+                          may_change_guard, starts_guard)
 from .guard_git import work_tree
 from .guard_git_options import REWRITERS
 from .guard_powershell import ITEM_CHANGERS, PWSH_COPIERS, WINDOWS_CHANGERS, changer_feed, piped_items
-from .guard_rewrites import read_rewrite, rewritten_files
 from .shell_state import Shell, Value
 from .guard_text import WRITES, cli_words, only_reads, outside_messages
 
@@ -32,6 +29,8 @@ _CHANGES_WITH = {"sed": r"-[abElnrsuz]*[iI]|--i", **dict.fromkeys(("perl", "ruby
 
 
 def _tamper_tool(context: Context) -> Iterator[Finding]:
+    from .guard_edits import changes_hooks, current_text, text_after, tool_writes
+
     rule = RULES[5]
     how = context.how_user(rule, "makes this change")
     for raw, operation in tool_writes(context):
@@ -101,6 +100,52 @@ def _changed_arguments(context: Context, shell: Shell) -> Iterator[list[Value] |
         yield from ([Value(context.expand_home(text[3:]))] for text in texts if text and text.startswith("of="))
 
 
+def _tamper_command(context: Context, shell: Shell, files: list[str], folders: set[str], how: str) -> Iterator[Finding]:
+    """What a command that may write changes of the guard: its `files` by name, below a folder or through Git, the
+    `folders` that hold them, and its installed copies."""
+    rule, call = RULES[5], context.git_call(shell)
+    if call is not None and call.command in REWRITERS:  # Read exactly: what it discards or writes.
+        from .guard_rewrites import read_rewrite, rewritten_files
+
+        if call.cwd and work_tree(context, call) is None and not any(path_below(context, path, call.cwd) for path in (
+                context.config_file, *(item.path for item in host_settings(context)))):
+            return  # Outside Git, unless the call makes a repository there, which would hold no guard file.
+        for _, what in rewritten_files(context, call, read_rewrite(context, call)):
+            yield Finding(rule, f"git {call.command} {what}.", how)
+        return
+    from .guard_find import traversed_guard_files
+
+    program = shell.program or "a command"
+    for path, folder in dict.fromkeys(traversed_guard_files(context, shell, files)):
+        yield Finding(rule, f"it runs {program} on what lies below {quoted(folder)}, which may include "
+                            f"{quoted(path)}, {changes_guard(context, path) or 'a guard file'}.", how)
+    feed = changer_feed(context, shell)
+    piped = piped_items(context, feed) if feed is not None else []
+    for target in [*(target for values in shell.argv[1:] if values
+                     for target in context.targets(values, shell.cwd)), *piped]:
+        if target.path is None:
+            if target.unplaced and (what := may_change_guard(context, target.shown, folders)):
+                yield Finding(rule, f"it runs {program} on {quoted(target.shown)} in a folder the guard "
+                                    f"cannot resolve, {what}.", how)
+            continue
+        if what := changes_guard(context, target.path):
+            yield Finding(rule, f"it runs {program} on {quoted(target.path)}, {what}.", how)
+        elif not target.contents and any(names_same_file(context, target.path, folder) for folder in folders):
+            # A filtered listing's items are judged above by its filters.
+            yield Finding(rule, f"it runs {program} on {quoted(target.path)}, which holds hook settings.", how)
+    for target in (target for values in _changed_arguments(context, shell)
+                   for target in context.targets(values, shell.cwd)):
+        if target.path and (what := changes_copy(context, target.path)):
+            yield Finding(rule, f"it runs {program} on {quoted(target.path)}, {what}.", how)
+    for index in range(1, len(shell.argv)):
+        for value in _attached(shell.text(index)) if context.nt else []:  # Names in raw text cover the rest.
+            path = context.resolve(value, shell.cwd)
+            if starts_guard(context, path) if path else shell.cwd is None and interpreter_name(
+                    context, context.path.basename(value)):
+                yield Finding(rule, f"it runs {program} on {quoted(path or value)}, a file Windows would run as "
+                                    "the guard's interpreter.", how)
+
+
 def _tamper_shell(context: Context) -> Iterator[Finding]:
     rule = RULES[5]
     how = context.how_user(rule, "makes this change")
@@ -142,45 +187,8 @@ def _tamper_shell(context: Context) -> Iterator[Finding]:
             if named and any(target.path is None and not target.unplaced for target in targets):
                 yield Finding(rule, f"it redirects output into a path only the shell knows, and the command names "
                                     f"{named[0]}, which may be the guardrails config or a host settings file.", how)
-        if shell not in unsafe:
-            continue
-        call = context.git_call(shell)
-        if call is not None and call.command in REWRITERS:  # Read exactly: what it discards or writes.
-            if call.cwd and work_tree(context, call) is None and not any(path_below(context, path, call.cwd) for path in (
-                    context.config_file, *(item.path for item in host_settings(context)))):
-                continue  # Outside Git, unless the call makes a repository there, which would hold no guard file.
-            for _, what in rewritten_files(context, call, read_rewrite(context, call)):
-                yield Finding(rule, f"git {call.command} {what}.", how)
-            continue
-        program = shell.program or "a command"
-        for path, folder in dict.fromkeys(traversed_guard_files(context, shell, files)):
-            yield Finding(rule, f"it runs {program} on what lies below {quoted(folder)}, which may include "
-                                f"{quoted(path)}, {changes_guard(context, path) or 'a guard file'}.", how)
-        feed = changer_feed(context, shell)
-        piped = piped_items(context, feed) if feed is not None else []
-        for target in [*(target for values in shell.argv[1:] if values
-                         for target in context.targets(values, shell.cwd)), *piped]:
-            if target.path is None:
-                if target.unplaced and (what := may_change_guard(context, target.shown, folders)):
-                    yield Finding(rule, f"it runs {program} on {quoted(target.shown)} in a folder the guard "
-                                        f"cannot resolve, {what}.", how)
-                continue
-            if what := changes_guard(context, target.path):
-                yield Finding(rule, f"it runs {program} on {quoted(target.path)}, {what}.", how)
-            elif not target.contents and any(names_same_file(context, target.path, folder) for folder in folders):
-                # A filtered listing's items are judged above by its filters.
-                yield Finding(rule, f"it runs {program} on {quoted(target.path)}, which holds hook settings.", how)
-        for target in (target for values in _changed_arguments(context, shell)
-                       for target in context.targets(values, shell.cwd)):
-            if target.path and (what := changes_copy(context, target.path)):
-                yield Finding(rule, f"it runs {program} on {quoted(target.path)}, {what}.", how)
-        for index in range(1, len(shell.argv)):
-            for value in _attached(shell.text(index)) if context.nt else []:  # Names in raw text cover the rest.
-                path = context.resolve(value, shell.cwd)
-                if starts_guard(context, path) if path else shell.cwd is None and interpreter_name(
-                        context, context.path.basename(value)):
-                    yield Finding(rule, f"it runs {program} on {quoted(path or value)}, a file Windows would run as "
-                                        "the guard's interpreter.", how)
+        if shell in unsafe:
+            yield from _tamper_command(context, shell, files, folders, how)
 
 
 def tamper_rule(context: Context) -> Iterator[Finding]:
