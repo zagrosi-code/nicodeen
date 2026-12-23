@@ -339,6 +339,9 @@ _CUT_KEY = re.compile(
     rf"(?=[A-Za-z0-9+/=]*?[A-Z])(?=[A-Za-z0-9+/=]*?[0-9])[A-Za-z0-9+/=]{{40,}}+{_CUT_LINE_END}"
     rf"(?:{_BREAK}(?P=prefix)[A-Za-z0-9+/=]{{16,}}+{_CUT_LINE_END})*+"
     rf"(?:(?:{_BREAK}(?P=prefix)[A-Za-z0-9+/=]++)?{_BREAK}(?P=prefix)[ \t]*+-----END {_LABEL})?")
+# Lines picked from a file can be a key's without its header: such base64 with nothing else on its line, and the lines that go on.
+_KEY_PART = re.compile(r"^[ \t]*+(?=\S*?[a-z])(?=\S*?[A-Z])(?=\S*?[0-9])[A-Za-z0-9+/]{40,}+={0,2}[ \t]*+(?=\r?$)"
+                       r"(?:\r?\n[ \t]*+(?:[A-Za-z0-9+/]{16,}+={0,2}|[A-Za-z0-9+/]++={1,2})[ \t]*+(?=\r?$))*", re.MULTILINE)
 
 
 def _secret_name(name: str) -> bool:
@@ -403,12 +406,15 @@ def _redact_assignments(text: str, note: bool) -> str:
     return "".join(parts) + text[done:]
 
 
-def redact(text: str, *, cut: bool = False, note: bool = False) -> str:
+def redact(text: str, *, cut: bool = False, note: bool = False, part: bool = False) -> str:
     """Replace secrets in captured output with a marker; deterministic and idempotent, and only secrets change,
     so line endings stay as captured.
 
-    `cut` says the text is a tail whose start the output limit removed, and `note` that somebody wrote it in Markdown.
+    `cut` says the text is a tail whose start the output limit removed, `note` that somebody wrote it in Markdown, and
+    `part` that it is some lines of a file.
     """
+    if part:
+        text = _KEY_PART.sub(REDACTED, text)
     if cut and (key := _CUT_KEY.match(text)):
         text = REDACTED + text[key.end():]
     for _ in range(4):

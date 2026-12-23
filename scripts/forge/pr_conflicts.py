@@ -178,7 +178,8 @@ def _commits(root: Path, case: Case, side: int, paths: list[str], lines: list[st
 
 def _shown(lines: list[str]) -> list[str]:
     more = len(lines) - LINES
-    return [*map(_verification.redact, lines[:LINES]), *([f"… {_output.plural(more, 'more line')}"] if more > 0 else [])]
+    shown = _verification.redact("\n".join(lines[:LINES]), part=True).split("\n") if lines else []
+    return [*shown, *([f"… {_output.plural(more, 'more line')}"] if more > 0 else [])]
 
 
 def _open(root: Path, case: Case, both: list[str], result: dict[str, _integrity.FileChange]) -> tuple[list[str], list[str]]:

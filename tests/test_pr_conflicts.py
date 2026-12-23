@@ -1,5 +1,6 @@
 """A merge held against both sides: what clashes, what a resolution lost, and that a good merge brings no finding."""
 
+import base64
 import json
 import random
 import subprocess
@@ -228,6 +229,22 @@ def test_one_side_deleted_what_the_other_changed(parted):
     merge(root, {})
     git(root, "rm", "-qf", "shop.py")
     assert told(conflicts(root)) == [("lost", "shop.py", None, [("work", "gone", OURS.splitlines()[2:])])]
+
+
+@pytest.mark.parametrize("size", [121, 1200])
+def test_no_line_of_a_key_is_shown(parted, size):
+    """Both sides share its header and footer, which stand outside the clash."""
+    def pem(seed):
+        body = base64.encodebytes(random.Random(seed).randbytes(size)).decode().replace("\n", "")
+        return "\n".join(["-----BEGIN " + "PRIVATE KEY-----", *(body[at:at + 64] for at in range(0, len(body), 64)), "-----END " + "PRIVATE KEY-----\n"])
+
+    keys = [pem(seed) for seed in range(3)]
+    root = parted({"dev.pem": keys[1]}, {"dev.pem": keys[2]}, {**SHOP, "dev.pem": keys[0]})
+    for state, files in (("planned", None), ("open", {}), ("settled", {"dev.pem": keys[1]})):
+        if files is not None:
+            merge(root, files) if state == "open" else write(root, files)
+        said = json.dumps(report := conflicts(root)) + conflicts(root, "--pretty")
+        assert report["state"] == state and "[REDACTED]" in said and not [line for key in keys for line in key.split("\n")[1:-2] if line in said]
 
 
 def test_text_from_the_repository_is_shown_safely(parted):
