@@ -97,6 +97,8 @@ JOB = "\n\nclass {0}_@:\n    def __init__(self):\n        self.name = '{0}_@'\n\
 LOAD = "def run_@(path):\n    log_@(path)\n    data_@ = load(path)\n    save_@(data_@)\n"
 GUARD = LOAD.replace("    data_@ = load(path)\n", "    if path.exists():\n        data_@ = load(path)\n")
 CALL = "const a_@ = 1;\ncall_@(alpha, beta);\nconst z_@ = 2;\n"
+STEP = "\n\ndef {0}_@(x):\n    step(x)\n    {0}(x)\n    step(x)\n"
+CHAIN = "a1 = 1\na2 = 2\na3 = 3\na4 = 4\na5 = 5\na6 = 6\na7 = 7\na8 = 8\n"
 PAGE = "\nGit writes this:\n\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> main\n"
 UNREADABLE = "can't be read any more, though both sides' versions can: "
 # A file, what stood there, what each side made of it, what the merge did, and what is said of that.
@@ -149,6 +151,21 @@ SETTLED = [
      [("lost", 3, ("main", "gone", ["    data_unguarded = load(path, 1)"]))]),
     # Both kept: two classes with the same methods, and a page about conflict markers.
     ("jobs.py", "import os\n", *("import os\n" + jobs for jobs in (JOB.format("Mail"), JOB.format("Text"), JOB.format("Mail") + JOB.format("Text"))), []),
+    # An import that both sides added counts once, wherever each of them put it.
+    ("imports.py", "import os\n\nx = 1\n", "import json\nimport os\n\nx = 1\n", "import os\nimport json\n\nx = 1\n", "import json\nimport os\n\nx = 1\n", []),
+    ("imported.py", "import os\n\nx = 1\n", "import json\nimport os\n\nx = 1\n", "import os\nimport json\n\nx = 1\n", "import json\nimport os\nimport json\n\nx = 1\n",
+     [("twice", 1, "stands 2 times, though both sides meant one: lines 1, 3")]),
+    # Equal lines: each of two functions lacks one, and of two that neither side touched one only moved.
+    ("steps.py", BODY, BODY + STEP.format("tax"), BODY + STEP.format("fee"), BODY + STEP.format("tax").replace("(x):\n    step(x)", "(x):") + STEP.format("fee").replace("(x):\n    step(x)", "(x):"),
+     [("lost", 10, ("work", "gone", ["    step(x)"]), ("main", "gone", ["    step(x)"]))]),
+    ("log.py", "a_@()\nlog()\nb_@()\nlog()\nc_@()\n", "x_@()\na_@()\nlog()\nb_@()\nlog()\nc_@()\n", "a_@()\nlog()\nb_@()\nlog()\nc_@()\ny_@()\n",
+     "x_@()\na_@()\nb_@()\nc_@()\nlog()\ny_@()\n", [("lost", 3, ("dropped", ["log()"]))]),
+    # Changes that reach into each other are one place; and what both sides indented is lost all the same.
+    ("chain.py", CHAIN, CHAIN.replace("a1 = 1\na2 = 2", "a1 = 10\na2 = 20").replace("a6 = 6\na7 = 7", "a6 = 60\na7 = 70"),
+     *[CHAIN.replace("a2 = 2\na3 = 3\na4 = 4\na5 = 5\na6 = 6", "a2 = 200\na3 = 300\na4 = 400\na5 = 500\na6 = 600")] * 2,
+     [("lost", 1, ("work", "gone", ["a1 = 10", "a2 = 20"]), ("work", "back", ["a1 = 1"]), ("work", "gone", ["a6 = 60", "a7 = 70"]), ("work", "back", ["a7 = 7"]))]),
+    ("guards.py", LOAD, GUARD, GUARD.replace("exists", "is_file"), LOAD.replace("    data_@ = load(path)\n", ""),
+     [("lost", 3, ("work", "gone", ["    if path.exists():", "        data_guards = load(path)"]), ("main", "gone", ["    if path.is_file():"]))]),
     ("markers.md", "A page\n", "A page\n" + PAGE, "A better page\n", "A better page\n" + PAGE, []),
 ]
 
@@ -161,7 +178,7 @@ def test_what_a_resolution_lost(parted, tool, monkeypatch):
     report = tool.check(root)
     assert told(report) == {row[0]: row[5] for row in SETTLED if row[5]} and report["state"] == "settled"
     lost = [finding for finding in report["findings"] if finding["kind"] == "lost"]
-    assert report["wrote"] - report["kept"] == sum(side["lost"] for finding in lost for side in finding["sides"]) == 11
+    assert report["wrote"] - report["kept"] == sum(side["lost"] for finding in lost for side in finding["sides"]) == 20
     # Once it is committed it still says so, and also when more work follows.
     git(root, "add", "-A")
     git(root, "commit", "-qm", "Merge branch 'main' into work")
@@ -433,21 +450,27 @@ def test_files_that_a_tool_writes(parted, tool):
 
 def test_a_file_that_goes_by_another_name(parted, tool):
     """Renamed by one side and changed by the other; renamed by both; and two migrations, of which one got the next number."""
-    longer = BODY + KEPT
-    root = parted({"a.py": None, "a/shop.py": longer, "b.py": None, "b/ours.py": longer.replace("return 1", "return 3"), "db/0007_tax.sql": "select tax_@;\n"},
-                  {"a.py": longer.replace("sum(rows)", "sum(rows, 1)"), "b.py": None, "b/theirs.py": longer.replace("return 2", "return 4"), "db/0007_fee.sql": "select fee_@;\n"},
-                  {"a.py": longer, "b.py": longer})
+    longer, table = BODY + KEPT, "create table fee_@;\nalter table fee_@ add a;\nselect 7;\n"
+    root = parted({"a.py": None, "a/shop.py": longer, "b.py": None, "b/ours.py": longer.replace("return 1", "return 3"), "c.py": None, "c/shop.py": BODY,
+                   "db/0007_tax.sql": "select tax_@;\n"},
+                  {"a.py": longer.replace("sum(rows)", "sum(rows, 1)"), "b.py": None, "b/theirs.py": longer.replace("return 2", "return 4"), "c.py": OURS * 3 + THEIRS * 3,
+                   "db/0007_fee.sql": table, "logo.png": b"\0a"},
+                  {"a.py": longer, "b.py": longer, "c.py": BODY})
     assert [clash["path"] for clash in tool.check(root, "main")["clashes"]] == ["b.py"]
     merge(root, {})
     git(root, "rm", "-q", "--cached", "b.py")
     (root / "b/theirs.py").unlink()
     git(root, "mv", "db/0007_fee.sql", "db/0008_fee.sql")
+    (root / "img").mkdir()
+    git(root, "mv", "logo.png", "img/logo.png")
     write(root, own({"b/ours.py": longer.replace("return 1", "return 3").replace("return 2", "return 4")}))
     git(root, "add", "-A")
     report = tool.check(root)
     assert not report["findings"] and not report["leads"] and not report["strays"]
-    write(root, own({"a/shop.py": longer}))
-    assert told(tool.check(root)) == {"a/shop.py": [("lost", 5, ("main", "gone", ["    result_a = sum(rows, 1)"]), ("main", "back", ["    result_a = sum(rows)"]))]}
+    write(root, own({"a/shop.py": longer, "db/0008_fee.sql": table.replace("7", "8")}))
+    assert told(tool.check(root)) == {
+        "a/shop.py": [("lost", 5, ("main", "gone", ["    result_a = sum(rows, 1)"]), ("main", "back", ["    result_a = sum(rows)"]))],
+        "db/0008_fee.sql": [("lost", 3, ("main", "gone", ["select 7;"]), ("written", ["select 8;"]))]}
 
 
 def test_what_comes_in_by_its_name(clashing, tool):
@@ -602,8 +625,10 @@ def test_what_it_cannot_compare(clashing, tool, tmp_path, monkeypatch):
     git(clashing, "reset", "-q", "--hard", "HEAD~1")
     with pytest.raises(ValueError, match="needs Git 2.38. Run `git merge --no-commit --no-ff main`"):
         tool.check(clashing, "main")
-    merge(clashing, {"shop.py": BODY + OURS})
-    assert told(tool.check(clashing)) == {"shop.py": [("lost", 7, ("main", "gone", lines(THEIRS)[2:]))]}
+    merge(clashing, {"shop.py": BODY + OURS, "more.py": "x = 1\n"})
+    git(clashing, "add", "more.py")
+    report = tool.check(clashing)
+    assert told(report) == {"shop.py": [("lost", 7, ("main", "gone", lines(THEIRS)[2:]))]} and report["strays"] == ["more.py"]
 
 
 def test_from_the_command_line(clashing):
