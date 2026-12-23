@@ -296,16 +296,11 @@ def _baseline(change: Change, command: list[str], earlier: Callable[[bool], Iter
 
 
 def _within(target: Path, names: list[str]) -> list[Path]:
-    """These files and folders and what the folders hold, as a pair observes them: no links and no installed packages, which
-    lead out of a copy."""
-    found = []
-    for path in [target / name for name in names if not (target / name).is_symlink()]:
-        found.append(path)
-        for folder, folders, files in os.walk(path):
-            folders[:] = [name for name in folders if name not in mutable_inputs._IGNORED_SOURCE_DIRECTORIES]
-            inner = [Path(folder, name) for name in [*folders, *files]]
-            found += [entry for entry in inner if not entry.is_symlink()]
-    return found
+    """These files and folders and what the folders hold, but no links, which may lead out of a copy, as installed packages
+    do."""
+    paths = [target / name for name in names]
+    inner = [Path(folder, name) for path in paths for folder, folders, files in os.walk(path) for name in [*folders, *files]]
+    return [path for path in [*paths, *inner] if not path.is_symlink()]
 
 
 def _granted(paths: list[Path], umask: int) -> None:

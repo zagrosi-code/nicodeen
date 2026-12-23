@@ -1161,7 +1161,7 @@ def test_what_an_earlier_section_built_never_goes_back(tmp_path, records):
     (repo / SOURCES[SECTION]).write_text("def sign_in(): pass\n")
     capture(runtime, repo, SECOND, argv)
     submit(runtime, repo, SECOND, "--file", "src")
-    if records == "in one commit":
+    if records in ("in one commit", "at the end"):
         (repo / SOURCES[SECTION]).write_text("def sign_in(): return  # polished\n")
     commit(repo, "build the second")
     here = checkout(repo, "clone")
@@ -1341,6 +1341,7 @@ def test_a_baseline_leaves_installed_packages_alone(tmp_path):
     commit(here, "a link")
     before = seen()
     set_up(runtime, here, "--section", SECTION)
+    capture(runtime, here, SECTION, PRESERVED, "--stage", "baseline", "--before", "HEAD", ok=False)
     capture(runtime, here, SECTION, PRESERVED, "--stage", "baseline", "--before")
     assert seen() == before and tool.read_text() == "tool\n"
 
@@ -1354,8 +1355,10 @@ def test_a_moved_file_goes_back_to_its_old_place(tmp_path):
     commit(repo, "the source to move")
     set_up(runtime, repo)
     argv = [sys.executable, "-c", "import glob, sys; sys.exit(not any('value' in open(name).read() for name in glob.glob('src/*.py')))"]
-    capture(runtime, repo, SECTION, argv)
-    git(repo, "mv", "src/old.py", SOURCES[SECTION])
+    (repo / "src/old.py").rename(repo / SOURCES[SECTION])  # Git sees that one is gone, not where it went.
+    result = capture(runtime, repo, SECTION, argv, "--before")
+    assert (result["outcome"], result["before"]["changed"]) == ("passed", [SOURCES[SECTION], "src/old.py"])
+    git(repo, "add", "-A")
     capture(runtime, repo, SECTION, argv)
     submit(runtime, repo, SECTION, "--red-waiver", "refactor", "Only moves the file")
     commit(repo, "move it")
