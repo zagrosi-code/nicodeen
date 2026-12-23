@@ -124,7 +124,7 @@ def git(cwd: Path, *args: str) -> str:
 
 def shells(forge, root: Path, command: str, tool: str = "Bash") -> list:
     # Claude Code's Bash tool runs a POSIX shell everywhere; another host may also run PowerShell on Windows.
-    reader = forge.guard_shell.ShellReader(event(tool, {"command": command}, root), root, host="claude")
+    reader = forge.shell_reader.ShellReader(event(tool, {"command": command}, root), root, host="claude")
     dialect = "pwsh" if tool == "PowerShell" else "posix"
     return [shell for shell in reader.commands if shell.dialect == dialect]
 
@@ -846,10 +846,9 @@ def test_rules_pass_bash_brackets_that_match_nothing_guarded(guard, tree):
 
 def test_bash_brackets_survive_windows_paths(forge):
     """A class read as characters holds no `/`, `\\` or `:`, where a Windows path splits."""
-    shell = forge.guard_shell
     for glob in (".[[:punct:]]", ".[[:graph:]]", "[[:print:]]", "[[:alpha:][:space:]]", "[![:cntrl:]]"):
-        read = shell._bash_brackets(glob)
-        assert shell._windows_path("C:\\w\\" + read + "\\v") == "C:\\w\\" + read + "\\v", glob
+        path = "C:\\w\\" + forge.shell_globs.bash_brackets(glob) + "\\v"
+        assert forge.shell_paths._windows_path(path) == path, glob
 
 
 def test_delete_rule_passes_dot_globs_that_match_neither_dot_name(guard, tree):
@@ -1703,7 +1702,7 @@ def test_push_rules_list_origins_unlisted_urls(forge, repo):
     allow(repo, push_remote=["github.com/acme/*"])
     assert forge.guard_push.unlisted_origin_urls(repo) == ["gitlab.com/acme/app"]
     git(repo, "remote", "remove", "origin")
-    with pytest.raises(forge.guard_shell.GuardError, match="origin"):
+    with pytest.raises(forge.shell_words.GuardError, match="origin"):
         forge.guard_push.unlisted_origin_urls(repo)
 
 
@@ -2009,7 +2008,7 @@ def test_secret_read_ends_a_powershell_word_at_its_leading_quote(forge, guard, s
         for command in (f"Copy-Item {quote}{key}{quote}x.pub", f"Copy-Item {quote}{key}{quote}.Trim() x"):
             assert rules_of(denied(guard, secrets, event("PowerShell", {"command": command}, secrets))) == [
                 "secret-read"], command
-    pipeline, = forge.guard_shell.parse(f"Write-Output {quote}a{quote}b {quote}c{quote}.Length {quote}d{quote}[0] "
+    pipeline, = forge.shell_parse.parse(f"Write-Output {quote}a{quote}b {quote}c{quote}.Length {quote}d{quote}[0] "
                                         f"{quote}e{quote}::f g{quote}h{quote}i", "pwsh", 0)
     assert [word.plain() for word in pipeline[0].words] == ["Write-Output", "a", "b", None, None, None, "ghi"]
 
@@ -3304,7 +3303,7 @@ def test_windows_powershell_reading_keeps_a_quoted_expansion_one_word(forge, gua
     command = ('python3 x.py hooks install --host claude --target-dir="$(git rev-parse --show-toplevel)" '
                '--planning-dir p')
     assert guard.decide(bash(command, windows), windows, host="codex") is None
-    reader = forge.guard_shell.ShellReader(bash("bash -c 'rm -rf ~/x'", windows), windows, host="codex")
+    reader = forge.shell_reader.ShellReader(bash("bash -c 'rm -rf ~/x'", windows), windows, host="codex")
     assert [(shell.dialect, shell.program) for shell in reader.commands] == [
         ("posix", "bash"), ("posix", "rm"), ("pwsh", "bash"), ("posix", "rm")]  # Both readings, each once.
 

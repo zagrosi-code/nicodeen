@@ -10,7 +10,9 @@ from .guard_context import Context
 from .guard_git import GitCall, git_lines
 from .guard_git_options import (BRANCH_ALIASES, BRANCH_MODES, PUSH_ALIASES, REBASE_NAMES, REBASE_VALUES, branch_pairs,
                                 negatable, push_pairs, rewriter_pairs, rewriter_parts, settled_options)
-from .guard_shell import GuardError, Shell, Value, option_pairs, single
+from .shell_options import option_pairs
+from .shell_state import Shell, Value, single
+from .shell_words import GuardError
 
 
 @dataclass(frozen=True)

@@ -13,7 +13,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
-from .guard_shell import GIT_ENVIRONMENT, NESTING_LIMIT, GuardError, Shell, ShellReader, Value, single
+from .shell_expansion import GIT_ENVIRONMENT
+from .shell_reader import ShellReader
+from .shell_state import Shell, Value, single
+from .shell_words import NESTING_LIMIT, GuardError
 
 GIT_TIMEOUT = 10.0
 

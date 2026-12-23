@@ -7,7 +7,8 @@ import re
 from typing import Any
 
 from .guard_context import Context
-from .guard_shell import PATCH_FILES, GuardError
+from .shell_options import PATCH_FILES
+from .shell_words import GuardError
 
 
 def hook_settings(text: str | None, toml: bool) -> dict[str, Any]:

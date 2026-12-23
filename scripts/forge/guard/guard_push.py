@@ -11,7 +11,8 @@ from .guard_context import Context, Finding, once, quoted, sentence
 from .guard_git import GitCall, git_lines
 from .guard_push_targets import Push, read_push, same_destination, url_key
 from .guard_replay import Replay
-from .guard_shell import Shell, wild
+from .shell_globs import wild
+from .shell_state import Shell
 
 # The Git commands that may move HEAD or give a branch an upstream for a later push to read.
 _SHIFTERS = frozenset({"switch", "checkout", "symbolic-ref", "branch", "rebase", "stash", "bisect", "push"})

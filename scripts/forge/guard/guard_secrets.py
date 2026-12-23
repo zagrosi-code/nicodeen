@@ -17,7 +17,9 @@ from .guard_files import host_dirs
 from .guard_git import GitCall
 from .guard_powershell import (GET_CONTENT, GET_CONTENT_VALUES, PWSH_COPIERS, PWSH_PATHS, SELECT_STRING,
                                SELECT_STRING_VALUES, pwsh_arguments, pwsh_sources)
-from .guard_shell import FILE_OPTIONS, PATTERN_OPTIONS, PATTERN_READERS, Shell, Value, braces, option_pairs, single
+from .shell_globs import braces
+from .shell_options import FILE_OPTIONS, PATTERN_OPTIONS, PATTERN_READERS, option_pairs
+from .shell_state import Shell, Value, single
 from .guard_text import CLI_FLAGS, PLAIN_READERS, command_words, outside_messages
 from .guard_wget import WEB_CMDLETS, read_web_cmdlet, read_wget
 

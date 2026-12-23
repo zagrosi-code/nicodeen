@@ -65,7 +65,8 @@ def _shell_paths(command: Any) -> list[str] | str:
         words = None
     if not words or words[0] not in READERS:
         return "the command is not one cat, head, tail, sed -n, grep or rg call"
-    from ..guard.guard_shell import FILE_OPTIONS, PATTERN_OPTIONS, PATTERN_READERS, Value, option_pairs
+    from ..guard.shell_options import FILE_OPTIONS, PATTERN_OPTIONS, PATTERN_READERS, option_pairs
+    from ..guard.shell_state import Value
 
     short, long = PATTERN_READERS.get(words[0], COUNTERS if words[0] in ("head", "tail") else ("", ()))
     pairs = list(option_pairs([[Value(word)] for word in words], short=short, optional="iI" if words[0] == "sed" else "",
@@ -104,7 +105,7 @@ def _paths(event: dict[str, Any], host: str) -> list[str] | str:
     command = command[-1] if isinstance(command, list) and command and isinstance(command[-1], str) else command
     if not isinstance(command, str):
         return "the patch is not text"
-    from ..guard.guard_shell import PATCH_FILES
+    from ..guard.shell_options import PATCH_FILES
 
     return ([path for kind, path in PATCH_FILES.findall(command) if kind != "Delete File"]
             or "the patch adds or updates no file")

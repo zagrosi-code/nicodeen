@@ -6,7 +6,7 @@ import re
 
 from .guard_context import Context
 from .guard_git_options import commit_pairs
-from .guard_shell import Shell
+from .shell_state import Shell
 
 PLAIN_READERS = frozenset({"cat", "bat", "batcat", "less", "more", "head", "tail", "strings", "od", "grep", "egrep",
                            "fgrep", "rg", "jq", "wc", "get-content", "gc", "type", "select-string", "sls", "findstr",

@@ -11,7 +11,8 @@ from urllib.parse import unquote
 
 from .guard_config import CONFIG_LIMIT
 from .guard_context import Context, acts, quoted
-from .guard_shell import GuardError, Shell, Value
+from .shell_state import Shell, Value
+from .shell_words import GuardError
 from .guard_text import WRITES, command_words, only_reads, outside_messages
 
 

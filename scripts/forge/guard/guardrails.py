@@ -27,7 +27,8 @@ from .guard_context import PLAINLY, Context, Finding, acts, sentence
 from .guard_delete import delete_rule
 from .guard_push import force_push_rule, push_remote_rule
 from .guard_secrets import secret_rule
-from .guard_shell import GuardError, Shell
+from .shell_state import Shell
+from .shell_words import GuardError
 from .guard_tamper import tamper_rule
 from .guard_text import PLAIN_READERS, command_words
 

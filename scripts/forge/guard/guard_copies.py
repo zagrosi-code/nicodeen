@@ -7,7 +7,9 @@ from dataclasses import replace
 
 from .guard_context import Context
 from .guard_powershell import COPY_ITEM, COPY_ITEM_VALUES, PWSH_COPIERS, PWSH_PATHS, pwsh_arguments
-from .guard_shell import Shell, Target, Value, option_pairs
+from .shell_options import option_pairs
+from .shell_state import Shell, Value
+from .shell_targets import Target
 
 _RSYNC_VALUES = frozenset((
     "--exclude --include --filter --rsh --files-from --exclude-from --include-from --backup-dir --temp-dir "

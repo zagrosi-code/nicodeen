@@ -14,7 +14,10 @@ from .guard_delete import deleted_targets
 from .guard_git_options import GIT_RM_ALIASES, GIT_RM_NAMES, settled_options
 from .guard_powershell import (GET_CHILD_ITEM, GET_CHILD_ITEM_VALUES, PWSH_PATHS, changer_feed, piped_items,
                                pwsh_arguments)
-from .guard_shell import GuardError, Shell, Target, Value, find_parts, option_pairs, single
+from .shell_options import find_parts, option_pairs
+from .shell_state import Shell, Value, single
+from .shell_targets import Target
+from .shell_words import GuardError
 
 _FIND_EXECS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 _FIND_OUTPUTS = frozenset({"-print", "-print0", "-printf", "-ls"})  # What a pipe or an -exec command may get.

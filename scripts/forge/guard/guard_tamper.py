@@ -17,7 +17,7 @@ from .guard_git import work_tree
 from .guard_git_options import REWRITERS
 from .guard_powershell import ITEM_CHANGERS, PWSH_COPIERS, WINDOWS_CHANGERS, changer_feed, piped_items
 from .guard_rewrites import read_rewrite, rewritten_files
-from .guard_shell import Shell, Value
+from .shell_state import Shell, Value
 from .guard_text import WRITES, command_words, only_reads, outside_messages
 
 _HOOKS_ACTION = r"\bhooks(?:\W+--(?:pretty|full-output))*\W+{}\b"

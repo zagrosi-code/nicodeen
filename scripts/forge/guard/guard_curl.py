@@ -8,7 +8,9 @@ from itertools import product
 
 from .guard_context import Context, quoted
 from .guard_fetch import Fetch, client_config, default_configs, file_url_paths, local_paths, program_dirs, url_scheme
-from .guard_shell import GLOB_LIMIT, NESTING_LIMIT, Shell, Value, single
+from .shell_state import Shell, Value, single
+from .shell_targets import GLOB_LIMIT
+from .shell_words import NESTING_LIMIT
 
 _CURL_VALUES = frozenset((  # curl 8's long options taking a value. One missing makes the guard read its value as a
     # URL too, at no cost; one taking no value would hide the URL after it.

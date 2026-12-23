@@ -18,7 +18,10 @@ import re
 from typing import NamedTuple
 from urllib.parse import unquote
 
-from .guard_shell import GuardError, Shell, ShellReader, _program, _State, parse
+from .shell_parse import parse
+from .shell_reader import ShellReader
+from .shell_state import Shell, State, program_name
+from .shell_words import GuardError
 
 SETTINGS_LIMIT = 256 * 1024
 # Whole names: anybody may own one that only begins like these, such as `localhost.shop.io`.
@@ -186,7 +189,7 @@ Settings = list[list[Source]]  # Nearest first. Those as near as each other all 
 
 def _tool(word: str) -> str:
     """The program a command word runs, without what its installer adds, `python` for `python3.12`; "" for one only the shell knows."""
-    name = _program(word).removesuffix(".js").removesuffix(".ps1")
+    name = program_name(word).removesuffix(".js").removesuffix(".ps1")
     return "" if UNKNOWN in name else name.rstrip("0123456789.") if name.startswith(("python", "php", "ruby")) else name
 
 
@@ -703,7 +706,7 @@ def _inner(context: ShellReader, call: Call) -> Iterator[Call]:
         texts += call.reads
     for text in filter(str.strip, texts):
         try:
-            shells = list(context.walk(parse(text, "posix", 1, spans=True), _State(call.cwd, pwd=(call.cwd,) if call.cwd else ()), 1))
+            shells = list(context.walk(parse(text, "posix", 1, spans=True), State(call.cwd, pwd=(call.cwd,) if call.cwd else ()), 1))
         except GuardError:  # What can't be read stays unread, as in a script.
             continue
         for shell in shells:

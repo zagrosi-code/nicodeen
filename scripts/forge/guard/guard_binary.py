@@ -12,7 +12,9 @@ from .guard_context import Context, Finding, quoted, sentence
 from .guard_git import SNIFF, GitCall, git_lines, git_paths, in_standing_folder, index_of, work_tree
 from .guard_git_options import (COMMIT_ALIASES, GIT_RM_ALIASES, GIT_RM_NAMES, commit_pairs, named_object, negatable,
                                 resolved_option, rewriter_parts, settled_options)
-from .guard_shell import GuardError, Shell, option_pairs, single
+from .shell_options import option_pairs
+from .shell_state import Shell, single
+from .shell_words import GuardError
 
 _MEDIA = re.compile(r".+\.(?:png|jpe?g|gif|webp|bmp|tiff?|heic|heif|avif|mov|mp4|m4v|webm|mkv|avi)", re.IGNORECASE)
 _ADD_NAMES = negatable("--all", "--update", "--force", "--dry-run", "--chmod", "--pathspec-from-file",

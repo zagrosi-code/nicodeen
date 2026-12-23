@@ -11,7 +11,8 @@ from .guard_context import Context, file_identity
 from .guard_git import GitCall, git_lines
 from .guard_git_options import PUSH_ALIASES, push_pairs, settled_options
 from .guard_replay import Head, Replay, Tracks, git_settings, head_branch, last_setting
-from .guard_shell import GuardError, single
+from .shell_state import single
+from .shell_words import GuardError
 
 _DEFAULTS = frozenset({"main", "master"})  # The branches a remote names no default for may use.
 _TRUE = frozenset({"", "true", "yes", "on", "1"})

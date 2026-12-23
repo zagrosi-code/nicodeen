@@ -834,7 +834,7 @@ def _seed(target: Path, settings: Path) -> tuple[dict[str, Any], Callable[[], No
     user allows; the report names the `origin` URLs it lacks instead. Install runs the write after `settings` holds
     the guard, so a failed install never leaves a config alone."""
     from ..guard import guard_config, guard_push
-    from ..guard.guard_shell import GuardError
+    from ..guard.shell_words import GuardError
 
     config, rule = guard_config.load_config(target), guard_config.RULES[1]
     report: dict[str, Any] = {"guardrails_config": config.path, "push_allow": config.allow(rule)}

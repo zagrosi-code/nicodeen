@@ -69,7 +69,7 @@ retire_when: push checks track failed and successful switches, both Codex call r
 Keep moved GIT_DIR and HOME as guard errors. With push-remote off, a default other than main or master could be missed. A failed `git checkout -b tmp` followed by a separate force push of HEAD may still target the default. `git checkout main --` switches branches.
 
 ## Shell syntax must never hide later commands
-applies_when: extending guard_shell with conditionals, arrays or arithmetic
+applies_when: extending shell_parse or shell_reader with conditionals, arrays or arithmetic
 retire_when: the parser matches bash and dash under sh
 A quoted or redirected `[[` once swallowed later commands. Process substitution runs in tests and arrays. Dash reads `[[` and `((` as commands and subshells. Compare new forms with previous denials.
 
@@ -81,7 +81,7 @@ Drivers like cat or git-crypt still commit large binaries.
 ## Guard gaps left open by the whole-change re-review
 applies_when: changing the delete, push, secret or tamper rules of the guard
 retire_when: each item below is fixed with a test
-Remove-Item pipelines judge only the first operand of a feeding Get-ChildItem or Get-Item; URL push destinations compare remote URLs without insteadOf; wrappers with their own write options, such as `time -o`, are skipped; brace alternatives past the candidate cap go untested; `_GET_ITEM_VALUES` repeats `_REMOVE_ITEM_VALUES`; `rsync --delete --read-batch=FILE ~/` reads its lone folder as a listing.
+Remove-Item pipelines judge only the first operand of a feeding Get-ChildItem or Get-Item; URL push destinations compare remote URLs without insteadOf; wrappers with their own write options, such as `time -o`, are skipped; brace alternatives past the candidate cap go untested; `rsync --delete --read-batch=FILE ~/` reads its lone folder as a listing.
 
 ## Mutation runs here regenerate the runtime manifest first
 applies_when: running mutation-gate or another mutant run over scripts/forge modules
@@ -89,7 +89,7 @@ retire_when: the helper's runtime integrity check ignores mutation copies
 The helper refuses modules whose hashes no longer match, so mutants die for that reason alone and the score overstates the tests. Start the test command with `python3 tools/update_runtime_manifest.py`.
 
 ## Diverging folders and variables have unknown values
-applies_when: changing guard_shell state joins or rules resolving paths
+applies_when: changing shell_state joins or rules resolving paths
 retire_when: every rule checks all possible paths and values
 Deny any protected path an unknown value could reach. Earlier secret-read and guard-tamper checks missed paths after conditional directory changes. After sourcing anything except a virtual environment activation script, an unread eval or a .ps1 script, deny relative deletes, reads and Git commands. Values that cannot name guarded files or secrets still pass.
 

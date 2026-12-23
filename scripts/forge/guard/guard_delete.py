@@ -9,8 +9,10 @@ from itertools import takewhile
 from .guard_config import RULES
 from .guard_context import Context, Finding, acts, quoted
 from .guard_copies import rsync_deleted
-from .guard_powershell import PWSH_PATHS, REMOVE_ITEM, REMOVE_ITEM_VALUES, piped_items
-from .guard_shell import Shell, Target, Value, abbreviation
+from .guard_powershell import ITEM_VALUES, PWSH_PATHS, REMOVE_ITEM, piped_items
+from .shell_options import abbreviation
+from .shell_state import Shell, Value
+from .shell_targets import Target
 
 _DELETERS = frozenset({"rm", "remove-item", "ri", "del", "erase", "rd", "rmdir", "rimraf"})
 _RM_LONG = ("--recursive", "--force", "--dir", "--interactive", "--one-file-system", "--preserve-root",
@@ -42,7 +44,7 @@ def _delete_operands(context: Context, shell: Shell, name: str | None, pwsh: boo
                 found := abbreviation(lowered[1:].partition(":")[0], REMOVE_ITEM)):
             attached = text.partition(":")[2]
             forced |= found in ("recurse", "force")
-            if found in REMOVE_ITEM_VALUES:
+            if found in ITEM_VALUES:
                 # PowerShell's file system provider reads a leading `~` in any path as the home folder.
                 value = [Value(context.expand_home(attached))] if attached else (
                     shell.argv[index] if index < len(shell.argv) else None)

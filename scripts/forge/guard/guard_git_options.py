@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 
 from .guard_git import GitCall, GitReader, in_standing_folder
-from .guard_shell import GuardError, Value, option_pairs, single
+from .shell_options import option_pairs
+from .shell_state import Value, single
+from .shell_words import GuardError
 
 _PUSH_OPTIONS = ("--all", "--branches", "--mirror", "--tags", "--follow-tags", "--delete", "--dry-run", "--porcelain",
                  "--force", "--force-with-lease", "--force-if-includes", "--prune", "--repo", "--set-upstream",

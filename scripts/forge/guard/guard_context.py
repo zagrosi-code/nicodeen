@@ -14,7 +14,9 @@ from ..core import policy as _policy
 from .guard_config import load_config
 from .guard_git import GitReader
 from .guard_powershell import piped_items
-from .guard_shell import Shell, Target, Value, wild
+from .shell_globs import wild
+from .shell_state import Shell, Value
+from .shell_targets import Target
 
 # What an agent can do about a call the guard can't read, before it asks the user.
 PLAINLY = "run it again with the values, paths and folders written out and Git in a call of its own; otherwise "

@@ -4,17 +4,19 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from .guard_shell import Shell, ShellReader, Target, Value, abbreviation
+from .shell_options import abbreviation
+from .shell_reader import ShellReader
+from .shell_state import Shell, Value
+from .shell_targets import Target
 
 PWSH_COMMON = ("erroraction", "warningaction", "informationaction", "progressaction", "errorvariable",
                "warningvariable", "informationvariable", "outvariable", "outbuffer", "pipelinevariable", "ea", "wa",
                "infa", "proga", "ev", "wv", "iv", "ov", "ob", "pv")  # Common parameters taking a value, and aliases.
 PWSH_SWITCHES = ("whatif", "confirm", "verbose", "debug", "wi", "cf", "vb", "db")
 PWSH_PATHS = ("path", "literalpath", "lp", "pspath")
-REMOVE_ITEM_VALUES = (*PWSH_PATHS, "filter", "include", "exclude", "credential", "stream", *PWSH_COMMON)
-REMOVE_ITEM = (*REMOVE_ITEM_VALUES, "recurse", "force", *PWSH_SWITCHES)
-_GET_ITEM_VALUES = (*PWSH_PATHS, "filter", "include", "exclude", "credential", "stream", *PWSH_COMMON)
-_GET_ITEM = (*_GET_ITEM_VALUES, "force", *PWSH_SWITCHES)
+ITEM_VALUES = (*PWSH_PATHS, "filter", "include", "exclude", "credential", "stream", *PWSH_COMMON)
+REMOVE_ITEM = (*ITEM_VALUES, "recurse", "force", *PWSH_SWITCHES)
+_GET_ITEM = (*ITEM_VALUES, "force", *PWSH_SWITCHES)
 _CHILD_FILTERS = ("filter", "include", "exclude", "attributes", "directory", "file", "hidden", "readonly", "system")
 GET_CHILD_ITEM_VALUES = (*PWSH_PATHS, "filter", "include", "exclude", "attributes", "depth", *PWSH_COMMON)
 GET_CHILD_ITEM = (*GET_CHILD_ITEM_VALUES, "directory", "file", "hidden", "readonly", "system", "recurse", "force",
@@ -45,7 +47,7 @@ def piped_items(context: ShellReader, feed: Shell) -> list[Target]:
     if name == "find":
         return context.find_targets(feed)[1]
     if name in ("get-item", "gi"):
-        paths = pwsh_sources(context, feed, _GET_ITEM, _GET_ITEM_VALUES, first=True)
+        paths = pwsh_sources(context, feed, _GET_ITEM, ITEM_VALUES, first=True)
         return [target for values in paths for target in context.targets(values, feed.cwd)]
     if context.lists_children(feed):
         named, _ = pwsh_arguments(context, feed, GET_CHILD_ITEM, GET_CHILD_ITEM_VALUES)

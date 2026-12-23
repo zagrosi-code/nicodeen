@@ -7,7 +7,7 @@ import re
 from .guard_context import Context
 from .guard_fetch import Fetch, client_config, default_configs, file_url_paths, local_paths, program_dirs
 from .guard_powershell import PWSH_COMMON, PWSH_SWITCHES, pwsh_arguments
-from .guard_shell import Shell, Value
+from .shell_state import Shell, Value
 
 _WGET_READS = frozenset({"input-file", "post-file", "body-file", "load-cookies", "input-metalink", "config",
                          "execute"})

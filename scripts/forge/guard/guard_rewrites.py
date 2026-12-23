@@ -11,7 +11,8 @@ from .guard_edits import current_text
 from .guard_files import HostSettings, changes_hooks, host_settings
 from .guard_git import GitCall, git_paths, in_standing_folder, work_tree
 from .guard_git_options import named_object, rewriter_parts
-from .guard_shell import single, wild
+from .shell_globs import wild
+from .shell_state import single
 
 _STASH_READS = frozenset({"list", "show", "drop", "clear", "create", "store", "apply", "pop", "branch"})
 
