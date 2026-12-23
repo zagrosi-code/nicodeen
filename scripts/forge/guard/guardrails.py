@@ -32,7 +32,7 @@ from urllib.parse import unquote
 from ..core import policy as _policy
 from .guard_shell import (FILE_OPTIONS, GIT_ENVIRONMENT, GLOB_LIMIT, NESTING_LIMIT, PATCH_FILES, PATTERN_OPTIONS,
                           PATTERN_READERS, GuardError, Shell, ShellReader, Target, Value, abbreviation, braces,
-                          find_parts, option_pairs, wild)
+                          find_parts, option_pairs, single, wild)
 
 RULES = ("delete-outside-project", "push-remote", "force-push-default", "secret-read", "binary-commit",
          "guard-tamper", "wipe-data")
@@ -559,8 +559,7 @@ class _GitCall:
     lost: str | None = None  # Why the guard can't tell the repository, where a variable may move Git.
 
     def texts(self) -> list[str | None]:
-        return [values[0].text if values and len(values) == 1 and values[0].feed is None else None
-                for values in self.args]
+        return [single(values) for values in self.args]
 
 
 def _git_alias_words(text: str, alias: str) -> list[str]:
@@ -1064,7 +1063,7 @@ def _moved(context: _Context, call: _GitCall) -> tuple[_Head, bool] | None:
         options, words, paths = _split(call)
         if made := next((name for name in ("-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan")
                          if name in options), None):
-            head = _named(command, _single(options[made]))
+            head = _named(command, single(options[made]))
         elif command == "checkout" and (paths or options.keys() & {"--patch", "-p", "--pathspec-from-file"}):
             return None
         elif options.keys() & {"--detach", "-d"}:
@@ -1076,7 +1075,7 @@ def _moved(context: _Context, call: _GitCall) -> tuple[_Head, bool] | None:
     elif command == "symbolic-ref":
         names = _negatable("--quiet", "--delete", "--short", "--recurse")
         pairs = list(option_pairs(call.args, short="m", names=names))
-        operands = [_single(values) for option, values in pairs if option is None]
+        operands = [single(values) for option, values in pairs if option is None]
         if "--delete" in _settled(pairs, {"-d": "--delete"}) or len(operands) != 2 or operands[0] not in ("HEAD", None):
             return None  # It reads or deletes a reference, or sets one other than HEAD.
         if (target := operands[1]) is not None and target.startswith("refs/heads/"):
@@ -1085,14 +1084,14 @@ def _moved(context: _Context, call: _GitCall) -> tuple[_Head, bool] | None:
             head = _Head(None, command)
     elif command == "branch":
         pairs = _branch_pairs(call)
-        operands = [_single(values) for option, values in pairs if option is None]
+        operands = [single(values) for option, values in pairs if option is None]
         # A rename of HEAD's branch moves HEAD with it; one of another branch counts too.
         if "--move" in _settled(pairs, _BRANCH_ALIASES) and 0 < len(operands) < 3:
             head, sure = _named(command, operands[-1]), len(operands) == 1
     elif command == "rebase":
         pairs = list(option_pairs(call.args, short="CxsX", optional="Sr", long=_REBASE_VALUES, names=_REBASE_NAMES))
         options = _settled(pairs)
-        operands = [_single(values) for option, values in pairs if option is None]
+        operands = [single(values) for option, values in pairs if option is None]
         index = 0 if "--root" in options else 1  # The branch it switches to before it starts.
         if options.keys() & {"--continue", "--skip", "--abort"}:
             head = _rebased(context, call)
@@ -1188,10 +1187,10 @@ class _Replay:
         creating them, `git switch` and `git checkout` creating them, and `git push -u` naming each."""
         if call.command == "branch":
             pairs = _branch_pairs(call)
-            operands = [_single(values) for option, values in pairs if option is None]
+            operands = [single(values) for option, values in pairs if option is None]
             options = _settled(pairs, _BRANCH_ALIASES)
             if options.keys() & {"--set-upstream-to", "--unset-upstream"}:
-                states = (self.starts(call, _single(options["--set-upstream-to"]), "direct", "branch")
+                states = (self.starts(call, single(options["--set-upstream-to"]), "direct", "branch")
                           if "--set-upstream-to" in options else [_Tracks(after="branch")])
                 for branch in operands[:1] or self.names(call):
                     self.track(branch, states)
@@ -1211,7 +1210,7 @@ class _Replay:
                         None)
             if made:
                 start = words[0] if words else "HEAD"
-                self.created(call, _single(options[made]), start, _track(_rewriter_pairs(call)))
+                self.created(call, single(options[made]), start, _track(_rewriter_pairs(call)))
             elif paths or options.keys() & {"--orphan", "--detach", "-d", "--patch", "-p", "--pathspec-from-file"}:
                 return  # It makes no branch, or checks out paths.
             elif "--track" in options:
@@ -1302,7 +1301,7 @@ class _Replay:
         leaves the push reaching where it already does."""
         pairs = _push_pairs(call)
         options = _settled(pairs, _PUSH_ALIASES)
-        operands = [_single(values) for option, values in pairs if option is None]
+        operands = [single(values) for option, values in pairs if option is None]
         if "--set-upstream" not in options or "--dry-run" in options:
             return
         for spec in operands[1:]:
@@ -1335,7 +1334,7 @@ def _track(pairs: Iterable[tuple[str | None, list[Value] | None]]) -> str | None
     track = None
     for option, values in pairs:
         if option in ("-t", "--track"):
-            track = "direct" if values is None else _single(values) or ""
+            track = "direct" if values is None else single(values) or ""
         elif option == "--no-track":
             track = "never"
     return track
@@ -1414,9 +1413,9 @@ def _push(context: _Context, call: _GitCall, head: _Head | None, replay: _Replay
     options = _settled(pairs, _PUSH_ALIASES)
     if "--dry-run" in options:
         return []
-    operands = [_single(values) for option, values in pairs if option is None]
+    operands = [single(values) for option, values in pairs if option is None]
     explicit = "--repo" in options
-    repository = _single(options["--repo"]) if explicit else None
+    repository = single(options["--repo"]) if explicit else None
     send = call.command == "send-pack"  # Its first operand is the destination; it reads no remote settings.
     force = bool(options.keys() & {"--force", "--force-with-lease", "--mirror", "--prune"})
     deletes = "--delete" in options
@@ -1731,10 +1730,6 @@ def _secret_inodes(context: _Context, folder: str) -> set[tuple[int, int]]:
     return cache[folder]
 
 
-def _single(values: list[Value] | None) -> str | None:
-    return values[0].text if values and len(values) == 1 and values[0].feed is None else None
-
-
 def _within(context: _Context, values: list[Value] | None, folder: str | None) -> list[Value] | None:
     """Values read from `folder`, as `tar -C` reads the operands after it."""
     if values is None or folder is None:
@@ -1751,7 +1746,7 @@ def _tar_values(context: _Context, shell: Shell) -> Iterator[list[Value] | None]
     known = True
     for option, values in option_pairs(shell.argv, short="fCXTbHgIKLNV", long=_TAR_VALUES, start=1):
         if option in ("-C", "--directory"):
-            text = _single(values)
+            text = single(values)
             folder = (context.path.join(folder, text) if folder else text) if text and known else None
             known = folder is not None
         elif option in ("-T", "--files-from"):
@@ -1849,7 +1844,7 @@ def _reader_values(context: _Context, shell: Shell) -> Iterator[list[Value] | No
         pairs = list(option_pairs(shell.argv, short=short, long=frozenset(long), start=1))
         given = any(option in PATTERN_OPTIONS or option in FILE_OPTIONS for option, _ in pairs)
         operands = [values for option, values in pairs if option is None]
-        if name == "sed" and any(option == "-i" for option, _ in pairs) and operands and _single(operands[0]) == "":
+        if name == "sed" and any(option == "-i" for option, _ in pairs) and operands and single(operands[0]) == "":
             operands = operands[1:]  # macOS' `sed -i ''` names no backup; the script comes after it.
         yield from operands[0 if given else 1:]
         yield from (values for option, values in pairs if option in FILE_OPTIONS)
@@ -1901,7 +1896,7 @@ def _undo_patch(context: _Context, shell: Shell) -> Iterator[list[Value] | None]
     line = [values for index, values in enumerate(shell.argv) if shell.text(index) not in _CLI_FLAGS]
     pairs = list(option_pairs(line, long=_UNDO_VALUES, names=_UNDO_NAMES, start=start))
     if any(option == "--diff" for option, _ in pairs):
-        folder = next((_single(values) for option, values in reversed(pairs) if option == "--target-dir"), None)
+        folder = next((single(values) for option, values in reversed(pairs) if option == "--target-dir"), None)
         yield from (_within(context, values, folder) for option, values in pairs if option == "--path")
 
 
@@ -2121,7 +2116,7 @@ class _Curl:
         text = value.text
         if text == "-":
             redirected = [values for operator, values in self.shell.redirects if operator == "<"]
-            if redirected and (source := _single(redirected[-1])) is not None:
+            if redirected and (source := single(redirected[-1])) is not None:
                 text = source
             elif not redirected and self.shell.stdin and len(self.shell.stdin) == 1:
                 self.config(self.shell.stdin[0].text)
@@ -2897,7 +2892,7 @@ def _unstaged_paths(context: _Context, call: _GitCall, index: tuple[str, ...], *
         options = _settled(pairs, _GIT_RM_ALIASES)
         if "--cached" not in options or options.keys() - {"--cached", "-r", "-f", "--force", "-q", "--quiet"}:
             return None
-        paths = [_single(values) for option, values in pairs if option is None]
+        paths = [single(values) for option, values in pairs if option is None]
     else:
         options, words, after = _split(call)
         if call.command == "restore":
@@ -2935,7 +2930,7 @@ def _commit_candidates(context: _Context, call: _GitCall, top: str, adds: list[t
     pathspecs: list[str] = []
     for option, values in pairs:
         if option is None:
-            if (text := _single(values)) is None:
+            if (text := single(values)) is None:
                 raise GuardError("a pathspec is a value only the shell knows")
             pathspecs.append(text)
     every, include = "--all" in options, "--include" in options
@@ -2965,7 +2960,7 @@ def _commit_candidates(context: _Context, call: _GitCall, top: str, adds: list[t
         pairs = list(option_pairs(add.args, long=frozenset({"--chmod", "--pathspec-from-file"}), names=_ADD_NAMES))
         options = _settled(pairs, _ADD_ALIASES)
         operands = [values for option, values in pairs if option is None]
-        paths = [text for values in operands if (text := _single(values)) is not None]
+        paths = [text for values in operands if (text := single(values)) is not None]
         if "--pathspec-from-file" in options or len(paths) != len(operands):
             raise GuardError("an earlier git add names paths the guard cannot resolve")
         # Git runs -i and -p, and then -e, before it reads the other options, so naming no path they pick from the
@@ -3091,7 +3086,7 @@ def _stages_unread(context: _Context, call: _GitCall) -> bool:
             raise GuardError("git restore takes a word only the shell knows, which may be --staged or --source")
         if "--staged" not in options:
             return False  # It writes the work tree alone.
-        revision = _single(options["--source"]) if "--source" in options else "HEAD"
+        revision = single(options["--source"]) if "--source" in options else "HEAD"
     elif after or len(words) > 1 or options.keys() & {"--pathspec-from-file", "--patch", "-p"}:
         revision = words[0] if words else "HEAD"
         if not after and words and _commit(context, call, words[0], "tree") is None:
@@ -3627,8 +3622,8 @@ def _rewriter_pairs(call: _GitCall) -> list[tuple[str | None, list[Value] | None
 def _split(call: _GitCall) -> tuple[dict[str, list[Value] | None], list[str | None], list[str | None]]:
     """A rewriting command's options as Git settles them, its operands before `--` and the pathspecs after it."""
     pairs, texts = _rewriter_pairs(call), call.texts()
-    paths = [_single(value) for value in call.args[texts.index("--") + 1:]] if "--" in texts else []
-    return (_settled(pairs, _REWRITERS[call.command or ""][3]), [_single(value) for option, value in pairs
+    paths = [single(value) for value in call.args[texts.index("--") + 1:]] if "--" in texts else []
+    return (_settled(pairs, _REWRITERS[call.command or ""][3]), [single(value) for option, value in pairs
                                                                  if option is None], paths)
 
 
@@ -3684,7 +3679,7 @@ def _rewrite(context: _Context, call: _GitCall) -> _Rewrite:
         if "--staged" in options and "--worktree" not in options:
             return _Rewrite()
         sourced = "--source" in options
-        source = _single(options["--source"]) if sourced else None
+        source = single(options["--source"]) if sourced else None
         revision = _commit(context, call, source, "tree") if sourced else None
         return _Rewrite({"tracked"}, revision, words + after + unread)
     if command == "clean" and "--dry-run" not in options:
@@ -4061,7 +4056,7 @@ def _find_reaches(context: _Context, find: Shell, files: list[str], acts: frozen
                      and node[1].isdigit()] for name in ("-mindepth", "-maxdepth")}
     low, high = min(limits["-mindepth"], default=0), max(limits["-maxdepth"], default=float("inf"))
     for values in starts or [[Value(".")]]:
-        prefix = _single(values) if values and len(values) == 1 and values[0].pattern is None else None
+        prefix = single(values) if values and len(values) == 1 and values[0].pattern is None else None
         stripped = prefix and (prefix.rstrip("/") or prefix)
         for start in context.targets(values, find.cwd, follow=follow):
             for path in files:
@@ -4092,7 +4087,7 @@ def _listed(context: _Context, feed: Shell, files: list[str]) -> Iterator[tuple[
     bound = dict(zip(([] if paths else ["path"]) + ([] if "filter" in named else ["filter"]), positional,
                      strict=False))
     recurse = "recurse" in named or "depth" in named
-    depths = [_single(values) for values in named.get("depth", [])]
+    depths = [single(values) for values in named.get("depth", [])]
     known = [int(text) for text in depths if text and text.isdigit()]
     # The levels it lists: -Depth counts those below the first; None for every level.
     deepest = (max(known) + 1 if known and len(known) == len(depths) else None) if recurse else 1
@@ -4101,7 +4096,7 @@ def _listed(context: _Context, feed: Shell, files: list[str]) -> Iterator[tuple[
     kinds = {kind for key, kind in (("file", "f"), ("directory", "d")) if key in named}
     for values in paths or ([bound["path"]] if "path" in bound else [[Value(".")]]):
         names = list(filters)
-        text = _single(values)
+        text = single(values)
         if recurse and text and re.search(r"[*?[]", text):  # Recursed, a wildcard path picks names at each depth.
             parts = text.replace("\\", "/").split("/")
             cut = next(index for index, part in enumerate(parts) if re.search(r"[*?[]", part))

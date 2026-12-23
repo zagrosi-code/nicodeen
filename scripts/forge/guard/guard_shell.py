@@ -947,6 +947,11 @@ class Value:
     span: tuple[int, int] | None = None
 
 
+def single(values: list[Value] | None) -> str | None:
+    """The one known text of a word."""
+    return values[0].text if values and len(values) == 1 and values[0].feed is None else None
+
+
 @dataclass(eq=False)
 class Shell:
     """One simple command after expansion: each argument holds its possible values, or None when none is known.
@@ -984,8 +989,7 @@ class Shell:
 
     def text(self, index: int) -> str | None:
         """The one known value of an argument."""
-        values = self.argv[index] if index < len(self.argv) else None
-        return values[0].text if values and len(values) == 1 and values[0].feed is None else None
+        return single(self.argv[index]) if index < len(self.argv) else None
 
     def texts(self, start: int = 1) -> list[str] | None:
         """The known values of the arguments from `start`, or None when any is unknown."""
@@ -1468,7 +1472,7 @@ def option_pairs(args: list[list[Value] | None], *, short: str = "", optional: s
     index, options = start, True
     while index < len(args):
         values = args[index]
-        text = values[0].text if values and len(values) == 1 and values[0].feed is None else None
+        text = single(values)
         span = values[0].span if values else None  # An attached value keeps its word's.
         index += 1
         if not options or text is None or text == "-" or not text.startswith("-"):
