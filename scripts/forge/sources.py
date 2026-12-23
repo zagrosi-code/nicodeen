@@ -34,7 +34,7 @@ TEST_MANIFEST = {
     "test_architecture_rules.py": "a51b63e21511d8934377285e7c679d794adddcb397e641a77bf558d6ce0734d1",
     "test_attestation_records.py": "5781a92dcd068ed69ae7fcd4ea47cd7877f7b7471c66925778b7ff490ae5170a",
     "test_attestations.py": "c6b9cd2de6fb50d0b6edd84d96b4e25c70f92b66b42f8e619bd752293dfc850f",
-    "test_automatic_updates.py": "3fb35c8fdcc889789340fbe03c0031d2bcd20746f340a808149891ee3b668b5c",
+    "test_automatic_updates.py": "c2951b2ef5200b516473241bc570cae4a30e4c6b160e05096c01d93e9ca15e25",
     "test_benchmark_forge.py": "a4be783c160ac3e9f0ce0fde499736f647c18a2c62bdb8900b4552152555c42c",
     "test_build_measurements.py": "9cddd1b2a94fa912f3b0a45d71c5f729868ddb4c8ce7e58b6c79eef88fd56c80",
     "test_cache_publication.py": "218df403a40b42fe170ee816d0dd5de2df7f58106ac79e7d4dd55983f0698aff",

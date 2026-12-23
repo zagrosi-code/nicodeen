@@ -239,9 +239,11 @@ class Job:
                 write_bytes(path, data)
 
 
-def _manage(action: str) -> dict:
+def _manage(action: str, report: dict | None = None) -> dict:
     job = Job.current()
-    report = {
+    if report is None:
+        report = {}
+    report.update({
         "success": True,
         "supported": _supported(),
         "installed": False,
@@ -250,7 +252,7 @@ def _manage(action: str) -> dict:
         "runner": str(job.runner),
         "log": str(job.log),
         "state": {},
-    }
+    })
     if not _supported():
         if action != "status":
             raise RuntimeError("Automatic updates require macOS and a logged-in user")
@@ -284,7 +286,7 @@ def _manage(action: str) -> dict:
 
 def _pretty(report: dict) -> list[str]:
     if not report["success"]:
-        return [report["error"]]
+        return [report["error"], *report.get("result", {}).get("messages", [])]
     if not report["supported"]:
         return ["Automatic updates require macOS."]
     lines = list(report.get("result", {}).get("messages", []))
@@ -303,8 +305,9 @@ def _pretty(report: dict) -> list[str]:
 
 
 def run(args) -> int:
+    report = {}
     try:
-        report = _manage(args.action)
+        _manage(args.action, report)
     except (
         OSError,
         RuntimeError,
@@ -315,5 +318,9 @@ def run(args) -> int:
         subprocess.SubprocessError,
         plistlib.InvalidFileException,
     ) as error:
+        # The plugin check may have finished before launchd rolled back the installation.
+        checked = report.get("result")
         report = {"success": False, "supported": _supported(), "error": str(error)}
+        if checked is not None:
+            report["result"] = checked
     return print_json(report, int(not report["success"]), text=_pretty)

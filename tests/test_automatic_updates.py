@@ -351,3 +351,23 @@ def test_installed_runner_starts_in_isolation_without_host_or_checkout(agent, up
     reason = "requires macOS" if sys.platform == "win32" else "Neither the Codex nor the Claude Code CLI"
     assert reason in error["error"]
     assert not agent.state.exists()
+
+
+def test_failed_bootstrap_keeps_the_completed_plugin_check(agent, updates, monkeypatch):
+    from types import SimpleNamespace
+
+    reminder = "Replace with $nicodeen:user-testing and /nicodeen:user-testing."
+    checked = dict(CHECKED, version="0.11.1", messages=[reminder])
+    agent.check.side_effect = [checked, dict(checked, messages=[])]
+    agent.fail_bootstrap = True
+    output = Mock()
+    monkeypatch.setattr(updates, "print_json", output)
+
+    updates.run(SimpleNamespace(action="install"))
+    report, exit_code = output.call_args.args
+    assert exit_code == 1 and "Bootstrap failed" in report["error"]
+    assert report.get("result") == checked
+    assert updates._pretty(report) == [report["error"], reminder]
+    updates.run(SimpleNamespace(action="install"))
+    retry, exit_code = output.call_args.args
+    assert exit_code == 0 and retry["loaded"] and reminder not in updates._pretty(retry)
