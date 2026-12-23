@@ -1028,7 +1028,8 @@ def test_guard_reads_echo_and_printf_text_only_where_it_feeds_a_shell(guard, tre
     "case x in a) cd sub;& b) rm -rf ../victim;; esac", "case x in a) cd sub;;& b) rm -rf ../victim;; esac",
     "f() { cd sub; }; rm -rf ../victim", "function f { cd sub; }; rm -rf ../victim", "cd sub | true; rm -rf ../victim",
     "cd sub & rm -rf ../victim", "coproc cd sub && rm -rf ../victim", "X=~; false && X=build; rm -rf $X",
-    "X=build; true || X=~; rm -rf $X",
+    "X=build; true || X=~; rm -rf $X", "cd missing && X=build; rm -rf ../$X", "X=$(a) && cd sub; rm -rf ../victim",
+    "X+=$(a) && cd sub; rm -rf ../victim",
     "X=build; if a; then X=~; fi; rm -rf $X", 'cmd /c "(if exist x cd ..) & rd /s /q victim"',
     'cmd /c "if exist x cd .. & rd /s /q victim"', 'cmd /c "for %f in (a) do cd .. & rd /s /q victim"',
     'cmd /c "if exist x (echo) else if exist y (cd ..)\nrd /s /q victim"',
@@ -1066,7 +1067,8 @@ def test_guard_denies_functions_it_cannot_follow(guard, tree, command, error):
     "if [ -d build ]; then cd build && rm -rf *; fi", "if [ ! -d node_modules ]; then\n  npm install\nfi\nrm -rf dist",
     "for d in build dist; do (cd $d && make clean); done; rm -rf dist", "case x in a) cd sub;; b) rm -rf build;; esac",
     "f() { rm -rf build; }; f", 'for f in *.log; do rm -f "$f"; done',
-    "cd sub; for x in a b; do :; done; rm -rf ../build",
+    "cd sub; for x in a b; do :; done; rm -rf ../build", "cd sub && X=build; rm -rf ../$X",
+    "X=build && Y=$X && cd sub && make; rm -rf ../$Y",
 ])
 def test_delete_rule_passes_deletes_every_outcome_keeps_in_the_project(guard, tree, command):
     assert guard.decide(bash(command, tree), tree, host="claude") is None, command

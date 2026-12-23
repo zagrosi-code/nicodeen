@@ -1873,14 +1873,15 @@ class ShellReader:
         if depth > NESTING_LIMIT:
             raise GuardError(f"commands nest deeper than {NESTING_LIMIT} levels")
         scopes, current, before = _Scopes(), state, None  # `before`: the operator before this pipeline.
-        start = succeeded = failed = current  # The state its list started from, and where the list stands so far.
+        start = succeeded = current  # The state its list started from, and where the list stands so far.
+        failed: _State | None = current  # None while nothing in the list can fail.
         chain: frozenset[object] = frozenset()  # The steps the next pipeline needs, if `&&` joins it to this one.
         for index, pipeline in enumerate(script):
             operator, keywords, certain = ((pipeline.operator, pipeline.keywords, pipeline.certain)
                                            if isinstance(pipeline, Pipeline) else (None, (), True))
             member = before in ("&&", "||")  # It runs only once the pipeline before it succeeds, or fails.
             if member:
-                current = (succeeded if before == "&&" else failed).copy()
+                current = (succeeded if before == "&&" else failed or succeeded).copy()
             for position, keyword in enumerate(keywords):
                 current, closed = scopes.enter(keyword, current, (index, position))
                 if closed is not None and closed.kind == "loop":
@@ -1914,17 +1915,28 @@ class ShellReader:
             # A cd `&&` follows is taken to succeed, but one into a missing folder may fail and stay put.
             missing = (operator == "&&" and current.cwd not in (None, prior.cwd) and not self.remote(current.cwd)
                        and not os.path.isdir(current.cwd))
-            fails = prior.join(current) if missing else current
+            fails = None if step and self._succeeds(pipeline[0], current) else prior.join(current) if missing else current
             if before == "&&":
-                succeeded, failed = current, failed.join(fails)
+                succeeded, failed = current, failed.join(fails) if failed and fails else failed or fails
             elif before == "||":
                 succeeded, failed = succeeded.join(current), fails
             else:
                 succeeded, failed = current, fails
             if operator not in ("&&", "||"):  # The list ends.
-                current = start if operator == "&" else succeeded if succeeded is failed else succeeded.join(failed)
+                current = (start if operator == "&" else succeeded if failed in (None, succeeded)
+                           else succeeded.join(failed))
             before = operator
         state.adopt(current)
+
+    def _succeeds(self, command: Command, state: _State) -> bool:
+        """Whether a POSIX command that left `state` can't have failed: it entered a folder that is there, or only set
+        variables, to values that run nothing."""
+        if command.dialect != "posix" or command.redirects or not command.words:
+            return False
+        if command.words[0].plain() == "cd" and "posix cd" not in state.functions:
+            return state.cwd is not None and self._enterable(state.cwd)
+        return all(_assignment(word) and all(kind in ("lit", "raw", "var", "uvar") for kind, _ in word.parts)
+                   for word in command.words)
 
     def _repeat(self, script: list, loop: _Scope, stopped: _State, depth: int) -> Generator[Shell, None, _State]:
         """A loop's condition and body may run again from where its body ended: walk them again from each state an
