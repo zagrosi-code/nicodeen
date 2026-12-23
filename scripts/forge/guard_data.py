@@ -21,8 +21,11 @@ from .guard_shell import GuardError, Shell, ShellReader, _program, _State, parse
 SETTINGS_LIMIT = 256 * 1024
 # Whole names: anybody may own one that only begins like these, such as `localhost.shop.io`.
 LOOPBACK = r"localhost|127(?:\.\d{1,3}){1,3}|\[?::1\]?"
-LOCAL_HOST = re.compile(rf"{LOOPBACK}|0\.0\.0\.0|host\.docker\.internal|/.*|[a-z][\w-]*"
-                        r"|(?:.*\.)?(?:local|test|localhost(?:\.localstack\.cloud)?|example(?:\.(?:com|net|org))?)", re.IGNORECASE)
+LOCAL_HOST = re.compile(rf"{LOOPBACK}|0\.0\.0\.0|host\.docker\.internal"
+                        r"|(?:.*\.)?(?:test|localhost(?:\.localstack\.cloud)?|example(?:\.(?:com|net|org))?)", re.IGNORECASE)
+# A socket, a container or a name this computer gives itself, unless it speaks of production. Google's proxy keeps its sockets in
+# `/cloudsql`, and `sql01.corp.local` is a company's.
+LIKELY_HOST = re.compile(r"(?!.*(?:prod|production|prd|staging|(?<![a-z])live)(?![a-z]))(?:/(?!cloudsql/).*|[a-z][\w-]*(?:\.local)?)", re.IGNORECASE)
 SETTING = re.compile(r"^[ \t]*(?:export[ \t]+)?(?P<name>\w+)[ \t]*=[ \t]*(?P<quote>[\"'`])?(?P<value>(?(quote)(?:(?!(?P=quote)).)+|[^\s\"'#]+))", re.MULTILINE)
 HOSTS = frozenset({"DB_HOST", "DATABASE_HOST", "PGHOST", "PGHOSTADDR", "POSTGRES_HOST", "MYSQL_HOST", "MONGO_HOST"})
 AGREED = HOSTS | {"DATABASE_URL", "DB_URL"}  # The variables that name a project's own database.
@@ -305,14 +308,14 @@ def _bare(hosts: str) -> str:
             host = host.partition("]")[0] + "]"
         elif host.count(":") < 2:  # No bare IPv6 address.
             host = re.split(r"[:\\]", host)[0]
-        found += [] if host.isdigit() else [host]
+        found += [] if host.isdecimal() and len(host) < 6 else [host]  # SQL Server's port. A larger number is an address.
     return _farthest(found or [""])
 
 
 def _local(host: str) -> bool:
-    """Whether a host is this computer or a container on it, whose name is one word but none that speaks of production."""
-    return not host or host.lower().startswith("%2f") or LOCAL_HOST.fullmatch(host) is not None and (
-        "." in host or not re.search(r"(?<![a-z])(?:prod|production|prd|staging|live)(?![a-z])", host, re.IGNORECASE))
+    """Whether a host is this computer or a container on it."""
+    host = re.sub("%2f", "/", host, flags=re.IGNORECASE)
+    return not host or (LOCAL_HOST.fullmatch(host) or LIKELY_HOST.fullmatch(host)) is not None
 
 
 def _farthest(hosts: list[str]) -> str:

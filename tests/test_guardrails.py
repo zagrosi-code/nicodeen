@@ -3970,6 +3970,12 @@ REMOTE = "postgres://app:pw@db.shop.io:5432/main"
     ("flyway -url=jdbc:postgresql://db.shop.io:5432/main clean", "db.shop.io"), ("DATABASE_URL=postgis://app@db.shop.io/x python manage.py flush", "db.shop.io"),
     ("DATABASE_URL=$PROD_URL npx prisma migrate reset", "prisma migrate reset"), ('DATABASE_URL="$(heroku config:get DATABASE_URL)" npx prisma migrate reset', "prisma migrate reset"),
     ("DATABASE_URL=postgres://app:pw@[2001:db8::1]:5432/x npx prisma migrate reset", "[2001:db8::1]"), ("bash -c 'psql \"$NOWHERE\" -c \"drop table users\"'", "psql"),
+    # An address written as one number, a company's own domain, a cluster's, and a server by its short name.
+    ("psql 'postgresql://134744072/main' -c 'drop table users'", "134744072"), ("psql -h localhost,134744072 -c 'drop table users'", "134744072"),
+    ("sqlcmd -S sql01.corp.local -Q 'DROP DATABASE shop'", "sql01.corp.local"), ("psql -h db.shop.svc.cluster.local -c 'drop table users'", "db.shop.svc.cluster.local"),
+    ("sqlcmd -S SQLPROD01 -Q 'DROP DATABASE shop'", "SQLPROD01"), ("psql -h prod-db.local -c 'drop table users'", "prod-db.local"),
+    ("psql 'postgresql://app@localhost/main?host=/cloudsql/acme:us-central1:main' -c 'drop table users'", "/cloudsql/acme:us-central1:main"),
+    ("psql 'postgresql://%2Fcloudsql%2Facme/main' -c 'drop table users'", "%2Fcloudsql%2Facme"),
     # What PostgreSQL connects to before the host, or in its place.
     ("psql 'postgresql:///main?hostaddr=10.20.30.40' -c 'drop table users'", "10.20.30.40"), ("psql 'postgresql://localhost/main?host=localhost&hostaddr=10.20.30.40' -c 'drop table users'", "10.20.30.40"),
     ("psql 'host=localhost hostaddr=10.20.30.40' -c 'drop table users'", "10.20.30.40"), ("PGHOSTADDR=10.20.30.40 psql -h localhost -c 'drop table users'", "10.20.30.40"),
@@ -4004,7 +4010,8 @@ def test_wipe_data_denies_wiping_a_database_elsewhere(guard, root, command, host
     'sqlcmd -S . -Q "DROP DATABASE shop"', 'sqlcmd -S ".\\SQLEXPRESS" -Q "DROP DATABASE shop"', 'sqlcmd -S "(localdb)\\MSSQLLocalDB" -Q "DROP DATABASE shop"', "mongosh localhost/main --eval 'db.dropDatabase()'",
     'turso db shell http://127.0.0.1:8080 "drop table users"', "AWS_ENDPOINT_URL=http://localhost:4566 aws dynamodb delete-table --table-name t", "aws --endpoint-url http://localstack:4566 s3 rb s3://b",
     "aws --endpoint-url http://s3.localhost.localstack.cloud:4566 s3 rb s3://b", 'psql -h host.docker.internal -c "drop table users"', 'psql -h db.localhost -c "drop table users"',
-    'psql -h db.example.com -c "drop table users"', "ssh -p 2222 me@127.0.0.1 'dropdb main'",
+    'psql -h db.example.com -c "drop table users"', 'psql -h shop.local -c "drop table users"', 'psql -h olive -c "drop table users"', 'psql -h products-db -c "drop table users"',
+    "sqlcmd -S localhost,1433 -Q 'DROP DATABASE shop'", "psql -h production.test -c 'drop table users'", "ssh -p 2222 me@127.0.0.1 'dropdb main'",
     "DATABASE_URL=postgres://a:b@[::1]:5432/x npx prisma migrate reset", "bash -c 'psql -h localhost -U \"$DB_USER\" -c \"drop table users\"'",
     "DATABASE_URL=mongodb://mongo1:27017,mongo2:27017/x npx prisma migrate reset", "DATABASE_URL=file:./dev.db npx prisma migrate reset", "psql -lqt | cut -d'|' -f1 | xargs -n1 dropdb",
     "npx prisma db execute --stdin <<< 'drop table users'",

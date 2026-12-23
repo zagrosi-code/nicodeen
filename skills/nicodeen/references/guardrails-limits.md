@@ -20,7 +20,9 @@ The guard is best effort. It never gives full protection:
 - **Databases behind another name.** `wipe-data` goes by the host in the command, then by `DATABASE_URL`, `DB_URL`, a host
   variable or MySQL's option files, then by any other address in the command, the environment or a `.env` file. Prisma, artisan
   and `manage.py` never read `.env.local`. It reads neither SQL files, scripts, `database.yml`, secrets managers, requests to a
-  cloud API nor a server that SQL switches to, as psql's `\connect` does. An address on this computer counts as local even when a tunnel leads elsewhere, and a
+  cloud API nor a server that SQL switches to, as psql's `\connect` does. It knows the common database clients and the
+  usual migration and cloud tools, not every one. An address on this computer counts as local even when a tunnel leads
+  elsewhere, a host of one word such as `db` as a container here unless its name says `prod`, `staging` or `live`, and a
   cluster by its context's name.
 - **Values only the shell knows.** A path built as the command runs is unknown, and so is a folder after a
   skipped branch, a failed `cd`, a `..` past a link or a `source`d file. Deletes, commits and reads of a relative
