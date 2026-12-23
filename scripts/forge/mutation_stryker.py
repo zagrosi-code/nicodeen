@@ -14,7 +14,7 @@ from .child_process import execute
 from .sealed import SealError
 
 STORES = frozenset({".bin", ".bun", ".pnpm", ".store", "node_modules"})  # Folders in node_modules that hold packages, as a scope does.
-CACHES = frozenset({".cache", ".vite", ".vite-temp", ".vitest"})
+CACHES = frozenset({".cache", ".vite", ".vite-temp", ".vitest", ".vitest-cache"})
 
 
 def _read(argv: list[str], cwd: Path, env: dict[str, str], timeout: float) -> str:

@@ -29,6 +29,8 @@ Add “change nothing” to get the report alone.
 
 ## What the first look shows
 
+For a small shop, shortened:
+
 ```text
 4 doors, 2 with no check in sight. 0 tables, 0 open. 1 other lead.
 
@@ -45,11 +47,14 @@ Leads
 Nothing here
   limits how often someone may try: passwords can be guessed, and a paid service behind a door can run up a bill
   reports errors to someone: customers find out first when something breaks
+
+Counted as checked, for the word in brackets: read whether it really asks
+  GET /me  src/server.js:17 (requireUser)
 ```
 
 Each line is a question, not a verdict. A route can be public on purpose, and one with a check in
-sight can still hand out the wrong customer's data. The last block lists what is missing: here,
-nothing limits how often someone may try.
+sight can still hand out the wrong customer's data. “Nothing here” names what no file does: here,
+nothing limits how often someone may try. What the scan can't read stands under “Not looked at”.
 
 ## What it looks for
 
@@ -63,8 +68,9 @@ nothing limits how often someone may try.
 | Someone who types code into a field | Input ends up in SQL, a shell command or the page as it is |
 
 It reads routes in Next.js, Express, Fastify, Hono, NestJS, SvelteKit, Remix, Nuxt, Astro, tRPC,
-FastAPI, Flask, Django, Go, Axum and Actix, and in Supabase, Firebase and Convex functions. For Rails,
-Laravel, Phoenix, Java and .NET, the agent lists them with the framework's own command.
+FastAPI, Flask, Django, Go, Axum and Actix, and in Supabase, Firebase and Convex functions. Other servers
+it knows, such as Rails, Laravel, Phoenix, Spring or .NET, stand under “Not looked at”, with how to list
+their routes.
 
 ## If an API key or password has leaked
 

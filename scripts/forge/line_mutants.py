@@ -4,7 +4,7 @@ One that does not compile fails the tests and so counts as noticed. That can hid
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 import re
 
 # Languages in which '…' is a string. Elsewhere it holds one letter, and in Rust 'a names a lifetime.
@@ -13,7 +13,11 @@ SUFFIXES = QUOTED | {".java", ".kt", ".kts", ".scala", ".go", ".rs", ".c", ".h",
 BARE = frozenset({".go", ".rs", ".swift", ".rb"})  # A condition stands there without brackets.
 LONGEST = 400  # Characters of a line; longer ones are generated or data.
 
-_COMMENT = {".rb": r"#(?!\{)[^\n]*|^=begin[\s\S]*?^=end", ".php": r"/\*[\s\S]*?\*/|(?://|#(?!\[))[^\n]*"}
+_MARKUP = frozenset({".html", ".vue", ".svelte", ".astro"})
+_SLASHES = r"/\*[\s\S]*?\*/|(?<!:)//[^\n]*"
+_COMMENT = {".rb": r"#(?!\{)[^\n]*|^=begin[\s\S]*?^=end", ".php": r"/\*[\s\S]*?\*/|(?://|#(?!\[))[^\n]*", ".sql": r"/\*[\s\S]*?\*/|--[^\n]*",
+            ".py": r"""#[^\n]*|^[ \t]*[rRuU]?(?:\"{3}[\s\S]*?\"{3}|'{3}[\s\S]*?'{3})(?=[ \t]*(?:#|$))""",  # A string that stands alone says what the code is for.
+            **dict.fromkeys(_MARKUP, rf"<!--[\s\S]*?-->|{_SLASHES}"), **dict.fromkeys((".toml", ".yml", ".yaml", ".txt", ".sh", ".bash", ".zsh", ".ps1", ".tf", ".ex", ".exs", ""), r"(?<!\S)#[^\n]*")}  # No suffix: Makefile, Gemfile.
 _STRING = r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`|'
 _WORD = r"'(?:\\.|[^'\\\n])*'"
 _LETTER = r"'(?:\\[^'\n]{1,8}|[^'\\\n])'"
@@ -42,19 +46,73 @@ SWAPPED = tuple(map(re.compile, (r"(?<![=!<>])[=!]==?(?![=>])", r"(?<=\s)[<>]=?(
 NO_SUM = re.compile(r"class\b[^{]*$|(?:import|export)\s*\*")  # `class A < B` and `import * as x` hold no operators.
 NUMBER = re.compile(r"(?<=[<>=+\-*/%] )\d{1,4}(?![\w.])|(?<=\[)\d{1,3}(?=\])")  # One that is compared, counted with or picks a place.
 
+# Where a file that mixes code with a page or a style holds its code.
+_SCRIPT = r"<script\b(?![^>]*\btype\s*=\s*[\"'](?!module|text/javascript))[^>]*>([\s\S]*?)</script>"
+PARTS = {**dict.fromkeys((".vue", ".svelte"), re.compile(_SCRIPT, re.IGNORECASE)), ".astro": re.compile(rf"\A\s*---[^\n]*\n([\s\S]*?)^---|{_SCRIPT}", re.IGNORECASE | re.MULTILINE),
+         ".php": re.compile(r"<\?(?:php\b|=)?([\s\S]*?)(?:\?>|\Z)")}
+PAGES = frozenset({".js", ".jsx", ".tsx"})
+PAGE_TEXT = re.compile(r"(?<=[^=\-\s]>)[^<>{}=;()]+(?=<[/\w>]|\{)")  # Between two tags.
+TYPED = frozenset({".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte", ".astro"})
+TYPE = re.compile(r"^[ \t]*(?:export\s+)?(?:declare\b|type\s+[\w$]+\s*(?=[<=])|interface\s+[\w$]+)", re.MULTILINE)
+TYPE_RUNS_ON = re.compile(r"(?:[=|&,?:]|\bextends)\s*$")
+TYPE_GOES_ON = re.compile(r"\s*(?:[|&?:={]|extends\b)")
 
-def code(text: str, suffix: str) -> str:
-    """The text with comments blanked and the inside of strings covered, every character in its place."""
-    comment = _COMMENT.get(suffix, r"/\*[\s\S]*?\*/|//[^\n]*")
-    pattern = re.compile(rf"(?P<comment>{comment})|{_STRING}{_WORD if suffix in QUOTED else _LETTER}{_PATTERN if suffix in QUOTED else ''}", re.MULTILINE)
+
+def _blank(text: str) -> str:
+    return re.sub(r"[^\n]", " ", text)
+
+
+def code(text: str, suffix: str, strings: bool = False) -> str:
+    """The text with comments blanked and, unless `strings` stay, the inside of strings covered, every character in its place."""
+    quoted = _LETTER if suffix in SUFFIXES - QUOTED else rf"'{{3}}[\s\S]*?'{{3}}|{_WORD}" if suffix == ".py" else _WORD
+    pattern = re.compile(rf"(?P<comment>{_COMMENT.get(suffix, _SLASHES)})|{_STRING}{quoted}{_PATTERN if suffix in QUOTED else ''}", re.MULTILINE)
 
     def cover(match: re.Match[str]) -> str:
         found = match[0]
         if match["comment"] is not None:
-            return re.sub(r"[^\n]", " ", found)
-        return found[0] + re.sub(r"[^\n]", "_", found[1:-1]) + found[-1]
+            return _blank(found)
+        return found if strings else found[0] + re.sub(r"[^\n]", "_", found[1:-1]) + found[-1]
 
     return pattern.sub(cover, text)
+
+
+def _declared(text: str, start: int) -> int:
+    """Where a declaration of types that begins there ends."""
+    depth = 0
+    for at in range(start, len(text)):
+        depth += (text[at] in "{([<") - (text[at] in "})]" or text[at] == ">" and text[at - 1] != "=")
+        if depth <= 0 and (text[at] == ";" or text[at] == "\n" and not TYPE_RUNS_ON.search(text[max(start, at - 40):at]) and not TYPE_GOES_ON.match(text[at:at + 200])):
+            return at
+    return len(text)
+
+
+def _hide(text: str, spans: Iterable[tuple[int, int]]) -> str:
+    """The text with these parts of it blanked."""
+    pieces, at = [], 0
+    for start, end in spans:
+        pieces += text[at:start], _blank(text[start:end])
+        at = end
+    return "".join([*pieces, text[at:]])
+
+
+def _types(text: str) -> Iterator[tuple[int, int]]:
+    at = 0
+    while match := TYPE.search(text, at):
+        at = _declared(text, match.end())
+        yield match.start(), at
+
+
+def _running(text: str, suffix: str) -> str:
+    """The covered text without what never runs: the markup around scripts, the words of a page and declarations of types."""
+    if suffix in _MARKUP:
+        text = _hide(text, (match.span() for match in re.finditer(r"<!--[\s\S]*?-->", text)))
+    if (part := PARTS.get(suffix)) and (suffix in _MARKUP or part.search(text)):  # A few lines of PHP may come without their opening tag.
+        spans = [match.span(match.lastindex or 0) for match in part.finditer(text)]
+        text = _hide(text, zip([0, *(end for _, end in spans)], [*(start for start, _ in spans), len(text)]))
+    text = code(text, suffix)
+    if suffix in PAGES:
+        text = _hide(text, (match.span() for match in PAGE_TEXT.finditer(text)))
+    return _hide(text, _types(text)) if suffix in TYPED else text
 
 
 def _condition(row: str, suffix: str) -> tuple[int, int] | None:
@@ -109,7 +167,7 @@ def _line(text: str, rows: list[str], index: int, start: int, suffix: str) -> It
 
 def mistakes(text: str, suffix: str, lines: set[int]) -> dict[int, list[tuple[str, str]]]:
     """For each of the lines, the mistakes to try in order: what is then the case, and the whole text with it."""
-    rows = code(text, suffix).split("\n")
+    rows = _running(text, suffix).split("\n")
     found, start = {}, 0
     for index, row in enumerate(rows):
         if index + 1 in lines and row.strip() and len(row) <= LONGEST:

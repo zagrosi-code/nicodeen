@@ -63,22 +63,23 @@ python3 "$helper" test-gaps --file src/cart.js --pretty -- npm test
 ```
 
 - **What it tries:** the files you name, or lines of one, such as `--file src/cart.js:20-40`. Without
-  `--file`, what your branch changed.
+  `--file`, what your branch changed, which needs Git.
 - **Which tests:** the command after `--`. Every mistake runs it once, so name only the tests for this
   code, such as `npx vitest run src/cart.test.ts`.
-- **How long:** 100 seconds. `--budget 300` gives it more, and it says when lines are left over.
+- **How long:** at most 100 seconds. `--budget 300` gives it more, and it says how many lines are left over.
 
 It reads Python, JavaScript, TypeScript, Vue, Svelte, Astro, Go, Rust, Java, Kotlin, Scala, C, C++, C#,
 Swift, Ruby, PHP, Dart and Groovy.
 
 ## Know the limits
 
-- It works in a copy that holds your files but no ignored folders except `node_modules`. Your project
-  isn't changed. A database or service your tests use is the same one as always, so point them at a
+- It works in a copy that holds your files but no ignored folders except `node_modules`, and puts the copy
+  back before each run. Your project isn't changed. A database or service your tests use is the same one as always, so point them at a
   test copy.
 - A mistake that doesn't compile counts as noticed, so a gap can stay hidden.
 - It runs your code and tests with your permissions. Use it on code you trust.
-- Tests that pass on one run and fail on the next stop it: fix those first.
+- Tests that pass on one run and fail on the next stop it. It shows what the failed run said: fix those
+  first.
 
 For a build with a score to reach and tests its writer can't see, read [Verify a change](/verification).
 When a test fails and you don't know why, [debug it](/debug). To see where people get stuck, run a

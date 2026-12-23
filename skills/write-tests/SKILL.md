@@ -40,7 +40,7 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" test-gaps --target-dir "{targe
 ```
 
 It copies the project, makes one small mistake at a time and runs the tests on each. Repeat `--file` for more files, or
-give lines, such as `src/cart.py:40-80`. Without it, the run takes what changed since the branch began. After `--`, name
+give lines, such as `src/cart.py:40-80`. Without it, the run takes what changed since the branch began, which needs Git. After `--`, name
 only the tests that cover this code, because every mistake runs them once, and add `--budget 300` when lines are left
 over. The project itself is never changed.
 
@@ -49,7 +49,8 @@ over. The project itself is never changed.
 | `No test notices when` | A gap: that line can break and every test still passes |
 | `No test loads` | Nothing tests this file yet, or the tests load an installed copy of it |
 | The tests fail before anything is changed | Get them to pass in a copy first; the message names what a copy leaves out |
-| It can't make mistakes in this kind of file | Break a line by hand, watch, and put it back |
+| `Not tried to the end` | Each file has its reason. Where it can't make mistakes, break a line by hand, watch, and put it back |
+| The unchanged tests failed or were stopped on a later run | The output shows where: mend that test, or run again when the computer is less busy |
 
 With no tests at all, choose the framework the project's language is known for, ask if several fit, and start with step 2.
 

@@ -240,7 +240,7 @@ RUNTIME_MANIFEST = {
     "forge/ledger.py": "9b6bc141f3a5757aa313bb04e373d433fdd031bb7bd354e1d3f5d8c2218dd353",
     "forge/leftovers.py": "6e7967144bb85e2b008c2527840b515373301dea64397471d2da9d4b57c3dd1a",
     "forge/lessons.py": "e5fb33aa30e4b883f67a3d92376748878f97d63ef756d3d88e25a2d26fa4f14c",
-    "forge/line_mutants.py": "979591ae740f61022507269126252cb8944f3fa65bbc2a6d2a6947bb14643137",
+    "forge/line_mutants.py": "1e930b652712443a3df528c72e1c3cd063cab3ae95fd5a4750e210422ecca0c5",
     "forge/locks.py": "6e397a9f89373971dcac166c0fb71b14f8e736acac26d49ad99903fbcc9c7ff1",
     "forge/lost_files.py": "67684b80e6a5300e9a7f9202bde4bff30bdb24b63ddd2ae95ca80cc9fe5a0e81",
     "forge/markdown.py": "c084d215222b067c9ae79ccc9819d114be907e051aa2ffdbdeca6f11ff7c6545",
@@ -250,9 +250,10 @@ RUNTIME_MANIFEST = {
     "forge/mutable_inputs.py": "8e06bd45f0bb081e65b06d6c120defae54c77e3c7389aacbed373e1a20fe7b2c",
     "forge/mutants.py": "1ed8a0e9b9dddf1797637b0a56e2b9d591b1897e4b4c44215fe307a9b1167df7",
     "forge/mutation.py": "c0b6a69f723f4615aea6c59dad8914d23ded1a4c79d5550e3e233db9c5ac0242",
-    "forge/mutation_gaps.py": "70b67d18f5c1e6ce27793541d7373fe4e4f3e2bab64caec56e66f392af5dd5e6",
+    "forge/mutation_gaps.py": "6671226e03d95b6a1615b7bfb6f582d8d9780f47dd591a241b7f9b95e24ca52b",
     "forge/mutation_plan.py": "6327a566ddb39cebf75629cf844ed4f39eb96a6ff4de453a541a6bc63bef55d4",
-    "forge/mutation_stryker.py": "d5e210878d21dae87bdf9df42f9ce88b994a9cf90b133dfec05bb357b5e2bbf9",
+    "forge/mutation_stryker.py": "4fc9cf5bb9424e4b34f8ed766dbc40d4990811fd2615b879a42cf25750573f44",
+    "forge/mutation_workspace.py": "2db98a18e37ee3a55091dfcee8b786068e27959c612051500204e9ce72176cdd",
     "forge/outcomes.py": "e5298421d866efb26d39f4ab734686c5d59faa24509a25d1d058a7e1b0fe84c1",
     "forge/output.py": "4c5496a3978d833d6d96a78ce8f55e7392ba23c6bbbe0c0f9d22bcd5efc10428",
     "forge/ownership.py": "5bd6dceb29dc38eeda347540c36536987d4c162ffe1ccfa31591fdd90ee449a9",
@@ -302,11 +303,12 @@ RUNTIME_MANIFEST = {
     "forge/section_groups.py": "27e2fd9c8fc14e0f7b7db36fdfdc926d10f6cbdb70f9c9d463002a18a620548b",
     "forge/sections.py": "b6527b1a60ede90cc6a890d8e1e1b5c41f7364b2367fa35a513e10bcdd4104b0",
     "forge/secure_io.py": "2c529854508436ff083d3a01c1ad97de4b5e5a532c1365b28a173c0cd0401108",
-    "forge/security_doors.py": "1edd9e4a3be0fa7fe64c66281ad69ae6ea929ddad0a7f1f0692ccf95360de808",
-    "forge/security_scan.py": "8cfd41d06b5515a53a84b04ed020d696c95de4cd89905c2dc57e30178152a23d",
-    "forge/security_sheet.py": "f2cd20cc3d226bf023dd4e2845a530efd38a78e5885776d3852569cd9d2c6a78",
+    "forge/security_data.py": "3c9970dea86f6d60311a7b2d5fc64c8092075344b433a5b08ee676a0cf1e7477",
+    "forge/security_doors.py": "d9ee257776742d6098181ea18e7e7d8cf76a95510aa6371c4977239431813064",
+    "forge/security_scan.py": "7327dc814a4f5ba3b6d7d06e6aba6fd5a6dde0a00d0cc25907fca7539f45b139",
+    "forge/security_sheet.py": "b318509cfb2021a2add7eecba1ae9dc7ad6e3e4f27cb214d935dbf9b2eb01d22",
     "forge/session.py": "87d35fb6a68e016f6480d7fa083842022f535e4c5385529202498f71b4bbbc02",
-    "forge/sources.py": "d2352b731c9ef9dea0dd0f7803423a9c283020a95d6cb4b743f8a3684f5b48f7",
+    "forge/sources.py": "64caf8efcdeabe6899d19059d4870b4eb4aafa82d4403542eccbf01f327bc0ee",
     "forge/stable_update/__init__.py": "d5653e1f10d102baf2fe62e636d87b8547c4af98f11598af591e06561c6b6b9b",
     "forge/stable_update/claude_updater.py": "0cce34934a6fce3b71ee0ac40ce714a3ec19904349437f58ec15f65d22beca3d",
     "forge/stable_update/codex_updater.py": "5487c19b728c0869b0436d67717f6f9868e73daf5451a4e0279107e67cb221b0",
@@ -477,12 +479,18 @@ def leave_old_python(raw_args: list[str]) -> int | None:
 
 
 class HostStop(BaseException):
-    """SIGTERM from the host; unlike SystemExit, in-process gates cannot record it as a result."""
+    """SIGTERM from the host or SIGHUP from a closing terminal; unlike SystemExit, in-process gates cannot record it as a result."""
 
 
 def run_program() -> int:
-    """Run main() as a program, unwinding on SIGTERM so execute() stops its own child group."""
+    """Run main() as a program, unwinding on SIGTERM and SIGHUP so execute() stops its own child group and no copy stays behind."""
+    stops = [signal.SIGTERM]
+    if hasattr(signal, "SIGHUP") and signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:  # Windows has none, and nohup ignores it.
+        stops.append(signal.SIGHUP)
+
     def stop(signum: int, _frame: object) -> None:
+        for number in stops:  # A closing terminal says it more than once, which must not cut the clearing up short.
+            signal.signal(number, signal.SIG_IGN)
         raise HostStop(128 + signum)
 
     if (code := leave_old_python(sys.argv[1:])) is not None:
@@ -491,7 +499,8 @@ def run_program() -> int:
         for stream in filter(None, (sys.stdout, sys.stderr)):  # Agents read a pipe as UTF-8. Windows gives it the region's code page.
             if not stream.isatty():
                 stream.reconfigure(encoding="utf-8", errors=stream.errors)
-    signal.signal(signal.SIGTERM, stop)
+    for number in stops:
+        signal.signal(number, stop)
     try:
         return main()
     except HostStop as stopped:
