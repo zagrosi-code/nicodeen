@@ -132,7 +132,8 @@ def add_commands(sub, invoke_command) -> None:
 class Store:
     """The saved states of one project: a Git work tree from its top, whichever folder of it was `asked` for, or a folder
     without Git. The worktrees of a repository share the objects, and each has its own index and list, under the name Git
-    knows it by, so that they stay with a project that is moved or spelled another way."""
+    knows it by and the time it was made, so that they stay with a project that is moved or spelled another way, and not
+    with a worktree that gets the name of one that is gone."""
     root: Path
     folder: Path
     in_git: bool
@@ -261,8 +262,8 @@ def _placed(target: str | os.PathLike[str]) -> Store:
     if _begun(earlier := _beside(top, asked)):
         return earlier
     common, git_folder = (asked / folder for folder in folders)  # The first relative to the folder, from older Git too.
-    return Store(top, common.resolve() / "nicodeen/undo", True, asked,
-                 "" if _storage.same_file(common, git_folder) else git_folder.name)
+    return Store(top, common.resolve() / "nicodeen/undo", True, asked, "" if _storage.same_file(common, git_folder) else
+                 f"{git_folder.name} {int((git_folder / 'commondir').stat().st_mtime)}")  # Git writes that file once.
 
 
 def _beside(root: Path, asked: Path) -> Store:
@@ -677,10 +678,20 @@ def _older(store: Store, newest: dict[str, Any]) -> int:
     return sum(_sizes(store.git, {line.split(b" ")[0].decode("ascii") for line in said.splitlines()}, "objectsize:disk").values())
 
 
+def there(log: Path, root: str) -> bool:
+    """Whether the project of a list is still where it says, and not a worktree made since in the same place."""
+    try:
+        return _placed(root).log == log
+    except UndoError as exc:
+        if exc.code == "undo-needs-git":
+            raise
+        return False
+
+
 def _forget_removed(store: Store) -> None:
     """Drop what is left of each worktree that has been gone for longer than states are kept."""
     for log in store.folder.glob("states-*.json"):
-        if log == store.log or time.time() - log.stat().st_mtime < KEEP_DAYS * 86400 or os.path.lexists(_load(log)["root"]):
+        if log == store.log or time.time() - log.stat().st_mtime < KEEP_DAYS * 86400 or there(log, _load(log)["root"]):
             continue
         key = log.stem.removeprefix("states-")
         for below in (f"refs/undo/{key}", f"refs/present/index-{key}*"):
@@ -1275,8 +1286,8 @@ def _answer(args: argparse.Namespace) -> tuple[dict[str, Any], Any]:
 
 def _neighbours(store: Store) -> set[str]:
     """The other projects with saved states: checkouts of the same repository, and folders this one is in."""
-    around = (folder / _policy.STATE_DIRS[0] / "undo" for folder in store.root.parents)
-    return {_load(log)["root"] for folder in (store.folder, *around) for log in folder.glob("states-*.json") if log != store.log}
+    return {*(root for log in store.folder.glob("states-*.json") if log != store.log and there(log, root := _load(log)["root"])),
+            *(str(folder) for folder in store.root.parents if _beside(folder, folder).log.exists())}
 
 
 def _history(store: Store, states: list[dict[str, Any]]) -> list[dict[str, Any]]:

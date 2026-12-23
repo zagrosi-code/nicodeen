@@ -1070,10 +1070,38 @@ def test_what_a_killed_save_leaves_does_not_stop_the_next(forge, project, prompt
     assert not any(path.exists() for path in (*left, packed)) and other.exists()
 
 
+def worktree(repo, path, *branch):
+    """A linked worktree, made an hour ago."""
+    git(repo, "worktree", "add", "-q", str(path), *branch)
+    os.utime(repo / ".git/worktrees" / path.name / "commondir", (time.time() - 3600,) * 2)
+
+
+def test_a_worktree_with_the_name_of_one_that_is_gone_has_states_of_its_own(forge, repo, monkeypatch, capsys, tmp_path):
+    """Git uses the same folder for it. What the earlier one held is still found."""
+    tree = tmp_path / "tree"
+
+    def undo(*args, code=0):
+        capsys.readouterr()
+        assert forge.entrypoint.main(["undo", *args, "--target-dir", str(tree)]) == code
+        return json.loads(capsys.readouterr().out)
+
+    worktree(repo, tree, "-b", "one")
+    write(tree, {"one.txt": "of one\n"})
+    hook(forge, monkeypatch, capsys, "undo", tree, {"prompt": "one"})
+    git(repo, "worktree", "remove", "--force", str(tree))
+    git(repo, "worktree", "add", "-q", str(tree), "-b", "two")
+    failed = undo("list", code=1)
+    assert failed["error_code"] == "undo-nothing-saved" and str(tree) not in failed["error"]
+    hook(forge, monkeypatch, capsys, "undo", tree, {"prompt": "two"})
+    assert [state["label"] for state in undo("list")["states"]] == ["two"]
+    assert undo("show", code=1)["error_code"] == "undo-nothing-to-undo"
+    assert [version["source"] for file in undo("find", "one.txt")["files"] for version in file["versions"]] == [f"saved state 1 of {tree.resolve()}"]
+
+
 def test_a_worktree_that_is_long_gone_leaves_nothing_in_the_store(forge, repo, monkeypatch, tmp_path):
     keys = {}
     for name in ("there", "gone", "past"):
-        git(repo, "worktree", "add", "-q", str(tmp_path / name))
+        worktree(repo, tmp_path / name)
         store = forge.undo.save(tmp_path / name, "turn")[2]
         keys[store.key] = name
         store.git("update-ref", f"refs/present/{store.index.name}-check", store.word("rev-parse", f"{store.refs}/1:files"))
@@ -1082,6 +1110,7 @@ def test_a_worktree_that_is_long_gone_leaves_nothing_in_the_store(forge, repo, m
             os.utime(store.log, (time.time() - 30 * 86400,) * 2)
         if name != "there":
             git(repo, "worktree", "remove", "--force", str(tmp_path / name))
+    git(repo, "worktree", "add", "-q", str(tmp_path / "past"), "HEAD")  # Another one in its place keeps nothing of it.
     monkeypatch.setattr(forge.undo, "KEEP", 1)
     for text in ("two\n", "three\n"):
         write(repo, {"src/a.txt": text})

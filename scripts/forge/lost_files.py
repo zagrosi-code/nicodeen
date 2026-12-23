@@ -132,7 +132,7 @@ def _states(search: Search) -> Iterator[Seen]:
     for log in sorted(store.folder.glob("states-*.json"), key=lambda log: log != store.log):
         with search.reading(log):
             saved, own = _undo._load(log), log == store.log
-            if not own and os.path.lexists(saved["root"]):
+            if not own and _undo.there(log, saved["root"]):
                 continue
             tree, last, held = "", (0.0, ""), {}
             for state in reversed(saved["states"]):
