@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import ntpath
@@ -50,6 +51,8 @@ def root(tmp_path, monkeypatch):
         monkeypatch.setenv(name, str(temp))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / ".claude"))
     monkeypatch.setenv("CODEX_HOME", str(home / ".codex"))
+    for name in ("DATABASE_URL", "PGHOST", "MYSQL_HOST", "KUBECONFIG", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "AWS_ENDPOINT_URL"):
+        monkeypatch.delenv(name, raising=False)  # They name the database, cluster or engine a developer works on.
     return Path(os.path.realpath(tmp_path / "work/repo"))
 
 
@@ -3773,7 +3776,11 @@ def test_docs_name_every_rule_and_limit(guard):
     ("kubectl -n shop delete pvc data", "kubectl delete pvc"), ("kubectl delete pods --all", "kubectl delete"), ("railway volume delete", "railway volume delete"),
     ("fly volumes destroy vol_1", "fly volumes destroy"), ("heroku pg:reset DATABASE_URL --app shop", "heroku pg:reset"), ("neonctl projects delete p1", "neonctl projects delete"),
     ("supabase db reset --linked", "supabase db reset"), ("pnpm exec wrangler d1 delete shop", "wrangler d1 delete"), ("gh repo delete acme/shop --yes", "gh repo delete"),
-    ("sudo terraform destroy", "terraform destroy"), ("bash -c 'terraform destroy'", "terraform destroy")])
+    ("sudo terraform destroy", "terraform destroy"), ("bash -c 'terraform destroy'", "terraform destroy"), ("$TF_BIN/terraform destroy", "terraform destroy"),
+    ("terragrunt run-all destroy", "terragrunt destroy"), ("pulumi down --yes", "pulumi down"), ("cdktf destroy", "cdktf destroy"), ("sam delete --no-prompts", "sam delete"),
+    ("eksctl delete cluster --name shop", "eksctl delete cluster"), ("azd down --force --purge", "azd down"), ("kubectl delete pvc/data", "kubectl delete pvc"),
+    ("kubectl delete ns/shop", "kubectl delete ns"), ("kubectl delete statefulset.apps/db", "kubectl delete statefulset"), ("kubectl delete deploy,pvc -l app=db", "kubectl delete pvc"),
+    ("kubectl -n shop delete deploy/web sts/db", "kubectl delete sts"), ("kubectl delete pvc/{a,b}", "kubectl delete pvc"), ("kubectl delete pvc data --dry-run=none", "kubectl delete pvc")])
 def test_wipe_data_denies_what_a_cloud_tool_destroys(guard, root, command, entry):
     text = denied(guard, root, bash(command, root))
     assert rules_of(text) == ["wipe-data"] and f'adds "{entry}" to rules.wipe-data.allow' in text
@@ -3788,7 +3795,19 @@ REMOTE = "postgres://app:pw@db.shop.io:5432/main"
     ('mysql -hdb.shop.io -e "drop table users"', "db.shop.io"), ('mongosh "mongodb+srv://a:b@shop.mongodb.net/x" --eval "db.dropDatabase()"', "shop.mongodb.net"),
     ("redis-cli -h cache.shop.io flushall", "cache.shop.io"), ("dropdb -h db.shop.io main", "db.shop.io"), ('psql "$UNKNOWN_URL" -c "drop table users"', "psql"),
     ('kubectl exec pod -- psql -c "drop table users"', "kubectl"), ("ssh prod 'psql -c \"drop table users\"'", "ssh"), ('wrangler d1 execute shop --remote --command "drop table users"', "wrangler"),
-    (f"DATABASE_URL={REMOTE} npx prisma migrate reset --force", "db.shop.io"), ("supabase db reset --db-url " + REMOTE, "db.shop.io")])
+    (f"DATABASE_URL={REMOTE} npx prisma migrate reset --force", "db.shop.io"), ("supabase db reset --db-url " + REMOTE, "db.shop.io"),
+    # Options joined to their value, several in one word, and addresses in every form a client reads.
+    (f'psql --dbname={REMOTE} -c "drop table users"', "db.shop.io"), (f'psql -d{REMOTE} -c "drop table users"', "db.shop.io"), (f'psql {REMOTE} -qtc "drop table users"', "db.shop.io"),
+    ("psql 'postgres://app:p$w@db.shop.io/main' -c 'drop table users'", "db.shop.io"), ("psql 'postgres://app:p@ss@db.shop.io/main' -c 'drop table users'", "db.shop.io"),
+    ("psql 'postgresql://app@/main?host=db.shop.io' -c 'drop table users'", "db.shop.io"), ('psql "postgres://$U:$P@db.shop.io/$D" -c "drop table users"', "db.shop.io"),
+    ('psql "postgres://$U:$P@$H/$D" -c "drop table users"', "psql"), ('psql -h "$H" -U app -c "drop table users"', "psql"), ('psql "service=prod" -c "drop table users"', "psql"),
+    ('psql -h prod-db -c "drop table users"', "prod-db"), ('mysql $MYSQL_OPTS -e "drop table users"', "mysql"), ('2>/dev/null psql 2>&1 "$U" -c "drop table users"', "psql"), ('mongosh db.shop.io/main --eval "db.dropDatabase()"', "db.shop.io"),
+    ("mongosh db.shop.io/main --eval \"db.getCollection('users').drop()\"", "db.shop.io"), ('sqlcmd -S tcp:db.shop.io,1433 -Q "DROP DATABASE shop"', "db.shop.io"),
+    ("redis-cli -u 'redis://default:a$b@cache.shop.io:6379' flushall", "cache.shop.io"), (f"supabase db reset --db-url={REMOTE}", "db.shop.io"), (f"dbmate --url={REMOTE} drop", "db.shop.io"),
+    ("flyway -url=jdbc:postgresql://db.shop.io:5432/main clean", "db.shop.io"), ("DATABASE_URL=postgis://app@db.shop.io/x python manage.py flush", "db.shop.io"),
+    ("DATABASE_URL=$PROD_URL npx prisma migrate reset", "prisma migrate reset"), ('DATABASE_URL="$(heroku config:get DATABASE_URL)" npx prisma migrate reset', "prisma migrate reset"),
+    ("DATABASE_URL=postgres://app:pw@[2001:db8::1]:5432/x npx prisma migrate reset", "[2001:db8::1]"), ("bash -c 'psql \"$NOWHERE\" -c \"drop table users\"'", "psql"),
+    ("for h in localhost db.shop.io; do psql -h $h -c 'drop table users'; done", "db.shop.io"), ("psql -h db.shop.io -c \"insert into t values ('it''s'); drop table users\"", "db.shop.io")])
 def test_wipe_data_denies_wiping_a_database_elsewhere(guard, root, command, host):
     text = denied(guard, root, bash(command, root))
     assert rules_of(text) == ["wipe-data"] and f'adds "{host}" to rules.wipe-data.allow' in text and "pw@" not in text
@@ -3799,18 +3818,95 @@ def test_wipe_data_denies_wiping_a_database_elsewhere(guard, root, command, host
     "aws s3 ls", "aws --endpoint-url http://localhost:4566 rds delete-db-instance --db-instance-identifier x", "docker compose down -v", "supabase db reset", "dropdb main", "redis-cli flushall",
     'psql -c "drop table users"', 'psql postgres://a:b@localhost:5432/x -c "drop table users"', 'psql -h 127.0.0.1 -c "truncate orders"', f'psql {REMOTE} -c "select 1"',
     f'psql {REMOTE} -c "delete from users where id = 3"', 'wrangler d1 execute shop --local --command "drop table users"', "npx prisma migrate dev", "npx prisma migrate reset", "bin/rails db:reset",
-    "python manage.py flush", "gh repo view acme/shop"])
+    "python manage.py flush", "gh repo view acme/shop",
+    # A host that is this computer decides, whatever else only the shell knows.
+    'psql -h localhost -U "$DB_USER" -p "$PORT" -d "$DB_NAME" -c "drop database app_test"', 'psql -U $(whoami) -d app_dev -c "drop table users"', 'dropdb -h localhost -p "$PGPORT" app_test',
+    'mysql -h 127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD" -e "drop database app_test"', 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -e "drop database app_test"', 'dropdb --if-exists "$DB_NAME"',
+    'dropdb "${APP}_test"', 'redis-cli -p "$REDIS_PORT" flushall', 'psql "postgres://$U:$P@localhost:$PORT/$D" -c "drop table users"', 'psql "host=localhost password=$P" -c "drop table users"',
+    'sqlcmd -S . -Q "DROP DATABASE shop"', 'sqlcmd -S ".\\SQLEXPRESS" -Q "DROP DATABASE shop"', 'sqlcmd -S "(localdb)\\MSSQLLocalDB" -Q "DROP DATABASE shop"', "mongosh localhost/main --eval 'db.dropDatabase()'",
+    'turso db shell http://127.0.0.1:8080 "drop table users"', "AWS_ENDPOINT_URL=http://localhost:4566 aws dynamodb delete-table --table-name t", "aws --endpoint-url http://localstack:4566 s3 rb s3://b",
+    "DATABASE_URL=postgres://a:b@[::1]:5432/x npx prisma migrate reset", "bash -c 'psql -h localhost -U \"$DB_USER\" -c \"drop table users\"'",
+    "DATABASE_URL=mongodb://mongo1:27017,mongo2:27017/x npx prisma migrate reset", "DATABASE_URL=file:./dev.db npx prisma migrate reset", "psql -lqt | cut -d'|' -f1 | xargs -n1 dropdb",
+    # Words that speak of it, and commands that only show what they would do.
+    "terraform destroy -help", "redis-cli -h cache.shop.io --scan --pattern 'flushall*'", "redis-cli -h cache.shop.io get flushall", f"psql {REMOTE} -c \"select query from pg_stat_activity where query ilike '%drop table%'\"", f"psql {REMOTE} -c 'select 1 -- drop table users'",
+    f'grep -v "drop table" dump.sql | psql {REMOTE}', "ssh prod \"grep -i 'drop table' /var/log/postgresql.log\"", "ssh prod which dropdb", "kubectl delete deploy/web", "kubectl delete job pvc"])
 def test_wipe_data_leaves_this_computer_and_reading_alone(guard, root, command):
     assert guard.decide(bash(command, root), root) is None
 
 
-@pytest.mark.parametrize("command", ["npx prisma migrate reset", "pnpm prisma db push --accept-data-loss", "bin/rails db:reset", "python manage.py flush --no-input", "npx drizzle-kit push --force"])
-def test_wipe_data_reads_which_database_the_project_uses(guard, root, command):
+LOCAL = "postgres://a:b@localhost:5432/x"
+
+
+@pytest.mark.parametrize("command, reads_local", [
+    ("npx prisma migrate reset", False), ("pnpm prisma db push --accept-data-loss", False), ("bin/rails db:reset", True), ("python manage.py flush --no-input", False),
+    ("npx drizzle-kit push --force", True), ("php artisan migrate:fresh", False)])
+def test_wipe_data_reads_which_database_the_project_uses(guard, root, command, reads_local):
     (root / ".env").write_text(f'PORT=3000\nDATABASE_URL="{REMOTE}"\n', encoding="utf-8")
     text = denied(guard, root, bash(command, root))
     assert "on the database at db.shop.io, which DATABASE_URL in .env names" in text and "pw" not in text
-    (root / ".env.local").write_text("DATABASE_URL=postgres://a:b@localhost:5432/x\n", encoding="utf-8")
+    (root / ".env.local").write_text(f"DATABASE_URL={LOCAL}\n", encoding="utf-8")  # Some of these tools never read it.
+    assert (guard.decide(bash(command, root), root) is None) is reads_local
+
+
+@pytest.mark.parametrize("settings, wiped", [
+    (f"DATABASE_URL={LOCAL}\nPROD_DATABASE_URL={REMOTE}\nMONGODB_URI=mongodb://db.shop.io/x\n", False), (f"DATABASE_URL=file:./dev.db\nPROD_DATABASE_URL={REMOTE}\n", False),
+    (f"DB_HOST=127.0.0.1\nREPORTS_URL={REMOTE}\n", False), (f"POSTGRES_PRISMA_URL={REMOTE}\n", True), ('HOST=db.shop.io\nDATABASE_URL="postgres://$USER:p#w@${HOST}/x"\n', True),
+    ('DATABASE_URL="postgres://u:p@${DB_SERVER:-localhost}/x"\n', False), ('DATABASE_URL="postgres://u:p@$NOWHERE/x"\n', True), (f"# DATABASE_URL={REMOTE}\nDATABASE_URL={LOCAL}\n", False)])
+def test_wipe_data_goes_by_the_variable_that_names_the_projects_database(guard, root, settings, wiped):
+    (root / ".env").write_text(settings, encoding="utf-8")
+    assert (guard.decide(bash("npx prisma migrate reset", root), root) is not None) is wiped
+
+
+@pytest.mark.parametrize("command, file", [
+    ("npx prisma migrate reset", "prisma/.env"), ("npx prisma migrate reset --schema packages/db/prisma/schema.prisma", "packages/db/.env"), ("pnpm --filter @shop/db prisma migrate reset", "packages/db/.env"),
+    ("npx -w packages/db prisma migrate reset", "packages/db/.env"), ("yarn workspace db prisma migrate reset", "packages/db/.env"), ("npm --prefix packages/db exec prisma migrate reset", "packages/db/.env"),
+    ("python api/manage.py flush", "api/.env"), ("php artisan migrate:fresh --env=production", ".env.production"), ("RAILS_ENV=production bin/rails db:drop", ".env.production"),
+    ("source .env.production && npx prisma migrate reset", ".env.production"), ("npx env-cmd -f prod.env npx prisma migrate reset", "prod.env")])
+def test_wipe_data_finds_the_settings_a_command_reads(guard, root, command, file):
+    for name, url in ((".env", LOCAL), ("packages/db/prisma/schema.prisma", ""), (file, REMOTE)):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(f"DATABASE_URL={url}\n", encoding="utf-8")
+    if file == "prisma/.env":  # Beside `.env`, prisma reads it only for what `.env` leaves out.
+        (root / ".env").write_text("PORT=3000\n", encoding="utf-8")
+    assert "on the database at db.shop.io, which DATABASE_URL in " in denied(guard, root, bash(command, root))
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="Windows has no named pipes in folders")
+def test_wipe_data_never_waits_for_a_pipe(guard, root):
+    os.mkfifo(root / ".env")  # As 1Password serves one. Reading it would wait for a writer.
+    assert guard.decide(bash("npx prisma migrate reset", root), root) is None
+
+
+@pytest.mark.parametrize("command, entry", [
+    ("ssh prod 'dropdb main'", "ssh"), ("ssh -p 22 app@shop.io 'cd app && php artisan migrate:fresh --force'", "ssh"), ("ssh prod <<'EOF'\ndropdb main\nEOF", "ssh"), ("ssh prod redis-cli flushall", "ssh"),
+    ('ssh prod "mysql -uroot -p$PW -e \'drop database shop\'"', "ssh"), ("ssh prod \"su postgres -c 'dropdb main'\"", "ssh"), ("ssh prod \"sqlite3 app.db 'drop table users'\"", "ssh"),
+    ("ssh prod 'docker compose down -v'", "docker compose down"), ("heroku run rails db:drop --app shop", "heroku"), ("heroku run 'rails db:drop' --app shop", "heroku"),
+    ("railway run npx prisma migrate reset --force", "railway"), ("fly ssh console -C 'bin/rails db:drop'", "fly"), ("kamal app exec 'bin/rails db:drop'", "kamal"),
+    ("kubectl exec db-0 -- dropdb main", "kubectl"), ("kubectl exec deploy/web -- sh -c 'bin/rails db:reset'", "kubectl"), ("gcloud compute ssh db --command='dropdb main'", "gcloud"),
+    ("docker -H ssh://prod exec db dropdb main", "docker"), ("DOCKER_HOST=ssh://prod docker compose down -v", "docker compose down"), ("docker --context prod volume rm data", "docker volume rm")])
+def test_wipe_data_denies_what_runs_on_another_computer(guard, root, command, entry):
+    (root / ".env").write_text(f"DATABASE_URL={LOCAL}\n", encoding="utf-8")  # It says nothing about the database there.
+    text = denied(guard, root, bash(command, root))
+    assert rules_of(text) == ["wipe-data"] and f'adds "{entry}" to rules.wipe-data.allow' in text
+
+
+@pytest.mark.parametrize("command", [
+    "ssh localhost 'dropdb main'", "ssh prod 'docker compose up -d'", "heroku run rails db:migrate", "docker compose exec db sh -c 'dropdb -U $POSTGRES_USER $POSTGRES_DB'", "docker compose exec web bin/rails db:reset",
+    "docker compose exec web sh -c 'f() echo hi; f'", "kubectl --server https://127.0.0.1:6443 delete ns demo", "kubectl --context kind-dev exec db-0 -- dropdb main", "kubectl --context minikube delete ns demo", "kubectl config use-context k3d-dev && kubectl delete ns demo", "docker volume rm data"])
+def test_wipe_data_leaves_clusters_and_containers_on_this_computer_alone(guard, root, command):
     assert guard.decide(bash(command, root), root) is None
+
+
+def test_wipe_data_asks_kubectl_and_docker_where_they_work(guard, root):
+    home, record = Path(os.environ["HOME"]), f"contexts/meta/{hashlib.sha256(b'work').hexdigest()}/meta.json"  # As Docker names it.
+    for file in (".kube/config", ".docker/config.json", f".docker/{record}"):
+        (home / file).parent.mkdir(parents=True, exist_ok=True)
+    (home / ".docker/config.json").write_text('{"currentContext": "work"}', encoding="utf-8")
+    for cluster, engine, here in (("prod", "ssh://prod", False), ("kind-dev", "unix:///run/user/1000/docker.sock", True)):
+        (home / ".kube/config").write_text(f"apiVersion: v1\ncurrent-context: {cluster}\n", encoding="utf-8")
+        (home / ".docker" / record).write_text(json.dumps({"Endpoints": {"docker": {"Host": engine}}}), encoding="utf-8")
+        for command in ("kubectl delete ns demo", "docker compose down -v"):
+            assert (guard.decide(bash(command, root), root) is None) is here, (command, cluster)
 
 
 def test_wipe_data_reads_a_settings_file_the_command_names(guard, root):
@@ -3826,6 +3922,15 @@ def test_wipe_data_finds_the_address_behind_a_variable(guard, root, monkeypatch)
     assert guard.decide(bash(command, root), root) is None
     monkeypatch.setenv("STAGING_URL", REMOTE)
     assert "db.shop.io" in denied(guard, root, bash(command, root))
+    # Each word goes by its own variable, so a copy of production may fill a database here.
+    (root / ".env").write_text(f"LOCAL_URL={LOCAL}\nPROD_URL={REMOTE}\n", encoding="utf-8")
+    copy = 'psql "$LOCAL_URL" -c "drop schema public cascade" && pg_dump "$PROD_URL" | psql "$LOCAL_URL"'
+    assert guard.decide(bash(copy, root), root) is None
+    assert "db.shop.io" in denied(guard, root, bash(copy.replace("LOCAL_URL", "PROD_URL"), root))
+
+
+def test_wipe_data_is_loaded_for_every_program_it_judges(forge, guard):
+    assert not forge.guard_data.JUDGED & guard._WIPE_SAFE
 
 
 @pytest.mark.parametrize("entry", ["terraform destroy", "TERRAFORM DESTROY", "terraform *"])

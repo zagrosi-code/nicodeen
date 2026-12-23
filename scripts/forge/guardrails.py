@@ -29,7 +29,6 @@ from types import ModuleType
 from typing import Any
 from urllib.parse import unquote
 
-from . import guard_data as _guard_data
 from . import policy as _policy
 from .guard_shell import (FILE_OPTIONS, GIT_ENVIRONMENT, GLOB_LIMIT, NESTING_LIMIT, PATCH_FILES, PATTERN_OPTIONS,
                           PATTERN_READERS, GuardError, Shell, ShellReader, Target, Value, abbreviation, braces,
@@ -4203,11 +4202,18 @@ def _tamper_rule(context: _Context) -> Iterator[Finding]:
 
 # Rule wipe-data.
 
+_WIPE_SAFE = (_TAMPER_SAFE | {"git"}) - {"sls"}  # `sls` is Serverless too.
+
+
 def _wipe_rule(context: _Context) -> Iterator[Finding]:
     rule = RULES[6]
-    commands = [shell for shell in context.commands if _acts(shell)] if context.shell_call else []
-    for reason, entry in _guard_data.wipes(context, commands):
-        if not _guard_data.allowed(entry, context.config.allow(rule)):
+    commands = [shell for shell in context.commands if _acts(shell) and shell.program not in _WIPE_SAFE] if context.shell_call else []
+    if not commands:  # Loading the rest would only slow down every `ls`.
+        return
+    from . import guard_data
+
+    for reason, entry in guard_data.wipes(context, commands):
+        if not guard_data.allowed(entry, context.config.allow(rule)):
             yield context.allows(rule, reason, entry)
 
 
