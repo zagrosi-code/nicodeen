@@ -558,6 +558,21 @@ def test_linked_state_exits_one_and_writes_nothing_outside(forge, capsys, monkey
     assert sorted(path.relative_to(outside) for path in outside.rglob("*")) == before
 
 
+def test_a_gitignore_that_another_run_replaces_is_looked_at_again(forge, monkeypatch, repo):
+    """Two hooks that begin at once each put theirs there; the first look may find one without a name left."""
+    folder, real, looks = os.path.join(repo / ".nicodeen", "briefs"), os.lstat, []
+    assert forge.storage.ignored_folder(str(repo / ".nicodeen"), "briefs") == folder
+
+    def replaced(path, **options):
+        info = real(path, **options)
+        if os.path.basename(path) != ".gitignore" or looks.append(path) or len(looks) > 1:
+            return info
+        return os.stat_result([*info[:3], 0, *info[4:10]])
+
+    monkeypatch.setattr(forge.storage.os, "lstat", replaced)
+    assert forge.storage.ignored_folder(str(repo / ".nicodeen"), "briefs") == folder and len(looks) > 1
+
+
 def test_a_gitignore_link_made_after_the_check_is_replaced_not_written_through(forge, monkeypatch, repo):
     """A link that appears between the existence check and the rename goes whole, since a rename never follows the
     name it replaces, so the file it led to keeps its bytes."""

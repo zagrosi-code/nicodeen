@@ -116,6 +116,17 @@ def test_a_check_that_never_passed_or_ran_nothing_proves_nothing(repo):
     assert empty["steps"][0]["check"]["problem"].startswith("the check ran no tests")
 
 
+def test_a_check_that_mends_a_step_first_proves_nothing(repo):
+    """Such as a formatter: what passed then is in no commit. A file of its own is no change."""
+    step(repo, "whole", "main", MONEY | CART)
+    step(repo, "one", "main", MONEY)
+    step(repo, "two", "one", CART)
+    report = split(repo, "whole", "one", "two", check=python("path = pathlib.Path('src/cart.py'); path.write_text(path.read_text() + '# neat\\n')"), code=1)
+    assert passes(report) == [False, False] and report["steps"][0]["check"]["changed"] == ["src/cart.py"]
+    assert report["next_action"].startswith("Step 1 passes only with what the check changed in src/cart.py: put that into the step")
+    assert passes(split(repo, "whole", "one", "two", check=python("pathlib.Path('built.txt').write_text('x')"))) == [True, True]
+
+
 def test_a_last_step_that_fails_is_the_branchs_own_fault(repo):
     wrong = CART | {"src/cart.py": "def total(rows):\n    return 0\n"}
     step(repo, "whole", "main", MONEY | wrong)

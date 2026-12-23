@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 import functools
 import hashlib
+import os
 from pathlib import Path, PurePosixPath
 import posixpath
 import re
@@ -432,7 +433,7 @@ class Sources:
         except ValueError:  # Git is missing.
             listed = ""
         # An address can hold a word such as `build`, which elsewhere names what a tool made.
-        self.names += sorted({name for name in listed.split("\0") if name and _addressed(name)}.difference(self.names))
+        self.names += sorted({name for name in listed.split("\0") if name and _addressed(name) and os.path.isfile(root / name)}.difference(self.names))
         self.code: dict[str, str] = {}
         self.tests: dict[str, str] = {}
         self.large: list[str] = []

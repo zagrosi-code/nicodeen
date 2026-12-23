@@ -74,7 +74,10 @@ def ignored_folder(state: str, name: str) -> str:
         write_bytes(Path(ignore), IGNORE_ALL, new_mode=0o644)  # by all, so Git run as another user still reads it.
     if linked(ignore):
         raise ValueError(f"{ignore} is a symbolic link or junction")
-    info = os.lstat(ignore)
+    for _ in range(100):
+        info = os.lstat(ignore)
+        if info.st_nlink:  # None is left while another run, begun at the same time, puts its own in place of this one.
+            break
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
         raise ValueError(f"{ignore} is not a regular file or has another hard link")
     longest = max(map(len, IGNORES_ALL))

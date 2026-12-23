@@ -645,7 +645,7 @@ def test_delete_rule_denies_paths_outside_the_project_until_allowed(guard, tree,
 
 @pytest.mark.parametrize("command, why", [
     ('T=$(mktemp -d); cp -r build "$T"; rm -rf "$T"', None), ('T="$(mktemp -d)" && cd "$T" && touch x && rm -rf ./*', None),
-    ('rm -rf "$(mktemp -dq /tmp/run.XXXXXX)"', None), ('T=$(mktemp --directory ./run.XXXX); rm -rf "$T"', None),
+    ('rm -rf "$(mktemp -dq "$TMPDIR/run.XXXXXX")"', None), ('T=$(mktemp --directory ./run.XXXX); rm -rf "$T"', None),
     ('T=$(mktemp -d ~/run.XXXX); rm -rf "$T"', "outside the project"), ('T=$(mktemp -d); rm -rf "$T/.."', "outside the project"),
     ('export TMPDIR=~; T=$(mktemp -d); rm -rf "$T"', "only the shell knows"), ('T=$(mktemp -d -p ~); rm -rf "$T"', "only the shell knows"),
     ('T=$(mktemp -d "$X.XXXX"); rm -rf "$T"', "only the shell knows"), ('T=$(mktemp -d); T=~; rm -rf "$T"', "the home folder"),

@@ -528,6 +528,9 @@ def test_doors_are_found_whatever_the_file_is_called_or_written_in(scan):
                       "app/api/test/route.ts": route, "app/api/build/[id]/route.ts": route, "app/api/orders/route.test.ts": route, "routes/test.js": 'const router = Router();\nrouter.get("/t", (q, r) => r.end());\n'})
     git(scan.root, "init", "-q")
     assert listed(scan({})) == "DELETE /api/build/[id], DELETE /api/test, GET /caf\u00e9, GET /t, GET /wide"
+    git(scan.root, "add", "-A")
+    (scan.root / "app/api/test/route.ts").unlink()  # Git still lists it until that is staged.
+    assert listed(scan({})) == "DELETE /api/build/[id], GET /caf\u00e9, GET /t, GET /wide"
 
 
 APP = {"src/app.js": 'const app = express();\napp.get("/", (q, r) => r.end());\napp.delete("/users/:id", (q, r) => { drop(q.params.id); r.end(); });\n'}

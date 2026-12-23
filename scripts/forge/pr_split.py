@@ -183,6 +183,14 @@ def _borrowed(target: Path, copy: Path, folders: set[str]) -> tuple[str, str] | 
     return None
 
 
+def _rewritten_by_check(copy: Path, setup: dict[str, str], commit: str) -> list[str]:
+    """The files of the commit that the check changed, such as by formatting them, before it passed."""
+    if not _rehearsal._changed(copy, setup, commit):
+        return []
+    names = _rehearsal._git(copy, setup, "diff", "--name-only", "-z", commit, "--").split("\0")
+    return [name for name in names if name] or ["what the step holds"]
+
+
 def _check(target: Path, checkout: Path, setup: dict[str, str], commit: str, name: str, argv: list[str], timeout: float,
            folders: set[str]) -> dict[str, Any]:
     """Run the check on one commit, in a checkout of its own with the packages that are installed in the project."""
@@ -203,13 +211,16 @@ def _check(target: Path, checkout: Path, setup: dict[str, str], commit: str, nam
     cut = ran.get("stdout_truncated") or ran.get("stderr_truncated")
     tests = None if cut else _run_counts.read(ran["stdout"], ran["stderr"], root=copy)  # What is cut off may name tests that ran.
     nothing = _run_counts.problem(tests) if _mutation._passed(ran) else None
+    changed = _rewritten_by_check(copy, setup, commit) if _mutation._passed(ran) and not nothing else []
+    if changed:
+        nothing = f"the check changed {', '.join(changed[:3])} before it passed"
     passed = _mutation._passed(ran) and not nothing
     result = {"passed": passed, "exit_code": ran["returncode"], "timed_out": ran["timed_out"], "seconds": ran["seconds"], "tests": tests}
     if passed:
         return result | ({"borrowed": borrowed} if folders and (borrowed := _borrowed(target, copy, folders)) else {})
     said = (ran["stdout"] + ran["stderr"]).strip()
     return result | {"output": _verification.redact(said[-TAIL:], cut=len(said) > TAIL), **({"problem": nothing} if nothing else {}),
-                     **({"dropped_env": dropped} if dropped else {})}
+                     **({"changed": changed[:SHOWN]} if changed else {}), **({"dropped_env": dropped} if dropped else {})}
 
 
 def check(root: Path, whole: str, steps: list[str], base: str | None, argv: list[str], timeout: float) -> dict[str, Any]:
@@ -302,6 +313,9 @@ def _run_checks(root: Path, checkout: Path, setup: dict[str, str], report: dict[
     first = bad[0]["step"]
     if bad[0]["check"]["timed_out"]:
         return f"Step {first} needs more than {_output.plural(timeout, 'second')}: give it more with --timeout, or choose a faster check."
+    if changed := bad[0]["check"].get("changed"):
+        return (f"Step {first} passes only with what the check changed in {', '.join(changed[:3])}: put that into the step, or leave the changing "
+                "out of the check. Then run this again.")
     if first == 1:
         report["before"] = _check(root, checkout, setup, start, "before", argv, timeout, folders)
         if not report["before"]["passed"]:
