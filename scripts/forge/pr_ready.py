@@ -64,6 +64,13 @@ NOTABLE = (("database migration", re.compile(r"(?:^|/)migrations?/|(?:^|/)schema
            ("licence", re.compile(r"(?:^|/)LICEN[CS]E[^/]*$"), r"licen[cs]e"))
 
 
+def kind(path: str) -> str:
+    """What a changed file is to the person who reads the change."""
+    suffix = PurePosixPath(path).suffix.lower()
+    return ("generated" if _leftovers.GENERATED.search(path) else "tests" if _markdown.is_test_path(path)
+            else "code" if suffix in _leftovers.HASH or suffix in _leftovers.SLASH else "docs" if suffix in _finish_check.DOCS else "other")
+
+
 def add_command(actions, invoke_command) -> None:
     command = actions.add_parser("ready", help="Check this branch and its pull request text before a reviewer sees them.")
     command.add_argument("--target-dir", default=".")
@@ -246,10 +253,7 @@ def check(root: Path, base: str | None, body: str | None, title: str, since: str
         problems += _text_problems(root, body, title, files, present, start, about, packages, proof)
     sizes: Counter[str] = Counter()
     for file in files:
-        lines = len(file.added) + len(file.removed)
-        kind = ("generated" if _leftovers.GENERATED.search(file.path) else "tests" if file.test else "code" if file.code
-                else "docs" if PurePosixPath(file.path).suffix.lower() in _finish_check.DOCS else "other")
-        sizes[kind] += lines
+        sizes[kind(file.path)] += len(file.added) + len(file.removed)
     if sizes["code"] > LARGE:
         problems.append(_problem("large", f"{sizes['code']:,} changed lines of code.", "Split it into steps that each work, or say where to look first."))
     return {"success": True, "base": start, "head": _provenance.commit_id(root, "HEAD"), "files": len(files), "lines": dict(sizes),

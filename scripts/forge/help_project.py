@@ -8,6 +8,7 @@ from typing import Any
 
 from . import (
     capabilities,
+    handover,
     mutation_plan,
     output,
     policy,
@@ -46,7 +47,8 @@ TOPICS = {
     "explain": (r"explain (?!how to)|understand\w*|walk me through|(?:code(?:base)?|project|repo\w*) tour|tour of|how (?:does|do) (?!i\b|we\b|you\b)|what (?:does|did) (?:\w+ ){1,5}(?:do|change)",
                 ["review-diff", "why", "codebase-evidence", "doc-check"],
                 "Use nicodeen to explain what this change does, in plain words, with the lines that show it."),
-    "resume": (r"resume|continue|next step|left off|progress|existing plan", ["status", "next-section"],
+    "resume": (r"resume|continue|carry on|next step|(?:left|leave) off|progress|existing plan|hand(?:ed|ing)?[- ]?over|(?:next|new) session|where we are",
+               ["status", "next-section", "handover save", "handover show"],
                "Use nicodeen to show me where we left off, and carry on from there."),
     "routing": (r"models?|delegat\w*|routing|providers?|tokens?|cost", ["route-model", "provider-status"],
                 "Use nicodeen to show which models it would choose for a quick lookup and a risky review. Send nothing."),
@@ -178,7 +180,7 @@ def _plans(target: Path, selected: str | None) -> tuple[list[dict], list[str]]:
     return plans, warnings
 
 
-def _topic(selected: str | None, question: str, plans: list[dict]) -> str:
+def _topic(selected: str | None, question: str, saved: list[dict]) -> str:
     if selected is not None:
         if selected not in TOPICS:
             raise ValueError(f"Choose a topic from {', '.join(TOPICS)}.")
@@ -186,10 +188,10 @@ def _topic(selected: str | None, question: str, plans: list[dict]) -> str:
     for name, (terms, _, _) in TOPICS.items():
         if terms and re.search(rf"\b(?:{terms})\b", question, re.IGNORECASE):
             return name
-    return "resume" if plans and not question.strip() else "browse"
+    return "resume" if saved and not question.strip() else "browse"
 
 
-def _guidance(topic: str, plans: list[dict], packages: list[dict], tools: dict[str, bool]) -> tuple[str, list[str]]:
+def _guidance(topic: str, plans: list[dict], notes: list[dict], packages: list[dict], tools: dict[str, bool]) -> tuple[str, list[str]]:
     prompt = TOPICS[topic][2]
     needs = []
     if topic == "resume":
@@ -201,6 +203,8 @@ def _guidance(topic: str, plans: list[dict], packages: list[dict], tools: dict[s
             if plan["next_section"]:
                 step += f" ({plan['next_section']})"
             prompt = f"Use nicodeen to check status for {plan['planning_dir']!r}, then {step}."
+        elif notes:
+            prompt = f"Use nicodeen to go on from the note {notes[0]['path']!r}."
         else:
             needs.append("Choose the saved plan directory with --planning-dir if it is outside the usual locations.")
     if topic in SOURCE_TOPICS:
@@ -238,6 +242,8 @@ def _text(result: dict) -> list[str]:
     for plan in result["plans"]:
         section = f" ({plan['next_section']})" if plan["next_section"] else ""
         lines.append(f"Saved {plan['planning_dir']!r} · {plan['next_action']}{section}. Verify with status.")
+    lines.extend(f"Note {note['path']!r} · {note['branch'] or 'no branch'}, {note['saved'][:10]}. Read it with handover show."
+                 for note in result["notes"])
     lines.extend(result["warnings"])
     lines.extend([f"Topics: {', '.join(result['topics'])}", result["follow_up"]])
     return output.printable_lines(lines)
@@ -249,7 +255,8 @@ def run(args) -> int:
         if not target.is_dir():
             raise ValueError("Choose a project directory with --target-dir.")
         plans, warnings = _plans(target, args.plan_path)
-        topic = _topic(args.topic, args.question, plans)
+        notes = list(handover.notes(target))[:MAX_PLANS]
+        topic = _topic(args.topic, args.question, plans + notes)
         tools = {key: row["available"] for key, row in
                  capabilities.local_tool_status(["git", "node", "npm", "uv", *policy.LOCAL_TOOL_NAMES]).items()}
         packages = []
@@ -257,12 +264,12 @@ def run(args) -> int:
             packages = [{key: value for key, value in row.items() if key != "files"}
                         for row in mutation_plan.inspect_project(
                             target, closed=lambda error: warnings.append(str(error)))["packages"]]
-        prompt, needs = _guidance(topic, plans, packages, tools)
+        prompt, needs = _guidance(topic, plans, notes, packages, tools)
         advice = capabilities.workflow_advice(args.question)
         result: dict[str, Any] = {
             "success": True, "topic": topic, "topics": list(TOPICS), "skills": list(policy.SKILLS.values()),
             "commands": TOPICS[topic][1], "prompt": prompt, "prerequisites": needs, "tools": tools,
-            "packages": packages, "plans": plans,
+            "packages": packages, "plans": plans, "notes": notes,
             "warnings": list(dict.fromkeys(warnings)),  # Both listings may name one closed folder.
             "depth": advice["depth"]["recommended"],
             "follow_up": ("Which saved plan should we look at?" if len(plans) > 1 else

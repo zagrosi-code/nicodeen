@@ -1,7 +1,7 @@
 ---
 title: "Get a pull request ready with Claude Code or Codex: description, comments and CI"
 sidebarTitle: Pull requests
-description: Draft a short, true pull request description, fix what a reviewer would send back, answer review comments and failing checks, and see which open pull requests need you first.
+description: Draft a short, true pull request description, split a large branch into small pull requests, answer review comments and failing checks, and see which ones need you first.
 ---
 
 Reviewers put off a pull request that is vague, untrue or longer than it needs to be. nicodeen checks
@@ -36,11 +36,27 @@ Left behind
   [debug] src/orders.js:20 console.log("cancelled", id);
 ```
 
-For a change that is too large to read, ask for steps that each work by themselves:
+## Split a large branch
 
 ```text
-Use nicodeen to split this branch into smaller pull requests. Show me the steps first.
+Use nicodeen to split this branch into pull requests people can review. Show me the steps first.
 ```
+
+You approve the list before anything is built: what each step does, how large it is and which one it
+builds on. The steps are made in a folder beside yours, so your branch stays as it is. Then nicodeen
+proves two things: together the steps end in exactly what your branch holds, and each one passes your
+tests without the later ones.
+
+```text
+big (9d800109f9df) in 2 steps, from main at 92a207148e8f
+1. money-format · 1 commit · 2 files · 7 changed lines · passes, 2 tests, 0.2 s
+2. cart-total · 1 commit · 2 files · 13 changed lines · passes, 3 tests, 0.2 s
+
+Nothing is lost: the steps end in exactly what big holds.
+```
+
+It also points at what makes a step hard to read, such as lines that a later step writes again, or a
+test that comes later than its code.
 
 ## Answer a review
 
@@ -105,6 +121,7 @@ helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_sk
 python3 "$helper" pr ready --base main --title "Cancel an order" --body-file draft.md --pretty
 python3 "$helper" pr status --logs --pretty
 python3 "$helper" pr queue --pretty
+python3 "$helper" pr split --whole big --step money-format --step cart-total --pretty -- npm test
 ```
 
 After a round of fixes, `pr ready --since COMMIT` with the commit that reviewers saw finds rewritten

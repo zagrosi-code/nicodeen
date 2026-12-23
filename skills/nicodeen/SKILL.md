@@ -1,6 +1,6 @@
 ---
 name: nicodeen
-description: Build a feature or fix a bug end to end, with a plan, tests first, code review and saved progress. Use when asked to build a feature, fix a bug, change code across files, resume saved work, or when the user names nicodeen. Not for typo fixes, one-line edits or questions about code.
+description: Build a feature or fix a bug end to end, with a plan, tests first, code review and saved progress. Use when asked to build a feature, fix a bug, change code across files, resume or hand over work, or when the user names nicodeen. Not for typo fixes, one-line edits or questions about code.
 license: MIT
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
@@ -51,14 +51,15 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 | Write tests, or find what they miss | [Write tests](../write-tests/SKILL.md) |
 | Test a running project as its users would | [User test](../user-testing/SKILL.md) |
 | Take back an agent's changes, or find lost files | [Undo](../undo/SKILL.md) |
+| Leave or read a note for the next session | [Handover](references/handover.md) |
 | Block risky commands, hold an agent until tests pass, keep plans through compaction | [Guardrails](../guardrails/SKILL.md) |
-| Ready a pull request, answer its review, fix CI | [Pull request](../pull-request/SKILL.md) |
+| Ready or split a pull request, answer its review, fix CI | [Pull request](../pull-request/SKILL.md) |
 | Check an app's security before launch | [Security check](../security-check/SKILL.md) |
 | Explain code or a change | [Explain code](../explain-code/SKILL.md) |
 | Fix `AGENTS.md`, `CLAUDE.md` or docs, or keep a rule | [Agent instructions](../agents-md/SKILL.md) |
 
-Load a phase by invoking its skill, such as `nicodeen:plan`, where the host supports it; otherwise follow
-its `SKILL.md`.
+Load a phase by invoking its skill (`nicodeen:plan`) where the host supports it; otherwise follow its
+`SKILL.md`.
 
 Resume a project with `status --path "{project_dir}"`, the folder of its `project-manifest.md`. Its ledger
 gives each `REQ-*` its unit, state and evidence; follow the `next_action` each call returns, which takes failing
@@ -67,8 +68,8 @@ approve only test commands the unit's plan or journeys name, asking the user abo
 `next_command` with a host timeout above `--timeout` times its checks, or in the background. Debug a failing rerun
 in that unit's folder.
 
-Keep a small change to one compact section. Use `lean` unless the user requests `standard`/`deep` or material risk
-warrants it, and explain a depth change. Every depth keeps the same obligations.
+Use `lean` unless the user requests `standard`/`deep` or risk warrants it, and explain a depth change. Every depth
+keeps the same obligations.
 [State-first](../implement/references/state-first.md) lean is opt-in: use it only when the user asks or a
 state-first `status.json` exists. [Direct](../implement/references/direct.md) is opt-in too. When a change meets
 all its criteria (a Git work tree; about 100 changed lines or fewer, no binary files; none of its risk triggers,
@@ -94,8 +95,8 @@ risk or availability affect the choice ([examples](../../docs/routing.md)); repo
 | Need | Use |
 |---|---|
 | A PR for part of a plan | [Section groups](../../docs/section-groups.md) |
-| Stacked PRs or environment handoffs | [Delivery status](../../docs/delivery.md), citing each outcome |
-| Reporting effort | [Build measurements](../../docs/build-measurements.md), naming missing observations |
+| Stacked PRs or environment handoffs | [Delivery status](../../docs/delivery.md) |
+| Reporting effort | [Build measurements](../../docs/build-measurements.md) |
 | Binding a plan's evidence to its PR | [Attestations](../../docs/attestations.md) |
 
 Finish in ten plain lines at most: the result, what was checked, what needs the user, where it is saved. Name

@@ -54,9 +54,10 @@ RISKS = {
 def add_commands(sub, invoke_command) -> None:
     parser = sub.add_parser("pr", help="Check a pull request before review, read what blocks it, or sort the open ones. It never posts.")
     actions = parser.add_subparsers(dest="pr_action", required=True)
-    from . import pr_ready
+    from . import pr_ready, pr_split
 
     pr_ready.add_command(actions, invoke_command)
+    pr_split.add_command(actions, invoke_command)
     for action, text in (("status", "Failing checks, open review threads and conflicts of one pull request."),
                          ("queue", "The open pull requests, sorted by who has to act and what to read first.")):
         command = actions.add_parser(action, help=text)

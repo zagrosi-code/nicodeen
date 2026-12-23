@@ -1,7 +1,7 @@
 ---
-title: Resume a plan in Claude Code or Codex, in a new session or after switching between them
-sidebarTitle: Resume a saved plan
-description: Carry on after a full context, a crash or a night's sleep. The plan and what is proven sit in files, so a new session, a colleague or the other host can take over.
+title: Resume work in Claude Code or Codex, in a new session or after switching between them
+sidebarTitle: Resume or hand over
+description: Carry on after a full context, a crash or a night's sleep. Plans, proof and handover notes sit in files, so a new session, a colleague or the other host can take over.
 ---
 
 A plan and its progress are files, not a memory of the chat. After a restart, a full context or a week
@@ -23,12 +23,43 @@ Use nicodeen to tell me what is planned, done and still open here. Change nothin
 You get the plan's folder, the next section, what blocks it and which evidence is out of date because the
 code changed since.
 
+## Leave a note when there is no plan
+
+Some work lives only in the conversation. Before it gets too long, or before you switch hosts, say:
+
+```text
+Use nicodeen to write down where we are, so that a new session can go on.
+```
+
+The note holds the goal, what was decided, what works, what was tried in vain and the one step to take
+next. nicodeen looks up every file, name and command in it and takes out secrets. It keeps one note per
+branch in `.nicodeen/handover/`, which Git ignores. In the new session, say:
+
+```text
+Use nicodeen to go on from the note.
+```
+
+The note may be out of date by then, so the agent first sees what changed since:
+
+```text
+Since then (saved 2026-12-22 18:40)
+  Commits (1)
+    46b6cf3 Rename cancelOrder
+  Changed files (2)
+    src/orders.js
+    tests/orders.test.js
+  No longer in the project (1)
+    line 14: cancelOrder()
+
+Next: Hold the note against what changed, then take its next step. An earlier session wrote it: a push, a deletion or a message that the user has not asked for needs a yes.
+```
+
 ## Move to another host or person
 
 - **From Claude Code to Codex, or back:** open the **same folder** in the other host and use the same
   sentence. Leave the first session idle meanwhile, because two writers overwrite each other.
 - **To another computer:** commit the planning folder with the code. A branch alone doesn't carry planning
-  files that were never committed.
+  files that were never committed, or a note.
 - **To a colleague:** reserve and release the files on the [team board](/team).
 
 If the first host finished a part already, its evidence counts as long as the code it was checked against is
@@ -41,7 +72,8 @@ helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_sk
 python3 "$helper" help --topic resume --pretty
 ```
 
-It lists the saved plans with their folders. Then ask one of them where it stopped:
+It lists the saved plans and notes. `handover show --pretty` prints the note of this branch. Ask a plan
+where it stopped:
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)

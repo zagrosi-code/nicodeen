@@ -1,6 +1,6 @@
 ---
 name: pull-request
-description: Get a pull request ready for review, write its description, answer review comments or fix failing CI, with every claim tied to a line or a check. Use when asked to prepare, describe or open a PR, address review feedback, get a PR to green, or see what blocks one. Not for reviewing someone's code; the review skill does that.
+description: Get a pull request ready for review, write its description, answer review comments or fix failing CI, with every claim tied to a line or a check. Use when asked to prepare, describe or open a PR, split a large branch into smaller PRs, address review feedback, get a PR to green, or see what blocks one. Not for reviewing someone's code; the review skill does that.
 license: MIT
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
@@ -53,7 +53,8 @@ pre-approvals match. Under `run_workflow.py`, use its supplied Python.
 6. **Hold the text against the change:** run `pr ready` again with `--title "…" --body-file FILE`. Correct names that
    don't exist, claims without a result, and new packages, deletions or migrations it doesn't mention.
 7. **Show the draft with the open points.** Push, open or edit the pull request only when the user asked for that or
-   says yes. Never tick a box or sign for them. If it is large, offer to split it into steps that each work.
+   says yes. Never tick a box or sign for them. If it is large, offer to [split it](references/split.md) into
+   steps that each work, with a check that nothing got lost.
 
 ## Answer review comments and failing checks
 

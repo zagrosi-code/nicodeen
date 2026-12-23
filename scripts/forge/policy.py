@@ -548,6 +548,11 @@ COMMAND_CATALOG = [
         "aliases": [], "examples": ["pr ready --target-dir . --pretty"],
     },
     {
+        "name": "handover", "phase": "utility",
+        "summary": "Leave or read a note",
+        "aliases": [], "examples": ["handover show --target-dir . --pretty"],
+    },
+    {
         "name": "route-model", "phase": "utility",
         "summary": "Choose a model",
         "aliases": [], "examples": ["route-model --role section-review --risk high"],
