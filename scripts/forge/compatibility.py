@@ -700,7 +700,7 @@ def capture(planning: Path, target: Path, section: str, stage: str, command: lis
                 mutable_inputs.prepared_contract(planning, target)
             result = {**pending, **_capture(command, target, timeout), "completed_at": storage.now_iso()}
             allowance.settle(result)
-            error = result_error(result)
+            error = result.get("error") or result_error(result)
             if (snapshot != mutable_inputs.verification_snapshot(planning, target, section)
                     or (source, checks) != _observations(target, pair["declaration"], candidate=stage == "candidate")):
                 error = "Compatibility inputs changed during execution; the result cannot establish preservation."

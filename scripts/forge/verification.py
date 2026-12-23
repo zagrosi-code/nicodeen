@@ -13,13 +13,19 @@ import stat
 import subprocess
 import uuid
 
-from . import markdown, mutable_inputs, output, sections, storage, verification_allowance
+from . import markdown, mutable_inputs, output, run_counts, sections, storage, verification_allowance
 
 # Exit codes of a capture that are no verdict of the check itself: child_process reports 125 for a pass whose
 # descendants escaped cleanup, 127 for a command that never started and 130 for a cancelled run; 126, as Direct
 # counts it, is a command a shell could not run.
 NO_VERDICT = {0: "the check passed", 125: "the check passed, but child processes it started outlived it",
               126: "the command could not run", 127: "the command never started", 130: "the check was cancelled"}
+TAIL = 2000  # Bytes of each output stream that a receipt keeps.
+
+
+def no_verdict(run: dict) -> str | None:
+    """Why a captured run that did not pass says nothing about the code, or None when the check itself failed."""
+    return run_counts.problem(run.get("tests")) or NO_VERDICT.get(run.get("exit_code"))
 
 
 def receipt_path(planning_dir: Path, section: str | None = None) -> Path:
@@ -142,8 +148,8 @@ def _failure_error(result) -> str | None:
         # _capture stores 124 and the elapsed seconds for a run it stopped at its timeout.
         if exit_code != 124 or type(seconds) not in (int, float) or not (math.isfinite(seconds) and seconds > 0):
             return "A timed-out capture needs exit code 124 and its elapsed seconds; capture it again."
-    elif exit_code in NO_VERDICT:
-        return "A failed capture needs the check's own nonzero exit code; capture it again."
+    elif reason := no_verdict(result):
+        return f"A failed capture needs the check's own verdict, and {reason}; capture it again."
     return None
 
 
@@ -406,23 +412,56 @@ def redact(text: str, *, cut: bool = False) -> str:
 
 
 def _capture(command: list[str], target: Path, timeout: float, env: dict[str, str] | None = None) -> dict:
-    """Run one explicit argv; env adds variables to the inherited environment."""
+    """Run one explicit argv; env adds variables to the inherited environment.
+
+    A run whose own summary says that it ran no test has failed whatever its exit code, and `error` says so."""
     from .child_process import execute
 
     started = datetime.now(timezone.utc)
-    result = execute(command, target, timeout=timeout, env=env, output_limit=2000)
+    result = execute(command, target, timeout=timeout, env=env, output_limit=run_counts.LIMIT)
+    outcome = "timed_out" if result["timed_out"] else "passed" if result["returncode"] == 0 else "failed"
+    tests = run_counts.read(result["stdout"], result["stderr"])
+    idle = run_counts.problem(tests)
+    if idle and (outcome == "timed_out" or result.get("stdout_truncated") or result.get("stderr_truncated")):
+        tests = idle = None  # The part that is missing may name tests that ran.
+    tails = {}
+    for name in ("stdout", "stderr"):
+        cut = result.get(f"{name}_bytes", 0) > TAIL
+        text = result[name].encode("utf-8")[-TAIL:].decode("utf-8", errors="replace") if cut else result[name]
+        tails[f"{name}_tail"] = redact(text, cut=cut)
+        if f"{name}_truncated" in result:
+            tails[f"{name}_truncated"] = cut
     return {"source": "captured", "run_id": uuid.uuid4().hex,
             "started_at": started.isoformat(), "finished_at": datetime.now(timezone.utc).isoformat(),
-            "command": command, "exit_code": result["returncode"],
-            "outcome": "timed_out" if result["timed_out"] else "passed" if result["returncode"] == 0 else "failed",
-            "stdout_tail": redact(result["stdout"], cut=result.get("stdout_truncated", False)),
-            "stderr_tail": redact(result["stderr"], cut=result.get("stderr_truncated", False)),
-            **{key: result[key] for key in ("seconds", "stdout_bytes", "stderr_bytes", "stdout_truncated", "stderr_truncated", "termination_error") if key in result}}
+            "command": command, "exit_code": result["returncode"], "outcome": "failed" if idle else outcome,
+            **({"tests": tests} if tests else {}),
+            **({"error": f"{idle.capitalize()}, so it shows nothing. Fix its filter or path, or run a check of this behavior."}
+               if idle else {}),
+            **tails, **{key: result[key] for key in ("seconds", "stdout_bytes", "stderr_bytes", "termination_error")
+                        if key in result}}
+
+
+def _replaced(planning: Path, path: Path) -> dict:
+    """The receipt that a new capture replaces, or an empty one when it cannot be read: archiving keeps its bytes."""
+    try:
+        receipt = storage.load_json(path) if _check_managed_path(planning, path) else None
+    except (OSError, ValueError):
+        receipt = None
+    return receipt if isinstance(receipt, dict) else {}
+
+
+def _fewer_tests(result: dict, replaced: dict) -> str | None:
+    """A note when a check ran fewer tests than its previous capture, as deleted or skipped ones leave it."""
+    if not result.get("tests") or not replaced.get("tests") or replaced.get("command") != result["command"]:
+        return None
+    now, before = run_counts.executed(result["tests"]), run_counts.executed(replaced["tests"])
+    return None if now >= before else (f"This check ran {output.plural(now, 'test')}; its previous capture ran "
+                                       f"{before}. Name the tests that are gone or skipped, and why.")
 
 
 def _capture_summary(result: dict) -> dict:
     return {key: result[key] for key in (
-        "seconds", "exit_code", "stdout_tail", "stderr_tail",
+        "seconds", "exit_code", "tests", "stdout_tail", "stderr_tail",
         "stdout_bytes", "stderr_bytes", "stdout_truncated", "stderr_truncated",
     ) if key in result}
 
@@ -493,6 +532,7 @@ def implement_verify(args) -> int:
                                      f"not {shlex.join(command)}." + (f" {host_shell_inputs(environment)}" if environment else ""))
             allowance = verification_allowance.Allowance(planning, target, total) if command else None
             timeout = allowance.reserve(args.timeout) if allowance else args.timeout
+            replaced = _replaced(planning, path)
             with allowance.preparation() if allowance else nullcontext():
                 _archive_receipts(planning, receipts)
                 for destination, snapshot in receipts.items():
@@ -522,12 +562,14 @@ def implement_verify(args) -> int:
                 result.update(outcome="failed", error=error)
             for destination, snapshot in receipts.items():
                 storage.write_json(destination, {**result, "snapshot": snapshot})
+            fewer = _fewer_tests(result, replaced)
         return output.print_json({"success": error is None, "receipt_path": str(path), "error": error,
                                   "changed_components": changed,
                                   "integration_receipt_path": str(receipt_path(planning)) if args.integration or not args.section else None,
                                   "source": result["source"], "outcome": result["outcome"],
                                   **(allowance.report() if allowance else {}),
                                   **({"team": team} if team is not None else {}),
+                                  **({"warnings": [fewer]} if fewer else {}),
                                   **_capture_summary(result)},
                                  0 if error is None else 1)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:

@@ -432,8 +432,8 @@ def _capture(args: argparse.Namespace, planning_dir: Path, record: dict[str, Any
     overview = summary(planning_dir, record, after)
     payload.update(stage=stage, check=check, **tails, **{key: overview[key] for key in ("scope", "next_action", "commands")})
     if stage != "red" and check["outcome"] != "passed":
-        return state_first.failure(planning_dir, "direct-check", f"The {stage} check {check['outcome']}; fix and rerun it.",
-                                   **payload)
+        problem = f": {check['error']}" if check.get("error") else "; fix and rerun it."
+        return state_first.failure(planning_dir, "direct-check", f"The {stage} check {check['outcome']}{problem}", **payload)
     return output.print_json({"success": True, "mode": MODE, **payload})
 
 

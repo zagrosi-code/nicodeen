@@ -8,8 +8,8 @@ from pathlib import Path
 import subprocess
 from typing import Any
 
-from . import (artifacts, mutable_inputs, output, planning_contract, policy, state_first, storage, verification,
-               verification_allowance)
+from . import (artifacts, mutable_inputs, output, planning_contract, policy, run_counts, state_first, storage,
+               verification, verification_allowance)
 from .state import load_implementation_config
 
 PREFIX = {"symptom": "S", "hypothesis": "H", "evidence": "E", "cause": "C", "fix": "F", "escalation": "X", "lesson": "L"}
@@ -515,12 +515,14 @@ def _warnings(entry: dict[str, Any], limit: float | None, entries: list[dict[str
 
 
 def _refusal(kind: str, run: dict[str, Any], limit: float | None) -> str | None:
-    """Why a captured run cannot be recorded: a command that never started, or, as this symptom or fix, a passing
-    reproduction or a run that could not run or did not finish, which shows neither; `limit` is the allowance's cut
-    when it shortened the timeout."""
+    """Why a captured run cannot be recorded: a command that never started or ran no tests, or, as this symptom or fix,
+    a passing reproduction or a run that could not run or did not finish, which shows neither; `limit` is the
+    allowance's cut when it shortened the timeout."""
     # execute counts output for every process it starts, so a command that never started has no count.
     if "stdout_bytes" not in run:
         return f"Could not start {run['command'][0]}: {run.get('stderr_tail')}. Nothing was recorded."
+    if idle := run_counts.problem(run.get("tests")):
+        return f"Nothing was recorded: {idle}. Check the test names and filters in the command."
     if kind not in {"symptom", "fix"} or _failed(run) or kind == "fix" and _finished(run, "passed"):
         return None
     if kind == "symptom" and _finished(run, "passed"):

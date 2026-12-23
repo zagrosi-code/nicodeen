@@ -747,14 +747,14 @@ def _moved(target: str, before: dict[str, Any]) -> tuple[list[str], str | None]:
 
 def _summary(result: dict[str, Any]) -> dict[str, Any]:
     tails = () if result["outcome"] == "passed" else ("stdout_tail", "stderr_tail")
-    return {key: result[key] for key in ("command", "outcome", "exit_code", "seconds", "run_id", *tails) if key in result}
+    return {key: result[key] for key in ("command", "outcome", "exit_code", "seconds", "run_id", "tests", *tails) if key in result}
 
 
 def _outcome(checks: list[dict[str, Any]]) -> str:
-    """A rerun's outcome: a timeout or a check's own failure decides it, while an exit code that is no verdict, such as
-    a program that never started, proves nothing either way."""
+    """A rerun's outcome: a timeout or a check's own failure decides it, while a run that is no verdict, such as a
+    program that never started or a filter that matches no test, proves nothing either way."""
     for outcome in ("timed_out", "failed"):
-        if any(check["outcome"] == outcome and check.get("exit_code") not in verification.NO_VERDICT for check in checks):
+        if any(check["outcome"] == outcome and not verification.no_verdict(check) for check in checks):
             return outcome
     return "passed" if all(check["outcome"] == "passed" for check in checks) else "no_verdict"
 
@@ -850,8 +850,8 @@ def _rerun_action(project_dir: Path, split: str, reported: list[dict[str, Any]],
         return (f"rerun project-reverify once edits stop: {moved} for {split}'s {listed(changed)}; where a check writes "
                 "those files itself, record its section again instead"), again
     if blind := named("no_verdict"):
-        reasons = sorted({verification.NO_VERDICT[check["exit_code"]] for entry in blind for check in entry["checks"]
-                          if check["outcome"] != "passed" and check.get("exit_code") in verification.NO_VERDICT})
+        reasons = sorted({reason for entry in blind for check in entry["checks"]
+                          if check["outcome"] != "passed" and (reason := verification.no_verdict(check))})
         return (f"rerun project-reverify once {split}'s checks can run, or record {listed(blind)} again with checks "
                 f"that do: {listed(blind)} gave no verdict ({'; '.join(reasons)})"), again
     if manual := named("manual"):
@@ -1012,12 +1012,12 @@ def rerun_text(payload: dict[str, Any]) -> list[str]:
 
 
 def _verdict(check: dict[str, Any]) -> str:
-    """A rerun check's outcome as --pretty shows it: an exit code that is no verdict is named as such."""
+    """A rerun check's outcome as --pretty shows it: a run that is no verdict is named as such."""
     code = check.get("exit_code")
     if check["outcome"] == "passed":
         return "passed"
-    if code in verification.NO_VERDICT:
-        return f"no verdict (exit {code}: {verification.NO_VERDICT[code]})"
+    if reason := verification.no_verdict(check):
+        return f"no verdict (exit {code}: {reason})"
     return check["outcome"] if code is None else f"{check['outcome']} (exit {code})"
 
 
