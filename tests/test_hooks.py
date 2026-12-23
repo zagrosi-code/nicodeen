@@ -915,7 +915,7 @@ def test_claude_install_merges_reinstalls_and_uninstalls_only_forge_entries(forg
     handler = written["hooks"]["SessionStart"][0]["hooks"][0]
     assert written["hooks"]["SessionStart"][0]["matcher"] == "compact"
     assert handler["command"] == forge.command_args.INTERPRETER
-    assert handler["args"] == ["-I", "-c", forge.hooks.LAUNCHER, str(forge.package.CLI_PATH), "hooks", "run",
+    assert handler["args"] == ["-I", "-c", forge.hook_launcher.LAUNCHER, str(forge.package.CLI_PATH), "hooks", "run",
                                "compact", "--planning-dir", str(planning)]
     code, again = install(forge, capsys, root, planning, "claude", "--stop-gate")
     assert again["replaced_entries"] == 0  # The three context hooks stay as they were; the Stop gate is new.
@@ -933,7 +933,7 @@ def test_install_and_uninstall_replace_entries_a_forge_era_install_wrote(forge, 
     settings.parent.mkdir()
     helper = "/home/u/.claude/plugins/cache/zagrosi/zagrosi-forge/0.7.34/scripts/zagrosi_skills.py"
     old = {"type": "command", "command": "python3",
-           "args": ["-I", "-c", forge.hooks.LAUNCHER, helper, "hooks", "run", "scope", "--planning-dir", str(planning)]}
+           "args": ["-I", "-c", forge.hook_launcher.LAUNCHER, helper, "hooks", "run", "scope", "--planning-dir", str(planning)]}
     settings.write_text(json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [old]}]}}), encoding="utf-8")
     code, payload = install(forge, capsys, root, planning, "claude")
     assert code == 0 and payload["replaced_entries"] == 1 and helper not in payload["content"], payload
@@ -990,7 +990,7 @@ def test_reinstall_puts_a_changed_entry_where_the_old_one_was(forge, project, ca
     settings.parent.mkdir()
     helper = "/home/u/.claude/plugins/cache/zagrosi/zagrosi-forge/0.7.34/scripts/zagrosi_skills.py"
     old = {"type": "command", "command": "python3",
-           "args": ["-I", "-c", forge.hooks.LAUNCHER, helper, "hooks", "run", "scope", "--planning-dir", str(planning)]}
+           "args": ["-I", "-c", forge.hook_launcher.LAUNCHER, helper, "hooks", "run", "scope", "--planning-dir", str(planning)]}
     mine = {"hooks": [{"type": "command", "command": "echo mine"}]}
     settings.write_text(json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [old]}, mine]}}), encoding="utf-8")
     code, payload = install(forge, capsys, root, planning, "claude")
@@ -1189,7 +1189,7 @@ def test_installed_entry_is_the_same_from_every_version(project, capsys, tmp_pat
 def test_entries_projects_keep_are_written_and_answered(forge, project, capsys, monkeypatch, tmp_path, host):
     root, planning = project
     copies = tmp_path / "plugins/cache/zagrosi/nicodeen"
-    monkeypatch.setattr(forge.hooks, "CLI_PATH", copies / "0.9.9/scripts/zagrosi_skills.py")
+    monkeypatch.setattr(forge.hook_launcher, "CLI_PATH", copies / "0.9.9/scripts/zagrosi_skills.py")
     assert KEPT_ARGUMENTS.keys() == forge.hooks.HOOKS.keys()
     for hook, arguments in KEPT_ARGUMENTS.items():
         kept = ["hooks", "run", hook, *(word.format(plan=planning, host=host, root=root) for word in arguments)]
@@ -1211,11 +1211,11 @@ def test_launcher_picks_the_newest_complete_copy(forge, tmp_path):
     for marked, version in ((None, "0.9.10"), ("0.9.10", "0.9.9"), ("0.9.9", "0.9.10")):
         if marked:
             (copies / marked / ".orphaned_at").write_text("1766100000000", encoding="utf-8")
-        result = subprocess.run([sys.executable, "-I", "-c", forge.hooks.LAUNCHER, entry, "hooks", "run", "scope"],
+        result = subprocess.run([sys.executable, "-I", "-c", forge.hook_launcher.LAUNCHER, entry, "hooks", "run", "scope"],
                                 capture_output=True, text=True, timeout=60)
         helper = entry.replace("*", version)
         assert (result.returncode, result.stdout) == (0, f"{helper}\n"), result.stderr
-        assert forge.hooks.running_helper(entry) == helper
+        assert forge.hook_launcher.running_helper(entry) == helper
 
 
 def test_launcher_runs_a_fixed_path_as_it_is(forge, tmp_path):
@@ -1223,7 +1223,7 @@ def test_launcher_runs_a_fixed_path_as_it_is(forge, tmp_path):
     helper = tmp_path / ("a[b] c" if os.name == "nt" else "a[b]* c") / "zagrosi_skills.py"
     helper.parent.mkdir()
     helper.write_text("import sys\nprint(sys.argv)\nsys.exit()\n", encoding="utf-8")
-    result = subprocess.run([sys.executable, "-I", "-c", forge.hooks.LAUNCHER, str(helper), "hooks", "run", "scope"],
+    result = subprocess.run([sys.executable, "-I", "-c", forge.hook_launcher.LAUNCHER, str(helper), "hooks", "run", "scope"],
                             capture_output=True, text=True, timeout=60)
     assert result.stdout == f"{[str(helper), 'hooks', 'run', 'scope']}\n", result.stderr
 
@@ -1231,9 +1231,9 @@ def test_launcher_runs_a_fixed_path_as_it_is(forge, tmp_path):
 def test_launcher_passes_every_host_shell(forge, tmp_path, monkeypatch):
     """Codex runs the command in the user's shell, or in cmd on Windows. None of them changes the launcher, and
     without a copy a context hook exits 1 with one line, since exit 2 would block a prompt or a stop."""
-    assert not set(forge.hooks.LAUNCHER) & set('"%!$`\\\n')
+    assert not set(forge.hook_launcher.LAUNCHER) & set('"%!$`\\\n')
     copies = tmp_path / "it's here/plugins/cache/zagrosi/nicodeen"
-    monkeypatch.setattr(forge.hooks, "CLI_PATH", copies / "0.9.9/scripts/zagrosi_skills.py")
+    monkeypatch.setattr(forge.hook_launcher, "CLI_PATH", copies / "0.9.9/scripts/zagrosi_skills.py")
     command = forge.hooks._handler("codex", "scope", tmp_path / "a plan")["command"]
     shells = ([f'cmd.exe /C "{command}"'] if os.name == "nt" else
               [[path, "-c", command] for name in ("sh", "bash", "dash", "zsh", "fish") if (path := shutil.which(name))])

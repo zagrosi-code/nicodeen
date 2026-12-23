@@ -865,7 +865,7 @@ RESET_MATCHERS = {"claude": "compact", "codex": "compact"}
 
 def entry(forge, hook: str, host: str, root: Path, limit: int = 48000) -> dict:
     """The group install writes for `hook`, in the host's command form."""
-    argv = [forge.command_args.INTERPRETER, "-I", "-c", forge.hooks.LAUNCHER, str(forge.package.CLI_PATH), "hooks",
+    argv = [forge.command_args.INTERPRETER, "-I", "-c", forge.hook_launcher.LAUNCHER, str(forge.package.CLI_PATH), "hooks",
             "run", hook, "--host", host, "--target-dir", str(root)]
     if hook == "brief":
         argv += ["--session-limit", str(limit)]

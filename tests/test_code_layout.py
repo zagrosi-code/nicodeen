@@ -33,7 +33,7 @@ CEILINGS = {
     "guard_shell": 3_150,
     "guardrails": 4_350,
     "handoff_host": 750,
-    "hooks": 1_400,
+    "hooks": 1_350,
     "integrity": 900,
     "ledger": 1_100,
     "leftovers": 1_000,
@@ -68,11 +68,11 @@ CEILINGS = {
 CYCLES = [
     "lost_files undo",
     "session storage",
+    "hooks rule_briefs",
     "lessons rule_sources",
     "event_intake outcomes",
     "team_inbox team_state",
     "pr_split pull_requests",
-    "guardrails hooks rule_briefs",
     "actions architecture artifacts attestation attestation_records before_runs brief build_measurements carried "
     "change_snapshot compatibility context context_links debugging differential direct example_rounds features "
     "flights gates group_evidence integrity journeys ledger mutable_inputs mutation mutation_plan mutation_stryker "

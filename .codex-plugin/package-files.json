@@ -213,6 +213,7 @@
   "scripts/forge/hooks/__init__.py",
   "scripts/forge/hooks/finish_check.py",
   "scripts/forge/hooks/hook_calls.py",
+  "scripts/forge/hooks/hook_launcher.py",
   "scripts/forge/hooks/hooks.py",
   "scripts/forge/hooks/rule_briefs.py",
   "scripts/forge/implement/__init__.py",

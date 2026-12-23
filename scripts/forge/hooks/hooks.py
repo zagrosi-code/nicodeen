@@ -26,34 +26,8 @@ from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
 from . import hook_calls as _hook_calls
+from .hook_launcher import LAUNCHER, copies_folder, entry_helper, running_helper, user_command
 
-if TYPE_CHECKING:  # Imported where used, so the context hooks start without it.
-    from ..guard import guardrails
-
-_VERSION = "[0-9]+([.][0-9]+){2}"
-# Picks the copy an entry runs. One installed from a host's plugin cache holds `*` where the version's folder stood,
-# since an update replaces that folder: the newest version holding the helper runs, and one Claude Code marked as
-# replaced only without another. Any other path runs as it is.
-_PICK = ("root,_,tail=path.rpartition('*');"
-         "copies=[(not os.path.exists(root+name+'/.orphaned_at'),[*map(int,name.split('.'))],root+name+tail) "
-         "for name in (os.listdir(root) if os.path.isdir(root) else ()) "
-         f"if re.fullmatch({_VERSION!r},name) and os.path.isfile(root+name+tail)];"
-         "path=max(copies)[2] if copies else path")
-# The program in every installed command, which names the only folder it looks in. Entries outlive the version that
-# wrote them: later versions must take their arguments and end in `sys.exit`, and a change to this text asks every
-# project for a reinstall and, as Codex approves a hook by the hash of its command, a new approval there. A helper that
-# is missing, cannot start or, half copied, ends without an exit leaves one line on stderr: the guard then exits 2,
-# which both hosts read as a block, and the other hooks 1, since 2 would block a prompt or a stop. It reads stdin to its
-# end first, as older Codex versions let a call through when a hook does not. Without `"`, `%`, `!`, `$`, backquotes and
-# backslashes, double quotes carry it through every shell and cmd.
-LAUNCHER = ("import os,re,runpy,sys;sys.argv=sys.argv[1:];"
-            f"sys.excepthook=lambda kind,error,trace:(print('{_policy.PRODUCT}',sys.argv[3],'hook failed:',"
-            f"kind.__name__+':',str(error)+'. To fix: the user reinstalls {_policy.PRODUCT} with Python 3.11 or later, "
-            "runs hooks install again if it moved, or deletes its hooks from .claude/settings.json or "
-            ".codex/hooks.json.',file=sys.stderr,flush=True),sys.stdin and sys.stdin.buffer.read(),"
-            "os._exit(1+(sys.argv[3]=='guard')));"
-            f"path=sys.argv[0];{_PICK};runpy.run_path(path,run_name=__name__);"
-            "raise EOFError(path+' ended without an answer')")
 # Hook: the host event, its Claude Code matcher, its Codex matcher (a regular expression), timeout seconds.
 HOOKS = {
     "permission": ("PermissionRequest", "Bash", "^Bash$", 30),
@@ -83,6 +57,11 @@ BRIEF_SESSION_LIMIT = 48000  # Characters of rule briefs one session gets by def
 COMMAND_LIMIT = 4096
 INPUT_LIMIT = 4 * 1024 * 1024
 SELF_TEST_REMOTE = "https://guard-self-test.invalid/nicodeen.git"
+
+_SLOT = object()  # Where a replaced kind's first group stood in its event, until a fresh group of that kind takes it.
+
+if TYPE_CHECKING:  # Imported where used, so the context hooks start without it.
+    from ..guard import guardrails
 
 
 class HookError(ValueError):
@@ -710,9 +689,6 @@ def _forge_entries(document: dict[str, Any]) -> list[tuple[str, Any, dict[str, A
             for handler in group["hooks"] if (name := _hook_name(handler))]
 
 
-_SLOT = object()  # Where a replaced kind's first group stood in its event, until a fresh group of that kind takes it.
-
-
 def _replaced(document: dict[str, Any], kinds: Collection[str],
               fresh: Collection[tuple[str, str, dict[str, Any]]] = ()) -> dict[str, Any]:
     """The document without nicodeen's entries of `kinds`, Forge-era ones included, and the groups and events they
@@ -756,37 +732,11 @@ def _entry_counts(document: dict[str, Any], kinds: Collection[str]) -> Counter[s
     return Counter(json.dumps(entry[:3], sort_keys=True) for entry in _forge_entries(document) if entry[3] in kinds)
 
 
-def copies_folder(helper: Path) -> Path | None:
-    """The folder of a host's plugin cache that holds a helper's copy of nicodeen beside its other versions, as
-    `cache/<marketplace>/<plugin>/X.Y.Z` under any root; None for a copy kept anywhere else, such as a checkout."""
-    cached = (helper.parts[-6:-5] == ("cache",) and helper.parts[-2:] == CLI_PATH.parts[-2:]
-              and re.fullmatch(_VERSION, helper.parts[-3]))
-    return helper.parents[2] if cached else None
-
-
-def _entry_helper() -> str:
-    """The helper path installed entries name: every version in a plugin cache, or this copy."""
-    copies = copies_folder(CLI_PATH)
-    return str(CLI_PATH if copies is None else copies.joinpath("*", *CLI_PATH.parts[-2:]))
-
-
-def running_helper(entry: str) -> str:
-    """The helper an entry naming `entry` runs now, as its launcher picks it."""
-    scope = {"os": os, "re": re, "path": entry}
-    exec(_PICK, scope)
-    return scope["path"]
-
-
-def _user_command(*args: str) -> str:
-    """A hooks command for the user, through the copy the installed entries run."""
-    return _output.shell_command([_command_args.INTERPRETER, running_helper(_entry_helper()), "hooks", *args])
-
-
 def hook_argv(hook: str, where: Path, host: str | None = None, session_limit: int = BRIEF_SESSION_LIMIT,
               checks: Collection[str] = ()) -> list[str]:
     """The installed command: `where` is the run a context hook reads, or the project the guard or brief reads for
     `host`. Those name no run, so installing context hooks for another run keeps them, and Codex's trust in them."""
-    argv = [_command_args.INTERPRETER, "-I", "-c", LAUNCHER, _entry_helper(), "hooks", "run", hook]
+    argv = [_command_args.INTERPRETER, "-I", "-c", LAUNCHER, entry_helper(), "hooks", "run", hook]
     if hook in PROJECT:
         argv += ["--host", str(host), "--target-dir", str(where)]
         return [*argv, *(["--session-limit", str(session_limit)] if hook == "brief" else []),
@@ -961,7 +911,7 @@ def install(args: argparse.Namespace) -> int:
     review = ("Claude Code runs project hooks once the folder is trusted; check them with /hooks."
               if args.host == "claude" else
               "Codex skips new or changed hooks until you trust them by hash: open /hooks to review them.")
-    self_test = _user_command("self-test", "--host", args.host, "--target-dir", str(target))
+    self_test = user_command("self-test", "--host", args.host, "--target-dir", str(target))
     return _publish(args, path, original, installed, {
         "hooks": [{"hook": hook, "event": HOOKS[hook][0], "matcher": HOOKS[hook][1 if args.host == "claude" else 2]}
                   for hook, _ in chosen],
@@ -1071,7 +1021,7 @@ def reinstall_notice(target: str) -> str:
             flags = [*(["--planning-dir", str(plan)] if plan else []), *(["--stop-gate"] if "stop" in kinds else []),
                      *(["--guardrails"] if "guard" in kinds else []),
                      *(["--rule-briefs"] if kinds & set(BRIEFS) else []), *(["--undo"] if kinds & set(UNDO) else [])]
-            command = _user_command("install", "--host", host, "--target-dir", str(path.parents[1]), *flags)
+            command = user_command("install", "--host", host, "--target-dir", str(path.parents[1]), *flags)
         except (OSError, ValueError, RuntimeError):
             continue
         notices.append(f"{_policy.PRODUCT}'s hooks in {path} name one version's folder and stop working once an update "
@@ -1268,12 +1218,12 @@ def self_test(args: argparse.Namespace) -> int:
     path = _settings_path(args)
     document, _ = _load(path, args.host)
     entries = _forge_entries(document)
-    if entries and (running := running_helper(_entry_helper())) != str(CLI_PATH):
+    if entries and (running := running_helper(entry_helper())) != str(CLI_PATH):
         # This copy's answers may differ from those of the one the entries run.
         raise HookError("other-copy-runs", f"Installed hooks run {running}, not this copy, {CLI_PATH}.",
                         next_action="run the self-test of the copy the hooks run",
-                        next_command=_user_command("self-test", "--host", args.host, "--target-dir",
-                                                   str(path.parents[1])))
+                        next_command=user_command("self-test", "--host", args.host, "--target-dir",
+                                                  str(path.parents[1])))
     for planning in sorted({plan for entry in entries if (plan := _installed_plan(entry[2]))}):
         _require_run(planning, "run hooks install with --planning-dir set to the run's planning directory",
                      "hooks self-test again")

@@ -63,8 +63,6 @@ def _sentence(text: object) -> str:
     return f"{text}." if text else "no detail."
 
 
-# Configuration.
-
 @dataclass(frozen=True)
 class Config:
     """`C`: per rule, whether it is on and what it allows. `error` says why an invalid file was ignored whole."""
@@ -131,8 +129,6 @@ def load_config(target_dir: str | os.PathLike[str]) -> Config:
     except ValueError as exc:  # Invalid JSON, UTF-8 or settings.
         return Config(path, error=str(exc) or type(exc).__name__)
 
-
-# Answers.
 
 @dataclass(frozen=True)
 class Finding:
@@ -679,8 +675,6 @@ def _acts(shell: Shell) -> bool:
     return not shell.wrapper or shell.program == "find"
 
 
-# Rule delete-outside-project.
-
 _DELETERS = frozenset({"rm", "remove-item", "ri", "del", "erase", "rd", "rmdir", "rimraf"})
 _RM_LONG = ("--recursive", "--force", "--dir", "--interactive", "--one-file-system", "--preserve-root",
             "--no-preserve-root", "--verbose", "--help", "--version")
@@ -871,8 +865,6 @@ def _delete_rule(context: _Context) -> Iterator[Finding]:
                 if finding := _delete_finding(context, target):
                     yield finding
 
-
-# Rules push-remote and force-push-default.
 
 _DEFAULTS = frozenset({"main", "master"})  # The branches a remote names no default for may use.
 
@@ -1599,8 +1591,6 @@ def _force_push_rule(context: _Context) -> Iterator[Finding]:
                        else Finding(rule, reason, context.how_user(rule)))
 
 
-# Rule secret-read.
-
 _SECRET_NAME = re.compile(r"\.env(?!(?:\..+)?\.(?:example|sample|template|dist)$).*|(?!(?:example|sample|template)\.).+\.env"
                           r"|id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?"
                           r"|.+\.(?:pem|key|p12|pfx|p8|jks|keystore|ppk)|[._]netrc|\.git-credentials|\.pgpass|\.pypirc",
@@ -1899,9 +1889,6 @@ def _undo_patch(context: _Context, shell: Shell) -> Iterator[list[Value] | None]
         folder = next((single(values) for option, values in reversed(pairs) if option == "--target-dir"), None)
         yield from (_within(context, values, folder) for option, values in pairs if option == "--path")
 
-
-# Network clients: what curl, wget and PowerShell's web cmdlets read from the disk and send on. Where the guard can't
-# tell what one reads, such as a URL, a file to send or a config file only the shell knows, it denies.
 
 _CURL_VALUES = frozenset((  # curl 8's long options taking a value. One missing makes the guard read its value as a
     # URL too, at no cost; one taking no value would hide the URL after it.
@@ -2778,8 +2765,6 @@ def _names_secrets(pattern: str) -> bool:
     return False
 
 
-# Rule binary-commit.
-
 _MEDIA = re.compile(r".+\.(?:png|jpe?g|gif|webp|bmp|tiff?|heic|heif|avif|mov|mp4|m4v|webm|mkv|avi)", re.IGNORECASE)
 _COMMIT_VALUES = frozenset({"--message", "--file", "--reuse-message", "--reedit-message", "--fixup", "--squash",
                             "--author", "--date", "--template", "--cleanup", "--trailer", "--pathspec-from-file"})
@@ -3165,8 +3150,6 @@ def _binary_rule(context: _Context) -> Iterator[Finding]:
             yield context.allows(rule, f"it commits {_quoted(path)}, {what}.", entry)
 
 
-# Rule guard-tamper.
-
 _TAMPER_SAFE = frozenset({"cat", "bat", "batcat", "less", "more", "head", "tail", "strings", "od", "grep", "egrep",
                           "fgrep", "rg", "jq", "wc", "get-content", "gc", "type", "select-string", "sls", "findstr",
                           "echo", "printf", "ls", "dir", "stat", "test", "[", "file", "diff", "cmp", "cd", "chdir",
@@ -3390,8 +3373,8 @@ def _host_dirs(context: _Context) -> tuple[str | None, str | None]:
 def _copies(context: _Context) -> list[str]:
     """The folder of each host's plugin cache that holds the copies of nicodeen an installed guard starts; none when
     this guard runs from a copy kept elsewhere, such as a checkout."""
-    hooks = _runtime("hooks.hooks")
-    if (own := hooks.copies_folder(hooks.CLI_PATH)) is None:
+    launcher = _runtime("hooks.hook_launcher")
+    if (own := launcher.copies_folder(launcher.CLI_PATH)) is None:
         return []
     roots = [context.path.join(folder, "plugins") for folder in _host_dirs(context) if folder]
     if moved := context.env.get("CLAUDE_CODE_PLUGIN_CACHE_DIR"):  # As `hosts.claude_plugins_root` reads it.
@@ -3829,8 +3812,6 @@ def _attached(word: str | None) -> list[str]:
     cut = min((index for index in (word.find("="), word.find(":")) if index > 0), default=0)
     return ([word[2:]] if word[1] != "-" else []) + ([word[cut + 1:]] if cut and word[cut + 1:] else [])
 
-
-# What traversals reach: find, the commands it or xargs runs, recursive deletes and their kin.
 
 _FIND_EXECS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 _FIND_OUTPUTS = frozenset({"-print", "-print0", "-printf", "-ls"})  # What a pipe or an -exec command may get.
@@ -4297,8 +4278,6 @@ def _tamper_shell(context: _Context) -> Iterator[Finding]:
 def _tamper_rule(context: _Context) -> Iterator[Finding]:
     yield from _tamper_shell(context) if context.shell_call else _tamper_tool(context)
 
-
-# Rule wipe-data.
 
 _WIPE_SAFE = (_TAMPER_SAFE | {"git"}) - {"sls"}  # `sls` is Serverless too.
 

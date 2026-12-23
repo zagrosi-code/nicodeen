@@ -3350,7 +3350,7 @@ def guard_group(root: Path, host: str) -> dict:
 
 def guard_argv(forge, host: str, root: Path) -> list[str]:
     interpreter = "python" if os.name == "nt" else "python3"
-    return [interpreter, "-I", "-c", forge.hooks.LAUNCHER, str(forge.package.CLI_PATH), "hooks",
+    return [interpreter, "-I", "-c", forge.hook_launcher.LAUNCHER, str(forge.package.CLI_PATH), "hooks",
             "run", "guard", "--host", host, "--target-dir", str(root)]
 
 
@@ -3436,10 +3436,10 @@ def test_install_refuses_a_windows_path_cmd_cannot_quote(forge, tmp_path, monkey
     plain, percent = tmp_path / "a&b (c)", tmp_path / "a%PATH%b"
     monkeypatch.setattr(forge.hooks.os, "name", "nt")
     copies = PureWindowsPath("C:\\a user\\.codex\\plugins\\cache\\zagrosi\\nicodeen")
-    monkeypatch.setattr(forge.hooks, "CLI_PATH", copies / "0.9.9" / "scripts" / "zagrosi_skills.py")
+    monkeypatch.setattr(forge.hook_launcher, "CLI_PATH", copies / "0.9.9" / "scripts" / "zagrosi_skills.py")
     command = forge.hooks._handler("codex", "guard", plain)["command"]
     # Plain words stay bare; the rest is double-quoted, the launcher and the path naming every version included.
-    assert (f' -I -c "{forge.hooks.LAUNCHER}" "{copies}\\*\\scripts\\zagrosi_skills.py" hooks run guard --host codex '
+    assert (f' -I -c "{forge.hook_launcher.LAUNCHER}" "{copies}\\*\\scripts\\zagrosi_skills.py" hooks run guard --host codex '
             f'--target-dir "{plain}"') in command
     for path in (percent, tmp_path / "a!b", tmp_path / 'a"b'):
         with pytest.raises(forge.hooks.HookError, match="cmd /C"):
