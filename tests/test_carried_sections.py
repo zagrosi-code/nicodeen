@@ -260,19 +260,23 @@ def test_a_copied_run_proves_nothing_here(tmp_path):
 
 def test_a_section_whose_contract_or_code_did_not_come_along_is_built_here(tmp_path):
     runtime = forge()
-    repo = started(runtime, tmp_path)
+    repo = unit_repo(tmp_path, SECTION, SECOND)
+    add(repo, "once")
+    commit(repo, "a file of that name")
+    git(repo, "rm", "-q", SOURCES[SECTION])
+    commit(repo, "gone before the plan started")
+    set_up(runtime, repo)
     capture(runtime, repo, SECTION, check(SOURCES[SECTION]), ok=False)
     write(repo, SECTION)
     capture(runtime, repo, SECTION, check(SOURCES[SECTION]))
     submit(runtime, repo, SECTION, "--file", "src")
-    commit(repo, "build")
+    git(repo, "add", "project")
+    git(repo, "commit", "-q", "-m", "the plan alone")
     here = checkout(repo, "clone")
     source = here / SOURCES[SECTION]
-    text = source.read_text()
-    git(here, "rm", "-q", SOURCES[SECTION])
-    source.parent.mkdir(exist_ok=True)
-    (source.parent / "other.py").write_text("other = 1\n")
-    commit(here, "drop the code, as a plan merged ahead of it comes")
+    text = (repo / SOURCES[SECTION]).read_text()
+    add(here, "other = 1", to="src/other.py")
+    commit(here, "another file in that folder")
     status = call(runtime, here, "status")
     assert status["next_section"] == SECTION and "carried_sections" not in status
     assert SECOND in status["blocked_sections"]
@@ -362,10 +366,44 @@ def test_a_removal_that_did_not_come_along_is_missed(tmp_path):
     assert sorted(call(runtime, tmp_path / "third", "status")["carried_sections"]) == [SECTION, SECOND]
 
 
-def test_tests_that_came_alone_are_no_sign_of_the_source(tmp_path):
+@pytest.mark.parametrize("first, second", [("changes", "changes"), ("changes", "removes"), ("removes", "writes anew")])
+@pytest.mark.parametrize("came", ["nothing", "the first", "both"])
+def test_what_one_section_changed_does_not_vouch_for_another(tmp_path, first, second, came):
+    """Two sections changed one file. All of their records came along, but not all of their code."""
+    runtime = forge()
+    repo = shared_repo(tmp_path)
+    source = repo / SOURCES[SECTION]
+    add(repo, "start")
+    commit(repo, "a file to change")
+    set_up(runtime, repo)
+    states = []
+    for section, does in ((SECTION, first), (SECOND, second)):
+        argv = [sys.executable, "-c", f"import os, sys; sys.exit(os.path.exists({SOURCES[SECTION]!r}))"] if does == "removes" else says(section)
+        source.parent.mkdir(exist_ok=True)
+        capture(runtime, repo, section, argv, ok=False)
+        source.unlink() if does == "removes" else add(repo, section)
+        capture(runtime, repo, section, argv)
+        submit(runtime, repo, section, "--file", SOURCES[SECTION])
+        states.append(source.read_text() if source.exists() else None)
+    git(repo, "add", "project")
+    git(repo, "commit", "-q", "-m", "the plan alone")
+    here = checkout(repo, "clone")
+    target = here / SOURCES[SECTION]
+    for state in states[:["nothing", "the first", "both"].index(came)]:
+        target.parent.mkdir(exist_ok=True)
+        target.unlink() if state is None else target.write_text(state)
+        commit(here, "its code")
+    status = call(runtime, here, "status")
+    assert list(status.get("carried_sections", {})) == {"nothing": [], "the first": [SECTION], "both": [SECTION, SECOND]}[came]
+
+
+@pytest.mark.parametrize("start", ["known", "gone"])
+def test_tests_that_came_alone_are_no_sign_of_the_source(tmp_path, start):
     runtime = forge()
     repo = unit_repo(tmp_path, SECTION, SECOND)
     set_up(runtime, repo)
+    if start == "gone":
+        forget_start(repo)
     capture(runtime, repo, SECTION, check(SOURCES[SECTION]), ok=False)
     write(repo, SECTION)
     (repo / "tests").mkdir(exist_ok=True)
@@ -2227,9 +2265,15 @@ def test_plan_and_code_that_were_both_cloned_go_on(tmp_path):
 
 
 @pytest.mark.parametrize("how", ["moved", "removed"])
-def test_a_file_that_a_later_section_moved_or_removed_is_not_missed(tmp_path, how):
+@pytest.mark.parametrize("squashed", [True, False])
+def test_a_file_that_a_later_section_moved_or_removed_is_not_missed(tmp_path, how, squashed):
+    """Also where no commit holds it."""
     runtime = forge()
-    repo = started(runtime, tmp_path, SECTION)
+    repo = unit_repo(tmp_path, SECTION, SECOND)
+    start = git(repo, "rev-parse", "HEAD")
+    set_up(runtime, repo)
+    build(runtime, repo, SECTION)
+    commit(repo, "build the first")
     argv = [sys.executable, "-c", f"import os, sys; sys.exit(os.path.exists('{SOURCES[SECTION]}'))"]
     capture(runtime, repo, SECOND, argv, ok=False)
     if how == "moved":
@@ -2239,8 +2283,32 @@ def test_a_file_that_a_later_section_moved_or_removed_is_not_missed(tmp_path, ho
         (repo / SOURCES[SECTION]).unlink()
     capture(runtime, repo, SECOND, argv)
     submit(runtime, repo, SECOND, "--file", "lib/auth.py" if how == "moved" else SOURCES[SECTION])
+    if squashed:
+        git(repo, "reset", "-q", "--soft", start)
     commit(repo, "build the second")
     assert list(call(runtime, checkout(repo, "clone"), "status")["carried_sections"]) == [SECTION, SECOND]
+
+
+@pytest.mark.parametrize("committed", [True, False])
+@pytest.mark.parametrize("how", ["moved", "removed"])
+def test_a_file_that_came_along_may_be_moved_or_removed_here(tmp_path, how, committed):
+    """The carried section added it. The next one goes on although nothing of that is left but the history."""
+    runtime = forge()
+    repo = shared_repo(tmp_path, SOURCES[SECOND])
+    set_up(runtime, repo)
+    built(runtime, repo, SECTION, "one")
+    commit(repo, "the first adds a file")
+    here = checkout(repo, "clone")
+    set_up(runtime, here)
+    gone = [sys.executable, "-c", f"import os, sys; sys.exit(os.path.exists({SOURCES[SECTION]!r}))"]
+    capture(runtime, here, SECOND, gone, ok=False)
+    git(here, *(("mv", SOURCES[SECTION], SOURCES[SECOND]) if how == "moved" else ("rm", "-q", SOURCES[SECTION])))
+    if committed:
+        commit(here, "the second, not recorded yet")
+    assert list(call(runtime, here, "status")["carried_sections"]) == [SECTION]
+    capture(runtime, here, SECOND, gone)
+    submit(runtime, here, SECOND, "--file", SOURCES[SECTION])
+    assert call(runtime, here, "status")["remaining_sections"] == [SECTION]
 
 
 def test_a_pair_is_proven_with_its_checks_as_they_were(tmp_path):
@@ -2405,10 +2473,10 @@ def test_damaged_evidence_of_another_checkout_is_captured_anew(tmp_path):
     commit(repo, "build the second")
     here = checkout(repo, "clone")
     pair, saved = (here / RECORDS / name for name in (f"verification/{SECTION}-compatibility.json", "zagrosi_implement_state.json"))
-    damaged = json.loads(pair.read_text())
-    damaged["declaration"] = {}
-    pair.write_text(json.dumps(damaged))
-    assert f"{SECTION} was recorded in" in call(runtime, here, "status")["next_action"]
+    for damage in ({"declaration": {}}, {"baseline": {**json.loads(pair.read_text())["baseline"], "snapshot": {"version": 1}}, "section": None}):
+        damaged = {key: value for key, value in {**json.loads(pair.read_text()), **damage}.items() if value is not None}
+        pair.write_text(json.dumps(damaged))
+        assert f"{SECTION} was recorded in" in call(runtime, here, "status")["next_action"]
     damaged = json.loads(saved.read_text())
     damaged["completed_sections"][SECTION]["input_snapshot"]["code"]["source.py"] = {"x": 1}
     saved.write_text(json.dumps(damaged))

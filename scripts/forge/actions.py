@@ -244,7 +244,7 @@ def implementation_commands(planning_dir: Path, section: str | None = None, *, t
         elif stage == "blocked":
             pair = compatibility.kept_pair(planning_dir, section) if progress.get("reanchors") else None
             if (pair is not None and pair["reanchors"][-1]["reason"] == compatibility.CAME_ALONG
-                    and compatibility.stage_error(pair, "baseline")):
+                    and not compatibility.has_baseline(planning_dir, section)):
                 commands["verify_baseline"] = verify_command(planning_dir, target, section, "--stage", "baseline", "--before", "--",
                                                               "<command>", "<argument>")
                 payload["next_action"] = ("capture caller checks with --stage baseline --before, which runs them in a copy with the "

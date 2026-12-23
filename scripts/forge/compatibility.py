@@ -504,7 +504,7 @@ def _load_pair(planning: Path, target: Path, section: str) -> dict:
 
 def kept_pair(planning: Path, section: str) -> dict | None:
     """The section's live pair as Finish lists the changes it keeps, or None when it is missing, unsafe, unreadable or
-    keeps a malformed declaration, amendments or re-anchors: status refuses such a pair itself."""
+    keeps malformed amendments or re-anchors: status refuses such a pair itself."""
     from .verification import _check_managed_path
 
     path = receipt_path(planning, section)
@@ -512,7 +512,7 @@ def kept_pair(planning: Path, section: str) -> dict | None:
         pair = _read_pair(path) if _check_managed_path(planning, path) else None
     except (OSError, ValueError):
         return None
-    if (not isinstance(pair, dict) or not _declared(pair.get("declaration")) or not _steps(pair.get("amendments", []))
+    if (not isinstance(pair, dict) or not _steps(pair.get("amendments", []))
             or (pair.get("reanchors", []) != [] and not _valid_reanchors(pair["reanchors"]))):
         return None
     return pair
@@ -669,7 +669,7 @@ def amending(planning: Path, target: Path, section: str, admitted: str):
         yield found
 
 
-def stage_error(pair: dict, stage: str) -> str | None:
+def _stage_error(pair: dict, stage: str) -> str | None:
     from .verification import result_error
 
     result = pair.get(stage)
@@ -696,6 +696,14 @@ def stage_error(pair: dict, stage: str) -> str | None:
     ):
         return "Compatibility candidate does not match the captured baseline command and checks."
     return None
+
+
+def has_baseline(planning: Path, section: str) -> bool:
+    """Whether the section's pair holds a passing baseline of its original source, which a damaged one does not."""
+    try:
+        return (pair := kept_pair(planning, section)) is not None and _stage_error(pair, "baseline") is None
+    except (TypeError, KeyError):
+        return False
 
 
 def is_original(planning: Path, target: Path, section: str) -> bool:
@@ -728,7 +736,7 @@ def capture(planning: Path, target: Path, section: str, stage: str, command: lis
                 raise ValueError("Compatibility baseline requires unchanged original source; add --before to run it in a copy with "
                                  "that source, or restore it explicitly before retrying.")
         else:
-            if error := stage_error(pair, "baseline"):
+            if error := _stage_error(pair, "baseline"):
                 raise ValueError(error)
             if checks != pair["baseline"]["checks"] or command != pair["baseline"]["command"]:
                 raise ValueError("Compatibility candidate must use unchanged baseline checks and command.")
@@ -786,8 +794,8 @@ def evidence_error(planning: Path, target: Path, section: str, evidence,
             _validate_pair(evidence, _identity(planning, target, section, declared, moved))
         except DeclarationChanged as exc:
             return _superseded_record(planning, section, evidence) or str(exc)
-        return (_superseded_record(planning, section, evidence) or stage_error(evidence, "baseline")
-                or stage_error(evidence, "candidate"))
+        return (_superseded_record(planning, section, evidence) or _stage_error(evidence, "baseline")
+                or _stage_error(evidence, "candidate"))
     except (OSError, ValueError, TypeError, KeyError) as exc:
         return str(exc)
 
@@ -845,7 +853,7 @@ def status(planning: Path, target: Path, section: str) -> dict:
             return {"mode": "required", "stage": "activate", "error": None}
         pair = _load_pair(planning, target, section)
         shown = {"reanchors": reanchor_changes(pair)} if pair.get("reanchors") else {}
-        error = stage_error(pair, "baseline")
+        error = _stage_error(pair, "baseline")
         checks, _ = mutable_inputs.regular_tree_observations(target, declared["check_paths"], allow_missing=True)
         if not error and checks != pair["baseline"]["checks"]:
             error = "Compatibility checks changed after baseline capture."

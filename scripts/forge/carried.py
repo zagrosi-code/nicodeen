@@ -4,9 +4,9 @@ with a failing and a passing run of its own, before Finish."""
 from __future__ import annotations
 
 from contextlib import suppress
-import os
 from pathlib import Path
 import shlex
+import subprocess
 from typing import Any, NamedTuple
 
 from . import compatibility, markdown, mutable_inputs, red_runs, state, storage, verification
@@ -44,34 +44,52 @@ def changed_source(record: dict[str, Any]) -> list[str]:
 
 def _code_came(planning_dir: Path, record: dict[str, Any], target_dir: Path) -> bool:
     """Whether what a section changed came along. Otherwise, as with a plan merged ahead of its code, nothing could build on
-    it. It did if its files are as recorded, if a record made since says that one is gone, or if one is new or changed since the
-    plan started. Where one is not here, it may have moved, so those of later records count too. Where Git does not tell what
-    changed, one that is here is enough. If it only removed files, none is here as it was when the plan started."""
-    since = _since(planning_dir, record)
-    code, names = mutable_inputs.hashed_code(record), changed_source(record)
-    source = [name for name in names if code[name]]
-    files = [name for name in source if red_runs.DIGEST.fullmatch(str(code[name]))] or source  # A folder tells less.
-    if any(made.get(name, "") is None for made in since for name in files):
+    it. It did if its files are as it or a record made since has them, or if one is neither as it was when the plan started nor
+    as an earlier record has it. One that is missing may have moved, so those of later records count too, or a commit since
+    then may have had it. Where Git does not tell what changed, one that is here is enough, or none if the section only
+    removed files."""
+    code, names, (earlier, since) = mutable_inputs.hashed_code(record), changed_source(record), _others(planning_dir, record)
+    there = [name for name in names if code[name]]
+    files = [name for name in there if not str(code[name]).startswith("directory:")] or there  # A folder tells less.
+    files += [name for name in names if not code[name]]
+    now = mutable_inputs.code_observations(target_dir, files)
+    if _known(now, [code, *since]):
         return True
-    here = [name for name in files or names if os.path.lexists(target_dir / name)]
-    if len(here) < len(files):
-        later = {name for made in since for name, value in made.items() if red_runs.DIGEST.fullmatch(str(value))}
-        here += [name for name in later.difference(files) if os.path.lexists(target_dir / name)]
+    if missing := [name for name in files if code[name] and now[name] is None and not _known({name: None}, earlier)]:
+        later = {name for other in since for name, value in other.items() if red_runs.DIGEST.fullmatch(str(value))}
+        now.update(mutable_inputs.code_observations(target_dir, later.difference(files)))
     start = state.load_implementation_config(planning_dir).get("base_commit")
-    if not here or not isinstance(start, str):
-        return bool(here) or not files
-    older = storage.git(["--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", start, "--", *here], target_dir)
-    return (older.returncode != 0 or older.stdout.count("\0") < len(here)
-            or storage.git(["--literal-pathspecs", "diff", "--quiet", start, "--", *here], target_dir).returncode != 0
-            or mutable_inputs.code_observations(target_dir, code) == code)
+
+    def git(*args: str) -> subprocess.CompletedProcess[str]:
+        return storage.git(["--literal-pathspecs", *args], target_dir)
+
+    changed = git("diff", "--name-only", "--no-renames", "--relative", "-z", str(start), "--", *now)
+    if missing and git("log", "-1", "--format=%H", "HEAD" if changed.returncode else f"{start}..HEAD", "--", *missing).stdout:
+        return True
+    if changed.returncode:
+        return any(now.values()) or not there
+    names = map(Path, filter(None, (changed.stdout + git("ls-files", "--others", "-z", "--", *now).stdout).split("\0")))
+    touched = {path for name in names for path in (name, *name.parents)}
+    return any(Path(name) in touched and not _known({name: value}, earlier) for name, value in now.items())
 
 
-def _since(planning_dir: Path, record: dict[str, Any]) -> list[dict[str, str | None]]:
-    """What each record made since one hashed."""
-    made = str(record.get("completed_at") or "")  # Kept to the second.
-    entries = state.load_implementation_state(planning_dir).get("completed_sections", {}).values()
-    return [mutable_inputs.hashed_code(entry) for entry in entries
-            if isinstance(entry, dict) and entry != record and str(entry.get("completed_at") or "") >= made]
+def _known(files: dict[str, str | None], records: list[dict[str, str | None]]) -> bool:
+    """Whether each of these files is as one of the records has it."""
+    return all(any(code.get(name, "") == value for code in records) for name, value in files.items())
+
+
+def made(record: dict[str, Any]) -> tuple[str, str]:
+    """When a record was made, which is kept to the second, and when its run ended, which is finer."""
+    result = record.get("verification_result")
+    return str(record.get("completed_at") or ""), str((result if isinstance(result, dict) else {}).get("finished_at") or "")
+
+
+def _others(planning_dir: Path, record: dict[str, Any]) -> tuple[list[dict[str, str | None]], list[dict[str, str | None]]]:
+    """What each other record hashed: those made before one, and those made since."""
+    entries = [entry for entry in state.load_implementation_state(planning_dir).get("completed_sections", {}).values()
+               if isinstance(entry, dict) and entry != record]
+    return ([mutable_inputs.hashed_code(entry) for entry in entries if made(entry) < made(record)],
+            [mutable_inputs.hashed_code(entry) for entry in entries if made(entry) >= made(record)])
 
 
 def ran_here(planning_dir: Path, section: str | None = None, target_dir: Path | None = None) -> bool | None:
@@ -90,9 +108,8 @@ def finished(planning_dir: Path, section: str, target_dir: Path) -> bool:
     names = [] if found is None else changed_source(found.record)
     if not names or found is None:
         return False
-    known = [mutable_inputs.hashed_code(found.record), *_since(planning_dir, found.record)]
-    if all(any(code.get(name, "") == value for code in known)
-           for name, value in mutable_inputs.code_observations(target_dir, names).items()):
+    if _known(mutable_inputs.code_observations(target_dir, names),
+              [mutable_inputs.hashed_code(found.record), *_others(planning_dir, found.record)[1]]):
         return True
     status = storage.git(["--literal-pathspecs", "status", "--porcelain", "--", *names], target_dir)
     return status.returncode == 0 and not status.stdout
@@ -128,8 +145,7 @@ def proof(planning_dir: Path, section: str, target_dir: Path) -> Proof | None:
         return None
     evidence, waiver, before = record.get("compatibility"), record.get("red_waiver"), []
     paired = isinstance(evidence, dict) and evidence.get("mode") != "not_required"
-    if paired and ((pair := compatibility.kept_pair(planning_dir, section)) is None
-                   or compatibility.stage_error(pair, "baseline")):
+    if paired and not compatibility.has_baseline(planning_dir, section):
         before.append(BASELINE)
     argv = (record.get("red_run") or record["verification_result"]).get("command")
     check = argv and _led(argv, moved, record)

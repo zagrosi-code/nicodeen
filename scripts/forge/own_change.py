@@ -172,7 +172,7 @@ class Change:
         if files and self.start and self._holds(self.start, files):  # It changed none of them.
             return
         # The first one is lost where this one followed that of a section built on it or, in no commit, was proven in a copy.
-        if (self.record and name in self.before and _made(first) > _made(self.record)
+        if (self.record and name in self.before and carried.made(first) > carried.made(self.record)
                 or not came and any("before" in receipt for receipt in red_runs._receipts(self.planning, name))):
             self.unplaced.update({name} - {self.section})
             return
@@ -268,12 +268,6 @@ class Change:
 def _files(code: dict[str, Any]) -> dict[str, str | None]:
     """What a record hashed, without folders and links."""
     return {name: value for name, value in code.items() if value is None or red_runs.DIGEST.fullmatch(str(value))}
-
-
-def _made(record: dict[str, Any]) -> tuple[str, str]:
-    """When a record was made, which is kept to the second, and when its run ended, which is finer."""
-    result = record.get("verification_result")
-    return str(record.get("completed_at") or ""), str((result if isinstance(result, dict) else {}).get("finished_at") or "")
 
 
 def _runs(commits: list[str], own: Callable[[str], bool]) -> list[list[str]]:
