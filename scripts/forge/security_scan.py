@@ -75,13 +75,15 @@ TOKEN = re.compile(rf"{_verification.TOKEN.pattern}|(?<![\w.-])(?:xai-[A-Za-z0-9
 TOKEN_START = re.compile(r"[A-Za-z]+_(?:live|test|secret|pat|v1)_|sk-(?:proj|svcacct|admin|ant)-|A[KS]IA|LS0t|SK|[A-Za-z\d]+[-_.]")
 MADE_UP = re.compile(r"x{4}|example|placeholder|your[-_ ]|change|replace|insert|<|\$\{|\.\.\.|dummy|fake|sample|1234567", re.IGNORECASE)
 # An address, with the password in it. A `$` belongs to the password unless a variable is all there is, and a `/` unless a port stands before it.
-ADDRESS = re.compile(r"\b(?P<scheme>[a-z][\w+]*)://(?:[^/\s:@\"'`<{]*(?::(?P<word>(?!\d+/)[^\s\"'`<{]{1,200}))?@)?(?P<host>\[[\da-f:]+\]|[\w.-]+)", re.IGNORECASE)
+ADDRESS = re.compile(r"\b(?P<scheme>[a-z][\w+]*)://(?:[^/\s:@\"'`<{]*(?::(?P<word>(?!\d+/)[^\s\"'`<{]{1,200}))?@)?(?P<host>\[[\da-f:]+\]|[\w.-]+)(?=(?P<options>[^\s\"'`<]{0,2000}))", re.IGNORECASE)
 NO_PASSWORD = re.compile(r"\$\w+|%\w+%?|\*+|(?:pass(?:word|wd)?|secret|user|postgres|root|admin|mysql|mongo|redis|guest|test|local|dev)\w{0,4}", re.IGNORECASE)
 PASSWORD = re.compile(r"\b\w*(?:password|passwd|pwd)\b[\"']?\s*(?::|=>?)\s*[\"'](?P<value>(?=[^\"'\s]*\d)(?=[^\"'\s]*[A-Za-z])[^\"'\s(){}|<>]{8,})[\"']", re.IGNORECASE)
 WORDS = re.compile(r"[/$.]|[a-z]+(?:[-_.:/][a-z\d]+)+$|.*(?:://|p[a@]ss|test|demo|admin|qwert)", re.IGNORECASE)  # A path, a class name, a hash or a password for show.
 ENV_FILE = re.compile(r"(?:^|/)\.env(?:\.(?!example|sample|template|dist|test|ci|defaults|schema|vault)[\w.-]+)?$", re.IGNORECASE)
 SECRET_SETTING = re.compile(r"KEY|SECRET|TOKEN|PASS", re.IGNORECASE)
 PASSWORD_SETTING = re.compile(r"(?:PASS(?:WORD|WD|PHRASE)?|PWD)$", re.IGNORECASE)
+SERVER_SETTING = re.compile(r"(\w+?)(?:HOST|SERVER)(?:ADDR|NAME)?$")  # The password for `DB_HOST` begins with `DB_` too, and that for `PGHOST` with `PG`.
+DATABASE_SETTING = re.compile(r"(?:^|_)(?:DB|DATABASE|PG|POSTGRES|MYSQL|MARIADB|MONGO)")
 BUILT = re.compile(r"\.(?:lock|svg|snap|map|ipynb)$|(?:package-lock\.json|pnpm-lock\.yaml)$")
 DATABASES = re.compile(r"^(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|amqps?|libsql|sqlserver|cockroachdb)(?:\+\w+)?$", re.IGNORECASE)
 MESSAGES = re.compile(r"^(?:RESEND|SENDGRID|POSTMARK|MAILGUN|TWILIO|SMTP_PASS|SLACK_WEBHOOK)", re.IGNORECASE)
@@ -125,7 +127,7 @@ def _token(token: str, text: str) -> str | None:
 def _password(address: re.Match[str]) -> bool:
     """Whether an address holds the password of a server that is not on this computer. One of a few letters is made up, but GitHub
     warns about any at MongoDB's own hosts."""
-    word, host = address["word"], address["host"].lower()
+    word, host = address["word"], _asked(address["options"], address["host"]).lower()
     return bool(word and (len(word) > 4 or host.endswith(".mongodb.net")) and not _local(host) and not MADE_UP.search(address[0])
                 and not NO_PASSWORD.fullmatch(word))
 
@@ -137,17 +139,23 @@ def _settings(text: str) -> Iterator[tuple[int, str, str]]:
 
 def holds_secrets(text: str) -> bool:
     """Whether a settings file such as `.env` has a real value for a secret."""
-    rows = list(_settings(text))
-    here = any(name.upper() in HOSTS and _local(_bare(value)) for _, name, value in rows)  # Its database runs on this computer.
+    rows = [(name.upper(), value) for _, name, value in _settings(text)]
+    servers = [(found[1], _local(_bare(value))) for name, value in rows if (found := SERVER_SETTING.match(name))]
+
+    def here(name: str) -> bool:
+        """Whether a password opens nothing beyond this computer: it is for the server named alike or, without one, for a database when all of them run here."""
+        own = [local for start, local in servers if name.startswith(start)] or [
+            local for start, local in servers if DATABASE_SETTING.search(start) and DATABASE_SETTING.search(name)]
+        return bool(own) and all(own)
 
     def secret(name: str, value: str) -> bool:
         if address := ADDRESS.search(value):
             return _password(address)
-        if not SECRET_SETTING.search(name) or re.search(BROWSER + "|PUBLISHABLE|ANON_KEY", name) or MADE_UP.search(value) or NO_PASSWORD.fullmatch(value):
+        if not SECRET_SETTING.search(name) or re.search(BROWSER + r"|PUBLISHABLE|ANON_KEY|_(?:FILE|PATH)$", name) or MADE_UP.search(value) or NO_PASSWORD.fullmatch(value):
             return False
-        return len(value) >= 6 and not here if PASSWORD_SETTING.search(name) else len(value) >= 12
+        return len(value) >= 6 and not here(name) if PASSWORD_SETTING.search(name) else len(value) >= 12
 
-    return any(secret(name, value) for _, name, value in rows)
+    return any(secret(name, value) for name, value in rows)
 
 
 def secrets_in(name: str, text: str, *, code: bool) -> list[tuple[int, str, str]]:

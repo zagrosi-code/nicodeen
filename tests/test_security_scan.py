@@ -398,7 +398,11 @@ def test_a_settings_file_leaks_when_git_takes_it(scan, ignored, commands, said):
     assert "q8Zt1vN4xRk7" not in json.dumps(report)
 
 
-@pytest.mark.parametrize("line", ["API_SECRET=q8Zt1vN4xRk7", f"DATABASE_URL=postgres://shop:{ODD}@db.shop.io/main", "export STRIPE_KEY='q8Zt1vN4xRk7'", "SMTP_PASSWORD=h7Gk29ds", "DB_HOST=db.shop.io\nDB_PASSWORD=h7Gk29ds"])
+@pytest.mark.parametrize("line", ["API_SECRET=q8Zt1vN4xRk7", f"DATABASE_URL=postgres://shop:{ODD}@db.shop.io/main", "export STRIPE_KEY='q8Zt1vN4xRk7'", "SMTP_PASSWORD=h7Gk29ds", "DB_HOST=db.shop.io\nDB_PASSWORD=h7Gk29ds",
+                                  # A database on this computer says nothing about any other password.
+                                  "DB_HOST=localhost\nSMTP_HOST=smtp.shop.io\nSMTP_PASSWORD=h7Gk29ds", "DB_HOST=localhost\nADMIN_PASSWORD=h7Gk29ds", "HOST=localhost\nSMTP_PASSWORD=h7Gk29ds",
+                                  "DB_HOST=localhost\nMYSQL_HOST=db.shop.io\nMYSQL_PASSWORD=h7Gk29ds", "DB_HOST=localhost\nDB_REPLICA_HOST=db.shop.io\nDB_REPLICA_PASSWORD=h7Gk29ds",
+                                  f"DATABASE_URL=postgres://shop:{ODD}@localhost/main?host=/cloudsql/acme:us-central1:main"])
 def test_one_real_value_makes_a_settings_file_secret(scan, line):
     assert len(scan({".env": f"# your settings, for example\nNEXT_PUBLIC_KEY=pk_{MIXED[:20]}\n{line}\n"})["findings"]) == 1
 
@@ -416,6 +420,7 @@ def test_the_files_here_hold_nothing_that_github_warns_the_owner_about(forge):
     ("src/pay.ts", 'const key = "sk_live_xxxxxxxxxxxxxxxx";\n'), ("lib/db.ts", f'createClient(url, "{token(role="anon", iss="supabase")}");\n'),
     ("lib/local.ts", f'createClient(url, "{token(role="service_role", iss="supabase-demo")}");\n'), ("lib/pem.ts", 'const encoded = value.startsWith("LS0t' + 'LS1CRUdJTiBQ");\n'), ("docker-compose.yml", "url: postgres://app:password1@db:5432/app\n"),
     (".env", "DATABASE_URL=mysql://root:h7Gk29ds@localhost/app\nDB_PASSWORD=${VAULT_PASSWORD}\nNEXT_PUBLIC_API_KEY=q8Zt1vN4xRk7\n"), (".env", "DB_HOST=127.0.0.1\nDB_PASSWORD=h7Gk29ds\n"), (".env", "DB_HOST=localhost:5432\nDB_PASSWORD=h7Gk29ds\n"),
+    (".env", "DB_HOST=db\nPOSTGRES_PASSWORD=h7Gk29ds\nREDIS_HOST=127.0.0.1\nREDIS_PASSWORD=h7Gk29ds\nSMTP_SERVER=localhost\nSMTP_PASS=h7Gk29ds\nPGHOST=/tmp\nPGPASSWORD=h7Gk29ds\nAPI_KEY_FILE=/run/secrets/api_key\n"),
     ("src/db.ts", 'const url = `postgres://${user}:${password}@db.shop.io/main`;\n'), ("src/form.tsx", 'const text = { password: "auth.password.label1", newPassword: "/account/password2" };\n'),
     ("src/fire.ts", f'const firebaseConfig = {{ authDomain: "a", apiKey: "AIza{KEY_BODY[20:55]}" }};\n'), ("src/saml.rs", f'let pem = "{PRIVATE}\\nMIIBVgIBADANBg==\\n";\n')])
 def test_what_looks_like_a_secret_and_is_none(scan, name, text):
