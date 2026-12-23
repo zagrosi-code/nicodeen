@@ -12,7 +12,6 @@ from pathlib import Path, PurePosixPath
 import platform
 import re
 import subprocess
-import tempfile
 import time
 import tokenize
 from typing import Any, NamedTuple
@@ -31,6 +30,7 @@ from . import run_counts as _run_counts
 from . import sealed as _sealed
 from . import storage as _storage
 from . import verification as _verification
+from .throwaway import ThrowawayFolder
 
 SHOWN = 40
 SPARE = 1  # Seconds to stop a run and clear up.
@@ -265,9 +265,8 @@ def _judge(tests: _Tests, rows: list[Row], sources: dict[str, Source]) -> _Found
 
 def find(target: Path, argv: list[str], changed: dict[str, set[int]], *, budget: float, keep: list[str], git: bool = True) -> dict[str, Any]:
     started = time.monotonic()
-    with (tempfile.TemporaryDirectory(prefix=f"{_policy.PRODUCT}-gaps-", ignore_cleanup_errors=True) as temporary,
-          _mutation_workspace.cleared(Path(temporary).resolve()) as folder):
-        copy = folder / "target"
+    with ThrowawayFolder(prefix=f"{_policy.PRODUCT}-gaps-") as temporary:
+        copy = Path(temporary).resolve() / "target"
         notes = _mutation._copy(target, None, copy) if git else _mutation_workspace.copy_folder(target, copy)
         _mutation_workspace.link_packages(target, copy)
         env, dropped, _ = _mutation._environment(copy, keep, target)

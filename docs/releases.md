@@ -1,5 +1,10 @@
 # Releases
 
+## 0.11.1 — a finished check keeps its answer on Windows
+
+- On Windows, `design check` could do all its work and then answer only `[WinError 5] Access is denied`: the browser still held a file of its temporary folder, and Python gives up on such a file even when it is told to go on. nicodeen now tries again for two seconds, gives the answer either way and names on stderr a folder it had to leave behind.
+- Every other command that works in a temporary copy does the same, such as `pr conflicts`, `test-gaps`, `mutation-gate`, `performance`, `implement-verify --before` and a review by another provider.
+
 ## 0.11.0 — say what you need, and seven new skills
 
 Say “use nicodeen to …” and it picks the skill. The [guides](https://zagrosi-code-nicodeen.docs7.io/) now start with sentences to say, with the commands beside them, and there is [one page for agents](https://zagrosi-code-nicodeen.docs7.io/agents).

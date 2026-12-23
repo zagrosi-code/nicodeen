@@ -12,7 +12,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 
 from . import codex_config as _codex_config
@@ -26,6 +25,7 @@ from . import output as _output
 from .plugin_cache import materialize_plugin_cache, plugin_cache_status
 from . import policy as _policy
 from . import storage as _storage
+from .throwaway import ThrowawayFolder
 
 DOCTOR_TIMEOUT_SECONDS = 60
 SUITE_COMMAND = ["uv", "run", "--with", "pytest", "python", "-m", "pytest"]
@@ -33,7 +33,7 @@ SUITE_COMMAND = ["uv", "run", "--with", "pytest", "python", "-m", "pytest"]
 SUITE_INPUT = ".github/workflows/validate.yml"
 
 def release_check(args: argparse.Namespace) -> int:
-    with tempfile.TemporaryDirectory(prefix="forge-release-check-") as directory:
+    with ThrowawayFolder(prefix="forge-release-check-") as directory:
         return _release_check(args, Path(directory) / "config.toml")
 
 

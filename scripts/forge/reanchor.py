@@ -10,12 +10,12 @@ import os
 from pathlib import Path
 import shlex
 import subprocess
-import tempfile
 from typing import Any, NamedTuple
 
 from . import compatibility, diffs, mutable_inputs, output, state, storage
 from .scheduling import (ProgressSteps, Refusal, admitted_contract, lost_reanchors, progress_steps, refused, restore,
                          restored_notes)
+from .throwaway import ThrowawayFolder
 
 # One checkout writes every file of a base, so it gets the minute each file had when one `cat-file` read it, up to a
 # cap: Git stops within the cap, and no count of files reaches the timeouts CPython's `poll` refuses, above about 24.8
@@ -378,7 +378,7 @@ def _base_source(target: Path, base: str, captured_at: str, recorded: dict[str, 
                             if mode not in ("100644", "100755")):
             raise Refusal("reanchor-refused", f"--base {commit} holds {', '.join(linked)} as links or submodules, "
                           "which compatibility inputs never are.")
-        with tempfile.TemporaryDirectory() as scratch:
+        with ThrowawayFolder() as scratch:
             # One temporary index and one checkout write every file as `git --attr-source=<base> checkout <base> --
             # <path>` would: with the base's own `.gitattributes`, this repository's filters and the umask, whatever
             # the work tree holds now. The index never splits, which would leave a shared index file in `.git`.

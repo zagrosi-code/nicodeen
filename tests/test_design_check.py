@@ -9,6 +9,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from urllib.error import HTTPError
@@ -28,6 +29,13 @@ button{font:inherit;padding:12px 18px;border:2px solid #0b4a5c;background:#fff}:
 The crossing takes a quarter of an hour, and dogs ride free on the lower deck.</p><p><a href="#fares">Fares for today</a></p>
 <button onclick="const fares = document.getElementById('fares'); fares.hidden = !fares.hidden">Show or hide fares</button>
 <p id=fares>A return is six pounds; children under five pay nothing.</p></main></body></html>"""
+
+
+def told(done):
+    """What a command answered. An error of its own shows here, and not as a key that is missing."""
+    answer = json.loads(done.stdout or "{}")
+    assert answer and "error" not in answer, done.stdout + done.stderr
+    return answer
 
 
 @pytest.fixture
@@ -661,7 +669,7 @@ def test_check_passes_a_sound_page_and_fails_a_faulty_one(browser, tmp_path):
     done = run_raw("--pretty", "design", "check", str(good), "--facts", str(facts), timeout=120)
     assert done.returncode == 0 and "0 to fix, 0 to decide; 30 widths from 320 to 2560 px" in done.stdout, done.stdout + done.stderr
     done = run_raw("design", "check", str(bad), "--facts", str(facts), timeout=120)
-    rows = {row["rule"]: row for row in json.loads(done.stdout)["pages"][0]["findings"]}
+    rows = {row["rule"]: row for row in told(done)["pages"][0]["findings"]}
     assert done.returncode == 1 and rows["sideways-scroll"]["widths"][0] == 320 and max(rows["sideways-scroll"]["widths"]) < 760
     assert "Trusted by" in rows["unsourced"]["note"] and rows["text-overlap"]["widths"] == [844]
 
@@ -1193,14 +1201,14 @@ def test_what_a_script_places_when_it_is_seen_is_not_called_cut_off(tmp_path):
     (tmp_path / "index.html").write_text(SOUND.replace("</main>", """</main><div style="height:3000px"></div><p id=tag style="position:absolute;left:0;top:2900px;white-space:nowrap">Four roof panels</p>
       <script>new IntersectionObserver(all => { if (all.at(-1).isIntersecting) tag.style.left = `${innerWidth - 180}px`; }).observe(tag); addEventListener('resize', () => { if (tag.getBoundingClientRect().top < innerHeight) tag.style.left = `${innerWidth - 180}px`; })</script>"""), encoding="utf-8")
     done = run_raw("design", "check", str(tmp_path / "index.html"), timeout=200)
-    assert "cut-off" not in {row["rule"] for row in json.loads(done.stdout)["pages"][0]["findings"]}, done.stdout
+    assert "cut-off" not in {row["rule"] for row in told(done)["pages"][0]["findings"]}, done.stdout
 
 
 def test_a_state_only_a_phone_has_is_read_there(tmp_path):
     (tmp_path / "index.html").write_text(SOUND.replace("</style>", "#burger{display:none}@media(max-width:600px){#burger{display:block}}</style>").replace("<main>", """<main><button id=burger onclick="menu.hidden = !menu.hidden">Menu</button><p id=menu hidden style="color:#ccc">Fares coming soon</p>"""), encoding="utf-8")
     (tmp_path / "design.json").write_text(json.dumps({"version": 1, "screens": {"home": {"open": "index.html", "never": dict.fromkeys(("empty", "loading", "error", "long"), "One page of words."), "states": {"menu open": {"do": [{"click": "#burger"}]}}}}}), encoding="utf-8")
     done = run_raw("design", "check", "--plan", str(tmp_path / "design.json"), "--screen", "home (menu open)", timeout=200)
-    [page] = json.loads(done.stdout)["pages"]
+    [page] = told(done)["pages"]
     assert {row["rule"]: row["widths"] for row in page["findings"]} == {"low-contrast": [390], "placeholder-text": [390], "partial-state": [820, 1440]} and "#burger" in page["findings"][-1]["note"], page
     assert page["widths"] == [320, 384, 390, 448, 512, 576]
     look = run_raw("design", "look", "--plan", str(tmp_path / "design.json"), "--screen", "home (menu open)", "--out", str(tmp_path / "look"), timeout=200)
@@ -1212,7 +1220,7 @@ def test_a_screen_no_width_can_reach_is_lost_and_not_partly_there(tmp_path):
     (tmp_path / "index.html").write_text(SOUND, encoding="utf-8")
     (tmp_path / "design.json").write_text(json.dumps({"version": 1, "screens": {"home": {"open": "index.html", "do": [{"click": "text=No such button"}], "never": dict.fromkeys(("empty", "loading", "error", "long"), "One page of words.")}}}), encoding="utf-8")
     done = run_raw("design", "check", "--plan", str(tmp_path / "design.json"), timeout=200)
-    [page] = json.loads(done.stdout)["pages"]
+    [page] = told(done)["pages"]
     assert done.returncode == 1 and [row["rule"] for row in page["findings"]] == ["lost-state"], page
 
 
@@ -1223,7 +1231,7 @@ def test_a_state_that_is_lost_does_not_hide_the_others(tmp_path):
     plan.write_text(json.dumps({"version": 1, "screens": {"home": {"open": "index.html", "never": never, "states": {
         "gone": {"do": [{"click": "text=Buy a boat"}]}, "fares hidden": {"do": [{"click": "text=Show or hide fares"}]}}}}}), encoding="utf-8")
     done = run_raw("design", "check", "--plan", str(plan), "--screen", "home (gone)", "--screen", "home (fares hidden)", timeout=180)
-    pages = json.loads(done.stdout)["pages"]
+    pages = told(done)["pages"]
     assert done.returncode == 1 and [(page["page"], [row["rule"] for row in page["findings"]]) for page in pages] == [("home (gone)", ["lost-state"]), ("home (fares hidden)", [])]
     assert "Buy a boat" in pages[0]["findings"][0]["note"] and done.stderr.count(": done") == 2
 
@@ -1257,6 +1265,18 @@ def test_a_browser_uses_its_watchdog_if_the_first_stop_did_not_finish(browser, m
     finally:
         if own._process.poll() is None:
             module.child_process._terminate(own._process)
+
+
+def test_a_browser_closes_when_its_profile_cannot_be_removed(browser, monkeypatch):
+    """Windows refuses this for a file that the browser deleted and still has open. The answer is known by then."""
+    def refused(folder):
+        raise PermissionError(13, "Access is denied", folder.name)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tempfile.TemporaryDirectory, "cleanup", refused)
+        with FORGE.browser.Browser(str(browser.path)) as own:
+            answer = own.page().evaluate("() => 2 + 2")
+    assert answer == 4 and own._process.poll() is not None
 
 
 def test_a_crew_shares_jobs_and_leaves_no_browser_behind(browser):
@@ -1301,7 +1321,7 @@ def test_a_look_shows_the_page_loading_and_every_stop(browser, tmp_path):
     saved.write_bytes(b"existing image")
     (tmp_path / "page.html").write_text(TALE, encoding="utf-8")
     done = run_raw("design", "look", str(tmp_path / "page.html"), "--width", "390", "--out", str(tmp_path / "shots"), timeout=180)
-    result = json.loads(done.stdout)
+    result = told(done)
     named = [Path(name).name for item in result["pictures"] for name in item["files"]]
     assert result["success"] and [Path(item["files"][0]).name for item in result["pictures"]] == ["film-1.png", "first.png", "squint.png", "odd.png", "390-1.png"]
     assert any("scenes that hold still play for 3 screens of the scroll, too few to tell a story" in note and "never covers more than" in note for note in result["notes"]), result["notes"]

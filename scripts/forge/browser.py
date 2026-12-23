@@ -21,12 +21,12 @@ import socket
 import struct
 import subprocess
 import sys
-import tempfile
 import time
 from typing import Any
 from urllib.parse import urlsplit
 
 from . import child_process
+from .throwaway import ThrowawayFolder
 
 # A browser named here wins; the second is the variable other tools already read.
 OVERRIDES = ("NICODEEN_BROWSER", "CHROME_PATH")
@@ -223,7 +223,7 @@ class Browser:
     def __init__(self, explicit: str | None = None):
         confined()
         self.path = locate(explicit)
-        self._profile = tempfile.TemporaryDirectory(prefix="nicodeen-browser-", ignore_cleanup_errors=True, dir=_profile_home(self.path))
+        self._profile = ThrowawayFolder(prefix="nicodeen-browser-", dir=_profile_home(self.path))
         self._next = 0
         self.events: list[dict[str, Any]] = []
         self._answers: dict[str | None, dict[str, Any]] = {}  # By page, or for whoever asks.
