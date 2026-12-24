@@ -208,8 +208,12 @@ def installing(folder: Path, monkeypatch) -> list[str]:
 
 # A Python that starts the program which its arguments name.
 STARTS = "import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)"
-# What is said of a command where nothing shows which version's code ran.
-UNTOLD = "No Python of this command told whose code it ran, so each copy may have run the project's own."
+
+
+def unproven(*copies: str) -> str:
+    """What is said of a command where nothing shows that these copies ran their own code."""
+    return (f"None of the Python files that differ was seen to load from the {' or '.join(copies)} copy: the command may not run them, or may have run "
+            "the project's own.")
 
 
 def write_program(folder: Path, name: str, code: str) -> None:

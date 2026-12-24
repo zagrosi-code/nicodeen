@@ -29,6 +29,9 @@ def commit(root):
 @pytest.fixture
 def shop(tmp_path):
     git_out(tmp_path, "init", "-q", "-b", "main")
+    # Commits start detached maintenance whose locks come and go while a test copies `.git`.
+    git_out(tmp_path, "config", "maintenance.auto", "false")
+    git_out(tmp_path, "config", "gc.auto", "0")
     write(tmp_path, {
         "src/orders.py": "def load_order(): return 1\n",
         "src/forms.py": "from pathlib import Path\n\nclass Form: pass\n\ndef load_form(): return Form(Path())\n",

@@ -4,7 +4,7 @@ import sys
 
 import pytest
 import test_delivery
-from forge_test_helpers import STARTS, UNTOLD, install_editable, write_program
+from forge_test_helpers import STARTS, install_editable, unproven, write_program
 from test_delivery import git
 from test_project_commands import BOUND_BY_PERMISSIONS, closed_places
 
@@ -170,12 +170,23 @@ def test_a_place_that_is_closed_to_this_user_stops_no_rehearsal(stack, monkeypat
         assert call("rehearse", *PAIR, "--", sys.executable, "-c", "pass")["success"]
 
 
+def test_a_submodule_that_git_cannot_read_stops_no_rehearsal(stack):
+    """It holds none of the project's own files, which are compared with the merged ones."""
+    repo, call, *_ = stack
+    git(repo, "checkout", "parent")
+    (repo / "vendor").mkdir()
+    (repo / "vendor/.git").write_text("gitdir: ../gone\n")
+    git(repo, "update-index", "--add", "--cacheinfo", f"160000,{git(repo, 'rev-parse', 'HEAD')},vendor")
+    assert call("rehearse", *PAIR, "--", sys.executable, "-c", "pass")["success"]
+
+
 @pytest.mark.skipif(os.name == "nt", reason="needs env")
-def test_a_python_that_hides_whose_code_it_ran_is_told_where_the_project_has_other_python_than_the_merge(stack):
+def test_a_check_that_shows_no_proof_of_the_merged_code_is_told(stack):
+    """Where the project has other files of Python than the merge."""
     repo, call, *_ = stack
 
-    def doubted(*start):
-        return call("rehearse", *PAIR, "--", *start, sys.executable, "-c", "pass").get("note") == UNTOLD
+    def doubted(*start, code="pass"):
+        return call("rehearse", *PAIR, "--", *start, sys.executable, "-c", code).get("note") == unproven("checkout")
 
     assert not doubted("env", "-i")  # Neither has any.
     git(repo, "checkout", "parent")
@@ -186,7 +197,7 @@ def test_a_python_that_hides_whose_code_it_ran_is_told_where_the_project_has_oth
     git(repo, "commit", "-m", "check")
     assert not doubted("env", "-i")
     (repo / "lib/prüf.py").write_text("v = 1\n")
-    assert doubted("env", "-i")
+    assert doubted("env", "-i") and doubted() and not doubted(code="import sys; sys.path.append('lib'); import prüf")
     git(repo, "checkout", "--force", "main")  # Which lacks it.
     assert doubted("env", "-i")
     git(repo, "checkout", "--orphan", "fresh", "parent")
@@ -223,4 +234,4 @@ def test_a_rehearsal_runs_the_merged_code_wherever_the_command_finds_it(stack, m
     named = [str(repo / "build/check.cmd" if os.name == "nt" else repo / "build/check")]
     assert "Git ignores build/check" in call("rehearse", *PAIR, "--", *named, ok=False)["error"]
     assert call("rehearse", *PAIR, "--", sys.executable, str(repo / "build/check.py"))["note"] == (
-        "Git ignores build/check.py, so each copy used the project's own.")
+        f"Git ignores build/check.py, so each copy used the project's own. {unproven('checkout')}")

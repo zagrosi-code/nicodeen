@@ -75,7 +75,7 @@ def merge(checkout, setup, commit):
 
 def _differing(project, checkout, commit):
     """The files that the project has on disk otherwise than the rehearsal's commit."""
-    edited = provenance.git(project, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")
+    edited = provenance.git(project, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules")
     names = [entry[3:] for entry in edited.split("\0")]
     if head := provenance.commit_id(project, "HEAD"):  # Without a commit, each of its files is among the edited ones.
         names += provenance.git(checkout, "diff", "--name-only", "-z", "--no-renames", head, commit, "--").split("\0")
@@ -97,8 +97,9 @@ def _rehearse(repo, basis, argv, timeout):
             command[0] = str(checkout / command[0])
         project = Path(source).resolve()
         shared, note = project_copy.keep_apart(project, command, checkout)
-        check = change_snapshot.probe(checkout, command, timeout, project=project, shared=shared)
-        note = python_in_copy.doubt(note, [checkout], lambda: _differing(project, checkout, commit))
+        differing = _differing(project, checkout, commit)
+        check = change_snapshot.probe(checkout, command, timeout, project=project, shared=shared, changed=differing)
+        note = python_in_copy.doubt(note, [checkout], differing)
         outcome = "failed" if check["returncode"] else "passed"
         if check["timed_out"]:
             outcome = "timed_out"

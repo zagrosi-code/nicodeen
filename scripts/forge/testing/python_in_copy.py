@@ -1,8 +1,8 @@
-"""Keep each Python that a command starts in a copy of a project on the code of the copy, and tell where it ran the project's own."""
+"""Keep each Python that a command starts in a copy of a project on the code of the copy, and tell where it ran the project's own or may have."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 import os
 from pathlib import Path
 import re
@@ -12,8 +12,9 @@ from . import project_copy
 
 # Python runs this as it starts, after the .pth files of its environment. An editable install leads it into the project, by a folder on its path or by a
 # finder that knows each package, as setuptools and editables write it: here both lead into the copy. What Python takes from the project all the same is
-# written down: the folder it starts in, the files it is given, and those it has imported or imports later, by whichever finder. An audit hook would see
-# more, but slow down what is measured. This is a text that is run, and the file that runs it is marked, so that coverage counts none of it.
+# written down: the folder it starts in, the files it is given, and those it has imported or imports later, by whichever finder. Of the copy's files it
+# only tells that a changed one was among them, as a line for each would take as long as to load a small one. An audit hook would see more, but slow down
+# what is measured. This is a text that is run, and the file that runs it is marked, so that coverage counts none of it.
 START = """import os, site, sys
 import _frozen_importlib as machinery
 place, seen, roots, wanted = os.path.dirname(__file__), set(), {}, os.stat(target)
@@ -32,19 +33,27 @@ def root(path):  # The project in a path, by whichever name: a disk may take it 
 others = [os.path.realpath(path) for path in (os.path.dirname(copy), os.path.dirname(os.__file__), *site.getsitepackages())]
 others = tuple(path + os.sep for path in others if root(path) not in (None, path))  # Windows also names the environment, which may be the project.
 
-def own(path):
+def real(path):
     try:
-        real = os.path.realpath(path)
+        return os.path.realpath(path)
     except OSError:  # From a folder that is gone.
-        return None
-    top = root(real)
-    if top and not (real + os.sep).startswith(others):
-        return real[len(top.rstrip(os.sep)):]
+        return ""
+
+def own(path):
+    top = root(path)
+    if top and not (path + os.sep).startswith(others):
+        return path[len(top.rstrip(os.sep)):]
+
+def source(path):  # As cart.pyx for cart.cpython-313-darwin.so, which is built from it.
+    if path.endswith((".so", ".pyd")):
+        folder, name = os.path.split(path)
+        return os.path.join(folder, name.split(".")[0] + ".pyx")
+    return path
 
 def led(path):
     if isinstance(path, list):
         return [led(part) for part in path]
-    part = own(path) if isinstance(path, str) else None
+    part = own(real(path)) if isinstance(path, str) else None
     return path if part is None or os.path.exists(target + part) and not os.path.exists(copy + part) else copy + part
 
 def lead():
@@ -55,12 +64,20 @@ def lead():
             if isinstance(known, dict):
                 known.update([(name, led(leads)) for name, leads in known.items()])
 
+def prove():
+    open(os.path.join(place, "proof"), "ab").close()
+
 def note(path):
-    part = None if path in seen else own(path)
+    if path in seen:
+        return
     seen.add(path)
+    path = real(path)
+    part = own(path)
     if part is not None:
         with open(os.path.join(place, "used"), "ab") as used:
             used.write(os.fsencode(part[1:]) + b"\\0")
+    elif source(path) in changed:
+        prove()
 
 def noted(spec):
     if getattr(spec, "has_location", False):
@@ -88,7 +105,8 @@ note(os.curdir)
 for module in list(sys.modules.values()):
     if isinstance(getattr(module, "__file__", None), str):
         note(module.__file__)
-open(os.path.join(place, "used"), "ab").close()  # Empty, it tells that this ran.
+if not changed:  # The copy has none of them, so all there is to see is that this ran.
+    prove()
 this = sys.modules.pop("sitecustomize")
 try:
     import sitecustomize  # The environment's own.
@@ -101,19 +119,21 @@ finally:
 """
 # Where a command names Python's folders itself, as in env PYTHONPATH=lib python, but not in dict(env, PYTHONPATH=lib).
 OWN_PATH = re.compile(r"(?<![\w,(:])(?<!, )PYTHONPATH=")
-PYTHON = (".py", ".pyi", ".pyw", ".pyx")
+PYTHON = (".py", ".pyw", ".pyx")  # A stub, .pyi, never runs.
 
 
 def _place(copy: Path) -> Path:
     return copy.with_name(f"{copy.name}-python")
 
 
-def start(target: Path, copy: Path) -> Path:
-    """The folder, beside a copy, that keeps each Python on the copy's code once it stands first on PYTHONPATH. What an older editable install tells
-    of the project, such as its version, lies in the project, where Git ignores it: the copy gets it too."""
+def start(target: Path, copy: Path, changed: Iterable[str] = ()) -> Path:
+    """The folder, beside a copy, that keeps each Python on the copy's code once it stands first on PYTHONPATH, and tells whether one loaded a changed
+    file there. What an older editable install tells of the project, such as its version, lies in the project, where Git ignores it: the copy gets it
+    too."""
     place = _place(copy)
     place.mkdir(exist_ok=True)
-    lines = f"target, copy = {os.path.realpath(target)!r}, {str(copy)!r}", f"exec({START!r})"
+    there = {os.path.realpath(copy / name) for name in changed if name.endswith(PYTHON) and (copy / name).is_file()}
+    lines = f"target, copy, changed = {os.path.realpath(target)!r}, {str(copy)!r}, {there!r}", f"exec({START!r})"
     (place / "sitecustomize.py").write_text("".join(f"{line}  # pragma: no cover\n" for line in lines), encoding="utf-8")
     for known in (*target.glob("*.egg-info"), *target.glob("*/*.egg-info")):
         led = copy / known.relative_to(target)
@@ -137,11 +157,11 @@ def refuse_own_code(target: Path, place: Path, shared: Iterable[str]) -> None:
                              "one version lacks.")
 
 
-def doubt(note: str, copies: list[Path], differing: Callable[[], Iterable[str]]) -> str:
-    """The note on what ran in these copies, and a doubt where files of Python differ but in one no Python told whose code it ran, as after `env -i`."""
-    silent = [copy.name for copy in copies if not (_place(copy) / "used").exists()]
-    if not silent or not any(name.endswith(PYTHON) for name in differing()):
+def doubt(note: str, copies: Iterable[Path], changed: Iterable[str]) -> str:
+    """The note on what ran in these copies, and a doubt where files of Python differ but nothing shows that a copy ran its own: none of those that it
+    has was seen to load from there, or, where it has none, no Python told that it ran."""
+    silent = [copy.name for copy in copies if not (_place(copy) / "proof").exists()]
+    if not silent or not any(name.endswith(PYTHON) for name in changed):
         return note
-    said = ("No Python of this command told whose code it ran, so each copy" if len(silent) == len(copies)
-            else f"In the {silent[0]} copy, no Python told whose code it ran, so it")
-    return f"{note} {said} may have run the project's own.".lstrip()
+    return (f"{note} None of the Python files that differ was seen to load from the {' or '.join(silent)} copy: the command may not run them, or may "
+            "have run the project's own.").lstrip()

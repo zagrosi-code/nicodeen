@@ -132,8 +132,8 @@ def _reproduce(root, base, head, changed, args, gaps):
         for folder, snapshot in zip(folders, (base, head)):
             snapshot.materialize(folder)
         shared, note = project_copy.keep_apart(root, argv, folders[0])
-        before, after = (change_snapshot.probe(folder, argv, args.timeout, project=root, shared=shared) for folder in folders)
-        note = python_in_copy.doubt(note, folders, lambda: changed)
+        before, after = (change_snapshot.probe(folder, argv, args.timeout, project=root, shared=shared, changed=changed) for folder in folders)
+        note = python_in_copy.doubt(note, folders, changed)
     if note:
         gaps.insert(0, note)
     if before["returncode"] or before["timed_out"] or after["timed_out"]:

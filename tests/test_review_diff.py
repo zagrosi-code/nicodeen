@@ -3,10 +3,11 @@ import json
 import os
 import shutil
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from forge_test_helpers import ROOT, STARTS, UNTOLD, git_out, install_editable, load_zagrosi_module, run_raw, write_program
+from forge_test_helpers import ROOT, STARTS, git_out, install_editable, load_zagrosi_module, run_raw, unproven, write_program
 from test_project_commands import BOUND_BY_PERMISSIONS, closed_places, link_to_itself, unreadable
 from test_verification_symlinks import symlink
 
@@ -88,13 +89,19 @@ def test_each_side_of_a_check_runs_its_own_code(project, tmp_path, monkeypatch):
     assert review(project, "--", *kept)["reproduction"]["before"]  # Neither side has it.
     (project / ".gitignore").write_text(".venv\norders.db\n")
     (project / "orders.db").touch()
-    assert "Git ignores orders.db, so each copy used the project's own." in review(project, "--", *kept)["gaps"]
+    assert f"Git ignores orders.db, so each copy used the project's own. {unproven('before', 'after')}" in review(project, "--", *kept)["gaps"]
 
 
-@pytest.mark.skipif(os.name == "nt", reason="needs env")
-def test_a_check_whose_python_hides_whose_code_it_ran_is_a_gap(project):
-    assert UNTOLD in review(project, "--", "env", "-i", sys.executable, "-c", "pass")["gaps"]
-    assert UNTOLD not in review(project, "--", sys.executable, "-c", "pass")["gaps"]
+@pytest.mark.parametrize("command", [["-m", "pytest", "--import-mode=prepend"], ["-m", "pytest", "--import-mode=importlib"], ["-m", "unittest", "discover", "-s", "tests"]],
+                         ids=["prepend", "importlib", "unittest"])
+def test_a_check_that_runs_no_changed_python_file_is_a_gap(project, tmp_path, monkeypatch, command):
+    """Whichever way tests load the files that they find, it is seen, also where an editable install has loaded `importlib.util` by then."""
+    git_out(project, "-c", "commit.gpgsign=false", "commit", "-qam", "labels")
+    (project / "tests/test_labels.py").write_text((project / "tests/test_labels.py").read_text() + "\n")
+    python, _ = install_editable(project, "kit", finder="kit", environment=tmp_path / "env")
+    monkeypatch.setenv("PYTHONPATH", str(Path(pytest.__file__).parents[1]))
+    assert unproven("before", "after") in review(project, "--", python, "-c", "import labels")["gaps"]
+    assert not [gap for gap in review(project, "--", python, *command)["gaps"] if "was seen to load" in gap]
 
 
 def test_a_command_runs_on_copies_that_hold_a_link_to_a_source_and_one_that_is_no_utf_8(project):

@@ -33,8 +33,8 @@ def _fingerprint(value):
     return hashlib.sha256(data.encode()).hexdigest()
 
 
-def _sample(root, folder, args, budgets, shared):
-    result = change_snapshot.probe(folder, args.argv[1:], args.timeout, project=root, shared=shared)
+def _sample(root, folder, args, budgets, shared, changed):
+    result = change_snapshot.probe(folder, args.argv[1:], args.timeout, project=root, shared=shared, changed=changed)
     if why := run_counts.failure(result, args.timeout, folder):
         raise WorkloadFailed(why, run_counts.last_words(result))
     if result.get("stdout_truncated"):
@@ -90,10 +90,11 @@ def compare_snapshots(root, args, base, head):
             snapshot.materialize(folder)
             mutation_workspace.link_packages(root, folder)
         shared, note = project_copy.keep_apart(root, args.argv[1:], pair[0][0])
+        changed = change_snapshot.changed(root, base, head)
         for i in range(args.runs):
             for folder, samples in (pair if i % 2 == 0 else reversed(pair)):
-                samples.append(_sample(root, folder, args, budgets, shared))
-        note = python_in_copy.doubt(note, [folder for folder, _ in pair], lambda: change_snapshot.changed(root, base, head))
+                samples.append(_sample(root, folder, args, budgets, shared, changed))
+        note = python_in_copy.doubt(note, [folder for folder, _ in pair], changed)
     report = {"version": 1, "base": base.revision, "head": head.revision, "digest": head.digest(),
               "command": _fingerprint(args.argv[1:]), "workload": before[0]["workload"], "runs": args.runs, **({"note": note} if note else {})}
     if len({(row["workload"], row["result"]) for row in before + after}) != 1:

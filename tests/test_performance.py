@@ -1,12 +1,14 @@
 """Matched workloads require identical results and reproducible counters."""
 import json
 import os
+import shutil
 import subprocess
 import sys
+from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 
 import pytest
-from forge_test_helpers import STARTS, UNTOLD, git_out, install_editable, installing, load_zagrosi_module, run_raw, write_program
+from forge_test_helpers import STARTS, git_out, install_editable, installing, load_zagrosi_module, run_raw, unproven, write_program
 from test_project_commands import BOUND_BY_PERMISSIONS, unreadable
 from test_verification_symlinks import symlink
 
@@ -274,9 +276,9 @@ def test_a_python_is_led_to_the_copy_where_an_install_has_another_name_for_the_p
         pytest.skip("Nothing here has that name")
     python, link = install_editable(target, "lib/cart", environment=tmp_path / "env")
     link.write_text(str(called / "lib"), encoding="utf-8")
-    place = load_zagrosi_module().python_in_copy.start(target, copy)
+    place = load_zagrosi_module().python_in_copy.start(target, copy, ["lib/cart/__init__.py"])
     subprocess.run([python, "-c", "import cart, os; assert os.path.samefile(cart.__file__, 'lib/cart/__init__.py')"], env={**os.environ, "PYTHONPATH": str(place)}, cwd=copy, check=True)
-    assert (place / "used").read_bytes() == b""
+    assert (place / "proof").exists() and not (place / "used").exists()
 
 
 def test_a_project_that_lies_among_the_packages_of_a_python_is_told(tmp_path):
@@ -291,14 +293,14 @@ def test_a_project_that_lies_among_the_packages_of_a_python_is_told(tmp_path):
     assert (place / "used").read_bytes() == b"__init__.py\0"
 
 
-def test_a_python_whose_startup_file_fails_is_none_that_told(tmp_path):
+def test_a_python_whose_startup_file_fails_proves_nothing(tmp_path):
     """Here a module that was there before can't say where it is from."""
     python, link = install_editable(tmp_path, "nothing", environment=tmp_path / "env")
     link.write_text("import sys, types; sys.modules['odd'] = type('Odd', (types.ModuleType,), {'__file__': property(lambda _: 1 / 0)})('odd')\n")
     (copy := tmp_path / "run/copy").mkdir(parents=True)
     place = load_zagrosi_module().python_in_copy.start(tmp_path, copy)
     said = subprocess.run([python, "-c", ""], env={**os.environ, "PYTHONPATH": str(place)}, cwd=copy, capture_output=True, text=True, check=True)
-    assert "ZeroDivisionError" in said.stderr and not (place / "used").exists(), said
+    assert "ZeroDivisionError" in said.stderr and not (place / "proof").exists(), said
 
 
 @pytest.mark.parametrize("folder", ["src/cart", "cart"])
@@ -324,32 +326,72 @@ def test_a_program_of_an_older_editable_install_that_runs_a_file_of_the_project_
     assert f"Python used {script}, the project's own" in report["error"] and "counters" not in report, report
 
 
-@pytest.mark.skipif(os.name == "nt", reason="needs env")
-def test_a_python_that_hides_whose_code_it_ran_is_told_where_the_versions_differ_in_python(page, compare, tmp_path):
-    """Without its variables, each side's runs the package of the project, so both have the new cost. A check of other files may need no Python."""
-    report = compare("packages/cart/src/cart", "cart", start=lambda python, _: ["env", "-i", python], environment=tmp_path / "env")
-    assert report["counters"]["queries"] == OWN | {"before": 102} and report["note"] == UNTOLD, report
-    repo, script, measure = page
-    git_out(repo, "-c", "commit.gpgsign=false", "commit", "-qam", "cart")
-    (repo / "page.css").write_text("a {}\n")
-
-    def hidden():
-        return json.loads(run_raw("performance", "--target-dir", str(repo), "--base", "HEAD", "--max-queries", "2", "--", "env", "-i", sys.executable, "page.py").stdout)
-
-    assert hidden()["success"] and "note" not in hidden()
-    script.write_text(script.read_text() + "\n")
-    assert hidden()["note"] == UNTOLD and "note" not in measure("--max-queries", "2")
+def copied(python, link):
+    """As `pip install .` does it, without -e."""
+    shutil.copytree(Path(link.read_text(encoding="utf-8").strip()) / "cart", link.with_name("cart"))
+    link.unlink()
+    return [python]
 
 
-def test_a_doubt_joins_the_note_where_no_python_told_in_one_of_the_copies(tmp_path):
-    guard, copies = load_zagrosi_module().python_in_copy, [tmp_path / "base", tmp_path / "candidate"]
-    for name in ("cart.py", "cart.pyi", "cart.pyw", "cart.pyx"):
-        assert guard.doubt("Shared.", copies, lambda name=name: ["cart.js", name]) == f"Shared. {UNTOLD}"
-    assert guard.doubt("Shared.", copies, lambda: ["cart.js", "cart.py.txt"]) == "Shared."
-    (guard.start(tmp_path, copies[1]) / "used").touch()
-    assert guard.doubt("Shared.", copies, lambda: ["cart.py"]) == "Shared. In the base copy, no Python told whose code it ran, so it may have run the project's own."
-    (guard.start(tmp_path, copies[0]) / "used").touch()
-    assert guard.doubt("Shared.", copies, lambda: ["cart.py"]) == "Shared."
+@pytest.mark.parametrize("start", [
+    pytest.param(lambda python, _: ["env", "-i", python], marks=pytest.mark.skipif(os.name == "nt", reason="needs env"), id="without its variables"),
+    pytest.param(lambda python, _: [sys.executable, "start.py", python], id="by a script, with -I"), pytest.param(copied, id="installed without -e")])
+def test_a_command_that_runs_the_project_s_own_code_unseen_is_told(page, compare, tmp_path, start):
+    """Both sides have the new cost then, but nothing of the package was seen to load from either copy."""
+    (page[0] / "start.py").write_text("import subprocess, sys; sys.exit(subprocess.run([sys.argv[1], '-I', *sys.argv[2:]]).returncode)\n")
+    report = compare("packages/cart/src/cart", "cart", start=start, environment=tmp_path / "env")
+    assert report["counters"]["queries"] == OWN | {"before": 102} and report["note"] == unproven("base", "candidate"), report
+
+
+def test_a_benchmark_that_never_touches_a_changed_python_file_is_told(page):
+    """It says nothing about the change. What Python never runs needs no proof, nor does the side that lacks a file."""
+    repo, _, measure = page
+    for name in ("page.css", "page.pyi"):
+        (repo / name).touch()
+    assert "note" not in measure("--max-queries", "2")
+    (repo / "unused.py").touch()
+    assert measure("--max-queries", "2")["note"] == unproven("candidate")
+    git_out(repo, "add", ".")
+    git_out(repo, "-c", "commit.gpgsign=false", "commit", "-qm", "unused")
+    (repo / "unused.py").write_text("v = 1\n")
+    assert measure("--max-queries", "2")["note"] == unproven("base", "candidate")
+
+
+@pytest.mark.parametrize("command", [["src/cart/bench.py"], ["-m", "cart.bench"]], ids=["name", "module"])
+@pytest.mark.parametrize("change", ["edited", "added", "deleted"])
+def test_an_ordinary_benchmark_of_a_change_leaves_no_doubt(page, command, change):
+    repo, _, _ = page
+    (repo / "src/cart").mkdir(parents=True)
+    bench, extra = repo / "src/cart/bench.py", repo / "src/cart/extra.py"
+    bench.write_text("import contextlib\nwith contextlib.suppress(ImportError):\n    import cart.extra\n" + COST.format(2))
+    if change == "deleted":
+        extra.touch()
+    git_out(repo, "add", ".")
+    git_out(repo, "-c", "commit.gpgsign=false", "commit", "-qm", "bench")
+    if change == "edited":
+        bench.write_text(bench.read_text() + "\n")
+    elif change == "added":
+        extra.touch()
+    else:
+        extra.unlink()
+    report = json.loads(run_raw("performance", "--target-dir", str(repo), "--base", "HEAD", "--max-queries", "2", "--", sys.executable, *command).stdout)
+    assert report["success"] and "note" not in report, report
+
+
+def test_a_doubt_joins_the_note_until_a_changed_file_was_seen_to_load(tmp_path):
+    """Of cart.pyx, only what is built from it can load."""
+    guard, copy = load_zagrosi_module().python_in_copy, tmp_path / "run/base"
+    (copy / "lib").mkdir(parents=True)
+    for name in ("cart.pyx", f"cart{EXTENSION_SUFFIXES[0]}", "other.py"):
+        (copy / "lib" / name).touch()
+    for name in ("cart.py", "cart.pyw", "cart.pyx"):
+        assert guard.doubt("Shared.", [copy], ["cart.js", name]) == f"Shared. {unproven('base')}"
+    assert guard.doubt("Shared.", [copy], ["cart.js", "cart.pyi", "cart.py.txt"]) == "Shared."
+    place = guard.start(tmp_path, copy, ["lib/cart.pyx"])
+    for name, said in (("other", f"Shared. {unproven('base')}"), ("cart", "Shared.")):
+        code = f"import importlib.util, sys; sys.path.append('lib'); assert importlib.util.find_spec({name!r})"
+        subprocess.run([sys.executable, "-c", code], env={**os.environ, "PYTHONPATH": str(place)}, cwd=copy, check=True)
+        assert guard.doubt("Shared.", [copy], ["lib/cart.pyx"]) == said, name
 
 
 def test_a_python_starts_as_it_does_elsewhere(tmp_path):
@@ -427,7 +469,7 @@ def test_a_path_that_stands_for_no_file_that_git_holds_is_not_refused(cost, monk
         file.touch()
     for name in ("HOME", "USERPROFILE"):
         monkeypatch.setenv(name, str(repo.parent))
-    report = run(sys.executable, "-c", f"import os, runpy; os.path.expanduser('~/shop/{path}'); runpy.run_path('bin/cost.py')")
+    report = run(sys.executable, "-c", f"import os, sys; os.path.expanduser('~/shop/{path}'); sys.path.append('bin'); import cost")
     assert report["success"] and report["counters"]["queries"]["after"] == 102 and report.get("note") == note, report
 
 
@@ -467,7 +509,7 @@ def test_a_build_of_the_project_is_no_program_to_compare(cost):
         assert "Git ignores build/fresh" in report["error"] and "counters" not in report
     data = [sys.executable, "-c", "import runpy, sys; runpy.run_path(sys.argv[1])", str(repo / "build/fresh.py")]
     note = "Git ignores {}build/fresh.py, so each copy used the project's own."
-    assert run(*data)["note"] == note.format("")
+    assert run(*data)["note"] == f"{note.format('')} {unproven('base', 'candidate')}"  # As bin/cost.py never ran.
     assert note.format("build, ") in run(*data, path="build", pretty=["--pretty"])  # PATH and NODE_PATH lead there too.
 
 
@@ -482,7 +524,7 @@ def test_what_git_ignores_is_told_also_in_a_closed_folder(cost, monkeypatch):
     (repo / "build").mkdir()
     with unreadable(repo / "build"):
         report = run(python, "-c", "import json, os; print(json.dumps(dict(workload='own', result=os.environ['PGDATA'], queries=2)))")
-        assert report["success"] and report["note"] == "Git ignores build/data, so each copy used the project's own.", report
+        assert report["success"] and report["note"] == f"Git ignores build/data, so each copy used the project's own. {unproven('base', 'candidate')}", report
         assert "Permission denied" in run("build/tool")["output"]
 
 
