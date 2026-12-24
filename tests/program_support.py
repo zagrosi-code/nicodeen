@@ -13,7 +13,7 @@ import tempfile
 import threading
 import warnings
 
-from runtime_support import load_entrypoint, runtime_scope
+from runtime_support import ENTRYPOINT, load_entrypoint, runtime_scope
 
 # What a Python reads once, when it starts: a command with other values for these needs one of its own.
 AT_START = ("PYTHON", "LC_", "LANG", "TZ")
@@ -29,22 +29,28 @@ def runs_here(env: dict[str, str] | None) -> bool:
 
 
 @contextmanager
-def _streams():
-    """An empty input, and files for the output: of this process, and of the programs a command starts, which inherit 0, 1 and 2."""
+def _streams(given: bytes, said: list[str]):
+    """Files for the input and the output: of this process, and of the programs a command starts, which inherit 0, 1 and 2.
+    Afterwards `said` holds the output and the error output."""
     spoken = {"encoding": sys.__stdout__.encoding, "closefd": False}
     before, kept = (sys.stdin, sys.stdout, sys.stderr), [os.dup(number) for number in range(3)]
-    with open(os.devnull, "rb") as empty, tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-        for number, file in enumerate((empty, out, err)):
+    with tempfile.TemporaryFile() as told, tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        told.write(given)
+        told.seek(0)
+        for number, file in enumerate((told, out, err)):
             os.dup2(file.fileno(), number)
         try:
             with (open(0, errors=sys.__stdout__.errors, **spoken) as sys.stdin, open(1, "w", errors=sys.__stdout__.errors, **spoken) as sys.stdout,
                   open(2, "w", errors="backslashreplace", buffering=1, **spoken) as sys.stderr):
-                yield out, err
+                yield
         finally:
             sys.stdin, sys.stdout, sys.stderr = before
             for number, copy in enumerate(kept):
                 os.dup2(copy, number)
                 os.close(copy)
+        for file in (out, err):
+            file.seek(0)
+            said.append(file.read().decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n"))
 
 
 @contextmanager
@@ -62,6 +68,7 @@ def _new_process(argv: list[str], cwd: Path, env: dict[str, str] | None):
             warnings.resetwarnings()
             for category in (DeprecationWarning, PendingDeprecationWarning, ImportWarning, ResourceWarning):
                 warnings.simplefilter("ignore", category)
+            warnings.filterwarnings("default", category=DeprecationWarning, module=ENTRYPOINT)
             warnings.showwarning = lambda message, category, filename, lineno, file=None, line=None: sys.stderr.write(
                 warnings.formatwarning(message, category, filename, lineno, line))
             yield
@@ -111,16 +118,13 @@ def _deadline(seconds: float, argv: list[str]):
         raise
     finally:
         timer.cancel()
+        timer.join()
 
 
-def run_here(script: Path, args: tuple[str, ...], cwd: Path, env: dict[str, str] | None, timeout: float) -> subprocess.CompletedProcess[str]:
+def run_here(script: Path, args: tuple[str, ...], cwd: Path, env: dict[str, str] | None, timeout: float,
+             stdin: bytes = b"") -> subprocess.CompletedProcess[str]:
     """`python script args`, from sources verified anew."""
-    argv, output = [str(script), *args], []
-    with _streams() as files:
-        with _new_process(argv, cwd, env), _deadline(timeout, argv), runtime_scope():
-            code = _exit_code(lambda: load_entrypoint(script).run_program())
-        sys.stdout.flush()
-        for file in files:
-            file.seek(0)
-            output.append(file.read().decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n"))
-    return subprocess.CompletedProcess([sys.executable, *argv], code, *output)
+    argv, said = [str(script), *args], []
+    with _streams(stdin, said), _new_process(argv, cwd, env), _deadline(timeout, argv), runtime_scope():
+        code = _exit_code(lambda: load_entrypoint(script).run_program())
+    return subprocess.CompletedProcess([sys.executable, *argv], code, *said)

@@ -14,6 +14,7 @@ from types import CodeType, ModuleType
 
 
 FORGE = Path(__file__).resolve().parents[1] / "scripts/forge"
+ENTRYPOINT = "forge_entrypoint_test_"  # What the name of each loaded entrypoint starts with.
 _SCOPED_ENTRYPOINTS: ContextVar[list[ModuleType] | None] = ContextVar("test_runtime_scope", default=None)
 
 
@@ -53,7 +54,7 @@ def compile_once(source, filename, mode, **options):
 
 
 def load_entrypoint(script: Path) -> ModuleType:
-    name = f"forge_entrypoint_test_{time.time_ns()}"
+    name = f"{ENTRYPOINT}{time.time_ns()}"
     spec = importlib.util.spec_from_file_location(name, script)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)

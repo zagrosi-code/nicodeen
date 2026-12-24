@@ -33,9 +33,8 @@ def repo(tmp_path):
     return root
 
 
-def save(root, note=NOTE, code=0, **options):
-    run = subprocess.run([sys.executable, str(SCRIPT), "handover", "save", "--target-dir", str(root), "--note", "-"],
-                         input=note.encode(), capture_output=True, check=False, **options)
+def save(root, note=NOTE, code=0):
+    run = run_raw("handover", "save", "--target-dir", str(root), "--note", "-", stdin=note.encode())
     assert run.returncode == code, run.stdout + run.stderr
     return json.loads(run.stdout)
 

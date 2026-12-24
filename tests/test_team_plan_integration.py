@@ -11,7 +11,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import ROOT, SCRIPT, seed_red
+from forge_test_helpers import ROOT, run_raw, seed_red
 from test_compact_plan import SECTION, make_plan
 from test_compatibility_checks import block, contract
 
@@ -32,8 +32,7 @@ def git(root, *args):
 
 
 def raw_cli(root, *args):
-    return subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], cwd=root,
-                          capture_output=True, encoding='utf-8', timeout=90)
+    return run_raw(*map(str, args), cwd=root)
 
 
 def cli(root, *args, ok=True):

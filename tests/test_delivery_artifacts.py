@@ -11,13 +11,12 @@ import zipfile
 
 import pytest
 
-from forge_test_helpers import SCRIPT, load_zagrosi_module
+from forge_test_helpers import SCRIPT, load_zagrosi_module, run_raw
 from test_delivery import git
 
 
 def forge(cwd, *args, succeeds=True):
-    result = subprocess.run([sys.executable, str(SCRIPT), 'delivery', *map(str, args)], cwd=cwd,
-                            capture_output=True, text=True, timeout=20)
+    result = run_raw('delivery', *map(str, args), cwd=cwd)
     assert result.returncode == int(not succeeds), (result.stdout, result.stderr)
     payload = json.loads(result.stdout)
     assert payload['success'] is succeeds, payload

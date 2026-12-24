@@ -81,8 +81,8 @@ def _command_executor():
 
 
 def run_process(command: list[str], *, cwd: Path = ROOT, env: dict[str, str] | None = None,
-                timeout: float = CLI_TIMEOUT_SECONDS) -> subprocess.CompletedProcess[str]:
-    result = _command_executor()(command, cwd, env=env, inherit_env=False,
+                timeout: float = CLI_TIMEOUT_SECONDS, stdin: bytes = b"") -> subprocess.CompletedProcess[str]:
+    result = _command_executor()(command, cwd, prompt=stdin.decode("utf-8"), env=env, inherit_env=False,
                                  timeout=timeout, output_limit=2 * 1024 * 1024)
     if result["timed_out"] or any(result.get(key) for key in (
             "stdout_truncated", "stderr_truncated", "termination_error")):
@@ -104,13 +104,14 @@ def run_cmd(*args: str, cwd: Path | None = None, env: dict[str, str] | None = No
 
 
 def run_raw(*args: str, cwd: Path | None = None, env: dict[str, str] | None = None,
-            timeout: float | None = None) -> subprocess.CompletedProcess[str]:
+            timeout: float | None = None, stdin: bytes = b"") -> subprocess.CompletedProcess[str]:
     """A command of the helper. It runs in this process, unless the test needs one that can be stopped or stand beside another."""
     from program_support import run_here, runs_here
 
     if timeout is None and runs_here(env):
-        return run_here(SCRIPT, args, cwd or ROOT, env, CLI_TIMEOUT_SECONDS)
-    return run_process([sys.executable, str(SCRIPT), *args], cwd=cwd or ROOT, env=env, timeout=timeout or CLI_TIMEOUT_SECONDS)
+        return run_here(SCRIPT, args, cwd or ROOT, env, CLI_TIMEOUT_SECONDS, stdin)
+    return run_process([sys.executable, str(SCRIPT), *args], cwd=cwd or ROOT, env=env, timeout=timeout or CLI_TIMEOUT_SECONDS,
+                       stdin=stdin)
 
 
 def run_script_raw(
