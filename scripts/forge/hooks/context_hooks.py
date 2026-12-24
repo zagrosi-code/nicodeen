@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
 from ..core import policy as _policy
 from ..core import storage as _storage
+from ..core.answer_time import answer_within
 from .helper_allowlist import allows
 from .hook_table import HOOKS, INPUT_LIMIT
 from .resume_brief import brief_text, run_view, scope_line
@@ -39,7 +41,7 @@ def answer(hook: str, event: dict[str, Any], planning: Path | None) -> dict[str,
         if reason:
             return {"decision": "block", "reason": f"{reason} {note}" if note else reason}
         return {"systemMessage": note} if note else None  # A warning both hosts show; the stop goes ahead.
-    # The scope line shows no next action.
+    # The scope line, given at each prompt, shows no next action, so it need not read the project for one.
     view = run_view(_storage.absolute_path_no_follow(planning), check_fresh=hook == "compact")
     text = (brief_text(view) if hook == "compact" else scope_line(view)) if view else None
     return {"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}} if text else None
@@ -53,8 +55,9 @@ def answer_event(args: argparse.Namespace) -> int:
         event = json.loads(raw.decode("utf-8"))
         if not isinstance(event, dict):
             raise ValueError("the hook input is not a JSON object")
-        result = answer(args.hook, event, Path(args.planning_dir) if args.planning_dir else None)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+        with answer_within(HOOKS[args.hook][3] - 10):  # Before the host's own limit, after which an answer reaches nobody.
+            result = answer(args.hook, event, Path(args.planning_dir) if args.planning_dir else None)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         print(f"{_policy.PRODUCT} {args.hook} hook: {exc}", file=sys.stderr)
         return 1
     if result is not None:

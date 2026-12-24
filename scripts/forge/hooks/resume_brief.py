@@ -88,8 +88,7 @@ def _open_rulings(payload: dict[str, Any]) -> list[str]:
 
 def run_view(planning: Path, *, check_fresh: bool = True) -> dict[str, Any] | None:
     """Section, next action, owned files, open rulings and warnings as status reads them; None without a Forge run.
-    `check_fresh=False` skips hashing the source tree for a started section's next action in a section plan, which
-    may then read a stale green as fresh; Direct and state-first status still hash the tree for their own checks."""
+    `check_fresh=False` is for a caller that shows no next action, for which status reads the whole source tree."""
     from ..implement import status
 
     if not planning.is_dir() or status.detached(str(planning)):

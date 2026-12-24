@@ -14,7 +14,7 @@ import stat
 import subprocess
 
 from ..changes import git_listing
-from ..core import policy, session, storage
+from ..core import answer_time, policy, session, storage
 from ..core.git_files import GIT_TIMEOUT_SECONDS
 from ..core.tool_files import BYTECODE_SUFFIXES, TOOL_FOLDERS, cache_artifact
 from ..plan import artifacts, context, ownership, sections
@@ -550,13 +550,13 @@ def source_paths(target_dir: Path) -> dict[Path, list[str]]:
     """Map source paths to staged gitlink identities, never follow directory links."""
     try:
         result = subprocess.run(["git", "ls-files", "-z", "-t", "--stage", "--cached", "--others", "--exclude-standard", "--", "."],
-                                cwd=storage.looked_up(target_dir), capture_output=True, timeout=GIT_TIMEOUT_SECONDS,
+                                cwd=storage.looked_up(target_dir), capture_output=True, timeout=answer_time.left(GIT_TIMEOUT_SECONDS),
                                 env={**os.environ, **git_listing.C_LOCALE})
         if result.returncode == 0 and not (target_dir / ".git").exists():
             # An ignored nested workspace can return success with no source paths.
             # Check its parent so the target's own ignore rules remain authoritative.
             ignored_target = subprocess.run(["git", "check-ignore", "-q", "--no-index", "--", target_dir.name],
-                                            cwd=target_dir.parent, capture_output=True, timeout=GIT_TIMEOUT_SECONDS)
+                                            cwd=target_dir.parent, capture_output=True, timeout=answer_time.left(GIT_TIMEOUT_SECONDS))
             if ignored_target.returncode == 0:
                 result = None
     except FileNotFoundError:  # No Git to run, or no folder to run it in.
@@ -570,6 +570,7 @@ def source_paths(target_dir: Path) -> dict[Path, list[str]]:
         linked = cache(lambda folder: git_listing.linked(target_dir, folder))
         paths, folders = {}, []
         for entry in filter(None, result.stdout.split(b"\0")):
+            answer_time.check()
             tag, separator, name = entry.partition(b" ")
             metadata = None
             if not separator or tag not in {b"?", b"H", b"S", b"M"}:
@@ -615,6 +616,7 @@ def source_identities(target_dir: Path, paths: dict[Path, list[str]], observed: 
     """Hash observed files; bind links and directories without reading outside the target."""
     identities, inside = {}, _inside(target_dir)
     for name in observed:
+        answer_time.check()
         path = target_dir / name
         mode = _mode(path, follow_symlinks=False)
         linked_mode = _mode(path) if stat.S_ISLNK(mode) else None

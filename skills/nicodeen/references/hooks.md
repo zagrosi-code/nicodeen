@@ -19,20 +19,21 @@ which answers from records, plain rules or the user's own command, never from a 
 
 - **`permission`** allows a command made of `python3`, this hook's helper (or another version's in the same plugin
   cache) and `status`, `next-section`, `team status` or `resume`, with any arguments. Windows also takes `python`
-  and `py -3`. Shell syntax, an unquoted backslash or a quoted first word means no decision. It never denies.
+  and `py -3`. Shell syntax, an unquoted backslash or a quoted first word means no decision.
 - **`compact`** adds the section, its stage and next action, `status` warnings, owned files, open rulings and
   the `status` command, in at most 4,000 characters. `resume --planning-dir "{planning_dir}"` prints the same
-  brief, or names the command that reads a run without one.
+  brief.
 - **`scope`** adds `nicodeen scope: <section> owns <files> (run <planning_dir>).` to each prompt while a section
-  is active, and says when a blocked or disputed one waits for the user's ruling.
+  is active, and says when a blocked or disputed one waits for the user's ruling. It reads only the records.
 - **`stop`** blocks when a started section isn't recorded, a receipt is stale, or every section is recorded but
   the integration receipt or a deferred review's rulings are missing. The reason ends with the command to run.
   It passes while the host reports `stop_hook_active` and in state-first, Direct and detached runs. Blocked and
   disputed sections only get a `systemMessage`.
 
 Without a run, `compact`, `scope` and `stop` print nothing. On an error, `stop` blocks, also when a prepared team
-plan no longer validates, and `guard` denies, or exits 2 when it can't start, which blocks the call. The other
-hooks exit 1, which hosts report and move past.
+plan no longer validates or the project takes over 50 seconds to read, and `guard` denies, or exits 2 when it can't
+start, which blocks the call. The other hooks exit 1, which hosts report and move past. After 20 seconds `compact`
+gives its brief from the records alone.
 
 ## Install
 
@@ -91,8 +92,7 @@ symbolic link or junction on the settings path, and a file that isn't a JSON obj
   which stops once an update removes its version. In a Git project, `team status` finds such entries and gives
   the command as `hooks_notice`. Codex then asks for a new review.
 - Without a copy to run, or with a `python3` that is too old, the guard blocks every call it checks and the
-  other hooks exit 1. Run `hooks uninstall` before you remove
-  nicodeen, or delete its entries afterwards.
+  other hooks exit 1. Run `hooks uninstall` before you remove nicodeen.
 - Entries name this machine's paths, so keep them out of shared commits.
 
 ## Undo
@@ -135,5 +135,3 @@ The `brief` hook adds the [rules](../../../docs/rules.md) that govern each file 
   Git.
 - **Why a file got a brief or none:** start the host with `NICODEEN_BRIEF_DEBUG=1`; Claude Code shows it only with
   [debug logging](https://code.claude.com/docs/en/hooks#debug-hooks) on.
-
-Each matched call takes about 0.15 seconds.
