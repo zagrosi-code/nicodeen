@@ -35,28 +35,41 @@ def _regular_bytes(descriptor: int, path: Path) -> bytes:
         return data
 
 
-def _read_source(path: Path) -> bytes:
+def _unlinked(*paths: Path) -> list[tuple]:
+    """What tells each path from another one put in its place. A link among them is refused."""
+    identities = []
+    for path in paths:
+        info = path.lstat()
+        attributes = getattr(info, "st_file_attributes", 0)
+        if stat.S_ISLNK(info.st_mode) or attributes & 0x400:
+            raise ImportError(f"Linked source path: {path}")
+        identities.append((info.st_dev, info.st_ino, info.st_mode, attributes))
+    return identities
+
+
+def _read_sources(folder: Path, names) -> dict[str, bytes]:
+    """A folder's files. The way to it is walked once for all of them, from the root down, and no link is followed."""
     strict = all(hasattr(os, flag) for flag in ("O_CLOEXEC", "O_NOFOLLOW", "O_DIRECTORY")) and os.open in os.supports_dir_fd
     if not strict:
-        chain = (path, *path.parents)
-        before = [item.lstat() for item in chain]
-        if any(stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400 for info in before):
-            raise ImportError(f"Linked source path: {path}")
-        data = _regular_bytes(os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)), path)
-        after = [item.lstat() for item in chain]
-        def identity(info):
-            return (info.st_dev, info.st_ino, info.st_mode, getattr(info, "st_file_attributes", 0))
-        if list(map(identity, before)) != list(map(identity, after)):
-            raise ImportError(f"Source path changed while reading: {path}")
-        return data
+        way = _unlinked(folder, *folder.parents)
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+        sources = {}
+        for path in (folder / name for name in names):
+            before = _unlinked(path)
+            sources[path.name] = _regular_bytes(os.open(path, flags), path)
+            if _unlinked(path) != before:
+                raise ImportError(f"Source path changed while reading: {path}")
+        if _unlinked(folder, *folder.parents) != way:
+            raise ImportError(f"Source path changed while reading: {folder}")
+        return sources
     flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW
-    directory = os.open(path.anchor, flags | os.O_DIRECTORY)
+    directory = os.open(folder.anchor, flags | os.O_DIRECTORY)
     try:
-        for part in path.parts[1:-1]:
+        for part in folder.parts[1:]:
             child = os.open(part, flags | os.O_DIRECTORY, dir_fd=directory)
             os.close(directory)
             directory = child
-        return _regular_bytes(os.open(path.name, flags | os.O_NONBLOCK, dir_fd=directory), path)
+        return {name: _regular_bytes(os.open(name, flags | os.O_NONBLOCK, dir_fd=directory), folder / name) for name in names}
     finally:
         os.close(directory)
 
@@ -76,7 +89,7 @@ def bootstrap(manifest: dict[str, str], cli_path: Path, namespace: str):
         source_root = cli_path.resolve(strict=True).parent
     except (OSError, RuntimeError) as exc:
         raise ImportError("Cannot resolve the runtime source directory") from exc
-    modules, hashes, root = {}, {}, None
+    modules, hashes, folders, root = {}, {}, {}, None
     for relative, digest in dict(manifest).items():
         if not isinstance(relative, str) or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise ImportError("Invalid source manifest entry")
@@ -97,6 +110,7 @@ def bootstrap(manifest: dict[str, str], cli_path: Path, namespace: str):
             raise ImportError(f"Module name collision: {name}")
         modules[name] = (source_root / relative, package)
         hashes[name] = digest
+        folders.setdefault(modules[name][0].parent, {})[path.name] = name
     if namespace not in modules or not modules[namespace][1]:
         raise ImportError("Package __init__.py is missing")
     for name in modules:
@@ -105,14 +119,15 @@ def bootstrap(manifest: dict[str, str], cli_path: Path, namespace: str):
 
     def verify_sources():
         checked = {}
-        for name, (path, _) in modules.items():
+        for folder, names in folders.items():
             try:
-                data = _read_source(path)
+                sources = _read_sources(folder, names)
             except OSError as exc:
-                raise ImportError(f"Cannot safely read source: {path}") from exc
-            if hashlib.sha256(data).hexdigest() != hashes[name]:
-                raise ImportError(f"Source digest mismatch: {path}")
-            checked[name] = data
+                raise ImportError(f"Cannot safely read the sources in {folder}: {exc}") from exc
+            for file, data in sources.items():
+                if hashlib.sha256(data).hexdigest() != hashes[names[file]]:
+                    raise ImportError(f"Source digest mismatch: {folder / file}")
+                checked[names[file]] = data
         return checked
 
     sources = verify_sources()  # Nothing is compiled or executed before this completes.
@@ -159,191 +174,210 @@ def bootstrap(manifest: dict[str, str], cli_path: Path, namespace: str):
 # BEGIN RUNTIME MANIFEST
 RUNTIME_MANIFEST = {
     "forge/__init__.py": "f6b2a10e6ee7118cac49c823f53216f5952058d206db18bf681db53864afa73f",
-    "forge/actions.py": "a0354fde4fc2499d5f2272e8742299858d89b7e6aa987f68969b446706ed8fc6",
-    "forge/architecture.py": "d8c92e50c3caba8aa639c202c843ea67f22be084462a9ae1950019862f8d59dd",
-    "forge/artifacts.py": "03b6f3ccf1e43cde33dc0acc62e850b80e792bb698df0eb4ff0ebf78c70b0178",
-    "forge/attestation.py": "b0778409b5256dc9794716db2f90fd3b436fca051bd53d2618f3662c0d007e48",
-    "forge/attestation_records.py": "7841860eade8fa93ae36f7338f02824c9606f2f6814efb18b1b360f04ae756ca",
-    "forge/authority.py": "dc3b592eeb2deba8e5778887f68c1435c4b04a7b215bc6b7f028c8a995563b41",
-    "forge/automatic_updates.py": "a3d57bbabda43ee287bf14266751519311ca996ba6a6695a5eee6a0bbba03686",
-    "forge/before_runs.py": "1a60d48d8fc11a8b7859cc67a668830fa17b01a345b350cc4834c2c291c60371",
-    "forge/brief.py": "95aac2472ef3dc2175c15913c8e1743dfa555f3503f4616dcf5ae1832665e8bb",
-    "forge/browser.py": "56d5581f8e939401a63fd31073f2afc8438461f3c840185535b8368b17f5738b",
-    "forge/build_measurements.py": "cc7838a350e479f2ec998db32a4e0faef4a62c827b81cc8136c8e0d919eaa337",
-    "forge/capabilities.py": "e46b9da5ea7d661dd391438f3a7a965dee131f041c5fc59ea2edc8b638aa18ee",
-    "forge/carried.py": "803f59e03a2fd6a88a525832aaa22247dcbfbe5d1249d4b0628725ed4d2b6650",
-    "forge/certificate.py": "3c5930305a02bd8772fb7a6656d37f230e2ab19b8f7ad7991a6b406170825482",
-    "forge/change_snapshot.py": "b8047c72458e996283c6375b088aa86e87bc482ebac6d47ee63bb51554b41f15",
-    "forge/child_process.py": "2cbb1577ee387ef892842b4ca4707a91ff82f0cceda73e50ae6da53c5874ba89",
-    "forge/cli.py": "e8bffed3e8d80caaef5e93201b317d883c27f2ecbdb39885560cc78175e87358",
-    "forge/codex_config.py": "c88a739c5aaf2cc2902ad5eef6ecaf60c844966a9a46ac7c3a95ca67feee1ce6",
-    "forge/command_args.py": "26db27a341349180d6b9c029be7cf5c1da3108ed14252929d9b2065b32f7a92c",
-    "forge/compatibility.py": "a8c7a9d6f5127a74fb5b710019dddd306d41508b7e3f70d4a51d5d1f75a714c0",
-    "forge/context.py": "707f5bf8f6ce2a47b14fcf44262e59b4350fa0f4f9bea9d617d6e728b2c0c490",
-    "forge/context_links.py": "0273d567712d7b5fafad1ea921f0d9230cd563f4f4eff2752f7a14071dca7fcb",
-    "forge/debt.py": "acf563476ca3d0e9f5c48f6e8be56a4a4618ee3b3119272e8abf86ad631b25ac",
-    "forge/debugging.py": "d353002eb6b36c23f5e21bd72a1e2dcd1e10987482079a51f7588aa721fcf91d",
-    "forge/decisions.py": "a1ad84882a26a4e0bf0b55bca6573b9eb847c9ef705c87f0fb4eb42c013ee104",
-    "forge/delivery.py": "9784a9b8e3ed2055a78166897ef3bf1f00ecbf03dc68346d5d7718fa6233d992",
-    "forge/delivery_artifacts.py": "7195dcb682cb51143e90dfd630ee8d1ad9f6cb8866204b4b31b37b52532c5169",
-    "forge/delivery_cli.py": "812b110ecafa468c14406afe0106448a452fe5e3f4e3dbed36b34cc8344fff4c",
-    "forge/delivery_group.py": "78b09f71ec06fc621089ef9ea6518f1d9562538a37cedef8352a8f977cba62f1",
-    "forge/delivery_stages.py": "ba7e340ccd293b1fa8b265ab742b8bb32a7a1b7afae38d7faf12fde16fa6de95",
-    "forge/delivery_summary.py": "a46369c41c72586654850b357d220c820d7e8c12668ccc9d27a9965126235232",
-    "forge/delivery_sync.py": "b1da63d9d3cebfe524f1c4e81612f1861c8e0192fab8cc9a3844ee2a8d85e9da",
-    "forge/design.py": "37c984bf991975f26e1908976493ff478ab49c28a4098cbf9b190aac7074c0fc",
-    "forge/design_check.py": "dcebc0b5190d32fcaa1f41820b456defd004dc81134998d427f46c2699a28619",
-    "forge/design_cli.py": "028c0fdc4d8502ef4ba0287e2953f69e2757f164289bebd056a96a543952db02",
-    "forge/design_look.py": "80800bd77a15fc468da48fc7856a4a6babf3375b26dda1668db908edb8e26dcd",
-    "forge/design_pictures.py": "fd48b47ebaefb93029d344d6807e2473f5f24d88af5c4436ac61c05d8c19dbe2",
-    "forge/design_plan.py": "ca2badca353fdb9a362004ea1577a25da5f9ee52932fa395460b10823c830635",
-    "forge/design_type.py": "7359528279bc5bfb28be746d8191b74d07537fdaf8595db730f87502f6bbc850",
-    "forge/design_words.py": "480e86a3540686cea5b42517ffa459fb757a705aafd717e897d1586191b1a6ca",
-    "forge/detached_authority.py": "64af8bc7521a0d4f21c1aca0099fb34aaed157b7a64400243e2f8ba6920a8536",
-    "forge/detached_context.py": "0ecc75152bd3a1ab8004869eb0e442593ead9c0f6b9a10ea1656dca0482f8fc9",
-    "forge/detached_contract.py": "e7b1cf792a0a372013b57d117a2b2c060b8933e1cc61d7287c597daf88f82c6f",
-    "forge/detached_progress.py": "5956d9bda2fc712556e57137e58e18973662651ffabe39a5ff31ce76c907f800",
-    "forge/detached_record.py": "abf498bad1d7d4f014f5d41df9c422dfa0723df8b8047278209e36c300665a3b",
-    "forge/detached_setup.py": "38d68994c6eb081110e808deea3bc75ce77544c9100bc0ad6e52531aafa520c4",
-    "forge/detached_state.py": "e10cc0434b466ee3e0d275a90772a9f12021c574fd90115d134f4e41cae6b1e8",
-    "forge/differential.py": "4da856d4e61d5050cf4e511cc1d066d5a46dcba816d9072c47d967d7f7ddca6b",
-    "forge/diffs.py": "76281b78e460d5ee82f076de27c7999e7e06517f77ce2e1245d86a28cdf30a4c",
-    "forge/direct.py": "7407024cb09a0c8859604374a875f4c5db0a39de3bd4f3187b72947416a56121",
-    "forge/doc_check.py": "38adc3f7171999c1ee0b3fa8f4ad74db17a58bdbfcfb20207c2b06b36d85a4c7",
-    "forge/doctor.py": "79654fe85a30e9155b622040ae1c5f2eb21c8c706738c2d455a4d143578153f5",
-    "forge/evaluations.py": "10aa3b225ea2e8bfcb7b4efd9fff7f3201e327ebeca1c80fa424882d5c617d32",
-    "forge/event_intake.py": "62265aed0f3b1d8ccfd678f918ab53ac2794840fb777444125a9c197718752f1",
-    "forge/evidence.py": "9408faa68106637df1430b5aa637117ae3cd0f3b4c3652e41cd4e46dc0a91de2",
-    "forge/example_rounds.py": "c77a6304a325bc33348491d42dc08dec7baa5c34db6fb33d74536fe09f3ff16d",
-    "forge/exhibits.py": "612c0d2c330c501bb1c89cbe3d2f1bc3eca1cafcfb92c8e2735934ee9970b1d4",
-    "forge/experiments.py": "a6092b256daa956ac96888dd4cf8226740c3fd8523927d4c965b5df8654ce8ee",
-    "forge/features.py": "7546125d073be257aa34b02f0e71551853c6505627ea4cae8554f612db18f1fe",
-    "forge/finish_check.py": "3616f159a19feb5172a7430a7d1b74bb05dac1965990e6f9e06bee533e43ae6f",
-    "forge/flights.py": "486735fdfeb1578efe72671f0dffa549b26b594b4bbde4a8ea59660501374d33",
-    "forge/gates.py": "b7966b997a678ed7640a1496dc6ce8a8327179633c0a3d735b90f71890b9ac86",
-    "forge/git_listing.py": "2f9593dc13fd61fa4c51c5c299b8ca14e270f440d99a3bc96292bfe84c87c757",
-    "forge/group_evidence.py": "29250f699c88149c1bd9aa7b1c7e286baa2206d3ec69326d8ffd767225672508",
-    "forge/guard_data.py": "668397c1c19cc3560c82212c980c467b10c8ff2b4ccf2c9a8e5c52bcde5fbe4f",
-    "forge/guard_shell.py": "f6002e67909ddaf07b466e4824af035a58ad115d62cafb0c375173045a50c5a0",
-    "forge/guardrails.py": "4f916104bf52809d70bd38834adf7099381a3416f12d47f0005fa3b31bf13998",
-    "forge/handoff.py": "24161c84f4c9c3df75201ea50958198ab65ec63b4ff567992571b3f6fef241da",
-    "forge/handoff_host.py": "e47298e46bdaeb336e6537436cf3c77ce63ce98ab797e3ff1a26749d1a7d023f",
-    "forge/handoff_wire.py": "43477d8cc74aa8c015e6f5780ee3daade133182291ce84a99acf0725952bbed0",
-    "forge/handover.py": "87f08ca2a12151ffa971028406b462032beb825aa5b30bb1ca65645a8a3d4ad7",
-    "forge/help_project.py": "61dcd2be388c329a3186dae39b4e80b0fdeba38d3b5c2477306da9db36d2fa36",
-    "forge/hook_calls.py": "6dadd11432aaabd879a49e8f13792f630650d08fcd3c6c9d8c3a181df96bdc30",
-    "forge/hooks.py": "d86b2036fbfed83664bb20d778c7ed5a91feea2b770e16afae3e6ffd22de8f9c",
-    "forge/hosts.py": "ed3ba20717ae29d37f8694bacdb2d574d2805ec26d323c3c81a12d831a31ad38",
-    "forge/impact.py": "b73516988ff0e2ebef31c2e4dbb8a68140caca757d65191e5e8de3b01470f7d3",
-    "forge/installation.py": "b491cab8a1cd45196c3b84e4a8cea0229821976c8b846ebb7d656008ba995e54",
-    "forge/integrity.py": "a2ab69db89fd026f7acd1d9c0025d41f2a62161be342ec1099f84427afd13612",
-    "forge/journeys.py": "c017c5fc073c3ec21ae4eb4585cafebb391eb236e0344c7d0fd2c4a2518a48f6",
-    "forge/json_schema.py": "757717230e0640caab7832260b31a5f0f5ccb8f77215aded9eed8437b0f74971",
-    "forge/ledger.py": "6183fa8f657635878c3d3c7d7e51a5cbc8704df1f1d4684b217a8f7aaeb98dd4",
-    "forge/leftovers.py": "6b3ce95b391c036eef60432bb51b6444157e56d783eb7aeea797fc7e0f4f2b01",
-    "forge/lessons.py": "b5470976a4b4fb01c5834eb15f9b1a0e75fe4d1d1eeab944f52e7ea444879758",
-    "forge/line_mutants.py": "63be8e6442d64735a8f1ca2a2a28ff23a2ce7671c46054e81f0528f1731ae243",
-    "forge/locks.py": "6e397a9f89373971dcac166c0fb71b14f8e736acac26d49ad99903fbcc9c7ff1",
-    "forge/lost_files.py": "277e3dfe73138ea3e681b54b6e59ec5d24bf4e2fbeb569313064061e0ea0d590",
-    "forge/markdown.py": "c084d215222b067c9ae79ccc9819d114be907e051aa2ffdbdeca6f11ff7c6545",
-    "forge/merge_case.py": "856d315a401d52d02a08f1bb2ff2805c9cc4603afcb87ceff2682a8418bfea8c",
-    "forge/merge_leads.py": "bf7f4783af74113a461460a4bb92631e5f0418fbfa86af0fd5330b356e49264e",
-    "forge/merge_loss.py": "a2a0cbdc8a428276176a88a0faff138ba2dfe4c568fb5fc007993515e4d244c4",
-    "forge/models.py": "e5d323db12a99ab56fdb9cfae4cbb14130c6b71ef2cd6e10b270f5bc7cd155d8",
-    "forge/mutable_inputs.py": "029557ce645a86c048a5dd52e5de5aefdf52c3f80c99490ba29c6aa536c592c0",
-    "forge/mutants.py": "1ed8a0e9b9dddf1797637b0a56e2b9d591b1897e4b4c44215fe307a9b1167df7",
-    "forge/mutation.py": "6fa90fb825915066c93a4c8b6ba7f483a9463a22d8dc273dd6c9b37d3edabfd1",
-    "forge/mutation_gaps.py": "8f13b588c260239e89f68c4398047bff2e5526792e0cdddf477be8f445ab52fe",
-    "forge/mutation_plan.py": "6327a566ddb39cebf75629cf844ed4f39eb96a6ff4de453a541a6bc63bef55d4",
-    "forge/mutation_stryker.py": "82b92a75b977beaa7d0082cff2e8dab723e65a96aa805f10ab287c71d339e0a2",
-    "forge/mutation_workspace.py": "c26cf47ffc37e78d17c86b5588cf625031f1950371abeb80961ebd0bfa2c4ec2",
-    "forge/outcomes.py": "e5298421d866efb26d39f4ab734686c5d59faa24509a25d1d058a7e1b0fe84c1",
-    "forge/output.py": "825710d6eeb80c8f90c63601078db12162223e4efd7bdb9ab068d04c0edbac6d",
-    "forge/own_change.py": "c7bde30835e76db67efbe22571c23e6883faaa3435592293a982de630c51fa73",
-    "forge/ownership.py": "5bd6dceb29dc38eeda347540c36536987d4c162ffe1ccfa31591fdd90ee449a9",
-    "forge/performance.py": "c9172c345b9882a8165af49109ce3c30e1877423bca4c152ac7025a7288b3d27",
-    "forge/pinners.py": "6f5948c2d379fea95f67b6d1b5a6833c257e0c71101145ddb3b12a820afb4da3",
-    "forge/planning_contract.py": "d031c6284f3afb22f294f12b2da1fe3f2396fab3a1d2268c49b4270fed4a74ea",
-    "forge/planning_snapshot.py": "4e38bb61e6c601cfdea492c1aa74e485792592f9b6594db58ce3fd2d3635d32e",
-    "forge/planning_tools.py": "3f4d599e49f380c08282d3239411ab2cb3f322e1d9c94ad39dd3cf6f3c37f38d",
-    "forge/plugin_cache.py": "ae44c854446f4c191eadc301d2ec9cd42adf46286fd2472b9083b3092daf6100",
-    "forge/policy.py": "0bc2884c56119b45523d1ee15bd0a45f3a03a9359c30cea1b4d2cd3dbdd96420",
-    "forge/pr_conflicts.py": "eca3f95d95b3c062c48cd5b50abe739859daf102740b838e488015f9f6857237",
-    "forge/pr_ready.py": "c5ed5fe74df4312d9d8f0553fb6fcb9075b25a7d49e16197379bc3699c3ffa81",
-    "forge/pr_split.py": "6ad1291d5a028815dbeb73cb3854fe2d788aebb617c48edf02178491a221e533",
-    "forge/prevention.py": "b35ae3d3dfd98fd4b13e693d63abe321db664306f729a3edb45d7cb30ac87f3f",
-    "forge/probe_runner.py": "e394d0764e1083c3a5adc12ac8010f2f15b32d3a286777f7461af846856400d5",
-    "forge/processes.py": "c9dbfda15593d10f7904749252fe3bf05beb069cd3565a9a884ee52e2bd10e66",
-    "forge/projects.py": "f92f2eac101d0cf3e28efe7d4e06b3933fbdea09c33011701c7c1ed5da687f06",
-    "forge/prompts.py": "10b2ee336c87a68e570d53cb658401a4190240e8fbf707c4600d3dd353db3c6c",
-    "forge/proof_inputs.py": "e058457e35dbf0c66915bfa1d518449f8940cdaf3e4c36b4fb3fb32ebfce0323",
-    "forge/properties.py": "66688fcc3b331dcc9a1691cb5a8e571da68dbce9a5fc2c5431cdf9ec077bfcdd",
-    "forge/provenance.py": "33a7dba29e8c89cc34846e2da41b920322667b191bf6a9d183573b20dec26daf",
-    "forge/provider_antigravity.py": "5da278d70399ee4c77a9d7d778ecca34cae4ecc99cdea43c87d0dd17eaad7d8f",
-    "forge/provider_http.py": "4d80af14184153e68961911c0868aaff8fda85e7e029c48c76936a7fcf471a0a",
-    "forge/provider_ollama.py": "0dbc335b6198297fa3c933a660002fa4a16d8850d2073243ebb3219f89301980",
-    "forge/provider_output.py": "1fa6f05fb6857c93c76807dc4a6db8def26c3ba53a64cd8781029ad02523ba60",
-    "forge/provider_preflight.py": "4269496bcb25ac507d5fcef3eeeb51aafce1bd007acada4c8e2a2a6ef9033a23",
-    "forge/providers.py": "c63b200b36cf56758e3aba637a336b5b0c52d8a49e97657cfa8aa4483d7ea0f9",
-    "forge/pull_requests.py": "f7c902bff179a49e9b8bb9e19c94d79b68fa261faf130b038109124d98199e8f",
-    "forge/quality.py": "68ee40afb7527f875e6d71d21226045c755911ce663eff2d88d526e5fdc32d75",
-    "forge/reanchor.py": "d852cf097f5a4b5ed4c9f1712fb506f74648016729a6f63b05c1fee35c5c3e72",
-    "forge/recovery.py": "e3ccfd05e6f5d8177be70dcfa0a111c0665c2da876979c3c0437b56edbb1a667",
-    "forge/red_runs.py": "c042e480780e0bf0ce23e48dc8aa64933c973f9b78aa96e855e3cf1dd551aa1f",
-    "forge/rehearsal.py": "1a4dc78ad7fb5c664abc3295dc9c1fe97c2ab377c19099e16bd1fb03e5f7f6f5",
-    "forge/resume.py": "5a41615b39a44af349ba59f2caad95ad9102f5eafdd3c70b2de26977af2fdb69",
-    "forge/review_diff.py": "7be57111b208f48a42522c998c06cfd5708ec3119f31f271b8b71c123b0a58ea",
-    "forge/review_findings.py": "b32dcdd6b9a4c1c889660240c1de363834de6c6b3791e693af3324c8a8745c4c",
-    "forge/review_map.py": "33103faca1181539f0f8374593424ff3482d2ee8448729d18d8781054f71278f",
-    "forge/review_packet.py": "761156408b7716650f0597be9a9efcee5f4082e2013722a2ee28546e25aa4cde",
-    "forge/routing.py": "39d993d8d7a16a9bba6593b1797a2a0d1b8843d816f4d575999c2a1795dab9ce",
-    "forge/rule_briefs.py": "e21d2099e23daeb591cd26b693f420fcfca950f4b64b8f7697fcfa508b0f89ca",
-    "forge/rule_sources.py": "c01b67f0841ee74ce1a1f4f1646bbdddf75fdd1cc502e8a21a80f77ecb174aaf",
-    "forge/rules.py": "405a82bd68e370a83815c747d65c1b9b86ad8f5826e7aa9e8ff276eb10b3406b",
-    "forge/run_counts.py": "27af3a40df365b93478f5ef5ba73ae43495112b1d3649e7b2644d94719d0edae",
-    "forge/scheduling.py": "3bc9a87a4ba0ae37859371e03a35ac743d39305d240fd968ec3ddee8bddd79b9",
-    "forge/scoring.py": "c72d275098a316bf386876a6e416da56669d0b23c48b04a56f5a1e14f472d377",
-    "forge/sealed.py": "98281817024cc3ba1f47567760a4dfe4e63e1343393b2bc6a92b232b63e1c110",
-    "forge/section_groups.py": "7499785f25c27e55292820cc1e8fc526a2c501b3cc092bff7008187af37da0d6",
-    "forge/sections.py": "b6527b1a60ede90cc6a890d8e1e1b5c41f7364b2367fa35a513e10bcdd4104b0",
-    "forge/secure_io.py": "2c529854508436ff083d3a01c1ad97de4b5e5a532c1365b28a173c0cd0401108",
-    "forge/security_data.py": "dd560cd9b6af06a3444c7096ff7302d3dd7c290f0e5a313e921d001a21e15789",
-    "forge/security_doors.py": "da71eb16f69eff0e1748da34f648c8dc3da14ddc7f8930c7e484e27a587b34ba",
-    "forge/security_scan.py": "9912b378b8029ba9d966a415b614877a5246a0ec00fda5f059793c973fdd6977",
-    "forge/security_sheet.py": "c500db77ecd5401d3bb751185a4a185a871e535137a93a7f894b4622623ca2a8",
-    "forge/session.py": "87d35fb6a68e016f6480d7fa083842022f535e4c5385529202498f71b4bbbc02",
-    "forge/sources.py": "0484c5048b14f957d9a201609c2565a6922537706609b5dafe488aa4df26b12d",
+    "forge/changes/__init__.py": "b70c0deea4fcaa0c4429a7f3d7f88342537633fbc190121c0f536e3ca9df84ed",
+    "forge/changes/change_snapshot.py": "8c80a1f283063f66a5fad23a99bf02797afa33ccdcc1abd5de4cd5183177dfe1",
+    "forge/changes/diffs.py": "2d3fb752b130ac8d4986894b3fdec93e0fa47f038a55fbf0786a5a9c7eca6432",
+    "forge/changes/git_listing.py": "a070d2d37728002e154aef257dbfa9ccfe2ec580b722a867d1f3029f94659ce8",
+    "forge/changes/impact.py": "3565210bdb41fd597d7369eb328a0c8893cee8f0ddb7873838ee0e3d45f09fe0",
+    "forge/changes/integrity.py": "17a8ea1c18c4431138db9e65bb7c15c78baa6ceba5b2c4c4ce65c9760d2b6592",
+    "forge/changes/leftovers.py": "c992803050b725940ae724eb1e54f6b9e4d6468ac56151e20584dfd875e05866",
+    "forge/changes/provenance.py": "ba776e474e91ff198c764524f749f2fb7022af6950c4b01f1863567b5c4281b9",
+    "forge/changes/why.py": "96398c23ad2299f12672d6136a5aa22fba79a943a0dbba32a2337f04be100da7",
+    "forge/checks/__init__.py": "60c4c0d5e6d3431a25b64c49e2f299f7abb7ac23bda5d8049e3b3731e56d667c",
+    "forge/checks/before_runs.py": "ab609f8164cff3520490e6cbdf834687814262d61c2c2324f403a7753cef32b4",
+    "forge/checks/compatibility.py": "2f03ac1f617358cd8128488a3faf80f99978b3cac0ba910eab64b724c8276cbc",
+    "forge/checks/debt.py": "daa4455f063984d287d62cf0dca8680d61d1d0e943cfad7586ad8fad7a405335",
+    "forge/checks/differential.py": "4364f17d7838ccde9ff2cadedd4a6a522ffc51e63065f3e24bcba27f18d2d4de",
+    "forge/checks/mutable_inputs.py": "4098070bb39740727a59b715bcb1268333ba29d81bcafd1643174c1049398d9f",
+    "forge/checks/own_change.py": "23b8ddeb5f1461a9275fe8bad1e6fd6c73057c3564965ecaaed2b8bec5c79fdd",
+    "forge/checks/performance.py": "7e316525017e79a057e026c104c47de5964105aaadbbc2b92226689f9df4ccbb",
+    "forge/checks/probe_runner.py": "e394d0764e1083c3a5adc12ac8010f2f15b32d3a286777f7461af846856400d5",
+    "forge/checks/reanchor.py": "ef241b3b69bd6c40824b1c182190b9f15cf4c5741e8f772ed5dbf5c0d64edd50",
+    "forge/checks/red_runs.py": "6d9ec062ecf620b67dcfcb6fa2c40b5eb5fc4614e6487fd12042308821df4a4b",
+    "forge/checks/run_counts.py": "029761c15ef8e202e5bab06eeefd64e1cb555b98ebc977232d1e63cf94e54998",
+    "forge/checks/verification.py": "e6c3ef7be95118ed9605e7cf19dcea0a1504ed2b3721b7d6ff6cb7cdfee6f1b3",
+    "forge/checks/verification_allowance.py": "32807eef99c3d3fc314384eef7b38b3bc8dd6a0efe2b238beef53fde3706779b",
+    "forge/cli.py": "aeca625b0de49535c06191e541800d8e11ec8026fcb7543e0fa450c276b2049e",
+    "forge/core/__init__.py": "b5c64fa5a71cf4dc8eea53814e239bdc1efc364e3efb1b2fd5b50d9189eff309",
+    "forge/core/child_process.py": "88eca8552cab2d924fcaeb68022238e3d1c3332f701436f835ac6dd9e842c000",
+    "forge/core/command_args.py": "c92aaaa42954e347f37802b56ccfc49a34653d1d4b1ef9b914ce71bd515b4ae9",
+    "forge/core/markdown.py": "ed4b146df2453f4341affc51cde30fc9167c6096a4a2fb5eab01db404ccb5ae7",
+    "forge/core/models.py": "995e9377e139f5264494a6cface0b034ad1a7022119d6e8b137ff8384c285d85",
+    "forge/core/output.py": "16fbe7e688f64ebc635e9219f39609f3dc8bbf43250fd1c36ece3d7f5e1120af",
+    "forge/core/policy.py": "e68999703794db69018ac39fed2b170a150acfda6228637509561d4c726aa684",
+    "forge/core/quality.py": "5936975be3ec097e66bd0621f7233fadb96f55a493a47ae17d360c4e385cb624",
+    "forge/core/redaction.py": "76cd39d200fc2212eff852913d02b486f7fe6557055f04aa7d5d32fdd57cb446",
+    "forge/core/session.py": "ebe10974347b029a042e5557117c9db28e3d8dc3cb0fc948de473300415b54c2",
+    "forge/core/storage.py": "5d3fc36b3a4a2304684b346479b358b451e0ab544893ce97664c24ab482e144b",
+    "forge/core/throwaway.py": "310d39cd2bcdbce9038fb02599167d35b99964995ec9ed5abd8127c4012c282d",
+    "forge/delivery/__init__.py": "60b2ab1a2aeb16ce850bbcf9dc8c151a734dd0ba33e139e969848afe4714ed1b",
+    "forge/delivery/attestation.py": "fb2651a6f069be6ed4fed01cdd7f5b65c2bd398d8c6d6eb79e372f1c05f97544",
+    "forge/delivery/attestation_records.py": "885aafa029050cd3ecad37b5e6d0eb1f86da3529406e7867a447e1a48cdd9595",
+    "forge/delivery/certificate.py": "f55b832ca9726c97c34b94c1dc44f18c591588c611ff84627e55b154edd2b331",
+    "forge/delivery/delivery.py": "4ad475c4884d8c57ee29a688e35230bb8ed59d1a820721d0e637379494699d50",
+    "forge/delivery/delivery_artifacts.py": "dc83b921f38e57c1cc06d373577be7b31c3cab016f6c547bedbe1f71bc0bc84c",
+    "forge/delivery/delivery_cli.py": "e5afe0f2cdab2f5561096775cdddf6542f3c36ea31b5628a8536c96a3207e80a",
+    "forge/delivery/delivery_group.py": "661188eec8e6266adcd7fe72ac074edab60d9abe102d3778bbc5d0cb869fc627",
+    "forge/delivery/delivery_stages.py": "5eab03617d69891d7dcb0c35b0899feaf423519ccf4f420c86e203bdf46d9704",
+    "forge/delivery/delivery_summary.py": "a46369c41c72586654850b357d220c820d7e8c12668ccc9d27a9965126235232",
+    "forge/delivery/delivery_sync.py": "9f079bad04ba89e6e7b4b5b4c0eb0faa0e6ee68626f0d3b3b0059300c97b6db4",
+    "forge/delivery/event_intake.py": "d7644c74b7eb8c2174b130bc8123c13d268eda821323fff0d5c4d7ad89edbf02",
+    "forge/delivery/experiments.py": "a6092b256daa956ac96888dd4cf8226740c3fd8523927d4c965b5df8654ce8ee",
+    "forge/delivery/json_schema.py": "3d039bc58accacf940466da5412ab4fafe4827611a66128fa870a61aa3d96685",
+    "forge/delivery/outcomes.py": "4e1253bdef38bdb2e1eecf1253c6dfbdc97ecda28bea7d9248c953406e027a2f",
+    "forge/design/__init__.py": "0173fb99deffa88f512195ea2eda0bc0746f20d87cbc2abe0cd627b2a2e2a89c",
+    "forge/design/browser.py": "47610e2c47e5bfbb385154586090ba2a0e047e0182ed2638da11c7ff87b51557",
+    "forge/design/design.py": "3fe13748d365d147ad840ee9e4847bf3c921d172400b4adf961afaa6ef850d48",
+    "forge/design/design_check.py": "c2423a4fcf61ed7de3928b7c160037e5dd0a0a95730ce8340d9242e535967b57",
+    "forge/design/design_cli.py": "4293914c7f04091dbd4639e53a9d7dfce0048e301b99ad60c1975eb50c8f00a9",
+    "forge/design/design_look.py": "80800bd77a15fc468da48fc7856a4a6babf3375b26dda1668db908edb8e26dcd",
+    "forge/design/design_pictures.py": "6b89c16204916caa2230ba67798f03abc2d7036a2d8954b0e454b86b53540b1a",
+    "forge/design/design_plan.py": "1ed95784480b9e2e8606876d91e5139dfb7253497dfb113efc4114026791db1d",
+    "forge/design/design_type.py": "7359528279bc5bfb28be746d8191b74d07537fdaf8595db730f87502f6bbc850",
+    "forge/design/design_words.py": "480e86a3540686cea5b42517ffa459fb757a705aafd717e897d1586191b1a6ca",
+    "forge/detached/__init__.py": "168eb6ef79a4e763bcfb8d297454658078c9130ee6215df698dc5c0bbf6b65b0",
+    "forge/detached/authority.py": "937b7526bdc4fa076ad559787e57d35cc415b44f4d21777d0b083899d99c451a",
+    "forge/detached/detached_authority.py": "005263502fdee323b2ee310df4c3125232d3c4eaeef022b5fd16a8c01e3c5580",
+    "forge/detached/detached_context.py": "b5681464d8dd466780fefd0cbfe1c510084a3a1632514d1bd4e8e0955d19fb06",
+    "forge/detached/detached_contract.py": "fcc1b7904e5fe4edb97d98f2b0d6078e2a5781e652028d518992139b2dcbf17a",
+    "forge/detached/detached_progress.py": "7f18b4bc277ce6459bdade86df3cb7258f562420f264b705ed9a45c1890331e1",
+    "forge/detached/detached_record.py": "65266376febdbae73472dbcebeb9fb385adaebeb4ff53b6584d2993b28ead6eb",
+    "forge/detached/detached_setup.py": "ff4182bf1c27817c989fdc44dd1e5a65da23b954302c6b76949724bbf3bb9784",
+    "forge/detached/detached_state.py": "6a8ccaa6d1af0a5b58087a1478aafa4094c220e67a34f90d3bdf86634773160b",
+    "forge/detached/handoff.py": "ac0bc0f7c4416ea446bb9bb88d3487856090f6ef6468672e34a69579a6a66573",
+    "forge/detached/handoff_host.py": "dc2cf63f76a42d45f10fdea492d6502f714844a8154ea1c0fdb7f9a2b7c502c3",
+    "forge/detached/handoff_wire.py": "7a98c6b0586848cbc3ba4b4be816ecb0db5a70ef9d469efbe90f4afebe45a446",
+    "forge/detached/locks.py": "d78f6960a7c51b741df163758032d2e21f049ae4ed4ea8039d1d6c7447537cb9",
+    "forge/detached/pinners.py": "ee7a746b7646fdc81c5597172b3457caf1cdf1873267b036640634a52e8acda8",
+    "forge/detached/planning_snapshot.py": "d0ecbc0f94df8ccf499e665c8b508d8bb0d11722803400b95139bfd28b64ae2d",
+    "forge/detached/processes.py": "a04e84044b0edbc30ae2befcbd9772a72e1075bac5993bae22117a26aa18290e",
+    "forge/detached/recovery.py": "7221b25c4d656888fd1b3ea3d829f1c2d9a0bc4507d06b4a1b2ca83a5a2e4649",
+    "forge/detached/secure_io.py": "fd0ba09f79dc8b755ccda367a8dfea5a9974f6f9d3984e772c9a2916d31d4b04",
+    "forge/detached/sources.py": "cf05aee159d5cc9984b0c67ff43f0c3d1263eaeb2a938e9540b6ef9dee24bd1d",
+    "forge/detached/transaction_io.py": "fe9486ee699f30f77b8b49fb09480009b6a3b5492b24c6fa14c21f97655c0be6",
+    "forge/detached/transaction_state.py": "3b7407ae9c494c8509f2296bdb8ff168dc0145dea07266f848e925859b291254",
+    "forge/detached/unit12_adapter.py": "1b51a650381436058329ac489070cfcde4ef5b9855dac5962a091b818d9f7a0a",
+    "forge/guard/__init__.py": "9ad6ea50670c158e69ff528afc69d5d554b6ecd31e8b423f624de1d82dfac992",
+    "forge/guard/guard_data.py": "668397c1c19cc3560c82212c980c467b10c8ff2b4ccf2c9a8e5c52bcde5fbe4f",
+    "forge/guard/guard_shell.py": "f6002e67909ddaf07b466e4824af035a58ad115d62cafb0c375173045a50c5a0",
+    "forge/guard/guardrails.py": "a1ac66955beef87e7082ada61984fe833c70906e89defc447caf99e1a37ba32d",
+    "forge/hooks/__init__.py": "3b965f30c1b2c54422612c013e191819ea7873243bfc776fc59b0bdcde354c74",
+    "forge/hooks/finish_check.py": "4dd17f142a1bf674518f27e35e8e4b47547675b1bc4ca3dcfe5152ca82023827",
+    "forge/hooks/hook_calls.py": "5dfe9cec9c06b1a75f1bc6b0ebd65406cec25993b7a4c2c3aec1046a13c457b3",
+    "forge/hooks/hooks.py": "20d225d3a8c4dec84c18b225709e115cebb5bdfd6e6a6c342568c48d47767ea0",
+    "forge/hooks/rule_briefs.py": "7ad57ae62328ac97a5fff7bae8f46625ddd26b07bf4ffb2addd4811e08752d96",
+    "forge/implement/__init__.py": "675f86ffac4baa687afdc845ce5654eed0c8fda7d1a9509bdec0dc75322917e3",
+    "forge/implement/actions.py": "81246a4a7fe691fba5f403571d62b52b425d03f85fd3502427b0801fb3c92209",
+    "forge/implement/build_measurements.py": "8930caff353f90df44c3f040102aefa293dab8c70c8067ada91c2dfac2763363",
+    "forge/implement/carried.py": "0b5d3f737093d904273405e600f3a12cf3501d6678288c7f57cdf29f62978b9a",
+    "forge/implement/debugging.py": "084aa08a6b81d0691ad50eb628377aafa095aec1d5d879e023b31d2c2d1c9d7a",
+    "forge/implement/direct.py": "09e30ec9f0da1c74a79b7be4a5184c64c599f5b025b4fe85697223e5e8262b95",
+    "forge/implement/resume.py": "d0e566048d444f33bc02cdf58b80a702ed9caeb4c9a50da0748b2bef3926330b",
+    "forge/implement/scheduling.py": "f2c5edb8532b9c1c23f5e5b383620368a9df682bb929255be65e380e5a683f18",
+    "forge/implement/state.py": "69741e56d2601e7ac54cc7eea79d642732cf96aa577e7e05d9d156879d2f8424",
+    "forge/implement/state_first.py": "e768a5183d11fb8eaf14d624c20a8815b615beb8055818ceb5880e337bf54f33",
+    "forge/implement/status.py": "420d778509b4aa177fbb705467fe7c6607b6646c1281e21095c8d18b7f44181f",
+    "forge/implement/usage.py": "677bdefc551ca24e938e15c460e053c1eff94d19f09cd870f515e0effe7c9bc4",
+    "forge/implement/workflows.py": "451b9197e70b1ce4cb38bd1025c504a9582ab347538cf26319fd09a42b5980f9",
+    "forge/install/__init__.py": "7db8061e26b27e3ea6326cb2de5db4388cbe673f2051c45318e39a397b27e3ce",
+    "forge/install/automatic_updates.py": "6b1a8e68f29b1d3b36b06090805867a45e0c969d0b223e6110cff990e2641e58",
+    "forge/install/capabilities.py": "228187b2709f752a181ce6f78866d22f4150a83704600cf8cd42ce12ed0b0d66",
+    "forge/install/codex_config.py": "6f7c71c5adfef9d2f9b841e43409b48156ac541ac165531286ac9e7306782d89",
+    "forge/install/doctor.py": "431b47182d3da69b69208ec69dcd3544e62ea7f5032bcbf9a8fb7835c577b002",
+    "forge/install/hosts.py": "a1624f2967a5c082a31dcd0c0b6aac1eeafb9c4b4b85477bd624d4087623ce4e",
+    "forge/install/installation.py": "f0394de3ae35814d1aaa23da1fc465da8ee25d0628bc90646a400bcfc8b2b0a7",
+    "forge/install/plugin_cache.py": "23c0f333720bd8b26e3ccb9a044105aa727cf5414ed94c0f5e64a831753ff5e6",
+    "forge/plan/__init__.py": "536a7f06d2cced472887d0227aa4bd2c9527246b0ea64ce47b99b48c81f08466",
+    "forge/plan/artifacts.py": "0127d07600ce0ad800598ddb865018ee24522b4598e050f52cba1de5bf745a27",
+    "forge/plan/context.py": "28ed89526bf2f819be124108a17e2fc5fd17591deaa12951f03ed754ca4e4afb",
+    "forge/plan/context_links.py": "1a2a47eabb6feb27bac14b8a699d9531129204d8e2d3046f645859c56ada8637",
+    "forge/plan/decisions.py": "2bdd17c52588ab1568bc9e7d44e98682ef0d3d8b48401439e64a771d56b9699b",
+    "forge/plan/evaluations.py": "60b1a1d6ae194bbea8a094f62e0392eb520ad63148e50b99321df28c791def98",
+    "forge/plan/evidence.py": "95031f368843719db8ae88f463ea81ef632ddf17330ea41ec874bb2de2f545a8",
+    "forge/plan/example_rounds.py": "c64fe0e528f3726e6acb5781942f3f9656c5dae789c26040a9cc0671f8a8304d",
+    "forge/plan/flights.py": "bba8555e0921be3ff55cc1530fa2ec6c6772552accd39cecfd5c4d622345b3fc",
+    "forge/plan/gates.py": "b936456f2f1e8e917b6ac26646aeb09142d8f3a45e500915eaeb04f1b2d2f27f",
+    "forge/plan/ownership.py": "dd4567944dd8bf76c709c78a80eb961607d3289654c6f3a1d560562961fc08df",
+    "forge/plan/planning_contract.py": "2de2ec24a33a4a87d7ef0cc6ffa6e5c940561e826a7a045f737927abc9172554",
+    "forge/plan/planning_tools.py": "9ef5c0d3b3694d8ae90fc9d18d9866f83a07d834bbc1788c69f1790a14013362",
+    "forge/plan/prompts.py": "463a72800edfd34cf515d58649b099f964aeb4408cf0b436c97e8495bf1686cb",
+    "forge/plan/scoring.py": "8ffd95b863e161c6a6dea8f04ce484966201c712d0efbaef10eaee9a5d1ab623",
+    "forge/plan/sections.py": "81dc7cf319ada0c105d0500bd26fa029719d6f41a01f16e3c0bbbc8e7ea3580e",
+    "forge/plan/traceability.py": "69b4398c9af63b4e40ba4621241955102ba513f070f636b16cf224b55ea7ccaf",
+    "forge/plan/validation.py": "f20e1943fe4ad7d13f7d3b852c8032241d1dc8c3232f47b0d4d213b93a7db510",
+    "forge/project/__init__.py": "3bb69d71df1ae54e853ec26854ac741672d98a419de5568844d41b62afd7e207",
+    "forge/project/architecture.py": "2f641217dd39be8327b4ea990976f3076a8a0618d29dbd8e058478ec50d3c7cf",
+    "forge/project/brief.py": "dc334fa8dd1eea38f68874f310e2cb6e7f449f83bb29def3a7d6786b29be78f0",
+    "forge/project/features.py": "fb823291a8daf13c04e85cbf43598011a4147f7645ecdc4bcc543c16beefff19",
+    "forge/project/handover.py": "ee13f86910d4008cc11b3646e13acb06ec73a7f149186b94a5246dc61620482d",
+    "forge/project/help_project.py": "764c4f0b731358a04ea3128576a5a23ca82302f735a31b56c412ccd2023394d4",
+    "forge/project/journeys.py": "dff5432df34c639ecce87627507ff2984c750b92fadd4f1f6f84189d7edae6ce",
+    "forge/project/ledger.py": "f48c4cadb1abb98b7ac7cfea093611051515b3934d77610d09efc89213df5e6b",
+    "forge/project/lessons.py": "30790c6d8c5958073b9fc062db2986e555fef4a02ce50889255d572f7a4974d3",
+    "forge/project/projects.py": "91c5d7686365df6e9794b224b39a4a5a569c2da079ec14b05e8d6d22e7406bb3",
+    "forge/project/rule_sources.py": "3484298d2314709a3f651bef153a863d67a0de36516dc960ee8160c7260af3fe",
+    "forge/project/rules.py": "28863cb20495b95fe7d95ebfd7855b56f0bb0a0bc62a25ae3d699c65b6d9c0fd",
+    "forge/pull_requests/__init__.py": "93f34d3f79c014e980d23276c3ad2ac94108b7e3acacaecf46da3ab3a9a6c649",
+    "forge/pull_requests/merge_case.py": "87ecfc9a559cd1f29ca93195884502d5477c9c3e70a1cde704926953ce1082a2",
+    "forge/pull_requests/merge_leads.py": "8ffd5b1eabf5751e432d11f22b140bc25809cefc643fbae7e13265834eb7a349",
+    "forge/pull_requests/merge_loss.py": "8cca88f6b9022afc041010f5457fe573322633e62c18fa2c5ecbd779270fc625",
+    "forge/pull_requests/pr_conflicts.py": "aa0f8a06859142b91ae1b2263f224cfb846e503db147b23da585d1202ee24865",
+    "forge/pull_requests/pr_ready.py": "82a08053da8f394e73f888183588757df2de05b6568db6560051f895f5ea802d",
+    "forge/pull_requests/pr_split.py": "5df39ebd1241ac702b54210691bfa5b7f579962ee81a4385bae0146ec8274aa1",
+    "forge/pull_requests/pull_requests.py": "ef123e42b3b2f4dea07a01bc5fab0374eaec5fc86145669f093340cd76ba99b0",
+    "forge/pull_requests/rehearsal.py": "6e6e872cb6a6c9a000a5ad937ff9e3bce3a84ad8ecc4a80ac15b54a8c049989b",
+    "forge/review/__init__.py": "b425294a15d7fef0fc525b8c1cecd3de659feb3d4410037886d810ffd90a45cd",
+    "forge/review/doc_check.py": "a75d7b347399f3408a75e83aa19d9c4989c10bb4e0194e16236848ce7c5c3b8a",
+    "forge/review/exhibits.py": "e31af44fdbfae6aca36c51f314450a7aefc19bfe81fc16282a338607f13f43f8",
+    "forge/review/prevention.py": "c21c1ff47207c7479d6850f3db86a134177a3734805cd9e6d63c8f54bdc2a12d",
+    "forge/review/provider_antigravity.py": "5da278d70399ee4c77a9d7d778ecca34cae4ecc99cdea43c87d0dd17eaad7d8f",
+    "forge/review/provider_http.py": "a07f23d2191b74e3a5e17d40a9c3a456d96bf4d7d4db9b48eae811c959ec75ee",
+    "forge/review/provider_ollama.py": "0dbc335b6198297fa3c933a660002fa4a16d8850d2073243ebb3219f89301980",
+    "forge/review/provider_output.py": "21cc386b59139f0ce20283988cf9a57d52bc427c10e7608e16adcc972b385672",
+    "forge/review/provider_preflight.py": "11ceb98c28ef3215753505b0a13cfa012c9d0e0a86abb1c5b26db9b59ce6c665",
+    "forge/review/providers.py": "9ee3866d3f74e50b250e4f2ce597cf59bb2b1e919be5f153bbe29335559c1678",
+    "forge/review/review_diff.py": "ff89119ac859f0162e779ee181c4fd2a6e5ed78bf55d0ddf95f60bfafcee361b",
+    "forge/review/review_findings.py": "274eecd9ccb88862b1bc45a506ab8b755cc2ba32ebde943824a2cbe2624bbe75",
+    "forge/review/review_map.py": "c9e6b9a058ebfa64585b4e74920ba947e2b67d81b9e9425a70aa16d9b55c655d",
+    "forge/review/review_packet.py": "39dc9c8a50f0919a989c3178e19ef589008ca73d1583740ca163fe48497ef35b",
+    "forge/review/routing.py": "278c5466c48551caa6c757fba88bd0aa5a9d1ce3211f397da9925d96f16c7096",
+    "forge/security/__init__.py": "ff10fe9767629fa4775ee7117d20f14312b0f5c6ba06a5a6bb6df5c1f90f1450",
+    "forge/security/security_data.py": "e9029ebea2bcd5efd50c63f39fbcd5edce346fba29844d7b00ea1d5692159cf3",
+    "forge/security/security_doors.py": "a96e5b22a15e8af39e31245026c9b3e2b949c7e0944f9671186f668b6b72ccae",
+    "forge/security/security_scan.py": "ba185770e97484d89457bff73287fe1d793bd07df5caf6ea8a045b00175ef047",
+    "forge/security/security_sheet.py": "6766d5a0709e133e85d410c485fd387c94a69b9329dc1125b331cc4d4cba80c9",
     "forge/stable_update/__init__.py": "d5653e1f10d102baf2fe62e636d87b8547c4af98f11598af591e06561c6b6b9b",
     "forge/stable_update/claude_updater.py": "0cce34934a6fce3b71ee0ac40ce714a3ec19904349437f58ec15f65d22beca3d",
     "forge/stable_update/codex_updater.py": "5487c19b728c0869b0436d67717f6f9868e73daf5451a4e0279107e67cb221b0",
     "forge/stable_update/common.py": "aee63980271c77d442eb324ed5b115ba5f114f76c22e5c286c130261019d18b9",
     "forge/stable_update/update.py": "e7aeaaae74dd65badc13811cbbb99987251dd0b0d75b836553a6ce82d0d3d11f",
-    "forge/state.py": "800ae96fa86257da5658d9cd7d3dd53ef80a814284ad7d93487a650accda546f",
-    "forge/state_first.py": "6c2ac668a7efa92d39d06ba6fa5cfc6989386d845c380e087eec76c8f62ae6a2",
-    "forge/status.py": "612450e5bba53f33ba068c77e76b3b1a8e50881601c5b4c03ae44e5e503fd6ab",
-    "forge/storage.py": "35276d35019cedace71c68f0766f734c9df4c16a0f3d311794fae5282bfa3ae3",
-    "forge/team.py": "07f31106380300a4d92d743fa115cdc7d6f42520ef6d86f7e4777f4629d1ad4d",
-    "forge/team_cli.py": "6a4bd2428c0cdb36d8b40037028e4b6eccea16f8be79b8803e7ac9c7616a080c",
-    "forge/team_config.py": "eaef3ea50082df7fc4a5ca7207d1990fd525fe13a4379d741c42d0dce5b673a4",
-    "forge/team_dependencies.py": "60219c09be982e843f2e65c1bd9de0036d7a9938f9ad2742e273dbcd5f936b72",
-    "forge/team_git.py": "e7c96c1ba13db30dab76496926d589a1f04d01a26ccb0c3f30bbef77b5455d19",
-    "forge/team_inbox.py": "1af61db39498803c56ec459c20581cae4472070aea9a343ad4e6ea66189715d0",
-    "forge/team_plans.py": "abc6865dc503e6cb70b95bab86a6dc4708cb7ab17f60ad988787cfc2dd1dfe58",
-    "forge/team_state.py": "d8b558b05472e775be7b5b53b9c44e44e003a8e07cac912c3ac6971a98193a39",
-    "forge/team_workflow.py": "656704c0af559a89e1547b35de42607ed73c23a942f5e13c34f6898ef02f49c6",
-    "forge/throwaway.py": "310d39cd2bcdbce9038fb02599167d35b99964995ec9ed5abd8127c4012c282d",
-    "forge/traceability.py": "8168b9cc5823c991ea3b5700df7659877a8ac97527c7e53ee837bda7e72028fc",
-    "forge/transaction_io.py": "1dad8fe6dab8d7d59b4bd12f9bbbd44200d7f661d8d1cc58c43b7cf93524a467",
-    "forge/transaction_state.py": "1ee1194d0816d63b3c4afae1ffd21408ed6251a013a50eea934f894a87fc3c8b",
-    "forge/undo.py": "bf646913fd582f15c2963b223f806fd51bc90c73bfa69ef8323bf6ce44c2b862",
-    "forge/unit12_adapter.py": "e46f06441ddce35225be69ea559ce910b9b71c5fa5d0c5f0e98677fd8298ba36",
-    "forge/usage.py": "854e1c272fdb630ad74946919a6b3bd5a324e83dde4b30fc9445e4252701aa19",
-    "forge/validation.py": "9b007b116b33d050d091953a07a33263028e86d646bd7fb1b60be38dd42018af",
-    "forge/verification.py": "52616a4ef4626e4e2d3aeeaddc66b1e23c29a3981074e5afae4962278dc33b4c",
-    "forge/verification_allowance.py": "078bdd93280b7759c716caf8e5da9b8ca2f59e646b1632974b52769f8074a33a",
-    "forge/why.py": "4cda7e0547834b9c1119a92f9462f2d78fd2afda4e7f2181f916e22a78007122",
-    "forge/workflows.py": "e66e587bc45fe25db6c7ea5c0512cdc199bf63dfc7b0a7de04d2d74c2928243d",
-    "forge/wrong_versions.py": "26d9053e54dcfb4ad6eeb8624223126ef9e3956b224d130acfa0ee6f52fde567"
+    "forge/team/__init__.py": "f94399e1006e6dca681d10b8df111266ca57575db76aeba36aa729c1359574a8",
+    "forge/team/group_evidence.py": "047c94c7d50b0833ccd642da1315727f23d1861b9285c7cbc1466552713281ba",
+    "forge/team/section_groups.py": "a955d59850f7c8c36f767f9e22f248572ae32e10ee8458c2fb861d5f7c7542c0",
+    "forge/team/team.py": "4dcfc002f676e4f10ede71646fec6e24eef81fa478498802379e9d1e3b97ddcf",
+    "forge/team/team_cli.py": "4870572f9e5a84a8de43028bb0dd0609d54d999211f3ee8a89620587740c6121",
+    "forge/team/team_config.py": "65f4727899ced058dada5f1b43db2dd30ffea707674ab75f8acb50955330118e",
+    "forge/team/team_dependencies.py": "659114b05b517390b814550f3991bb590a8d6ad743ed135373dc044e31c640ac",
+    "forge/team/team_git.py": "fcbe0b1344b336881261f1530e36870641552af4f518d097723869274c807bb7",
+    "forge/team/team_inbox.py": "baea9c80c2e50cc8dbdc59a0388c588bb03a930ac834990facf2651045ef248f",
+    "forge/team/team_plans.py": "e9356ceff3fb5384c2a96abdb4d6b162cd888397e9067e19e4adfd197e127dde",
+    "forge/team/team_state.py": "fc1ca63b9c9c83594e43673b79264f9dc3176cab42989b162ce4665a76649dba",
+    "forge/team/team_workflow.py": "89e993e5478b8b02f7a3efa570a1c4029c1c3a18a8a10b599377bb3e44011c53",
+    "forge/testing/__init__.py": "2d1a488ee3e5250d03f8a23e2228ee4deaa3d313061b00264cad98f57b789874",
+    "forge/testing/line_mutants.py": "63be8e6442d64735a8f1ca2a2a28ff23a2ce7671c46054e81f0528f1731ae243",
+    "forge/testing/mutants.py": "e76a8a69d008ba3c2e40d3549543f0fe80e992d51c56ae452d07dee7871ebe85",
+    "forge/testing/mutation.py": "b8cd1bc511ebeb1f2377140cd7f8693b1e1448cbe0eef7c5db9a807f7fbdecd5",
+    "forge/testing/mutation_gaps.py": "11051bf0e0f6bab264c88cdc50d75395a19bfa4421df982c6bbeb3db52bc99bc",
+    "forge/testing/mutation_plan.py": "e9accbcecd31fa2c92a5c8949f8e03d7296fa12e5f8a44944e8c5e5e41a401ad",
+    "forge/testing/mutation_stryker.py": "f383eb1275ee817f9a32947a39c671ffb056e7c29f9f7b1439b2f41279c5fce5",
+    "forge/testing/mutation_workspace.py": "3bed85d4224c205a2a072d6a6a5a93d4e1467d07ab955ffb933cd7b166fa2b4a",
+    "forge/testing/proof_inputs.py": "180ce07c048bc65c127ae6acd132e4db02b28cd74f28cf755941730faf784c95",
+    "forge/testing/properties.py": "c2fcc5efdb6b517b24117ab4a8f74a26794999ee13c51b8fceb39d186cc5b8fd",
+    "forge/testing/sealed.py": "5c6d4e8d729e6f0c2d8a60e602cb86156a0309c12d2038baba750806be869a99",
+    "forge/testing/wrong_versions.py": "b57f931e714606438724a2b01356f8da5f4ea436ca467dd545f1592354b5b311",
+    "forge/undo/__init__.py": "d8c78c53fa9f53c82bc2e021388d379140ba407bcab183c42be9c0cc23c610c4",
+    "forge/undo/lost_files.py": "53220112cf534bc20d31e61d4b0b62c00f3a4cba99009df7b71ed08349637ac1",
+    "forge/undo/undo.py": "18de4a17a68ebfa3a18664d525759fa4ead829df451578d3e31a985086cd2a6c"
 }
 # END RUNTIME MANIFEST
 
@@ -387,7 +421,7 @@ def load_runtime():
 GUARD_INPUT_LIMIT = 32 * 1024 * 1024  # The guard reads at most this much of an event.
 
 
-# Hooks that answer without the other commands' parsers, by the function of forge/hooks.py that runs them.
+# Hooks that answer without the other commands' parsers, by the function of forge/hooks/hooks.py that runs them.
 LIGHT_RUNS = {"brief": "run_brief", "brief-reset": "run_brief", "undo": "run_undo", "undo-command": "run_undo",
               "check-start": "run_check", "check": "run_check"}
 
@@ -445,9 +479,9 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(payload, sort_keys=True, separators=(",", ":")))
         return code
     if raw_args[:3] == ["hooks", "run", "guard"]:  # Hosts run it before each matched tool call; keep it light.
-        return importlib.import_module(package.MODULE_NAMES["forge/hooks.py"]).run_guard(raw_args[3:])
+        return importlib.import_module(package.MODULE_NAMES["forge/hooks/hooks.py"]).run_guard(raw_args[3:])
     if runner := light_run(raw_args):  # Hosts run these on every matched call or prompt too.
-        return getattr(importlib.import_module(package.MODULE_NAMES["forge/hooks.py"]), runner)(raw_args[2:])
+        return getattr(importlib.import_module(package.MODULE_NAMES["forge/hooks/hooks.py"]), runner)(raw_args[2:])
     cli = importlib.import_module(package.MODULE_NAMES["forge/cli.py"])
     return cli.main(raw_args)
 

@@ -583,7 +583,7 @@ def test_compatibility_reference_documents_reanchor():
                    "`whole_change_review.reanchors`"):
         assert phrase in text, phrase
     # Every refusal the command gives is documented under its own code.
-    codes = set(re.findall(r'"(reanchor-[a-z]+)"', (ROOT / "scripts/forge/reanchor.py").read_text(encoding="utf-8")))
+    codes = set(re.findall(r'"(reanchor-[a-z]+)"', (ROOT / "scripts/forge/checks/reanchor.py").read_text(encoding="utf-8")))
     assert codes == {"reanchor-busy", "reanchor-refused", "reanchor-unneeded", "reanchor-unsaved"}
     assert all(f"`{code}`" in text for code in codes), codes
     finish = " ".join((ROOT / "skills/implement/references/finish-review.md").read_text(encoding="utf-8").split())

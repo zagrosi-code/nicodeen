@@ -395,7 +395,7 @@ def test_prepare_provenance_includes_runtime_and_reports_legacy_gaps(tmp_path):
     trials.prepare(trial, "cleanup")
     record_path = trial / "trial.json"
     record = json.loads(record_path.read_text())
-    assert "scripts/forge/processes.py" in record["plugin_sha256"]
+    assert "scripts/forge/detached/processes.py" in record["plugin_sha256"]
     record["plugin_sha256"] = {name: digest for name, digest in record["plugin_sha256"].items()
                                if not name.startswith("scripts/forge/")}
     record_path.write_text(json.dumps(record))
@@ -409,12 +409,12 @@ def test_runtime_drift_is_separate_from_behavior(tmp_path):
     trials.prepare(trial, "cleanup")
     record_path = trial / "trial.json"
     record = json.loads(record_path.read_text())
-    record["plugin_sha256"]["scripts/forge/processes.py"] = "0" * 64
+    record["plugin_sha256"]["scripts/forge/detached/processes.py"] = "0" * 64
     record_path.write_text(json.dumps(record))
     result = trials.check(trial)
     assert result["behavior"]["success"]
     assert result["plugin_provenance"]["status"] == "drift"
-    assert "scripts/forge/processes.py" in result["plugin_provenance"]["changed_files"]
+    assert "scripts/forge/detached/processes.py" in result["plugin_provenance"]["changed_files"]
 
 
 def test_reviewer_agent_drift_invalidates_plugin_provenance(tmp_path):

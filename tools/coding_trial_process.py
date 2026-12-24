@@ -10,7 +10,7 @@ _spec = importlib.util.spec_from_file_location("forge_trial_process_launcher", R
 _launcher = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_launcher)
 _runtime = _launcher.load_runtime()
-_execute = importlib.import_module(_runtime.MODULE_NAMES["forge/child_process.py"]).execute
+_execute = importlib.import_module(_runtime.MODULE_NAMES["forge/core/child_process.py"]).execute
 
 
 def execute(argv: list[str], workspace: Path, *, prompt: str | None = None, timeout: float = 60,
