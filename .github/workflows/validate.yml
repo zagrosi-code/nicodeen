@@ -4,68 +4,30 @@ on:
   workflow_dispatch:
 
 jobs:
-  bench:
-    runs-on: windows-latest
-    timeout-minutes: 25
+  start:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
     env:
-      MODULES: tests/test_carried_sections.py tests/test_team_git.py tests/test_completion_records.py
+      TIMES: "7"
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: python -m pip install "pytest>=8" "pytest-xdist>=3.8"
-      - name: Facts
+      - name: Start profile
+        run: python tools/start_profile.py .
+      - name: Start profile from C with the virus scanner on
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          (Get-ComputerInfo).OsName
-          Get-PSDrive -PSProvider FileSystem | Format-Table
-          Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled, AntivirusEnabled | Format-List
+          Set-MpPreference -DisableRealtimeMonitoring $false
+          Start-Sleep 5
+          Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled, AntivirusEnabled, IsTamperProtected | Format-List
           (Get-MpPreference).ExclusionPath
-          where.exe git
-          echo "$env:TEMP"
-      - name: Single steps
-        run: python tools/bench.py
-      - name: Now
-        run: python -m pytest -q -n auto --dist loadgroup $env:MODULES.Split(" ")
-      - name: Git itself instead of its starter
-        run: |
-          $env:PATH = "C:\Program Files\Git\mingw64\bin;$env:PATH"
-          python -m pytest -q -n auto --dist loadgroup $env:MODULES.Split(" ")
-      - name: Git without maintenance, sync and sample hooks
-        run: |
-          mkdir C:\plain, C:\plain\info, C:\plain\hooks | Out-Null
-          $env:PATH = "C:\Program Files\Git\mingw64\bin;$env:PATH"
-          $env:GIT_TEMPLATE_DIR = "C:\plain"
-          $env:GIT_CONFIG_COUNT = "3"
-          $env:GIT_CONFIG_KEY_0 = "gc.auto"; $env:GIT_CONFIG_VALUE_0 = "0"
-          $env:GIT_CONFIG_KEY_1 = "maintenance.auto"; $env:GIT_CONFIG_VALUE_1 = "false"
-          $env:GIT_CONFIG_KEY_2 = "core.fsync"; $env:GIT_CONFIG_VALUE_2 = "none"
-          python -m pytest -q -n auto --dist loadgroup $env:MODULES.Split(" ")
-      - name: Six workers
-        run: |
-          $env:PATH = "C:\Program Files\Git\mingw64\bin;$env:PATH"
-          python -m pytest -q -n 6 --dist loadgroup $env:MODULES.Split(" ")
-      - name: Dev Drive
-        shell: pwsh
-        run: |
-          $Volume = New-VHD -Path C:/dev_drive.vhdx -SizeBytes 12GB | Mount-VHD -Passthru | Initialize-Disk -Passthru | New-Partition -AssignDriveLetter -UseMaximumSize | Format-Volume -DevDrive -Confirm:$false -Force
-          $Drive = "$($Volume.DriveLetter):"
-          fsutil devdrv trust $Drive
-          fsutil devdrv enable /disallowAv
-          Dismount-VHD -Path C:/dev_drive.vhdx
-          Mount-VHD -Path C:/dev_drive.vhdx
-          fsutil devdrv query $Drive
-          mkdir "$Drive\tmp" | Out-Null
-          "DRIVE=$Drive" >> $env:GITHUB_ENV
-      - name: Single steps with the temporary folder on it
-        run: |
-          $env:TEMP = "$env:DRIVE\tmp"; $env:TMP = $env:TEMP
-          python tools/bench.py
-      - name: The same tests with the temporary folder on it
-        run: |
-          $env:PATH = "C:\Program Files\Git\mingw64\bin;$env:PATH"
-          $env:TEMP = "$env:DRIVE\tmp"; $env:TMP = $env:TEMP
-          python -m pytest -q -n auto --dist loadgroup $env:MODULES.Split(" ")
+          New-Item -ItemType Directory "$HOME\copy" | Out-Null
+          Copy-Item -Recurse scripts, tools "$HOME\copy"
+          python "$HOME\copy\tools\start_profile.py" "$HOME\copy"
