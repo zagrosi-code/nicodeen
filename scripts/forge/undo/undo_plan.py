@@ -11,9 +11,10 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from ..core import storage as _storage
+from ..core.git_files import blob_id
 from .undo_save import read_facts
 from .undo_scan import FILE_LIMIT, UNREADABLE, folders_above, folders_of, lineage, through_link
-from .undo_store import Store, blob_id, fold_name, split_names
+from .undo_store import Store, fold_name, split_names
 
 FIRST = 5  # Paths named for each reason undo leaves some alone.
 IGNORED = "Git ignores it; name it with --path to undo it too"

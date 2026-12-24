@@ -52,7 +52,9 @@ def cached_analysis(name, key, analyze):
     cache = context.setdefault("analyses", {}).setdefault(name, {})
     parent = context.get("analysis_observations")
     cached = cache.get(key)
-    if cached and all(_path_signature(path) == signature for path, signature in cached[0].items()):
+    # An analysis that asks for this one looks once more, when it ends, at each file it has seen, so those can wait for that.
+    if cached and all(parent is not None and path in parent and parent[path] == signature or _path_signature(path) == signature
+                      for path, signature in cached[0].items()):
         if parent is not None:
             for path, signature in cached[0].items():
                 parent.setdefault(path, signature)

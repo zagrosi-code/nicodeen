@@ -36,8 +36,7 @@ ELSEWHERE = ("runs captured in another checkout do not count here, so capture it
              "change is here already, then passing")
 
 
-def resume_brief(planning_dir: Path, section: str, *, target_dir: Path | None = None,
-                 check_fresh: bool = True) -> dict | None:
+def resume_brief(planning_dir: Path, section: str, *, target_dir: Path | None = None) -> dict | None:
     from . import carried, needed_proof
 
     path = planning_dir / "implementation"
@@ -59,7 +58,7 @@ def resume_brief(planning_dir: Path, section: str, *, target_dir: Path | None = 
                     "path": str(_state.implementation_state_path(planning_dir))}
         if (proof := carried.proof(planning_dir, section, target)) is not None:
             return {"section": section, "recorded_in": proof.place, "evidence_current": False,
-                    "next_action": needed_proof.proof_action(planning_dir, target, section, proof, check_fresh),
+                    "next_action": needed_proof.proof_action(planning_dir, target, section, proof),
                     "path": str(_state.implementation_state_path(planning_dir))}
         if (place := carried.without_code(planning_dir, section, target)) is not None:
             return {"section": section, "evidence_current": False,
@@ -83,14 +82,13 @@ def resume_brief(planning_dir: Path, section: str, *, target_dir: Path | None = 
             if (previous or {}).get(group, {}).get(name) != current.get(group, {}).get(name)
         ) if isinstance(previous, dict) else []
         stage = event.get("stage")
-        action = (needed_proof.start_action(planning_dir, section, target_dir, check_fresh) if stage == "started" else
+        action = (needed_proof.start_action(planning_dir, section, target_dir) if stage == "started" else
                   NEXT_ACTION.get(stage, "revalidate {section} before reusing saved verification").format(section=section))
         # A started section saved no verification to revalidate: its own edits lead on to its red run and green.
         ran_here = carried.ran_here(planning_dir, section, target)
         moved = isinstance(previous, dict) and previous.get("target_dir") != current["target_dir"]
         if (moved or ran_here is False) and stage not in _state.UNPROVEN_OUTCOMES:
-            action = (needed_proof.start_action(planning_dir, section, target_dir, check_fresh)
-                      + ("" if ran_here else f"; {ELSEWHERE}"))
+            action = needed_proof.start_action(planning_dir, section, target_dir) + ("" if ran_here else f"; {ELSEWHERE}")
         elif not fresh and stage not in {*_state.UNPROVEN_OUTCOMES, "started"}:
             action = (f"revalidate changed inputs for {section}; rerun targeted checks and review" if changed
                       else f"revalidate {section} before reusing saved verification")

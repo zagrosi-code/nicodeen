@@ -210,9 +210,8 @@ def observe_tree(planning_dir: Path, target: Path, skip: tuple[Path, ...] = ()) 
     if not os.path.lexists(storage.looked_up(target)) and not _saw_files(planning_dir):
         return {}
     paths = mutable_inputs.source_paths(target)
-    own = [*(planning_dir / name for name in BOOKKEEPING), *skip]
-    observed = [name for path in paths if not any(path == item or path.is_relative_to(item) for item in own)
-                and not artifacts.is_project_record(name := path.relative_to(target).as_posix())]
+    own = {*(planning_dir / name for name in BOOKKEEPING), *skip}
+    observed = [name for name in mutable_inputs.uncovered_names(target, paths, own) if not artifacts.is_project_record(name)]
     return {name: mutable_inputs.digest(identity)
             for name, identity in mutable_inputs.source_identities(target, paths, observed).items()}
 
@@ -302,8 +301,8 @@ def changed_files(planning_dir: Path, current: dict[str, str] | None) -> dict[st
 
 
 def readable_tree(planning_dir: Path, target: Path) -> tuple[dict[str, str] | None, list[str]]:
-    """The tree for an overview, or None and a warning where one of its files cannot be read: what is saved still
-    tells where the work stands."""
+    """The tree for an overview, or None and a warning where a file cannot be read or Git takes too long: what is saved
+    still tells where the work stands."""
     storage.looked_up(target)
     try:
         tree = observe_tree(planning_dir, target)
@@ -312,7 +311,7 @@ def readable_tree(planning_dir: Path, target: Path) -> tuple[dict[str, str] | No
             if storage.looked_up(target / folder).is_dir():
                 os.scandir(target / folder).close()  # One that cannot be listed hides its files; none was removed.
         return tree, []
-    except OSError as exc:
+    except (OSError, subprocess.SubprocessError) as exc:
         return None, [f"Cannot tell whether files changed: {exc}"]
 
 
@@ -404,10 +403,11 @@ def summary(planning_dir: Path, status: dict[str, Any], plan: dict[str, Any]) ->
             "commands": commands(planning_dir, target, next_section), "warnings": warnings}
 
 
-def status_payload(planning_dir: Path) -> dict[str, Any]:
-    """Everything a resumed session needs, without writing."""
+def status_payload(planning_dir: Path, *, check_fresh: bool = True) -> dict[str, Any]:
+    """Everything a resumed session needs, without writing. `check_fresh=False` is for callers that show no next action: it
+    leaves the project unread."""
     status = load_status(planning_dir)
-    current, unread = readable_tree(planning_dir, target_dir(planning_dir, status))
+    current, unread = readable_tree(planning_dir, target_dir(planning_dir, status)) if check_fresh else (None, [])
     payload = {"success": True, **summary(planning_dir, status, parse_plan(planning_dir)),
                "notes": latest_notes(planning_dir), "last_verification": last_verification(status, current),
                "changed_since_status": changed_files(planning_dir, current)}
