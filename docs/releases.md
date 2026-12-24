@@ -11,6 +11,15 @@ Say “use nicodeen to check this package before we add it”, “use nicodeen t
 - It reads the lockfiles of npm, pnpm, Yarn, Bun, uv, Poetry, PDM and Pipenv, requirements files and workspaces.
 - **Private names stay private.** A name from a private registry or scope is never looked up and counts as not checked. The registries learn the names of public packages, and nothing about you or the project.
 
+## 0.11.8 — the README shows the machine at work
+
+- The README opens with a machine that takes in a sentence and gives out a tested change, and follows a small, real run through its six steps. The header moves, fits light and dark pages, and holds still for readers who ask their device for less motion.
+
+## 0.11.7 — a scene that is jumped past is drawn to its end
+
+- On a site made with the design kit, a reader who reloaded a page far below a scene, or jumped there by a link, left the scene at its beginning or at the picture it showed last. A page that takes its colours from the scene then stayed light where it should be dark. `scene()` now draws it once more, at its end, or at its beginning for a reader who jumps back above it.
+- A site keeps its own copy of the kit: put the new [`scene.js`](../skills/design/kit/scene.js) in its place. How you call it has not changed.
+
 ## 0.11.6 — very large projects
 
 - The commands an agent runs at each step of a build, such as `next-section`, `implement-verify` and `status`, do about a quarter of the work they did. `implement-verify` takes 18 seconds of processor time instead of 61 on a project of 50,000 files, and 73 instead of 212 with 200,000. `review-diff` and `impact` do between a third and four fifths of theirs.
