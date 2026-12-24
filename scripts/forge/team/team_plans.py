@@ -12,6 +12,7 @@ import tempfile
 from urllib.parse import unquote, urlsplit
 
 from ..core import models, plan_blocks, policy, storage
+from ..core.git_files import blob_id
 from ..implement import actions
 from ..plan import artifacts, context_links
 from . import team_git, team_state
@@ -188,8 +189,7 @@ def _blobs(repo, names, entries):
         content = raw[start:end]
         if len(content) != size or raw[end:end + 1] != b'\n':
             _fail('Git returned malformed shared contract framing.')
-        algorithm = hashlib.sha1 if len(expected) == 40 else hashlib.sha256
-        if algorithm(b'blob ' + str(size).encode() + b'\0' + content).hexdigest() != expected:
+        if blob_id(content, expected) != expected:
             _fail('Shared contract bytes do not match their Git object identity.')
         content.decode('utf-8')
         found[expected], offset = content, end + 1

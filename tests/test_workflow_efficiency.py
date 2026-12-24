@@ -151,7 +151,7 @@ def test_preflight_only_launches_requested_writer(tmp_path, monkeypatch, capsys,
             calls.append(argv[2:])
         else:
             assert argv[:2] == ["git", "ls-files"]
-            assert kwargs["timeout"] == 10
+            assert kwargs["timeout"] == 120
             inventories.append(argv)
         return process(argv, **kwargs)
 
