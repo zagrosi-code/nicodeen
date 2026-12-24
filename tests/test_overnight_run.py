@@ -384,6 +384,30 @@ def test_an_answer_that_could_not_be_taken_in_outlasts_a_crash(night):
     assert refused["name"] == "return-shipping" and refused["text"].startswith("The shop") and refused["error"] == "disk full"
 
 
+def test_an_assumption_confirmed_right_before_a_crash_costs_no_proof(night):
+    ask(night.project / AUTH, "sign-in-by", "interface", "--requirement", "REQ-001")
+    commit(night.root, "Ask")
+    unlink = Path.unlink
+
+    def dies(path, **how):
+        if path.parent == night.folder / "answers" and path.name.startswith("sign-in-by-"):
+            raise Killed
+        unlink(path, **how)
+
+    def answers():
+        build_auth(night.runtime, night.root, night.project)
+        assert answer("sign-in-by", "a", path=night.project)[0] == 0
+
+    with night.patch.context() as patch:
+        patch.setattr(Path, "unlink", dies)
+        with pytest.raises(Killed):
+            night.go(answers)
+    assert night.question("sign-in-by")["state"] == "answered" and [*(night.folder / "answers").iterdir()]
+    end, rounds = night.go(night.build(BILLING), night.build(REPORTS))
+    assert end.how == "complete" and [entry["unit"] for entry in rounds] == [AUTH, BILLING, REPORTS]
+    assert not [*(night.folder / "answers").iterdir()]
+
+
 def test_an_answer_that_found_no_place_is_told_after_a_run_with_other_options_too(night):
     ask(night.project / BILLING, "return-shipping", "money", "--requirement", "REQ-002")
     commit(night.root, "Ask")

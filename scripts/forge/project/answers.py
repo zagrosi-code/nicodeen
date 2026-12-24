@@ -258,11 +258,18 @@ def take(root: Path, question: dict[str, Any], text: str) -> list[str]:
     return []
 
 
+def _given(before: dict[str, Any], question: dict[str, Any], text: str) -> bool:
+    """Whether this is the user's answer already. Taken in again, it could pass for another one than it was."""
+    return before == question and question["state"] == "answered" and question["answer"]["text"] == text
+
+
 def take_in(told: dict[str, Any]) -> list[str]:
-    """Take in an answer that waited for a session to end. That may have added to the question since."""
+    """Take in an answer that waited for a session to end. That may have added to the question since, and a run that was
+    cut off can have taken it in before."""
     root, asked = Path(told["root"]), told["question"]
-    question = _questions.load(root).get(asked["name"]) or asked
-    return take(root, _about(_questions.Place(root), question, asked["requirements"]), told["text"])
+    before = _questions.load(root).get(asked["name"]) or asked
+    question = _about(_questions.Place(root), before, asked["requirements"])
+    return [] if _given(before, question, told["text"]) else take(root, question, told["text"])
 
 
 def about_decision(unit: str | None, name: str) -> str:
@@ -318,7 +325,7 @@ def answer(args: argparse.Namespace) -> dict[str, Any]:
         # Two projects here can each have a question of this name.
         later = place / _unattended.ANSWERS / f"{question['name']}-{_mutable_inputs.digest(str(here.root))[:8]}.json"
         done = {"answered": question["name"], "answer": text, "path": str(here.root)}
-        known = before == question and question["state"] == "answered" and question["answer"]["text"] == text
+        known = _given(before, question, text)
         if not known and _unattended.at_work(here.root):
             _storage.write_json(later, {"root": str(here.root), "question": question, "text": text})
             return {**done, "next_action": "the run takes it in after its current session" + (

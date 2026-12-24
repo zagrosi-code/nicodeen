@@ -226,6 +226,22 @@ def test_an_answer_during_a_run_waits_for_its_session_to_end(shop):
     assert kept["text"] == SHOP and kept["question"]["name"] == "return-shipping"
 
 
+@pytest.mark.parametrize("letter", ["a", "b"])
+def test_a_run_cut_off_right_after_it_took_an_answer_in_changes_nothing_the_second_time(shop, letter):
+    """An assumption that the user confirmed would pass for another answer then, and what is proven for unproven."""
+    _, project = shop
+    planned(project, BILLING)
+    runtime = forge()
+    folder = runtime.unattended.folder(project)
+    with runtime.storage.file_lock(folder / "run"):
+        answer("return-shipping", letter, path=project)
+    told = json.loads(next((folder / "answers").glob("*.json")).read_text(encoding="utf-8"))
+    runtime.answers.take_in(told)
+    after = tree(project)
+    assert question(project)["state"] == "answered" and len(lines(project / BILLING / "spec.md")) == (letter == "b")
+    assert runtime.answers.take_in(told) == [] and tree(project) == after
+
+
 @pytest.mark.parametrize("words, text", [
     (("B",), SHOP), (("option", "b", "please"), SHOP), (("the shop pays RETURN shipping",), SHOP), (("yes",), CUSTOMER),
     (("A", "refund", "for", "all."), "A refund for all."), (("24",), "24")])
