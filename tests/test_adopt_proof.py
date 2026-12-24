@@ -418,6 +418,28 @@ def test_only_what_the_failing_tests_name_reads_as_failing(root):
     assert prove(root, "--req", "REQ-CART-02")["failing"] == ["REQ-CART-02"]
 
 
+def test_a_failing_test_that_no_entry_cites_is_named_and_blamed_on_nobody(root):
+    """Old code often has tests that fail anyway, also in the files whose other tests an entry cites."""
+    prove(root, "--req", "REQ-CART-01")
+    write(root, {"test_cart.py": f"{TESTS}\n    def test_rates(self):\n        self.assertEqual(1, 2)\n"})
+    report = prove(root, "--req", "REQ-CART-01")
+    assert report["error_code"] == "other-tests-fail" and report["failing"] == [] and "1 != 2" in report["stderr_tail"]
+    assert report["error"].endswith(" exits 1 on the code as it is: only “test_rates (test_cart.CartTest.test_rates)” fails, and the proof does not cite it. Leave out what fails, or mend it.")
+    assert states(root)["REQ-CART-01"] == "verified"
+    row = prove(root, "--req", "REQ-CART-01", command=(*UNITTEST, "{tests}"))["requirements"]["REQ-CART-01"]
+    assert row["state"] == "untried" and row["why"][0].endswith(" fails, and the proof does not cite it. Leave out what fails, or mend it.")
+
+
+@pytest.mark.parametrize("command", [UNITTEST, (sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider")])
+def test_a_cited_file_whose_tests_run_elsewhere_is_no_failure(root, command):
+    write(root, {"test_base.py": "class Adds:\n    def test_add(self):\n        self.assertEqual(self.add(), 1)\n"})
+    edit(root, SPEC, "`test_cart.py#CartTest.test_add`", "`test_base.py#Adds.test_add`")
+    report = prove(root, "--req", "REQ-CART-01", command=(*command, "{tests}"))
+    row = report["requirements"]["REQ-CART-01"]
+    assert row["state"] == "not-run" and row["why"][0].endswith(" test_base.py runs no test. Cite the file whose tests run, or give another command.") and report["hints"] == []
+    assert prove(root, "--req", "REQ-CART-01", command=(*command, "test_base.py"))["error"] == row["why"][0]
+
+
 def test_code_that_changed_while_its_tests_failed_is_read_again_first(root):
     write(root, {"run.py": "import pathlib, subprocess, sys\nif pathlib.Path('down').exists():\n    sys.exit('test_cart.py: no database')\nsys.exit(subprocess.run([sys.executable, '-m', 'unittest', 'test_cart']).returncode)\n"})
     command = (sys.executable, "run.py")
@@ -535,7 +557,7 @@ def test_requirements_that_wait_for_the_same_share_a_line(root):
 
 
 def test_the_suite_around_a_test_that_fails_is_not_named():
-    assert forge.observed._who(["TestApi", "TestApi/adds", "TestCart"]) == "only “TestApi/adds”, “TestCart” fail, and the proof does not cite them"
+    assert forge.observed.who(["TestApi", "TestApi/adds", "TestCart"]) == "only “TestApi/adds”, “TestCart” fail, and the proof does not cite them"
 
 
 def test_the_report_reads_well(root):

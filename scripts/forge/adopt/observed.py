@@ -339,8 +339,8 @@ def told(files: _places.Files, behavior: Behavior, saved: dict[str, Any], mistak
     return lines
 
 
-def _who(by: list[str] | None) -> str:
-    """Which tests failed for a mistake that a requirement's own ones did not notice."""
+def who(by: list[str] | None) -> str:
+    """Which tests failed where a requirement's own ones did not."""
     if by is None:
         return "no test that ran fails"
     if not by:
@@ -353,7 +353,7 @@ def _who(by: list[str] | None) -> str:
 def outcome(files: _places.Files, behavior: Behavior, saved: dict[str, Any], proof: dict[str, Any]) -> tuple[str, list[str]]:
     """What a requirement's tests showed, and what stands between that and `verified`: no gap that its entry accepts."""
     gaps = [one for one in proof["unnoticed"] if (one["code"], one["made"]) not in behavior.gaps]
-    why = [*proof["why"], *(f"{line}: {_who(one.get('by'))}" for line, one in zip(told(files, behavior, saved, gaps), gaps))]
+    why = [*proof["why"], *(f"{line}: {who(one.get('by'))}" for line, one in zip(told(files, behavior, saved, gaps), gaps))]
     if not proof["noticed"]:
         return "unproven", why or ["its tests noticed no mistake, and accepted gaps prove nothing"]
     return "partly-proven" if why else "verified", why

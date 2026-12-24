@@ -16,8 +16,10 @@ from typing import Any
 
 from ..changes import integrity as _integrity
 from ..changes import provenance as _provenance
+from ..checks import run_counts as _run_counts
 from ..core import output as _output
 from ..core import policy as _policy
+from ..core import redaction as _redaction
 from ..core import storage as _storage
 from ..core import wording as _wording
 from ..security import project_code as _project_code
@@ -41,7 +43,7 @@ TESTS = "{tests}"  # Stands in a command for the files of the tests that one req
 UNFILED = {".rs": "cargo", ".java": "Maven or Gradle", ".kt": "Gradle", ".scala": "sbt", ".cs": "dotnet", ".swift": "swift"}  # Runners that take no file.
 NO_TEST = "no test is named."
 STOPPED = 124  # The exit code of a run that was stopped for its time.
-AS_THEY_ARE = {"tests-fail-already": "failing", "no-tests-ran": "not-run", "tests-unstable": "unstable"}  # What is wrong with tests before any code breaks.
+AS_THEY_ARE = {"tests-fail-already": "failing", "other-tests-fail": "untried", "no-tests-ran": "not-run", "tests-unstable": "unstable"}  # What is wrong with tests before any code breaks.
 SLOW = ("The first run of the tests, which also builds whatever the copy lacks, took more than the {budget:g} seconds there were. Run it in the background with --budget {more:g}, "
         "or name only the tests of this area.")
 
@@ -120,11 +122,11 @@ class _Record:
 
     def fails(self, finder: Finder, names: list[str], code: int, printed: str) -> list[str]:
         """Mark the requirements that this command proved and that fail now: those whose tests the output names or, when it
-        names none, all of them. They read so until their code or tests change or the command passes."""
+        names no test, all of them. They read so until their code or tests change or the command passes."""
         with _adopted.locked(self.target, self.area.folder.name):
             saved, files, failed = self.load(), _places.Files(self.target), _failed_tests.read(printed)
             proven = self._proven(saved, names)
-            failing = [own for own in proven if any(finder.among(failed, cited) for cited in self.area.behaviors[own].proof)] or proven
+            failing = [own for own in proven if not failed or any(finder.among(failed, cited) for cited in self.area.behaviors[own].proof)]
             for own in failing:
                 saved["requirements"][own]["failed"] = {"why": _exits(self.argv, code), "met": _observed.met(files, self.area.behaviors[own]), "at": _storage.now_iso()}
             if failing:
@@ -184,16 +186,23 @@ def _lacking(target: Path, copy: Path, said: str) -> list[str]:
 
 def _begin(prover: Prover, record: _Record, names: list[str], budget: float, limits: str) -> None:
     """The first run of the tests, on the code as it is."""
-    tests = prover.tests
+    tests, finder = prover.tests, prover.finder
     try:
         tests.begin(budget, prover.about, limits)
     except _sealed.SealError as error:
-        printed = "\n".join(tests.last[name] for name in ("stdout", "stderr"))
+        streams = [tests.last[name] for name in ("stdout", "stderr")]
+        printed = "\n".join(streams)
+        failed = _failed_tests.read(printed)
         if error.code == "tests-too-slow":
             raise _sealed.SealError(error.code, SLOW.format(budget=budget, more=max(1800, round(budget * 10, -2))), **error.details) from None
+        if not failed and not _mistakes.UNBUILT.search(printed) and _run_counts.problem(_run_counts.read(*streams, root=prover.workspace.copy)):
+            raise _sealed.SealError("no-tests-ran", f"{shlex.join(finder.argv)} runs no test. Cite the file whose tests run, or give another command.", **error.details) from None
         if error.code == "tests-fail-already":
-            error.details["failing"] = record.fails(prover.finder, names, error.details["exit_code"], printed)
+            error.details["failing"] = record.fails(finder, names, error.details["exit_code"], printed)
             error.details["copy_notes"] = [*error.details.get("copy_notes", []), *_lacking(record.target, prover.workspace.copy, printed)]
+            if failed and not error.details["failing"] and not any(finder.among(failed, cited) for own in names for cited in record.area.behaviors[own].proof):
+                others = list(dict.fromkeys(_redaction.redact(test.id)[:_mistakes.CODE] for test in failed))
+                raise _sealed.SealError("other-tests-fail", f"{_exits(finder.argv, error.details['exit_code'])}: {_observed.who(others)}. Leave out what fails, or mend it.", **error.details) from None
         raise
 
 
@@ -250,11 +259,12 @@ def prove(target: Path, given: str | None, name: str | None, asked: list[str], a
                     break  # The others left it too little time.
                 if not record.each or error.code not in AS_THEY_ARE:
                     raise
+                told = error.code in ("other-tests-fail", "no-tests-ran")  # These errors name the command.
                 for own in [own for own in names if own in waiting]:  # The others have tests of their own.
                     rows[own] = {"title": area.behaviors[own].title, "tried": 0, "noticed": 0, "state": AS_THEY_ARE[error.code],
-                                 "why": [_exits(_filled(argv, tested), error.details["exit_code"])], "failed_with": _tail(error.details)}
+                                 "why": [str(error) if told else _exits(_filled(argv, tested), error.details["exit_code"])], "failed_with": _tail(error.details)}
                     waiting.remove(own)
-                report |= {"success": False, "hints": list(dict.fromkeys([*report["hints"], str(error), *error.details.get("copy_notes", [])]))}
+                report |= {"success": False, "hints": list(dict.fromkeys([*report["hints"], *([] if told else [str(error)]), *error.details.get("copy_notes", [])]))}
             finally:
                 usual = max(usual, tests.usual)
     if any(row["state"] in _observed.RAN for row in rows.values()):

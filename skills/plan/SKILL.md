@@ -57,7 +57,7 @@ For ambiguous or long work, restate the outcome in your own words: the actor, th
 exclusion or planned retirement. Give the canonical plan one `## Product direction` heading with four single
 lines starting `Decision:`, `User impact:`, `Exclusions:` and `Retirements:`, using `none` for an absence and
 `unknown` for unresolved scope. The [review packet](../../docs/review-packet.md) reads them. When a feature map or an
-[adopted area](../adopt/references/keep-it-true.md#change-what-it-does) exists, start with
+[adopted area](../adopt/references/keep-it-true.md) exists, start with
 [`features lookup`](../../docs/features.md) and treat matches as leads; what an area lists stays true unless the user
 changes it.
 
