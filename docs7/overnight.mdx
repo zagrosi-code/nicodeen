@@ -19,10 +19,10 @@ none works from a full, forgetful memory.
 First you see what the run may do. Nothing starts until you say yes. Shortened:
 
 ```text
-Build /work/app/planning/shop with Claude Code while nobody watches: 3 units left (01-cart, 02-returns, 03-receipts)
+Build planning/shop with Claude Code while nobody watches: 3 units left (01-cart, 02-returns, 03-receipts)
 
 It may
-  - change files in /work/app, and commit on overnight/shop
+  - change files in /work/app, and commit on overnight/shop, a new branch from main
   - run `npm run test`, with any arguments
 On questions, it
   - Decides by itself and logs it: names in the code; how the code is organized inside; how it is tested; …
@@ -103,14 +103,17 @@ agreed to.
 ## When it stops trying
 
 A unit is left to you, with what was tried, when the same check fails the same way in two sessions, when a check passes
-and then fails on the same files, or when a whole session changes nothing that counts. The next unit goes on.
-`undo` keeps its unfinished files.
+and then fails on the same files, or when a whole session changes nothing that counts. Its unfinished files are set
+aside, with the command that brings them back, and the next unit goes on.
 
 ## Keep it safe
 
-Claude Code runs only the commands you agreed to, but a test can do whatever its code does. For a stricter line, add
-“in a sandbox”: every command may then write only in the project and reach no network. Codex always works like that. Its
-sandbox can't commit, so the run commits after each session.
+Claude Code runs only the commands you agreed to, whatever your own settings allow. Files that Git ignores and nothing
+could bring back, such as a local database, are copied first, and no session may delete them.
+
+A test can still do whatever its code does. For a stricter line, add “in a sandbox”: every command may then write only
+in the project and reach no network. Codex always works like that. Its sandbox can't commit, so the run commits after
+each session.
 
 On a plan you pay nothing extra, and it never goes on with paid credits unless your policy leaves `money` to it. With an
 API key, it asks for a limit first.

@@ -99,6 +99,9 @@ def test_damaged_plan_does_not_hide_help_or_leak_untrusted_content(tmp_path):
     ("Answer the review comments", "pull-request"), ("Which PRs need me first?", "pull-request"), ("Explain this codebase", "explain"),
     ("How does the login work?", "explain"), ("How do I check this change?", "verify"), ("Our CLAUDE.md is out of date", "agents-md"),
     ("Is my app safe to launch?", "security"), ("Did I leak any API keys?", "security"), ("Keep the agent away from my secrets", "guardrails"),
+    ("Can it build overnight?", "overnight"), ("Keep building tonight and don't stop for questions", "overnight"),
+    ("Can you work while I'm asleep?", "overnight"), ("What may you decide without asking me?", "overnight"),
+    ("Where did we leave off?", "resume"), ("Stop the agent from deleting my database", "guardrails"),
     ("Remember that dates are in UTC", "agents-md"), ("Remove the slop from my branch", "cleanup"),
 ])
 def test_capability_topics_are_discoverable(question, topic, tmp_path):

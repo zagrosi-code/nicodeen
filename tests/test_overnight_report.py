@@ -30,7 +30,7 @@ def test_the_page_says_what_was_built_what_waits_and_what_was_decided(night, cap
         build_auth(night.runtime, night.root, night.project)
         section = night.project / AUTH / "sections" / f"{SECTION}.md"
         # The host refuses some commands only for the way they are written, which nobody can allow.
-        denied = [("Bash", "cd src &&\n npm install left-pad"), ("Bash", "npm install left-pad"),
+        denied = [("Bash", "cd src &&\n npm install left-pad"), ("Bash", "npm install left-pad"), ("Bash", "echo 'never closed"),
                   ("Bash", 'pytest "$PWD" | tail; git status'), ("WebFetch", "https://example.com")]
         return {"dollars": 2.5, "tokens": 1200, "denied": denied, "said": section.name}
 

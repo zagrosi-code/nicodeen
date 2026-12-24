@@ -23,6 +23,11 @@ TOPICS = {
     "updates": (r"auto(?:matic(?:ally)?)?[- ]?updat\w*|updat\w* nicodeen|nicodeen updates?|launchagent",
                 ["auto-update status", "auto-update install", "auto-update check", "auto-update uninstall"],
                 "Set up nicodeen's daily updates for Codex and Claude Code on this Mac, and check that they run."),
+    "overnight": (r"overnight|unattended|tonight|(?:all|through the|by|every) night|morning report|while (?:i|we)(?:'?m| am|'?re| are)? (?:\w+ ){0,2}(?:sleep\w*|asleep|away|gone|out)\b|"
+                  r"(?:keep|go(?:es)?|continue) (?:on )?(?:build|work|cod)ing|(?:without|don'?t|never|not) (?:\w+ ){0,2}(?:stop\w*|ask\w*|wait\w*) (?:for|me)\b|"
+                  r"who decides|(?:what|which) (?:\w+ ){0,3}(?:decide|ask me)",
+                  ["overnight start", "overnight report", "overnight stop", "question answer", "question policy"],
+                  "Use nicodeen to keep building this project until 7:00 and don't stop for questions."),
     "undo": (r"undo\w*|undid|roll(?:ed|ing)?[- ]?back|revert\w*|recover\w*|restor\w*|lost (?:\w+ ){0,2}(?:files?|work|changes?|edits?)|"
              r"deleted (?:\w+ ){0,2}files?|take (?:\w+ ){0,3}back",
              ["undo show", "undo restore", "undo list", "undo find", "undo save"],

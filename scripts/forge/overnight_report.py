@@ -110,17 +110,17 @@ def _cost(state: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _refused(root: Path, folder: Path, state: Mapping[str, Any]) -> dict[str, int]:
-    """What sessions tried that the user did not approve, and how often. A command that the host refused only for the way it
-    was written is not among them: allowing it would change nothing."""
+    """What sessions tried that the user did not approve, and how often. A command that was refused only for the way it was
+    written is not among them: allowing it would change nothing."""
     path, found = folder / _unattended.APPROVED, Counter()
     for tool, about in (denied for entry in state["rounds"] for denied in entry.get("denied", ())):
         if tool == "Bash" and state["asked"]["host"] == "claude":
             try:
                 found.update(_guard.beyond(root, about, _storage.load_json(path)))
-            except (OSError, ValueError):  # Shell that the guard cannot read, which it refused for that.
-                found[" ".join(about.split())[:200]] += 1
-        else:
-            found[" ".join((about if tool == "Bash" else f"{tool} {about}").split())[:200]] += 1
+                continue
+            except (OSError, ValueError):  # What was approved is gone, so nobody can tell the two apart.
+                pass
+        found[" ".join((about if tool == "Bash" else f"{tool} {about}").split())[:200]] += 1
     return dict(found)
 
 

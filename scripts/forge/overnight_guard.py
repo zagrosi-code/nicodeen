@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from . import output as _output
 from . import unattended as _unattended
 from . import verification as _verification
-from .guard_shell import ShellReader
+from .guard_shell import GuardError, ShellReader
 
 if TYPE_CHECKING:
     from .guard_shell import Shell
@@ -68,11 +68,14 @@ def refused(context: _Context) -> Iterator[tuple[str, str]]:
 
 
 def beyond(root: Path, command: str, approved: Mapping[str, Any]) -> list[str]:
-    """What in a refused command the run was not approved for: nothing where the host only refused the way it was written."""
+    """What in a refused command the run was not approved for: nothing where only the way it was written was refused."""
     from . import guardrails
 
     event = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(root)}
-    return list(dict.fromkeys(found.what for found in _commands(guardrails._Context(event, root, "claude"), approved)))
+    try:
+        return list(dict.fromkeys(found.what for found in _commands(guardrails._Context(event, root, "claude"), approved)))
+    except GuardError:  # Shell that the guard cannot follow, whatever it runs.
+        return []
 
 
 def _commands(context: _Context, approved: Mapping[str, Any]) -> Iterator[Beyond]:

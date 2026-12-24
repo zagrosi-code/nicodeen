@@ -29,6 +29,7 @@ from . import overnight_session as _session
 from . import overnight_tree as _tree
 from . import overnight_units as _units
 from . import projects as _projects
+from . import provenance as _provenance
 from . import questions as _questions
 from . import storage as _storage
 from . import unattended as _unattended
@@ -339,12 +340,10 @@ class Runner:
 
     def _check_place(self, entry: dict[str, Any], given: dict[str, Any]) -> None:
         """A session adds commits to its branch, under rules it cannot change. Whatever else happened, nothing goes on."""
-        from . import provenance
-
         branch, commit = _tree.tip(self.root)
         if branch != self.asked["branch"]:
             raise End("moved", f"a session left {self.asked['branch']} for {branch or 'no branch'}")
-        if entry["from"] and commit and not provenance.is_ancestor(self.root, entry["from"], commit):
+        if entry["from"] and commit and not _provenance.is_ancestor(self.root, entry["from"], commit):
             raise End("moved", f"a session rewrote {branch}; it was at {entry['from'][:12]} before")
         approved = self.folder / _unattended.APPROVED
         if not approved.is_file() or _storage.load_json(approved) != given:

@@ -205,6 +205,21 @@ def test_what_cannot_go_well_is_refused_before_anything_runs(house, monkeypatch,
     assert not (house.root / ".git/nicodeen/overnight/run.json").exists()
 
 
+def test_what_the_user_wrote_is_committed_before_the_first_session(house):
+    question = house.project / "notes.md"
+    question.write_text("Written tonight.", encoding="utf-8")
+    hook = house.root / ".git/hooks/commit-msg"
+    hook.write_text("#!/bin/sh\necho 'no ticket number' >&2\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    approved = house.approved("--foreground")
+    code, said = house.start(*approved)
+    assert code == 1 and "Git refuses that here" in said["error"] and "no ticket number" in said["error"] and not house.calls()
+    hook.unlink()
+    assert house.start(*approved)[0] == 0
+    first = git(house.root, "log", "--format=%H %s", "--reverse", "--grep=^docs: keep project as it was").splitlines()[0]
+    assert "project/notes.md" in git(house.root, "show", "--name-only", "--format=", first.split()[0])
+
+
 def test_a_plan_on_its_own_is_no_run(house):
     unit = house.root / "alone"
     unit.mkdir()

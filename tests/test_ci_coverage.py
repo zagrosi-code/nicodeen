@@ -192,7 +192,8 @@ def test_pr_covers_every_module_and_platform_smokes():
     platform = Counter(f"tests/test_{name}.py" for name in (
         "providers", "automatic_updates", "stable_update", "helper_termination",
         "lock_files", "install_config_safety", "repository_paths", "native_host_selection", "design_kit",
-        "undo", "lost_files", "finish_check", "hook_calls", "handover"))
+        "undo", "lost_files", "finish_check", "hook_calls", "handover", "policy", "questions", "answers", "headless",
+        "overnight_start", "overnight_run", "overnight_units", "overnight_guard", "overnight_report", "overnight_guide"))
     windows = Counter(f"tests/test_{name}.py" for name in (
         "attestation_records", "verification_history", "rule_briefs", "workflow_efficiency"))
     aliases = Counter(f"tests/test_{name}.py" for name in (

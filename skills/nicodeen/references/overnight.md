@@ -75,6 +75,8 @@ and commit without asking. Where another page tells you to ask the user or to st
   {helper} implement-progress --planning-dir "{unit_dir}" --section "{section}" --stage blocked --requirement REQ-003 --reason "{what fails, what you tried, what the user has to decide}"
   ```
 
-  Once your prompt quotes their ruling, start it again with `--stage started` and go by that.
-- **Commit** each proven section with the project's folder. Never push.
+  Leave its files as they are, uncommitted: the run sets them aside. Once your prompt quotes the user's ruling, start it
+  again with `--stage started` and go by that.
+- **Commit** each proven section with the project's folder. Never push. Take back your own work with `git restore` or
+  `git revert`.
 - **End** in ten lines at most: what works and which check showed it, what waits, what was refused.

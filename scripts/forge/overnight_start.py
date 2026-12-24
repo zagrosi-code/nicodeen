@@ -269,6 +269,9 @@ def start(args: argparse.Namespace) -> dict[str, Any]:
         if _provenance.commit_id(root, f"refs/heads/{asked['branch']}"):
             raise ValueError(f"This run commits on {asked['branch']}: `git switch {asked['branch']}` first.")
         _provenance.git(root, "switch", "--quiet", "--create", asked["branch"])
+    # What the user wrote in the project's folder is safe from here on, and a hook that refuses commits says so while they are there.
+    if not cut_off and (refused := _tree.commit(root, f"docs: keep {project.name} as it was before the run", project)):
+        raise ValueError(f"A run commits what it builds, and Git refuses that here: {refused}")
     ends = _until(args.until).timestamp() if args.until else time.time() + args.hours * 3600
     if args.foreground:
         end = _overnight_run.go(root, project, asked, digest, ends, paid, [*again, "--approve", digest])
