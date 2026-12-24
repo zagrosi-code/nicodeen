@@ -4,6 +4,7 @@ import contextlib
 import itertools
 import json
 from pathlib import Path
+import shutil
 
 import pytest
 
@@ -227,7 +228,8 @@ def test_an_answer_during_a_run_waits_for_its_session_to_end(shop):
 
 @pytest.mark.parametrize("words, text", [
     (("B",), SHOP), (("b.",), SHOP), (("(b)",), SHOP), (("b)",), SHOP), (("option", "b"), SHOP), (("the shop pays RETURN shipping",), SHOP),
-    (("A", "refund", "for", "all."), "A refund for all."), (("I", "pay."), "I pay."), (("7", "days."), "7 days.")])
+    (("'b'",), SHOP), (("“B”",), SHOP), (("answer:", "b"), SHOP), (("Option", "\"b\""), SHOP), (("I'm", "the", "payer."), "I'm the payer."),
+    (("A", "refund", "for", "all."), "A refund for all."), (("I", "pay."), "I pay."), (("7", "days."), "7 days."), (("24",), "24")])
 def test_a_letter_or_a_few_words_say_it(shop, words, text):
     _, project = shop
     assert answer("return-shipping", *words, path=project)[1].get("answer") == text
@@ -235,6 +237,7 @@ def test_a_letter_or_a_few_words_say_it(shop, words, text):
 
 @pytest.mark.parametrize("words, said", [
     (("c",), "has the answers a, b: give one, or your own words"), (("2",), "has the answers a, b"),
+    (("option", "2"), "has the answers a, b"), (("1.",), "has the answers a, b"),
     (("??",), "Answer with a letter, or in your own words"),
     (("b,", "but", "only", "for", "members"), "say all of it in words: “The shop pays return shipping, …”"),
     (("As", "in", "REQ-009."), "has no REQ-009"), (("Yes. (x, answered 2026-01-01)",), "without the note that ends an answer")])
@@ -281,7 +284,7 @@ def test_a_plan_without_a_spec_notes_the_answer(tmp_path):
 
 def test_an_answer_about_a_unit_that_got_stuck_goes_to_its_next_session(shop):
     _, project = shop
-    name = forge().overnight_units.park(project, BILLING, "`pytest` failed the same way twice.")
+    name = forge().overnight_units.park(project, BILLING, "`pytest` failed the same way twice.", "session 1")
     before = tree(project)
     code, said = answer(name, "a", path=project)
     assert code == 0 and said["next_action"] == f"go on with {BILLING} by that answer"
@@ -315,6 +318,15 @@ def test_a_sandbox_that_closes_gits_folder_takes_an_answer_unless_a_run_is_not_o
     assert code == 1 and "The run here is not over" in said["error"] and question(project)["answer"]["text"] == SHOP
 
 
+def test_the_branch_that_has_the_question_is_named(shop):
+    repo, project = shop
+    folder = forge().unattended.folder(repo)
+    folder.mkdir(parents=True)
+    (folder / "run.json").write_text(json.dumps({"version": 1, "ended": {}, "asked": {"branch": "overnight/project"}}), encoding="utf-8")
+    assert answer("sizes", "a", path=project)[1]["error"].endswith(
+        "Those here: return-shipping. The last run here built on another branch: `git switch overnight/project`, then answer.")
+
+
 def test_a_run_in_another_checkout_is_named(shop):
     repo, project = shop
     runtime = forge()
@@ -337,6 +349,9 @@ def test_the_question_finds_its_project(shop, monkeypatch):
     (repo / "other/project-manifest.md").write_text("# Other\n")
     code, said = answer("next-one", "a")
     assert code == 1 and "2 projects in" in said["error"] and "other" in said["error"]
+    git(repo, "add", "other")
+    shutil.rmtree(repo / "other")
+    assert "There is no question next-one" in answer("next-one", "a")[1]["error"], "The index still names what is gone from the disk."
     code, said = answer("return-shipping", "a", path=repo / "projct")
     assert code == 1 and "there is no such folder" in said["error"]
 

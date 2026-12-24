@@ -34,6 +34,13 @@ PLAIN = frozenset("""
     readonly realpath return rev rg rm rmdir sed select seq set sha1sum sha256sum shasum shift shopt sleep sort stat strings tac tail
     tee test touch tr tree true type typeset ulimit uname uniq unset uptime uuidgen wait wc which whoami xxd yq
 """.split())
+SYSTEM = ("/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/opt/homebrew/bin")  # Elsewhere, any program can be `ls`.
+# Where such a command writes a file that its arguments name in a way of its own, or runs another program.
+ASIDE = {name: re.compile(pattern) for name, pattern in {
+    "find": r"-fprint(?:0|f)?|-fls", "rg": r"--pre(?:=.*)?|--hostname-bin.*", "sort": r"-[a-zA-Z]*o.*|--(?:o|comp).*",
+    "sed": r"(?s:(?:.*[;{}\n\d$/|,#@!])?[gIipmM\d]*w\s+(?!/dev/std).+)",
+    "yq": r"-[a-zA-Z]*i[a-zA-Z]*|--inplace.*|-s|--split-exp.*"}.items()}
+VALUED = {"uniq": ("-f", "-s", "-w"), "xxd": ("-c", "-g", "-l", "-n", "-o", "-R", "-s")}  # Their second file is the one they write.
 # What says only which version stands here, for any program, and for those that spell it their own way.
 VERSION, OWN_VERSION = ("--version", "--help", "-V", "-version"), (["node", "-v"], ["npm", "-v"], ["go", "version"])
 # These run what follows them, which is judged by itself. `sudo` and `npx` do more than that.
@@ -47,6 +54,7 @@ GIT = frozenset("""
 LISTING = {"branch": ("--list", "-l", "--contains", "--merged", "--no-merged"), "tag": ("--list", "-l", "--contains", "--merged"),
            "config": ("get", "list", "--get", "--get-all", "--get-regexp"), "remote": ("get-url", "show"), "reflog": ("show",),
            "stash": ("list", "show"), "worktree": ("list",)}
+_CHANGES = re.compile(r"-[ef]|--(?:e|u).*|--force")  # With these, what else would list something changes it.
 GIT_CHANGES = ("add", "apply", "commit", "mv", "restore", "revert", "rm")
 ELSEWHERE = ("--git-dir", "--work-tree", "--namespace")  # Options that point Git at another repository.
 # Variables that switch the project's own checks off, in Git itself and in the usual tools for its hooks.
@@ -90,7 +98,7 @@ class Night:
 
     def _command(self, shell: Shell) -> Iterator[Beyond]:
         words = [shell.text(index) for index in range(len(shell.argv))]
-        if not {_unattended.MARKER, "*"}.isdisjoint(shell.environment) or words[:1] == ["unset"] and _unattended.MARKER in words:
+        if not {_unattended.MARKER, "*"}.isdisjoint(shell.environment) or _drops_mark(words):
             yield Beyond(None, "a command here keeps the mark that ties it to this run", "leave the environment as it is")
         elif any(_unattended.covers(command, words) or self._covers_in_folder(shell, command, words) for command in self.allowed):
             self.covered += filter(None, shell.argv)  # What `npx` runs for it is approved with it.
@@ -99,8 +107,11 @@ class Night:
                              f"that command was approved for {self.context.target}, not for {shell.cwd}", "run it there")
         elif shell.program == "git":
             yield from self._git(shell)
-        elif not (self.free or not words or shell.program in PLAIN or shell.wrapper and shell.program in THROUGH
-                  or any(shell.argv[0] is word for word in self.covered) or self._is_helper(shell) or words in OWN_VERSION
+        elif not self.free and _writes_aside(shell.program, words):
+            yield Beyond(None, f"`{shell.program}` would write a file or run a program by one of its own options here",
+                         "send what it prints to a file with `>` instead")
+        elif not (self.free or not words or _known(shell, words[0]) or any(shell.argv[0] is word for word in self.covered)
+                  or self._is_helper(shell, words) or words in OWN_VERSION
                   or len(words) == 2 and words[1] in VERSION and shell.program == words[0]):
             shown = _redaction.redact(_wording.pretty_command([word or "…" for word in words[:3]]))
             yield Beyond(shown, f"`{shown}` is not among the commands approved for this run: {_unattended.listed(self.allowed)}",
@@ -112,10 +123,12 @@ class Night:
         return bool(folder) and _unattended.covers(inner, words) and shell.cwd is not None and (
             self.context.key(shell.cwd) == self.context.key(self.context.resolve(folder, self.context.target, follow=True) or ""))
 
-    def _is_helper(self, shell: Shell) -> bool:
+    def _is_helper(self, shell: Shell, words: list[str | None]) -> bool:
+        """Whether it runs the helper, but for what only the host has it do: a hook can be given any command as its check."""
         given, helper = shell.text(1), self.approved["helper"]
         path = self.context.resolve(given, shell.cwd) if shell.program in ("python3", "python", "py") and given else None
-        return path is not None and self.context.key(path) == self.context.key(self.context.resolve(helper, None) or helper)
+        return (path is not None and self.context.key(path) == self.context.key(self.context.resolve(helper, None) or helper)
+                and [word for word in words[2:] if word != "--pretty"][:2] != ["hooks", "run"])
 
     def _files(self, shell: Shell) -> Iterator[Beyond]:
         """What a command would do to files that a run leaves alone. Paths that nobody can tell from its words pass."""
@@ -137,7 +150,7 @@ class Night:
         elif held := self._among(self.approved.get("held", ()), path, below=gone):
             yield Beyond(None, f"only the user changes {held}", "ask with the helper's `question ask`, and go on with the rest")
         elif os.path.lexists(path) and (lost := self._among(self.approved.get("uncopied", ()), path)):
-            yield Beyond(None, f"Git has no copy of {lost}, and it was too big for the run to keep one", NO_COPY)
+            yield Beyond(None, f"Git has no copy of {lost}, and the run could keep none", NO_COPY)
 
     def _among(self, names: list[str], path: str, below: bool = False) -> str | None:
         """Which of these files the path is, or lies in where a name ends in a slash; with `below`, also one that lies in it."""
@@ -192,12 +205,35 @@ class Night:
             yield Beyond("git add --force", "`git add --force` would commit what this project keeps out of Git", ONLY_THE_USER)
         elif call.command not in GIT:
             listing = LISTING.get(call.command, ())
-            looks = bool(listing) and (words[:1] and words[0] in listing or call.command == "config" and len(words) == 1 or
-                                       call.command not in ("stash", "worktree") and all(word and word.startswith("-") for word in words))
+            looks = bool(listing) and not any(word and _CHANGES.fullmatch(word) for word in words) and (
+                words[:1] and words[0] in listing or call.command == "config" and len(words) == 1 or
+                call.command not in ("stash", "worktree") and all(word and word.startswith("-") for word in words))
             if not looks:
                 yield Beyond(f"git {call.command}",
                              f"`git {call.command}` could leave this run's branch, change what stands there or reach others",
                              f"{ONLY_THE_USER}. Your own edits you take back with `git restore`")
+
+
+def _known(shell: Shell, given: str | None) -> bool:
+    """Whether it is one of the plain commands, or one that runs what follows it, and not another program of that name."""
+    folder = (given or shell.program or "").rpartition("/")[0]
+    return (not folder or folder in SYSTEM) and (shell.program in PLAIN or shell.wrapper and shell.program in THROUGH)
+
+
+def _drops_mark(words: list[str | None]) -> bool:
+    """Whether a command of the shell takes the mark of the run out of the environment of what follows."""
+    if words[:1] == ["exec"]:
+        return any(word and re.fullmatch(r"-[a-z]*c[a-z]*", word) for word in words[1:2])
+    return words[:1] in (["unset"], ["declare"], ["typeset"], ["export"]) and any(word and _unattended.MARKER in word for word in words)
+
+
+def _writes_aside(program: str | None, words: list[str | None]) -> bool:
+    if pattern := ASIDE.get(program or ""):
+        return any(word and pattern.fullmatch(word) for word in words[1:])
+    if (valued := VALUED.get(program or "")) is None:
+        return False
+    files = [word for before, word in zip(words, words[1:], strict=False) if before not in valued and not (word or "").startswith("-")]
+    return len(files) > 1
 
 
 def _rewrites(word: str | None) -> bool:

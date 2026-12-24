@@ -147,18 +147,18 @@ def commands(root: Path, project: Path) -> tuple[list[list[str]], list[list[str]
     others: list[list[str]] = []
     for text in (*named, *planned):
         with suppress(ValueError):  # A line for a shell: the user can allow what it runs.
-            argv = _verification.declared_command(text)[1]
-            folder, words = _unattended.in_folder(argv)
+            folder, words = _unattended.in_folder(_unattended.words(text))
+            words = _verification.declared_command(shlex.join(words) if folder else text)[1]  # Without the variables it sets.
             stem = _stem(words)
             if words[0] in ("TODO", "TBD"):  # A plan that is being written.
                 continue
             unsafe = any(_unattended.UNSAFE.search(word) and not ("." in word and _checks(word)) for word in stem)
             if unsafe or text in named and not any(map(_checks, stem)):
-                others.append(argv)
+                others.append(_unattended.placed(folder, words))
                 continue
             for command in (stem, *([*stem[:-1], more] for more in ALSO.get(tuple(stem), ())),
                             *([[stem[0], stem[2]]] if stem[1:] == ["run", "test"] else [])):
-                found.append(["sh", "-c", f"cd {shlex.quote(folder)} && {shlex.join(command)}"] if folder else command)
+                found.append(_unattended.placed(folder, command))
     return _shortest(found), _shortest(others)
 
 

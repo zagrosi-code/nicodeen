@@ -83,7 +83,7 @@ def test_a_question_of_the_runs_own_replaces_none_of_a_session(night):
 
 def test_a_unit_that_got_stuck_twice_or_on_no_check_stays_with_the_user(night):
     units, others = night.runtime.overnight_units, {"unit": REPORTS, "moved": True, "ended_at": "9999"}
-    stuck = {"unit": AUTH, "parked": units.park(night.project, AUTH, "It has no idea.")}
+    stuck = {"unit": AUTH, "parked": units.park(night.project, AUTH, "It has no idea.", "session 1")}
     assert units.another_try(night.project, [stuck, others]) == []
     checks(night, 1)()
     assert units.another_try(night.project, [stuck, stuck, others]) == []
@@ -209,6 +209,20 @@ def test_a_unit_whose_suite_fails_names_the_check(night):
         return {"how": "stopped"}
 
     night.go(checks(night, 1, section=()), others)
+
+
+def test_receipts_that_nobody_can_read_leave_their_unit_to_the_user_and_the_rest_goes_on(night):
+    def spoils():
+        checks(night, 1)()
+        for path in (night.unit / "implementation").rglob("*.json"):
+            if SECTION in path.name:
+                path.write_text('{"half": ', encoding="utf-8")
+
+    end, rounds = night.go(spoils, night.build(BILLING, REPORTS))
+    assert end.how == "waiting" and "cannot be read" in night.question(f"{AUTH}-stuck")["question"]
+    assert answer(rounds[0]["parked"], "a", path=night.project)[0] == 0
+    commit(night.root, "Answer")
+    assert night.go(nothing())[0].how == "waiting"
 
 
 def test_a_ruling_that_no_session_got_to_yet_is_not_asked_for_again(night):

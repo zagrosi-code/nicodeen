@@ -60,10 +60,13 @@ TOPICS = {
     "debug": (r"debug\w*|bug|crash\w*|fail\w*|broken|regression", ["debug-record"],
               "Use nicodeen to find out why this test fails. Reproduce it and show me the cause before you fix it."),
     "overnight": (r"overnight|unattended|(?:keep|build|work|cod|go|run|finish|do)\w* (?:\w+ ){0,5}tonight|morning report|(?:build|work|cod|go)(?:ing)? (?:\w+ ){0,3}(?:all|through the|by) night|"
-                  r"while (?:i|we)(?:'?m| am|'?re| are)? (?:\w+ ){0,2}(?:sleep\w*|asleep|away|gone|out)\b|"
-                  r"(?:build|work|cod)ing (?:\w+ ){0,5}(?:until|till|without (?:me|stopping|questions))|"
-                  r"(?:don'?t|never) (?:stop|wait) (?:for|to ask)|without (?:stopping|waiting) for|"
-                  r"who decides|what (?:\w+ )?(?:you|it|the agent) (?:decides?|asks? me)",
+                  r"while (?:i|we)(?:'?m| am|'?re| are)? (?:\w+ ){0,2}(?:sleep\w*|asleep)|"
+                  r"(?:keep|build|work|cod|go|run|finish)\w* (?:\w+ ){0,6}while (?:i|we)(?:'?m| am|'?re| are)? (?:\w+ ){0,2}(?:away|gone|out)|"
+                  r"(?<!was )(?<!were )(?:build|work|cod)ing (?:\w+ ){0,5}(?:without (?:me|stopping|questions)|(?:until|till) "
+                  r"(?:\d|noon|midnight|(?:the )?morning|dawn|tomorrow|everything|it(?:'?s| is) (?:done|built)|"
+                  r"(?:i|we)(?:'?m| am|'?re| are| come| get)? (?:wake|back|up)))|"
+                  r"(?:(?:do(?:n'?t| not)|never) (?:stop|wait)|without (?:stopping|waiting)) (?:to ask|for (?:me|us|my|our|questions?|answers?|any\w+))|"
+                  r"who decides(?: what)?(?=\W*$)|what (?:\w+ )?(?:you|it|the agent) (?:decides?|asks? me)",
                   ["overnight start", "overnight report", "overnight stop", "question answer", "question policy"],
                   "Use nicodeen to keep building this project until 7:00 and don't stop for questions."),
     "user-testing": (r"user[- ]?test\w*|dogfood\w*|qa", [],

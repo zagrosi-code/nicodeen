@@ -26,6 +26,7 @@ if os.name != "nt":
     import fcntl
 
 HOSTS = {"claude": "Claude Code", "codex": "Codex"}
+TURN_ENDS = ("result", "turn.completed", "turn.failed")  # The event with which either host says that its turn is over.
 PROMPT, OUT, ERR, RECORD = "prompt.md", "out.jsonl", "err.txt", "session.json"
 # What building takes. Claude Code's other tools message people, publish pages, schedule work or leave the checkout. On
 # Windows it runs commands in the Bash that comes with Git, so that one set of rules holds everywhere.
@@ -69,6 +70,10 @@ class Ending:
     error: str = ""
     extra: bool = False
     worked: bool = False  # It used a tool, so that what failed later is about its work and not about how it was started.
+
+
+def installed(host: str) -> bool:
+    return shutil.which(host) is not None
 
 
 def program(host: str) -> str:
@@ -149,6 +154,12 @@ def held(path: Path) -> bool:
     return False
 
 
+def begun(folder: Path) -> bool:
+    """Whether a session was started here. Whoever was about to can have been killed just before."""
+    out = folder / OUT
+    return "pid" in _record(folder) or running(folder) or out.is_file() and out.stat().st_size > 0
+
+
 def last_word(folder: Path) -> float:
     """When a session last printed something, as a file's time; 0 for one that never began."""
     try:
@@ -158,7 +169,7 @@ def last_word(folder: Path) -> float:
 
 
 class Watch:
-    """What a Claude Code session has done so far. Each look reads on from the last one."""
+    """What a session has done so far. Each look reads on from the last one."""
 
     def __init__(self, folder: Path):
         self.path, self.read = folder / OUT, 0
@@ -177,7 +188,7 @@ class Watch:
         said = said[:said.rfind(b"\n") + 1]
         self.read += len(said)
         for event in _parsed(said.decode("utf-8", "replace").split("\n")):
-            self.over = time.monotonic() if event.get("type") == "result" else None
+            self.over = time.monotonic() if event.get("type") in TURN_ENDS else None
             self.paying |= bool((event.get("rate_limit_info") or {}).get("isUsingOverage"))
             for part in _content(event):
                 if part.get("type") == "tool_use":

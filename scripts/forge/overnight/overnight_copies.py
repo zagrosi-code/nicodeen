@@ -1,7 +1,7 @@
 """Copies of what Git could not bring back: the files it ignores, such as a local database, an order book or `.env`."""
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
 from datetime import datetime
 import filecmp
 import os
@@ -34,38 +34,43 @@ def _made(name: str) -> bool:
     return any(part.casefold() in MADE for part in path.parts) or bool(MADE_FILES.search(path.name))
 
 
-def ignored(root: Path, own: Collection[str]) -> tuple[list[str], dict[str, int]]:
-    """The files Git ignores here that no tool could make again, and what of them is too much to copy: each folder or file
-    with its bytes. `own` are the project's paths, whose records a run writes itself."""
+def ignored(root: Path, own: Collection[str]) -> tuple[list[str], dict[str, str]]:
+    """The files Git ignores here that no tool could make again, and each folder or file of them that cannot be copied, with
+    why. `own` are the project's paths, whose records a run writes itself."""
     listed = str(_provenance.git(root, "ls-files", "-z", "--others", "--ignored", "--directory", "--exclude-standard"))
     found: dict[str, dict[str, int]] = {}
+    left: dict[str, str] = {}
     for name in sorted(filter(None, listed.split("\0"))):  # Git names a folder and what is in it, the folder first here.
         if (name != "./" and not _made(name) and not any(name.rstrip("/") == path or name.startswith(f"{path}/") for path in own)
                 and not any(name.startswith(folder) for folder in found if folder.endswith("/"))):
-            found[name] = dict(_files(root, name))
+            found[name] = dict(_files(root, name, left))
     taken: list[str] = []
-    left: dict[str, int] = {}
     room = MOST_BYTES
     for name, files in sorted(found.items(), key=lambda item: sum(item[1].values())):
         if (size := sum(files.values())) <= room and len(taken) + len(files) <= MOST_FILES:
             taken, room = [*taken, *files], room - size
         else:
-            left[name] = size
+            left[name] = f"{size / 1e6:,.0f} MB"
     return sorted(taken), left
 
 
-def _files(root: Path, name: str) -> list[tuple[str, int]]:
-    """The regular files at a path, by their own path, each with its size. Links and made folders are passed over."""
-    if not name.endswith("/"):
-        path = root / name
-        return [(name, path.stat().st_size)] if path.is_file() and not path.is_symlink() else []
-    found = []
-    for folder, folders, files in os.walk(root / name):
+def _files(root: Path, name: str, left: dict[str, str]) -> Iterator[tuple[str, int]]:
+    """The files at a path, by their own path, each with its size. Folders that tools make are passed over; links, and what
+    this user cannot read, go into `left`."""
+    def closed(error: OSError) -> None:
+        left[f"{Path(os.fsdecode(error.filename)).relative_to(root).as_posix()}/"] = "not readable"
+
+    walked = os.walk(root / name, onerror=closed) if name.endswith("/") else [(str((root / name).parent), [], [Path(name).name])]
+    for folder, folders, files in walked:
         folders[:] = [entry for entry in folders if entry.casefold() not in MADE]
-        for path in (Path(folder, entry) for entry in files if not MADE_FILES.search(entry)):
-            if path.is_file() and not path.is_symlink():
-                found.append((path.relative_to(root).as_posix(), path.stat().st_size))
-    return found
+        for path in (Path(folder, entry) for entry in (*folders, *files) if not MADE_FILES.search(entry)):
+            own = path.relative_to(root).as_posix()
+            if path.is_symlink():
+                left[own] = "a link"
+            elif path.is_file() and not os.access(path, os.R_OK):
+                left[own] = "not readable"
+            elif path.is_file():
+                yield own, path.stat().st_size
 
 
 def make(root: Path, own: Collection[str], folder: Path) -> dict[str, Any]:

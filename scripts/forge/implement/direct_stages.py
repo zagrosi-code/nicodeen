@@ -124,7 +124,8 @@ def _start(args: argparse.Namespace, planning_dir: Path) -> int:
     except TimeoutError as exc:
         return state_first.failure(planning_dir, "direct-busy", state_first.busy_message(exc))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        return state_first.failure(planning_dir, "direct-start", str(exc))
+        closed = " Direct saves the starting tree in Git's own folder, which a sandbox can close: use Plan instead."
+        return state_first.failure(planning_dir, "direct-start", str(exc) + (closed if "insufficient permission" in str(exc) else ""))
     return output.print_json({"success": True, "criteria": CRITERIA, **direct.summary(planning_dir, record, current)})
 
 

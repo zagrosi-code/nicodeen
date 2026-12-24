@@ -16,11 +16,17 @@ from ..implement import usage as _usage
 from ..project import handover as _handover
 from ..project import projects as _projects
 from ..project import questions as _questions
+from ..undo import undo_pick as _undo_pick
+from ..undo import undo_plan as _undo_plan
 from ..undo import undo_save as _undo_save
+from ..undo import undo_scan as _undo_scan
+from ..undo import undo_store as _undo_store
 
 PATHS = 200  # Per Git command, well under every system's limit.
 WAIT = 3  # Seconds that a Git command of someone else may take before its lock looks left behind.
 RECORDS = PurePosixPath(_questions.FOLDER).parts[0]
+SHARED = ("main", "master", "trunk", "develop", "development", "production")
+HOOKS = (".claude/settings.json", ".claude/settings.local.json")  # What these name runs in the next session, outside every rule.
 
 
 def tip(root: Path) -> tuple[str | None, str | None]:
@@ -40,25 +46,71 @@ def locked(root: Path) -> Path | None:
 
 
 def shared(root: Path, branch: str) -> bool:
-    """Whether others take this branch for the project itself."""
+    """Whether this branch is the project itself to others, by its name or since there is no other here."""
     head = _provenance.git(root, "symbolic-ref", "-q", "refs/remotes/origin/HEAD", check=False)
-    return branch in ("main", "master") or (head or "").strip() == f"refs/remotes/origin/{branch}"
+    return (branch in SHARED or (head or "").strip() == f"refs/remotes/origin/{branch}"
+            or str(_provenance.git(root, "for-each-ref", "--format=%(refname)", "refs/heads")).split() == [f"refs/heads/{branch}"])
+
+
+def holds(root: Path, commit: str) -> bool:
+    """Whether the branch checked out here has all that a commit brings, by itself or squashed into one of its own."""
+    if _provenance.is_ancestor(root, commit, "HEAD"):
+        return True
+    merged = _provenance.git(root, "merge-tree", "--write-tree", "HEAD", commit, check=False)  # Git before 2.38 cannot tell.
+    return merged is not None and merged == _provenance.git(root, "rev-parse", "HEAD^{tree}")
+
+
+def unable(root: Path) -> str | None:
+    """Why Git could add no commit here, such as a missing name or a key that does not sign. It makes one that nothing
+    points at to see that."""
+    if not (tree := _provenance.git(root, "rev-parse", "--verify", "-q", "HEAD^{tree}", check=False)):
+        return None  # The first commit will show it.
+    try:
+        _provenance.git(root, "commit-tree", *(["-S"] if signed(root) else []), "-p", "HEAD", "-m", "Can Git commit here?", tree.strip())
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
+def signed(root: Path) -> bool:
+    return (_provenance.git(root, "config", "--type=bool", "commit.gpgsign", check=False) or "").strip() == "true"
 
 
 def own(root: Path, project: Path) -> list[str]:
     """Where a project keeps its brief, plans and records: its folder, or its own part of it where that is the checkout."""
     manifest = _projects.read_manifest(project, [])
     mine = [project] if project != root else [*(root / unit for unit in manifest.splits), root / RECORDS, manifest.path]
-    if (brief := manifest.source) and brief.is_relative_to(root) and not any(brief.is_relative_to(path) for path in mine):
-        mine.append(brief)
-    return [path.relative_to(root).as_posix() for path in mine]
+    return [name for path in (*mine, manifest.source) if path and (name := _undo_pick.inside(root, path, root))]
 
 
-def dirty(root: Path, project: Path | None) -> list[str]:
-    """Every file that differs from the last commit, but for those of a project given here. Another repository in here ends with
-    a slash."""
-    mine = own(root, project) if project else []
-    return [name for name in _handover._changed(root) if not _in(name, mine)]
+def within(root: Path, names: Iterable[str], paths: Iterable[str]) -> set[str]:
+    """Which of these names are one of the paths or lie in it, as this disk tells names apart: most of those on a Mac take
+    letter case and accents that are spelled otherwise for the same."""
+    same = _undo_store.fold_name if os.path.lexists(root / ".GIT") else str
+    places = {same(path.rstrip("/")) for path in paths}
+    return {name for name in names if not places.isdisjoint(map(same, _undo_scan.lineage(name)))}
+
+
+def dirty(root: Path, project: Path | None, never: Iterable[str] = ()) -> list[str]:
+    """Every file that differs from the last commit, but for those of a project given here and those `never` to be committed.
+    Another repository in here ends with a slash."""
+    names = _handover._changed(root)
+    out = within(root, names, [*(own(root, project) if project else ()), *never])
+    return [name for name in names if name not in out]
+
+
+def committed(root: Path, since: str | None, names: Collection[str]) -> set[str]:
+    """Which of these files the commits after one changed: all of them, where that commit is gone."""
+    if not since or not _provenance.commit_id(root, since):
+        return {*names}
+    return {*_literally(root, names, "diff", "--name-only", "-z", "--no-renames", since, "HEAD").split("\0")} - {""}
+
+
+def exposed(root: Path, names: Collection[str]) -> dict[str, bool]:
+    """Which files under these paths, all of which Git ignored once, it does not ignore now, and whether someone has committed
+    each of them."""
+    known = {*_literally(root, [name.rstrip("/") for name in names], "ls-files", "-z").split("\0")} - {""}
+    return {name: name in known for name in sorted(known | within(root, _handover._changed(root), names))}
 
 
 def marks(root: Path, names: Collection[str]) -> dict[str, str]:
@@ -73,24 +125,48 @@ def touched(path: Path, moment: float) -> bool:
     return path.lstat().st_mtime > moment
 
 
-def commit(root: Path, message: str, project: Path | None = None, also: Iterable[str] = ()) -> str | None:
-    """Commit every change that Git does not ignore, or only what is a project's own `also` with some other files. Returns why
-    not, such as what a hook said. Another repository in here stays out of it: Git would keep its name, and none of its files."""
+def commit(root: Path, message: str, project: Path | None = None, also: Iterable[str] = (), never: Iterable[str] = ()) -> str | None:
+    """Commit every change that Git does not ignore, or only what is a project's own `also` with some other files, but nothing
+    of what is `never` to be committed. Returns why not, such as what a hook said. Another repository in here stays out of it:
+    Git would keep its name, and none of its files."""
+    locked(root)  # Another Git command may be about to end.
     try:
         if project:
             _provenance.git(root, "reset", "--quiet")  # What a session had staged of the rest is not for this commit.
-        only = [*own(root, project), *also] if project else None
-        _literally(root, [name for name in _handover._changed(root) if not name.endswith("/") and (only is None or _in(name, only))],
-                   "add", "--all")
-        if _provenance.git(root, "diff", "--cached", "--quiet", check=False) is None:
-            _provenance.git(root, "commit", "--quiet", "--message", message, timeout=1800)
+        names = [name for name in _handover._changed(root) if not name.endswith("/")]
+        if out := within(root, names, never) | _foreign(root, names):
+            _literally(root, out, "reset", "--quiet", "HEAD")
+        only = within(root, names, [*own(root, project), *also]) if project else {*names}
+        _commit(root, message, sorted(only - out))
     except ValueError as exc:
         return str(exc)
     return None
 
 
-def _in(name: str, paths: Iterable[str]) -> bool:
-    return any(name == path or name.startswith(f"{path}/") for path in paths)
+def _commit(root: Path, message: str, names: list[str]) -> None:
+    for again in (False, True):
+        there = [name for name in names if os.path.lexists(root / name)]
+        _literally(root, there, "add", "--all")
+        _literally(root, sorted({*names} - {*there}), "rm", "--quiet", "--cached", "--ignore-unmatch")  # Even where that is staged.
+        if _provenance.git(root, "diff", "--cached", "--quiet", check=False) is not None:
+            return
+        try:
+            _provenance.git(root, "commit", "--quiet", "--message", message, timeout=1800)
+            return
+        except ValueError:  # A hook that formats what it is given refuses that once, and takes what it made of it.
+            if again or not _literally(root, names, "diff", "--name-only"):
+                raise
+
+
+def _foreign(root: Path, names: Iterable[str]) -> set[str]:
+    """Which of these are repositories of their own that someone staged, and that the last commit does not know."""
+    folders = {name for name in names if (root / name).is_dir() and not (root / name).is_symlink()}
+    return folders - _in_head(root, folders)
+
+
+def _in_head(root: Path, names: Collection[str]) -> set[str]:
+    """What the last commit has at these paths."""
+    return {*_literally(root, names, "ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD").split("\0")}
 
 
 def _literally(root: Path, names: Collection[str], *args: str) -> str:
@@ -100,13 +176,13 @@ def _literally(root: Path, names: Collection[str], *args: str) -> str:
                    for start in range(0, len(listed), PATHS))
 
 
-def saved(root: Path, project: Path, label: str, proven: Collection[str] = ()) -> dict[str, Any] | None:
-    """Have `undo` keep a session's unfinished changes, but for what is proven, so that `clear` can take them out of the way.
-    None where there are none, or none that it can keep."""
-    if not (names := [name for name in dirty(root, project) if name not in proven and not name.endswith("/")]):
+def saved(root: Path, label: str, names: Iterable[str]) -> dict[str, Any] | None:
+    """Have `undo` keep these files, so that `clear` can take them out of the way. None where it can keep none of them."""
+    if not (names := list(names)):
         return None
-    state, facts, _ = _undo_save.save(root, "aside", label)
-    names = [name for name in names if name not in facts["left_out"]]
+    state, facts, store = _undo_save.save(root, "aside", label)
+    out = {store.same(name.rstrip("/")) for name in facts["left_out"]}
+    names = [name for name in names if out.isdisjoint(map(store.same, _undo_scan.lineage(name)))]
     return {"state": state["id"], "files": names, "at": tip(root)[1]} if names else None
 
 
@@ -114,25 +190,25 @@ def clear(root: Path, names: Collection[str]) -> None:
     """Put these files back as the last commit has them. What is not in it goes first: a folder can stand where a file was.
     Where such a folder holds more than these files, it stays, since Git would take away what it ignores in there too."""
     _literally(root, names, "reset", "--quiet", "HEAD")
-    committed = set(_literally(root, names, "ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD").split("\0"))
-    for path in (root / name for name in names if name not in committed):
+    known = _in_head(root, names)
+    for path in (root / name for name in names if name not in known):
         path.unlink(missing_ok=True)
         for folder in path.parents:
             if folder == root or folder.is_dir() and any(folder.iterdir()):
                 break
             if folder.is_dir():
                 folder.rmdir()
-    _literally(root, [name for name in names if name in committed and ((root / name).is_symlink() or not (root / name).is_dir())],
+    _literally(root, [name for name in names if name in known and ((root / name).is_symlink() or not (root / name).is_dir())],
                "checkout", "--quiet", "HEAD")
 
 
 def bring_back(root: Path, aside: Mapping[str, Any]) -> dict[str, Any]:
     """The command that puts back those of the files that nobody has changed since, and those that someone did, with the
-    command that shows what they were: putting them back whole would take away what was built since."""
-    since = {*_handover._changed(root), *aside["files"]}
-    if aside["at"] and _provenance.commit_id(root, aside["at"]):
-        since = {*_handover._changed(root),
-                 *_literally(root, aside["files"], "diff", "--name-only", "-z", "--no-renames", aside["at"], "HEAD").split("\0")}
+    command that shows what they were: putting them back whole would take away what was built since. None of that where
+    undo no longer has them."""
+    if _held(root, aside) is None:
+        return {"command": None, "since": [], "look": None}
+    since = {*_handover._changed(root), *committed(root, aside["at"], aside["files"])}
 
     def said(action: str, names: list[str], *more: str) -> str | None:
         return _wording.shell_command(command("undo", action, str(aside["state"]), *more, "--target-dir", str(root),
@@ -143,6 +219,26 @@ def bring_back(root: Path, aside: Mapping[str, Any]) -> dict[str, Any]:
             "look": said("show", changed, "--diff")}
 
 
+def _held(root: Path, aside: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The state in which undo keeps this, which it drops once it is too old."""
+    if (store := _undo_store.find_store(root)) is None:
+        return None
+    return next((state for state in _undo_save.read_states(store)["states"] if state["id"] == aside["state"]), None)
+
+
+def lay_out(root: Path, aside: Mapping[str, Any], place: Path) -> list[str]:
+    """Write what is set aside into a folder, each file under its own path, for a session whose sandbox closes Git's folder,
+    where undo keeps it. Returns the files that this work had deleted."""
+    store, state = _undo_store.open_store(root), _held(root, aside)
+    assert state is not None
+    there = {store.same(name): name for name in _undo_plan.tree_entries(store, state["tree"])}
+    with _undo_store.scratch_index(store) as index:
+        store.git("read-tree", state["tree"], index=index)
+        store.git("checkout-index", "--quiet", "--force", f"--prefix={place.as_posix()}/", "-z", "--stdin", index=index,
+                  data=_undo_store.join_names(there[key] for name in aside["files"] if (key := store.same(name)) in there))
+    return [name for name in aside["files"] if store.same(name) not in there]
+
+
 class Kept:
     """What a session must leave as it was: the user's settings, the brief, and what they have or have not answered.
     `held` is plain data, so that a run that was killed can still tell what a session changed."""
@@ -151,8 +247,11 @@ class Kept:
         self.project, self.held = project, held
 
     @classmethod
-    def now(cls, root: Path, project: Path) -> Kept:
-        files = [root / _usage.CONFIG, Path(_guard_config.config_path(root)), _projects.read_manifest(project, []).source]
+    def now(cls, root: Path, project: Path, unit: str | None = None) -> Kept:
+        """What stands there now. A session on one unit leaves the list of all units alone, too."""
+        manifest = _projects.read_manifest(project, [])
+        files = [root / _usage.CONFIG, Path(_guard_config.config_path(root)), *(root / name for name in HOOKS), manifest.source,
+                 manifest.path if unit else None]
         return cls(project, {"files": {str(path): cls._content(path) for path in files if path}, "questions": _questions.load(project)})
 
     def paths(self) -> list[Path]:
@@ -166,7 +265,7 @@ class Kept:
         found = []
         for name, content in self.held["files"].items():
             path = Path(name)
-            if (now := self._content(path)) != content and not (ended and now is not None and touched(path, ended)):
+            if (now := self._content(path)) != content and not (ended is not None and now is not None and touched(path, ended)):
                 if now is not None:
                     _storage.write_bytes(aside / path.name, now.encode("latin-1"))
                 if content is None:
@@ -178,7 +277,7 @@ class Kept:
 
     def _questions_back(self, aside: Path, levels: Mapping[str, str], ended: float | None) -> Iterator[str]:
         folder, before = _questions.Place(self.project).folder, self.held["questions"]
-        theirs = {path for path in _storage.entries(folder, "*.json") if ended and touched(path, ended)}
+        theirs = {path for path in _storage.entries(folder, "*.json") if ended is not None and touched(path, ended)}
         for path in _storage.entries(folder, "*.json"):
             if path in theirs:
                 continue

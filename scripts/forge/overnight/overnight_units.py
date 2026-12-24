@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 from contextlib import suppress
+from datetime import datetime
 from pathlib import Path
 import re
 from typing import Any, NamedTuple
@@ -116,6 +117,22 @@ def proven(root: Path, project: Path, names: Collection[str]) -> set[str]:
     return {one for one in names if any(_within(one, name) for name in same)}
 
 
+def checked_at(project: Path, unit: str) -> float:
+    """When the check of the last section that a unit recorded had passed, as a file's time; 0 where none was. It ran on all
+    that stood here then, whether or not a record names it."""
+    times = []
+    with suppress(OSError, ValueError):
+        status = project / unit / _policy.STATUS_FILE
+        rows = (_storage.load_json(status).get("sections") or {} if status.is_file() else
+                _state.load_implementation_state(project / unit)["completed_sections"])
+        for row in rows.values():
+            if exact := (row.get("verification_result") or {}).get("finished_at"):
+                times.append(datetime.fromisoformat(exact))
+            elif row.get("completed_at"):
+                times.append(datetime.fromisoformat(row["completed_at"]) + _unit_evidence.SECOND)
+    return max(times).timestamp() if times else 0
+
+
 def halfway(project: Path, unit: str, at: Standing, names: Collection[str]) -> bool:
     """Whether what a unit left in the checkout may be half of something: none of its sections is recorded, one that is not has
     begun, or one of these files is for such a section alone, as a test that cannot pass before the user has answered. Else
@@ -219,18 +236,20 @@ def _said(entry: Mapping[str, Any]) -> str:
     return f"It said: “{words[:299] + '…' if len(words) > 300 else words}”" if words else "It said nothing."
 
 
-def _ask(project: Path, name: str, kind: str, text: str, held: str, options: list[dict[str, str]]) -> str:
+def _ask(project: Path, name: str, kind: str, text: str, held: str, options: list[dict[str, str]], by: str | None) -> str:
     known = _questions.load(project)
     while (known.get(name) or {"kind": kind})["kind"] != kind:  # A session gave its own question that name.
         name += "-run"
-    _questions.save(project, {"name": name, "kind": kind, "topic": kind, "question": text, "options": options, "requirements": [],
-                              "blocks": [held], "state": "open", "asked_at": _storage.now_iso(), "answer": None})
+    if by is None or known.get(name, {}).get("asked_by") != by:
+        _questions.save(project, {"name": name, "kind": kind, "topic": kind, "question": text, "options": options, "requirements": [],
+                                  "blocks": [held], "state": "open", "asked_at": _storage.now_iso(), "asked_by": by, "answer": None})
     return name
 
 
-def park(project: Path, unit: str, why: str) -> str:
-    """Hold back a unit that got nowhere until the user says how to go on. Returns the question's name."""
-    return _ask(project, f"{unit.lower()}-stuck", "stuck", f"{unit} got stuck: {why} How should it go on?", unit, [AGAIN])
+def park(project: Path, unit: str, why: str, by: str) -> str:
+    """Hold back a unit that got nowhere until the user says how to go on. Returns the question's name. `by` names the session
+    that shows it: a run that was killed right after it asked comes back to that one, and what the user answered since stands."""
+    return _ask(project, f"{unit.lower()}-stuck", "stuck", f"{unit} got stuck: {why} How should it go on?", unit, [AGAIN], by)
 
 
 def another_try(project: Path, rounds: Sequence[Mapping[str, Any]]) -> list[str]:
@@ -241,16 +260,17 @@ def another_try(project: Path, rounds: Sequence[Mapping[str, Any]]) -> list[str]
         if question["kind"] == "stuck" and question["state"] == "open":
             [unit] = question["blocks"]
             helped = any(old["unit"] != unit and old.get("moved") and old["ended_at"] > question["asked_at"] for old in rounds)
-            if helped and sum(old["unit"] == unit and "parked" in old for old in rounds) < 2 and failing(
-                    project / unit, [*standing(project, unit).left, SUITE]):
-                (project / _questions.FOLDER / f"{name}.json").unlink()
-                found.append(unit)
+            if helped and sum(old["unit"] == unit and "parked" in old for old in rounds) < 2:
+                with suppress(OSError, ValueError):  # Its own records; the other units go on.
+                    if failing(project / unit, [*standing(project, unit).left, SUITE]):
+                        (project / _questions.FOLDER / f"{name}.json").unlink()
+                        found.append(unit)
     return found
 
 
-def rulings(project: Path, unit: str, since: str | None = None) -> list[str]:
+def rulings(project: Path, unit: str, since: str | None = None, by: str | None = None) -> list[str]:
     """Ask about each section that ended blocked or disputed, unless the user was asked about that already. One that a
-    session has ended the same way `since` they answered could not go on with their answer."""
+    session has ended the same way `since` they answered could not go on with their answer. `by` is as in `park`."""
     unit_dir, asked, known = project / unit, [], _questions.load(project)
     ended = [name for name, entry in _unit_evidence.read_unit(unit_dir).sections.items() if entry["status"] in RULED]
     at = {event["section"]: event["timestamp"] for event in _compatibility.progress_events(unit_dir)} if ended else {}
@@ -258,6 +278,7 @@ def rulings(project: Path, unit: str, since: str | None = None) -> list[str]:
         name = f"{unit}-{section.removeprefix('section-')}".lower()
         text = f"{unit}'s {section} is {found['outcome']}: {found['reason']} How should it go on?"
         before = known.get(name)
-        if not before or before["question"] != text or before["state"] == "answered" and since and at[section] >= since:
-            asked.append(_ask(project, name, "ruling", text, f"{unit}/{section}", []))
+        if (not before or before["question"] != text or before["state"] == "answered" and since and at[section] >= since
+                or by and before.get("asked_by") == by):
+            asked.append(_ask(project, name, "ruling", text, f"{unit}/{section}", [], by))
     return asked

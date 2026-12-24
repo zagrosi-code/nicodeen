@@ -33,7 +33,8 @@ from . import unit_evidence as _unit_evidence
 HEADING = "## Answers"  # In the brief and in a section, over every line that came from an answer.
 SAID = re.compile(r"\(([a-z0-9-]+), answered \d{4}-\d\d-\d\d\)\s*$")  # What such a line ends with.
 CHOSEN = ("choice", "decision")  # The kinds whose answer belongs to a requirement; what others say goes to the next session.
-LETTER = re.compile(r"(?:option |answer )?[(\[]?([a-z])(?![\w'’])([)\].:,;]*)\s*(.*)", re.I | re.S)
+LETTER = re.compile(r"(?:(?:option|answer):? )?[(\[]?([a-z]|\d(?=\W*$))(?![\w'’])([)\].:,;]*)\s*(.*)", re.I | re.S)
+QUOTED = re.compile(r"((?:(?:option|answer):? )?)[\"'`“‘]([a-z])[\"'`”’]", re.I)
 
 
 def _replaced(text: str, line: str) -> str | None:
@@ -296,6 +297,7 @@ def _chosen(question: dict[str, Any], words: list[str]) -> str:
         return same
     if not re.search(r"\w", said):
         raise ValueError("Answer with a letter, or in your own words.")
+    said = "".join(quoted.groups()) if (quoted := QUOTED.fullmatch(said)) else said
     if SAID.search(said):
         raise ValueError("Answer in your own words, without the note that ends an answer in the brief.")
     lettered = LETTER.fullmatch(said)
@@ -334,7 +336,9 @@ def answer(args: argparse.Namespace) -> dict[str, Any]:
             question = _decision(here, args.name.upper())
             question = asked.get(question["name"], question)
         elif not (question := asked.get(args.name)):
-            raise ValueError(f"There is no question {args.name}. Those here: {', '.join(asked) or 'none'}.")
+            raise ValueError(f"There is no question {args.name}. Those here: {', '.join(asked) or 'none'}." + (
+                f" The last run here built on another branch: `git switch {branch}`, then answer." if (
+                    branch := _unattended.away(here.root)) else ""))
         before, text, question = question, _chosen(question, args.answer), _about(here, question, args.requirement)
         if unknown := [name for name in _markdown.requirement_ids(text) if name not in _question_commands.requirements(here)]:
             raise ValueError(f"{here.root} has no {', '.join(unknown)}: the brief would ask for a requirement nobody wrote.")

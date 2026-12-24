@@ -39,11 +39,12 @@ class Night:
         monkeypatch.setattr(headless, "running", lambda folder: False)
         monkeypatch.setattr(headless, "read", lambda folder: self.ending)
         monkeypatch.setattr(headless, "program", lambda host: host)
+        monkeypatch.setattr(headless, "installed", lambda host: True)
         monkeypatch.setattr(runner, "time", SimpleNamespace(time=lambda: self.now, sleep=self._sleep, monotonic=time.monotonic))
 
     def _start(self, folder, host, argv, cwd, prompt, env):
         folder.mkdir(parents=True)
-        (folder / self.runtime.headless.OUT).touch()
+        (folder / self.runtime.headless.OUT).write_text("{}\n", encoding="utf-8")
         assert (cwd, env["NICODEEN_UNATTENDED"]) == (self.root, str(self.folder))
         self.prompts.append(prompt)
         self.commands.append(argv)
@@ -186,7 +187,7 @@ def test_a_session_that_was_cut_off_is_gone_on_with_once_from_its_files(night, h
         return {"how": how}
 
     end, rounds = night.go(half, half, night.build(BILLING, REPORTS))
-    assert "cut off" not in night.prompts[0] and "Its unfinished changes are still here" in night.prompts[1]
+    assert "unfinished" not in night.prompts[0] and "left unfinished changes here: see `git status`" in night.prompts[1]
     assert "parked" not in rounds[0] and rounds[1]["parked"] == f"{AUTH}-stuck" and end.how == "waiting"
 
 
@@ -351,7 +352,7 @@ def test_what_the_user_adds_or_deletes_after_a_crash_is_not_the_sessions(night):
     os.utime(night.root, (night.now - 90, night.now - 90))
     dirty = sorted(night.runtime.overnight_tree.dirty(night.root, night.project))
     assert dirty == ["drafts/letter.md", "half.py", "old/unused.py", "src/mine.py"]
-    assert night.runtime.overnight_run.of_the_user(night.root, night.folder, night.state(), dirty) == ["drafts/letter.md", "src/mine.py"]
+    assert night.runtime.overnight_state.of_the_user(night.root, night.folder, night.state(), dirty) == ["drafts/letter.md", "src/mine.py"]
 
 
 def test_an_answer_that_could_not_be_taken_in_outlasts_a_crash(night):
@@ -430,7 +431,7 @@ def test_a_run_stopped_on_another_branch_writes_nothing_there(night):
     assert night.go(nothing(how="limit", resets_at=night.now + 3600))[0].how == "stopped"
     assert git(night.root, "log", "-1", "--format=%s", "day") == "Ask" and night.question("return-shipping")["state"] == "open"
     assert [*(night.folder / "answers").iterdir()], "The answer waits for the next run on the right branch."
-    assert night.runtime.overnight_run.of_the_user(night.root, night.folder, night.state(), ["mine.py"]) == ["mine.py"]
+    assert night.runtime.overnight_state.of_the_user(night.root, night.folder, night.state(), ["mine.py"]) == ["mine.py"]
 
 
 def test_a_start_that_is_killed_leaves_the_last_run_as_it_was(night):
@@ -543,7 +544,7 @@ def test_an_answer_that_has_a_built_unit_built_again_does_not_make_it_look_stuck
 def test_a_finished_unit_is_committed_however_its_session_ended(night):
     end, rounds = night.go(night.build(AUTH, how="limit", resets_at=night.now + 60), nothing(), night.build(REPORTS))
     assert end.how == "waiting" and rounds[1]["parked"] == f"{BILLING}-stuck"
-    assert "Its unfinished changes" not in night.prompts[1] and (night.root / f"src/{AUTH}.py").exists()
+    assert "left unfinished changes here" not in night.prompts[1] and (night.root / f"src/{AUTH}.py").exists()
     assert git(night.root, "status", "--porcelain") == ""
 
 
@@ -641,6 +642,13 @@ def test_a_host_that_never_leaves_after_its_last_word_is_ended(night):
     assert end.how == "complete" and rounds[0]["how"] == "finished"
 
 
+def test_a_host_that_an_update_takes_away_for_a_moment_is_waited_for(night):
+    began, there = night.now, iter([True, False, False, True])
+    night.patch.setattr(night.runtime.headless, "installed", lambda host: next(there, True))
+    end, rounds = night.go(night.build(AUTH), night.build(BILLING, REPORTS))
+    assert end.how == "complete" and len(rounds) == 2 and night.now - began >= 300 and night.state()["waiting"] is None
+
+
 def test_a_step_of_the_project_itself_that_a_crash_cut_is_tried_again(night):
     night.runtime.brief.keep(night.project, night.runtime.projects.read_manifest(night.project, []))
     brief = night.project / "requirements.md"
@@ -655,7 +663,8 @@ def test_a_step_of_the_project_itself_that_a_crash_cut_is_tried_again(night):
 def test_a_run_killed_before_its_session_could_speak_tries_that_again(night):
     night.go(night.build(AUTH), night.build(BILLING), night.build(REPORTS))
     state = night.state()
-    first = {key: state["rounds"][0][key] for key in ("number", "unit", "action", "started_at", "from", "was", "whole", "cap", "told")}
+    first = {key: state["rounds"][0][key] for key in (
+        "number", "unit", "action", "started_at", "from", "was", "whole", "goes_on", "cap", "told")}
     git(night.root, "reset", "-q", "--hard", first["from"])
     night.keep({**state, "ended": None, "rounds": [first]})
     for later in ("0002", "0003"):
@@ -663,6 +672,88 @@ def test_a_run_killed_before_its_session_could_speak_tries_that_again(night):
     night.ending = night.runtime.headless.Ending()
     end, rounds = night.go(night.build(AUTH), night.build(BILLING), night.build(REPORTS))
     assert end.how == "complete" and [entry["how"] for entry in rounds] == ["cut", "finished", "finished", "finished"]
+
+
+def test_a_session_that_never_began_counts_for_nothing(night):
+    """The computer went off between the run's note of a session and its start. What the user did since is theirs."""
+    ask(night.project / BILLING, "return-shipping", "money", "--requirement", "REQ-002")
+    commit(night.root, "Ask")
+
+    def dies(*args):
+        raise Killed
+
+    start = night.runtime.headless.start
+    night.patch.setattr(night.runtime.headless, "start", dies)
+    with pytest.raises(Killed):
+        night.go()
+    night.patch.setattr(night.runtime.headless, "start", start)
+    assert answer("return-shipping", "b", path=night.project)[0] == 0
+    brief = night.project / "requirements.md"
+    brief.write_text(brief.read_text(encoding="utf-8").replace("REQ-003:", "REQ-003, monthly:"), encoding="utf-8")
+    commit(night.root, "My answer, and my own edit")
+    end, rounds = night.go(night.build(AUTH), night.build(BILLING, REPORTS))
+    assert end.how == "complete" and [entry["put_back"] for entry in rounds] == [[], []]
+    assert all(text in brief.read_text(encoding="utf-8") for text in ("REQ-003, monthly", "The shop pays"))
+
+
+def test_an_answer_to_what_a_killed_run_had_just_asked_stands(night):
+    def dies(*args):
+        raise Killed
+
+    keep = night.runtime.overnight_run.Runner.keep
+    night.patch.setattr(night.runtime.overnight_run.Runner, "keep", dies)
+    with pytest.raises(Killed):
+        night.go(nothing())
+    night.patch.setattr(night.runtime.overnight_run.Runner, "keep", keep)
+    assert answer(f"{AUTH}-stuck", "a", path=night.project)[0] == 0
+    end, rounds = night.go(night.build(AUTH), night.build(BILLING, REPORTS))
+    assert end.how == "complete" and night.question(f"{AUTH}-stuck")["state"] == "answered" and rounds[0]["parked"] == f"{AUTH}-stuck"
+    assert "Their answer: “Try again with a fresh session.”" in night.prompts[1]
+
+
+def test_a_run_that_was_cut_off_is_ended_by_its_own_rules_before_another_begins(night):
+    """Else what its last session wrote into the brief would pass for the user's words."""
+    brief = night.project / "requirements.md"
+    before = brief.read_text(encoding="utf-8")
+
+    def oversteps():
+        brief.write_text(before.replace("REQ-003:", "REQ-003, only on request:"), encoding="utf-8")
+        (night.root / "half.py").write_text("HALF = True\n", encoding="utf-8")
+
+    killed_after(night, oversteps)
+    os.utime(night.folder / "rounds/0001/out.jsonl")  # What stood here at its last word is all its own.
+    night.runtime.overnight_run.close(night.root, night.folder, night.state())
+    state = night.state()
+    assert state["ended"]["said"] == "another run took its place" and brief.read_text(encoding="utf-8") == before
+    assert state["rounds"][0]["put_back"][0].startswith("requirements.md changed") and list(state["left"]) == ["half.py"]
+    night.asked["hours"] = 4.0
+    end, _ = night.go(night.build(AUTH), night.build(BILLING, REPORTS))
+    assert end.how == "complete" and "left unfinished changes here" in night.prompts[1]
+
+
+@pytest.mark.parametrize("hook", ["exit 1", "if [ -f half.py ]; then echo 'half.py fails' >&2; exit 1; fi",
+                                  "if [ ! -f .git/seen ]; then touch .git/seen; echo 'files were formatted' >&2; exit 1; fi"])
+def test_an_answer_that_git_does_not_commit_ends_no_night(night, hook):
+    ask(night.project / BILLING, "return-shipping", "money", "--requirement", "REQ-002")
+    commit(night.root, "Ask")
+    path = night.root / ".git/hooks/pre-commit"
+    path.parent.mkdir(exist_ok=True)
+
+    def half():
+        path.write_text(f"#!/bin/sh\n{hook}\n", encoding="utf-8")
+        path.chmod(0o755)
+        (night.root / "half.py").write_text("HALF = True\n", encoding="utf-8")
+        assert answer("return-shipping", "b", path=night.project)[0] == 0
+        return {"how": "budget"}
+
+    def rest():
+        (night.root / "half.py").unlink()
+        path.unlink()
+        return night.build(AUTH)()
+
+    end, _ = night.go(half, rest, night.build(BILLING, REPORTS))
+    assert end.how == "complete" and night.state()["git_refused"] is None and not git(night.root, "status", "--porcelain")
+    assert "The shop pays return shipping." in git(night.root, "show", "HEAD:project/requirements.md")
 
 
 def test_a_project_that_is_the_whole_checkout_keeps_its_own_files_apart(tmp_path):
@@ -697,6 +788,6 @@ def test_a_commit_that_git_refuses_is_told_to_the_next_session(night):
         hook.unlink()
         return night.build(BILLING, REPORTS)()
 
-    _, rounds = night.go(night.build(AUTH), fixes)
-    assert "needs a docstring" in rounds[0]["commit_error"] and "needs a docstring" in night.prompts[1]
+    night.go(night.build(AUTH), fixes)
+    assert "needs a docstring" in night.prompts[1] and night.state()["git_refused"] is None
     assert not git(night.root, "status", "--porcelain")

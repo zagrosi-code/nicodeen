@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from datetime import datetime
+import os
+
 import pytest
 
 from attestation_support import commit, forge, git, read_only_git, run
@@ -93,6 +96,20 @@ def test_what_the_user_has_settled_is_no_longer_decided_for_them(night):
     assert answer("DEC-007", "Whole", "cents.", path=night.project)[0] == 0
     said = report(night)
     assert not said["decided"] and not said["assumed"] and list(said["answered"]) == ["report-format"]
+
+
+def test_two_runs_of_one_night_show_what_both_decided_and_nothing_of_the_users(night):
+    def logs(unit: str, number: str, requirement: str) -> None:
+        spec = night.project / unit / "spec.md"
+        spec.write_text(spec.read_text(encoding="utf-8") + LOG.replace("DEC-007", number).replace("REQ-002", requirement), encoding="utf-8")
+
+    def session(unit: str, *row: str):
+        return lambda: (logs(unit, *row), night.build(unit)())[1]
+
+    night.go(session(AUTH, "DEC-001", "REQ-001"), nothing(how="stopped"))
+    night.go(session(BILLING, "DEC-002", "REQ-002"), nothing(how="stopped"))
+    logs(REPORTS, "DEC-003", "REQ-003")  # With an agent, the next morning.
+    assert [row["id"] for row in report(night)["decided"]] == ["DEC-001", "DEC-002"]
 
 
 def test_a_run_counts_its_own_commits_only(night):
@@ -224,6 +241,50 @@ def test_everything_is_built_only_when_all_of_it_is_committed_and_nothing_is_ope
     assert text(night, capsys).startswith("Every unit is built, but more is to do.\n")
 
 
+def test_the_users_own_changes_are_not_the_next_sessions(night, capsys):
+    night.go(night.build(AUTH), nothing(how="failed", error="no such model"), nothing(how="failed", error="no such model"))
+    (night.root / "mine.py").write_text("MINE = True\n", encoding="utf-8")
+    page = text(night, capsys)
+    assert "Your own changes since. Commit them before the next run\n  mine.py\n" in page and "Not committed yet" not in page
+    assert "Next: commit your own changes first, then let it go on.\n" in page
+
+
+def test_what_a_run_built_is_looked_for_on_its_own_branch(night, capsys):
+    git(night.root, "branch", "other")
+    night.go(night.build(AUTH, BILLING, REPORTS))
+    git(night.root, "switch", "-q", "other")
+    page, said = text(night, capsys), report(night)
+    assert page.startswith("What the last run built is on night, and this checkout is on another branch.\nThe run ended at ")
+    assert page.endswith("Next: go to night, then ask again.\n  git switch night\n") and "Built" not in page and not said["complete"]
+    git(night.root, "merge", "-q", "--squash", "night")
+    git(night.root, "commit", "-q", "-m", "feat: the whole night")
+    git(night.root, "branch", "-q", "-D", "night")
+    assert report(night)["elsewhere"] is None and text(night, capsys).startswith("Everything is built.\n")
+
+
+def test_a_run_that_was_cut_off_lasted_until_its_last_word(night, capsys):
+    night.go(night.build(AUTH), nothing(how="stopped"))
+    out = night.folder / "rounds/0002/out.jsonl"
+    began = datetime.fromisoformat(night.state()["started_at"]).timestamp()
+    os.utime(out, (began + 5400, began + 5400))
+    night.keep({**night.state(), "ended": None})
+    assert ", 1 h 30 min. Start it again" in text(night, capsys)
+
+
+def test_a_record_that_nobody_can_read_hides_nothing_else(night, capsys):
+    def half():
+        (night.root / "half.py").write_text("HALF = True\n", encoding="utf-8")
+
+    def breaks():
+        (night.project / REPORTS / "status.json").write_bytes(b'{"version": 1, "mode": "sta')
+
+    night.go(half, breaks, nothing())
+    page = text(night, capsys)
+    assert f"  {REPORTS}: its records cannot be read; waits for {REPORTS}-stuck\n" in page and f"  {AUTH}-stuck (" in page
+    assert [row["files"] for row in report(night)["set_aside"]] == [["half.py"]]
+    assert night.go()[0].how == "waiting", "The next run begins all the same."
+
+
 def test_the_next_step_after_a_run_that_could_not_go_on_is_to_settle_why(night, capsys):
     night.go(nothing(how="failed", error="no such model"))
     page = text(night, capsys)
@@ -239,7 +300,7 @@ def test_what_a_copy_or_the_plan_does_not_cover_is_said(night, capsys):
     night.asked["decisions"]["money"] = "decide"
     night.go(night.build(AUTH, extra=True), night.build(BILLING, REPORTS))
     page = text(night, capsys)
-    assert "too big to copy, so look yourself whether they are as they were\n  data/\n" in page
+    assert "Not in Git and not copied, so look yourself whether they are as they were\n  data/\n" in page
     assert "2 sessions, 20 tokens, 2.00 dollars at list price, 1 session of it partly on paid usage credits.\n" in page
 
 
@@ -270,7 +331,7 @@ def test_a_requirement_is_as_proven_as_its_weakest_section(night):
     captured = {"verification_result": {"source": "captured"}}
     records = {"red": {**captured, "red_run": {"id": "1"}}, "green": captured, "said": {"verification_result": {"source": "manual"}}}
     report_module = night.runtime.overnight_report
-    night.patch.setattr(report_module._state, "load_implementation_state", lambda folder: {"completed_sections": records})
+    night.patch.setattr(report_module._implement_state, "load_implementation_state", lambda folder: {"completed_sections": records})
 
     def proof(*sections):
         row = {"id": "REQ-001", "unit": AUTH, "state": "verified", "sections": [{"section": name} for name in sections]}

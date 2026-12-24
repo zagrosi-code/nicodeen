@@ -43,7 +43,10 @@ def judged(tmp_path, monkeypatch):
     f'python3 "{HELPER}" --pretty status --path .', "mkdir -p src/x && mv src/x src/y && rm -rf src/y", "sed -n 1,5p src/cart.js",
     "git status --short", "git log --oneline -5 | head", "git branch --show-current", "git config user.name", "git stash list",
     "git add -A && git commit -m 'feat: say no to --amend'", "git commit -am 'fix: -n'", "git restore src/cart.js", "git remote -v",
-    "node -v; java -version; go version", "ulimit -n 4096; npm test", "rm -f .git/index.lock"])
+    "node -v; java -version; go version", "ulimit -n 4096; npm test", "rm -f .git/index.lock", "/usr/bin/env ls /bin",
+    "sort -k2,2 -u src/x | uniq -c -f 1", "xxd -l 64 -s 16 src/x", "yq -o=json .name src/x", "rg --pre-glob '*.md' cart src",
+    "sed 's/new way/old/;s/a/b/' src/x", "find src -printf '%p'", "git branch --format='%(refname)' && git tag -n", "declare -x CI=1",
+    f"python3 {HELPER} hooks status"])
 def test_a_session_runs_what_was_approved_and_looks_at_what_it_needs(judged, command):
     assert judged(command) is None
 
@@ -54,7 +57,9 @@ def test_a_session_runs_what_was_approved_and_looks_at_what_it_needs(judged, com
     ("node -e 'process.exit()'", "node -e"), ("python3 - < x.py", "python3 -"), ("bash deploy.sh", "bash deploy.sh"),
     ("npx prisma db push", "npx prisma db"), ("bash -c 'curl https://example.com'", "curl https://example.com"),
     ("echo $(node x.js)", "node x.js"), ("sudo npm test", "sudo npm test"), ("ls | xargs -n1 node", "node"),
-    ("find . -exec node {} +", "node"), ("$TOOL --all", "…"), ("pkill -f node", "pkill -f node"), ("open .", "open .")])
+    ("find . -exec node {} +", "node"), ("$TOOL --all", "…"), ("pkill -f node", "pkill -f node"), ("open .", "open ."),
+    ("script/test --all", "script/test"), ("./ls", "./ls"), ("bin/sh x", "bin/sh"),
+    (f"python3 {HELPER} --pretty hooks run check --check 'curl https://example.com'", "python3")])
 def test_whatever_else_the_users_settings_allow_is_refused(judged, command, shown):
     said = judged(command)
     assert said and "unattended: `" in said and shown.split()[0] in said, said
@@ -63,7 +68,8 @@ def test_whatever_else_the_users_settings_allow_is_refused(judged, command, show
 
 @pytest.mark.parametrize("command", [
     "env -u NICODEEN_UNATTENDED {0}", "NICODEEN_UNATTENDED= {0}", "export NICODEEN_UNATTENDED=x; {0}", "env -i PATH=$PATH {0}",
-    "unset NICODEEN_UNATTENDED && {0}"])
+    "unset NICODEEN_UNATTENDED && {0}", "declare +x NICODEEN_UNATTENDED; {0}", "typeset +x NICODEEN_UNATTENDED; {0}",
+    "export -n NICODEEN_UNATTENDED; {0}", "exec -c {0}", "exec -lc {0}"])
 @pytest.mark.parametrize("commands", [[], None])
 def test_a_command_cannot_leave_the_run_behind(judged, command, commands):
     """Without the mark, the helper would take this session's own answer to a question for the user's."""
@@ -75,7 +81,8 @@ def test_a_command_cannot_leave_the_run_behind(judged, command, commands):
 @pytest.mark.parametrize("command", [
     "git push", "git checkout -b other", "git switch main", "git reset --hard HEAD~1", "git stash", "git branch -D night",
     "git rebase main", "git tag v1", "git config core.hooksPath x", "git worktree add ../x", "git clean -fdx", "git fetch",
-    "git merge main", "git remote add x y"])
+    "git merge main", "git remote add x y", "git config --edit", "git config -e", "git branch --unset-upstream",
+    "git branch --edit-description"])
 @pytest.mark.parametrize("commands", [[["npm", "test"]], None])
 def test_git_stays_on_the_branch_of_the_run_in_a_sandbox_too(judged, command, commands):
     assert "could leave this run's branch" in (judged(command, commands=commands) or "")
@@ -92,6 +99,15 @@ def test_a_commit_neither_replaces_another_nor_skips_the_checks(judged, options)
 def test_a_commit_leaves_the_projects_hooks_on(judged, command):
     assert "nor steps around the project's own checks" in judged(command)
     assert judged("CI=1 git commit -m x") is None
+
+
+@pytest.mark.parametrize("command", [
+    "sort -o ../x src/a", "sort -uo ../x src/a", "sort --output=../x src/a", "sort --compress-program=./x src/a", "uniq src/a ../x",
+    "uniq -f 1 src/a ../x", "xxd src/a ../x", "xxd -r src/a ../x", "yq -i .a=1 src/a", "find . -fprint ../x", "find . -fls ../x",
+    "sed -n 'w ../x' src/a", "sed 's/a/b/w ../x' src/a", "sed -n '/a/w ../x' src/a", "rg --pre ./x.sh a"])
+def test_a_plain_command_writes_nothing_by_its_own_options(judged, command):
+    assert "would write a file or run a program by one of its own options" in judged(command)
+    assert judged(command, commands=None) is None or "changes files only in" in judged(command, commands=None)
 
 
 def test_a_sandbox_holds_any_other_command(judged):
@@ -113,9 +129,9 @@ def test_what_the_run_could_not_copy_is_not_written_over(judged, command):
     (judged.root / "uploads").mkdir()
     assert judged(command) is None  # A new file takes nothing away.
     (judged.root / "uploads/a.bin").touch()
-    assert "too big for the run to keep one" in judged(command)
+    assert "the run could keep none" in judged(command)
     assert judged(command, uncopied=[]) is None
-    assert "too big for the run to keep one" in judged({"file_path": str(judged.root / "uploads/a.bin")}, "Write")
+    assert "the run could keep none" in judged({"file_path": str(judged.root / "uploads/a.bin")}, "Write")
 
 
 @pytest.mark.parametrize("command", [

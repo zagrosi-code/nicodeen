@@ -24,28 +24,22 @@ from ..core import storage as _storage
 from ..core import wording as _wording
 from ..hooks import hook_calls as _hook_calls
 from ..hooks import hook_table as _hook_table
-from ..plan import decisions as _decisions
-from ..plan import validation as _validation
 from ..project import answers as _answers
 from ..project import projects as _projects
-from ..project import questions as _questions
-from . import overnight_copies as _copies
 from . import overnight_session as _session
+from . import overnight_state as _state
 from . import overnight_tree as _tree
 from . import overnight_units as _units
+from . import overnight_work as _work
 from . import unattended as _unattended
 from .overnight_units import Step
 
-STOP, LOG, BEFORE = "stop.json", "runner.log", "previous"
+STOP, LOG = "stop.json", "runner.log"
 POLL = 2.0  # Seconds between two looks at a session.
 SESSION_HOURS = 3.0  # A session that takes longer hangs or goes in circles; a fresh one goes on from its files.
 LAST_CALL = 600  # With fewer seconds left than this, no further session starts.
 PATIENCE = (60, 300, 900, 1800, 3600)  # Seconds until the next try when nobody says when a service or a limit is back.
-SAID = 4000
-# How a session ended when its own unit may be to blame; after any other ending the same step is simply tried again.
-JUDGED = ("finished", "budget", "hung", "cut")
-LINGER = 35 * 60  # Seconds that Claude Code may wait for a command in the background once a turn is over; then it hangs.
-COMMIT = re.compile(r"^\W*Commit:\s*`?(.+?)`?\W*$", re.M)
+LINGER = 35 * 60  # Seconds that a host may wait for a command in the background once a turn is over; then it hangs.
 
 
 class End(Exception):
@@ -56,56 +50,7 @@ class End(Exception):
         self.how, self.said = how, said
 
 
-def decided(project: Path) -> dict[str, dict[str, Any]]:
-    """Every decision the units have logged, by unit and id."""
-    return {f"{unit}/{name}": rows[0] for unit in _projects.read_manifest(project, []).splits
-            for name, rows in _decisions.logged_rows(_validation.decision_records(project / unit)).items()}
-
-
-def begin(root: Path, project: Path, folder: Path, asked: Mapping[str, Any], digest: str, ends: float,
-          billed_to: str | None, command: list[str]) -> dict[str, Any]:
-    """The state a run starts from: a new one, or that of a run with the same approval that never came to an end.
-    `billed_to` is who pays, where no plan does, and `command` starts this run again. Until the new state is written, the last
-    run's stands: it knows what is set aside, and where."""
-    if (last := _unattended.load(folder)) and not last["ended"]:
-        if last["approved"] == digest:
-            return {**last, "ends": last["ends"] if last["ends"] > time.time() else ends}
-        if last["rounds"] and _headless.running(_unattended.session_folder(folder, len(last["rounds"]))):
-            raise ValueError("A session of the last run is still at work, under what was approved then: `overnight stop` ends it.")
-    state = {"version": _unattended.VERSION, "approved": digest, "asked": dict(asked), "project": str(project),
-             "started_at": _storage.now_iso(), "ends": ends, "from": _tree.tip(root)[1], "decided": sorted(decided(project)),
-             "rounds": [], "waiting": None, "refused_answers": [], "left": {}, "ended": None, "billed_to": billed_to, "command": command,
-             **({name: last[name] for name in ("aside", "unfinished")} if last and last["project"] == str(project) else
-                {"aside": {}, "unfinished": None}),
-             "unsaved": _copies.make(root, _tree.own(root, project), folder)}
-    shutil.rmtree(folder / BEFORE, ignore_errors=True)
-    if last:
-        _storage.write_json(folder / BEFORE / _unattended.STATE, last)
-    if (folder / _unattended.ROUNDS).exists():
-        (folder / BEFORE).mkdir(exist_ok=True)
-        os.replace(folder / _unattended.ROUNDS, folder / BEFORE / _unattended.ROUNDS)
-    _storage.write_json(folder / _unattended.STATE, state)
-    return state
-
-
-def of_the_user(root: Path, folder: Path, last: Mapping[str, Any] | None, names: list[str]) -> list[str]:
-    """Which of these changed files no session of the last run left behind."""
-    if last is None or not last["ended"] and not last["rounds"]:
-        return names
-    if last["ended"]:
-        return [name for name, mark in _tree.marks(root, names).items() if last["left"].get(name) != mark]
-    place = _unattended.session_folder(folder, len(last["rounds"]))
-    return [] if _headless.running(place) else [name for name in names if _tree.touched(root / name, _headless.last_word(place))]
-
-
-class Runner:
-    def __init__(self, root: Path, project: Path, folder: Path, state: dict[str, Any]):
-        self.root, self.project, self.folder, self.state = root, project, folder, state
-        self.asked, self.rounds = state["asked"], state["rounds"]
-
-    def save(self) -> None:
-        _storage.write_json(self.folder / _unattended.STATE, self.state)
-
+class Runner(_work.Work):
     def run(self) -> End:
         """Go on until the run is over, and say why. An error of this program ends it too, and shows as that. A process
         that is told to end, as when the computer shuts down, writes nothing: the next start goes on from there."""
@@ -127,6 +72,16 @@ class Runner:
             if self._over(end):
                 return end
 
+    def close(self) -> None:
+        """End a run that was cut off, before one with other options begins: what its last session left is judged, put back and
+        committed as this run would have done it."""
+        end = None
+        if self.rounds and "ended_at" not in self.rounds[-1] and self.project.is_dir():
+            if _headless.running(self._place(self.rounds[-1])):
+                raise ValueError("A session of the last run is still at work, under what was approved then: `overnight stop` ends it.")
+            end = self._adopt()
+        self._over(end or End("stopped", "another run took its place"))
+
     def _over(self, end: End) -> bool:
         """Write down that the run is over, unless an answer that came in just now gives it more to do. Once the user has
         acted on the branch, nothing is written there, and what is not committed counts as theirs."""
@@ -138,18 +93,20 @@ class Runner:
                         self._take_answers()
                         if end.how == "waiting" and not _units.choose(self.project).done:
                             return False
+                    self.commit_rest()
                     self.state["to"] = _tree.tip(self.root)[1]
-                    self.state["left"] = _tree.marks(self.root, _tree.dirty(self.root, self.project))
+                    self.state["left"] = _tree.marks(self.root, _tree.dirty(self.root, None, self.never))
+                    self.state["ours"] = _state.ours(self.project, self.state)
             self.state.update(waiting=None, ended={"at": _storage.now_iso(), "how": end.how, "said": end.said})
             self.save()
         return True
 
     def _go(self) -> NoReturn:
         if self.rounds and "ended_at" not in self.rounds[-1]:
-            self._finish(self.rounds[-1], adopted=True)  # Its session may have outlived the runner that started it.
-        elif waiting := self.state["waiting"]:
+            self._adopt(going_on=True)
+        if waiting := self.state["waiting"]:
             self._wait(**waiting)
-        elif not self.rounds:
+        if not self.rounds:
             for unit in _projects.read_manifest(self.project, []).splits:
                 _units.rulings(self.project, unit)
         while True:
@@ -158,21 +115,19 @@ class Runner:
             with _unattended.alone(self.root, self.folder):
                 self._take_answers()
             self._check_limits()
-            self._finish(self._start(self._next()))
+            step = self._next()
+            self._reach_host()
+            self._finish(self._start(step))
 
     def _next(self) -> Step:
         """What comes next; ends the run when that is nothing."""
         step = _units.choose(self.project)
         if step.done == "waiting" and (again := _units.another_try(self.project, self.rounds)):
-            self._commit(f"docs: try {', '.join(again)} again after what other units changed")
+            self.commit(f"docs: try {', '.join(again)} again after what other units changed", ())
             step = _units.choose(self.project)
         if step.done:
             raise End(step.done, step.action)
         return step
-
-    def _commit(self, message: str) -> None:
-        if refused := _tree.commit(self.root, message, self.project):
-            raise End("error", f"Git refused a commit: {refused}")
 
     # What stops a run.
 
@@ -208,73 +163,72 @@ class Runner:
         self.state["waiting"] = None
         self.save()
 
+    def _reach_host(self) -> None:
+        """An update of the host can take its program away for a moment."""
+        host = self.asked["host"]
+        for seconds in PATIENCE[:3]:
+            if not _headless.installed(host):
+                self._wait(time.time() + seconds, f"{_headless.HOSTS[host]} is not installed here now")
+
     # One round: a session from its start to what it changed.
 
     def _take_answers(self) -> None:
-        """Take in what the user answered since the last session began."""
-        taken = []
+        """Take in what the user answered since the last session began. Another project of this checkout can be asking, too."""
+        taken: dict[Path, list[str]] = {}
         for path in _storage.entries(self.folder / _unattended.ANSWERS, "*.json"):
             told = _storage.load_json(path)
             name = told["question"]["name"]
             refused = [row for row in self.state["refused_answers"] if row["name"] != name]
             try:
                 _answers.take_in(told)
-                taken.append(name)
+                taken.setdefault(Path(told["root"]), []).append(name)
             except (OSError, ValueError) as exc:
                 refused.append({"name": name, "text": told["text"], "at": _storage.now_iso(), "error": str(exc)})
             self.state["refused_answers"] = refused
             self.save()  # Before it leaves the queue: a run that is killed right here has not lost what the user said.
             path.unlink()
-        if taken:
-            self._commit(f"docs: take in the answer to {', '.join(taken)}")
+        for project, names in taken.items():
+            self.commit(f"docs: take in the answer to {', '.join(names)}", (), project)
 
-    def _notes(self, step: Step) -> Iterator[str]:
-        """What a fresh session has to know that neither the ledger nor the plan says."""
-        if refused := self.rounds and self.rounds[-1].get("commit_error"):
-            yield f"What the last session changed is not committed, since Git refused that: {_wording.printable_text(refused)[:1000]}"
-        elif _tree.dirty(self.root, self.project):
-            yield "The session before this one was cut off. Its unfinished changes are still here: see `git status`, and go on from them."
-        for name, question in _questions.load(self.project).items():
-            if question["state"] == "answered" and step.unit in _questions.units(question["blocks"]):
-                yield f"The user was asked about {name}: “{question['question']}” Their answer: “{question['answer']['text']}”"
-        for aside in self.state["aside"].get(step.unit, ()):
-            back = _tree.bring_back(self.root, aside)
-            if back["command"]:
-                yield f"What a session left unfinished here is set aside. Bring it back if you want to go on from it: {back['command']}"
-            if back["since"]:
-                yield (f"Of what is set aside, {_wording.some(back['since'])} changed here since, so take over by hand what is still "
-                       f"missing. To see it: {back['look']}")
-        if step.unit:
-            standing = _units.standing(self.project, step.unit)
-            for name, failed in _units.failing(self.project / step.unit, _units.tried(standing)).items():
-                yield f"{name} last failed `{failed['command']}`: {failed['said']}"
+    def _place(self, entry: Mapping[str, Any]) -> Path:
+        return _unattended.session_folder(self.folder, entry["number"])
 
     def _start(self, step: Step) -> dict[str, Any]:
-        if (left := self.state["unfinished"]) and left != step.unit:  # An answer can send a run to another unit.
-            self._make_room(left)
-        before, kept = _units.standing(self.project, step.unit), _tree.Kept.now(self.root, self.project)
+        goes_on = self.begin(step.unit)
+        before, kept = _units.standing(self.project, step.unit), _tree.Kept.now(self.root, self.project, step.unit)
         entry = {"number": len(self.rounds) + 1, "unit": step.unit, "action": step.action, "started_at": _storage.now_iso(),
-                 "from": _tree.tip(self.root)[1], "was": before.mark, "whole": _units.whole(self.project),
+                 "from": _tree.tip(self.root)[1], "was": before.mark, "whole": _units.whole(self.project), "goes_on": goes_on,
                  "cap": _session.cap(self.asked, self._spent("dollars")),
                  "told": [aside["state"] for aside in self.state["aside"].get(step.unit, ())]}
-        place = _unattended.session_folder(self.folder, entry["number"])
-        approved = self._approved(kept.paths())
+        place, approved = self._place(entry), self._approved(kept.paths())
         _storage.write_json(place.with_suffix(".json"), {"kept": kept.held, "standing": before._asdict(), "approved": approved})
         _storage.write_json(self.folder / _unattended.APPROVED, approved)
         _storage.write_json(self.folder / _session.SETTINGS, _session.rules(self.asked, self.root, self.folder, kept.paths()))
-        prompt = _session.prompt(self.asked, step, _at(self.state["ends"]), self._notes(step))
+        prompt = _session.prompt(self.asked, step, _at(self.state["ends"]), self.notes(step))
         self.rounds.append(entry)
-        self.state["unfinished"] = step.unit
         self.save()
-        _headless.start(place, self.asked["host"], _session.command(self.asked, self.root, self.folder, entry["cap"]), self.root,
-                        prompt, {**_headless.environment(os.environ), _unattended.MARKER: str(self.folder)})
+        try:
+            _headless.start(place, self.asked["host"], _session.command(self.asked, self.root, self.folder, entry["cap"]), self.root,
+                            prompt, {**_headless.environment(os.environ), _unattended.MARKER: str(self.folder)})
+        except (OSError, ValueError):
+            if not _headless.begun(place):
+                self._forget(entry)
+            raise
         return entry
+
+    def _forget(self, entry: Mapping[str, Any]) -> None:
+        """Drop a round whose session never began."""
+        self.rounds.pop()
+        self.state["unfinished"] = entry["unit"] if entry["goes_on"] else None
+        self.save()
+        shutil.rmtree(place := self._place(entry), ignore_errors=True)
+        place.with_suffix(".json").unlink(missing_ok=True)
 
     def _approved(self, held: Iterable[Path]) -> dict[str, Any]:
         """What the helper and the guard hold a session to."""
-        unsaved = self.state["unsaved"] if self.asked["decisions"]["data"] != "decide" else {"taken": [], "left": []}
+        free = self.asked["decisions"]["data"] == "decide"
         return {**{name: self.asked[name] for name in ("decisions", "commands", "outside")}, "helper": str(CLI_PATH),
-                "unsaved": [*unsaved["taken"], *unsaved["left"]], "uncopied": unsaved["left"],
+                "unsaved": [] if free else self.never, "uncopied": [] if free else self.state["unsaved"]["left"],
                 "held": [path.relative_to(self.root).as_posix() for path in held if path.is_relative_to(self.root)]}
 
     def _follow(self, place: Path, started: datetime) -> tuple[str | None, _headless.Ending]:
@@ -311,28 +265,45 @@ class Runner:
         return self.asked["decisions"]["money"] == "decide"
 
     def _finish(self, entry: dict[str, Any], adopted: bool = False) -> None:
-        place = _unattended.session_folder(self.folder, entry["number"])
+        end, ending = self._settle(entry, adopted)
+        if end:
+            raise end
+        self._go_on(entry, ending)
+
+    def _adopt(self, going_on: bool = False) -> End | None:
+        """Deal with the last session of a run that was cut off: it may have gone on by itself, or never have begun."""
+        entry = self.rounds[-1]
+        if not _headless.begun(self._place(entry)):
+            self._forget(entry)
+        elif going_on:
+            self._finish(entry, adopted=True)
+        else:
+            return self._settle(entry, adopted=True)[0]
+        return None
+
+    def _settle(self, entry: dict[str, Any], adopted: bool) -> tuple[End | None, _headless.Ending]:
+        """Follow a session to its end and take care of what it left. Returns what ends the run there, if anything does."""
+        place = self._place(entry)
         # What changed after the last word of a session that was over before this process began is the user's own work.
         ended = _headless.last_word(place) if adopted and not _headless.running(place) else None
         cut, ending = self._follow(place, datetime.fromisoformat(entry["started_at"]))
         before = _storage.load_json(place.with_suffix(".json"))
         silent = ending.how == "cut" and not (ending.session or cut or adopted)
         how = cut or ("failed" if silent else "cut" if ending.how == "failed" and ending.worked else ending.how)
-        entry.update(how=how, said=ending.said[-SAID:], tokens=ending.tokens, extra=ending.extra,
+        entry.update(how=how, said=ending.said[-_work.SAID:], tokens=ending.tokens, extra=ending.extra,
                      dollars=ending.dollars if ending.session else 0,  # One that never said a word had not begun.
-                     denied=list(ending.denied)[:50], error=ending.error[-SAID:] or ("it ended without a word" if silent else ""))
+                     denied=list(ending.denied)[:50], error=ending.error[-_work.SAID:] or ("it ended without a word" if silent else ""))
         end = self._strayed(entry["from"])
         if not end:
             entry["put_back"] = _tree.Kept(self.project, before["kept"]).put_back(place / "changed", self.asked["decisions"], ended)
             end = self._overstepped(before["approved"])
         if not end:
-            self._judge(entry, _units.Standing(**before["standing"]))
-            self._keep(entry)
+            self.judge(entry, _units.Standing(**before["standing"]))
+            self.keep(entry)
+            self.state["ours"] = _state.ours(self.project, self.state)
         entry.update(ended_at=_storage.now_iso(), to=_tree.tip(self.root)[1])
         self.save()
-        if end:
-            raise end
-        self._go_on(entry, ending)
+        return end, ending
 
     def _strayed(self, since: str | None = None) -> End | None:
         """A run adds commits to one branch. Whoever left that or rewrote it, nothing is written from then on."""
@@ -347,57 +318,6 @@ class Runner:
         approved = self.folder / _unattended.APPROVED
         same = approved.is_file() and _storage.load_json(approved) == given
         return None if same else End("moved", "a session changed what it may do")
-
-    def _judge(self, entry: dict[str, Any], before: _units.Standing) -> None:
-        """What a session brought its unit. One that gets nowhere is left to the user."""
-        unit, after = entry["unit"], _units.standing(self.project, entry["unit"])
-        entry.update(now=after.mark, state=after.state, asked=[name for name in after.asked if name not in before.asked],
-                     recorded=[name for name in after.recorded if name not in before.recorded])
-        if unit is None:
-            return
-        # What it was told of is done with once the unit is, or nothing of it is left to bring back.
-        aside = [aside for aside in self.state["aside"].get(unit, ()) if aside["state"] not in entry["told"]
-                 or after.state != "done" and _tree.bring_back(self.root, aside)["command"]]
-        self.state["aside"] = {name: rows for name, rows in {**self.state["aside"], unit: aside}.items() if rows}
-        try:
-            entry["ruled"] = _units.rulings(self.project, unit, entry["started_at"])
-            verdict = {"stuck": None}
-            if entry["how"] in JUDGED:
-                verdict = _units.verdict(self.project / unit, entry, self.rounds[:-1], before, after)
-        except (OSError, ValueError) as exc:  # Its own records; the other units go on.
-            verdict = {"stuck": f"its records cannot be read: {exc}."}
-        why = verdict.pop("stuck")
-        entry.update(verdict, asked=list(dict.fromkeys([*entry["asked"], *entry.get("ruled", ())])))
-        if why:
-            entry["parked"] = _units.park(self.project, unit, why)
-
-    def _keep(self, entry: dict[str, Any]) -> None:
-        """Commit what a session built. Unfinished work stays for the unit's next session, unless another unit goes on first."""
-        unit, step, message = entry["unit"], _units.choose(self.project), _message(entry)
-        done, stuck = entry["state"] == "done", entry.get("parked") or entry.get("ruled")
-        whole = done or entry["how"] == "finished"
-        if unit and not done and (stuck or step.done or step.unit not in (None, unit)) and (
-                stuck or not whole or _units.halfway(self.project, unit, _units.standing(self.project, unit),
-                                                     _tree.dirty(self.root, self.project))):
-            self._make_room(unit)
-            whole, message = False, f"docs: ask how {unit} should go on" if entry.get("parked") else message
-        elif not whole and not entry["recorded"]:
-            return
-        proven = () if whole else _units.proven(self.root, self.project, _tree.dirty(self.root, self.project))
-        if refused := _tree.commit(self.root, message, None if whole else self.project, proven):
-            entry["commit_error"] = refused[-SAID:]
-        if done or not _tree.dirty(self.root, self.project):
-            self.state["unfinished"] = None
-
-    def _make_room(self, unit: str) -> None:
-        """Set aside what a unit left unfinished: a check that fails for this one would fail for each that goes on. Its next
-        session hears where it is."""
-        proven = _units.proven(self.root, self.project, _tree.dirty(self.root, self.project))
-        if aside := _tree.saved(self.root, self.project, f"what {unit} left unfinished", proven):
-            self.state["aside"].setdefault(unit, []).append(aside)
-            self.save()  # Before anything goes: a run that is killed right here knows where it all is.
-            _tree.clear(self.root, aside["files"])
-        self.state["unfinished"] = None
 
     def _go_on(self, entry: dict[str, Any], ending: _headless.Ending) -> None:
         """Return when the next session can start, or end the run."""
@@ -425,12 +345,6 @@ class Runner:
             self._wait(later, f"{host} failed")
         elif entry["unit"] is None and entry["was"] == entry["now"] and (how == "finished" or again):
             raise End("yours", entry["action"])  # No unit can be set aside for a step of the project itself.
-
-
-def _message(entry: Mapping[str, Any]) -> str:
-    """What to call the work a session left uncommitted: its own words, where it gave some."""
-    said = COMMIT.findall(entry["said"])
-    return said[-1] if said else f"chore: keep what the session on {entry['unit'] or 'the project'} left uncommitted"
 
 
 def _at(moment: float) -> str:
@@ -465,6 +379,12 @@ def go(root: Path, project: Path, asked: Mapping[str, Any], digest: str, ends: f
     folder.mkdir(parents=True, exist_ok=True)
     try:
         with _storage.file_lock(folder / "run", 2 * _unattended.LOOK), awake():
-            return Runner(root, project, folder, begin(root, project, folder, asked, digest, ends, billed_to, command)).run()
+            return Runner(root, project, folder, _state.begin(root, project, folder, asked, digest, ends, billed_to, command)).run()
     except TimeoutError as exc:
         raise ValueError(f"A run over {root} is going on already: `overnight report` shows it, `overnight stop` ends it.") from exc
+
+
+def close(root: Path, folder: Path, last: dict[str, Any]) -> None:
+    """End a run that was cut off, so that another one can begin."""
+    with _storage.file_lock(folder / "run", 2 * _unattended.LOOK):
+        Runner(root, Path(last["project"]), folder, last).close()

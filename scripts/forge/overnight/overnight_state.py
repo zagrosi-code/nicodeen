@@ -1,0 +1,82 @@
+"""Begin the state of a run, and tell from it what is the run's own work and what is the user's."""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from contextlib import suppress
+from datetime import datetime, timedelta, timezone
+import os
+from pathlib import Path
+import shutil
+from typing import Any
+
+from ..core import headless as _headless
+from ..core import storage as _storage
+from ..plan import decisions as _decisions
+from ..plan import validation as _validation
+from ..project import projects as _projects
+from . import overnight_copies as _copies
+from . import overnight_tree as _tree
+from . import unattended as _unattended
+
+BEFORE = "previous"
+ASIDE = "aside"  # In the run's folder: what is set aside, where a session that cannot use undo can read it.
+NIGHT = timedelta(hours=20)  # A run that starts sooner after the last one belongs to the same night, for the user who reads of both.
+
+
+def decided(project: Path) -> dict[str, dict[str, Any]]:
+    """Every decision that the units have logged, by unit and id."""
+    found = {}
+    for unit in _projects.read_manifest(project, []).splits:
+        with suppress(OSError, ValueError):  # Records that nobody can read; the ledger says so.
+            found |= {f"{unit}/{name}": rows[0] for name, rows in
+                      _decisions.logged_rows(_validation.decision_records(project / unit)).items()}
+    return found
+
+
+def ours(project: Path, state: Mapping[str, Any]) -> list[str]:
+    """The decisions logged by the runs of this night, until the last one was over."""
+    return state["ours"] if state["ended"] else [
+        *state["ours"], *(name for name in decided(project) if name not in state["decided"] and name not in state["ours"])]
+
+
+def begin(root: Path, project: Path, folder: Path, asked: Mapping[str, Any], digest: str, ends: float,
+          billed_to: str | None, command: list[str]) -> dict[str, Any]:
+    """The state a run starts from: a new one, or that of this very run where it was cut off. `billed_to` is who pays, where no
+    plan does, and `command` starts it again. Until the new state is written, the last run's stands: it knows what is set
+    aside, and where."""
+    last = _unattended.load(folder)
+    if last and not last["ended"]:
+        return last
+    state = {"version": _unattended.VERSION, "approved": digest, "asked": dict(asked), "billed_to": billed_to, "command": command,
+             "project": str(project), "started_at": _storage.now_iso(), "ends": ends,
+             "from": _tree.tip(root)[1], "decided": sorted(decided(project)), "ours": [], "rounds": [], "waiting": None,
+             "refused_answers": [], "left": {}, "ended": None, "aside": {}, "unfinished": None,
+             "others": {"at": None, "names": []}, "git_refused": None, "unsaved": _copies.make(root, _tree.own(root, project), folder)}
+    if last and last["project"] == str(project):
+        same_night = datetime.now(timezone.utc) - datetime.fromisoformat(last["ended"]["at"]) < NIGHT
+        state.update({name: last[name] for name in ("aside", "unfinished", "others", "git_refused", *(["ours"] if same_night else []))})
+    for old in (BEFORE, ASIDE):
+        shutil.rmtree(folder / old, ignore_errors=True)
+    if last:
+        _storage.write_json(folder / BEFORE / _unattended.STATE, last)
+    if (folder / _unattended.ROUNDS).exists():
+        (folder / BEFORE).mkdir(exist_ok=True)
+        os.replace(folder / _unattended.ROUNDS, folder / BEFORE / _unattended.ROUNDS)
+    _storage.write_json(folder / _unattended.STATE, state)
+    return state
+
+
+def unsaved(state: Mapping[str, Any]) -> list[str]:
+    """What Git ignored when the run began, such as `.env`. A session can change what is ignored, and none of this is ever the
+    run's to commit or to move."""
+    return [*state["unsaved"]["taken"], *state["unsaved"]["left"]]
+
+
+def of_the_user(root: Path, folder: Path, last: Mapping[str, Any] | None, names: list[str]) -> list[str]:
+    """Which of these changed files no session of the last run left behind."""
+    if last is None or not last["ended"] and not last["rounds"]:
+        return names
+    if last["ended"]:
+        return [name for name, mark in _tree.marks(root, names).items() if last["left"].get(name) != mark]
+    place = _unattended.session_folder(folder, len(last["rounds"]))
+    return [] if _headless.running(place) else [name for name in names if _tree.touched(root / name, _headless.last_word(place))]

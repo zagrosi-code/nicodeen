@@ -126,8 +126,15 @@ def _covers(held: Collection[str], unit: str | None, section: str) -> bool:
     return not {unit, f"{unit}/{section}"}.isdisjoint(held) if unit else not {WHOLE, section}.isdisjoint(held)
 
 
+def _none_asked(plan: Path) -> bool:
+    """Whether nobody ever asked anything here. Then a project's manifest that cannot be read holds nothing back."""
+    return not any((folder / FOLDER).exists() for folder in (plan, plan.parent))
+
+
 def waiting(planning_dir: Path, sections: Iterable[str]) -> dict[str, dict[str, Any]]:
     """The sections that an open question holds back, as entries like those of blocked ones."""
+    if _none_asked(planning_dir):
+        return {}
     sections = list(sections)
     try:
         here = place(planning_dir)
@@ -153,6 +160,8 @@ def holding(held: Mapping[str, Collection[str]], unit: str | None, left: Mapping
 
 def stopping(planning_dir: Path) -> str | None:
     """Why a plan without section files, such as a Direct record, may not go on: a question that holds back all of it."""
+    if _none_asked(planning_dir):
+        return None
     try:
         here = place(planning_dir)
         if not (names := holding(holds(here.root), here.unit, {})):

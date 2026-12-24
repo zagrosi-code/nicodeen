@@ -138,6 +138,7 @@ def test_the_command_line_itself_refuses_it(tmp_path, approved):
     approved(tmp_path)
     code, payload = run(forge(), "project-settle", "--planning-dir", str(tmp_path), "--change", "c", "--same-meaning", "fine")
     assert code == 1 and "only the user can" in payload["error"]
+    (tmp_path / "spec.md").write_text("# Shop\n", encoding="utf-8")
     assert run(forge(), "question", "list", "--path", str(tmp_path))[0] == 0
 
 

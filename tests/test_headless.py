@@ -177,6 +177,28 @@ def test_a_session_at_work_shows_which_tools_it_used_and_who_pays(tmp_path):
     headless.Watch(tmp_path / "never started").look()
 
 
+@pytest.mark.parametrize("host, end", [("claude", result()), ("codex", {"type": "turn.completed", "usage": {}}),
+                                       ("codex", {"type": "turn.failed", "error": {"message": "It broke."}})])
+def test_a_turn_is_over_until_the_host_says_more(tmp_path, host, end):
+    folder = session(tmp_path / "s", host, [end])
+    watch = headless.Watch(folder)
+    watch.look()
+    assert watch.over
+    with (folder / headless.OUT).open("a", encoding="utf-8") as out:
+        out.write('{"type": "system", "subtype": "task_notification"}\n')
+    watch.look()
+    assert watch.over is None
+
+
+def test_a_session_that_was_only_prepared_never_began(tmp_path):
+    folder = session(tmp_path / "s")
+    assert headless.begun(folder) and not headless.begun(tmp_path / "nothing here")
+    (folder / headless.RECORD).write_text('{"host": "claude"}', encoding="utf-8")
+    assert not headless.begun(folder)
+    (folder / headless.OUT).write_text("{}\n", encoding="utf-8")
+    assert headless.begun(folder)
+
+
 def codex(message: str) -> list[dict]:
     return [{"type": "thread.started", "thread_id": "t-1"}, {"type": "error", "message": "stream disconnected, retrying"},
             {"type": "turn.failed", "error": {"message": message}}]

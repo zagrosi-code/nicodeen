@@ -1,7 +1,7 @@
 """Starting, stopping and killing a real run, whose sessions are a stand-in for the host's program."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -16,6 +16,7 @@ from attestation_support import commit, forge, git, run
 from forge_test_helpers import SCRIPT
 from test_headless import wait_until
 from test_policy import config
+from test_project_commands import BOUND_BY_PERMISSIONS
 from test_project_ledger import AUTH, BILLING, SECTION, plan_auth, project_repo
 
 HOST = '''
@@ -62,7 +63,7 @@ class House:
                 (self.hosts / name).chmod(0o755)
         self.account(PLAN)
         monkeypatch.setenv("PATH", f"{self.hosts}{os.pathsep}{os.environ['PATH']}")
-        for name in ("ANTHROPIC_API_KEY", "CODEX_SANDBOX", "SANDBOX_RUNTIME"):
+        for name in ("ANTHROPIC_API_KEY", "CODEX_API_KEY", "CODEX_SANDBOX", "SANDBOX_RUNTIME"):
             monkeypatch.delenv(name, raising=False)
 
     def account(self, said: str) -> None:
@@ -234,14 +235,25 @@ def test_a_run_in_a_terminal_can_let_its_session_finish(house):
     assert said["ended"] == "stopped" and [entry["how"] for entry in house.state["rounds"]] == ["finished"]
 
 
+def last_night(house) -> None:
+    """A run's branch with a commit that the project's main branch does not have."""
+    git(house.root, "branch", "-m", "main")
+    git(house.root, "switch", "-q", "-c", "overnight/project")
+    (house.root / "built.py").write_text("BUILT = True\n", encoding="utf-8")
+    commit(house.root, "Last night")
+    git(house.root, "switch", "-q", "main")
+
+
 def changed(house) -> None:
     (house.root / "notes.txt").write_text("Mine.\n", encoding="utf-8")
 
 
 @pytest.mark.parametrize("prepare, options, said", [
-    (lambda house: (git(house.root, "branch", "-m", "main"), git(house.root, "switch", "-q", "-c", "overnight/project"),
-                    git(house.root, "commit", "-q", "--allow-empty", "-m", "Last night"), git(house.root, "switch", "-q", "main")), (),
-     "overnight/project holds work that main does not: go on there with `git switch overnight/project`, or merge it first."),
+    (lambda house: last_night(house), (),
+     "overnight/project holds work that main does not: go on there with `git switch overnight/project`, or merge it first. If you have "
+     "what you want of it, delete it with `git branch -D overnight/project`."),
+    (lambda house: (git(house.root, "config", "commit.gpgsign", "true"), git(house.root, "config", "gpg.program", "no-such-program")), (),
+     "and Git can commit nothing here: "),
     (lambda house: git(house.root, "switch", "-q", "--detach"), (), "No branch is checked out here"),
     (changed, (), "Commit your own changes first, or put them where Git ignores them, since sessions commit what they find: notes.txt"),
     (lambda house: os.environ.update(CODEX_SANDBOX="seatbelt"), (), "itself runs in a sandbox"),
@@ -250,14 +262,19 @@ def changed(house) -> None:
      "billed to your api_key account: say the most it may use with --max-usd"),
     (lambda house: os.environ.update(ANTHROPIC_API_KEY="set"), (), "billed to ANTHROPIC_API_KEY"),
     (None, ("--allow", "git push"), "`git push` reaches others, and what is published waits for you"),
-    (None, ("--allow", "*"), "--allow takes the words a command starts with"),
+    (lambda house: (os.environ.update(CODEX_API_KEY="set"), house.account("Logged in using ChatGPT")), ("--host", "codex"),
+     "billed to CODEX_API_KEY, which Codex prefers to your plan: say the most it may use with --max-tokens"),
+    *((None, ("--allow", text), f"--allow {text}: give the plain words a command starts with") for text in (
+        "*", "npm run *", "CI=1 npm test", "npm test | tee log", "npm test && npm run lint", "~/bin/check", "$TOOL test")),
+    (None, ("--allow=-v",), "--allow -v: give the plain words a command starts with"),
+    (None, ("--allow", "npm 'test"), "--allow npm 'test: No closing quotation."),
     (None, ("--until", "late"), "--until takes a time such as 07:00"), (None, ("--hours", "0"), "--hours takes up to 168"),
     (None, ("--network",), "--network opens Codex's sandbox"), (None, ("--host", "codex", "--sandbox"), "--sandbox is Claude Code's"),
     (None, ("--host", "codex", "--allow", "npm test"), "--allow is for Claude Code"),
     (None, ("--host", "codex", "--max-usd", "5"), "use --max-tokens instead")])
 def test_what_cannot_go_well_is_refused_before_anything_runs(house, monkeypatch, prepare, options, said):
     monkeypatch.setattr(os, "environ", os.environ.copy() if os.name == "nt" else os.environ)
-    for name in ("CODEX_SANDBOX", "ANTHROPIC_API_KEY"):  # Set again by a case, and gone with the test.
+    for name in ("CODEX_SANDBOX", "ANTHROPIC_API_KEY", "CODEX_API_KEY"):  # Set again by a case, and gone with the test.
         monkeypatch.setenv(name, "")
     if prepare:
         prepare(house)
@@ -279,6 +296,79 @@ def test_what_the_user_wrote_is_committed_before_the_first_session(house):
     assert house.start(*approved)[0] == 0
     first = git(house.root, "log", "--format=%H %s", "--reverse", "--grep=^docs: keep project as it was").splitlines()[0]
     assert "project/notes.md" in git(house.root, "show", "--name-only", "--format=", first.split()[0])
+
+
+def test_a_night_that_was_merged_squashed_leaves_its_branch_and_takes_another(house):
+    last_night(house)
+    git(house.root, "merge", "-q", "--squash", "overnight/project")
+    commit(house.root, "Last night, squashed")
+    assert "commit on overnight/project-2, a new branch from main" in house.start()[1]["may"][0]
+    git(house.root, "branch", "-q", "-m", "overnight/project", "overnight")
+    assert "commit on overnight-project, a new branch from main" in house.start()[1]["may"][0], "Git takes no branch below another."
+
+
+@pytest.mark.parametrize("name", ["trunk", "develop", "production"])
+def test_a_branch_that_others_build_on_gets_no_commit_of_a_run(house, name):
+    git(house.root, "branch", "-m", name)
+    git(house.root, "branch", "other")
+    assert f"commit on overnight/project, a new branch from {name}" in house.start()[1]["may"][0]
+
+
+def test_a_project_is_named_as_git_spells_it(house):
+    if not (house.root / "PROJECT").exists():
+        pytest.skip("this disk tells upper and lower case apart")
+    assert forge().overnight_start.place(str(house.root / "PROJECT")) == (house.root, house.project)
+
+
+def test_a_command_for_a_folder_is_allowed_there(house):
+    said = house.start("--allow", "cd web && npm run lint")[1]
+    assert "`npm run lint` in web" in said["may"][1]
+
+
+def test_a_start_with_other_options_ends_the_run_that_was_cut_off(house):
+    gate = house.hosts / "gate"
+    gate.touch()
+    house.helper("start", *house.approved())
+    assert wait_until(house.calls)
+    os.kill(house.state["pid"], signal.SIGTERM)
+    assert wait_until(lambda: forge().unattended.running(house.root) is None)
+    other = house.approved("--hours", "2")
+    assert "A session of the last run is still at work" in house.helper("start", *other)["error"]
+    gate.unlink()
+    assert wait_until(lambda: not forge().headless.running(house.root / ".git/nicodeen/overnight/rounds/0001"))
+    assert house.helper("start", *other)["started"] and house.over()
+    before = json.loads((house.root / ".git/nicodeen/overnight/previous/run.json").read_text(encoding="utf-8"))
+    assert before["ended"]["said"] == "another run took its place" and before["rounds"][0]["state"] == "done"
+    assert house.state["ended"]["how"] == "complete" and [entry["unit"] for entry in house.state["rounds"]] == [BILLING]
+
+
+def test_a_run_elsewhere_that_builds_this_project_is_named(house):
+    there = house.root.parent / "night"
+    git(house.root, "worktree", "add", "-q", "-b", "elsewhere", str(there))
+    runtime = forge()
+    folder = runtime.unattended.folder(there)
+    folder.mkdir(parents=True)
+    project = (there / "project").resolve()
+    (folder / "run.json").write_text(json.dumps({"version": 1, "ended": None, "project": str(project)}), encoding="utf-8")
+    with runtime.storage.file_lock(folder / "run"):
+        assert f"A run is building this project already, in {project}" in house.start()[1]["error"]
+        assert f"One builds this project in {project}" in house.helper("stop")["next_action"]
+        said = house.helper("report")
+        assert said["also_built_in"] == str(project)
+        assert f"A run is building it now in {project}: ask there." in runtime.overnight_report._text(said)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a shell script stands in for the program that signs")
+def test_a_key_that_signs_commits_has_to_stay_open(house):
+    signs = house.hosts / "signs"
+    signs.write_text("#!/bin/sh\ncat > /dev/null\necho '[GNUPG:] SIG_CREATED ' >&2\nprintf '%s\\n' "
+                     "'-----BEGIN PGP SIGNATURE-----' '' 'eA==' '-----END PGP SIGNATURE-----'\n", encoding="utf-8")
+    signs.chmod(0o755)
+    git(house.root, "config", "commit.gpgsign", "true")
+    git(house.root, "config", "gpg.program", str(signs))
+    assert "Commits are signed here, so your key has to stay unlocked until it ends." in house.start()[1]["notes"]
+    house.helper("start", *house.approved())
+    assert house.over() and "\ngpgsig " in git(house.root, "cat-file", "commit", "HEAD")
 
 
 def test_a_plan_on_its_own_is_no_run(house):
@@ -334,6 +424,10 @@ def test_the_checks_a_plan_names_are_offered_without_what_they_ran_on(house):
     assert ["node", "--test"] in found[0] and ["npm", "run", "test"] in found[0]
     section.write_text(section.read_text(encoding="utf-8") + "\ntest_command: TODO\n", encoding="utf-8")
     assert session.commands(house.root, house.project) == found
+    section.write_text(section.read_text(encoding="utf-8")
+                       + "\nCommand: `cd web && CI=1 npm run test -- cart`\nCommand: cd web && npm run x\n", encoding="utf-8")
+    offered, others = session.commands(house.root, house.project)
+    assert ["sh", "-c", "cd web && npm run test"] in offered and ["sh", "-c", "cd web && npm run x"] in offered and others == found[1]
 
 
 @pytest.mark.parametrize("line, stem", [
@@ -415,6 +509,40 @@ def test_what_git_cannot_bring_back_is_named_before_the_run_and_after_it(house):
     assert (lost["path"], lost["how"]) == ("data/orders.json", "changed") and Path(lost["copy"]).read_text(encoding="utf-8") == "[1]"
 
 
+@BOUND_BY_PERMISSIONS
+def test_what_cannot_be_copied_is_named_and_stops_no_run(house, tmp_path):
+    (house.root / ".gitignore").write_text("*.lock\n/data\nsecret.key\n", encoding="utf-8")
+    commit(house.root, "Ignore")
+    closed = [house.root / "data/shut", house.root / "secret.key"]
+    closed[0].mkdir(parents=True)
+    closed[1].write_text("k", encoding="utf-8")
+    (house.root / "data/kept.json").write_text("[1]", encoding="utf-8")
+    (house.root / "data/link").symlink_to(tmp_path)
+    modes = [path.stat().st_mode for path in closed]
+    for path in closed:
+        path.chmod(0)
+    try:
+        notes = " ".join(house.start()[1]["notes"])
+        assert all(said in notes for said in ("data/link (a link)", "data/shut/ (not readable)", "secret.key (not readable)"))
+        house.helper("start", *house.approved())
+        assert house.over() and house.state["ended"]["how"] == "complete"
+        assert set(house.state["unsaved"]["taken"]) == {"data/kept.json"}
+        assert set(house.helper("report")["not_copied"]) == {"data/link", "data/shut/", "secret.key"}
+    finally:
+        for path, mode in zip(closed, modes, strict=True):
+            path.chmod(mode)
+
+
 def test_the_time_a_run_ends_is_the_next_one_on_the_clock():
     until, now = forge().overnight_start._until, time.time()
     assert all(now < until(f"{hour:02}:30").timestamp() <= now + 25 * 3600 for hour in range(24))
+
+
+def test_a_yes_to_a_run_until_seven_is_for_that_morning(house, monkeypatch):
+    runtime, monday = forge(), datetime(2032, 3, 1, 7)
+    codes = []
+    for day in (monday, monday, monday + timedelta(days=1)):
+        monkeypatch.setattr(runtime.overnight_start, "_until", lambda given, day=day: day)
+        said = run(runtime, "overnight", "start", "--path", str(house.project), "--until", "07:00")[1]
+        codes.append(said["next_command"].split()[-1])
+    assert codes[0] == codes[1] != codes[2]

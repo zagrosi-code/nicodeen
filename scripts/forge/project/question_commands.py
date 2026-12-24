@@ -17,6 +17,7 @@ from ..plan import artifacts as _artifacts
 from ..plan import decisions as _decisions
 from ..plan import sections as _sections
 from . import decision_policy as _decision_policy
+from . import help_project as _help_project
 from . import projects as _projects
 from .questions import FOLDER, WHOLE, Place, load, place, save, units
 
@@ -25,10 +26,15 @@ LETTERS = "abcdefghi"
 MARK = " :: "
 
 
-def _given(path: str) -> Place:
-    if not _storage.resolve_path(path).exists():  # The folder above it would keep the question where nobody looks.
+def _given(path: str, keeps: bool = True) -> Place:
+    """The project or plan in a folder. Any other `keeps` a question where nobody looks, and nothing would wait for it."""
+    if not _storage.resolve_path(path).exists():
         raise ValueError(f"--path {path}: there is no such folder.")
-    return place(Path(path))
+    here = place(Path(path))
+    if keeps and not (here.project or here.unit or _help_project.has_plan(here.root) or _storage.has_record(here.root / "spec.md")
+            or _artifacts.plan_file(here.root) or _artifacts.requirement_source_spec(here.root) or load(here.root)):
+        raise ValueError(f"{here.root} holds no project and no plan: name the folder of one with --path.")
+    return here
 
 
 def find(path: str | None, name: str | None = None) -> Place:
@@ -40,7 +46,8 @@ def find(path: str | None, name: str | None = None) -> Place:
     def holding(file: str) -> list[Path]:
         for among in (("--cached", "--others"), ("--others", "--ignored")):  # Plans that nobody else gets are often ignored.
             listed = str(_provenance.git(root, "ls-files", "-z", *among, "--exclude-standard", "--", f":(glob)**/{file}"))
-            if found := sorted({root / path.removesuffix(file) for path in listed.split("\0") if path}):
+            # What someone has deleted stays in the index until that is committed.
+            if found := sorted({root / path.removesuffix(file) for path in listed.split("\0") if path and (root / path).is_file()}):
                 return found
         return []
 
@@ -106,7 +113,8 @@ def ask(args: argparse.Namespace) -> dict[str, Any]:
     levels = _policy_here(args)
     if args.topic not in levels:
         raise ValueError(f"--topic {args.topic}: the topics here are {', '.join(levels)}.")
-    level, here, text = levels[args.topic], _given(args.path), " ".join(args.question.split())
+    level, text = levels[args.topic], " ".join(args.question.split())
+    here = _given(args.path, keeps=level != "decide")
     if before := load(here.root).get(args.name):
         if before["question"] != text:
             raise ValueError(f"Another question has the name {args.name}: “{before['question']}” Choose another name.")

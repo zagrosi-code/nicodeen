@@ -9,7 +9,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -33,16 +32,18 @@ from . import overnight_cli as _overnight_cli
 from . import overnight_copies as _copies
 from . import overnight_run as _overnight_run
 from . import overnight_session as _session
+from . import overnight_state as _state
 from . import overnight_tree as _tree
 from . import overnight_units as _units
 from . import unattended as _unattended
 
 APPROVAL = "approval-required"
-STARTING = 60  # Seconds a new run has to say that it is on its way.
+STARTING = 120  # Seconds a new run has to say that it is on its way: it copies files first, and a busy computer takes long.
 # Allowing one of these allows anything: what they run is written in their arguments, or in files a session can change.
 OPEN = {"sh", "bash", "zsh", "fish", "python", "node", "deno", "ruby", "perl", "npx", "bunx", "uvx", "env", "xargs", "sudo", "ssh",
         "docker", "eval"}
 INSTALLS = {"install", "add", "sync", "ci"}
+PLAIN = re.compile(r"(?!~)[^*?$`;&|<>(){}\n]+")  # A word that every shell reads as it stands.
 SHOWN = 6  # Of what a run leaves out.
 
 
@@ -56,7 +57,8 @@ def place(path: str | None) -> tuple[Path, Path]:
     if not here.project:
         raise ValueError(f"{here.root} is no project: a run builds one unit after another. Split the brief into units with the "
                          "Project skill first; a plan on its own is one session's work.")
-    return _provenance.repo_root(here.root), here.root
+    root = _provenance.repo_root(here.root)  # Then the project's path in it as Git spells it: a Mac takes other letter cases, too.
+    return root, root / str(_provenance.git(here.root, "rev-parse", "--show-prefix")).removesuffix("\n")
 
 
 def _until(given: str) -> datetime:
@@ -77,14 +79,16 @@ def _branch(root: Path, project: Path) -> str:
         raise ValueError("No branch is checked out here, and a run adds its commits to one: `git switch` to it first.")
     if not _tree.shared(root, here):
         return here
-    name = f"overnight/{re.sub(r'[^A-Za-z0-9_-]+', '-', project.name).strip('-') or 'project'}"
+    group = "overnight-" if _provenance.commit_id(root, "refs/heads/overnight") else "overnight/"  # Git takes no branch below another.
+    name = group + (re.sub(r"[^A-Za-z0-9_-]+", "-", project.name).strip("-") or "project")
     for number in itertools.count(1):
         branch = name if number == 1 else f"{name}-{number}"
         commit = _provenance.commit_id(root, f"refs/heads/{branch}")
         if commit is None:
             return branch
-        if not _provenance.is_ancestor(root, commit, "HEAD"):
-            raise ValueError(f"{branch} holds work that {here} does not: go on there with `git switch {branch}`, or merge it first.")
+        if not _tree.holds(root, commit):
+            raise ValueError(f"{branch} holds work that {here} does not: go on there with `git switch {branch}`, or merge it first. If you "
+                             f"have what you want of it, delete it with `git branch -D {branch}`.")
     raise AssertionError("unreachable")
 
 
@@ -92,6 +96,18 @@ def _host() -> str:
     """The host that this command was typed in, else one that is installed."""
     detected = _hosts.detect_host()
     return detected if detected in _headless.HOSTS else next((name for name in _headless.HOSTS if shutil.which(name)), "claude")
+
+
+def _allowed(text: str) -> list[str]:
+    """The words of a command that --allow gives, which every later one is held against as they stand."""
+    try:
+        folder, words = _unattended.in_folder(given := _unattended.words(text))
+    except ValueError as exc:
+        raise ValueError(f"--allow {text}: {exc}.") from None
+    if not words or words[0].startswith("-") or "=" in words[0] or not all(map(PLAIN.fullmatch, (folder or ".", *words))):
+        raise ValueError(f'--allow {text}: give the plain words a command starts with, such as --allow "npm test" or --allow "cd web '
+                         '&& npm test". They end where a *, a variable, a pipe or another command would come.')
+    return given
 
 
 def _asked(args: argparse.Namespace, root: Path, project: Path) -> dict[str, Any]:
@@ -103,16 +119,15 @@ def _asked(args: argparse.Namespace, root: Path, project: Path) -> dict[str, Any
         raise ValueError("--network opens Codex's sandbox. For Claude Code, --allow the commands that need the network.")
     if not 0 < args.hours <= _overnight_cli.MOST_HOURS:
         raise ValueError(f"--hours takes up to {_overnight_cli.MOST_HOURS}.")
-    allowed = [shlex.split(text) for text in args.allow]
-    if any(not argv or "*" in argv[0] or argv[0].startswith("-") for argv in allowed):
-        raise ValueError('--allow takes the words a command starts with, such as --allow "npm test".')
+    allowed = [_allowed(text) for text in args.allow]
     if allowed and host == "codex":
         raise ValueError("--allow is for Claude Code: Codex runs any command in its sandbox, and none outside it.")
     free = args.sandbox or host == "codex"  # A sandbox holds whatever runs in it.
     commands = [*allowed, *(argv for argv in _session.commands(root, project)[0] if argv not in allowed)] if not free else allowed
     return {"project": project.relative_to(root).as_posix(), "branch": _branch(root, project), "host": host, "model": args.model,
             "each": args.each, "commands": commands if not free else None, "outside": allowed if free else [], "sandbox": args.sandbox,
-            "network": args.network, "hours": None if args.until else args.hours, "until": args.until, "max_usd": args.max_usd,
+            "network": args.network, "hours": None if args.until else args.hours,
+            "until": _until(args.until).isoformat(timespec="minutes") if args.until else None, "max_usd": args.max_usd,
             "max_tokens": args.max_tokens, "session_usd": args.session_usd if host == "claude" else None,
             "decisions": _decision_policy.read(root)}
 
@@ -141,6 +156,8 @@ def _account(host: str) -> str | None:
         said = _said([program, "login", "status"])
         if said.returncode:
             raise ValueError("Codex is not signed in here: run `codex login` first.")
+        if os.environ.get("CODEX_API_KEY"):
+            return "CODEX_API_KEY, which Codex prefers to your plan"
         return "the API key Codex is signed in with" if "api key" in (said.stdout + said.stderr).lower() else None
     if os.environ.get("ANTHROPIC_API_KEY"):
         return "ANTHROPIC_API_KEY, which Claude Code prefers to your plan"
@@ -160,12 +177,16 @@ def _check(root: Path, project: Path, folder: Path, asked: Mapping[str, Any]) ->
     if _team.configured(root):
         raise ValueError("This repository has a team board, where work is claimed before it begins. A session that nobody watches can "
                          "claim nothing, so build here while you are there.")
-    if own := _overnight_run.of_the_user(root, folder, _unattended.load(folder), _tree.dirty(root, project)):
+    if other := _unattended.built_elsewhere(project):
+        raise ValueError(f"A run is building this project already, in {other}: two would build the same units.")
+    if own := _state.of_the_user(root, folder, _unattended.load(folder), _tree.dirty(root, project)):
         raise ValueError("Commit your own changes first, or put them where Git ignores them, since sessions commit what they find: "
                          f"{_wording.some(own)}.")
     if lock := _tree.locked(root):
         raise ValueError(f"Git's own lock is there, so a run could commit nothing: {lock}. If no Git command is at work here, one was "
                          "cut off: delete that file.")
+    if refused := _tree.unable(root):
+        raise ValueError(f"A run commits what it builds, and Git can commit nothing here: {refused}")
     for argv in asked["commands"] or asked["outside"]:
         for text in _session.refused(asked["decisions"]):
             if _unattended.covers(text.split(), _unattended.in_folder(argv)[1]):
@@ -206,8 +227,10 @@ def _notes(root: Path, asked: Mapping[str, Any], paid: str | None) -> list[str]:
         notes.append(f"Git ignores {_wording.plural(len(taken), 'file')} that it could not bring back: {', '.join(taken[:3])}"
                      f"{', …' if len(taken) > 3 else ''}. The run keeps a copy from before it starts.")
     if left:
-        notes.append("Git ignores these too, and they are too big to copy: "
-                     + ", ".join(f"{name} ({size / 1e6:,.0f} MB)" for name, size in left.items()) + ". Copy what you need yourself first.")
+        notes.append(f"Git ignores these too, and the run cannot copy them: {', '.join(f'{name} ({why})' for name, why in left.items())}. "
+                     "Copy what you need yourself first.")
+    if _tree.signed(root):
+        notes.append("Commits are signed here, so your key has to stay unlocked until it ends.")
     if asked["network"]:
         notes.append("With --network, only its instructions keep a session from publishing something.")
     if paid:
@@ -224,7 +247,7 @@ def _notes(root: Path, asked: Mapping[str, Any], paid: str | None) -> list[str]:
 
 
 def _ends(asked: Mapping[str, Any], paid: str | None) -> list[str]:
-    ends = _until(asked["until"]) if asked["until"] else datetime.now() + timedelta(hours=asked["hours"])
+    ends = datetime.fromisoformat(asked["until"]) if asked["until"] else datetime.now() + timedelta(hours=asked["hours"])
     limits = [f"at {_wording.when(ends.astimezone())}", "when everything is built, or waits for your answer"]
     if asked["max_usd"]:
         limits.append(f"after {asked['max_usd']:g} dollars" + ("" if paid else " at list price, which your plan does not charge"))
@@ -280,13 +303,16 @@ def start(args: argparse.Namespace) -> dict[str, Any]:
         raise ValueError("A run is going on here already: `overnight report` shows it, `overnight stop` ends it.")
     args.host = args.host or _host()  # Named in the command it prints, which may be typed elsewhere.
     again, given, last = _again(args, project), (args.approve or "").lower(), _unattended.load(folder)
-    # A run that was cut off goes on under what was approved for it, whatever its sessions wrote since.
-    cut_off = last is not None and not last["ended"] and last["command"][2:] == [*again[2:], "--approve", given]
+    # A run that was cut off goes on until its own end under what was approved for it, whatever its sessions wrote since.
+    cut_off = (last is not None and not last["ended"] and last["ends"] > time.time()
+               and last["command"][2:] == [*again[2:], "--approve", given])
     asked = last["asked"] if last and cut_off else _asked(args, root, project)
     paid = _check(root, project, folder, asked)
     digest = _mutable_inputs.digest({**asked, "billed_to": paid})  # A yes to what the plan pays for is none to a bill.
     if given != digest:
         return _preview(root, project, folder, asked, paid, _wording.shell_command([*again, "--approve", digest]), args.approve)
+    if last and not last["ended"] and not cut_off:
+        _overnight_run.close(root, folder, last)
     if _tree.tip(root)[0] != asked["branch"]:
         if _provenance.commit_id(root, f"refs/heads/{asked['branch']}"):
             raise ValueError(f"This run commits on {asked['branch']}: `git switch {asked['branch']}` first.")
@@ -294,7 +320,7 @@ def start(args: argparse.Namespace) -> dict[str, Any]:
     # What the user wrote in the project's folder is safe from here on, and a hook that refuses commits says so while they are there.
     if not cut_off and (refused := _tree.commit(root, f"docs: keep {project.name} as it was before the run", project)):
         raise ValueError(f"A run commits what it builds, and Git refuses that here: {refused}")
-    ends = _until(args.until).timestamp() if args.until else time.time() + args.hours * 3600
+    ends = datetime.fromisoformat(asked["until"]).timestamp() if asked["until"] else time.time() + args.hours * 3600
     if args.foreground:
         end = _overnight_run.go(root, project, asked, digest, ends, paid, [*again, "--approve", digest])
         return {"success": end.how != "error", "ended": end.how, "said": end.said, "next_command": _report(project)}
@@ -315,8 +341,9 @@ def _detach(root: Path, project: Path, folder: Path, digest: str, argv: list[str
     until = time.monotonic() + STARTING
     while not ((state := _unattended.load(folder)) and state["approved"] == digest and not state["ended"] and _unattended.running(root)):
         if process.poll() is not None or time.monotonic() > until:
-            said = path.read_text(encoding="utf-8", errors="replace").strip()[-1000:] or "it said nothing"
-            raise ValueError(f"The run {'did not start' if process.poll() is None else 'is over already'}: {said}")
+            said, slow = path.read_text(encoding="utf-8", errors="replace").strip()[-1000:] or "it said nothing", process.poll() is None
+            process.terminate()  # A run that begins once this has failed would work without anyone knowing.
+            raise ValueError(f"The run {f'did not start within {STARTING} seconds' if slow else 'is over already'}: {said}")
         time.sleep(.1)
     return {"success": True, "started": True, "log": str(path), "ends": _wording.when(datetime.fromtimestamp(state["ends"]).astimezone()),
             "next_action": "leave it to work: it goes on when this session or terminal closes",
@@ -335,7 +362,9 @@ def stop(args: argparse.Namespace) -> dict[str, Any]:
         if session and _headless.running(session):  # The runner was killed, and its last session went on alone.
             _headless.stop(session)
             return {"success": True, "stopped": True, "next_command": _report(project)}
-        return {"success": True, "stopped": False, "next_action": "nothing to stop: no run is going on here"}
+        other = _unattended.built_elsewhere(project)
+        return {"success": True, "stopped": False, "next_action": "nothing to stop: no run is going on here" + (
+            f". One builds this project in {other}: stop it with --path for that folder" if other else "")}
     _storage.write_json(folder / _overnight_run.STOP, {"after_session": args.after_session})
     if args.after_session:
         return {"success": True, "stopped": False, "next_action": "the run ends once its current session is done"}

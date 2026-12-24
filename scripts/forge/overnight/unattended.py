@@ -35,6 +35,16 @@ def folder(target: Path) -> Path:
     return Path(said.stdout.removesuffix("\n")) / "nicodeen/overnight"
 
 
+def away(target: Path) -> str | None:
+    """The branch that the last run here built on, where another one is checked out now."""
+    try:
+        state = load(folder(target))
+        here = _storage.git(["symbolic-ref", "-q", "--short", "HEAD"], target).stdout.removesuffix("\n")
+    except (OSError, ValueError):
+        return None
+    return branch if state and (branch := state["asked"]["branch"]) != here else None
+
+
 def running(target: Path) -> Path | None:
     """The folder of the run that is going on in this checkout."""
     try:
@@ -100,6 +110,11 @@ def alone(target: Path, state: Path) -> Iterator[Path]:
         yield place
 
 
+def built_elsewhere(project: Path) -> Path | None:
+    """The same project in another checkout, where a run is building it."""
+    return next((other for other in elsewhere(project) if (state := load(folder(other))) and Path(state["project"]) == other), None)
+
+
 def elsewhere(target: Path) -> list[Path]:
     """The same folder in each other checkout of this repository in which a run is going on."""
     try:
@@ -110,8 +125,8 @@ def elsewhere(target: Path) -> list[Path]:
         return []
     own = Path(said[0].stdout.removesuffix("\n"))
     others = [Path(line.removeprefix("worktree ")) for line in said[1].stdout.split("\n") if line.startswith("worktree ")]
-    return [other / target.relative_to(own) for other in others
-            if not _storage.same_file(other, own) and other.is_dir() and running(other)]
+    inner = _storage.git(["rev-parse", "--show-prefix"], target).stdout.removesuffix("\n")  # As Git spells it, whatever this disk takes.
+    return [other / inner for other in others if not _storage.same_file(other, own) and other.is_dir() and running(other)]
 
 
 def approval() -> dict[str, Any] | None:
@@ -148,6 +163,17 @@ def covers(allowed: list[str], argv: Sequence[str | None]) -> bool:
     that reaches others or throws data away does not come with it."""
     return argv[:len(allowed)] == allowed and not (
         allowed[0].rpartition("/")[2] in TASKS and any(word and UNSAFE.search(word) for word in argv[len(allowed):]))
+
+
+def words(text: str) -> list[str]:
+    """The words of a command that someone wrote down. `cd web && npm test` stays one command for that folder."""
+    given = shlex.split(text)
+    return placed(given[1], given[3:]) if given[:1] == ["cd"] and given[2:3] == ["&&"] and given[3:] else given
+
+
+def placed(folder: str, words: list[str]) -> list[str]:
+    """A command for a folder of the checkout, or for any where that is empty, the way `in_folder` reads it."""
+    return ["sh", "-c", f"cd {shlex.quote(folder)} && {shlex.join(words)}"] if folder else words
 
 
 def in_folder(command: list[str]) -> tuple[str, list[str]]:
@@ -192,7 +218,8 @@ def check_command(argv: list[str]) -> None:
 
 
 def _check(approved: dict[str, Any], argv: list[str]) -> None:
-    commands = approved["commands"]
-    if argv and commands is not None and not any(covers(allowed, argv) for allowed in commands):
+    commands, (folder, given) = approved["commands"], in_folder(argv)
+    if argv and commands is not None and not any(place in ("", folder) and covers(allowed, given)
+                                                 for place, allowed in map(in_folder, commands)):
         raise PermissionError(f"`{_wording.pretty_command(argv)}` is not among the commands approved for this run: {listed(commands)}. "
                               "Use one of them, or go on without it and say so in your last message.")

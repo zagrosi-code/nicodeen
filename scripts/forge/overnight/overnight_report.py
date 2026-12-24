@@ -17,14 +17,14 @@ from ..core.command_args import command
 from ..guard import guardrails as _guardrails
 from ..guard.guard_context import Context
 from ..guard.shell_words import GuardError
-from ..implement import state as _state
+from ..implement import state as _implement_state
 from ..project import answers as _answers
 from ..project import ledger as _ledger
 from ..project import question_commands as _question_commands
 from ..project import questions as _questions
 from . import overnight_copies as _copies
-from . import overnight_run as _overnight_run
 from . import overnight_start as _overnight_start
+from . import overnight_state as _state
 from . import overnight_tree as _tree
 from . import unattended as _unattended
 from .overnight_guard import Night
@@ -48,7 +48,7 @@ def _proof(project: Path, row: Mapping[str, Any], finished: bool) -> str | None:
         return "checked" if finished else None
     if row["state"] not in ("verified", "unchecked"):
         return None
-    records = _state.load_implementation_state(project / row["unit"])["completed_sections"]
+    records = _implement_state.load_implementation_state(project / row["unit"])["completed_sections"]
     found = []
     for entry in row["sections"]:
         record = records.get(entry["section"]) or {}
@@ -72,11 +72,11 @@ def _units(project: Path, ledger: Mapping[str, Any]) -> list[dict[str, Any]]:
 def _decided(project: Path, state: Mapping[str, Any] | None, settled: Collection[str]) -> list[dict[str, Any]]:
     """What the agent decided by itself: during the run, or all of it where there was none. What the user has `settled` in
     the meantime is their own decision."""
-    known = set(state["decided"]) if state else set()
+    ours = {*_state.ours(project, state)} if state else set()
     return [{"id": row["ID"], "unit": name.partition("/")[0], "requirements": row["REQ"], "decision": row["Decision"],
              "reversibility": row["Reversibility"], "decided_by": row["Decided by"], "why": row["Rationale"]}
-            for name, row in _overnight_run.decided(project).items()
-            if name not in known and (state or row["Decided by"] == "default") and _answers.about_decision(*name.split("/")) not in settled]
+            for name, row in _state.decided(project).items()
+            if (name in ours if state else row["Decided by"] == "default") and _answers.about_decision(*name.split("/")) not in settled]
 
 
 def _assumed(project: Path, questions: list[dict[str, Any]], units: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -95,8 +95,9 @@ def _now(root: Path, folder: Path, state: Mapping[str, Any]) -> dict[str, Any]:
     if ended:
         return {"state": "over", **facts, "ended_at": ended["at"], "how": ended["how"], "said": ended["said"]}
     if not _unattended.running(root):
-        alone = bool(rounds) and _headless.running(_unattended.session_folder(folder, len(rounds)))
-        return {"state": "cut off", **facts, "session_still_works": alone}
+        last = _unattended.session_folder(folder, len(rounds))
+        return {"state": "cut off", **facts, "session_still_works": bool(rounds) and _headless.running(last),
+                "until": _headless.last_word(last) or datetime.fromisoformat(state["started_at"]).timestamp()}
     if state["waiting"]:
         return {"state": "waiting", **facts, "until": state["waiting"]["until"], "why": state["waiting"]["why"]}
     here = rounds[-1] if rounds and "ended_at" not in rounds[-1] else None
@@ -171,16 +172,28 @@ def _set_aside(root: Path, state: Mapping[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
+def _elsewhere(root: Path, state: Mapping[str, Any]) -> str | None:
+    """The run's branch, while this checkout is on another one that does not have what it built."""
+    branch = state["asked"]["branch"]
+    if _tree.tip(root)[0] == branch:
+        return None
+    built = _provenance.commit_id(root, f"refs/heads/{branch}") or _provenance.commit_id(root, state.get("to") or state["from"] or "HEAD")
+    return branch if built and not _tree.holds(root, built) else None
+
+
 def report(root: Path, project: Path) -> dict[str, Any]:
     folder = _unattended.folder(root)
     if (state := _unattended.load(folder)) and Path(state["project"]) != project:
         state = None  # The last run built another project.
     found, questions, given = _ledger.project_ledger(project), _questions.load(project), _given(folder, project)
-    units = _units(project, found["ledger"])
-    rounds = state["rounds"] if state else []
-    refusal = rounds[-1].get("commit_error") if rounds else None
-    uncommitted = _tree.dirty(root, None if refusal else project) if state else []  # Git refused the project's records, too.
+    units, rounds = _units(project, found["ledger"]), state["rounds"] if state else []
+    refusal, never = (state["git_refused"], _state.unsaved(state)) if state else (None, [])
+    uncommitted = _tree.dirty(root, None if refusal else project, never) if state else []  # Git refused the project's records, too.
+    yours = _state.of_the_user(root, folder, state, uncommitted) if state and not _unattended.running(root) else []
+    uncommitted = [name for name in uncommitted if name not in yours]
     payload = {"success": True, "project": str(project), "run": _now(root, folder, state) if state else None,
+               "elsewhere": _elsewhere(root, state) if state else None,
+               "also_built_in": str(other) if (other := _unattended.built_elsewhere(project)) else None,
                "complete": found["next_action"].startswith("project complete") and not uncommitted and not given,
                "waits_for_you": [question for name, question in questions.items() if question["state"] == "open" and name not in given],
                "answered": given, "units": units,
@@ -191,9 +204,10 @@ def report(root: Path, project: Path) -> dict[str, Any]:
                "not_taken_in": _refused_answers(state, questions) if state else [],
                "not_in_git": _copies.changed(root, Path(state["unsaved"]["folder"]), state["unsaved"]["taken"]) if state else [],
                "not_copied": state["unsaved"]["left"] if state and rounds else [],
+               "not_ignored": _tree.exposed(root, never),
                "set_aside": _set_aside(root, state) if state else [],
                "flaky": sorted({text for entry in rounds for text in entry.get("flips", {}).values()}),
-               "uncommitted": uncommitted, "git_refused": refusal if uncommitted else None,
+               "uncommitted": uncommitted, "yours": yours, "git_refused": refusal if uncommitted else None,
                "cost": _cost(state) if state else None, "answer_with": _question_commands.how_to_answer(project)}
     return {**payload, **_next(project, state, payload, found)}
 
@@ -203,6 +217,8 @@ def _next(project: Path, state: Mapping[str, Any] | None, payload: Mapping[str, 
     if run.get("state") in ("going on", "waiting"):
         return {"next_action": "leave it to work, or end it", "next_command": _wording.shell_command(
             command("overnight", "stop", "--path", str(project)))}
+    if payload["elsewhere"]:
+        return {"next_action": f"go to {payload['elsewhere']}, then ask again", "next_command": f"git switch {payload['elsewhere']}"}
     if payload["complete"]:
         return {"next_action": "read what changed, then merge it", "next_command": f"git log --stat {_span(state) if state else 'HEAD'}"}
     if action.startswith("project complete") and payload["uncommitted"]:
@@ -212,7 +228,8 @@ def _next(project: Path, state: Mapping[str, Any] | None, payload: Mapping[str, 
         return {"next_action": f"answer what waits for you{rest}", "next_command": payload["answer_with"]}
     if state is None:
         return {"next_action": action, "next_command": found.get("next_command")}
-    said = ("start it again, and it goes on where it was" if run["state"] == "cut off" else
+    said = ("commit your own changes first, then let it go on" if payload["yours"] else
+            "start it again, and it goes on where it was" if run["state"] == "cut off" else
             "answer what waits for you, then let it go on" if waits else
             "settle what ended it, then let it go on" if run["how"] in OUTSIDE else
             f"{action}, then let it go on" if run["said"] == action else "let it go on")  # A step that is the user's own.
@@ -228,6 +245,8 @@ def _part(title: str, lines: list[str], most: int = ROWS) -> list[str]:
 
 def _headline(payload: Mapping[str, Any]) -> str:
     units, waits = payload["units"], payload["waits_for_you"]
+    if payload["elsewhere"]:
+        return f"What the last run built is on {payload['elsewhere']}, and this checkout is on another branch."
     built = sum(unit["finished"] for unit in units)
     if payload["complete"]:
         said = "Everything is built"
@@ -242,7 +261,8 @@ def _headline(payload: Mapping[str, Any]) -> str:
 
 def _run_line(run: Mapping[str, Any]) -> str:
     start = datetime.fromisoformat(run["started_at"])
-    end = datetime.fromisoformat(run["ended_at"]) if run["state"] == "over" else datetime.now().astimezone()
+    end = (datetime.fromisoformat(run["ended_at"]) if run["state"] == "over" else
+           datetime.fromtimestamp(run["until"]).astimezone() if run["state"] == "cut off" else datetime.now().astimezone())
     minutes = max(1, round((end - start).total_seconds() / 60))
     lasted = f"{minutes // 60} h {minutes % 60:02} min" if minutes >= 60 else f"{minutes} min"
     did = f"{_wording.plural(run['sessions'], 'session')}, {_wording.plural(run['commits'], 'commit')} on {run['branch']}, {lasted}"
@@ -272,7 +292,10 @@ def _unit_line(unit: Mapping[str, Any]) -> str:
 def _text(payload: dict[str, Any]) -> list[str]:
     if not payload["success"]:
         return [f"Error: {payload['error']}"]
-    lines = [_headline(payload), *([_run_line(payload["run"])] if payload["run"] else [])]
+    lines = [_headline(payload), *([_run_line(payload["run"])] if payload["run"] else []),
+             *([f"A run is building it now in {payload['also_built_in']}: ask there."] if payload["also_built_in"] else [])]
+    if payload["elsewhere"]:
+        return [*lines, "", f"Next: {payload['next_action']}.", f"  {payload['next_command']}"]
     if waits := payload["waits_for_you"]:
         lines += ["", "Waits for you", *(f"  {line}" for question in waits[:ROWS] for line in _question_commands.shown(question))]
         lines += [f"  … and {len(waits) - ROWS} more: `question list` shows all"] if len(waits) > ROWS else []
@@ -294,15 +317,19 @@ def _text(payload: dict[str, Any]) -> list[str]:
     lines += _part("Put back, since only you change it", payload["put_back"])
     lines += _part("Changed since the run began, and not in Git. The copy is from before",
                    [f"{row['path']} {row['how']}: {row['copy']}" for row in payload["not_in_git"]])
-    lines += _part("Not in Git and too big to copy, so look yourself whether they are as they were", payload["not_copied"])
+    lines += _part("Not in Git and not copied, so look yourself whether they are as they were", payload["not_copied"])
+    lines += _part("Ignored by Git before the run and not now, so nothing here commits them. Say in .gitignore what stays out",
+                   [name + (": a session committed it" if known else "") for name, known in payload["not_ignored"].items()])
     lines += _part("Your answer could not be taken in", [f"{row['name']}: {row['error']}" for row in payload["not_taken_in"]])
     lines += _part("Set aside, unfinished. The unit's next session hears of it", [line for row in payload["set_aside"] for line in (
         *([f"{_wording.plural(len(row['files']) - len(row['changed_since']), 'file')} of {row['unit']}: {row['bring_back']}"]
           if row["bring_back"] else []),
-        *([f"{_wording.some(row['changed_since'])} of {row['unit']}, changed since: {row['look']}"] if row["look"] else []))])
+        *([f"{_wording.some(row['changed_since'])} of {row['unit']}, changed since: {row['look']}"] if row["look"] else []),
+        *([] if row["bring_back"] or row["look"] else [f"{_wording.some(row['files'])} of {row['unit']}, which `undo` no longer has"]))])
     if refusal := payload["git_refused"]:
-        lines += _part("Git refused to commit the last work", [_wording.printable_text(" ".join(refusal.split()))[:300]])
+        lines += _part("Git refused to commit the last work", [refusal[:300]])
     lines += _part("Not committed yet; the next session goes on from it", payload["uncommitted"])
+    lines += _part("Your own changes since. Commit them before the next run", payload["yours"])
     lines += _part("Checks that passed and then failed on the same files", [f"`{text}`" for text in payload["flaky"]])
     if cost := payload["cost"]:
         lines += _part("Cost", [_cost_line(cost)])

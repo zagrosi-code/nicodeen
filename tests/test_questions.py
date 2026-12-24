@@ -213,6 +213,20 @@ def test_a_unit_that_waits_for_the_user_never_comes_next(tmp_path, monkeypatch):
     assert rows["REQ-001"]["state"] == "changed" and found["next_action"].startswith(f"plan unit {BILLING}")
 
 
+def test_a_question_needs_a_plan_or_a_project_that_waits_for_it(tmp_path):
+    repo, _ = project_repo(tmp_path)
+    code, said = ask(repo, "return-shipping", "money")
+    assert code == 1 and "holds no project and no plan: name the folder of one with --path" in said["error"]
+    assert not (repo / ".zagrosi-project").exists() and run(forge(), "question", "list", "--path", str(repo))[0] == 1
+
+
+def test_a_list_of_units_that_nobody_can_read_holds_nothing_back_before_a_question(tmp_path):
+    repo, project = project_repo(tmp_path)
+    unit = plan_auth(repo, project)
+    (project / "project-manifest.md").write_bytes("# Café\n".encode("cp1252"))
+    assert forge().questions.waiting(unit, [SECTION]) == {} and forge().questions.stopping(unit) is None
+
+
 def test_a_question_nobody_can_read_holds_back_everything(tmp_path):
     repo, project = project_repo(tmp_path)
     unit = plan_auth(repo, project)
