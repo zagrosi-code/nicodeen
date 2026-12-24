@@ -9,9 +9,9 @@ import time
 
 import pytest
 
-from design_support import FORGE, compare, held, server  # noqa: F401
+from design_support import FORGE, MAP, compare, held, server  # noqa: F401
 from forge_test_helpers import SCRIPT, git_out
-from test_design_compare import WIDE, commit, says, write
+from test_design_compare import FILES, WIDE, commit, says, write
 
 SERVERS = FORGE.version_servers
 # Works as the tools of a real project do: it builds, patches a package, writes its own settings, asks Git for the commit, names the server its data comes from, and takes a while to start.
@@ -50,9 +50,10 @@ def shop(tmp_path):
 
 
 def test_a_server_runs_in_a_copy_of_each_version_and_leaves_the_project_as_it_is(shop, compare):
-    before = kept(shop)
+    before, key = kept(shop), "k7" * 12
     with server(lambda _: "[]") as data:
-        code, got = compare(shop, "--serve", f'"{sys.executable}" serve.py {{port}} {data}', *WIDE)
+        code, got = compare(shop, "--serve", f'"{sys.executable}" serve.py {{port}} {data} --token={key}', *WIDE)
+    assert "serve.py {port}" in compare.told and key not in compare.told
     assert (code, got["changed"], got["same"], got["notes"]) == (0, ["/"], ["/our%20team"], [])
     assert says(got) == [(["/"], "h1 “Shop of Ada”: color #000000 → #cc0000")]
     assert kept(shop) == before
@@ -96,6 +97,23 @@ def test_a_page_that_misses_a_file_git_ignores_is_not_compared(shop, compare):
     code, data = compare(shop, "--before", "HEAD", "--serve", f'"{sys.executable}" serve.py {{port}} here', *WIDE)
     assert (code, says(data)) == (0, [(["/"], "h1 “Shop of Ada”: color #000000 → #cc0000")])
     assert data["notes"] == ["Left out of both copies, as Git ignores it, and so not compared: static/app.css."]
+
+
+CHART = """<!doctype html><meta name=viewport content="width=device-width"><title>Till</title><link rel=stylesheet href=styles.css><div class=app><aside>Menu</aside><main><h1>Till</h1><svg height=100 aria-label=Orders></svg><canvas height=40></canvas><img src=map.svg alt=Quay></main></div>
+<script>fetch("rows.json").then(got => got.json()).then(rows => { const svg = document.querySelector("svg"), wide = document.querySelector("main").clientWidth; document.querySelector("canvas").width = wide;
+  svg.innerHTML = `<path fill=none stroke=#246 d="M${rows.map((row, i) => `${i * wide / rows.length} ${100 - row * 6}`).join("L")}"/>`; });</script>"""
+
+
+def test_what_a_server_gave_tells_a_drawing_that_only_has_other_room_from_one_that_changed(shop, compare):
+    looks, menu, rows = ".app{display:flex}aside{width:%dpx;flex:none}main{flex:1;min-width:0}svg,canvas{display:block;width:100%%}", "aside “Menu”: width 120px → 160px, 120 → 160 px wide", "[3, 7, 4, 9]"
+    write(shop, {"index.html": CHART, "styles.css": looks % 120, "rows.json": rows, "map.svg": MAP})
+    commit(shop)
+    write(shop, {"styles.css": looks % 160})
+    for files, more in (({}, []), ({"rows.json": "[3, 7, 4, 1]"}, [f"{one}: drawn differently, 664 → 624 px wide" for one in ("svg “Orders”", "canvas")]),
+                        ({"rows.json": rows, "map.svg": MAP.replace("#246", "#c33")}, ["canvas: drawn differently, 664 → 624 px wide", "img “Quay”: drawn differently"])):  # Nobody knows whether it is drawn there too.
+        write(shop, files)
+        code, data = compare(shop, "/", "--before", "HEAD", "--serve", FILES, *WIDE)
+        assert (code, [text for _, text in says(data)]) == (0, [menu, *more]) and (more or any(line.startswith("svg “Orders”") for line in data["followed"])), data
 
 
 @pytest.mark.parametrize("asked, found", [

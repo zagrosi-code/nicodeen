@@ -118,9 +118,10 @@ def held_by(kin: dict[int, Kin]) -> dict[int, list[int]]:
 class Moment:
     """Two readings side by side, as they were at one moment."""
 
-    def __init__(self, old: Visit, new: Visit, pairs: Pairs, olds: dict[int, Row], news: dict[int, Row], redrawn: bool = False, screens: tuple[tuple[float, float], ...] = ()):
+    def __init__(self, old: Visit, new: Visit, pairs: Pairs, olds: dict[int, Row], news: dict[int, Row], redrawn: bool = False, plain: bool = True, screens: tuple[tuple[float, float], ...] = ()):
         self.old, self.new, self.pairs, self.olds, self.news = old, new, pairs, olds, news
-        self.redrawn = redrawn  # Whether both have the same scripts, so that what these draw differs only with the room for it.
+        self.redrawn = redrawn  # Whether both have the same scripts, so that what these draw differs only with the room for it,
+        self.plain = plain  # and whether they have the same pictures, which a script may put on a canvas.
         self.screens = screens  # From where to where a reader sees either page, if this is a stop and not the whole of it.
         self.now = {was: at for at, was in pairs.items()}
         self.names = tuple(name for part in new.names for name in part)
@@ -248,7 +249,7 @@ class Moment:
         if not (_by_script(old[1]) and _by_script(new[1])):
             return old == new
         if self.redrawn and old == new:
-            return name != "picture" or self.size(at) is not None  # It draws anew for the room it has.
+            return name != "picture" or self.size(at) is not None and (self.plain or kin.tag != "canvas")  # It draws anew for the room it has.
         # The script, or what the page gives it, may be another one.
         same = old[0] == new[0] and {GIVEN.sub("", one) for one in old[1]} == {GIVEN.sub("", one) for one in new[1]}
         return same and name in WORKED and (any(_by_room(before, now, room) for room in self._rooms(at)) or name in PLACES and self._went_along(at, before, now))

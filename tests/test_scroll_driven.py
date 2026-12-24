@@ -4,7 +4,7 @@ from design_support import LAPTOP, MAP, PHONE, TABLET, held, plain, site  # noqa
 SCENE = """<!doctype html><meta charset=utf-8><title>Dive</title><link rel=stylesheet href=styles.css><header class=bar><b id=depth>0 m</b><i class=far></i></header><h1>Down</h1>
 <section class=scene><div class=held><img src=map.svg width=200 height=100 alt="The harbour"><p>One</p><p>Two</p><p>Three</p><div class=late hidden>Deep</div></div></section><p class=end>There</p>
 <script>const scene = document.querySelector(".scene"), draw = () => { const run = scene.offsetHeight - innerHeight, share = Math.min(1, Math.max(0, (scrollY - scene.offsetTop) / run)); depth.textContent = Math.round(share * 4000) + " m";
-  document.querySelector("img").style.transform = `translateX(${share * 700}px)`; document.querySelectorAll(".held p").forEach((one, i) => { one.style.opacity = share * 3 > i ? 1 : .2; }); document.querySelector(".late").hidden = share < .5; document.querySelector(".far").style.width = `${scrollY / (document.documentElement.scrollHeight - innerHeight) * 1000}px`; }; addEventListener("scroll", draw); draw();</script>"""
+  document.querySelector("img").style.transform = `translateX(${share * 700}px) scale(${1 + share / 4})`; document.querySelectorAll(".held p").forEach((one, i) => { one.style.opacity = share * 3 > i ? 1 : .2; }); document.querySelector(".late").hidden = share < .5; document.querySelector(".far").style.width = `${scrollY / (document.documentElement.scrollHeight - innerHeight) * 1000}px`; }; addEventListener("scroll", draw); draw();</script>"""
 SEA = "*{box-sizing:border-box;margin:0}body{font:16px/24px sans-serif}.bar{position:fixed;inset:0 0 auto;background:#fff}h1{padding:80px 24px 24px;font-size:40px;line-height:48px}.scene{height:3000px}.held{position:sticky;top:0;height:100vh;padding:200px 24px}.end{height:600px}.far{display:block;height:4px;background:#246}.late::before{content:'So ';color:#246}"
 
 
@@ -65,8 +65,10 @@ def test_a_bar_tells_a_new_look_from_another_point_of_its_run_on_a_page_of_two_s
 
 
 def test_a_card_that_slid_out_of_the_first_screen_was_not_hidden(site):
-    own, followed, _ = site(plain(cards(*FLEET), LIT % 400), plain(cards(*FLEET), LIT % 460), TABLET)
-    assert own == ["div.hero “Boats”: height 400px → 460px, 400 → 460 px tall"] and followed[0] == "What scrolling drives is at another point of its run: #finn"
+    # Its first line is on a screen 1,410 px high, and it stays lit there once somebody has been further down.
+    style = LIT.replace("12px", "60px")
+    own, followed, _ = site(plain(cards(*FLEET), style % 366), plain(cards(*FLEET), style % 426), TABLET)
+    assert own == ["div.hero “Boats”: height 366px → 426px, 366 → 426 px tall"] and followed[0] == "What scrolling drives is at another point of its run: #finn"
 
 
 def test_a_card_that_came_or_that_never_lights_up_is_told_among_those_that_do(site):

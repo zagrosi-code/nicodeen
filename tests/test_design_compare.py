@@ -24,6 +24,7 @@ SHOP = {
 }
 TALLER = {"styles.css": SHOP["styles.css"].replace("120px;height:40px", "120px;height:48px")}
 WIDE = ("--width", 800)
+FILES = f'"{sys.executable}" -m http.server {{port}} --bind 127.0.0.1'  # A server for a site that needs none.
 
 
 def write(folder, files):
@@ -150,7 +151,7 @@ def test_a_page_that_neither_version_shows_never_passes_for_one_that_did_not_cha
         code, data = compare(tmp_path, *both)
         assert (code, data["same"], data["blocked"], data["absent"]) == (1, ["/"], {"/broken": "cannot be opened in either version: the server answers 500"}, ["/old"])
         said = FORGE.compare_report.lines(data)
-        assert said[0].startswith("Nothing in sight changed, but /broken could not be compared, ") and "Opens in neither version: /old." in said and "Looked at / at 800 px." in said
+        assert said[0].startswith("Nothing in sight changed, but /broken could not be compared. Compared with ") and "Opens in neither version: /old." in said and "Looked at / at 800 px." in said
         assert compare(tmp_path, "/", "/old", *both)[1]["blocked"] == {"/old": "cannot be opened in either version: the server answers 404"}  # Somebody asked for it.
         for page, wanted in (("/broken", 126), ("/old", 2)):
             code, data = compare(tmp_path, page, *both)
@@ -175,9 +176,14 @@ def test_a_key_in_the_address_of_a_page_is_written_nowhere(compare, tmp_path):
         return lambda path: f"<!doctype html><title>Shop</title><h1>Shop</h1>{links}" if path == "/" else f"<!doctype html><title>Come in</title><h1>{words}</h1>"
 
     with server(answers("Welcome")) as before, server(answers("Come aboard")) as after:
-        code, data = compare(tmp_path, "--before", before, "--after", after, "--out", "report", *WIDE)
-    assert (code, data["changed"]) == (0, ["/invite?token=…", "/invite?token=… (2)"])
-    written = json.dumps(data) + "".join(f"{file.name} {file.read_bytes().decode(errors='replace')}" for file in (tmp_path / "report").iterdir())
+        both = ("--before", before, "--after", after, *WIDE)
+        code, data = compare(tmp_path, *both, "--out", "report")
+        assert (code, data["changed"]) == (0, ["/invite?token=…", "/invite?token=… (2)"])
+        code, gate = compare(tmp_path, *both, "--meant", f"{after}invite?token={keys[0]}", "--meant", f"/invite?token={keys[1]}", "--out", "gate")
+        assert (code, gate["meant"], gate["stray"]) == (0, [f"{after}invite?token=…", "/invite?token=…"], []), gate
+        refused = [compare(tmp_path, *args)[1]["error"] for args in ((f"{after}invite?token={keys[0]}", *WIDE), (*both, "--meant", f"/none?token={keys[1]}"))]
+    assert all("?token=…" in words for words in refused), refused
+    written = json.dumps([data, gate, refused]) + "".join(f"{file.name} {file.read_bytes().decode(errors='replace')}" for folder in ("report", "gate") for file in (tmp_path / folder).iterdir())
     assert "invite-token-2-now.png" in written and not any(key in written for key in keys)
 
 
@@ -305,6 +311,9 @@ def test_a_submodule_is_compared_with_the_commit_that_it_was_at(shop, compare, t
     code, data = compare(shop, "--before", "HEAD", *WIDE)
     assert (code, data["same"], data["blocked"]) == (1, ["index.html", "terms.html"], {
         "team.html": f"loads theme/theme.css, and the commit that theme was at is not here. Fetch it with `git -C theme fetch origin {was}`."})
+    code, data = compare(shop, "/team.html", "--before", "HEAD", "--serve", FILES, *WIDE)  # Where only the server knows which page takes what from it.
+    assert (code, data["changed"], data["blocked"]) == (1, ["/team.html"], {
+        "theme": f"changed, but the commit that it was at is not here, so both versions got it as it is now. Fetch it with `git -C theme fetch origin {was}`."})
 
 
 def test_a_folder_within_a_site_takes_its_styles_from_above(shop, compare):
@@ -402,9 +411,15 @@ def test_a_picture_that_git_lfs_holds_comes_from_its_store(shop, compare):
     assert code == 2 and data["error"] == "Nothing was compared: terms.html loads sign.svg, whose old version is out of reach: Git LFS has it elsewhere. Fetch it with `git lfs fetch --all`."
     code, data = compare(shop, "--before", "HEAD", "index.html", "terms.html", *WIDE)
     assert (code, data["same"], [*data["blocked"]], data["notes"]) == (1, ["index.html"], ["terms.html"], [])
+    served = ("--before", "HEAD", "--serve", FILES, *WIDE)
+    code, data = compare(shop, "/terms.html", *served)
+    assert code == 2 and data["error"].startswith("Nothing was compared: /terms.html loads sign.svg, whose old version is out of reach: Git LFS has it elsewhere.")
+    code, data = compare(shop, "/index.html", *served)
+    assert (code, data["same"], data["blocked"]) == (0, ["/index.html"], {}) and data["notes"][0].startswith("No old version was there of sign.svg, which no page asked for by that name.")
     write(shop, {f".git/lfs/objects/{oid[:2]}/{oid[2:4]}/{oid}": red})
-    code, data = compare(shop, "--before", "HEAD", "terms.html", *WIDE)
-    assert code == 0 and says(data) == [(["terms.html"], "img “Sign”: drawn differently")]
+    for args, page in ((("--before", "HEAD", "terms.html", *WIDE), "terms.html"), (("/terms.html", *served), "/terms.html")):
+        code, data = compare(shop, *args)
+        assert code == 0 and says(data) == [([page], "img “Sign”: drawn differently")]
 
 
 def test_what_cannot_be_compared_is_said_before_a_page_is_opened(shop, compare, tmp_path):
@@ -420,6 +435,7 @@ def test_what_cannot_be_compared_is_said_before_a_page_is_opened(shop, compare, 
             (shop, ("--before", "nowhere"), "nowhere names no commit here."),
             (shop, ("--after", "."), "--after goes with a --before"),
             (shop, ("none.html",), "There is no none.html, neither now nor before."),
+            (shop, (f"none.html?token={'k7' * 12}",), "There is no none.html?token=…, neither now nor before."),
             (shop, ("http://localhost:1/",), "http://localhost:1/ shows one version only."),
             (shop, ("--width", 10), "Widths run from 200 to 3840 pixels."),
             (shop, ("--screen", "home"), "--screen names a screen of a plan, and there is none here."),
@@ -456,6 +472,17 @@ def test_no_copy_of_the_old_version_outlives_a_command_that_was_killed(shop, tmp
     while there[0].exists() and time.monotonic() < deadline:
         time.sleep(0.05)
     assert not there[0].exists()
+
+
+def test_a_command_that_somebody_stops_says_so_and_nothing_else(shop, monkeypatch, capsys):
+    def stop(*_, **__):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(FORGE.design_compare, "versions", stop)
+    monkeypatch.chdir(shop)
+    assert FORGE.entrypoint.main(["design", "compare"]) == 130
+    said = capsys.readouterr()
+    assert (said.out, said.err) == ("", "Stopped.\n")
 
 
 def test_the_command_starts_its_own_browser_and_answers_in_words(shop):

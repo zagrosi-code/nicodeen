@@ -94,6 +94,7 @@ def comparing(monkeypatch, held):
     def there(folder, *args):
         monkeypatch.chdir(folder)
         done = run("design", "compare", *args)
+        there.told = done.stderr
         return done.returncode, json.loads(done.stdout)
     return there
 

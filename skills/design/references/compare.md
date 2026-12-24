@@ -24,12 +24,15 @@ Both copies talk to the services the project's settings name. If those hold real
    it needs is not built or has no old version here. Do what the line says, and compare again.
 2. **Outside the pages that were edited:** screens that changed though nobody touched them. For each, decide whether the user asked for it. If not, narrow the
    change to where it was meant, and compare again. If you can't tell, show it to them.
-3. **As a result:** what moved, wrapped, took the room that is left or got the look of its new place in a row because of something else. It needs no
-   work, unless it left the first screen.
+3. **As a result:** elements whose own words, files and styles are written as before, and that look different because of something else. They moved,
+   wrapped, took the room that is left, went with another's type size, or got the look of their new place in a row. They need no work, unless one left
+   the first screen.
 4. **Different on each visit, so not compared:** say so to the user. It is unchecked, not unchanged. After **Looked at once only**, for steps that work a
    single time, nobody knows what differs by itself.
 5. **out of sight** after a change: it is in something closed, such as a menu, or beyond an edge. To see it, compare a state of `design.json` that opens it.
-6. **Nothing changed:** these pages load no changed file. If they should, name the right page or state. **Nothing in sight changed:** they load the
+6. **until somebody scrolls the page:** only the page as it opens looks different, such as a banner that leaves at the first scroll. In quoted words, `↵`
+   is a line break that the page asks for.
+7. **Nothing changed:** these pages load no changed file. If they should, name the right page or state. **Nothing in sight changed:** they load the
    files it names, and look the same at rest. For what a click opens, compare a state of `design.json`; hover and motion you have to try.
 
 `--meant` makes it a check: name each screen or CSS selector that should change, or `nothing`, and any other change ends with exit code 1. In CI, check out

@@ -295,7 +295,7 @@ def rest(data: dict[str, Any]) -> list[str]:
 def lines(data: dict[str, Any]) -> list[str]:
     """The answer as text, the most pressing first."""
     (title, more), every = headline(data), len(data["looked_at"])
-    said = [f"{title}, compared with {data['compared_with']}.", *more]
+    said = [f"{title}{'. Compared' if data['blocked'] else ', compared'} with {data['compared_with']}.", *more]
     if data["wrong"]:
         said += ["", "Wrong now, and not before:", *(f"- {row['screen']} {row['says']}{' ' + row['at'] if row['at'] else ''}" for row in data["wrong"])]
     if data["blocked"]:

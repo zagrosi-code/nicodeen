@@ -17,6 +17,7 @@ from .compare_words import names, says
 
 PLAIN = (".css", ".html", ".htm")  # Files that draw no picture.
 FONTS = (".woff2", ".woff", ".ttf", ".otf")
+PHOTOS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif")  # And files that no script draws from, but on a canvas.
 # Facts that may differ between two visits to one version, and the properties by which scripts move and fade things.
 RESTLESS = {"words", "title", "options", "there", "place", "picture", "lines", "breaks", "transform", "translate", "rotate", "scale", "opacity", "inset", "clip-path", "filter"}
 Unsteady = dict[int, set[str]]  # What differs about an element between two visits to one version, by its number.
@@ -100,16 +101,17 @@ class Apart:
     early: set[int] = field(default_factory=set)  # Those that are there only until somebody scrolls the page.
 
     @classmethod
-    def between(cls, pictures: Pictures, old: Visit, new: Visit, pairs: element_match.Pairs, files: Collection[str] | None = None, look: scroll_driven.Look = lambda *_: None) -> Apart:
-        """Compare two visits. `files` are the changed ones that the new page asked for, styles and scripts among them where Git tells of these. `look` visits either version again."""
+    def between(cls, pictures: Pictures, old: Visit, new: Visit, pairs: element_match.Pairs, files: Collection[str] | None = None, look: scroll_driven.Look = lambda *_: None,
+                served: bool = False) -> Apart:
+        """Compare two visits. `files` are the changed ones that the new page asked for: of a page that is `served` by a program its pictures, and else whatever Git tells of. `look` visits either version again."""
         found = cls(old, new, pairs)
         plain = all(file.lower().endswith(PLAIN) for file in files or ())  # A picture may have been replaced where none of ours shows it.
         if plain and [stop[:4] for stop in old.stops] == [stop[:4] for stop in new.stops] and list(old.rows.items()) == list(new.rows.items()) and old.kin == new.kin and old.opening == new.opening:
             return found
-        same = plain and files is not None and old.scripts == new.scripts and _unheard(old) == _unheard(new)
-        moments = [Moment(old, new, pairs, old.at(stop), new.at(stop), same, tuple((one.top, one.top + pictures.size.height / one.scale) for one in (was, now)))
+        same = files is not None and (served or all(file.lower().endswith(PLAIN + FONTS + PHOTOS) for file in files)) and old.scripts == new.scripts and _unheard(old) == _unheard(new)
+        moments = [Moment(old, new, pairs, old.at(stop), new.at(stop), same, plain, tuple((one.top, one.top + pictures.size.height / one.scale) for one in (was, now)))
                    for stop, (was, now) in enumerate(zip(old.stops, new.stops))]
-        turns = [(0, list(Moment(old, new, pairs, old.rows, new.rows, same).changes()))]
+        turns = [(0, list(Moment(old, new, pairs, old.rows, new.rows, same, plain).changes()))]
         turns += [(stop + 1, list(moment.changes())) for stop, (moment, was, now) in enumerate(zip(moments, old.stops, new.stops)) if was.rows or now.rows]
         shifted = old.height != new.height or any(was.top != now.top for was, now in zip(old.stops, new.stops)) or any(change.size or any(change.shift) for change in turns[0][1])
         if shifted:
@@ -117,11 +119,11 @@ class Apart:
         found.changes = merged(changes for _, changes in turns)
         found.seen = pictures.visible(old, new, moments, found.changes, files)
         found.beyond = pictures.beyond(old, new, moments, found.changes, found.seen)
-        early = found._opening(Moment(old, new, pairs, old.rows | old.opening, new.rows | new.opening, same))
+        early = found._opening(Moment(old, new, pairs, old.rows | old.opening, new.rows | new.opening, same, plain))
         found.early |= {*range(len(found.changes), len(found.changes) + len(early))}
         found.changes += early
         # A film that the scroll winds is at another picture then, too, unless a script or a picture may have changed.
-        if shifted and same:
+        if shifted and same and plain:
             own = [change for change in found.changes if change.kind == "own"]
             films = [change for change in own if change.facts == [Fact("picture", "", "")] and new.kin[change.now].tag in FILMS]
             for change in films if len(films) < len(own) else ():
@@ -277,7 +279,7 @@ def compare(browser: _browser.Browser, old: str, new: str, size: _look.View, how
     if as_lit and _face(was) == light[0]:
         return None
     pictures = Pictures(browser, size)
-    apart = Apart.between(pictures, was, now, element_match.match(was, now), now.replaced(was) if served else changed, lambda side, tops: reach((old, new)[side], places=lambda _: tops, drawn=False))
+    apart = Apart.between(pictures, was, now, element_match.match(was, now), now.replaced(was) if served else changed, lambda side, tops: reach((old, new)[side], places=lambda _: tops, drawn=False), served)
     own = {index: at for index, at in apart.seen.items() if at and apart.changes[index].kind == "own"}
     stops, doubt = _chosen(own or apart.seen, sharp), _doubt(apart, changed is None)
     at, ends = [*range(len(now.stops))] if doubt else stops, apart.ends(size, sharp - len(stops))
