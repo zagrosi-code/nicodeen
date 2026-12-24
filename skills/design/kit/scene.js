@@ -162,12 +162,12 @@ function frame() {
   }
   turn = requestAnimationFrame(frame);
   const now = look();
-  if (seen.fresh-- > 0 && now.scrollY === seen.from) now.scrollY = seen.scrollY; // In an app the page may stand for two frames more where it was before the scroll: that is not the reader.
+  if (seen.fresh-- > 0 && now.scrollY === seen.from && now.scrollY !== seen.scrollY) return; // In an app the page may stand for two frames more where it was before the scroll: that is not the reader.
   const changed = key => now[key] !== seen[key],
     moved = Object.keys(now).some(changed),
     told = changed('innerWidth') || changed('innerHeight');
-  seen.late = changed('clientWidth') && !told && !seen.late;
-  if (seen.late) return; // In an app a turned phone may give the page its size a frame before the window: look at both in the next one.
+  seen.late = !seen.late && (changed('clientWidth') ? !told : changed('innerWidth') && !changed('scrollY'));
+  if (seen.late) return; // A turned phone may give the page its size a frame before the window, as in an app, or a frame after it: look at both in the next one. While only the window changes, whoever scrolls need not wait: that is a pinch.
   if (moved) keep(now, changed, told);
   for (const job of jobs.keys())
     try {
@@ -193,26 +193,26 @@ function drop(job) {
  * Call `draw(p)` with how far a tall section has been read, from 0 to 1, while the screen-high, sticky box inside it holds still. A wheel's jumps are smoothed out.
  * `after` keeps that many screens of the section for what slides over its end. Returns a function that stops it.
  * When a phone is turned or a window changes, the reader keeps their place, and the scene is drawn again.
+ * Whoever jumps past it leaves it drawn to its end, so that a page can take its colours from it.
  */
 export function scene(section, draw, { after = 0, smooth = 0.16 } = {}) {
   let shown = null,
     target = 0,
     size = '',
     drawn = '',
-    far = false;
+    far = false; // More than a screen away, where nobody sees it.
   return every(
     moved => {
       if (moved) {
         const box = section.getBoundingClientRect();
         size = `${box.width} ${box.height} ${innerWidth} ${innerHeight} ${page().clientHeight}`;
         far = box.bottom < -innerHeight || box.top > innerHeight * 2;
-        if (far) return;
         target = clamp(-box.top / way(box, after));
       }
       if (target === shown && (far || size === drawn)) return;
       drawn = size;
       shown =
-        shown === null || calm || Math.abs(target - shown) > 0.25 || Math.abs(target - shown) < 0.00005
+        shown === null || calm || far || Math.abs(target - shown) > 0.25 || Math.abs(target - shown) < 0.00005
           ? target
           : mix(shown, target, smooth);
       draw(shown);

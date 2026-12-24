@@ -13,9 +13,14 @@ Say “use nicodeen to build issue 42”, “to go through our open issues” or
 - `pr status` and `pr queue` now pick the repository as `gh` does: the one you chose with `gh repo set-default`, then the remote called `upstream`, `github` or `origin`, also behind a name in your SSH settings. A repository that you name without a server is looked for on your checkout's own GitHub server. Where only the environment holds your GitHub Enterprise token, set `GH_HOST` to that server too, as `gh` itself asks.
 - A line of a test's output, or of an issue, can no longer keep the filter that hides secrets busy. Until now `token=` with forty `_.` behind it took it hours. The filter also hides the password in `curl -u :PASSWORD` now.
 
+## 0.11.7 — a scene that is jumped past is drawn to its end
+
+- On a site made with the design kit, a reader who reloaded a page far below a scene, or jumped there by a link, left the scene at its beginning or at the picture it showed last. A page that takes its colours from the scene then stayed light where it should be dark. `scene()` now draws it once more, at its end, or at its beginning for a reader who jumps back above it.
+- A site keeps its own copy of the kit: put the new [`scene.js`](../skills/design/kit/scene.js) in its place. How you call it has not changed.
+
 ## 0.11.6 — very large projects
 
-- The commands an agent runs at each step of a build, such as `next-section`, `implement-verify` and `status`, take about a third of the processor time they did. `implement-verify` takes 18 seconds of processor time instead of 61 on a project of 50,000 files, and 73 instead of 212 with 200,000. `review-diff` and `impact` do between a third and four fifths of theirs.
+- The commands an agent runs at each step of a build, such as `next-section`, `implement-verify` and `status`, do about a quarter of the work they did. `implement-verify` takes 18 seconds of processor time instead of 61 on a project of 50,000 files, and 73 instead of 212 with 200,000. `review-diff` and `impact` do between a third and four fifths of theirs.
 - A prompt no longer waits while the scope hook reads the project, which took 8 seconds of processor time with 10,000 files and 27 with 50,000, close to the 30 seconds after which the host gives up on the hook. It now answers from the plan's records, in half a second.
 - The stop and compact hooks answer before the host gives up on them. In a project that takes longer to read, the stop gate now says so, where the stop went through unchecked, and the brief names `status` as the next action, where there was none.
 - Git has two minutes to list a project instead of ten seconds. On a cold disk or a busy computer a very large project took longer, and then no check could be recorded.
