@@ -97,10 +97,35 @@ def test_what_git_has_no_copy_of_is_not_deleted(judged, command, lost):
     assert judged(command, unsaved=[]) is None
 
 
-def test_files_are_changed_only_in_the_checkout(judged, tmp_path):
+# On Linux, pytest's own folder is a temporary one, where a run may write: what lies elsewhere is named from the home folder.
+def test_files_are_edited_only_in_the_checkout(judged):
     for tool, key in (("Write", "file_path"), ("Edit", "file_path"), ("NotebookEdit", "notebook_path")):
         assert judged({key: str(judged.root / "src/new.js")}, tool) is None
-        assert "changes files only in" in judged({key: str(tmp_path / "elsewhere.js")}, tool)
+        assert "changes files only in" in judged({key: str(Path.home() / "elsewhere.js")}, tool)
+
+
+@pytest.mark.parametrize("command", [
+    "git -C ~/other restore .", "cd ~/other && git commit -am x", "git --work-tree=src restore .",
+    "GIT_DIR=~/other/.git git add .", "mv ~/other/x.js src/", "mv src/x.js ~/other", "cp src/x.js ~/other/", "echo x > ~/other/x.js",
+    "npm test >> ~/log.txt", "npm test | tee ~/log.txt", "sed -i 's/a/b/' ~/other/x.js", "touch ~/x", "mkdir -p ~/other/src",
+    "chmod -R 755 ~/other", "ln -s ~/other src/other", "for f in src/*; do cp $f ~/other; done"])
+@pytest.mark.parametrize("commands", [[["npm", "test"]], None])
+def test_a_command_changes_files_only_in_the_checkout(judged, command, commands):
+    assert "this run changes files only in" in (judged(command, commands=commands) or "")
+
+
+@pytest.mark.parametrize("command", [
+    "git -C ~/other log", "cat ~/other/x.js > src/x.js", "cp ~/other/x.js src/", "sed -n '/a/,/b/p' ~/other/x.js",
+    "sed -i '/a/d' src/x.js", "npm test > /dev/null 2>&1", "npm test > $TMPDIR/log.txt",
+    "cp -r src $TMPDIR/copy && cd $TMPDIR/copy && npm test", "T=$(mktemp) && echo x > $T",
+    "git -C src add . && git commit -m x", "grep -rl a src | xargs sed -i 's/a/b/'"])
+def test_a_command_reads_elsewhere_and_writes_in_temporary_folders(judged, command):
+    assert judged(command) is None
+
+
+def test_what_was_approved_runs_in_the_checkout(judged):
+    said = judged("cd ~/other && npm test -- cart")
+    assert f"that command was approved for {judged.root.resolve()}, not for " in said
 
 
 def test_without_a_readable_approval_nothing_runs(judged, tmp_path):

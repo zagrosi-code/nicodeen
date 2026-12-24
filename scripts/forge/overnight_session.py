@@ -84,7 +84,8 @@ def prompt(asked: Mapping[str, Any], step: Step, ends: str, notes: Iterable[str]
         + f"{_goal(asked, asked['project'], step)}. Nobody watches this session: read {plugin / GUIDE} first, and work by it.",
         "",
         f"- The ledger's next step: {step.action.rstrip('.')}.",
-        f"- The helper: {HELPER[0]}",
+        f"- The helper: {HELPER[0]}" + (". Write it and every other command out in full, and call Git from this folder: the host refuses "
+                                       "a command with a shell variable, `$(…)` or `git -C` in it." if claude else ""),
         (f"- Besides commands that only look at files or move them, you may run the helper, {', '.join(f'`{command}`' for command in GIT)} "
          f"and what was approved, with any arguments: {_unattended.listed(asked['commands'])}. Anything else is refused."
          if asked["commands"] is not None else

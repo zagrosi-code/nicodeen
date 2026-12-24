@@ -227,8 +227,8 @@ def _preview(root: Path, project: Path, folder: Path, asked: dict[str, Any], pai
     if asked["commands"]:
         may.append(f"run {_unattended.listed(asked['commands'])}, with any arguments")
     elif asked["commands"] is None:
-        may.append("run any command in a sandbox, which writes only in this checkout"
-                   + ("" if asked["network"] else " and reaches no network"))
+        may.append("run any command in a sandbox, which writes only in this checkout and in temporary folders"
+                   + ("" if asked["network"] else ", and reaches no network"))
     if asked["outside"]:
         may.append(f"run outside that sandbox: {_unattended.listed(asked['outside'])}, with any arguments")
     last = _overnight_run.load(folder)

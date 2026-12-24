@@ -312,6 +312,19 @@ def test_a_run_killed_before_its_session_could_speak_tries_that_again(night):
     assert end.how == "complete" and [entry["how"] for entry in rounds] == ["cut", "finished", "finished", "finished"]
 
 
+def test_a_project_that_is_the_whole_checkout_keeps_its_own_files_apart(tmp_path):
+    root, project = project_repo(tmp_path)
+    for path in sorted(project.iterdir()):
+        git(root, "mv", str(path), str(root / path.name))
+    commit(root, "Up")
+    for name in ("src/new.py", "01-auth/plan.md", "requirements.md", ".zagrosi-project/questions/q.json"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("new\n", encoding="utf-8")
+    tree = forge().overnight_tree
+    assert tree.dirty(root, root) == ["src/new.py"]
+    assert tree.commit(root, "docs: the project's own", root) is None and git(root, "status", "--porcelain").strip() == "?? src/"
+
+
 def test_only_one_run_works_on_a_checkout(night):
     def second():
         with pytest.raises(ValueError, match="going on already"):

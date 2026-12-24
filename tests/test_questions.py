@@ -6,9 +6,10 @@ from pathlib import Path
 import pytest
 
 from attestation_support import forge, run
+from test_changed_requirements import edit, specified
 from test_compact_plan import SECTION, make_plan
 from test_policy import config
-from test_project_ledger import AUTH, BILLING, SECOND, UNITS, build_auth, ledger, plan_auth, project_repo, tree
+from test_project_ledger import AUTH, BILLING, SECOND, UNITS, approve, build_auth, ledger, plan_auth, project_repo, tree
 
 SHIPPING, REPORTS = "03-shipping", "04-reports"
 FOUR = (*UNITS, (SHIPPING, "REQ-003", BILLING, "src/shipping.py"), (REPORTS, "REQ-004", "none", "src/reports.py"))
@@ -99,7 +100,9 @@ def test_a_plan_on_its_own_keeps_its_questions_too(tmp_path):
     code, said = ask(unit / "sections", "return-shipping", "money", "--blocks", SECTION)
     assert code == 0 and said["question"]["blocks"] == [SECTION]
     assert (unit / ".zagrosi-project/questions/return-shipping.json").is_file()
-    assert list(forge().questions.waiting(unit, [SECTION])) == [SECTION]
+    assert list(forge().questions.waiting(unit, [SECTION])) == [SECTION] and not forge().questions.waiting(unit, [SECOND])
+    assert ask(unit)[1]["question"]["blocks"] == ["."], "without --blocks, all of it waits"
+    assert list(forge().questions.waiting(unit, [SECTION, SECOND])) == [SECTION, SECOND]
 
 
 def test_the_ledger_goes_on_with_the_units_no_question_holds_back(tmp_path):
@@ -114,15 +117,32 @@ def test_the_ledger_goes_on_with_the_units_no_question_holds_back(tmp_path):
     assert waits == {AUTH: None, BILLING: ["return-shipping"], SHIPPING: None, REPORTS: None}
     assert REPORTS in status["next_action"] and SHIPPING not in status["next_action"]  # Shipping needs billing.
     ask(project, "chart-colours", "legal", "--blocks", REPORTS)
-    assert ledger(runtime, project)[0]["next_action"] == "ask the user: every unit left waits for the answer to chart-colours, return-shipping"
+    waits = "ask the user: every unit left waits for the answer to chart-colours, return-shipping"
+    assert ledger(runtime, project)[0]["next_action"] == waits
 
 
 def test_what_depends_on_a_unit_goes_on_once_only_a_question_is_left_of_it(tmp_path):
-    rows = [{"unit": "01-a", "state": "building", "depends_on": [], "waits_for": ["q"]}, {"unit": "02-b", "state": "unplanned", "depends_on": ["01-a"]},
+    rows = [{"unit": "01-a", "state": "building", "depends_on": [], "waits_for": ["q"]},
+            {"unit": "02-b", "state": "unplanned", "depends_on": ["01-a"]},
             {"unit": "03-c", "state": "unplanned", "depends_on": ["02-b"]}, {"unit": "04-d", "state": "done", "depends_on": []}]
     workable = forge().ledger.workable
     assert [row["unit"] for row in workable(rows)] == ["02-b", "03-c"]
     assert workable([{**rows[0], "state": "unplanned"}, *rows[1:]]) == []
+
+
+def test_a_unit_that_waits_for_the_user_never_comes_next(tmp_path, monkeypatch):
+    runtime = forge()
+    repo, project = specified(runtime, tmp_path)
+    build_auth(runtime, repo, project)
+    (repo / "src/auth.py").write_text("changed = True\n", encoding="utf-8")
+    monkeypatch.setenv("NICODEEN_TEST_EXIT", "1")
+    approve(runtime, project)
+    assert "failed with the Debug skill" in ledger(runtime, project)[0]["next_action"]
+    ask(project, "auth-stuck", "money", "--blocks", AUTH)
+    assert ledger(runtime, project)[0]["next_action"].startswith(f"plan unit {BILLING}")
+    edit(project / "requirements.md", "Sign users in.", "Sign users in with a passkey.")
+    found, rows = ledger(runtime, project)
+    assert rows["REQ-001"]["state"] == "changed" and found["next_action"].startswith(f"plan unit {BILLING}")
 
 
 def test_a_question_nobody_can_read_holds_back_everything(tmp_path):

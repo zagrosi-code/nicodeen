@@ -251,7 +251,8 @@ def test_a_changed_policy_needs_the_users_yes_again(house):
 def test_a_codex_run_works_in_its_sandbox_and_leaves_the_commit_to_the_run(house):
     house.account("Logged in using ChatGPT")
     _, said = house.start("--host", "codex")
-    assert "run any command in a sandbox, which writes only in this checkout and reaches no network" in said["may"]
+    assert ("run any command in a sandbox, which writes only in this checkout and in temporary folders, and reaches no network"
+            in said["may"])
     assert "codex exec --json -s workspace-write" in said["session_command"].replace(str(house.hosts) + os.sep, "")
     asked = {"host": "codex", "project": "project", "each": "unit", "commands": None, "network": False}
     session = forge().overnight_session
