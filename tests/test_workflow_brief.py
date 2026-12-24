@@ -166,13 +166,15 @@ def test_a_user_is_found_however_it_imports_the_file(shop):
     ({"web/edited.ts": "export const a = (x, y) => [x, y], /* and */ load = 1;\nexport function *walk() {}\n", "web/index.ts": "export * from './edited';\n",
       "page.ts": "import { load } from './web';\n", "tour.ts": "import { walk } from './web';\n", "x.ts": "import { y } from './web';\n"},
      ["web/index.ts"], ["page.ts", "tour.ts"]),
-    # Code behind a path that a value completes, behind a regular expression with a quote in it, and without spaces.
+    # Code behind a path that a value completes, behind a regular expression with a quote in it, without spaces, and behind a text within another.
     ({"web/edited.ts": "export default 1;\nexport const load = 1;\n",
       "a.js": "const text = (name) => require(`./texts/${name}`);\nimport { load } from './web/edited';\nconst mark = `x`;\n",
       "b.js": "const text = (name) => require('./texts/' + name); import { load } from './web/edited'; const mark = 'x';\n",
       "c.js": "const plain = (text) => text.replace(/[/`]/g, '');\nimport { load } from './web/edited';\nconst mark = `x`;\n",
-      "d.js": "const mark = '';import{load}from'./web/edited';\n", "e.ts": "import type from './web/edited';\n"},
-     ["a.js", "b.js", "c.js", "d.js", "e.ts"], []),
+      "d.js": "const mark = '';import{load}from'./web/edited';\n", "e.ts": "import type from './web/edited';\n",
+      "f.js": "const none = (name) => `No ${name ? `such \\`${name}\\`` : 'name'}`;\nimport { load } from './web/edited';\nconst mark = `x`;\n",
+      "g.js": "const none = (name) => `${name ? `It\\'s no \\\"${name}` : 'none'}`; import { load } from './web/edited'; const mark = 'x' + \"x\";\n"},
+     ["a.js", "b.js", "c.js", "d.js", "e.ts", "f.js", "g.js"], []),
     # The types that a comment takes, the list of AMD, what a test keeps of a module it replaces, a bundler's loader, and words of TypeScript and Flow.
     ({"web/edited.js": "export const load = 1;\n", "a.js": "/** @typedef {{ a: import('./other').A, b: Array<import('./web/edited').Load> }} Both */\n",
       "b.js": "/** @import { Load } from './web/edited' */\n", "c.ts": "/// <reference path=\"./web/edited.js\" />\n",

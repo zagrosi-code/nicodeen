@@ -16,7 +16,8 @@ IDENTIFIER = r"[\w$]++"
 COMMENT = r"//[^\n]*|/\*(?:[\s\S]*?\*/|[\s\S]*)"  # One that never ends takes the rest.
 ASIDE = r"//[^\n]*|/\*[\s\S]{0,4096}?\*/"  # A comment within a declaration, where one that never ends must not cost much.
 _BLOCK = r"/\*(?:[\s\S]*?\*/|(?P<open>))|"  # One that never ends is none, such as src/*.ts in the text of a page.
-QUOTED = r""""(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`"""
+# A quote behind a backslash opens no text, as it stands in one: `No ${name ? `such \`${name}\`` : "name"}`.
+QUOTED = r""""(?<!\\")(?:[^"\\\n]|\\[\s\S])*"|'(?<!\\')(?:[^'\\\n]|\\[\s\S])*'|`(?<!\\`)(?:[^`\\]|\\[\s\S])*`"""
 # A regular expression, whose quotes and slashes would open a text or a comment. After a value, a slash divides.
 PATTERN = "|".join(before + r"\s*/(?![/*])(?:[^/\\\[\n]|\\.|\[(?:[^\]\\\n]|\\.){0,400}+\])++/" for before in (r"[(,=:\[!&|?{;]>?", "return"))
 _ASIDES = rf"\s*(?>(?:{ASIDE})\s*)*+"
