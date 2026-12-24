@@ -27,7 +27,6 @@ from ..undo import undo_store as _undo_store
 PATHS = 100  # Per Git command, which every system takes however long they are.
 SHOWN = 20  # In a command for a person or an agent, which can name others the same way.
 WAIT = 3  # Seconds that a Git command of someone else may take before its lock looks left behind.
-TICK = 2  # Seconds that the times of one change can lie apart, by the disk it was made on.
 RECORDS = PurePosixPath(_questions.FOLDER).parts[0]
 SHARED = ("main", "master", "trunk", "develop", "development", "production")
 HOOKS = (".claude/settings.json", ".claude/settings.local.json")  # What these name runs in the next session, outside every rule.
@@ -128,14 +127,25 @@ def marks(root: Path, names: Collection[str]) -> dict[str, str]:
     return {name: _handover._mark(root / name, len(names) > _handover.MANY) for name in names}
 
 
-def touched(path: Path, moment: float) -> bool:
-    """Whether what stands at a path was written or moved there after this time, or deleted, which only the folder it was in
-    can tell. Windows alone does not say when a file was moved. Elsewhere its folder changed right then, which it does not when
-    a file gets another mode, or an attribute from a program that keeps files in step."""
+def standing(root: Path, name: str) -> Iterator[str]:
+    """Every file or link on the disk that is at a path, in a folder there, or where a folder above it would be. A disk that takes
+    two spellings of a name for one has the file at both."""
+    for place in _undo_scan.lineage(name):
+        if _storage.linked(root / place) or os.path.lexists(root / place) and not (root / place).is_dir():
+            yield place
+    if not _storage.linked(root / name):
+        yield from (found.relative_to(root).as_posix() for found in (root / name).rglob("*")
+                    if _storage.linked(found) or not found.is_dir())
+
+
+def touched(path: Path, moment: float, surely: bool = False) -> bool:
+    """Whether what stands at a path changed after this time, or was deleted, which only the folder it was in can tell. What was
+    moved or copied here with its old times looks like what a program only marked, as those do that keep files in step: that
+    counts, but not `surely`. Windows alone does not say when a file was moved."""
     while not os.path.lexists(path):
         path = path.parent
     found = path.lstat()
-    return found.st_mtime > moment or found.st_ctime > moment and path.parent.lstat().st_mtime > found.st_ctime - TICK
+    return found.st_mtime > moment or not surely and found.st_ctime > moment
 
 
 def commit(root: Path, message: str, project: Path | None = None, also: Iterable[str] | None = None,
@@ -207,7 +217,7 @@ def saved(root: Path, label: str, names: Iterable[str]) -> dict[str, Any] | None
 
 def clear(root: Path, names: Collection[str]) -> None:
     """Put these files back as the last commit has them. What is not in it goes first: a folder can stand where a file was.
-    Where such a folder holds more than these files, it stays, since Git would take away what it ignores in there too."""
+    Where more than these files stands in the place, that stays, since Git would take away what it ignores there too."""
     _literally(root, names, "reset", "--quiet", "HEAD")
     known = contents(root, "HEAD", names)
     for path in (root / name for name in names if name not in known):
@@ -218,7 +228,7 @@ def clear(root: Path, names: Collection[str]) -> None:
                 break
             if folder.is_dir():
                 folder.rmdir()
-    _literally(root, [name for name in names if name in known and ((root / name).is_symlink() or not (root / name).is_dir())],
+    _literally(root, [name for name in names if name in known and all(place == name for place in standing(root, name))],
                "checkout", "--quiet", "HEAD")
 
 

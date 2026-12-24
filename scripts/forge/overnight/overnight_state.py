@@ -75,7 +75,7 @@ def unsaved(state: Mapping[str, Any]) -> list[str]:
 
 
 def of_the_user(root: Path, folder: Path, last: Mapping[str, Any] | None, names: list[str]) -> list[str]:
-    """Which of these changed files no session of the last run left behind."""
+    """Which of these changed files no session of the last run left behind. One of which nobody can tell is the user's."""
     if last is None or not last["ended"] and not last["rounds"]:
         return names
     if last["ended"]:

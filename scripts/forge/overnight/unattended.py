@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
-from itertools import pairwise
+from itertools import pairwise, takewhile
 from operator import eq
 import os
 from pathlib import Path
@@ -20,49 +20,61 @@ MARKER = "NICODEEN_UNATTENDED"  # In the environment of a run's sessions: the ru
 APPROVED = "approved.json"  # There: the policy, and the commands a session may give the helper to run, or null for any.
 LOOK = .5  # Seconds: another look at the same lock is over long before.
 # Names that say what they do to others or to data, as in `deploy:test`, `reset-test-db`, `DEPLOY` or `dockerPush`, by whose decision
-# that is. But `assembleRelease` only builds one, and `PasswordResetTest` tests it.
-UNSAFE = {topic: re.compile(rf"(?:^|[\s,;/:_-])(?:(?:{names}|{also})(?=[\sA-Z])|(?i:{names}|{also})(?:$|[,;:._-]))"
-                            rf"|(?<=[a-z\d])(?:{names.title()})(?![a-z]|\S*(?i:test|spec))")
-          for topic, names, also in (("publishing", "deploy|publish|upload|push", "release|prod|production"),
-                                     ("data", "reset|drop|wipe|purge|destroy|prune|seed|migrate", "prod|production"))}
+# that is. But `assembleRelease` only builds one.
+UNSAFE = {topic: re.compile(rf"(?:^|[\s,;:./_-])(?:(?:{names})(?=[A-Z])|(?i:{names}{more})(?:$|[\s,;:./_\[(-]))"
+                            rf"|(?<=[a-z\d])(?:{names.title()})(?![a-z])")
+          for topic, names, more in (("publishing", "deploy|publish|upload|push", "|release"),
+                                     ("data", "reset|drop|wipe|purge|destroy", ""))}
+# These only sound like it, as in many projects: a way to build or test, tables for a database, files for this computer, and a test.
+HARMLESS = re.compile(r"^(?:build|test)[:_-](?!\S*(?:(?<=[:_-])and[:_-]|push))\S*|\bdb[:_-]push\b|\bvendor:publish\b"
+                      r"|\btestOnly .*|\bpublish(?:Local|M2|\w*ToMavenLocal)\b|\b[A-Z]\w*Tests?\b|\S*[._-](?:test|spec|cy)\.\w+$")
+FILE = re.compile(r"\.\w+(?:::|$)")
+# The words of a program that say so themselves, as in `convex deploy`, `db reset` or `hosting:channel:deploy`.
+ACTS = re.compile(r"(?:\S+:)?(?:(?:deploy|publish|upload)(?:[:_-]\S+)?|release|reset|drop|wipe|purge|destroy)")
 # Options that have a build publish what it made, unless they say not to. Docker's `--publish` opens a port.
-SENDS = re.compile(r"--(?:push(?![a-z])[\w-]*|publish|deploy|upload)(?![= ](?:false|never|(?<=--publish[= ])\[?\d\S*)(?: |$))[= ].*"
-                   r"|\S*(?:type=registry|push=true)\b.*")
+SENDS = re.compile(r"--(?:push|publish(?:Image)?)(?![= ](?:false|never|(?<=--publish[= ])\[?\d\S*)(?: |$))[= ].*|-p (?:always|onTag\w*)"
+                   r"|(?:-o|--output|--cache-to)[= ]\S*type=registry\b.*|\S*(?:push|publish)=true\b.*")
 # The words that make a command a check or a build. A script or program can have one among others, as in `test:unit`.
 CHECKS = re.compile(r"(?:^|[/:_-])(?:test|lint|typecheck|check|types|build|compile|format|fmt|codegen|vet|clippy)(?:$|[:_-]|\.\w+$)"
-                    r"|(?:^|/)(?:pytest|unittest|jest|vitest|mocha|ava|rspec|phpunit|ctest|tsc|eslint|prettier|biome|ruff|mypy|pyright"
-                    r"|rubocop)$")
+                    r"|(?:^|/)(?:pytest|unittest|nextest|jest|vitest|cypress|mocha|ava|rspec|phpunit|ctest|tsc|eslint|prettier|biome|ruff"
+                    r"|mypy|pyright|rubocop|pre-commit)$")
 # What reaches others. The user's own settings may allow some of it for the hours when they are there.
-PUBLISHING = ("git push", "gh pr", "gh release", "gh issue", "gh workflow", "gh api", "glab mr", "npm publish", "pnpm publish",
-              "yarn publish", "yarn npm publish", "bun publish", "cargo publish", "uv publish", "poetry publish", "twine upload",
-              "hatch publish", "flit publish", "pdm publish", "rye publish", "rush publish", "lerna publish", "lerna version", "gem push",
-              "mix hex.publish", "dotnet nuget push", "docker push", "podman push", "vercel", "netlify", "wrangler", "firebase deploy",
-              "fly deploy", "flyctl deploy", "eas submit", "eas update", "kubectl", "helm", "terraform")
+PUBLISHING = ("git push", "gh pr", "gh release", "gh issue", "gh workflow", "gh api", "glab mr", "npm publish", "npm unpublish",
+              "pnpm publish", "yarn publish", "yarn npm publish", "bun publish", "cargo publish", "uv publish", "poetry publish",
+              "twine upload", "hatch publish", "flit publish", "pdm publish", "rye publish", "rush publish", "lerna publish",
+              "lerna version", "gem push", "mix hex.publish", "dotnet nuget push", "docker push", "docker buildx imagetools create",
+              "podman push", "vercel", "netlify", "wrangler", "firebase deploy", "fly deploy", "flyctl deploy", "eas submit",
+              "eas update", "amplify push", "supabase db push", "mkdocs gh-deploy", "kubectl", "helm", "terraform", "tofu")
 # Programs whose arguments are all tasks: `make test deploy` does both. The first of them hand on to a task what stands behind `--`.
-HAND_ON = ("turbo", "nx", "task", "nox", "tox", "invoke", "inv", "run-s", "run-p", "npm-run-all")
-TASKS = (*HAND_ON, "make", "gmake", "gradle", "gradlew", "mvn", "mvnw", "ant", "rake", "just", "fab", "gulp", "grunt", "sbt", "cap",
-         "fastlane")
-# These take one, as their first word, and those that publish do so too. Nx takes several behind two of its own.
-TASKED = {"composer", "nx", *(text.partition(" ")[0] for text in PUBLISHING if " " in text)}
+HAND_ON = ("turbo", "nx", "task", "nox", "tox")
+TASKS = (*HAND_ON, "make", "gradle", "gradlew", "mvn", "mvnw", "rake", "just", "sbt", "fastlane", "npm-run-all", "run-s", "run-p")
+TASKED = ("git", "docker", "podman", "nx")  # These take one, as their first word. Nx takes several behind two of its own.
 SEVERAL = (["run-many"], ["affected"])
-MANAGERS = ("npm", "pnpm", "yarn", "bun", "uv", "poetry", "deno", "mise")  # The ones that run a script or a program by its name.
-RUNS = ("run", "run-script", "exec", "dlx", "xtask")  # Behind these stands what is run, and behind the next ones too.
-RUNNERS = (*RUNS, "x", "npx", "bunx", "pnpx", "uvx", "corepack", "env", "cross-env", "env-cmd", "dotenv", "dotenvx", "time", "nice", "sudo")
-LEADS = ("workspaces", "foreach", "tool", "compose", "image")  # They come before the task.
-VALUED = re.compile(r"--(?:config|context|host|manifest-path|profile|registry|repo)|-[CFHRcw]")  # The next word may be a value.
-# Here it says where a task runs or what it is about, and never which it is: with any program, and with some.
-ABOUT = re.compile(r"\S* --(?:cwd|dir|directory|exclude(?:-task)?|extra|filter|from|group|ignore|include|prefix|scope|tests|with|workspace)"
-                   r"|(?:npm|pnpm|poetry|g?make) -C|npm -w|pnpm -F|yarn workspace|(?:nx|poetry|uv) --project|uv --package"
-                   r"|nx (?:-p|--projects)|mvnw? (?:-pl|--projects)|gradlew? (?:-[px]|--project-dir)")
-IN_ONE = re.compile(r"(-[est]|--(?:targets?|sessions?))=(.+)|(docker)-(compose)")  # Here one word is two, and the second a task.
-# What stands before a task in its own word: the project that it is in, or a mark.
-PROJECT = {"nx": r"[^:]+:", "gradle": ".*:", "gradlew": ".*:", "bazel": ".*:", "sbt": r"\++"}
-VERSION_OF = re.compile(r"(?:(?<=\w)-(?:cli|tools))?(?:(?<=.)@.*)?$")  # Behind a program in the name of the package that has it.
-KNOWN = {*MANAGERS, *TASKS, *TASKED, *PROJECT}  # The programs that these speak of.
+MANAGERS = ("pnpm", "yarn", "bun", "deno", "composer")  # These run a script or a program by its name alone.
+RUNS = ("run", "run-script", "exec", "dlx", "x", "develop", "xtask")  # Behind these stands what is run, and behind the next ones too.
+SCRIPTED = ("sh", "bash", "zsh", "fish", "python", "node", "tsx", "ts-node", "zx", "ruby", "perl", "php")
+RUNNERS = (*RUNS, *SCRIPTED, "npx", "bunx", "pnpx", "uvx", "corepack", "env", "cross-env", "env-cmd", "dotenv", "dotenvx", "time", "nice",
+           "sudo")
+# Their `run` takes any program, and not only what the project gives a name, as that of npm does.
+ANY = ("yarn", "bun", "deno", "uv", "poetry", "pdm", "pipenv", "hatch", "doppler", "dotenvx", "docker", "compose", "podman")
+OPEN = {*ANY, *RUNNERS, "npm", "pnpm", "mise", "xargs", "ssh", "eval"} - {"run", "run-script", "xtask"}
+CODE = re.compile(r"-\w*[cen]|-p|--(?:eval|print|test|check)")  # With these, a script is given as it stands, or only looked at.
+LEADS = ("workspaces", "foreach", "tool", "compose", "image", "manifest", "plugin", "stack")  # They come before the task.
+# Options whose value says how or where a task runs or what it is about, and never which it is: with any program, and with some.
+ABOUT = re.compile(r"\S* (?:-tags|--(?:config(?:uration)?|cwd|dir|directory|exclude|file|filter|from|include|mode|package|prefix|profile"
+                   r"|project|scope|tests|variant|workspace))"
+                   r"|(?:npm|pnpm|poetry|make) -C|npm -w|(?:pnpm|turbo) -F|yarn workspace|nx (?:-[cp]|--projects)|(?:dotnet|swift) -c"
+                   r"|(?:docker|just|make|rake) -f|mvnw? (?:-pl|-rf|--projects)|gradlew? (?:-[px]|--project-dir)")
+IN_ONE = re.compile(r"(-[est])=?(\w.+)|(--(?:targets?|sessions?))=(.+)|(docker)-(compose)")  # Here one word is two, and the second a task.
+# What stands before a task in its own word.
+PROJECT = {"nx": "[^:]+:", "turbo": ".*#", "gradle": ".*:", "gradlew": ".*:", "sbt": r"\++|[^ /]+/"}
+VERSION_OF = re.compile(r"(?:(?<=\w)-cli|(?<=python)[\d.]+)?(?:(?<=.)@.*)?$")  # What a package adds to its program's name.
+KNOWN = {*MANAGERS, *TASKS, *TASKED, "npm", "poetry", "dotnet", "swift"}  # The programs that these speak of.
 CONTAINED = re.compile(r"-[diqtPT]*[^-diqtPT]|--(?!(?:build|detach|init|interactive|no-\S+|oom-kill-disable|privileged|publish-all|quiet\S*"
                        r"|read-only|remove-orphans|rm|service-ports|sig-proxy|tty|use-\S+)$)[^=]+")  # For a container, with a value.
 STATE, ROUNDS = "run.json", "rounds"  # There too: how far the run is, and a folder for each of its sessions.
 VERSION = 1  # Of that state.
+NEXT = "\0"  # Stands for a word that no command has.
 ANSWERS = "answers"  # And what the user answered while a session ran, which the runner takes in after it.
 
 
@@ -200,7 +212,7 @@ def refused(decisions: Mapping[str, str]) -> tuple[str, ...]:
 
 def reaches_others(argv: Sequence[str], decisions: Mapping[str, str]) -> str | None:
     """Which of those commands this one can be, or bring along where it was approved, as `gh` does `gh pr`."""
-    meant = [*_meant(in_folder([*argv])[1])]
+    meant = [[program, *_named(more)] for program, *more in _meant(in_folder([*argv])[1])]
     return next((text for text in refused(decisions) if any(all(map(eq, words, text.split())) for words in meant)), None)
 
 
@@ -219,30 +231,54 @@ def covers(allowed: list[str], argv: Sequence[str | None], decisions: Mapping[st
 
 
 def unsafe(word: str, decisions: Mapping[str, str]) -> bool:
-    """Whether a name says that it does what waits for the user."""
-    return any(name.search(word) for topic, name in UNSAFE.items() if decisions[topic] != "decide")
+    """Whether a name says that it does what waits for the user. Of a file, only its own name counts."""
+    said = HARMLESS.sub("", word.rpartition("/")[2] if FILE.search(word) else word)
+    return any(name.search(said) for topic, name in UNSAFE.items() if decisions[topic] != "decide")
+
+
+def anything(words: Sequence[str]) -> bool:
+    """Whether any program can stand behind these words, so that allowing them allows everything."""
+    said = plain([*words, NEXT])
+    names = [name.rpartition("/")[2] for name in _named(said[:-1])]
+    return said[-1:] == [NEXT] and names != [] and (names[-1] in OPEN or names[-1] == "run" and not {*ANY}.isdisjoint(names))
 
 
 def _tasks(words: Sequence[str]) -> set[str]:
-    return {task for program, *more in _meant(words)
-            for task in (more[:1] if program in TASKED and more[:1] not in SEVERAL else more if program in TASKS else [program])}
+    """The names of what a command does. Of a program that nothing here speaks of, these are its own name and those of its words that
+    say so plainly, up to an option, a check or something to install."""
+    found: set[str] = set()
+    for program, *more in _meant(words):
+        if program in TASKED and _named(more)[:1] not in SEVERAL:
+            found.update(_named(more)[:1])
+        elif program in TASKS:
+            found.update(_named(more))
+        else:
+            own = takewhile(lambda word: not (re.fullmatch("-.*|add|ci|i|install", word) or CHECKS.search(word)), more)
+            found.update([program, *filter(ACTS.fullmatch, own)])
+    return found
+
+
+def _named(words: Iterable[str]) -> list[str]:
+    return [word for word in words if not re.match(r"[-+]|[\w.]+=|\.$", word)]
 
 
 def _meant(words: Sequence[str]) -> Iterator[list[str]]:
-    """What a command can stand for: its program and the words that are no options, from each place where its task may begin,
-    since nobody can tell from here whether an option takes the next word. What runs another program stands for that one."""
-    words, starts = plain(words), [0]
+    """What a command can stand for: its program and the words from each place where its task may begin, since nobody can tell from
+    here whether an option takes the next word. What runs another program stands for that one."""
+    words, starts = plain(words) or [""], [0]
     for start in starts:  # It grows on the way.
         program, named = words[start].rpartition("/")[2], False
-        for index in range(start + 1, len(words)):
+        for index in range(start + 1, len(words) if not CHECKS.search(program) or program in TASKS else 0):
             before, word = words[index - 1:index + 1]
-            if word.startswith(("-", "+")) or "=" in word:
+            if program in SCRIPTED and CODE.fullmatch(word):
+                break
+            if not _named([word]):
                 continue
             if program not in RUNNERS:
-                yield [program, *(one for one in words[index:] if not one.startswith("-") and "=" not in one)]
+                yield [program, *words[index:]]
             if index not in starts and (program in RUNNERS or program in MANAGERS or word in RUNS):
                 starts.append(index)
-            named = named or not VALUED.fullmatch(before)
+            named = True
             if word not in LEADS and (CHECKS.search(word) or not before.startswith("-") or "=" in before):
                 break
         if not named and program not in RUNNERS:
@@ -269,6 +305,7 @@ def plain(words: Sequence[str]) -> list[str]:
             while words[at:] and words[at].startswith("-"):
                 at += 2 if CONTAINED.fullmatch(words[at]) else 1
             at += len(words) > at + 1  # Of a container, only the name can say what it does, where no command follows.
+            program = ""  # What follows runs inside.
     return kept
 
 

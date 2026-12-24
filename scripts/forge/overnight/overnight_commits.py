@@ -39,22 +39,22 @@ def _nothing(root: Path) -> str:
     return (_provenance.git_bytes(root, "hash-object", "-t", "tree", "-w", "--stdin", data=b"") or b"").decode().strip()
 
 
-def without(rows: Iterable[Mapping[str, Any]], key: tuple[str, str], names: Collection[str]) -> list[dict[str, Any]]:
+def without(rows: Iterable[Mapping[str, Any]], key: tuple[str, str | None], names: Collection[str]) -> list[dict[str, Any]]:
     """These commits, but for files that need no word any more in those of one unit, which `key` names with its project."""
     kept = ({**row, "files": {name: steps for name, steps in row["files"].items()
                               if name not in names or (row["project"], row["unit"]) != key}} for row in rows)
     return [row for row in kept if row["files"]]
 
 
-def unproven(root: Path, rows: Sequence[Mapping[str, Any]], project: Path) -> dict[tuple[str, str], dict[str, Any]]:
-    """What this branch still has of such commits, by the project and the unit they were made for, but for units that are done:
-    each commit with its files, the command that takes all of it back, if one can, and the one that shows it."""
-    done = {key: _units.done(root / key[0], key[1]) for key in dict.fromkeys((row["project"], row["unit"]) for row in rows)}
+def unproven(root: Path, rows: Sequence[Mapping[str, Any]], project: Path) -> dict[tuple[str, str | None], dict[str, Any]]:
+    """What this branch still has of such commits, by the project and the unit they were made for, if for one, but for units that
+    are done: each commit with its files, the command that takes all of it back, if one can, and the one that shows it."""
+    done = {key: bool(key[1]) and _units.done(root / key[0], key[1]) for key in dict.fromkeys((row["project"], row["unit"]) for row in rows)}
     rows = [row for row in rows if not done[row["project"], row["unit"]] and _provenance.is_ancestor(root, row["commit"], "HEAD")]
     if not rows:
         return {}
     files = _Files(root, rows, {project, *(root / row["project"] for row in rows)})
-    found: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
+    found: dict[tuple[str, str | None], list[Mapping[str, Any]]] = {}
     for row in rows:
         if left := [name for name in row["files"] if row in files.left.get(name, ())]:
             found.setdefault((row["project"], row["unit"]), []).append({**row, "files": left})
@@ -101,14 +101,17 @@ class _Files:
         data = _provenance.git_bytes(self.root, "cat-file", "--filters", f"--path={name}", blob, check=False) if mode[:3] == "100" else None
         return data is not None and hashlib.sha256(data).hexdigest() in saved
 
-    def back(self, key: tuple[str, str], rows: list[Mapping[str, Any]]) -> dict[str, str | None]:
+    def back(self, key: tuple[str, str | None], rows: list[Mapping[str, Any]]) -> dict[str, str | None]:
         """How to take back what a unit's commits left. No command does that where it would take more along: what someone else has
-        changed there since, what is not committed yet, or what a section was recorded with before it was changed again."""
+        changed there since or put in the place, what is not committed yet or ignored by Git, or what a section was recorded with
+        before it was changed again."""
         names = sorted({name for row in rows for name in row["files"]})
         if len(names) > _tree.SHOWN:
             return {"take_back": None, "look": shlex.join(["git", "show", *(row["commit"][:12] for row in rows)])}
         before = {name: self.left[name][0]["files"][name][0] for name in names}
+        theirs = self.here.keys() & {*names}
         whole = (all(self._alone(name, key) for name in names)
+                 and all(place in theirs for name in names for place in _tree.standing(self.root, name))
                  and not _tree.within(self.root, _tree.dirty(self.root, None), names)
                  and all(self._proven(name, before[name]) for name in _tree.within(self.root, names, self.recorded)))
         source = next((row["since"] for row in rows if _tree.contents(self.root, row["since"], names)
@@ -119,7 +122,7 @@ class _Files:
         back = shlex.join(["git", "restore", f"--source={source[:12]}", "--staged", "--worktree", "--", *paths]) if source else None
         return {"take_back": back, "look": shlex.join(["git", "diff", (source or rows[0]["since"])[:12], "--", *paths])}
 
-    def _alone(self, name: str, key: tuple[str, str]) -> bool:
+    def _alone(self, name: str, key: tuple[str, str | None]) -> bool:
         """Whether a file is what the commits of this one unit made of it, step by step."""
         steps = [row["files"][name] for row in self.left[name]]
         return ({(row["project"], row["unit"]) for row in self.left[name]} == {key}
@@ -136,11 +139,12 @@ def notes(root: Path, rows: Sequence[Mapping[str, Any]], project: Path, unit: st
     here = project.relative_to(root).as_posix()
     for (place, name), left in unproven(root, rows, project).items():
         back = left["take_back"] if commits else None
-        if (place, name) == (here, unit):
+        if name and (place, name) == (here, unit):
             yield (f"Sessions before this one committed work on this unit that nothing proves yet: {listed(left['commits'])}. Go on from it, "
                    + (f"or take it back: {back}" if back else f"or take back by hand what is wrong. To see it: {left['look']}"))
         else:
-            yield (f"{name}{'' if place == here else f' of {place}'} is not done, and this branch has work on it that nothing proves: "
-                   f"{listed(left['commits'])}. Where that breaks a check of yours, take " + (
+            whose = (f"{name}{'' if place == here else f' of {place}'} is not done, and this branch has work on it that nothing proves"
+                     if name else "A session on the records of a project left work on this branch that nothing proves")
+            yield (f"{whose}: {listed(left['commits'])}. Where that breaks a check of yours, take " + (
                        f"it back, commit that by itself, and say so in your last message: {back}" if back else
                        f"back by hand what breaks it, and say so in your last message. To see it: {left['look']}"))

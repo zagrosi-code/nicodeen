@@ -195,7 +195,7 @@ def emptied(words: Sequence[str], reads: Sequence[str] = ()) -> str | None:
     """What a command, or one that it runs, takes away for good, wherever that is. Development does that every day on its own
     computer, but only while someone watches. `reads` holds what the command is handed to read."""
     for at, tool in enumerate(map(tool_name, words)):
-        if tool not in TOOLS:
+        if tool not in TOOLS and tool not in HERE:
             continue
         inner = Call([*words[at:]], None, [*reads], frozenset(), frozenset())
         if tool in CLIENTS:

@@ -13,8 +13,8 @@ import pytest
 from attestation_support import commit, git, run
 from test_answers import answer
 from test_overnight_report import report, text
-from test_overnight_run import AUTH, BILLING, REPORTS, Killed, Night, killed_after
-from test_overnight_tree import SECOND, two_sections, write
+from test_overnight_run import AUTH, BILLING, REPORTS, Killed, Night, killed_after, unowned
+from test_overnight_tree import SECOND, refuse, two_sections, write
 from test_overnight_units import blocks
 from test_project_ledger import SECTION, record
 from test_questions import ask
@@ -168,6 +168,125 @@ def test_a_folder_in_a_files_place_is_taken_back_and_a_file_in_a_folders(night, 
     row, = report(night)["unproven_commits"]
     do(night, row["take_back"])
     assert git(night.root, "diff", before, "--", "bin") == "" and (night.root / was).read_text(encoding="utf-8") == "WHOLE = True\n"
+
+
+def left(night) -> dict:
+    """What the page would say of the commit called `wip`, as work on the first unit."""
+    wip, commits = git(night.root, "rev-parse", ":/^wip").strip(), night.runtime.overnight_commits
+    rows = [{"project": "project", "unit": AUTH, **made} for made in commits.made(night.root, f"{wip}~1") if made["commit"] == wip]
+    return commits.unproven(night.root, rows, night.project)["project", AUTH]
+
+
+@pytest.mark.parametrize("whose", ["committed", "ignored"])
+@pytest.mark.parametrize("was, became, theirs", [("tools", "tools/half.js", "tools/reports.js"), ("tools", None, "tools/reports.js"),
+                                                 ("tools/half.js", None, "tools"), ("tools/half.js", None, "tools/half.js")])
+def test_no_command_takes_back_work_where_someone_else_has_a_file_now(night, was, became, theirs, whose):
+    """Git would delete that one, or write over it, without a word."""
+    write(night.root / was, "WHOLE = True\n")
+    commit(night.root, "Before")
+    git(night.root, "rm", "-q", was)
+    if became:
+        write(night.root / became, "HALF = (\n")
+    commit(night.root, "wip: half of a move")
+    assert left(night)["take_back"]
+    write(night.root / theirs, "MINE = True\n")
+    if whose == "committed":
+        commit(night.root, "feat: another unit")
+    else:
+        write(night.root / ".git/info/exclude", f"{theirs}\n")
+    found = left(night)
+    assert found["take_back"] is None and f":/{was}" in found["look"]
+    do(night, found["look"])
+
+
+def test_no_command_takes_back_work_where_a_link_of_the_users_stands(night, tmp_path):
+    write(night.root / "data", "WHOLE = True\n")
+    commit(night.root, "Before")
+    git(night.root, "rm", "-q", "data")
+    write(night.root / "data/half.py", "HALF = (\n")
+    commit(night.root, "wip: half of a move")
+    write(night.root / ".git/info/exclude", "data/big\n")
+    try:
+        (night.root / "data/big").symlink_to(tmp_path, target_is_directory=True)
+    except OSError:
+        pytest.skip("This Windows account can make no links")
+    assert left(night)["take_back"] is None
+
+
+@pytest.mark.parametrize("was, became", [("src/button.py", "src/Button.py"), ("src/Button.py", "src/button.py")])
+def test_a_rename_by_letter_case_has_a_command_only_where_the_disk_tells_both_apart(night, was, became):
+    write(night.root / was, "WHOLE = True\n")
+    commit(night.root, "Before")
+    git(night.root, "mv", was, became)
+    commit(night.root, "wip: other letters")
+    back = left(night)["take_back"]
+    if (night.root / was).exists():
+        assert back is None
+    else:
+        do(night, back)
+        assert (night.root / was).exists() and not (night.root / became).exists()
+
+
+on_posix = pytest.mark.skipif(os.name == "nt", reason="Windows does not say when a file was moved, marked or written over")
+
+
+@pytest.mark.parametrize("how, name", [
+    pytest.param("marked", "src/util.py", marks=on_posix), pytest.param("written over", "src/util.py", marks=on_posix),
+    pytest.param("moved", "src/names.py", marks=on_posix), ("copied in", "lib/util.py"), ("refused", "lib/util.py")])
+def test_what_may_have_changed_since_the_last_check_stays_and_is_named(night, how, name):
+    """What a program that keeps files in step has marked looks to the disk like what `mv`, `cp -p` or `rsync -a` brought here with
+    its old times. Proven code may need the first, and nothing proves the others."""
+    two_sections(night)
+    helper, other, long_ago = night.root / "src/util.py", night.root.parent / "other", time.time() - 60
+
+    def proves_one_and_blocks_the_other():
+        write(helper, "def trim(name):\n    return name.strip()\n")
+        write(other / "util.py", "def trim(name):\n    return name.lstrip()\n")
+        for path in (helper, other / "util.py", other):
+            os.utime(path, (long_ago, long_ago))
+        record(night.runtime, night.root, night.unit, auth="from src.util import trim\n")
+        if how == "marked":
+            helper.chmod(0o600)
+        elif how == "written over":
+            shutil.copy2(other / "util.py", helper)
+        elif how == "moved":
+            helper.rename(night.root / name)
+        else:
+            shutil.copytree(other, night.root / "lib")
+        blocks(night, section=SECOND)()
+
+    def billing():
+        assert ("nothing proves" in night.prompts[-1]) == (how != "refused")
+        return night.build(BILLING, REPORTS)()
+
+    if how == "refused":
+        refuse(night, "if git diff --cached --name-only | grep -q '^lib/'; then exit 1; fi")
+    night.go(proves_one_and_blocks_the_other, billing)
+    if how == "refused":
+        assert night.aside[AUTH][0]["files"] == [name] and named(night) == []
+    else:
+        assert named(night) == [(AUTH, [(f"chore: keep what may have changed since the last check of {AUTH}", [name])])] and night.aside == {}
+
+
+@pytest.mark.parametrize("how", ["committed", "left", "cut off"])
+def test_what_a_session_on_the_projects_own_records_does_to_code_is_named(night, capsys, how):
+    unowned(night)
+
+    def session():
+        write(night.root / "src/extra.py", "EXTRA = True\n")
+        if how == "committed":
+            commit(night.root, "feat: more than was asked")
+        return {"how": "budget"} if how == "cut off" else None
+
+    assert night.go(session, *[lambda: None] * (how == "cut off"))[0].how == "yours"
+    title = "feat: more than was asked" if how == "committed" else "chore: keep what the session on the project left uncommitted"
+    assert named(night) == [(None, [(title, ["src/extra.py"])])] and "\n  A session on the project itself: " in text(night, capsys)
+    row, = night.state()["unproven"]
+    said, = night.runtime.overnight_commits.notes(night.root, [row], night.project, BILLING, commits=True)
+    assert said.startswith("A session on the records of a project left work on this branch that nothing proves: ")
+    do(night, report(night)["unproven_commits"][0]["take_back"])
+    commit(night.root, "Taken back")
+    assert named(night) == []
 
 
 @pytest.mark.parametrize("many", [20, 21])

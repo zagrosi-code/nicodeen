@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shlex
 import time
 
 import pytest
@@ -129,13 +130,13 @@ def test_a_commit_neither_replaces_another_nor_skips_the_checks(judged, options)
     ("npm exec", "npm exec jest", "npm exec -- vercel deploy"), ("npx", "npx -y jest", "npx -y -p vercel vercel --prod"),
     ("uv run", "uv run pytest tests/test_publish.py", "uv run twine upload dist/x"), ("npx turbo", "npx turbo test", "npx turbo test deploy"),
     ("pytest", "pytest tests/test_publish.py -k reset", "pytests"), ("cross-env CI=1", "cross-env CI=1 npm test", "cross-env CI=1 npm publish"),
-    ("corepack pnpm", "corepack pnpm test", "corepack pnpm publish"), ("cargo xtask", "cargo xtask test", "cargo xtask release"),
+    ("corepack pnpm", "corepack pnpm test", "corepack pnpm publish"), ("cargo xtask", "cargo xtask test", "cargo xtask dist-release"),
     # A version and the name of the package say which program it is, and a container's name what runs it.
-    ("npx", "npx jest@29", "npx vercel@latest --prod"), ("npx", "npx @playwright/test", "npx -y netlify-cli deploy"),
+    ("npx", "npx jest@29", "npx vercel@latest --prod"), ("npx", "npx @playwright/test", "npx netlify-cli link"),
     ("docker compose exec web", "docker compose exec web npm test", "docker compose exec web npm publish"),
-    ("docker compose run", "docker compose run --rm -e A=1 -Tu root upload npm test", "docker compose run --rm -e A=1 web npm run seed"),
+    ("docker compose run", "docker compose run --rm -e A=1 -Tu root upload npm test", "docker compose run --rm -e A=1 web npm run reset"),
     ("docker run", "docker run -p80:80 --name push shop/release npm test", "docker run -it -v a:/b shop/web npm run deploy"),
-    ("docker compose run", "docker compose run --rm web", "docker compose run --rm migrate"),
+    ("docker compose run", "docker compose run --rm web", "docker compose run --rm db-reset"),
     ("docker-compose", "docker-compose up", "docker-compose push"),
     # An option can name a task, or send what was built, unless it says not to.
     ("npx nx affected", "npx nx affected --target=test", "npx nx affected --target=deploy"), ("nox", "nox --session=lint", "nox --session=release"),
@@ -148,7 +149,8 @@ def test_a_commit_neither_replaces_another_nor_skips_the_checks(judged, options)
     ("docker buildx build", "docker buildx build -o type=image,push=false .", "docker buildx build -o type=image,push=true ."),
     # Every tool writes the names of its tasks in a way of its own.
     ("npm run", "npm run testDropdown", "npm run dbReset"), ("npm run", "npm run build", "npm run Deploy"), ("make", "make test", "make DEPLOY"),
-    ("deno task", "deno task test", "deno task deploy"), ("sbt", "sbt clean test", "sbt +publish"), ("sbt", "sbt web/test", "sbt ';clean ;publish'"),
+    ("deno task", "deno task test", "deno task reset-db"), ("sbt", "sbt clean test", "sbt +publish"),
+    ("sbt", "sbt web/test", "sbt ';clean ;publish'"),
     ("./gradlew", "./gradlew assembleRelease", "./gradlew :web:dockerPush"), ("fastlane", "fastlane ios test", "fastlane ios release")])
 def test_an_approved_command_lifts_no_more_than_its_words_say(judged, approved, passes, refused):
     commands = [approved.split()]
@@ -172,9 +174,159 @@ def test_an_approved_command_lifts_no_more_than_its_words_say(judged, approved, 
     ("just", "just test PasswordResetTest", "just test PasswordReset"), ("sbt", "sbt 'testOnly shop.PasswordResetSpec'", "sbt test dbReset"),
     ("mvn", "mvn -pl upload-service -am verify", "mvn -pl web deploy"), ("make", "make -C upload test", "make -w deploy"),
     ("bazel", "bazel test //upload-service:push_test", "bazel run //web:push"), ("tox", "tox -e py312 -- -k push", "tox -e release -- -k x"),
-    ("uv run", "uv run --package upload-service pytest", "uv run --package web deploy"), ("cargo run", "cargo run -p shop", "cargo run -p seed")])
+    ("uv run", "uv run --package upload-service pytest", "uv run --package web deploy"), ("cargo run", "cargo run -p shop", "cargo run -p deploy")])
 def test_a_part_of_the_project_may_be_named_like_a_task(judged, approved, passes, refused):
     test_an_approved_command_lifts_no_more_than_its_words_say(judged, approved, passes, refused)
+
+
+# As the workflows, Makefiles and guides of 25 public projects write them, with other names. Each is judged with only its program approved.
+EVERYDAY = r"""
+yarn workspace @shop/prisma db-migrate
+yarn workspace release-banner build
+yarn prisma migrate dev
+yarn prisma db seed
+yarn docs:prune-orphans
+yarn start:prod
+npx prisma db push
+npx drizzle-kit push
+npm run db:push
+npx tsx src/upload.test.ts
+npx tsx src/upload/index.ts
+npx rimraf dist
+npx run-p --print-label lint "test:*"
+npx turbo prune --scope=@shop/web --scope=@shop/api --docker
+npx nx run shop-server:database:migrate:generate
+npx nx run shop-server:clickhouse:seed
+npx playwright test --project=deployment*
+npx vitest run src/upload.test.ts
+npx cypress run --spec cypress/e2e/password-reset.cy.ts
+npm install -D release-it @types/graphql-upload
+npm ci --prefix scripts/webframeworks-deploy-tests/nextjs
+npm run build:publish
+pnpm --filter=@shop/cli exec playwright test --ui
+pnpm exec electron-builder build --mac --arm64 --publish never --config electron-builder.ts
+pnpm run env prisma migrate dev --create-only
+pnpm run build:release --publish=never
+pnpm run last-changed -- --reset
+pnpm run test-release
+pnpm build:deploy
+pnpm --filter shop-playwright test:deployment
+cross-env PROFILE=preference pnpm seed:account
+turbo run build:db:seed
+turbo run upload-service#test
+mocha scripts/functions-deploy-tests/tests.ts
+bash ./scripts/functions-deploy-tests/run.sh
+docker compose run --rm web bundle exec rspec spec/models/upload_spec.rb
+docker build --cache-from type=registry,ref=ghcr.io/shop/web .
+docker compose -f docker-compose.release.yml up
+docker logs upload
+git fetch origin release
+php artisan vendor:publish --tag=laravel-assets
+python -c "import shop; shop.reset()"
+node --check scripts/deploy.js
+python manage.py check --deploy
+python manage.py migrate --noinput --database=default_direct
+python -m pip install --uploaded-prior-to=P3D SomePackage
+python3 -m nox -s build-release -- 99.9
+uv run coverage run -m pytest
+bin/rails g post_migration DropOldColumns
+bin/rails db:migrate
+bin/rails notes --annotations FIXME RELEASE
+maestro test .maestro --include-tags releaseTest,adClickTest
+cargo +nightly build --release -Z build-std=std,panic_abort
+cargo run --profile release
+cargo nextest run upload::tests
+go run -tags release ./cmd/server
+dotnet run -c Release
+swift run -c release
+./gradlew publishToMavenLocal
+./gradlew spring-boot-release-verification-tests:test
+./gradlew installPlayRelease -PuseUploadSigning
+mvn -rf :upload-service test
+sbt "+publishLocal; publishM2"
+sbt "akka-stream-tests/testOnly shop.stream.FlowDropSpec"
+sbt "testOnly shop.CartSpec -- -z reset"
+golangci-lint run ./internal/upload
+"""
+ASK_FIRST = r"""
+npx shop.dev@latest deploy --env staging --skip-promotion
+npx convex deploy
+npx static-hosting upload --build
+npx semantic-release@24 --dry-run
+npx nx run shop-server:database:reset
+npx nx database:reset shop-server
+npx tsx ./scripts/release-docs.ts
+npx payload migrate:fresh
+npx run-s build deploy
+npm run release
+npm run app.deploy
+npm run build-and-deploy
+make build_and_deploy
+npm unpublish shop@1.0.0
+npx electron-builder -p always
+yarn publish-embed
+yarn shop:release
+yarn deploy:trigger:ci
+yarn workspaces foreach --from=@shop/embed* npm publish --access=public
+pnpm --recursive publish
+pnpm evals:upload
+pnpm reset-project
+pnpm run push-strings
+pnpm exec zx scripts/reset.mjs
+pnpm run env prisma migrate reset
+turbo run deploy:trigger:prod --filter=@shop/features
+turbo run web#deploy
+node ./bin/publish.js ../benchmark.log
+bash ./upload-sourcemaps.sh
+python3.12 -m script.translations upload
+python -m scripts.deploy
+python manage.py deploy
+firebase hosting:channel:deploy x
+airflow db reset --skip-init -y
+docker manifest push shop:dev
+docker image push shop/web
+docker stack deploy -c compose.yml shop
+docker buildx build --push .
+docker buildx build -o type=registry .
+docker buildx build --cache-to type=registry,ref=ghcr.io/shop/cache .
+uv tool run semantic-release version
+bun reset-db
+composer reset-db
+yarn workspaces foreach -A run reset-db
+make build-push
+docker plugin push grafana/loki-docker-driver:main
+bundle exec rake "release:maybe_cut_branch[x]"
+bundle exec rake "deploy[production]"
+bundle exec fastlane android tag_and_push_release_version
+bin/rails db:seed:replant
+make clean deploy
+make drop-db
+make production/deploy/api
+tox -erelease
+nox -s "release(testpypi)"
+direnv exec . make deploy
+nix develop -c npm publish
+cargo lambda deploy
+dotnet ef database drop
+mvnw clean deploy -DaltDeploymentRepository=validation_repository::default::file:x
+mvn spring-boot:build-image -Dspring-boot.build-image.publish=true
+mvn flyway:clean
+./gradlew build publishAllPublicationsToDeploymentRepository
+./gradlew bootBuildImage --publishImage
+./gradlew flywayClean
+sbt +publishSigned
+sbt "+~ 2.13 publishRsync"
+bin/console doctrine:fixtures:load
+sail down -v
+supabase stop --no-backup
+"""
+
+
+def test_the_commands_of_real_projects_wait_only_where_they_say_what_they_do(runtime):
+    covered = {line: runtime.unattended.covers(shlex.split(line)[:1], shlex.split(line), WAIT)
+               for text in (EVERYDAY, ASK_FIRST) for line in text.strip().splitlines()}
+    assert [line for line in EVERYDAY.strip().splitlines() if not covered[line]] == []
+    assert [line for line in ASK_FIRST.strip().splitlines() if covered[line]] == []
 
 
 @pytest.mark.parametrize("approved, passes, refused, does", [

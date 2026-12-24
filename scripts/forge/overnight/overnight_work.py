@@ -4,7 +4,7 @@ Before anything is moved, the run's state says where it goes, so that a run kill
 """
 from __future__ import annotations
 
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from pathlib import Path
 import re
@@ -71,14 +71,15 @@ class Work:
         unfinished = {*self._unfinished()}
         return [name for name in _tree.dirty(self.root, None, self.never) if name not in unfinished]
 
-    def _proven(self, unit: str | None, names: Collection[str]) -> set[str]:
+    def _proven(self, unit: str | None, names: Collection[str], unsure: bool = False) -> set[str]:
         """Which of these files some section was recorded with. That is true of all that stood here when this unit's last one was,
-        but for what only its other sections plan: a test that cannot pass yet can stand here before the code it is for."""
+        but for what only its other sections plan: a test that cannot pass yet can stand here before the code it is for. The
+        `unsure` ones, of which nobody can tell whether they changed since, only where they are asked for."""
         found = _units.proven(self.root, self.project, names)
         with suppress(OSError, ValueError):  # Records that cannot be read prove nothing.
             if unit and (at := _units.checked_at(self.project, unit)):
                 later = _units.unbuilt(self.project, unit, _units.standing(self.project, unit), names)
-                found |= {name for name in names if name not in later and not _tree.touched(self.root / name, at)}
+                found |= {name for name in names if name not in later and not _tree.touched(self.root / name, at, surely=unsure)}
         return found
 
     def begin(self, unit: str | None) -> bool:
@@ -129,17 +130,12 @@ class Work:
         unit, after = entry["unit"], _units.standing(self.project, entry["unit"])
         entry.update(now=after.mark, state=after.state, asked=[name for name in after.asked if name not in before.asked],
                      recorded=[name for name in after.recorded if name not in before.recorded])
+        self._name(unit, commits, done=after.state == "done")
         if unit is None:
             return
         # What it was told of is done with once that is back, or the unit done: nobody can tell here what it took over by hand.
         _put(self.aside, unit, [aside for aside in self.aside.get(unit, ()) if aside["state"] not in entry["told"]
                                 or after.state != "done" and _tree.missing(self.root, aside)])
-        key, known = (self.asked["project"], unit), {row["commit"] for row in self.state["unproven"]}
-        rows = [*self.state["unproven"], *({"project": key[0], "unit": unit, **commit} for commit in commits  # A run that was cut
-                                           if commit["commit"] not in known)]  # off right after this comes by here again.
-        names = {name for row in rows if (row["project"], row["unit"]) == key for name in row["files"]}
-        self.state["unproven"] = _commits.without(rows, key, names if after.state == "done" else (
-            _tree.within(self.root, names, _tree.own(self.root, self.project)) | self._proven(unit, names)))
         by = f"session {entry['number']} of the run that began at {self.state['started_at']} from {self.state['from']}"
         try:
             entry["ruled"] = _units.rulings(self.project, unit, entry["started_at"], by)
@@ -151,17 +147,32 @@ class Work:
         why = verdict.pop("stuck")
         entry.update(verdict, asked=list(dict.fromkeys([*entry["asked"], *entry.get("ruled", ())])))
         if why:
-            if left := _commits.unproven(self.root, self.state["unproven"], self.project).get(key):
-                why += f" What it committed itself stays on the branch, though nothing proves it: {_commits.listed(left['commits'])}."
+            if left := _commits.unproven(self.root, self.state["unproven"], self.project).get((self.asked["project"], unit)):
+                why += f" What is committed of it stays on the branch, though nothing proves it: {_commits.listed(left['commits'])}."
             entry["parked"] = _units.park(self.project, unit, why, by)
+
+    def _name(self, unit: str | None, commits: Iterable[Mapping[str, Any]], done: bool = False) -> None:
+        """Hold on to what these commits and earlier ones brought a unit though nothing proves it: nothing once it is done. Without
+        one, the step was about the project's records, and what stood here before was another's."""
+        key, known = (self.asked["project"], unit), {row["commit"] for row in self.state["unproven"]}
+        rows: list[dict[str, Any]] = [*self.state["unproven"], *(
+            {"project": key[0], "unit": unit, **commit} for commit in commits
+            if commit["commit"] not in known)]  # A run that was cut off right after this comes by here again.
+        names = {name for row in rows if (row["project"], row["unit"]) == key for name in row["files"]}
+        self.state["unproven"] = _commits.without(rows, key, names if done else (
+            _tree.within(self.root, names, _tree.own(self.root, self.project)) | self._proven(unit, names)
+            | (set() if unit else {*self.state["others"]["names"]})))
 
     def keep(self, entry: Mapping[str, Any]) -> None:
         """Commit what a session built. Unfinished work stays for the unit's next session, unless another unit goes on first."""
         unit, step = entry["unit"], _units.choose(self.project)
+        if unit is None:
+            self._commit_named(None, _message(entry))
+            return
         done, stuck, names = entry["state"] == "done", entry.get("parked") or entry.get("ruled"), self._unfinished()
-        whole = done or entry["how"] == "finished" and (
-            unit is None or not stuck and not _units.halfway(self.project, unit, _units.standing(self.project, unit), names))
-        if unit and not whole and (stuck or step.done or step.unit not in (None, unit)):
+        whole = done or entry["how"] == "finished" and not stuck and not _units.halfway(
+            self.project, unit, _units.standing(self.project, unit), names)
+        if not whole and (stuck or step.done or step.unit not in (None, unit)):
             self.make_room(unit)
         elif not whole and entry["how"] != "finished" and not entry["recorded"]:
             return
@@ -172,14 +183,27 @@ class Work:
 
     def make_room(self, unit: str) -> None:
         """Set aside what a unit left unfinished: a check that fails for this one would fail for each that goes on. Its next
-        session hears where it is."""
+        session hears where it is. Two things are committed and named instead, unless Git refuses that: a file of which nobody can
+        tell whether it changed since the check, since proven code may need it, and what cannot go back to what it was, since a
+        file that Git ignores is in the way."""
         names = self._unfinished()
+        if unsure := self._proven(unit, names, unsure=True) - self._proven(unit, names):
+            self._commit_named(unit, f"chore: keep what may have changed since the last check of {unit}", unsure)
+            names = self._unfinished()
         proven = self._proven(unit, names)
         if aside := _tree.saved(self.root, f"what {unit} left unfinished", [name for name in names if name not in proven]):
             self.aside.setdefault(unit, []).append(aside)
             self.save()  # Before anything goes: a run that is killed right here knows where it all is.
             _tree.clear(self.root, aside["files"])
+            if stays := {*aside["files"]} & {*self._unfinished()}:
+                self._commit_named(unit, f"chore: keep what {unit} changed where Git ignores a file now", stays)
         self.state["unfinished"] = None
+
+    def _commit_named(self, unit: str | None, message: str, names: Collection[str] | None = None) -> None:
+        """Commit everything, or only these files, and name it as work that nothing proves."""
+        before = _tree.tip(self.root)[1]
+        self.commit(message, names, records=False)
+        self._name(unit, _commits.made(self.root, before))
 
 
 def _put(rows: dict[str, list[dict[str, Any]]], unit: str, left: list[dict[str, Any]]) -> None:

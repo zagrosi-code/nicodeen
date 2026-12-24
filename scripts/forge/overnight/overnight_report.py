@@ -322,7 +322,7 @@ def _text(payload: dict[str, Any]) -> list[str]:
         *([f"{_wording.some(row['changed_since'])} of {row['unit']}, changed since: {row['look']}"] if row["look"] else []),
         *([] if row["bring_back"] or row["look"] else [f"{_wording.some(row['files'])} of {row['unit']}, which `undo` no longer has"]))])
     lines += _part("On this branch, though nothing proves it. The unit's next session hears of it", [
-        f"{row['unit']}: {_overnight_commits.listed(row['commits'])}. "
+        f"{row['unit'] or 'A session on the project itself'}: {_overnight_commits.listed(row['commits'])}. "
         + (f"To take it back, and then commit: {row['take_back']}" if row["take_back"] else f"To see it: {row['look']}")
         for row in payload["unproven_commits"]])
     if refusal := payload["git_refused"]:

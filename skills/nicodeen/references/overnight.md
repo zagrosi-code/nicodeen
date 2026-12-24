@@ -2,7 +2,7 @@
 
 For “keep building tonight”, “don't stop for questions” or “go on while I'm away”. A run starts one fresh session after
 another, each for the project's next unit, until everything is built, all that is left waits for the user, or its time
-is up. What only the user can decide is saved as a question, and the rest goes on.
+is up.
 
 `{helper}` below is `python3 "{plugin_root}/scripts/zagrosi_skills.py"`.
 
@@ -17,9 +17,9 @@ the preview before you read any code: they may be leaving.
 2. Run `{helper} --pretty overnight start --path "{project_dir}"`. It starts nothing: it shows what the run may do, what it
    leaves to the user, when it ends and what to know before. Add options only for what the user said, such as
    `--until 07:00`, `--allow "npm install"`, `--sandbox` or `--max-usd 50`; `--help` lists them.
-3. In one message, show them that preview, with every command and note, and ask for their yes. Ask in the same message what
-   the night would otherwise wait for: at most five [costly choices](elicitation.md) that the brief and the specs of the
-   units left leave open.
+3. In one message, show them that preview, with every command and note, and ask for their yes. It goes by names: say where
+   a script deploys, publishes or deletes data under another. Ask in the same message what the night would otherwise wait
+   for: at most five [costly choices](elicitation.md) that the brief and the specs of the units left leave open.
 4. On their yes to this very preview, log their answers and run its `next_command`, which commits them on the run's branch.
    What they said before they saw it is no yes to it. Where nobody can answer, end with the preview: they can run that
    command themselves.

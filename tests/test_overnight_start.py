@@ -338,9 +338,12 @@ def test_a_command_for_a_folder_is_allowed_there(house):
 
 def test_the_user_hears_which_commands_can_run_anything(house):
     anything = ["node", "npx", "pnpx", "time", "npm exec", "uv run", "docker compose exec", "docker compose run", "docker compose exec -T web",
-                "docker run --rm node:22"]
-    options = [part for text in (*anything, "cd web && npx", "npm -s run", "pnpm -r test", "docker compose run --rm app pytest", "docker build",
-                                 "docker compose up") for part in ("--allow", text)]
+                "docker run --rm node:22", "docker run --rm -v .:/w -w /w node:22", "docker compose exec -u root web", "npx -y", "npm exec --",
+                "npm exec -w web", "bash -c", "python3.12 -c", "uv run python", "uv run --frozen", "mise exec --", "direnv exec .",
+                "nix develop -c", "cross-env CI=1", "docker compose", "yarn run"]
+    options = [part for text in (*anything, "cd web && npx", "npm -s run", "npm run", "mise run", "cargo run", "pnpm -r test", "make",
+                                 "docker compose run --rm app pytest", "docker build", "docker compose up", "uv run pytest", "npx vitest")
+               for part in ("--allow", text)]
     said = [note for note in house.start(*options)[1]["notes"] if note.endswith("can run anything, so allowing it allows everything.")]
     assert [note.split("`")[1] for note in said] == [*anything, "npx"]
 
@@ -495,7 +498,7 @@ def test_a_check_of_a_part_that_is_named_like_a_task_is_offered(house):
     offered = ["pnpm --filter upload-service test", "yarn workspace release-notes lint", "npx nx run push:test",
                "./gradlew :deploy-tools:check", "make -C seed test", "docker compose exec push-gateway npm test"]
     left = ["pnpm --filter web deploy:test", "npx nx run web:deploy", "./gradlew publish check", "make deploy test",
-            "docker compose exec web npm run seed:test"]
+            "docker compose exec web npm run reset:test", "--filter web"]  # The last names no program.
     section = plan_auth(house.root, house.project) / "sections" / f"{SECTION}.md"
     section.write_text("\n".join([section.read_text(encoding="utf-8"), *(f"Command: `{line}`" for line in (*offered, *left))]), encoding="utf-8")
     runtime = forge()

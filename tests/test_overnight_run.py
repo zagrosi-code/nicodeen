@@ -327,10 +327,20 @@ def killed_after(night, session=lambda: None):
     time.sleep(.05)
 
 
+def with_old_times(path: Path, text: str) -> None:
+    """Something of the user's outside the checkout, from long before the run."""
+    path.parent.mkdir()
+    path.write_text(text, encoding="utf-8")
+    for place in (path, path.parent):
+        os.utime(place, (time.time() - 60, time.time() - 60))
+
+
 def test_what_the_user_does_after_a_crash_stays(night):
     ask(night.project / BILLING, "return-shipping", "money", "--requirement", "REQ-002")
     commit(night.root, "Ask")
+    with_old_times(night.root.parent / ".claude/settings.json", "{}\n")
     killed_after(night, night.build(AUTH))
+    shutil.copytree(night.root.parent / ".claude", night.root / ".claude")
     assert answer("return-shipping", "b", path=night.project)[0] == 0
     brief = night.project / "requirements.md"
     brief.write_text(brief.read_text(encoding="utf-8").replace("REQ-003:", "REQ-003, monthly:"), encoding="utf-8")
@@ -338,6 +348,7 @@ def test_what_the_user_does_after_a_crash_stays(night):
     end, rounds = night.go(night.build(BILLING), night.build(REPORTS))
     assert end.how == "complete" and rounds[0]["put_back"] == []
     assert night.question("return-shipping")["state"] == "answered" and "REQ-003, monthly:" in brief.read_text(encoding="utf-8")
+    assert (night.root / ".claude/settings.json").exists()
 
 
 def test_what_the_user_adds_or_deletes_after_a_crash_is_not_the_sessions(night):
@@ -345,6 +356,7 @@ def test_what_the_user_adds_or_deletes_after_a_crash_is_not_the_sessions(night):
         (night.root / name).parent.mkdir()
         (night.root / name).write_text("Before\n", encoding="utf-8")
     commit(night.root, "Before")
+    with_old_times(night.root.parent / "assets/logo.svg", "<svg/>\n")
 
     def half():
         (night.root / "half.py").write_text("HALF = True\n", encoding="utf-8")
@@ -353,9 +365,11 @@ def test_what_the_user_adds_or_deletes_after_a_crash_is_not_the_sessions(night):
     killed_after(night, half)
     (night.root / "drafts/letter.md").unlink()
     (night.root / "src/mine.py").write_text("MINE = True\n", encoding="utf-8")
+    shutil.copytree(night.root.parent / "assets", night.root / "src/assets")  # As `cp -Rp` or `rsync -a` does.
     dirty = sorted(night.runtime.overnight_tree.dirty(night.root, night.project))
-    assert dirty == ["drafts/letter.md", "half.py", "old/unused.py", "src/mine.py"]
-    assert night.runtime.overnight_state.of_the_user(night.root, night.folder, night.state(), dirty) == ["drafts/letter.md", "src/mine.py"]
+    mine = ["drafts/letter.md", "src/assets/logo.svg", "src/mine.py"]
+    assert dirty == sorted([*mine, "half.py", "old/unused.py"])
+    assert night.runtime.overnight_state.of_the_user(night.root, night.folder, night.state(), dirty) == mine
 
 
 def test_an_answer_that_could_not_be_taken_in_outlasts_a_crash(night):
@@ -731,12 +745,17 @@ def test_a_host_that_an_update_takes_away_for_a_moment_is_waited_for(night):
     assert end.how == "complete" and len(rounds) == 2 and night.now - began >= 300 and night.state()["waiting"] is None
 
 
-def test_a_step_of_the_project_itself_that_a_crash_cut_is_tried_again(night):
+def unowned(night) -> None:
+    """Have the project's next step be about its records, and no unit: a requirement that none has."""
     night.runtime.brief.keep(night.project, night.runtime.projects.read_manifest(night.project, []))
     brief = night.project / "requirements.md"
     brief.write_text(brief.read_text(encoding="utf-8") + "REQ-004: Report by mail.\n", encoding="utf-8")
     commit(night.root, "One more requirement")
     assert night.runtime.overnight_units.choose(night.project).unit is None
+
+
+def test_a_step_of_the_project_itself_that_a_crash_cut_is_tried_again(night):
+    unowned(night)
     killed_after(night)
     end, rounds = night.go(nothing())
     assert end.how == "yours" and [entry["how"] for entry in rounds] == ["cut", "finished"]

@@ -4,15 +4,15 @@ sidebarTitle: Build overnight
 description: Leave an agent to build a large project while you sleep. It starts a fresh session for each part, waits out usage limits, saves what only you can decide, and reports on one page in the morning.
 ---
 
-An agent left alone stops at its first question, or guesses. nicodeen does neither: it saves the question, builds
-everything that doesn't depend on the answer, and tells you in the morning.
+An agent left alone stops at its first question, or guesses. nicodeen saves the question, builds everything that
+doesn't depend on the answer, and tells you in the morning.
 
 ```text
 Use nicodeen to keep building planning/shop until 7:00 and don't stop for questions.
 ```
 
 You need a Git project without a [team board](/team), and a brief that is [split into units](/large-projects). Each gets
-a fresh session, so none works from a full, forgetful memory.
+a fresh session.
 
 ## Agree to what it may do
 
@@ -73,7 +73,7 @@ Decided for you
 | Checked | Its check ran and passed |
 | Claimed | The agent says so, and no check showed it |
 
-Below that come refused commands, unfinished work it set aside or committed, the cost and the next step.
+Below come refused commands, unfinished work it set aside or committed, the cost and the next step.
 
 ## Answer in a word
 
@@ -102,16 +102,17 @@ Money, deleted data and published work can't be assumed. A session can't widen t
 
 ## When it stops trying
 
-A unit is left to you, with what was tried, when the same check fails the same way in two sessions, when a check passes
-and then fails on the same files, or when a whole session changes nothing that counts. Its unfinished files are set
-aside, with the command that brings them back, and the next unit goes on. A failed check gets one more try at the end if
-other units changed the code since.
+A unit is left to you, with what was tried, when the same check fails the same way in two sessions, a check passes and
+then fails on the same files, or a whole session changes nothing that counts. Its unfinished files are set aside, with
+the command that brings them back, and the next unit goes on. A failed check gets one more try at the end if other units
+changed the code since.
 
 ## Keep it safe
 
-Claude Code runs only the commands you agreed to, whatever your own settings allow. What deploys, or empties a database,
-needs its own yes, even after one to `npx`. Files that Git ignores and no tool could make again, such as a local
-database, are copied first, up to 200 MB, and the report names each that changed.
+Claude Code runs only the commands you agreed to, whatever your own settings allow. A name that says it deploys,
+publishes or deletes data needs its own yes, even after one to `npx`; `npm run ship` says nothing, so know what you
+allow. Files that Git ignores and no tool could make again, such as a local database, are copied first, up to 200 MB, and
+the report names each that changed.
 
 A test can still do whatever its code does. For a stricter line, add “in a sandbox”: commands then write only in the
 project and reach no network. Codex always works like that, and the run commits for it.

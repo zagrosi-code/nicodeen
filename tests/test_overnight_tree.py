@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import shlex
 import shutil
-import time
 
 import pytest
 
@@ -442,38 +441,6 @@ def test_what_a_proven_section_was_checked_with_stays_though_its_record_does_not
     assert {"package.json", "src/auth.py", "src/util.py"} <= {*git(night.root, "ls-files").splitlines()} and night.aside == {}
 
 
-def test_what_a_check_ran_on_is_not_touched_by_what_only_marks_it(night):
-    """As a program does that keeps files in step, or `chmod`: the disk then says that the file changed, but not its folder."""
-    two_sections(night)
-    helper = night.root / "src/util.py"
-
-    def proves_one_and_blocks_the_other():
-        write(helper, "def trim(name):\n    return name.strip()\n")
-        long_ago = time.time() - 60
-        for path in (helper, helper.parent):
-            os.utime(path, (long_ago, long_ago))
-        record(night.runtime, night.root, night.unit, auth="from src.util import trim\n")
-        os.utime(helper.parent, (long_ago, long_ago))
-        helper.chmod(0o600)
-        blocks(night, section=SECOND)()
-
-    night.go(proves_one_and_blocks_the_other, night.build(BILLING, REPORTS))
-    assert "src/util.py" in git(night.root, "ls-files") and night.aside == {}
-
-
-@pytest.mark.skipif(os.name == "nt", reason="Windows does not tell when a file moved")
-def test_what_moves_after_a_check_is_not_what_that_ran_on(night):
-    two_sections(night)
-
-    def proves_one_and_moves_it():
-        record(night.runtime, night.root, night.unit)
-        (night.root / "src/auth.py").rename(night.root / "src/session.py")
-        blocks(night, section=SECOND)()
-
-    night.go(proves_one_and_moves_it, night.build(BILLING, REPORTS))
-    assert night.aside[AUTH][0]["files"] == ["src/session.py"]
-
-
 def test_a_session_whose_sandbox_closes_gits_folder_reads_what_is_set_aside(tmp_path, monkeypatch):
     night = Night(tmp_path, monkeypatch, host="codex", commands=None, session_usd=None)
     write(night.root / "old.py", "OLD = True\n")
@@ -584,18 +551,22 @@ def test_every_change_can_be_set_aside(night, before, after):
         assert not night.runtime.overnight_tree.bring_back(night.root, night.aside[AUTH][0])["files"]
 
 
-def test_a_folder_in_the_place_of_a_file_stays_where_git_ignores_something_in_it(night):
-    write(night.root / "tool", "#!/bin/sh\n")
-    write(night.root / ".gitignore", "*.lock\n*.db\n")
+@pytest.mark.parametrize("was, half, ignored", [("tool", "tool/main.py", "tool/orders.db"), ("data/seed.py", "src/main.py", "data")])
+def test_what_git_ignores_stays_in_the_place_of_a_file_or_a_folder(night, was, half, ignored):
+    """Only the page can say then that what was there is gone."""
+    write(night.root / was, "#!/bin/sh\n")
     commit(night.root, "Before")
+    write(night.root / ".git/info/exclude", f"{ignored}\n")
 
     def stuck():
-        (night.root / "tool").unlink()
-        write(night.root / "tool/main.py", "X = 1\n")
-        write(night.root / "tool/orders.db", "the only copy")
+        git(night.root, "rm", "-q", was)
+        write(night.root / half, "X = 1\n")
+        write(night.root / ignored, "the only copy")
 
     assert night.go(stuck, night.build(BILLING, REPORTS))[0].how == "waiting"
-    assert (night.root / "tool/orders.db").read_text(encoding="utf-8") == "the only copy" and not (night.root / "tool/main.py").exists()
+    assert (night.root / ignored).read_text(encoding="utf-8") == "the only copy" and not (night.root / half).exists()
+    row, = run(night.runtime, "overnight", "report", "--path", str(night.project))[1]["unproven_commits"]
+    assert [one["files"] for one in row["commits"]] == [[was]] and row["take_back"] is None and not git(night.root, "status", "--porcelain")
 
 
 def test_more_new_files_than_a_note_would_list_are_all_set_aside(night, monkeypatch):

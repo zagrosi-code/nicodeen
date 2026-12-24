@@ -39,11 +39,6 @@ from . import unattended as _unattended
 
 APPROVAL = "approval-required"
 STARTING = 120  # Seconds a new run has to say that it is on its way: it copies files first, and a busy computer takes long.
-# Allowing one of these allows anything: what they run is written in their arguments, or in files a session can change.
-OPEN = {*_unattended.RUNNERS, "sh", "bash", "zsh", "fish", "python", "node", "tsx", "deno", "ruby", "perl", "php", "xargs", "ssh", "docker",
-        "podman", "eval"}
-# Neither does what stands behind these have an end, nor behind the container they name.
-OPEN_END = re.compile(r".* (?:exec|dlx|x)|(?:yarn|bun|uv|poetry)\b.* run|(?:docker|podman)\b.* (?:run|exec)(?: -\S+(?: \w+=\S*)?)*(?: \S+)?")
 INSTALLS = {"install", "add", "sync", "ci"}
 PLAIN = re.compile(r"(?!~)[^*?$`;&|<>(){}\n]+")  # A word that every shell reads as it stands.
 SHOWN = 6  # Of what a run leaves out.
@@ -231,7 +226,7 @@ def _notes(root: Path, asked: Mapping[str, Any], paid: str | None) -> list[str]:
         if not commands:
             notes.append('No check was found in this project. Without one, sessions cannot run tests: add it, such as --allow "npm test".')
         for words in (_unattended.in_folder(argv)[1] for argv in commands):
-            if len(words) == 1 and re.sub(r"[\d.]+$", "", Path(words[0]).name) in OPEN or OPEN_END.fullmatch(" ".join(words)):
+            if _unattended.anything(words):
                 notes.append(f"`{_wording.pretty_command(words)}` can run anything, so allowing it allows everything.")
         for argv in commands:
             if (inner := _unattended.in_folder(argv)[0]) and not (root / inner).is_dir():
