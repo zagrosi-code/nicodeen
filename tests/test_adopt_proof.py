@@ -480,6 +480,32 @@ def test_a_proof_that_fails_now_makes_its_requirement_fail(root):
     assert prove(root)["requirements"] == {}  # What was proven stands.
 
 
+def test_lines_that_stand_elsewhere_are_corrected_before_they_are_broken(root):
+    edit(root, SPEC, "- Code: `cart.py#add`", "- Code: `cart.py#L1-L5`")
+    edit(root, SPEC, "- Proof: `test_cart.py#CartTest.test_add`", "- Proof: `test_cart.py#CartTest.test_add`\n- Break: `price < 0` -> `price < 1`")
+    prove(root, "--req", "REQ-CART-01")
+    write(root, {"cart.py": f"FIRST = 1\n\n{CART}"})
+    moved = "cart.py#L1-L5 is now cart.py#L3-L7; correct the spec."
+    code, report = adopt(root, "check")
+    assert (code, states(root)["REQ-CART-01"], report["areas"][0]["notes"][:1]) == (1, "verified", [f"REQ-CART-01: {moved}"]) and "REQ-CART-01" not in "".join(report["areas"][0]["findings"])
+    before = proofs(root)["REQ-CART-01"]
+    report = prove(root, "--req", "REQ-CART-01")
+    assert report["left"] == {"REQ-CART-01": moved} and not report["requirements"] and proofs(root)["REQ-CART-01"] == before
+    edit(root, SPEC, "`cart.py#L1-L5`", "`cart.py#L3-L7`")
+    assert prove(root, "--req", "REQ-CART-01")["requirements"]["REQ-CART-01"]["state"] == "verified"
+
+
+def test_a_requirement_whose_tests_fail_does_so_until_its_code_changes(root):
+    edit(root, SPEC, "- Code: `cart.py#add`", "- Code: `cart.py#L1-L5`")
+    prove(root, "--req", "REQ-CART-01")
+    edit(root, "test_cart.py", "self.assertEqual(add(items, 0), 1)", "self.assertEqual(add(items, 0), 2)")
+    assert prove(root, "--req", "REQ-CART-01")["failing"] == ["REQ-CART-01"] and states(root)["REQ-CART-01"] == "failing"
+    write(root, {"cart.py": f"FIRST = 1\n\n{CART}"})
+    assert states(root)["REQ-CART-01"] == "failing"
+    edit(root, "cart.py", "price < 0", "price < 1")
+    assert states(root)["REQ-CART-01"] == "stale"
+
+
 def test_only_what_the_failing_tests_name_reads_as_failing(root):
     prove(root)
     edit(root, "cart.py", "subtotal * 90 / 100", "subtotal * 90 / 100\n    subtotal += 1")

@@ -81,18 +81,21 @@ def _exits(argv: list[str], code: int) -> str:
     return f"{shlex.join(argv)} {'took too long' if code == STOPPED else f'exits {code}'} on the code as it is"
 
 
-def _due(area: Area, states: dict[str, tuple[_observed.State, list[str]]], files: _places.Files, product: Product, asked: list[str], only: list[str] | None) -> tuple[list[str], dict[str, str]]:
+def _due(area: Area, saved: dict[str, Any], files: _places.Files, product: Product, history: _adopted.History | None, asked: list[str], only: list[str] | None) -> tuple[list[str], dict[str, str]]:
     """The requirements to prove, and why the others are not. Whoever asks for one has checked its sentence; `only` just
     leaves the others out."""
     due, left = [], {}
-    for own, (state, _) in states.items():
+    for own, (state, moved) in _observed.states(area, saved, files, product.said).items():
         if asked and own not in asked or only is not None and own not in only:
             continue
         behavior = area.behaviors[own]
+        wanted = asked or only is not None or state.state == "pending" or state.rerun
         if problem := _observed.wording(own, product.said.get(own), product.brief):
             left[own] = problem
         elif not behavior.code:
             left[own] = "no code is cited."
+        elif wanted and (strayed := _adopted.strayed(history if asked else None, state, moved, saved["requirements"].get(own), behavior.code)):
+            left[own] = f"{'; '.join(strayed)}; correct the spec."
         elif problem := _observed.misplaced(files, behavior):
             left[own] = problem
         elif asked:
@@ -101,7 +104,7 @@ def _due(area: Area, states: dict[str, tuple[_observed.State, list[str]]], files
             left[own] = "the code or the sentence changed. Read what changed, then name with --req what still holds."
         elif not behavior.proof:
             left[own] = NO_TEST
-        elif state.state == "pending" or state.rerun or only is not None:
+        elif wanted:
             due.append(own)
         elif state.state == "partly-proven":
             left[own] = "nothing changed since the tests last ran. --req runs them all the same."
@@ -219,8 +222,11 @@ def prove(target: Path, given: str | None, name: str | None, asked: list[str], a
     target, area = product.target, _adopted.area(product, name, asked)
     record = _Record(target, area, argv, keep, tries)
 
+    git = _adopted.in_git(target)
+    history = _adopted.History(target) if git else None
+
     def waiting_in(files: _places.Files) -> tuple[list[str], dict[str, str]]:
-        return _due(area, _observed.states(area, record.load(), files, product.said), files, product, asked, only)
+        return _due(area, record.load(), files, product, history, asked, only)
 
     waiting, left = waiting_in(_places.Files(target))
     rows: dict[str, dict[str, Any]] = {}
@@ -230,7 +236,6 @@ def prove(target: Path, given: str | None, name: str | None, asked: list[str], a
     groups: dict[tuple[str, ...], list[str]] = {}
     for own in waiting:
         groups.setdefault(_files(area.behaviors[own], argv) if record.each else (), []).append(own)
-    git = _adopted.in_git(target)
     limits = _project_copy.COPY_LIMITS if git else _mutation_workspace.LIMITS
     begun, usual = 0.0, 0.0  # When the first requirement had its turn, and the seconds that a run takes.
     with _gaps._copied(target, argv, keep, git) as (workspace, command, env, about):

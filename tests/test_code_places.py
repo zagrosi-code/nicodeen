@@ -279,6 +279,10 @@ def sha(tmp_path, file, text, name="add"):
     ("a.py", "@guarded\n@app.delete('/cart')\ndef add():\n    pass\n", ["@guarded\n# Called by the kiosk.\n\n@app.delete('/cart')\ndef add():\n    pass\n"], ["# Called by the kiosk.\n@app.delete('/cart')\ndef add():\n    pass\n"]),
     ("A.java", "class Cart {\n  @Guarded(1)\n  // Called by the kiosk.\n  @Delete\n  int add() {\n    return 1;\n  }\n}\n", ["class Cart {\n  @Guarded(1)\n  @Delete\n  int add() {\n    return 1;\n  }\n}\n"], ["class Cart {\n  // Called by the kiosk.\n  @Delete\n  int add() {\n    return 1;\n  }\n}\n"]),
     ("A.cs", 'class Cart {\n  [Authorize(Roles = "Admin")]\n  [HttpDelete]\n  int add() {\n    return 1;\n  }\n}\n', [], ["class Cart {\n  [HttpDelete]\n  int add() {\n    return 1;\n  }\n}\n"]),
+    ("a.ts", "const add = () => `a\nb`;\n", ["const add = () =>\n  // Two lines.\n  `a\nb`;\n", "const add = () => `a\r\nb`;\r\n"], ["const add = () => `a b`;\n", "const add = () => `a\n\nb`;\n", "const add = () => `a\n b`;\n"]),
+    ("a.py", 'def add():\n    say("""a\nb""")\n', ['def add():\n    say(\n        """a\nb""",\n    )\n'], ['def add():\n    say("""a b""")\n', 'def add():\n    say("""a\n\nb""")\n']),
+    ("a.go", "package a\n\nfunc add() string { return `a\nb` }\n", ["package a\n\nfunc add() string {\n\treturn `a\nb`\n}\n"], ["package a\n\nfunc add() string { return `a b` }\n"]),
+    ("a.rb", "def add\n  say(<<~TEXT, 1)\n    a\n    b\n  TEXT\nend\n", ["def add\n  say( <<~TEXT, 1 )\n    a\n    b\n  TEXT\n\nend\n"], ["def add\n  say(<<~TEXT, 1)\n    a b\n  TEXT\nend\n", "def add\n  say(<<~TEXT, 1)\n    a\n\n    b\n  TEXT\nend\n"]),
 ])
 def test_only_a_change_to_what_runs_counts(tmp_path, file, text, same, other):
     first = sha(tmp_path, file, text)

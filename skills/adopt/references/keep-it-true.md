@@ -17,7 +17,7 @@ change over. It only reads, takes seconds, and fails when the list and the code 
 | `Gone` | The way in has a new name, was removed on purpose, or got lost. Correct the entry, take it out with the user's yes, or bring it back |
 | `which adopt survey does not list` | Take the name from the survey or, for a way in that it misses, add its file |
 | `ARCH-…` | The code left a rule that the user confirmed. Put the code right or, if they accept it, end the rule's first sentence with the place: ``…, apart from `src/db/a.ts`.`` In Rust, Ruby, PHP and scripts, `db.rs` beside `db/` counts as part of `db/**` |
-| `correct the spec` | The lines moved and still say the same. Update the numbers, or cite a name |
+| `correct the spec` | The cited lines have other numbers now. Write those, or cite a name; until then nothing records or proves the entry |
 
 What isn't here says itself what to do, such as a list that lost its row in the manifest.
 

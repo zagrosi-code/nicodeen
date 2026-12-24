@@ -68,6 +68,15 @@ class Code:
     def _long(self) -> list[tuple[int, int]]:
         return _line_mutants.long_strings(self.text, self.suffix)
 
+    @functools.cached_property
+    def whole(self) -> str:
+        """`bare` with the line ends inside strings covered as well, so that each string is one piece."""
+        pieces, at = [], 0
+        for start, end in self._long:
+            pieces += self.bare[at:start], self.bare[start:end].replace("\n", "_")
+            at = end
+        return "".join([*pieces, self.bare[at:]])
+
     def string_end(self, at: int) -> int | None:
         """Where the string ends that holds this place and goes over several lines."""
         number = bisect_right(self._long, (at, 0)) - 1

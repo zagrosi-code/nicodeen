@@ -184,6 +184,28 @@ def test_lines_that_only_shifted_stay_true_and_say_so(root):
     assert (code, report["areas"][0]["notes"]) == (0, ["REQ-CART-02: src/cart.ts#L10-L13 is now src/cart.ts#L11-L14; correct the spec."])
 
 
+@pytest.mark.parametrize("cart,now", [
+    ("const first = 1;\n" + CART, "src/cart.ts#L4-L8"),  # Only moved
+    ("const first = 1;\n" + CART.replace("  await db", "  audit(id);\n  await db", 1), "src/cart.ts#L4-L9"),
+    (CART.replace("count > 10", "count >= 11").replace("  res.status(201).end();\n", "", 1), "src/cart.ts#L3-L6"),
+    (CART.replace("const { id, count } = req.body;\n  if (count > 10) return", "const { id, count } = req.body;\n\n  audit(id);\n  if (count > 10) return"), "src/cart.ts#L3-L9")])
+def test_lines_that_stand_elsewhere_are_corrected_before_they_are_recorded_again(root, cart, now):
+    """Whoever names a requirement has read what changed, not that its old numbers name other code now."""
+    edit(root, SPEC, "`src/cart.ts#addItem`", "`src/cart.ts#L3-L7`")
+    assert adopt(root, "record", "--area", "01-cart", "--req", "REQ-CART-01")[0] == 0
+    commit(root)
+    before = (root / "docs/product/01-cart/observed.json").read_bytes()
+    write(root, {"src/cart.ts": cart})
+    said = [*found(root), *adopt(root, "check")[1]["areas"][0]["notes"]]
+    assert len(said) == 1 and said[0].endswith(f"src/cart.ts#L3-L7 is now {now}; correct the spec.")
+    code, report = adopt(root, "record", "--area", "01-cart", "--req", "REQ-CART-01")
+    assert (code, report["recorded"], report["not_recorded"]) == (1, [], ["REQ-CART-01"]) and (root / "docs/product/01-cart/observed.json").read_bytes() == before
+    assert report["next_action"] == "Put right what the lines above say, then record REQ-CART-01 again."
+    edit(root, SPEC, "`src/cart.ts#L3-L7`", f"`{now}`")
+    code, report = adopt(root, "record", "--area", "01-cart", "--req", "REQ-CART-01")
+    assert (code, report["recorded"], found(root)) == (0, ["REQ-CART-01"], [])
+
+
 def test_a_way_in_that_the_survey_misses_names_its_file(root):
     write(root, {"templates/bash.txt": "z() {\n  cd \"$1\"\n}\n"})
     edit(root, SPEC, "- Ways in: `DELETE /cart`", "- Ways in: `DELETE /cart`, `z <words>` (`templates/bash.txt`)")

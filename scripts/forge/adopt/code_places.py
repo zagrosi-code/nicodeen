@@ -306,7 +306,8 @@ def plain(code: _scanned_code.Code, start: int, end: int, laid_out: bool = False
     pieces: list[str] = []
     levels: list[int] = []
     depth = 0
-    for line in re.finditer(r"[^\n]+", code.bare[start:end]) if laid_out else [re.match(r"[\s\S]*", code.bare[start:end])]:
+    held = code.whole[start:end]
+    for line in re.finditer(r"[^\n]+", held) if laid_out else [re.match(r"[\s\S]*", held)]:
         words = [code.text[start + line.start() + word.start():start + line.start() + word.end()] for word in re.finditer(r"\S+", line[0])]
         if not words:
             continue

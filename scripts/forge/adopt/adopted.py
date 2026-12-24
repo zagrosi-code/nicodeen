@@ -10,6 +10,7 @@ from collections.abc import Callable, Collection
 import contextlib
 import functools
 from pathlib import Path
+import re
 from typing import Any, NamedTuple
 
 from ..changes import provenance as _provenance
@@ -26,13 +27,14 @@ from ..project import rule_sources as _rule_sources
 from ..security import scanned_code as _scanned_code
 from . import code_places as _places
 from . import observed as _observed
-from .observed import Area
+from .observed import Area, State
 from .way import Way, reach
 
 MANIFEST = "project-manifest.md"
 DEFAULT = "docs/product"
 BEGIN = "begin with adopt survey, then adopt area NAME --covers GLOB."
 OLDER = 30  # Commits of a file that are looked through for the code as it was recorded.
+HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 
 
 class Product(NamedTuple):
@@ -93,6 +95,47 @@ class History:
             if all(_places.compare(past, cited, held).state in ("same", "moved") for cited, held in saved.items()):
                 return commit
         return None
+
+    def follow(self, state: State, saved: dict[str, Any], cited: list[str]) -> tuple[str | None, list[str]]:
+        """The commit that holds changed code as it was recorded, and which of the lines that an entry still cites are others
+        now, as some came or went in them or above them."""
+        commit = self.last({one: saved["code"][one] for one in state.changed}, saved.get("commit"))
+        return commit, [f"{one} is now {now}" for one in state.changed if commit and one in cited and (now := self._now(one, saved["code"][one], commit))]
+
+    def _now(self, cited: str, saved: dict[str, Any], commit: str) -> str | None:
+        """The citation of the lines that these ones became since a commit, None where they have the same numbers."""
+        file, name = _places.split(cited)
+        if not (lines := _places.LINES.fullmatch(name)):
+            return None
+        named, was = (int(lines[1]), int(lines[2] or lines[1])), _places.compare(self._past[commit], cited, saved)
+        changes = _provenance.git(self.target, "diff", "--unified=0", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", commit, "--", file, check=False) or ""
+        first, last = _shifted(changes, *((was.place.first, was.place.last) if was.state == "moved" and was.place else named))
+        return None if first > last or (first, last) == named else f"{file}#L{first}" + (f"-L{last}" if last > first else "")
+
+
+def _shifted(changes: str, first: int, last: int) -> tuple[int, int]:
+    """The numbers that two lines have after the changes of a diff without context. One that was changed itself is counted
+    from its end of the lines that stand there now."""
+    begin, end = first, last
+    for hunk in HUNK.finditer(changes):
+        before, gone, after, come = (1 if one is None else int(one) for one in hunk.groups())
+        stop = before + gone - 1 if gone else before
+        if first > stop:
+            begin += come - gone
+        elif gone and first >= before:
+            begin = after + min(first - before, come - 1) if come else after + 1
+        if last > stop:
+            end += come - gone
+        elif gone and last >= before:
+            end = after + come - 1 - min(stop - last, come - 1) if come else after
+    return begin, end
+
+
+def strayed(history: History | None, state: State | None, moved: list[str], saved: dict[str, Any] | None, cited: list[str]) -> list[str]:
+    """Which of the lines that an entry cites are not the ones it was recorded for, each with where those stand now."""
+    if not history or not saved or not state or state.rerun or not state.changed:
+        return moved
+    return [*moved, *history.follow(state, saved, cited)[1]]
 
 
 def sentences(planning_dir: Path) -> dict[str, str]:

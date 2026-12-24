@@ -28,7 +28,7 @@ VERSION = 1  # Of the hashes and fields in `observed.json`.
 PLACES = {str: {"lines": [int], "size": int, "sha": str}}
 SHAPE = {"version": int, "target": str, "ways": [str], "requirements": {str: {"sentence": str, "code": PLACES}}}
 ODD_ROWS = {str: {"code": PLACES}}
-PARTS = {"failed": {"why": str, "met": {str: str}},  # What a requirement may have besides.
+PARTS = {"failed": {"why": str, "met": PLACES},  # What a requirement may have besides.
          "leads": {str: str},  # What its routes name besides their address.
          "proof": {"argv": [str], "tests": PLACES, "breaks": [[str]], "why": [str], "noticed": int, "tried": int, "possible": int,
                    "unnoticed": [{"cited": str, "sha": str, "at": int, "code": str, "made": str}]}}
@@ -298,13 +298,18 @@ def misplaced(files: _places.Files, behavior: Behavior) -> str | None:
     return None
 
 
-def met(files: _places.Files, behavior: Behavior) -> dict[str, str]:
+def met(files: _places.Files, behavior: Behavior) -> dict[str, Any]:
     """The code and the tests that a requirement cites, as they are now: what a run of its tests holds for."""
     found = {}
     for cited in [*behavior.code, *behavior.proof]:
         with contextlib.suppress(ValueError):
-            found[cited] = _places.find(files, cited).sha
+            found[cited] = _places.saved(files, cited)
     return found
+
+
+def _holds_still(files: _places.Files, behavior: Behavior, run: dict[str, Any]) -> bool:
+    """Whether what a run of its tests met is what a requirement cites, and still as it was."""
+    return run.keys() == {*behavior.code, *behavior.proof} and all(_places.compare(files, cited, held).state in ("same", "moved") for cited, held in run.items())
 
 
 class _Seen(NamedTuple):
@@ -413,18 +418,18 @@ def state(files: _places.Files, behavior: Behavior, sentence: str | None, saved:
     """How one requirement stands, and its citations that only stand on other lines now."""
     if not saved:
         return NEW, []
-    if (failed := saved.get("failed")) and failed["met"] == met(files, behavior):
-        return State("failing", [failed["why"]], rerun=True), []
     code, moved = _code(files, behavior.code, saved, ["its sentence changed"] if hashed(sentence or "") != saved["sentence"] else [])
+    proof = saved.get("proof")
+    tests = _compared(files, behavior.proof, proof["tests"], " since they last met broken code") if proof else None
+    moved += tests.moved if tests else []
+    if (failed := saved.get("failed")) and _holds_still(files, behavior, failed["met"]):
+        return State("failing", [failed["why"]], rerun=True), moved
     if code:
         return code, moved
-    proof = saved.get("proof")
     if not behavior.proof:
         return State("unproven", [behavior.reason]), moved
-    if not proof:
+    if not proof or not tests:
         return State("unproven", ["its tests have not met broken code yet"], rerun=True), moved
-    tests = _compared(files, behavior.proof, proof["tests"], " since they last met broken code")
-    moved += tests.moved
     if tests.changed:
         return State("stale", tests.changed, tests.lost, True), moved
     if tests.edited:
