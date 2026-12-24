@@ -22,7 +22,7 @@ The supplied tests pass when done; `normalize(' Ada  Lovelace ')` returns
 `'Ada  Lovelace'`. No dependency or framework is needed.
 
 Lean runs skip sealed acceptance tests and the mutation gate. To reproduce the
-[standard run](../../README.md#what-it-catches), start from a fresh copy
+[standard run](../../README.md#how-it-works), start from a fresh copy
 outside any existing Git repository. With your Git identity configured, commit
 the starter before requesting the change. This gives the checks a baseline.
 
