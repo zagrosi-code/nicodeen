@@ -63,8 +63,7 @@ def test_a_strangers_wish_needs_the_users_word(github, issues, plan):
     assert (body["by"], body["standing"], body["counts"], asked["by"], asked["standing"], asked["counts"]) == ("mallory", "write access not shown", False, "ada", "can write", True)
     assert asked["sha256"] == hashlib.sha256(b"Export them as CSV, one order a line.").hexdigest() and record(plan)["requirements"]["REQ-001"]["parts"] == [asked["url"]]
     assert issue["closes"] == "Closes #42" and "Closes #42" in issues("keep", "--planning-dir", plan, text=True) and github.sent == []
-    # The user's word holds for the wording they heard.
-    edit(plan / "spec.md", "The button says so.", "The button says so and sends a mail.")
+    edit(plan / "spec.md", "The button says so.", "The button says so and sends a mail.")  # The user's word holds for the wording they heard.
     assert "REQ-002" in issues("keep", "--planning-dir", plan, code=1)["error"]
 
 
@@ -73,8 +72,12 @@ def test_every_requirement_names_where_it_comes_from(issues, plan):
     spec.write_text(spec.read_text() + "\n## REQ-003: As PDF\n\nPDF too.\n\n## REQ-004: By mail\n\nBy mail too.\n")
     error = issues("keep", "--planning-dir", plan, code=1)["error"]
     assert "REQ-003 names no issue or comment" in error and "REQ-004 names no issue or comment" in error
+    # A link to a server that `gh` does not know is no issue to it: nothing is asked of a stranger's.
+    spec.write_text(spec.read_text().replace("PDF too.", "PDF too. Source: https://evil.example/acme/shop/issues/42"))
+    assert "REQ-003 names no issue or comment that `gh` can look up" in issues("keep", "--planning-dir", plan, code=1)["error"]
     kept = issues("keep", "--planning-dir", plan, "--confirmed", "REQ-002,REQ-003", "both", "--confirmed", "REQ-004", "by mail as well")
     assert {name: row["confirmed"] for name, row in kept["requirements"].items()} == {"REQ-001": None, "REQ-002": "both", "REQ-003": "both", "REQ-004": "by mail as well"}
+    assert kept["elsewhere"] == ["https://evil.example/acme/shop/issues/42"] and "no change of these will be told: https://evil" in issues("keep", "--planning-dir", plan, text=True)
     assert "no requirement REQ-009" in issues("keep", "--planning-dir", plan, "--confirmed", "REQ-009", "yes", code=1)["error"]
     edit(spec, "issuecomment-4201", "issuecomment-77")
     assert "issues/42#issuecomment-77" in issues("keep", "--planning-dir", plan, code=1)["error"]
@@ -82,8 +85,8 @@ def test_every_requirement_names_where_it_comes_from(issues, plan):
     # A link from a notification names the comment too.
     edit(spec, "/issues/42#issuecomment", "/issues/42?notification_referrer_id=NT_1#issuecomment")
     assert issues("keep", "--planning-dir", plan)["requirements"]["REQ-001"]["parts"] == ["https://github.com/acme/shop/issues/42#issuecomment-4201"]
-    # A line of the project stands for itself, and is shown in its own words.
-    edit(spec, "PDF too.", "PDF too. Source: README.md:2")
+    # A line of the project is shown in its own words.
+    edit(spec, "Source: https://evil.example/acme/shop/issues/42", "Source: README.md:2")
     assert "REQ-003 names README.md:2, which is no line" in issues("keep", "--planning-dir", plan, code=1)["error"]  # An empty one.
     edit(spec, "README.md:2", "README.md:3")
     assert "REQ-003: no issue, shown by README.md:3 “An empty order is refused.”" in issues("keep", "--planning-dir", plan, text=True)

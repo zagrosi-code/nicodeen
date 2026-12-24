@@ -15,10 +15,10 @@ SAID = "Our biggest customer Globex loses every invoice that was made before the
 
 @pytest.fixture
 def problems(send):
-    """What is wrong with a draft for each of these texts."""
+    """What is wrong with a draft for each of these texts, of which one call takes twenty."""
     def run(bodies, *args):
         drafts = [OPEN | {"title": f"Issue {number}", "body": body} for number, body in enumerate(bodies)]
-        return [" ".join(draft["problems"]) for draft in send(drafts, *args, code=None)["drafts"]]
+        return [" ".join(draft["problems"]) for start in range(0, len(drafts), 20) for draft in send(drafts[start:start + 20], *args, code=None)["drafts"]]
 
     return run
 
@@ -80,9 +80,13 @@ def test_nothing_goes_from_a_private_checkout_to_a_public_place(github, send, re
 PRIVATE = ["acme/ops#7", "acme/ops@" + "0a1b" * 10, "https://github.com/acme/ops/pull/7", "https://github.com/acme/ops", "git@github.com:acme/ops.git", "github.com/acme/ops/issues/7",
            "https://www.github.com/acme/ops", "https://redirect.github.com/acme/ops/issues/7", "https://me@github.com/acme/ops.git", "HTTPS://GITHUB.COM/ACME/OPS", "https://github.com:443/acme/ops",
            "https://github.com//acme/ops/issues/7", "ssh://git@ssh.github.com:443/acme/ops.git", "https://raw.githubusercontent.com/acme/ops/main/README.md", "https://github.dev/acme/ops",
-           "https://api.github.com/repos/acme/ops/issues/7", "https://codeload.github.com/acme/ops/zip/main", "gh:acme/ops#7", "[it](https://github.com/acme/ops)", "github.com/acme/ops."]
+           "https://api.github.com/repos/acme/ops/issues/7", "https://codeload.github.com/acme/ops/zip/main", "gh:acme/ops#7", "[it](https://github.com/acme/ops)", "github.com/acme/ops.",
+           "https://patch-diff.githubusercontent.com/raw/acme/ops/pull/7.diff", "https://media.githubusercontent.com/media/acme/ops/main/x.bin", "https://maven.pkg.github.com/acme/ops",
+           "https://docker.pkg.github.com/acme/ops/app", "https://raw.github.com/acme/ops/main/x", "https://github.com/acme/ops.wiki.git", "https://github.com/acme/ops.wiki",
+           "https://vscode.dev/github/acme/ops", "https://codespaces.new/acme/ops"]
 OPENLY = ["acme/ops-docs#1", "acme/shop#2", "https://github.com/acme/ops-docs", "https://gitlab.example/acme/ops/issues/3", "https://github.com/orgs/acme/discussions/1", "https://github.com/acme",
-          "https://github.com/features/actions", "https://docs.github.com/en/issues", "https://notgithub.com/acme/ops", "https://github.com/acme/ops-docs/issues/7", "src/orders.py:12", "the acme/ops team"]
+          "https://github.com/features/actions", "https://docs.github.com/en/issues", "https://notgithub.com/acme/ops", "https://github.com/acme/ops-docs/issues/7", "src/orders.py:12", "the acme/ops team",
+          *(f"https://api.github.com/{path}" for path in ("search/issues?q=x", "user/repos", "app/installations", "gists/public", "repositories/123/issues", "orgs/acme/issues"))]
 
 
 def test_a_repository_is_named_only_where_it_is_public(github, problems):
@@ -129,6 +133,14 @@ def test_a_private_repository_may_have_a_public_namesake(company, issues, proble
     company.issue("acme/shop", 5, "Invoices are lost", "me", SAID, "OWNER")
     issues("read", "https://ghe.example/acme/shop/issues/5")
     assert "repeats acme/shop#5, which not everyone there can read" in problems([SAID])[0]
+
+
+def test_a_link_to_the_companys_server_is_seen_before_anything_was_read_there(company, problems):
+    """Each of these leads to acme/shop there, but for the last three. `gh` does not know the server of the last."""
+    links = ["https://ghe.example/acme/shop", "ghe.example/acme/shop/pull/7", "git@ghe.example:acme/shop.git", "ssh://git@ghe.example/acme/shop.git", "https://GHE.example:8443/acme/shop/issues/5",
+             "https://ghe.example/api/v3/repos/acme/shop/issues", "https://api.ghe.example/repos/acme/shop", "https://ghe.example/raw/acme/shop/main/x", "https://codeload.ghe.example/acme/shop/zip/main",
+             "https://ghe.example/api/v3/search/issues", "https://ghe.example/orgs/acme/projects/3", "https://git.example/acme/shop/issues/5"]
+    assert ["names acme/shop, which not everyone there can read" in said for said in problems([f"See {link}." for link in links])] == [True] * 9 + [False] * 3
 
 
 def test_what_is_public_on_a_companys_server_is_not_for_everyone(github, company, issues, problems, send, repo):

@@ -77,9 +77,7 @@ class GitHub:
         if host in self.others:
             return self.others[host].gh(host, *args, prompt=prompt)
         if host != self.host:
-            raise self.refused(f"The GitHub CLI is not signed in to {host}. Ask the user to run: gh auth login --hostname {host}")
-        if args[:2] == ("auth", "token"):
-            return "signed in"
+            raise self.refused(self.strange.format(host=host))
         if args[:2] == ("api", "graphql"):
             fields = dict(word.split("=", 1) for word in args[2:] if not word.startswith("-"))
             return self.query(fields.pop("query"), fields)
@@ -140,7 +138,10 @@ class GitHub:
                 for alias, name in re.findall(r'(\w+): collaborators\(query: ("[^"]*")', query)}
 
     def _merges(self, repository, query, fields):
-        return {"pullRequests": {"nodes": [{"mergedBy": login and {"login": login}} for login in repository.merged_by]}}
+        """Who merged each: a user by name, None for a deleted account, or an app, whose name a user may have too."""
+        kinds = {"__typename": "Bot"} if "mergedBy { __typename login }" in query else {}
+        return {"pullRequests": {"nodes": [{"mergedBy": who and ({"login": who[0], **kinds} if isinstance(who, tuple) else {"__typename": "User", "login": who})}
+                                           for who in repository.merged_by]}}
 
     def _numbers(self, repository, query, fields):
         labels = json.loads(match[1]) if (match := re.search(r"labels: (\[.*?\])", query)) else []
@@ -209,8 +210,9 @@ def forge():
 def github(forge, monkeypatch):
     github = GitHub()
     github.add("acme/shop", access={})
-    github.real, github.refused = forge.pull_requests._gh, forge.pull_requests.Refused  # The caller itself, for a test of it, and how it says that nothing was taken.
+    github.real, github.refused, github.strange = forge.pull_requests._gh, forge.pull_requests.Refused, forge.pull_requests.STRANGE  # The caller itself, and how it refuses.
     monkeypatch.setattr(forge.pull_requests, "_gh", github.gh)
+    monkeypatch.setattr(forge.pull_requests, "signed_in", lambda host: host == github.host or host in github.others)
     return github
 
 

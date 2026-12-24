@@ -6,6 +6,7 @@ whoever changed it, may write to a repository of this project can state a requir
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 import hashlib
 from itertools import groupby
 import json
@@ -38,8 +39,10 @@ INVISIBLE = re.compile(r"(?!(?<=[^\x00-\u02ff])[\u200c\u200d](?=[^\x00-\u02ff])|
 PICTURE = re.compile(r"!\[[^\]]{0,400}\]\(\s{0,20}<?(?P<link>https?://[^\s)>]{1,500})|<(?:img|video)\b[^>]{0,400}?\bsrc\s{0,20}=\s{0,20}[\"']?(?P<source>https?://[^\"'\s>]{1,500})", re.IGNORECASE)
 # Where a link leads, as `[docs]: https://acme.org "The docs"`: GitHub's page shows only the links that use it.
 _WITHIN = r"(?:[^{0}\\\n]|\\.|\n(?![ \t]*\n))*"
-DEFINITION = re.compile(r"^ {0,3}\[(?P<label>(?:[^\[\]\\]|\\.){1,999})\]:[ \t]*\n?[ \t]*(?:<[^<>\n]*>|[^\s<]\S*)(?:(?:[ \t]+|[ \t]*\n[ \t]*)"
+DEFINITION = re.compile(r"\[(?!\^)(?P<label>(?:[^\[\]\\]|\\.){1,999})\]:[ \t]*(?:\n[ \t]*)?(?:<[^<>\n]*>|[^\s<]\S*)(?:(?:[ \t]+|[ \t]*\n[ \t]*)"
                         rf"(?:\"{_WITHIN.format(chr(34))}\"|'{_WITHIN.format(chr(39))}'|\({_WITHIN.format('()')}\)))?[ \t]*$", re.MULTILINE)
+FOOTNOTE = re.compile(r"^ {0,3}\[(?P<label>\^[^\]\s]+)\]:")
+LABEL = re.compile(r"(?<!\\)\[((?:[^\[\]\\]|\\.){1,999})\]")
 QUOTES = str.maketrans(dict.fromkeys("\"\u00ab\u00bb\u201c\u201d\u201e\u201f\u2033\u2036\u275d\u275e\u301d\u301e\u301f\uff02", "'"))
 SPACE = re.compile(r"\s")
 LONG, SHORT, TOLD = 16_000, 3_000, 25_000  # Characters of a part that counts, of any other, and of all together: a host cuts an answer of more than 30,000.
@@ -84,24 +87,59 @@ def standing(said: dict[str, Any], may_write: dict[str, bool] | None) -> tuple[s
 
 
 def _hidden(text: str) -> tuple[str, list[str]]:
-    """A text as GitHub's page shows it, and what stands only in its source: comments, and definitions that no link uses."""
+    """A text as GitHub's page shows it, and what stands only in its source: comments, and links and footnotes that it defines and never uses."""
     spans = _markdown_layout._layout(text)[0] if "<!--" in text else []
     found = [text[start:end].removeprefix("<!--").removesuffix("-->") for start, end in spans]
     text = _markdown_layout._blank_spans(text, spans)
     if "]:" in text:
-        kinds, after = [line.kind for line in _markdown_layout.markdown_lines(text)], 0  # The line after the last definition, where another may follow.
-        defined = []
-        for match in DEFINITION.finditer(text):
-            at = text.count("\n", 0, match.start())
-            if kinds[at] == "text" and (at in (0, after) or kinds[at - 1] != "text"):  # Inside a paragraph it is plain text.
-                defined.append(match)
-                after = at + match[0].count("\n") + 1
-        rest = _markdown_layout._blank_spans(text, [match.span() for match in defined]).split("\n")
-        written = "\n".join(line for line, kind in zip(rest, kinds) if kind not in ("code", "fence"))  # An example uses no link.
-        unused = [match for match in defined if not re.search(rf"\[{re.escape(match['label'])}\]", written, re.IGNORECASE)]
-        found += [match[0] for match in unused]
-        text = _markdown_layout._blank_spans(text, [match.span() for match in unused])
+        lines, rows = _markdown_layout.markdown_lines(text), text.split("\n")
+        notes, links = list(_footnotes(lines)), list(_links(lines))
+        quiet = {at for at, line in enumerate(lines) if line.kind in ("code", "fence")} | {at for _, start, end in links for at in range(start, end)}
+        for defined in (notes, links):  # A link that only an unused footnote has is not used either.
+            written = "\n".join("" if at in quiet else FOOTNOTE.sub("", line.text) for at, line in enumerate(lines))
+            used = {_label(name) for name in LABEL.findall(written)}
+            for name, start, end in defined:
+                if (label := _label(name)) in used:
+                    used.remove(label)  # Of two by one name, the first holds.
+                    continue
+                found.append("\n".join(line.text for line in lines[start:end]))
+                rows[start:end] = [""] * (end - start)
+                quiet.update(range(start, end))
+        text = "\n".join(rows)
     return text, [said for one in found if (said := _wording.brief(one, 300))]
+
+
+def _label(name: str) -> str:
+    """A label as GitHub compares it."""
+    return " ".join(name.split()).casefold()
+
+
+def _links(lines: list[_markdown_layout.Line]) -> Iterator[tuple[str, int, int]]:
+    """Where links are defined, each label with its first line and the one after its last: one after the other where a paragraph starts, also in a
+    quote or a list. Further inside a paragraph it is plain text."""
+    at = 0
+    while at < len(lines):
+        end = at + 1
+        if lines[at].kind == "text":
+            while end < len(lines) and lines[end].kind == "text" and not lines[end].opened:
+                end += 1
+            paragraph, start = "\n".join(line.text.lstrip(" ") for line in lines[at:end]), 0
+            while match := DEFINITION.match(paragraph, start):
+                after = at + match[0].count("\n") + 1
+                yield match["label"], at, after
+                at, start = after, match.end() + 1
+        at = end
+
+
+def _footnotes(lines: list[_markdown_layout.Line]) -> Iterator[tuple[str, int, int]]:
+    """The same for footnotes, which may start on any line. One holds the rest of its paragraph, and what is indented below that in the same quote or item."""
+    for at, line in enumerate(lines):
+        if line.kind == "text" and (note := FOOTNOTE.match(line.text)):
+            end, depth = at + 1, line.kept + len(line.opened)
+            while end < len(lines) and (lines[end].kind in ("blank", "code") and lines[end].kept >= depth
+                                        or lines[end].kind == lines[end - 1].kind == "text" and not lines[end].opened and not FOOTNOTE.match(lines[end].text)):
+                end += 1
+            yield note["label"], at, end
 
 
 def _careful(title: str, text: str, hidden: list[str]) -> dict[str, Any]:

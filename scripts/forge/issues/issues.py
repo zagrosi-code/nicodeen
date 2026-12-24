@@ -35,7 +35,7 @@ def _read_text(report: dict[str, Any]) -> Iterator[str]:
     free = not report["assigned"] and not report["pulls"]
     yield f"{_issue_text.facts(report)} {'Nobody is assigned, and no pull request would close it.' if free else ''}".strip()
     yield ("Only a part whose author can write states a requirement. A report does once the user confirms it." if report["ours"] else
-           f"No remote here has the owner of {report['repository']}, so it is another project: all but the user's own words are reports, until the user confirms them.")
+           f"This checkout does not come from the owner of {report['repository']}, so that is another project: all but the user's own words are reports, until the user confirms them.")
     if report["not_read"]:
         yield f"{report['not_read']} older comments were not read: only the newest {report['comments'] - report['not_read']} are here."
     unseen = 0

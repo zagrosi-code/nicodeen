@@ -12,6 +12,7 @@ from typing import Any
 
 from ..core import redaction as _redaction
 from ..core import wording as _wording
+from ..pull_requests import pull_requests as _pull_requests
 from . import issue_reader as _issue_reader
 from . import issue_shelf as _issue_shelf
 from . import issue_text as _issue_text
@@ -20,11 +21,16 @@ COPIED = range(8, 17)  # Half words in a row that show a copy: all of a short te
 SIGN = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]")  # Half a word: its script puts no space between two.
 WORD = re.compile(rf"{SIGN.pattern}|(?:(?!{SIGN.pattern})\w)+")
 NAME = re.compile(r"(?<![\w./-])([\w.-]+/[\w.-]+)(?:#\d+|@[0-9a-f]{7,40})(?![\w-])", re.IGNORECASE)  # What GitHub makes a link of.
-# An address on a GitHub server that leads to a repository. What can be nothing else has more before or after the name.
-ADDRESS = (r"(?<![\w.-])(?:(?:www\.|redirect\.|(?P<part>api|codeload|raw|ssh|uploads)\.)?{server}{more})(?::\d+)?[/:]/*(?P<way>(?:api/(?:v3|uploads)/)?repos/|raw/|codeload/)?"
-           r"(?P<name>(?!(?:orgs|users)/)[\w.-]+/[\w.-]*[\w-])"
-           r"(?P<inside>/(?:actions|archive|blame|blob|commits?|compare|discussions|issues|milestones?|projects|pulls?|raw|releases|security|tags|tree|wiki)\b)?")
-MORE = {_issue_reader.EVERYONE: r"|(?P<content>raw\.githubusercontent\.com)|github\.dev"}
+# An address on a GitHub server that leads to a repository. What can be nothing else has a way of its own before the name, or more after it.
+PORT = r"(?::\d+)?/+"
+PUBLIC = (rf"(?P<sure>(?:api|uploads)\.github\.com{PORT}repos|(?:codeload|(?:docker|maven)\.pkg)\.github\.com|raw\.github(?:usercontent)?\.com"
+          rf"|(?:media\.githubusercontent\.com{PORT}media|patch-diff\.githubusercontent\.com{PORT}raw))"
+          r"|(?:(?:www|redirect|ssh)\.)?github\.com|github\.dev|codespaces\.new|vscode\.dev/github")
+COMPANY = (rf"(?P<sure>(?:api|uploads)\.SERVER{PORT}repos|(?:codeload|docker|maven|media|raw)\.SERVER|SERVER{PORT}(?:api/(?:uploads|v3)/repos|codeload|media|raw|_registry/maven))"
+           r"|(?:(?:www|redirect|ssh)\.)?SERVER")
+REPOSITORY = (r"(?::\d+)?[/:]/*(?P<name>(?!(?:api|orgs|users)/)[\w.-]+/[\w.-]*[\w-])"
+              r"(?P<inside>/(?:actions|archive|blame|blob|commits?|compare|discussions|issues|milestones?|projects|pulls?|raw|releases|security|tags|tree|wiki)\b)?")
+HOST = re.compile(r"(?<![\w.-])(?:(?:api|codeload|docker|maven|media|raw|redirect|ssh|uploads|www)\.)?([\w-]+(?:\.[\w-]+)+)(?::\d+)?[/:]/*[\w.-]+/", re.IGNORECASE)  # May be one.
 
 
 class Gate:
@@ -57,10 +63,14 @@ class Gate:
         """The repositories that a text names and that not everyone there can read. An address that leads into none, such as github.com/features/actions,
         may be no repository at all, and beside a company's server `gh` may not be signed in to github.com: there only what is known counts."""
         named = [(self.server, match[1], True) for match in NAME.finditer(text)]
-        for server in dict.fromkeys((self.server, _issue_reader.EVERYONE, *(server for server, _ in self.kept))):
-            for match in re.finditer(ADDRESS.format(server=re.escape(server), more=MORE.get(server, "")), text, re.IGNORECASE):
-                sure = any(match.groupdict().get(what) for what in ("part", "way", "inside", "content"))
-                named.append((server, match["name"].removesuffix(".git"), sure and (server == self.server or server != _issue_reader.EVERYONE)))
+        servers = dict.fromkeys((self.server, _issue_reader.EVERYONE, *(server for server, _ in self.kept)))
+        servers |= dict.fromkeys(host for host in {host.lower() for host in HOST.findall(text)} - servers.keys() if _pull_requests.signed_in(host))
+        for server in servers:
+            start = PUBLIC if server == _issue_reader.EVERYONE else COMPANY.replace("SERVER", re.escape(server))
+            for match in re.finditer(rf"(?<![\w.-])(?:{start}){REPOSITORY}", text, re.IGNORECASE):
+                name = re.sub(r"(?:\.wiki)?(?:\.git)?$", "", match["name"])
+                sure = match["sure"] or match["inside"] or name != match["name"]
+                named.append((server, name, sure and (server == self.server or server != _issue_reader.EVERYONE)))
         for server, name, sure in named:
             if _issue_reader.wider(self.reach, reach := self._reach(server, name)) and (sure or reach is not None):
                 yield f"names {name}, which " + ("this account cannot read" if reach is None else "not everyone there can read")

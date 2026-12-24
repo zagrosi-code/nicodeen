@@ -35,7 +35,7 @@ THREAD = f"""query Thread($owner: String!, $name: String!, $number: Int!, $befor
   issueOrPullRequest(number: $number) {{ __typename ... on PullRequest {{ closingIssuesReferences(first: 10) {{ nodes {{ number }} }} }}
   ... on Issue {{ {FACTS} comments(last: 100, before: $before) {{ {COMMENTS} }} }} }} }} }}"""
 MERGES = """query Merges($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
-  pullRequests(states: MERGED, last: 100) { nodes { mergedBy { login } } } } }"""
+  pullRequests(states: MERGED, last: 100) { nodes { mergedBy { __typename login } } } } }"""
 
 
 def named(reference: str, repository: str | None) -> tuple[str | None, int]:
@@ -78,14 +78,19 @@ def _same(one: tuple[str, ...], other: tuple[str, ...]) -> bool:
 
 
 def _ours(root: Path, server: str, owners: set[str]) -> bool:
-    """Whether a repository has the owner of one that this checkout comes from, or of one that such a one was forked from. In any other, its owner
-    has no say in this project: everyone can make a repository of their own. `owners` holds the one asked for, and the one it has by now."""
-    own, theirs = [other for other in _pull_requests._fetched(root).values() if other[0].lower() == server.lower()], {owner.lower() for owner in owners}
+    """Whether a repository has the owner of the one that this checkout comes from, or of the one that was forked from. In any other, its owner has no
+    say in this project: everyone can make a repository of their own, and a remote by another name may be a contributor's. `owners` holds the one
+    asked for, and the one it has by now."""
+    if not (remotes := _pull_requests._fetched(root)):
+        return False
+    first = [_pull_requests.repositories(root, None)[0], *(remotes[name] for name in ("upstream", "origin") if name in remotes)]
+    own, theirs = [place for place in dict.fromkeys(first) if place[0] == server], {owner.lower() for owner in owners}
     if any(owner.lower() in theirs for _, owner, _ in own):
         return True
-    for other in own:
+    for place in own:
         with suppress(ValueError):  # A remote that is not on GitHub has no parent there.
-            if (parent := _pull_requests._query(other, PLACE)["parent"]) and parent["nameWithOwner"].partition("/")[0].lower() in theirs:
+            about = _pull_requests._query(place, PLACE)
+            if any(one["nameWithOwner"].partition("/")[0].lower() in theirs for one in (about, about["parent"]) if one):
                 return True
     return False
 
@@ -197,7 +202,7 @@ def writers(place: Place, about: dict[str, Any], said: Iterable[dict[str, Any]])
     if about["viewerPermission"] in WRITES:
         with suppress(ValueError):  # A token may lack the right to read them.
             return _access(place, sorted(editors | {name for name, relation in authors.items() if relation in RELATIONS})) | known
-    merged = {login(pull["mergedBy"]) for pull in _pull_requests._query(place, MERGES)["pullRequests"]["nodes"]}
+    merged = {login(pull["mergedBy"]) for pull in _pull_requests._query(place, MERGES)["pullRequests"]["nodes"] if person(pull["mergedBy"])}  # An app may share a person's name.
     return dict.fromkeys(merged & (authors.keys() | editors), True) | known
 
 

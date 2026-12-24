@@ -1,6 +1,7 @@
 """A pull request before review and after: what the text claims, what the project asks, and what GitHub says blocks it."""
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -606,15 +607,9 @@ def test_the_repository_chosen_in_gh_comes_first(forge, repo):
 
 
 def test_a_name_without_a_server_is_on_the_checkouts_own(forge, repo, monkeypatch):
-    """Where `gh` is signed in there, which it is to GitHub's servers only. The same name on github.com may be somebody else's."""
+    """Where `gh` knows that, as it does GitHub's servers only. The same name on github.com may be somebody else's."""
     signed_in = {"ghe.acme.com"}
-
-    def gh(host, *args):
-        if host not in signed_in:
-            raise forge.pull_requests.Refused(f"The GitHub CLI is not signed in to {host}.")
-        return "a token"
-
-    monkeypatch.setattr(forge.pull_requests, "_gh", gh)
+    monkeypatch.setattr(forge.pull_requests, "signed_in", signed_in.__contains__)
     assert forge.pull_requests.repositories(repo, "acme/other") == [("github.com", "acme", "other")]
     git(repo, "remote", "add", "origin", "https://ghe.acme.com/acme/app")
     assert forge.pull_requests.repositories(repo, "acme/other") == [("ghe.acme.com", "acme", "other")]
@@ -634,9 +629,33 @@ def test_github_that_does_not_answer(forge, github, repo, monkeypatch):
         forge.pull_requests._gh("github.com", "api")
     monkeypatch.setattr(shutil, "which", lambda name: "/bin/gh")
     monkeypatch.setattr(forge.child_process, "execute", lambda *args, **options: {"returncode": 1, "stdout": "", "stderr": "HTTP 401:\n Bad credentials"})
+    monkeypatch.setenv("GH_HOST", "ghe.acme.com")
     for host, name in (("github.com", "GitHub"), ("ghe.acme.com", "ghe.acme.com")):
         with pytest.raises(ValueError, match=f"^{name} did not answer: HTTP 401: Bad credentials"):
             forge.pull_requests._gh(host, "api")
+
+
+def test_only_servers_that_gh_knows_are_asked(forge, monkeypatch):
+    """`gh` sends a token from the environment to whatever server it is asked for, and a link in an issue may name any."""
+    asked = []
+
+    def execute(args, *rest, env, **options):
+        if args[1:3] == ["auth", "token"]:
+            held = {**os.environ, **env}
+            return {"returncode": 0 if args[-1] == "ghe.acme.com" or any(held.get(name) for name in ("GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")) else 1, "stdout": ""}
+        asked.append(env["GH_HOST"])
+        return {"returncode": 0, "stdout": "{}"}
+
+    monkeypatch.setattr(shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(forge.child_process, "execute", execute)
+    monkeypatch.setenv("GH_ENTERPRISE_TOKEN", "made up")
+    monkeypatch.setenv("GH_HOST", "GHE.example")
+    forge.pull_requests.signed_in.cache_clear()
+    for host in ("github.com", "ghe.acme.com", "ghe.example"):
+        forge.pull_requests._gh(host, "api")
+    with pytest.raises(forge.pull_requests.Refused, match="no sign-in for evil.example, so nothing was sent there. Only if that is the user's own GitHub server"):
+        forge.pull_requests._gh("evil.example", "api")
+    assert asked == ["github.com", "ghe.acme.com", "ghe.example"]
 
 
 def test_the_queries_are_valid_graphql_reads(forge):

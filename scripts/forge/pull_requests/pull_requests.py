@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 from datetime import datetime, timezone
+from functools import cache
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -26,6 +28,9 @@ TOLD = 60_000  # Characters of all comments and reviews that the text report pri
 LOG = 3000  # Characters of a failing job's log.
 SIGNED_OUT = 4  # What `gh` exits with then.
 REFUSAL = re.compile(r"\(HTTP 4\d\d\)")  # How it says that GitHub took nothing.
+TOKENS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
+STRANGE = ("The GitHub CLI has no sign-in for {host}, so nothing was sent there. Only if that is the user's own GitHub server, ask them to run: "
+           "gh auth login --hostname {host}, or to set GH_HOST to it where the environment holds its token.")
 BAD = ("FAILURE", "ERROR")  # GitHub's word for checks of which one failed.
 CHECKS = """commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename
   ... on CheckRun { name status conclusion detailsUrl databaseId checkSuite { app { name } workflowRun { event workflow { id name } } } }
@@ -67,9 +72,21 @@ class Refused(ValueError):
     """GitHub was not asked, or answered that it does not take this."""
 
 
+@cache
+def signed_in(host: str) -> bool:
+    """Whether the user's `gh` knows a server, by its own rule: github.com, the one that GH_HOST names, or one they signed in to. A token that only
+    the environment holds is no sign of it: `gh` sends that to whatever server it is asked for, also to one in a stranger's link."""
+    if host == "github.com" or host == server_name(os.environ.get("GH_HOST", "")):
+        return True
+    gh = shutil.which("gh")
+    return gh is not None and _child_process.execute([gh, "auth", "token", "--hostname", host], Path(gh).parent, env=dict.fromkeys(TOKENS, ""))["returncode"] == 0
+
+
 def _gh(host: str, *args: str, prompt: str | None = None) -> str:
     if (gh := shutil.which("gh")) is None:
         raise Refused("This needs the GitHub CLI, signed in: https://cli.github.com")
+    if not signed_in(host):
+        raise Refused(STRANGE.format(host=host))
     result = _child_process.execute([gh, *args], Path(gh).parent, prompt=prompt, timeout=60, output_limit=8 * 1024 * 1024,
                                     env={"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "GH_HOST": host})
     if result["returncode"]:
@@ -111,15 +128,8 @@ def repositories(root: Path, name: str | None) -> list[tuple[str, str, str]]:
 
 
 def _home_server(places: list[tuple[str, str, str]]) -> str:
-    """The server of a repository whose name says none: the one this checkout comes from, if `gh` is signed in there, as it is to GitHub servers only.
-    The token that shows it goes nowhere."""
-    host = places[0][0] if places else "github.com"
-    if host != "github.com":
-        try:
-            _gh(host, "auth", "token", "--hostname", host)
-        except ValueError:
-            return "github.com"
-    return host
+    """The server of a repository whose name says none: the one this checkout comes from, if `gh` knows it, as it does GitHub servers only."""
+    return places[0][0] if places and signed_in(places[0][0]) else "github.com"
 
 
 def _chosen(root: Path, found: dict[str, tuple[str, str, str]]) -> list[tuple[str, str, str]]:

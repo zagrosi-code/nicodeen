@@ -77,10 +77,14 @@ def keep(root: Path, folder: Path, confirmed: dict[str, str]) -> dict[str, Any]:
     requirements = _requirements(_storage.read_text(source))
     if unknown := sorted(confirmed.keys() - requirements.keys()):
         raise ValueError(f"{source.name} has no requirement {', '.join(unknown)}.")
-    links = {req_id: list(LINK.finditer(said)) for req_id, said in requirements.items()}
+    links, elsewhere = {}, []
+    for req_id, said in requirements.items():
+        found = list(LINK.finditer(said))
+        links[req_id] = [link for link in found if _pull_requests.signed_in(_pull_requests.server_name(link["host"]))]
+        elsewhere += [link[0] for link in found if link not in links[req_id]]
     wanted = dict.fromkeys(_target(link) for found in links.values() for link in found)
     if not wanted:
-        raise ValueError(f"No requirement in {source.name} names an issue: put the link of the issue or comment it comes from into each one's text."
+        raise ValueError(f"No requirement in {source.name} names an issue that `gh` can look up: put the link of the issue or comment it comes from into each one's text."
                          + (f" If none comes from an issue any more, delete {folder / _issue_record.RECORD}." if _storage.has_record(folder / _issue_record.RECORD) else ""))
     issues = {target: _read(root, *target) for target in wanted}
     before = _issue_record.load(folder) if _storage.has_record(folder / _issue_record.RECORD) else None
@@ -99,7 +103,7 @@ def keep(root: Path, folder: Path, confirmed: dict[str, str]) -> dict[str, Any]:
             open_questions.append(f"{req_id} names {shown['at']}, which is no line of the default branch")
         elif not (words or shown or any(part["counts"] for part in told)):
             open_questions.append(f"{req_id} rests only on a report, by " + ", ".join(dict.fromkeys(f"{part['by']} ({part['standing']})" for part in told)) if told
-                                  else f"{req_id} names no issue or comment")
+                                  else f"{req_id} names no issue or comment that `gh` can look up")
     if open_questions:
         raise ValueError("; ".join(open_questions) + ". Ask the user in one message which of these they want, take out the others, and pass their words with "
                          "--confirmed REQ \"WORDS\".")
@@ -109,7 +113,7 @@ def keep(root: Path, folder: Path, confirmed: dict[str, str]) -> dict[str, Any]:
     record = {"version": 1, "target": None if checkout == _git_files.checkout(folder) else str(checkout or root), "requirements": rows, "changed": None,
               "issues": [issue | {"closes": _closing(issue, into), "quiet": _issue_reader.wider(into["reach"], issue["reach"]), "parts": _kept(issue["parts"], used)} for issue in issues.values()]}
     _issue_record.save(folder, record, before)
-    return {"success": True, "record": str(folder / _issue_record.RECORD), "requirements": rows,
+    return {"success": True, "record": str(folder / _issue_record.RECORD), "requirements": rows, "elsewhere": list(dict.fromkeys(elsewhere)),
             "issues": [{key: issue[key] for key in ("name", "url", "title", "state", "reach", "quiet", "closes", "pulls")} for issue in record["issues"]]}
 
 
@@ -202,8 +206,8 @@ def changes(root: Path, folder: Path) -> dict[str, Any]:
         issues = [issue for issue in record["issues"] if issue["place"] == name]
         place, about = _issue_reader.home(root, name)
         if issues[0]["ours"] and not about["ours"]:
-            raise ValueError(f"This plan was tied to {about['name']} in a checkout with a remote of that owner. {root} has none, so nothing here says whose word counts: "
-                             "pass the checkout that has it as --target-dir" + (f", which was {was['target']}." if was["target"] else "."))
+            raise ValueError(f"This plan was tied to {about['name']} in a checkout that comes from that owner. {root} does not, so nothing here says whose word counts: "
+                             "pass the checkout that does as --target-dir" + (f", which was {was['target']}." if was["target"] else "."))
         _issue_shelf.stay_private([issue["name"] for issue in issues], about["reach"], held, held / _issue_record.RECORD)
         kept = _issue_shelf.shelf(root, place).load()
         marks = _issue_reader.several(place, "Marks", f"{_issue_reader.MOVES} comments {{ totalCount }}", [issue["number"] for issue in issues])
@@ -324,6 +328,8 @@ def _keep_text(report: dict[str, Any]) -> Iterator[str]:
         shown = row["shown_by"]
         yield (f"{req_id}: {', '.join(row['parts']) or 'no issue'}" + (f", shown by {shown['at']} “{_issue_text.headline(shown['says'], 160)}”" if shown else "")
                + (f", confirmed: {row['confirmed']}" if row["confirmed"] else ""))
+    if report["elsewhere"]:
+        yield f"Not looked up, because `gh` has no sign-in there, so no change of these will be told: {', '.join(report['elsewhere'])}"
     yield f"Saved in {report['record']}"
 
 
