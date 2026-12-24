@@ -5,21 +5,22 @@ description: What to say to nicodeen, job by job, with the words that steer it -
 ---
 
 Say what you want in your own words and start with “Use nicodeen to”. These work as they
-stand in Claude Code and Codex: change the parts about your project. Naming files, a pull
-request number or a link helps more than describing them.
+stand in Claude Code and Codex: change the parts about your project. Name files, pull requests and links.
 
 ## Build
 
 - Use nicodeen to add CSV export to the reports page. Ask me before you choose a library.
 - Use nicodeen to build @requirements.md. Show me the plan first, then wait.
+- Use nicodeen to build issue 42.
+- Use nicodeen to go through our open issues.
+- Use nicodeen to file what is left as issues.
 - Use nicodeen to split @planning/shop/requirements.md into parts I can build one at a time.
-- Use nicodeen to upgrade React to the newest major version. First list what breaks for us.
-- Use nicodeen to bring our dependencies up to date, one tested step at a time.
+- Use nicodeen to upgrade our dependencies, one tested step at a time.
 - Use nicodeen to port billing.py to TypeScript, and run both on the same inputs.
 - Use nicodeen to carry on where we left off.
 - Use nicodeen to write down where we are, so that a new session can go on.
 
-Read [Plan and build](/build), [Large projects](/large-projects) and [Resume a plan](/resume).
+Read [Plan and build](/build), [GitHub issues](/issues), [Large projects](/large-projects) and [Resume a plan](/resume).
 
 ## Fix
 
@@ -37,7 +38,8 @@ Read [Debug a failure](/debug).
 - Use nicodeen to show which changed lines no test would catch.
 - Use nicodeen to write the tests that `src/cart.js` is missing.
 - Use nicodeen to try this app as a new customer on a phone, and tell me where they get stuck.
-- Use nicodeen to compare query counts for the same 100 rows before and after this change.
+- Use nicodeen to compare query and network counts for the same 100 rows before and after this
+  change.
 - Use nicodeen to check this app is safe to launch.
 - Use nicodeen to check `left-pad` before we add it.
 
@@ -69,8 +71,7 @@ Read [Undo](/undo), [Guardrails](/guardrails) and [Finish check](/finish-check).
 ## Share
 
 - Use nicodeen to get this branch ready for review and draft the description.
-- Use nicodeen to split this branch into pull requests people can review. Show me the steps
-  first.
+- Use nicodeen to split this branch into pull requests people can review.
 - Use nicodeen to merge main into my branch and resolve the conflicts.
 - Use nicodeen to answer the review comments on pull request 42. Show me each reply before
   you post it.
@@ -86,7 +87,7 @@ Read [Pull requests](/pull-request), [CI and scripts](/ci), [Teams](/team) and
 - Use nicodeen to design a landing page for a company that listens to subsea cables. People
   should book a test.
 - Use nicodeen to make the settings screen match the rest of the app.
-- Use nicodeen to tell me what is wrong with this page. Change nothing.
+- Use nicodeen to tell me what is wrong with this page.
 
 Read [Design a page](/design).
 
@@ -109,11 +110,11 @@ Add any of these to a request:
 
 ## Name a skill yourself
 
-To choose the skill instead of letting nicodeen pick it, type `/nicodeen:review` in Claude
+To choose the skill yourself, type `/nicodeen:review` in Claude
 Code or `$nicodeen:review` in Codex, then your request. The names are `nicodeen`, `project`,
 `plan`, `implement`, `debug`, `review`, `write-tests`, `cleanup`, `design`, `user-testing`,
-`security-check`, `packages`, `undo`, `guardrails`, `pull-request`, `explain-code`, `agents-md`
-and `help`. Agents can read [which skill fits what](/agents#pick-the-skill).
+`security-check`, `packages`, `undo`, `guardrails`, `issues`, `pull-request`, `explain-code`, `agents-md` and
+`help`. Agents: [which skill fits what](/agents#pick-the-skill).
 
 If your words didn't start nicodeen, see
 [a skill doesn't start](/troubleshooting#nicodeen-doesnt-start).

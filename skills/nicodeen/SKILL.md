@@ -39,27 +39,28 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 | Starting point | Load |
 |---|---|
 | What nicodeen can do | [Help](../help/SKILL.md) |
-| Review a PR or diff without changes | [Review](../review/SKILL.md) |
+| Review an existing PR or diff without changes | [Review](../review/SKILL.md) |
 | Several products or planning units | [Project](../project/SKILL.md), then each ready unit; resume from its ledger |
 | Bug, failing test or crash of unknown cause, or an unresolved `debug` case in `status` | [Debug](../debug/SKILL.md); it fixes through Plan and Implement, tied to a `REQ-*` |
 | Feature, bug with a known cause, or coherent change without an admitted plan | At `lean`, the [lean route](references/lean-route.md) first; [Plan](../plan/SKILL.md), then Implement |
 | Unfinished or unadmitted plan | [Plan](../plan/SKILL.md); finish its existing contract |
 | Admitted plan or interrupted implementation | [Implement](../implement/SKILL.md); resume persisted progress |
-| Small change the user routes to Direct, or a Direct `status.json` | [Direct](../implement/references/direct.md); convert in place if it outgrows Direct |
+| Small change the user routes to Direct, or a Direct `status.json` | [Direct](../implement/references/direct.md); convert in place when outgrown |
 | Design, redesign or critique a page, screen or design system | [Design](../design/SKILL.md); several screens go through Plan |
 | Simplify code or remove leftovers, with no new feature, bug fix or intended behavior change | [Cleanup](../cleanup/SKILL.md) |
-| Write tests, or find what they miss | [Write tests](../write-tests/SKILL.md) |
+| Write tests, find gaps | [Write tests](../write-tests/SKILL.md) |
 | Try a project as its users would | [User test](../user-testing/SKILL.md) |
-| Take back changes, or find lost files | [Undo](../undo/SKILL.md) |
+| Undo changes, find lost files | [Undo](../undo/SKILL.md) |
 | Leave or read a note for the next session | [Handover](references/handover.md) |
 | Block risky commands, hold an agent until tests pass, keep plans through compaction | [Guardrails](../guardrails/SKILL.md) |
+| Build, fix, sort or file GitHub issues (`#42`, a link) | [Issues](../issues/SKILL.md) |
 | Ready or split a PR, settle conflicts, answer reviews, fix CI | [Pull request](../pull-request/SKILL.md) |
-| Check an app's security before launch | [Security check](../security-check/SKILL.md) |
-| Check a new package, or upgrade dependencies | [Packages](../packages/SKILL.md) |
+| Check an app's security | [Security check](../security-check/SKILL.md) |
+| Check or upgrade packages | [Packages](../packages/SKILL.md) |
 | Explain code or a change | [Explain code](../explain-code/SKILL.md) |
 | Fix `AGENTS.md`, `CLAUDE.md` or docs, or keep a rule | [Agent instructions](../agents-md/SKILL.md) |
 
-Invoke a phase's skill (`nicodeen:plan`) where the host can; otherwise follow its `SKILL.md`.
+Load a phase as a skill (`nicodeen:plan`), else follow its `SKILL.md`.
 
 Resume a project with `status --path "{project_dir}" --pretty`: that folder holds its `project-manifest.md`. Its
 ledger gives each `REQ-*` its unit and state; follow the `next_action` each call returns, which takes failing
@@ -70,7 +71,7 @@ in that unit's folder.
 
 Use `lean` unless the user requests `standard`/`deep` or risk warrants it, and explain a depth change. Every depth
 keeps the same obligations.
-[State-first](../implement/references/state-first.md) lean is opt-in: use it only when the user asks or a
+[State-first](../implement/references/state-first.md) lean is opt-in: only when the user asks or a
 state-first `status.json` exists. [Direct](../implement/references/direct.md) is opt-in too. When a change meets
 all its criteria (a Git work tree; about 100 changed lines or fewer, no binary files; none of its risk triggers,
 such as a public contract, schema, migration, auth or payments; one owner), say so in one line, naming each, and
@@ -78,7 +79,7 @@ keep the default route unless the user opts in.
 
 A request to build covers planning and implementation; don't ask again at each phase. A
 plan, audit, or review-only request stops there. Ask only about decisions that
-materially affect the result. The user's authorization governs commits and publishing.
+change the result. The user's authorization governs commits and publishing.
 
 ## Quality and review
 
