@@ -1,9 +1,13 @@
 """What the tests of the design skill share: a real browser, pictures made for a test, and patience with slow machines."""
 import base64
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import contextmanager, nullcontext, redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
 import os
+import queue
+import subprocess
 import threading
 import time
 
@@ -37,21 +41,65 @@ def held():
     yield from _running(*FORGE.held_page.FLAGS)
 
 
-@pytest.fixture
-def compare(held, monkeypatch, capsys):
-    """Runs `design compare` in this process with the browser that the tests share, and gives its exit code and its answer."""
-    @contextmanager
-    def crew(*_, **__):
-        yield lambda jobs: [job(held) for job in jobs]
+@pytest.fixture(scope="module")
+def pair(browser):
+    """Shares jobs between the browser of a module's tests and a second one, as a crew of a command's own would."""
+    with FORGE.browser.Browser(str(browser.path)) as second, ThreadPoolExecutor(2) as pool:
+        idle = queue.SimpleQueue()
+        for one in (browser, second):
+            idle.put(one)
 
-    monkeypatch.setattr(FORGE.browser, "crew", crew)
+        def work(job):
+            own = idle.get()
+            try:
+                return job(own)
+            finally:
+                idle.put(own)
 
-    def run(folder, *args):
-        monkeypatch.chdir(folder)
-        capsys.readouterr()
-        code = FORGE.entrypoint.main(["design", "compare", *map(str, args)])
-        return code, json.loads(capsys.readouterr().out)
+        def share(jobs):
+            asked = [pool.submit(work, job) for job in jobs]
+            try:
+                return [one.result() for one in asked]
+            finally:  # After an error nothing may go on in a browser that the test uses next.
+                for one in asked:
+                    one.cancel()
+                wait(asked)
+
+        yield share
+
+
+def _here(monkeypatch, browser, share):
+    """Gives `run_raw` for commands that run in this process, with browsers that run already: starting both costs a test most of its time."""
+    for name, lent in (("crew", share), ("Browser", browser)):
+        monkeypatch.setattr(FORGE.browser, name, lambda *_, lent=lent, **__: nullcontext(lent))
+
+    def run(*args, timeout=None):
+        said, told = io.StringIO(), io.StringIO()
+        with redirect_stdout(said), redirect_stderr(told):
+            code = FORGE.entrypoint.main([*map(str, args)])
+        return subprocess.CompletedProcess(args, code, said.getvalue(), told.getvalue())
     return run
+
+
+@pytest.fixture
+def run_here(browser, pair, monkeypatch):
+    return _here(monkeypatch, browser, pair)
+
+
+def comparing(monkeypatch, held):
+    """Runs `design compare` in a folder, and gives its exit code and its answer."""
+    run = _here(monkeypatch, held, lambda jobs: [job(held) for job in jobs])
+
+    def there(folder, *args):
+        monkeypatch.chdir(folder)
+        done = run("design", "compare", *args)
+        return done.returncode, json.loads(done.stdout)
+    return there
+
+
+@pytest.fixture
+def compare(held, monkeypatch):
+    return comparing(monkeypatch, held)
 
 
 @contextmanager

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import closing, contextmanager, suppress
+from contextlib import contextmanager, suppress
 from functools import partial
 import html
 from pathlib import Path
@@ -266,8 +266,7 @@ def _story(page: _browser.Page, size: View, seen: list[Picture]) -> list[str]:
     if not stages:
         return [f"nothing holds still on {way / size.height + 1:.0f} screens of page: the scroll tells no story"]
     held = [picture for picture in seen if on_stage(int(picture.label.split(", ")[-1].split(" ")[0]), stages)]
-    with closing(page.browser.page()) as lab:
-        fullest = max((lab.evaluate(COVER, base64.b64encode(picture.data).decode()) for picture in held), default=1)
+    fullest = max((page.browser.lab().evaluate(COVER, base64.b64encode(picture.data).decode()) for picture in held), default=1)
     screens = sum(travel for _, travel in stages) / page.evaluate("() => innerHeight")
     return [f"scenes that hold still play for {screens:.0f} screens of the scroll{', too few to tell a story' if screens < 3.5 else ''}"
             + (f", and what they show never covers more than {fullest:.0%} of the screen: give the stage one large picture" if fullest < FULL else "")]

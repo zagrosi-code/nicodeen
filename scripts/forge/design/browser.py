@@ -232,6 +232,7 @@ class Browser:
         self._since: dict[str | None, float] = {}  # When the first of them was, by page.
         self._held: set[str] = set()  # Requests a state leaves without an answer.
         self._socket: _Socket | None = None
+        self._lab: Page | None = None
         flags = [*FLAGS, *more, f"--user-data-dir={self._profile.name}"]
         if sys.platform == "darwin":
             flags.append("--use-angle=metal")  # Some builds fall back to the processor when headless.
@@ -352,6 +353,11 @@ class Browser:
 
     def page(self) -> Page:
         return Page(self)
+
+    def lab(self) -> Page:
+        """A blank page that stays open, to work on pictures in. A window costs more than what most of them need."""
+        self._lab = self._lab or Page(self)
+        return self._lab
 
     def close(self) -> None:
         """Stop the browser at once: nothing on its throwaway profile is worth the seconds an orderly exit takes."""

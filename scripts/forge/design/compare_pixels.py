@@ -105,19 +105,13 @@ def _edges(old: Box, new: Box, room: Room) -> Iterator[Box]:
 
 
 class Pictures:
-    """Compares the pictures of two visits on a page of their own, opened when the first two differ."""
+    """Compares the pictures of two visits."""
 
     def __init__(self, browser: _browser.Browser, size: _look.View):
         self.browser, self.size = browser, size
-        self._lab: _browser.Page | None = None
-
-    def close(self) -> None:
-        if self._lab:
-            self._lab.close()
 
     def _apart(self, old: bytes, new: bytes, places: list, expected: list[Box]) -> dict:
-        self._lab = self._lab or self.browser.page()
-        return self._lab.evaluate(page_script.read(APART, APART_SHA256), *(base64.b64encode(data).decode() for data in (old, new)), places, expected, LEAST)
+        return self.browser.lab().evaluate(page_script.read(APART, APART_SHA256), *(base64.b64encode(data).decode() for data in (old, new)), places, expected, LEAST)
 
     def visible(self, old: Visit, new: Visit, moments: list[Moment], changes: list[Change], files: Collection[str]) -> dict[int, set[int]]:
         """The stops at which each change can be seen, by its place in the list. What no change explains is added to the list. `files` are those known to have changed."""

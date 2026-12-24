@@ -33,14 +33,18 @@ def commit(folder, message="More"):
     git_out(folder, "-c", "user.name=Ada", "-c", "user.email=ada@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", message)
 
 
-@pytest.fixture
-def shop(tmp_path):
+def branched(folder):
     """A repository of a small site, on a branch that has not changed it yet."""
-    folder = write(tmp_path / "shop", SHOP)
+    write(folder, SHOP)
     git_out(folder, "init", "-q", "-b", "main")
     commit(folder, "Start")
     git_out(folder, "checkout", "-q", "-b", "change")
     return folder
+
+
+@pytest.fixture
+def shop(tmp_path):
+    return branched(tmp_path / "shop")
 
 
 def says(data):

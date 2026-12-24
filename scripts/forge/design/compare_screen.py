@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Collection
-from contextlib import closing
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, NamedTuple
@@ -192,16 +191,16 @@ def compare(browser: _browser.Browser, old: str, new: str, size: _look.View, how
         shown = look(new, places=lambda _: [now.stops[0].top], fine=[0]).stops[0].fine if sharp else b""
         return Screen("new", f"could not {before}", shots=[Shot(b"", shown, [])] if shown else [], first=first)
     again, loose, shown = [], ({}, {}), {}
-    with closing(Pictures(browser, size)) as pictures:
-        apart = Apart.between(pictures, was, now, element_match.match(was, now), changed)
-        own = {index: at for index, at in apart.seen.items() if at and apart.changes[index].kind == "own"}
-        stops, doubt = _chosen(own or apart.seen, sharp), _doubt(apart)
-        if doubt or stops:
-            at = range(len(now.stops)) if doubt else stops
-            again = [look(url, places=lambda _, seen=seen: [seen.stops[stop].top for stop in at], fine=[at.index(stop) for stop in stops]) for url, seen in ((old, was), (new, now))]
-            shown = {stop: tuple(seen.stops[at.index(stop)].fine for seen in again) for stop in stops}
-        if doubt:
-            loose = tuple(Apart.between(pictures, seen, other, element_match.match(seen, other)).unsteady() for seen, other in zip((was, now), again))
+    pictures = Pictures(browser, size)
+    apart = Apart.between(pictures, was, now, element_match.match(was, now), changed)
+    own = {index: at for index, at in apart.seen.items() if at and apart.changes[index].kind == "own"}
+    stops, doubt = _chosen(own or apart.seen, sharp), _doubt(apart)
+    if doubt or stops:
+        at = range(len(now.stops)) if doubt else stops
+        again = [look(url, places=lambda _, seen=seen: [seen.stops[stop].top for stop in at], fine=[at.index(stop) for stop in stops]) for url, seen in ((old, was), (new, now))]
+        shown = {stop: tuple(seen.stops[at.index(stop)].fine for seen in again) for stop in stops}
+    if doubt:
+        loose = tuple(Apart.between(pictures, seen, other, element_match.match(seen, other)).unsteady() for seen, other in zip((was, now), again))
     screen = _told(apart, *_steady(apart, loose), shown)
     screen.first, screen.trouble = first, _trouble([was, *again[:1]], [now, *again[1:]], size)
     screen.state = "changed" if screen.changes or screen.trouble else "same"

@@ -630,6 +630,7 @@
   "tests/test_compact_helpers.py",
   "tests/test_compact_plan.py",
   "tests/test_compare_elements.py",
+  "tests/test_compare_page.py",
   "tests/test_compatibility_admission.py",
   "tests/test_compatibility_checks.py",
   "tests/test_compatibility_reanchor.py",

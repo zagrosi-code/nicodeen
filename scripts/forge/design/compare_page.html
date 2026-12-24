@@ -28,14 +28,15 @@ ul{list-style:none;padding:0}
 .wrong button{display:grid;grid-template-columns:16px 1fr;gap:10px;width:100%;padding:9px 12px;border-radius:8px;font-size:13px;overflow-wrap:anywhere;background:var(--wash)}
 .wrong li+li{margin-top:4px}
 .wrong svg{margin-top:2px;color:var(--say)}
-.screens button{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;padding:6px 12px;border-radius:8px}
+.screens ul+h2{margin-top:20px}
+.screens button{display:flex;align-items:baseline;gap:10px;width:100%;min-height:36px;padding:6px 12px;border-radius:8px}
 .screens b{flex:1;min-width:0;font-weight:500;overflow-wrap:anywhere}
 .screens i{font-style:normal;font-size:13px;color:var(--soft);font-variant-numeric:tabular-nums;white-space:nowrap}
-.screens svg{color:var(--say)}
+.screens span{align-self:center;color:var(--say)}
 .wrong button:hover,.screens button:hover{background:light-dark(#f1f1f3,#212125)}
 .wrong button:hover{background:light-dark(#fbe6dd,#38211a)}
 .screens [aria-current]{background:light-dark(#ebebee,#29292e)}
-.rest{display:grid;gap:12px;padding:0 12px;font-size:13px;color:var(--soft);overflow-wrap:anywhere}
+.rest{display:grid;gap:12px;text-wrap:pretty;padding:0 12px;font-size:13px;color:var(--soft);overflow-wrap:anywhere}
 .keys{margin-top:auto;padding:0 12px;font-size:13px;color:var(--soft)}
 kbd{display:inline-block;min-width:20px;padding:0 5px;border:1px solid var(--edge);border-radius:5px;font:500 12px/18px var(--code);text-align:center;color:var(--ink)}
 
@@ -65,10 +66,9 @@ figcaption span{color:var(--soft);font-weight:400;overflow:hidden;text-overflow:
 .view{position:absolute;inset:0 auto auto 0;transform-origin:0 0;transition:transform .3s cubic-bezier(.2,.8,.2,1)}
 .view img{display:block;width:100%;height:100%}
 .box{position:absolute;border-radius:calc(4px / var(--z));box-shadow:0 0 0 calc(1.5px / var(--z)) var(--tone),0 0 0 calc(2.5px / var(--z)) #ffffff8c;--tone:var(--mark);opacity:.9;transition:opacity .15s}
-.box.calm{--tone:#5b7083}
-.box span{position:absolute;left:0;top:0;transform-origin:0 0;scale:calc(1 / var(--z));min-width:18px;padding:0 5px;border-radius:9px;background:color-mix(in srgb,var(--tone),#000 24%);color:#fff;font:600 12px/18px system-ui,sans-serif;text-align:center}
-.plain .box span,.plain .change>span:first-child{display:none}
-.one .box:not(.on),.one .box span{display:none}
+.number{position:absolute;--tone:var(--mark);transform-origin:0 0;scale:calc(1 / var(--z));min-width:18px;padding:0 5px;border-radius:9px;background:color-mix(in srgb,var(--tone),#000 24%);color:#fff;font:600 12px/18px system-ui,sans-serif;text-align:center}
+.calm{--tone:#5b7083}
+.plain .number,.plain .change>span:first-child{display:none}
 .bare .frame{border-radius:0;box-shadow:none}
 .slide .frame+.none{display:none}
 .over{position:absolute;inset:0;clip-path:inset(0 0 0 var(--cut,50%))}
@@ -85,7 +85,6 @@ figcaption span{color:var(--soft);font-weight:400;overflow:hidden;text-overflow:
 .change:hover{background:light-dark(#ebebee,#1c1c20)}
 .change[aria-pressed=true]{background:var(--panel);box-shadow:0 0 0 1px var(--edge)}
 .change>span:first-child{align-self:start;border-radius:5px;background:color-mix(in srgb,var(--tone,var(--mark)),#000 24%);color:#fff;font:600 12px/20px system-ui,sans-serif;text-align:center}
-.change.calm{--tone:#5b7083}
 .plain .change{grid-template-columns:minmax(0,1fr)}
 .change i{margin-left:8px;font:400 13px/1.5 system-ui,sans-serif;color:var(--soft)}
 .change b{display:block;font:500 13px/1.55 var(--code);overflow-wrap:anywhere}
@@ -118,7 +117,8 @@ figcaption span{color:var(--soft);font-weight:400;overflow:hidden;text-overflow:
   .rest{order:2;margin:auto 20px 0;padding:20px 0 32px;border-top:1px solid var(--line)}
   .bar{position:static;gap:10px;padding:22px 20px 14px}.bar h2{display:none}
   .pick{display:block;flex:1 1 200px}
-  .pick select{width:100%;min-height:44px;padding:0 12px;border:1px solid var(--edge);border-radius:10px;background:var(--panel);font-weight:500}
+  .pick select{appearance:none;width:100%;min-height:44px;padding:0 40px 0 14px;border:1px solid var(--edge);border-radius:10px;font-size:16px;font-weight:500;text-overflow:ellipsis;
+    background:var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2382828d' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 14px center/16px}
   .toggle{width:44px;min-height:44px;padding:0;border-radius:10px}.toggle span,.set small{display:none}
   .set button{min-height:36px}.step button{width:44px;height:44px}
   #widths{order:1}#places{order:2}#views{order:3}
@@ -170,28 +170,50 @@ function part() {
   if (w > W * .86) return all;
   return {x: Math.min(W - w, Math.max(0, (left + right - w) / 2)), y: Math.min(H - h, Math.max(0, (top + low - h) / 2)), w, h};
 }
+// Places of one change that lie close together share one mark, so that marks never bury what they show. A change that was chosen shows each of its places.
+const NEAR = 24;
+function regions(side) {
+  const found = [];
+  for (const {row, [side]: box} of shot().marks) {
+    if (!box || at.change !== null && row !== at.change) continue;
+    let [left, top, right, low] = [box[0], box[1], box[0] + box[2], box[1] + box[3]];
+    const near = one => one.row === row && one.left < right + NEAR && one.right > left - NEAR && one.top < low + NEAR && one.low > top - NEAR;
+    for (let index; at.change === null && (index = found.findIndex(near)) >= 0;) {
+      const [one] = found.splice(index, 1);
+      [left, top, right, low] = [Math.min(left, one.left), Math.min(top, one.top), Math.max(right, one.right), Math.max(low, one.low)];
+    }
+    found.push({row, left, top, right, low});
+  }
+  return found;
+}
 function layer(side) {
   const {width: W, height: H, dark} = look(), now = shot(), view = el("div", {class: "view", style: `width:${W}px;height:${H}px`}, el("img", {src: now[side], alt: `${screen().name} at ${look().at}, ${side === "now" ? "now" : "before"}`, width: W, height: H}));
-  const numbered = new Set();  // One number for each change, on the first of its elements.
-  for (const one of now.marks) { const box = one[side], first = box && !numbered.has(one.row); if (!box) continue;
-    numbered.add(one.row);
-    view.append(el("div", {class: `box${look().rows[one.row]?.meant ? " calm" : ""}${one.row === at.change ? " on" : ""}`, style: `left:${box[0]}px;top:${box[1]}px;width:${box[2]}px;height:${box[3]}px`}, first ? el("span", {}, String(one.row + 1)) : null)); }
+  const places = regions(side), mark = (tag, one, ...more) => el(tag, {class: `${tag === "span" ? "number" : "box"}${look().rows[one.row]?.meant ? " calm" : ""}`, style: `left:${one.left}px;top:${one.top}px;${tag === "span" ? "" : `width:${one.right - one.left}px;height:${one.low - one.top}px`}`}, ...more);
+  view.append(...places.map(one => mark("div", one)), ...(at.change === null ? places.map(one => mark("span", one, String(one.row + 1))) : []));
   return view;
 }
 function frame(...inside) { const {width: W, height: H} = look(); return el("div", {class: "frame", style: `aspect-ratio:${W}/${H}`}, ...inside); }
 function fit() {
   if (!shot()) return;
   const show = part();
-  for (const view of document.querySelectorAll(".view")) { const z = view.closest(".frame").clientWidth / show.w; view.style.setProperty("--z", z); view.style.transform = `translate(${-show.x * z}px,${-show.y * z}px) scale(${z})`;
-    const taken = [];  // By numbers already, so that the next one stands beside them.
-    for (const mark of view.querySelectorAll(".box span")) { const box = mark.parentElement, [left, top] = [(box.offsetLeft - show.x) * z, (box.offsetTop - show.y) * z]; let x = Math.max(-9, 2 - left); const y = Math.max(-9, 2 - top);
-      while (taken.some(([a, b]) => Math.abs(a - left - x) < 21 && Math.abs(b - top - y) < 19)) x += 21;
-      taken.push([left + x, top + y]); mark.style.translate = `${x / z}px ${y / z}px`; } }
+  for (const view of document.querySelectorAll(".view")) {
+    const z = view.closest(".frame").clientWidth / show.w, boxes = view.querySelectorAll(".box"), taken = [];  // Places of the numbers so far, so that the next one stands beside them.
+    view.style.setProperty("--z", z);
+    view.style.transform = `translate(${-show.x * z}px,${-show.y * z}px) scale(${z})`;
+    view.querySelectorAll(".number").forEach((number, index) => {
+      const {offsetLeft, offsetTop, offsetWidth, offsetHeight} = boxes[index], [left, top, wide, tall] = [offsetLeft - show.x, offsetTop - show.y, offsetWidth, offsetHeight].map(size => size * z);
+      const small = Math.min(wide, tall) < 26;  // Its number would hide it, and goes in front, or behind where there is no room.
+      let x = !small ? Math.max(-9, 2 - left) : left > 24 ? -23 : wide + 5;
+      const y = Math.max(small ? tall / 2 - 9 : -9, 2 - top);
+      while (taken.some(([a, b]) => Math.abs(a - left - x) < 21 && Math.abs(b - top - y) < 19)) x += small && x < 0 ? -21 : 21;
+      taken.push([left + x, top + y]);
+      number.style.translate = `${x / z}px ${y / z}px`;
+    });
+  }
 }
 function stage() {
   const now = shot(), box = $(".stage"), named = (name, ...more) => el("figcaption", {}, name, ...more.map(text => el("span", {}, text)));
   box.className = "stage";
-  if (at.change !== null) box.classList.add("one");
   if (!now) return box.replaceChildren(el("div", {class: "blank"}, el("strong", {}, screen() ? screen().why ? `${screen().name} ${screen().why}` : "No picture shows this" : data.title), el("p", {}, screen() ? look()?.trouble.join(", ") ?? "" : data.rest.join(" "))));
   if (!now.before) return box.replaceChildren(el("figure", {}, named("New", "there was none before"), frame(layer("now"))));
   if (at.view === "pair") { box.classList.add("pair"); return box.replaceChildren(el("figure", {}, named("Before", data.before), frame(layer("before"))), el("figure", {}, named("Now"), frame(layer("now")))); }

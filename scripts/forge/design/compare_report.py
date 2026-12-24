@@ -229,8 +229,6 @@ def headline(data: dict[str, Any]) -> tuple[str, list[str]]:
 def rest(data: dict[str, Any]) -> list[str]:
     """What did not change, what could not be compared, and what the answer rests on."""
     said, looked = [], data["looked_at"]
-    if data["new"]:
-        said.append(f"New: {listed(data['new'], 12)}.")
     if data["same"] and (data["changed"] or data["new"] or data["lost"]):
         said.append(f"Not changed: {listed(data['same'], 12)}.")
     if data["absent"]:
@@ -265,4 +263,5 @@ def lines(data: dict[str, Any]) -> list[str]:
         said.append(f"- and {wording.plural(beyond, 'more change')}")
     if data["followed"]:
         said += ["", "As a result:", *(f"- {line}" for line in data["followed"])]
-    return [*said, "", *rest(data), *(["", *data["files"]] if data.get("files") else [])]
+    new = [f"New: {listed(data['new'], 12)}."] if data["new"] else []
+    return [*said, "", *new, *rest(data), *(["", *data["files"]] if data.get("files") else [])]

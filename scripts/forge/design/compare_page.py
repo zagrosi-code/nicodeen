@@ -15,9 +15,10 @@ from . import design_look as _look
 from . import design_plan, page_script
 from .compare_report import Look
 
-PAGE, PAGE_SHA256 = "compare_page.html", "7c31b88d72887a9faa67b4c89280cede8b58c962dd35bd733fd3e24a7a7eeeb1"
+PAGE, PAGE_SHA256 = "compare_page.html", "036f84b830a2d2d0db23596db4a5bf9ba48f2661870889513f3f96c99b14e730"
 PLACES, PICTURED = 96, 8  # Places of all screens together that the page shows, and the most of one screen at one width.
 PULLED = 6  # Screens that a pull request shows.
+GONE, NEW = "Can no longer be opened", "New"
 # Brings the page to one screen and gives the places of its pictures.
 SHOW = """async index => { document.body.className = "bare"; go({screen: index, look: data.screens[index].first, shot: 0, view: "pair", whole: false, change: null});
   await Promise.all([...document.images].map(image => image.decode())); fit();
@@ -48,7 +49,7 @@ def _groups(data: dict[str, Any]) -> list[tuple[str, list[str]]]:
     stray = {screen for change in data["changes"] if not change["meant"] for screen in change["screens"]}
     first, others = (("Not meant", [screen for screen in data["changed"] if screen in stray]), "Meant") if data["gate"] else (
         ("Outside the pages that were edited", list(data["through"])), "Edited") if data["own"] and data["through"] else (("Changed", data["changed"]), "")
-    return [(title, screens) for title, screens in (("Can no longer be opened", data["lost"]), first, (others, [screen for screen in data["changed"] if screen not in first[1]]), ("New", data["new"])) if screens]
+    return [(title, screens) for title, screens in ((GONE, data["lost"]), first, (others, [screen for screen in data["changed"] if screen not in first[1]]), (NEW, data["new"])) if screens]
 
 
 def _content(looks: list[Look], data: dict[str, Any]) -> dict[str, Any]:
@@ -82,8 +83,10 @@ def _pulled(content: dict[str, Any], stems: list[str]) -> str:
         look = screen["looks"][screen["first"]]
         said += ["", f"{_code(screen['name'])} at {look['at']}", "", "| Before | Now |", "| --- | --- |", f"| ![{stem} before](./{stem}-before.png) | ![{stem} now](./{stem}-now.png) |", ""]
         said += [f"{number}. {_code(' '.join(filter(None, (row['element'], row['words']))))}: {', '.join(map(_code, row['facts']))}" for number, row in enumerate(look["rows"], 1)]
-    if left := [screen["name"] for screen in content["screens"] if screen["name"] not in {one["name"] for one in content["screens"][:len(stems)]}]:
-        said += ["", f"Also changed: {', '.join(map(_code, left))}."]
+    left: dict[str, list[str]] = {}
+    for screen in content["screens"][len(stems):]:
+        left.setdefault(screen["group"] if screen["group"] in (GONE, NEW) else "Also changed", []).append(_code(screen["name"]))
+    said += ["", *(f"{title}: {', '.join(names)}." for title, names in left.items())] if left else []
     return "\n".join(said) + "\n"
 
 

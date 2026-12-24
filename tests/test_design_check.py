@@ -17,7 +17,7 @@ from urllib.request import urlopen
 
 import pytest
 
-from design_support import FORGE, LAPTOP, PHONE, TABLET, browser, dots, painted, until  # noqa: F401
+from design_support import FORGE, LAPTOP, PHONE, TABLET, browser, dots, painted, pair, run_here, until  # noqa: F401
 from forge_test_helpers import ROOT, run_raw
 
 SOUND = """<!doctype html><html lang=en><head><meta charset=utf-8><title>Harbour ferry times</title>
@@ -373,10 +373,9 @@ def test_contrast_is_measured_on_the_pixels_behind_the_words(browser, tmp_path):
       <div style="height:30px;overflow:hidden">Shown<p id=below style="margin:20px 0 0;color:#fff">Below the edge of its box</p></div>
       <div style="mask-image:linear-gradient(#000,transparent)"><p id=fading style="color:#aaa">Fading on purpose</p></div>
       <div style="position:fixed;inset:auto 0 0;padding:10px;background:#fff;color:#ddd" id=bar>A faint bar</div></body>""", encoding="utf-8")
-    found, lab = FORGE.design_check.Findings(), browser.page()
+    found = FORGE.design_check.Findings()
     with FORGE.design_look.shown(browser, path.as_uri(), LAPTOP, {}) as page:
-        assert FORGE.design_check._read(page, lab, FORGE.design_check.probe(), LAPTOP, found, True) == 0
-    lab.close()
+        assert FORGE.design_check._read(page, FORGE.design_check.probe(), LAPTOP, found, True) == 0
     assert {row["at"]: row["rule"] for row in found.rows()} == {"#picture": "low-contrast", "#veil": "low-contrast", "#bar": "low-contrast"}
 
 
@@ -434,7 +433,7 @@ def test_focus_that_lands_where_nobody_sees_it_is_told_and_what_shows_it_elsewhe
     path.write_text("""<!doctype html><html lang=en><title>t</title><style>.card:focus-visible{outline:none}.card:focus-visible h3{outline:2px solid red}.box{opacity:0;position:absolute}.box:focus-visible+i{outline:2px solid red}.dial:focus-visible~svg .ring{stroke:red}
       .skip{position:absolute;top:-60px;transition:top .3s}.skip:focus{top:8px}</style><a class=skip href="#x">Skip to the words</a><div style="position:absolute;opacity:0"><a id=faded href="#x">In a closed menu</a></div>
       <nav style="position:fixed;left:0;top:0;width:200px;transform:translateX(-100%)"><a id=drawer href="#x">In a drawer</a></nav><div style="max-height:0;overflow:hidden"><a id=folded href="#x">In a panel</a></div>
-      <section style="height:20px;overflow:hidden"><a style="position:fixed;right:20px;bottom:20px" href="#x">Help</a></section><a class=card href="#x"><h3>A card</h3></a><label><input class=box type=checkbox aria-label=Dogs><i>On</i></label><div><input class="box dial" type=range aria-label=Part><svg width=40 height=40><circle class=ring cx=20 cy=20 r=9 /></svg></div><iframe srcdoc="<button>Inside</button>" title=Map></iframe><p id=x>Words</p>""", encoding="utf-8")
+      <section style="height:20px;overflow:hidden"><a style="position:fixed;right:20px;bottom:20px" href="#x">Help</a></section><div style="display:contents;overflow:auto"><a href="#x">In a wrapper without a box</a></div><a class=card href="#x"><h3>A card</h3></a><label><input class=box type=checkbox aria-label=Dogs><i>On</i></label><div><input class="box dial" type=range aria-label=Part><svg width=40 height=40><circle class=ring cx=20 cy=20 r=9 /></svg></div><iframe srcdoc="<button>Inside</button>" title=Map></iframe><p id=x>Words</p>""", encoding="utf-8")
     with FORGE.design_look.shown(browser, path.as_uri(), LAPTOP, {}) as page:
         FORGE.design_check._keyboard(page, FORGE.design_check.probe(), LAPTOP.width, found)
     assert {(row["rule"], row["at"]) for row in found.rows()} == {("hidden-focus", f"#{name}") for name in ("faded", "drawer", "folded")}, found.rows()
@@ -513,11 +512,10 @@ def test_motion_faults(browser, tmp_path):
       .late{opacity:0;transition:opacity .2s}.late.in{opacity:1}</style><div id=dot></div><p>First words</p><div style="height:1200px"></div>
       <p class=late>Words that wait for the reader to arrive before they show</p>
       <script>new IntersectionObserver(all => all.forEach(e => e.isIntersecting && e.target.classList.add('in'))).observe(document.querySelector('.late'))</script>""", encoding="utf-8")
-    lab = browser.page()
 
     def moves():
         found = FORGE.design_check.Findings()
-        FORGE.design_check._motion(browser, lab, path.as_uri(), {}, found)
+        FORGE.design_check._motion(browser, path.as_uri(), {}, found)
         return {row["rule"]: row["note"] for row in found.rows()}
 
     assert set(moves()) == {"endless-motion", "ignores-reduced-motion"}
@@ -528,11 +526,10 @@ def test_motion_faults(browser, tmp_path):
     path.write_text("""<!doctype html><html lang=en><title>t</title><p>Words</p><script>setTimeout(() => document.body.insertAdjacentHTML('beforeend',
       '<div style="position:fixed;inset:auto 0 0;height:300px;background:#246">We use cookies</div>'), 1800)</script>""", encoding="utf-8")
     assert "ignores-reduced-motion" not in moves()
-    lab.close()
 
 
 def test_a_page_without_its_scripts_or_pictures_can_be_read(browser, tmp_path):
-    path, lab = tmp_path / "page.html", browser.page()
+    path = tmp_path / "page.html"
     (tmp_path / "main.js").write_text("for (const late of document.querySelectorAll('.late')) late.classList.add('in');", encoding="utf-8")
     (tmp_path / "sky.png").write_bytes(painted(browser, '<div style="height:200px;background:#123"></div>'))
 
@@ -540,7 +537,7 @@ def test_a_page_without_its_scripts_or_pictures_can_be_read(browser, tmp_path):
         path.write_text(f"""<!doctype html><html lang=en><title>t</title><style>.late{{opacity:0}}.js .late{{opacity:0}}.late.in{{opacity:1}}h1{{margin:0;height:200px;color:#fff;background:{ground} url(sky.png)}}</style>{head}
           <h1>Night on the water</h1><p class=late>Words that wait for the reader to arrive before they show</p>{script}""".replace(".late{opacity:0}", "" if head else ".late{opacity:0}", 1), encoding="utf-8")
         found = FORGE.design_check.Findings()
-        FORGE.design_check._poor(browser, lab, path.as_uri(), {}, found)
+        FORGE.design_check._poor(browser, path.as_uri(), {}, found)
         return {row["rule"]: row["note"] for row in found.rows()}
 
     mark = "<script>document.documentElement.classList.add('js')</script>"
@@ -548,7 +545,6 @@ def test_a_page_without_its_scripts_or_pictures_can_be_read(browser, tmp_path):
     assert "Words that wait" in bare["waits-for-script"] and "lost" not in bare["waits-for-script"] and "1.0 to 1 without it" in bare["waits-for-picture"]
     assert "when a script file is lost" in poor(mark)["waits-for-script"]
     assert poor(mark, """<script src=main.js onerror="document.documentElement.classList.remove('js')"></script>""", "#123") == {}
-    lab.close()
 
 
 def test_a_first_screen_that_costs_too_much_is_told(browser, tmp_path):
@@ -558,18 +554,16 @@ def test_a_first_screen_that_costs_too_much_is_told(browser, tmp_path):
     page = '<!doctype html><html lang=en><title>t</title><h1>Boats</h1><img src=%s.png alt="A boat" width=300 height=200><div style="height:3000px"></div><img src=large.png loading=lazy alt="" width=300 height=200>'
     for name in ("small", "large"):
         (tmp_path / f"{name}.html").write_text(page % name, encoding="utf-8")
-    lab = browser.page()
 
     def costs(address):
         found = FORGE.design_check.Findings()
         with FORGE.design_look.shown(browser, address, LAPTOP, {}, settle=False) as opened:
-            FORGE.design_check._read(opened, lab, FORGE.design_check.probe(), LAPTOP, found, True)
+            FORGE.design_check._read(opened, FORGE.design_check.probe(), LAPTOP, found, True)
         return {row["rule"]: row["note"] for row in found.rows()}
 
     with FORGE.design._site(tmp_path) as root:
         assert "heavy-start" not in costs(f"{root}/small.html")
         assert "2.5 MB" in costs(f"{root}/large.html")["heavy-start"]
-    lab.close()
 
 
 def test_inline_results_and_examples_do_not_exempt_the_surrounding_claims(browser, tmp_path):
@@ -658,7 +652,7 @@ def test_a_frame_a_waiting_word_and_a_named_choice_are_no_faults(browser, tmp_pa
         ("stretched-image", "#pulled"), ("cut-off", "#cut > span:nth-of-type(2)"), ("no-name", "#bare")}
 
 
-def test_check_passes_a_sound_page_and_fails_a_faulty_one(browser, tmp_path):
+def test_check_passes_a_sound_page_and_fails_a_faulty_one(browser, tmp_path, run_here):
     good, bad = tmp_path / "good.html", tmp_path / "bad.html"
     good.write_text(SOUND, encoding="utf-8")
     # On a phone lying on its side the tall letters climb into the line at the top.
@@ -668,7 +662,7 @@ def test_check_passes_a_sound_page_and_fails_a_faulty_one(browser, tmp_path):
     facts.write_text("Boats cross every forty minutes. A return is six pounds.", encoding="utf-8")
     done = run_raw("--pretty", "design", "check", str(good), "--facts", str(facts), timeout=120)
     assert done.returncode == 0 and "0 to fix, 0 to decide; 30 widths from 320 to 2560 px" in done.stdout, done.stdout + done.stderr
-    done = run_raw("design", "check", str(bad), "--facts", str(facts), timeout=120)
+    done = run_here("design", "check", str(bad), "--facts", str(facts))
     rows = {row["rule"]: row for row in told(done)["pages"][0]["findings"]}
     assert done.returncode == 1 and rows["sideways-scroll"]["widths"][0] == 320 and max(rows["sideways-scroll"]["widths"]) < 760
     assert "Trusted by" in rows["unsourced"]["note"] and rows["text-overlap"]["widths"] == [844]
@@ -722,10 +716,9 @@ addEventListener('scroll', () => { const p = -night.getBoundingClientRect().top 
 
 def faults(browser, path, how=None, size=LAPTOP):
     """What reading a page stop by stop finds."""
-    found, lab = FORGE.design_check.Findings(), browser.page()
+    found = FORGE.design_check.Findings()
     with FORGE.design_look.shown(browser, path.as_uri(), size, how or {}, settle=False) as page:
-        FORGE.design_check._read(page, lab, FORGE.design_check.probe(), size, found, True)
-    lab.close()
+        FORGE.design_check._read(page, FORGE.design_check.probe(), size, found, True)
     return found.rows()
 
 
@@ -750,19 +743,17 @@ def test_steps_that_share_a_moment_are_found(browser, tmp_path):
     rises = "@keyframes rise{from{transform:translateY(110%)}}#one{overflow:hidden;font-size:60px;line-height:1}#one span{display:block;animation:rise .5s}"
     path.write_text(late.replace("p < .3", "p < .1").replace("</style>", rises + "</style>").replace("The anchor drags", "<span>The anchor drags</span>")
                     .replace("one.style.opacity = p < .5 ? 1 : 0;", "one.style.opacity = p < .1 || performance.now() < 2500 ? 1 : 0;"), encoding="utf-8")
-    found, lab = FORGE.design_check.Findings(), browser.page()
-    FORGE.design_check._motion(browser, lab, path.as_uri(), {}, found)
-    lab.close()
+    found = FORGE.design_check.Findings()
+    FORGE.design_check._motion(browser, path.as_uri(), {}, found)
     assert "text-overlap" in {row["rule"] for row in found.rows()}
 
 
-def test_a_scene_is_read_on_a_small_laptop_too(browser, tmp_path):
+def test_a_scene_is_read_on_a_small_laptop_too(pair, tmp_path):
     """Its list has room on a tall screen, and runs over the headline on a low one."""
     page = tmp_path / "page.html"
     page.write_text(SOUND.replace("<main>", """<section style="height:300vh"><div style="position:sticky;top:0;height:100vh;overflow:hidden"><p style="position:absolute;top:20px;left:30px;height:560px;display:flex;align-items:end">
       <span>The last line of a long list</span></p><h2 style="position:absolute;bottom:60px;left:30px;margin:0">Everything on one page</h2></div></section><main>"""), encoding="utf-8")
-    with FORGE.browser.crew(str(browser.path)) as share:
-        rows = [row for row in FORGE.design_check.measure(share, [(page.as_uri(), {}, True)])[0]["findings"] if row["rule"] == "text-overlap"]
+    rows = [row for row in FORGE.design_check.measure(pair, [(page.as_uri(), {}, True)])[0]["findings"] if row["rule"] == "text-overlap"]
     assert rows and {1280} <= set(rows[0]["widths"]) and not {390, 820, 1440} & set(rows[0]["widths"]), rows
 
 
@@ -800,7 +791,7 @@ def test_the_first_screen_is_judged_once_it_has_arrived(browser, tmp_path):
     assert read(browser, path) == set()
 
 
-def test_a_script_that_holds_the_page_back_ends_nothing(tmp_path):
+def test_a_script_that_holds_the_page_back_ends_nothing(tmp_path, run_here):
     class Slow(BaseHTTPRequestHandler):
         def do_GET(self):
             script = self.path.endswith(".js")
@@ -816,7 +807,7 @@ def test_a_script_that_holds_the_page_back_ends_nothing(tmp_path):
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Slow) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        done = run_raw("design", "check", f"http://127.0.0.1:{server.server_port}/", timeout=180)
+        done = run_here("design", "check", f"http://127.0.0.1:{server.server_port}/")
         server.shutdown()
     assert done.returncode == 0, done.stdout + done.stderr
 
@@ -900,7 +891,7 @@ def test_a_page_that_grows_or_scrolls_its_body_is_read_to_the_end(browser, tmp_p
     assert ("low-contrast", "#pale") in read(browser, path)
 
 
-def test_a_state_starts_where_its_address_points(browser, tmp_path):
+def test_a_state_starts_where_its_address_points(browser, pair, tmp_path):
     path = tmp_path / "page.html"
     path.write_text("""<!doctype html><html lang=en><title>t</title><style>body{margin:0;font:20px/1.5 Arial}</style><h1>Top</h1><div style="height:2000px"></div>
       <section id=ask><button id=no onclick="this.textContent = 'Kept'">No</button></section><div style="height:1500px"></div>
@@ -908,8 +899,7 @@ def test_a_state_starts_where_its_address_points(browser, tmp_path):
     with FORGE.design_look.shown(browser, f"{path.as_uri()}#ask", LAPTOP, {"do": [{"click": "text=No"}]}) as page:
         assert page.evaluate("() => document.querySelector('#no').textContent") == "Kept"
         assert next(FORGE.design_look.walk(page, LAPTOP)) == 0 and page.evaluate("() => scrollY") == 0
-    with FORGE.browser.crew(str(browser.path), most=2) as share:
-        there, top = (FORGE.design_look.look(share, f"{path.as_uri()}{place}", tmp_path / "out", [LAPTOP], {}, arrives=False) for place in ("#ask", ""))
+    there, top = (FORGE.design_look.look(pair, f"{path.as_uri()}{place}", tmp_path / "out", [LAPTOP], {}, arrives=False) for place in ("#ask", ""))
     stops = [int(done["pictures"][-1]["shows"].split()[0]) for done in (there, top)]
     assert stops[0] == stops[1] + 1 and there["first"].data != top["first"].data  # The place itself comes first, then the walk from the top.
 
@@ -933,11 +923,10 @@ def test_a_strict_page_is_not_blamed_for_what_the_check_adds(browser, tmp_path):
     (tmp_path / "site.css").write_text("body{margin:0;font:20px/1.5 Arial}#pale{color:#ccc}", encoding="utf-8")
     (tmp_path / "index.html").write_text("""<!doctype html><html lang=en><head><meta charset=utf-8><title>t</title><meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'">
       <link rel=stylesheet href=site.css></head><body><p>Dark words</p><p id=pale>Pale words</p></body></html>""", encoding="utf-8")
-    found, lab = FORGE.design_check.Findings(), browser.page()
+    found = FORGE.design_check.Findings()
     with FORGE.design._site(tmp_path) as address, FORGE.design_look.shown(browser, f"{address}/index.html", LAPTOP, {}) as page:
-        FORGE.design_check._read(page, lab, FORGE.design_check.probe(), LAPTOP, found, True)
+        FORGE.design_check._read(page, FORGE.design_check.probe(), LAPTOP, found, True)
         assert page.problems() == []
-    lab.close()
     assert {(row["rule"], row["at"]) for row in found.rows()} == {("low-contrast", "#pale")}
 
 
@@ -1148,11 +1137,11 @@ def test_a_browser_lets_go_at_once_and_takes_long_messages(browser, tmp_path):
         page.close()
 
 
-def test_a_page_nobody_serves_and_a_typeface_that_never_comes(browser, tmp_path):
+def test_a_page_nobody_serves_and_a_typeface_that_never_comes(browser, tmp_path, run_here):
     with socket.socket() as free:
         free.bind(("127.0.0.1", 0))
         address = f"http://127.0.0.1:{free.getsockname()[1]}/"
-    done = run_raw("design", "check", address, timeout=60)
+    done = run_here("design", "check", address)
     assert done.returncode == 126 and json.loads(done.stdout)["error_code"] == "page-unreachable"
     path = tmp_path / "page.html"
     path.write_text("<!doctype html><title>t</title><style>@font-face{font-family:Own;src:url(http://faces.test/own.woff2)}</style><p style='font:20px Own'>Words</p>", encoding="utf-8")
@@ -1197,50 +1186,41 @@ def test_a_thing_is_dragged_by_a_finger_or_held_in_the_hand_and_a_dead_one_is_to
         pass
 
 
-# Each of these calls can start four browsers. Keep them on one Windows worker.
-browser_batch = (pytest.mark.xdist_group(name="design-cli") if os.name == "nt" and os.environ.get("PYTEST_XDIST_WORKER")
-                 else lambda test: test)
-
-
-@browser_batch
-def test_what_a_script_places_when_it_is_seen_is_not_called_cut_off(tmp_path):
+def test_what_a_script_places_when_it_is_seen_is_not_called_cut_off(tmp_path, run_here):
     (tmp_path / "index.html").write_text(SOUND.replace("</main>", """</main><div style="height:3000px"></div><p id=tag style="position:absolute;left:0;top:2900px;white-space:nowrap">Four roof panels</p>
       <script>new IntersectionObserver(all => { if (all.at(-1).isIntersecting) tag.style.left = `${innerWidth - 180}px`; }).observe(tag); addEventListener('resize', () => { if (tag.getBoundingClientRect().top < innerHeight) tag.style.left = `${innerWidth - 180}px`; })</script>"""), encoding="utf-8")
-    done = run_raw("design", "check", str(tmp_path / "index.html"), timeout=200)
+    done = run_here("design", "check", str(tmp_path / "index.html"))
     # The long blank stretch is deliberate. Only the script-positioned tag is under test.
     assert "cut-off" not in {row["rule"] for row in told(done)["pages"][0]["findings"]}, done.stdout
 
 
-@browser_batch
-def test_a_state_only_a_phone_has_is_read_there(tmp_path):
+def test_a_state_only_a_phone_has_is_read_there(tmp_path, run_here):
     (tmp_path / "index.html").write_text(SOUND.replace("</style>", "#burger{display:none}@media(max-width:600px){#burger{display:block}}</style>").replace("<main>", """<main><button id=burger onclick="menu.hidden = !menu.hidden">Menu</button><p id=menu hidden style="color:#ccc">Fares coming soon</p>"""), encoding="utf-8")
     (tmp_path / "design.json").write_text(json.dumps({"version": 1, "screens": {"home": {"open": "index.html", "never": dict.fromkeys(("empty", "loading", "error", "long"), "One page of words."), "states": {"menu open": {"do": [{"click": "#burger"}]}}}}}), encoding="utf-8")
-    done = run_raw("design", "check", "--plan", str(tmp_path / "design.json"), "--screen", "home (menu open)", timeout=200)
+    done = run_here("design", "check", "--plan", str(tmp_path / "design.json"), "--screen", "home (menu open)")
     [page] = told(done)["pages"]
     assert {row["rule"]: row["widths"] for row in page["findings"]} == {"low-contrast": [390], "placeholder-text": [390], "partial-state": [820, 1440]} and "#burger" in page["findings"][-1]["note"], page
     assert page["widths"] == [320, 384, 390, 448, 512, 576]
-    look = run_raw("design", "look", "--plan", str(tmp_path / "design.json"), "--screen", "home (menu open)", "--out", str(tmp_path / "look"), timeout=200)
+    look = run_here("design", "look", "--plan", str(tmp_path / "design.json"), "--screen", "home (menu open)", "--out", str(tmp_path / "look"))
     seen = told(look)
     assert look.returncode == 0 and any("1440 px: Step" in note for note in seen["notes"]) and any("390" in path for item in seen["pictures"] for path in item["files"]), look.stdout
 
 
-@browser_batch
-def test_a_screen_no_width_can_reach_is_lost_and_not_partly_there(tmp_path):
+def test_a_screen_no_width_can_reach_is_lost_and_not_partly_there(tmp_path, run_here):
     (tmp_path / "index.html").write_text(SOUND, encoding="utf-8")
     (tmp_path / "design.json").write_text(json.dumps({"version": 1, "screens": {"home": {"open": "index.html", "do": [{"click": "text=No such button"}], "never": dict.fromkeys(("empty", "loading", "error", "long"), "One page of words.")}}}), encoding="utf-8")
-    done = run_raw("design", "check", "--plan", str(tmp_path / "design.json"), timeout=200)
+    done = run_here("design", "check", "--plan", str(tmp_path / "design.json"))
     [page] = told(done)["pages"]
     assert done.returncode == 1 and [row["rule"] for row in page["findings"]] == ["lost-state"], page
 
 
-@browser_batch
-def test_a_state_that_is_lost_does_not_hide_the_others(tmp_path):
+def test_a_state_that_is_lost_does_not_hide_the_others(tmp_path, run_here):
     (tmp_path / "index.html").write_text(SOUND, encoding="utf-8")
     plan = tmp_path / "design.json"
     never = {name: "It cannot." for name in ("empty", "loading", "error", "long")}
     plan.write_text(json.dumps({"version": 1, "screens": {"home": {"open": "index.html", "never": never, "states": {
         "gone": {"do": [{"click": "text=Buy a boat"}]}, "fares hidden": {"do": [{"click": "text=Show or hide fares"}]}}}}}), encoding="utf-8")
-    done = run_raw("design", "check", "--plan", str(plan), "--screen", "home (gone)", "--screen", "home (fares hidden)", timeout=180)
+    done = run_here("design", "check", "--plan", str(plan), "--screen", "home (gone)", "--screen", "home (fares hidden)")
     pages = told(done)["pages"]
     assert done.returncode == 1 and [(page["page"], [row["rule"] for row in page["findings"]]) for page in pages] == [("home (gone)", ["lost-state"]), ("home (fares hidden)", [])]
     assert "Buy a boat" in pages[0]["findings"][0]["note"] and done.stderr.count(": done") == 2
@@ -1325,12 +1305,12 @@ def test_a_reader_stops_more_often_where_a_scene_plays():
     assert FORGE.design_look.stops(700, 900, []) == [0] and len(FORGE.design_look.stops(900_000, 900, [])) == FORGE.design_look.MOST
 
 
-def test_a_look_shows_the_page_loading_and_every_stop(browser, tmp_path):
+def test_a_look_shows_the_page_loading_and_every_stop(browser, tmp_path, run_here):
     saved = tmp_path / "shots" / "first-2026.png"
     saved.parent.mkdir()
     saved.write_bytes(b"existing image")
     (tmp_path / "page.html").write_text(TALE, encoding="utf-8")
-    done = run_raw("design", "look", str(tmp_path / "page.html"), "--width", "390", "--out", str(tmp_path / "shots"), timeout=180)
+    done = run_here("design", "look", str(tmp_path / "page.html"), "--width", "390", "--out", str(tmp_path / "shots"))
     result = told(done)
     named = [Path(name).name for item in result["pictures"] for name in item["files"]]
     assert result["success"] and [Path(item["files"][0]).name for item in result["pictures"]] == ["film-1.png", "first.png", "squint.png", "odd.png", "390-1.png"]
@@ -1339,7 +1319,7 @@ def test_a_look_shows_the_page_loading_and_every_stop(browser, tmp_path):
     assert {path.name for path in (tmp_path / "shots").iterdir()} == {*named, saved.name}
 
 
-def test_a_look_goes_to_any_place_between_the_stops(browser, tmp_path):
+def test_a_look_goes_to_any_place_between_the_stops(browser, tmp_path, run_here):
     (tmp_path / "page.html").write_text('<!doctype html><html lang=en><title>t</title><body style="margin:0"><div style="height:1200px;background:#c02010"></div><div style="height:1200px;background:#1020c0"></div>', encoding="utf-8")
     done = run_raw("design", "look", str(tmp_path / "page.html"), "--width", "1440", "--at", "0.1", "--at", "1500", "--out", str(tmp_path / "look"), timeout=120)
     result = json.loads(done.stdout)
@@ -1348,23 +1328,23 @@ def test_a_look_goes_to_any_place_between_the_stops(browser, tmp_path):
     assert red[0] > 120 > 60 > red[2] and blue[2] > 120 > 60 > blue[0]
     path = tmp_path / "long.html"
     path.write_text('<!doctype html><html lang=en><title>t</title><h1>Boats</h1><div style="height:4000px"></div>', encoding="utf-8")
-    notes = told(run_raw("design", "look", str(path), "--width", "1440", "--out", str(tmp_path / "long"), timeout=120))["notes"]
+    notes = told(run_here("design", "look", str(path), "--width", "1440", "--out", str(tmp_path / "long")))["notes"]
     assert any("nothing holds still on 5 screens of page" in note for note in notes), notes
-    assert "share from 0 to 1" in json.loads(run_raw("design", "look", str(tmp_path / "page.html"), "--at", "-1", "--out", "o").stdout)["error"]
+    assert "share from 0 to 1" in json.loads(run_here("design", "look", str(tmp_path / "page.html"), "--at", "-1", "--out", "o").stdout)["error"]
 
 
-def test_a_later_state_shows_the_screen_it_opens_on(browser, tmp_path):
+def test_a_later_state_shows_the_screen_it_opens_on(browser, tmp_path, run_here):
     (tmp_path / "index.html").write_text(SOUND.replace("</main>", '<input type=file id=till aria-label=Till onchange="this.after(this.files[0].name)"><div style="height:3000px"></div></main>'), encoding="utf-8")
     (tmp_path / "june.csv").write_text("loaves,52", encoding="utf-8")
     plan = {"version": 1, "screens": {"home": {"open": "index.html", "states": {"june": {"do": [{"file": ["#till", "june.csv"]}, {"wait": "text=june.csv"}]}}}}}
     (tmp_path / "design.json").write_text(json.dumps(plan), encoding="utf-8")
-    done = run_raw("design", "look", "--plan", str(tmp_path / "design.json"), "--width", "1440", "--out", str(tmp_path / "look"), timeout=120)
+    done = run_here("design", "look", "--plan", str(tmp_path / "design.json"), "--width", "1440", "--out", str(tmp_path / "look"))
     assert json.loads(done.stdout)["success"], done.stdout
     names = {path.name for path in (tmp_path / "look").iterdir()}
     assert {name for name in names if name.startswith("home-june")} == {"home-june-first.png"} and "home-film.png" in names and "screens.png" in names, names
     plan["screens"]["home"]["states"]["june"]["do"] = [{"file": ["#till", "none.csv"]}]
     (tmp_path / "design.json").write_text(json.dumps(plan), encoding="utf-8")
-    assert "none.csv" in json.loads(run_raw("design", "look", "--plan", str(tmp_path / "design.json"), "--out", "o").stdout)["error"]
+    assert "none.csv" in json.loads(run_here("design", "look", "--plan", str(tmp_path / "design.json"), "--out", "o").stdout)["error"]
 
 
 def test_a_film_plays_the_scroll(browser, tmp_path):
@@ -1462,7 +1442,7 @@ def test_a_drawing_rejects_nonlocal_references_before_looking_up_files(tmp_path,
         pictures.load(source)
 
 
-def test_a_page_draws_a_picture_and_its_photograph_is_bent_back_onto_the_lines(browser, tmp_path):
+def test_a_page_draws_a_picture_and_its_photograph_is_bent_back_onto_the_lines(browser, tmp_path, run_here):
     pictures, places = FORGE.design_pictures, [(60 + x * 170, 40 + y * 150, 110, 100) for y in range(3) for x in range(4)]
     boxes = lambda style: "".join(f'<i style="position:absolute;box-sizing:border-box;left:{x}px;top:{y}px;width:{w}px;height:{h}px;{style}"></i>' for x, y, w, h in places)
     for page in ("plan.html", "../plan.html", "http://localhost:5173/plan.html"):  # Nothing is there yet, or it lies elsewhere.
@@ -1491,9 +1471,9 @@ def test_a_page_draws_a_picture_and_its_photograph_is_bent_back_onto_the_lines(b
     (tmp_path / "plan.png").write_bytes(painted(browser, '<div style="height:512px;background:#fff"></div>', (768, 512)))
     assert "plan shows almost no lines" in pictures.level(browser, tmp_path, shots[1:2])[0]
     # The command itself opens the page, at the size of a picture. From a page with a fault nothing is taken, or a photograph would be paid for that is made from it.
-    done = run_raw("design", "pictures", str(shoot_list(tmp_path, plan={"page": "plan.html#x"}, tall={"page": "plan.html", "shape": "tall"})), "--out", str(tmp_path / "shots"), timeout=90)
+    done = run_here("design", "pictures", str(shoot_list(tmp_path, plan={"page": "plan.html#x"}, tall={"page": "plan.html", "shape": "tall"})), "--out", str(tmp_path / "shots"))
     assert done.returncode == 2 and "nothing was taken. plan: Uncaught: Error: no ink" in done.stdout and not (tmp_path / "shots/plan.png").exists(), done.stdout + done.stderr
-    again = told(run_raw("design", "pictures", str(shoot_list(tmp_path, plan={"page": "plan.html?view=front"}, tall={"page": "plan.html", "shape": "tall"})), "--out", str(tmp_path / "shots"), timeout=90))
+    again = told(run_here("design", "pictures", str(shoot_list(tmp_path, plan={"page": "plan.html?view=front"}, tall={"page": "plan.html", "shape": "tall"})), "--out", str(tmp_path / "shots")))
     assert again["success"] and again["taken"] == ["plan", "tall"] and again["notes"] == []
     assert [pictures.size(tmp_path / f"shots/{name}.png") for name in ("plan", "tall")] == [(1536, 1024), (1024, 1536)] and dots(browser, (tmp_path / "shots/plan.png").read_bytes(), [1500, 1000])[0] == [32, 192, 64]
 
@@ -1597,12 +1577,12 @@ def test_a_row_keeps_its_order_when_joins_double_back_or_arrive_out_of_order(tmp
     assert "'b': { beside: 'a' }" in module and "'c': { beside: 'b' }" in module, module
 
 
-def test_a_street_of_pictures_side_by_side_is_a_world_too(browser, tmp_path):
+def test_a_street_of_pictures_side_by_side_is_a_world_too(browser, tmp_path, run_here):
     rows = {"corner": {"shows": "A corner."}, "square": {"shows": "A square."}, "between": {"joins": ["corner", "square"], "shows": "The houses between them."}}
     (tmp_path / "shots").mkdir()
     for name, colour in (("corner", "#c02010"), ("square", "#1020c0")):
         (tmp_path / f"shots/{name}.png").write_bytes(painted(browser, f'<div style="height:200px;background:{colour}"></div>'))
-    look = lambda *more: run_raw("--pretty", "design", "pictures", str(shoot_list(tmp_path, **rows)), "--out", str(tmp_path / "shots"), *more, timeout=90)
+    look = lambda *more: run_here("--pretty", "design", "pictures", str(shoot_list(tmp_path, **rows)), "--out", str(tmp_path / "shots"), *more)
     assert look("--print").returncode == 0 and (tmp_path / "shots/frame-between.png").is_file() and not (tmp_path / "shots/nest.js").exists()
     (tmp_path / "shots/between.png").write_bytes((tmp_path / "shots/frame-between.png").read_bytes())  # As another image tool would hand it over.
     done = look()
@@ -1635,7 +1615,7 @@ def test_codex_takes_the_pictures_and_a_missing_one_is_told(tmp_path, monkeypatc
         pictures.make(None, tmp_path / "shots", look, shots, None)
 
 
-def test_a_picture_is_graded_scaled_and_set_on_the_page_s_own_colour(browser, tmp_path):
+def test_a_picture_is_graded_scaled_and_set_on_the_page_s_own_colour(browser, tmp_path, run_here):
     source = tmp_path / "cup.png"
     source.write_bytes(painted(browser, '<div style="height:200px;background:linear-gradient(90deg,#d6dada,#dfe2e1)"><div style="position:absolute;left:100px;top:60px;width:100px;height:80px;background:#203038"></div></div>'))
     done = run_raw("design", "prepare", str(source), "--ground", "#E9ECEB", "--width", "150", "--kind", "png", "--out", str(tmp_path / "web"), timeout=60)
@@ -1645,35 +1625,35 @@ def test_a_picture_is_graded_scaled_and_set_on_the_page_s_own_colour(browser, tm
     assert (row["width"], row["height"]) == (150, 100) and set(row["edges"].values()) == {"#e9eceb"} and corner == side == [233, 236, 235] and max(thing) < 80
     # A sleeve reaches in from the side, and the light falls off towards the corners.
     source.write_bytes(painted(browser, '<div style="height:200px;background:radial-gradient(circle at 40% 45%,#dfe4e2,#cbd1cf)"><div style="position:absolute;left:190px;top:70px;width:110px;height:50px;background:#a03020"></div></div>'))
-    done = run_raw("design", "prepare", str(source), "--ground", "#E9ECEB", "--kind", "png", "--out", str(tmp_path / "reach"), timeout=60)
+    done = run_here("design", "prepare", str(source), "--ground", "#E9ECEB", "--kind", "png", "--out", str(tmp_path / "reach"))
     *corners, sleeve = dots(browser, (tmp_path / "reach/cup.png").read_bytes(), [1, 1], [298, 1], [1, 198], [298, 198], [40, 100], [270, 95])
     assert done.returncode == 0 and all(max(abs(a - b) for a, b in zip(corner, (233, 236, 235))) <= 3 for corner in corners) and sleeve[0] > 140 > 70 > sleeve[2], (corners, sleeve)
     source.write_bytes(painted(browser, '<div style="height:200px;background:linear-gradient(90deg,#000,#fff)"></div>'))
     for extra, says in ((("--ground", "#E9ECEB", "--out", "web"), "one plain backdrop"), (("--tone", "loud", "--out", "web"), "Not a CSS filter"), (("--kind", "png", "--out", "."), "written over")):
-        done = run_raw("design", "prepare", str(source), *extra[:-1], str(tmp_path / extra[-1]), timeout=60)
+        done = run_here("design", "prepare", str(source), *extra[:-1], str(tmp_path / extra[-1]))
         assert done.returncode == 2 and says in json.loads(done.stdout)["error"], done.stdout
-    done = run_raw("design", "prepare", str(source), "--tone", "brightness(.5)", "--kind", "png", "--out", str(tmp_path / "dark"), timeout=60)
+    done = run_here("design", "prepare", str(source), "--tone", "brightness(.5)", "--kind", "png", "--out", str(tmp_path / "dark"))
     assert abs(dots(browser, (tmp_path / "dark/cup.png").read_bytes(), [299, 9])[0][0] - 127) < 3
 
 
 @pytest.mark.parametrize("backdrop, ink", [(255, 0), (0, 255)])
-def test_a_pure_white_or_black_backdrop_takes_the_page_colour(browser, tmp_path, backdrop, ink):
+def test_a_pure_white_or_black_backdrop_takes_the_page_colour(browser, tmp_path, backdrop, ink, run_here):
     source = tmp_path / "cup.png"
     source.write_bytes(painted(browser, f'<div style="height:200px;background:rgb({backdrop} {backdrop} {backdrop})">'
                                      f'<div style="position:absolute;inset:50px;background:rgb({ink} {ink} {ink})"></div></div>'))
-    done = run_raw("design", "prepare", str(source), "--ground", "#e9eceb", "--kind", "png", "--out", str(tmp_path / "web"), timeout=60)
+    done = run_here("design", "prepare", str(source), "--ground", "#e9eceb", "--kind", "png", "--out", str(tmp_path / "web"))
     assert done.returncode == 0, done.stdout
     assert dots(browser, (tmp_path / "web/cup.png").read_bytes(), [10, 10], [150, 100]) == [[233, 236, 235], [ink] * 3]
 
 
-def test_a_white_thing_stays_white_when_its_red_ground_changes(browser, tmp_path):
+def test_a_white_thing_stays_white_when_its_red_ground_changes(browser, tmp_path, run_here):
     (tmp_path / "mug.png").write_bytes(painted(browser, '<div style="height:200px;background:#b84a38"><div style="position:absolute;left:100px;top:60px;width:50px;height:80px;background:#f9f8f6"></div><div style="position:absolute;left:150px;top:60px;width:50px;height:80px;background:#181818"></div></div>'))
-    done = run_raw("design", "prepare", str(tmp_path / "mug.png"), "--ground", "#ae3427", "--kind", "png", "--out", str(tmp_path / "web"), timeout=60)
+    done = run_here("design", "prepare", str(tmp_path / "mug.png"), "--ground", "#ae3427", "--kind", "png", "--out", str(tmp_path / "web"))
     ground, white, black = dots(browser, (tmp_path / "web/mug.png").read_bytes(), [20, 20], [125, 100], [175, 100])
     assert done.returncode == 0 and ground == [0xAE, 0x34, 0x27] and min(white) > 243 and max(white) - min(white) < 6 and max(black) - min(black) < 10, (ground, white, black)
 
 
-def test_a_cut_out_is_cleaned_trimmed_and_split_into_its_things(browser, tmp_path):
+def test_a_cut_out_is_cleaned_trimmed_and_split_into_its_things(browser, tmp_path, run_here):
     page = browser.page()
     try:  # Two cards, one of them thin in the middle, a speck, and a haze over everything.
         drawn = page.evaluate("""() => { const c = Object.assign(document.createElement('canvas'), {width: 400, height: 200}), p = c.getContext('2d'); p.fillStyle = 'rgba(90,90,90,.05)'; p.fillRect(0, 0, 400, 200);
@@ -1681,7 +1661,7 @@ def test_a_cut_out_is_cleaned_trimmed_and_split_into_its_things(browser, tmp_pat
     finally:
         page.close()
     (tmp_path / "cards.png").write_bytes(base64.b64decode(drawn))
-    split = told(run_raw("design", "prepare", str(tmp_path / "cards.png"), "--split", "--width", "90", "--kind", "png", "--out", str(tmp_path / "web"), timeout=60))["pictures"]
+    split = told(run_here("design", "prepare", str(tmp_path / "cards.png"), "--split", "--width", "90", "--kind", "png", "--out", str(tmp_path / "web")))["pictures"]
     assert [(Path(row["picture"]).name, row["width"] - row["width"] % 10, row["height"] - row["height"] % 10) for row in split] == [("cards-1.png", 90, 50), ("cards-2.png", 80, 90)], split  # The width is each thing's own, not the sheet's.
     seen = "async data => { const image = await createImageBitmap(await (await fetch(`data:image;base64,${data}`)).blob()), c = new OffscreenCanvas(image.width, image.height).getContext('2d'); c.drawImage(image, 0, 0); return [[50, 30], [0, 0]].map(([x, y]) => [...c.getImageData(x, y, 1, 1).data]); }"
     page = browser.page()
@@ -1690,11 +1670,11 @@ def test_a_cut_out_is_cleaned_trimmed_and_split_into_its_things(browser, tmp_pat
     finally:
         page.close()
     assert middle[3] == 255 and middle[0] > 180 and corner[3] == 0  # Solid through and through, and nothing around it.
-    trimmed, = told(run_raw("design", "prepare", str(tmp_path / "cards.png"), "--trim", "--out", str(tmp_path / "web"), timeout=60))["pictures"]
+    trimmed, = told(run_here("design", "prepare", str(tmp_path / "cards.png"), "--trim", "--out", str(tmp_path / "web")))["pictures"]
     assert Path(trimmed["picture"]).name == "cards.webp" and 288 <= trimmed["width"] <= 296 and 98 <= trimmed["height"] <= 106
     (tmp_path / "wall.png").write_bytes(painted(browser, '<div style="height:200px;background:#c02010"></div>'))
     for name, extra, says in (("wall", ("--trim",), "nothing to cut along"), ("cards", ("--trim", "--ground", "#ffffff"), "keeps its transparent ground"), ("cards", ("--split", "--kind", "jpg"), "keeps its transparent ground")):
-        done = run_raw("design", "prepare", str(tmp_path / f"{name}.png"), *extra, "--out", str(tmp_path / "web"), timeout=60)
+        done = run_here("design", "prepare", str(tmp_path / f"{name}.png"), *extra, "--out", str(tmp_path / "web"))
         assert done.returncode == 2 and says in json.loads(done.stdout)["error"], done.stdout
 
 
