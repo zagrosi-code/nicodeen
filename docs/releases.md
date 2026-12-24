@@ -1,5 +1,9 @@
 # Releases
 
+## 0.11.8 — the README shows the machine at work
+
+- The README opens with a machine that takes in a sentence and gives out a tested change, and follows a small, real run through its six steps. The header moves, fits light and dark pages, and holds still for readers who ask their device for less motion.
+
 ## 0.11.7 — a scene that is jumped past is drawn to its end
 
 - On a site made with the design kit, a reader who reloaded a page far below a scene, or jumped there by a link, left the scene at its beginning or at the picture it showed last. A page that takes its colours from the scene then stayed light where it should be dark. `scene()` now draws it once more, at its end, or at its beginning for a reader who jumps back above it.
