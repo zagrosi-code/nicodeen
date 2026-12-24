@@ -15,7 +15,7 @@ import subprocess
 from typing import BinaryIO
 
 from ..changes import git_listing
-from ..core import answer_time, policy, session, storage
+from ..core import answer_time, git_files, policy, session, storage
 from ..core.git_files import GIT_TIMEOUT_SECONDS
 from ..core.tool_files import BYTECODE_SUFFIXES, TOOL_FOLDERS, cache_artifact
 from ..plan import artifacts, context, ownership, sections
@@ -72,7 +72,7 @@ def target_directory(planning_dir: Path, target_dir: Path | None = None) -> Path
     moved = _followed(here, home, config["target_dir"], _recorded_code(planning_dir, config["target_dir"]))
     if moved.sure and moved.target:
         return storage.real_path(moved.target)
-    if os.path.isdir(saved) and (checkout := _checkout(here)) and _checkout(saved) == checkout:
+    if os.path.isdir(saved) and (checkout := git_files.checkout(here)) and git_files.checkout(saved) == checkout:
         return saved  # The plan moved within its checkout, and the code may have too.
     raise TargetUnsure(f"This plan was set up at {moved.home} for {saved}, and nothing sure tells where that target is now. "
                        f"Set it up here, with the folder that holds its code: {_setup_command(here, moved.target)}", moved.target)
@@ -84,11 +84,6 @@ def _setup_command(planning_dir: Path, target_dir: Path | None) -> str:
 
     return shell_command(command("implement-setup", "--sections-dir", str(planning_dir / "sections"), "--target-dir",
                                  str(target_dir or "<target>")))
-
-
-def _checkout(folder: Path) -> Path | None:
-    """The root of the Git checkout that holds a folder, or None outside Git."""
-    return next((root for root in (folder, *folder.parents) if os.path.lexists(root / ".git")), None)
 
 
 def _above(path: Path, names: int) -> Path:
@@ -119,8 +114,8 @@ def relocation(here: Path, home: Path, target: Path, code: dict) -> Moved:
         return some(os.path.lexists(folder / name) for name in kept)
 
     found = any(os.path.lexists(target / name) for name in code)
-    first, own = (_checkout(home), _checkout(target)) if found or os.path.isdir(home) else (None, None)
-    checkout, inside = _checkout(here), home.is_relative_to(target)
+    first, own = (git_files.checkout(home), git_files.checkout(target)) if found or os.path.isdir(home) else (None, None)
+    checkout, inside = git_files.checkout(here), home.is_relative_to(target)
     root, ends, longest = first if checkout else None, {}, None
     if checkout and not first:
         place = len(here.relative_to(checkout).parts)
@@ -145,7 +140,7 @@ def relocation(here: Path, home: Path, target: Path, code: dict) -> Moved:
     shared = Path(*home.parts[:_alike(home.parts, target.parts)])
     along = Path(os.path.normpath(here / os.path.relpath(shared, home)))
     beside = along / target.relative_to(shared)
-    near = [beside] if beside != now and _checkout(beside) == checkout else []
+    near = [beside] if beside != now and git_files.checkout(beside) == checkout else []
     if checkout:
         rival = any(holds(folder, any) for folder in near) or longest not in (None, now)
     else:  # A folder beside the plan came along with it. One around it is there anyway.
@@ -236,7 +231,7 @@ def twin_target(planning_dir: Path, target_dir: Path) -> Path | None:
     """This checkout's folder at the place of a target in another checkout that holds the plan too, or None for any other
     target."""
     here = storage.real_path(planning_dir)
-    checkout, other = _checkout(here), _checkout(target_dir)
+    checkout, other = git_files.checkout(here), git_files.checkout(target_dir)
     if checkout is None or other is None or checkout == other or not os.path.isdir(other / here.relative_to(checkout)):
         return None
     return checkout / target_dir.relative_to(other)

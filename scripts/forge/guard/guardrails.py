@@ -12,7 +12,6 @@ import json
 import os
 import re
 import stat
-import sys
 import threading
 from collections.abc import Callable, Iterator
 from dataclasses import replace
@@ -162,9 +161,8 @@ def run_event(target_dir: str | os.PathLike[str], *, host: str | None = None,
 
     def work() -> None:
         try:
-            stream = getattr(sys.stdin, "buffer", None)
-            raw = (stream.read(INPUT_LIMIT + 1) if stream is not None
-                   else sys.stdin.read(INPUT_LIMIT + 1).encode("utf-8"))
+            hook_calls = runtime("hooks.hook_calls")
+            raw = hook_calls.read_event(INPUT_LIMIT)
             if len(raw) > INPUT_LIMIT:
                 raise GuardError(f"the hook input is larger than {INPUT_LIMIT} bytes")
             event = json.loads(raw.decode("utf-8"))
@@ -173,8 +171,6 @@ def run_event(target_dir: str | os.PathLike[str], *, host: str | None = None,
             answers.append(_deny(_reason("tool", failure, None, _log({}, target_dir, failure, host, run_dir))))
             return
         answers.append(decide(event, target_dir, host=host, run_dir=run_dir))
-        from ..hooks import hook_calls
-
         hook_calls.note(event, target_dir, host, "guard")
 
     worker = threading.Thread(target=work, name=f"{_policy.PRODUCT}-guard", daemon=True)

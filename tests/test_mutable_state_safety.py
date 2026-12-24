@@ -234,6 +234,7 @@ LOCK_SITES = {
     ("installation.py", "install_codex"): set(),
     ("implement_setup.py", "with_plan_locked"): {".mutable-state.lock"},
     ("integrity.py", "integrity_scan"): {"code_review/integrity.json.lock"},
+    ("issue_shelf.py", "change"): set(),  # What was read of a repository's issues, under the common Git directory or in .nicodeen.
     ("lessons.py", "add"): set(),  # In the folder of the briefs, which Git ignores.
     ("plugin_cache.py", "materialize_plugin_cache"): set(),
     ("reanchor.py", "_reanchor"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},

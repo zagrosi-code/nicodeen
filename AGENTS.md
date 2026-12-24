@@ -1,26 +1,26 @@
 # Contributing to nicodeen
 
-How to change this repository, for people and coding agents alike. Codex reads
-this file; Claude Code loads it through [`.claude/CLAUDE.md`](.claude/CLAUDE.md).
+How to change this repository. Codex reads this file directly, Claude Code through
+[`.claude/CLAUDE.md`](.claude/CLAUDE.md).
 
 ## Layout
 
-- `skills/`: the seventeen skills, each with a `SKILL.md`, a Codex listing in
-  `agents/openai.yaml` and usually a `references/` folder read on demand.
+- `skills/`: each skill's `SKILL.md`, its Codex listing in `agents/openai.yaml` and
+  usually a `references/` folder read on demand.
 - `agents/`: Claude Code's subagents.
 - `scripts/zagrosi_skills.py`: the helper every skill runs, with
   [its modules](#modules) in `scripts/forge/`. It uses only the Python 3.11
   standard library; add no dependencies.
 - `tests/`: the pytest suite.
-- `tools/`: release and manifest tools, the native host smoke test and the trial
-  harnesses. `tools/package.json` pins the TypeScript compiler some tests use.
+- `tools/`: release and manifest tools, the native smoke test and trial harnesses. `tools/package.json` pins the TypeScript compiler some tests use.
 - `docs7/`: the [public guides](https://zagrosi-code-nicodeen.docs7.io/), which go
   live on every merge to `main`. `context7.json` picks what Context7 indexes.
 - `docs/`: reference pages and the changelog, `docs/releases.md`. Git ignores
   `docs/development/`, for local plans and reports.
 - `examples/`: the [first task](examples/first-task/README.md), example briefs and
   the plans `eval-suite` scores in CI.
-- `evals/`: `claude plugin eval` cases that check which skill a request starts.
+- `assets/`: the icon and two README pictures. The rest are at `refs/readme/media`.
+- `evals/`: `claude plugin eval` cases: which skill a request starts.
 - `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/`, `gemini-extension.json`:
   host manifests and marketplaces.
 
@@ -33,13 +33,14 @@ its `__init__.py`:
 - `guard`: commands an agent may not run
 - `hooks`: host hooks, rule briefs, the finish check
 - `undo`: saved states and lost files
-- `project`, `plan`, `implement`: the phases
+- `project`, `plan`, `implement`: the skills' phases
 - `overnight`: unattended builds
 - `checks`: a plan's checks and their receipts
 - `testing`: planted mistakes, sealed tests, generated inputs
 - `changes`: what changed in Git, by whom and why
 - `review`: diffs, findings, packets, providers
 - `pull_requests`: readiness, splits, merges
+- `issues`: GitHub issues read, sorted, filed
 - `delivery`: stacks, attestations, outcomes
 - `team`: shared work on a board in Git
 - `design`: pages in a real browser
@@ -49,7 +50,7 @@ its `__init__.py`:
 
 To find a command's code, search for `add_parser("undo"`: `handler` below it names the
 module and function. An alias such as `install` stands beside the name. To find a
-module's tests, search `tests/` for `.undo`, or for its command.
+module's tests, search `tests/` for `.undo`.
 
 ## Checks
 
@@ -106,7 +107,7 @@ the next patch. To publish by hand, use a fresh clone: npm packs untracked files
 
 - **Runtime:** `tools/update_runtime_manifest.py` records SHA-256 hashes of
   `scripts/forge/**/*.py` in `scripts/zagrosi_skills.py` and of `tests/*.py` in
-  `scripts/forge/detached/sources.py`. The helper loads only modules whose hashes match.
+  `scripts/forge/detached/test_hashes.py`. The helper loads only modules whose hashes match.
 - **Package:** `tools/update_package_manifest.py` writes
   `.codex-plugin/package-files.json`, the tracked files the helper's `install` copies.
   npm ships the same files through the `files` list in `package.json`, and
@@ -144,8 +145,7 @@ for modules other systems cannot run. Guard a Linux-only step with
   `tests/test_release_identity.py` cites a reason.
 - Keep the parody line as it is: the README ends with the parody warning and the
   non-affiliation line, word for word, and the Codex listing's `longDescription`
-  repeats that line, as `tests/test_zagrosi_skills.py` holds. It never appears in the
-  art under `assets/`.
+  repeats that line, as `tests/test_zagrosi_skills.py` holds. It never appears in the art.
 - Docs describe nicodeen on its own; they never compare it with other products.
 - Each `SKILL.md` stays within 8,000 bytes, which is all Codex reads, and under
   1,000 words; its description says "Use when" and "Not for". Longer guidance

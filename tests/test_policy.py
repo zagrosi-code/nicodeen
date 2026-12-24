@@ -124,6 +124,8 @@ def test_any_command_runs_where_the_user_approved_any(tmp_path, approved):
     ("download a tool", ["mutation-gate --planning-dir . --allow-download"]),
     ("answer a question", ["question answer return-shipping a"]),
     ("rule that a changed requirement means the same", ["project-settle --planning-dir . --change c --same-meaning fine"]),
+    ("send anything to an issue", ["issues send --from drafts.json --approve a1"]),
+    ("confirm a requirement", ["issues keep --planning-dir p --confirmed REQ-1 yes"]),
     ("start or stop a run", ["overnight start", "overnight stop"])])
 def test_what_only_the_user_may_do_is_refused_whatever_was_approved(tmp_path, approved, what, commands):
     """Looked up in the real command line, so that a handler with a new name cannot slip through."""

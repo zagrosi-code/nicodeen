@@ -20,8 +20,8 @@ Your coding agent still sends what it reads to its own model, as it does without
 | `planning/`, or the folder you name | Plans, results of checks, reviews | If your team should share them |
 | `.zagrosi-project/questions/` in it | What a [build without you](/overnight) asks, and your answers | Yes, with the plans |
 | `.nicodeen/` files such as `guardrails.json`, `team.json`, `lessons.md` and `rules/` | What you allow, the team board's address, what the project learned | Yes |
-| `.nicodeen/guardrails/`, `security/`, `briefs/`, `hooks/` and `handover/` | What was blocked, the answers of a security check, rules already shown, when each hook last ran, [notes](/resume#leave-a-handoff-note-when-there-is-no-plan) for the next session | No. A `.gitignore` in each keeps them out |
-| `.git/nicodeen/undo` | States saved for [undo](/undo), and what a [finish check](/finish-check) compares with | It can't be |
+| `.nicodeen/guardrails/`, `security/`, `briefs/`, `hooks/`, `issues/` and `handover/` | What was blocked, the answers of a security check, rules already shown, when each hook last ran, drafts for [issues](/issues), [notes](/resume#leave-a-handoff-note-when-there-is-no-plan) for the next session | No. A `.gitignore` in each keeps them out |
+| `.git/nicodeen/undo` and `issues` | States saved for [undo](/undo), and what a [finish check](/finish-check) compares with. [Issues](/issues) as they were read, with your verdicts | It can't be |
 | `.git/nicodeen/overnight` | The last two [overnight builds](/overnight): what each session was asked, did and said. Copies of ignored files such as `.env`, made before each build and kept for 14 days if a file changed since | It can't be |
 | `.claude/settings.json`, `.codex/hooks.json` | The [hooks](/hooks) you installed | No. They hold paths from this computer |
 | `~/Library/LaunchAgents`, `~/Library/Logs/nicodeen` | [Daily updates](/update), if you turned them on | – |
@@ -40,7 +40,7 @@ Nothing by itself. Each of these starts with your request:
 | You ask for | What goes where |
 | --- | --- |
 | A [second opinion](/models#ask-another-model-for-a-second-opinion) | The packet you saw, at most 256 KiB, to the model you chose |
-| A [pull request](/pull-request), a review answered | What you approved, through your own GitHub CLI |
+| A [pull request](/pull-request), a review answered, an [issue](/issues) filed | What you approved, through your own GitHub CLI |
 | A [team board](/team) | Names, tasks, file paths and notes, to a branch of your own repository. Never source code or prompts |
 | [Pictures for a design](/design#pictures) | Your descriptions, to Codex's image tool on your account. Trying typefaces loads them from Google Fonts |
 | A [scored mutation check](/verification#check-the-mutation-tools-first) of TypeScript | A download from npm, after your yes |

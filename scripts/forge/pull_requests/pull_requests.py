@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 from datetime import datetime, timezone
+from functools import cache
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -20,10 +22,17 @@ from ..core import redaction as _redaction
 from ..core import wording as _wording
 from ..hooks import finish_check as _finish_check
 
-REMOTE = re.compile(r"^(?:https?://(?:[^@/]+@)?|ssh://(?:[^@/]+@)?|[^@/]+@)(?P<host>[\w.-]+)(?::\d+)?[:/](?P<owner>[\w.-]+)/(?P<name>[\w.-]+?)(?:\.git)?/?$")
+REMOTE = re.compile(r"^(?:https?://(?:[^@/]+@)?|ssh://(?:[^@/]+@)?|[^@/]+@|(?=[\w.-]{2,}:(?!/)))(?P<host>[\w.-]+)(?::\d+)?[:/](?P<owner>[\w.-]+)/(?P<name>[\w.-]+?)(?:\.git)?/?$")
 SAID = 2000  # Characters of one comment.
 TOLD = 60_000  # Characters of all comments and reviews that the text report prints.
 LOG = 3000  # Characters of a failing job's log.
+SIGNED_OUT = 4  # What `gh` exits with then.
+REFUSAL = re.compile(r"\(HTTP 4\d\d\)")  # How it says that GitHub took nothing.
+REMOTES = ("upstream", "github", "origin")  # Those that it goes by, the first of them that there is.
+ALIAS = re.compile(r".+\.(?:github\.(?:com|localhost)|[^.]+\.ghe\.com)")  # What it takes for the server at its end, as docs.github.com for github.com.
+TOKENS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
+STRANGE = ("The GitHub CLI has no sign-in for {host}, so nothing was sent there. Only if that is the user's own GitHub server, ask them to run: "
+           "gh auth login --hostname {host}, or to set GH_HOST to it where the environment holds its token.")
 BAD = ("FAILURE", "ERROR")  # GitHub's word for checks of which one failed.
 CHECKS = """commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename
   ... on CheckRun { name status conclusion detailsUrl databaseId checkSuite { app { name } workflowRun { event workflow { id name } } } }
@@ -57,16 +66,50 @@ RISKS = {
 
 # Talking to GitHub.
 
-def _gh(host: str, *args: str) -> str:
-    if (gh := shutil.which("gh")) is None:
-        raise ValueError("This needs the GitHub CLI, signed in: https://cli.github.com")
-    result = _child_process.execute([gh, *args], Path(gh).parent, timeout=60, output_limit=8 * 1024 * 1024,
+class TooLong(ValueError):
+    """An answer longer than this command reads."""
+
+
+class Refused(ValueError):
+    """GitHub was not asked, or answered that it does not take this."""
+
+
+@cache
+def signed_in(host: str) -> bool:
+    """Whether the user's `gh` knows a server, by its own rule: github.com, the one that GH_HOST names, or one they signed in to. A token that only
+    the environment holds is no sign of it: `gh` sends that to whatever server it is asked for, also to one in a stranger's link."""
+    if host == "github.com" or host == server_name(os.environ.get("GH_HOST", "")):
+        return True
+    if ALIAS.fullmatch(host) or (gh := shutil.which("gh")) is None:
+        return False
+    for word in ("token", "status"):  # Before 2.17 it had only the second, which takes longer.
+        said = _child_process.execute([gh, "auth", word, "--hostname", host], Path(gh).parent, env=dict.fromkeys(TOKENS, ""))
+        if said["returncode"] == 0 or "no oauth token" in (said.get("stderr") or ""):
+            return said["returncode"] == 0
+    return False
+
+
+def _unasked(host: str) -> str | None:
+    """Why the user's `gh` can't be asked about a server, and what would change that."""
+    if shutil.which("gh") is None:
+        return "This needs the GitHub CLI, signed in: https://cli.github.com"
+    return None if signed_in(host) else STRANGE.format(host=host)
+
+
+def _gh(host: str, *args: str, prompt: str | None = None) -> str:
+    if why := _unasked(host):
+        raise Refused(why)
+    gh = shutil.which("gh")
+    result = _child_process.execute([gh, *args], Path(gh).parent, prompt=prompt, timeout=60, output_limit=8 * 1024 * 1024,
                                     env={"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "GH_HOST": host})
     if result["returncode"]:
-        reason = _wording.brief(result.get("stderr") or "", 300)
-        raise ValueError(f"GitHub did not answer: {reason or 'check gh auth status, the network and rate limits'}")
+        said = result.get("stderr") or ""
+        if result["returncode"] == SIGNED_OUT or "(HTTP 401)" in said:
+            raise Refused(f"The GitHub CLI is not signed in to {host}. Ask the user to run: gh auth login --hostname {host}")
+        raise (Refused if REFUSAL.search(said) else ValueError)(f"{'GitHub' if host == 'github.com' else host} did not answer: "
+                                                                f"{_wording.brief(said, 300) or 'check gh auth status, the network and rate limits'}")
     if result.get("stdout_truncated") and "graphql" in args:  # Of a log only the end is read, which is what remains.
-        raise ValueError("GitHub's answer is longer than this command reads.")
+        raise TooLong("GitHub's answer is longer than this command reads.")
     return result["stdout"]
 
 
@@ -77,33 +120,84 @@ def _query(repository: tuple[str, str, str], query: str, **variables: str | int)
     answer = json.loads(_gh(host, "api", "graphql", "-f", f"query={query}", *fields))
     found = (answer.get("data") or {}).get("repository") if isinstance(answer, dict) else None
     if not isinstance(found, dict):
-        raise ValueError(f"GitHub has no repository {owner}/{name} that this account can read.")
+        raise ValueError(f"{'GitHub' if host == 'github.com' else host} has no repository {owner}/{name} that this account can read.")
     return found
 
 
 def repositories(root: Path, name: str | None) -> list[tuple[str, str, str]]:
-    """The repository named, or those the remotes point at: a fork's parent comes first."""
+    """The repository named, or those the remotes point at, in the order that `gh` takes them."""
+    parts = name.split("/") if name else []
+    if name and (len(parts) not in (2, 3) or not all(re.fullmatch(r"[\w.-]+", part) and part.strip(".") for part in parts)):
+        raise ValueError("Name the repository as OWNER/NAME.")
+    if len(parts) == 3:
+        return [(server_name(parts[0]), parts[1], parts[2])]
+    found = _fetched(root)
+    places = list(dict.fromkeys([*origins(root, found), *found.values()]))
     if name:
-        parts = name.split("/")
-        if len(parts) not in (2, 3) or not all(re.fullmatch(r"[\w.-]+", part) and part.strip(".") for part in parts):
-            raise ValueError("Name the repository as OWNER/NAME.")
-        host, owner, repository = parts if len(parts) == 3 else ["github.com", *parts]
-        return [(host, owner, repository)]
-    found = {remote: place for (remote, way), place in _remotes(root).items() if way == "fetch"}
-    if not found:
-        raise ValueError("No remote here points at a GitHub repository; name it with --repo OWNER/NAME.")
-    return list(dict.fromkeys([*(found[remote] for remote in ("upstream", "origin") if remote in found), *found.values()]))
+        return [(_home_server(places), parts[0], parts[1])]
+    if not places:
+        skipped = dict.fromkeys(why for _, url, _ in addresses(root) if (place := _address(url)) and (why := _unasked(place[0])))
+        raise ValueError(" ".join(["No remote here points at a GitHub repository; name it with --repo OWNER/NAME.", *skipped]))
+    return places
+
+
+def origins(root: Path, found: dict[str, tuple[str, str, str]]) -> list[tuple[str, str, str]]:
+    """Where this checkout comes from: what the user chose in `gh`, then the remotes that it goes by, or else the only one. Any other may be a contributor's."""
+    named, places = {name.lower(): place for name, place in found.items()}, set(found.values())
+    return [*_chosen(root, found), *(named[name] for name in REMOTES if name in named)] or (list(places) if len(places) == 1 else [])
+
+
+def _home_server(places: list[tuple[str, str, str]]) -> str:
+    """The server of a repository whose name says none: the one this checkout comes from, if `gh` knows it, as it does GitHub servers only."""
+    return places[0][0] if places and signed_in(places[0][0]) else "github.com"
+
+
+def _chosen(root: Path, found: dict[str, tuple[str, str, str]]) -> list[tuple[str, str, str]]:
+    """What the user chose with `gh repo set-default`: `base` for a remote's own repository, or the name of another."""
+    said = _provenance.git(root, "config", "--get-regexp", r"^remote\..*\.gh-resolved$", check=False) or ""
+    rows = [(found.get(key[len("remote."):-len(".gh-resolved")]), name) for key, _, name in (line.partition(" ") for line in said.splitlines())]
+    return [place if name == "base" else (place[0], *name.split("/")) for place, name in rows if place and (name == "base" or name.count("/") == 1)]
+
+
+def _address(url: str) -> tuple[str, str, str] | None:
+    """The repository that a remote's address leads to, if that is on a GitHub server."""
+    if (match := REMOTE.match(url)) is None:
+        return None
+    return (server_name if url.startswith("http") else _server)(match["host"]), match["owner"], match["name"]
 
 
 def _place(url: str) -> tuple[str, str, str] | None:
-    match = REMOTE.match(url)
-    return (match["host"], match["owner"], match["name"]) if match else None
+    """The same, but an address like `nas:git/app` may mean any computer, so it counts only where `gh` knows the server."""
+    place = _address(url)
+    return place if place and (re.search("@|://", url) or signed_in(place[0])) else None
+
+
+def server_name(host: str) -> str:
+    """A server as `gh` knows it, by one name for all addresses that lead to github.com."""
+    return re.sub(r"^(?:www|ssh|redirect)\.(?=github\.com$)", "", host.lower())
+
+
+def _server(name: str) -> str:
+    """The server behind a name in the user's SSH settings, where people with two accounts give each a name of its own."""
+    if server_name(name) == "github.com" or (ssh := shutil.which("ssh")) is None:
+        return server_name(name)
+    said = _child_process.execute([ssh, "-G", "--", name], Path(ssh).parent, timeout=10).get("stdout") or ""
+    found = re.search(r"^hostname (\S+)", said, re.MULTILINE)
+    return server_name(found[1] if found else name)
+
+
+def addresses(root: Path) -> list[tuple[str, str, str]]:
+    """Each remote with an address of it, and whether that is for `fetch` or `push`."""
+    return re.findall(r"^(\S+)\t(\S+) \((fetch|push)\)", _provenance.git(root, "remote", "-v", check=False) or "", re.MULTILINE)
 
 
 def _remotes(root: Path) -> dict[tuple[str, str], tuple[str, str, str]]:
     """The GitHub repository of each remote, by its name and `fetch` or `push`."""
-    rows = re.findall(r"^(\S+)\t(\S+) \((fetch|push)\)", _provenance.git(root, "remote", "-v", check=False) or "", re.MULTILINE)
-    return {(name, way): place for name, url, way in rows if (place := _place(url))}
+    return {(name, way): place for name, url, way in addresses(root) if (place := _place(url))}
+
+
+def _fetched(root: Path) -> dict[str, tuple[str, str, str]]:
+    return {name: place for (name, way), place in _remotes(root).items() if way == "fetch"}
 
 
 def _followed(root: Path, branch: str) -> list[str]:

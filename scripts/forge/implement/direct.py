@@ -89,12 +89,12 @@ def run_git(target: Path, *args: str, env: dict[str, str] | None = None, codes: 
 
 
 def _own_files(planning_dir: Path, target: Path) -> list[str]:
-    """Pathspecs that keep this record's bookkeeping, the lock held while it runs and any project's saved brief and
-    questions out of Git's reads and diffs.
+    """Pathspecs that keep this record's bookkeeping, the lock held while it runs and what any project saved of its
+    brief, issues and questions out of Git's reads and diffs.
 
     Git never reads an ignored path but refuses one even as an exclusion, so only the others are named.
     """
-    records = [f":(exclude,glob)**/{name}" for name in (artifacts.PROJECT_BRIEF_FILE, f"{questions.FOLDER}/*.json")]
+    records = [f":(exclude,glob)**/{name}" for name in (*artifacts.PROJECT_RECORDS, f"{questions.FOLDER}/*.json")]
     if not planning_dir.is_relative_to(target):
         return records
     paths = [(planning_dir / name).relative_to(target).as_posix() for name in state_first.BOOKKEEPING]

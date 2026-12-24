@@ -34,6 +34,8 @@ python3 "$helper" test-gaps --pretty -- npm test
 python3 "$helper" doc-check --pretty
 # Which ways into this app need a check?
 python3 "$helper" security-scan --pretty
+# What do our open GitHub issues ask for?
+python3 "$helper" issues list --pretty
 # Is this branch ready for review?
 python3 "$helper" pr ready --pretty
 # What would an undo change?
@@ -50,7 +52,7 @@ python3 "$helper" auto-update status --pretty
 
 The guides on [plans](/resume), [projects](/overnight), [reviews](/review), [leftovers](/cleanup),
 [test gaps](/write-tests), [docs](/agents-md), [security](/security-check),
-[pull requests](/pull-request), [undo](/undo), [mutation checks](/verification),
+[issues](/issues), [pull requests](/pull-request), [undo](/undo), [mutation checks](/verification),
 [reviewers](/models), [teams](/team) and [updates](/update) explain the results.
 
 ## List the commands
@@ -62,9 +64,8 @@ python3 "$helper" commands --phase quality --verbose --pretty
 ```
 
 `commands` lists the main ones. `--verbose` adds examples to run after the line it prints at the
-top, which names your installed copy. The phases are
-`project`, `plan`, `implement`, `debug`, `quality`, `release` and `utility`.
-`python3 "$helper" --help` names every command, and `--help` after a name shows its options.
+top, which names your installed copy. `python3 "$helper" --help` names every command, and `--help`
+after a name shows its options.
 
 ## Read the output
 
@@ -123,7 +124,7 @@ python3 "$helper" lessons select --touched src/labels.py --words "label format" 
 
 The first lists the project rules, decision records and lessons that cover the file, binding
 ones first. The second prints the lessons that earlier work recorded, narrowed to the file
-and words once they exceed 12,000 bytes. Both only read. See
+and words once they exceed 12,000 bytes. See
 [path-scoped rules](https://github.com/zagrosi-code/nicodeen/blob/main/docs/rules.md) and
 [lessons](https://github.com/zagrosi-code/nicodeen/blob/main/docs/lessons.md).
 

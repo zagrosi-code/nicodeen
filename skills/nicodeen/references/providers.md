@@ -181,7 +181,7 @@ result, failures included, in its own file.
 
 ## Another provider
 
-Name a trusted executable in a JSON file:
+Name a trusted executable, which runs with your permissions:
 
 ```json
 {"argv": ["/absolute/path/to/reviewer", "--model", "{model}"]}
@@ -189,7 +189,7 @@ Name a trusted executable in a JSON file:
 
 Pass `--provider <name> --adapter adapter.json --model <exact-id>`. It gets the packet on stdin and returns one
 JSON object on stdout; a nonzero exit, `success: false` or `tool_calls` fails the request. Keep its credentials
-in the provider's own CLI.
+in its own CLI.
 
 ```json
 {"success": true, "model": "exact-id", "review": "Findings with evidence", "usage": null, "cost_usd": null}

@@ -200,6 +200,10 @@ def _beyond(args: argparse.Namespace) -> str | None:
         return "answer a question"
     if given.get("same_meaning") is not None:
         return "rule that a changed requirement means the same"
+    if given.get("issues_action") == "send" and given["approve"]:
+        return "send anything to an issue"
+    if given.get("confirmed"):
+        return "confirm a requirement"
     if given.get("overnight_action") in ("start", "stop"):
         return "start or stop a run"
     return None

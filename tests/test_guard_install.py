@@ -572,7 +572,7 @@ def test_docs_name_every_rule_and_limit(forge):
                    "https://github.com/anthropics/claude-code/issues/17088", "scripts, interpreters", "MCP tools",
                    "| sh", "`source .env && env`", "copies made by unread programs", "Git configuration the agent changes",
                    "nicodeen's own `install` put versions there", "can replace the guard by writing there",
-                   "can't start `python3` at all", "about 0.3 seconds",
+                   "can't start `python3` at all", "about 0.2 seconds",
                    "Users, not agents, run `hooks uninstall`",
                    "It never gives full protection", "is unknown", "A recursive read", "check the `push_allow`",
                    "`stash apply` or `pop`", "clean filters", "`hooks install --guardrails`; the guard denies",

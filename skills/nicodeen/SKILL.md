@@ -45,22 +45,22 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 | Feature, bug with a known cause, or coherent change without an admitted plan | At `lean`, the [lean route](references/lean-route.md) first; [Plan](../plan/SKILL.md), then Implement |
 | Unfinished or unadmitted plan | [Plan](../plan/SKILL.md); finish its existing contract |
 | Admitted plan or interrupted implementation | [Implement](../implement/SKILL.md); resume persisted progress |
-| Small change the user routes to Direct, or a Direct `status.json` | [Direct](../implement/references/direct.md); convert in place if it outgrows Direct |
+| Small change the user routes to Direct, or a Direct `status.json` | [Direct](../implement/references/direct.md); convert in place when outgrown |
 | Design, redesign or critique a page, screen or design system | [Design](../design/SKILL.md); several screens go through Plan |
-| Simplify code or remove an agent's leftovers, with no new feature, bug fix or intended behavior change | [Cleanup](../cleanup/SKILL.md) |
+| Simplify code or remove leftovers, with no new feature, bug fix or intended behavior change | [Cleanup](../cleanup/SKILL.md) |
 | Write tests, or find what they miss | [Write tests](../write-tests/SKILL.md) |
 | Test a running project as its users would | [User test](../user-testing/SKILL.md) |
-| Take back an agent's changes, or find lost files | [Undo](../undo/SKILL.md) |
+| Undo an agent's changes, find lost files | [Undo](../undo/SKILL.md) |
 | Build unattended, say where a project stands, take an answer | [Overnight](references/overnight.md) |
 | Leave or read a note for the next session | [Handover](references/handover.md) |
 | Block risky commands, hold an agent until tests pass, keep plans through compaction | [Guardrails](../guardrails/SKILL.md) |
+| Build, fix, sort or file GitHub issues (`#42`, a link) | [Issues](../issues/SKILL.md) |
 | Ready or split a PR, settle conflicts, answer reviews, fix CI | [Pull request](../pull-request/SKILL.md) |
 | Check an app's security before launch | [Security check](../security-check/SKILL.md) |
 | Explain code or a change | [Explain code](../explain-code/SKILL.md) |
 | Fix `AGENTS.md`, `CLAUDE.md` or docs, or keep a rule | [Agent instructions](../agents-md/SKILL.md) |
 
-Load a phase by invoking its skill (`nicodeen:plan`) where the host supports it; otherwise follow its
-`SKILL.md`.
+Load a phase as a skill (`nicodeen:plan`), else follow its `SKILL.md`.
 
 Resume a project with `status --path "{project_dir}" --pretty`, the folder of its `project-manifest.md`; follow the
 `next_action` each call returns, which takes failing and stale evidence first, after any changed requirement.
@@ -70,15 +70,15 @@ checks, or in the background. Debug a failing rerun in that unit's folder.
 
 Use `lean` unless the user requests `standard`/`deep` or risk warrants it, and explain a depth change. Every depth
 keeps the same obligations.
-[State-first](../implement/references/state-first.md) lean is opt-in: use it only when the user asks or a
+[State-first](../implement/references/state-first.md) lean is opt-in: only when the user asks or a
 state-first `status.json` exists. [Direct](../implement/references/direct.md) is opt-in too. When a change meets
 all its criteria (a Git work tree; about 100 changed lines or fewer, no binary files; none of its risk triggers,
 such as a public contract, schema, migration, auth or payments; one owner), say so in one line, naming each, and
 keep the default route unless the user opts in.
 
-A request to build covers planning and implementation; don't ask again at each phase. A plan, audit or
-review-only request stops there. Ask only what materially affects the result. The user's authorization governs
-commits and publishing.
+A request to build covers planning and implementation; don't ask again at each phase. A
+plan, audit, or review-only request stops there. Ask only about decisions that
+change the result. The user's authorization governs commits and publishing.
 
 ## Quality and review
 
@@ -86,8 +86,7 @@ Apply the shared [engineering standard](../implement/references/engineering.md).
 the task's path, with before/after checks. Before delivery, review the changed code and
 its callers once for regressions and needless complexity; record other debt separately.
 
-When asked for several providers/models, or for a concrete risk,
-use [provider reviews](references/providers.md) with one primary writer. Never silently substitute a provider/model
+For several providers/models, or a concrete risk, use [provider reviews](references/providers.md) with one primary writer. Never silently substitute a provider/model
 or treat agreement as proof. Run delegated agents on the
 [model tier](references/providers.md) their role sets. Use `route-model` before delegating when preferences,
 risk or availability matter ([examples](../../docs/routing.md)); report selected and observed models.

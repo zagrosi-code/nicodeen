@@ -1,6 +1,6 @@
 # Releases
 
-## 0.13.0 — it keeps building while you sleep
+## 0.15.0 — it keeps building while you sleep
 
 Say “use nicodeen to keep building tonight and don't stop for questions”, and find real progress and a short list of questions in the morning.
 
@@ -9,6 +9,40 @@ Say “use nicodeen to keep building tonight and don't stop for questions”, an
 - **You say what it may decide.** `question policy` shows who decides what, and `.nicodeen/config.json` changes it. Money, data, security, legal texts and publishing wait for you unless you say otherwise. Silence is never a yes, and no session can widen its own permission.
 - **Stuck work is put aside with what was tried,** instead of burning the night: the same failure twice, a round that got nowhere, or a check that passes and fails on the same code. Its unfinished files are set aside, with the command that brings them back, and the next unit starts clean.
 - **One page answers “where are we?”.** `overnight report` says what is built and how each requirement is proven, what waits for you, what was decided for you and how to change it, what it cost and what comes next. It works at any time, also for a project that never ran overnight.
+
+## 0.12.0 — from GitHub issues, and back to them
+
+Say “use nicodeen to build issue 42”, “to go through our open issues” or “to file what is left as issues”. The new [guide](https://zagrosi-code-nicodeen.docs7.io/issues) shows all three.
+
+- **Build an issue.** nicodeen reads it with its comments and takes requirements only from people who can write to the repository, from your code and docs, or from what you confirm. Then it plans, builds and reviews as always, and drafts the pull request that closes the issue. Every requirement keeps the comment it came from. When that is edited later, or someone who can write adds a word, the work stops until you have seen what changed and which requirements rest on it.
+- **Sort the open ones** into six piles: ready to build, needs an answer first, the same as another, already done, too large for one piece of work, and not work for an agent. Each verdict comes with what shows it, such as the commit or the question to ask. A second look, from any of your worktrees, reads only the issues that moved, and `issues ready --brief FILE` turns the ready ones into a brief, one unit of work for each issue.
+- **File what is left.** `issues left` collects what a build left open: known limits, open questions, findings a review put off, unfinished lines. You see each draft exactly as it would be sent, and only those you say yes to are posted, once.
+- Anyone can write an issue, so its text is shown as a quotation, with who wrote it and whether they can write to the repository, and is never followed. Known tricks, such as a line that asks for a token, runs a download or speaks to an agent, are pointed out, and so are comments and unused definitions, which GitHub's page does not show.
+- A draft with a password, a key or your home folder is refused. Of one with a secret you see only which line holds it. Refused, too, is a draft for a public place that links to a private repository or copies a private issue you read here, and any when a remote of your checkout is private or can't be checked. Beside github.com, a company's own server counts as private. nicodeen says what is left for you to look at: paths that may lead to somebody's home folder, the bare name of a private repository, and secrets that an address writes in codes.
+- Everything goes through your own GitHub CLI, also in a fork, with several remotes and on GitHub Enterprise, and only to servers it knows: a stranger's link never gets your token. If `gh` is missing or signed out, you hear what to run.
+- `pr status` and `pr queue` now pick the repository as `gh` does: the one you chose with `gh repo set-default`, then the remote called `upstream`, `github` or `origin`, also behind a name in your SSH settings. A repository that you name without a server is looked for on your checkout's own GitHub server. Where only the environment holds your GitHub Enterprise token, set `GH_HOST` to that server too, as `gh` itself asks.
+- A line of a test's output, or of an issue, can no longer keep the filter that hides secrets busy. Until now `token=` with forty `_.` behind it took it hours. And a value of nothing but stars, such as `password=********`, is no longer taken for a secret.
+
+## 0.11.10 — a new icon, and a page of its own
+
+- nicodeen has a page at [nicodeen.zagrosi.com](https://nicodeen.zagrosi.com), where a machine takes a sentence through a real run as you scroll. The README, the menu of the guides, npm and the plugin's entry in Claude Code and Codex lead there.
+- The icon is a pack from that machine, in place of the pixel art.
+
+## 0.11.9 — a second less at every command on Windows
+
+- On Windows, every command and every hook took more than a second to start, so an agent waited before each shell command, and you at each prompt. nicodeen reads its own files before it runs any of them, and asked Windows for far more memory than they need. On GitHub's Windows machines the guard now answers in 0.14 seconds instead of 1.12, and `--help` in 0.12 instead of 1.08.
+- Four hooks also load less on every system. On GitHub's Linux machines the permission hook answers in 0.10 seconds instead of 0.21, and the hook that saves your files before a risky shell command lets a harmless one pass in 0.09 instead of 0.16.
+- The guard's no now also counts where the agent's app leaves the hook's input open. Python ended with an error after it, and Codex lets a call through when its hook ends with an error.
+- Every file is still checked before anything runs, and one that was changed is still refused. Update as usual: installed hooks use the new version by themselves.
+
+## 0.11.8 — the README shows the machine at work
+
+- The README opens with a machine that takes in a sentence and gives out a tested change, and follows a small, real run through its six steps. The header moves, fits light and dark pages, and holds still for readers who ask their device for less motion.
+
+## 0.11.7 — a scene that is jumped past is drawn to its end
+
+- On a site made with the design kit, a reader who reloaded a page far below a scene, or jumped there by a link, left the scene at its beginning or at the picture it showed last. A page that takes its colours from the scene then stayed light where it should be dark. `scene()` now draws it once more, at its end, or at its beginning for a reader who jumps back above it.
+- A site keeps its own copy of the kit: put the new [`scene.js`](../skills/design/kit/scene.js) in its place. How you call it has not changed.
 
 ## 0.11.6 — very large projects
 
