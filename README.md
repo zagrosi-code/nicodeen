@@ -5,7 +5,7 @@
 [![npm](https://img.shields.io/npm/v/nicodeen?style=flat-square&labelColor=14171a&color=545b61)](https://www.npmjs.com/package/nicodeen)
 [![License](https://img.shields.io/badge/license-MIT-545b61?style=flat-square&labelColor=14171a)](LICENSE)
 
-<a href="examples/first-task/README.md"><picture>
+<p><a href="examples/first-task/README.md"><picture>
   <source type="image/avif" media="(prefers-reduced-motion:no-preference) and (max-width:600px) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/f5f63615f8d0/hero-phone-dark.avif">
   <source type="image/avif" media="(prefers-reduced-motion:no-preference) and (max-width:600px)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/f5f63615f8d0/hero-phone-light.avif">
   <source type="image/avif" media="(prefers-reduced-motion:no-preference) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/f5f63615f8d0/hero-dark.avif">
@@ -14,7 +14,7 @@
   <source media="(max-width:600px)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/f5f63615f8d0/hero-phone-light.webp">
   <source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/f5f63615f8d0/hero-dark.webp">
   <img src="assets/readme-hero.webp" alt="Put a sentence in. Get a tested change out. The nicodeen machine turns a typed request into a stamped pack." width="100%">
-</picture></a>
+</picture></a></p>
 
 **Highly habit-forming.** Say “use nicodeen to …” and it writes the tests before the code, then has a second
 agent try to break it. Free and open source, for Claude Code, Codex and
