@@ -21,7 +21,7 @@ OLDER = re.compile(r"doesn't (?:exist on type|accept argument)")
 WRITES = ("ADMIN", "MAINTAIN", "WRITE")
 RELATIONS = {"OWNER": "owner", "MEMBER": "member", "COLLABORATOR": "collaborator", "CONTRIBUTOR": "contributed before"}  # A member may hide that, and is a contributor then.
 EVERYONE = "github.com"  # What is public there, anyone can read. On a company's server, public means all who may use that server.
-PAGES = 5  # Of a hundred comments each: the newest ones of a longer thread.
+LATEST = 500  # Comments read of one issue: the newest ones of a longer thread.
 ASKED = 25_000  # Characters of one query: it is a word of a command, which Windows takes up to 32,767 characters of.
 NEWER = {"NEWER": "blockedBy(first: 10) { nodes { state url } } subIssuesSummary { total completed } duplicateOf { url }", "BY_STATE": ", orderByState: true"}  # Older servers have none of it.
 SAID = "body createdAt lastEditedAt viewerDidAuthor authorAssociation author { __typename login } editor { __typename login }"
@@ -31,9 +31,9 @@ FACTS = f"{MOVES} title {SAID} labels(first: 100) {{ nodes {{ name }} }} reactio
 COMMENTS = f"totalCount pageInfo {{ hasPreviousPage startCursor }} nodes {{ url {SAID} isMinimized minimizedReason }}"
 PLACE = """query Place($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
   nameWithOwner visibility isArchived hasIssuesEnabled viewerPermission defaultBranchRef { name target { oid } } parent { nameWithOwner } } }"""
-THREAD = f"""query Thread($owner: String!, $name: String!, $number: Int!, $before: String) {{ repository(owner: $owner, name: $name) {{
+THREAD = f"""query Thread($owner: String!, $name: String!, $number: Int!, $size: Int!, $before: String) {{ repository(owner: $owner, name: $name) {{
   issueOrPullRequest(number: $number) {{ __typename ... on PullRequest {{ closingIssuesReferences(first: 10) {{ nodes {{ number }} }} }}
-  ... on Issue {{ {FACTS} comments(last: 100, before: $before) {{ {COMMENTS} }} }} }} }} }}"""
+  ... on Issue {{ {FACTS} comments(last: $size, before: $before) {{ {COMMENTS} }} }} }} }} }}"""
 MERGES = """query Merges($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
   pullRequests(states: MERGED, last: 100) { nodes { mergedBy { __typename login } } } } }"""
 
@@ -111,10 +111,20 @@ def _filled(query: str, older: bool = False) -> str:
     return query
 
 
+def fitting(place: Place, query: str, size: int, **variables: str | int) -> dict[str, Any]:
+    """The answer about this many rows, or about half as many, and so on, while it is longer than this command reads."""
+    try:
+        return ask(place, query, size=size, **variables)
+    except _pull_requests.TooLong:
+        if size == 1:
+            raise
+        return fitting(place, query, size // 2, **variables)
+
+
 def thread(place: Place, number: int) -> dict[str, Any]:
     """An issue with its newest comments, oldest first."""
     try:
-        issue = ask(place, THREAD, number=number)["issueOrPullRequest"]
+        issue = fitting(place, THREAD, 100, number=number)["issueOrPullRequest"]
     except ValueError as exc:
         if "Could not resolve to an issue" in str(exc):
             raise ValueError(f"{'/'.join(place[1:])} has no issue {number} that this account can read.") from exc
@@ -124,10 +134,9 @@ def thread(place: Place, number: int) -> dict[str, Any]:
         raise ValueError(f"#{number} is a pull request: read it with `pr status {number} --repo {'/'.join(place)}`." + (f" It closes {closes}." if closes else ""))
     page = issue["comments"]
     comments, count = page["nodes"], page["totalCount"]
-    for _ in range(PAGES - 1):
-        if not page["pageInfo"]["hasPreviousPage"]:
-            break
-        page = ask(place, THREAD, number=number, before=page["pageInfo"]["startCursor"])["issueOrPullRequest"]["comments"]
+    while page["nodes"] and page["pageInfo"]["hasPreviousPage"] and len(comments) < LATEST:
+        size = min(len(page["nodes"]), LATEST - len(comments))
+        page = fitting(place, THREAD, size, number=number, before=page["pageInfo"]["startCursor"])["issueOrPullRequest"]["comments"]
         comments = page["nodes"] + comments
     return issue | {"comments": comments, "comment_count": count}
 

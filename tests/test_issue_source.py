@@ -267,7 +267,7 @@ def test_what_nobody_can_see_changes_nothing(github, issues, kept):
 
 
 def test_the_users_word_settles_a_source_too_old_to_read(forge, github, issues, plan, monkeypatch):
-    monkeypatch.setattr(forge.issue_reader, "PAGES", 1)
+    monkeypatch.setattr(forge.issue_reader, "LATEST", 100)
     for number in range(130):
         github.comment("acme/shop", 42, "sam", f"+{number}")
     issues("read", 42)
@@ -341,7 +341,7 @@ def test_other_repositories_of_the_user_stay_unnamed(github, issues, kept):
 
 
 def test_a_source_beyond_what_is_read_is_named_once(forge, github, issues, kept, monkeypatch):
-    monkeypatch.setattr(forge.issue_reader, "PAGES", 1)
+    monkeypatch.setattr(forge.issue_reader, "LATEST", 100)
     for number in range(130):
         github.comment("acme/shop", 42, "sam", f"+{number}")
     report = issues("changes", "--planning-dir", kept)

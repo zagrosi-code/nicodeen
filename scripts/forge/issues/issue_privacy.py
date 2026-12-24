@@ -20,10 +20,11 @@ from . import issue_text as _issue_text
 COPIED = range(8, 17)  # Half words in a row that show a copy: all of a short text, or eight words of a longer one.
 SIGN = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]")  # Half a word: its script puts no space between two.
 WORD = re.compile(rf"{SIGN.pattern}|(?:(?!{SIGN.pattern})\w)+")
-# Names on GitHub are of plain letters, and with these flags `\w` means only such. Right beside one may stand Japanese, which puts no space there, or a
-# Russian word cut short by a dot.
-FLAGS, FREE = re.IGNORECASE | re.ASCII, r"(?:(?<![\w.-])|(?<=[^\x00-\x7f]\.))"
-NAME = re.compile(rf"{FREE}(?<!/)([\w-][\w.-]*/[\w.-]+)(?:#\d+|@[0-9a-f]{{7,40}})(?![\w-])", FLAGS)  # What GitHub makes a link of.
+# Names on GitHub are of plain letters, and with these flags `\w` means only such. Right beside one may stand Japanese, which puts no space there, a
+# Russian word cut short by a dot, a dash, or a character as an address writes it, such as %2F for a slash.
+FLAGS, END, SLASH = re.IGNORECASE | re.ASCII, r"(?!\w|-\w)", r"(?:[\\/]|%(?:2F|5C))"
+FREE = r"(?:(?<![\w.-])|(?<=-)(?<![\w.-]-)|(?<=--)(?<![\w.-]--)|(?<=[^\x00-\x7f]\.)|(?<=%[\da-f]{2}))"
+NAME = re.compile(rf"{FREE}(?<!/)(\w[\w.-]*/[\w.-]+)(?:\\?#\d+|@[0-9a-f]{{7,40}}){END}", FLAGS)  # What GitHub makes a link of.
 # An address on a GitHub server that leads to a repository. What can be nothing else has a way of its own before the name, or more after it.
 PORT = r"(?::\d+)?/+"
 PUBLIC = (rf"(?P<sure>(?:api|uploads)\.github\.com{PORT}repos|(?:codeload|(?:docker|maven)\.pkg)\.github\.com|raw\.github(?:usercontent)?\.com(?:{PORT}wiki)?"
@@ -51,15 +52,16 @@ class Gate:
 
     def unfit(self, text: str) -> Iterator[str]:
         """Why a text may not go there."""
-        for number, (line, safe) in enumerate(zip(text.splitlines(), _redaction.redact(text, note=True).splitlines()), 1):
+        said = _issue_text.readings(text)
+        for number, line, safe in ((number, *pair) for one in said for number, pair in enumerate(zip(one.splitlines(), _redaction.redact(one, note=True).splitlines()), 1)):
             if line != safe:
                 yield f"looks like a secret in line {number}: {_wording.brief(safe, 160)}"
                 break
-        if _names_home(text):
+        if any(map(_names_home, said)):
             yield "names your home folder: write the path from the project's own folder"
         if _issue_text.INVISIBLE.search(text):
             yield "has invisible characters, which nobody sees here: take them out"
-        if self.reach and (how := next(chain(self._named(text), self._given_away(text)), None)):
+        if self.reach and (how := next(chain.from_iterable(chain(self._named(one), self._given_away(one)) for one in said), None)):
             yield how
 
     def _named(self, text: str) -> Iterator[str]:
@@ -71,9 +73,10 @@ class Gate:
         for server in servers:
             start = PUBLIC if server == _issue_reader.EVERYONE else COMPANY.replace("SERVER", re.escape(server))
             for match in re.finditer(rf"{FREE}(?:{start}){REPOSITORY}", text, FLAGS):
-                name = re.sub(r"(?:\.wiki)?(?:\.git)?$", "", match["name"])
-                sure = match["sure"] or match["inside"] or name != match["name"]
-                named.append((server, name, sure and (server == self.server or server != _issue_reader.EVERYONE)))
+                for whole in dict.fromkeys((match["name"], re.sub(r"(?<=\w)-+$", "", match["name"]))):  # A dash may follow a name or end it.
+                    name = re.sub(r"(?:\.wiki)?(?:\.git)?$", "", whole)
+                    sure = match["sure"] or match["inside"] or name != whole
+                    named.append((server, name, sure and (server == self.server or server != _issue_reader.EVERYONE)))
         for server, name, sure in named:
             if _issue_reader.wider(self.reach, reach := self._reach(server, name)) and (sure or reach is not None):
                 yield f"names {name}, which " + ("this account cannot read" if reach is None else "not everyone there can read")
@@ -81,7 +84,8 @@ class Gate:
     def _given_away(self, text: str) -> Iterator[str]:
         """How a text names or repeats an issue that not everyone there could read when it was read here: they may by now."""
         for server, repository in dict.fromkeys((server, name.partition("#")[0]) for server, name in self.kept):
-            if repository.lower() not in self.own and re.search(rf"{FREE}{re.escape(repository)}(?![\w-]|\.\w)", text, FLAGS) and self._closed(server, repository):
+            way = rf"{SLASH}+".join(map(re.escape, repository.split("/")))
+            if repository.lower() not in self.own and re.search(rf"(?:{FREE}|(?<=--)|(?<=\.\.\.)){way}{END}(?!\.(?!(?:git|wiki)\b)\w)", text, FLAGS) and self._closed(server, repository):
                 yield f"names {repository}, which not everyone there can read"
         for run in (run for room in COPIED if self.copies for run in _runs(text, room)):
             for server, name in self.copies.get(run, ()):
@@ -100,12 +104,14 @@ class Gate:
 
 
 def _names_home(text: str) -> bool:
-    """Whether a text names the user's own home folder, as any shell or system may write it: C:\\Users\\ada, /mnt/c/Users/ada, /var/home/ada."""
+    """Whether a text names the user's own home folder, as any shell, system or option may write it: C:\\Users\\ada, /mnt/c/Users/ada, /var/home/ada,
+    -I/home/ada/include. A project may have a src/home/app of its own, but Users/ada behind other folders, as a web server shows it, is that one too."""
     names = Path(os.path.expanduser("~")).parts[1:]
     names = names[1:] if names[:1] == ("var",) else names
-    way = r"[\\/]+".join(map(re.escape, names))
-    start = r"(?a:(?<![\w.~\\/-]))(?:[a-z]:|/[a-z]|/mnt/[a-z]|/var|/System/Volumes/Data)?[\\/]+"
-    return len(names) > 1 and re.search(rf"{start}{way}(?a:(?![\w-]))", text, re.IGNORECASE) is not None  # /root names nobody.
+    way = rf"{SLASH}+".join(map(re.escape, names)) + rf"(?a:{END})"
+    start = r"(?a:(?<![\w.\\/])|(?<![\w.\\/-])-{1,2}\w+)(?:[a-z]:|/[a-z]|/mnt/[a-z]|/var|/System/Volumes/Data)?"
+    found = re.search(rf"{start}{SLASH}+{way}", text, re.IGNORECASE) or names[:1] == ("Users",) and re.search(SLASH + way, text)
+    return len(names) > 1 and bool(found)  # /root names nobody.
 
 
 def _runs(text: str, room: int | None = None) -> Iterator[tuple[str, ...]]:

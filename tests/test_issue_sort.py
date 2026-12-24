@@ -82,6 +82,20 @@ def test_a_large_tracker_names_its_cap(github, issues, forge, monkeypatch):
     assert issues("list", "--max", 5)["read"] == 2
 
 
+def test_long_closed_issues_shut_out_no_open_one(tracker, issues, forge, monkeypatch):
+    whole = tracker.gh
+
+    def gh(host, *args, prompt=None):
+        if any(word.startswith("query=query Closed") for word in args) and "size=100" in args:
+            raise forge.pull_requests.TooLong("GitHub's answer is longer than this command reads.")
+        return whole(host, *args, prompt=prompt)
+
+    monkeypatch.setattr(forge.pull_requests, "_gh", gh)
+    report = issues("list")
+    assert report["listed"] == 6 and [asked["size"] for name, asked in tracker.asked if name == "Closed"] == ["50"]
+    assert "reads like #7 (closed as not planned)" in {row["number"]: row["leads"] for row in report["issues"]}[1]
+
+
 def test_a_commit_in_any_script_is_a_lead(tracker, issues, repo):
     git(repo, "commit", "--allow-empty", "-qm", "空の注文#2を拒否する")
     assert any(lead.endswith("on main names it: 空の注文#2を拒否する") for row in issues("list")["issues"] if row["number"] == 2 for lead in row["leads"])

@@ -24,14 +24,15 @@ def problems(send):
 
 
 @pytest.mark.parametrize(("home", "own"), [
-    ("/Users/ada", ["/Users/ada/shop/orders.py", "C:\\Users\\ada\\shop", "/c/Users/ada/shop", "/mnt/c/Users/ada/shop", "/System/Volumes/Data/Users/ada", "file:///Users/ada/shop"]),
-    ("/home/ada", ["/home/ada/shop", "/var/home/ada/shop"]), ("/var/home/ada", ["/home/ada/shop", "/var/home/ada/shop"])])
+    ("/Users/ada", ["/Users/ada/shop/orders.py", "C:\\Users\\ada\\shop", "/c/Users/ada/shop", "/mnt/c/Users/ada/shop", "/System/Volumes/Data/Users/ada", "file:///Users/ada/shop",
+                    "~~/Users/ada/shop~~", "../../Users/ada/shop", "http://localhost:5173/@fs/Users/ada/shop/x.ts", "/frame?file=%2FUsers%2Fada%2Fshop", "/Users/ada->shop"]),
+    ("/home/ada", ["/home/ada/shop", "/var/home/ada/shop", "-I/home/ada/shop/include", "--prefix/home/ada", "~~/home/ada~~"]), ("/var/home/ada", ["/home/ada/shop", "/var/home/ada/shop"])])
 def test_a_draft_names_no_folder_of_the_user(send, monkeypatch, home, own):
     """That of somebody else may be what the issue is about, so it is only pointed at."""
     monkeypatch.setattr("os.path.expanduser", lambda path: path.replace("~", home, 1))
     own += [f"詳細は{own[0]}です", f"詳細は{home}です"]
     others = ["詳細は/Users/runner/work/shop", "/Users/adam-smith/shop", "/home/ci/shop", "/root/shop", "D:\\Users\\bo\\shop"]
-    fine = ["app/root.tsx and the route /users/42", "https://shop.example/home/ada-lovelace"]
+    fine = ["app/root.tsx and the route /users/42", "https://shop.example/home/ada-lovelace", "src/users/ada.ts and src/home/ada.tsx"]
     report = send([OPEN | {"title": f"In {number}", "body": f"See {place}."} for number, place in enumerate([*own, *others, *fine])], code=1)
     said = [(bool(draft["problems"]), [note for note in draft["notes"] if "somebody's computer" in note]) for draft in report["drafts"]]
     assert all(problem for problem, _ in said[:len(own)]) and not any(problem for problem, _ in said[len(own):])
@@ -45,8 +46,34 @@ def test_a_long_draft_is_checked_quickly(send, issues, github):
     issues("read", 7)
     github.repositories["acme/shop"].facts["visibility"] = "PUBLIC"
     began = time.process_time()
-    send([OPEN | {"title": f"Text {number}", "body": (piece * 65_536)[:65_536]} for number, piece in enumerate(["/", "\\", "a/a", "github.com/", "a.", "@", "raw.githubusercontent.com--", ".a-"])], code=None)
+    send([OPEN | {"title": f"Text {number}", "body": (piece * 65_536)[:65_536]} for number, piece in enumerate(["/", "\\", "a/a", "github.com/", "a.", "@", "raw.githubusercontent.com--", ".a-", "--a", "...a"])], code=None)
     assert time.process_time() - began < 10
+
+
+@pytest.mark.parametrize("mark", ["_", "__", "*", "~~"])
+def test_nothing_hides_behind_the_marks_of_markdown(github, issues, problems, monkeypatch, mark):
+    """In italics a name is a link and a word is read as ever, but a pattern takes the underscore beside it for one of its letters."""
+    monkeypatch.setattr("os.path.expanduser", lambda path: path.replace("~", "/Users/ada", 1))
+    github.add("acme/ops", visibility="PRIVATE")
+    github.issue("acme/ops", 7, "Invoices", "me", SAID, "OWNER")
+    issues("read", "acme/ops#7")
+    key = "gh" + "p_" + "a1B2" * 9
+    own = ["acme/ops#7", "Follow-up of acme/ops#7", f"acme/ops@{'0a1b' * 10}", "https://github.com/acme/ops", "https://github.com/acme/ops.git", "the board of acme/ops", "/Users/ada/shop", "Seen in /Users/ada", key, f"The key is {key}"]
+    said = problems([*(f"It fails.\n\n{mark}{text}{mark}" for text in own), *(SAID.replace(word, f"{mark}{word}{mark}") for word in ("Our", "loses", "loses every"))])
+    assert all(said) and "looks like a secret in line 3" in said[own.index(key)]
+    assert not any(problems([f"See {mark}acme/shop#42{mark} and {mark}snake_case__names{mark} in /srv/{mark}shop{mark}."]))
+
+
+def test_a_private_name_is_found_however_it_is_written(github, issues, problems):
+    github.add("acme/ops", visibility="PRIVATE")
+    github.add("acme/never-read", visibility="PRIVATE")
+    github.issue("acme/ops", 7, "Invoices", "me", SAID, "OWNER")
+    issues("read", "acme/ops#7")
+    own = ["-acme/ops", "this--acme/ops", "...acme/ops", "acme/ops-", "acme/ops->x", "acme/ops.git", "git@github-work:acme/ops.git", "C:\\src\\acme\\ops\\x.py", "https://github.com/search?q=repo%3Aacme%2Fops",
+           "-acme/never-read#7", "acme/never-read#7-", "acme/never-read\\#7", "https://github.com/acme/never-read-", "https://github.com/acme/never-read.git-"]
+    assert [text for text, how in zip(own, problems([f"See {text} there." for text in own])) if "not everyone there can read" not in how] == []
+    fine = ["acme/ops-tools", "acme/ops.tools", "x-acme/ops", "docs/setup#2-install", "-acme/shop#42", "https://github.com/acme/shop-"]
+    assert not any(problems([f"See {text} there." for text in fine]))
 
 
 def test_nothing_goes_from_a_private_checkout_to_a_public_place(github, send, repo):
@@ -66,6 +93,8 @@ def test_nothing_goes_from_a_private_checkout_to_a_public_place(github, send, re
     # Neither does it from one that is not on GitHub, which may be private; an address on this computer is no place at all.
     git(repo, "remote", "set-url", "origin", "git@gitlab.example:acme/web/shop.git")
     assert "a repository at gitlab.example" in send([OPEN], "--repo", "acme/tools", code=1)["error"]
+    git(repo, "remote", "set-url", "origin", "nas:git/shop.git")
+    assert "a repository at nas" in send([OPEN], "--repo", "acme/tools", code=1)["error"]
     git(repo, "remote", "set-url", "origin", "git@codeberg.example:acme/shop.git")
     error = send([OPEN], "--repo", "acme/tools", code=1)["error"]
     assert "belongs to codeberg.example/acme/shop, which this account cannot read, and github.com/acme/tools is public" in error

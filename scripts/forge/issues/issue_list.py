@@ -26,8 +26,8 @@ LIGHT = f"{_issue_reader.MOVES} comments {{ totalCount }}"
 NUMBERS = f"""query Numbers($owner: String!, $name: String!, $after: String) {{ repository(owner: $owner, name: $name) {{
   issues(states: OPEN, first: 100, after: $after, orderBy: {{field: UPDATED_AT, direction: DESC}} LABELLED) {{
   totalCount pageInfo {{ hasNextPage endCursor }} nodes {{ {LIGHT} }} }} }} }}"""
-CLOSED = """query Closed($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
-  issues(states: CLOSED, first: 100, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { number title body state stateReason } } } }"""
+CLOSED = """query Closed($owner: String!, $name: String!, $size: Int!) { repository(owner: $owner, name: $name) {
+  issues(states: CLOSED, first: $size, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { number title body state stateReason } } } }"""
 
 
 def run(args: argparse.Namespace) -> int:
@@ -53,7 +53,7 @@ def refresh(root: Path, place: _issue_reader.Place, about: dict[str, Any], rows:
                 _issue_shelf.hold_back(kept, about, number, issue["title"], issue["parts"])
 
         shelf.change(keep)
-    closed = _pull_requests._query(place, CLOSED)["issues"]["nodes"] if moved else None
+    closed = _issue_reader.fitting(place, CLOSED, 100)["issues"]["nodes"] if moved else None
 
     def put(kept: dict[str, Any]) -> None:
         kept |= facts

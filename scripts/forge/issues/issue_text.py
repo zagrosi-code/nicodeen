@@ -43,6 +43,7 @@ DEFINITION = re.compile(r"\[(?!\^)(?P<label>(?:[^\[\]\\]|\\.){1,999})\]:[ \t]*(?
                         rf"(?:\"{_WITHIN.format(chr(34))}\"|'{_WITHIN.format(chr(39))}'|\({_WITHIN.format('()')}\)))?[ \t]*$", re.MULTILINE)
 FOOTNOTE = re.compile(r"^ {0,3}\[(?P<label>\^[^\]\s]+)\]:")
 LABEL = re.compile(r"(?<!\\)\[((?:[^\[\]\\]|\\.){1,999})\]")
+MARKS = re.compile(r"(?<!\w)_++|(?<!_)_++(?!\w)", re.ASCII)
 QUOTES = str.maketrans(dict.fromkeys("\"\u00ab\u00bb\u201c\u201d\u201e\u201f\u2033\u2036\u275d\u275e\u301d\u301e\u301f\uff02", "'"))
 SPACE = re.compile(r"\s")
 LONG, SHORT, TOLD = 16_000, 3_000, 25_000  # Characters of a part that counts, of any other, and of all together: a host cuts an answer of more than 30,000.
@@ -57,6 +58,11 @@ def digest(text: str) -> str:
 def headline(text: str, most: int = TITLE) -> str:
     """Others' words on one line, for between two quotation marks: none of them ends the quotation."""
     return _wording.brief(text, most).translate(QUOTES)
+
+
+def readings(text: str) -> tuple[str, ...]:
+    """A text as it is, and without the underscores that Markdown sets around words, as in `_these_`: a pattern takes them for letters."""
+    return tuple(dict.fromkeys((text, MARKS.sub(" ", text))))
 
 
 def standing(said: dict[str, Any], may_write: dict[str, bool] | None) -> tuple[str, bool]:
@@ -146,7 +152,7 @@ def _careful(title: str, text: str, hidden: list[str]) -> dict[str, Any]:
     """Lines that call for care, and how many more there are: the first of each kind, so that none hides behind many of another, and then those
     that a reader of GitHub's page would not see."""
     lines = [*([("title", title)] if title else []), *(("hidden comment", said) for said in hidden), *enumerate(text.splitlines(), 1)]
-    found = [(at, line, whats) for at, line in lines if (whats := [what for what, pattern in ORDERS.items() if pattern.search(line)])]
+    found = [(at, line, whats) for at, line in lines if (whats := [what for what, pattern in ORDERS.items() if any(map(pattern.search, readings(line)))])]
     first, known = [], set()
     for at, (_, _, whats) in enumerate(found):
         if not known.issuperset(whats):

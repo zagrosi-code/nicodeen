@@ -11,7 +11,7 @@ Say “use nicodeen to build issue 42”, “to go through our open issues” or
 - A draft for a public place is refused when it links to a private repository or copies a private issue you read here, and when a remote of your checkout is private or can't be checked. Beside github.com, a company's own server counts as private.
 - Everything goes through your own GitHub CLI, also in a fork, with several remotes and on GitHub Enterprise, and only to servers it knows: a stranger's link never gets your token. If `gh` is missing or signed out, you hear what to run.
 - `pr status` and `pr queue` now pick the repository as `gh` does: the one you chose with `gh repo set-default`, then the remote called `upstream`, `github` or `origin`, also behind a name in your SSH settings. A repository that you name without a server is looked for on your checkout's own GitHub server. Where only the environment holds your GitHub Enterprise token, set `GH_HOST` to that server too, as `gh` itself asks.
-- A line of a test's output, or of an issue, can no longer keep the filter that hides secrets busy. Until now `token=` with forty `_.` behind it took it hours.
+- A line of a test's output, or of an issue, can no longer keep the filter that hides secrets busy. Until now `token=` with forty `_.` behind it took it hours. The filter also hides the password in `curl -u :PASSWORD` now.
 
 ## 0.11.6 — very large projects
 

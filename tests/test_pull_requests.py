@@ -596,6 +596,21 @@ def test_a_name_from_the_ssh_settings_is_looked_up(forge, repo, monkeypatch):
     assert forge.pull_requests.repositories(repo, None) == [("github.com-work", "acme", "app")]
 
 
+def test_a_computer_behind_ssh_is_no_github_server(forge, repo, monkeypatch):
+    """`nas:git/app.git` may be a backup: without a user in front, as GitHub's own addresses have one, only a server that `gh` knows counts."""
+    monkeypatch.setattr(forge.pull_requests, "signed_in", {"github.com", "ghe.acme.com"}.__contains__)
+    monkeypatch.setattr(forge.pull_requests, "_server", lambda name: {"work": "ghe.acme.com"}.get(name, name))
+    git(repo, "remote", "add", "origin", "nas:git/app.git")
+    with pytest.raises(ValueError, match="No remote here"):
+        forge.pull_requests.repositories(repo, None)
+    git(repo, "remote", "add", "hub", "https://github.com/acme/app")
+    assert forge.pull_requests.repositories(repo, None) == [("github.com", "acme", "app")]
+    git(repo, "remote", "set-url", "origin", "work:acme/app.git")
+    assert forge.pull_requests.repositories(repo, None) == [("ghe.acme.com", "acme", "app"), ("github.com", "acme", "app")]
+    git(repo, "remote", "set-url", "origin", "git@gitlab.example:acme/app.git")  # Not taken for the other: that `gh` has no sign-in there is said.
+    assert forge.pull_requests.repositories(repo, None)[0] == ("gitlab.example", "acme", "app")
+
+
 def test_the_repository_chosen_in_gh_comes_first(forge, repo):
     """`gh repo set-default` writes its answer into the checkout's Git settings."""
     for remote, owner in (("bo", "bo"), ("origin", "me"), ("GitHub", "we"), ("upstream", "acme")):

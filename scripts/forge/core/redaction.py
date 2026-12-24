@@ -25,7 +25,7 @@ _LABEL = r"[A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----"
 _BEGIN = rf"(?:^(?P<prefix>[^\r\n]*?))?-----BEGIN {_LABEL}"
 _NEXT_LINE = rf"{_BREAK}(?:(?P=prefix))?[ \t]*+"
 # A comment that begins a key itself is no line of the one above.
-_KEY_LINE = (rf"(?>{_NEXT_LINE}(?:(?:Proc-Type|DEK-Info|Version|Comment):(?![^\r\n\\]*-----BEGIN )[^\r\n\\]*+|[A-Za-z0-9+/=]*+[ \t]*+)"
+_KEY_LINE = (rf"(?>{_NEXT_LINE}(?:(?:Proc-Type|DEK-Info|Version|Comment):(?![^\r\n\\]*-----BEGIN {_LABEL})[^\r\n\\]*+|[A-Za-z0-9+/=]*+[ \t]*+)"
              rf"(?={_BREAK}|\Z))")
 _BODY_LINE = rf"(?>{_NEXT_LINE}[A-Za-z0-9+/=]{{16,}}+[ \t]*+(?={_BREAK}|\Z))"
 # Unexpanded variables, template fields, empty markers, what a form asks for and the place where a secret is kept are never secrets.
@@ -51,10 +51,11 @@ TOKEN = re.compile(r"(?<![\w.-])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}
                    r"|hooks\.slack\.com/\w+/[\w/]{20,}|discord(?:app)?\.com/api/webhooks/\d+/[\w-]{20,}|(?:bot)?\d{8,10}:AA[\w-]{30,}"
                    r"|LS0tLS1CRUdJTi[A-Za-z0-9+/=]*)", re.ASCII)
 # What a command takes as a password: behind a short option only of these programs, as `-p` is a port, a path or a package to others.
-# Up to that option, a quoted argument and a line that ends in a backslash belong to the command.
+# Up to that option, a quoted argument and a line that ends in a backslash belong to the command. The name of a program is a file's,
+# which has no more than 255 characters.
 _GAP = r"(?:\.exe)?\\?[\"']?[ \t](?>\"[^\"\r\n]{0,400}\"|'[^'\r\n]{0,400}'|\\\r?\n|[^\r\n;|&]){0,400}?(?<=\s)"
 _OPTION = re.compile(
-    rf"((?:\b(?:mysql|mariadb)[\w-]{{0,40}}+{_GAP}-p|\b(?:redis|valkey)-cli{_GAP}-(?:a|-pass)[ \t]+"
+    rf"((?:\b(?:mysql|mariadb)[\w-]{{0,250}}+{_GAP}-p|\b(?:redis|valkey)-cli{_GAP}-(?:a|-pass)[ \t]+"
     rf"|\b(?:sshpass|mongo(?:sh|dump|restore|export|import)?|sqlcmd|(?:docker|podman|registry|az) login){_GAP}-[pP][ \t]*"
     r"|(?<![\w-])--(?:[\w-]+-secret|(?:[\w-]+-)?(?:password|passphrase|token|api-?key|(?:access|account|secret)-key))[ \t]+)\\?[\"']?)"
     r"(?![\d.]+:|-)(?P<value>[^\s\"'`\\$<{][^\s\"'`\\]{6,}[^\s\"'`\\;|&,)])")
@@ -98,18 +99,25 @@ _SECRETS = [
     (re.compile(r"(?i)(\bbearer[ \t]+)[A-Za-z0-9._~+/-]{16,}=*"), rf"\1{REDACTED}"),
     (re.compile(r"(?<=://)([^/\s:@\"']*):[^/\s\"']+@"), rf"\1:{REDACTED}@"),
     (re.compile(r"(?<=://)[A-Za-z0-9_-]{20,}(?=@)"), REDACTED),
-    (re.compile(rf"(\bcurl{_GAP}(?:-u[ \t]*|--user[ \t=]++)\\?[\"']?[^\s\"'\\:$]+:)[^\s\"'`$<{{\\](?:[^\s\"'`\\]|\\(?![\"'])){{3,}}"), rf"\1{REDACTED}"),
+    (re.compile(rf"(\bcurl{_GAP}(?:-u[ \t]*|--user[ \t=]++)\\?[\"']?[^\s\"'\\:$]*:)[^\s\"'`$<{{\\](?:[^\s\"'`\\]|\\(?![\"'])){{3,}}"), rf"\1{REDACTED}"),
     (_OPTION, _option),
     (TOKEN, REDACTED),
 ]
-# `name=value`, `"name": "value"` and `name: value` pairs; the name decides, and values need 8+ characters. No name is longer than 200:
-# without an end, a long `--a--a--a` would be read again from every place in it where a name may start.
-_NAME = r"(?<![\w./])(?<![\w.]-)(?P<name>[A-Za-z_][\w.-]{0,200}+(?: (?i:key))?)(?P<close>\\?[\"'])?"
-_ASSIGNMENT = re.compile(_NAME + r"[ \t]*(?:=>|=(?!=)|(?P<colon>:)(?!:))[ \t]*", re.ASCII)
+
+
+def _pairs(between: str) -> re.Pattern:
+    """`name=value`, `"name": "value"` and `name: value` pairs up to the value; the name decides, and values need 8+ characters. Of a long
+    `--a--a--a` without a value all is taken at once, or it would be read again from every place in it where a name may start."""
+    return re.compile(r"(?<![\w./])(?<![\w.]-)(?P<name>[A-Za-z_][\w.-]*+(?: (?i:key))?)"
+                      rf"(?:(?P<close>\\?[\"'])?{between}|(?<=[\w.-]{{200}}))", re.ASCII)
+
+
+_ASSIGNMENT = _pairs(r"[ \t]*(?:=>|=(?!=)|(?P<colon>:)(?!:))[ \t]*")
 # In a note, Markdown marks stand around both, and a value may stand in the next cell of a table, or in a sentence.
-_NOTED = re.compile(_NAME + r"[*`]*(?:(?:[ \t]+(?:\([^()\r\n]*\)|(?:for|of|on)(?:[ \t]+[\w.@-]+){1,4}?)[*`]*)?"
-                    r"(?:[ \t]*(?P<pair>=>|=(?!=)|(?P<colon>[:|])(?!:))|[ \t]+(?:is|was|to|[-–—]>?|→)[ \t]+)|[ \t]+)[*` \t]*", re.ASCII)
+_NOTED = _pairs(r"[*`]*(?:(?:[ \t]+(?:\([^()\r\n]*\)|(?:for|of|on)(?:[ \t]+[\w.@-]+){1,4}?)[*`]*)?"
+                r"(?:[ \t]*(?P<pair>=>|=(?!=)|(?P<colon>[:|])(?!:))|[ \t]+(?:is|was|to|[-–—]>?|→)[ \t]+)|[ \t]+)[*` \t]*")
 _WORDS = re.compile(r"[^\d!@#$%^&*+=]+|[A-Z][A-Z\d]*(?:_[A-Z\d]+)+")  # Also the name of a variable.
+_LONGEST = 1000  # No word and no placeholder is longer. Without an end, a long `token:{{token:{{` would be read again from every name in it.
 _MIXED = re.compile(r"\d[^\dA-Za-z]*+[A-Za-z][^\d]*+\d")
 _CHOSEN = re.compile(r"(?i)pass|pwd|secret")  # What a person may think up. A service puts digits into its keys and tokens.
 _QUOTED = re.compile(r"(?P<quote>[\"'])(?P<value>(?:(?!(?P=quote))[^\\\r\n]|\\[^\r\n])*)")
@@ -199,6 +207,8 @@ def _value_span(text: str, match: re.Match, own_line: bool, says: bool) -> tuple
 def _only_said(match: re.Match, value: str, bare: bool) -> bool:
     """Whether words in a note tell where a secret is kept or what it is like. One word in quotes, as in `password: "sunflower"`,
     is the secret."""
+    if bare and len(value) > _LONGEST:
+        return False
     if not _WORDS.fullmatch(value):
         return not match["pair"] and not _MIXED.search(value)
     return bare or not match["pair"] or not _CHOSEN.search(match["name"]) or " " in value or value.isupper()
@@ -208,7 +218,7 @@ def _redact_assignments(text: str, note: bool) -> str:
     parts, done, position = [], 0, 0
     while match := (_NOTED if note else _ASSIGNMENT).search(text, position):
         position = match.end()
-        if not secret_name(match["name"]):
+        if position == match.end("name") or not secret_name(match["name"]):
             continue
         line_start = text.rfind("\n", 0, match.start()) + 1
         says = note and not match[0].endswith("=")  # Unlike `NAME=value`, it may say in words where the secret is kept.
@@ -219,7 +229,7 @@ def _redact_assignments(text: str, note: bool) -> str:
         prose = (_only_said(match, value, bare) if says else
                  bare and match["colon"] and not own_line and value.isalpha() and value.islower())
         if (prose or len(value) < 8 or text.startswith(REDACTED, start)
-                or (hole := _PLACEHOLDER.match(text, start)) and hole.end() >= end
+                or (hole := _PLACEHOLDER.match(text, start, start + _LONGEST)) and hole.end() >= end
                 or _place(value)
                 or bare and ((code := _CODE.match(text, start)) and (code.end() >= end or text[code.end()].isspace())
                              or _ATTRIBUTES.fullmatch(value))):

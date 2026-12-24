@@ -699,10 +699,13 @@ REDACTIONS = {
                          "app-1  | [REDACTED]\napp-1 exited with code 1\n"),
     "encrypted key headers": ("-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,"
                               f"3F17F5316E2BAC89\n\n{KEY_LINE}\n-----END RSA PRIVATE KEY-----\ndone\n", "[REDACTED]\ndone\n"),
+    "key marked in words": (f"-----BEGIN PGP PRIVATE KEY BLOCK-----\nComment: keys start with -----BEGIN \n\n{KEY_LINE}\n-----END PGP PRIVATE KEY BLOCK-----\ndone\n", "[REDACTED]\ndone\n"),
     "base64 key in kubeconfig": ("    client-key-data: " + fake("LS0tLS1CRUdJTi", "BSU0EgUFJJVkFURSBLRVktLS0tLQ=="),
                                  "    client-key-data: [REDACTED]"),
     "set -x trace": (f"+ PGPASSWORD={SECRETS['password']} psql -h db", "+ PGPASSWORD=[REDACTED] psql -h db"),
     "joined name": (f"dbpassword: {SECRETS['password']}", "dbpassword: [REDACTED]"),
+    "long names": (f"java -D{'spring.' * 40}password={SECRETS['password']} --{'a-' * 120}token={SECRETS['password']}",
+                   f"java -D{'spring.' * 40}password=[REDACTED] --{'a-' * 120}token=[REDACTED]"),
     "connection string": ("AccountName=ci;AccountKey=" + fake("Zm9v" * 22, "==") + ";EndpointSuffix=core.windows.net",
                           "AccountName=ci;AccountKey=[REDACTED];EndpointSuffix=core.windows.net"),
     "short name": (f"MYSQL_PWD={SECRETS['password']}", "MYSQL_PWD=[REDACTED]"),
@@ -749,6 +752,9 @@ REDACTIONS = {
     "name of two words": (f"Invalid API key: {SECRETS['api_key']}", "Invalid API key: [REDACTED]"),
     "user of a request": (f"+ curl -sS -u admin:{SECRETS['password']} https://api.example.com",
                           "+ curl -sS -u admin:[REDACTED] https://api.example.com"),
+    "no user of a request": (f"+ curl -sS -u :{SECRETS['password']} https://a.test && curl --user =:{SECRETS['password']} https://a.test",
+                             "+ curl -sS -u :[REDACTED] https://a.test && curl --user =:[REDACTED] https://a.test"),
+    "client with a long name": (f"mysql{'-client' * 9} -uroot -p{SECRETS['password']} shop", f"mysql{'-client' * 9} -uroot -p[REDACTED] shop"),
     "value like a template field": ("DB_PASSWORD=" + fake("<k3Zq9x", "PwLm"), "DB_PASSWORD=[REDACTED]"),
     "fixpoint": ("https://u:'password':'" + fake("ab/cd", "efgh") + "'@host", "https://u:'password':'[REDACTED]'@host"),
 }
@@ -867,13 +873,14 @@ def test_redaction_stays_fast_on_adversarial_output(workspace):
 
 
 def test_redaction_stays_fast_on_what_anyone_may_post(workspace):
-    """An issue holds 65,536 characters, and a few that fit a pattern in two ways each were enough to keep it busy for ever."""
-    for text in ("token=" + "_." * 40 + "-", "--a" * 20_000, "mysql-" * 10_000, "curl --user" + "=" * 60_000, "password is 7" + "a" * 60_000, "a:_credential" * 5000,
-                 ("Comment: -----BEGIN " + "PRIVATE KEY-----\n") * 1700, (" " * 60 + "A\n") * 1000 + "-----END " + "PRIVATE KEY-----"):
+    """An issue holds 65,536 characters, and a few that fit a pattern in two ways each were enough to keep it busy for ever. Where a name
+    of a secret stands before what goes on to the end, each such name had it read again."""
+    for text in ("token=" + "_." * 40 + "-", "--a" * 20_000, "mysql-" * 10_000, "curl --user" + "=" * 60_000, "password is 7" + "a" * 60_000, "pat:" * 16_000, "pat:{{" * 10_000 + "}}",
+                 'pat:"op://' * 6500, ("Comment: -----BEGIN " + "PRIVATE KEY-----\n") * 1700, (" " * 60 + "A\n") * 1000 + "-----END " + "PRIVATE KEY-----"):
         started = time.process_time()
         for note in (False, True):
             workspace[0].redaction.redact(text, note=note)
-        assert time.process_time() - started < 3, text[:40]
+        assert time.process_time() - started < 1.5, text[:40]
 
 
 def test_redaction_stays_fast_on_a_long_list(workspace):

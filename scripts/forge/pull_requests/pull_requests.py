@@ -22,7 +22,7 @@ from ..core import redaction as _redaction
 from ..core import wording as _wording
 from ..hooks import finish_check as _finish_check
 
-REMOTE = re.compile(r"^(?:https?://(?:[^@/]+@)?|ssh://(?:[^@/]+@)?|[^@/]+@|(?=[\w.-]{2,}:(?!/)))(?P<host>[\w.-]+)(?::\d+)?[:/](?P<owner>[\w.-]+)/(?P<name>[\w.-]+?)(?:\.git)?/?$")
+REMOTE = re.compile(r"^(?:https?://(?:[^@/]+@)?|ssh://(?:[^@/]+@)?|[^@/]+@|(?P<bare>(?=[\w.-]{2,}:(?!/))))(?P<host>[\w.-]+)(?::\d+)?[:/](?P<owner>[\w.-]+)/(?P<name>[\w.-]+?)(?:\.git)?/?$")
 SAID = 2000  # Characters of one comment.
 TOLD = 60_000  # Characters of all comments and reviews that the text report prints.
 LOG = 3000  # Characters of a failing job's log.
@@ -153,8 +153,11 @@ def _chosen(root: Path, found: dict[str, tuple[str, str, str]]) -> list[tuple[st
 
 
 def _place(url: str) -> tuple[str, str, str] | None:
-    match = REMOTE.match(url)
-    return ((server_name if url.startswith("http") else _server)(match["host"]), match["owner"], match["name"]) if match else None
+    """The repository that a remote's address leads to. One like `nas:git/app` may mean any computer, so it counts only where `gh` knows the server."""
+    if (match := REMOTE.match(url)) is None:
+        return None
+    host = (server_name if url.startswith("http") else _server)(match["host"])
+    return (host, match["owner"], match["name"]) if match["bare"] is None or signed_in(host) else None
 
 
 def server_name(host: str) -> str:

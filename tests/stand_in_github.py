@@ -124,11 +124,10 @@ class GitHub:
             return self.about(repository) | {"issueOrPullRequest": pull}
         if number not in repository.issues:
             raise ValueError(f"GitHub did not answer: gh: Could not resolve to an issue or pull request with the number of {number}.")
-        issue = repository.issues[number]
+        issue, size, start = repository.issues[number], int(fields["size"]), int(fields.get("before", 0))
+        older = issue["comments"][:len(issue["comments"]) - start]
         found = self.listed(issue, query)
-        if "before" in fields:
-            older = issue["comments"][:-int(fields["before"])]
-            found["comments"] |= {"nodes": older[-100:], "pageInfo": {"hasPreviousPage": len(older) > 100, "startCursor": str(int(fields["before"]) + 100)}}
+        found["comments"] |= {"nodes": older[-size:], "pageInfo": {"hasPreviousPage": len(older) > size, "startCursor": str(start + size)}}
         return self.about(repository) | {"issueOrPullRequest": found}
 
     def _access(self, repository, query, fields):
@@ -166,7 +165,8 @@ class GitHub:
         return {"issues": {"nodes": rows[:100]}, **labels}
 
     def _closed(self, repository, query, fields):
-        return {"issues": {"nodes": [issue for issue in repository.issues.values() if issue["state"] == "CLOSED"]}}
+        rows = sorted((issue for issue in repository.issues.values() if issue["state"] == "CLOSED"), key=lambda issue: issue["updatedAt"], reverse=True)
+        return {"issues": {"nodes": rows[:int(fields["size"])]}}
 
     # What is sent.
 
