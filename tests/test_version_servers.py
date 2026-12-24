@@ -103,11 +103,12 @@ def test_a_style_sheet_that_neither_copy_has_is_never_passed_over(shop, compare)
     page = PAGE.replace("/our team", "/team.html").replace("<h1>", "<link rel=stylesheet href='/static/dist/app.css?v=3'><h1>")
     write(shop, {".gitignore": ".env\nnode_modules\nstatic/dist/\n", "index.html": page, "team.html": "<!doctype html><title>Team</title><link rel=stylesheet href=/gone.css><h1>Team</h1><img src=/map.png alt=Map>"})
     commit(shop)
-    write(shop, {"src/app.scss": "h1 { color: red }"})
+    write(shop, {"src/app.scss": "h1 { color: red }", ".github/ci.yml": "on: push", "tests/prices.html": "None", "views/a.py": "1", "views/b.py": "2", "views/c.py": "3", "views/d.py": "4"})
     code, data = compare(shop, "--before", "HEAD", "--serve", FILES, *WIDE)
     assert (code, data["same"], data["blocked"]) == (1, ["/team.html"], {
         "/": "loads static/dist/app.css, which Git ignores, so neither copy has it. Have the --serve command build it before it starts the server."}), data
-    assert "Neither version has /gone.css and /map.png, which a page asks for." in data["notes"]
+    assert data["notes"] == ["src/app.scss, views/a.py, views/b.py, views/c.py and 2 more changed, and only the server knows which screens show them. Name those screens, if they are not among the ones here.",
+                             "Neither version has /gone.css and /map.png, which a page asks for."]
 
 
 @pytest.mark.parametrize("asked, ignores, found", [

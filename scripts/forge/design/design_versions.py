@@ -55,6 +55,7 @@ class Versions:
     now: Version
     named: str  # What the new version is compared with.
     changed: set[str] | None = None  # Files that Git finds changed, by their path from the new version's folder.
+    unseen: set[str] = field(default_factory=set)  # The same where a server shows them, so that nobody knows on which page.
     missing: dict[str, str] = field(default_factory=dict)  # Files whose old version is out of reach, and why.
     submodules: dict[str, str] = field(default_factory=dict)  # Those that changed, as `_submodules` gives them.
     notes: list[str] = field(default_factory=list)
@@ -208,10 +209,11 @@ def versions(root: Path, before: str | None, after: str | None, serve: str | Non
         missing, submodules = _pictures(repo, checkout, places, inside, changed), _submodules(repo, checkout, places, inside, changed)
         if not serve:
             inner = {posixpath.relpath(name, inside): commit for name, commit in submodules.items()}
-            yield Versions(Version(folder=checkout / inside, within=checkout), Version(folder=root, within=repo), named, changed, missing, inner, notes, guessed, unkept=inside != "." and _unkept(repo, inside), site=_called(repo))
+            yield Versions(Version(folder=checkout / inside, within=checkout), Version(folder=root, within=repo), named, changed, missing=missing, submodules=inner, notes=notes, guessed=guessed,
+                           unkept=inside != "." and _unkept(repo, inside), site=_called(repo))
             return
         with version_servers.both(repo, checkout, inside, serve, watch, submodules) as (addresses, told, left):
-            yield Versions(*(Version(address=address) for address in addresses), named, missing=missing, notes=[*notes, *told], guessed=guessed, left=left, site=_called(repo))
+            yield Versions(*(Version(address=address) for address in addresses), named, unseen=changed, missing=missing, notes=[*notes, *told], guessed=guessed, left=left, site=_called(repo))
 
 
 def _called(repo: Path) -> str:
