@@ -13,7 +13,7 @@ import pytest
 from attestation_support import commit, git, run
 from test_answers import answer
 from test_overnight_report import report, text
-from test_overnight_run import AUTH, BILLING, REPORTS, Killed, Night, killed_after, unowned, with_old_times
+from test_overnight_run import AUTH, BILLING, REPORTS, Killed, Night, commit_later, killed_after, unowned, with_old_times
 from test_overnight_tree import SECOND, refuse, two_sections, write
 from test_overnight_units import blocks
 from test_project_ledger import SECTION, record
@@ -523,9 +523,7 @@ def test_a_session_that_takes_work_back_has_done_none_that_nobody_proves(night, 
 def test_what_the_user_commits_after_a_crash_is_no_work_of_a_session(night):
     killed_after(night, wip(night, then=None))
     write(night.root / "hotfix.py", "FIXED = True\n")
-    with night.patch.context() as later:  # Git tells no less than whole seconds.
-        later.setenv("GIT_COMMITTER_DATE", f"{int(time.time()) + 2} +0000")
-        commit(night.root, "My own fix")
+    commit_later(night, "My own fix")
     night.go(dict, night.build(BILLING, REPORTS))
     assert named(night) == [(AUTH, [("wip: half of the sign-in", ["src/half.py"])])]
     assert "hotfix.py" not in "".join(night.prompts)

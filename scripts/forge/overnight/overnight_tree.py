@@ -4,7 +4,6 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 import os
 from pathlib import Path, PurePosixPath
-import tempfile
 import time
 from typing import Any
 
@@ -12,6 +11,7 @@ from ..changes import provenance as _provenance
 from ..core import storage as _storage
 from ..core import wording as _wording
 from ..core.command_args import command
+from ..core.throwaway import ThrowawayFolder
 from ..guard import guard_config as _guard_config
 from ..implement import usage as _usage
 from ..project import architecture as _architecture
@@ -139,7 +139,7 @@ def marks(root: Path, names: Iterable[str]) -> dict[str, str]:
 
 def noted(root: Path, names: Iterable[str]) -> str:
     """The last commit with these files as they stand here now: a tree that no commit has, which Git keeps for two weeks."""
-    with tempfile.TemporaryDirectory() as folder:
+    with ThrowawayFolder() as folder:
         def git(*args: str, about: Iterable[str] = ()) -> str:
             return _undo_store.run_git(root, *args, data=_undo_store.join_names(about), env={"GIT_INDEX_FILE": f"{folder}/index"}).decode()
 

@@ -339,6 +339,13 @@ def killed_after(night, session=lambda: None):
     time.sleep(.05)
 
 
+def commit_later(night, message: str) -> None:
+    """The user commits what they did after a session's last word. Git tells that in whole seconds only."""
+    with night.patch.context() as later:
+        later.setenv("GIT_COMMITTER_DATE", f"{int(time.time()) + 2} +0000")
+        commit(night.root, message)
+
+
 def with_old_times(path: Path, text: str) -> None:
     """Something of the user's outside the checkout, from long before the run."""
     path.parent.mkdir()
@@ -356,7 +363,7 @@ def test_what_the_user_does_after_a_crash_stays(night):
     assert answer("return-shipping", "b", path=night.project)[0] == 0
     brief = night.project / "requirements.md"
     brief.write_text(brief.read_text(encoding="utf-8").replace("REQ-003:", "REQ-003, monthly:"), encoding="utf-8")
-    commit(night.root, "My answer, and my own edit")
+    commit_later(night, "My answer, and my own edit")
     end, rounds = night.go(night.build(BILLING), night.build(REPORTS))
     assert end.how == "complete" and rounds[0]["put_back"] == []
     assert night.question("return-shipping")["state"] == "answered" and "REQ-003, monthly:" in brief.read_text(encoding="utf-8")
@@ -446,7 +453,7 @@ def test_an_answer_that_found_no_place_is_told_after_a_run_with_other_options_to
     killed_after(night, answers)
     brief = night.project / "requirements.md"
     brief.write_text(brief.read_text(encoding="utf-8") + "\n```\nan example that nobody closed\n", encoding="utf-8")
-    commit(night.root, "My own edit")
+    commit_later(night, "My own edit")
     night.runtime.overnight_run.close(night.root, night.folder, night.state())
     night.go(night.build(AUTH), night.build(REPORTS))
     report = night.runtime.overnight_report
