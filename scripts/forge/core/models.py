@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+
 class PlanningDepthError(ValueError):
     """A saved implementation depth cannot be interpreted safely."""
 

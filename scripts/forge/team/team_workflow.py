@@ -131,6 +131,7 @@ def guard(planning: Path, target: Path, section: str | list[str] | None = None, 
     from . import team, team_plans
 
     scope_args = ['--planning-dir', str(planning)] + selector_args(section)
+
     def command(action, *args):
         return actions.command('team', action, '--target-dir', str(target), *args)
 

@@ -27,6 +27,7 @@ from . import secure_io as _secure_io
 from . import transaction_io as _transaction_io
 from . import transaction_state as _transaction_state
 
+
 def _record_predecessors(planning_dir, root_fd, config, args):
     """Admit a known section only after every predecessor has a closed receipt."""
     progress = _sections.check_section_progress(planning_dir)

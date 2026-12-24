@@ -22,6 +22,7 @@ from . import planning_snapshot as _planning_snapshot
 from . import secure_io as _secure_io
 from . import transaction_io as _transaction_io
 
+
 def require_sha256_field(value: Any, label: str) -> str:
     if not isinstance(value, str) or re.fullmatch(r"sha256:[0-9a-f]{64}", value) is None:
         raise _models.DetachedImplementationError(

@@ -19,6 +19,7 @@ from . import session as _session
 from . import storage as _storage
 from . import term_groups as _term_groups
 
+
 def finding(
     severity: str,
     code: str,

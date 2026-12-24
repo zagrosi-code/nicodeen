@@ -27,6 +27,7 @@ SHELL_HEREDOC_DELIMITER_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 
 _OWNERSHIP_CACHE_LIMIT = 256
 
+
 def extract_file_paths(text: str) -> list[str]:
     paths = {match.group(0).strip("`").removeprefix("./") for match in _policy.FILE_PATH_RE.finditer(text)}
     return sorted(paths)

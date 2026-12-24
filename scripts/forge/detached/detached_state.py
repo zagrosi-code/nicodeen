@@ -17,6 +17,7 @@ from . import handoff_wire as _handoff_wire
 from . import planning_snapshot as _planning_snapshot
 from . import secure_io as _secure_io
 
+
 def detached_setup_prefix_payload(
     slot: str,
     *,

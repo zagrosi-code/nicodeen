@@ -29,6 +29,7 @@ COMPACT_PLAN_HEADINGS = {
 
 INCOMPLETE_SECTIONS = "Compact plan requires a valid, complete section manifest."
 
+
 def artifact(path: Path, names: Sequence[str]) -> Path | None:
     for name in names:
         candidate = path / name

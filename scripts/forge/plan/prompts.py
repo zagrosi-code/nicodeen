@@ -22,6 +22,7 @@ from . import artifacts as _artifacts
 from . import sections as _sections
 from . import traceability as _traceability
 
+
 def deep_plan_check_sections(args: argparse.Namespace) -> int:
     planning_dir = _storage.resolve_path(args.planning_dir)
     result = _sections.check_section_progress(planning_dir)

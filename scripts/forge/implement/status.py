@@ -53,6 +53,7 @@ def detached_status(path: Path, implementation_root: Path) -> int:
         "next_command": command,
     })
 
+
 def status(args: argparse.Namespace) -> int:
     try:
         return _status(args)

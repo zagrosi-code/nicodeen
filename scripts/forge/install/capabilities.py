@@ -177,13 +177,6 @@ def matched_workflow_terms(text: str) -> list[str]:
     return [term for term in WORKFLOW_AMBIGUITY_TERMS if re.search(rf"\b{re.escape(term)}\b", haystack)]
 
 
-def recommended_option(label: str, recommended: bool, rationale: str) -> dict[str, Any]:
-    payload = {"label": label, "recommended": recommended, "rationale": rationale}
-    if recommended:
-        payload["recommended_label"] = f"{label} (Recommended)"
-    return payload
-
-
 def workflow_options(args: argparse.Namespace) -> int:
     brief_parts = [args.brief or ""]
     if args.spec_file:

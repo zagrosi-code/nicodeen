@@ -34,8 +34,6 @@ from . import undo_plan as _undo_plan
 from . import undo_save as _undo_save
 from . import undo_store as _undo_store
 
-DAYS = 30  # How far back session records are read.
-VERSIONS = 20  # Copied for each file, the newest first; and past them the newest of each recent day and of each place.
 COMMITS, UNNAMED = 400, 40
 SIZE = 20 * 1024 * 1024
 LAST = datetime(9999, 1, 1, tzinfo=timezone.utc).timestamp()

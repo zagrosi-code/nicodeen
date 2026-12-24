@@ -1,4 +1,7 @@
-"""What curl and wget have in common: where their config files stand, how to read one, and `file:` URLs."""
+"""What curl and wget have in common: where their config files stand, how to read one, and `file:` URLs.
+
+Where the guard can't tell what a client reads, the secret-read rule denies the call.
+"""
 
 from __future__ import annotations
 

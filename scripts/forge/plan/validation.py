@@ -403,6 +403,7 @@ def plan_artifact_findings(planning_dir: Path, *, allow_compact: bool = True) ->
         findings.extend(_quality.finding("critical", code, message, path)
                         for code, message, path in _contract.compatibility_errors(planning_dir))
     present: dict[str, str] = {}
+
     def has_placeholder_cell(text: str) -> bool:
         blocks, lines = _markdown.split_markdown_fences_with_closure(text)
         for _, content, closed in blocks:

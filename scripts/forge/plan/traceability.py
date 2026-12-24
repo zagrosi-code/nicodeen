@@ -17,6 +17,7 @@ from ..implement import state as _state
 from . import artifacts as _artifacts
 from . import planning_contract as _contract
 
+
 def traceability_analysis(planning_dir: Path) -> tuple[list[_models.Finding], dict[str, Any]]:
     spec_path = _artifacts.requirement_source_spec(planning_dir)
     plan_path = _artifacts.implementation_plan_path(planning_dir)

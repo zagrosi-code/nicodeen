@@ -9,7 +9,6 @@ from pathlib import Path
 import re
 import subprocess
 
-from ..checks.debt import ratchet as ratchet
 from ..core import evidence_text, output, storage, wording
 from .review_cli import MANUAL, METHODS
 

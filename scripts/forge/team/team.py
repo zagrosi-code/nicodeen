@@ -423,6 +423,7 @@ def onboard(context, action, remote, name):
         if observed.board is None:
             local.compact(state, new_board(pending["board_id"]))
             local.admit_checkout(state, context["checkout"])
+
             def remember(receipt):
                 pending["receipt"] = receipt
                 local.save(state)

@@ -17,6 +17,7 @@ from . import prompt_texts as _prompt_texts
 from . import artifacts as _artifacts
 from . import sections as _sections
 
+
 def artifact_requirement_ids(path: Path) -> tuple[list[str], list[str]]:
     text = _storage.read_text(path)
     ids = _markdown.requirement_ids(text)

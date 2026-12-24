@@ -36,6 +36,7 @@ SUITE_COMMAND = ["uv", "run", "--with", "pytest", "python", "-m", "pytest"]
 # Packages leave out .github/ and most of tools/, which the suite reads, so only a source tree holds this file.
 SUITE_INPUT = ".github/workflows/validate.yml"
 
+
 def release_check(args: argparse.Namespace) -> int:
     with ThrowawayFolder(prefix="forge-release-check-") as directory:
         return _release_check(args, Path(directory) / "config.toml")

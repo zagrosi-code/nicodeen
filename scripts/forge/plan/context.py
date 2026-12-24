@@ -25,6 +25,7 @@ from . import context_links as _context_links
 from . import ownership as _ownership
 from . import planning_contract as _planning_contract
 
+
 def context_budget(args: argparse.Namespace) -> int:
     planning_dir = _storage.resolve_path(args.planning_dir)
     candidates = [

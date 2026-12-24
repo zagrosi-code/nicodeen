@@ -249,7 +249,7 @@ TEST_MANIFEST = {
     "test_trial_workspaces.py": "de9d430219737d225d3510ceee690e8018742dd1e47a712c8bc7d89f2a812ca5",
     "test_typescript_contract.py": "56505d33575982a78c65601b31e2791fd744e4e3de9a5652e2f1b30390ced3dc",
     "test_undo.py": "f48b80dedee201cd19a1afd0160ed843947f768cc560f54592fdba6082ab4eba",
-    "test_usage_lines.py": "0375ae157e7e4ffd4f46e893a2eafc0987232c4b6d44803e0fca9097a164e404",
+    "test_usage_lines.py": "ea539b552b25676e0999dc2ee8f4f1481f421af02afb9f14a1e20defc637fed8",
     "test_usertest_exhibits.py": "7b59fee97e4314893afc1979a9c879994454194a36259ec248deb881c6ca7e43",
     "test_verification_allowance.py": "810afedd1a0695b43b219c40d2d719f994ba0a6b4d9b882b8d10250dfc5bf2f2",
     "test_verification_contracts.py": "6db47614748f20db192b516ba39a9dc444c9062473270070d82a8df603831462",

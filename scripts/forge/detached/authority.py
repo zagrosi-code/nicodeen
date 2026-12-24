@@ -17,6 +17,7 @@ from . import handoff_wire as _handoff_wire
 from . import processes as _processes
 from . import secure_io as _secure_io
 
+
 def target_root_identity_digest(target_fd: int) -> str:
     observed = os.fstat(target_fd)
     if not stat.S_ISDIR(observed.st_mode):

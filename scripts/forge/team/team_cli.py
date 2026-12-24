@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 
 
-
 def add_commands(sub: argparse._SubParsersAction) -> None:
     parser = sub.add_parser("team", help="Coordinate work with engineers using the same Git repository.")
     actions = parser.add_subparsers(dest="team_action", required=True)

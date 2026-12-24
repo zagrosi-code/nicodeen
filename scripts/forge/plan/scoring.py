@@ -21,6 +21,7 @@ from . import sections as _sections
 from . import traceability as _traceability
 from . import validation as _validation
 
+
 def findings_from_payload(payload: dict[str, Any]) -> list[_models.Finding]:
     return [_models.Finding(item["severity"], item["code"], item["message"], item.get("path"), item.get("recommendation"), item.get("category", "general")) for item in payload["findings"]]
 
