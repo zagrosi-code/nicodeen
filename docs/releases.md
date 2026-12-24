@@ -1,6 +1,6 @@
 # Releases
 
-## 0.11.2 — code that agents find their way in
+## 0.12.1 — code that agents find their way in
 
 Say “use nicodeen to make this codebase easy for agents to work in”.
 
