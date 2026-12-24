@@ -123,7 +123,8 @@ def test_what_nobody_tests_yet_shows_which_test_would_notice(root):
     assert report["next_action"].startswith("For REQ-CART-03: add the test that a line names to the proof if it is about the sentence, write a test for each other line")
     assert states(root)["REQ-CART-03"] == "unproven" and "REQ-CART-03" not in proofs(root)
     edit(root, SPEC, "Proof: none: nobody wrote a test", "Proof: `test_cart.py#test_clear`")
-    assert prove(root)["requirements"]["REQ-CART-03"]["state"] == "verified"
+    report = prove(root, "--req", "REQ-CART-03")
+    assert report["requirements"]["REQ-CART-03"]["state"] == "verified" and report["next_action"] == "Commit the list with its records. Then adopt check says what comes next."
 
 
 def test_the_failing_test_has_to_be_the_cited_one(root):

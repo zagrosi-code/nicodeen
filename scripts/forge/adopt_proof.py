@@ -271,8 +271,9 @@ def _next(rows: dict[str, dict[str, Any]], left: dict[str, str]) -> str:
     if any(row["state"] not in _observed.RAN for row in rows.values()):
         return "Put right what the lines above say, then prove those again."
     if not (open_ := [own for own, row in rows.items() if row["state"] != "verified"]):
-        rest = "" if not left else "write or name a test for what has none, the riskiest first, then prove it." if set(left.values()) == {NO_TEST} else "put right what the lines above say, then prove them."
-        return f"Commit the list with its records.{f' Then {rest}' if rest else ''}" if rows else f"{rest[0].upper()}{rest[1:]}" if rest else "Nothing here waits for a proof."
+        rest = "adopt check says what comes next." if not left else "write or name a test for what has none, the riskiest first, then prove it." if set(left.values()) == {NO_TEST} else \
+            "put right what the lines above say, then prove them."
+        return f"Commit the list with its records. Then {rest}" if rows else f"{rest[0].upper()}{rest[1:]}" if left else "Nothing here waits for a proof."
     if unnamed := [own for own in open_ if rows[own]["unnamed"]]:
         return f"Give a command that runs only the tests that {', '.join(unnamed)} cites, so that it is clear which one fails, and prove it again."
     named = any(rows[own]["others_notice"] for own in open_)

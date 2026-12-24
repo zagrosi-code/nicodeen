@@ -49,6 +49,8 @@ kept as typed. Where being wrong costs money, data or access, try more with `--e
 
 ## Write the missing tests
 
+Run the whole suite once before the first and keep what fails: later you have to tell those from what a new test upset.
+
 Begin with the lines that would hurt. A test for an adopted area expects what the code does today, so one that fails at
 once is a find: list it under Odd behavior, with what you expected, before you change the test. Name each new test in the
 entry's `Proof` and run `adopt prove` again; nothing has to be recorded for that.
