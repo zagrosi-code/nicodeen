@@ -22,7 +22,7 @@ from .request_words import stem, stems
 MARK = re.compile(r"(?:^|[._-])(?:tests?|specs?|cy|e2e)(?=[._-]|$)|^(?:Test|Spec)(?=[A-Z0-9_])|(?:Tests?|Specs?|IT)$")
 NAME = re.compile(r"[A-Za-z_$][\w$]*")
 BRINGS = re.compile(r"\s*(?:import|from|use|using|require\w*|include\w*|export\b.*\bfrom|\}\s*from|(?:const|let|var)\b.*\brequire\(|(?:jest|vi)\.mock)\b")
-PACKAGE = re.compile(r"^\s*(?:import\s+)?(?:[\w.]+\s+)?\"([\w./~-]+)\"\s*$", re.MULTILINE)  # What Go brings in, on a line of its own.
+PACKAGE = re.compile(r"^[ \t]*(?:import[ \t]+)?(?:[\w.]+[ \t]+)?\"([\w./~-]+)\"[ \t]*(?://.*)?$", re.MULTILINE)  # What Go brings in, on a line of its own.
 # What a line of Python brings in: how many folders up, the module, and the names from it, or the modules themselves.
 MODULES = re.compile(r"\s*(?:from\s+(?P<up>\.*)(?P<module>[\w.]*)\s+import\b(?P<names>.*)|import\s+(?P<whole>.+))")
 # A path that a script brings something in by, and what a path leaves out.

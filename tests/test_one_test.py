@@ -107,7 +107,7 @@ PROJECTS = {
     "Go": ({"go.mod": "module shop\n", "till/billing.go": "", "till/billing_test.go": "", "till/mail_test.go": ""}, "till/billing_test.go", "go test ./till"),
     "a Go package": ({"till/go.mod": "module till\n", "till/billing.go": "", "till/mail_test.go": "", "mail_test.go": ""}, "till/mail_test.go", "cd till && go test ."),
     "a Go test in another package": ({"go.mod": "module shop\n", "till/billing.go": "package till\n\nfunc SendReminder() {}\nfunc OverdueTotal() {}\n",
-                                      "flows/flows_test.go": 'package flows\n\nimport (\n\t"testing"\n\n\t"example.com/shop/till"\n)\n\nfunc TestIt(t *testing.T) { till.SendReminder(till.OverdueTotal()) }\n'},
+                                      "flows/flows_test.go": 'package flows\n\nimport (\n\t"testing"\n\n\t"example.com/shop/till" // The desk.\n)\n\nfunc TestIt(t *testing.T) { till.SendReminder(till.OverdueTotal()) }\n'},
                                      "flows/flows_test.go", "go test ./flows"),
     "Go with a tag": ({"go.mod": "module shop\n", "till/billing.go": "", "till/billing_test.go": "//go:build integration && !windows && go1.22\n\npackage till\n\nfunc TestIt(t *testing.T) {}\n"},
                       "till/billing_test.go", "go test -tags integration ./till"),
