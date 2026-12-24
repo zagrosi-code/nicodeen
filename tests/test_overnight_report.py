@@ -29,7 +29,10 @@ def test_the_page_says_what_was_built_what_waits_and_what_was_decided(night, cap
     def auth():
         build_auth(night.runtime, night.root, night.project)
         section = night.project / AUTH / "sections" / f"{SECTION}.md"
-        return {"dollars": 2.5, "tokens": 1200, "denied": ("npm install left-pad", "npm install left-pad"), "said": section.name}
+        # The host refuses some commands only for the way they are written, which nobody can allow.
+        denied = [("Bash", "cd src &&\n npm install left-pad"), ("Bash", "npm install left-pad"),
+                  ("Bash", 'pytest "$PWD" | tail; git status'), ("WebFetch", "https://example.com")]
+        return {"dollars": 2.5, "tokens": 1200, "denied": denied, "said": section.name}
 
     def billing():
         ask(night.project / BILLING, "return-shipping", "money", "--requirement", "REQ-002")
@@ -50,8 +53,8 @@ def test_the_page_says_what_was_built_what_waits_and_what_was_decided(night, cap
     assert [question["name"] for question in said["waits_for_you"]] == ["return-shipping"]
     assert said["assumed"][0]["would_build_again"] == [REPORTS]
     assert [(row["id"], row["unit"], row["decision"]) for row in said["decided"]] == [("DEC-007", REPORTS, "Amounts are floats")]
-    assert said["refused"] == {"npm install left-pad": 1}
-    assert said["cost"] == {"sessions": 3, "tokens": 1220, "dollars": 3.5, "silent": 1, "billed_to": None}
+    assert said["refused"] == {"npm install left-pad": 2, "WebFetch https://example.com": 1}
+    assert said["cost"] == {"sessions": 3, "tokens": 1220, "dollars": 3.5, "silent": 1, "not_counted_yet": 0, "billed_to": None}
     assert said["run"]["how"] == "waiting"
     page = text(night, capsys)
     print(page)
@@ -61,7 +64,7 @@ def test_the_page_says_what_was_built_what_waits_and_what_was_decided(night, cap
                  "  01-auth: REQ-001 proven", "  02-billing: not started; waits for return-shipping", "  03-reports: REQ-003 checked",
                  "  Proven: a test failed before the change and passes now.",
                  "  report-format: “Reports are CSV files.” until you say otherwise. Another answer builds again: 03-reports.",
-                 "  DEC-007 in 03-reports: Amounts are floats (reversible). Quick", "  `npm install left-pad`",
+                 "  DEC-007 in 03-reports: Amounts are floats (reversible). Quick", "  `npm install left-pad`, 2 times",
                  "Next: answer what waits for you, then let it go on."):
         assert line in page, line
 
@@ -69,7 +72,7 @@ def test_the_page_says_what_was_built_what_waits_and_what_was_decided(night, cap
 def test_a_project_without_a_run_says_where_it_is(night, capsys):
     said = report(night)
     assert said["run"] is None and said["cost"] is None and said["next_action"].startswith(f"plan unit {AUTH}")
-    assert "overnight start --path" in said["next_command"]
+    assert "overnight" not in (said["next_command"] or "")
     assert text(night, capsys).startswith("0 of 3 units built.\n\nBuilt\n  01-auth: not started\n")
 
 
@@ -81,7 +84,7 @@ def test_what_was_set_aside_and_put_back_is_named_with_the_way_back(night, capsy
 
     night.go(nowhere, night.build(BILLING, REPORTS))
     said = report(night)
-    assert said["set_aside"][0]["files"] == 1 and "undo restore" in said["set_aside"][0]["bring_back"]
+    assert said["set_aside"][0]["files"] == ["src/half.py"] and "undo restore" in said["set_aside"][0]["bring_back"]
     page = text(night, capsys)
     assert "1 file of 01-auth: " in page and "requirements.md changed: " in page
 
@@ -102,6 +105,7 @@ def test_a_run_shows_what_it_does_while_it_goes_on(night, capsys):
     said, page = seen
     assert (said["run"]["state"], said["run"]["unit"]) == ("going on", AUTH) and "overnight stop" in said["next_command"]
     assert f"The run is going on, with {AUTH} since " in page and "Next: leave it to work, or end it." in page
+    assert "The first session is not counted yet." in page
     done = report(night)
     assert done["next_command"].startswith("git log --stat ") and text(night, capsys).startswith("Everything is built.")
 

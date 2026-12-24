@@ -1,4 +1,4 @@
-"""Keep the questions only the person can answer beside the work they are about, and hold back what depends on them.
+"""Keep the questions only the user can answer beside the work they are about, and hold back what depends on them.
 
 Each question is a file of its own that travels with the project in Git, so an answer reaches every checkout and two
 branches that ask at once do not collide. Everything that no open question names goes on.
@@ -108,7 +108,7 @@ def waiting(planning_dir: Path, sections: Iterable[str]) -> dict[str, dict[str, 
     except (OSError, ValueError) as exc:  # It could name any of them.
         return {section: {"outcome": WAITING, "reason": str(exc), "evidence": None} for section in sections}
     return {section: {"outcome": WAITING, "evidence": None, "question": question["name"],
-                      "reason": f"the person has yet to answer `{question['name']}`: {question['question']}"}
+                      "reason": f"the user has yet to answer `{question['name']}`: {question['question']}"}
             for question in reversed(questions) for section in sections if _names(question, here.unit, section)}
 
 
@@ -157,13 +157,26 @@ def _option(text: str) -> dict[str, str]:
     return {"answer": " ".join(answer.split()), "changes": " ".join(changes.split())}
 
 
+def _policy_here(args: argparse.Namespace) -> dict[str, str]:
+    """The levels of the repository given, or of the one that --path or this folder is in."""
+    from . import provenance
+
+    if args.target_dir:
+        return _decision_policy.in_force(_storage.resolve_path(args.target_dir))
+    try:
+        root = provenance.repo_root(_storage.resolve_path(args.path or "."))
+    except ValueError:  # A project without Git keeps its settings in the folder it is worked on from.
+        root = Path.cwd()
+    return _decision_policy.in_force(root)
+
+
 def ask(args: argparse.Namespace) -> dict[str, Any]:
-    levels = _decision_policy.in_force(_storage.resolve_path(args.target_dir))
+    levels = _policy_here(args)
     if args.topic not in levels:
         raise ValueError(f"--topic {args.topic}: the topics here are {', '.join(levels)}.")
     if (level := levels[args.topic]) == "decide":
-        return {"asked": False, "level": level, "next_action": f"decide it yourself: the policy leaves {args.topic} to you. Log it "
-                                                               "as a DEC-* row, decided by `default`"}
+        return {"asked": False, "level": level, "next_action": f"decide it yourself, and log it as a DEC-* row: "
+                                                               f"{_decision_policy.decided_by(args.topic)}"}
     if not NAME.fullmatch(args.name) or len(args.name) > 40:
         raise ValueError(f"{args.name}: name the question in a few lowercase words joined by hyphens, such as return-shipping.")
     here, text = place(Path(args.path)), " ".join(args.question.split())
@@ -171,9 +184,9 @@ def ask(args: argparse.Namespace) -> dict[str, Any]:
         if before["question"] != text:
             raise ValueError(f"Another question has the name {args.name}: “{before['question']}” Choose another name.")
         if before["state"] == "answered":
-            return {"asked": False, "level": level, "answer": before["answer"]["text"], "next_action": "go by the answer the person gave"}
+            return {"asked": False, "level": level, "answer": before["answer"]["text"], "next_action": "go by the answer the user gave"}
         if before["state"] == "open" and level != "wait":
-            raise ValueError(f"{args.name} waits for the person's answer: asking it again under another topic does not change that.")
+            raise ValueError(f"{args.name} waits for the user's answer: asking it again under another topic does not change that.")
     options = [_option(option) for option in args.option]
     if not all(option["answer"] for option in options) or len(options) > len(LETTERS):
         raise ValueError(f"Give up to {len(LETTERS)} options, each a whole statement that could stand in the brief.")
@@ -190,7 +203,7 @@ def ask(args: argparse.Namespace) -> dict[str, Any]:
                 "asked_at": before["asked_at"] if before else _storage.now_iso(), "answer": None}
     path = save(here.root, question)
     return {"asked": True, "level": level, "path": str(path), "question": question,
-            "next_action": (f"go on with “{options[0]['answer']}”: the person sees it as assumed and can still change it"
+            "next_action": (f"go on with “{options[0]['answer']}”: the user sees it as assumed and can still change it"
                             if level == "assume" else
                             f"go on with everything else: {_listed(question)} waits for the answer")}
 
@@ -200,7 +213,7 @@ def _listed(question: Mapping[str, Any]) -> str:
 
 
 def shown(question: Mapping[str, Any]) -> list[str]:
-    """A question as the person reads it, answerable with its name and a letter."""
+    """A question as the user reads it, answerable with its name and a letter."""
     about = ", ".join(filter(None, [question["topic"], *question["requirements"]]))
     held = f"; holds back {_listed(question)}" if question["blocks"] and question["state"] == "open" else ""
     lines = [f"{question['name']} ({about}{held})", f"  {question['question']}"]
@@ -216,7 +229,7 @@ def how_to_answer(root: Path) -> str:
 
 def _text(payload: dict[str, Any]) -> list[str]:
     if "decisions" in payload:
-        return _decision_policy.described(payload["decisions"])
+        return _decision_policy.listed(payload["decisions"])
     if "questions" not in payload:
         return [payload.get("answer") or "", payload["next_action"]] if payload.get("success") else [f"Error: {payload['error']}"]
     lines = []
@@ -229,7 +242,8 @@ def _text(payload: dict[str, Any]) -> list[str]:
 def run(args: argparse.Namespace) -> int:
     try:
         if args.question_action == "policy":
-            payload = {"decisions": _decision_policy.in_force(_storage.resolve_path(args.target_dir))}
+            payload = {"decisions": (levels := _policy_here(args)), "about": _decision_policy.about(levels),
+                       "levels": _decision_policy.LEVELS}
         elif args.question_action == "ask":
             payload = ask(args)
         else:
@@ -242,7 +256,7 @@ def run(args: argparse.Namespace) -> int:
 
 
 def add_commands(sub, invoke_command) -> None:
-    parser = sub.add_parser("question", help="Ask the person without stopping, list what waits for them, answer, or say who decides what.")
+    parser = sub.add_parser("question", help="Ask the user without stopping, list what waits for them, answer, or say who decides what.")
     actions = parser.add_subparsers(dest="question_action", required=True)
     asked = actions.add_parser("ask", help="Save a question by the policy: only what it names waits for the answer.")
     asked.add_argument("name", help="A few words joined by hyphens, such as return-shipping.")
@@ -253,7 +267,7 @@ def add_commands(sub, invoke_command) -> None:
                        help=f"A whole statement that could stand in the brief, then '{MARK.strip()}' and what it changes. The first is your recommendation.")
     asked.add_argument("--requirement", action="append", default=[], help="A REQ-* it settles; repeat for each.")
     asked.add_argument("--blocks", action="append", default=[], help="A UNIT or UNIT/section that waits for it; repeat for each.")
-    listed = actions.add_parser("list", help="What waits for the person, and what was assumed for now.")
+    listed = actions.add_parser("list", help="What waits for the user, and what was assumed for now.")
     listed.add_argument("--path", help="The project or plan folder; needed only when the repository has several.")
     listed.add_argument("--all", action="store_true", help="Answered ones too.")
     told = actions.add_parser("answer", help="Answer one, or change what was decided for you: only what that changes is built again.")
@@ -262,7 +276,8 @@ def add_commands(sub, invoke_command) -> None:
     told.add_argument("--path", help="The project, unit or plan folder; needed only when several have a question of that name.")
     told.set_defaults(func=invoke_command, handler=("answers", "run"))
     policy = actions.add_parser("policy", help="Say in plain words who decides what here.")
+    policy.add_argument("--path", help="A folder of the repository; this one otherwise.")
     for action in (asked, policy):
-        action.add_argument("--target-dir", default=".", help="The repository whose .nicodeen/config.json holds the policy.")
+        action.add_argument("--target-dir", help="The repository whose .nicodeen/config.json holds the policy, if not that of --path.")
     for action in (asked, listed, policy):
         action.set_defaults(func=invoke_command, handler=("questions", "run"))

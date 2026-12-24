@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import shlex
+
 import pytest
 
-from attestation_support import commit, run
+from attestation_support import commit, git, run
 from test_answers import answer
 from test_overnight_run import AUTH, BILLING, REPORTS, Night
 from test_project_ledger import SECTION, capture, finish, plan_auth, record
@@ -30,18 +32,18 @@ def checks(night, *codes, **how):
     return session
 
 
-def blocks(night, *before: str):
-    """A session that ends the section blocked, after the stages that lead there."""
+def blocks(night, *before: str, section: str = SECTION):
+    """A session that ends a section blocked, after the stages that lead there."""
     def session():
         for stage in (*before, "blocked"):
             why = ("--reason", "The signing key is missing.", "--requirement", "REQ-001") if stage == "blocked" else ()
-            code, said = run(night.runtime, "implement-progress", "--planning-dir", str(night.unit), "--section", SECTION,
+            code, said = run(night.runtime, "implement-progress", "--planning-dir", str(night.unit), "--section", section,
                              "--stage", stage, *why)
             assert code == 0, said
     return session
 
 
-def test_the_same_failure_in_two_sessions_leaves_the_unit_to_the_person(night):
+def test_the_same_failure_in_two_sessions_leaves_the_unit_to_the_user(night):
     end, rounds = night.go(checks(night, 1, how="budget"), checks(night, 1, how="budget"), night.build(BILLING, REPORTS))
     assert end.how == "waiting" and "parked" not in rounds[0]
     asked = night.question(rounds[1]["parked"])["question"]
@@ -49,7 +51,7 @@ def test_the_same_failure_in_two_sessions_leaves_the_unit_to_the_person(night):
     assert "section-01-normalize last failed" in night.prompts[1] and "check exited 1" in night.prompts[1]
 
 
-def test_a_check_that_fails_after_it_passed_on_the_same_files_leaves_the_unit_to_the_person(night):
+def test_a_check_that_fails_after_it_passed_on_the_same_files_leaves_the_unit_to_the_user(night):
     _, rounds = night.go(checks(night, 1, 0, how="budget"), checks(night, 1), night.build(BILLING, REPORTS))
     assert not rounds[0]["flips"] and "parked" not in rounds[0]  # What it needed may have been installed in between.
     assert rounds[1]["flips"] and "passed and then failed on the very same files" in night.question(rounds[1]["parked"])["question"]
@@ -68,11 +70,54 @@ def test_a_blocked_section_is_asked_about_and_a_ruling_that_did_not_help_again(n
     assert end.how == "waiting" and night.question(name)["state"] == "open"
 
 
+def test_what_a_blocked_section_left_does_not_fail_the_units_that_go_on(tmp_path, monkeypatch):
+    night, second = Night(tmp_path, monkeypatch), "section-02-tokens"
+    night.unit = plan_auth(night.root, night.project, second)
+    code, said = run(night.runtime, "implement-setup", "--sections-dir", str(night.unit / "sections"), "--target-dir", str(night.root),
+                     "--flight", "off")
+    assert code == 0, said
+    commit(night.root, "Set up")
+
+    def proves_one_and_blocks_the_other():
+        record(night.runtime, night.root, night.unit)
+        (night.root / "tests/test_tokens.py").write_text("def test_tokens():\n    assert False\n", encoding="utf-8")
+        blocks(night, section=second)()
+
+    def billing():
+        assert (night.root / "src/auth.py").exists() and not (night.root / "tests/test_tokens.py").exists()
+        return night.build(BILLING, REPORTS)()
+
+    end, rounds = night.go(proves_one_and_blocks_the_other, billing)
+    assert end.how == "waiting" and rounds[0]["aside"]["files"] == ["tests/test_tokens.py"] and "parked" not in rounds[0]
+    assert git(night.root, "show", "--format=", "--name-only", rounds[0]["to"], "--", "src", "tests").splitlines() == [
+        "src/auth.py", "tests/test_auth.py"]
+    assert answer(f"{AUTH}-02-tokens", "Tokens", "last", "a", "day.", path=night.project)[0] == 0
+    commit(night.root, "Answer")
+
+    def goes_on():
+        note = next(line for line in night.prompts[-1].splitlines() if "is set aside" in line)
+        helper = shlex.split(note.partition("from it: ")[2])
+        assert run(night.runtime, *helper[helper.index("undo"):])[0] == 0
+        assert (night.root / "tests/test_tokens.py").exists() and (night.root / f"src/{REPORTS}.py").exists()
+        return {"how": "stopped"}
+
+    night.go(goes_on)
+
+
 def test_a_section_blocked_before_the_run_is_asked_about_and_the_rest_is_built(night):
     blocks(night)()
     commit(night.root, "Blocked")
     end, rounds = night.go(night.build(BILLING, REPORTS))
     assert end.how == "waiting" and [entry["unit"] for entry in rounds] == [BILLING]
+
+
+def test_a_section_blocked_just_before_the_plan_ran_out_is_asked_about(night):
+    def spent():
+        blocks(night)()
+        return {"how": "limit", "resets_at": night.now + 60}
+
+    end, rounds = night.go(spent, night.build(BILLING, REPORTS))
+    assert end.how == "waiting" and rounds[0]["asked"] == [f"{AUTH}-01-normalize"]
 
 
 def test_a_unit_whose_suite_fails_names_the_check(night):

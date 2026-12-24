@@ -444,7 +444,7 @@ def _unit_row(project_dir: Path, split: str, unit: Unit, manifest: projects.Mani
 
 
 def workable(units: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The units with work left that can go on. One that needs a person's answer first cannot, and neither can those
+    """The units with work left that can go on. One that needs the user's answer first cannot, and neither can those
     that depend on it while nothing of it is built; what an answer changes later is for the changed requirement to say."""
     left = {unit["unit"]: unit for unit in units if unit["state"] != "done" and not unit.get("finished")}
     stopped = {name for name, unit in left.items() if unit.get("waits_for")}
@@ -506,7 +506,7 @@ def _evidence_action(project_dir: Path,
     """The first step section evidence asks for, across units in manifest order: a failing rerun, changed evidence
     of a done unit, a record that no longer validates, then a section waiting for the user's ruling. A unit still
     building or finishing reaches changed evidence through its own Finish, whose integration run follows its last
-    record. One that needs the person's answer first is left alone until then."""
+    record. One that needs the user's answer first is left alone until then."""
     for wanted in EVIDENCE_ORDER:
         for split, unit, row in units:
             if "waits_for" in row or wanted == "stale" and unit.state != "done":
@@ -557,7 +557,7 @@ def _unit_action(units: list[dict[str, Any]], requirements: list[dict[str, Any]]
     prove each requirement; `unchecked` names done units' sections whose records hashed no files."""
     waiting = next(iter(workable(units)), None)
     if waiting is None and (asked := sorted({name for unit in units for name in unit.get("waits_for", ())})):
-        return f"ask the person: every unit left waits for the answer to {', '.join(asked)}", None
+        return f"ask the user: every unit left waits for the answer to {', '.join(asked)}", None
     if waiting is None:
         if uncovered := [row for row in requirements if row["state"] == "uncovered"]:
             split = uncovered[0]["unit"]

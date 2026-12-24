@@ -1,4 +1,4 @@
-"""Choose what a run builds next, notice when that goes nowhere, and leave the person a question instead of trying on."""
+"""Choose what a run builds next, notice when that goes nowhere, and leave the user a question instead of trying on."""
 from __future__ import annotations
 
 from collections.abc import Collection
@@ -41,7 +41,7 @@ def choose(project: Path) -> Step:
     """The ledger's own next step, so that a run and a person who asks `status` go on in the same place."""
     found = _ledger.project_ledger(project)
     action = found["next_action"]
-    for start, done in (("project complete", "complete"), ("ask the person", "waiting")):
+    for start, done in (("project complete", "complete"), ("ask the user: ", "waiting")):
         if action.startswith(start):
             return Step(None, action, done)
     named = {match.start(): row["unit"] for row in found["ledger"]["units"] if not action.startswith("repair the project")
@@ -81,6 +81,17 @@ def tried(standing: Standing) -> list[str]:
     if standing.left:
         return [name for name, status in standing.left.items() if status not in (*RULED, _questions.WAITING)]
     return [] if standing.state == "done" else [SUITE]
+
+
+def proven(root: Path, unit_dir: Path) -> set[str]:
+    """The files of the checkout that the unit's recorded sections were proven with."""
+    found = set()
+    for record in _state.load_implementation_state(unit_dir)["completed_sections"].values():
+        snapshot = record.get("input_snapshot") or {}
+        named = {*(snapshot.get("code") or {}), *(record.get("files_changed") or ()), *(record.get("test_files") or ())}
+        paths = (Path(snapshot.get("target_dir") or root, name) for name in named)
+        found |= {path.relative_to(root).as_posix() for path in paths if path.is_relative_to(root)}
+    return found
 
 
 def _receipts(unit_dir: Path, sections: Collection[str]) -> dict[str, list[dict[str, Any]]]:
@@ -138,12 +149,12 @@ def _ask(project: Path, name: str, kind: str, text: str, held: str, options: lis
 
 
 def park(project: Path, unit: str, why: str) -> str:
-    """Hold back a unit that got nowhere until the person says how to go on. Returns the question's name."""
+    """Hold back a unit that got nowhere until the user says how to go on. Returns the question's name."""
     return _ask(project, f"{unit.lower()}-stuck", "stuck", f"{unit} got stuck: {why} How should it go on?", unit, [AGAIN])
 
 
 def rulings(project: Path, unit: str, *, new: bool) -> list[str]:
-    """Ask about each section that a session ended blocked or disputed. After a session, that includes one the person
+    """Ask about each section that a session ended blocked or disputed. After a session, that includes one the user
     has ruled on before: it could not go on with the answer. `new` asks only about those never asked about."""
     unit_dir, asked = project / unit, []
     entries = {name: entry["status"] for name, entry in _ledger.read_unit(unit_dir).sections.items() if entry["status"] in RULED}

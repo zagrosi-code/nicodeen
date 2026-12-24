@@ -301,6 +301,8 @@ class _Context(ShellReader):
         can be allowed, its hint names the entries all of them need."""
         found = list(dict.fromkeys(finding for rule, check in _CHECKS.items() if self.config.enabled(rule)
                                    for finding in check(self)))
+        if self.env.get("NICODEEN_UNATTENDED"):  # `unattended.MARKER`: nobody watches this session.
+            found += [Finding("unattended", *said) for said in _runtime("overnight_guard").refused(self)]
         hints = {}
         for rule in dict.fromkeys(finding.rule for finding in found):
             group = [finding for finding in found if finding.rule == rule]

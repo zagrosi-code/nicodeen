@@ -90,7 +90,7 @@ def test_a_changed_mind_replaces_the_answer(shop):
     assert question(project)["answer"]["text"] == CUSTOMER and len(lines(project / "requirements.md")) == 1
 
 
-def test_a_requirement_the_person_reworded_too_stays_open_for_its_spec(shop):
+def test_a_requirement_the_user_reworded_too_stays_open_for_its_spec(shop):
     _, project = shop
     edit(project / "requirements.md", "Bill signed-in users.", "Bill signed-in users monthly.")
     code, _ = answer("return-shipping", "b", path=project)
@@ -98,7 +98,7 @@ def test_a_requirement_the_person_reworded_too_stays_open_for_its_spec(shop):
     assert code == 0 and row["state"] == "changed" and "respecified" not in row["change"] and "monthly" in row["change"]["now"]
 
 
-def test_a_decision_made_for_the_person_is_taken_back(shop):
+def test_a_decision_made_for_the_user_is_taken_back(shop):
     _, project = shop
     planned(project, BILLING)
     plan = project / BILLING / "sections" / f"{SECTION}.md"

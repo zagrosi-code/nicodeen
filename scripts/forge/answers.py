@@ -1,4 +1,4 @@
-"""Take the person's answer into the brief and the specs it is about, so that only what it changes is built again."""
+"""Take the user's answer into the brief and the specs it is about, so that only what it changes is built again."""
 from __future__ import annotations
 
 import argparse
@@ -152,7 +152,7 @@ def _into_project(root: Path, question: dict[str, Any], text: str, confirmed: bo
         for path, content in ((manifest.source, said), *specs.items()):
             _storage.write_bytes(path, content)
         for unit, ids in owned.items():
-            # A requirement whose wording the person changed as well stays open: its spec has yet to say that.
+            # A requirement whose wording the user changed as well stays open: its spec has yet to say that.
             if open_ids := [name for name in ids if name not in changing]:
                 if root / unit / "spec.md" in specs:
                     _settle(root, open_ids, None)
@@ -199,7 +199,7 @@ def _decision(here: _questions.Place, name: str) -> dict[str, Any]:
 
 
 def _chosen(question: dict[str, Any], words: list[str]) -> str:
-    """The answer a letter stands for, or the person's own words."""
+    """The answer a letter stands for, or the user's own words."""
     said, options = " ".join(" ".join(words).split()), question["options"]
     if len(said) == 1:
         letters = _questions.LETTERS[:len(options)]

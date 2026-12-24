@@ -1,9 +1,12 @@
-"""What a session that nobody watches may do through the helper: only what the person approved before it started."""
+"""What a session that nobody watches may do through the helper: only what the user approved before it started."""
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterable, Sequence
 import os
 from pathlib import Path
+import re
+import shlex
 from typing import Any
 
 from . import output as _output
@@ -12,7 +15,7 @@ from . import storage as _storage
 MARKER = "NICODEEN_UNATTENDED"  # In the environment of a run's sessions: the run's folder.
 APPROVED = "approved.json"  # There: the policy, and the commands a session may give the helper to run, or null for any.
 LOOK = .5  # Seconds: another look at the same lock is over long before.
-ANSWERS = "answers"  # There too: what the person answered while a session ran, which the runner takes in after it.
+ANSWERS = "answers"  # There too: what the user answered while a session ran, which the runner takes in after it.
 
 
 def folder(target: Path) -> Path:
@@ -39,13 +42,13 @@ def running(target: Path) -> Path | None:
 
 
 def approval() -> dict[str, Any] | None:
-    """What the person approved for the run this session belongs to; None where someone watches."""
+    """What the user approved for the run this session belongs to; None where someone watches."""
     folder = os.environ.get(MARKER)
     return _storage.load_json(Path(folder) / APPROVED) if folder else None
 
 
 def _beyond(args: argparse.Namespace) -> str | None:
-    """What a command would do that only the person may: reach past the project, or lift what they said."""
+    """What a command would do that only the user may: reach past the project, or lift what they said."""
     handler, given = ".".join(args.handler), vars(args)
     if (handler in ("installation.install_codex", "automatic_updates.run")
             or given.get("hooks_action") in ("install", "uninstall")):
@@ -65,24 +68,39 @@ def _beyond(args: argparse.Namespace) -> str | None:
     return None
 
 
-def covers(allowed: list[str], argv: list[str]) -> bool:
+def covers(allowed: list[str], argv: Sequence[str | None]) -> bool:
     """Whether an approved command, which stands for itself and whatever arguments follow it, covers this one."""
     return argv[:len(allowed)] == allowed
 
 
+def in_folder(command: list[str]) -> tuple[str, list[str]]:
+    """The folder of the checkout that an approved command is for, and its words there: a check of a subfolder reads
+    `sh -c 'cd web && npm test'`, and a session that went there runs `npm test`."""
+    if command[:2] == ["sh", "-c"] and len(command) == 3 and re.fullmatch(r"cd [^;&|<>$`]+ && [^;&|<>$`]+", command[2]):
+        words = shlex.split(command[2])
+        if words[2] == "&&":
+            return words[1], words[3:]
+    return "", command
+
+
+def listed(commands: Iterable[list[str]]) -> str:
+    return ", ".join(f"`{_output.pretty_command(words)}`" + (f" in {folder}" if folder else "")
+                     for folder, words in map(in_folder, commands)) or "none"
+
+
 def check(args: argparse.Namespace) -> None:
-    """Refuse a command that is the person's, or that hands the helper another command which the session could not run
+    """Refuse a command that is the user's, or that hands the helper another command which the session could not run
     itself: the host decides on `helper implement-verify -- ANYTHING` by its first words."""
     if (approved := approval()) is None:
         return
     if what := _beyond(args):
-        raise PermissionError(f"Nobody watches this session, so it cannot {what}: only the person can. Go on with the rest.")
+        raise PermissionError(f"Nobody watches this session, so it cannot {what}: only the user can. Go on with the rest.")
     given = getattr(args, "command_argv", None) or getattr(args, "argv", None) or []
     _check(approved, given[1:] if given[:1] == ["--"] else given)
 
 
 def check_command(argv: list[str]) -> None:
-    """Refuse a command from a record or a plan, which a session can write, unless the person approved it."""
+    """Refuse a command from a record or a plan, which a session can write, unless the user approved it."""
     if approved := approval():
         _check(approved, argv)
 
@@ -90,6 +108,5 @@ def check_command(argv: list[str]) -> None:
 def _check(approved: dict[str, Any], argv: list[str]) -> None:
     commands = approved["commands"]
     if argv and commands is not None and not any(covers(allowed, argv) for allowed in commands):
-        raise PermissionError(f"`{_output.pretty_command(argv)}` is not among the commands approved for this run: "
-                              + ", ".join(f"`{_output.pretty_command(allowed)}`" for allowed in commands)
-                              + ". Use one of them, or go on without it and say so in your last message.")
+        raise PermissionError(f"`{_output.pretty_command(argv)}` is not among the commands approved for this run: {listed(commands)}. "
+                              "Use one of them, or go on without it and say so in your last message.")

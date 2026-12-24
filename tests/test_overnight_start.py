@@ -1,6 +1,7 @@
 """Starting, stopping and killing a real run, whose sessions are a stand-in for the host's program."""
 from __future__ import annotations
 
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -27,6 +28,9 @@ prompt = sys.stdin.buffer.read().decode("utf-8")
 with (here / "calls").open("a", encoding="utf-8") as calls:
     calls.write(json.dumps([args, prompt]) + "\\n")
 print(json.dumps({"type": "system", "subtype": "init", "session_id": "s"}), flush=True)
+if (here / "tool").exists():
+    print(json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "1", "name": "Bash", "input": {}}]}}))
+    print(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "1", "content": "ok"}]}}), flush=True)
 while (here / "gate").exists():
     time.sleep(.05)
 unit = prompt.partition("Build unit ")[2].split()[0]
@@ -93,22 +97,25 @@ def house(tmp_path, monkeypatch):
     return House(tmp_path, monkeypatch)
 
 
-def test_nothing_starts_before_the_person_agrees_to_exactly_what_it_may_do(house):
+def test_nothing_starts_before_the_user_agrees_to_exactly_what_it_may_do(house):
     code, said = house.start("--until", "07:00")
     assert code == 1 and said["error_code"] == "approval-required" and not house.calls()
     assert said["units_left"] == [AUTH, BILLING] and said["first_step"].startswith(f"plan unit {AUTH}")
-    assert said["may"][1] == "run `npm run test`, with any arguments" and "push, release, deploy or publish" in said["never"]
+    assert said["may"][1] == "run `npm run test`, `npm test`, with any arguments" and "push, release, deploy or publish" in said["never"]
     assert "07:00" in said["ends"][0] and "--max-budget-usd 20" in said["session_command"]
     assert any("cannot install packages" in note for note in said["notes"])
     agreed = said["next_command"].split()[-1]
     code, other = house.start("--until", "07:00", "--allow", "npm install", "--approve", agreed)
     assert code == 1 and "That approval is for something else" in other["error"] and not house.calls()
-    assert other["may"][1] == "run `npm install`, `npm run test`, with any arguments"
+    assert other["may"][1] == "run `npm install`, `npm run test`, `npm test`, with any arguments"
     assert other["next_command"].split()[-1] != agreed
 
 
 def test_a_run_goes_on_by_itself_and_tells_what_it_did(house):
-    house.helper("report")
+    git(house.root, "branch", "-m", "main")
+    git(house.root, "branch", "overnight/project")  # The last run's, merged since.
+    assert house.start()[1]["may"][0].endswith("commit on overnight/project-2, a new branch from main")
+    assert git(house.root, "branch", "--show-current") == "main"
     said = house.helper("start", *house.approved())
     assert said["started"] and "overnight stop" in said["stop_command"], said
     assert house.over(), house.state
@@ -117,7 +124,7 @@ def test_a_run_goes_on_by_itself_and_tells_what_it_did(house):
     (args, prompt), _ = house.calls()
     assert args[0] == "-p" and str(house.root / ".git/nicodeen/overnight/settings.json") in args and AUTH in prompt
     report = house.helper("report")
-    assert report["run"]["how"] == "complete" and report["cost"]["dollars"] == 1.0
+    assert report["run"]["how"] == "complete" and report["cost"]["dollars"] == 1.0 and report["run"]["branch"] == "overnight/project-2"
     code, said = house.start()
     assert code == 1 and "nothing to build now" in said["error"]
 
@@ -132,7 +139,11 @@ def test_a_killed_run_goes_on_with_the_session_that_outlived_it(house):
     assert wait_until(lambda: forge().unattended.running(house.root) is None)
     assert house.helper("report")["run"] | {"state": "cut off", "session_still_works": True} == house.helper("report")["run"]
     deadline = house.state["ends"]
-    house.helper("start", *go)
+    unit = plan_auth(house.root, house.project)  # A half-written plan already names commands nobody was asked about.
+    section = unit / "sections" / f"{SECTION}.md"
+    section.write_text(section.read_text(encoding="utf-8") + "\nCommand: `node other.js`\n", encoding="utf-8")
+    assert house.start("--hours", "3", *go)[1]["error_code"] == "approval-required"
+    assert house.helper("start", *go)["started"]
     gate.unlink()
     assert house.over() and house.state["ended"]["how"] == "complete"
     assert [entry["how"] for entry in house.state["rounds"]] == ["finished", "finished"] and len(house.calls()) == 2
@@ -167,7 +178,9 @@ def changed(house) -> None:
 
 
 @pytest.mark.parametrize("prepare, options, said", [
-    (lambda house: git(house.root, "branch", "-m", "main"), (), "make one with `git switch -c overnight/project`"),
+    (lambda house: (git(house.root, "branch", "-m", "main"), git(house.root, "switch", "-q", "-c", "overnight/project"),
+                    git(house.root, "commit", "-q", "--allow-empty", "-m", "Last night"), git(house.root, "switch", "-q", "main")), (),
+     "overnight/project holds work that main does not: go on there with `git switch overnight/project`, or merge it first."),
     (lambda house: git(house.root, "switch", "-q", "--detach"), (), "No branch is checked out here"),
     (changed, (), "Commit your own changes first, or put them where Git ignores them, since sessions commit what they find: notes.txt"),
     (lambda house: os.environ.update(CODEX_SANDBOX="seatbelt"), (), "itself runs in a sandbox"),
@@ -209,7 +222,7 @@ def test_the_policy_decides_whether_sessions_may_publish(house):
     assert any("your policy leaves money to the agent" in note for note in said["notes"])
 
 
-def test_a_changed_policy_needs_the_persons_yes_again(house):
+def test_a_changed_policy_needs_the_users_yes_again(house):
     go = house.approved()
     house.helper("start", *go)
     assert house.over()
@@ -241,20 +254,22 @@ def test_the_checks_a_plan_names_are_offered_without_what_they_ran_on(house):
     session = forge().overnight_session
     found = session.checks(house.root, house.project)
     assert ["node", "--test"] in found and ["npm", "run", "test"] in found
+    section.write_text(section.read_text(encoding="utf-8") + "\ntest_command: TODO\n", encoding="utf-8")
+    assert session.checks(house.root, house.project) == found
     assert session._stem(["pytest", "tests/test_a.py", "-q"]) == ["pytest"]
     assert session._stem(["uv", "run", "pytest", "-q", "tests"]) == ["uv", "run", "pytest", "-q", "tests"]
 
 
 def test_a_session_gets_its_rules_from_the_run(house):
     runtime = forge()
-    asked = {"commands": [["npm", "test"], ["sh", "-c", "cd web && npm test"]], "outside": [], "sandbox": False, "host": "claude",
+    asked = {"commands": [["npm", "test"], ["sh", "-c", "cd web && npm run lint"]], "outside": [], "sandbox": False, "host": "claude",
              "decisions": runtime.decision_policy.read(house.root)}
     folder, brief = house.root / ".git/nicodeen/overnight", house.project / "requirements.md"
     rules = runtime.overnight_session.rules(asked, house.root, folder, [brief])
     allow, deny = rules["permissions"]["allow"], rules["permissions"]["deny"]
-    assert "Bash(npm test *)" in allow and not any("sh -c" in rule for rule in allow)
+    assert {"Bash(npm test *)", "Bash(npm run lint *)"} <= set(allow) and not any("sh -c" in rule for rule in allow)
     assert f'Bash(python3 "{SCRIPT}" *)' in allow and "Bash(git commit *)" in allow
-    assert "Bash(git push *)" in deny and "Bash(git commit * --amend*)" in deny
+    assert "Bash(git push *)" in deny and "mcp__*" in deny and rules["disableAllHooks"] is False
     assert any(rule.startswith("Edit(//") and rule.endswith("/project/requirements.md)") for rule in deny)
     assert rules["hooks"]["PreToolUse"] and "sandbox" not in rules
     asked |= {"commands": None, "outside": [["docker", "compose"]], "sandbox": True}
@@ -263,12 +278,33 @@ def test_a_session_gets_its_rules_from_the_run(house):
     assert sandbox["filesystem"]["denyWrite"] == [str(folder)]
 
 
-def test_what_the_persons_own_settings_allow_is_said(house, monkeypatch, tmp_path):
-    home = tmp_path / "claude"
-    home.mkdir()
-    (home / "settings.json").write_text('{"permissions": {"allow": ["Bash(brew install:*)", "WebSearch"]}}', encoding="utf-8")
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home))
-    assert any("already allow 1 command in every session, here too: brew install:*." in note for note in house.start()[1]["notes"])
+def test_a_session_whose_guard_stays_silent_is_ended_at_once(house):
+    (house.hosts / "tool").touch()
+    (house.hosts / "gate").touch()  # It would go on, and on.
+    house.helper("start", *house.approved())
+    assert house.over() and house.state["ended"]["how"] == "error", house.state
+    assert "did not call this run's guard" in house.state["ended"]["said"] and len(house.state["rounds"]) == 1
+    (house.hosts / "gate").unlink()
+    forge().hook_calls.note({}, house.root, "claude", "guard")
+    assert not forge().overnight_run.Runner(house.root, house.project, house.root, house.state)._unguarded(
+        {"Bash"}, datetime.fromisoformat(house.state["started_at"]))
+
+
+def test_what_git_cannot_bring_back_is_named_before_the_run_and_after_it(house):
+    (house.root / ".gitignore").write_text("*.lock\n/data\n", encoding="utf-8")
+    commit(house.root, "Ignore the data")
+    (house.root / "data").mkdir()
+    (house.root / "data/orders.json").write_text("[1]", encoding="utf-8")
+    assert any("Git ignores 1 file that it could not bring back: data/orders.json. " in note for note in house.start()[1]["notes"])
+    gate = house.hosts / "gate"
+    gate.touch()
+    house.helper("start", *house.approved())
+    assert wait_until(house.calls)
+    (house.root / "data/orders.json").write_text("[]", encoding="utf-8")
+    gate.unlink()
+    assert house.over()
+    lost, = house.helper("report")["not_in_git"]
+    assert (lost["path"], lost["how"]) == ("data/orders.json", "changed") and Path(lost["copy"]).read_text(encoding="utf-8") == "[1]"
 
 
 def test_the_time_a_run_ends_is_the_next_one_on_the_clock():

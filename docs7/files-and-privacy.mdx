@@ -18,9 +18,11 @@ Your coding agent still sends what it reads to its own model, as it does without
 | Where | What is in it | Commit it? |
 | --- | --- | --- |
 | `planning/`, or the folder you name | Plans, results of checks, reviews | If your team should share them |
+| `.zagrosi-project/questions/` in it | What a [build without you](/overnight) asks, and your answers | Yes, with the plans |
 | `.nicodeen/` files such as `guardrails.json`, `team.json`, `lessons.md` and `rules/` | What you allow, the team board's address, what the project learned | Yes |
 | `.nicodeen/guardrails/`, `security/`, `briefs/`, `hooks/` and `handover/` | What was blocked, the answers of a security check, rules already shown, when each hook last ran, [notes](/resume#leave-a-handoff-note-when-there-is-no-plan) for the next session | No. A `.gitignore` in each keeps them out |
 | `.git/nicodeen/undo` | States saved for [undo](/undo), and what a [finish check](/finish-check) compares with | It can't be |
+| `.git/nicodeen/overnight` | The last two [overnight builds](/overnight): what each session was asked, did and said | It can't be |
 | `.claude/settings.json`, `.codex/hooks.json` | The [hooks](/hooks) you installed | No. They hold paths from this computer |
 | `~/Library/LaunchAgents`, `~/Library/Logs/nicodeen` | [Daily updates](/update), if you turned them on | – |
 
@@ -50,7 +52,7 @@ Pages it checks open in a hidden browser with an empty profile, so your sign-ins
 
 The skills ask your host to allow three commands in advance: `status`, `next-section` and `team status`. They read
 progress and never push, run a check or call a model. Everything else goes through your host's own permission
-prompts. `capability-inventory` lists the plugins and servers set up in Codex and Claude Code, by name and without
+prompts, or, in an overnight build, through the list you agreed to. `capability-inventory` lists the plugins and servers set up in Codex and Claude Code, by name and without
 their keys. To refuse dangerous commands even where the host would allow them, add [guardrails](/guardrails).
 
 ## Delete everything

@@ -127,7 +127,7 @@ UNREADABLE_CONTRACT = "unreadable-completion-contract"  # A record that no new r
 
 def unproven_sections(planning_dir: Path, sections) -> dict[str, dict[str, Any]]:
     """Sections whose latest progress event ends them blocked or disputed, with its reason and evidence, and those that
-    wait for the person's answer to an open question.
+    wait for the user's answer to an open question.
 
     Only an explicit --stage started or a new outcome follows such an event, so the outcome stands until reopened.
     A completion record outranks an outcome, so status callers pass only unrecorded sections. Unreadable progress
@@ -147,7 +147,7 @@ def unproven_sections(planning_dir: Path, sections) -> dict[str, dict[str, Any]]
 
 
 def reopen_error(planning_dir: Path, section: str, stage: str | None = None) -> str | None:
-    """An unproven section takes no other step, record included, until it is reopened. Only the person's answer reopens
+    """An unproven section takes no other step, record included, until it is reopened. Only the user's answer reopens
     one that waits for it."""
     from . import questions
 

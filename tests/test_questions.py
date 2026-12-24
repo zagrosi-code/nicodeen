@@ -82,9 +82,9 @@ def test_only_the_named_section_and_what_depends_on_it_wait(tmp_path):
     code, said = ask(unit, "return-shipping", "money", "--blocks", SECTION)
     assert code == 0 and said["question"]["blocks"] == [f"{AUTH}/{SECTION}"]
     _, ready = run(runtime, "next-section", "--planning-dir", str(unit), "--target-dir", str(repo))
-    assert ready["next_action"].startswith(f"stop: {SECTION} waits: the person has yet to answer `return-shipping`")
+    assert ready["next_action"].startswith(f"stop: {SECTION} waits: the user has yet to answer `return-shipping`")
     code, refused = run(runtime, "implement-progress", "--planning-dir", str(unit), "--section", SECTION, "--stage", "started")
-    assert code == 1 and "is waiting: the person has yet to answer" in refused["error"]
+    assert code == 1 and "is waiting: the user has yet to answer" in refused["error"]
     # Naming the later section alone leaves the first one to be built.
     ask(unit, "return-shipping", "money", "--blocks", SECOND)
     _, ready = run(runtime, "next-section", "--planning-dir", str(unit), "--target-dir", str(repo))
@@ -114,7 +114,7 @@ def test_the_ledger_goes_on_with_the_units_no_question_holds_back(tmp_path):
     assert waits == {AUTH: None, BILLING: ["return-shipping"], SHIPPING: None, REPORTS: None}
     assert REPORTS in status["next_action"] and SHIPPING not in status["next_action"]  # Shipping needs billing.
     ask(project, "chart-colours", "legal", "--blocks", REPORTS)
-    assert ledger(runtime, project)[0]["next_action"] == "ask the person: every unit left waits for the answer to chart-colours, return-shipping"
+    assert ledger(runtime, project)[0]["next_action"] == "ask the user: every unit left waits for the answer to chart-colours, return-shipping"
 
 
 def test_what_depends_on_a_unit_goes_on_once_only_a_question_is_left_of_it(tmp_path):

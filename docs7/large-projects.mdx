@@ -96,25 +96,12 @@ To let it carry on, write `until it reads project complete` instead of `then sto
 
 ## Let it build overnight
 
-One long session forgets; a new one for each unit doesn't, because the ledger tells it where to go on. This script for
-Claude Code starts sessions until the project is complete, a decision is yours, or a session got nowhere:
-
-```bash
-helper=$(command ls -t ~/.claude/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
-ledger() { python3 "$helper" status --path planning/shop | jq -S 'del(.usage)'; }
-now=$(ledger) before=
-while [ "$now" != "$before" ] && ! jq -e '.next_action | test("^(project complete|ask the user)")' <<< "$now" > /dev/null; do
-  claude -p "/nicodeen:nicodeen Follow the next action of planning/shop until that unit is done. Where the brief leaves
-    a choice open, take what fits the architecture and note it in the plan. Commit the unit with planning/shop." \
-    --permission-mode acceptEdits --permission-prompts none --max-budget-usd 20 \
-    --allowedTools "Bash(python3 \"$helper\" *)" "Bash(npm test *)" "Bash(git add *)" "Bash(git commit *)"
-  before=$now now=$(ledger)
-done
-jq -r .next_action <<< "$now"
+```text
+Use nicodeen to keep building planning/shop until 7:00 and don't stop for questions.
 ```
 
-Name your own test command, settle the architecture first, and use a branch in a spare worktree or a container. Watch
-one round before you leave it alone: the limit of 20 dollars is per session.
+You agree to what it may do. Then it starts a fresh session for each unit, saves the questions that only you can answer,
+builds what doesn't depend on them, and reports on one page in the morning. See [Build overnight](/overnight).
 
 ## Change a requirement after it is built
 

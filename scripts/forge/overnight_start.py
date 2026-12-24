@@ -1,9 +1,10 @@
-"""Build a project while nobody watches: say exactly what the run may do, start it once the person agrees, and end it."""
+"""Build a project while nobody watches: say exactly what the run may do, start it once the user agrees, and end it."""
 from __future__ import annotations
 
 import argparse
 from collections.abc import Mapping
 from datetime import datetime, timedelta
+import itertools
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,7 @@ from . import ledger as _ledger
 from . import mutable_inputs as _mutable_inputs
 from . import output as _output
 from . import overnight as _overnight
+from . import overnight_copies as _copies
 from . import overnight_run as _overnight_run
 from . import overnight_session as _session
 from . import overnight_tree as _tree
@@ -65,11 +67,28 @@ def _until(given: str) -> datetime:
     return then if then > now else then + timedelta(days=1)
 
 
+def _branch(root: Path, project: Path) -> str:
+    """The branch a run commits on: the one checked out here, or a new one where others share that."""
+    here, _ = _tree.tip(root)
+    if here is None:
+        raise ValueError("No branch is checked out here, and a run adds its commits to one: `git switch` to it first.")
+    if not _tree.shared(root, here):
+        return here
+    name = f"overnight/{re.sub(r'[^A-Za-z0-9_-]+', '-', project.name).strip('-') or 'project'}"
+    for number in itertools.count(1):
+        branch = name if number == 1 else f"{name}-{number}"
+        commit = _provenance.commit_id(root, f"refs/heads/{branch}")
+        if commit is None:
+            return branch
+        if not _provenance.is_ancestor(root, commit, "HEAD"):
+            raise ValueError(f"{branch} holds work that {here} does not: go on there with `git switch {branch}`, or merge it first.")
+    raise AssertionError("unreachable")
+
+
 def _asked(args: argparse.Namespace, root: Path, project: Path) -> dict[str, Any]:
-    """Everything the person's approval covers. The same words here mean the same run."""
+    """Everything the user's approval covers. The same words here mean the same run."""
     host = args.host or {"other": None}.get(detected := _hosts.detect_host(), detected) or next(
         (name for name in _headless.HOSTS if shutil.which(name)), "claude")
-    branch, _ = _tree.tip(root)
     if args.sandbox and host != "claude":
         raise ValueError("--sandbox is Claude Code's; Codex always works in its own sandbox.")
     if args.network and host != "codex":
@@ -83,8 +102,8 @@ def _asked(args: argparse.Namespace, root: Path, project: Path) -> dict[str, Any
         raise ValueError("--allow is for Claude Code: Codex runs any command in its sandbox, and none outside it.")
     free = args.sandbox or host == "codex"  # A sandbox holds whatever runs in it.
     commands = [*allowed, *(argv for argv in _session.checks(root, project) if argv not in allowed)] if not free else allowed
-    return {"project": project.relative_to(root).as_posix(), "branch": branch, "host": host, "model": args.model, "each": args.each,
-            "commands": commands if not free else None, "outside": allowed if free else [], "sandbox": args.sandbox,
+    return {"project": project.relative_to(root).as_posix(), "branch": _branch(root, project), "host": host, "model": args.model,
+            "each": args.each, "commands": commands if not free else None, "outside": allowed if free else [], "sandbox": args.sandbox,
             "network": args.network, "hours": None if args.until else args.hours, "until": args.until, "max_usd": args.max_usd,
             "max_tokens": args.max_tokens, "session_usd": args.session_usd if host == "claude" else None,
             "decisions": _decision_policy.read(root)}
@@ -108,7 +127,7 @@ def _said(argv: list[str]) -> subprocess.CompletedProcess[str]:
 
 
 def _account(host: str) -> str | None:
-    """Who pays: None for the person's plan, else what is billed for every token. Raises where nobody is signed in."""
+    """Who pays: None for the user's plan, else what is billed for every token. Raises where nobody is signed in."""
     program = _headless.program(host)
     if host == "codex":
         said = _said([program, "login", "status"])
@@ -128,11 +147,6 @@ def _account(host: str) -> str | None:
 
 def _check(root: Path, project: Path, folder: Path, asked: Mapping[str, Any]) -> str | None:
     """Refuse what cannot go well. Returns what is billed for the tokens, where that is not a plan."""
-    if asked["branch"] is None:
-        raise ValueError("No branch is checked out here: a run adds its commits to one. Make one with `git switch -c NAME`.")
-    if _tree.shared(root, asked["branch"]):
-        raise ValueError(f"A run keeps to a branch of its own, and this checkout is on {asked['branch']}: make one with "
-                         f"`git switch -c overnight/{project.name}`.")
     if os.environ.get("CODEX_SANDBOX") or os.environ.get("SANDBOX_RUNTIME"):
         raise ValueError("This command itself runs in a sandbox, which its sessions could not leave: run it in a terminal of your own.")
     last, dirty = _overnight_run.load(folder), _tree.dirty(root, project)
@@ -141,7 +155,7 @@ def _check(root: Path, project: Path, folder: Path, asked: Mapping[str, Any]) ->
                          f"{', '.join(dirty[:5])}{' and more' if len(dirty) > 5 else ''}.")
     for argv in asked["commands"] or asked["outside"]:
         for text in _session.refused(asked["decisions"]):
-            if argv[:len(words := text.split())] == words:
+            if _unattended.covers(text.split(), _unattended.in_folder(argv)[1]):
                 raise ValueError(f"`{_output.pretty_command(argv)}` reaches others, and what is published waits for you. To leave that to "
                                  'the agent, set {"decisions": {"publishing": "decide"}} in .nicodeen/config.json.')
     paid = _account(asked["host"])
@@ -154,7 +168,7 @@ def _check(root: Path, project: Path, folder: Path, asked: Mapping[str, Any]) ->
 
 
 def _notes(root: Path, asked: Mapping[str, Any], paid: str | None) -> list[str]:
-    """What the person would want to know before they go to sleep."""
+    """What the user would want to know before they go to sleep."""
     commands, notes = asked["commands"], []
     if commands is not None:
         if not commands:
@@ -166,10 +180,15 @@ def _notes(root: Path, asked: Mapping[str, Any], paid: str | None) -> list[str]:
             notes.append('Sessions cannot install packages. If a unit needs new ones, add that, such as --allow "npm install".')
         notes.append("A check runs the project's code, which sessions write: these rules do not limit what a test does."
                      + (" --sandbox does." if asked["host"] == "claude" else ""))
-    own = _session.own_rules(root, _hosts.claude_config_dir()) if asked["host"] == "claude" else []
-    if own := [rule[5:-1] for rule in own if rule.startswith("Bash(")]:
-        notes.append(f"Your own Claude Code settings already allow {_output.plural(len(own), 'command')} in every session, here too: "
-                     f"{', '.join(own[:6])}{', …' if len(own) > 6 else ''}.")
+        if asked["host"] == "claude":
+            notes.append("What your own Claude Code settings allow does not count here: name what a unit needs with --allow.")
+    taken, left = _copies.ignored(root, _tree.own(root, root / asked["project"]))
+    if taken:
+        notes.append(f"Git ignores {_output.plural(len(taken), 'file')} that it could not bring back: {', '.join(taken[:3])}"
+                     f"{', …' if len(taken) > 3 else ''}. The run keeps a copy from before it starts.")
+    if left:
+        notes.append("Git ignores these too, and they are too big to copy: "
+                     + ", ".join(f"{name} ({size / 1e6:,.0f} MB)" for name, size in left.items()) + ". Copy what you need yourself first.")
     if asked["network"]:
         notes.append("With --network, only its instructions keep a session from publishing something.")
     if paid:
@@ -203,16 +222,17 @@ def _preview(root: Path, project: Path, folder: Path, asked: dict[str, Any], pai
     if step.done:
         raise ValueError(f"There is nothing to build now: {step.action}.")
     left = [row["unit"] for row in rows if row["state"] != "done" and not row.get("finished")]
-    may = [f"change files in {root}, and commit on {asked['branch']}"]
+    here = _tree.tip(root)[0]
+    may = [f"change files in {root}, and commit on {asked['branch']}" + ("" if here == asked["branch"] else f", a new branch from {here}")]
     if asked["commands"]:
-        may.append(f"run {_listed(asked['commands'])}, with any arguments")
+        may.append(f"run {_unattended.listed(asked['commands'])}, with any arguments")
     elif asked["commands"] is None:
         may.append("run any command in a sandbox, which writes only in this checkout"
                    + ("" if asked["network"] else " and reaches no network"))
     if asked["outside"]:
-        may.append(f"run outside that sandbox: {_listed(asked['outside'])}, with any arguments")
+        may.append(f"run outside that sandbox: {_unattended.listed(asked['outside'])}, with any arguments")
     last = _overnight_run.load(folder)
-    error = ("Nothing has started. This is what the run may do; start it with next_command once the person agrees." if not given else
+    error = ("Nothing has started. This is what the run may do; start it with next_command once the user agrees." if not given else
              "That approval is for something else: what the run may do changed since, or the code is mistyped. Look again, then use "
              "next_command.")
     return {"success": False, "error_code": APPROVAL, "error": error, "project": str(project), "host": asked["host"],
@@ -222,10 +242,6 @@ def _preview(root: Path, project: Path, folder: Path, asked: dict[str, Any], pai
             "ends": _ends(asked, paid), "notes": _notes(root, asked, paid),
             **({"changed_since_last_run": changed} if last and (changed := _changed(last["asked"], asked)) else {}),
             "session_command": _session.shown(asked, root, folder, asked["session_usd"]), "next_command": next_command}
-
-
-def _listed(commands: list[list[str]]) -> str:
-    return ", ".join(f"`{_output.pretty_command(argv)}`" for argv in commands)
 
 
 def _changed(before: Mapping[str, Any], now: Mapping[str, Any]) -> list[str]:
@@ -242,10 +258,17 @@ def start(args: argparse.Namespace) -> dict[str, Any]:
     folder = _unattended.folder(root)
     if _unattended.running(root):
         raise ValueError("A run is going on here already: `overnight report` shows it, `overnight stop` ends it.")
-    asked = _asked(args, root, project)
-    paid, digest, again = _check(root, project, folder, asked), _mutable_inputs.digest(asked), _again(args, project)
-    if (args.approve or "").lower() != digest:
+    again, given, last = _again(args, project), (args.approve or "").lower(), _overnight_run.load(folder)
+    # A run that was cut off goes on under what was approved for it, whatever its sessions wrote since.
+    cut_off = last is not None and not last["ended"] and last["command"][2:] == [*again[2:], "--approve", given]
+    asked = last["asked"] if last and cut_off else _asked(args, root, project)
+    paid, digest = _check(root, project, folder, asked), _mutable_inputs.digest(asked)
+    if given != digest:
         return _preview(root, project, folder, asked, paid, _output.shell_command([*again, "--approve", digest]), args.approve)
+    if _tree.tip(root)[0] != asked["branch"]:
+        if _provenance.commit_id(root, f"refs/heads/{asked['branch']}"):
+            raise ValueError(f"This run commits on {asked['branch']}: `git switch {asked['branch']}` first.")
+        _provenance.git(root, "switch", "--quiet", "--create", asked["branch"])
     ends = _until(args.until).timestamp() if args.until else time.time() + args.hours * 3600
     if args.foreground:
         end = _overnight_run.go(root, project, asked, digest, ends, paid, [*again, "--approve", digest])

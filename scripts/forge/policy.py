@@ -558,6 +558,11 @@ COMMAND_CATALOG = [
         "aliases": [], "examples": ["question list --path planning --pretty", "question answer return-shipping a --path planning"],
     },
     {
+        "name": "overnight", "phase": "utility",
+        "summary": "Build unattended",
+        "aliases": [], "examples": ["overnight start --path planning/shop --until 07:00 --pretty", "overnight report --pretty"],
+    },
+    {
         "name": "route-model", "phase": "utility",
         "summary": "Choose a model",
         "aliases": [], "examples": ["route-model --role section-review --risk high"],

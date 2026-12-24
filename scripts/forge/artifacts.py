@@ -263,7 +263,7 @@ def planning_depth(planning_dir: Path, fallback: str = _policy.DEFAULT_DEPTH) ->
 # A project's session files: the authoritative one, then the legacy one.
 PROJECT_SESSION_FILES = (".zagrosi-project/session.json", ".deep-project/session.json")
 PROJECT_BRIEF_FILE = ".zagrosi-project/brief.json"  # The wording project postflight saves of the project's brief.
-QUESTIONS = ".zagrosi-project/questions"  # What the person was asked about the project, and what they answered.
+QUESTIONS = ".zagrosi-project/questions"  # What the user was asked about the project, and what they answered.
 
 
 def is_project_record(name: str) -> bool:

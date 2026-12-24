@@ -1,4 +1,4 @@
-"""One page for the person: what is built and how well proven, what waits for them, and what was decided for them."""
+"""One page for the user: what is built and how well proven, what waits for them, and what was decided for them."""
 from __future__ import annotations
 
 import argparse
@@ -12,12 +12,15 @@ from . import answers as _answers
 from . import headless as _headless
 from . import ledger as _ledger
 from . import output as _output
+from . import overnight_copies as _copies
+from . import overnight_guard as _guard
 from . import overnight_run as _overnight_run
 from . import overnight_start as _overnight_start
 from . import overnight_tree as _tree
 from . import provenance as _provenance
 from . import questions as _questions
 from . import state as _state
+from . import storage as _storage
 from . import unattended as _unattended
 from .command_args import command
 
@@ -102,8 +105,23 @@ def _cost(state: Mapping[str, Any]) -> dict[str, Any]:
     rounds = state["rounds"]
     return {"sessions": len(rounds), "tokens": sum(entry.get("tokens") or 0 for entry in rounds),
             "dollars": round(sum(entry.get("dollars") or 0 for entry in rounds), 2) if state["asked"]["host"] == "claude" else None,
-            "silent": sum(entry.get("dollars") is None for entry in rounds) if state["asked"]["host"] == "claude" else 0,
-            "billed_to": state["billed_to"]}
+            "silent": sum(entry["dollars"] is None for entry in rounds if "ended_at" in entry) if state["asked"]["host"] == "claude" else 0,
+            "not_counted_yet": sum("ended_at" not in entry for entry in rounds), "billed_to": state["billed_to"]}
+
+
+def _refused(root: Path, folder: Path, state: Mapping[str, Any]) -> dict[str, int]:
+    """What sessions tried that the user did not approve, and how often. A command that the host refused only for the way it
+    was written is not among them: allowing it would change nothing."""
+    path, found = folder / _unattended.APPROVED, Counter()
+    for tool, about in (denied for entry in state["rounds"] for denied in entry.get("denied", ())):
+        if tool == "Bash" and state["asked"]["host"] == "claude":
+            try:
+                found.update(_guard.beyond(root, about, _storage.load_json(path)))
+            except (OSError, ValueError):  # Shell that the guard cannot read, which it refused for that.
+                found[" ".join(about.split())[:200]] += 1
+        else:
+            found[" ".join((about if tool == "Bash" else f"{tool} {about}").split())[:200]] += 1
+    return dict(found)
 
 
 def report(root: Path, project: Path) -> dict[str, Any]:
@@ -116,11 +134,11 @@ def report(root: Path, project: Path) -> dict[str, Any]:
     payload = {"success": True, "project": str(project), "run": _now(root, folder, state) if state else None,
                "waits_for_you": [question for question in questions.values() if question["state"] == "open"],
                "units": units, "assumed": _assumed(project, questions, units), "decided": _decided(root, project, state),
-               "refused": dict(Counter(text for entry in rounds for text in entry.get("denied", ()))),
+               "refused": _refused(root, folder, state) if state else {},
                "put_back": [text for entry in rounds for text in entry.get("put_back", ())],
                "not_taken_in": state["refused_answers"] if state else [],
-               "set_aside": [{"unit": entry["unit"], **entry["aside"], "bring_back": _output.shell_command(
-                   command("undo", "restore", f"{entry['aside']['state']}", "--target-dir", str(root)))}
+               "not_in_git": _copies.changed(root, folder, state["unsaved"]["taken"]) if state else [],
+               "set_aside": [{"unit": entry["unit"], **entry["aside"], "bring_back": _tree.bring_back(root, entry["aside"])}
                              for entry in rounds if entry.get("aside")],
                "flaky": sorted({text for entry in rounds for text in entry.get("flips", {}).values()}),
                "uncommitted": _tree.dirty(root, project) if state else [], "cost": _cost(state) if state else None,
@@ -137,10 +155,12 @@ def _next(root: Path, project: Path, state: Mapping[str, Any] | None, payload: M
     if found["next_action"].startswith("project complete"):
         since = f"{state['from'][:12]}..HEAD" if state and state["from"] else "HEAD"
         return {"next_action": "read what changed, then merge it", "next_command": f"git log --stat {since}"}
-    go_on = _output.shell_command(state["command"] if state else command("overnight", "start", "--path", str(project)))
-    if waits:
-        return {"next_action": "answer what waits for you, then let it go on", "next_command": go_on}
-    return {"next_action": found["next_action"], "next_command": go_on}
+    if state is None:
+        return {"next_action": "answer what waits for you" if waits else found["next_action"],
+                "next_command": payload["answer_with"] if waits else found.get("next_command")}
+    said = ("start it again, and it goes on where it was" if run["state"] == "cut off" else
+            "answer what waits for you, then let it go on" if waits else f"let it go on. The next step is to {found['next_action']}")
+    return {"next_action": said, "next_command": _output.shell_command(state["command"])}
 
 
 # As text.
@@ -208,24 +228,28 @@ def _text(payload: dict[str, Any]) -> list[str]:
     refused = [f"`{text}`" + (f", {times} times" if times > 1 else "") for text, times in payload["refused"].items()]
     lines += _part("Refused, since the run was not allowed to. Start the next one with --allow for what it may do", refused)
     lines += _part("Put back, since only you change it", payload["put_back"])
+    lines += _part("Changed since the run began, and not in Git. The copy is from before",
+                   [f"{row['path']} {row['how']}: {row['copy']}" for row in payload["not_in_git"]])
     lines += _part("Your answer could not be taken in", [f"{row['name']}: {row['error']}" for row in payload["not_taken_in"]])
-    aside = [f"{_output.plural(row['files'], 'file')} of {row['unit']}: {row['bring_back']}" for row in payload["set_aside"]]
+    aside = [f"{_output.plural(len(row['files']), 'file')} of {row['unit']}: {row['bring_back']}" for row in payload["set_aside"]]
     lines += _part("Set aside, unfinished", aside)
     lines += _part("Not committed yet; the next session goes on from it", payload["uncommitted"])
     lines += _part("Checks that passed and then failed on the same files", [f"`{text}`" for text in payload["flaky"]])
     if cost := payload["cost"]:
         lines += _part("Cost", [_cost_line(cost)])
-    return [*lines, "", f"Next: {payload['next_action']}.", f"  {payload['next_command']}"]
+    return [*lines, "", f"Next: {payload['next_action']}.", *([f"  {payload['next_command']}"] if payload["next_command"] else [])]
 
 
 def _cost_line(cost: Mapping[str, Any]) -> str:
-    said = f"{_output.plural(cost['sessions'], 'session')}, {cost['tokens']:,} tokens"
+    if not (counted := cost["sessions"] - cost["not_counted_yet"]):
+        return "The first session is not counted yet."
+    said = f"{_output.plural(counted, 'session')}, {cost['tokens']:,} tokens"
     if cost["dollars"] is not None:
         said += f", {cost['dollars']:.2f} dollars at list price" + (f", billed to {cost['billed_to']}" if cost["billed_to"] else
                                                                    ", which your plan does not charge")
     if cost["silent"]:
         said += f". {_output.plural(cost['silent'], 'session')} ended too early to say what it cost"
-    return f"{said}."
+    return f"{said}." + (" The latest one is not counted yet." if cost["not_counted_yet"] else "")
 
 
 def run(args: argparse.Namespace) -> int:

@@ -1,4 +1,4 @@
-"""Which decisions an agent takes by itself, which it takes for now while it asks, and which wait for the person."""
+"""Which decisions an agent takes by itself, which it takes for now while it asks, and which wait for the user."""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -35,7 +35,7 @@ NEVER_ASSUMED = ("money", "data", "publishing")
 
 
 def read(target: Path) -> dict[str, str]:
-    """Each topic's level: the person's own over the defaults."""
+    """Each topic's level: the user's own over the defaults."""
     path = target / _usage.CONFIG
     config = _storage.load_json(path) if _storage.looked_up(path).exists() else {}
     chosen = config.get("decisions", {}) if isinstance(config, dict) else None
@@ -54,7 +54,7 @@ def read(target: Path) -> dict[str, str]:
 
 
 def in_force(target: Path) -> dict[str, str]:
-    """The levels that hold here. An agent can write the file, so a session nobody watches goes by what the person
+    """The levels that hold here. An agent can write the file, so a session nobody watches goes by what the user
     approved, or by the file where that is stricter."""
     levels = read(target)
     if (approved := _unattended.approval()) is None:
@@ -63,10 +63,32 @@ def in_force(target: Path) -> dict[str, str]:
             for topic, level in approved["decisions"].items()}
 
 
+def decided_by(topic: str) -> str:
+    """Who a decision log names for what the policy leaves to the agent. A costly choice is the user's there, and is
+    allowed only where they said so."""
+    if topic in TOPICS and TOPICS[topic][0] == "decide":
+        return "decided by `default`"
+    return f"decided by `user`, with “{_usage.CONFIG} leaves {topic} to the agent” as the rationale"
+
+
+def about(levels: Mapping[str, str]) -> dict[str, str]:
+    """What each topic covers. One that the user added says it by its name."""
+    return {topic: TOPICS[topic][1] if topic in TOPICS else topic for topic in levels}
+
+
 def described(levels: Mapping[str, str]) -> list[str]:
     """The policy in plain words, one line for each level."""
-    lines = []
+    lines, topics = [], about(levels)
     for level, meaning in LEVELS.items():
-        if topics := [TOPICS[topic][1] if topic in TOPICS else topic for topic, chosen in levels.items() if chosen == level]:
-            lines.append(f"{meaning[0].upper()}{meaning[1:]}: {'; '.join(topics)}.")
+        if chosen := [topics[topic] for topic in levels if levels[topic] == level]:
+            lines.append(f"{meaning[0].upper()}{meaning[1:]}: {'; '.join(chosen)}.")
+    return lines
+
+
+def listed(levels: Mapping[str, str]) -> list[str]:
+    """The policy with the name of each topic, as the settings and `question ask` take it."""
+    lines, topics = [], about(levels)
+    for level, meaning in LEVELS.items():
+        if chosen := [f"  {topic:<14}{topics[topic]}" for topic in levels if levels[topic] == level]:
+            lines += [*([""] if lines else []), f"{level}: the agent {meaning.replace('you answer', 'the user answers')}", *chosen]
     return lines

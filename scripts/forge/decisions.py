@@ -197,6 +197,8 @@ def _cells(line: str) -> list[str]:
 
 
 def clean(cell: str) -> str:
-    return cell.strip().strip("`*_ ")
+    """A cell without the marks around all of it. Those of a name at one of its ends stay whole."""
+    text = cell.strip().strip("*_ ")
+    return text.strip("` ") if text.count("`") <= 2 and text[:1] == text[-1:] == "`" else text
 
 

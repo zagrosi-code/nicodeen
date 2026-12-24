@@ -6,13 +6,16 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from . import artifacts as _artifacts
+from . import guardrails as _guardrails
 from . import handover as _handover
+from . import output as _output
 from . import projects as _projects
 from . import provenance as _provenance
 from . import questions as _questions
 from . import storage as _storage
 from . import undo as _undo
 from . import usage as _usage
+from .command_args import command
 
 PATHS = 200  # Per Git command, well under every system's limit.
 RECORDS = PurePosixPath(_artifacts.QUESTIONS).parts[0]
@@ -29,7 +32,7 @@ def shared(root: Path, branch: str) -> bool:
     return branch in ("main", "master") or (head or "").strip() == f"refs/remotes/origin/{branch}"
 
 
-def _own(root: Path, project: Path) -> list[str]:
+def own(root: Path, project: Path) -> list[str]:
     """Where a project keeps its brief, plans and records: its folder, or its own part of it where that is the checkout."""
     manifest = _projects.read_manifest(project, [])
     mine = [project] if project != root else [*(root / unit for unit in manifest.splits), root / RECORDS, manifest.path]
@@ -40,7 +43,7 @@ def _own(root: Path, project: Path) -> list[str]:
 
 def dirty(root: Path, project: Path) -> list[str]:
     """Every file that differs from the last commit, but for the project's own."""
-    mine = _own(root, project)
+    mine = own(root, project)
     return [name for name in _handover._dirty(root) if not any(name == path or name.startswith(f"{path}/") for path in mine)]
 
 
@@ -52,7 +55,7 @@ def marks(root: Path, names: Collection[str]) -> dict[str, str]:
 def commit(root: Path, message: str, project: Path | None = None) -> str | None:
     """Commit everything that Git does not ignore, or only what is a project's own. Returns why not, such as what a hook said."""
     try:
-        paths = [path for path in (_own(root, project) if project else ["."])
+        paths = [path for path in (own(root, project) if project else ["."])
                  if _provenance.git(root, "--literal-pathspecs", "status", "--porcelain", "--", path)]
         if paths:
             _literally(root, paths, "add", "--all")
@@ -70,12 +73,12 @@ def _literally(root: Path, names: Collection[str], *args: str) -> str:
                    for start in range(0, len(listed), PATHS))
 
 
-def set_aside(root: Path, project: Path, label: str) -> dict[str, Any] | None:
-    """Take a session's unfinished changes out of the way of the next unit. `undo` keeps them; what Git ignores stays."""
-    if not dirty(root, project):
+def set_aside(root: Path, project: Path, label: str, proven: Collection[str] = ()) -> dict[str, Any] | None:
+    """Take a session's unfinished changes out of the way of the next unit, but for what is proven. `undo` keeps them."""
+    if not set(dirty(root, project)).difference(proven):
         return None
     state, facts, _ = _undo.save(root, "undo", label)
-    names = [name for name in dirty(root, project) if name not in facts["left_out"] and not name.endswith("/")]
+    names = [name for name in dirty(root, project) if name not in facts["left_out"] and name not in proven and not name.endswith("/")]
     _literally(root, names, "reset", "--quiet", "HEAD")
     committed = set(_literally(root, names, "ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD").split("\0"))
     _literally(root, [name for name in names if name in committed], "checkout", "--quiet", "HEAD")
@@ -86,11 +89,17 @@ def set_aside(root: Path, project: Path, label: str) -> dict[str, Any] | None:
                 if folder == root or any(folder.iterdir()):
                     break
                 folder.rmdir()
-    return {"state": state["id"], "files": len(names)}
+    return {"state": state["id"], "files": names}
+
+
+def bring_back(root: Path, aside: Mapping[str, Any]) -> str:
+    """The command that puts just these files back, whatever was built since."""
+    return _output.shell_command(command("undo", "restore", str(aside["state"]), "--target-dir", str(root),
+                                         *(f"--path={name}" for name in aside["files"])))
 
 
 class Kept:
-    """What a session must leave as it was: the person's settings, the brief, and what they have or have not answered.
+    """What a session must leave as it was: the user's settings, the brief, and what they have or have not answered.
     `held` is plain data, so that a run that was killed can still tell what a session changed."""
 
     def __init__(self, project: Path, held: Mapping[str, Any]):
@@ -98,12 +107,12 @@ class Kept:
 
     @classmethod
     def now(cls, root: Path, project: Path) -> Kept:
-        files = [root / _usage.CONFIG, _projects.read_manifest(project, []).source]
+        files = [root / _usage.CONFIG, Path(_guardrails.config_path(root)), _projects.read_manifest(project, []).source]
         return cls(project, {"files": {str(path): cls._content(path) for path in files if path}, "questions": _questions.load(project)})
 
     def put_back(self, aside: Path) -> list[str]:
         """Undo what changed of that while a session ran, and say what it was. The changed files go into the folder
-        `aside`: the person may have edited one."""
+        `aside`: the user may have edited one."""
         found = []
         for name, content in self.held["files"].items():
             path = Path(name)

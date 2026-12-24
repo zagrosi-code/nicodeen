@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from attestation_support import forge, run
+from attestation_support import forge, new_repository, run
 
 DEFAULT = {"money", "data", "security", "legal", "publishing"}
 
@@ -47,7 +47,26 @@ def test_the_policy_reads_in_plain_words(tmp_path):
                      "money; animations."]
 
 
-def test_the_person_tunes_a_topic_and_adds_their_own(tmp_path):
+def test_an_agent_finds_the_name_of_each_topic(tmp_path, monkeypatch, capsys):
+    repo = new_repository(tmp_path / "shop")
+    config(repo, {"money": "decide", "animations": "wait"})
+    monkeypatch.chdir(tmp_path)
+    assert forge().cli.main(["--pretty", "question", "policy", "--path", str(repo / "src")]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "decide: the agent decides by itself and logs it" and "  naming        names in the code" in lines
+    assert lines.index("  money         prices, payments and anything that spends money") < lines.index("  animations    animations")
+
+
+@pytest.mark.parametrize("topic, who", [("naming", "decided by `default`"), ("dependencies", "decided by `user`, with “.nicodeen/config.json")])
+def test_a_choice_left_to_the_agent_is_logged_as_the_plan_check_wants_it(tmp_path, topic, who):
+    """A log row that calls a costly choice the agent's own is refused, unless the user left it to the agent."""
+    config(tmp_path, {"dependencies": "decide"})
+    code, said = run(forge(), "question", "ask", "x", "--path", str(tmp_path), "--target-dir", str(tmp_path), "--topic", topic,
+                     "--question", "Which?")
+    assert code == 0 and who in said["next_action"]
+
+
+def test_the_user_tunes_a_topic_and_adds_their_own(tmp_path):
     levels = policy(config(tmp_path, {"dependencies": "wait", "money": "decide", "animations": "wait"}))
     assert (levels["dependencies"], levels["money"], levels["animations"], levels["naming"]) == ("wait", "decide", "wait", "decide")
 
@@ -86,7 +105,7 @@ def test_a_session_nobody_watches_runs_only_approved_commands_through_the_helper
     assert "approved" not in payload["error"]  # It fails later, for want of a plan.
 
 
-def test_any_command_runs_where_the_person_approved_any(tmp_path, approved):
+def test_any_command_runs_where_the_user_approved_any(tmp_path, approved):
     approved(tmp_path)
     _, payload = run(forge(), "implement-verify", "--planning-dir", str(tmp_path), "--target-dir", str(tmp_path), "--", "sh", "-c", "true")
     assert "approved" not in payload["error"]
@@ -96,10 +115,10 @@ def test_any_command_runs_where_the_person_approved_any(tmp_path, approved):
     ("install-codex", "change what is installed"), ("hooks uninstall --target-dir . --host claude", "change what is installed"),
     ("provider-review --provider openai --model m --input x --output y", "send the project to another provider"),
     ("project-settle --planning-dir . --change c --same-meaning fine", "rule that a changed requirement means the same")])
-def test_what_only_the_person_may_do_is_refused_whatever_was_approved(tmp_path, approved, command, what):
+def test_what_only_the_user_may_do_is_refused_whatever_was_approved(tmp_path, approved, command, what):
     approved(tmp_path)
     code, payload = run(forge(), *command.split())
-    assert code == 1 and f"cannot {what}: only the person can" in payload["error"]
+    assert code == 1 and f"cannot {what}: only the user can" in payload["error"]
 
 
 def test_a_lost_approval_stops_the_session(tmp_path, monkeypatch):

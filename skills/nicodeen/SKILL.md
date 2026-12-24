@@ -51,6 +51,7 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 | Write tests, or find what they miss | [Write tests](../write-tests/SKILL.md) |
 | Test a running project as its users would | [User test](../user-testing/SKILL.md) |
 | Take back an agent's changes, or find lost files | [Undo](../undo/SKILL.md) |
+| Build on while nobody watches, say where a project stands, take an answer | [Overnight](references/overnight.md) |
 | Leave or read a note for the next session | [Handover](references/handover.md) |
 | Block risky commands, hold an agent until tests pass, keep plans through compaction | [Guardrails](../guardrails/SKILL.md) |
 | Ready or split a PR, settle conflicts, answer reviews, fix CI | [Pull request](../pull-request/SKILL.md) |
@@ -61,12 +62,11 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 Load a phase by invoking its skill (`nicodeen:plan`) where the host supports it; otherwise follow its
 `SKILL.md`.
 
-Resume a project with `status --path "{project_dir}"`, the folder of its `project-manifest.md`. Its ledger
-gives each `REQ-*` its unit, state and evidence; follow the `next_action` each call returns, which takes failing
-and stale evidence first, after any changed requirement. `project-reverify` first lists a unit's recorded checks:
-approve only test commands the unit's plan or journeys name, asking the user about any other, by running its
-`next_command` with a host timeout above `--timeout` times its checks, or in the background. Debug a failing rerun
-in that unit's folder.
+Resume a project with `status --path "{project_dir}"`, the folder of its `project-manifest.md`. Follow the
+`next_action` each call returns: changed requirements, then failing and stale evidence, come first.
+`project-reverify` first lists a unit's recorded checks: approve only test commands the unit's plan or journeys
+name, asking the user about any other, by running its `next_command` with a host timeout above `--timeout` times its
+checks, or in the background. Debug a failing rerun in that unit's folder.
 
 Use `lean` unless the user requests `standard`/`deep` or risk warrants it, and explain a depth change. Every depth
 keeps the same obligations.
@@ -76,9 +76,9 @@ all its criteria (a Git work tree; about 100 changed lines or fewer, no binary f
 such as a public contract, schema, migration, auth or payments; one owner), say so in one line, naming each, and
 keep the default route unless the user opts in.
 
-A request to build covers planning and implementation; don't ask again at each phase. A
-plan, audit, or review-only request stops there. Ask only about decisions that
-materially affect the result. The user's authorization governs commits and publishing.
+A request to build covers planning and implementation; don't ask again at each phase. A plan, audit or
+review-only request stops there. Ask only what materially affects the result. The user's authorization governs
+commits and publishing.
 
 ## Quality and review
 
@@ -87,10 +87,10 @@ the task's path, with before/after checks. Before delivery, review the changed c
 its callers once for regressions and needless complexity; record other debt separately.
 
 When asked for several providers/models, or for a concrete risk,
-use [provider reviews](references/providers.md) with one primary writer. Never substitute a provider/model
-silently or treat reviewer agreement as proof. Run delegated agents on the
+use [provider reviews](references/providers.md) with one primary writer. Never silently substitute a provider/model
+or treat agreement as proof. Run delegated agents on the
 [model tier](references/providers.md) their role sets. Use `route-model` before delegating when preferences,
-risk or availability affect the choice ([examples](../../docs/routing.md)); report selected and observed models.
+risk or availability matter ([examples](../../docs/routing.md)); report selected and observed models.
 
 | Need | Use |
 |---|---|

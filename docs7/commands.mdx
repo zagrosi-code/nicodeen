@@ -20,6 +20,8 @@ plan="/absolute/path/to/the/saved/plan"
 python3 "$helper" help --pretty
 # Where did the saved plan stop?
 python3 "$helper" status --path "$plan" --pretty
+# What is built, and what waits for me?
+python3 "$helper" overnight report --pretty
 # Who calls this function?
 python3 "$helper" impact --file src/labels.py --symbol normalize --pretty
 # What does my uncommitted change affect?
@@ -46,7 +48,7 @@ python3 "$helper" team status --target-dir "$PWD" --pretty
 python3 "$helper" auto-update status --pretty
 ```
 
-The guides on [plans](/resume), [reviews](/review), [leftovers](/cleanup),
+The guides on [plans](/resume), [projects](/overnight), [reviews](/review), [leftovers](/cleanup),
 [test gaps](/write-tests), [docs](/agents-md), [security](/security-check),
 [pull requests](/pull-request), [undo](/undo), [mutation checks](/verification),
 [reviewers](/models), [teams](/team) and [updates](/update) explain the results.
@@ -121,8 +123,7 @@ python3 "$helper" lessons select --touched src/labels.py --words "label format" 
 
 The first lists the project rules, decision records and lessons that cover the file, binding
 ones first. The second prints the lessons that earlier work recorded, narrowed to the file
-and words once they exceed 12,000 bytes. Both only read. To add one, say “Use nicodeen to
-remember: dates are stored in UTC”. See
+and words once they exceed 12,000 bytes. Both only read. See
 [path-scoped rules](https://github.com/zagrosi-code/nicodeen/blob/main/docs/rules.md) and
 [lessons](https://github.com/zagrosi-code/nicodeen/blob/main/docs/lessons.md).
 

@@ -1493,6 +1493,13 @@ def test_decision_rows_without_a_decision_id_are_not_logged(forge, tmp_path):
     assert list(forge.decisions.logged_rows([(tmp_path / "decisions.md", table)])) == ["DEC-001"]
 
 
+@pytest.mark.parametrize("cell, text", [
+    (" `default` ", "default"), ("**user**", "user"), ("**`a`**", "a"), ("throws `TypeError`", "throws `TypeError`"),
+    ("`a` or `b`", "`a` or `b`"), ("_Use_ `x`", "Use_ `x`"), ("", "")])
+def test_a_cell_loses_the_marks_around_it_and_keeps_those_of_a_name(forge, cell, text):
+    assert forge.decisions.clean(cell) == text
+
+
 def test_rulings_link_any_requirement_when_the_plan_declares_none(forge, tmp_path):
     assert forge.validation.decision_requirement_ids(tmp_path) is None
 

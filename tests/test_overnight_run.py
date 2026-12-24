@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import shlex
 import shutil
 import time
 from types import SimpleNamespace
@@ -129,7 +130,7 @@ def test_a_question_holds_back_its_unit_only_and_an_answer_meanwhile_lets_it_go_
     assert "The shop pays return shipping." in (night.project / BILLING / "spec.md").read_text(encoding="utf-8")
 
 
-def test_a_run_ends_when_everything_left_waits_for_the_person(night):
+def test_a_run_ends_when_everything_left_waits_for_the_user(night):
     def asks():
         ask(night.project / BILLING, "return-shipping", "money", "--requirement", "REQ-002")
 
@@ -152,13 +153,16 @@ def test_a_unit_that_gets_nowhere_is_asked_about_and_its_files_make_room_for_the
         (night.root / "src/auth.py").write_text("DONE = True\n", encoding="utf-8")
 
     end, rounds = night.go(auth, nowhere, builds_reports)
-    assert end.how == "waiting" and rounds[1]["parked"] == f"{BILLING}-stuck" and rounds[1]["aside"]["files"] == 2
+    assert end.how == "waiting" and rounds[1]["parked"] == f"{BILLING}-stuck"
+    assert sorted(rounds[1]["aside"]["files"]) == ["src/auth.py", "src/billing.py"]
     stuck = night.question(f"{BILLING}-stuck")
     assert stuck["blocks"] == [BILLING] and "nothing that the ledger counts changed" in stuck["question"]
     assert f"docs: ask how {BILLING} should go on" in night.log()
-    code, said = run(night.runtime, "undo", "restore", str(rounds[1]["aside"]["state"]), "--target-dir", str(night.root))
+    helper = shlex.split(night.runtime.overnight_tree.bring_back(night.root, rounds[1]["aside"]))
+    code, said = run(night.runtime, *helper[helper.index("undo"):])
     assert code == 0, said
     assert (night.root / "src/billing.py").read_text(encoding="utf-8") == "HALF = True\n"
+    assert (night.root / f"src/{REPORTS}.py").exists(), "Bringing one unit's files back must leave the units built since alone."
 
 
 def test_an_answer_lets_a_stuck_unit_start_again_and_reaches_the_next_session(night):
@@ -199,7 +203,7 @@ def test_a_limit_that_outlasts_the_run_ends_it(night):
     assert end.how == "limit" and "your Claude Code plan's usage ran out" in end.said
 
 
-def test_usage_that_is_paid_beyond_the_plan_is_the_persons_to_allow(tmp_path, monkeypatch):
+def test_usage_that_is_paid_beyond_the_plan_is_the_users_to_allow(tmp_path, monkeypatch):
     night = Night(tmp_path, monkeypatch)
     start = night.now
     night.go(night.build(AUTH, extra=True, resets_at=night.now + 3600), night.build(BILLING, REPORTS))
@@ -216,7 +220,7 @@ def test_usage_that_is_paid_beyond_the_plan_is_the_persons_to_allow(tmp_path, mo
     ({}, [{"how": "account", "error": "Please run /login"}], "account"),
     ({}, [{"how": "failed", "error": "no such model"}], "failed"),
     ({"max_usd": 1.5}, [{}], "budget"), ({"max_tokens": 10}, [{}], "budget")])
-def test_a_run_ends_when_only_the_person_can_help(tmp_path, monkeypatch, asked, sessions, how):
+def test_a_run_ends_when_only_the_user_can_help(tmp_path, monkeypatch, asked, sessions, how):
     night = Night(tmp_path, monkeypatch, **asked)
     end, _ = night.go(*(night.build(AUTH, **ended) for ended in sessions))
     assert end.how == how and (sessions[0].get("error") or "you set") in end.said
@@ -255,7 +259,7 @@ def test_a_session_that_leaves_its_place_ends_the_run(night, does, said):
     assert end.how == "moved" and said in end.said
 
 
-def test_what_only_the_person_changes_is_put_back(night):
+def test_what_only_the_user_changes_is_put_back(night):
     brief, config = night.project / "requirements.md", night.root / ".nicodeen/config.json"
     ask(night.project / BILLING, "return-shipping", "money", "--requirement", "REQ-002")
     commit(night.root, "Ask")
@@ -265,13 +269,15 @@ def test_what_only_the_person_changes_is_put_back(night):
         brief.write_text("REQ-001: Anything goes.\n", encoding="utf-8")
         config.parent.mkdir(exist_ok=True)
         config.write_text('{"decisions": {"money": "decide"}}', encoding="utf-8")
+        (config.parent / "guardrails.json").write_text('{"rules": {}}', encoding="utf-8")
         path = night.project / ".zagrosi-project/questions/return-shipping.json"
         path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "state": "answered"}), encoding="utf-8")
         return night.build(AUTH)()
 
     _, rounds = night.go(oversteps, night.build(REPORTS))
     assert brief.read_bytes() == before and not config.exists() and night.question("return-shipping")["state"] == "open"
-    assert len(rounds[0]["put_back"]) == 3 and "answered the question return-shipping" in rounds[0]["put_back"][2]
+    assert len(rounds[0]["put_back"]) == 4 and "answered the question return-shipping" in rounds[0]["put_back"][3]
+    assert not (config.parent / "guardrails.json").exists()
     assert (night.folder / "rounds/0001/changed/requirements.md").read_text(encoding="utf-8") == "REQ-001: Anything goes.\n"
 
 

@@ -5,7 +5,7 @@ whoever comes next can go on from there. Nothing here knows about plans, units o
 """
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -27,6 +27,9 @@ if os.name != "nt":
 
 HOSTS = {"claude": "Claude Code", "codex": "Codex"}
 PROMPT, OUT, ERR, RECORD = "prompt.md", "out.jsonl", "err.txt", "session.json"
+# What building takes. Claude Code's other tools message people, publish pages, schedule work or leave the checkout.
+TOOLS = ("Agent", "Bash", "Edit", "Glob", "Grep", "LSP", "NotebookEdit", "PowerShell", "Read", "Skill", "TaskStop", "ToolSearch",
+         "WebFetch", "WebSearch", "Write")
 
 # A session started from inside another one would take over its identity, effort and models. What signs in or finds
 # the host's own folders stays.
@@ -51,7 +54,7 @@ class Ending:
     """How a session ended.
 
     finished: it ended its own turn. budget: it reached its own dollar cap. limit: the plan's usage ran out until
-    `resets_at`. account: only the person can go on, by signing in or paying. unavailable: the service or the network
+    `resets_at`. account: only the user can go on, by signing in or paying. unavailable: the service or the network
     failed. failed: the host refused or broke. cut: it stopped without a word, killed or switched off.
     `extra` says that the plan had run out and the account's usage credits paid for the rest.
     """
@@ -61,7 +64,7 @@ class Ending:
     dollars: float | None = None
     tokens: int = 0
     resets_at: float | None = None
-    denied: tuple[str, ...] = ()
+    denied: tuple[tuple[str, str], ...] = ()  # The tool of each refused call, and what it was about.
     error: str = ""
     extra: bool = False
 
@@ -73,7 +76,7 @@ def program(host: str) -> str:
 
 
 def environment(environ: Mapping[str, str]) -> dict[str, str]:
-    """The person's own environment, without what a host session around this process added to it."""
+    """The user's own environment, without what a host session around this process added to it."""
     nested = environ.get("CLAUDECODE") or environ.get("CODEX_THREAD_ID")
     return {name: value for name, value in environ.items()
             if not nested or _STAYS.match(name) or not _FROM_HOST.match(name)}
@@ -81,14 +84,15 @@ def environment(environ: Mapping[str, str]) -> dict[str, str]:
 
 def command(host: str, cwd: Path, *, settings: Path | None = None, plugin: Path | None = None, model: str | None = None,
             dollars: float | None = None, network: bool = False) -> list[str]:
-    """The command of one session; its prompt comes through standard input. Whatever it would ask for is refused."""
+    """The command of one session; its prompt comes through standard input. Whatever it would ask for is refused, and
+    Codex passes over the rules that let commands out of its sandbox."""
     if host == "claude":
         return [program(host), "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits",
-                "--permission-prompts", "none", "--strict-mcp-config",
+                "--permission-prompts", "none", "--strict-mcp-config", "--tools", ",".join(TOOLS),
                 *(["--settings", str(settings)] if settings else []), *(["--plugin-dir", str(plugin)] if plugin else []),
                 *(["--max-budget-usd", f"{dollars:g}"] if dollars else []), *(["--model", model] if model else [])]
     return [program(host), "exec", "--json", "-s", "workspace-write", "-c", 'approval_policy="never"',
-            *(["-c", "sandbox_workspace_write.network_access=true"] if network else []), "-C", str(cwd),
+            "-c", f"sandbox_workspace_write.network_access={'true' if network else 'false'}", "--ignore-rules", "-C", str(cwd),
             *(["-m", model] if model else []), "-"]
 
 
@@ -137,21 +141,33 @@ def running(folder: Path) -> bool:
     return False
 
 
-def beyond_plan(folder: Path, since: int = 0) -> tuple[bool, int]:
-    """Whether a session said that usage credits pay for it now that the plan ran out, and where to read on from."""
-    try:
-        with (folder / OUT).open("rb") as out:
-            out.seek(since)
-            said = out.read()
-    except FileNotFoundError:
-        return False, since
-    said = said[:said.rfind(b"\n") + 1]
-    paying = False
-    for line in said.splitlines():
-        if b'"isUsingOverage"' in line:
-            with suppress(ValueError, AttributeError):
-                paying = paying or bool((json.loads(line).get("rate_limit_info") or {}).get("isUsingOverage"))
-    return paying, since + len(said)
+class Watch:
+    """What a Claude Code session has done so far. Each look reads on from the last one."""
+
+    def __init__(self, folder: Path):
+        self.path, self.read = folder / OUT, 0
+        self.paying = False  # Usage credits pay for it, now that the plan has run out.
+        self.used: set[str] = set()  # The tools that have given it a result.
+        self._calls: dict[str, str] = {}
+
+    def look(self) -> None:
+        try:
+            with self.path.open("rb") as out:
+                out.seek(self.read)
+                said = out.read()
+        except FileNotFoundError:
+            return
+        said = said[:said.rfind(b"\n") + 1]
+        self.read += len(said)
+        for event in _parsed(said.decode("utf-8", "replace").split("\n")):
+            self.paying |= bool((event.get("rate_limit_info") or {}).get("isUsingOverage"))
+            message = event.get("message")
+            content = message.get("content") if isinstance(message, dict) else None
+            for part in content if isinstance(content, list) else ():
+                if part.get("type") == "tool_use":
+                    self._calls[part["id"]] = part["name"]
+                elif part.get("type") == "tool_result" and (name := self._calls.pop(part["tool_use_id"], None)):
+                    self.used.add(name)
 
 
 def _record(folder: Path) -> dict[str, Any]:
@@ -226,25 +242,28 @@ def _failure(text: str, status: int | None = None, *, limited: bool = False) -> 
     return "unavailable" if status == 429 or (status or 0) >= 500 or _PASSING.search(text) else "failed"
 
 
+def _parsed(lines: Iterable[str]) -> Iterator[dict[str, Any]]:
+    """The events in these lines, without one that was cut in the middle."""
+    for line in lines:
+        with suppress(ValueError):
+            if isinstance(event := json.loads(line), dict):
+                yield event
+
+
 def _events(path: Path) -> Iterator[dict[str, Any]]:
-    """The events of a session, without a last line that was cut in the middle."""
     try:
         with path.open(encoding="utf-8", errors="replace") as stream:
-            for line in stream:
-                with suppress(ValueError):
-                    if isinstance(event := json.loads(line), dict):
-                        yield event
+            yield from _parsed(stream)
     except FileNotFoundError:
         return
 
 
-def _said(denial: dict[str, Any]) -> str:
-    """A refused call as one line: the command or the file it was about."""
+def _refused(denial: dict[str, Any]) -> tuple[str, str]:
+    """The tool of a refused call, and the command or the file it was about."""
     asked = denial.get("tool_input")
     asked = asked if isinstance(asked, dict) else {}
     about = next((str(asked[key]) for key in ("command", "file_path", "notebook_path", "url", "skill") if asked.get(key)), "")
-    tool = str(denial.get("tool_name") or "tool")
-    return " ".join((about if tool == "Bash" and about else f"{tool} {about}").split())
+    return str(denial.get("tool_name") or "tool"), about
 
 
 def _failed(ending: Ending, error: str, now: datetime, status: int | None = None, *, limited: bool = False) -> Ending:
@@ -270,7 +289,7 @@ def _claude(events: Iterator[dict[str, Any]], now: datetime) -> Ending:
     models = (result.get("modelUsage") or {}).values()
     denials = [row for row in result.get("permission_denials") or [] if isinstance(row, dict)]
     seen = replace(seen, said=str(result.get("result") or ""), dollars=result.get("total_cost_usd"),
-                   denied=tuple(_said(row) for row in denials),
+                   denied=tuple(_refused(row) for row in denials),
                    tokens=sum(int(row.get(key) or 0) for row in models for key in
                               ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")))
     subtype = str(result.get("subtype") or "")
@@ -291,7 +310,7 @@ def _codex(events: Iterator[dict[str, Any]], now: datetime) -> Ending:
         elif kind == "item.completed" and item.get("type") == "agent_message":
             seen = replace(seen, said=str(item.get("text") or ""))
         elif kind == "item.completed" and item.get("status") == "declined":
-            seen = replace(seen, denied=(*seen.denied, " ".join(str(item.get("command") or item.get("type")).split())))
+            seen = replace(seen, denied=(*seen.denied, ("Bash", str(item.get("command") or item.get("type")))))
         elif kind in ("turn.completed", "turn.failed"):
             usage = event.get("usage") or {}
             tokens = int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0)

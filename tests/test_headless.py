@@ -127,11 +127,34 @@ def test_how_a_claude_session_ended(tmp_path, events, expected):
     assert {name: getattr(ending, name) for name in expected} == expected
 
 
-def test_refused_calls_read_as_one_line_each(tmp_path):
+def test_a_refused_call_is_named_by_what_it_was_about(tmp_path):
     denials = [{"tool_name": "Bash", "tool_input": {"command": "git push\n  origin x"}},
                {"tool_name": "Edit", "tool_input": {"file_path": "/etc/hosts"}}, {"tool_name": "WebSearch", "tool_input": {}}]
     assert headless.read(session(tmp_path / "s", events=[result(permission_denials=denials)])).denied == (
-        "git push origin x", "Edit /etc/hosts", "WebSearch")
+        ("Bash", "git push\n  origin x"), ("Edit", "/etc/hosts"), ("WebSearch", ""))
+
+
+def test_a_session_at_work_shows_which_tools_it_used_and_who_pays(tmp_path):
+    def message(role: str, **part) -> dict:
+        return {"type": role, "message": {"content": [part]}}
+
+    called = message("assistant", type="tool_use", id="1", name="Bash", input={})
+    folder = session(tmp_path / "s", events=[limit("allowed", isUsingOverage=False), called, message("assistant", type="text", text="…")])
+    watch = headless.Watch(folder)
+    watch.look()
+    assert (watch.used, watch.paying) == (set(), False)  # Its result has not come yet.
+    answer = json.dumps(message("user", type="tool_result", tool_use_id="1", content="ok")).encode()
+    with (folder / "out.jsonl").open("ab") as out:
+        out.write(answer[:20])
+        out.flush()
+        watch.look()
+        out.write(answer[20:] + b"\n" + json.dumps(limit("allowed", isUsingOverage=True)).encode() + b"\n")
+    assert not watch.used
+    watch.look()
+    assert (watch.used, watch.paying) == ({"Bash"}, True)
+    codex_folder = session(tmp_path / "c", "codex", codex("no such model"))
+    headless.Watch(codex_folder).look()
+    headless.Watch(tmp_path / "never started").look()
 
 
 def codex(message: str) -> list[dict]:
@@ -145,7 +168,7 @@ CODEX = {
                   {"type": "item.completed", "item": {"type": "command_execution", "command": "git push", "status": "declined"}},
                   {"type": "item.completed", "item": {"type": "agent_message", "text": "Done."}},
                   {"type": "turn.completed", "usage": {"input_tokens": 100, "cached_input_tokens": 90, "output_tokens": 5}}],
-                 {"how": "finished", "said": "Done.", "session": "t-1", "tokens": 105, "dollars": None, "denied": ("git push",)}),
+                 {"how": "finished", "said": "Done.", "session": "t-1", "tokens": 105, "dollars": None, "denied": (("Bash", "git push"),)}),
     "plan used up": (codex("You’ve hit your usage limit. Visit https://example.test/usage to purchase more credits or try again at 3:05 PM."),
                      {"how": "limit"}),
     "no credits": (codex("Your workspace is out of credits. Add credits to continue."), {"how": "account"}),
@@ -183,13 +206,13 @@ def test_a_limit_names_its_end_in_the_hosts_words(text, expected):
     assert headless.reset_time(text, NOW) == (expected and expected.timestamp())
 
 
-def test_a_session_inherits_the_person_and_not_the_session_around_it():
+def test_a_session_inherits_the_user_and_not_the_session_around_it():
     mine = {"PATH": "/bin", "ANTHROPIC_API_KEY": "k", "CLAUDE_CONFIG_DIR": "/c", "CODEX_HOME": "/x", "CLAUDE_CODE_USE_BEDROCK": "1",
             "CLAUDE_CODE_OAUTH_TOKEN": "t"}
     hosts = {"CLAUDE_CODE_SESSION_ID": "s", "CLAUDE_CODE_EFFORT_LEVEL": "max", "ANTHROPIC_DEFAULT_OPUS_MODEL": "m", "AI_AGENT": "a"}
     for marker in ("CLAUDECODE", "CODEX_THREAD_ID"):
         assert headless.environment({**mine, **hosts, marker: "1"}) == mine
-    assert headless.environment({**mine, **hosts}) == {**mine, **hosts}  # The person's own settings, outside a session.
+    assert headless.environment({**mine, **hosts}) == {**mine, **hosts}  # The user's own settings, outside a session.
 
 
 def test_the_command_refuses_whatever_would_ask(tmp_path, monkeypatch):
