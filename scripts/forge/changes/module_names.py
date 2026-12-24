@@ -18,7 +18,12 @@ COMMENT = r"//[^\n]*|/\*(?:[\s\S]*?\*/|[\s\S]*)"  # One that never ends takes th
 ASIDE = r"//[^\n]*|/\*[\s\S]{0,4096}?\*/"  # A comment within a declaration, where one that never ends must not cost much.
 _BLOCK = r"/\*(?:[\s\S]*?\*/|(?P<open>))|"  # One that never ends is none, such as src/*.ts in the text of a page.
 # A quote behind a backslash opens no text, as it stands in one: `No ${name ? `such \`${name}\`` : "name"}`.
-QUOTED = r""""(?<!\\")(?:[^"\\\n]|\\[\s\S])*"|'(?<!\\')(?:[^'\\\n]|\\[\s\S])*'|`(?<!\\`)(?:[^`\\]|\\[\s\S])*`"""
+_TEMPLATE = r"`(?<!\\`)(?:[^`\\]|\\[\s\S])*`"
+# A value in one, which may hold others, as in `${name ? `${name}'s` : "Your"} cart`. The bounds keep one that never ends cheap.
+_CODE = rf"[^`{{}}]++|{_TEMPLATE}"
+_VALUE = rf"\$\{{(?>{_CODE}|\{{(?>{_CODE}){{0,400}}+\}}){{0,400}}+\}}"
+QUOTED = (r""""(?<!\\")(?:[^"\\\n]|\\[\s\S])*"|'(?<!\\')(?:[^'\\\n]|\\[\s\S])*'|"""
+          rf"`(?<!\\`)(?>[^`\\$]++|\\[\s\S]|\$(?!\{{)|{_VALUE})*+`|{_TEMPLATE}")
 # A regular expression, whose quotes and slashes would open a text or a comment. After a value, a slash divides.
 PATTERN = "|".join(before + r"\s*/(?![/*])(?:[^/\\\[\n]|\\.|\[(?:[^\]\\\n]|\\.){0,400}+\])++/" for before in (r"[(,=:\[!&|?{;]>?", "return"))
 _ASIDES = rf"\s*(?>(?:{ASIDE})\s*)*+"
@@ -43,7 +48,6 @@ SCRIPT = re.compile(
     r"""|import\s*['"](?P<bare>[^'"\n]+)['"]"""
     rf"|(?P<namespace>{IDENTIFIER})\s*[?!]?\.\s*(?P<member>{IDENTIFIER}))"
 )
-_VALUE = re.compile(r"\$\{(?:[^{}]|\{[^{}]*+\})*+\}")
 # What a comment takes from a module: the types that JSDoc names, and a file that TypeScript reads first. An example loads it by await or then.
 NOTED = re.compile(r"""(?:import(?<!await import)(?<!=> import)\(\s*|@import\s[^'"@]*|<reference\s+path\s*=\s*)['"](?P<module>[^'"\n]+)['"](?!\s*\)\s*\.\s*then\b)""")
 _LINE = r"^[^\S\n]*"  # Up to the first sign of a line.
@@ -118,10 +122,12 @@ def _more(text: str, start: int) -> Iterator[str]:
 
 def inserted(text: str) -> Iterator[tuple[str, int]]:
     """Each member that the values in a template name, as `${money.shown(sum)}` does, with the line breaks before it."""
-    values = (scan(text, value.start() + 2, value.end()) for value in _VALUE.finditer(text))
+    values = (scan(text, value.start() + 2, value.end()) for value in re.finditer(_VALUE, text))
     for found, above in numbered(text, chain.from_iterable(values)):
         if found["namespace"]:
             yield f"{found['namespace']}.{found['member']}", above
+        elif found[0].startswith("`"):
+            yield from ((name, above + more) for name, more in inserted(found[0]))
 
 
 def exported(source: str) -> list[str]:

@@ -42,6 +42,10 @@ def _targets(entry: Any) -> Iterator[str]:
             yield from _targets(value)
 
 
+def _within(folder: str, entry: Any) -> list[str]:
+    return [posixpath.normpath(posixpath.join(folder, target)) for target in _targets(entry)]
+
+
 def _mapped(table: dict[str, Any], module: str) -> Iterator[str]:
     """What the patterns of a table, such as `"@/*": ["./src/*"]`, make of an import."""
     for pattern, targets in table.items():
@@ -62,7 +66,8 @@ class Scripts:
         self.installed: set[str] = set()
         self.inner: dict[str, dict[str, Any]] = {}  # What the imports that begin with # mean, by the folder of the package.
         self.mains: dict[str, list[str]] = {}  # What an import of the folder itself means.
-        self.systems: dict[str, list[str]] = defaultdict(list)  # The files for one system, by the name they have without it.
+        self.entries: list[str] = []  # What each package.json names for those who use the package.
+        self.systems: dict[str, list[str]] = defaultdict(list)  # The files for one system, or for a page, by the one they stand for.
         self.configs: dict[str, tuple[str | None, dict[str, Any] | None, list[str]]] = {}
         self.aliases: dict[str, list[tuple[str, dict[str, Any]]]] = defaultdict(list)
         self.above: dict[str, tuple[list[tuple[str, dict[str, Any]]], str]] = {}
@@ -90,7 +95,11 @@ class Scripts:
             for table in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
                 self.installed.update(package.removeprefix("@types/") for package in data.get(table, ()))
             self.inner[folder] = dict(data.get("imports", {}))
-            self.mains[folder] = [target for field in ("types", "module", "main") for target in _targets(data.get(field))]
+            mains = self.mains[folder] = [target for field in ("types", "module", "main") for target in _targets(data.get(field))]
+            swaps = data.get("browser")  # What a page gets for the main file, or for which file.
+            for name, target in (swaps if isinstance(swaps, dict) else dict.fromkeys(mains or ["index.js"], swaps)).items():
+                self.systems[posixpath.normpath(posixpath.join(folder, name))] += _within(folder, target)
+            self.entries += _within(folder, [mains, swaps, data.get("bin"), data.get("exports")])
             return
         data = json.loads(_BESIDE_JSON.sub(lambda found: found[0] if found[0][0] == '"' else " ", text))
         options = data.get("compilerOptions", {})
@@ -160,9 +169,14 @@ class Scripts:
             names = [*((stem + one for one in WRITTEN[end]) if end in WRITTEN else (candidate + one for one in ends)),
                      *(posixpath.normpath(f"{candidate}/index{one}") for one in ends)]
             matches.update(name for name in names if name in self.files)
-            systems.update(path for name in names for path in self.systems.get(name, ()))
+            systems.update(path for name in (candidate, *names) for path in self.systems.get(name, ()))
         self.known[place] = dict.fromkeys(systems, True) | dict.fromkeys(matches, sum(not DECLARES.search(name) for name in matches) > 1)
         return self.known[place]
+
+    def offered(self, path: str) -> bool:
+        """Whether a package.json names a file, so that others get it by the name of the package or as a command."""
+        return any(path.startswith(entry[:star]) and path.endswith(entry[star + 1:]) if (star := entry.find("*")) >= 0
+                   else path in self.found("package.json", f"./{entry}") for entry in self.entries)
 
     def below(self, path: str, beginning: str) -> list[str] | None:
         """Where an import may lead whose text goes on with a value, such as `./pages/`: the beginnings of paths, with two slashes from

@@ -85,7 +85,7 @@ def _callers(index: impact.Index, sources: dict[str, str], files: list[str], gap
     return callers, used
 
 
-def _why_unknown(root: Path, path: str, accepted: set[str], sources: dict[str, str], sure: bool) -> str | None:
+def _why_unknown(root: Path, path: str, accepted: set[str], index: impact.Index, sure: bool) -> str | None:
     """Why nobody can say who uses a file that no import leads to; None where that is no question. It is `sure` when no import was left unread."""
     if not os.path.lexists(root / path) and path not in accepted:
         return "Not in this project, so nothing was traced"
@@ -93,7 +93,9 @@ def _why_unknown(root: Path, path: str, accepted: set[str], sources: dict[str, s
         return "A folder, so name the files in it to have them traced"
     if recognize_tests.is_test_path(path) or path.endswith(PROSE) or BUILDS.search(path):
         return None
-    if path in sources and not path.endswith(".json"):
+    if index.scripts.offered(path):
+        return "Named by a package.json, so whoever uses the package may use it"
+    if path in index.files and not path.endswith(".json"):
         return ("Imported by nothing here, so search for what starts it or loads it by name" if sure
                 else "No import that could be read leads to it, but not every one could, so search for its name")
     return ("A link, or no UTF-8 text, so not traced" if PurePosixPath(path).suffix in change_snapshot.SOURCE_SUFFIXES
@@ -184,7 +186,7 @@ def _brief(root: Path, given: list[str], base: str | None, most: dict[str, int |
         return not (sparse or working.gaps or unread[python] or index.doubts(python)
                     or any(name != path and name.endswith(".py") == python for name in index.unread))
 
-    unknown = {path: why for path in files if path not in used and (why := _why_unknown(root, path, accepted.listed, sources, sure(path)))}
+    unknown = {path: why for path in files if path not in used and (why := _why_unknown(root, path, accepted.listed, index, sure(path)))}
     like = {name for path in unknown if not os.path.lexists(root / path) for name in get_close_matches(path, working.listed, 1, 0.8)}
     gaps = [*(f"{why}: {wording.some([path for path in unknown if unknown[path] == why])}." for why in dict.fromkeys(unknown.values())),
             *([f"There is {wording.some(sorted(like))}: check the spelling."] if like else []),

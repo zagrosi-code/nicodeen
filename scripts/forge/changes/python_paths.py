@@ -61,13 +61,15 @@ class Modules:
 
     def found(self, path: str, module: str) -> dict[str, bool]:
         """The files that an import without dots may mean. Which folder comes first depends on the file that was started, so each of several
-        is a guess, and so is a loose one in the src folder of another part."""
+        is a guess, and so are a loose one in the src folder of another part and one that a file of a package finds beside it as a script."""
         if module.rpartition("/")[2] not in self.names:
             return {}
-        if files := {file for way in self._ways(posixpath.dirname(path)) for file in self.files.get(way + module, ())}:
-            return guesses(files)
-        files = self.below.get(module, ())
-        return guesses(files, "/" not in module and not any(file.endswith("/__init__.py") for file in files))
+        folder = posixpath.dirname(path)
+        beside = self.files.get(f"{folder}/{module}", ()) if module.partition("/")[0] not in sys.stdlib_module_names else ()
+        if files := {file for way in self._ways(folder) for file in self.files.get(way + module, ())}:
+            return guesses(files.union(beside))
+        files = self.below.get(module, set()).union(beside)
+        return guesses(files, bool(beside) or "/" not in module and not any(file.endswith("/__init__.py") for file in files))
 
     def outer(self, module: str) -> str:
         """What an import calls its module when it leads nowhere: nothing for Python's own and for an installed package, which may go by a

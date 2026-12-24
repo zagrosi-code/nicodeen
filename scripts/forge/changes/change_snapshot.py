@@ -31,8 +31,11 @@ BINARY = re.compile(r"\.(?:7z|a|avif?|bin|bmp|bz2|class|dat|db|dll|dylib|eot|exe
                     r"onnx|otf|parquet|pdf|png|psd|pyc|safetensors|so|sqlite3?|tar|tgz|tiff?|ttf|war|wasm|wav|web[mp]|whl|woff2?|xz|zip|zst)$", re.IGNORECASE)
 CHANGING = "Unmerged or changing file. Resolve it and retry."
 SOURCE_SUFFIXES = {".py", ".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"}
-# What imports Python, or else JavaScript, and is no source here: by its ending, and without one by what its first line starts, as in bin/www.
-UNREAD = {True: (".ipynb", ".pyi", ".pyw", ".pyx"), False: (".astro", ".htm", ".html", ".mdx", ".svelte", ".vue")}
+# What imports Python, or else JavaScript, and is no source here: by its name, or by what its first line starts, as in bin/www.
+UNREAD = {True: (".ipynb", ".pyi", ".pyw", ".pyx", ".smk", ".wsgi", "/SConscript", "/SConstruct", "/Snakefile", "/wscript"),
+          False: (".astro", ".htm", ".html", ".mdx", ".svelte", ".vue")}
+PLAIN = re.compile(r"(?:^|/)[^/.]+(?:\.f?cgi)?$")  # Only its first line says what it is.
+MOST_OPENED = 5000  # Of those: some projects hold tens of thousands as data. The rest may import anything.
 STARTS = {True: re.compile(rb"#!.*(?:python|pypy|\buv\b)"), False: re.compile(rb"#!.*\b(?:bun|deno|node|tsx|zx)")}
 WORKTREE = "worktree"  # What a snapshot of the files on disk has in place of a commit.
 MOST_STEPS = 1000  # Through the folders and links that one link names; more are a loop.
@@ -65,19 +68,20 @@ def is_source(path):
 
 def unread(root: Path, names: Collection[str]) -> dict[bool, list[str]]:
     """The files on disk that import Python, or else JavaScript, and are not read for it."""
+    plain = sorted(filter(PLAIN.search, names), key=lambda name: (name.count("/"), name))  # Scripts lie higher up than data.
     firsts, closed = {}, set()
-    for name in names:
-        if "." not in name.rpartition("/")[2]:
-            try:
-                if stat.S_ISREG(os.lstat(root / name).st_mode):  # Not a link, which can lead to a pipe that never answers.
-                    with open(root / name, "rb") as stream:
-                        firsts[name] = stream.readline(200)
-            except PermissionError:
-                closed.add(name)  # It may import either.
-            except OSError:  # Gone, or a submodule.
-                continue
-    return {python: sorted(name for name in names if name.endswith(kinds) or name in closed or STARTS[python].match(firsts.get(name, b"")))
-            for python, kinds in UNREAD.items()}
+    for name in plain[:MOST_OPENED]:
+        try:
+            if stat.S_ISREG(os.lstat(root / name).st_mode):  # Not a link, which can lead to a pipe that never answers.
+                with open(root / name, "rb") as stream:
+                    firsts[name] = stream.readline(200)
+        except PermissionError:
+            closed.add(name)  # It may import either, as may the rest.
+        except OSError:  # Gone, or a submodule.
+            continue
+    known = {python: sorted(name for name in names if f"/{name}".endswith(kinds) or name in closed or STARTS[python].match(firsts.get(name, b"")))
+             for python, kinds in UNREAD.items()}
+    return {python: list(dict.fromkeys([*found, *sorted(plain[MOST_OPENED:])])) for python, found in known.items()}
 
 
 def not_searched(unread: list[str]) -> list[str]:

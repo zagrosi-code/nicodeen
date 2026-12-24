@@ -96,12 +96,13 @@ def test_direct_local_export_aliases_default_import_and_alias_false_positives():
 
 def test_a_name_is_read_wherever_a_statement_or_a_text_holds_it():
     files = {"model.ts": "/** All. */ export class Orders {}; export const marks = /['`]/, plain = clean(/[/\"]/g), load = 1;\nexport default async function save() {}\n",
-             "page.ts": "import * as model from './model';\nconst text = `All\n  ${row({ sum: model?.load })}`;\nmodel.plain!.length;\n", "form.ts": "import put from './model';\n"}
+             "page.ts": "import * as model from './model';\nconst text = `All\n  ${row({ sum: model?.load })}`;\nmodel.plain!.length;\n", "form.ts": "import put from './model';\n",
+             "tour.ts": "import * as own from './model';\nconst title = `${name ? `${name}'s ${own.plain}` : 'Your'} tour`;\nown.marks;\nconst all = `${title ? `It's\n${own.Orders}` : \"{\"}`;\n"}
     module = load_zagrosi_module()
     assert module.module_names.exported(files["model.ts"]) == ["Orders", "marks", "plain", "load", "save"]
     index = module.impact.Index(files, [])
-    used = {name: [(row["path"], row["line"]) for row in index.analyze("model.ts", name)["callers"]] for name in ("Orders", "plain", "load", "save")}
-    assert used == {"Orders": [], "plain": [("page.ts", 4)], "load": [("page.ts", 3)], "save": [("form.ts", 1)]}
+    used = {name: [(row["path"], row["line"]) for row in index.analyze("model.ts", name)["callers"]] for name in ("Orders", "marks", "plain", "load", "save")}
+    assert used == {"Orders": [("tour.ts", 5)], "marks": [("tour.ts", 3)], "plain": [("page.ts", 4), ("tour.ts", 2)], "load": [("page.ts", 3)], "save": [("form.ts", 1)]}
 
 
 def test_the_end_of_a_comment_that_never_ends_is_looked_for_once(monkeypatch):

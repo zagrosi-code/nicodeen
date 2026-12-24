@@ -110,6 +110,13 @@ def test_a_user_is_found_however_it_imports_the_file(shop):
     # What a folder's own settings call its main file, by whoever takes the folder.
     ({"kit/lib/edited.js": "exports.load = 1;\n", "kit/package.json": '{"main": "./lib/edited"}', "kit/demo/basic.js": "const kit = require('..');\nkit.load;\n",
       "page.ts": "import { load } from './kit/';\n", "kit/lib/a.js": "require('.');\n"}, ["kit/demo/basic.js", "page.ts"], []),
+    # In a page, what "browser" names takes the place of the main file or of another one.
+    ({"kit/edited.js": "exports.load = 1;\n", "kit/node.js": "exports.load = 2;\n", "kit/package.json": '{"name": "kit", "main": "node", "browser": "./edited.js"}',
+      "kit/demo/basic.js": "const kit = require('..');\nkit.load;\n", "page.ts": "import { load } from 'kit';\n"}, [], ["kit/demo/basic.js", "page.ts"]),
+    ({"kit/node.js": "exports.load = 2;\n", "kit/web.js": "exports.load = 1;\n", "kit/package.json": '{"browser": {"./node.js": "./web.js", "fs": false}}',
+      "kit/a.js": "const { load } = require('./node');\n"}, ["kit/a.js"], []),
+    ({"kit/web.js": "exports.load = 1;\n", "kit/node.js": "exports.load = 2;\n", "kit/package.json": '{"browser": {"./node.js": "./web.js", "fs": false}}',
+      "kit/a.js": "const { load } = require('./node');\n"}, [], ["kit/a.js"]),
     # A bundler takes one of these for the import, as the system wants it that it builds for. Another has an ending that only its settings know.
     ({"web/edited.ios.tsx": "export const load = 1;\n", "web/edited.tsx": "export const load = 2;\n", "web/page.tsx": "import { load } from './edited';\n"}, [], ["web/page.tsx"]),
     ({"web/edited.tsx": "export const load = 2;\n", "web/edited.ios.tsx": "export const load = 1;\n", "web/page.tsx": "import { load } from './edited';\n"}, ["web/page.tsx"], []),
@@ -157,6 +164,11 @@ def test_a_user_is_found_however_it_imports_the_file(shop):
      [], ["jobs/a.py", "jobs/main.py"]),
     ({"kit/__init__.py": "def load(): return 1\n", "kit/orders.py": "", "main.py": "import kit.orders\nkit.load()\n", "a.py": "import kit.orders\nkit.orders.x\n"},
      ["main.py"], []),
+    # A file of a package takes the one beside it when it is started itself, but not in place of one of Python's own.
+    ({"app/edited.py": "def load(): return 1\n", "app/__init__.py": "", "app/main.py": "from edited import load\n", "edited.py": "def load(): return 2\n"}, [], ["app/main.py"]),
+    ({"app/edited.py": "def load(): return 1\n", "app/__init__.py": "", "app/main.py": "from edited import load\n", "kit/src/edited.py": "def load(): return 2\n"}, [], ["app/main.py"]),
+    ({"app/edited/__init__.py": "def load(): return 1\n", "app/__init__.py": "", "app/main.py": "from edited import load\n"}, [], ["app/main.py"]),
+    ({"app/json.py": "def load(): return 1\n", "app/__init__.py": "", "app/main.py": "from json import load\n"}, [], []),
     # One file is sure, by whichever of the folders above it is found.
     ({"src/shop/edited.py": "def load(): return 1\n", "src/shop/__init__.py": "", "src/shop/views.py": "from shop.edited import load\n",
       "src/main.py": "from shop.edited import load\n", "run.py": "import shop.edited\nshop.edited.load()\n"}, ["run.py", "src/main.py", "src/shop/views.py"], []),
@@ -177,8 +189,12 @@ def test_a_user_is_found_however_it_imports_the_file(shop):
       "c.js": "const plain = (text) => text.replace(/[/`]/g, '');\nimport { load } from './web/edited';\nconst mark = `x`;\n",
       "d.js": "const mark = '';import{load}from'./web/edited';\n", "e.ts": "import type from './web/edited';\n",
       "f.js": "const none = (name) => `No ${name ? `such \\`${name}\\`` : 'name'}`;\nimport { load } from './web/edited';\nconst mark = `x`;\n",
-      "g.js": "const none = (name) => `${name ? `It\\'s no \\\"${name}` : 'none'}`; import { load } from './web/edited'; const mark = 'x' + \"x\";\n"},
-     ["a.js", "b.js", "c.js", "d.js", "e.ts", "f.js", "g.js"], []),
+      "g.js": "const none = (name) => `${name ? `It\\'s no \\\"${name}` : 'none'}`; import { load } from './web/edited'; const mark = 'x' + \"x\";\n",
+      "h.js": "const title = `${name ? `${name}'s` : \"Your\"} cart`; const late = import('./web/edited'); const mark = `x`;\n"},
+     ["a.js", "b.js", "c.js", "d.js", "e.ts", "f.js", "g.js", "h.js"], []),
+    # Nothing is taken by its name, and the file runs or its types count all the same.
+    ({"web/edited.ts": "export const load = 1;\n", "a.ts": "import {} from './web/edited';\n", "b.ts": "import type {} from './web/edited';\n",
+      "c.ts": "export {} from './web/edited';\n"}, ["a.ts", "b.ts", "c.ts"], []),
     # The types that a comment takes, the list of AMD, what a test keeps of a module it replaces, a bundler's loader, and words of TypeScript and Flow.
     ({"web/edited.js": "export const load = 1;\n", "a.js": "/** @typedef {{ a: import('./other').A, b: Array<import('./web/edited').Load> }} Both */\n",
       "b.js": "/** @import { Load } from './web/edited' */\n", "c.ts": "/// <reference path=\"./web/edited.js\" />\n",
@@ -210,6 +226,16 @@ def test_a_file_that_only_uses_the_same_name_is_no_user(shop):
     assert report["depth"] == "lean"
 
 
+def test_a_file_that_a_package_names_for_others_is_not_said_to_be_unused(shop):
+    names = {"name": "kit", "main": "./src/node", "bin": {"kit": "src/run.js"}, "browser": {"./src/node.js": "./src/web.js", "fs": False},
+             "exports": {".": {"import": "./src/node.mjs", "default": "./src/node.js"}, "./parts/*": "./src/parts/*.js", "./none/*": None}}
+    named, other = [f"kit/src/{name}" for name in ("node.js", "node.mjs", "parts/a/b.js", "run.js", "web.js")], "kit/src/other.js"
+    write(shop, {"kit/package.json": json.dumps(names), other: "", **dict.fromkeys(named, "")})
+    for file in named:
+        assert brief(shop, file)["gaps"] == [f"Named by a package.json, so whoever uses the package may use it: {file}."]
+    assert brief(shop, other)["gaps"] == [f"Imported by nothing here, so search for what starts it or loads it by name: {other}."]
+
+
 def test_a_file_that_nothing_leads_to_is_named_with_the_reason(shop):
     write(shop, {"src/broken.py": "def (", "main.go": "package main\n", "docs/use.md": "Use it.\n"})
     report = brief(shop, "src/ordrs.py", "src/forms.py", "main.go", "src/broken.py", "docs/use.md", "docs")
@@ -228,6 +254,9 @@ def test_a_file_that_nothing_leads_to_is_named_with_the_reason(shop):
     ({"edited.js": "", "bin/www": "#!/usr/bin/env node\nrequire('../edited');\n", "bin/serve": "#!/usr/bin/python3 -I\n", "bin/x": "#!/bin/sh\nnode .\n", "NOTICE": ""},
      "Their imports are not read, so search them: bin/www."),
     ({"edited.py": "", "bin/www": "#!/usr/bin/env -S bun run\n", "bin/serve": "#! /usr/bin/env -S uv run --script\n"}, "Their imports are not read, so search them: bin/serve."),
+    ({"edited.py": "", "web/app.wsgi": "", "cgi/list.cgi": "#!/usr/bin/python3\n", "cgi/count.cgi": "#!/usr/bin/perl\n"},
+     "Their imports are not read, so search them: cgi/list.cgi, web/app.wsgi."),
+    ({"edited.py": "", "SConstruct": "", "Snakefile": "", "steps/a.smk": "", "MySConstruct": ""}, "Their imports are not read, so search them: SConstruct, Snakefile, steps/a.smk."),
     ({"edited.py": "", "a.py": "import importlib\n\nfor name in NAMES: importlib.import_module(name)\n", "b.py": "import runpy\nrunpy.run_path(NAME)\n"},
      "These load a module by a name that is computed as they run: a.py:3, b.py:2."),
     ({"edited.js": "", "a.js": "exports.load = (name) => require(name);\n", "b.ts": "const all = import.meta.glob(PLACES);\nimport.meta.glob([place('./x')]);\n",
@@ -265,6 +294,16 @@ def test_what_is_closed_to_this_user_may_hide_a_user(shop, module):
         missing = "Their imports are not read, so search them: bin/www, data/App.vue, data/www."
         assert brief(shop, "app.js")["gaps"] == ["No import that could be read leads to it, but not every one could, so search for its name: app.js.", missing]
     assert missing in impact["gaps"]
+
+
+def test_of_many_files_without_an_ending_only_the_first_are_opened_and_the_others_named(shop, monkeypatch):
+    """As in a store of data. A script lies nearer to the top, and is among the first."""
+    snapshots, looks, look = load_zagrosi_module().change_snapshot, [], os.lstat
+    write(shop, {"tools/bin/serve": "#!/usr/bin/env python3\n"})
+    monkeypatch.setattr(os, "lstat", lambda path, **kwargs: looks.append(path) or look(path, **kwargs))
+    data = [f"data/0/{number}/{number}" for number in range(20000)]
+    unread = snapshots.unread(shop, [*data, "tools/bin/serve"])
+    assert len(looks) == 5000 and unread[True][0] == "tools/bin/serve" and unread[True][1:] == unread[False] == sorted(sorted(data)[4999:])
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFOs need POSIX")
@@ -312,6 +351,9 @@ def test_what_may_hide_a_user_is_said(shop):
     assert report["gaps"] == ["A link, or no UTF-8 text, so not traced: src/odd.py.", "web/api.js, web/index.js may hand on what it loads from web/user.js, so look who uses that.",
                               "Their imports are not read, so search them: web/App.vue.", "This is a sparse checkout, so nothing outside it was read.",
                               "src/odd.py is not UTF-8."], report["gaps"]
+    git_out(shop, "config", "core.sparseCheckout", "false")
+    assert brief(shop, "src/forms.py")["gaps"] == ["No import that could be read leads to it, but not every one could, so search for its name: src/forms.py.",
+                                                   "src/odd.py is not UTF-8."]
 
 
 def test_files_are_named_from_the_folder_that_is_the_target(shop):

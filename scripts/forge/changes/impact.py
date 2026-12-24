@@ -202,7 +202,10 @@ class Index:
                 exporting = match["action"] == "export"
                 if not module and not (exporting and "{" in match["items"]):
                     continue
-                for name, local in module_names.items(match["items"]):
+                names = [*module_names.items(match["items"])]
+                if module and not names:  # `import {} from './setup'` runs it all the same.
+                    link(module, line, "", "", "effect")
+                for name, local in names:
                     if not module:
                         aliases[name].append(local)
                     else:
