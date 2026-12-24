@@ -208,7 +208,8 @@ def versions(root: Path, before: str | None, after: str | None, serve: str | Non
                                  "and name its folder with --before.") from None
             raise
         (checkout / inside).mkdir(parents=True, exist_ok=True)
-        missing, submodules = _pictures(repo, checkout, inside, changed), _submodules(repo, checkout, places, inside, changed)
+        missing = _pictures(repo, checkout, inside, changed)
+        submodules = _submodules(repo, checkout, places, inside, changed, missing)
         inner = {posixpath.relpath(name, inside): why for name, why in submodules.items()}
         if not serve:
             yield Versions(Version(folder=checkout / inside, within=checkout), Version(folder=root, within=repo), named, changed, missing=missing, submodules=inner, notes=notes, guessed=guessed,
@@ -248,8 +249,9 @@ def _commits(checkout: Path, *places: str) -> dict[str, str]:
     return {name: entry.split(" ")[1] for entry, name in lines if entry.startswith("160000 ")}
 
 
-def _submodules(repo: Path, checkout: Path, places: list[str], inside: str, changed: set[str]) -> dict[str, str]:
-    """The submodules that are at another commit now or were edited. The old version gets the files of each from the repository here, or it comes with the reason why they are out of reach."""
+def _submodules(repo: Path, checkout: Path, places: list[str], inside: str, changed: set[str], missing: dict[str, str]) -> dict[str, str]:
+    """The submodules that are at another commit now or were edited. The old version gets the files of each from the repository here, or it comes with the reason why they are out of reach.
+    What Git LFS keeps elsewhere of them joins the files that are `missing`."""
     found, again = {}, "Check the old version out beside this one, with its submodules, and name its folder, or the address where it runs, with --before."
     for name, commit in _commits(checkout, *places).items():
         if (own := posixpath.relpath(name, inside)) not in changed:
@@ -260,6 +262,7 @@ def _submodules(repo: Path, checkout: Path, places: list[str], inside: str, chan
             rehearsal._git(there, setup, "read-tree", commit)
             rehearsal._git(there, setup, "checkout", "--quiet", "--", ".")
             nested, edited = _commits(there), {*git_names(repo / name, "diff", *LISTS, commit)}
+            missing.update((f"{own}/{file}", why) for file, why in _pictures(repo / name, there, ".", edited, f"-C {own} ").items())
             shutil.copytree(there, checkout / name, symlinks=True, ignore=shutil.ignore_patterns(".git"), dirs_exist_ok=True)
             for inner in nested:  # Both versions have those in it as they are now.
                 version_servers.lend(repo / name / inner, checkout / name / inner)
@@ -267,8 +270,9 @@ def _submodules(repo: Path, checkout: Path, places: list[str], inside: str, chan
     return found
 
 
-def _pictures(repo: Path, checkout: Path, inside: str, changed: set[str]) -> dict[str, str]:
-    """Git LFS keeps large files elsewhere, and a checkout without its filter holds notes of where. Put the files there that this computer has, and name the others."""
+def _pictures(repo: Path, checkout: Path, inside: str, changed: set[str], at: str = "") -> dict[str, str]:
+    """Git LFS keeps large files elsewhere, and a checkout without its filter holds notes of where. Put the files there that this computer has, and name the others. `at` tells Git where the
+    repository is, if not here."""
     lost = {}
     names = git_names(checkout, "ls-files", "-z", "--", ":(top,attr:filter=lfs)")  # Asked for one folder, Git misses the rules that lie above it.
     store = Path((provenance.git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir") or "").strip(), "lfs/objects") if names else repo
@@ -281,5 +285,5 @@ def _pictures(repo: Path, checkout: Path, inside: str, changed: set[str]) -> dic
         if held:
             shutil.copy2(held, file)
         else:
-            lost[own] = "Git LFS has it elsewhere. Fetch it with `git lfs fetch --all`."
+            lost[own] = f"Git LFS has it elsewhere. Fetch it with `git {at}lfs fetch --all`."
     return lost
