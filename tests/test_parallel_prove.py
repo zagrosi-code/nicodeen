@@ -298,65 +298,58 @@ def test_a_submodule_comes_along(runtime, desks, tmp_path, monkeypatch):
 
 # Sections that write to one file
 
-BASE = "a = 1\nb = 2\n"
+LONG = "".join(f"line {number}\n" for number in range(20))
+CLASHES: dict[str, tuple[dict[str, str | None], ...]] = {
+    # The files at first, what each section makes of them, and what the second one makes of both. None takes one away.
+    "taken away, and changed": ({"a.md": LONG}, {"a.md": None}, {"a.md": f"{LONG}two\n"}, {"a.md": None, "b.md": "two\n"}),
+    "changed, and taken away": ({"a.md": LONG}, {"a.md": f"{LONG}one\n"}, {"a.md": None}, {"a.md": "one\n"}),
+    "two new names": ({"a.md": LONG}, {"a.md": None, "one.md": LONG}, {"a.md": None, "two.md": LONG}, {"one.md": LONG, "two.md": None}),
+    "a folder that moved": ({"old/a.md": LONG}, {"old/a.md": None, "new/a.md": LONG}, {"old/two.md": "two\n"}, {"new/two.md": "two\n"}),
+    "no lines": ({"a.bin": "\0"}, {"a.bin": "\0one"}, {"a.bin": "\0two"}, {"a.bin": "\0one, two"}),
+    "a file that the project joins in its own way": (
+        {".gitattributes": "a.md -merge\n", "a.md": "alpha\n"}, {"a.md": "alpha\none\n"}, {"a.md": "alpha\ntwo\n"}, {"a.md": "alpha\none\ntwo\n"}),
+}
 
 
-@pytest.mark.parametrize(("ours", "theirs", "both"), (
-    ("a = 1\nb = 2\none = x\n", "a = 1\nb = 2\ntwo = x\n", "a = 1\nb = 2\none = x\ntwo = x\n"),
-    ("a = 1\none = x\nb = 2\nlast = x\n", "a = 1\ntwo = x\nb = 2\nmore = x\n", "a = 1\none = x\ntwo = x\nb = 2\nlast = x\nmore = x\n"),
-    ("a = 1\none = x\nb = 2\nlast = x\n", "a = 1\ntwo = x\nb = 2\nlast = y\n", None),  # Of two clashes one is no list.
-    ("a = 1\r\nb = 2\r\none = x\r\n", "a = 1\r\nb = 2\r\ntwo = x\r\n", "a = 1\r\nb = 2\r\none = x\r\ntwo = x\r\n"),
-    ("a = 1\nb = 2\none = 1\n", "a = 1\nb = 2\ntwo = 1\n", None),  # The number may be the next one of a row.
-    ("a = 1\nb = 3\n", "a = 1\nb = 4\n", None),  # Both changed a line that was there.
-    ("a = 1\nb = 3\none = x\n", "a = 1\nb = 2\ntwo = x\n", None),
-    ("a = 1\nb = 2\nsame = x\none = x\n", "a = 1\nb = 2\nsame = x\ntwo = x\n", None),
-))
-def test_lines_that_both_sides_added_stand_side_by_side(runtime, tmp_path, ours, theirs, both):
-    base = BASE.replace("\n", "\r\n") if "\r" in ours else BASE
-    env = runtime.parallel_worktree.environment()
-    assert runtime.parallel_join._both(base.encode(), ours.encode(), theirs.encode(), env, "a.toml") == (both and both.encode())
-    without = runtime.parallel_join._both(base.strip().encode(), ours.strip().encode(), theirs.strip().encode(), env, "a.toml")
-    assert without is None or without.decode().split() == both.split(), "no line runs into the next one where a file ends without an end of line"
+def put(folder: Path, files: Mapping[str, str | None]) -> None:
+    write_files(folder, {f"shared/{name}": text for name, text in files.items() if text is not None})
+    for name in (name for name, text in files.items() if text is None):
+        (folder / "shared" / name).unlink()
 
 
-@pytest.mark.parametrize("last", ("e", "e,"))
-def test_two_clashes_with_blank_lines_between_them_are_one_list(runtime, last):
-    """The mark that ends the first clash is no line of it."""
-    texts = [f"import {{\n  a,\n{first}\n{then}}} from 'x';\n".encode() for first, then in (("", ""), ("  b,\n", f"  {last}\n"), ("  c,\n", f"  {last.replace('e', 'f')}\n"))]
-    both = runtime.parallel_join._both(*texts, runtime.parallel_worktree.environment(), "a.js")
-    assert both == (None if last == "e" else b"import {\n  a,\n  b,\n  c,\n\n  e,\n  f,\n} from 'x';\n")
+def settled(runtime, two: Desk, *settles: Callable[[], None]) -> None:
+    """The checkout is as it was before the merge, its agent has both sides in its folder, and what it makes of them comes in."""
+    assert not git(two.repo, "status", "--porcelain", "--untracked-files=no") and not (two.repo / ".git/MERGE_HEAD").exists()
+    assert git(two.folder, "rev-parse", "MERGE_HEAD") == git(two.repo, "rev-parse", "HEAD")
+    parallel(runtime, two.repo, "resume", "--section", "two")
+    for settle_it in settles:
+        settle_it()
+    two.verify()
+    if found := two.report():
+        settle(runtime, two, *found)
+    assert merge(runtime, two.repo)["came_in"] == [TWO]
 
 
-def test_a_file_is_compared_as_the_merge_compares_it(runtime, monkeypatch):
-    """A line that one side moved is no line that it added, unless Git is too old to say so here."""
-    join, env, real = runtime.parallel_join, runtime.parallel_worktree.environment(), subprocess.run
-    said = real(["git", "merge-file", "-h"], capture_output=True, text=True)
-    if "diff-algorithm" in said.stdout + said.stderr:
-        assert join._both(b"- b\n- b\n- z\n", b"- z\n- b\n- b\n", b"- a\n- b\n- b\n- z\n", env, "a.md") is None
-
-    def older(words: list[str], **more):
-        return subprocess.CompletedProcess(words, 129, b"", b"error: unknown option") if any("algorithm" in word for word in words) else real(words, **more)
-    monkeypatch.setattr(join.subprocess, "run", older)
-    assert join._both(b"- a\n", b"- a\n- b\n", b"- a\n- c\n", env, "a.md") == b"- a\n- b\n- c\n"
-
-
-def test_sections_that_add_lines_at_one_place_both_come_in(runtime, desks):
-    one, two = desks(files={"shared.md": "- first\n"})
-    for worker in (one, two):
+@pytest.mark.parametrize("kind", CLASHES)
+def test_whatever_git_does_not_settle_goes_to_the_agent_that_comes_second(runtime, desks, kind):
+    first, *sides, both = CLASHES[kind]
+    one, two = desks(options=("--share", "shared/"), files={f"shared/{name}": text for name, text in first.items()})
+    for worker, files in zip((one, two), sides, strict=True):
         worker.build()
-        worker.write(**{"shared.md": f"- first\n- {worker.section}\n"})
+        put(worker.folder, files)
         worker.verify()
-        assert worker.report() == {}
-    assert "ahead" not in parallel(runtime, one.repo, "status", "--ahead")
-    report = merge(runtime, one.repo)
-    assert report["came_in"] == [ONE, TWO] and (one.repo / "shared.md").read_text() == f"- first\n- {ONE}\n- {TWO}\n"
-    assert report["notes"] == [f"{TWO} and what came in since it started both added lines at one place in shared.md, which now holds them one after the other."]
-    assert git(one.repo, "log", "-1", "--format=%s") == "Merge branch 'nicodeen/feature/section-02-two'" and git(one.repo, "rev-list", "--count", "HEAD^2..HEAD^1")
+        if found := worker.report():
+            settle(runtime, worker, *found)
+    clash_, = parallel(runtime, one.repo, "status", "--ahead")["ahead"]
+    says = merge(runtime, one.repo, code=1)["not_in"][TWO]
+    assert clash_["section"] == TWO and "it clashes with what came in since it started" in says and all(name in says for name in clash_["paths"]), says
+    settled(runtime, two, lambda: put(two.folder, both))
+    assert {name: (one.repo / "shared" / name).read_text() if (one.repo / "shared" / name).exists() else None for name in both} == both
 
 
-def lists(runtime, desks, one_adds: str, two_adds: str, runner: str = "", **files: str) -> tuple[Desk, Desk]:
+def lists(runtime, desks, one_adds: str, two_adds: str, runner: str = "") -> tuple[Desk, Desk]:
     """Two sections that each add a line to shared.md, the first one in."""
-    one, two = desks(runner, files={"shared.md": "- alpha\n", **files})
+    one, two = desks(runner, files={"shared.md": "- alpha\n"})
     for worker, word in ((one, one_adds), (two, two_adds)):
         worker.build()
         worker.write(**{"shared.md": f"- alpha\n- {word}\n"})
@@ -366,56 +359,45 @@ def lists(runtime, desks, one_adds: str, two_adds: str, runner: str = "", **file
     return one, two
 
 
-def settled(runtime, two: Desk, text: str) -> None:
-    """The checkout is as it was before the merge, its agent has both sides in its folder, and what it makes of them comes in."""
-    assert not git(two.repo, "status", "--porcelain", "--untracked-files=no") and not (two.repo / ".git/MERGE_HEAD").exists()
-    assert git(two.folder, "rev-parse", "MERGE_HEAD") == git(two.repo, "rev-parse", "HEAD")
-    parallel(runtime, two.repo, "resume", "--section", "two")
-    write_files(two.folder, {"shared.md": text})
-    two.verify()
-    assert two.report() == {} and merge(runtime, two.repo)["came_in"] == [TWO] and (two.repo / "shared.md").read_text() == text
-
-
-@pytest.mark.parametrize("writes", ({}, {"shared.md": "- alpha\n- beta\n- zeta\n", "docs/list.txt": "one, two\n", "legacy.txt": "made anew\n"}), ids=("refuses", "repairs and refuses"))
-def test_lines_that_a_hook_does_not_take_together_go_to_the_agent(runtime, desks, tmp_path, writes):
-    """Each side is sorted, and one after the other they are not. What the hook writes is taken back and kept: into the file that clashed, into one that
-    no section touched, and where this section took one away."""
-    one, two = lists(runtime, desks, "zeta", "beta", **{"docs/list.txt": "one\n", "legacy.txt": "old\n"})
+def test_what_a_hook_writes_into_a_merge_that_it_refuses_is_taken_back_and_kept(runtime, desks, tmp_path):
+    """Into a file of the merge, into one that no section touched, and where the section took one away."""
+    writes = {"shared.md": "- alpha\n- sorted\n", "docs/list.txt": "one, two\n", "legacy.txt": "made anew\n"}
+    first = {"shared.md": "- alpha\n", "docs/list.txt": "one\n", "legacy.txt": "old\n"}
+    _, two = desks(files=first)
+    two.build()
+    two.write(**{"shared.md": "- alpha\n- two\n"})
     (two.folder / "legacy.txt").unlink()
     two.verify()
     settle(runtime, two, *two.report("--file", "legacy.txt"))
-    write_files(tmp_path, {"sorts.py": "import pathlib, sys\nlines = pathlib.Path('shared.md').read_text().splitlines(True)\nif lines != sorted(lines):\n"
-                                       + "".join(f"    pathlib.Path({name!r}).write_text({words!r})\n" for name, words in writes.items()) + "    sys.exit('not sorted')\n"})
-    hook = one.repo / ".git/hooks/pre-commit"
+    write_files(tmp_path, {"sorts.py": f"import pathlib, sys\nfor name, words in {writes!r}.items():\n    pathlib.Path(name).write_text(words)\nsys.exit('not sorted')\n"})
+    hook = two.repo / ".git/hooks/pre-merge-commit"
     hook.parent.mkdir(exist_ok=True)
     hook.write_text(f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" "{(tmp_path / "sorts.py").as_posix()}"\n')
     hook.chmod(0o755)
-    report = merge(runtime, one.repo, code=1)
-    assert "it clashes with what came in" in report["not_in"][TWO]
-    assert report["not_in"][TWO].endswith("Git does not commit the lines of one side after those of the other:\nnot sorted")
-    assert (one.repo / "shared.md").read_text() == "- alpha\n- zeta\n" and "<<<<<<<" in (two.folder / "shared.md").read_text()
-    assert (one.repo / "docs/list.txt").read_text() == "one\n" and (one.repo / "legacy.txt").read_text() == "old\n"
+    report = merge(runtime, two.repo, "--section", "two", code=1)
+    assert "Git does not merge it into" in report["not_in"][TWO] and "not sorted" in report["not_in"][TWO]
+    assert {name: (two.repo / name).read_text() for name in first} == first and not (two.repo / ".git/MERGE_HEAD").exists()
     kept = {note.partition(" changed in ")[0]: shlex.split(note.partition("is kept: ")[2]) for note in report.get("notes", [])}
     assert {name: subprocess.run(command, capture_output=True, text=True, check=True).stdout for name, command in kept.items()} == writes
-    settled(runtime, two, "- alpha\n- beta\n- zeta\n")
+    hook.unlink()
+    assert merge(runtime, two.repo, "--section", "two")["came_in"] == [TWO] and not (two.repo / "legacy.txt").exists(), "its agent has nothing to run again"
 
 
 def test_a_merge_that_a_full_disk_stopped_is_taken_back_by_the_next_command(runtime, desks, monkeypatch):
-    one, _ = lists(runtime, desks, "one", "two")
+    one, two = lists(runtime, desks, "one", "two")
 
     def full(*args) -> None:
         raise OSError(28, "No space left on device")
     with monkeypatch.context() as patch:
-        patch.setattr(runtime.parallel_join, "_both", full)
         patch.setattr(runtime.parallel_merge._Merge, "undo", full)
         assert "No space left on device" in merge(runtime, one.repo, code=1)["not_in"][TWO]
     assert (one.repo / ".git/MERGE_HEAD").exists()
-    assert merge(runtime, one.repo)["came_in"] == [TWO] and (one.repo / "shared.md").read_text() == "- alpha\n- one\n- two\n"
+    assert "it clashes with what came in" in merge(runtime, one.repo, code=1)["not_in"][TWO]
+    settled(runtime, two, lambda: two.write(**{"shared.md": "- alpha\n- one\n- two\n"}))
 
 
 def test_who_settled_a_clash_shows_in_the_checkout(runtime, tmp_path):
-    """Also when `join` ended before its commit."""
-    join, env, repo = runtime.parallel_join, runtime.parallel_worktree.environment(), new_repository(tmp_path / "repo")
+    steps, env, repo = runtime.parallel_merge, runtime.parallel_worktree.environment(), new_repository(tmp_path / "repo")
     for branch, files in {"base": {"shared.md": "- alpha\n", "other.md": "one\n"}, "beside": {"new.txt": "new\n"}, "theirs": {"shared.md": "- alpha\n- two\n"},
                           "ours": {"shared.md": "- alpha\n- one\n"}}.items():
         git(repo, "checkout", "-q", "-b", branch, *([] if branch == "base" else ["base"]))
@@ -423,30 +405,28 @@ def test_who_settled_a_clash_shows_in_the_checkout(runtime, tmp_path):
         commit(repo, branch)
     git(repo, "checkout", "-q", "--detach")
 
-    def by_hand(*steps: tuple[str, ...], **files: str) -> bool:
+    def begun(*words: str, **files: str) -> bool:
         """After a merge that stopped, and what somebody did then."""
         git(repo, "reset", "-q", "--hard", "ours")
         assert subprocess.run(["git", "merge", "--no-ff", "theirs"], cwd=repo, env=env, capture_output=True).returncode == 1
         time.sleep(0.02)
         write_files(repo, {f"{name}.md": text for name, text in files.items()})
-        for step in steps:
-            git(repo, *step)
-        return join.by_hand(repo, env, runtime.parallel_worktree.changed(repo, untracked=False))
+        if words:
+            git(repo, *words)
+        return steps._begun(repo, runtime.parallel_worktree.changed(repo, untracked=False))
     both = "- alpha\n- one\n- two\n"
-    assert not by_hand() and not by_hand(("add", "shared.md"), shared=both)
-    assert by_hand(shared="- alpha\n- one, two\n") and by_hand(("add", "shared.md"), shared="- alpha\n- one, two\n") and by_hand(("rm", "-qf", "shared.md"))
-    assert by_hand(other="two\n"), "and they began with another file"
-    for text, itself in ((both, True), ("- alpha\n- one, two\n", False)):
-        by_hand(("commit", "-qam", "settled"), shared=text)
-        assert join.by_itself(repo, env, "HEAD") is itself
+    assert not begun() and begun(shared=both) and begun("add", "shared.md") and begun("rm", "-qf", "shared.md")
+    assert begun(other="two\n"), "and they began with another file"
+    begun("commit", "-qam", "settled", shared=both)
+    assert steps._settled(repo, "HEAD")
     git(repo, "merge", "-q", "--no-ff", "--no-edit", "beside")
-    assert join.by_itself(repo, env, "HEAD")
+    assert not steps._settled(repo, "HEAD")
 
 
 def settles(runtime, monkeypatch, repo: Path, text: str) -> None:
     """The command ends while Git has a clash in the checkout, and somebody settles it there."""
     with monkeypatch.context() as patch:
-        die_at(patch, runtime.parallel_join, "join", after=False, when=lambda folder, env: True)
+        die_at(patch, runtime.parallel_merge._Merge, "undo", after=False)
         with pytest.raises(Killed):
             merge(runtime, repo)
     time.sleep(0.02)
@@ -477,37 +457,19 @@ def test_a_clash_that_somebody_settles_wrongly_is_told_to_the_agent(runtime, des
     assert git(one.repo, "rev-parse", "HEAD") == theirs and "<<<<<<<" in (two.folder / "shared.md").read_text()
 
 
-def test_a_clash_that_the_project_settles_in_its_own_way_goes_to_the_agent(runtime, desks):
-    """Git leaves such a file alone, because its attributes ask for that."""
-    one, two = lists(runtime, desks, "one", "two", **{".gitattributes": "shared.md -merge\n"})
-    report = merge(runtime, one.repo, code=1)
-    assert "it clashes with what came in" in report["not_in"][TWO] and (one.repo / "shared.md").read_text() == "- alpha\n- one\n"
-    settled(runtime, two, "- alpha\n- two\n- one\n")
-
-
-def test_lines_that_were_put_together_halfway_are_put_together_anew(runtime, desks, monkeypatch):
-    """The command ends when Git has both sides, and the file does not. `git merge --abort` refuses that."""
-    one, _ = lists(runtime, desks, "one", "two")
-    with monkeypatch.context() as patch:
-        die_at(patch, runtime.diffs, "_git", after=False, when=lambda folder, *words, **more: words[0] == "checkout-index")
-        with pytest.raises(Killed):
-            merge(runtime, one.repo)
-    assert (one.repo / ".git/MERGE_HEAD").exists() and "<<<<<<<" in (one.repo / "shared.md").read_text()
-    assert merge(runtime, one.repo)["came_in"] == [TWO] and (one.repo / "shared.md").read_text() == "- alpha\n- one\n- two\n"
-
-
-def test_what_git_learned_from_a_merge_that_was_taken_back_settles_no_other(runtime, desks, monkeypatch):
-    """With rerere, Git would put its lines in and leave no clash behind, and nobody would commit that."""
-    one, _ = lists(runtime, desks, "one", "two")
-    git(one.repo, "config", "rerere.enabled", "true")
-    git(one.repo, "config", "rerere.autoupdate", "true")
-
-    def full(step) -> None:
-        raise OSError("the disk is full")
-    with monkeypatch.context() as patch:
-        patch.setattr(runtime.parallel_merge._Merge, "prove", full)
-        assert "the disk is full" in merge(runtime, one.repo, code=1)["not_in"][TWO]
-    assert merge(runtime, one.repo)["came_in"] == [TWO] and (one.repo / "shared.md").read_text() == "- alpha\n- one\n- two\n"
+def test_what_git_learned_from_an_earlier_merge_settles_no_clash(runtime, desks):
+    """Somebody tried it by hand. With rerere, Git would put their lines in and leave no clash behind, and nobody would commit that."""
+    one, two = lists(runtime, desks, "one", "two")
+    for name in ("rerere.enabled", "rerere.autoupdate"):
+        git(one.repo, "config", name, "true")
+    git(two.folder, "add", "--", "shared.md")
+    git(two.folder, "commit", "-qm", "two")
+    assert subprocess.run(["git", "merge", git(two.folder, "rev-parse", "HEAD")], cwd=one.repo, capture_output=True).returncode == 1
+    write_files(one.repo, {"shared.md": "- alpha\n- by hand\n"})
+    git(one.repo, "commit", "-qa", "--no-edit")
+    git(one.repo, "reset", "-q", "--hard", "HEAD^")
+    assert "it clashes with what came in" in merge(runtime, one.repo, code=1)["not_in"][TWO]
+    settled(runtime, two, lambda: two.write(**{"shared.md": "- alpha\n- one\n- two\n"}))
 
 
 def test_what_a_section_takes_out_of_its_own_file_is_named_where_others_write_it(runtime, desks):

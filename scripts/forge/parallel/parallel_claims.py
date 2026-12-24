@@ -298,6 +298,13 @@ def _runs(worker: _ledger.Worker, said: dict[str, Any], changed: list[str]) -> I
         yield Finding("callers", "", f"the check of its callers before and after the change is not recorded{': ' + pair['error'] if pair['error'] else ''}")
 
 
+def _as_committed(worker: _ledger.Worker) -> bool:
+    """Whether a worktree is as nicodeen committed it to merge it, once all of this held. That commit alone can make a run look old: a file that the
+    section took away is off Git's list from then on."""
+    root = Path(worker.worktree)
+    return bool(worker.commit) and worker.commit == _provenance.commit_id(root, "HEAD") and not _worktree.changed(root, worker.leave_out)
+
+
 def _ran(worker: _ledger.Worker, check: list[str], now: dict[str, Any], who: str) -> Iterator[Finding]:
     shown = _wording.pretty_command(check)
     runs = runs_of(worker, check)
@@ -306,7 +313,7 @@ def _ran(worker: _ledger.Worker, check: list[str], now: dict[str, Any], who: str
     elif not _red_runs._passes(runs[-1]):
         yield Finding("failed", shown, f"`{shown}` did not pass in its last recorded run (exit {runs[-1].get('exit_code')})"
                       + (f": {_wording.brief(why, 400)}" if (why := runs[-1].get("error")) else ""))
-    elif runs[-1]["snapshot"] != now:
+    elif runs[-1]["snapshot"] != now and not (runs[-1]["snapshot"]["contract_digest"] == now["contract_digest"] and _as_committed(worker)):
         yield Finding("stale", shown, f"something changed after `{shown}` passed, so that run shows nothing of the files as they are")
 
 

@@ -27,12 +27,12 @@ _LONG = r"(?P<long>(?:\b[rbfuRBFU]{1,2})?(?P<mark>\"\"\"|''')(?:\\.|(?!(?P=mark)
 _DOUBLE, _SINGLE = r'"(?:\\.|[^"\\\n])*+"', r"'(?:\\.|[^'\\\n])*+'"
 _SLASHED = r"(?P<note>(?<![:\\])//[^\n]*|(?<!\\)/\*(?:[^*]|\*(?!/))*+(?:\*/|\Z))"
 _TICKED = r"(?P<long>`(?:\\.|[^`\\])*+`)"
-_CHARACTER = r"'(?:\\(?:'|[^\n']{1,10})|[^'\\\n])'"  # One stands between single quotes, and `'a` alone names a lifetime in Rust.
 _PATTERN = r"(?:(?<=[(,=:\[!&|?{};])|(?<=return))\s*/(?![/*>])(?:\\.|\[(?:\\.|[^\]\\\n])*+\]|[^/\\\[\n])++/"  # A regular expression.
 LEXERS = {name: re.compile("|".join(tokens), re.DOTALL) for name, tokens in {
     "python": (r"(?P<note>#[^\n]*)", _LONG, _DOUBLE, _SINGLE), "shell": (r"(?P<note>(?<!\S)#(?!\{)[^\n]*)", _LONG, _DOUBLE, _SINGLE),
-    "script": (_SLASHED, _TICKED, _PATTERN, _DOUBLE, _SINGLE), "go": (_SLASHED, _TICKED, _DOUBLE, _CHARACTER),
-    "slash": (_SLASHED, _LONG, _DOUBLE, _CHARACTER)}.items()}
+    "script": (_SLASHED, _TICKED, _PATTERN, _DOUBLE, _SINGLE), "go": (_SLASHED, _TICKED, _DOUBLE, r"'(?:\\[^\n']{1,10}|[^'\\\n])'"),
+    # One character stands between single quotes, and `'a` alone names a lifetime in Rust.
+    "slash": (_SLASHED, _LONG, _DOUBLE, r"'(?:\\[^\n']{1,10}|[^'\\\n])'")}.items()}
 SCRIPTS = _integrity.JS_SUFFIXES | STYLES | {".php", ".dart", ".groovy"}
 
 LEGAL = re.compile(r"\bcopyright\b|\bSPDX-|\blicen[cs]ed? under\b|\bpublic licen[cs]e\b|\bpermission is hereby granted\b|\ball rights reserved\b", re.IGNORECASE)
@@ -137,16 +137,12 @@ def shipped_lines(lines: list[str]) -> int:
                  and any(re.match(r"(?:pub(?:\([^)]*\))? )?mod\b", below) for below in lines[number + 1:number + 4])), len(lines))
 
 
-def lexer(suffix: str) -> re.Pattern[str]:
-    """What finds the comments and the strings of a file."""
-    return LEXERS["python" if suffix in PYTHON else "shell" if suffix in HASH else "script" if suffix in SCRIPTS else "go" if suffix == ".go" else "slash"]
-
-
 def lex_lines(lines: list[str], suffix: str) -> tuple[list[str], dict[int, Note], set[int]]:
     """Each line's bare code, the comment on it, and the lines inside long strings."""
     text, parts, held_notes, quoted = "\n".join(lines), [], [], set()
     at, number = 0, 1
-    for token in lexer(suffix).finditer(text):
+    kind = "python" if suffix in PYTHON else "shell" if suffix in HASH else "script" if suffix in SCRIPTS else "go" if suffix == ".go" else "slash"
+    for token in LEXERS[kind].finditer(text):
         number += text.count("\n", at, token.start())
         held = token[0]
         blank = re.sub(r"[^\n]", " ", held) if "\n" in held else " " * len(held)

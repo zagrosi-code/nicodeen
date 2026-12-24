@@ -9,7 +9,6 @@ from typing import NamedTuple
 
 from ..changes import provenance as _provenance
 from ..pull_requests import rehearsal as _rehearsal
-from . import parallel_join as _join
 from . import parallel_ledger as _ledger
 from . import parallel_worktree as _worktree
 
@@ -38,7 +37,7 @@ def ahead(run: _ledger.Run, workers: Iterable[_ledger.Worker]) -> list[Clash]:
                 continue  # Its worker is settling a clash right now.
             commit = _worktree.snapshot(folder, worker.leave_out)
             names = changed(worker, commit)
-            if (paths := names and _rehearsal.merge(checkout, setup, commit)) and not _join.join(checkout, setup):
+            if paths := names and _rehearsal.merge(checkout, setup, commit):
                 clashes.append(Clash(worker.section, [name for name, theirs in came.items() if theirs & set(paths)], sorted(paths)))
                 _rehearsal._git(checkout, setup, "merge", "--abort")
             else:

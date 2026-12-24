@@ -169,20 +169,18 @@ def test_one_that_never_gets_there_is_shown(runtime, hosts, tmp_path):
     assert build(runtime, repo)["state"] == "in" and [entry["again"] for entry in hosts.log(ONE)] == [False, True, True, True, False]
 
 
-@pytest.mark.parametrize(("play", "sent_back"), (("outside", [0, 0]), ("reword", [0, 1])))
-def test_sections_that_meet_in_a_file_nobody_named(runtime, hosts, tmp_path, play, sent_back):
-    """One answer settles the file for every section. Lines that both added stand side by side, and the agent that comes second settles any other clash."""
+def test_sections_that_meet_in_a_file_nobody_named(runtime, hosts, tmp_path):
+    """One answer settles the file for every section, and the agent that comes second settles the clash."""
     repo = plan_repo(tmp_path, PAIR, files={"shared.md": "- start\n"})
-    hosts.play(one=[play, "settle"], two=[play, "settle"])
+    hosts.play(one=["outside", "settle"], two=["outside", "settle"])
     report = build(runtime, repo, "--host", "codex", "--workers", "2", code=1)
     while len(report["decide"]) < 2:  # The first one is told at once.
         report = build(runtime, repo, code=1)
     says = [item["says"] for item in report["decide"]]
     assert all("it changed shared.md, which its section does not name. It says: It works as its section says." in item for item in says), says
     report = do(runtime, report["decide"][0]["ways"]["let every section write it"])
-    assert report["state"] == "in" and {"-", "start", "src/one.py", "src/two.py"} == set((repo / "shared.md").read_text().split())
-    assert sorted(row.get("sent_back", 0) for row in report["sections"]) == sent_back
-    assert any("both added lines at one place in shared.md" in note for note in report.get("notes", [])) is (play == "outside")
+    assert report["state"] == "in" and sorted((repo / "shared.md").read_text().splitlines()) == ["- src/one.py", "- src/two.py", "- start"]
+    assert sorted(row.get("sent_back", 0) for row in report["sections"]) == [0, 1]
 
 
 def test_a_limit_waits_for_somebody(runtime, hosts, tmp_path):

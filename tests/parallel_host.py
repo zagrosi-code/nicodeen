@@ -179,28 +179,18 @@ def ask(section: Section) -> None:
     section.tell("--question", "Which one is right?", files=[], status="blocked")
 
 
-def outside(section: Section, new_line: bool = True) -> None:
+def outside(section: Section) -> None:
     """It adds its line to a file that its section does not name."""
     text = (section.folder / "shared.md").read_text(encoding="utf-8")
-    added = f"{text}- {section.owns[0]}\n" if new_line else f"{text.rstrip()} {section.owns[0]}\n"
-    section.write("shared.md", text=text if section.owns[0] in text.split() else added)
+    section.write("shared.md", text=text if section.owns[0] in text.split() else f"{text}- {section.owns[0]}\n")
     build(section, files=[*section.owns, "shared.md"])
 
 
-def reword(section: Section) -> None:
-    """It adds a word to a line there, which the others do too."""
-    outside(section, new_line=False)
-
-
 def settle(section: Section) -> None:
-    """Keep both sides of the clash: in a line that both changed, the words of both."""
+    """Keep the lines of both sides of the clash."""
     path = section.folder / "shared.md"
-    lines: dict[tuple[str, ...], list[str]] = {}
-    for words in map(str.split, path.read_text(encoding="utf-8").splitlines()):
-        if words and not re.match("[<=>]{7}", words[0]):
-            kept = lines.setdefault(tuple(words[:2]), [])
-            kept += [word for word in words if word not in kept]
-    path.write_text("".join(f"{' '.join(words)}\n" for words in lines.values()), encoding="utf-8")
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    path.write_text("".join(line for line in lines if not re.match("[<=>]{7}", line)), encoding="utf-8")
     build(section, files=[])
 
 

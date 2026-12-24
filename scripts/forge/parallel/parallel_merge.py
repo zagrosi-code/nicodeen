@@ -6,7 +6,6 @@ Whatever fails on the way takes the merge back, and says whether its worker can 
 from __future__ import annotations
 
 from collections.abc import Callable, Collection
-from contextlib import suppress
 from functools import cached_property, partial
 import os
 from pathlib import Path, PurePosixPath
@@ -30,7 +29,6 @@ from . import parallel_claims as _claims
 from . import parallel_collisions as _collisions
 from . import parallel_cost as _cost
 from . import parallel_ignored as _ignored
-from . import parallel_join as _join
 from . import parallel_ledger as _ledger
 from . import parallel_packet as _packet
 from . import parallel_scope as _scope
@@ -141,15 +139,9 @@ class _Merge:
             raise NotIn("checkout", f"Git ignores {_wording.some(hidden)} in {root}, so a merge would write over what is there without a word. Move it away")
         code, said = _worktree.run(root, [*MERGE, "--no-edit", worker.branch])
         if code:
-            clashes, refused = bool(_provenance.git(root, "diff", "--name-only", "--diff-filter=U")), ""
-            try:
-                both = _join.join(root, _worktree.environment())
-            except (OSError, ValueError) as exc:  # Such as a hook that refuses the commit. Its worker can do what that asks for.
-                both, refused = [], f"\nGit does not commit the lines of one side after those of the other:\n{_worktree._end(str(exc))}"
-            if not both:
-                self.undo()
-                raise NotIn("conflict", self._clash(head) + refused, theirs=True) if clashes else NotIn("checkout", f"Git does not merge it into {root}: {said}")
-            self.tell(f"{worker.section} and what came in since it started both added lines at one place in {_wording.some(both)}, which now holds them one after the other.")
+            clashes = _provenance.git(root, "diff", "--name-only", "--diff-filter=U")
+            self.undo()
+            raise NotIn("conflict", self._clash(head), theirs=True) if clashes else NotIn("checkout", f"Git does not merge it into {root}: {said}")
         self._merged(commit)
         self._submodules()
 
@@ -387,10 +379,7 @@ def _follow(run: _ledger.Run, worker: _ledger.Worker, head: str, *, commit: bool
         if hidden := _ignored.in_the_way(folder, head):
             raise NotIn("folder", f"What came in since it started would write over {_wording.some(hidden)} in {folder}, which Git ignores. Move it away")
         with _worktree.without(folder, worker.leave_out):
-            code, said = _worktree.run(folder, [*MERGE, "--no-edit" if commit else "--no-commit", head])
-            if code and commit:
-                with suppress(ValueError):  # Such as a hook that refuses the commit, which its worker's next one is as well.
-                    _join.join(folder, _worktree.environment())
+            _, said = _worktree.run(folder, [*MERGE, "--no-edit" if commit else "--no-commit", head])
         if not any(_provenance.is_ancestor(folder, head, side) for side in ("HEAD", "MERGE_HEAD")):
             raise NotIn("folder", f"What came in since it started does not go into {folder}: {said}")
     _ledger.change(run, worker.section, base=head)
@@ -442,6 +431,17 @@ def _keep(run: _ledger.Run, worker: _ledger.Worker, why: NotIn, merging: str = "
     return why
 
 
+def _begun(root: Path, changed: Collection[str]) -> bool:
+    """Whether somebody began to settle a merge that stopped, given what differs from the last commit: a clash is settled, or a file has other words since."""
+    since = _ignored.written(root / (_provenance.git(root, "rev-parse", "--git-path", "MERGE_HEAD") or "").strip())
+    return bool(_provenance.git(root, "ls-files", "--resolve-undo")) or any(_ignored.written(root / name) > since for name in changed)
+
+
+def _settled(root: Path, merge: str) -> bool:
+    """Whether somebody settled a clash in a merge, which Git does not make by itself then. One before 2.38 has no such command."""
+    return _worktree.run(root, ["git", "merge-tree", "--write-tree", f"{merge}^1", f"{merge}^2"])[0] == 1
+
+
 def settle(run: _ledger.Run, worker: _ledger.Worker) -> str:
     """Put right what a command left that ended in the middle of a merge, and what somebody did by hand; what that was, or nothing."""
     root, folder, head, step = Path(run.root), Path(worker.worktree), worker.merging, _Merge(run, worker)
@@ -458,14 +458,14 @@ def settle(run: _ledger.Run, worker: _ledger.Worker) -> str:
     if there:  # Nothing proved it yet, and the next section must not come in on top of it.
         if not step.ours or _provenance.commit_id(root, "HEAD") != step.after:
             return ""
-        if not _join.by_itself(root, _worktree.environment(), step.after):  # Nobody takes back what somebody settled. It has to show here that it works.
+        if _settled(root, step.after):  # Nobody takes back what somebody settled. It has to show here that it works.
             _ledger.change(run, worker.section, merging="")
             return ""
         if not (stays := step.take_back()):
             _ledger.change(run, worker.section, merging="")
         return stays or "a command ended before anything showed that it works here, so its merge was taken back"
     if worker.commit and _provenance.commit_id(root, "MERGE_HEAD") == worker.commit:
-        if _join.by_hand(root, _worktree.environment(), _worktree.changed(root, step.plan, untracked=False)):
+        if _begun(root, _worktree.changed(root, step.plan, untracked=False)):
             _ledger.change(run, worker.section, merging="")
             return ""
         step.undo()
