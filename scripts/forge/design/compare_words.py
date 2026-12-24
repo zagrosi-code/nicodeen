@@ -41,7 +41,7 @@ def values(before: str, now: str) -> tuple[str, str]:
     pair = [COLOUR.sub(_colour, text) for text in (before, now)]
     short = [LONG.sub(lambda found: f"{round(float(found[0]), 2 if abs(float(found[0])) >= 1 else 3):g}", text) for text in pair]
     pair = pair if short[0] == short[1] else short
-    if max(map(len, pair)) > 40:
+    if min(map(len, pair)) > 40:
         parts = [PART.findall(text) for text in pair]
         start = next((at for at, (a, b) in enumerate(zip(*parts)) if a != b), min(map(len, parts)))
         end = next((at for at, (a, b) in enumerate(zip(*(part[start:][::-1] for part in parts))) if a != b), min(len(part) - start for part in parts))

@@ -167,7 +167,8 @@ def _addresses(*servers: _Server) -> list[str]:
         if None not in ports and len({*ports}) == len(ports):
             return [f"http://localhost:{port}" for port in ports]
         time.sleep(0.1)
-    server = next((server for server, port in zip(servers, ports) if server.process.poll() is not None or port is None), servers[0])
+    ended, silent = [server for server in servers if server.process.poll() is not None], [server for server, port in zip(servers, ports) if port is None]
+    server = [*ended, *silent, *servers][0]
     how = f"answered at no port of its own within {START_SECONDS} seconds" if server.process.poll() is None else f"ended with code {server.process.returncode}"
     said = redaction.redact(wording.printable_text(server.said()[-1500:].strip()), cut=True)
     raise ValueError(f"The --serve command {how} in a copy of {'the old' if server is servers[0] else 'this'} version. Correct it, or start both versions yourself and give their "

@@ -47,6 +47,7 @@ class Versions:
     missing: dict[str, str] = field(default_factory=dict)  # Files whose old version is out of reach, and why.
     notes: list[str] = field(default_factory=list)
     restless: set[str] = field(default_factory=set)  # Files that changed while they were looked at.
+    absent: set[str] = field(default_factory=set)  # Files that a page asked for and neither version has.
 
     @contextmanager
     def open(self, home: str = "") -> Iterator[tuple[str, str, Changed]]:
@@ -67,6 +68,8 @@ class Versions:
             if why := self.missing.get(name):
                 raise ValueError(f"The old version of {name} is out of reach: {why}")
             was = self.before.folder / name
+            if not path.exists() and not was.exists():
+                self.absent.add(name)
             if self.changed is not None and name not in self.changed and path.is_file() and not was.exists():
                 if INSTALLED.isdisjoint(PurePosixPath(name).parts):
                     raise ValueError(f"Git keeps no {name}, so there is no old one to compare with. If it is built, give the command that builds and serves the site with --serve, "

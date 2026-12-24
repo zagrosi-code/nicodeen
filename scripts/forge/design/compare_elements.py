@@ -74,9 +74,9 @@ class Moment:
     def __init__(self, old: Visit, new: Visit, pairs: Pairs, olds: dict[int, Row], news: dict[int, Row]):
         self.old, self.new, self.pairs, self.olds, self.news = old, new, pairs, olds, news
         self.now = {was: at for at, was in pairs.items()}
-        self.names = [name for part in new.names for name in part]
+        self.names = tuple(name for part in new.names for name in part)
         self.inherited, self.written = {*new.names[0]}, {*new.names[2]}
-        self.below = held_by(new.kin)
+        self.below, self.held = held_by(new.kin), held_by(old.kin)  # What each element of the new page holds, and of the old one.
         self.root = next(iter(new.kin))
         self._looks: dict[int, dict[str, tuple[str, str]]] = {}
 
@@ -144,7 +144,7 @@ class Moment:
         went = {at for at in old if at in self.olds and at not in self.now} | {pairs[at] for at in turned if not self.news[at].see}
         for at in self._outermost(self.new, self.news, came, self.below):
             yield Change("own", at, pairs.get(at), [Fact("there", "", "shown" if at in pairs else "new"), *(self.facts(at) if at in pairs else [])])
-        for at in self._outermost(self.old, self.olds, went, held_by(old)):
+        for at in self._outermost(self.old, self.olds, went, self.held):
             yield Change("own", self.now.get(at), at, [Fact("there", "hidden" if at in self.now else "gone", ""), *(self.facts(self.now[at]) if at in self.now else [])])
         restless = came | {self.now[old[at].up] for at in went if old[at].up in self.now}  # What holds something that came or went has a reason to change.
         settled: set[int] = set()  # Resized by a change of their own, so that what is in them went along goes without saying.

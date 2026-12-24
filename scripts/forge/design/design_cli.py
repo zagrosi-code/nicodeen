@@ -63,11 +63,12 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     compare.add_argument("--dark", action="store_true", help="Compare the dark colour scheme alone. Default: the light one, and the dark one at the last width.")
     compare.add_argument("--still", action="store_true", help="Ask the page for reduced motion.")
     compare.add_argument("--out", metavar="FOLDER", help="Write a page there that shows every changed screen before and after, with pictures for a pull request.")
+    own, found = "the page's own folder", "the one that its links fit"
     for item in (look, check, compare):
         item.add_argument("page", nargs="*", help="An HTML file or an address.")
         item.add_argument("--plan", help="A design.json with every screen and state, in place of pages.")
         item.add_argument("--screen", action="append", default=[], help="Only this screen of the plan; repeat for more.")
-        item.add_argument("--root", help="The folder a local site is served from. Default: the page's own folder.")
+        item.add_argument("--root", help=f"The folder a local site is served from. Default: {found if item is compare else own}.")
     film = command("film", "Film a page being scrolled from top to bottom, to show someone or to judge its motion.")
     film.add_argument("page", help="An HTML file or an address.")
     film.add_argument("--width", type=int, default=1440, help="The width of the page in pixels (default 1440).")

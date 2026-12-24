@@ -15,7 +15,7 @@ from . import design_look as _look
 from . import design_plan, page_script
 from .compare_report import Look
 
-PAGE, PAGE_SHA256 = "compare_page.html", "abb65e00aa4e9bf2e903b0cf623e08cafb99104873ce5ccc2e76a149ecdab950"
+PAGE, PAGE_SHA256 = "compare_page.html", "7c31b88d72887a9faa67b4c89280cede8b58c962dd35bd733fd3e24a7a7eeeb1"
 PLACES, PICTURED = 96, 8  # Places of all screens together that the page shows, and the most of one screen at one width.
 PULLED = 6  # Screens that a pull request shows.
 # Brings the page to one screen and gives the places of its pictures.

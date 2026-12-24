@@ -33,7 +33,7 @@ def _plan(args, home: Path) -> design_plan.Plan | None:
         if args.plan and args.page:
             raise ValueError("Name the pages to compare, or a --plan that lists them, not both.")
         return design_plan.load(args.plan) if args.plan else None
-    names = ["design.json"] if (home / "design.json").is_file() else (provenance.git(home, "ls-files", "--cached", "--others", "--exclude-standard", "--", "*/design.json", check=False) or "").splitlines()
+    names = ["design.json"] if (home / "design.json").is_file() else (provenance.git(home, "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "*/design.json", check=False) or "").split("\0")
     plans = []
     for name in names:
         try:
@@ -190,5 +190,7 @@ def _unread(both: Versions, looks: list[Look]) -> list[str]:
     loaded = {file for look in looks for file in look.files or ()} | {look.own for look in looks}
     left = sorted(name for name in (both.changed or set()) - loaded if PurePosixPath(name).suffix.lower() in SHOWN
                   and not any(part.startswith(".") or part.lower() in site_pages.ASIDE for part in PurePosixPath(name).parts))
+    lost = sorted(name for name in both.absent if PurePosixPath(name).suffix.lower() in SHOWN)
     return [*([f"No screen here loads {listed(left, 6)}, which changed too."] if left else []),
+            *([f"Neither version has {listed(lost, 4)}, which a page asks for. If they lie elsewhere, name the folder the site is served from with --root."] if lost else []),
             *([f"Changed while this ran, so parts of the answer are about the page before and parts about it after: {listed(sorted(both.restless))}. Run it again."] if both.restless else [])]

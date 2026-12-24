@@ -14,10 +14,12 @@ from . import browser as _browser
 
 SLICE, SLICES = 50, 20  # Milliseconds the page lives before the browser draws and we look whether it has asked for something, or more, so that a long wait takes this many.
 PATIENCE = 8.0  # Seconds for a request or a picture that is on its way. One that takes longer never ends, and isn't waited for again.
+TILE = 2048  # Pixels of the squares a page is drawn in. A curve on the border of two comes out a few shades off, so there should be few borders.
 # Animated pictures show their first frame, scrolling jumps, and a frame is drawn as soon as one is asked for, with every picture in it. The processor paints:
 # a graphics card sets the same letters a shade apart from one visit to the next.
 FLAGS = ("--blink-settings=imageAnimationPolicy=2", "--disable-smooth-scrolling", "--disable-frame-rate-limit", "--disable-gpu-vsync",
-         "--disable-checker-imaging", "--disable-gpu-rasterization", "--disable-partial-raster")
+         "--disable-checker-imaging", "--disable-gpu-rasterization", "--disable-partial-raster",
+         *(f"--{side}={TILE}" for side in ("default-tile-width", "default-tile-height", "max-untiled-layer-width", "max-untiled-layer-height")))
 ENDINGS = 8  # What an animation starts when it ends may start another. A page that goes on for ever is left at the same place each time.
 CLOCK = """start => {
   const key = Symbol.for("nicodeen.clock");
@@ -37,7 +39,7 @@ CLOCK = """start => {
   give(globalThis, "clearTimeout", drop); give(globalThis, "clearInterval", drop);
   give(globalThis, "requestAnimationFrame", work => { frames.set(++count, work); return count; }); give(globalThis, "cancelAnimationFrame", id => { frames.delete(id); drawn?.delete(id); });
   give(globalThis, "requestIdleCallback", work => put(() => work({didTimeout: false, timeRemaining: () => 50}), 1, false, [])); give(globalThis, "cancelIdleCallback", drop);
-  give(Performance.prototype, "now", () => now);
+  give(Performance.prototype, "now", () => now); Object.defineProperty(Performance.prototype, "timeOrigin", {get: () => start, configurable: true});
   Object.defineProperty(Event.prototype, "timeStamp", {get() { if (!told.has(this)) told.set(this, now); return told.get(this); }, configurable: true});
   const Real = Date, date = () => Math.floor(start + now);
   globalThis.Date = new Proxy(Real, {construct: (_, given, made) => Reflect.construct(Real, given.length ? given : [date()], made), apply: () => new Real(date()).toString(), get: (_, name) => name === "now" ? date : Reflect.get(Real, name)});

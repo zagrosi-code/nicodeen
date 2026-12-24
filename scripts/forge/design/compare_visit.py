@@ -12,7 +12,7 @@ from . import design_look as _look
 from . import design_plan, page_script
 from .held_page import HeldPage
 
-SEEN, SEEN_SHA256 = "design_seen.js", "1c1a4a28b181963eb922beb07475bf269ba3cf7860a2f5aa4b378a58a1f77f79"
+SEEN, SEEN_SHA256 = "design_seen.js", "3a35735196a2ac2948cb1335e4e6008fab3e97c650a030acc0808f91dc3484ce"
 ENTRANCE, REST, PASS = 2000, 700, 100  # Milliseconds a page lives as it opens, at each stop, and at each step of the first read-through.
 LONGEST = 40_000  # Pixels that are read through before the first stop.
 

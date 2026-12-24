@@ -183,7 +183,10 @@ function fit() {
   if (!shot()) return;
   const show = part();
   for (const view of document.querySelectorAll(".view")) { const z = view.closest(".frame").clientWidth / show.w; view.style.setProperty("--z", z); view.style.transform = `translate(${-show.x * z}px,${-show.y * z}px) scale(${z})`;
-    for (const mark of view.querySelectorAll(".box span")) mark.style.translate = ["offsetLeft", "offsetTop"].map((side, way) => `${Math.max(-9, 2 - (mark.parentElement[side] - [show.x, show.y][way]) * z) / z}px`).join(" "); }
+    const taken = [];  // By numbers already, so that the next one stands beside them.
+    for (const mark of view.querySelectorAll(".box span")) { const box = mark.parentElement, [left, top] = [(box.offsetLeft - show.x) * z, (box.offsetTop - show.y) * z]; let x = Math.max(-9, 2 - left); const y = Math.max(-9, 2 - top);
+      while (taken.some(([a, b]) => Math.abs(a - left - x) < 21 && Math.abs(b - top - y) < 19)) x += 21;
+      taken.push([left + x, top + y]); mark.style.translate = `${x / z}px ${y / z}px`; } }
 }
 function stage() {
   const now = shot(), box = $(".stage"), named = (name, ...more) => el("figcaption", {}, name, ...more.map(text => el("span", {}, text)));

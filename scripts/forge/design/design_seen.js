@@ -65,12 +65,14 @@
       const on = `${kind}${side && `-${side}`}`, style = get(`${on}-style`), width = get(`${on}-width`), colour = get(`${on}-color`);
       return style === "none" || style === "hidden" || width === "0px" ? "none" : `${width} ${style} ${colour === ink ? "currentcolor" : colour}`;
     };
+    const painted = (kind, usual) => { const image = get(`${kind}-image`); return image === "none" ? image : here([image, ...Object.entries(usual).map(([part, value]) => [get(`${kind}-${part}`), value]).filter(([own, value]) => own !== value).map(([own]) => own)].join(" ")); };
     const special = {
       border: () => { const all = SIDES.map(side => edge("border", side)); return new Set(all).size === 1 ? all[0] : all.map((one, i) => `${SIDES[i]} ${one}`).join(", "); },
       outline: () => edge("outline", ""),
       "text-decoration": () => (get("text-decoration-line") === "none" ? "none" : ["line", "style", "thickness"].map(part => get(`text-decoration-${part}`)).join(" ") + (get("text-decoration-color") === ink ? "" : ` ${get("text-decoration-color")}`)),
-      "background-image": () => (get("background-image") === "none" ? "none" : here(["image", "size", "position", "repeat", "clip"].map(part => get(`background-${part}`)).join(" "))),
-      "mask-image": () => (get("mask-image") === "none" ? "none" : here(["image", "size", "position"].map(part => get(`mask-${part}`)).join(" "))),
+      "aspect-ratio": () => get("aspect-ratio").replace(/^auto .*/, "auto"),  // The width and height a picture is given say it too.
+      "background-image": () => painted("background", {size: "auto", position: "0% 0%", repeat: "repeat", clip: "border-box"}),
+      "mask-image": () => painted("mask", {size: "auto", position: "0% 0%"}),
     };
     const written = name => { try { return map?.get(name)?.toString() ?? get(name); } catch { return get(name); } };
     const length = name =>

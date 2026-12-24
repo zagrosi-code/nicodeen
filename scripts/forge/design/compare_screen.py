@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from contextlib import closing
 from dataclasses import dataclass, field
 from functools import partial
@@ -17,7 +17,8 @@ from .compare_visit import Visit, visit
 from .compare_words import names, says
 
 PLAIN = (".css", ".html", ".htm")  # Files that draw no picture.
-RESTLESS = {"words", "there", "place", "picture", "lines"}  # Facts that may differ between two visits to one version.
+# Facts that may differ between two visits to one version, and the properties by which scripts move and fade things.
+RESTLESS = {"words", "there", "place", "picture", "lines", "transform", "translate", "rotate", "scale", "opacity", "inset", "clip-path", "filter"}
 Unsteady = dict[int, set[str]]  # What differs about an element between two visits to one version, by its number.
 
 
@@ -74,21 +75,22 @@ class Apart:
     seen: dict[int, set[int]] = field(default_factory=dict)
 
     @classmethod
-    def between(cls, pictures: Pictures, old: Visit, new: Visit, pairs: element_match.Pairs, redrawn: bool = True) -> Apart:
-        """Compare two visits. `redrawn` says whether a script or a picture may have changed, or only styles and the page itself."""
+    def between(cls, pictures: Pictures, old: Visit, new: Visit, pairs: element_match.Pairs, files: Collection[str] | None = None) -> Apart:
+        """Compare two visits. `files` are the changed ones that the new page asked for, where that is known."""
         found = cls(old, new, pairs)
         if [stop[:4] for stop in old.stops] == [stop[:4] for stop in new.stops] and list(old.rows.items()) == list(new.rows.items()) and old.kin == new.kin:
             return found
         moments = [Moment(old, new, pairs, old.at(stop), new.at(stop)) for stop in range(len(new.stops))]
         stirred = [moment for moment, was, now in zip(moments, old.stops, new.stops) if was.rows or now.rows]
         found.changes = merged([Moment(old, new, pairs, old.rows, new.rows).changes(), *(moment.changes() for moment in stirred)])
-        found.seen = pictures.visible(old, new, moments, found.changes)
+        found.seen = pictures.visible(old, new, moments, found.changes, files or ())
         if old.height != new.height or any(was.top != now.top for was, now in zip(old.stops, new.stops)):
-            found._swept(redrawn)
+            found._swept(files is None or any(not file.lower().endswith(PLAIN) for file in files))
         return found
 
     def _swept(self, redrawn: bool) -> None:
-        """On a page of another length, what the scroll drives is at another point of its run. That follows from what made it longer, and is no change of its own."""
+        """On a page of another length, what the scroll drives is at another point of its run. That follows from what made it longer, and is no change of its own.
+        `redrawn` says whether a script or a picture may have changed, or only styles and the page itself."""
         def kind(seen: Visit, at: int) -> tuple[str, ...]:  # The words of a line that light up one by one are of one kind.
             up = seen.kin.get(seen.kin[at].up)
             return seen.kin[at].tag, *((up.tag, up.classes) if up else ())
@@ -183,14 +185,7 @@ def compare(browser: _browser.Browser, old: str, new: str, size: _look.View, how
     changed = files() if now else None
     if changed == []:
         return Screen(looked=False, first=first)
-    pairs = element_match.Pairs()
-
-    def places(seen: Visit) -> Iterable[int]:
-        nonlocal pairs
-        pairs = element_match.match(seen, now)
-        return beside(seen, now, pairs)
-
-    was, before = reach(old, places=places if now else None)
+    was, before = reach(old, places=(lambda seen: beside(seen, now, element_match.match(seen, now))) if now else None)
     if not now:
         return Screen("lost", f"can no longer {why}") if was else Screen("absent", f"cannot {why}")
     if not was:
@@ -198,7 +193,7 @@ def compare(browser: _browser.Browser, old: str, new: str, size: _look.View, how
         return Screen("new", f"could not {before}", shots=[Shot(b"", shown, [])] if shown else [], first=first)
     again, loose, shown = [], ({}, {}), {}
     with closing(Pictures(browser, size)) as pictures:
-        apart = Apart.between(pictures, was, now, pairs, redrawn=any(not file.lower().endswith(PLAIN) for file in changed or ()))
+        apart = Apart.between(pictures, was, now, element_match.match(was, now), changed)
         own = {index: at for index, at in apart.seen.items() if at and apart.changes[index].kind == "own"}
         stops, doubt = _chosen(own or apart.seen, sharp), _doubt(apart)
         if doubt or stops:
@@ -214,9 +209,11 @@ def compare(browser: _browser.Browser, old: str, new: str, size: _look.View, how
 
 
 def _doubt(apart: Apart) -> bool:
-    """Whether something differs that may do so from visit to visit: words, pictures, what comes and goes, or a complaint in the console. A property that was edited does not."""
+    """Whether something differs that may do so from visit to visit: words, pictures, what comes and goes, or a complaint in the console. A colour that was edited does not.
+    Where no picture shows any of it, one more look tells whether there is anything to say."""
+    unseen = not any(apart.seen.values())
     return any(note not in apart.old.problems for note in apart.new.problems) or any(
-        change.kind == "own" and (not change.facts or any(fact.name in RESTLESS for fact in change.facts)) for change in apart.changes)
+        change.kind == "own" and (unseen or not change.facts or any(fact.name in RESTLESS for fact in change.facts)) or change.facts == [Fact("picture", "", "")] for change in apart.changes)
 
 
 def _trouble(before: list[Visit], after: list[Visit], size: _look.View) -> list[str]:
@@ -230,7 +227,7 @@ def _told(apart: Apart, kept: dict[int, Change], less: set[int], pictures: dict[
     """The changes in the words of the page, and where they are in the pictures of each stop."""
     was, now, seen = apart.old, apart.new, apart.seen
     called, below = (names(was), names(now)), (held_by(was.kin), held_by(now.kin))
-    screen = Screen(taller=now.height - was.height)
+    screen = Screen(taller=now.height - was.height if was.stops[0].scale == now.stops[0].scale else 0)  # A phone makes a page higher that it shrinks.
 
     def told(change: Change) -> Told:
         side, at = (0, change.was) if change.now is None else (1, change.now)
@@ -250,7 +247,7 @@ def _told(apart: Apart, kept: dict[int, Change], less: set[int], pictures: dict[
     if not any(change.kind != "moved" for change in screen.changes):  # Nothing in sight is different.
         screen.changes.clear()
         numbers.clear()
-    screen.unsteady = list(dict.fromkeys(told(apart.changes[index]).name for index in sorted(less) if apart.changes[index].kind != "held"))
+    screen.unsteady = list(dict.fromkeys(told(apart.changes[index]).name for index in sorted(less) if apart.changes[index].kind != "held" and seen.get(index)))
     for stop, both in pictures.items():
         shown = [(index, kept[index]) for index in numbers if stop in seen.get(index, ())]
         if not shown:
