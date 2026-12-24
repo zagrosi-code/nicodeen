@@ -21,7 +21,7 @@ How to change this repository. Codex reads this file; Claude Code does through
 - `examples/`: the [first task](examples/first-task/README.md), example briefs and
   the plans `eval-suite` scores in CI.
 - `assets/`: the icon and two README pictures. The rest, with the moving header, are
-  on the `readme-media` branch: never delete it.
+  at `refs/readme/media`, which clones leave out.
 - `evals/`: `claude plugin eval` cases that check which skill a request starts.
 - `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/`, `gemini-extension.json`:
   host manifests and marketplaces.

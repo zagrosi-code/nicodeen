@@ -6,13 +6,13 @@
 [![License](https://img.shields.io/badge/license-MIT-545b61?style=flat-square&labelColor=14171a)](LICENSE)
 
 <p><a href="examples/first-task/README.md"><picture>
-  <source type="image/avif" media="(prefers-reduced-motion:no-preference) and (max-width:600px) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/f5f63615f8d0/hero-phone-dark.avif">
-  <source type="image/avif" media="(prefers-reduced-motion:no-preference) and (max-width:600px)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/f5f63615f8d0/hero-phone-light.avif">
-  <source type="image/avif" media="(prefers-reduced-motion:no-preference) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/f5f63615f8d0/hero-dark.avif">
-  <source type="image/avif" media="(prefers-reduced-motion:no-preference)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/f5f63615f8d0/hero-light.avif">
-  <source media="(max-width:600px) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/f5f63615f8d0/hero-phone-dark.webp">
-  <source media="(max-width:600px)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/f5f63615f8d0/hero-phone-light.webp">
-  <source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/f5f63615f8d0/hero-dark.webp">
+  <source type="image/avif" media="(prefers-reduced-motion:no-preference) and (max-width:600px) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/247fdec0c14a/hero-phone-dark.avif">
+  <source type="image/avif" media="(prefers-reduced-motion:no-preference) and (max-width:600px)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/247fdec0c14a/hero-phone-light.avif">
+  <source type="image/avif" media="(prefers-reduced-motion:no-preference) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/247fdec0c14a/hero-dark.avif">
+  <source type="image/avif" media="(prefers-reduced-motion:no-preference)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/247fdec0c14a/hero-light.avif">
+  <source media="(max-width:600px) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/247fdec0c14a/hero-phone-dark.webp">
+  <source media="(max-width:600px)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/247fdec0c14a/hero-phone-light.webp">
+  <source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/247fdec0c14a/hero-dark.webp">
   <img src="assets/readme-hero.webp" alt="Put a sentence in. Get a tested change out. The nicodeen machine turns a typed request into a stamped pack." width="100%">
 </picture></a></p>
 
@@ -81,12 +81,12 @@ can run daily. [Coming from Forge?](docs/upgrading.md)
 Ten minutes, slot to tray: [a small, real run](examples/first-task/README.md), with sealed tests and a mutation
 check asked for.
 
-<picture>
-  <source media="(max-width:600px) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/f5f63615f8d0/run-phone-dark.webp">
-  <source media="(max-width:600px)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/f5f63615f8d0/run-phone-light.webp">
-  <source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/f5f63615f8d0/run-dark.webp">
+<p><picture>
+  <source media="(max-width:600px) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/247fdec0c14a/run-phone-dark.webp">
+  <source media="(max-width:600px)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/247fdec0c14a/run-phone-light.webp">
+  <source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/247fdec0c14a/run-dark.webp">
   <img src="assets/readme-run.webp" alt="The six steps: Brief, Plan, Tests, Build, Review, Proof." width="100%">
-</picture>
+</picture></p>
 
 It plans before it types: what must be true, which files it may touch, which test proves it. Four tests were
 there. It writes 21 more, and hides them from the builder. One line of code: all 25 pass. You'd ship it.
