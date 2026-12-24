@@ -689,6 +689,21 @@ def test_what_it_cannot_compare(clashing, tool, tmp_path, monkeypatch):
     assert told(report) == {"shop.py": [("lost", 7, ("main", "gone", lines(THEIRS)[2:]))]} and report["strays"] == ["more.py"]
 
 
+def test_what_a_merge_stops_over_although_no_file_of_it_is_left_unmerged(parted, tool, monkeypatch):
+    """A folder whose files went two ways and a name that two new files would get, both beside a file that clashes."""
+    a, b, c, d = ("".join(f"{word} {number}\n" for number in range(20)) for word in ("a", "b", "c", "d"))
+    root = parted({"shop.py": BODY + OURS, "old/new.txt": "1\n", "p/new.txt": "2\n", "q/new.txt": "3\n"},
+                  {"shop.py": BODY + THEIRS, "old/a.txt": None, "old/b.txt": None, "p/c.txt": None, "q/d.txt": None,
+                   "one/a.txt": a, "other/b.txt": b, "r/c.txt": c, "r/d.txt": d},
+                  {"shop.py": BODY, "old/a.txt": a, "old/b.txt": b, "p/c.txt": c, "q/d.txt": d})
+    found = tool.stops(root, "work", "main")
+    assert {name: said.partition(":")[0] for name, said in found.items()} == {
+        "old": "CONFLICT (directory rename split)", "r/new.txt": "CONFLICT (implicit dir rename)"}
+    assert not tool.stops(root, "work", "work~1") and not git(root, "status", "--porcelain")
+    monkeypatch.setattr(tool.Git, "run", lambda self, *args, **rest: subprocess.CompletedProcess(args, 129, b"", b"usage: git merge-tree <base>"))
+    assert not tool.stops(root, "work", "main"), "a Git before 2.38 cannot say"
+
+
 def test_from_the_command_line(clashing):
     def conflicts(*args):
         return run_raw("pr", "conflicts", "--target-dir", str(clashing), *args)

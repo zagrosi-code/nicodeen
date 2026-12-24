@@ -120,6 +120,7 @@ class _Merge:
             raise NotIn("checkout", f"{root} has changes that no commit has, so nothing can be merged there: {_wording.some(left)}. Commit them or set them aside")
         if not (earlier := self._step(worker.commit)):
             self.set_up()
+        files, before = _worktree.snapshot(Path(worker.worktree), worker.leave_out), _claims.sight(worker)
         try:
             commit = _worktree.collect(Path(worker.worktree), worker.branch, worker.leave_out, worker.base,
                                        _wording.brief(self.said.get("message", ""), 100) or f"Build {worker.section}")
@@ -129,8 +130,10 @@ class _Merge:
             raise NotIn("commit", f"its files cannot be committed: {exc}", theirs=True) from exc
         if added := _claims.slipped_in(self.run, worker, commit):
             raise NotIn("commit", f"its commit holds more than what was checked, as a commit hook can add it: {'; '.join(item.says for item in added)}", theirs=True)
-        there = self._step(commit)
-        self.worker = worker = _ledger.change(self.run, worker.section, commit=commit, merging=worker.merging if there else head,
+        there, held = self._step(commit), worker.held
+        if commit != worker.commit:  # A file that the section took away is off Git's list from here on, so a check sees something else.
+            held = [before, _claims.sight(worker)] if _tree(root, files) == _tree(root, commit) else []
+        self.worker = worker = _ledger.change(self.run, worker.section, commit=commit, held=held, merging=worker.merging if there else head,
                                               earlier=[*worker.earlier, *([earlier] if earlier and commit != worker.commit else [])])
         if there:
             self._merged(commit)
@@ -141,7 +144,9 @@ class _Merge:
         if code:
             clashes = _provenance.git(root, "diff", "--name-only", "--diff-filter=U")
             self.undo()
-            raise NotIn("conflict", self._clash(head), theirs=True) if clashes else NotIn("checkout", f"Git does not merge it into {root}: {said}")
+            if clashes or _pr_conflicts.stops(root, head, commit):
+                raise NotIn("conflict", self._clash(head), theirs=True)
+            raise NotIn("checkout", f"Git does not merge it into {root}: {said}")
         self._merged(commit)
         self._submodules()
 
@@ -199,16 +204,18 @@ class _Merge:
         """Put a clash into the worktree, where its worker can settle it, and say what each side wanted."""
         folder, base = Path(self.worker.worktree), self.worker.base
         _follow(self.run, self.worker, head, commit=False)
-        names = [name for name in (_provenance.git(folder, "diff", "--name-only", "--diff-filter=U", "-z") or "").split("\0") if name]
+        over = _pr_conflicts.stops(folder, "HEAD", head)
+        names = [*(name for name in (_provenance.git(folder, "diff", "--name-only", "--diff-filter=U", "-z") or "").split("\0") if name), *over]
         self.worker, paths = _ledger.change(self.run, self.worker.section, clashes=names), [f":(literal,top){name}" for name in names]
         others = [other.section for other in self.run.workers.values() if other.merge and not _provenance.is_ancestor(self.root, other.merge, base)
                   and paths and _provenance.git(self.root, "diff", "--name-only", f"{other.merge}^1", other.merge, "--", *paths)]
         try:
-            wanted = "\n".join(line for line in _pr_conflicts._text(_pr_conflicts.check(folder))[2:] if not line.startswith("Next: "))
+            wanted = [line for line in _pr_conflicts._text(_pr_conflicts.check(folder))[2:] if not line.startswith("Next: ")]
         except (OSError, ValueError) as exc:
-            wanted = f"git diff shows both sides ({exc})."
+            wanted = [f"git diff shows both sides ({exc})."]
+        both = "\n".join([*over.values(), *wanted]).strip()
         return (f"it clashes with what came in since it started{' (' + _wording.some(others) + ')' if others else ''}. Both sides are in its folder now. Settle each "
-                f"clash so that both keep what they wanted, take the marks out, and record the checks passing again:\n{wanted.strip()}")
+                f"clash so that both keep what they wanted, take the marks out, and record the checks passing again:\n{both}")
 
     def install(self) -> None:
         """Give this checkout the packages of its lock file, where the merge changed that."""
@@ -220,8 +227,11 @@ class _Merge:
                 raise NotIn("here", f"{item.shown} fails in {self.root}: {said[-600:]}")
 
     def _put(self, commit: str, names: Collection[str]) -> None:
-        """Give files of the section the state they had at a commit."""
-        _worktree.git(self.root, "checkout", "-q", "--no-overlay", commit, "--", *(f":(literal,top){name}" for name in names))
+        """Give files of the section the state they had at a commit. Where one of them is or was a folder, Git takes its name for all that is in it, and
+        does not find those names any more."""
+        every = {*names}
+        tops = [name for name in names if every.isdisjoint(map(str, PurePosixPath(name).parents))]
+        _worktree.git(self.root, "checkout", "-q", "--no-overlay", commit, "--", *(f":(literal,top){name}" for name in tops))
         _worktree.update_submodules(self.root, names)
 
     def _put_back(self, names: Collection[str]) -> None:
@@ -437,9 +447,15 @@ def _begun(root: Path, changed: Collection[str]) -> bool:
     return bool(_provenance.git(root, "ls-files", "--resolve-undo")) or any(_ignored.written(root / name) > since for name in changed)
 
 
+def _tree(root: Path, commit: str) -> str:
+    """The files of a commit, as Git names them all at once."""
+    return (_provenance.git(root, "rev-parse", f"{commit}^{{tree}}") or "").strip()
+
+
 def _settled(root: Path, merge: str) -> bool:
-    """Whether somebody settled a clash in a merge, which Git does not make by itself then. One before 2.38 has no such command."""
-    return _worktree.run(root, ["git", "merge-tree", "--write-tree", f"{merge}^1", f"{merge}^2"])[0] == 1
+    """Whether somebody had a hand in a merge, which is not what Git makes of its two sides by itself then. One before 2.38 cannot say, so it may be."""
+    code, said = _worktree.run(root, ["git", "merge-tree", "--write-tree", f"{merge}^1", f"{merge}^2"])
+    return bool(code) or said.split()[0] != _tree(root, merge)
 
 
 def settle(run: _ledger.Run, worker: _ledger.Worker) -> str:
@@ -458,7 +474,7 @@ def settle(run: _ledger.Run, worker: _ledger.Worker) -> str:
     if there:  # Nothing proved it yet, and the next section must not come in on top of it.
         if not step.ours or _provenance.commit_id(root, "HEAD") != step.after:
             return ""
-        if _settled(root, step.after):  # Nobody takes back what somebody settled. It has to show here that it works.
+        if _settled(root, step.after):  # Nobody takes back what somebody settled or repaired. It has to show here that it works.
             _ledger.change(run, worker.section, merging="")
             return ""
         if not (stays := step.take_back()):

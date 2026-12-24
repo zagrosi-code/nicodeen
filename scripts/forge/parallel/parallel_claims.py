@@ -281,14 +281,14 @@ def _runs(worker: _ledger.Worker, said: dict[str, Any], changed: list[str]) -> I
         if not _evidence_text.substantive(said.get("summary")):
             yield Finding("no-evidence", "", "its section asks for an inspection, and its report does not say what it saw")
         return
-    now = _mutable_inputs.verification_snapshot(planning, target, worker.short)
+    now = sight(worker)
     checks = _checks.checks(worker.plan, worker.short)
     for check in checks:
         yield from _ran(worker, check, now, "its section asks for")
     for claim in filter(None, map(_checks.words, said["tests"])):
         if not any(_checks.covers(claim, check) for check in checks):
             yield from _ran(worker, claim, now, "it says that it ran")
-    if greens := [run for check in checks for run in runs_of(worker, check)[-1:] if _red_runs._passes(run) and run["snapshot"] == now]:
+    if greens := [run for check in checks for run in runs_of(worker, check)[-1:] if _red_runs._passes(run) and _stands(worker, run, now)]:
         yield from _failed_first(worker, greens, said, changed)
     for row in _journeys.observed(planning, target, worker.short, _journeys.for_section(planning, worker.short)):
         if row["status"] != "passed":
@@ -298,11 +298,14 @@ def _runs(worker: _ledger.Worker, said: dict[str, Any], changed: list[str]) -> I
         yield Finding("callers", "", f"the check of its callers before and after the change is not recorded{': ' + pair['error'] if pair['error'] else ''}")
 
 
-def _as_committed(worker: _ledger.Worker) -> bool:
-    """Whether a worktree is as nicodeen committed it to merge it, once all of this held. That commit alone can make a run look old: a file that the
-    section took away is off Git's list from then on."""
-    root = Path(worker.worktree)
-    return bool(worker.commit) and worker.commit == _provenance.commit_id(root, "HEAD") and not _worktree.changed(root, worker.leave_out)
+def sight(worker: _ledger.Worker) -> dict[str, Any]:
+    """What the record of a check would note of a worker's files as they are."""
+    return _mutable_inputs.verification_snapshot(Path(worker.plan), Path(worker.target), worker.short)
+
+
+def _stands(worker: _ledger.Worker, run: dict[str, Any], now: dict[str, Any]) -> bool:
+    """Whether a run saw the files as they are, or as they were until a commit that changed none of them."""
+    return run["snapshot"] == now or [run["snapshot"], now] == worker.held
 
 
 def _ran(worker: _ledger.Worker, check: list[str], now: dict[str, Any], who: str) -> Iterator[Finding]:
@@ -313,7 +316,7 @@ def _ran(worker: _ledger.Worker, check: list[str], now: dict[str, Any], who: str
     elif not _red_runs._passes(runs[-1]):
         yield Finding("failed", shown, f"`{shown}` did not pass in its last recorded run (exit {runs[-1].get('exit_code')})"
                       + (f": {_wording.brief(why, 400)}" if (why := runs[-1].get("error")) else ""))
-    elif runs[-1]["snapshot"] != now and not (runs[-1]["snapshot"]["contract_digest"] == now["contract_digest"] and _as_committed(worker)):
+    elif not _stands(worker, runs[-1], now):
         yield Finding("stale", shown, f"something changed after `{shown}` passed, so that run shows nothing of the files as they are")
 
 

@@ -298,13 +298,19 @@ def test_a_submodule_comes_along(runtime, desks, tmp_path, monkeypatch):
 
 # Sections that write to one file
 
-LONG = "".join(f"line {number}\n" for number in range(20))
+LONG, OTHER = ("".join(f"{word} {number}\n" for number in range(20)) for word in ("line", "word"))
 CLASHES: dict[str, tuple[dict[str, str | None], ...]] = {
     # The files at first, what each section makes of them, and what the second one makes of both. None takes one away.
     "taken away, and changed": ({"a.md": LONG}, {"a.md": None}, {"a.md": f"{LONG}two\n"}, {"a.md": None, "b.md": "two\n"}),
     "changed, and taken away": ({"a.md": LONG}, {"a.md": f"{LONG}one\n"}, {"a.md": None}, {"a.md": "one\n"}),
     "two new names": ({"a.md": LONG}, {"a.md": None, "one.md": LONG}, {"a.md": None, "two.md": LONG}, {"one.md": LONG, "two.md": None}),
     "a folder that moved": ({"old/a.md": LONG}, {"old/a.md": None, "new/a.md": LONG}, {"old/two.md": "two\n"}, {"new/two.md": "two\n"}),
+    "a folder that went two ways": (
+        {"old/a.md": LONG, "old/b.md": OTHER}, {"old/a.md": None, "old/b.md": None, "one/a.md": LONG, "other/b.md": OTHER}, {"old/two.md": "two\n"},
+        {"old/two.md": None, "one/two.md": "two\n"}),
+    "two folders that became one": (
+        {"p/a.md": LONG, "q/b.md": OTHER}, {"p/a.md": None, "q/b.md": None, "r/a.md": LONG, "r/b.md": OTHER}, {"p/two.md": "two\n", "q/two.md": "too\n"},
+        {"p/two.md": None, "q/two.md": None, "r/two.md": "two, too\n"}),
     "no lines": ({"a.bin": "\0"}, {"a.bin": "\0one"}, {"a.bin": "\0two"}, {"a.bin": "\0one, two"}),
     "a file that the project joins in its own way": (
         {".gitattributes": "a.md -merge\n", "a.md": "alpha\n"}, {"a.md": "alpha\none\n"}, {"a.md": "alpha\ntwo\n"}, {"a.md": "alpha\none\ntwo\n"}),
@@ -347,6 +353,23 @@ def test_whatever_git_does_not_settle_goes_to_the_agent_that_comes_second(runtim
     assert {name: (one.repo / "shared" / name).read_text() if (one.repo / "shared" / name).exists() else None for name in both} == both
 
 
+@pytest.mark.parametrize(("first", "then"), (({"tools/run": "old\n"}, {"tools/run/main.txt": "new\n"}), ({"tools/run/main.txt": "old\n"}, {"tools/run": "new\n"})),
+                         ids=("a file becomes a folder", "a folder becomes a file"))
+def test_a_name_that_is_something_else_now_comes_in(runtime, desks, first, then):
+    """Its check runs once without the change, for which the one goes and the other comes back."""
+    _, two = desks(files=first)
+    two.build()
+    for name in first:
+        (two.folder / name).unlink()
+    if (two.folder / "tools/run").is_dir():
+        (two.folder / "tools/run").rmdir()
+    write_files(two.folder, then)
+    two.verify()
+    settle(runtime, two, *two.report(*(word for name in then for word in ("--file", name))))
+    assert merge(runtime, two.repo, "--section", "two")["came_in"] == [TWO]
+    assert {name: (two.repo / name).read_text() for name in then} == then and not git(two.repo, "status", "--porcelain", "--untracked-files=no")
+
+
 def lists(runtime, desks, one_adds: str, two_adds: str, runner: str = "") -> tuple[Desk, Desk]:
     """Two sections that each add a line to shared.md, the first one in."""
     one, two = desks(runner, files={"shared.md": "- alpha\n"})
@@ -357,6 +380,14 @@ def lists(runtime, desks, one_adds: str, two_adds: str, runner: str = "") -> tup
         assert worker.report() == {}
     assert merge(runtime, one.repo, "--section", "one")["came_in"] == [ONE]
     return one, two
+
+
+def hook(repo: Path, name: str, does: str) -> Path:
+    path = repo / ".git/hooks" / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(f"#!/bin/sh\n{does}\n")
+    path.chmod(0o755)
+    return path
 
 
 def test_what_a_hook_writes_into_a_merge_that_it_refuses_is_taken_back_and_kept(runtime, desks, tmp_path):
@@ -370,17 +401,50 @@ def test_what_a_hook_writes_into_a_merge_that_it_refuses_is_taken_back_and_kept(
     two.verify()
     settle(runtime, two, *two.report("--file", "legacy.txt"))
     write_files(tmp_path, {"sorts.py": f"import pathlib, sys\nfor name, words in {writes!r}.items():\n    pathlib.Path(name).write_text(words)\nsys.exit('not sorted')\n"})
-    hook = two.repo / ".git/hooks/pre-merge-commit"
-    hook.parent.mkdir(exist_ok=True)
-    hook.write_text(f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" "{(tmp_path / "sorts.py").as_posix()}"\n')
-    hook.chmod(0o755)
+    refuses = hook(two.repo, "pre-merge-commit", f'exec "{Path(sys.executable).as_posix()}" "{(tmp_path / "sorts.py").as_posix()}"')
     report = merge(runtime, two.repo, "--section", "two", code=1)
     assert "Git does not merge it into" in report["not_in"][TWO] and "not sorted" in report["not_in"][TWO]
     assert {name: (two.repo / name).read_text() for name in first} == first and not (two.repo / ".git/MERGE_HEAD").exists()
     kept = {note.partition(" changed in ")[0]: shlex.split(note.partition("is kept: ")[2]) for note in report.get("notes", [])}
     assert {name: subprocess.run(command, capture_output=True, text=True, check=True).stdout for name, command in kept.items()} == writes
-    hook.unlink()
+    refuses.unlink()
     assert merge(runtime, two.repo, "--section", "two")["came_in"] == [TWO] and not (two.repo / "legacy.txt").exists(), "its agent has nothing to run again"
+
+
+@pytest.mark.parametrize("formats", (False, True))
+def test_a_commit_makes_no_old_run_new(runtime, desks, formats):
+    """Git's list of files changes with the commit of a section that took one away. What ran just before it stands, unless a hook changed a file in
+    it. A check that ran earlier, and that its agent names only after its merge was refused, does not."""
+    one, _ = desks(files={"legacy.txt": "old\n"})
+    early = there("tests/test_one.py", "notes.txt")
+    one.make(one.owns[1])
+    write_files(one.folder, {"notes.txt": "for a while\n"})
+    one.verify(check=early)
+    for name in ("notes.txt", "legacy.txt"):
+        (one.folder / name).unlink()
+    one.build()
+    settle(runtime, one, *one.report("--file", "legacy.txt"))
+    if formats:
+        hook(one.repo, "pre-commit", "if ! grep -q formatted src/one.py; then echo '# formatted' >> src/one.py; exit 1; fi")
+    refuses = hook(one.repo, "pre-merge-commit", "exit 1")
+    assert "Git does not merge it into" in merge(runtime, one.repo, "--section", "one", code=1)["not_in"][ONE]
+    refuses.unlink()
+    found = one.report("--file", "legacy.txt", "--test", shlex.join(early))
+    assert [name for name in found if name.startswith("stale:")] == [
+        f"stale:{runtime.wording.pretty_command(check)}" for check in ([there(*one.owns)] if formats else []) + [early]]
+
+
+def test_another_reason_after_a_merge_that_was_refused_is_somebodys_to_judge(runtime, desks):
+    one, _ = desks(files={"legacy.txt": "old\n"})
+    one.make()
+    (one.folder / "legacy.txt").unlink()
+    one.verify()
+    says = ("--file", "legacy.txt", "--red-waiver", "config")
+    settle(runtime, one, *one.report(*says, "Settings only, which no test can miss."))
+    refuses = hook(one.repo, "pre-merge-commit", "exit 1")
+    merge(runtime, one.repo, "--section", "one", code=1)
+    refuses.unlink()
+    assert "waived:config" in one.report(*says, "Another reason, which nobody has looked at yet.")
 
 
 def test_a_merge_that_a_full_disk_stopped_is_taken_back_by_the_next_command(runtime, desks, monkeypatch):
@@ -421,29 +485,53 @@ def test_who_settled_a_clash_shows_in_the_checkout(runtime, tmp_path):
     assert steps._settled(repo, "HEAD")
     git(repo, "merge", "-q", "--no-ff", "--no-edit", "beside")
     assert not steps._settled(repo, "HEAD")
+    write_files(repo, {"new.txt": "repaired\n"})
+    git(repo, "commit", "-qa", "--amend", "--no-edit")
+    assert steps._settled(repo, "HEAD")
 
 
-def settles(runtime, monkeypatch, repo: Path, text: str) -> None:
+def settles(runtime, monkeypatch, repo: Path, text: str, at: str = "undo") -> None:
     """The command ends while Git has a clash in the checkout, and somebody settles it there."""
     with monkeypatch.context() as patch:
-        die_at(patch, runtime.parallel_merge._Merge, "undo", after=False)
+        die_at(patch, runtime.parallel_merge._Merge, at, after=False)
         with pytest.raises(Killed):
             merge(runtime, repo)
     time.sleep(0.02)
     write_files(repo, {"shared.md": text})
 
 
-@pytest.mark.parametrize("done", ("written", "committed"))
+@pytest.mark.parametrize("done", ("written", "committed", "committed, with an old Git"))
 def test_a_clash_that_somebody_settles_in_the_checkout_stays_theirs(runtime, desks, monkeypatch, done):
-    """They do what `git status` asks for."""
+    """They do what `git status` asks for. A Git before 2.38 cannot say who made a merge."""
     one, _ = lists(runtime, desks, "one", "two")
     settles(runtime, monkeypatch, one.repo, "- alpha\n- one and two, put with care\n")
+    if done.endswith("old Git"):
+        run = runtime.parallel_worktree.run
+        monkeypatch.setattr(runtime.parallel_worktree, "run", lambda folder, words, **more: (
+            129, "usage: git merge-tree <base-tree> <branch1> <branch2>") if "--write-tree" in words else run(folder, words, **more))
     if done == "written":
         assert "a merge is in progress" in merge(runtime, one.repo, code=1)["not_in"][TWO]
         assert (one.repo / "shared.md").read_text() == "- alpha\n- one and two, put with care\n"
     git(one.repo, "commit", "-qa", "--no-edit")
     theirs = git(one.repo, "rev-parse", "HEAD")
     assert merge(runtime, one.repo)["came_in"] == [TWO] and records(one.repo)[TWO]["commit"] == theirs
+
+
+@pytest.mark.parametrize("refuses", (False, True))
+def test_a_merge_that_somebody_repairs_in_the_checkout_stays_theirs(runtime, desks, monkeypatch, refuses):
+    """There was no clash. The command ended before anything showed that the merge works, or while a hook refused it."""
+    _, two = desks(files={"shared.md": "- alpha\n"})
+    two.build()
+    two.write(**{"shared.md": "- alpha\n- two\n"})
+    two.verify()
+    assert two.report() == {}
+    if refuses:
+        hook(two.repo, "pre-merge-commit", "exit 1")
+    settles(runtime, monkeypatch, two.repo, "- alpha\n- two, repaired\n", at="undo" if refuses else "prove")
+    git(two.repo, "commit", "-qa", "--no-edit", *([] if refuses else ["--amend"]))
+    theirs = git(two.repo, "rev-parse", "HEAD")
+    assert merge(runtime, two.repo, "--section", "two")["came_in"] == [TWO] and records(two.repo)[TWO]["commit"] == theirs
+    assert git(two.repo, "show", "HEAD:shared.md") == "- alpha\n- two, repaired"
 
 
 def test_a_clash_that_somebody_settles_wrongly_is_told_to_the_agent(runtime, desks, monkeypatch):

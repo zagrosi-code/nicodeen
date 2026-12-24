@@ -79,6 +79,7 @@ class Worker:
     settled: dict[str, str] = field(default_factory=dict)  # And with a digest of what each of them was about.
     seen: str = ""  # A commit of its files as they were when they were last held against its words, for whoever decides about them.
     commit: str = ""  # Its work, once collected.
+    held: list[dict[str, Any]] = field(default_factory=list)  # What a check sees before and after that commit, where it holds each file as it was.
     merging: str = ""  # Where the coordinator's branch stood when a merge began that is not over.
     earlier: list[list[str]] = field(default_factory=list)  # Merges of older work of its own that stay, unproven: the commit before each, and the merge.
     trouble: dict[str, Any] = field(default_factory=dict)  # Why its last merge was taken back.

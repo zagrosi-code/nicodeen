@@ -295,7 +295,7 @@ def line(row: dict[str, Any]) -> str:
 
 
 def clash_text(clash: dict[str, Any]) -> str:
-    return f"Ahead: {clash['section']} will clash in {_choice.listed(clash['paths'])} with {_choice.listed(clash['others'] or ['what came in'])}."
+    return f"Ahead: {clash['section']} will clash in {_choice.listed(clash['paths'])} with {_choice.listed(clash['others'] or ['what comes in before it'])}."
 
 
 def text(answer: dict[str, Any]) -> list[str]:
