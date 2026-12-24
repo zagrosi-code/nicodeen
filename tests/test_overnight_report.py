@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from attestation_support import commit, forge, read_only_git, run
+from attestation_support import commit, forge, git, read_only_git, run
 from test_answers import LOG, answer
 from test_overnight_run import AUTH, BILLING, REPORTS, Night, nothing
 from test_project_commands import BOUND_BY_PERMISSIONS
@@ -78,6 +78,32 @@ def test_a_project_without_a_run_says_where_it_is(night, capsys):
     assert said["run"] is None and said["cost"] is None and said["next_action"].startswith(f"plan unit {AUTH}")
     assert "overnight" not in (said["next_command"] or "")
     assert text(night, capsys).startswith("0 of 3 units built.\n\nBuilt\n  01-auth: not started\n")
+
+
+def test_what_the_user_has_settled_is_no_longer_decided_for_them(night):
+    spec = night.project / BILLING / "spec.md"
+    spec.write_text(spec.read_text(encoding="utf-8") + LOG, encoding="utf-8")
+    ask(night.project / REPORTS, "report-format", "interface", "--requirement", "REQ-003")
+    ask(night.project / BILLING, "return-shipping", "money", "--requirement", "REQ-002")
+    said = report(night)
+    assert [row["id"] for row in said["decided"]] == ["DEC-007"] and [row["name"] for row in said["assumed"]] == ["report-format"]
+    assert said["next_action"].startswith(f"answer what waits for you; the rest can go on without that: plan unit {AUTH}")
+    with night.runtime.storage.file_lock(night.folder / "run"):
+        assert "after its current session" in answer("report-format", "b", path=night.project)[1]["next_action"]
+    assert answer("DEC-007", "Whole", "cents.", path=night.project)[0] == 0
+    said = report(night)
+    assert not said["decided"] and not said["assumed"] and list(said["answered"]) == ["report-format"]
+
+
+def test_a_run_counts_its_own_commits_only(night):
+    night.go(night.build(AUTH), night.build(BILLING, REPORTS))
+    said = report(night)
+    commit(night.root, "Someone goes on")
+    again = report(night)
+    git(night.root, "switch", "-q", "-c", "elsewhere", night.state()["from"])
+    assert said["run"]["commits"] == again["run"]["commits"] == report(night)["run"]["commits"] == 2
+    assert said["next_command"] == again["next_command"] and git(
+        night.root, *said["next_command"].split()[1:], "--format=%s").count("chore: keep what the session on ") == 2
 
 
 def test_what_was_set_aside_and_put_back_is_named_with_the_way_back(night, capsys):
@@ -184,6 +210,11 @@ def test_everything_is_built_only_when_all_of_it_is_committed_and_nothing_is_ope
     page = text(night, capsys)
     assert page.startswith("Every unit is built, but not all of it is committed.\n") and "\n  no ticket number\n" in page
     assert "Next: commit what is left, then read what changed and merge it.\n  git status\n" in page
+    git(night.root, "reset", "-q")
+    git(night.root, "add", "src")
+    git(night.root, "commit", "-q", "--no-verify", "-m", "The code alone")
+    page = text(night, capsys)
+    assert page.startswith("Every unit is built, but not all of it is committed.\n") and f"  project/{AUTH}/status.json\n" in page
     hook.unlink()
     commit(night.root, "Mine")
     assert text(night, capsys).startswith("Everything is built.\n") and report(night)["git_refused"] is None

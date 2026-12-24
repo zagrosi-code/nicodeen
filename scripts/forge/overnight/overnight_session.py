@@ -89,6 +89,12 @@ def command(asked: Mapping[str, Any], root: Path, folder: Path, dollars: float |
                              model=asked["model"], dollars=dollars, network=asked["network"])
 
 
+def cap(asked: Mapping[str, Any], spent: float = 0) -> float | None:
+    """What the next session may cost, now that so much of what the whole run may cost is spent."""
+    caps = [most for most in (asked["session_usd"], asked["max_usd"] and asked["max_usd"] - spent) if most]
+    return round(min(caps), 2) if caps and asked["host"] == "claude" else None
+
+
 def _goal(asked: Mapping[str, Any], project: str, step: Step) -> str:
     if step.unit is None:
         return f"Take the next step of the project in {project}, and only that one"
@@ -120,10 +126,10 @@ def prompt(asked: Mapping[str, Any], step: Step, ends: str, notes: Iterable[str]
     return "\n".join(lines) + "\n"
 
 
-def shown(asked: Mapping[str, Any], root: Path, folder: Path, dollars: float | None) -> str:
-    """The very command a session starts with, as the user can read and run it."""
-    return (f"cd {shlex.quote(str(root))} && {_wording.pretty_command(command(asked, root, folder, dollars))} "
-            f"< {shlex.quote(str(folder / _headless.PROMPT))}")
+def shown(asked: Mapping[str, Any], root: Path, folder: Path) -> str:
+    """The very command the first session starts with, as the user can read it."""
+    return (f"cd {shlex.quote(str(root))} && {_wording.pretty_command(command(asked, root, folder, cap(asked)))} "
+            f"< {shlex.quote(str(_unattended.session_folder(folder, 1) / _headless.PROMPT))}")
 
 
 def commands(root: Path, project: Path) -> tuple[list[list[str]], list[list[str]]]:

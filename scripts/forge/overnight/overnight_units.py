@@ -220,6 +220,9 @@ def _said(entry: Mapping[str, Any]) -> str:
 
 
 def _ask(project: Path, name: str, kind: str, text: str, held: str, options: list[dict[str, str]]) -> str:
+    known = _questions.load(project)
+    while (known.get(name) or {"kind": kind})["kind"] != kind:  # A session gave its own question that name.
+        name += "-run"
     _questions.save(project, {"name": name, "kind": kind, "topic": kind, "question": text, "options": options, "requirements": [],
                               "blocks": [held], "state": "open", "asked_at": _storage.now_iso(), "answer": None})
     return name

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+import time
 
 import pytest
 
@@ -193,13 +195,37 @@ def test_what_git_ignores_is_copied_first_and_a_change_to_it_is_seen(tmp_path):
     commit(root, "Start")
     copies.MOST_BYTES, most = 1000, copies.MOST_BYTES
     try:
-        assert copies.make(root, ["planning"], folder) == {"taken": [".env", "data/orders.json"], "left": ["uploads/"]}
+        made = copies.make(root, ["planning"], folder)
     finally:
         copies.MOST_BYTES = most
-    taken = [".env", "data/orders.json"]
-    assert copies.changed(root, folder, taken) == []
+    assert (made["taken"], made["left"]) == ([".env", "data/orders.json"], ["uploads/"])
+    place = Path(made["folder"])
+    assert copies.changed(root, place, made["taken"]) == []
     (root / ".env").write_text("A=2", encoding="utf-8")
     (root / "data/orders.json").unlink()
-    found = copies.changed(root, folder, taken)
+    found = copies.changed(root, place, made["taken"])
     assert [(row["path"], row["how"]) for row in found] == [(".env", "changed"), ("data/orders.json", "is gone")]
     assert Path(found[1]["copy"]).read_text(encoding="utf-8") == "[1]"
+
+
+def test_a_copy_that_may_still_be_needed_outlasts_later_runs(tmp_path):
+    copies, root, folder = forge().overnight_copies, tmp_path / "shop", tmp_path / "run"
+    git(tmp_path, "init", "-q", "shop")
+    (root / ".gitignore").write_text("*.db\n", encoding="utf-8")
+    for name in ("one/orders.db", "two/notes.db"):  # Git names each of these folders and the file in it.
+        (root / name).parent.mkdir()
+        (root / name).write_text("before", encoding="utf-8")
+    copies.MOST_FILES, most = 2, copies.MOST_FILES
+    try:
+        first = copies.make(root, [], folder)
+    finally:
+        copies.MOST_FILES = most
+    assert (first["taken"], first["left"]) == (["one/orders.db", "two/notes.db"], [])
+    (root / "one/orders.db").write_text("overwritten", encoding="utf-8")
+    second, third = copies.make(root, [], folder), copies.make(root, [], folder)
+    assert Path(first["folder"], "one/orders.db").read_text(encoding="utf-8") == "before"
+    assert not Path(second["folder"]).exists() and Path(third["folder"]).exists(), "Nothing changed since the second run began."
+    long_ago = time.time() - 15 * 86400
+    os.utime(first["folder"], (long_ago, long_ago))
+    copies.make(root, [], folder)
+    assert not Path(first["folder"]).exists()

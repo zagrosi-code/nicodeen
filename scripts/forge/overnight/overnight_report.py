@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -69,28 +69,29 @@ def _units(project: Path, ledger: Mapping[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
-def _decided(project: Path, state: Mapping[str, Any] | None) -> list[dict[str, Any]]:
-    """What the agent decided by itself: during the run, or all of it where there was none."""
+def _decided(project: Path, state: Mapping[str, Any] | None, settled: Collection[str]) -> list[dict[str, Any]]:
+    """What the agent decided by itself: during the run, or all of it where there was none. What the user has `settled` in
+    the meantime is their own decision."""
     known = set(state["decided"]) if state else set()
     return [{"id": row["ID"], "unit": name.partition("/")[0], "requirements": row["REQ"], "decision": row["Decision"],
              "reversibility": row["Reversibility"], "decided_by": row["Decided by"], "why": row["Rationale"]}
             for name, row in _overnight_run.decided(project).items()
-            if name not in known and (state or row["Decided by"] == "default")]
+            if name not in known and (state or row["Decided by"] == "default") and _answers.about_decision(*name.split("/")) not in settled]
 
 
-def _assumed(project: Path, questions: Mapping[str, dict[str, Any]], units: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _assumed(project: Path, questions: list[dict[str, Any]], units: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The questions the build went on without an answer to, and what another answer would build again."""
     owner = {row["id"]: unit["unit"] for unit in units for row in unit["requirements"]}
     return [{**question, "would_build_again": [name for unit in dict.fromkeys(filter(None, map(owner.get, question["requirements"])))
                                                for name in _answers.would_build_again(project, unit, question)]}
-            for question in questions.values() if question["state"] == "assumed"]
+            for question in questions if question["state"] == "assumed"]
 
 
 def _now(root: Path, folder: Path, state: Mapping[str, Any]) -> dict[str, Any]:
     """Where the run is: going on, waiting for the plan's usage, over, or cut off together with its computer."""
     rounds, ended = state["rounds"], state["ended"]
     facts = {"branch": state["asked"]["branch"], "host": state["asked"]["host"], "started_at": state["started_at"],
-             "sessions": len(rounds), "commits": _commits(root, state["from"])}
+             "sessions": len(rounds), "commits": _commits(root, state)}
     if ended:
         return {"state": "over", **facts, "ended_at": ended["at"], "how": ended["how"], "said": ended["said"]}
     if not _unattended.running(root):
@@ -102,9 +103,14 @@ def _now(root: Path, folder: Path, state: Mapping[str, Any]) -> dict[str, Any]:
     return {"state": "going on", **facts, **({"unit": here["unit"], "since": here["started_at"]} if here else {})}
 
 
-def _commits(root: Path, start: str | None) -> int:
-    said = _provenance.git(root, "rev-list", "--count", f"{start}..HEAD" if start else "HEAD", check=False)
-    return int(said or 0)
+def _span(state: Mapping[str, Any]) -> str:
+    """The commits of the run, without what anyone added since it ended."""
+    first, last = state["from"], state["to"] if state["ended"] else None
+    return (f"{first[:12]}.." if first else "") + (last[:12] if last else state["asked"]["branch"])
+
+
+def _commits(root: Path, state: Mapping[str, Any]) -> int:
+    return int(_provenance.git(root, "rev-list", "--count", _span(state), "--", check=False) or 0)
 
 
 def _cost(state: Mapping[str, Any]) -> dict[str, Any]:
@@ -171,19 +177,23 @@ def report(root: Path, project: Path) -> dict[str, Any]:
         state = None  # The last run built another project.
     found, questions, given = _ledger.project_ledger(project), _questions.load(project), _given(folder, project)
     units = _units(project, found["ledger"])
-    rounds, uncommitted = (state["rounds"], _tree.dirty(root, project)) if state else ([], [])
+    rounds = state["rounds"] if state else []
+    refusal = rounds[-1].get("commit_error") if rounds else None
+    uncommitted = _tree.dirty(root, None if refusal else project) if state else []  # Git refused the project's records, too.
     payload = {"success": True, "project": str(project), "run": _now(root, folder, state) if state else None,
                "complete": found["next_action"].startswith("project complete") and not uncommitted and not given,
                "waits_for_you": [question for name, question in questions.items() if question["state"] == "open" and name not in given],
-               "answered": given, "units": units, "assumed": _assumed(project, questions, units), "decided": _decided(project, state),
+               "answered": given, "units": units,
+               "assumed": _assumed(project, [question for name, question in questions.items() if name not in given], units),
+               "decided": _decided(project, state, {*given, *(name for name, row in questions.items() if row["state"] == "answered")}),
                "refused": _refused(root, folder, state) if state else {},
                "put_back": [text for entry in rounds for text in entry.get("put_back", ())],
                "not_taken_in": _refused_answers(state, questions) if state else [],
-               "not_in_git": _copies.changed(root, folder, state["unsaved"]["taken"]) if state else [],
+               "not_in_git": _copies.changed(root, Path(state["unsaved"]["folder"]), state["unsaved"]["taken"]) if state else [],
                "not_copied": state["unsaved"]["left"] if state and rounds else [],
                "set_aside": _set_aside(root, state) if state else [],
                "flaky": sorted({text for entry in rounds for text in entry.get("flips", {}).values()}),
-               "uncommitted": uncommitted, "git_refused": rounds[-1].get("commit_error") if uncommitted and rounds else None,
+               "uncommitted": uncommitted, "git_refused": refusal if uncommitted else None,
                "cost": _cost(state) if state else None, "answer_with": _question_commands.how_to_answer(project)}
     return {**payload, **_next(project, state, payload, found)}
 
@@ -194,13 +204,14 @@ def _next(project: Path, state: Mapping[str, Any] | None, payload: Mapping[str, 
         return {"next_action": "leave it to work, or end it", "next_command": _wording.shell_command(
             command("overnight", "stop", "--path", str(project)))}
     if payload["complete"]:
-        since = f"{state['from'][:12]}..HEAD" if state and state["from"] else "HEAD"
-        return {"next_action": "read what changed, then merge it", "next_command": f"git log --stat {since}"}
+        return {"next_action": "read what changed, then merge it", "next_command": f"git log --stat {_span(state) if state else 'HEAD'}"}
     if action.startswith("project complete") and payload["uncommitted"]:
         return {"next_action": "commit what is left, then read what changed and merge it", "next_command": "git status"}
+    if state is None and waits:
+        rest = "" if action.startswith("ask the user") else f"; the rest can go on without that: {action}"
+        return {"next_action": f"answer what waits for you{rest}", "next_command": payload["answer_with"]}
     if state is None:
-        return {"next_action": "answer what waits for you" if waits else action,
-                "next_command": payload["answer_with"] if waits else found.get("next_command")}
+        return {"next_action": action, "next_command": found.get("next_command")}
     said = ("start it again, and it goes on where it was" if run["state"] == "cut off" else
             "answer what waits for you, then let it go on" if waits else
             "settle what ended it, then let it go on" if run["how"] in OUTSIDE else

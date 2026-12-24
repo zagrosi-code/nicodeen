@@ -209,9 +209,10 @@ def _family(pid: int) -> set[int]:
 
 def stop(folder: Path, patience: float = 10) -> None:
     """End a session and what it started, asking first so that the host can still write down what it did."""
-    pid = _record(folder).get("pid")
-    if not pid or not running(folder):
+    if not running(folder):
         return
+    if not (pid := _record(folder).get("pid")):  # Whoever started it was killed at that very moment.
+        raise OSError(f"A session is at work in {folder}, and its process number is not known: end it yourself.")
     if os.name == "nt":
         subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=60)
         return

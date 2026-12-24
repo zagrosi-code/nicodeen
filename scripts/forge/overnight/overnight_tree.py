@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Iterator, Mapping
+import os
 from pathlib import Path, PurePosixPath
 import time
 from typing import Any
@@ -53,9 +54,10 @@ def own(root: Path, project: Path) -> list[str]:
     return [path.relative_to(root).as_posix() for path in mine]
 
 
-def dirty(root: Path, project: Path) -> list[str]:
-    """Every file that differs from the last commit, but for the project's own. Another repository in here ends with a slash."""
-    mine = own(root, project)
+def dirty(root: Path, project: Path | None) -> list[str]:
+    """Every file that differs from the last commit, but for those of a project given here. Another repository in here ends with
+    a slash."""
+    mine = own(root, project) if project else []
     return [name for name in _handover._changed(root) if not _in(name, mine)]
 
 
@@ -65,11 +67,10 @@ def marks(root: Path, names: Collection[str]) -> dict[str, str]:
 
 
 def touched(path: Path, moment: float) -> bool:
-    """Whether what stands at a path was written after this time."""
-    try:
-        return path.lstat().st_mtime > moment
-    except FileNotFoundError:
-        return False
+    """Whether what stands at a path was written after this time, or deleted, which only the folder it was in can tell."""
+    while not os.path.lexists(path):
+        path = path.parent
+    return path.lstat().st_mtime > moment
 
 
 def commit(root: Path, message: str, project: Path | None = None, also: Iterable[str] = ()) -> str | None:
@@ -110,7 +111,8 @@ def saved(root: Path, project: Path, label: str, proven: Collection[str] = ()) -
 
 
 def clear(root: Path, names: Collection[str]) -> None:
-    """Put these files back as the last commit has them. What is not in it goes first: a folder can stand where a file was."""
+    """Put these files back as the last commit has them. What is not in it goes first: a folder can stand where a file was.
+    Where such a folder holds more than these files, it stays, since Git would take away what it ignores in there too."""
     _literally(root, names, "reset", "--quiet", "HEAD")
     committed = set(_literally(root, names, "ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD").split("\0"))
     for path in (root / name for name in names if name not in committed):
@@ -120,7 +122,8 @@ def clear(root: Path, names: Collection[str]) -> None:
                 break
             if folder.is_dir():
                 folder.rmdir()
-    _literally(root, [name for name in names if name in committed], "checkout", "--quiet", "HEAD")
+    _literally(root, [name for name in names if name in committed and ((root / name).is_symlink() or not (root / name).is_dir())],
+               "checkout", "--quiet", "HEAD")
 
 
 def bring_back(root: Path, aside: Mapping[str, Any]) -> dict[str, Any]:
@@ -163,7 +166,7 @@ class Kept:
         found = []
         for name, content in self.held["files"].items():
             path = Path(name)
-            if (now := self._content(path)) != content and not (ended and touched(path, ended)):
+            if (now := self._content(path)) != content and not (ended and now is not None and touched(path, ended)):
                 if now is not None:
                     _storage.write_bytes(aside / path.name, now.encode("latin-1"))
                 if content is None:

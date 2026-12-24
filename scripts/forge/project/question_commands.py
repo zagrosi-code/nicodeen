@@ -25,15 +25,24 @@ LETTERS = "abcdefghi"
 MARK = " :: "
 
 
+def _given(path: str) -> Place:
+    if not _storage.resolve_path(path).exists():  # The folder above it would keep the question where nobody looks.
+        raise ValueError(f"--path {path}: there is no such folder.")
+    return place(Path(path))
+
+
 def find(path: str | None, name: str | None = None) -> Place:
     """The place given, or the only one in this repository that has this question, or that is a project at all."""
     if path is not None:
-        return place(Path(path))
+        return _given(path)
     root = _provenance.repo_root(Path.cwd())
 
     def holding(file: str) -> list[Path]:
-        listed = _provenance.git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", f":(glob)**/{file}")
-        return sorted({root / found.removesuffix(file) for found in str(listed).split("\0") if found})
+        for among in (("--cached", "--others"), ("--others", "--ignored")):  # Plans that nobody else gets are often ignored.
+            listed = str(_provenance.git(root, "ls-files", "-z", *among, "--exclude-standard", "--", f":(glob)**/{file}"))
+            if found := sorted({root / path.removesuffix(file) for path in listed.split("\0") if path}):
+                return found
+        return []
 
     roots = (holding(f"{FOLDER}/{name}.json") if name else []) or holding("project-manifest.md")
     if len(roots) != 1:
@@ -97,7 +106,7 @@ def ask(args: argparse.Namespace) -> dict[str, Any]:
     levels = _policy_here(args)
     if args.topic not in levels:
         raise ValueError(f"--topic {args.topic}: the topics here are {', '.join(levels)}.")
-    level, here, text = levels[args.topic], place(Path(args.path)), " ".join(args.question.split())
+    level, here, text = levels[args.topic], _given(args.path), " ".join(args.question.split())
     if before := load(here.root).get(args.name):
         if before["question"] != text:
             raise ValueError(f"Another question has the name {args.name}: “{before['question']}” Choose another name.")
@@ -112,8 +121,10 @@ def ask(args: argparse.Namespace) -> dict[str, Any]:
         raise ValueError(f"{args.name}: name the question in a few lowercase words joined by hyphens, such as return-shipping.")
     earlier = before or {"options": [], "requirements": [], "blocks": []}
     # The user may have read the options with their letters, and something may be built on the first of them.
-    known = [option["answer"] for option in earlier["options"]]
-    options = [*earlier["options"], *(option for option in map(_option, args.option) if option["answer"] not in known)]
+    unique: dict[str, dict[str, str]] = {}
+    for option in (*earlier["options"], *map(_option, args.option)):
+        unique.setdefault(option["answer"], option)
+    options = list(unique.values())
     if not all(option["answer"] for option in options) or len(options) > len(LETTERS):
         raise ValueError(f"Give up to {len(LETTERS)} options, each a whole statement that could stand in the brief.")
     owners, settles = requirements(here), list(dict.fromkeys([*earlier["requirements"], *args.requirement]))
@@ -130,6 +141,8 @@ def ask(args: argparse.Namespace) -> dict[str, Any]:
                 "blocks": _held(here, args.blocks, list(dict.fromkeys(filter(None, map(owners.get, settles)))), earlier["blocks"]),
                 "state": "assumed" if level == "assume" else "open",
                 "asked_at": before["asked_at"] if before else _storage.now_iso(), "answer": None}
+    if load(here.root).get(args.name) != before:
+        raise ValueError(f"The user or another session changed {args.name} just now: ask again.")
     path = save(here.root, question)
     return {"asked": True, "level": level, "path": str(path), "question": question,
             "next_action": (f"go on with “{options[0]['answer']}”: the user sees it as assumed and can still change it"
@@ -146,6 +159,8 @@ def shown(question: Mapping[str, Any]) -> list[str]:
     about = ", ".join(filter(None, [question["topic"], *question["requirements"]]))
     held = f"; holds back {_listed(question)}" if question["blocks"] and question["state"] == "open" else ""
     lines = [f"{question['name']} ({about}{held})", f"  {question['question']}"]
+    if question["state"] == "answered":
+        return [*lines, f"    Your answer: {question['answer']['text']}"]
     for letter, option in zip(LETTERS, question["options"], strict=False):
         note = "" if letter != "a" else " (assumed for now)" if question["state"] == "assumed" else " (recommended)"
         lines.append(f"    {letter}  {option['answer']}{note}" + (f" {option['changes']}" if option["changes"] else ""))
@@ -162,7 +177,7 @@ def _text(payload: dict[str, Any]) -> list[str]:
     if "questions" not in payload:
         return [payload.get("answer") or "", payload["next_action"]] if payload.get("success") else [f"Error: {payload['error']}"]
     lines = []
-    for state, title in (("open", "Waiting for you"), ("assumed", "Assumed until you say otherwise")):
+    for state, title in (("open", "Waiting for you"), ("assumed", "Assumed until you say otherwise"), ("answered", "Answered")):
         if rows := [question for question in payload["questions"] if question["state"] == state]:
             lines += [f"{title}: {len(rows)}", *(line for question in rows for line in ["", *shown(question)]), ""]
     if not lines:

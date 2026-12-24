@@ -88,10 +88,15 @@ def _branch(root: Path, project: Path) -> str:
     raise AssertionError("unreachable")
 
 
+def _host() -> str:
+    """The host that this command was typed in, else one that is installed."""
+    detected = _hosts.detect_host()
+    return detected if detected in _headless.HOSTS else next((name for name in _headless.HOSTS if shutil.which(name)), "claude")
+
+
 def _asked(args: argparse.Namespace, root: Path, project: Path) -> dict[str, Any]:
     """Everything the user's approval covers. The same words here mean the same run."""
-    host = args.host or {"other": None}.get(detected := _hosts.detect_host(), detected) or next(
-        (name for name in _headless.HOSTS if shutil.which(name)), "claude")
+    host = args.host
     if args.sandbox and host != "claude":
         raise ValueError("--sandbox is Claude Code's; Codex always works in its own sandbox.")
     if args.network and host != "codex":
@@ -118,8 +123,8 @@ def _again(args: argparse.Namespace, project: Path) -> list[str]:
                                       ("--max-tokens", args.max_tokens)) if value is not None for part in (name, f"{value}")]
     return command("overnight", "start", "--path", str(project), *given,
                    *(part for text in args.allow for part in ("--allow", text)),
-                   *(["--hours", f"{args.hours:g}"] if args.hours != _overnight_cli.HOURS and not args.until else []),
-                   *(["--session-usd", f"{args.session_usd:g}"] if args.session_usd != _overnight_cli.SESSION_USD else []),
+                   *(["--hours", f"{args.hours:.15g}"] if args.hours != _overnight_cli.HOURS and not args.until else []),
+                   *(["--session-usd", f"{args.session_usd:.15g}"] if args.session_usd != _overnight_cli.SESSION_USD else []),
                    *(["--each", args.each] if args.each != "unit" else []),
                    *(["--sandbox"] if args.sandbox else []), *(["--network"] if args.network else []))
 
@@ -224,7 +229,7 @@ def _ends(asked: Mapping[str, Any], paid: str | None) -> list[str]:
     if asked["max_usd"]:
         limits.append(f"after {asked['max_usd']:g} dollars" + ("" if paid else " at list price, which your plan does not charge"))
     if asked["max_tokens"]:
-        limits.append(f"after {asked['max_tokens']:,} tokens")
+        limits.append(f"after {asked['max_tokens']:,} tokens, counted when a session ends, so the last one can go past that")
     if asked["session_usd"]:
         limits.append(f"one session ends at {asked['session_usd']:g} dollars at list price, and a fresh one goes on")
     return limits
@@ -255,7 +260,7 @@ def _preview(root: Path, project: Path, folder: Path, asked: dict[str, Any], pai
                       *(["push, release, deploy or publish"] if _session.refused(asked["decisions"]) else [])],
             "ends": _ends(asked, paid), "notes": _notes(root, asked, paid),
             **({"changed_since_last_run": changed} if last and (changed := _changed(last["asked"], asked)) else {}),
-            "session_command": _session.shown(asked, root, folder, asked["session_usd"]), "next_command": next_command}
+            "session_command": _session.shown(asked, root, folder), "next_command": next_command}
 
 
 def _changed(before: Mapping[str, Any], now: Mapping[str, Any]) -> list[str]:
@@ -273,11 +278,13 @@ def start(args: argparse.Namespace) -> dict[str, Any]:
     folder = _unattended.folder(root)
     if _unattended.running(root):
         raise ValueError("A run is going on here already: `overnight report` shows it, `overnight stop` ends it.")
+    args.host = args.host or _host()  # Named in the command it prints, which may be typed elsewhere.
     again, given, last = _again(args, project), (args.approve or "").lower(), _unattended.load(folder)
     # A run that was cut off goes on under what was approved for it, whatever its sessions wrote since.
     cut_off = last is not None and not last["ended"] and last["command"][2:] == [*again[2:], "--approve", given]
     asked = last["asked"] if last and cut_off else _asked(args, root, project)
-    paid, digest = _check(root, project, folder, asked), _mutable_inputs.digest(asked)
+    paid = _check(root, project, folder, asked)
+    digest = _mutable_inputs.digest({**asked, "billed_to": paid})  # A yes to what the plan pays for is none to a bill.
     if given != digest:
         return _preview(root, project, folder, asked, paid, _wording.shell_command([*again, "--approve", digest]), args.approve)
     if _tree.tip(root)[0] != asked["branch"]:
@@ -313,13 +320,16 @@ def _detach(root: Path, project: Path, folder: Path, digest: str, argv: list[str
         time.sleep(.1)
     return {"success": True, "started": True, "log": str(path), "ends": _wording.when(datetime.fromtimestamp(state["ends"]).astimezone()),
             "next_action": "leave it to work: it goes on when this session or terminal closes",
-            "report_command": _report(project), "stop_command": _wording.shell_command(command("overnight", "stop", "--path", str(project)))}
+            "report_command": _report(project),
+            "stop_command": _wording.shell_command(command("overnight", "stop", "--path", str(project)))}
 
 
 def stop(args: argparse.Namespace) -> dict[str, Any]:
     root, project = place(args.path)
     folder = _unattended.folder(root)
     state = _unattended.load(folder)
+    if state and not state["ended"] and Path(state["project"]) != project:
+        raise ValueError(f"The run here builds {state['project']}: name that one with --path, or none.")
     if not _unattended.running(root):
         session = _unattended.session_folder(folder, len(state["rounds"])) if state and state["rounds"] else None
         if session and _headless.running(session):  # The runner was killed, and its last session went on alone.
@@ -351,7 +361,7 @@ def _text(payload: dict[str, Any]) -> list[str]:
                        ("notes", "Good to know"), ("changed_since_last_run", "New since the last run")):
         if payload.get(key):
             lines += ["", title, *(f"  - {line}" for line in payload[key])]
-    return [*lines, "", "Each session is this command, with its own prompt", f"  {payload['session_command']}", "",
+    return [*lines, "", "The first session is this command, and each later one has its own prompt", f"  {payload['session_command']}", "",
             f"{payload['error']} If you agree to all of this, start it with:", f"  {payload['next_command']}"]
 
 

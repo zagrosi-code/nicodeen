@@ -21,6 +21,7 @@ from .undo_store import (LOCK_SECONDS, Store, UndoError, ask_git, drop_reference
                          object_sizes, open_store, run_git, scratch_index, split_names, still_there)
 
 KEEP, KEEP_DAYS = 200, 14
+ASIDE_DAYS = 90  # For what an unattended build set aside until the user has answered.
 STORE_LIMIT = 1024 * 1024 * 1024  # Bytes that only states before the newest need; past it, the older half of them goes.
 TIDY_EVERY = 20  # States between looks at those bytes.
 # Content that nothing names stays for so long, as the finish check may have noted it for a turn; in a store that is full
@@ -161,8 +162,9 @@ def tidy(store: Store, saved: dict[str, Any]) -> None:
     """Drop states past the limits, with the content only they held; failing to is no reason to fail a save. The newest
     stays, and so do those of an undo that has not finished."""
     states, newest, stopped = saved["states"], saved["states"][-1], stopped_undo(saved)
-    oldest = datetime.now(timezone.utc) - timedelta(days=KEEP_DAYS)
-    recent = {state["id"] for state in states if datetime.fromisoformat(state["at"]) >= oldest}
+    now = datetime.now(timezone.utc)
+    recent = {state["id"] for state in states if now - datetime.fromisoformat(state["at"])
+              <= timedelta(days=ASIDE_DAYS if state["kind"] == "aside" else KEEP_DAYS)}
     spared = {newest["id"], stopped.get("first"), *(goal for goal, _ in stopped.get("picks", ())),
               *(state["id"] for state in states if state["kind"] == "aside" and state["id"] in recent)}  # Only they hold that work.
     keep = [state for number, state in enumerate(states, KEEP - len(states))

@@ -58,6 +58,7 @@ def sound(question: Any, name: str) -> bool:
             and all(isinstance(entry, str) for entry in (*question["requirements"], *question["blocks"]))
             and all(isinstance(option, dict) and isinstance(option.get("answer"), str) and isinstance(option.get("changes"), str)
                     for option in question["options"])
+            and (question["options"] or question["state"] != "assumed")  # The build goes on with the first of them.
             and (question["state"] != "answered" or isinstance(question.get("answer"), dict)
                  and isinstance(question["answer"].get("text"), str)))
 
@@ -143,11 +144,11 @@ def holding(held: Mapping[str, Collection[str]], unit: str | None, left: Mapping
     unfinished sections and what each depends on."""
     if whole := [name for name, names in held.items() if (unit or WHOLE) in names]:
         return whole
-    named = {section: name for name, names in held.items() for section in left if _covers(names, unit, section)}
-    stopped = set(named)
+    named = {name: {section for section in left if _covers(names, unit, section)} for name, names in held.items()}
+    stopped = set().union(*named.values())
     while more := {section for section, needs in left.items() if section not in stopped and stopped.intersection(needs)}:
         stopped |= more
-    return sorted(set(named.values())) if left and stopped == set(left) else []
+    return sorted(name for name, sections in named.items() if sections) if left and stopped == set(left) else []
 
 
 def stopping(planning_dir: Path) -> str | None:

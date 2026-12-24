@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 from pathlib import Path
@@ -171,16 +172,44 @@ def test_an_answer_that_would_be_swallowed_is_refused_and_leaves_everything(shop
     assert answer("return-shipping", "b", path=project)[0] == 0 and len(lines(brief)) == 1
 
 
-def test_what_cannot_be_settled_leaves_the_files_as_they_were(shop, monkeypatch):
+@pytest.mark.parametrize("module, name", [("brief", "settle"), ("questions", "save")])
+def test_what_cannot_be_settled_leaves_the_files_as_they_were(shop, monkeypatch, module, name):
     _, project = shop
     before = tree(project)
 
     def refuse(*_):
         raise ValueError("no")
     runtime = forge()
-    monkeypatch.setattr(runtime.brief, "settle", refuse)
+    monkeypatch.setattr(getattr(runtime, module), name, refuse)
     code, said = run(runtime, "question", "answer", "return-shipping", "b", "--path", str(project))
     assert code == 1 and said["error"] == "no" and tree(project) == before
+
+
+@pytest.mark.parametrize("last", ["requirements.md", "spec.md", "brief.json"])
+def test_an_answer_cut_off_half_way_is_finished_by_giving_it_again(shop, monkeypatch, last):
+    """What it had written already is no change of the user's own, which their spec would have to follow."""
+    _, project = shop
+    planned(project, BILLING)
+    runtime = forge()
+    write = runtime.storage._atomic_write
+
+    @contextlib.contextmanager
+    def dies(path, *mode, **how):
+        with write(path, *mode, **how) as handle:
+            yield handle
+        if path.name == last:
+            raise SystemExit
+
+    monkeypatch.setattr(runtime.storage, "_atomic_write", dies)
+    # A process that is gone undoes nothing.
+    monkeypatch.setattr(runtime.answers, "_all_or_nothing", lambda paths: contextlib.nullcontext())
+    with pytest.raises(SystemExit):
+        run(runtime, "question", "answer", "return-shipping", "b", "--path", str(project))
+    assert question(project)["state"] == "assumed" and lines(project / "requirements.md")
+    code, said = answer("return-shipping", "b", path=project)
+    assert code == 0 and question(project)["state"] == "answered", said
+    assert len(lines(project / "requirements.md")) == len(lines(project / BILLING / "spec.md")) == 1
+    assert ledger(forge(), project)[1]["REQ-002"]["change"]["respecified"], "only its plan has to follow now"
 
 
 def test_an_answer_during_a_run_waits_for_its_session_to_end(shop):
@@ -192,7 +221,7 @@ def test_an_answer_during_a_run_waits_for_its_session_to_end(shop):
         code, said = answer("return-shipping", "b", path=project)
     assert code == 0 and "takes it in after its current session" in said["next_action"]
     assert tree(project) == before
-    kept = json.loads((folder / "answers/return-shipping.json").read_text(encoding="utf-8"))
+    kept = json.loads(next((folder / "answers").glob("return-shipping-*.json")).read_text(encoding="utf-8"))
     assert kept["text"] == SHOP and kept["question"]["name"] == "return-shipping"
 
 
@@ -215,14 +244,17 @@ def test_an_answer_that_says_nothing_is_refused(shop, words, said):
     assert code == 1 and said in payload["error"]
 
 
-def test_an_answer_for_one_section_leaves_the_proof_of_the_others(tmp_path):
-    """The section that waited is told in its own file; a line in the spec would be news to what was built without it."""
+@pytest.mark.parametrize("topic", ["money", "interface"])
+def test_an_answer_for_one_section_leaves_the_proof_of_the_others(tmp_path, topic):
+    """The section it is about is told in its own file, whether it waited or went on with a guess; a line in the spec would be
+    news to what was built without it."""
     runtime = forge()
     repo, project = specified(runtime, tmp_path)
     unit = plan_auth(repo, project, SECOND)
     record(runtime, repo, unit)
     spec, state = (unit / "spec.md").read_bytes(), ledger(runtime, project)[1]["REQ-001"]["state"]
-    ask(unit, "return-shipping", "money", "--requirement", "REQ-001", "--blocks", SECOND)
+    asked = ask(unit, "return-shipping", topic, "--requirement", "REQ-001", "--blocks", SECOND)[1]["question"]
+    assert runtime.answers.would_build_again(project, AUTH, asked) == []
     code, said = answer("return-shipping", "b", path=project)
     assert code == 0 and said["again"] == [], said
     section = unit / "sections" / f"{SECOND}.md"
@@ -241,8 +273,10 @@ def test_a_plan_without_a_spec_notes_the_answer(tmp_path):
                "--request", "Trim the labels.")[0] == 0
     ask(plan, repo=repo)
     code, said = answer("return-shipping", "b", path=plan)
-    assert code == 0, said
+    assert code == 0 and said["again"] == [], said
     assert SHOP in str(run(runtime, "status", "--path", str(plan))[1]["notes"])
+    ask(plan, "label-case", "interface", repo=repo)  # Which it went on without: all of it may rest on that.
+    assert answer("label-case", "b", path=plan)[1]["again"] == ["labels"]
 
 
 def test_an_answer_about_a_unit_that_got_stuck_goes_to_its_next_session(shop):
@@ -261,9 +295,9 @@ def test_the_answer_already_given_drops_another_that_a_run_has_not_taken_in(shop
     folder = runtime.unattended.folder(project)
     with runtime.storage.file_lock(folder / "run"):
         answer("return-shipping", "b", path=project)
-        assert (folder / "answers/return-shipping.json").is_file()
+        assert list((folder / "answers").glob("*.json"))
         assert answer("return-shipping", "a", path=project)[1]["next_action"] == "nothing: that was your answer already"
-    assert not (folder / "answers/return-shipping.json").exists() and question(project)["answer"]["text"] == CUSTOMER
+    assert not list((folder / "answers").glob("*.json")) and question(project)["answer"]["text"] == CUSTOMER
 
 
 @BOUND_BY_PERMISSIONS
@@ -288,9 +322,9 @@ def test_a_run_in_another_checkout_is_named(shop):
     other = repo.parent / "night"
     git(repo, "worktree", "add", "-q", "-b", "night", str(other))
     with runtime.storage.file_lock(runtime.unattended.folder(other) / "run"):
-        code, said = answer("return-shipping", "b", path=project)
+        code, said = run(runtime, "question", "answer", "return-shipping", "b", "--requirement", "REQ-001", "--path", str(project))
     there = str((other / project.relative_to(repo)).resolve())
-    assert code == 0 and [there in line and line.count("return-shipping b") for line in said["also"]] == [1], said
+    assert code == 0 and [there in line and line.count("return-shipping b --requirement REQ-001") for line in said["also"]] == [1], said
 
 
 def test_the_question_finds_its_project(shop, monkeypatch):
@@ -303,6 +337,24 @@ def test_the_question_finds_its_project(shop, monkeypatch):
     (repo / "other/project-manifest.md").write_text("# Other\n")
     code, said = answer("next-one", "a")
     assert code == 1 and "2 projects in" in said["error"] and "other" in said["error"]
+    code, said = answer("return-shipping", "a", path=repo / "projct")
+    assert code == 1 and "there is no such folder" in said["error"]
+
+
+def test_a_project_that_git_ignores_is_found(shop, monkeypatch):
+    repo, project = shop
+    (repo / ".gitignore").write_text(f"/{project.name}/\n", encoding="utf-8")
+    git(repo, "rm", "-r", "-q", "--cached", str(project))
+    monkeypatch.chdir(repo)
+    assert answer("return-shipping", "a")[0] == 0 and question(project)["state"] == "answered"
+
+
+def test_a_requirement_named_later_gets_the_answer_too(shop):
+    _, project = shop
+    answer("return-shipping", "b", path=project)
+    code, said = run(forge(), "question", "answer", "return-shipping", "b", "--path", str(project), "--requirement", "REQ-001")
+    assert code == 0 and question(project)["requirements"] == ["REQ-002", "REQ-001"], said
+    assert SHOP in (project / AUTH / "spec.md").read_text(encoding="utf-8") and len(lines(project / "requirements.md")) == 1
 
 
 def test_a_plan_on_its_own_takes_the_answer_into_its_spec(tmp_path):

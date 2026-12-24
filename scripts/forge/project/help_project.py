@@ -59,7 +59,7 @@ TOPICS = {
                "Use nicodeen to review this change without editing it. Show me the caller each finding breaks."),
     "debug": (r"debug\w*|bug|crash\w*|fail\w*|broken|regression", ["debug-record"],
               "Use nicodeen to find out why this test fails. Reproduce it and show me the cause before you fix it."),
-    "overnight": (r"overnight|unattended|tonight|morning report|(?:build|work|cod|go)(?:ing)? (?:\w+ ){0,3}(?:all|through the|by) night|"
+    "overnight": (r"overnight|unattended|(?:keep|build|work|cod|go|run|finish|do)\w* (?:\w+ ){0,5}tonight|morning report|(?:build|work|cod|go)(?:ing)? (?:\w+ ){0,3}(?:all|through the|by) night|"
                   r"while (?:i|we)(?:'?m| am|'?re| are)? (?:\w+ ){0,2}(?:sleep\w*|asleep|away|gone|out)\b|"
                   r"(?:build|work|cod)ing (?:\w+ ){0,5}(?:until|till|without (?:me|stopping|questions))|"
                   r"(?:don'?t|never) (?:stop|wait) (?:for|to ask)|without (?:stopping|waiting) for|"

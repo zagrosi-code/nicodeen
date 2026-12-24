@@ -75,6 +75,7 @@ def test_the_user_tunes_a_topic_and_adds_their_own(tmp_path):
 @pytest.mark.parametrize("decisions, said", [
     ({"secruity": "wait"}, "there is no topic `secruity` in `decisions`; the nearest is `security`"),
     ({"money": "maybe"}, "`decisions.money` is one of decide, assume, wait, not 'maybe'"),
+    ({"money": ["wait"]}, "`decisions.money` is one of decide, assume, wait, not ['wait']"),
     ({"publishing": "assume"}, "`decisions.publishing` cannot be `assume`"),
     (["wait"], "`decisions` gives topics their levels")])
 def test_a_policy_that_cannot_mean_what_it_says_is_refused(tmp_path, decisions, said):

@@ -72,6 +72,15 @@ def test_a_unit_that_got_stuck_on_a_check_is_done_once_other_units_cured_it(nigh
     assert "integration last failed" in night.prompts[2] and not list((night.project / ".zagrosi-project/questions").glob("*.json"))
 
 
+def test_a_question_of_the_runs_own_replaces_none_of_a_session(night):
+    def asks():
+        assert ask(night.project / BILLING, f"{AUTH}-stuck", "money", "--requirement", "REQ-002")[0] == 0
+
+    end, rounds = night.go(asks, night.build(REPORTS))
+    assert end.how == "waiting" and night.question(f"{AUTH}-stuck")["topic"] == "money"
+    assert rounds[0]["parked"] == f"{AUTH}-stuck-run" and night.question(rounds[0]["parked"])["blocks"] == [AUTH]
+
+
 def test_a_unit_that_got_stuck_twice_or_on_no_check_stays_with_the_user(night):
     units, others = night.runtime.overnight_units, {"unit": REPORTS, "moved": True, "ended_at": "9999"}
     stuck = {"unit": AUTH, "parked": units.park(night.project, AUTH, "It has no idea.")}

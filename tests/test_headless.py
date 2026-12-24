@@ -77,6 +77,25 @@ def test_a_session_outlives_the_process_that_started_it(tmp_path):
         headless.start(folder, "claude", python("pass"), tmp_path, "", dict(os.environ))
 
 
+def test_a_session_that_cannot_be_ended_is_said_to_go_on(tmp_path):
+    folder, done = tmp_path / "s", tmp_path / "done"
+    body = f"""
+        import pathlib, time
+        while not pathlib.Path({str(done)!r}).exists():
+            time.sleep(.05)
+    """
+    headless.start(folder, "codex", python(body), tmp_path, "", dict(os.environ))
+    record = folder / headless.RECORD
+    told = json.loads(record.read_text(encoding="utf-8"))
+    record.write_text(json.dumps({**told, "pid": None}), encoding="utf-8")  # As a runner leaves it that is killed at that moment.
+    try:
+        with pytest.raises(OSError, match="process number is not known"):
+            headless.stop(folder)
+    finally:
+        done.touch()
+    assert wait_until(lambda: not headless.running(folder))
+
+
 def test_stopping_a_session_ends_what_it_started_too(tmp_path):
     folder, alive = tmp_path / "s", tmp_path / "alive"
     child = f"""

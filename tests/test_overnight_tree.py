@@ -1,6 +1,8 @@
 """What a run leaves on its branch: only proven work is committed, and the rest is set aside so that it can come back."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+import json
 from pathlib import Path
 import shlex
 import shutil
@@ -112,6 +114,12 @@ def test_files_set_aside_outlast_the_states_that_a_long_night_saves(night, monke
     night.go(half, busy)
     states = run(night.runtime, "undo", "list", "--target-dir", str(night.root))[1]["states"]
     assert [state["label"] for state in states if state["kind"] == "aside"] == [f"what {AUTH} left unfinished"] and len(states) == 4
+    store = night.runtime.undo_save.open_store(night.root)
+    saved = night.runtime.undo_save.read_states(store)
+    for state in saved["states"]:  # The user was away for a month.
+        state["at"] = (datetime.fromisoformat(state["at"]) - timedelta(days=30)).isoformat()
+    store.log.write_text(json.dumps(saved), encoding="utf-8")
+    night.runtime.undo_save.save(night.root, "saved", "back again")
     back = night.runtime.overnight_tree.bring_back(night.root, night.state()["aside"][AUTH][0])
     assert run(night.runtime, *helper(back["command"]))[0] == 0 and (night.root / "half.py").exists()
 
@@ -159,6 +167,20 @@ def test_every_change_can_be_set_aside(night, before, after):
     assert end.how == "waiting" and git(night.root, "status", "--porcelain") == ""
     assert {name: git(night.root, "show", f"HEAD:{name}") + "\n" for name in before} == before
     assert all((night.root / name).is_file() for name in before)
+
+
+def test_a_folder_in_the_place_of_a_file_stays_where_git_ignores_something_in_it(night):
+    write(night.root / "tool", "#!/bin/sh\n")
+    write(night.root / ".gitignore", "*.lock\n*.db\n")
+    commit(night.root, "Before")
+
+    def stuck():
+        (night.root / "tool").unlink()
+        write(night.root / "tool/main.py", "X = 1\n")
+        write(night.root / "tool/orders.db", "the only copy")
+
+    assert night.go(stuck, night.build(BILLING, REPORTS))[0].how == "waiting"
+    assert (night.root / "tool/orders.db").read_text(encoding="utf-8") == "the only copy" and not (night.root / "tool/main.py").exists()
 
 
 def test_more_new_files_than_a_note_would_list_are_all_set_aside(night, monkeypatch):

@@ -120,6 +120,24 @@ def test_a_yes_covers_no_other_limit_host_or_way_to_work(house):
     assert not house.calls()
 
 
+def test_a_yes_to_what_the_plan_pays_for_is_none_to_a_bill(house):
+    agreed = house.approved("--max-usd", "2")
+    house.account('{"loggedIn": true, "authMethod": "api_key"}')
+    code, said = house.start(*agreed)
+    assert code == 1 and "That approval is for something else" in said["error"] and not house.calls()
+    assert "Every token is billed to your api_key account." in said["notes"]
+
+
+def test_the_printed_command_means_the_same_wherever_it_is_typed(house, monkeypatch):
+    house.account("Logged in using ChatGPT")
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.setenv("CODEX_THREAD_ID", "t")
+    printed = house.start("--hours", "1.23456789")[1]["next_command"]
+    monkeypatch.delenv("CODEX_THREAD_ID")
+    assert " --host codex " in printed and house.start("--host", "codex", "--hours", "1.23456789")[1]["next_command"] == printed
+    assert " --hours 1.23456789 " in printed
+
+
 def test_a_repository_with_a_team_board_is_left_to_the_team(house):
     (house.root / ".nicodeen").mkdir()
     (house.root / ".nicodeen/team.json").write_text("{}", encoding="utf-8")
@@ -194,6 +212,11 @@ def test_a_run_is_stopped_together_with_its_session(house):
     house.helper("start", *go)
     assert wait_until(house.calls)
     assert "is going on here already" in house.helper("start", *go)["error"]
+    other = house.root / "other"
+    other.mkdir()
+    (other / "project-manifest.md").write_text("# Other\n", encoding="utf-8")
+    code, said = run(forge(), "overnight", "stop", "--path", str(other))
+    assert code == 1 and f"The run here builds {house.project}" in said["error"]
     assert house.helper("stop")["stopped"] and house.state["ended"]["how"] == "stopped"
     folder = house.root / ".git/nicodeen/overnight/rounds/0001"
     assert not forge().headless.running(folder) and house.state["rounds"][0]["how"] == "stopped"

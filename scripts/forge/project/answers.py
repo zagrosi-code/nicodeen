@@ -10,6 +10,7 @@ import re
 from typing import Any
 
 from ..checks import compatibility as _compatibility
+from ..checks import mutable_inputs as _mutable_inputs
 from ..core import markdown as _markdown
 from ..core import markdown_layout as _markdown_layout
 from ..core import output as _output
@@ -140,16 +141,16 @@ def _built(plan: Path, ids: Collection[str], files: Collection[Path]) -> list[st
 
 
 def _told(plan: Path, unit: str | None, spec: Path | None, question: dict[str, Any], confirmed: bool) -> list[Path]:
-    """The files of a plan that take the answer: those that hold an earlier one, else the sections that waited for it,
-    since what was built without them needs no other proof, else the spec. None where the plan was made for this answer."""
+    """The files of a plan that take the answer: those that hold an earlier one, else the sections that the question names,
+    since no other one needs another proof, else the spec. None where the plan was made for this answer."""
     sections = plan / "sections"
     every = [path for path in (spec, *_storage.entries(sections, "*.md")) if path]
     if earlier := [path for path in every if any(question["name"] in SAID.findall(row) for row in _storage.read_text(path).split("\n"))]:
         return earlier
     if confirmed:
         return []
-    waited = [sections / f"{name.rpartition('/')[2]}.md" for name in question["blocks"] if unit is None or name.partition("/")[0] == unit]
-    return waited if question["state"] == "open" and waited and all(path.is_file() for path in waited) else [spec] if spec else []
+    named = [sections / f"{name.rpartition('/')[2]}.md" for name in question["blocks"] if unit is None or name.partition("/")[0] == unit]
+    return named if named and all(path.is_file() for path in named) else [spec] if spec else []
 
 
 def _files(root: Path, unit: str, question: dict[str, Any], confirmed: bool = False) -> list[Path]:
@@ -168,19 +169,30 @@ def _statement(question: dict[str, Any], text: str) -> str:
     """The answer as it can stand in the brief, where nobody sees the question."""
     if any(option["answer"] == text for option in question["options"]):
         return text
-    return f"On “{question['question'].partition(': ')[2]}”: {text}" if question["kind"] == "decision" else f"{question['question']} {text}"
+    asked = f"On “{question['question'].partition(': ')[2]}”:" if question["kind"] == "decision" else question["question"]
+    return f"{asked} {text}"
 
 
 class _Answer:
     """One answer on its way into the files of a project or a plan."""
 
-    def __init__(self, question: dict[str, Any], text: str, day: str):
-        self.question, self.text, self.day = question, text, day
+    def __init__(self, question: dict[str, Any], text: str):
+        self.question, self.text, self.at = question, text, _storage.now_iso()
         self.confirmed = question["state"] == "assumed" and any(option["answer"] == text for option in question["options"][:1])
 
     def line(self, ids: Collection[str]) -> str:
         named = f"{', '.join(ids)}: " if ids else ""
-        return f"- {named}{_statement(self.question, self.text)} ({self.question['name']}, answered {self.day})"
+        return f"- {named}{_statement(self.question, self.text)} ({self.question['name']}, answered {self.at[:10]})"
+
+    def save(self, root: Path) -> None:
+        """Settle the question. It comes last: until then, the same answer can be given again."""
+        _questions.save(root, {**self.question, "state": "answered", "answer": {"text": self.text, "at": self.at}})
+
+    def apart(self, wording: dict[str, Any]) -> dict[str, Any]:
+        """A wording of the brief without the answers to this question: one that was cut off half-way can be there already."""
+        return {**wording, "requirements": {
+            name: {**row, "wording": [said for said in row["wording"] if self.question["name"] not in SAID.findall(said[1])]}
+            for name, row in wording["requirements"].items()}}
 
     def edits(self, plan: Path, files: Iterable[Path], ids: list[str]) -> dict[Path, bytes]:
         """These files of a plan with the answer. A section's names no requirement, which it may not cover."""
@@ -197,50 +209,64 @@ class _Answer:
         owned = {unit: mine for unit, names in manifest.ownership.requirements.items() if (mine := [name for name in ids if name in names])}
         planned = {unit: _unit_evidence.read_unit(root / unit).state not in ("missing", "unplanned") for unit in owned}
         edits = {manifest.source: _edited(manifest.source, self.line(ids), ids, lambda text: _under_heading(text, self.line(ids)), _stated)}
-        again, respecified = [], set()
+        again, told = [], set()  # The units whose spec has the answer.
         for unit, mine in owned.items():
             files = _files(root, unit, self.question, self.confirmed and planned[unit])
             edits |= self.edits(root / unit, files, mine)
-            respecified |= {unit} if root / unit / "spec.md" in files else set()
+            told |= {unit} if root / unit / "spec.md" in files else set()
             again += _built(root / unit, mine, files) if files else []
         with _all_or_nothing([*edits, root / _brief.RECORD]):
             if (compared := _brief.compare(root, manifest)) is None and any(planned.values()):
                 _brief.keep(root, manifest)  # Without the wording from before, nothing shows that a unit has to follow.
-            changing = {change.id for change in compared.changes if not change.respecified} if compared else set()
+                compared = _brief.compare(root, manifest)
+            changing = set(_brief.differences(self.apart(compared.saved), self.apart(compared.now))[0]) if compared else set()
             for path, content in edits.items():
                 _storage.write_bytes(path, content)
             for unit, mine in owned.items():
                 # A requirement whose wording the user changed as well stays open: its spec has yet to say that.
-                if open_ids := [name for name in mine if name not in changing]:
-                    if unit in respecified:
-                        _settle(root, open_ids, None)
-                    elif planned[unit]:
-                        _settle(root, open_ids, f"{self.text} ({self.question['name']})")
+                open_ids = [name for name in mine if name not in changing]
+                if open_ids and (planned[unit] or unit in told):
+                    news = unit in told and compared and _brief._spec(root / unit) != compared.saved["specs"].get(unit)
+                    _settle(root, open_ids, None if news else f"{self.text} ({self.question['name']})")
+            self.save(root)
         return again
 
     def into_plan(self, plan: Path) -> list[str]:
         """A plan on its own has no brief but its spec, and a Direct record only its notes, which `status` shows."""
         spec, ids = _artifacts.requirement_source_spec(plan), self.question["requirements"]
         files = _told(plan, None, spec, self.question, self.confirmed)
-        if spec is None and not files and _state_first.record_mode(plan):
-            _state_first.append_note(plan, "question", "answered", self.line(ids))
+        noted = spec is None and not files and _state_first.record_mode(plan) is not None
         edits = self.edits(plan, files, ids)
         again = [name.removeprefix(f"{plan.name}/") for name in _built(plan, ids, files)] if files else []
-        with _all_or_nothing(edits):
+        with _all_or_nothing([*edits, *([plan / _state_first.NOTES] if noted else [])]):
+            if noted:
+                _state_first.append_note(plan, "question", "answered", self.line(ids))
+                again = [] if self.confirmed or self.question["state"] == "open" else [plan.name]
             for path, content in edits.items():
                 _storage.write_bytes(path, content)
+            self.save(plan)
         return again
 
 
 def take(root: Path, question: dict[str, Any], text: str) -> list[str]:
     """Take an answer in. Returns what has to be built again."""
-    now, again = _storage.now_iso(), []
-    if question["kind"] in CHOSEN:
-        project, said = _questions.Place(root).project, _Answer(question, text, now[:10])
-        if question["requirements"] or not project:
-            again = said.into_project(root) if project else said.into_plan(root)
-    _questions.save(root, {**question, "state": "answered", "answer": {"text": text, "at": now}})
-    return again
+    said, project = _Answer(question, text), _questions.Place(root).project
+    if question["kind"] in CHOSEN and (question["requirements"] or not project):
+        return said.into_project(root) if project else said.into_plan(root)
+    said.save(root)
+    return []
+
+
+def take_in(told: dict[str, Any]) -> list[str]:
+    """Take in an answer that waited for a session to end. That may have added to the question since."""
+    root, asked = Path(told["root"]), told["question"]
+    question = _questions.load(root).get(asked["name"]) or asked
+    return take(root, _about(_questions.Place(root), question, asked["requirements"]), told["text"])
+
+
+def about_decision(unit: str | None, name: str) -> str:
+    """The name of the question that keeps what the user said about a decision of the agent's own."""
+    return "-".join(filter(None, (unit, name.lower())))
 
 
 def _decision(here: _questions.Place, name: str) -> dict[str, Any]:
@@ -253,7 +279,7 @@ def _decision(here: _questions.Place, name: str) -> dict[str, Any]:
         raise ValueError(f"{where} each have a {name}: name the one you mean with --path." if found else
                          f"No decision log of {here.root} has a {name}.")
     (unit, row), = found
-    return {"name": "-".join(filter(None, (unit, name.lower()))), "kind": "decision", "topic": "decided for you",
+    return {"name": about_decision(unit, name), "kind": "decision", "topic": "decided for you",
             "question": f"{name}: {row['Decision']}", "options": [{"answer": row["Decision"], "changes": ""}],
             "requirements": _markdown.requirement_ids(row["REQ"]),
             "blocks": [unit or _questions.WHOLE], "state": "assumed", "asked_at": _storage.now_iso(), "answer": None}
@@ -309,12 +335,13 @@ def answer(args: argparse.Namespace) -> dict[str, Any]:
             question = asked.get(question["name"], question)
         elif not (question := asked.get(args.name)):
             raise ValueError(f"There is no question {args.name}. Those here: {', '.join(asked) or 'none'}.")
-        text, question = _chosen(question, args.answer), _about(here, question, args.requirement)
+        before, text, question = question, _chosen(question, args.answer), _about(here, question, args.requirement)
         if unknown := [name for name in _markdown.requirement_ids(text) if name not in _question_commands.requirements(here)]:
             raise ValueError(f"{here.root} has no {', '.join(unknown)}: the brief would ask for a requirement nobody wrote.")
-        later = place / _unattended.ANSWERS / f"{question['name']}.json"
+        # Two projects here can each have a question of this name.
+        later = place / _unattended.ANSWERS / f"{question['name']}-{_mutable_inputs.digest(str(here.root))[:8]}.json"
         done = {"answered": question["name"], "answer": text, "path": str(here.root)}
-        known = question["state"] == "answered" and question["answer"]["text"] == text
+        known = before == question and question["state"] == "answered" and question["answer"]["text"] == text
         if not known and _unattended.at_work(here.root):
             _storage.write_json(later, {"root": str(here.root), "question": question, "text": text})
             return {**done, "next_action": "the run takes it in after its current session" + (
@@ -325,8 +352,9 @@ def answer(args: argparse.Namespace) -> dict[str, Any]:
         again = take(here.root, question, text)
     missed = [str(other) for other in _unattended.elsewhere(here.root)]
     return {**done, "again": again, "next_action": _next(question, again),
-            **({"also": [_wording.shell_command(command("question", "answer", args.name, *args.answer, "--path", other))
-                         for other in missed]} if missed else {})}
+            **({"also": [_wording.shell_command(command(
+                "question", "answer", args.name, *args.answer, *(part for name in args.requirement for part in ("--requirement", name)),
+                "--path", other)) for other in missed]} if missed else {})}
 
 
 def _next(question: dict[str, Any], again: list[str]) -> str:

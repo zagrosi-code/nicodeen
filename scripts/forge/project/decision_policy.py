@@ -45,7 +45,7 @@ def read(target: Path) -> dict[str, str]:
         near = [] if topic in TOPICS else difflib.get_close_matches(topic.lower(), TOPICS, 1, .7)
         if near:
             raise ValueError(f"{path}: there is no topic `{topic}` in `decisions`; the nearest is `{near[0]}`.")
-        if level not in LEVELS:
+        if not isinstance(level, str) or level not in LEVELS:
             raise ValueError(f"{path}: `decisions.{topic}` is one of {', '.join(LEVELS)}, not {level!r}.")
         if level == "assume" and topic in NEVER_ASSUMED:
             raise ValueError(f"{path}: `decisions.{topic}` cannot be `assume`: a guess about {TOPICS[topic][1]} cannot be taken "

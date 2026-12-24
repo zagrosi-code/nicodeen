@@ -85,6 +85,32 @@ def test_asking_again_only_adds_to_a_question_and_never_lifts_one(tmp_path):
     assert code == 0 and payload["answer"] == "The shop pays." and not payload["asked"]
 
 
+def test_an_option_given_twice_is_one_and_an_answer_given_meanwhile_stays(tmp_path, monkeypatch):
+    runtime = forge()
+    _, project = four_units(tmp_path)
+    twice = ("--question", "Which format?", "--option", "PDF.", "--option", "PDF. :: Again.", "--option", "Text.")
+    said = ask(project, "format", "money", *TWO, question=twice)[1]["question"]
+    assert [option["answer"] for option in said["options"]] == ["PDF.", "Text."]
+
+    def meanwhile(*given):
+        answered(project, "format")
+        return held(*given)
+
+    held = runtime.question_commands._held
+    monkeypatch.setattr(runtime.question_commands, "_held", meanwhile)
+    code, said = run(runtime, "question", "ask", "format", "--path", str(project), "--topic", "money", *twice)
+    assert code == 1 and "changed format just now" in said["error"]
+    assert runtime.questions.load(project)["format"]["state"] == "answered"
+
+
+def test_two_questions_about_one_section_both_hold_it_back():
+    holding = forge().questions.holding
+    held = {"price": {"01-a/one"}, "tax": {"01-a/one"}, "size": {"01-a/two"}, "other": {"02-b"}}
+    assert holding(held, "01-a", {"one": (), "two": ()}) == ["price", "size", "tax"]
+    assert holding(held, "01-a", {"one": (), "three": ("one",)}) == ["price", "tax"]
+    assert holding(held, "01-a", {"one": (), "three": ()}) == []
+
+
 def test_everything_a_question_settles_waits_for_it(tmp_path):
     _, project = four_units(tmp_path)
     assert ask(project / BILLING, "one", "money", *ONE)[1]["question"]["blocks"] == [BILLING, AUTH]
@@ -193,8 +219,8 @@ def test_a_question_nobody_can_read_holds_back_everything(tmp_path):
     ask(unit, "return-shipping", "money", *ONE)
     path = project / ".zagrosi-project/questions/return-shipping.json"
     whole = json.loads(path.read_text(encoding="utf-8"))
-    del whole["blocks"]
-    for broken in ("{", "[]", '{"name": "other", "state": "answered"}', json.dumps(whole)):
+    for broken in ("{", "[]", '{"name": "other", "state": "answered"}', json.dumps({**whole, "blocks": None}),
+                   json.dumps({**whole, "state": "assumed", "options": []})):
         path.write_text(broken, encoding="utf-8")
         assert "return-shipping.json" in forge().questions.waiting(unit, [SECTION])[SECTION]["reason"]
         assert "return-shipping.json" in forge().questions.stopping(unit)
@@ -252,7 +278,7 @@ def test_a_question_makes_no_recorded_evidence_stale(tmp_path):
     assert ledger(runtime, project)[1]["REQ-001"] == before and before["state"] == "verified"
 
 
-def test_a_question_reads_as_something_to_answer(tmp_path):
+def test_a_question_reads_as_something_to_answer(tmp_path, capsys):
     runtime = forge()
     _, project = four_units(tmp_path)
     ask(project / BILLING, "return-shipping", "money", "--requirement", "REQ-002")
@@ -266,3 +292,8 @@ def test_a_question_reads_as_something_to_answer(tmp_path):
     assert runtime.question_commands.shown(questions["report-format"])[2] == "    a  Reports are CSV files. (assumed for now)"
     code, listed = run(runtime, "question", "list", "--path", str(project / BILLING))
     assert code == 0 and [question["name"] for question in listed["questions"]] == ["report-format", "return-shipping"]
+    answered(project)
+    capsys.readouterr()
+    assert runtime.cli.main(["--pretty", "question", "list", "--all", "--path", str(project)]) == 0
+    assert ("Answered: 1\n\nreturn-shipping (money, REQ-002)\n  Who pays return shipping?\n    Your answer: The shop pays.\n"
+            in capsys.readouterr().out)
