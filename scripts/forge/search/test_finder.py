@@ -42,7 +42,7 @@ C = (".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx")
 IN_PYTHON = re.compile(r"\bdef test|\bclass (?:Test\w*|\w+Tests?)\(|\bunittest\b|\bdoctest\b")
 HOLDS = re.compile(IN_PYTHON.pattern + r"|\bextends Specification\b|: \w+Spec\(|\bfunc(?:tion)? [`\"']?(?:[Tt]est|Benchmark|Fuzz|Example)|\bQUnit\b|@test\b|@\w*Test\b|@Property\b"
                    r"|(?<![\w.])(?:it|test|describe|context|suite|scenario|specify|feature|property|should|Deno\.test|QUnit\.\w+)(?:\.\w+)*(?:\s*[(`]|\s+[\"'])"
-                   r"|(?<!function )(?<!func )(?<!def )\brun\w*Tests?(?:Suite)?\("
+                   r"|(?<!function )(?<!func )(?<!def )\brun\w*Tests?(?:Suite)?\(|\b(?:[A-Z]+_)*TEST(?:_[A-Z]+)*\("
                    r"|\[(?:\w*Fact|\w*Theory|\w*Test\w*)\b|#\[(?:[\w:]*\btest|rstest|cfg\(test|Test)|\bproptest!")
 # A type that a file defines, and one that others only take on, so that a test need not name it.
 TYPE = re.compile(r"\b(abstract[ \t]+(?:\w+[ \t]+)*?)?(class|struct|interface|enum|trait|module|protocol|object|record|actor|type)[ \t]+(?:class[ \t]+)?(?:\w+(?:::|\.))*([A-Z]\w*)")

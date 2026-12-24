@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable
+from collections import Counter
+from collections.abc import Collection
 from dataclasses import dataclass, field
 import math
 import os
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from ..changes import diffs as _diffs
+from ..changes import change_snapshot as _change_snapshot
 from ..changes import integrity as _integrity
 from ..changes import provenance as _provenance
 from ..core import policy as _policy
@@ -21,7 +22,6 @@ from . import past_changes as _past_changes
 from . import purpose as _purpose
 from .code_search import defined
 from .own_code import Sources
-from .past_changes import History
 from .replay import ONE_READ, Replay, judged, replay
 
 FILE = f"{_policy.STATE_DIRS[0]}/agent-ready.json"
@@ -84,14 +84,18 @@ def _on_disk(file: Path) -> int:
         return 0
 
 
+def _mute(path: str, text: str) -> bool:
+    """Whether a file defines something and says nothing about itself."""
+    return not _purpose.purpose(path, text) and any(defined(line)[0] for line in text.split("\n"))
+
+
 def _silent(sources: Sources) -> dict[str, tuple[list[str], int]]:
     """The files in each language that define something and say nothing about themselves, and how many files there are of it."""
     files: dict[str, list[str]] = {}
     for path in sources.code:
         if path not in sources.made and (kind := PurePosixPath(path).suffix) in _integrity.CODE_SUFFIXES:
             files.setdefault(kind, []).append(path)
-    return {kind: ([path for path in sorted(paths) if not _purpose.purpose(path, text := sources.code[path]) and any(defined(line)[0] for line in text.split("\n"))], len(paths))
-            for kind, paths in files.items() if len(paths) >= ENOUGH}
+    return {kind: ([path for path in sorted(paths) if _mute(path, sources.code[path])], len(paths)) for kind, paths in files.items() if len(paths) >= ENOUGH}
 
 
 def _spoken(silent: dict[str, tuple[list[str], int]]) -> dict[str, int]:
@@ -103,28 +107,55 @@ def _results(done: Replay) -> tuple[list[str], list[str]]:
     return tuple([change.sha for change, found in zip(done.changes, done.found) if found.within is within] for within in (True, False))
 
 
-def _moved(old: State, now: Collection[str], done: Replay) -> dict[str, int]:
-    """The ceilings by the names their files have today. One that was moved without Git's knowledge is known by its own name."""
-    held, gone = {}, []
+def _held(root: Path, commit: str | None, names: Collection[str]) -> dict[str, str]:
+    """What files held in a commit."""
+    look = _change_snapshot.look(root, commit, first=names, others=False).texts if commit else {}
+    return {path: _own_code.text_of(_own_code.plain(data)) for path, data in look.items()}
+
+
+def _when_kept(root: Path) -> str | None:
+    """The commit that last wrote the ceilings, or the last one of all where none did yet."""
+    return (_provenance.git(root, "log", "-1", "--format=%H", "--", FILE, check=False) or "").strip() or _provenance.commit_id(root, "HEAD")
+
+
+def _alike(one: str, other: str) -> bool:
+    """Whether half of what two files say is the same, from which on Git, too, calls one of them the other after a move."""
+    lines = [Counter(line.strip() for line in text.split("\n") if any(map(str.isalnum, line))) for text in (one, other)]
+    return (lines[0] & lines[1]).total() * 2 >= max(lines[0].total(), lines[1].total())
+
+
+def _moved(root: Path, old: State, now: Collection[str], done: Replay) -> dict[str, int]:
+    """The ceilings by the names their files have today. One that was moved without Git's knowledge is known by what it says."""
+    held, gone = {}, {}
     for path, size in old.sizes.items():
         new = path if done.sources.there(path) else done.history.moved.get(path, path)
         if done.sources.there(new):
             held[new] = size
         else:
-            gone.append((PurePosixPath(path).name, size))
-    for path in now:
-        if path not in held and (ceiling := next((one for one in gone if one[0] == PurePosixPath(path).name), None)):
-            gone.remove(ceiling)
-            held[path] = ceiling[1]
+            gone[path] = size
+    new = [path for path in now if path not in held]
+    was = _held(root, _when_kept(root), gone) | _held(root, _provenance.commit_id(root, "HEAD"), gone) if gone and new else {}
+    for path in new:
+        if name := next((name for name in was if _alike(was[name], done.sources.code[path])), None):
+            del was[name]
+            held[path] = gone[name]
     return held
 
 
-def _newest(root: Path, paths: Iterable[str], history: History) -> list[str]:
-    """Files by when they came, those that are not committed yet first."""
-    listing = _provenance.git_bytes(root, "ls-tree", "-r", "-z", "--name-only", "HEAD", check=False) or b""
-    committed = {_diffs._decoded(name) for name in listing.split(b"\0")}
-    born = {file.now: age for age, commit in enumerate(history.commits) for file in commit.files if file.status == "A"}
-    return sorted(paths, key=lambda path: (born.get(path, len(history.commits)) if path in committed else -1, path))
+def _fell_silent(root: Path, mute: Collection[str], done: Replay) -> list[str]:
+    """Those files that said something about themselves when the ceilings were written, or were not there, as far as Git knows. The one that changed
+    last comes first."""
+    names = {path: {path} for path in mute}
+    for name, path in done.history.moved.items():
+        if path in names:
+            names[path].add(name)
+    was = _held(root, _when_kept(root), set().union(*names.values()))
+    found = [path for path in mute if not any(name in was and _mute(name, was[name]) for name in names[path])] or mute
+    committed, changed = _held(root, _provenance.commit_id(root, "HEAD"), found), {}
+    for age, commit in enumerate(done.history.commits):
+        for file in commit.files:
+            changed.setdefault(file.now, age)
+    return sorted(found, key=lambda path: (changed.get(path, len(done.history.commits)) if committed.get(path) == done.sources.code[path] else -1, path))
 
 
 @dataclass
@@ -155,7 +186,7 @@ def _worse(then: int, now: int, lost: int) -> bool:
 def _compared(root: Path, old: State, done: Replay, last: Replay) -> _Compared:
     """The kept changes `done` again, and the `last` ones, which tell whether what a tool wrote since comes up in searches."""
     sizes, silent = _sizes(done), _silent(done.sources)
-    ceilings = _moved(old, sorted(sizes), done)
+    ceilings = _moved(root, old, sorted(sizes), done)
     sizes |= {path: _on_disk(root / os.fsdecode(done.sources.names[path])) for path in ceilings if path in done.sources.unread}
     broken = [{"kind": "size", "path": path, "text": f"{size:,} bytes; " + (f"it was kept at {ceilings[path]:,} and may pass that by {SLACK:.0%}" if path in ceilings else f"one read shows {ONE_READ:,}")}
               for path, size in sorted(sizes.items()) if path not in ceilings or size > ceilings[path] * (1 + SLACK)]
@@ -169,7 +200,7 @@ def _compared(root: Path, old: State, done: Replay, last: Replay) -> _Compared:
         mute = silent.get(kind, ([], 0))[0]
         if len(mute) > most:
             broken += [{"kind": "silent", "path": path, "text": "begin it with one sentence that says what it is for, as the other files here do"}
-                       for path in _newest(root, mute, done.history)[:len(mute) - most]]
+                       for path in _fell_silent(root, mute, done)[:len(mute) - most]]
     then, still = _then(old, done), done.score.within
     lost = [change.subject for change, found in zip(done.changes, done.found) if change.sha in old.found and not found.within]
     if _worse(then, still, len(lost)):

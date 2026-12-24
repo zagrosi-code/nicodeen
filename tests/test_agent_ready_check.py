@@ -44,6 +44,7 @@ def test_the_check_runs_from_the_command_line(shop):
     write(shop, {"shop/orders.py": orders(5000)})
     run = run_raw("agent-ready", "--target-dir", str(shop), "--check", "--pretty")
     assert run.returncode == 1 and "[size] shop/orders.py: 50,014 bytes; one read shows 40,000" in run.stdout and "--split" in run.stdout
+    assert "Of 3 kept changes, searches find 2 in time; it was 2." in run.stdout
 
 
 def test_a_file_may_grow_a_little_and_move(shop):
@@ -56,10 +57,23 @@ def test_a_file_may_grow_a_little_and_move(shop):
     assert ask(shop, "--check")["success"]
     git(shop, "commit", "-qm", "Move the desk")
     assert ask(shop, "--check")["success"]
+    commit(shop, {"desk/orders.py": orders(5200).replace("ORDER", "CALLS")}, "Call them calls")
+    assert ask(shop, "--check")["success"]
     ask(shop, "--keep")
     assert json.loads((shop / FILE).read_text())["sizes"] == {"desk/orders.py": 50_014}
-    shutil.move(shop / "desk/orders.py", shop / "orders.py")  # Git has not heard of this one.
+    shutil.move(shop / "desk/orders.py", shop / "taken.py")  # Git has not heard of this one.
     assert ask(shop, "--check")["success"]
+
+
+@pytest.mark.parametrize("told", [True, False])
+def test_another_file_does_not_take_over_a_ceiling(shop, told):
+    commit(shop, {"shop/orders.py": orders(5000)}, "Take orders")
+    ask(shop, "--keep")
+    (shop / "shop/orders.py").unlink()
+    write(shop, {"travel/orders.py": '"""Trips."""\n' + "TRIP = 1\n" * 5000})
+    if told:
+        commit(shop, {}, "Sell trips instead")
+    assert broken(shop) == [("size", "travel/orders.py")]
 
 
 def test_a_new_file_says_what_it_is_for_where_all_others_do(shop):
@@ -75,6 +89,22 @@ def test_a_new_file_says_what_it_is_for_where_all_others_do(shop):
     assert broken(shop) == [("silent", "shop/another.py"), ("silent", "shop/mute.py")]
     ask(shop, "--keep")
     assert json.loads((shop / FILE).read_text())["silent"] == {".py": 1}
+
+
+def test_the_file_that_fell_silent_is_named(shop):
+    commit(shop, {f"shop/part{number}.py": f'"""Part {number} of the shop and what it sells."""\n\n\ndef sell{number}(): ...\n' for number in range(12)}, "Sell parts")
+    ask(shop, "--keep")
+    commit(shop, {}, "Keep it so")
+    write(shop, {"shop/part3.py": "def sell3(): ...\n"})
+    assert broken(shop) == [("silent", "shop/part3.py")]
+    commit(shop, {}, "Say less")
+    # These changed later, but they said as little before, one of them in another place.
+    commit(shop, {"shop/version.py": "VERSION = 2\n\n\ndef version(): ...\n"}, "Tell the version")
+    assert broken(shop) == [("silent", "shop/part3.py")]
+    (shop / "desk").mkdir()
+    git(shop, "mv", "shop/version.py", "desk/version.py")
+    git(shop, "commit", "-qm", "Tell it at the desk")
+    assert broken(shop) == [("silent", "shop/part3.py")]
 
 
 def test_what_a_tool_writes_does_not_creep_in(shop):

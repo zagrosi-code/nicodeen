@@ -12,15 +12,18 @@ LETTERS = re.compile(r"[^\W\d_]+")
 SAID = re.compile(rf"{NAME.pattern}(?:-{NAME.pattern})*")  # In a sentence, `rate-limit` is one name.
 VOWEL = re.compile(r"[aeiouy]")
 SHORT = re.compile(r"(?:[^aeiouy]|(?<=[gq])u(?=[aeiouy]))*[aeiouy][^aeiouwxy]")  # Such as `not`, which an e makes another word.
-KEPT = frozenset("alias bias bonus canvas embed focus news setting status".split())  # These only look as if they had an ending.
+# These only look as if they had an ending.
+KEPT = frozenset("alias atlas aws bias bonus bus canvas cms dns embed focus gas gps ios lens news nfs pos setting sms sns sqs status tls virus".split())
+FREED = frozenset("agreed decreed disagreed freed guaranteed refereed".split())  # Whose `ed` ends no `need` or `speed`.
 
 
 @functools.lru_cache(maxsize=None)
 def stem(word: str) -> str:
     """A word in small letters without the endings that tell how many or when, after the first steps of Porter's rules for English: `category` and
     `categories` come to the same, as do `note` and `noted` or `run` and `running`, and `not` stays apart from `note`."""
-    if len(word) > 4 and word.endswith(("ies", "ied")):
+    if len(word) > 4 and word.endswith(("ies", "ied")) or word.endswith("es") and word[:-2] in KEPT:
         return word[:-2]
+    word = word[:-1] if word in FREED else word
     if word not in KEPT and len(word) > 2 and word[-1] == "s" != word[-2]:
         word = word[:-1]
     if word in KEPT:

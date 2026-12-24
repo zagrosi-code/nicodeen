@@ -1,5 +1,6 @@
 """The places to open first for a few words: what each is for, which tests cover it, and why it came up."""
 
+from dataclasses import replace
 import json
 import os
 
@@ -111,9 +112,27 @@ def test_a_definition_counts_for_more_than_a_mention_and_what_a_change_brought_f
     ranked = twice.guided(["tariff"], {}, {"makes.py": makes})
     assert [place.path for _, place in ranked] == ["calls.py", "makes.py"]
     assert found({"makes.py": makes}) == [["calls.py"], ["calls.py"]]
+    # A file that every like request changed comes before one mention, and still after what defines the word.
+    ranked = search.Search([calls, makes, search.place("often.py", "", set())]).guided(["tariff"], {"often.py": 9.})
+    assert [place.path for _, place in ranked] == ["makes.py", "often.py", "calls.py"]
     commit(shop, {"shop/calls.py": "tariff(1, 2, 3)\n", "shop/makes.py": "def tariff():...\n"}, "Sell abroad")
     assert [place["path"] for place in where(shop, "tariff")["places"]] == ["shop/makes.py", "shop/calls.py"]
     assert "After those: shop/calls.py:1\n" in run_raw("where", "tariff", "--limit", "1", "--target-dir", str(shop), "--pretty").stdout
+
+
+def test_a_search_goes_as_if_what_a_change_brought_had_never_been_there(forge):
+    search, words = forge.code_search, ["tariff", "parcel", "refund"]
+    stood = {"rates.py": "def parcel(): ...\n", "desk.py": "tariff(parcel, parcel)\n", "refund.py": "refund = 1\nrefund.parcel()\n", "refunds.py": "held = 1\n", "parcel.py": "refund = 1\n"}
+    brought = {"rates.py": "def tariff(parcel): ...\n", "desk.py": "refund = 1\n", "refunds.py": "refund = 2\n"}
+
+    def places(texts):
+        return {path: replace(search.place(path, text, {*words}, closely=True), size=100) for path, text in texts.items()}
+
+    before, after = (search.Search(places(texts).values()) for texts in (stood, {path: text + brought.get(path, "") for path, text in stood.items()}))
+    own = {path: replace(place, named=frozenset()) for path, place in places(brought).items()}
+    for one, other in ((before.plain(words), after.plain(words, own)), (before.guided(words, {}), after.guided(words, {}, own))):
+        assert [key for key, _ in one] == [key for key, _ in other]
+    assert [key for key, _ in before.plain(["refund"])] == [(-1, -1, -2, "refund.py"), (-1, -1, 0, "refunds.py"), (-1, 0, -1, "parcel.py")]
 
 
 def test_another_form_of_a_word_finds_the_same(shop):
@@ -142,12 +161,13 @@ def test_the_fast_count_comes_to_the_same_as_the_exact_one(forge, text):
 
 @pytest.mark.parametrize("forms", ["category categories", "note notes noted noting", "not", "theme themes", "them", "run runs running", "move moved moving", "cache caches cached caching", "status statuses",
                                    "retry retries retried retrying", "setting settings", "set sets", "cancel cancelled canceling", "install installed installs", "embed embedded embedding", "queue queued queueing",
-                                   "guide guided", "guid guids", "state states", "stat stats", "id ids", "api apis", "string strings", "diff diffs diffing", "add added adding", "box boxes boxed", "key keys"])
+                                   "guide guided", "guid guids", "state states", "stat stats", "id ids", "api apis", "string strings", "diff diffs diffing", "add added adding", "box boxes boxed", "key keys",
+                                   "ios", "lens lenses", "bus buses", "virus viruses", "agree agrees agreed agreeing", "free freed", "need needed", "feed feeds feeding", "fee fees"])
 def test_the_forms_of_a_word_meet_and_other_words_do_not(forge, forms):
     stem, spellings = forge.request_words.stem, forge.request_words.spellings
     [one] = {*map(stem, forms.split())}
     assert all(form.startswith(spellings(one)) for form in forms.split())
-    others = {"note", "not", "theme", "them", "set", "setting", "guide", "guid", "state", "stat", "category", "string", "str", "diff"} - {*forms.split()}
+    others = {"note", "not", "theme", "them", "set", "setting", "guide", "guid", "state", "stat", "category", "string", "str", "diff", "io", "len", "fee", "feed"} - {*forms.split()}
     assert one not in {*map(stem, others)}
 
 

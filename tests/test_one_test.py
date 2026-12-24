@@ -26,6 +26,7 @@ UNIT = "import unittest\n\n\nclass BillingTest(unittest.TestCase): ...\n"
 # The files of a small project, the test that covers its billing, and the command that runs just that one. A test without a text holds one.
 PROJECTS = {
     "a test named after it": ({"shop/billing.py": "", "tests/test_billing.py": "import pytest\n\n\ndef test_it(): ...\n"}, "tests/test_billing.py", "python -m pytest tests/test_billing.py"),
+    "a header": ({"till/billing.h": "", "test/billing_test.cc": "TEST(Billing, Adds) {\n}\n"}, "test/billing_test.cc", None),
     "a longer name": ({"gradlew": "", "core/build.gradle": "", "core/src/main/java/BillingDesk.java": "", "core/src/main/java/BillingDeskQueue.java": "",
                        "core/src/test/java/BillingDeskPrinterTests.java": "", "core/src/test/java/BillingDeskQueueSizeTests.java": ""},
                       "core/src/test/java/BillingDeskPrinterTests.java", "./gradlew :core:test --tests '*BillingDeskPrinterTests'"),
