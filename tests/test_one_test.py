@@ -227,7 +227,7 @@ COMMANDS = {
     "a pattern of Vitest's": (SHARED_OUT, "src/desk.spec.ts", "npm run test:unit -- src/desk.spec.ts"),
     "a file that both leave out": (SHARED_OUT, "src/desk.test.ts", None),
     "a folder for Jest": (scripts(test_server="mocha server --recursive", test_client="jest client"), "client/desk.test.js", "npx jest client/desk.test.js"),
-    "a folder for the other one": (scripts(test_server="mocha server --recursive", test_client="jest client"), "server/till/desk.test.js", "npx mocha server/till/desk.test.js"),
+    "a folder for the other one": (scripts(test="jest", check="mocha server --recursive"), "server/till/desk.test.js", "npx mocha server/till/desk.test.js"),
     "a folder for neither": (scripts(test_server="mocha server --recursive", test_client="jest client"), "lib/desk.test.js", None),
     "a word that may be a folder or a value": (scripts(test="jest --globals client", test_server="mocha server"), "client/desk.test.js", None),
     "a runner for one part": (scripts(test="mocha", test_ui="jest"), "ui/desk.test.js", "npx jest ui/desk.test.js"),
