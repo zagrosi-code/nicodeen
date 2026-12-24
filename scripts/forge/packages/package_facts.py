@@ -21,6 +21,7 @@ from typing import Any, NamedTuple
 from urllib.parse import quote, urlsplit
 
 from ..core import storage as _storage
+from . import package_rows as _rows
 from . import registry_client as _client
 from . import version_ranges as _ranges
 
@@ -58,6 +59,7 @@ class Facts:
     gone: str = ""
     status: str = ""  # PyPI's archived or deprecated, with its publisher's reason.
     latest: str = ""
+    tags: dict[str, str] = field(default_factory=dict)  # npm's names for versions, such as `next`.
     summary: str = ""
     repository: str = ""  # As its publisher states it: host/owner/name.
     releases: dict[str, Release] = field(default_factory=dict)
@@ -117,19 +119,21 @@ def _time(value: object) -> str:
 
 def _npm_release(entry: dict[str, Any], at: str) -> Release:
     scripts, dist = _texts(entry.get("scripts")), entry.get("dist")
-    optional = {peer for peer, meta in (entry.get("peerDependenciesMeta") or {}).items() if isinstance(meta, dict) and meta.get("optional") is True}
+    soft = entry.get("peerDependenciesMeta")
+    optional = {peer for peer, meta in (soft.items() if isinstance(soft, dict) else ()) if isinstance(meta, dict) and meta.get("optional") is True}
+    peers = {peer: said(wanted, 80) for peer, wanted in _texts(entry.get("peerDependencies")).items() if peer not in optional and _rows.valid("npm", peer)}
     deprecated = entry.get("deprecated")
     proof = isinstance(dist, dict) and isinstance(dist.get("attestations"), dict)
     return Release(
         at, said(deprecated) or ("no reason given" if deprecated else ""), "", tuple(script for script in SCRIPTS if script in scripts),
-        _texts(entry.get("engines")).get("node", ""), tuple(sorted((peer, wanted) for peer, wanted in _texts(entry.get("peerDependencies")).items() if peer not in optional)),
+        said(_texts(entry.get("engines")).get("node"), 80), tuple(sorted(peers.items())),
         _licence(entry.get("license") or entry.get("licenses")), NPM_PROOFS if proof else "")
 
 
 def read_npm(name: str, data: dict[str, Any]) -> Facts:
     """The facts in npm's full answer for a name."""
     times, versions, tags = _texts(data.get("time")), data.get("versions"), _texts(data.get("dist-tags"))
-    facts = Facts("npm", name, latest=tags.get("latest", ""), summary=said(data.get("description")))
+    facts = Facts("npm", name, latest=tags.get("latest", ""), tags=tags, summary=said(data.get("description")))
     entries = {version: entry for version, entry in versions.items() if isinstance(entry, dict)} if isinstance(versions, dict) else {}
     if not entries:
         facts.gone = "its publisher took it off npm"
@@ -137,7 +141,7 @@ def read_npm(name: str, data: dict[str, Any]) -> Facts:
     newest = entries.get(facts.latest) or next(reversed(entries.values()))
     facts.repository = repository(newest.get("repository") or data.get("repository"))
     if facts.latest.endswith("-security") and facts.repository == "github.com/npm/security-holder":
-        facts.gone = "npm took it away and holds the name, which it does after malware"
+        facts.gone = "npm took it away and holds the name with an empty package, often because of malware"
     facts.releases = {version: _npm_release(entry, _time(times.get(version))) for version, entry in entries.items()}
     facts.removed = [version for version in times if version not in entries and _ranges.parse("npm", version)]
     return facts
@@ -189,7 +193,7 @@ def read_pypi(name: str, data: dict[str, Any], simple: _client.Answer) -> Facts:
         facts.releases[version] = Release(
             min(filter(None, (_time(file.get("upload_time_iso_8601")) for file in files)), default=""), "",
             (said(yanked[0].get("yanked_reason")) or "no reason given") if len(yanked) == len(files) else "", (),
-            next((file["requires_python"] for file in files if isinstance(file.get("requires_python"), str)), ""), (), licence if version == facts.latest else "",
+            next((said(file["requires_python"], 80) for file in files if file.get("requires_python")), ""), (), licence if version == facts.latest else "",
             next((proofs[file.get("filename")] for file in files if file.get("filename") in proofs), ""), any(file.get("packagetype") == "bdist_wheel" for file in files))
     if not facts.releases and not facts.gone:
         facts.gone = "its publisher took every version off PyPI"
@@ -208,15 +212,18 @@ def cache_folder(env: Mapping[str, str] | None = None, home: Path | None = None)
 
 
 class Library:
-    """Facts by name: from the saved answers where they are recent enough, else from the registries."""
+    """Facts by name: from the saved answers where they are recent enough, else from the registries, which are asked once in a run."""
 
     def __init__(self, client: _client.Client, folder: Path | None = None, *, fresh: bool = False) -> None:
         self.client, self.folder, self.fresh = client, folder, fresh
+        self.told: dict[str, dict[str, Any]] = {}  # What this run has heard itself.
 
     def _place(self, key: str) -> Path | None:
         return self.folder / f"{hashlib.sha256(key.encode()).hexdigest()[:32]}.json" if self.folder else None
 
     def saved(self, key: str) -> dict[str, Any] | None:
+        if told := self.told.get(key):
+            return {**told, "facts": dict(told["facts"])}
         place = self._place(key)
         if place is None or self.fresh:
             return None
@@ -230,8 +237,10 @@ class Library:
 
     def save(self, key: str, facts: dict[str, Any]) -> str:
         asked, place = self.client.now.replace(microsecond=0).isoformat(), self._place(key)
+        # Read back from its text, so that a run sees the same shapes whether it asked itself or found the answer saved.
+        text = json.dumps({"format": FORMAT, "key": key, "asked": asked, "facts": facts}, separators=(",", ":"))
+        self.told[key] = json.loads(text)
         if place is not None:
-            text = json.dumps({"format": FORMAT, "key": key, "asked": asked, "facts": facts}, separators=(",", ":"))
             try:
                 _storage.write_bytes(place, text.encode())
             except (OSError, ValueError):  # A sandbox may forbid it. Then the next run asks again, which is all that is lost.
@@ -254,7 +263,7 @@ class Library:
         if saved := self.saved(key):
             facts = _unpacked(saved["facts"])
             facts.asked = saved["asked"]
-            if not version or version in facts.releases or version in facts.removed:
+            if not version or version in facts.releases or version in facts.removed or key in self.told:
                 return facts
         about = [(ecosystem, name)]
         if ecosystem == "npm":
@@ -269,6 +278,19 @@ class Library:
             facts.asked = self.save(key, _packed(facts))
         facts.asked = facts.asked or self.client.now.replace(microsecond=0).isoformat()
         return facts
+
+    def page(self, name: str, version: str) -> tuple[str, list[str], str]:
+        """The licence of one version on PyPI, what it requires, and why neither is known. The answer for a name tells its newest version's alone."""
+        key = f"pypi {name} {version}"
+        if not (saved := self.saved(key)):
+            answer = self.client.ask("pypi", f"/pypi/{name}/{quote(version)}/json", [("pypi", name)])
+            info = answer.data.get("info") if answer.data else None
+            if not isinstance(info, dict):
+                return "", [], answer.why or f"PyPI has no page for {version}"
+            needs = info.get("requires_dist")
+            saved = {"facts": {"licence": _python_licence(info), "needs": [line for line in needs if isinstance(line, str)] if isinstance(needs, list) else []}}
+            self.save(key, saved["facts"])
+        return str(saved["facts"]["licence"]), list(saved["facts"]["needs"]), ""
 
     def built_in(self, facts: Facts, version: str) -> str:
         """The repository that the registry holds a build record for, checked by it when the version was published; nothing without one."""

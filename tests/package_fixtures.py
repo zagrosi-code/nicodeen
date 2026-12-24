@@ -38,7 +38,7 @@ def flaw(name, first="0", mended=None, *, weight="HIGH", ecosystem="npm", known=
 
 class Registry:
     """npm, PyPI and OSV as they answered, or as a test wants them: None for a name that is not there, a text for why there is no
-    answer. A question that no answer is saved for fails the test."""
+    answer. A question that no answer is saved for fails the test, unless it asks for a build record: most versions have none."""
 
     def __init__(self, forge, answers=None, *, public=lambda _ecosystem, _name: True, now=NOW, offline=False):
         self.answers, self.offline, self.asked = {**SAVED["answers"], **(answers or {})}, offline, []
@@ -64,7 +64,7 @@ class Registry:
             found = [self._hits(key, query["version"]) for key, query in zip(keys, body["queries"], strict=True)]
             why = next((self.answers[key] for key in keys if isinstance(self.answers.get(key), str)), "")
             return self.answer({"results": [{"vulns": [{"id": known} for known in ids]} if ids else {} for ids in found]} if not why else None, why), False
-        data = self.answers.get(keys[0], {} if place == "osv" else self)
+        data = self.answers.get(keys[0], {} if place == "osv" else None if keys[0].startswith("proof ") else self)
         assert data is not self, f"no answer is saved for {keys[0]!r}"
         return (self.answer(missing=True) if data is None else self.answer(why=data) if isinstance(data, str) else self.answer(data)), False
 
@@ -75,3 +75,51 @@ class Registry:
             return self.hits.get(f"{ecosystem} {name} {version}", [])
         records = [self.flaw_of(ecosystem, name, record) for record in (self.answers.get(key) or {"vulns": []})["vulns"]] if not isinstance(self.answers.get(key), str) else []
         return [record.id for record in records if record and record.hits(ecosystem, version)]
+
+
+class Desk:
+    """Runs `packages ...` in a small project, with saved answers in place of the registries and no setting of this computer's."""
+
+    def __init__(self, forge, tmp_path, monkeypatch, capsys):
+        self.forge, self.monkeypatch, self.capsys, self.client = forge, monkeypatch, capsys, forge.registry_client.Client
+        self.root, self.home, self.saved = ((tmp_path / name).resolve() for name in ("shop", "home", "saved"))
+        self.root.mkdir()
+        self.home.mkdir()
+        places = forge.package_sources.places
+        monkeypatch.setattr(forge.package_sources, "places", lambda: places({}, self.home, []))
+        monkeypatch.setattr(forge.package_facts, "cache_folder", lambda: self.saved)
+
+    def write(self, files):
+        for name, body in files.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body if isinstance(body, str) else json.dumps(body), encoding="utf-8")
+
+    def __call__(self, *args, answers=None, text=False, **rest):
+        """The report, or with `text` what a person reads. `self.asked` then holds what was sent."""
+        self.monkeypatch.setattr(self.forge.registry_client, "Client", self.client)
+        self.registry = Registry(self.forge, answers, **rest)
+
+        def client(public):
+            self.registry.client.public = public
+            return self.registry.client
+
+        self.monkeypatch.setattr(self.forge.registry_client, "Client", client)
+        code = self.forge.entrypoint.main([*(["--pretty"] if text else []), "packages", *args, "--target-dir", str(self.root)])
+        out = self.capsys.readouterr().out
+        if text:
+            return out
+        report = json.loads(out)
+        assert code == (0 if report["success"] else 1)
+        return report
+
+    @property
+    def asked(self):
+        return self.registry.asked
+
+    def check(self, name, *args, **rest):
+        """The one row about a name: its verdict, and the reasons in one text."""
+        report = self("check", name, *args, **rest)
+        row, = report["packages"]
+        assert report["success"] == (row["verdict"] == "fine") and report["verdict"] == row["verdict"]
+        return row | {"why": "; ".join(row["reasons"])}

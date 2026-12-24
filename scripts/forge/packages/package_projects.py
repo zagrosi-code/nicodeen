@@ -1,11 +1,13 @@
 """A project's packages: which files say what it asks for, which lockfiles hold what, and which version each request got.
 
-Everything is read from the project's own files. No package manager is asked, because some of them run the project's code first.
+Everything is read from the project's own files, as they are now or as a commit has them. No package manager is asked, because some of
+them run the project's code first.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import posixpath
 import re
 import tomllib
@@ -14,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..changes import provenance as _provenance
 from ..core import output as _output
 from ..core import storage as _storage
 from ..plan import evidence as _evidence
@@ -46,8 +49,11 @@ class Project:
     names: set[tuple[str, str]] = field(default_factory=set)  # What the project publishes or calls itself.
     requirements: list[str] = field(default_factory=list)  # Every requirements file, for the index settings in them.
     addresses: int = 0  # Requirements given as an address or a path, without a name.
+    ecosystems: set[str] = field(default_factory=set)
     gaps: list[str] = field(default_factory=list)
-    _index: dict[tuple[str, str], dict[str, _rows.Held]] = field(default_factory=dict, repr=False)
+    unread: set[str] = field(default_factory=set)  # The files among the gaps that could not be read at all.
+    hidden: list[str] = field(default_factory=list)  # Lockfiles that Git ignores, so no commit has them.
+    _index: dict[str, dict[str, dict[str, _rows.Held]]] = field(default_factory=dict, repr=False)
 
     @property
     def held(self) -> list[_rows.Held]:
@@ -69,12 +75,13 @@ class Project:
         lock = None if row.local else self.lock_of(row)
         if lock is None:
             return None
-        if (lock.file, "") not in self._index:
-            self._index[lock.file, ""] = {}
+        if lock.file not in self._index:
+            index: dict[str, dict[str, _rows.Held]] = defaultdict(dict)
             for held in lock.held:
                 if not held.local:
-                    self._index.setdefault((lock.file, held.name), {})[held.version] = held
-        versions, alias = self._index.get((lock.file, row.name), {}), row.alias or row.name
+                    index[held.name][held.version] = held
+            self._index[lock.file] = dict(index)  # Whole at once, since several threads ask.
+        versions, alias = self._index[lock.file].get(row.name, {}), row.alias or row.name
         spec = f"{row.name}@{row.range}" if row.alias else row.range
         chosen = next((version for place in _above(posixpath.dirname(row.file)) if (version := lock.picks.get((place, alias)))), None)
         chosen = chosen or lock.picks.get((alias, spec))
@@ -98,14 +105,30 @@ def _is_manifest(name: str) -> bool:
 
 
 class _Reading:
-    """One pass over a project's files."""
+    """One pass over a project's files, or over those of a commit."""
 
-    def __init__(self, root: Path) -> None:
-        self.found = Project(root)
-        self.files = [path.as_posix() for path in _evidence.evidence_files(root)]
+    def __init__(self, root: Path, commit: str = "") -> None:
+        self.found, self.commit = Project(root), commit
+        self.changed: set[str] = set()
+        if commit:
+            self.files = [file for file in self.git("ls-tree", "-r", "--name-only", "-z", commit) if not _evidence.evidence_path_ignored(Path(file))]
+            self.changed = set(self.git("diff", "--name-only", "--no-renames", "--relative", "-z", commit, "--"))
+        else:
+            self.files = [path.as_posix() for path in _evidence.evidence_files(root)]
 
-    def text(self, file: str, limit: int = LARGEST) -> str:
-        return _storage.read_no_follow(str(self.found.root / file), limit).decode("utf-8-sig")
+    def git(self, *args: str) -> list[str]:
+        return [os.fsdecode(name) for name in (_provenance.git_bytes(self.found.root, *args) or b"").split(b"\0") if name]
+
+    def data(self, file: str, limit: int) -> bytes:
+        if file not in self.changed:  # The commit's copy is the one on the disk.
+            return _storage.read_no_follow(str(self.found.root / file), limit)
+        data = _provenance.git_bytes(self.found.root, "cat-file", "blob", f"{self.commit}:./{file}") or b""
+        if len(data) > limit:
+            raise ValueError(f"is larger than {limit // 1024 // 1024} MB")
+        return data
+
+    def text(self, file: str) -> str:
+        return self.data(file, LARGEST).decode("utf-8-sig")
 
     def table(self, file: str) -> dict[str, Any]:
         """A JSON, TOML or YAML file as a map; an empty one, and a gap, where it cannot be read as one."""
@@ -117,8 +140,12 @@ class _Reading:
             why = "holds no map"
         except (OSError, ValueError, RecursionError) as exc:
             why = _reason(exc)
-        self.found.gaps.append(f"{file} was not read: it {why}")
+        self.unread(file, why)
         return {}
+
+    def unread(self, file: str, why: str) -> None:
+        self.found.unread.add(file)
+        self.found.gaps.append(f"{file} was not read: it {why}")
 
     def manifests(self) -> list[str]:
         """The manifests that count, without those of examples and test projects."""
@@ -179,7 +206,7 @@ class _Reading:
                 self.found.wanted += _python.setup_cfg(file, text)
                 return
         except (OSError, ValueError) as exc:
-            self.found.gaps.append(f"{file} was not read: it {_reason(exc)}")
+            self.unread(file, _reason(exc))
             return
         if name == "setup.py":
             if "install_requires" in text:
@@ -202,16 +229,18 @@ class _Reading:
 
     def lockfiles(self, manifests: list[str]) -> None:
         """Every lockfile beside a manifest, those that Git ignores included."""
-        beside = defaultdict(list)
+        beside, listed = defaultdict(list), set(self.files)
         for folder in sorted({posixpath.dirname(file) for file in manifests} | {""}):
             for name in _locks.LOCKFILES:
                 file = posixpath.join(folder, name)
-                if not (self.found.root / file).is_file():
-                    continue
+                if file not in listed:
+                    if self.commit or not (self.found.root / file).is_file():
+                        continue
+                    self.found.hidden.append(file)
                 try:
-                    lock = _locks.read_lock(file, _storage.read_no_follow(str(self.found.root / file), _locks.LARGEST))
+                    lock = _locks.read_lock(file, self.data(file, _locks.LARGEST))
                 except (OSError, ValueError) as exc:
-                    self.found.gaps.append(f"{file} was not read: it {_reason(exc)}")
+                    self.unread(file, _reason(exc))
                     continue
                 self.found.locks.append(lock)
                 beside[folder, lock.ecosystem].append(lock)
@@ -224,8 +253,10 @@ class _Reading:
     def run(self) -> Project:
         manifests = self.manifests()
         packages = [file for file in manifests if file.endswith("package.json")]
+        others = [file for file in manifests if file not in packages]
+        self.found.ecosystems = {name for name, files in (("npm", packages), ("pypi", others)) if files}
         self.npm(packages)
-        self.python([file for file in manifests if file not in packages])
+        self.python(others)
         self.lockfiles(manifests)
         self.found.names |= {(row.ecosystem, row.name) for row in self.found.held if row.local == "workspace"}
         self.found.wanted = [row._replace(local="workspace") if not row.local and (row.ecosystem, row.name) in self.found.names else row for row in self.found.wanted]
@@ -245,13 +276,13 @@ def _reason(exc: Exception) -> str:
     return text if re.match(r"(?:is|has|holds|nests|uses|goes|indents|cannot) ", text) else f"cannot be read ({text})"
 
 
-def pinned(row: _rows.Wanted) -> str:
+def pinned(row: _rows.Wanted | _rows.Question) -> str:
     """The one version that a range names, or nothing where it allows more."""
     text = row.range.strip()
     match = re.fullmatch(r"={0,3}\s*(\S+)", text) if row.ecosystem == "npm" or row.grammar == "poetry" or text.startswith("==") else None
     return match[1] if match and _ranges.parse(row.ecosystem, match[1]) else ""
 
 
-def read(root: Path) -> Project:
-    """What the files of a folder say about its packages."""
-    return _Reading(root).run()
+def read(root: Path, commit: str = "") -> Project:
+    """What the files of a folder say about its packages: those on the disk, or those of a commit."""
+    return _Reading(root, commit).run()

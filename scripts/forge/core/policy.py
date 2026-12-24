@@ -543,6 +543,11 @@ COMMAND_CATALOG = [
         "aliases": [], "examples": ["leftovers --target-dir . --pretty"],
     },
     {
+        "name": "packages", "phase": "utility",
+        "summary": "Check or upgrade packages",
+        "aliases": [], "examples": ["packages check react --target-dir ."],
+    },
+    {
         "name": "pr", "phase": "utility",
         "summary": "Check or sort PRs",
         "aliases": [], "examples": ["pr ready --target-dir . --pretty"],

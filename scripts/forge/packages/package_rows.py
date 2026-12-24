@@ -1,4 +1,4 @@
-"""The rows that the package modules hand each other: what a project asks for, what its lockfiles hold, and valid names.
+"""The rows that the package modules hand each other: what a project asks for, what its lockfiles hold, what is to be judged.
 
 A row never keeps an address, because an address may carry a password: it keeps the host that supplied a package, or a word that
 says why no registry did.
@@ -40,6 +40,20 @@ class Held(NamedTuple):
     file: str
     origin: str = ""  # The host that supplied it; empty where the lockfile does not say.
     local: str = ""
+
+
+class Question(NamedTuple):
+    """One package to judge: the version that a lockfile chose, or else the range that an install would choose from."""
+
+    ecosystem: str
+    name: str
+    range: str = ""
+    grammar: str = ""
+    version: str = ""
+    before: tuple[str, ...] = ()  # The versions that the project had until now.
+    direct: bool = True  # False for a package that came along with another one.
+    local: str = ""
+    file: str = ""
 
 
 class Lock(NamedTuple):
