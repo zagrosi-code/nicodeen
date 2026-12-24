@@ -118,7 +118,8 @@ def test_what_nobody_tests_yet_shows_which_test_would_notice(root):
     edit(root, "test_cart.py", "from cart import add, total\n", "from cart import add, clear, total\n")
     write(root, {"test_cart.py": (root / "test_cart.py").read_text(encoding="utf-8") + "\n    def test_clear(self):\n        items = [1]\n        clear(items)\n        self.assertEqual(items, [])\n"})
     report = prove(root, "--req", "REQ-CART-03")
-    assert "FAIL: test_clear" in report["requirements"]["REQ-CART-03"]["failed_with"] and report["next_action"].startswith("Name the test that failed as the proof of REQ-CART-03")
+    assert report["requirements"]["REQ-CART-03"]["why"] == ["cart.py:16 `items.clear()`: only “test_clear (test_cart.CartTest.test_clear)” fails when this line is gone, and the proof does not cite it"]
+    assert report["next_action"].startswith("For REQ-CART-03: add the test that a line names to the proof if it is about the sentence, write a test for each other line")
     assert states(root)["REQ-CART-03"] == "unproven" and "REQ-CART-03" not in proofs(root)
     edit(root, SPEC, "Proof: none: nobody wrote a test", "Proof: `test_cart.py#test_clear`")
     assert prove(root)["requirements"]["REQ-CART-03"]["state"] == "verified"
@@ -128,8 +129,37 @@ def test_the_failing_test_has_to_be_the_cited_one(root):
     edit(root, SPEC, "`test_cart.py#CartTest.test_add`", "`test_other.py#test_unused`")
     write(root, {"test_other.py": "import unittest\n\n\nclass Other(unittest.TestCase):\n    def test_unused(self):\n        self.assertTrue(True)\n"})
     row = prove(root)["requirements"]["REQ-CART-01"]
-    assert (row["state"], row["why"]) == ("unproven", ["a test fails when it breaks, but none that it cites"]) and "test_add (test_cart" in row["failed_with"]
+    assert (row["state"], row["noticed"]) == ("unproven", 0) and all("only “test_add (test_cart.CartTest.test_add)” fails when" in why for why in row["why"])
+    assert "only “test_add (test_cart.CartTest.test_add)” fails when" in shown(root, "check", "--area", "01-cart")
     assert states(root)["REQ-CART-01"] == "unproven"
+
+
+def test_a_passing_test_of_that_name_proves_nothing(root):
+    """Runners name the tests that pass as well, and another file can have a test of the same name."""
+    write(root, {"test_other.py": "import unittest\n\n\nclass CartTest(unittest.TestCase):\n    def test_add(self):\n        self.assertTrue(True)\n"})
+    edit(root, SPEC, "`test_cart.py#CartTest.test_add`", "`test_other.py#CartTest.test_add`")
+    row = prove(root, "--req", "REQ-CART-01", command=(*UNITTEST, "-v"))["requirements"]["REQ-CART-01"]
+    assert (row["state"], row["noticed"]) == ("unproven", 0)
+    edit(root, SPEC, "`test_other.py#CartTest.test_add`", "`test_cart.py`")  # A whole file is every test in it.
+    assert prove(root, "--req", "REQ-CART-01", command=(*UNITTEST, "-v"))["requirements"]["REQ-CART-01"]["state"] == "verified"
+
+
+def test_a_file_of_tests_that_does_not_load_proves_nothing(root):
+    edit(root, "test_cart.py", "from cart import add, total\n", "from cart import MOST, add, total\n")
+    edit(root, "cart.py", "def add(items, price):", "MOST = max(1, 2)\n\n\ndef add(items, price):")
+    edit(root, SPEC, "`cart.py#clear`\n- Proof: none: nobody wrote a test", "`cart.py#MOST`\n- Proof: `test_cart.py`")
+    row = prove(root, "--req", "REQ-CART-03")["requirements"]["REQ-CART-03"]
+    assert row["noticed"] == 0 and not any("this line is gone" in why for why in row["why"])
+
+
+def test_an_output_that_names_no_test_needs_a_command_that_does(root):
+    write(root, {"run.py": "import subprocess, sys\nsys.exit(subprocess.run([sys.executable, '-m', 'unittest', *sys.argv[1:]], capture_output=True).returncode)\n"})
+    report = prove(root, "--req", "REQ-CART-01", command=(sys.executable, "run.py"))
+    row = report["requirements"]["REQ-CART-01"]
+    assert row["state"] == "unproven" and all("a test fails that the output doesn't name when" in why for why in row["why"])
+    assert report["next_action"].startswith("Give a command that runs only the tests that REQ-CART-01 cites")
+    edit(root, SPEC, "`test_cart.py#CartTest.test_add`", "`test_cart.py`")
+    assert prove(root, "--req", "REQ-CART-01", command=(sys.executable, "run.py", "test_cart.py"))["requirements"]["REQ-CART-01"]["state"] == "verified"
 
 
 def test_a_command_that_leaves_the_cited_tests_out_proves_nothing(root):
@@ -201,13 +231,11 @@ def test_a_proof_that_fails_now_makes_its_requirement_fail(root):
     commit(root)
     edit(root, "cart.py", "    items.append(price)\n", "    items.insert(0, price + 1)\n")
     report = prove(root, "--req", "REQ-CART-01")
-    assert report["error_code"] == "tests-fail-already" and report["failing"] == ["REQ-CART-01", "REQ-CART-02"]
-    assert states(root) == {"REQ-CART-01": "failing", "REQ-CART-02": "failing", "REQ-CART-03": "pending"}
+    assert report["error_code"] == "tests-fail-already" and report["failing"] == ["REQ-CART-01"]
+    assert states(root) == {"REQ-CART-01": "failing", "REQ-CART-02": "partly-proven", "REQ-CART-03": "pending"}
     edit(root, "cart.py", "    items.insert(0, price + 1)\n", "    items.append(price)\n")
-    assert states(root) == {"REQ-CART-01": "verified", "REQ-CART-02": "failing", "REQ-CART-03": "pending"}  # The code of the first is as it was proven.
-    report = prove(root)
-    assert (report["passing_again"], report["requirements"]) == (["REQ-CART-01", "REQ-CART-02"], {})  # What was proven stands.
-    assert states(root) == {"REQ-CART-01": "verified", "REQ-CART-02": "partly-proven", "REQ-CART-03": "pending"}
+    assert states(root) == {"REQ-CART-01": "verified", "REQ-CART-02": "partly-proven", "REQ-CART-03": "pending"}  # Its code is as it was proven.
+    assert prove(root)["requirements"] == {}  # What was proven stands.
 
 
 def test_only_what_the_failing_tests_name_reads_as_failing(root):
@@ -215,7 +243,7 @@ def test_only_what_the_failing_tests_name_reads_as_failing(root):
     edit(root, "cart.py", "subtotal * 90 / 100", "subtotal * 90 / 100\n    subtotal += 1")
     report = prove(root, "--req", "REQ-CART-02", command=(sys.executable, "-m", "unittest", "-q"))
     assert report["error_code"] == "tests-fail-already" and report["failing"] == []  # Another command proved them.
-    assert prove(root, "--req", "REQ-CART-02")["failing"] == ["REQ-CART-01", "REQ-CART-02"]  # `CartTest` and the file are in the name of each.
+    assert prove(root, "--req", "REQ-CART-02")["failing"] == ["REQ-CART-02"]
 
 
 def test_code_that_changed_while_its_tests_failed_is_read_again_first(root):
@@ -287,7 +315,7 @@ def test_a_run_that_is_cut_off_goes_on_from_there(root, monkeypatch):
     monkeypatch.setattr(forge.mutation_gaps._child_process, "execute", slowly)
     report = prove(root, "--budget", "50")
     assert list(report["requirements"]) == ["REQ-CART-01"] and report["waiting"] == ["REQ-CART-02"]
-    assert report["next_action"] == "The time was up. Run it again in the background with --budget 100, and it goes on with REQ-CART-02."
+    assert report["next_action"] == "The time was up; one run of these tests takes 5.0 seconds. Run it again in the background with --budget 100, and it goes on with REQ-CART-02."
     assert "Status: UNFINISHED: 1 verified, 1 not tried yet" in forge.adopt_proof.text(report)
     assert list(prove(root, "--budget", "50")["requirements"]) == ["REQ-CART-02"]
     monkeypatch.setattr(forge.mutation_gaps._child_process, "execute", lambda *args, **options: {"returncode": -9, "timed_out": True, "seconds": 50, "stdout": "", "stderr": ""})

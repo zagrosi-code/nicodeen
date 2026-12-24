@@ -1,7 +1,7 @@
 """Show that tests notice when the code behind an adopted requirement breaks: `adopt prove`.
 
 It runs them in a copy, as the code is and then with one small mistake at a time in the code that a requirement cites. A
-mistake counts only when a test fails for it: one that doesn't compile, or that keeps the tests busy, proves nothing."""
+mistake counts only when a cited test fails for it: one that doesn't compile, or that keeps the tests busy, proves nothing."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from typing import Any, NamedTuple
 from . import adopt_check as _check
 from . import adopted as _adopted
 from . import code_places as _places
+from . import failed_tests as _failed_tests
 from . import integrity as _integrity
 from . import mutants as _mutants
 from . import mutation as _mutation
@@ -27,9 +28,11 @@ from . import observed as _observed
 from . import output as _output
 from . import policy as _policy
 from . import sealed as _sealed
+from . import security_doors as _security_doors
 from . import storage as _storage
 from . import verification as _verification
 from .adopted import Product
+from .failed_tests import Failed, Finder
 from .observed import Area, Behavior, State
 
 TROUBLE = (OSError, ValueError, subprocess.SubprocessError, _integrity.IntegrityError)  # What keeps a copy from being made or read.
@@ -39,8 +42,8 @@ SLOW = ("The first run of the tests, which also builds whatever the copy lacks, 
 EACH = 8  # Mistakes that are tried for one requirement.
 CODE = 100  # Characters of a line that is shown.
 UNBUILT = re.compile(r"\[(?:build|setup) failed\]|could not compile `|\berror(?:\[E\d{4}\]| (?:TS|CS|BC|FS)\d{3,5})\b|COMPILATION ERROR|[Cc]ompilation (?:failed|error)|"
-                     r"Execution failed for task '[^'\n]*[cC]ompile|^\S+:\d+(?::\d+)?: (?:fatal )?error: |Parse error: syntax error|Transform failed with \d+ error", re.MULTILINE)
-TELLS = re.compile(r"test|spec|check", re.IGNORECASE)
+                     r"Execution failed for task '[^'\n]*[cC]ompile|^\S+:\d+(?::\d+)?: (?:fatal )?error: |Parse error: syntax error|Transform failed with \d+ error|"
+                     r"\bERROR collecting |Failed to import test module|Test suite failed to run|An error occurred while loading ", re.MULTILINE)  # A file of tests that doesn't load.
 
 
 class Mistake(NamedTuple):
@@ -52,6 +55,13 @@ class Mistake(NamedTuple):
     made: list[tuple[str, tuple[int, int, str]]]
 
 
+class Met(NamedTuple):
+    """What the tests made of one mistake."""
+    result: str  # `passed`, `failed`, or `nothing` where it doesn't compile or never ends.
+    failed: list[Failed] = []
+    tail: str = ""  # The end of what a run printed that names no test that failed.
+
+
 class Verdict(NamedTuple):
     """What the tests said of one requirement."""
     state: str
@@ -59,7 +69,7 @@ class Verdict(NamedTuple):
     tried: int = 0
     noticed: int = 0
     unnoticed: tuple[dict[str, Any], ...] = ()
-    said: str = ""  # The end of a run that noticed, to see which test it was.
+    tail: str = ""
 
 
 class _Late(Exception):
@@ -86,11 +96,12 @@ def _named(source: _gaps.Source, place: _places.Place, behavior: Behavior) -> It
 class _Prover:
     """One test command in one copy, and what it said about each mistake so far."""
 
-    def __init__(self, workspace: _mutation_workspace.Workspace, tests: _gaps._Tests, about: dict[str, Any]) -> None:
+    def __init__(self, workspace: _mutation_workspace.Workspace, tests: _gaps._Tests, about: dict[str, Any], target: Path, argv: list[str]) -> None:
         self.workspace, self.tests, self.about = workspace, tests, about
         self.files = _places.Files(workspace.copy)  # What is saved is what the tests met.
+        self.finder = _finder(self.files, target, argv)
         self.sources: dict[str, _gaps.Source] = {}
-        self.known: dict[tuple[str, tuple[int, int, str]], tuple[str, str]] = {}
+        self.known: dict[tuple[str, tuple[int, int, str]], Met] = {}
         self.loads: dict[str, bool] = {}
         self.unsure = False  # Whether a test failed since they last passed as they are.
 
@@ -121,18 +132,25 @@ class _Prover:
             raise ValueError(f"The break `{lost[0]}` stands nowhere in the code that {behavior.id} cites.")
         return [*named, *filter(None, chain.from_iterable(zip_longest(*places)))], why
 
-    def _meets(self, file: str, edit: tuple[int, int, str]) -> tuple[str, str]:
-        """What the tests make of one mistake: `passed`, `failed` or `nothing`, and what they printed."""
+    def _meets(self, file: str, edit: tuple[int, int, str]) -> Met:
         if (file, edit) not in self.known:
-            text = self.source(file).edited(*edit)
-            if file.lower().endswith(".py") and not _mutants.compiles(text):
-                return self.known.setdefault((file, edit), ("nothing", ""))
-            if (passed := self.tests.passes(file, self.source(file).encoded(text))) is None:
-                raise _Late
-            said = f"{self.tests.last['stdout']}\n{self.tests.last['stderr']}"
-            self.unsure |= not passed
-            self.known[file, edit] = ("passed", "") if passed else ("nothing" if self.tests.last["timed_out"] or UNBUILT.search(said) else "failed", said)
+            self.known[file, edit] = self._met(file, edit)
         return self.known[file, edit]
+
+    def _met(self, file: str, edit: tuple[int, int, str]) -> Met:
+        text = self.source(file).edited(*edit)
+        if file.lower().endswith(".py") and not _mutants.compiles(text):
+            return Met("nothing")
+        if (passed := self.tests.passes(file, self.source(file).encoded(text))) is None:
+            raise _Late
+        if passed:
+            return Met("passed")
+        self.unsure = True
+        said = f"{self.tests.last['stdout']}\n{self.tests.last['stderr']}"
+        if self.tests.last["timed_out"] or UNBUILT.search(said):
+            return Met("nothing")
+        failed = _failed_tests.read(said)
+        return Met("failed", failed, "" if failed else _verification.redact(said).strip()[-1500:])
 
     def _runs(self, file: str) -> bool:
         """Whether the command fails when a whole file of tests is broken; one that passes doesn't run it."""
@@ -154,51 +172,43 @@ class _Prover:
                 raise self.tests.unstable(self.about)
             self.unsure = False
 
-    def judge(self, behavior: Behavior, argv: list[str]) -> Verdict:
+    def judge(self, behavior: Behavior) -> Verdict:
         """Whether the tests that a requirement cites fail when its code breaks."""
         mistakes, why = self.mistakes(behavior)
-        noticed, cited, said, missed = 0, False, "", []
+        noticed, missed, tail = 0, [], ""
         waiting = deque((one, 0) for one in mistakes)
         while waiting and noticed + len(missed) < EACH:
             one, index = waiting.popleft()
             what, edit = one.made[index]
-            result, printed = self._meets(one.file, edit)
+            met = self._meets(one.file, edit)
             others = [(one, index + 1)] if index + 1 < len(one.made) else []
-            if result == "passed":
-                missed.append({"cited": one.cited, "at": one.at, "code": one.code, "what": what})
-            elif result == "failed":
+            if met.result == "nothing":
+                waiting.extendleft(others)
+            elif met.result == "failed" and any(self.finder.among(met.failed, cited) for cited in behavior.proof):
                 noticed += 1
-                names = _names(behavior.proof, argv, printed)
-                said, cited = printed if names or not said else said, cited or names
                 waiting.extend(others)  # A subtler one on this line comes after every line had its first.
             else:
-                waiting.extendleft(others)
-        tried, tail = noticed + len(missed), _verification.redact(said).strip()[-1500:]
-        if not tried:
+                by = {"by": [_verification.redact(test.id)[:CODE] for test in met.failed[:4]]} if met.result == "failed" else {}
+                missed.append({"cited": one.cited, "at": one.at, "code": one.code, "what": what, **by})
+                tail = tail or met.tail
+        if not (tried := noticed + len(missed)):
             return Verdict("untried", why or ["no mistake in this code compiles. Add a break to its entry, as in - Break: `old text` -> `new text`"])
-        if behavior.proof and not (noticed and cited):
+        if behavior.proof and not noticed:
             files = list(dict.fromkeys(_places.split(test)[0] for test in behavior.proof))
             if not any(map(self._runs, files)):
                 return Verdict("not-run", [f"the command passes with {' and '.join(files)} broken, so it doesn't run {'it' if len(files) == 1 else 'them'}"], tried)
         self._settled()
-        if noticed and not cited:
-            return Verdict("unproven", [f"a test fails when it breaks, but {'none that it cites' if behavior.proof else 'it cites none'}"], tried, 0, (), tail)
         why = [f"{one} was not tried" for one in why]
         state = "unproven" if not noticed else "partly-proven" if missed or why else "verified"
         return Verdict(state, why, tried, noticed, tuple(missed), tail)
 
 
-def _names(tests: list[str], argv: list[str], printed: str) -> bool:
-    """Whether a run that failed names one of these tests or its file, or its command does."""
-    words = []
-    for test in tests:
-        file, name = _places.split(test)
-        path = PurePosixPath(file)
-        if any(path.name in word for word in argv):
-            return True
-        words += [file, path.name, *([path.stem] if TELLS.search(path.stem) else []), *([name, name.rpartition(".")[2]] if name and not re.fullmatch(r"L\d+(?:-L\d+)?", name) else [])]
-    flat = " ".join(printed.split())
-    return any(re.search(rf"(?<!\w){re.escape(' '.join(word.split()))}(?!\w)", flat) for word in words)
+def _finder(files: _places.Files, target: Path, argv: list[str]) -> Finder:
+    def tests() -> list[str]:
+        sources = _security_doors.Sources(target)
+        return [*sources.tests, *(name for name, text in sources.code.items() if name.endswith(".rs") and "#[test]" in text)]
+
+    return Finder(files, tests, argv)
 
 
 def _due(area: Area, states: dict[str, tuple[State, list[str]]], product: Product, asked: list[str], only: list[str] | None) -> tuple[list[str], dict[str, str]]:
@@ -244,11 +254,11 @@ def prove(target: Path, given: str | None, name: str | None, asked: list[str], a
     report: dict[str, Any] = {"success": True, "area": area.folder.name, "command": argv, "requirements": {}, "left": left}
     if not due:
         return {**report, "next_action": NOTHING if not left else LEFT}
-    commit, git = _adopted.commit(target), _adopted.in_git(target)
+    kept, git = _adopted.kept(target), _adopted.in_git(target)
     limits = _mutation.COPY_LIMITS if git else _mutation_workspace.LIMITS
     with _gaps._copied(target, argv, keep, git) as (workspace, command, env, about):
         tests = _gaps._Tests(workspace, command, env, started + budget, time.monotonic() - started + _gaps.SPARE)
-        prover = _Prover(workspace, tests, about)
+        prover = _Prover(workspace, tests, about, target, argv)
         if tests.left() <= 0:
             raise _sealed.SealError("copy-too-slow", f"Copying the project took {time.monotonic() - started:.0f} of the {budget:g} seconds there were. Give more time with --budget.", **about)
         try:
@@ -270,9 +280,9 @@ def prove(target: Path, given: str | None, name: str | None, asked: list[str], a
         for own in due:
             behavior = area.behaviors[own]
             try:
-                held = _observed.bound(prover.files, behavior, product.said[own], commit, _observed.load(area.folder)["requirements"].get(own))
+                held = _observed.bound(prover.files, behavior, product.said[own], kept.of(behavior.code), _observed.load(area.folder)["requirements"].get(own))
                 proof = {cited: _places.find(prover.files, cited).saved() for cited in behavior.proof}
-                verdict = prover.judge(behavior, argv)
+                verdict = prover.judge(behavior)
             except _Late:
                 break
             except _sealed.SealError:
@@ -285,17 +295,17 @@ def prove(target: Path, given: str | None, name: str | None, asked: list[str], a
                 held.pop("failed", None)
                 if behavior.proof:
                     held["proof"] = {"argv": argv, **({"keep_env": keep} if keep else {}), "tests": proof, "state": verdict.state, "why": verdict.why, "tried": verdict.tried, "noticed": verdict.noticed,
-                                     "unnoticed": list(verdict.unnoticed), "commit": commit, "at": _storage.now_iso()}
+                                     "unnoticed": list(verdict.unnoticed), "commit": kept.of(behavior.proof), "at": _storage.now_iso()}
                 _save(area, target, own, held)
                 row["why"] = verdict.why + _observed._missed(prover.files, behavior, held["code"], list(verdict.unnoticed))
-                if verdict.said and not verdict.noticed:
-                    row["failed_with"] = verdict.said
+                named = [bool(one["by"]) for one in verdict.unnoticed if "by" in one]
+                row |= {"others_notice": any(named), "unnamed": not all(named), **({"failed_with": verdict.tail} if verdict.tail else {})}
             report["requirements"][own] = row
     _check.protect(product, area, _observed.load(area.folder))
     ended = time.monotonic()
-    each = (ended - begun) / max(1, len(report["requirements"]))
+    each = (ended - begun) / done if (done := len(report["requirements"])) else (EACH + 2) * tests.usual
     needed = 100 * math.ceil(1.5 * (begun - started + each * len(waiting)) / 100)  # The copy and its first build again, and room for slower ones.
-    return {**report, **about, "waiting": waiting, "seconds": round(ended - started, 1), "next_action": _next(report["requirements"], waiting, max(needed, budget))}
+    return {**report, **about, "waiting": waiting, "seconds": round(ended - started, 1), "each_run": round(tests.usual, 1), "next_action": _next(report["requirements"], waiting, max(needed, budget), tests.usual)}
 
 
 def _proven_by(area: Area, saved: dict[str, Any], argv: list[str]) -> list[str]:
@@ -306,9 +316,9 @@ def _failing(area: Area, target: Path, argv: list[str], code: int, printed: str)
     """Mark the requirements that this command proved and that fail now: those whose tests it names or, when it names
     none, all of them. They read so until their code or tests change or the command passes."""
     with _adopted.locked(target, area.folder.name):
-        saved, files = _observed.load(area.folder), _places.Files(target)
-        proven = _proven_by(area, saved, argv)
-        failing = [own for own in proven if _names(area.behaviors[own].proof, argv, printed)] or proven
+        saved, files, failed = _observed.load(area.folder), _places.Files(target), _failed_tests.read(printed)
+        proven, finder = _proven_by(area, saved, argv), _finder(files, target, argv)
+        failing = [own for own in proven if any(finder.among(failed, cited) for cited in area.behaviors[own].proof)] or proven
         for own in failing:
             saved["requirements"][own]["failed"] = {"why": f"{_output.shell_command(argv)} exits {code} on the code as it is", "met": _observed.met(files, area.behaviors[own]), "at": _storage.now_iso()}
         if failing:
@@ -326,16 +336,18 @@ def _passes_again(area: Area, target: Path, argv: list[str]) -> list[str]:
     return failed
 
 
-def _next(rows: dict[str, dict[str, Any]], waiting: list[str], needed: float) -> str:
+def _next(rows: dict[str, dict[str, Any]], waiting: list[str], needed: float, usual: float) -> str:
     if waiting:
-        return f"The time was up. Run it again in the background with --budget {needed:g}, and it goes on with {', '.join(waiting)}."
+        return f"The time was up; one run of these tests takes {usual:.1f} seconds. Run it again in the background with --budget {needed:g}, and it goes on with {', '.join(waiting)}."
     if any(row["state"] in ("untried", "unclear", "not-run") for row in rows.values()):
         return "Put right what the lines above say, then prove those again."
-    if open_ := [own for own, row in rows.items() if row["state"] != "verified"]:
-        if named := [own for own in open_ if "failed_with" in rows[own]]:
-            return f"Name the test that failed as the proof of {', '.join(named)}, then prove it again."
-        return f"For {', '.join(open_)}: write a test for each line above that its sentence is about and name it as proof, or cite less code. Then prove it again."
-    return "Commit the list with its records."
+    if not (open_ := [own for own, row in rows.items() if row["state"] != "verified"]):
+        return "Commit the list with its records."
+    if unnamed := [own for own in open_ if rows[own]["unnamed"]]:
+        return f"Give a command that runs only the tests that {', '.join(unnamed)} cites, so that it is clear which one fails, and prove it again."
+    named = any(rows[own]["others_notice"] for own in open_)
+    return (f"For {', '.join(open_)}: {'add the test that a line names to the proof if it is about the sentence, ' if named else ''}write a test for each {'other ' if named else ''}line "
+            "that the sentence is about, or cite less code. If no line is about the sentence, say what to break, as in - Break: `old text` -> `new text`. Then prove it again.")
 
 
 def text(payload: dict[str, Any]) -> list[str]:

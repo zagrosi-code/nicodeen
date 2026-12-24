@@ -268,9 +268,19 @@ def _changes(files: _places.Files, cited: list[str], saved: dict[str, Any], sinc
 
 
 def _missed(files: _places.Files, behavior: Behavior, saved: dict[str, Any], unnoticed: list[dict[str, Any]]) -> list[str]:
-    """What no test noticed, each on the line where it stands now."""
+    """What the tests that a requirement cites did not notice, each on the line where it stands now."""
     first = {cited: _places.find(files, cited).first for cited in behavior.code} | {cited: held["lines"][0] for cited, held in saved.items() if cited not in behavior.code}
-    return [f"{_places.split(one['cited'])[0]}:{first[one['cited']] + one['at']} `{one['code']}`: no test fails when {one['what']}" for one in unnoticed]
+    lines = []
+    for one in unnoticed:
+        by = one.get("by", [])  # The tests that did, though it does not cite them.
+        who = "no test fails" if "by" not in one else "a test fails that the output doesn't name" if not by else \
+            f"only {', '.join(f'“{name}”' for name in by[:3])}{' and others' if by[3:] else ''} {'fail' if by[1:] else 'fails'}"
+        lines.append(f"{_places.split(one['cited'])[0]}:{first[one['cited']] + one['at']} `{one['code']}`: {who} when {one['what']}{', and the proof does not cite ' + ('them' if by[1:] else 'it') if by else ''}")
+    return lines
+
+
+def _since(saved: dict[str, Any]) -> str:
+    return f" since {saved['commit'][:9]}" if saved.get("commit") else " since it was recorded"
 
 
 def state(files: _places.Files, behavior: Behavior, sentence: str | None, saved: dict[str, Any] | None) -> tuple[State, list[str]]:
@@ -279,7 +289,7 @@ def state(files: _places.Files, behavior: Behavior, sentence: str | None, saved:
         return State("pending", ["not recorded yet"]), []
     if (failed := saved.get("failed")) and failed["met"] == met(files, behavior):
         return State("failing", [failed["why"]], rerun=True), []
-    since = f" since {saved['commit'][:9]}" if saved.get("commit") else ""
+    since = _since(saved)
     changed, held_in, moved = _changes(files, behavior.code, saved["code"], since)
     if hashed(sentence or "") != saved["sentence"]:
         changed.insert(0, f"its sentence changed{since}")
@@ -290,7 +300,7 @@ def state(files: _places.Files, behavior: Behavior, sentence: str | None, saved:
         return State("unproven", [behavior.reason]), moved
     if not proof:
         return State("unproven", ["its tests have not met broken code yet"], rerun=True), moved
-    changed, held_in, shifted = _changes(files, behavior.proof, proof["tests"], f" since {proof['commit'][:9]}" if proof.get("commit") else "")
+    changed, held_in, shifted = _changes(files, behavior.proof, proof["tests"], _since(proof))
     if changed and not held_in:
         return State("unproven", ["it names other tests now, which have not met broken code yet"], rerun=True), moved + shifted
     if changed:

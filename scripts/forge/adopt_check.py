@@ -213,7 +213,7 @@ def record(target: Path, given: str | None, name: str | None, again: list[str]) 
     """Bind the requirements of an area to the code they cite: new ones, and stale ones that are named."""
     product = _adopted.read(target, given)
     area = _adopted.area(product, name, again)
-    name, commit, bound = area.folder.name, _adopted.commit(target), []
+    name, kept, bound = area.folder.name, _adopted.kept(target), []
     with _adopted.locked(target, name):
         saved, files = _observed.load(area.folder), _places.Files(target)
         for own, (state, _) in _observed.states(area, saved, files, product.said).items():
@@ -221,7 +221,7 @@ def record(target: Path, given: str | None, name: str | None, again: list[str]) 
             if state.state != "pending" and own not in again or _observed.wording(own, product.said.get(own), product.brief) or not behavior.code:
                 continue
             try:
-                saved["requirements"][own] = _observed.bound(files, behavior, product.said[own], commit, saved["requirements"].get(own))
+                saved["requirements"][own] = _observed.bound(files, behavior, product.said[own], kept.of(behavior.code), saved["requirements"].get(own))
             except ValueError:
                 continue  # The check says why.
             bound.append(own)

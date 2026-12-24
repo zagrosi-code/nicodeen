@@ -37,7 +37,7 @@ from . import verification as _verification
 SHOWN = 40
 SPARE = 1  # Seconds to stop a run and clear up.
 ROOM = 1.25  # Of the longest run so far, for the next one.
-TAIL = 64 * 1024  # Of the test run's output; its last lines hold the count.
+TAIL = 512 * 1024  # Of the test run's output: it names the tests that failed, and its last lines hold the count.
 PLACE = re.compile(r"(?P<name>.+?)(?::(?P<first>\d+)(?:-(?P<last>\d+))?)?")
 # The Python mistakes in the order they are tried on a line, and what is then the case.
 PYTHON = {"call": "this line is gone", "statement": "this line is gone", "loop": "the loop never runs", "condition": "the condition is turned around",

@@ -10,6 +10,7 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import NamedTuple
 
+from . import code_places as _places
 from . import decisions as _decisions
 from . import evidence as _evidence
 from . import markdown as _markdown
@@ -42,12 +43,29 @@ class Product(NamedTuple):
         return {name: area.boundary for name, area in self.areas.items()} | self.waiting
 
 
+class Kept(NamedTuple):
+    """The commit the code stands at, and the files that are there now as Git keeps them in it."""
+    commit: str | None
+    files: frozenset[str] = frozenset()
+
+    def of(self, cited: list[str]) -> str | None:
+        """The commit that holds these places as they are now."""
+        return self.commit if {_places.split(one)[0] for one in cited} <= self.files else None
+
+
 def commit(target: Path) -> str | None:
     """The commit the code stands at, where Git keeps it."""
     try:
         return _provenance.commit_id(target, "HEAD")
     except ValueError:  # Git is missing.
         return None
+
+
+def kept(target: Path) -> Kept:
+    if not (at := commit(target)):
+        return Kept(None)
+    tracked, changed = (set((_provenance.git(target, *command, "--", ".", check=False) or "").split("\0")) for command in (("ls-files", "-z"), ("diff", "--relative", "--name-only", "-z", "HEAD")))
+    return Kept(at, frozenset(tracked - changed))
 
 
 def in_git(target: Path) -> bool:

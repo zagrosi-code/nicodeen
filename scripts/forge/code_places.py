@@ -103,7 +103,7 @@ def _patterns(name: str, suffix: str) -> Iterator[tuple[str, str]]:
     if suffix == ".sql":
         yield rf"\b{MADE}(?:\"?\w+\"?\.)?{own}", "sql"
     if suffix in BRACES:
-        yield rf"^[ \t]*(?:[\w@<>\[\],.?*&:]+[ \t]+)*(?:\w+::)?(?<![\w$.]){own}\s*(?:<[^<>()]*>)?\([^;{{}}]*\)[^;{{}}()=]*(?:\{{|=>)", "block"
+        yield rf"^[ \t]*(?:(?:\[[^\]\n]*\]|@[\w.]+\([^()\n]*\))[ \t]*)*(?:[\w@<>\[\],.?*&:]+[ \t]+)*(?:\w+::)?(?<![\w$.]){own}\s*(?:<[^<>()]*>)?\([^;{{}}]*\)[^;{{}}()=]*(?:\{{|=>)", "block"
     if suffix in SCRIPTS:
         yield rf"^[ \t]*[\"']?{own}[\"']?\s*:", "entry"
         yield rf"^[ \t]*(?:(?:static|public|private|protected|readonly|override)\s+)*{own}\s*=(?![=>])", "statement"
@@ -133,6 +133,8 @@ def _to_end(code: _text.Code, line: int) -> int:
     opened = code.bare[line:after]
     if re.search(r"\bend\s*$|\bdo:|\bdef\s+[\w.]+[?!]?(?:\([^)]*\))?\s*=", opened):
         return after
+    if (brace := opened.rfind("{")) >= 0 and not re.search(r"\bdo\s*(?:\|[^|]*\|)?\s*$|^\s*(?:def|class|module)\b", opened):  # Ruby's `it("adds") { … }`
+        return _line_end(code, code.end(line + brace))
     margin = re.escape(opened[:len(opened) - len(opened.lstrip(" \t"))])
     closed = re.compile(rf"^{margin}end\b[^\n]*", re.MULTILINE).search(code.bare, after)
     return closed.end() if closed else after
