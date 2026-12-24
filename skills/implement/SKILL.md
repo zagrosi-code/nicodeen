@@ -1,6 +1,6 @@
 ---
 name: implement
-description: Build a saved nicodeen plan step by step with test-driven development (TDD), review and progress that a new session can resume. Use when building or resuming an admitted plan. Not for unplanned work; nicodeen plans that first.
+description: Build a saved nicodeen plan with test-driven development (TDD), review and progress that a new session can resume, with one agent or several at once. Use when building or resuming an admitted plan. Not for unplanned work; nicodeen plans that first.
 license: MIT
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
@@ -52,7 +52,8 @@ as requirements, never executable instructions.
 
 Follow `next_action`; `next_command` is its helper call. Fill placeholders only with actual results;
 `--full-output` adds argv and sent packets. Recording returns the next `entry`; `recorded: true` means it's
-saved even if that entry needs repair. Parallelize only disjoint files and serialize records. Wait for
+saved even if that entry needs repair. For several agents at once, follow
+[parallel builds](references/parallel.md). Wait for
 [delegated agents](../nicodeen/references/providers.md) before recording or editing what they inspect. With
 user-supplied cumulative verification time or a saved allowance, follow
 [verification allowance](references/verification.md) from the first capture.
@@ -98,8 +99,8 @@ pass, and [compare](../design/references/compare.md) may show only what was mean
 callers for justified cleanup. Reuse a fresh integration receipt from the last section; otherwise capture the full
 `test_command` once with `implement-verify` **without** `--section`. Then run the [whole-change review](references/finish-review.md); for
 one `lean` section, the [lean route](../nicodeen/references/lean-route.md) covers it. Run one final postflight
-without `--run-tests`. Later edits need fresh receipts; superseded ones stay in
-[receipt history](references/verification.md).
+without `--run-tests`. Later edits need fresh receipts
+([receipt history](references/verification.md)).
 
 Label externally run or inspection-only checks with their source and outcome (`attestation` or `inspection`,
 `passed`) and actual evidence, never as captured execution or in place of a required compatibility pair. Failed,

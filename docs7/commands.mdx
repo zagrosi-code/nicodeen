@@ -4,13 +4,13 @@ sidebarTitle: Commands
 description: The commands behind the skills, for agents and for people who like to look themselves. What each one answers, how to read it and what the words in a report mean.
 ---
 
-Say what you need and nicodeen runs these for you. Run them yourself to look at a project: the
-commands in the next section change no code.
+Say what you need and nicodeen runs these for you. Run them yourself to look at a project: those in
+the next section change no code.
 
 ## Copy a command
 
-Work from the project root. The first line finds the installed copy of nicodeen. Replace the
-sample files, test command and plan with yours.
+Work from the project root. The first line finds the installed nicodeen. Replace the sample files,
+test command and plan with yours.
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
@@ -20,6 +20,8 @@ plan="/absolute/path/to/the/saved/plan"
 python3 "$helper" help --pretty
 # Where did the saved plan stop?
 python3 "$helper" status --path "$plan" --pretty
+# Which parts of it can be built at once?
+python3 "$helper" parallel plan --planning-dir "$plan" --pretty
 # Who calls this function?
 python3 "$helper" impact --file src/labels.py --symbol normalize --pretty
 # What does my uncommitted change affect?
@@ -32,7 +34,7 @@ python3 "$helper" test-gaps --pretty -- npm test
 python3 "$helper" doc-check --pretty
 # Which ways into this app need a check?
 python3 "$helper" security-scan --pretty
-# What do our open GitHub issues ask for?
+# What do our open issues ask for?
 python3 "$helper" issues list --pretty
 # Which screens did this branch change?
 python3 "$helper" design compare --pretty
@@ -50,7 +52,7 @@ python3 "$helper" team status --target-dir "$PWD" --pretty
 python3 "$helper" auto-update status --pretty
 ```
 
-The guides on [plans](/resume), [reviews](/review), [leftovers](/cleanup),
+The guides on [plans](/resume), [parallel builds](/parallel), [reviews](/review), [leftovers](/cleanup),
 [test gaps](/write-tests), [docs](/agents-md), [security](/security-check),
 [issues](/issues), [pull requests](/pull-request), [screens](/design), [undo](/undo), [mutation checks](/verification),
 [reviewers](/models), [teams](/team) and [updates](/update) explain the results.
@@ -70,8 +72,8 @@ after a name shows its options.
 ## Read the output
 
 Commands print JSON. `--pretty` prints most results as text; `build-report` has only JSON,
-and `delivery status` takes `--format markdown`. Exit code 0 means that the report was made, even
-when it lists problems. With any other code, read `error` or `findings` for the cause and
+and `delivery status` takes `--format markdown`. Exit code 0 means the report was made, even when
+it lists problems. With any other code, read `error` or `findings` for the cause and
 `next_action` for the fix.
 
 | Word in a report | What it means |
@@ -82,10 +84,10 @@ when it lists problems. With any other code, read `error` or `findings` for the 
 | Receipt | The saved result of a check: its command, exit code and the exact files it covers |
 | Stale | Those files changed since, so the check has to run again |
 | Sealed | Written by another agent and hidden from the builder until the end |
-| Mutant, survivor | A small mistake made on purpose, and one that no test noticed |
+| Mutant, survivor | A small mistake made on purpose, and one no test noticed |
 | Gate | A check that has to pass before the next step |
 
-To check the installation itself, see [Fix a problem](/troubleshooting).
+To check the installation, see [Fix a problem](/troubleshooting).
 
 ## Trace a line to its requirement
 
@@ -98,7 +100,7 @@ python3 "$helper" why REQ-002 --planning-dir "$plan" --pretty
 
 The first command names the section, requirement, checks and tests behind a line that a
 plan wrote, the second the code and tests behind one requirement.
-Shortened, the first answer looks like this:
+Shortened, the first answer:
 
 ```text
 src/labels.py:12: nicodeen provenance; plain git blame: 2b17536b2313 Alex 2026-12-18 "feat: trim labels"
@@ -110,8 +112,8 @@ src/labels.py:12: nicodeen provenance; plain git blame: 2b17536b2313 Alex 2026-1
 ```
 
 `exact` means unchanged, `moved` that the line sits in another file and `edited` that
-someone changed it since. For any other line, the answer is
-`no nicodeen provenance` with plain `git blame`. See
+someone changed it since. Any other line gets `no nicodeen provenance` and plain
+`git blame`. See
 [intent blame](https://github.com/zagrosi-code/nicodeen/blob/main/docs/intent-blame.md).
 
 ## Find the rules for a file
@@ -124,8 +126,8 @@ python3 "$helper" lessons select --touched src/labels.py --words "label format" 
 
 The first lists the project rules, decision records and lessons that cover the file, binding
 ones first. The second prints recorded lessons, narrowed to the file and words beyond
-12,000 bytes. Both only read. To add one, say “Use nicodeen to
-remember: dates are stored in UTC”. See
+12,000 bytes. To add one, say “Use nicodeen to remember: dates are
+stored in UTC”. See
 [path-scoped rules](https://github.com/zagrosi-code/nicodeen/blob/main/docs/rules.md) and
 [lessons](https://github.com/zagrosi-code/nicodeen/blob/main/docs/lessons.md).
 
@@ -137,8 +139,8 @@ plan="/absolute/path/to/the/saved/plan"
 python3 "$helper" build-report --planning-dir "$plan"
 ```
 
-This reports the checks a plan ran, how long they took and which ones repeated, without
-running anything. A total of `null` means that a record is missing. See
+This reports the checks a plan ran, how long they took and which ones repeated. A total of
+`null` means that a record is missing. See
 [build measurements](https://github.com/zagrosi-code/nicodeen/blob/main/docs/build-measurements.md).
 
 ## Go further

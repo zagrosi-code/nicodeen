@@ -12,6 +12,7 @@ from ..checks import mutable_inputs
 from ..core import child_process, output
 from ..core.throwaway import ThrowawayFolder
 from ..delivery import delivery
+from . import pr_conflicts
 
 
 def _basis(repo, prs, args):
@@ -72,13 +73,14 @@ def _lend(source, checkout, setup):
 
 
 def merge(checkout, setup, commit):
-    """Merge a commit into the checkout, and return the paths that conflict."""
+    """Merge a commit into the checkout, and return the paths that conflict: files, or a folder whose files went two ways."""
     if _git(checkout, setup, "merge", "--no-ff", "--no-edit", "--quiet", commit, allow_conflict=True) is not None:
         return []
-    paths = _git(checkout, setup, "diff", "--name-only", "--diff-filter=U", "-z")
-    if not paths:
+    if paths := _git(checkout, setup, "diff", "--name-only", "--diff-filter=U", "-z"):
+        return paths.rstrip("\0").split("\0")
+    if not (over := pr_conflicts.stops(checkout, "HEAD", commit)):
         raise ValueError("Git could not merge the selected revisions.")
-    return paths.rstrip("\0").split("\0")
+    return [*over]
 
 
 def _rehearse(repo, basis, argv, timeout):

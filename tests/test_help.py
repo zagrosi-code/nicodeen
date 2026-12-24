@@ -95,7 +95,7 @@ def test_damaged_plan_does_not_hide_help_or_leak_untrusted_content(tmp_path):
     ("How do I count database queries?", "performance"), ("Tell me about PR reviews", "review"),
     ("How do I investigate a failing test?", "debug"), ("What can nicodeen do?", "browse"),
     ("Can you redesign our landing page?", "design"), ("Design a site for my bakery", "design"), ("Design our homepage", "design"), ("How do I run design check?", "design"), ("How do I design a database schema?", "plan"), ("Plan this brief", "plan"),
-    ("Show me what my change did to every screen", "screens"), ("Did this branch change the look of anything it shouldn't?", "screens"),
+    ("Can four agents build this plan at once?", "parallel"), ("Work on it in parallel", "parallel"), ("Show me what my change did to every screen", "screens"), ("Did this branch change the look of anything it shouldn't?", "screens"),
     ("Put before and after pictures in the pull request", "screens"), ("Which screens changed?", "screens"), ("Change the look of our website", "design"),
     ("What does this change do?", "explain"), ("Can you undo what you just did?", "undo"), ("Block force pushes to main", "guardrails"), ("Get my PR ready", "pull-request"),
     ("Answer the review comments", "pull-request"), ("Which PRs need me first?", "pull-request"), ("Explain this codebase", "explain"),

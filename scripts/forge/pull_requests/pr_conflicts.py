@@ -100,6 +100,17 @@ def _try(git: Git, case: Case) -> Trial:
     return Trial(tree, tuple(dict.fromkeys(path for _, _, path in stages)), tuple(said.values()))
 
 
+def stops(root: Path, ours: str, theirs: str) -> dict[str, str]:
+    """What a merge stops over although no file of it is left unmerged, with Git's words on each: a folder whose files went two ways, or a name that two
+    new files would get. Nothing where there is no such thing, or before Git 2.38, which cannot try a merge."""
+    with ThrowawayFolder(prefix="nicodeen-") as own:
+        try:
+            trial = _try(Git(root, own), Case(ours, ((ours, ours), (theirs, theirs))))
+        except _integrity.IntegrityError as exc:
+            raise ValueError(str(exc)) from exc
+    return {paths[0]: text for paths, text in trial.said if not {*paths} & {*trial.clashing}}
+
+
 def _blocks(lines: list[str]) -> Iterator[tuple[int, int, list[str], list[str], list[str]]]:
     """The places between conflict markers: the first and the last line of each, our version, what stood there before, and theirs."""
     part, parts, start = "", {}, 0

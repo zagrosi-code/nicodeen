@@ -88,6 +88,24 @@ def test_conflict_never_executes_check_or_changes_source_refs(stack, tmp_path):
     assert git(repo, "show-ref") == before
 
 
+def test_a_folder_that_went_two_ways_is_a_conflict_too(stack):
+    """Git stops for it, and leaves no file unmerged."""
+    repo, call, *_ = stack
+    git(repo, "checkout", "main")
+    for folder in ("old", "one", "other"):
+        (repo / folder).mkdir()
+    for name in ("a", "b"):
+        base = save(repo, f"old/{name}", "".join(f"{name} {number}\n" for number in range(20)))
+    git(repo, "checkout", "-B", "stable", base)
+    save(repo, "old/new", "new\n")
+    git(repo, "checkout", "-B", "parent", base)
+    git(repo, "mv", "old/a", "one/a")
+    git(repo, "mv", "old/b", "other/b")
+    git(repo, "commit", "-m", "moved")
+    result = call("rehearse", *PAIR, *CHECK, ok=False)
+    assert result["status"] == "conflict" and result["conflicts"] == ["old"]
+
+
 def test_explicit_bounded_command_and_ref_changes_during_check(stack):
     repo, call, _, _, child, _ = stack
     assert call("rehearse", *PAIR, ok=False)["error"]
