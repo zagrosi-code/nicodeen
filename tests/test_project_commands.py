@@ -10,6 +10,7 @@ import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import partial
+from itertools import count
 from pathlib import Path
 
 import pytest
@@ -1159,6 +1160,27 @@ def test_a_command_stops_at_a_closed_record(
     """Another user's records are closed, such as those a container's root saved."""
     make(tmp_path / "plan")
     assert_stops_at_a_closed_record(tmp_path / "plan", record, command)
+
+
+def test_a_folder_that_another_command_makes_meanwhile_stops_none(tmp_path: Path, monkeypatch) -> None:
+    """Two commands may start at once on a plan with no records yet, and the first makes their folder at any moment."""
+    guard = load_zagrosi_module().command_guard
+    for moment in count():
+        plan, looks = tmp_path / str(moment), count()
+        plan.mkdir()
+
+        def after(look: Callable, *args, **options) -> os.stat_result:
+            if next(looks) == moment:
+                (plan / "implementation").mkdir()
+            return look(*args, **options)
+
+        with monkeypatch.context() as patch:
+            for name in ("stat", "lstat"):
+                patch.setattr(os, name, partial(after, getattr(os, name)))
+            guard.check_records(plan)
+        if not (plan / "implementation").exists():
+            break
+    assert moment
 
 
 @pytest.mark.parametrize("closed", [False, pytest.param(True, marks=BOUND_BY_PERMISSIONS)])

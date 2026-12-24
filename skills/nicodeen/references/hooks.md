@@ -24,7 +24,7 @@ which answers from records, plain rules or the user's own command, never from a 
   the `status` command, in at most 4,000 characters. `resume --planning-dir "{planning_dir}"` prints the same
   brief.
 - **`scope`** adds `nicodeen scope: <section> owns <files> (run <planning_dir>).` to each prompt while a section
-  is active, and says when a blocked or disputed one waits for the user's ruling. It reads only the records.
+  is active, and says when a blocked or disputed one awaits the user's ruling. It never reads the whole project.
 - **`stop`** blocks when a started section isn't recorded, a receipt is stale, or every section is recorded but
   the integration receipt or a deferred review's rulings are missing. The reason ends with the command to run.
   It passes while the host reports `stop_hook_active` and in state-first, Direct and detached runs. Blocked and
@@ -92,7 +92,8 @@ symbolic link or junction on the settings path, and a file that isn't a JSON obj
   which stops once an update removes its version. In a Git project, `team status` finds such entries and gives
   the command as `hooks_notice`. Codex then asks for a new review.
 - Without a copy to run, or with a `python3` that is too old, the guard blocks every call it checks and the
-  other hooks exit 1. Run `hooks uninstall` before you remove nicodeen.
+  other hooks exit 1. Run `hooks uninstall` before you remove
+  nicodeen.
 - Entries name this machine's paths, so keep them out of shared commits.
 
 ## Undo

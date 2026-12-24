@@ -50,7 +50,9 @@ def check_records(planning: Path) -> None:
     for names in _RECORDS:
         path = planning / next((name for name in names if os.path.lexists(planning / name)), names[0])
         try:
-            if storage.looked_up(path).is_dir():
+            if not os.path.lexists(storage.looked_up(path)):
+                continue  # Another command may make it from here on, so nothing below asks again whether it is there.
+            if path.is_dir():
                 os.scandir(path).close()
                 os.stat(f'{path}/.')  # Listing a folder needs no permission to open what it holds.
             elif storage.has_record(path):
