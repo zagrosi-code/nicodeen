@@ -7,10 +7,10 @@ says what got worse, and needs Python 3.11 and the whole Git history. Time one r
   something else than a work tree with stray files.
 - Generated files count once the words of newer changes lead to them, so a change may fail over files that came in before
   it. Say so, and which commit brought them.
-- A limit follows its file to another name or folder. A file that takes the name of a deleted one has that one's limit
-  until the next `--keep`.
+- A limit belongs to a name. It goes along when Git shows the file as renamed, so `git add` a moved one first. Any other
+  long file counts as new. A deleted file's name keeps its limit until the next `--keep`.
 - Where two branches ran `--keep`, the file may end in a merge conflict. Take one side whole, with
-  `git checkout --theirs .nicodeen/agent-ready.json`, and run `--keep`, which brings it up to date.
+  `git checkout --ours .nicodeen/agent-ready.json`, and run `--keep`, which brings it up to date.
 
 ## In CI
 

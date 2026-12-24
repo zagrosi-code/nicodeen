@@ -410,7 +410,6 @@
   "scripts/forge/search/code_search.py",
   "scripts/forge/search/imports.py",
   "scripts/forge/search/issue_titles.py",
-  "scripts/forge/search/moved_files.py",
   "scripts/forge/search/obstacles.py",
   "scripts/forge/search/own_code.py",
   "scripts/forge/search/packages.py",

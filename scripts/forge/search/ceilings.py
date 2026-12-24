@@ -10,24 +10,24 @@ from pathlib import Path, PurePosixPath
 import re
 from typing import Any
 
+from ..changes import change_snapshot as _change_snapshot
 from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
 from ..core import policy as _policy
 from ..core import storage as _storage
 from ..core import wording as _wording
-from . import moved_files as _moved_files
 from . import obstacles as _obstacles
 from . import own_code as _own_code
 from . import past_changes as _past_changes
 from . import purpose as _purpose
 from .code_search import defined
-from .moved_files import SLACK
 from .own_code import Sources
 from .past_changes import History
 from .replay import ONE_READ, Replay, judged, replay
 
 FILE = f"{_policy.STATE_DIRS[0]}/agent-ready.json"
 VERSION = 1  # Of the file and of the measure behind it: a search that ranks otherwise finds other changes.
+SLACK = .05  # How far a file may pass the size it was kept at. Without it, every seventh to third commit in projects with such files would fail.
 MUTE, ENOUGH = 5, 10  # Where at most one in so many files of a language doesn't say what it is for, and there are so many of them, a new one has to say it as well.
 GIVE = .15  # The share of the kept changes that were found then which may be lost to a project that grows: 300 later commits took up to 13%, and 600 up to 17%.
 CONFLICT = re.compile(r"^<{7} ", re.MULTILINE)
@@ -36,7 +36,7 @@ PARTIAL = ("This clone holds only a part of the history that past changes come f
            "elsewhere run git fetch --unshallow.")
 SPARSE = "This sparse checkout leaves out {} with code, so what is kept here would fail where those are. Run git sparse-checkout disable first, or --keep in another clone."
 # What to do about each kind, and how a person accepts it all the same.
-ADVICE = {"size": f"Split such a file: agent-ready --split FILE. Where it has to be so big, a person writes its size under sizes in {FILE}.",
+ADVICE = {"size": f"Split such a file: agent-ready --split FILE. If it only moved, git add it: its size follows where Git shows it as renamed. Where it has to be so big, a person writes its size under sizes in {FILE}.",
           "flood": f"A change may only have led searches to files that came in before it. Where such files have to come up, a person adds the name to floods in {FILE}.",
           "silent": f"Where a file can't say what it is for, a person raises the number under silent in {FILE}.",
           "found": f"Look at what came first for the lost ones: agent-ready lists it. Where that can't be helped, a person deletes found and missed in {FILE} and runs agent-ready --keep."}
@@ -67,7 +67,7 @@ def load(root: Path) -> State | None:
     if not _storage.has_record(path := root / FILE):
         return None
     if CONFLICT.search(_storage.read_text(path)):
-        raise ValueError(f"{FILE} holds a merge conflict. Take one side whole, as with git checkout --theirs {FILE}, and run agent-ready --keep, which brings it up to date.")
+        raise ValueError(f"{FILE} holds a merge conflict. Take one side whole, with git checkout --ours {FILE}, and run agent-ready --keep, which brings it up to date.")
     held = _storage.load_json(path)
     shape = {"version": int, "sizes": dict, "floods": list, "silent": dict, "found": list, "missed": list}
     wrong = [name for name, kind in shape.items() if not isinstance(held, dict) or type(held.get(name, kind())) is not kind]
@@ -118,19 +118,38 @@ def _results(done: Replay) -> tuple[list[str], list[str]]:
     return tuple([change.sha for change, found in zip(done.changes, done.found) if found.within is within] for within in (True, False))
 
 
+def _written(root: Path) -> tuple[str | None, set[str]]:
+    """The commit that last wrote the ceilings, or the last one of all where none did yet, and those after it."""
+    commit = (_provenance.git(root, "log", "-1", "--format=%H", "--", FILE, check=False) or "").strip() or _provenance.commit_id(root, "HEAD")
+    return commit, {*_provenance.git(root, "rev-list", f"{commit}..HEAD").split()} if commit else set()
+
+
+def _look(root: Path, commit: str | None, names: Collection[str]) -> tuple[set[str], dict[str, str]]:
+    """Which of these files stood in a commit, and what those held that can be read."""
+    seen = _change_snapshot.look(root, commit, first=names, others=False) if commit else _change_snapshot.Look()
+    return seen.names, {path: _own_code.text_of(_own_code.plain(data)) for path, data in seen.texts.items()}
+
+
+def _moved(root: Path, old: State, sizes: dict[str, int], done: Replay) -> dict[str, str]:
+    """What the files are called now whose size is kept under another name, where Git says that they were renamed since the sizes were written."""
+    if all(size <= old.sizes.get(path, 0) * (1 + SLACK) for path, size in sizes.items()):
+        return {}
+    commit, later = _written(root)  # A file may also have been moved after them and before the commit that brought both.
+    return {name: path for name, path in done.history.renamed({commit, *later}).items() if name in old.sizes}
+
+
 def _silent_before(root: Path, mute: Collection[str], done: Replay) -> dict[str, str]:
     """Those of these files that stood there when the ceilings were written and said nothing about themselves, as far as Git knows, with the name
     that each had then."""
-    kept = _moved_files.when_written(root, FILE)
-    names = {path: name for name, path in done.history.renamed(_moved_files.since(root, kept)).items()}
-    then = _moved_files.look(root, kept, {names.get(path, path) for path in mute})
-    was = _moved_files.held(then)
-    return {path: name for path in mute if (name := names.get(path, path)) in then.names and (name not in was or _mute(name, was[name]))}
+    commit, later = _written(root)
+    names = {path: name for name, path in done.history.renamed(later).items()}
+    stood, was = _look(root, commit, {names.get(path, path) for path in mute})
+    return {path: name for path in mute if (name := names.get(path, path)) in stood and (name not in was or _mute(name, was[name]))}
 
 
 def _newest(root: Path, paths: Collection[str], done: Replay) -> list[str]:
     """These files, the one that changed last first."""
-    committed, changed = _moved_files.held(_moved_files.look(root, _provenance.commit_id(root, "HEAD"), paths)), {}
+    committed, changed = _look(root, _provenance.commit_id(root, "HEAD"), paths)[1], {}
     for age, commit in enumerate(done.history.commits):
         for file in commit.files:
             changed.setdefault(file.now, age)
@@ -184,10 +203,13 @@ def _worse(then: int, now: int, lost: int) -> bool:
 def _compared(root: Path, old: State, done: Replay, last: Replay) -> _Compared:
     """The kept changes `done` again, and the `last` ones, which tell whether what a tool wrote since comes up in searches."""
     sizes, silent = _sizes(root, done), _silent(done.sources)
-    names = _moved_files.names_then(root, FILE, old.sizes, dict(sorted(sizes.items())), done)
-    ceilings = {path: old.sizes[name] for path, name in names.items()}
+    moved = _moved(root, old, sizes, done)
+    names = {moved.get(name, name): name for name in sorted(old.sizes, key=old.sizes.__getitem__)}  # Where two are kept for one file, the greater counts.
+    ceilings = {path: old.sizes[name] for path, name in names.items() if done.sources.there(path)}
+    idle = sorted({*old.sizes} - {names[path] for path in sizes if path in names})
+    new = f"one read shows {ONE_READ:,}, and no size is kept for it" + f". Kept for files that are gone or short now: {_wording.some(idle, 3)}" * bool(idle)
     broken = [{"kind": "size", "path": path, "text": f"{size:,} bytes; " + (
-        f"it was kept at {ceilings[path]:,}{f' as {names[path]}' * (names[path] != path)} and may pass that by {SLACK:.0%}" if path in ceilings else f"one read shows {ONE_READ:,}")}
+        f"it was kept at {ceilings[path]:,}{f' as {names[path]}' * (names[path] != path)} and may pass that by {SLACK:.0%}" if path in ceilings else new)}
         for path, size in sorted(sizes.items()) if path not in ceilings or size > ceilings[path] * (1 + SLACK)]
     unknown = _unknown(old, last.sources, last.history)
     for fix in _obstacles.worth(root, last, _obstacles.floods(last.sources, last.changes)) if unknown else ():

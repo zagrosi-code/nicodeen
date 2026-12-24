@@ -328,12 +328,6 @@ def read(root: Path) -> Sources:
     return found
 
 
-def committed(root: Path, commit: str = "HEAD") -> dict[str, int]:
-    """The files that stood in a commit, and how long each was."""
-    rows = (_provenance.git_bytes(root, "ls-tree", "-rlz", commit, check=False) or b"").split(b"\0")[:-1]
-    return {_diffs._decoded(name): int(meta.split()[3]) for meta, _, name in (row.partition(b"\t") for row in rows) if meta.startswith(b"100")}
-
-
 def holding(root: Path, words: Collection[str], known: Callable[[], Iterable[str]]) -> tuple[Sources, Search]:
     """Only the hand-written files that hold one of these words, which Git finds many times faster than all are read, and those that are `known`
     to matter; and a first search in them that does not know yet what they define."""
@@ -341,11 +335,13 @@ def holding(root: Path, words: Collection[str], known: Callable[[], Iterable[str
     spelled = {word[:at] + "_" + word[at:] for word in begin if len(word) > JOINED for at in range(2, len(word) - 1)} | {*begin, *map(str.capitalize, begin), *map(str.upper, begin)}
     with ThreadPoolExecutor() as pool:
         listing = pool.submit(_listed, root)
-        lengths = pool.submit(committed, root)
+        committed = pool.submit(_provenance.git_bytes, root, "ls-tree", "-rlz", "HEAD", check=False)
         # By its attributes Git may take code for something else than text. More words than a command can take come on its input.
         held = pool.submit(_provenance.git_bytes, root, *GREP, "-aliF", "-f", "-", data="\n".join(sorted(spelled)).encode(), check=False)
         hidden = pool.submit(lambda: _hidden(root, listing.result().names))
-    sizes, found = lengths.result(), listing.result()
+    sizes = {_diffs._decoded(name): int(meta.split()[3]) for meta, _, name in (row.partition(b"\t") for row in (committed.result() or b"").split(b"\0")[:-1])
+             if meta.startswith(b"100")}
+    found = listing.result()
     found.hidden = hidden.result()
     code = {name for name in found.names if found.written(name)}
     sure = {*known(), *(name for name in code if not named(name).isdisjoint(words))}
