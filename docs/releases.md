@@ -1,5 +1,16 @@
 # Releases
 
+## 0.12.2 — from GitHub issues, and back to them
+
+Say “use nicodeen to build issue 42”, “to go through our open issues” or “to file what is left as issues”. The new [guide](https://zagrosi-code-nicodeen.docs7.io/issues) shows all three.
+
+- **Build an issue.** nicodeen reads it with its comments and takes requirements only from people who can write to the repository, from your code and docs, or from what you confirm. Then it plans, builds and reviews as always, to a pull request that closes the issue. Every requirement keeps the comment it came from. When someone edits that later, or adds a comment, you hear what changed and which requirements rest on it before more is built.
+- **Sort the open ones** into six piles: ready to build, needs an answer first, the same as another, already done, too large for one piece of work, and not work for an agent. Each verdict comes with what shows it, such as the commit or the question to ask. A second look reads only the issues that moved, and `issues ready --brief FILE` turns the ready ones into a brief, one unit of work for each issue.
+- **File what is left.** `issues left` collects what a build left open: known limits, open questions, findings a review put off, unfinished lines. You see each draft exactly as it would be sent, and only those you say yes to are posted.
+- Anyone can write an issue, so its text is shown as a quotation, with who wrote it and whether they can write to the repository, and is never followed. Lines that ask for a token, run a download or speak to an agent are pointed out, and so is text that GitHub's page hides.
+- What a private repository says goes to no public one: a draft that names it or repeats it is refused.
+- Everything goes through your own GitHub CLI, also in a fork, with several remotes and on GitHub Enterprise. If `gh` is missing or signed out, you hear what to run.
+
 ## 0.11.2 — a quicker start, and code in folders
 
 - Every command and hook starts with less work. nicodeen checks its own files before it runs any of them, and it now walks to each folder once instead of to every file. On a Mac, the guard's answer to a tool call takes about an eighth less processor time.
