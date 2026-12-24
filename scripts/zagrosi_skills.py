@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import builtins
 import hashlib
-import importlib.abc
 import importlib.util
 import os
 import json
@@ -14,32 +13,38 @@ import shutil
 import signal
 import stat
 import sys
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from types import MappingProxyType
 
 
 _SOURCE_LIMIT = 16 * 1024 * 1024
 
 
-def _regular_bytes(descriptor: int, path: Path) -> bytes:
-    with os.fdopen(descriptor, "rb") as source:
-        before = os.fstat(source.fileno())
+def _regular_bytes(descriptor: int, path: str) -> bytes:
+    try:
+        before = os.fstat(descriptor)
         if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > _SOURCE_LIMIT:
             raise ImportError(f"Not a bounded single-link regular source: {path}")
-        data = source.read(_SOURCE_LIMIT + 1)
-        after = os.fstat(source.fileno())
+        # What the file holds and one byte more, which tells of a file that grows. Never the limit: Windows goes through
+        # every page of the buffer that a read asks for, which takes a second for all the sources.
+        data = b""
+        while part := os.read(descriptor, before.st_size + 1 - len(data)):
+            data += part
+        after = os.fstat(descriptor)
         def signature(item):
             return (item.st_dev, item.st_ino, item.st_size, item.st_mtime_ns, item.st_ctime_ns)
-        if len(data) > _SOURCE_LIMIT or signature(before) != signature(after):
+        if len(data) != before.st_size or signature(before) != signature(after):
             raise ImportError(f"Source changed while reading: {path}")
         return data
+    finally:
+        os.close(descriptor)
 
 
-def _unlinked(*paths: Path) -> list[tuple]:
+def _unlinked(*paths: str | Path) -> list[tuple]:
     """What tells each path from another one put in its place. A link among them is refused."""
     identities = []
     for path in paths:
-        info = path.lstat()
+        info = os.lstat(path)
         attributes = getattr(info, "st_file_attributes", 0)
         if stat.S_ISLNK(info.st_mode) or attributes & 0x400:
             raise ImportError(f"Linked source path: {path}")
@@ -54,9 +59,10 @@ def _read_sources(folder: Path, names) -> dict[str, bytes]:
         way = _unlinked(folder, *folder.parents)
         flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
         sources = {}
-        for path in (folder / name for name in names):
+        for name in names:
+            path = os.path.join(folder, name)
             before = _unlinked(path)
-            sources[path.name] = _regular_bytes(os.open(path, flags), path)
+            sources[name] = _regular_bytes(os.open(path, flags), path)
             if _unlinked(path) != before:
                 raise ImportError(f"Source path changed while reading: {path}")
         if _unlinked(folder, *folder.parents) != way:
@@ -69,7 +75,8 @@ def _read_sources(folder: Path, names) -> dict[str, bytes]:
             child = os.open(part, flags | os.O_DIRECTORY, dir_fd=directory)
             os.close(directory)
             directory = child
-        return {name: _regular_bytes(os.open(name, flags | os.O_NONBLOCK, dir_fd=directory), folder / name) for name in names}
+        return {name: _regular_bytes(os.open(name, flags | os.O_NONBLOCK, dir_fd=directory), os.path.join(folder, name))
+                for name in names}
     finally:
         os.close(directory)
 
@@ -93,12 +100,12 @@ def bootstrap(manifest: dict[str, str], cli_path: Path, namespace: str):
     for relative, digest in dict(manifest).items():
         if not isinstance(relative, str) or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise ImportError("Invalid source manifest entry")
-        path = PurePosixPath(relative)
-        if path.is_absolute() or str(path) != relative or ".." in path.parts or len(path.parts) < 2 or path.suffix != ".py":
+        folder, _, file = relative.rpartition("/")
+        if not folder or not file.endswith(".py"):
             raise ImportError(f"Invalid source path: {relative}")
-        parts = (*path.parts[:-1], path.stem)
-        package = parts[-1] == "__init__"
-        names = parts[:-1] if package else parts
+        names = [*folder.split("/"), file[:-3]]  # Text, not a Path for each file: this runs at the start of every command.
+        if package := names[-1] == "__init__":
+            names.pop()
         if any(not identifier.fullmatch(name) or name in forbidden or keyword.iskeyword(name) or name.startswith("__") for name in names):
             raise ImportError(f"Invalid or shadowing module path: {relative}")
         if root is None:
@@ -108,9 +115,9 @@ def bootstrap(manifest: dict[str, str], cli_path: Path, namespace: str):
         name = ".".join((namespace, *names[1:]))
         if name in modules or name in {namespace + ".CLI_PATH", namespace + ".MODULE_NAMES", namespace + ".verify_sources"}:
             raise ImportError(f"Module name collision: {name}")
-        modules[name] = (source_root / relative, package)
+        modules[name] = (relative, package)
         hashes[name] = digest
-        folders.setdefault(modules[name][0].parent, {})[path.name] = name
+        folders.setdefault(folder, {})[file] = name
     if namespace not in modules or not modules[namespace][1]:
         raise ImportError("Package __init__.py is missing")
     for name in modules:
@@ -119,7 +126,8 @@ def bootstrap(manifest: dict[str, str], cli_path: Path, namespace: str):
 
     def verify_sources():
         checked = {}
-        for folder, names in folders.items():
+        for relative, names in folders.items():
+            folder = source_root / relative
             try:
                 sources = _read_sources(folder, names)
             except OSError as exc:
@@ -132,28 +140,31 @@ def bootstrap(manifest: dict[str, str], cli_path: Path, namespace: str):
 
     sources = verify_sources()  # Nothing is compiled or executed before this completes.
 
-    class BoundModules(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    class BoundModules:
+        """Finds and loads these modules for the import system. Up to Python 3.13 its base classes, in `importlib.abc`, would
+        load others that no command uses."""
+
         def find_spec(self, fullname, path=None, target=None):
             if fullname != namespace and not fullname.startswith(namespace + "."):
                 return None
             if fullname not in modules:
                 raise ModuleNotFoundError(f"Unbound module: {fullname}", name=fullname)
-            filename, package = modules[fullname]
-            return importlib.util.spec_from_loader(fullname, self, origin=str(filename), is_package=package)
+            relative, package = modules[fullname]
+            return importlib.util.spec_from_loader(fullname, self, origin=str(source_root / relative), is_package=package)
 
         def create_module(self, spec):
             return None
 
         def exec_module(self, module):
-            path, package = modules[module.__name__]
-            module.__file__, module.__cached__ = str(path), None
+            relative, package = modules[module.__name__]
+            module.__file__, module.__cached__ = str(source_root / relative), None
             if package:
                 module.__path__ = []
             if module.__name__ == namespace:
                 module.CLI_PATH = cli_path
-                module.MODULE_NAMES = MappingProxyType({path.relative_to(source_root).as_posix(): name for name, (path, _) in modules.items()})
+                module.MODULE_NAMES = MappingProxyType({relative: name for name, (relative, _) in modules.items()})
                 module.verify_sources = verify_sources
-            exec(compile(sources[module.__name__], str(path), "exec", dont_inherit=True), module.__dict__)
+            exec(compile(sources[module.__name__], module.__file__, "exec", dont_inherit=True), module.__dict__)
 
     finder = BoundModules()
     package = importlib.util.module_from_spec(finder.find_spec(namespace))
@@ -287,7 +298,7 @@ RUNTIME_MANIFEST = {
     "forge/detached/recovery.py": "7221b25c4d656888fd1b3ea3d829f1c2d9a0bc4507d06b4a1b2ca83a5a2e4649",
     "forge/detached/secure_io.py": "423b4a54f0f71a13c0231d877ff6189b20530f6d0a6a357bd8ad99e7b766a97f",
     "forge/detached/sources.py": "b24561393329dc21d5e68f92c9e5d91bf2ff03c15e487f2e46852a3aa14187b9",
-    "forge/detached/test_hashes.py": "16da78fea04e745fd58b0e890b03ab0919503350f7ad58c640060a1296724ec3",
+    "forge/detached/test_hashes.py": "587e4edd130405106615b7e718c02a57cb81e01ff4789bb51969054612891b61",
     "forge/detached/transaction_io.py": "fe9486ee699f30f77b8b49fb09480009b6a3b5492b24c6fa14c21f97655c0be6",
     "forge/detached/transaction_state.py": "0483a8a61c34add850a872717590575409db24813af947bf78ab03852130287f",
     "forge/detached/unit12_adapter.py": "1b51a650381436058329ac489070cfcde4ef5b9855dac5962a091b818d9f7a0a",
@@ -314,7 +325,7 @@ RUNTIME_MANIFEST = {
     "forge/guard/guard_tamper.py": "d82b8e1ab1a619188603d5f466638f694a2c6c91b7ddf570540586535d6e4dc1",
     "forge/guard/guard_text.py": "98f3eebbf0a735da5d613d8e53dd9f3a15e68a698e935a7b5886148566d5dc42",
     "forge/guard/guard_wget.py": "6e543565a063394deada7af332696ad47d74f908f37407d62cd47726dda96c50",
-    "forge/guard/guardrails.py": "e9b8e88378f4ad10786e95727e8a546f1bcfd8d5ae314132259d619b331148b0",
+    "forge/guard/guardrails.py": "4a0b0abd5885c94e75873f912eb8d1c1af48ef761919808382ea3f7b1c781979",
     "forge/guard/shell_effects.py": "367da4617f2f786751844931895e60d25b092c3884618c5168c832f0335b9241",
     "forge/guard/shell_expansion.py": "4750126e2c9b6eaebe8cf98bed1b523d54455fa5ed5402b1f0f8618ececb388b",
     "forge/guard/shell_globs.py": "468ed5ad12cac199ca34fd32079274d6d8bde2931d08bfe1693c0a62251a2bd9",
@@ -335,21 +346,21 @@ RUNTIME_MANIFEST = {
     "forge/guard/wipe_settings.py": "5201c3defc1a8dd8f8e98772940135d8bbe1c9e691c690f76254da27777a03a9",
     "forge/guard/wipe_tools.py": "b7885ed8984fffa7d845b59c41f471a8569cca9c7882755a83d964cece15bdce",
     "forge/hooks/__init__.py": "4562aabd31cffcc8bc7518c070e001cdb4567db38cc51b0c33ba14a5d9e79103",
-    "forge/hooks/context_hooks.py": "10e68a455871aecfe5275064407ce0653fc5417eed978cd0c6f9fbffa3e127e4",
-    "forge/hooks/finish_check.py": "fa54201b6d918f1a11ca024478c0ea6acaa424591797a6a033d04e226a66d72a",
+    "forge/hooks/context_hooks.py": "5c44805bb398aa38d62836d12e9abc554191cb6a8e5a4957f644c1f406986412",
+    "forge/hooks/finish_check.py": "24c16fee426742f4fc8440d29518e706b47f229cfd15dfae195301044c050083",
     "forge/hooks/helper_allowlist.py": "830195f2b5de0712df6b27c41524c681781a93ac0ccbb4b85cd46e6a7166eee1",
-    "forge/hooks/hook_calls.py": "5dfe9cec9c06b1a75f1bc6b0ebd65406cec25993b7a4c2c3aec1046a13c457b3",
+    "forge/hooks/hook_calls.py": "5c0dd6fd94405ceb6be8e04b4d4c72ceedb8e2a4b56b5ead275c0e73e2cec3f7",
     "forge/hooks/hook_entries.py": "83ff59e9c1815bf88e89afa8b6cc68fcd5e99d68f213652d76373ed1c5daca48",
     "forge/hooks/hook_install.py": "7e50bdcada9b56624a75c41f16622214a3d1609ebb34c9ff8fb2d80f1e1348c6",
     "forge/hooks/hook_launcher.py": "81688dd0b5d2dce504036ceed909c2aaf1823c63d29de1acca0c371d8e864ca7",
-    "forge/hooks/hook_run.py": "573305e1706fef40c342dcfe873805f81c1d9a73e760d81a8ca0a03b48b5c536",
+    "forge/hooks/hook_run.py": "6186f759f145b7802ee7f2849b08e8dde2eba2bdacf5f7ef6df0b1ccacf0b4dc",
     "forge/hooks/hook_self_test.py": "a7bf1ae2e39e6ce9ebcd4c37f0bcb5b3eb15cd7d100469856a7f88f5c9255b8b",
     "forge/hooks/hook_settings.py": "c126e306413574c6a14f12f127c02085f57d29071b0189da7105f3a39c1f9f8a",
     "forge/hooks/hook_table.py": "1daa4318e87e5c91f970b6b7ffd8e60b038abac6cf61c5e9355db6691631e11e",
     "forge/hooks/hooks.py": "c7fb1430b3372e870604702335e4b6a622b1719e3e4bb2db5c0cdb9cab9ba820",
     "forge/hooks/hooks_cli.py": "6aa4f60db93f398404282a07e7cf6b4f5bc84eb7e506000212de5fae83fef749",
     "forge/hooks/resume_brief.py": "ef19e2f4cce7fa65291196ada58d22aaeac3f242db2cc14aa21eec151718185c",
-    "forge/hooks/rule_briefs.py": "db35c1ddf39c59da614361ded07d0867c370de4c756cc70a1f9dcc68ac3fd49b",
+    "forge/hooks/rule_briefs.py": "3d1dedcaf5f1e142ee2c892486caeae0fd3b41a9ff01f0866f26e942629eda02",
     "forge/hooks/stop_gate.py": "11de54a7186231d9ee255b5d232e944f80481595699225b34839e0c16c48ea23",
     "forge/implement/__init__.py": "6abfaba3c059c9dd570881b3be031260bf8da63c2c75dc2bdc6172945be014d3",
     "forge/implement/actions.py": "93b52feb8607a609b0ccb0e354e4b2874da886ed56d42258e7a40486a5ab4ae6",
@@ -538,7 +549,7 @@ RUNTIME_MANIFEST = {
     "forge/undo/lost_files.py": "bea9bf412232266bb06947fe8eaf9548f258ccfc21351426ecb2dd0712c51583",
     "forge/undo/undo.py": "4f08bb964f796c4044c8675f6b772c0e98c625983798478a0e181c82a2676e5f",
     "forge/undo/undo_cli.py": "df69944cfbe633237f13bf18af67bd809197acf3c1932b6dfcf989b4e3d15c64",
-    "forge/undo/undo_hooks.py": "77857dda41c6608abc1301a6399dad410a2e2871cee1f14cc26bf378d14e2073",
+    "forge/undo/undo_hooks.py": "b20e1533fc470d8855bc18b47fb09666fdbbf4cbffece5e4c618a1579f2c4d68",
     "forge/undo/undo_marks.py": "9d421418fa5a2930ce848606f65aeee3bf3f01d1a0e49316cd4625d61b5bc632",
     "forge/undo/undo_pick.py": "60ec753e4baadddb3f47705ba007c03ccfb15968fb6442105d72a8e4ef5ebb35",
     "forge/undo/undo_plan.py": "24220cc90a2c2c6bf740fd6aecc25412fae8e1bb7e6d131b2c0c0ec1953b9552",
@@ -590,7 +601,7 @@ GUARD_INPUT_LIMIT = 32 * 1024 * 1024  # The guard reads at most this much of an 
 
 
 # Hooks besides the guard that answer without the other commands' parsers.
-LIGHT_HOOKS = ("brief", "brief-reset", "undo", "undo-command", "check-start", "check")
+LIGHT_HOOKS = ("permission", "brief", "brief-reset", "undo", "undo-command", "check-start", "check")
 
 
 def light_run(raw_args: list[str]) -> bool:
