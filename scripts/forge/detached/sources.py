@@ -266,7 +266,7 @@ TEST_MANIFEST = {
     "test_verification_symlinks.py": "ea52bbc28c02634453a3cc5ed59adb41d0e7e8b0b0fa813ce82cbd2322454485",
     "test_workflow_admission.py": "57ced365ac021268cbe2545879c1451851aecd70f4baba0debd0eec3c217a4ab",
     "test_workflow_brief.py": "fe3fc4df673948b1e1e0f1bc24a8e847d4ec39e788566d7366dccace7c5f1911",
-    "test_workflow_checks.py": "4a29881903ebfd3d20db82add47734547e382e27c433f71f978176796f8c6aea",
+    "test_workflow_checks.py": "17102a52908311ef53b7183c74c948fdd1839d706610fe03689449ef09230b2e",
     "test_workflow_efficiency.py": "5b709109c678f72c3395574ebd11a9003cbcb9d76dc218136f8cc53fac8d514c",
     "test_workflow_handoff.py": "cb6241f671bd008de53756ed4e1e73666c2adcad9c62f86c09faf3a9dd198a08",
     "test_workflow_providers.py": "53183fe751c3b1271e00f2a5672893e8f040f2f486bdb560381e186ea3c85d48",

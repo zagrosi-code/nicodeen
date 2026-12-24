@@ -214,11 +214,14 @@ def test_the_files_of_a_workload_match_as_rules_do(shop, check):
 
 
 def test_a_workload_runs_for_a_link_among_its_files_and_for_what_the_link_leads_to(shop, check):
-    write(shop, {"old.json": "1", "new.json": "1", "shared/deep/x.py": ""})
+    write(shop, {"old.json": "1", "new.json": "1", "rates.json": "1", "shared/deep/x.py": "", "v1/tax.py": "", "v2/tax.py": ""})
     symlink(shop / "src/prices.json", "../old.json", directory=False)
     symlink(shop / "src/shared", "../shared")
+    symlink(shop / "shared/rates.json", "../rates.json", directory=False)
+    symlink(shop / "latest", "v1")
+    symlink(shop / "src/tax.py", "../latest/tax.py", directory=False)
     commit(shop)
-    workloads = [{"files": [glob], "argv": MEASURE, "budgets": {"queries": 1}} for glob in ("src/**", "src/*.json", "src/shared")]
+    workloads = [{"files": [glob], "argv": MEASURE, "budgets": {"queries": 1}} for glob in ("src/**", "src/*.json", "src/shared", "src/tax.py")]
 
     def ran():
         rows = check(base="HEAD", workloads=workloads)["workloads"]
@@ -234,6 +237,11 @@ def test_a_workload_runs_for_a_link_among_its_files_and_for_what_the_link_leads_
     (shop / "src/prices.json").unlink()
     symlink(shop / "src/prices.json", "../new.json", directory=False)
     assert ran() == ["src/**", "src/*.json"]
+    (shop / "rates.json").write_text("2")
+    assert ran() == ["src/**", "src/shared"]
+    (shop / "latest").unlink()
+    symlink(shop / "latest", "v2")
+    assert ran() == ["src/**", "src/tax.py"]
 
 
 def test_a_workload_compares_memory_time_queries_and_network(shop, check):

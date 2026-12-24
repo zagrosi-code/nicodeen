@@ -188,6 +188,16 @@ def _run_checks(root, snapshot, checks, environment, args):
     return rows, None
 
 
+def _reached(names, listed, ends):
+    """The files themselves and all that links lead to from there: another file, or whatever a folder holds, with the links in it."""
+    found, waiting = set(), set(names)
+    while waiting:
+        found |= waiting
+        places = tuple(f"{ends[name]}/".lstrip("/") for name in waiting & ends.keys())
+        waiting = {name for name in listed if f"{name}/".startswith(places)} - found
+    return found
+
+
 def _measure(root, snapshot, specs, base_ref, timeout):
     """Compare the workloads whose files differ from the base, and say of each other one why it did not run."""
     base = change_snapshot.read(root, base_ref)
@@ -198,10 +208,11 @@ def _measure(root, snapshot, specs, base_ref, timeout):
         row = {"argv": argv, "files": patterns}
         found = {glob: {name for name in base.listed | snapshot.listed if rule_globs.glob_match(glob, name)} for glob in patterns}
         files = set().union(*found.values())
-        ends = tuple(f"{side.ends[name]}/".lstrip("/") for side in (base, snapshot) for name in files & side.ends.keys())
+        # Where Git writes a link as a file, as Windows may need it, only the base knows where it ends.
+        before, now = _reached(files, base.listed, base.ends), _reached(files, snapshot.listed, base.ends | snapshot.ends)
         if nothing := [glob for glob, names in found.items() if not names]:
             row |= {"status": "error", "why": f"no file of the project matches {', '.join(nothing)}"}
-        elif not any(name in files or f"{name}/".startswith(ends) for name in changed):  # What a link leads to counts as well.
+        elif before == now and not before & changed:
             row |= {"status": "skipped", "why": f"nothing differs from {base_ref} in {wording.plural(len(files), 'matching file')}"}
         else:
             budgets = {"max_" + key: limits.get(key) for key in BUDGETS}
