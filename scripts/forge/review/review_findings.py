@@ -585,8 +585,7 @@ def check(args) -> int:
 def _sources(planning: Path, target: Path) -> dict:
     """Each source file that is not the plan's own, with its observed digest."""
     plan = mutable_inputs.plan_scope(planning, target)
-    names = [path.relative_to(target).as_posix() for path in mutable_inputs.source_paths(target)
-             if not mutable_inputs.covered(path, plan)]
+    names = mutable_inputs.uncovered_names(target, mutable_inputs.source_paths(target), plan)
     return mutable_inputs.code_observations(target, names)
 
 

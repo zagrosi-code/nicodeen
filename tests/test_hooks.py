@@ -10,21 +10,24 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from attestation_support import CHECK, PLAN
-from forge_test_helpers import MANUAL_WAIVER, run_cmd, run_raw
+from attestation_support import CHECK, PLAN, new_repository
+from forge_test_helpers import MANUAL_WAIVER, git_out, run_cmd, run_raw
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, invoke, make_plan
 from test_compatibility_workflows import record
 from test_contract_amendments import started
 from test_project_commands import BOUND_BY_PERMISSIONS, UNKNOWN_HOME, cause_of, link_to_itself, unreadable
 from test_review_packet import finished
+from test_state_first import PLAN as STATE_FIRST, write_workspace
 from test_workflow_admission import two_sections
 
 ROOT = Path(__file__).resolve().parents[1]
 TOO_DEEP = "[" * 100_000  # Up to Python 3.13, parsing it raises RecursionError.
+PASSING = [sys.executable, "-c", "import sys; sys.exit(0)"]
 NAMED_PIPES = pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes, which POSIX has")
 
 
@@ -237,6 +240,105 @@ def test_context_hooks_answer_from_records(forge, project, capsys, monkeypatch):
     code, out, _ = cli(forge, capsys, "resume", "--planning-dir", str(planning))
     assert code == 0 and json.loads(out)["brief"] == brief
     assert run_hook(forge, capsys, monkeypatch, "compact", {**compact, "source": "startup"}, planning)[:2] == (0, None)
+
+
+@pytest.fixture
+def listings(monkeypatch):
+    """The time limit of each listing of a project's files that Git is asked for."""
+    limits, run = [], subprocess.run
+
+    def listed(argv, *args, **options):
+        if "ls-files" in argv:
+            limits.append(options["timeout"])
+        return run(argv, *args, **options)
+
+    monkeypatch.setattr(subprocess, "run", listed)
+    return limits
+
+
+def test_a_prompt_does_not_wait_for_the_project_to_be_read(forge, tmp_path, capsys, monkeypatch, listings):
+    """The scope hook runs at each prompt, where reading a very large project would take longer than a person waits."""
+    hashed, sha256 = [], forge.mutable_inputs._sha256
+    monkeypatch.setattr(forge.mutable_inputs, "_sha256", lambda stream: hashed.append(stream) or sha256(stream))
+
+    def run(*args):
+        code, out, _ = cli(forge, capsys, *args)
+        assert code == 0, out
+
+    def scope(planning) -> str | None:
+        listings.clear()
+        hashed.clear()
+        code, answer, error = run_hook(forge, capsys, monkeypatch, "scope", {"hook_event_name": "UserPromptSubmit"}, planning)
+        assert code == 0 and not listings and not hashed, (error, listings, hashed)
+        return answer and answer["hookSpecificOutput"]["additionalContext"].partition(" (run ")[0]
+
+    sections = new_repository(tmp_path / "sections")
+    (sections / "src").mkdir()
+    (sections / "src/labels.py").write_text("changed = True\n", encoding="utf-8")
+    run("implement-setup", "--sections-dir", str(sections / PLAN / "sections"), "--target-dir", str(sections))
+    run("implement-progress", "--planning-dir", str(sections / PLAN), "--section", SECTION, "--stage", "started")
+    assert hashed and scope(sections / PLAN) == f"nicodeen scope: {SECTION} owns src/labels.py, tests/test_labels.py"
+    assert scope(finished(forge, tmp_path / "whole") / PLAN) is None
+
+    direct = ("direct", "--planning-dir", str(sections / "small"), "--stage")
+    run(*direct, "start", "--request", "Trim label edges.", "--target-dir", str(sections))
+    run(*direct, "baseline", "--", *PASSING)
+    (sections / "source.py").write_text("value = 2\n", encoding="utf-8")
+    run(*direct, "green", "--", *PASSING)
+    assert scope(sections / "small") == "nicodeen scope: Direct change owns source.py"
+
+    (lean := tmp_path / "lean").mkdir()
+    (write_workspace(lean) / ".planning/plan.md").write_text(STATE_FIRST, encoding="utf-8")
+    run("plan-setup", "--file", str(lean / ".planning/spec.md"), "--target-dir", str(lean), "--state-first")
+    assert scope(lean / ".planning") == "nicodeen scope: section-01-trim owns src/labels.py, tests/test_labels.py"
+
+
+@pytest.mark.parametrize("slow", ["git", "names", "contents"])
+def test_hooks_answer_before_the_host_gives_up_on_them(forge, tmp_path, capsys, monkeypatch, listings, slow):
+    """A host ends a hook after its limit and goes on: a stop would pass unchecked, and a resumed session lack its brief.
+    What a late one found is no next step: a finished run would seem to need its whole test run again."""
+    repo, stop, compact = finished(forge, tmp_path / "whole"), {"hook_event_name": "Stop"}, {"hook_event_name": "SessionStart", "source": "compact"}
+
+    def brief(planning) -> str:
+        code, answer, error = run_hook(forge, capsys, monkeypatch, "compact", compact, planning)
+        assert code == 0, error
+        return answer["hookSpecificOutput"]["additionalContext"]
+
+    assert run_hook(forge, capsys, monkeypatch, "stop", stop, repo / PLAN)[1] is None
+    assert "with the current passing integration receipt" in brief(repo / PLAN)
+    (repo / "src/labels.py").write_text("changed = True\n", encoding="utf-8")
+    listings.clear()
+    answer = run_hook(forge, capsys, monkeypatch, "stop", stop, repo / PLAN)[1]
+    assert answer is not None and "(stale receipts: integration)" in answer["reason"]
+    assert len(listings) == 1 and 0 < listings[0] <= forge.hook_table.HOOKS["stop"][3] - 10  # The project is read once.
+
+    (lean := tmp_path / "lean").mkdir()
+    git_out(lean, "init", "-q")
+    (write_workspace(lean) / ".planning/plan.md").write_text(STATE_FIRST, encoding="utf-8")
+    code, out, _ = cli(forge, capsys, "plan-setup", "--file", str(lean / ".planning/spec.md"), "--target-dir", str(lean), "--state-first")
+    assert code == 0, out
+    module, name = {"git": (subprocess, "run"), "names": (forge.git_listing, "look_up_entry"), "contents": (forge.mutable_inputs, "_sha256")}[slow]
+    passed, work = 0.0, getattr(module, name)
+
+    def slowly(*args, **options):
+        nonlocal passed
+        passed += options.get("timeout", 60)
+        if slow == "git":
+            raise subprocess.TimeoutExpired(args[0], options["timeout"])
+        return work(*args, **options)
+
+    monkeypatch.setattr(forge.answer_time, "time", SimpleNamespace(monotonic=lambda: passed))
+    monkeypatch.setattr(module, name, slowly)
+    late = "reading the project took longer than the {} seconds that a hook has for it"
+
+    def see(planning) -> str:
+        return forge.wording.shell_command(forge.command_args.command("status", "--path", str(planning)))
+
+    assert run_hook(forge, capsys, monkeypatch, "stop", stop, repo / PLAN)[1] == {
+        "decision": "block", "reason": f"nicodeen cannot check whether run {repo / PLAN} is finished: {late.format(50)}. See what is left: {see(repo / PLAN)}"}
+    for planning in (repo / PLAN, lean / ".planning"):
+        assert f"- Next action: {late.format(20)}, so run {see(planning)}\n" in brief(planning)
+    assert "- Section: section-01-trim\n" in brief(lean / ".planning")
 
 
 def block_section(forge, capsys, planning, reason="REQ-001 contradicts the caller contract."):

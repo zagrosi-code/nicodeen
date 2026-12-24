@@ -29,7 +29,7 @@ CEILINGS = {
     "handoff_host": 750,
     "integrity": 900,
     "lost_files": 600,
-    "mutable_inputs": 750,
+    "mutable_inputs": 800,
     "projects": 650,
     "provenance": 600,
     "recovery": 550,

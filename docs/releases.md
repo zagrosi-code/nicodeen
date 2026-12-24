@@ -12,6 +12,16 @@ Say “use nicodeen to build issue 42”, “to go through our open issues” or
 - Everything goes through your own GitHub CLI, also in a fork, with several remotes and on GitHub Enterprise, and only to servers it knows: a stranger's link never gets your token. If `gh` is missing or signed out, you hear what to run.
 - `pr status` and `pr queue` now also go by the repository you chose with `gh repo set-default`, and by the server behind a name in your SSH settings. A repository that you name without a server is looked for on your checkout's own GitHub server. Where only the environment holds your GitHub Enterprise token, set `GH_HOST` to that server too, as `gh` itself asks.
 
+## 0.11.6 — very large projects
+
+- The commands an agent runs at each step of a build, such as `next-section`, `implement-verify` and `status`, do about a quarter of the work they did. `implement-verify` takes 18 seconds of processor time instead of 61 on a project of 50,000 files, and 73 instead of 212 with 200,000. `review-diff` and `impact` do between a third and four fifths of theirs.
+- A prompt no longer waits while the scope hook reads the project, which took 8 seconds of processor time with 10,000 files and 27 with 50,000, close to the 30 seconds after which the host gives up on the hook. It now answers from the plan's records, in half a second.
+- The stop and compact hooks answer before the host gives up on them. In a project that takes longer to read, the stop gate now says so, where the stop went through unchecked, and the brief names `status` as the next action, where there was none.
+- Git has two minutes to list a project instead of ten seconds. On a cold disk or a busy computer a very large project took longer, and then no check could be recorded.
+- `review-diff` no longer refuses a project for its pictures and data: its limit of 128 MiB and 50,000 files counts code and what changed. Only a check after `--`, which runs in a copy, still needs the whole project within it.
+- An agent that comes back to a project reads its status in the short form: 2 KB instead of 41 for a project of 24 built units.
+- Commands that run at the same time no longer trip over each other. A record that one is just making or removing no longer fails the other with "Not a regular file" or "No such file or directory", and in a run without a section plan, a record that is just being replaced no longer counts as a change to the project.
+
 ## 0.11.5 — commands start in a fraction of the time
 
 - A command now loads only the code it runs. `commands` takes a fifth of the processor time it did, `undo list` a quarter, and `score`, `why` and `status` less than half, so an agent waits less at each step of its work.

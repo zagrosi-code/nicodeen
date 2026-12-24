@@ -204,10 +204,12 @@ def summary(planning_dir: Path, record: dict[str, Any], current: dict[str, str] 
             "commands": {"status": command("status", "--path", str(planning_dir)), **({"next": argv} if argv else {})}}
 
 
-def status_payload(planning_dir: Path) -> dict[str, Any]:
-    """Everything a resumed session needs, without writing; scope is as the last stage measured it."""
+def status_payload(planning_dir: Path, *, check_fresh: bool = True) -> dict[str, Any]:
+    """Everything a resumed session needs, without writing; scope is as the last stage measured it. `check_fresh=False` is
+    for callers that show no next action: it leaves the project unread."""
     record = load(planning_dir)
-    current, unread = state_first.readable_tree(planning_dir, state_first.target_dir(planning_dir, record))
+    current, unread = (state_first.readable_tree(planning_dir, state_first.target_dir(planning_dir, record))
+                       if check_fresh else (None, []))
     return {"success": True, **summary(planning_dir, record, current), "notes": state_first.latest_notes(planning_dir),
             "changed_since_status": state_first.changed_files(planning_dir, current),
             **({"warnings": unread} if unread else {})}
