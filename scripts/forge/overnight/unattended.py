@@ -328,8 +328,9 @@ def placed(folder: str, words: list[str]) -> list[str]:
 
 def in_folder(command: list[str]) -> tuple[str, list[str]]:
     """The folder of the checkout that an approved command is for, and its words there: a check of a subfolder reads
-    `sh -c 'cd web && npm test'`, and a session that went there runs `npm test`."""
-    if command[:2] == ["sh", "-c"] and len(command) == 3 and re.fullmatch(r"cd [^;&|<>$`]+ && [^;&|<>$`]+", command[2]):
+    `sh -c 'cd web && npm test'`, and a session that went there runs `npm test`. A script of several lines is no such command: a shell
+    runs each of them, where `shlex` takes the break for a space."""
+    if command[:2] == ["sh", "-c"] and len(command) == 3 and re.fullmatch(r"cd [^;&|<>$`\r\n]+ && [^;&|<>$`\r\n]+", command[2]):
         words = shlex.split(command[2])
         if words[2] == "&&":
             return words[1], words[3:]

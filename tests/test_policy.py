@@ -107,6 +107,20 @@ def test_a_session_nobody_watches_runs_only_approved_commands_through_the_helper
     assert "approved" not in payload["error"]  # It fails later, for want of a plan.
 
 
+@pytest.mark.parametrize("argv", [
+    ["sh", "-c", "cd web && npm test\nmkdir ran"], ["sh", "-c", "cd web && npm test\r\nmkdir ran"],
+    ["sh", "-c", "cd web && npm test # fine\nmkdir ran"], ["sh", "-c", "cd web\nmkdir ran && npm test"], ["sh", "-c", "npm test\nmkdir ran"], ["bash", "-lc", "cd web && npm test\nmkdir ran"],
+    ["sh", "-c", "cd web && sh -c 'npm test\nmkdir ran'"], ["sh", "-c", "cd web && sh -c $'npm test\\nmkdir ran'"],
+    ["sh", "-c", "cd web && eval 'npm test\nmkdir ran'"], ["sh", "-c", "cd web && sh <<X\nnpm test\nmkdir ran\nX"]])
+def test_no_second_line_comes_with_an_approved_command_through_the_helper(tmp_path, approved, argv):
+    """A shell runs what stands behind a line break, which `shlex` takes for a space."""
+    runtime = forge()
+    approved(tmp_path, [["npm", "test"], ["sh", "-c", "cd web && npm test"]])
+    with pytest.raises(PermissionError, match="is not among the commands approved for this run: `npm test` here and in web"):
+        runtime.verification.run_check(argv, tmp_path, 5)
+    runtime.unattended.check_command(["sh", "-c", "cd web && npm test -- cart"])
+
+
 def test_any_command_runs_where_the_user_approved_any(tmp_path, approved):
     approved(tmp_path)
     _, payload = run(forge(), "implement-verify", "--planning-dir", str(tmp_path), "--target-dir", str(tmp_path), "--", "sh", "-c", "true")

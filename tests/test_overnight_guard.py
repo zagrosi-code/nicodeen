@@ -78,6 +78,17 @@ def test_whatever_else_the_users_settings_allow_is_refused(judged, command, show
 
 
 @pytest.mark.parametrize("command", [
+    "npm test\n{0}", "npm test # it's fine\n{0}", "cd web && npm run lint\n{0}", "sh -c 'npm test\n{0}'", "sh -c 'npm test # fine\n{0}'",
+    'bash -lc "cd web && npm run lint\n{0}"', "sh -c $'npm test\\n{0}'", "bash -c $'npm test\n{0}'", "eval 'npm test\n{0}'",
+    "eval npm test $'\\n' {0}", "sh <<'X'\nnpm test\n{0}\nX", "cat <<X | bash -s\nnpm test\n{0}\nX", "sh <<< $'npm test\\n{0}'",
+    "printf 'npm test\\n{0}' | sh", "sh -c \"sh -c 'npm test\n{0}'\"", "n=$'\\n'; sh -c \"npm test${{n}}{0}\"", "echo `npm test\n{0}`",
+    "timeout 60 sh -c 'npm test\n{0}'", "find . -exec sh -c 'npm test\n{0}' \\;"])
+def test_a_line_break_ends_an_approved_command(judged, command):
+    assert judged(command.format("npm test")) is None
+    assert "unattended: `node x.js` is not among the commands approved for this run" in judged(command.format("node x.js"))
+
+
+@pytest.mark.parametrize("command", [
     "env -u NICODEEN_UNATTENDED {0}", "NICODEEN_UNATTENDED= {0}", "export NICODEEN_UNATTENDED=x; {0}", "env -i PATH=$PATH {0}",
     "unset NICODEEN_UNATTENDED && {0}", "declare +x NICODEEN_UNATTENDED; {0}", "typeset +x NICODEEN_UNATTENDED; {0}",
     "export -n NICODEEN_UNATTENDED; {0}", "exec -c {0}", "exec -lc {0}", "let NICODEEN_UNATTENDED=0; {0}",
