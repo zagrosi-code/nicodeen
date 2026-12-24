@@ -219,12 +219,13 @@ class Runner(_work.Work):
         return entry
 
     def _forget(self, entry: Mapping[str, Any]) -> None:
-        """Drop a round whose session never began."""
+        """Drop a round whose session never began. Its folder goes first: once the state says nothing of it, nobody would clear
+        that away, and no session could begin there."""
+        shutil.rmtree(place := self._place(entry), ignore_errors=True)
+        place.with_suffix(".json").unlink(missing_ok=True)
         self.rounds.pop()
         self.state["unfinished"] = entry["unit"] if entry["goes_on"] else None
         self.save()
-        shutil.rmtree(place := self._place(entry), ignore_errors=True)
-        place.with_suffix(".json").unlink(missing_ok=True)
 
     def _approved(self, held: list[str]) -> dict[str, Any]:
         """What the helper and the guard hold a session to."""

@@ -754,6 +754,27 @@ def test_a_session_that_never_began_counts_for_nothing(night):
     assert all(text in brief.read_text(encoding="utf-8") for text in ("REQ-003, monthly", "The shop pays"))
 
 
+def test_a_second_crash_while_such_a_session_is_dropped_ends_no_run(night):
+    work = night.runtime.overnight_work.Work
+    save = work.save
+
+    def dies(folder, *args):
+        folder.mkdir(parents=True)
+        raise Killed
+
+    def dies_once_it_is_dropped(self):
+        save(self)
+        if not self.rounds:
+            raise Killed
+
+    for place, name, instead in ((night.runtime.headless, "start", dies), (work, "save", dies_once_it_is_dropped)):
+        with night.patch.context() as off, pytest.raises(Killed):
+            off.setattr(place, name, instead)
+            night.go()
+    end, rounds = night.go(night.build(AUTH), night.build(BILLING, REPORTS))
+    assert end.how == "complete" and len(rounds) == 2
+
+
 def test_an_answer_to_what_a_killed_run_had_just_asked_stands(night):
     def dies(*args):
         raise Killed
