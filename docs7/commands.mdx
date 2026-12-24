@@ -4,12 +4,12 @@ sidebarTitle: Commands
 description: The commands behind the skills, for agents and for people who like to look themselves. What each one answers, how to read it and what the words in a report mean.
 ---
 
-Say what you need and nicodeen runs these for you. Run them yourself to look at a project: the
-commands in the next section change no code.
+Say what you need and nicodeen runs these for you. Run them yourself to look at a project: those
+in the next section change no code.
 
 ## Copy a command
 
-Work from the project root. The first line finds the installed copy of nicodeen. Replace the
+Work from the project root. The first line finds the installed nicodeen. Replace the
 sample files, test command and plan with yours.
 
 ```bash
@@ -32,6 +32,8 @@ python3 "$helper" test-gaps --pretty -- npm test
 python3 "$helper" doc-check --pretty
 # Which ways into this app need a check?
 python3 "$helper" security-scan --pretty
+# Which screens did this branch change?
+python3 "$helper" design compare --pretty
 # Is this branch ready for review?
 python3 "$helper" pr ready --pretty
 # What would an undo change?
@@ -48,7 +50,7 @@ python3 "$helper" auto-update status --pretty
 
 The guides on [plans](/resume), [reviews](/review), [leftovers](/cleanup),
 [test gaps](/write-tests), [docs](/agents-md), [security](/security-check),
-[pull requests](/pull-request), [undo](/undo), [mutation checks](/verification),
+[screens](/design), [pull requests](/pull-request), [undo](/undo), [mutation checks](/verification),
 [reviewers](/models), [teams](/team) and [updates](/update) explain the results.
 
 ## List the commands
@@ -95,7 +97,7 @@ python3 "$helper" why REQ-002 --planning-dir "$plan" --pretty
 
 For a line that a finished plan wrote, the first command names the section, requirement,
 checks and tests behind it. The second lists the code and tests behind one requirement.
-Shortened, the first answer looks like this:
+The first answer, shortened:
 
 ```text
 src/labels.py:12: nicodeen provenance; plain git blame: 2b17536b2313 Alex 2026-12-18 "feat: trim labels"
@@ -120,7 +122,7 @@ python3 "$helper" lessons select --touched src/labels.py --words "label format" 
 ```
 
 The first lists the project rules, decision records and lessons that cover the file, binding
-ones first. The second prints the lessons that earlier work recorded, narrowed to the file
+first. The second prints the lessons that earlier work recorded, narrowed to the file
 and words once they exceed 12,000 bytes. Both only read. To add one, say “Use nicodeen to
 remember: dates are stored in UTC”. See
 [path-scoped rules](https://github.com/zagrosi-code/nicodeen/blob/main/docs/rules.md) and
@@ -134,8 +136,8 @@ plan="/absolute/path/to/the/saved/plan"
 python3 "$helper" build-report --planning-dir "$plan"
 ```
 
-This reports the checks a plan ran, how long they took and which ones repeated, without
-running anything. A total of `null` means that a record is missing. See
+This reports the checks a plan ran, how long they took and which repeated, without
+running anything. A `null` total means that a record is missing. See
 [build measurements](https://github.com/zagrosi-code/nicodeen/blob/main/docs/build-measurements.md).
 
 ## Go further

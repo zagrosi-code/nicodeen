@@ -14,7 +14,7 @@ from urllib.parse import quote, urlsplit
 
 from ..core import output, storage, wording
 from . import browser as _browser
-from . import design_plan
+from . import design_plan, installed_browser
 
 ADDRESS = re.compile(r"(?:https?|file|data):")
 
@@ -122,7 +122,7 @@ class _Server(ThreadingHTTPServer):
 @contextmanager
 def _served(folder: Path) -> Iterator[_Server]:
     """A local server for one folder, on a port of its own."""
-    _browser.confined()
+    installed_browser.confined()
     server = _Server(("127.0.0.1", 0), partial(_Files, directory=str(folder)))
     threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     try:

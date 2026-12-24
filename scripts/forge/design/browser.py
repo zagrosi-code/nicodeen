@@ -14,9 +14,7 @@ import json
 import os
 from pathlib import Path
 import queue
-import re
 import secrets
-import shutil
 import socket
 import struct
 import subprocess
@@ -28,18 +26,8 @@ from urllib.parse import urlsplit
 
 from ..core import child_process
 from ..core.throwaway import ThrowawayFolder
+from .installed_browser import BrowserError, confined, locate, profile_home
 
-# A browser named here wins; the second is the variable other tools already read.
-OVERRIDES = ("NICODEEN_BROWSER", "CHROME_PATH")
-MAC_APPS = ("Google Chrome", "Chromium", "Microsoft Edge", "Brave Browser")
-COMMANDS = ("google-chrome-stable", "google-chrome", "chromium", "chromium-browser", "microsoft-edge-stable",
-            "microsoft-edge", "brave-browser")
-WINDOWS_PATHS = ("Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe",
-                 "Chromium/Application/chrome.exe", "BraveSoftware/Brave-Browser/Application/brave.exe")
-# Browsers that test tools download, by the folders and file names those tools use.
-DOWNLOADS = ("chromium-*", "chrome/*", "chromium_headless_shell-*", "chrome-headless-shell/*")
-EXECUTABLES = ("Google Chrome for Testing", "Chromium", "chrome", "chrome.exe", "headless_shell", "headless_shell.exe",
-               "chrome-headless-shell", "chrome-headless-shell.exe")
 FLAGS = ("--headless=new", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check",
          "--disable-extensions", "--disable-background-networking", "--disable-component-update", "--disable-sync",
          "--disable-default-apps", "--disable-breakpad", "--disable-dev-shm-usage", "--disable-background-timer-throttling",
@@ -48,6 +36,7 @@ FLAGS = ("--headless=new", "--remote-debugging-port=0", "--no-first-run", "--no-
          "--enable-unsafe-swiftshader")
 START_SECONDS = 30.0
 CALL_SECONDS = 60.0
+LOST_SECONDS = 20.0  # A picture takes a fraction of a second, or a few on a busy computer. One that takes this long won't come.
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # On Windows, closing the terminal would take the watcher along with it.
 BLUNDERS = {"TypeError", "ReferenceError", "SyntaxError", "RangeError", "URIError", "EvalError"}  # Nobody throws these to say that a server failed.
 QUIET_SECONDS = 0.25  # No request for this long counts as a page that has finished loading.
@@ -81,65 +70,12 @@ CHANGED = """async (...pngs) => {
 }"""
 
 
-class BrowserError(OSError):
-    """The browser could not be found, started or driven; never a verdict on the page."""
+class Unanswered(BrowserError):
+    """The browser was asked for something and has not answered in time."""
 
 
 class Unreachable(BrowserError):
     """The browser is well, but nothing answers at the page's address."""
-
-
-def confined() -> None:
-    """A host may run commands in a sandbox that refuses both the port a page is served from and the browser itself. Say so before either fails in its own words."""
-    try:
-        with socket.socket() as port:
-            port.bind(("127.0.0.1", 0))
-    except PermissionError as exc:
-        raise BrowserError("This shell may open neither a port nor a browser, as in the sandbox some hosts run commands in. Run the same command outside it: "
-                           "in Codex, ask for escalated permissions.") from exc
-
-
-def _downloaded() -> list[Path]:
-    """Browsers in the caches of Playwright and Puppeteer, newest first."""
-    home = Path.home()
-    caches = [Path(os.environ["PLAYWRIGHT_BROWSERS_PATH"])] if os.environ.get("PLAYWRIGHT_BROWSERS_PATH") else []
-    caches += [home / "Library/Caches/ms-playwright", home / ".cache/ms-playwright", home / ".cache/puppeteer"]
-    if local := os.environ.get("LOCALAPPDATA"):
-        caches.append(Path(local, "ms-playwright"))
-
-    def version(folder: Path) -> list[int]:
-        return [int(part) for part in re.findall(r"\d+", folder.name)]
-
-    found = []
-    for pattern in DOWNLOADS:
-        folders = sorted((folder for cache in caches for folder in cache.glob(pattern)), key=version, reverse=True)
-        found += [path for folder in folders for path in folder.rglob("*") if path.name in EXECUTABLES and path.is_file()]
-    return found
-
-
-def locate(explicit: str | None = None) -> Path:
-    """The browser to run: the one named, else an installed one, else one a test tool downloaded."""
-    for source, value in (("--browser", explicit), *((name, os.environ.get(name)) for name in OVERRIDES)):
-        if value:
-            path = shutil.which(value) or value
-            if not Path(path).is_file():
-                raise BrowserError(f"{source} names no browser: {value}")
-            return Path(path)
-    if sys.platform == "darwin":
-        installed = [root / f"{name}.app/Contents/MacOS/{name}" for name in MAC_APPS
-                     for root in (Path("/Applications"), Path.home() / "Applications")]
-    elif os.name == "nt":
-        roots = [os.environ[name] for name in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA") if os.environ.get(name)]
-        installed = [Path(root, path) for path in WINDOWS_PATHS for root in roots]
-    else:
-        installed = [Path(path) for name in COMMANDS if (path := shutil.which(name))]
-    for path in installed:
-        if path.is_file():
-            return path
-    if downloaded := _downloaded():
-        return downloaded[0]
-    raise BrowserError("No Chromium-family browser found. Install Chrome, Chromium, Edge or Brave, or name one with "
-                       f"--browser or {OVERRIDES[0]}.")
 
 
 def _meant(url: str, pattern: str) -> bool:
@@ -212,19 +148,13 @@ class _Socket:
             self._socket.shutdown(socket.SHUT_RDWR)
 
 
-def _profile_home(browser: Path) -> str | None:
-    """Ubuntu's packaged browser has a /tmp of its own, so its profile must lie in a folder both sides see."""
-    common = Path.home() / "snap" / browser.name / "common"
-    return str(common) if (str(browser).startswith("/snap/") or str(browser.resolve()).startswith("/snap/")) and common.is_dir() else None
-
-
 class Browser:
     """One headless browser for the length of a `with` block."""
 
     def __init__(self, explicit: str | None = None, more: Iterable[str] = ()):
         confined()
         self.path = locate(explicit)
-        self._profile = ThrowawayFolder(prefix="nicodeen-browser-", dir=_profile_home(self.path))
+        self._profile = ThrowawayFolder(prefix="nicodeen-browser-", dir=profile_home(self.path))
         self._next = 0
         self.events: list[dict[str, Any]] = []
         self._answers: dict[str | None, dict[str, Any]] = {}  # By page, or for whoever asks.
@@ -332,7 +262,7 @@ class Browser:
             try:
                 message = self._receive(deadline)
             except TimeoutError:
-                raise BrowserError(f"{method} did not finish within {seconds:.0f} seconds.") from None
+                raise Unanswered(f"{method} did not finish within {seconds:.0f} seconds.") from None
             if message.get("id") == number:
                 if "error" in message:
                     raise BrowserError(f"{method}: {message['error'].get('message', message['error'])}")
@@ -533,6 +463,9 @@ class Page:
         if transparent:
             self.call("Emulation.setDefaultBackgroundColorOverride", {"color": {"r": 0, "g": 0, "b": 0, "a": 0}})
         try:
+            # Chrome has the page drawn once more for a picture and waits to hear of it, on a busy computer now and then for good. Asked again, it has it drawn anew.
+            with suppress(Unanswered):
+                return base64.b64decode(self.call("Page.captureScreenshot", params, LOST_SECONDS)["data"])
             return base64.b64decode(self.call("Page.captureScreenshot", params)["data"])
         finally:
             if transparent:

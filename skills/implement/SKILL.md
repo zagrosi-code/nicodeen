@@ -94,9 +94,9 @@ or watch without existing authorization.
 
 Before the returned postflight action, run one [user test](../user-testing/SKILL.md) when asked, or at `standard` or
 `deep` for runnable user-facing changes. For a visible change, `design check` with the plan's `design.json` must
-pass. Review the diff and affected callers for justified cleanup. Reuse a
-fresh integration receipt from the last section; otherwise capture the full `test_command` once with
-`implement-verify` **without** `--section`. Then run the [whole-change review](references/finish-review.md); for
+pass, and [compare](../design/references/compare.md) may show only what was meant. Review the diff and affected
+callers for justified cleanup. Reuse a fresh integration receipt from the last section; otherwise capture the full
+`test_command` once with `implement-verify` **without** `--section`. Then run the [whole-change review](references/finish-review.md); for
 one `lean` section, the [lean route](../nicodeen/references/lean-route.md) covers it. Run one final postflight
 without `--run-tests`. Later edits need fresh receipts; superseded ones stay in
 [receipt history](references/verification.md).

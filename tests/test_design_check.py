@@ -1,5 +1,6 @@
 """Faults a page can have, each drawn in a real browser and found by the design check, beside a sound page it passes."""
 import base64
+from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -748,13 +749,25 @@ def test_steps_that_share_a_moment_are_found(browser, tmp_path):
     assert "text-overlap" in {row["rule"] for row in found.rows()}
 
 
-def test_a_scene_is_read_on_a_small_laptop_too(pair, tmp_path):
+def test_a_scene_is_read_on_a_small_laptop_too(pair, tmp_path, monkeypatch):
     """Its list has room on a tall screen, and runs over the headline on a low one."""
     page = tmp_path / "page.html"
     page.write_text(SOUND.replace("<main>", """<section style="height:300vh"><div style="position:sticky;top:0;height:100vh;overflow:hidden"><p style="position:absolute;top:20px;left:30px;height:560px;display:flex;align-items:end">
       <span>The last line of a long list</span></p><h2 style="position:absolute;bottom:60px;left:30px;margin:0">Everything on one page</h2></div></section><main>"""), encoding="utf-8")
+    opened, visited, call = set(), set(), FORGE.browser.Browser.call
+
+    def count(own, method, params=None, session=None, *rest):
+        answer = call(own, method, params, session, *rest)
+        if method == "Target.attachToTarget":
+            opened.add(answer["sessionId"])
+        if method == "Page.navigate":
+            visited.add(session)
+        return answer
+
+    monkeypatch.setattr(FORGE.browser.Browser, "call", count)
     rows = [row for row in FORGE.design_check.measure(pair, [(page.as_uri(), {}, True)])[0]["findings"] if row["rule"] == "text-overlap"]
     assert rows and {1280} <= set(rows[0]["widths"]) and not {390, 820, 1440} & set(rows[0]["widths"]), rows
+    assert len(opened) > 15 and len(opened - visited) <= 2, "Each browser needs one window to work on pictures in. More of them cost more than the work."
 
 
 def test_words_under_a_card_that_lets_the_pointer_through_are_not_judged(browser, tmp_path):
@@ -1267,6 +1280,45 @@ def test_a_browser_closes_when_its_profile_cannot_be_removed(browser, monkeypatc
         with FORGE.browser.Browser(str(browser.path)) as own:
             answer = own.page().evaluate("() => 2 + 2")
     assert answer == 4 and own._process.poll() is not None
+
+
+def test_a_picture_that_does_not_come_is_asked_for_again(browser, monkeypatch):
+    page, send, asked = browser.page(), browser._send, []
+
+    def lose(method, params, session):
+        """Chrome never hears of the first picture, and the second comes when the third has been asked for."""
+        asked.append(method)
+        return 0 if len(asked) == 1 else send(method, params, session)
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(browser, "_send", lose)
+            patch.setattr(FORGE.browser, "LOST_SECONDS", 0.3)
+            assert page.capture()[1:4] == b"PNG" and asked == ["Page.captureScreenshot"] * 2
+            patch.setattr(FORGE.browser, "LOST_SECONDS", 0)
+            assert page.capture()[1:4] == b"PNG" and asked == ["Page.captureScreenshot"] * 4
+        assert page.evaluate("() => 2 + 2") == 4
+    finally:
+        page.close()
+
+
+def test_a_crew_starts_a_browser_only_when_a_job_finds_none_idle(monkeypatch):
+    started = []
+
+    class Told(nullcontext):
+        def __init__(self, *_):
+            super().__init__(self)
+            started.append(self)
+
+    monkeypatch.setattr(FORGE.browser, "Browser", Told)
+    monkeypatch.setattr(FORGE.browser.os, "cpu_count", lambda: 8)
+    for jobs, together in ((1, 1), (3, 3), (12, 4)):
+        started.clear()
+        with FORGE.browser.crew() as share:
+            for _ in range(3):
+                met = threading.Barrier(together)  # So many jobs have to be at work at the same time.
+                share([lambda _, met=met: met.wait(20)] * jobs)
+        assert len(started) == together, jobs
 
 
 def test_a_crew_shares_jobs_and_leaves_no_browser_behind(browser):

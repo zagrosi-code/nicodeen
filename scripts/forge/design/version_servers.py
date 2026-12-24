@@ -20,6 +20,7 @@ from ..changes import provenance
 from ..core import child_process, redaction, storage, wording
 from ..core.throwaway import ThrowawayFolder
 from . import browser as _browser
+from . import installed_browser
 
 START_SECONDS = 180  # For a server that builds the site first.
 INSTALLED = {"node_modules", "vendor", "bower_components"}  # Folders of packages, which Git seldom keeps.
@@ -56,7 +57,7 @@ def beside(repo: Path) -> str | None:
 @contextmanager
 def both(repo: Path, before: Path, inside: str, command: str) -> Iterator[tuple[list[str], list[str]]]:
     """The addresses of the command's two servers, one in the old version's checkout and one in a copy of the files as they are now, and what was left out."""
-    _browser.confined()
+    installed_browser.confined()
     with ThrowawayFolder(prefix="nicodeen-compare-", dir=beside(repo)) as folder:
         now = Path(folder).resolve() / "now"
         notes = _copied(repo, now, before)

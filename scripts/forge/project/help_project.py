@@ -34,6 +34,10 @@ TOPICS = {
                    r"(?:block|stop|prevent) (?:\w+ ){0,4}(?:from|delet\w*|push\w*|read\w*|command\w*)|before (?:you|it|the agent) (?:stops?|finish\w*)",
                    ["hooks install", "hooks self-test", "hooks uninstall"],
                    "Use nicodeen to block risky commands in this project, and to keep you working until its tests pass."),
+    "screens": (r"(?:did|does|do) to (?:\w+ ){0,2}(?:screens?|pages?)|(?:did|does|has|have) (?:\w+ ){1,4}chang\w* (?:\w+ ){0,3}(?:look|layout|screens?|pages?)|"
+                r"which (?:screens?|pages?) (?:\w+ ){0,4}(?:chang\w*|mov\w*)|before[- ]and[- ]after (?:pictures?|screenshots?|images?)|visual (?:regress\w*|diff\w*)",
+                ["design compare"],
+                "Use nicodeen to show me what my change did to every screen, and which ones moved that I never touched."),
     "pull-request": (r"(?:open|prepare|describe|write|ready|split|answer|address|fix) (?:\w+ ){0,4}(?:prs?|pull requests?|review comments?|feedback)|"
                      r"(?:prs?|pull requests?) (?:\w+ ){0,2}(?:ready|description|queue|comments?|blocked|green)|which (?:prs|pull requests)|"
                      r"review comments?|(?:failing|red|green) (?:\w+ ){0,2}(?:ci|checks?|build)",
