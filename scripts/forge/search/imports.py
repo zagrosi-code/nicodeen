@@ -109,6 +109,7 @@ class Imports:
     def __init__(self, root: Path, names: Collection[str]):
         self.root, self.names = root, names
         self.found: dict[str, tuple[Brought, ...]] = {}
+        self.passed: dict[str, set[str]] = {}
         self.modules_known: dict[tuple[str, tuple[str, ...]], str] = {}
         self.paths_known: dict[tuple[str, str], tuple[str, str]] = {}
         self.rules: dict[str, list[tuple[str, str, Any]]] = {}
@@ -125,8 +126,18 @@ class Imports:
         return any(one.file == source for one in self.of(path))
 
     def brings(self, path: str, source: str) -> bool:
-        """The same, or whether it leads to a folder over that one which may pass its names on."""
-        return any(one.file == source or one.passes(source) for one in self.of(path))
+        """The same, or whether it leads to a file that stands for a folder over that one and passes it on."""
+        return any(one.file == source or one.passes(source) and source in self._passed_on(one.file) for one in self.of(path))
+
+    def _passed_on(self, index: str) -> set[str]:
+        """All that a file which stands for a folder brings in, by itself or by way of others that do."""
+        if index not in self.passed:
+            found, left = self.passed.setdefault(index, set()), [index]
+            while left:
+                new = [one for one in self.of(left.pop()) if one.file not in found]
+                found.update(one.file for one in new)
+                left += {one.file for one in new if one.folder}
+        return self.passed[index]
 
     @functools.cached_property
     def modules(self) -> dict[str, list[str]]:

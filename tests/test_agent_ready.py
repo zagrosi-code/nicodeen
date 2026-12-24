@@ -189,24 +189,25 @@ def test_instructions_that_git_ignores_are_read_as_well(shop):
 
 def test_files_changed_often_without_a_test_are_named(shop):
     tests = ask(shop)["tests"]
-    assert [item["path"] for item in tests["none_found"]] == ["shop/mail.py", "shop/stock.py"]
-    assert (tests["example"], tests["command"]) == ("tests/test_invoices.py", "python -m pytest tests/test_invoices.py")
+    assert ([item["path"] for item in tests["none_found"]], tests["not_known"]) == (["shop/mail.py", "shop/stock.py"], [])
     # A test that holds the file's name may be about it, and so may one that uses a name which the package passes on.
     commit(shop, {"tests/test_phone_and_mail.py": "def test_it(): ...\n", "shop/__init__.py": "from .stock import reserve\n"}, "Test the phone")
-    assert ask(shop)["tests"]["none_found"] == []
+    report = ask(shop)
+    assert (report["tests"]["none_found"], report["tests"]["not_known"]) == ([], ["shop/mail.py", "shop/stock.py"])
+    assert report["not_looked_at"] == ["whether a test covers shop/mail.py and shop/stock.py, which neither a name nor an import tells"]
 
 
 def test_tests_are_missing_only_where_that_is_sure(shop, forge):
     def told(tests):
-        return next((line for line in forge.agent_ready._notes({"tests": {"command": None, "example": None} | tests, "instructions": {"files": ["AGENTS.md"], "wrong": [], "long": [
+        return next((line for line in forge.agent_ready._notes({"tests": tests, "instructions": {"files": ["AGENTS.md"], "wrong": [], "long": [
             {"path": "AGENTS.md", "lines": 300}], "more_long": 2}}) if "o test was found" in line), "")
 
     ten = [{"path": f"shop/{number}.py", "changes": 2} for number in range(8)]
     assert told({"looked_up": 10, "none_found": ten, "more_none_found": 2}) == "No test was found for any of the 10 files that changes touch most."
     assert told({"looked_up": 12, "none_found": ten, "more_none_found": 2}).endswith("shop/7.py (2 changes) and 2 more")
-    assert told({"looked_up": 1, "none_found": ten[:1], "more_none_found": 0}) == "Changed often, and no test was found by name or use: shop/0.py (2 changes)"
+    assert told({"looked_up": 1, "none_found": ten[:1], "more_none_found": 0}) == "Changed often, and no test was found by name or import: shop/0.py (2 changes)"
     # One of the other two may have a test, and that can't be told.
-    assert told({"looked_up": 3, "none_found": ten[:1], "more_none_found": 0}) == "Changed often, and no test was found by name or use: shop/0.py (2 changes)"
+    assert told({"looked_up": 3, "none_found": ten[:1], "more_none_found": 0}) == "Changed often, and no test was found by name or import: shop/0.py (2 changes)"
     commit(shop, {"tests/test_invoices.py": "def test_it(): ...\n", "tests/test_stock_of_mail.py": "def test_it(): ...\n"}, "Test by other means")
     tests = ask(shop)["tests"]
     assert (tests["looked_up"], tests["none_found"], tests["more_none_found"]) == (3, [], 0)

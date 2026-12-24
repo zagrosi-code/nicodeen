@@ -19,7 +19,6 @@ from . import ceilings as _ceilings
 from . import issue_titles as _issue_titles
 from . import obstacles as _obstacles
 from . import own_code as _own_code
-from . import run_one_test as _run_one_test
 from . import split_plan as _split_plan
 from . import test_finder as _test_finder
 from .past_changes import Change
@@ -77,15 +76,17 @@ def _obstacle(fix: _obstacles.Fix, done: Replay) -> dict[str, Any]:
 
 
 def _tests(root: Path, done: Replay) -> tuple[dict[str, Any], list[str]]:
-    """The files that changes touch most often and that no test can be found for, whether one test file can be run alone, and what was not looked at."""
+    """The files that changes touch most often and that have no test, and what was not looked at, such as those of which nothing tells."""
     often = Counter(path for change in done.changes for path in change.right if path in done.sources.code and PurePosixPath(path).suffix in _integrity.CODE_SUFFIXES)
     ranked = sorted((path for path in often if not SET_UP.search(path)), key=lambda path: (-often[path], path))[:LOOKED_UP]
-    finder, runner = _test_finder.Tests(root, done.sources.names), _run_one_test.Runner(root, done.sources.names)
+    finder = _test_finder.Tests(root, done.sources.names)
     covered = finder.of({path: done.sources.code[path] for path in ranked}, 1)
-    found = [tests[0] for tests in covered.values() if tests]
-    missing = [path for path in ranked if not covered[path] and not finder.unsure(path, done.sources.code[path])]
+    without = [path for path in ranked if not covered[path]]
+    unsure = [path for path in without if finder.unsure(path, done.sources.code[path])]
+    missing = [path for path in without if path not in unsure]
+    unknown = [f"whether a test covers {_wording.some(unsure, 3)}, which neither a name nor an import tells"] if unsure and not finder.gaps else []
     return {"looked_up": len(ranked), "none_found": [{"path": path, "changes": often[path]} for path in missing[:SHOWN]], "more_none_found": max(0, len(missing) - SHOWN),
-            "command": next(filter(None, map(runner, found)), None), "example": found[0] if found else None}, sorted(finder.gaps)
+            "not_known": unsure}, sorted(finder.gaps) + unknown
 
 
 class _Told(_doc_check.Project):
@@ -233,10 +234,8 @@ def _notes(report: dict[str, Any]) -> list[str]:
     if len(tests["none_found"]) + tests["more_none_found"] == tests["looked_up"] > 1:
         lines.append(f"No test was found for any of the {_wording.plural(tests['looked_up'], 'file')} that changes touch most.")
     elif tests["none_found"]:
-        lines.append("Changed often, and no test was found by name or use: " + ", ".join(f"{item['path']} ({_wording.plural(item['changes'], 'change')})" for item in tests["none_found"])
+        lines.append("Changed often, and no test was found by name or import: " + ", ".join(f"{item['path']} ({_wording.plural(item['changes'], 'change')})" for item in tests["none_found"])
                      + _more(tests["more_none_found"]))
-    if tests["example"] and not tests["command"]:
-        lines.append(f"How to run one test file alone, such as {tests['example']}, can't be told from the project's files: write it into the agents' instructions.")
     if not told["files"]:
         lines.append("No instructions for agents: agents-md writes the commands and traps an agent can't work out by itself.")
     if told["wrong"]:

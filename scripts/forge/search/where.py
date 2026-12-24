@@ -23,7 +23,6 @@ from . import code_search as _code_search
 from . import own_code as _own_code
 from . import past_changes as _past_changes
 from . import purpose as _purpose
-from . import run_one_test as _run_one_test
 from . import split_plan as _split_plan
 from . import test_finder as _test_finder
 from .code_search import Place, Search
@@ -122,7 +121,7 @@ def answer(root: Path, text: str, most: int) -> dict[str, Any]:
         for file in past.commits[age].files:
             asked[file.now] = max(asked.get(file.now, (0., 0)), (share, -age))
     shown = {place.path: sources.code[place.path] for place in first}
-    finder, runner, places = _test_finder.Tests(root, sources.names), _run_one_test.Runner(root, sources.names), []
+    finder, places = _test_finder.Tests(root, sources.names), []
     covered = finder.of(shown, NAMED)
     for place in first:
         text = shown[place.path]
@@ -136,8 +135,7 @@ def answer(root: Path, text: str, most: int) -> dict[str, Any]:
             why += [f"{how} {', '.join(told)}"] if told and len(why) < (2 if held is place.said else 1) else []
         if not role and (defines := _defines(place.path, text, named)):
             role = f"It defines {_wording.some(defines, NAMED + 1)}."
-        tests = covered[place.path]
-        places.append({"path": place.path, "line": line, "bytes": place.size, "role": role, "why": why, "tests": tests, "run_first": runner(tests[0]) if tests else None})
+        places.append({"path": place.path, "line": line, "bytes": place.size, "role": role, "why": why, "tests": covered[place.path]})
     return {"success": True, "root": str(root), "words": list(dict.fromkeys(words.values())), "places": places,
             "then": [{"path": place.path, "line": _start(place.path, sources.code[place.path], weights)[0]} for place in then],
             "more": max(0, len(rough.places) - len(first) - len(then)), "also": _also(root, sources, finder, words),
@@ -150,8 +148,7 @@ def _text(report: dict[str, Any]) -> list[str]:
     lines = []
     for place in report["places"]:
         lines += [f"{place['path']}:{place['line']}  {place['role']}".rstrip(), f"    {'; '.join(place['why'])}"]
-        first, others = place["run_first"], place["tests"][1:]  # The command holds the first one's path or its name.
-        lines += [f"    test it with: {first}" + (f"; also {', '.join(others)}" if others else "") if first else f"    tests: {', '.join(place['tests'])}"] if place["tests"] else []
+        lines += [f"    tests: {', '.join(place['tests'])}"] if place["tests"] else []
     if not lines:
         lines = [f"No code here says {', '.join(report['words'])}. Try the words its names would use."]
     lines += ["After those: " + ", ".join(f"{place['path']}:{place['line']}" for place in report["then"])] if report["then"] else []

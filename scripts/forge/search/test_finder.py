@@ -16,9 +16,9 @@ from ..changes import provenance as _provenance
 from ..core import recognize_tests as _recognize_tests
 from ..review import doc_check as _doc_check
 from .code_search import defined
-from .imports import Imports, ROOTS, SCRIPTS, stands_for, text_of, without
+from .imports import ENDINGS, Imports, ROOTS, SCRIPTS, stands_for, text_of, without
 from .own_code import ARGUMENTS, GREP
-from .packages import COMPILED, JVM, meant, sees, space, SPACED
+from .packages import JVM, meant, sees, space, SPACED
 from .request_words import stem, stems
 
 MARK = re.compile(r"(?:^|[._-])(?:tests?|specs?|cy|e2e)(?=[._-]|$)|^(?:Test|Spec)(?=[A-Z0-9_])|(?:Tests?|Specs?|IT)$")
@@ -29,8 +29,10 @@ BRINGS = re.compile(r"\s*(?:import|from|use|using|require\w*|include\w*|export\b
 PACKAGE = re.compile(r"^[ \t]*(?:import[ \t]+)?(?:[\w.]+[ \t]+)?\"([\w./~-]+)\"[ \t]*(?://.*)?$", re.MULTILINE)  # What Go brings in, on a line of its own.
 # Names that many modules share, so that the folder has to tell which one is meant.
 SHARED = frozenset({"index", "__init__", "mod", "lib", "main"})
-KINDS = frozenset({"unit", "integration", "functional", "feature", "features", "e2e", "acceptance", "cases"})  # Folders by what kind of test they hold.
-STRICT = (".py", *SCRIPTS)  # Where a test has to bring in what it is about.
+KINDS = frozenset({"unit", "integration", "it", "functional", "feature", "features", "e2e", "acceptance", "cases"})  # Folders by what kind of test they hold.
+STRICT = (".py", *ENDINGS)  # Where a test has to bring in what it is about.
+# Where imports or packages tell whose names a test uses. Elsewhere only one that is named after the file or that brings it in is told to be about it.
+TOLD = (*STRICT, *SPACED, ".go")
 # Languages whose code only the tests in the same ones call. Others, such as C and Rust, are often tested through another language; then only a
 # test with the name of the file is told to be about it.
 KIN = {ending: kin for kin in ((".py", ".pyi"), (*SCRIPTS, ".vue", ".svelte"), (*JVM, ".kts", ".scala"), (".cs", ".fs", ".vb"), (".swift", ".m", ".mm"), (".go",), (".rb",),
@@ -45,6 +47,8 @@ HOLDS = re.compile(IN_PYTHON.pattern + r"|\bextends Specification\b|: \w+Spec\(|
 # A type that a file defines, and one that others only take on, so that a test need not name it.
 TYPE = re.compile(r"\b(abstract[ \t]+(?:\w+[ \t]+){0,5}?)?(class|struct|interface|enum|trait|module|protocol|object|record|actor|type)[ \t]+(?:class[ \t]+)?(?:\w+(?:::|\.))*([A-Z]\w*)")
 TAKEN_ON = ("interface", "trait", "module", "protocol")
+METHOD = re.compile(r"^func[ \t]*\(.*", re.MULTILINE)  # One of Go. Several types of a package may have the same.
+MODULE = re.compile(r"^module[ \t]+\"?([\w./~-]+)", re.MULTILINE)  # What the packages of Go in a folder are called after.
 HOLDER = re.compile(r"^[ \t]*module\b[^\n]*(?=\n(?:[ \t]*(?:#[^\n]*)?\n)*[ \t]*(?:module|class)\b)", re.MULTILINE)  # A module of Ruby that all the files of a library open.
 MANY = 12  # Tests from which a name they use says nothing about any of them.
 PARTICULAR = 20  # Names of a file that are looked for at first.
@@ -87,17 +91,16 @@ def _above(path: str) -> frozenset[str]:
     return frozenset(word for part in PurePosixPath(path).parts[:-1] for word in stems(part))
 
 
-def _near(source: str, test: str, form: bool = False) -> tuple[int, int]:
+def _near(source: str, test: str) -> tuple[int, int]:
     """How far the folders of a test are those of a source file: 2 for each of the same name, 1 for one named alike, and below 0 for another package;
-    then, for files that share as much with it, how few folders they have. All but one have to be where the name says little, being that of many
-    files or, by its `form`, only alike."""
+    then, for files that share as much with it, how few folders they have. All but one have to be where the name says little, being that of many files."""
     one, other = PurePosixPath(source).parent.parts, PurePosixPath(test).parent.parts
     own = _folders(source)
     if other and one and other[0] != one[0] and not _recognize_tests.is_test_path(f"{other[0]}/x") or _package(test) and not {*filter(None, _package(source).split("/"))} <= {*other}:
         return -1, 0
     words = _above(test) - {"test", "spec"}
     near = sum(2 if part in other else not words.isdisjoint(stems(part)) for part in own)
-    return near if near >= 2 * len(own) - 2 or not (form or PurePosixPath(source).stem in SHARED) else -1, -len(own)
+    return near if near >= 2 * len(own) - 2 or PurePosixPath(source).stem not in SHARED else -1, -len(own)
 
 
 def _mirrors(source: str, test: str) -> bool:
@@ -161,8 +164,8 @@ class Tests:
         self.folders: dict[str, list[str]] = defaultdict(list)
         self.tests = _tests(names)
         self.widely: set[str] = set()  # Files that so many tests use that none of them is about it.
-        self.barely: set[str] = set()  # Files of which a test uses one name, which may be another's.
-        self.nearest: dict[tuple[object, str, str, bool], list[tuple[tuple[int, int], str]]] = {}
+        self.barely: set[str] = set()  # Files of which some test says a name, which may be another's.
+        self.nearest: dict[tuple[object, str, str], list[tuple[tuple[int, int], str]]] = {}
         self.packages: dict[str, tuple[str | None, set[str]]] = {}  # The package of a file that says so, and what it defines.
         for path in names:
             if path in self.tests:
@@ -172,50 +175,32 @@ class Tests:
                 self.sources[key(path)].append(path)
                 self.spelled[said(path)].append(path)
 
-    @functools.cached_property
-    def longer(self) -> dict[tuple[str, ...], list[str]]:
-        """The tests whose names go on from the words of a file's name, such as `InvoiceServiceRetryTest`, by those words: the most that a file has.
-        A single word has to be all of the name, as in `test_invoices.py`."""
-        found: dict[tuple[str, ...], list[str]] = defaultdict(list)
-        for test in self.tests:
-            words = said(test)
-            fits = next((words[:count] for count in range(len(words), 0, -1) if words[:count] in self.spelled and (count > 1 or len(words) == 1)), None)
-            if fits:
-                found[fits].append(test)
-        return found
-
     def tries(self, path: str) -> bool:
         """Whether a file that is called like a test holds one. Code may be called so as well, such as `self_test.py`."""
         return _recognize_tests.is_test_path(path) and bool(self._holding([path], 1))
 
     def unsure(self, path: str, text: str) -> bool:
-        """Whether a file without a test may have one all the same: many tests use it or some a single name of it, the name of one holds all words of
-        its own, or none of the names it defines would tell. An import does, unless the package passes them on."""
-        if self.gaps or path in self.widely or path in self.barely or any({*said(path)} <= {*said(test)} for test in self.tests):
+        """Whether a file without a test may have one all the same: its language doesn't tell, many tests use it or some a single name of it, the name
+        of one holds all words of its own, or a test could use it without a name that tells."""
+        if self.gaps or not path.endswith(TOLD) or path in self.widely or path in self.barely or any({*said(path)} <= {*said(test)} for test in self.tests):
             return True
         file = PurePosixPath(path)
         passed_on = any(self.imports.leads(str(file.with_name(index)), path) for index in ("__init__.py", "index.ts", "index.js"))
-        return not telling(text) and (passed_on or file.suffix not in STRICT)
+        return not telling(text) and (passed_on or not path.endswith(STRICT)) or bool(types := _types(text)) and not any(types.values())
 
     def of(self, files: Mapping[str, str], most: int = 3) -> dict[str, list[str]]:
         """The tests that cover each of these files, given with their text, the likeliest first: those named after it that lie beside it, speak of it
-        or lie in folders like its own, or else those that use what it defines, or else those that just have its name. A file that holds its own is named itself."""
-        own = {path: HOLDER.sub("", text) if path.endswith(".rb") else text for path, text in files.items()}
+        or lie in folders like its own, or else those that bring it in or that use what they can only have from it. A file that holds its own is named itself."""
+        own = {path: (HOLDER if path.endswith(".rb") else METHOD).sub("", text) if path.endswith((".rb", ".go")) else text for path, text in files.items()}
         names = {path: _particular(path, text) for path, text in own.items()}
-        types = {path: _types(text) for path, text in own.items()}
+        types = {path: {*_types(text)} for path, text in own.items()}
         self.packages |= {path: (space(text), {PurePosixPath(path).stem, *_defines(text)}) for path, text in files.items() if path.endswith(SPACED)}
         found = {path: [path] if path.endswith(".rs") and "#[cfg(test)]" in text else self._by_name(path, names[path], most) or self._beside(path, most) for path, text in files.items()}
         for start in (0, PARTICULAR):  # Most tests use one of the names that stand out, and a few only others.
-            left = {path: names[path][start:start + PARTICULAR * (1 + start)] for path in files if not found[path] and path not in self.widely}
+            left = {path: names[path][start:start + PARTICULAR * (1 + start)] if path.endswith(TOLD) else [] for path in files if not found[path] and path not in self.widely}
             lines = self._lines({name for path in left for name in (*left[path], *(() if start else _called(path)))})
             found |= {path: self._holding(self._by_use(path, left[path], lines), most, path, types[path]) for path in left}
-        for path in (path for path in files if not found[path]):
-            beside = path not in self.widely and (path.endswith(".go") or PurePosixPath(path).stem in SHARED and not path.endswith(STRICT))
-            near = sorted(test for test in self.folders[str(PurePosixPath(path).parent)] if _akin(path, test)) if beside else []
-            found[path] = self._holding(near, most, path, types[path]) or self._by_name(path, names[path], most, last=True)
-            if not found[path] and path not in self.widely:
-                found[path] = self._by_name(path, names[path], most, last=True, form=True)
-        return found
+        return {path: tests or self._holding(self._by_convention(path), most) for path, tests in found.items()}
 
     def _holding(self, tests: Iterable[str], most: int, source: str = "", types: Collection[str] = ()) -> list[str]:
         """The first of these files that hold tests, and do not just help some; with a `source` and the `types` it defines, only those that could
@@ -223,28 +208,20 @@ class Tests:
         texts = ((test, text_of(self.root, test, self.gaps)) for test in tests)
         return list(islice((test for test, text in texts if (IN_PYTHON if test.endswith(".py") else HOLDS).search(text) and (not source or self._brings(text, test, source, types))), most))
 
-    def _by_name(self, path: str, names: Collection[str], most: int, last: bool = False, form: bool = False) -> list[str]:
-        """The tests named after a file: those beside it, or else the nearest that bring it in, that use a name of its or that lie in folders like
-        its own. As a `last` way any will do that no other file has a better claim to, and by its `form` one that says its one word in another, such
-        as `test_invoices.py` for `invoice.py`."""
-        name, words, folder = key(path), said(path), PurePosixPath(path).parent
-        tests, files = self.named[name], self.sources[name]
+    def _by_name(self, path: str, names: Collection[str], most: int) -> list[str]:
+        """The tests named after a file: those beside it, or else the nearest that bring it in, that use a name of its or that lie in folders like its
+        own, as long as no other file of that name lies nearer to them."""
+        tests, files, folder = self.named[key(path)], self.sources[key(path)], PurePosixPath(path).parent
         if beside := self._holding(sorted(test for test in tests if PurePosixPath(test).parent in (folder, folder / "__tests__") and _akin(path, test, True)), most):
             return beside
-        if form or not tests and len(words) > 1:
-            name, tests, files = words, self.longer.get(words, []), self.spelled[words]
         elsewhere = any(other != path and _akin(path, other, True) for other in files)
-        near = {test: _near(path, test, form) for test in tests if _akin(path, test, True) and (not elsewhere or self._sees(test, path))}
-        most_near = max((fit[0] for fit in near.values()), default=0)
-        others = {test: self._other(path, test, form, name, files) for test in near}
+        near = {test: _near(path, test) for test in tests if _akin(path, test, True) and (not elsewhere or self._sees(test, path))}
+        others = {test: self._other(path, test, key(path), files) for test in near}
         near = {test: fit for test, fit in near.items() if fit[0] >= max(0, others[test][0])}
         nearest = [test for test, fit in near.items() if fit >= others[test]]  # Of the files called so, this one lies as near to it as any.
         claims = {test: self._claim(test, path, names, test in nearest) for test in near}
-        alike = [test for test in nearest if _mirrors(path, test) and (name != words or said(test) == words)]
-        ways = [*([test for test, claim in claims.items() if claim == sure] for sure in (2, 1)), alike]
-        if last:
-            ways.append([test for test, fit in near.items() if fit[0] == most_near and (fit[0] or not elsewhere and len({*map(posixpath.dirname, near)}) == 1)])
-        for tests in filter(None, ways):
+        alike = [test for test in nearest if _mirrors(path, test)]
+        for tests in filter(None, [*([test for test, claim in claims.items() if claim == sure] for sure in (2, 1)), alike]):
             most_near = max(near[test][0] for test in tests)
             first = {test for test in tests if near[test][0] == most_near}
             both = first.union(test for test in alike if near[test][0] >= most_near)
@@ -252,11 +229,16 @@ class Tests:
                 return found
         return []
 
-    def _other(self, path: str, test: str, form: bool, name: object, files: list[str]) -> tuple[int, int]:
+    def _by_convention(self, path: str) -> list[str]:
+        """The tests named after a file of whose name there is no other, in the folder where the project has all tests or all of a kind."""
+        only = not any(other != path and _akin(path, other, True) for other in self.sources[key(path)])
+        return sorted(test for test in self.named[key(path)] if only and _akin(path, test, True) and not _near(path, test)[0] and {part.lower() for part in _folders(test)} <= KINDS)
+
+    def _other(self, path: str, test: str, name: object, files: list[str]) -> tuple[int, int]:
         """How near the nearest of the other `files` with the `name` of this one lies to a test."""
-        known = name, PurePosixPath(path).suffix, test, form
+        known = name, PurePosixPath(path).suffix, test
         if known not in self.nearest:  # Hundreds may have the same name.
-            self.nearest[known] = sorted(((_near(other, test, form), other) for other in files if _akin(path, other, True)), reverse=True)[:2]
+            self.nearest[known] = sorted(((_near(other, test), other) for other in files if _akin(path, other, True)), reverse=True)[:2]
         return next((near for near, other in self.nearest[known] if other != path), (-1, 0))
 
     def _claim(self, test: str, path: str, names: Collection[str], nearest: bool) -> int:
@@ -332,14 +314,15 @@ class Tests:
                 used[test].append(own)
         score = {test: len(own) for test, own in used.items() if len(own) > 1 or alone and _same(own[0], path)
                  or _near(path, test)[0] >= 0 and (_speaks(test, path) and (alone or key(test) != key(path)) or _same(own[0], test) and not self.sources.get(key(test)))}
-        if len(score) < len(used):
+        if used:
             self.barely.add(path)
-        # A test beside `index.ts` brings it in without a word of its folder.
-        found = [(word, test, line) for word in {*_called(path), *(names if stands_for(path) else ())} for test, line in lines.get(word, ()) if _akin(path, test)]
-        if path.endswith(STRICT):
-            exact = {test for test in {test for _, test, _ in found} if self.imports.leads(test, path)}
+        if path.endswith(STRICT):  # A test beside `index.ts` brings it in without a word of its folder.
+            saying = {test for word in (*_called(path), *(names if stands_for(path) else ())) for test, _ in lines.get(word, ())}
+            exact = {test for test in saying if _akin(path, test) and self.imports.leads(test, path)}
+        elif path.endswith(TOLD):
+            exact = given
         else:
-            exact = given | {test for word, test, line in found if BRINGS.match(line) and _says(line, word, path, alone)}
+            exact = {test for word in _called(path) for test, line in lines.get(word, ()) if _akin(path, test) and BRINGS.match(line) and _says(line, word, path, alone)}
         if len(exact) > MANY:
             self.widely.add(path)
             exact = {test for test in exact if self._titled(path, test) > 1}
@@ -347,8 +330,6 @@ class Tests:
             score[test] = score.get(test, 0) + 1
         # Where another file has the same name, a test of its package may well use the same names.
         near = {test: _near(path, test)[0] for test in score if alone or test in exact or _package(test) == _package(path)}
-        if not path.endswith(STRICT):  # In another package, `Document` or `to_s` may be anything.
-            near = {test: fit for test, fit in near.items() if fit >= 0 or test in exact or any(own[0].isupper() and _doc_check.TELLING.search(own) for own in used[test])}
         titled = {test: self._titled(path, test) for test in near}
         order = sorted(near, key=lambda test: (near[test] < 0, titled[test] < 2, path.endswith(STRICT) and test not in exact, not titled[test], -near[test],
                                                -score[test], len(_folders(test) - _folders(path)), -times[test], test))
@@ -361,7 +342,7 @@ class Tests:
         own, other, files = {*said(path)}, {*said(test)}, self.spelled[said(path)]
         if own.isdisjoint(other) or not _speaks(test, path):
             return 0
-        if own == other and len(files) > 1 and not (_mirrors(path, test) and _near(path, test)[0] >= self._other(path, test, False, said(path), files)[0]):
+        if own == other and len(files) > 1 and not (_mirrors(path, test) and _near(path, test)[0] >= self._other(path, test, said(path), files)[0]):
             return 0
         return 1 + (own <= other)
 
@@ -389,7 +370,7 @@ class Tests:
     def _sees(self, test: str, path: str) -> bool:
         """Whether a test can use what a file defines, in a language where one has to see the other."""
         package, names = self.packages.get(path, (None, set()))
-        return package is None or not (path.endswith(COMPILED) and test.endswith(COMPILED)) or package in self.everywhere or sees(text_of(self.root, test), test, package, names)
+        return package is None or not test.endswith(SPACED) or package in self.everywhere or sees(text_of(self.root, test), test, package, names)
 
     @functools.cached_property
     def everywhere(self) -> set[str]:
@@ -398,16 +379,24 @@ class Tests:
         return {name for found in re.findall(r"global +using +(?:static +)?([\w.]+) *;|<Using +Include=\"([\w.]+)\"", said.decode("utf-8", "replace")) for name in found if name}
 
     def _brings(self, text: str, test: str, source: str, types: Collection[str]) -> bool:
-        """Whether a test imports the file, or a folder of it that may pass its names on, in languages where it has to say so; in the others, whether
-        it names one of its `types`. Names alone would also find the tests of another file that defines the same."""
+        """Whether a test imports the file, or a folder of it that passes its names on, in languages where it has to say so; in the others, whether it
+        sees the package and names one of the `types`, or has a line that brings the file in. Names alone would also find the tests of another file that
+        defines the same."""
         if source.endswith(STRICT):
             return self.imports.brings(test, source)
-        file, beside = PurePosixPath(source), posixpath.dirname(source) == posixpath.dirname(test)
-        if file.suffix == ".go" and (beside or file.parent.name):  # A package is a folder, whose files need not name each other. Others bring it in by its name.
-            return beside or file.parent.name in map(posixpath.basename, PACKAGE.findall(text))
+        if source.endswith(".go"):  # A package is a folder, whose files need not name each other.
+            return posixpath.dirname(source) == posixpath.dirname(test) or self._package_of(source) in PACKAGE.findall(text)
         if not self._sees(test, source):
             return False
-        return not types or not {*NAME.findall(text)}.isdisjoint(types) or any(BRINGS.match(line) and file.stem in re.findall(r"\w+", line) for line in text.split("\n"))
+        stem = PurePosixPath(source).stem
+        return not types or not {*NAME.findall(text)}.isdisjoint(types) or any(BRINGS.match(line) and stem in re.findall(r"\w+", line) for line in text.split("\n"))
+
+    def _package_of(self, path: str) -> str:
+        """What a file of Go brings the folder of another one in by, or "" where no `go.mod` over it says so."""
+        folder = PurePosixPath(path).parent
+        home = next((str(above) for above in (folder, *folder.parents) if posixpath.normpath(above / "go.mod") in self.imports.names), None)
+        name = MODULE.search(text_of(self.root, posixpath.join(home, "go.mod"))) if home else None
+        return posixpath.normpath(posixpath.join(name[1], posixpath.relpath(folder, home))) if name and home else ""
 
 
 def _called(path: str) -> set[str]:
@@ -420,8 +409,8 @@ def _called(path: str) -> set[str]:
 
 def _says(line: str, word: str, path: str, alone: bool) -> bool:
     """Whether a line that brings something in means this file, in a language whose imports are not followed: by a word that no other file has, or
-    after its folder. In Rust the first word is that of a library."""
-    if path.endswith(".rs") and not re.search(rf"(?:::|[{{,])\s*{re.escape(word)}\b", line):
+    after its folder. In Rust the first word is that of a library, and in Swift all are."""
+    if path.endswith(".swift") or path.endswith(".rs") and not re.search(rf"(?:::|[{{,])\s*{re.escape(word)}\b", line):
         return False
     return alone and bool(_doc_check.TELLING.search(word)) or _spells(line, posixpath.dirname(path) if PurePosixPath(path).stem in SHARED else path)
 
@@ -439,11 +428,9 @@ def _spells(text: str, path: str) -> bool:
     return bool(folder and re.search(rf"\b{folder}[./]\$?\{{", text) and re.search(rf"[\"'`]{stem}[\"'`]", text))
 
 
-def _types(text: str) -> set[str]:
-    """The types a file defines, or none where a test could use what it needs without naming one, such as a trait or what a module of Ruby adds to others."""
-    found = TYPE.findall(text)
-    kinds = {"abstract" if abstract else kind for abstract, kind, _ in found}
-    return set() if "module" in kinds or kinds <= {"abstract", *TAKEN_ON} else {name for _, _, name in found}
+def _types(text: str) -> dict[str, bool]:
+    """The types a file defines, each with whether a test has to name it to use it, unlike a trait or what a module of Ruby adds to others."""
+    return {name: not abstract and kind not in TAKEN_ON for abstract, kind, name in TYPE.findall(text)}
 
 
 def _particular(path: str, text: str) -> list[str]:

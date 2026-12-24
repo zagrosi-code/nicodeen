@@ -1,6 +1,7 @@
 """Which tests are about a source file: by its name, by what they bring in and by the names they use."""
 
 from pathlib import PurePosixPath
+import time
 
 import pytest
 
@@ -40,12 +41,10 @@ ABOUT = {
                                       "shop/till/v1/filters.py", ["tests/v1/test_filters.py"]),
     "one among the unit tests": ({"tests/unit/till/test_filters.py": A_TEST[".py"], "tests/tests.py": brings("from shop.desk.till.filters import PriceFilter", "PriceFilter()")},
                                  "shop/desk/till/filters.py", ["tests/unit/till/test_filters.py"]),
-    "a word of its name in another form": ({"tests/till/test_price_filter.py": A_TEST[".py"], "tests/tests.py": brings("from shop.till.price_filters import PriceFilter", "PriceFilter()")},
-                                           "shop/till/price_filters.py", ["tests/till/test_price_filter.py"]),
-    "its only word in another form": ({"tests/test_filter.py": A_TEST[".py"]}, "shop/filters.py", ["tests/test_filter.py"]),
+    "one that brings it in and one called nearly like it": ({"tests/till/test_price_filter.py": A_TEST[".py"], "tests/tests.py": brings("from shop.till.price_filters import PriceFilter", "PriceFilter()")},
+                                                             "shop/till/price_filters.py", ["tests/tests.py"]),
     "that of a file further up": ({"shop/forms/filters.py": "", "tests/forms/test_filters.py": A_TEST[".py"], "tests/mail/tests.py": brings("from shop.mail.forms.filters import PriceFilter", "PriceFilter()")},
                                   "shop/mail/forms/filters.py", ["tests/mail/tests.py"]),
-    "that of a file further up, for want of another": ({"shop/forms/filters.py": "", "tests/forms/test_filters.py": A_TEST[".py"]}, "shop/mail/forms/filters.py", ["tests/forms/test_filters.py"]),
     "a folder of tests with its name": ({"shop/till/filters.py": "", "tests/filters_tests/tests.py": brings("from shop.middleware.filters import PriceFilter", "PriceFilter()"),
                                          "tests/till/test_filters.py": brings("import shop.till.filters")}, "shop/middleware/filters.py", ["tests/filters_tests/tests.py"]),
     "a name by way of the package": ({"shop/models/__init__.py": "from .filters import PriceFilter\n", "tests/filters/tests.py": brings("from shop.models import (\n    PriceFilter,\n)", "PriceFilter()"), "tests/money/tests.py": brings("from shop.models import PriceFilter", "PriceFilter()"),
@@ -108,25 +107,35 @@ ABOUT = {
     "one that has one of many names from elsewhere": (
         {"shop/__init__.py": "from .errors import *\n", "shop/compat.py": "class LetterError(Exception): ...\n", "shop/errors.py": "from .compat import LetterError\n\n\nclass LetterErrors(LetterError): ...\nclass PriceError(Exception): ...\nclass MoneyError(Exception): ...\n",
          "tests/test_desk.py": brings("import shop\nfrom shop.compat import LetterErrors", "shop.errors.PriceError(shop.errors.MoneyError(LetterErrors))")}, "shop/errors.py", ["tests/test_desk.py"]),
-    "one of another package that says a name of its": (
-        {"mail/lib/shop/tags/desk.rb": "module Shop\n  class DeskLabel\n    def to_letters; end\n  end\nend\n",
-         "till/test/order_test.rb": "class OrderTest < Shop::TestCase\n  test 'it' do\n    DeskLabel.new.to_letters\n  end\nend\n"}, "mail/lib/shop/tags/desk.rb", ["till/test/order_test.rb"]),
-    # One name of it will do where the test is called after the file, its folder or that name.
-    "the one after a file and its folder": (
-        {"lib/shop/rules/filter.rb": "module Shop\n  module Rules\n    class FilterRule < Rule\n    end\n    module HelperMethods\n      def filters_price_of(*names); end\n    end\n  end\nend\n",
-         "test/rules/filter_rule_test.rb": "class FilterRuleTest < Shop::TestCase\n  test 'it' do\n    Desk.filters_price_of(:lamp)\n  end\nend\n",
-         "test/rules/letters_test.rb": "class LettersTest < Shop::TestCase\n  test 'it' do\n    Desk.filters_price_of(:lamp)\n  end\nend\n"}, "lib/shop/rules/filter.rb", ["test/rules/filter_rule_test.rb"]),
-    "the one after its folder": (
-        {"lib/shop/locking/greedy.rb": "module Shop\n  module Locking\n    module Greedy\n      def with_lock; end\n    end\n  end\nend\n",
-         "test/locking_test.rb": "class LockingTest < Shop::TestCase\n  test 'it' do\n    Desk.new.with_lock { }\n  end\nend\n"}, "lib/shop/locking/greedy.rb", ["test/locking_test.rb"]),
-    "the one after what it defines": (
-        {"lib/shop/till/conversion.rb": "module Shop\n  module Till\n    class PriceConverter\n    end\n  end\nend\n",
-         "test/till/price_converter_test.rb": "class PriceConverterTest < Shop::TestCase\n  test 'it' do\n    Shop::Till::PriceConverter.new\n  end\nend\n"},
-        "lib/shop/till/conversion.rb", ["test/till/price_converter_test.rb"]),
-    # In Ruby, a file of a library may well be called like a test.
+    # In Ruby, a file of a library may well be called like a test, and only one that is named after it is told to be about it.
     "that of code called like a test": (RESPONSES, "lib/shop/testing/test_response.rb", ["test/dispatch/test_response_test.rb"]),
     "that of its namesake": (RESPONSES, "lib/shop/http/response.rb", ["test/dispatch/response_test.rb"]),
-    "that of what a test only shares its name with": (RESPONSES, "lib/shop/testing/assertions/response.rb", ["test/controller/page_assertions_test.rb"]),
+    "none, though one shares its name and one its words": (RESPONSES, "lib/shop/testing/assertions/response.rb", []),
+    # Each way to bring something in.
+    "one that brings it in late": ({"src/flows.test.ts": "it('works', async () => {\n  const { PriceFilter } = await import(\n    './till/filters'\n  );\n});\n"}, "src/till/filters.ts", ["src/flows.test.ts"]),
+    "one that requires it": ({"test/flows.test.js": "const { PriceFilter } = require('../lib/filters');\ntest('works', PriceFilter);\n", "lib/filters.js": "module.exports = { PriceFilter };\n"}, "lib/filters.js", ["test/flows.test.js"]),
+    "one that has its names from the package": (
+        {"shop/__init__.py": "from .till import *\n", "shop/till/__init__.py": "from .filters import PriceFilter, print_price\n", "shop/till/filters.py": "class PriceFilter: ...\ndef print_price(): ...\n",
+         "shop/till/old/filters.py": "class PriceFilter: ...\ndef print_price(): ...\n", "tests/test_flows.py": brings("from shop import PriceFilter, print_price", "print_price(PriceFilter())")},
+        "shop/till/filters.py", ["tests/test_flows.py"]),
+    "one in another package of Go": (
+        {"go.mod": "module example.com/shop\n\ngo 1.25\n", "till/filters.go": "package till\n\nfunc PriceFilter() {}\nfunc OverdueTotal() {}\n",
+         "flows/flows_test.go": 'package flows\n\nimport (\n\t"testing"\n\n\t"example.com/shop/till" // The desk.\n)\n\nfunc TestIt(t *testing.T) { till.PriceFilter(till.OverdueTotal()) }\n',
+         "bell/bell_test.go": 'package bell\n\nimport (\n\t"example.com/desk/till"\n\t"testing"\n)\n\nfunc TestIt(t *testing.T) { till.PriceFilter(till.OverdueTotal()) }\n'}, "till/filters.go", ["flows/flows_test.go"]),
+    "one that uses a component": ({"src/PriceFilter.vue": "<script setup>\n</script>\n", "test/flows.test.ts": "import Filter from '../src/PriceFilter.vue';\nit('works', () => mount(Filter));\n"}, "src/PriceFilter.vue", ["test/flows.test.ts"]),
+    "one in Rust that names its folder": ({"src/till/filters.rs": "pub struct PriceFilter;\n", "tests/flows.rs": "use shop::till::filters::PriceFilter;\n\n#[test]\nfn works() {}\n"}, "src/till/filters.rs", ["tests/flows.rs"]),
+    "the file itself": ({"src/till/filters.rs": "pub struct PriceFilter;\n\n#[cfg(test)]\nmod tests {}\n", "tests/filters.rs": A_TEST[".rs"]}, "src/till/filters.rs", ["src/till/filters.rs"]),
+    # What a test may look like.
+    "one in C++": ({"till/filters.h": "class PriceFilter {};\n", "test/filters_test.cc": "TEST(Filters, Adds) {\n}\n"}, "till/filters.h", ["test/filters_test.cc"]),
+    "one that another file holds": ({"src/filters.test.ts": "import { runMoneyTestSuite } from './money';\n\nrunMoneyTestSuite('filters');\n"}, "src/filters.ts", ["src/filters.test.ts"]),
+    "one that asks over the network": ({"tests/Integration/PriceFilterTests.cs": "namespace Shop.Integration;\n\npublic class PriceFilterTests\n{\n    [Fact] public void Works() { client.Get(\"/till\"); }\n}\n",
+                                        "src/Till/PriceFilter.cs": "namespace Shop.Till;\n\npublic class PriceFilter { }\n"}, "src/Till/PriceFilter.cs", ["tests/Integration/PriceFilterTests.cs"]),
+    "one of its own package": ({f"packages/{name}/{file}": text for name in ("till", "mail") for file, text in (("src/filters.js", ""), ("test/filters.spec.js", A_TEST[".js"]))},
+                               "packages/till/src/filters.js", ["packages/till/test/filters.spec.js"]),
+    "one with a class for them": ({"tests/test_filters.py": "import unittest\n\n\nclass FilterTest(unittest.TestCase): ...\n"}, "shop/filters.py", ["tests/test_filters.py"]),
+    "one for a browser": ({"web/e2e/filters.spec.ts": "import { test } from '@playwright/test';\ntest('works', () => {});\n"}, "web/src/filters.ts", ["web/e2e/filters.spec.ts"]),
+    "one of QUnit": ({"src/filters.js": "", "test/filters_test.js": "const {module} = QUnit;\nmodule('filters', run);\n"}, "src/filters.js", ["test/filters_test.js"]),
+    "one of Deno": ({"src/filters.test.ts": "Deno.test('works', () => {});\n"}, "src/filters.ts", ["src/filters.test.ts"]),
     # What has to say where a name comes from.
     "one that brings in all of a package": (
         {"src/main/java/shop/till/PriceFilter.java": "package shop.till;\n\nclass PriceFilter { void openDesk() {} }\n",
@@ -143,16 +152,21 @@ ABOUT = {
         {"src/Till/PriceFilter.cs": "namespace Shop.Till;\n\npublic class PriceFilter { public void OpenDesk() {} }\n", "tests/Usings.cs": "global using Shop.Till;\n",
          "tests/BellTests.cs": "namespace Shop.Mail.Tests;\n\npublic class BellTests\n{\n    [Fact] public void Works() { new PriceFilter().OpenDesk(); }\n}\n"},
         "src/Till/PriceFilter.cs", ["tests/BellTests.cs"]),
-    "one that asks over the network and has its name": (
-        {"src/Till/PriceFilter.cs": "namespace Shop.Till;\n\npublic class PriceFilter { }\n",
-         "tests/Integration/PriceFilterTests.cs": "namespace Shop.Integration;\n\npublic class PriceFilterTests\n{\n    [Fact] public void Works() { client.Get(\"/till\"); }\n}\n"},
-        "src/Till/PriceFilter.cs", ["tests/Integration/PriceFilterTests.cs"]),
     "one that brings in this one of two": (
         {"src/Mail/PriceFilter.php": "namespace Shop\\Mail;\n\nclass PriceFilter {\n    public function openDesk() {}\n}\n", "src/Till/PriceFilter.php": "namespace Shop\\Till;\n\nclass PriceFilter {}\n",
          "tests/MoneyTest.php": "use Shop\\Mail\\{Letter, PriceFilter};\n\npublic function testIt() { (new PriceFilter())->openDesk(); }\n",
          "tests/BellTest.php": "use Shop\\Till\\PriceFilter;\n\npublic function testIt() { (new PriceFilter())->openDesk(); }\n"}, "src/Mail/PriceFilter.php", ["tests/MoneyTest.php"]),
     "an annotation": ({"src/test/java/shop/MoneyTest.java": "class MoneyTest {\n    @PriceFilter @Test void works() {}\n}\n"}, "src/main/java/shop/PriceFilter.java", ["src/test/java/shop/MoneyTest.java"]),
 }
+# Where a language or a runner puts the test of a file.
+LAYOUTS = [("shop/billing.py", "tests/test_billing.py"), ("web/shop/billing.py", "web/shop/tests/test_billing.py"), ("src/billing.ts", "src/billing.test.ts"), ("src/billing.ts", "src/billing.cy.ts"),
+           ("lib/billing.mjs", "test/billing.test.mjs"), ("app/(shop)/[id]/billing.ts", "app/(shop)/[id]/__tests__/billing.ts"), ("packages/billing/src/invoice.ts", "packages/desk/tests/billing/invoice.test.ts"),
+           ("src/billing/index.js", "test/billing.test.js"), ("till/billing.go", "till/billing_test.go"), ("src/main/java/shop/Billing.java", "src/test/java/shop/BillingTest.java"),
+           ("till/src/main/java/Billing.java", "till/src/test/java/BillingTest.java"), ("core/src/main/kotlin/Billing.kt", "core/src/test/kotlin/BillingTests.kt"),
+           ("core/src/main/java/Billing.java", "core/src/dockerTest/java/BillingTests.java"), ("lib/billing.rb", "spec/billing_spec.rb"), ("app/models/billing.rb", "test/models/billing_test.rb"),
+           ("till/lib/till/billing.rb", "till/test/cases/billing_test.rb"), ("src/Billing.php", "tests/BillingTest.php"), ("src/Shop/Billing.cs", "tests/Shop.Tests/Till/BillingTests.cs"),
+           ("src/Shop/Billing.Totals.cs", "tests/Shop.Tests/BillingTests.cs"), ("crates/till/src/billing.rs", "crates/till/tests/billing.rs"), ("src/billing.rs", "tests/it/billing.rs"),
+           ("Sources/Shop/Billing.swift", "Tests/ShopTests/BillingTests.swift"), ("lib/shop/billing.ex", "test/shop/billing_test.exs")]
 DEFINES = {".py": "class PriceFilter: ...\n\n\ndef price(): ...\n", ".ts": "export function PriceFilter() {}\n", ".php": "class PriceFilter {}\n", ".java": "public @interface PriceFilter {}\n"}
 
 
@@ -161,6 +175,16 @@ def test_of_several_tests_the_one_that_is_about_a_file(forge, tmp_path, name):
     files, source, tests = ABOUT[name]
     files = project(tmp_path, {source: DEFINES.get(PurePosixPath(source).suffix)} | files)
     assert forge.test_finder.Tests(tmp_path, files).of({source: files[source]})[source] == tests
+
+
+def a_test(path):
+    return A_TEST[PurePosixPath(path).suffix].replace("NAME", PurePosixPath(path).stem)
+
+
+@pytest.mark.parametrize(("source", "test"), LAYOUTS)
+def test_a_test_called_after_a_file_where_its_language_puts_it(forge, tmp_path, source, test):
+    files = project(tmp_path, {source: "", test: a_test(test), "tests/it/main.rs": "mod billing;\n", "runtime-tests/deno/billing.test.ts": A_TEST[".ts"]})
+    assert forge.test_finder.Tests(tmp_path, files).of({source: ""}) == {source: [test]}
 
 
 @pytest.mark.parametrize("files", [
@@ -230,6 +254,25 @@ def test_of_several_tests_the_one_that_is_about_a_file(forge, tmp_path, name):
     {"mail/lib/shop/tags/desk.rb": "module Shop\n  class Builder\n  end\nend\n", "till/test/builder_test.rb": "class BuilderTest < Shop::TestCase\n  test 'it' do\n    Builder.new\n  end\nend\n"},
     {"tools/leak_checker.rb": "module LeakChecker\n  def before_setup\n    super\n  end\n  def after_teardown\n    super\n  end\nend\n",
      "test/order_test.rb": "class OrderTest < Minitest::Test\n  def before_setup\n    super\n  end\n  def after_teardown\n    super\n  end\n  test 'it' do\n  end\nend\n"},
+    # What no word of a test tells for sure: another form of the name, one that goes on, or what other files have as well.
+    {"shop/filters.py": "", "tests/test_filter.py": A_TEST[".py"]}, {"lib/billing/invoice.rb": "", "spec/billing/invoices_spec.rb": A_TEST[".rb"]},
+    {"src/main/java/BillingDesk.java": "class BillingDesk {}\n", "src/test/java/BillingDeskPrinterTests.java": "class BillingDeskPrinterTests {\n    @Test void works() {}\n}\n"},
+    {"shop/mail/forms/filters.py": "", "shop/forms/filters.py": "", "tests/forms/test_filters.py": A_TEST[".py"]}, {"till/billing.go": "package till\n", "till/mail_test.go": A_TEST[".go"]},
+    {"shop/billing.py": "", "tests/letters/test_billing.py": A_TEST[".py"]}, {"shop/billing.py": "", "shop/till/billing.py": "", "tests/test_billing.py": A_TEST[".py"]},
+    {"src/Billing/SendsReminders.php": "<?php\n\ntrait SendsReminders\n{\n    public function sendReminder() {}\n    public function overdueTotal() {}\n}\n",
+     "tests/CustomerTest.php": "<?php\n\npublic function testIt() { $this->customer->sendReminder($this->customer->overdueTotal()); }\n"},
+    {"src/main/java/shop/Desk.java": "package shop;\n\ninterface Desk {\n    void openTill();\n    void closeTill();\n}\n",
+     "src/test/java/shop/BellTest.java": "package shop;\n\nclass BellTest {\n    @Test void works() { bell.openTill(); bell.closeTill(); }\n}\n"},
+    {"till/price.go": "package till\n\ntype PriceList struct{}\n\nfunc (p PriceList) WriteHeader() {}\nfunc (p PriceList) WriteTotals() {}\n",
+     "till/mail_test.go": "package till\n\nfunc TestIt(t *testing.T) { MailList{}.WriteHeader(MailList{}.WriteTotals()) }\n"},
+    {"json/api.go": "package json\n\nfunc MarshalAll() {}\nfunc NewReader() {}\n", "go.mod": "module example.com/shop\n",
+     "mail/mail_test.go": 'package mail\n\nimport "encoding/json"\n\nfunc TestIt(t *testing.T) { json.MarshalAll(json.NewReader()) }\n'},
+    {"shop/till/old/desk.py": "def open_desk(): ...\ndef close_desk(): ...\n", "shop/till/desk.py": "def open_desk(): ...\ndef close_desk(): ...\n", "shop/till/__init__.py": "from .desk import close_desk, open_desk\n",
+     "tests/test_flows.py": brings("from shop.till import close_desk, open_desk", "open_desk(close_desk())")},
+    {"src/Till/Invoice.php": "<?php\n\nnamespace Shop\\Till;\n\nclass Invoice\n{\n    public function sendReminder() {}\n}\n",
+     "tests/MailTest.php": "<?php\n\nnamespace Shop\\Tests;\n\nclass MailTest\n{\n    public function testIt() { (new Invoice())->sendReminder(); }\n}\n"},
+    {"src/Till/PriceDesk.php": "<?php\n\nnamespace Shop\\Till;\n\nclass PriceDesk {}\n", "tests/MailTest.php": "<?php\n\nuse Other\\Till\\PriceDesk;\n\npublic function testIt() { new PriceDesk(); }\n"},
+    {"Sources/ShopKit/ShopKit.swift": "public enum ShopKit {}\n", "Tests/ShopKitTests/MailTests.swift": "@testable import ShopKit\n\nfinal class MailTests: XCTestCase {\n    func testIt() {}\n}\n"},
     # What a test cannot see, or what it brings in from elsewhere under the same name.
     {"src/main/java/shop/till/Desk.java": "package shop.till;\n\nclass Desk { void openTill() {} }\n",
      "src/test/java/shop/mail/MailTest.java": "package shop.mail;\n\nclass MailTest {\n    @Test void works() { new Desk().openTill(); }\n}\n"},
@@ -247,6 +290,24 @@ def test_of_several_tests_the_one_that_is_about_a_file(forge, tmp_path, name):
 def test_a_file_is_not_given_the_tests_of_another(forge, tmp_path, files):
     source = next(iter(project(tmp_path, files)))
     assert forge.test_finder.Tests(tmp_path, files).of({source: files[source]}) == {source: []}
+
+
+@pytest.mark.parametrize(("source", "text", "test", "says"), [
+    ("lib/shop/desk.rb", "class PriceDesk\nend\n", "test/mail_test.rb", "PriceDesk.new"), ("src/desk.rs", "pub struct PriceDesk;\n", "tests/mail.rs", ""), ("Sources/Desk.swift", "class PriceDesk {}\n", "Tests/MailTests.swift", ""),
+    ("src/SendsLetters.php", "trait SendsLetters { function sendLetter() {} }\n", "tests/MailTest.php", ""), ("shop/desk.py", "class PriceDesk: ...\n", "tests/test_mail.py", "# Unlike PriceDesk."),
+    ("src/desk.go", "package src\n\nfunc priceDesk() {}\n", "mail/mail_test.go", "// Unlike priceDesk."), ("shop/desk.py", "class PriceDesk: ...\n", "tests/test_price_and_desk.py", "")])
+def test_what_no_name_or_import_tells_is_not_known(forge, tmp_path, source, text, test, says):
+    files = project(tmp_path, {source: text, test: f"{a_test(test)}{says}\n"})
+    tests = forge.test_finder.Tests(tmp_path, files)
+    assert (tests.of({source: text}), tests.unsure(source, text)) == ({source: []}, True)
+
+
+@pytest.mark.parametrize(("source", "text"), [("shop/desk.py", "class PriceDesk: ...\n"), ("src/desk.go", "package src\n\nfunc priceDesk() {}\n"), ("src/main/java/Desk.java", "class PriceDesk {}\n"),
+                                              ("src/desk.ts", "export class PriceDesk {}\n"), ("src/PriceDesk.php", "class PriceDesk {}\n"), ("src/PriceDesk.cs", "class PriceDesk {}\n")])
+def test_a_file_of_which_no_test_says_a_word_has_none(forge, tmp_path, source, text):
+    files = project(tmp_path, {source: text, "tests/test_mail.py": A_TEST[".py"], "mail/mail_test.go": A_TEST[".go"], "src/mail.test.ts": A_TEST[".ts"], "src/test/java/MailTest.java": A_TEST[".java"]})
+    tests = forge.test_finder.Tests(tmp_path, files)
+    assert (tests.of({source: text}), tests.unsure(source, text)) == ({source: []}, False)
 
 
 def test_a_user_may_have_set_git_to_print_otherwise(forge, tmp_path):
@@ -282,3 +343,16 @@ def test_a_file_that_many_tests_import_is_covered_by_those_that_use_most_of_it(f
                                **{f"tests/test_flow_{number}.py": "from shop.billing import print_invoice\n\n\ndef test_it(): print_invoice()\n" for number in range(20)},
                                "tests/test_money.py": "from shop.billing import overdue_total, send_reminder\n\n\ndef test_it(): send_reminder(overdue_total())\n"})
     assert forge.test_finder.Tests(tmp_path, files).of({"shop/billing.py": files["shop/billing.py"]}) == {"shop/billing.py": ["tests/test_money.py"]}
+
+
+@pytest.mark.parametrize(("source", "test", "text"), [
+    *(("shop/billing.py", "tests/test_billing.py", text) for text in ("KEY = 0x" + "a1" * 50_000, "KEY = '" + "a-" * 50_000 + "'", "KEY = '" + "shop." * 20_000 + "'", "import " + "shop." * 20_000, "\n" * 100_000,
+                                                                          "from" + " " * 100_000 + "x", "from shop import (" + "a," * 50_000)),
+    *(("src/main/java/shop/Billing.java", "src/test/java/shop/BillingTest.java", text) for text in ("import" + " " * 100_000 + "x", "abstract " * 11_000, "@Slow\n" * 16_000 + ";", "TEST_" * 20_000)),
+    *(("src/billing.ts", "tests/flows.test.ts", text) for text in ("import" + " " * 100_000 + "x", "  import a\n" * 11_000)), ("till/billing.go", "till/billing_test.go", "func" + " " * 100_000 + "x"),
+    ("src/Billing.php", "tests/BillingTest.php", "use" + " " * 100_000 + "x")])
+def test_a_long_line_takes_no_time(forge, tmp_path, source, test, text):
+    files = project(tmp_path, {source: f"{text}\n{DEFINES.get(PurePosixPath(source).suffix, '')}", test: f"{text}\n{a_test(test)}import {{ PriceFilter }} from '../src/billing';\n"})
+    tests, begun = forge.test_finder.Tests(tmp_path, files), time.process_time()
+    assert tests.of({source: files[source]}) == {source: [test]}
+    assert time.process_time() - begun < 5

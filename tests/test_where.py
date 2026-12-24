@@ -20,15 +20,13 @@ def where(root, *words, code=0):
 def test_where_names_the_place_its_role_and_its_tests(shop):
     first = where(shop, "overdue", "invoice", "reminders")["places"][0]
     assert (first["path"], first["line"], first["role"]) == ("shop/invoices.py", 8, "Invoices: what a customer owes and when to say so.")
-    assert first["tests"] == ["tests/test_invoices.py"] and first["run_first"] == "python -m pytest tests/test_invoices.py"
+    assert first["tests"] == ["tests/test_invoices.py"]
     assert any("Remind customers of overdue invoices" in why for why in first["why"])
 
 
-def test_the_command_runs_the_first_test_and_the_others_are_named(shop):
+def test_its_tests_stand_below_a_place(shop):
     commit(shop, {f"tests/test_{name}.py": "from shop.mail import send\n\n\ndef test_it(): send(1, 2)\n" for name in ("letters", "parcels")}, "Test what is sent")
-    assert "    test it with: python -m pytest tests/test_letters.py; also tests/test_parcels.py\n" in run_raw("where", "letters", "customers", "--target-dir", str(shop), "--pretty").stdout
-    commit(shop, {"shop/mail.php": "<?php\nfunction letters() {}\n", "tests/MailTest.php": "<?php\nclass MailTest { function it() { letters(); } }\n"}, "Write letters in PHP")
-    assert "    tests: tests/MailTest.php\n" in run_raw("where", "letters", "--target-dir", str(shop), "--pretty").stdout  # Nothing says what runs it.
+    assert "    tests: tests/test_letters.py, tests/test_parcels.py\n" in run_raw("where", "letters", "customers", "--target-dir", str(shop), "--pretty").stdout
 
 
 def test_what_older_changes_were_called_finds_code_that_never_says_it(forge, shop):
