@@ -7,7 +7,6 @@ import plistlib
 import shutil
 import subprocess
 import sys
-import tempfile
 import zipfile
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -16,6 +15,7 @@ from pathlib import Path
 from .. import MODULE_NAMES, verify_sources
 from ..core.output import print_json
 from ..core.storage import write_bytes
+from ..core.throwaway import ThrowawayFolder
 from ..stable_update.common import is_ahead
 
 LABEL = "com.zagrosi.nicodeen.stable-update"
@@ -74,7 +74,7 @@ def _environment() -> dict[str, str]:
 
 
 def _check(bundle: bytes) -> dict:
-    with tempfile.TemporaryDirectory(prefix="nicodeen-update-") as directory:
+    with ThrowawayFolder(prefix="nicodeen-update-") as directory:
         runner = Path(directory) / "updater.pyz"
         runner.write_bytes(bundle)
         process = subprocess.run(

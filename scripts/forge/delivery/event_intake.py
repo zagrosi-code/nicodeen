@@ -7,11 +7,11 @@ import json
 from pathlib import Path
 import re
 import sys
-from tempfile import TemporaryDirectory
 
 from ..changes import change_snapshot, git_listing, provenance
 from ..checks.mutable_inputs import digest
 from ..core import storage
+from ..core.throwaway import ThrowawayFolder
 from .outcomes import _read, _short
 
 MAX_ATTEMPTS = 2
@@ -118,7 +118,7 @@ def _save(path: Path, fingerprint: str, runs: list[dict]) -> None:
 
 def _observe(args, root: Path, snapshot, driver: bytes) -> str:
     for case, code, label in (("control", 0, "ok"), ("reported", 1, args.expect)):
-        with TemporaryDirectory(prefix="nicodeen-reproduce-") as directory:
+        with ThrowawayFolder(prefix="nicodeen-reproduce-") as directory:
             folder = Path(directory) / "project"
             snapshot.materialize(folder)
             script = folder.parent / "driver.py"
