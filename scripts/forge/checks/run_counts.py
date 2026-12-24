@@ -14,6 +14,7 @@ from ..core import redaction
 
 KINDS = ("passed", "failed", "skipped")
 TAIL = 1500  # Characters of a failed run that are shown.
+IDLE = "a linter found no files to check, so its pass says nothing"
 # Bytes of each stream kept for counting; a receipt keeps a far shorter tail.
 LIMIT = 512 * 1024
 # What each runner's own word for a result means here. An expected failure ran, and so did a test that passed on a
@@ -89,10 +90,14 @@ _SUMMARIES = [re.compile(pattern, re.M) for pattern in (
     r"^No tests ran\.$",
     # Behave and Cucumber, whose features and steps count nothing that their scenarios don't.
     r"^(?P<items>\d+ scenarios? passed, \d+ failed[^\n]*)$",
-    r"^(?:0 scenarios|\d+ scenarios? \((?P<items>[^)\n]+)\))\n\d+ steps?(?: \([^)\n]+\))?$",
-    # Karma and Cypress, which are read only where they had nothing to run.
+    r"^(?:(?:0|No) [Ss]cenarios|\d+ [Ss]cenarios? \((?P<items>[^)\n]+)\))\n(?:No|\d+) [Ss]teps?(?: \([^)\n]+\))?$",
+    # Karma, Cypress, Jest with --changedSince or -o, GoogleTest, Ginkgo and prove, which are read only where they had nothing to run.
     r"\bExecuted 0 of (?:0|(?P<all>\d+) \(skipped (?P=all)\))(?= |$)",
     r"^ +│ Specs: +0 found \(\)",
+    r"^No tests found related to files changed since ",
+    r"^\[  PASSED  \] 0 tests\.$",
+    r"^Ran 0 of \d+ Specs in ",
+    r"^Files=0, Tests=0, ",
     # Gradle, one line per task, then ScalaTest and sbt.
     r"^> Task (?::[^\s:]+)*:(?:test|\w*Test) (?:NO-SOURCE|SKIPPED)$",
     r"^(?:\[\w+\] )?No tests (?:were executed\.$|to run for )",
@@ -129,6 +134,10 @@ _OTHERS = re.compile(
     r"|^> Task (?::[^\s:]+)*:(?-i:test|\w*Tests?)(?: UP-TO-DATE| FROM-CACHE)?$", re.I | re.M)  # Not compileTestJava or testClasses.
 _TAP = re.compile(r"^ok [1-9](?![^\n]*# (?:SKIP|TODO))", re.I | re.M)
 _TASKS = re.compile(r"^ *Tasks: [^\n]+$", re.M)  # Turborepo counts the scripts it ran.
+# What linters say when they had no files, pre-commit of each hook, then Pyright, Black, ruff and ty of a whole run, and when they had some.
+_NO_FILES = re.compile(r"\(no files to check\)Skipped$|^No source files found\.$|^No Python files are present to be formatted\."
+                       r"|^(?:warning:|WARN) No [Pp]ython files found under the given path\(s\)$", re.M)
+_LOOKED = re.compile(r"\.(?:Passed|Failed)$|^(?:Found )?\d+ (?:source )?files?\b", re.M)
 
 
 def _counts(match: re.Match) -> dict[str, int]:
@@ -249,9 +258,13 @@ def problem(tests: dict[str, int] | None) -> str | None:
     return "the check ran no tests" + (f" and skipped {skipped}" if skipped else "")
 
 
+def _cut(ran: dict) -> bool:
+    return bool(ran.get("stdout_truncated") or ran.get("stderr_truncated"))
+
+
 def counted(ran: dict, root: Path) -> dict[str, int] | None:
     """What `read` finds in a finished run, or None where its output was cut, as the rest may name tests that ran."""
-    return None if ran.get("stdout_truncated") or ran.get("stderr_truncated") else read(ran["stdout"], ran["stderr"], root=root)
+    return None if _cut(ran) else read(ran["stdout"], ran["stderr"], root=root)
 
 
 def failure(ran: dict, timeout: float, root: Path) -> str | None:
@@ -260,7 +273,16 @@ def failure(ran: dict, timeout: float, root: Path) -> str | None:
         return f"stopped after {timeout:g} s, the limit that --timeout sets"
     if ran["returncode"]:
         return "the program is missing or cannot start" if ran["returncode"] == 127 else ran.get("termination_error") or f"exit code {ran['returncode']}"
-    return problem(counted(ran, root))
+    tests = counted(ran, root)
+    return problem(tests) or (IDLE if tests is None and _had_no_files(ran) else None)
+
+
+def _had_no_files(ran: dict) -> bool:
+    """Whether a linter says that it had no files, and nothing says that some were looked at or that a test ran. Of no files, ruff and ty
+    say as well that all checks passed."""
+    said = redaction.ANSI.sub("", f"{ran['stdout']}\n{ran['stderr']}")
+    return (not _cut(ran) and bool(_NO_FILES.search(said)) and not _LOOKED.search(said) and not _others([said])
+            and said.count("All checks passed!") <= said.count(" files found under the given path(s)"))
 
 
 def last_words(ran: dict) -> str:

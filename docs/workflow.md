@@ -88,9 +88,9 @@ The plan lies outside the project, so that a change can't rewrite its own checks
 - **Integration** runs last, once and in the project itself, even when a check failed.
 
 Every command starts in the project's top folder. The exit code is 1 unless everything passed, so also when a check says
-that it ran no tests, a file changed meanwhile, `base` lacks a benchmark, or the project is over 128 MiB or holds a
-submodule or a link that leads out of it. A failed command is shown with the end of its output, secrets in a known form
-masked, and a passed one with the number of tests that it says it skipped.
+that it ran no tests or had no files, a file changed meanwhile, `base` lacks a benchmark, or the project is over 128 MiB
+or holds a submodule or a link that leads out of it. A failed command is shown with the end of its output, secrets in a
+known form masked, and a passed one with the number of tests that it says it skipped.
 
 Checks run again every time, unless `"environment"` names what else they depend on, such as `"python 3.12, uv.lock of 23
 December"`. Then a pass counts for an hour, or until the project, its commits, branches, index or settings for files, the

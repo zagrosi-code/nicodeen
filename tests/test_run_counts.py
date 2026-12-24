@@ -101,6 +101,10 @@ SUMMARIES = {
     "behave dry run": ("0 features passed, 0 failed, 0 skipped, 2 untested\n0 scenarios passed, 0 failed, 1 skipped, 6 untested", (0, 0, 1)),
     "cucumber": ("7 scenarios (1 failed, 1 ambiguous, 1 undefined, 1 pending, 1 skipped, 1 passed, 1 unknown)\n6 steps (1 failed, 5 passed)\n"
                  "0m00.000s (executing steps: 0m00.000s)", (1, 1, 2)),
+    "cucumber-jvm": ("1 Scenarios (1 passed)\n3 Steps (3 passed)\n0m0.120s", (1, 0, 0)),
+    "cucumber-jvm none": ("0 Scenarios\n0 Steps\n0m0.012s", (0, 0, 0)),
+    "godog": ("3 scenarios (2 passed, 1 failed)\n9 steps (7 passed, 1 failed, 1 skipped)\n1.2ms", (2, 1, 0)),
+    "godog none": ("No scenarios\nNo steps\n0s", (0, 0, 0)),
     "cucumber none": ("0 scenarios\n0 steps\n0m00.000s (executing steps: 0m00.000s)", (0, 0, 0)),
     "cucumber skipped": ("1 scenario (1 skipped)\n2 steps (1 skipped, 1 passed)\n0m00.000s (executing steps: 0m00.000s)", (0, 0, 1)),
     "karma none": ("Chrome Headless 140.0.0.0 (Linux x86_64): Executed 0 of 0 SUCCESS (0.002 secs / 0 secs)\nTOTAL: 0 SUCCESS", (0, 0, 0)),
@@ -108,6 +112,10 @@ SUMMARIES = {
                       "Firefox 140.0 (Linux x86_64): Executed 0 of 5 (skipped 5) SUCCESS (0.004 secs / 0 secs)\nTOTAL: 0 SUCCESS", (0, 0, 0)),
     "cypress none": ("  (Run Starting)\n\n  ┌──────────────────────────────┐\n  │ Cypress:        15.0.0       │\n  │ Specs:          0 found ()   │\n"
                      "  └──────────────────────────────┘", (0, 0, 0)),
+    "jest changed none": ('No tests found related to files changed since "main".\n', (0, 0, 0)),
+    "googletest none": ("[==========] 0 tests from 0 test suites ran. (0 ms total)\n[  PASSED  ] 0 tests.", (0, 0, 0)),
+    "ginkgo none": ("Ran 0 of 5 Specs in 0.000 seconds\nSUCCESS! -- 0 Passed | 0 Failed | 0 Pending | 5 Skipped\nPASS", (0, 0, 0)),
+    "prove none": ("Files=0, Tests=0,  0 wallclock secs ( 0.00 usr +  0.00 sys =  0.00 CPU)\nResult: NOTESTS", (0, 0, 0)),
     "nx none": ("\n NX   No tasks were run\n", (0, 0, 0)),
     "nx 20 none": ("\n NX   No projects with target test were run\n", (0, 0, 0)),
     "pnpm none": ('No projects matched the filters in "/work/shop"', (0, 0, 0)),
@@ -150,6 +158,9 @@ SUMMARIES = {
                       "Firefox 140.0 (Linux x86_64): Executed 1 of 5 (skipped 4) SUCCESS (0.004 secs / 0.001 secs)", None),
     "karma in one of two": ("Firefox 140.0 (Linux x86_64): Executed 0 of 0 SUCCESS (0 secs / 0 secs)\n"
                             "Chrome Headless 140.0.0.0 (Linux x86_64): Executed 2 of 2 SUCCESS (0.004 secs / 0.001 secs)\nTOTAL: 2 SUCCESS", None),
+    "googletest in part": ("[  PASSED  ] 0 tests.\n[==========] 5 tests from 1 test suite ran. (0 ms total)\n[  PASSED  ] 5 tests.", None),
+    "ginkgo in part": ("Ran 0 of 5 Specs in 0.000 seconds\nPASS\nRan 4 of 9 Specs in 0.001 seconds\nSUCCESS! -- 4 Passed | 0 Failed | 0 Pending | 5 Skipped", None),
+    "prove in part": ("Files=0, Tests=0,  0 wallclock secs\nResult: NOTESTS\nt/a.t .. ok\nAll tests successful.\nFiles=1, Tests=5,  0 wallclock secs\nResult: PASS", None),
     "pnpm in part": ('No projects matched the filters "web" in "/work/shop"', None),
     # Nothing to count: a runner that names packages only, other checks, and an application's own words.
     "cypress": ("  │ Specs:          1 found (cart.cy.js)   │\n  ✔  All specs passed!  00:01   3   3   -   -   -", None),
@@ -275,6 +286,26 @@ def test_a_name_with_spaces_is_a_files_where_there_is_one(forge, tmp_path, line)
 def test_one_runners_zero_is_not_the_whole_runs(forge, folder, says, ran):
     """`npm test` can run several runners: one that found nothing says nothing about one that isn't read here."""
     assert counted(forge, folder, says, "No tests found, exiting with code 0") == (None if ran else (0, 0, 0))
+
+
+@pytest.mark.parametrize("out, err, idle", [
+    ("ruff.......(no files to check)Skipped\nmypy.......\x1b[46;30m(no files to check)Skipped\x1b[m\n", "", True),  # pre-commit
+    ("ruff.......(no files to check)Skipped\nmypy.......\x1b[42mPassed\x1b[m\n", "", False),
+    ("All checks passed!\n", "warning: No Python files found under the given path(s)\n", True),  # ruff
+    ("All checks passed!\nAll checks passed!\n", "warning: No Python files found under the given path(s)\n", False),  # The other folder had some.
+    ("", "warning: No Python files found under the given path(s)\n", True),  # ruff format
+    ("3 files already formatted\n", "warning: No Python files found under the given path(s)\n", False),
+    ("All checks passed!\n", "WARN No python files found under the given path(s)\n", True),  # ty
+    ("", "No Python files are present to be formatted. Nothing to do 😴\n", True),  # Black
+    ("No source files found.\n0 errors, 0 warnings, 0 informations \n", "", True),  # Pyright
+    ("5 passed in 0.01s\n", "warning: No Python files found under the given path(s)\n", False),
+    ("1..1\nok 1 adds\n", "warning: No Python files found under the given path(s)\n", False),
+    ("All checks passed!\n", "", False),
+], ids=["hooks", "hooks in part", "ruff", "ruff in part", "ruff format", "ruff format in part", "ty", "black", "pyright", "and tests", "and TAP", "clean"])
+def test_a_linter_that_had_no_files_is_no_pass(forge, folder, out, err, idle):
+    ran = {"returncode": 0, "timed_out": False, "stdout": out, "stderr": err}
+    assert ("no files to check" in (forge.run_counts.failure(ran, 5, folder) or "")) == idle
+    assert forge.run_counts.failure(ran | {"stdout_truncated": True}, 5, folder) is None  # What is cut off may name some.
 
 
 @pytest.mark.parametrize("line", [
