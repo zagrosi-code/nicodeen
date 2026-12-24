@@ -77,6 +77,11 @@ def default() -> str:
     raise ValueError(f"Say with --host which host builds: {', '.join(HOSTS)}.")
 
 
+def named() -> list[str]:
+    """What names the host for a command that somebody may run where nothing tells which one it is, such as in a terminal: the first that is installed."""
+    return [] if _hosts.detect_host() in HOSTS else [word for host in HOSTS if shutil.which(host) for word in ("--host", host)][:2]
+
+
 def installed(host: str) -> str:
     """The host's program."""
     if not (program := shutil.which(host)):

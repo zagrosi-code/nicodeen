@@ -71,14 +71,20 @@ def clear(worktree: Path) -> None:
 
 
 def locked(path: Path) -> bool:
-    """Whether a program that still lives holds a lock."""
+    """Whether a program that still lives holds a lock. This writes nothing, as the sandbox of a host keeps its commands from writing there."""
     try:
-        with path.open("r+b") as handle, _storage.exclusive_lock(handle.fileno(), 0, BlockingIOError):
-            return False
+        handle = path.open("rb")
     except FileNotFoundError:
         return False
-    except BlockingIOError:
-        return True
+    with handle:
+        try:
+            _storage._lock_first_byte(handle.fileno())
+        except OSError as exc:
+            if exc.errno in _storage._LOCK_BUSY:
+                return True
+            raise
+        _storage._lock_first_byte(handle.fileno(), release=True)
+    return False
 
 
 def busy(build: Path) -> bool:
@@ -117,7 +123,11 @@ def _held(path: Path, here: Path) -> dict[str, Any]:
     except (AttributeError, KeyError, OSError, TypeError, ValueError) as exc:
         return {"next_action": f"restore {path}, the ledger of this plan's parallel build, which is damaged: {exc}. The agents' work is safe: "
                                "git worktree list names each one's folder"}
-    return {"with_agents": names, "command_at_work": busy(path.parent), "next_section": None, "resume": None,
+    try:
+        at_work = busy(path.parent)
+    except OSError:  # Whether a command works on it or not, agents hold these sections.
+        at_work = False
+    return {"with_agents": names, "command_at_work": at_work, "next_section": None, "resume": None,
             "next_action": f"see how the parallel build stands: agents hold {', '.join(names)}. Build, commit and record nothing here meanwhile",
             "next_command": _wording.shell_command(command("parallel", "status", *flags))} if names else {}
 

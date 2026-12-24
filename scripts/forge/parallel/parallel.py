@@ -12,6 +12,7 @@ from ..core import storage as _storage
 from ..core import wording as _wording
 from ..core.command_args import command
 from . import parallel_choice as _choice
+from . import parallel_hosts as _hosts
 
 
 def act(args: argparse.Namespace) -> int:
@@ -44,11 +45,11 @@ def plan(args: argparse.Namespace) -> int:
         "layers": layers, "blocked_or_cyclic": stuck, "unproven_sections": work.ruled, "unknown_dependencies": work.lost,
         "workers": workers, "now": now, "waiting": [{"section": item.section, "for": item.on, "why": item.why} for item in waits],
         "collisions": [{"sections": [item.left, item.right], "path": item.path, "why": item.why, "apart": item.apart} for item in work.collisions],
-        "pays": pay._asdict(), **({"other_units": others} if others else {}), **({"notes": notes} if (notes := _choice.unused(work.nobody)) else {}),
+        "pays": pay._asdict(), **({"other_units": others} if others else {}), **({"notes": work.notes} if work.notes else {}),
     }
     if pay.worth and report["success"]:
         flags = [("--workers", str(workers)), *(("--share", path) for path in args.share), *(("--apart", path) for path in args.apart)]
-        report["next_command"] = _wording.shell_command(command("parallel", "run", *_choice.named(args), *(part for flag in flags for part in flag)))
+        report["next_command"] = _wording.shell_command(command("parallel", "run", *_choice.named(args), *(part for flag in flags for part in flag), *_hosts.named()))
     return _output.print_json(report, 0 if report["success"] else 1, text=_plan_text)
 
 
@@ -65,7 +66,7 @@ def _plan_text(report: dict[str, Any]) -> list[str]:
             meet[item["path"]] = list(dict.fromkeys([*meet.get(item["path"], []), *item["sections"]]))
     if meet:
         most = sorted(meet.items(), key=lambda item: -len(item[1]))
-        lines += ["Will meet in files that no section names, where each adds its own lines and the merge settles them:",
+        lines += ["Will meet in files that not all of them name. Each adds its own lines there, and the later one settles what the merge cannot:",
                   *(f"  {path}: {_choice.listed(names) if len(names) < 4 else f'{len(names)} sections'}" for path, names in most[:5]),
                   *([f"  and {_wording.plural(len(most) - 5, 'more file')}"] if len(most) > 5 else [])]
     lines += report.get("notes", [])

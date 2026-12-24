@@ -9,6 +9,7 @@ from typing import NamedTuple
 
 from ..changes import provenance as _provenance
 from ..pull_requests import rehearsal as _rehearsal
+from . import parallel_join as _join
 from . import parallel_ledger as _ledger
 from . import parallel_worktree as _worktree
 
@@ -19,11 +20,16 @@ class Clash(NamedTuple):
     paths: list[str]
 
 
+def changed(worker: _ledger.Worker, commit: str) -> set[str]:
+    """The files that a worker's work, as a commit holds it, changed since what is in its branch of others."""
+    return {name for name in (_provenance.git(Path(worker.worktree), "diff", "--name-only", "--no-renames", "-z", worker.base, commit) or "").split("\0") if name}
+
+
 def ahead(run: _ledger.Run, workers: Iterable[_ledger.Worker]) -> list[Clash]:
     """The clashes that wait for these workers, as their files are now. Nothing here or in their worktrees changes."""
     root = Path(run.root)
     clashes: list[Clash] = []
-    changed: dict[str, set[str]] = {}
+    came: dict[str, set[str]] = {}
     with _rehearsal.scratch(root, dict(os.environ)) as (checkout, setup):
         _rehearsal._git(checkout, setup, "checkout", "-q", "--detach", _provenance.commit_id(root, "HEAD"))
         for worker in workers:
@@ -31,10 +37,10 @@ def ahead(run: _ledger.Run, workers: Iterable[_ledger.Worker]) -> list[Clash]:
             if _provenance.commit_id(folder, "MERGE_HEAD"):
                 continue  # Its worker is settling a clash right now.
             commit = _worktree.snapshot(folder, worker.leave_out)
-            names = set((_provenance.git(folder, "diff", "--name-only", "--no-renames", "-z", worker.base, commit) or "").rstrip("\0").split("\0")) - {""}
-            if paths := names and _rehearsal.merge(checkout, setup, commit):
-                clashes.append(Clash(worker.section, [name for name, theirs in changed.items() if theirs & set(paths)], sorted(paths)))
+            names = changed(worker, commit)
+            if (paths := names and _rehearsal.merge(checkout, setup, commit)) and not _join.join(checkout, setup):
+                clashes.append(Clash(worker.section, [name for name, theirs in came.items() if theirs & set(paths)], sorted(paths)))
                 _rehearsal._git(checkout, setup, "merge", "--abort")
             else:
-                changed[worker.section] = names
+                came[worker.section] = names
     return clashes

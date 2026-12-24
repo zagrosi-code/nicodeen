@@ -7,7 +7,7 @@ neither needs the other and no file, declared or guessed, belongs to both.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 import os
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -63,6 +63,7 @@ class Task(NamedTuple):
     keys: set[str | tuple[int, int]]
     work: _collisions.Work
     weight: float
+    unsaid: list[str]  # Files that it speaks of among its own without a word on whose they are.
 
 
 class Wait(NamedTuple):
@@ -146,9 +147,10 @@ def named(args: argparse.Namespace) -> list[str]:
     return [word for flag in ("project-dir", "planning-dir", "target-dir") if (value := getattr(args, flag.replace("-", "_"))) for word in (f"--{flag}", value)]
 
 
-def unused(nobody: list[str]) -> list[str]:
-    """What to say of files that keep nobody apart, or nothing."""
-    return [f"No section that is left is known to write {listed(nobody)}, so --apart changes nothing there. Name it in the text of those that do."] if nobody else []
+def refuse_both(share: Iterable[str], apart: Iterable[str]) -> None:
+    """Nobody can let every section write a file and keep them apart there."""
+    if both := sorted({*share} & {*apart}):
+        raise ValueError(f"Say either --share or --apart of {listed(both)}, not both.")
 
 
 def listed(names: Iterable[str]) -> str:
@@ -157,7 +159,7 @@ def listed(names: Iterable[str]) -> str:
     return f"{', '.join(most)} and {last}" if most else last
 
 
-def _tasks(plans: list[Plan], share: Collection[str]) -> dict[str, Task]:
+def _tasks(plans: list[Plan], told: Mapping[Path, _collisions.Said]) -> dict[str, Task]:
     """Every section still to be built; ChoiceError when one does not say which files it owns. Nobody has what is shared for itself."""
     found: dict[str, Task] = {}
     for plan in plans:
@@ -168,22 +170,23 @@ def _tasks(plans: list[Plan], share: Collection[str]) -> dict[str, Task]:
             path = plan.folder / "sections" / f"{section}.md"
             text = _storage.read_text(path)
             metrics = _sections.section_metrics(section, path, plan.dependencies)
-            files, unclear = _scope.owned(plan.target, text)
+            files, unclear, unsaid = _scope.owned(plan.target, text)
             if unclear:
                 patterns[section] = unclear
             if unclear or not files:
                 silent.append(section)
-            keys = _scheduling.path_keys(plan.target, (name for name in files if not _collisions._owns(share, name)))
+            keys = _scheduling.path_keys(plan.target, (name for name in files if not told[plan.target].shared(name)))
             after = [plan.name(name) for name in plan.dependencies.get(section, []) if name not in plan.built]
             found[plan.name(section)] = Task(plan.name(section), plan, section, after, keys, _collisions.Work(files, text, plan.target),
-                                             WEIGHTS[metrics["effort"]])
+                                             WEIGHTS[metrics["effort"]], unsaid)
         if silent:
             raise ChoiceError({"success": False, "planning_dir": str(plan.folder), "layers": [],
                                "completed_sections": plan.readiness["completed_sections"], "unknown_ownership": sorted(silent),
                                "unknown_dependencies": unknown(plan), "error_code": "unknown-section-ownership",
                                **({"no_single_file": patterns} if patterns else {}),
-                               "next_action": "declare valid repo-relative owned paths for the listed sections, then rerun parallel-plan"
-                                              + (": name each file or folder, and no pattern" if patterns else "")})
+                               "next_action": f"declare valid repo-relative owned paths for {listed(sorted(silent))}, then rerun parallel-plan"
+                                              + (f": name each file or folder, and no pattern such as {listed(sorted({name for names in patterns.values() for name in names}))}"
+                                                 if patterns else "")})
     return found
 
 
@@ -191,20 +194,29 @@ class OpenWork:
     """The sections still to be built, what keeps them apart, and which goes first."""
 
     def __init__(self, plans: list[Plan], *, share: Collection[str] = (), apart: Collection[str] = ()):
-        self.share = share
-        self.tasks = _tasks(plans, share)
+        refuse_both(share, apart)
+        self.told = {target: _collisions.said(target, share, apart) for target in {plan.target for plan in plans}}
+        self.tasks = _tasks(plans, self.told)
         self.ruled = {plan.name(section): row for plan in plans for section, row in plan.readiness["unproven_sections"].items()}
         self.lost = {plan.name(section): names for plan in plans for section, names in unknown(plan).items()}
         self.needs = {name: list(task.after) for name, task in self.tasks.items()}
         before = {name: self._before(name) for name in self.tasks}
-        self.collisions, self.guesses, nobody = _collisions.find({name: task.work for name, task in self.tasks.items()}, before, share=share, apart=apart)
-        self.nobody = sorted({*nobody})  # Files to keep sections apart that none of them is known to write.
+        self.collisions, self.guesses, nobody = _collisions.find({name: task.work for name, task in self.tasks.items()}, before, self.told)
+        self.notes = [*self._unsaid(), *(f"No section that is left is known to write {name}, so " + (
+            "--apart changes nothing there. Name it in the text of those that do." if name in apart else "--share matters there only if one does after all.") for name in nobody)]
         for item in self.collisions:
             if item.last and item.last not in self._before(first := item.left if item.last == item.right else item.right):
                 self.needs[item.last].append(first)  # Else this order would close a circle: they only never go on at once.
         self._apart: dict[frozenset[str], str] = {}
         self.chains = self._chains()
         self.circle = [name for name in self.tasks if name in self._before(name)]  # Sections that wait for each other, so that none ever starts.
+
+    def _unsaid(self) -> Iterator[str]:
+        """What to say of files that a section speaks of among its own, and that neither it nor another one owns: maybe it was to."""
+        owned = [(task.work.target, task.work.owned) for task in self.tasks.values()]
+        for task in self.tasks.values():
+            if files := [name for name in task.unsaid if not any(target == task.work.target and _collisions._owns(names, name) for target, names in owned)]:
+                yield f"{task.name} speaks of {listed(files)} among its files. If that is its own too, give it a line of its own there."
 
     def _before(self, name: str) -> set[str]:
         """Everything a task waits for, directly or not."""
@@ -234,7 +246,7 @@ class OpenWork:
     def _why_apart(self, left: Task, right: Task) -> str:
         if _scheduling.ownership_overlaps(left.keys, right.keys):
             both = sorted({path for path in left.work.owned for owned in right.work.owned
-                           if (_collisions._owns([owned], path) or _collisions._owns([path], owned)) and not _collisions._owns(self.share, path)})
+                           if (_collisions._owns([owned], path) or _collisions._owns([path], owned)) and not self.told[left.work.target].shared(path)})
             return f"both own {listed(both[:3])}" if both else "both own one file under two names"
         return next((item.why if item.last else f"both would write {item.path} ({item.why})" for item in self.collisions
                      if item.apart and {item.left, item.right} == {left.name, right.name}), "")
@@ -263,7 +275,7 @@ class OpenWork:
             elif beside := next(((other, why) for other in (*taken, *start) if (why := self.apart(name, other))), None):
                 waits[name] = Wait(name, [beside[0]], beside[1])
             elif len(start) + len(running) >= workers:
-                waits[name] = Wait(name, [], "every worker is busy")
+                waits[name] = Wait(name, [], "no worker is free for it")
             else:
                 start.append(name)
         return start, [waits[name] for name in order if name in waits]
@@ -302,8 +314,11 @@ class OpenWork:
         return Pay(False, times, 1, f"{reason}, and handing out and merging take time too")
 
     def _span(self, names: set[str], workers: int) -> float:
-        """How long the tasks take when each worker takes the next one it can, and one coordinator merges them in turn."""
+        """How long the tasks take when each worker takes the next one it can, and one coordinator merges them in turn. Of two that meet in a file,
+        the later one may have to settle that first."""
         clock, free_at = 0.0, 0.0
+        meets = {frozenset((item.left, item.right)) for item in self.collisions if not item.apart}
+        begun: dict[str, float] = {}
         ends: dict[str, float] = {}
         merged: dict[str, float] = {}
         left = sorted(names, key=lambda name: (-self.chains[name], name))
@@ -314,11 +329,12 @@ class OpenWork:
                 ready = all(other not in names or merged.get(other, clock + 1) <= clock for other in self.needs[name])
                 if busy < workers and ready and not any(self.apart(name, other) for other in out):
                     left.remove(name)
-                    ends[name] = clock + self.tasks[name].weight
+                    begun[name], ends[name] = clock, clock + self.tasks[name].weight
                     out.append(name)
                     busy += 1
             for name in sorted((name for name in ends if name not in merged and ends[name] <= clock), key=lambda name: ends[name]):
-                free_at = merged[name] = max(free_at, clock) + SHARE
+                clashes = any(moment > begun[name] and frozenset((name, other)) in meets for other, moment in merged.items())
+                free_at = merged[name] = max(free_at, clock) + SHARE * (2 if clashes else 1)
             later = [moment for moment in (*ends.values(), *merged.values()) if moment > clock]
             if not later:
                 return clock

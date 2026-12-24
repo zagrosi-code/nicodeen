@@ -179,22 +179,29 @@ def ask(section: Section) -> None:
     section.tell("--question", "Which one is right?", files=[], status="blocked")
 
 
-def outside(section: Section) -> None:
-    section.write("shared.txt", text=f"{section.owns[0]}\n")
+def outside(section: Section, before: str = "") -> None:
+    """It adds its line to a file that its section does not name."""
+    path = section.folder / "shared.txt"
+    text = path.read_text(encoding="utf-8")
+    section.write("shared.txt", text=text if section.owns[0] in text.split() else f"{text.rstrip() if before else text}{before}{section.owns[0]}\n")
     build(section, files=[*section.owns, "shared.txt"])
 
 
-def settle(section: Section) -> dict:
-    """Keep both sides of every clash, and put back what an earlier attempt lost."""
+def reword(section: Section) -> None:
+    """It adds a word to a line there, which the others do too."""
+    outside(section, " ")
+
+
+def settle(section: Section) -> None:
+    """Keep both sides of every clash: in a line that both changed, the words of both."""
     for path in section.folder.rglob("*.txt"):
-        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
-        path.write_text("".join(line for line in lines if not re.match("[<=>]{7}", line)), encoding="utf-8")
-    answer = build(section, files=[])
-    lost = [(item["id"].partition(":")[2], re.findall(r"`(.+?)`", item["says"])) for item in answer.get("open", []) if item["id"].startswith("lost:")]
-    for name, lines in lost:
-        with (section.folder / name).open("a", encoding="utf-8") as file:
-            file.writelines(f"{line}\n" for line in lines)
-    return build(section, files=[]) if lost else answer
+        lines: dict[str, list[str]] = {}
+        for words in map(str.split, path.read_text(encoding="utf-8").splitlines()):
+            if words and not re.match("[<=>]{7}", words[0]):
+                kept = lines.setdefault(words[0], [])
+                kept += [word for word in words if word not in kept]
+        path.write_text("".join(f"{' '.join(words)}\n" for words in lines.values()), encoding="utf-8")
+    build(section, files=[])
 
 
 def refused(words: str, kind: str) -> str:

@@ -35,7 +35,7 @@ def test_waiting_sections_name_what_they_wait_for(runtime, tmp_path):
     assert report["now"] == [ONE, FOUR]
     assert waits(report) == {TWO: ([ONE], "it builds on them"), THREE: ([ONE], "both own src/one.py")}
     assert report["layers"] == [[ONE, FOUR], [TWO, THREE]]
-    assert waits(parallel(runtime, repo, "plan", "--workers", "1"))[FOUR] == ([], "every worker is busy")
+    assert waits(parallel(runtime, repo, "plan", "--workers", "1"))[FOUR] == ([], "no worker is free for it")
     text = run_text("parallel", "plan", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo), "--workers", "2", "--pretty")
     assert text.splitlines()[:6] == ["Can start now (2 of 2 workers):", f"  {ONE}", f"  {FOUR}", "Wait:",
                                      f"  {TWO}: after {ONE}", f"  {THREE}: after {ONE}: both own src/one.py"]
@@ -56,10 +56,12 @@ def test_a_chain_does_not_pay(runtime, tmp_path):
     assert f"--planning-dir {fan / PLAN}" in report["next_command"].replace("'", "") and "--workers 8" in report["next_command"]
 
 
-def test_old_command_name_prints_the_same_plan(runtime, tmp_path):
-    repo = plan_repo(tmp_path, {ONE: Part(("src/one.py",)), TWO: Part(("src/two.py",))})
+def test_old_command_name_prints_the_same_plan(runtime, tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime.parallel_hosts._hosts, "detect_host", lambda: None)  # A terminal, where nothing tells which host it is for.
+    monkeypatch.setattr(runtime.parallel_hosts.shutil, "which", lambda name, **more: f"/bin/{name}" if name in {"codex", "gemini"} else None)
+    repo = plan_repo(tmp_path, {name: Part((f"src/{name[-3:]}.py",)) for name in (ONE, TWO, THREE, FOUR)})
     code, old = run(runtime, "parallel-plan", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo))
-    assert code == 0 and old == parallel(runtime, repo, "plan")
+    assert code == 0 and old == parallel(runtime, repo, "plan") and old["next_command"].endswith("--host codex")
 
 
 def test_the_longest_chain_starts_first(runtime, tmp_path):
@@ -89,6 +91,9 @@ def test_migrations_run_in_the_order_of_their_numbers(runtime, tmp_path):
     report = parallel(runtime, same, "plan", "--workers", "2")
     assert report["now"] == [ONE] and waits(report)[TWO][0] == [ONE]
 
+    texts = plan_repo(tmp_path / "texts", {ONE: Part(("docs/migration-guide/02-mail.md",)), TWO: Part(("docs/migration-guide/03-users.md",))})
+    assert parallel(runtime, texts, "plan", "--workers", "2")["now"] == [ONE, TWO], "nothing runs the pages of a guide in a row"
+
 
 def test_a_file_that_lists_the_others_is_met_at_the_merge(runtime, tmp_path):
     files = {f"src/routes/{name}.ts": f"export const {name} = 1;\n" for name in ("users", "orders", "bills", "mails")}
@@ -98,6 +103,9 @@ def test_a_file_that_lists_the_others_is_met_at_the_merge(runtime, tmp_path):
     report = parallel(runtime, repo, "plan", "--workers", "3")
     assert meets(report, apart=False) == {"src/app.ts": [ONE, TWO]} and not meets(report, apart=True)
     assert report["now"] == [ONE, TWO, THREE]
+    (repo / "src/app.ts").unlink()
+    assert parallel(runtime, repo, "plan", "--workers", "3")["pays"]["times"] > report["pays"]["times"], "one of the two has to settle it"
+    write_files(repo, {"src/app.ts": files["src/app.ts"]})
     report = parallel(runtime, repo, "plan", "--workers", "3", "--apart", "src/app.ts")
     assert report["now"] == [ONE, THREE] and waits(report)[TWO][0] == [ONE]
     assert "it lists the files of src/routes/" in waits(report)[TWO][1]
@@ -145,7 +153,11 @@ def test_a_file_that_two_sections_declare_can_be_shared(runtime, tmp_path):
         return report["now"], [item["why"] for item in report["waiting"]]
     assert now() == ([ONE], ["both own docs and web/routes.py"])
     assert now("web/") == ([ONE], ["both own docs"])
-    assert now("web/", "docs/a.md") == ([ONE, TWO], [])
+    assert now("web/", "docs/a.md") == now(str(repo / "web"), str(repo / "docs/a.md")) == ([ONE, TWO], [])
+    report = parallel(runtime, repo, "plan", "--share", "web/routes.py", "--apart", "web/routes.py", code=1)
+    assert report["error"] == "Say either --share or --apart of web/routes.py, not both."
+    note, = parallel(runtime, repo, "plan", "--share", "web/menu.html")["notes"]
+    assert note == "No section that is left is known to write web/menu.html, so --share matters there only if one does after all."
 
 
 def test_a_folder_without_git_is_judged_by_names_alone(runtime, tmp_path):
@@ -174,11 +186,25 @@ def test_odd_names_are_read_and_a_commit_that_touched_everything_tells_nothing(r
     ("- `src/cart/**`\n- `src/shop/*`\n- `src/*/api.py`\n- `../else.py`", ["src/cart", "src/shop"], ["../else.py", "src/*/api.py"]),
     ("```\nsrc/a b.py\nsrc/c.py  # new\nsrc/d.py (new)\n- src/e/\n```\n- `not/this.py`", ["src/a b.py", "src/c.py", "src/d.py", "src/e"], []),
     ("- Makefile\n- nothing.else\n- words that name nothing", ["Makefile", "nothing.else"], []),
+    ("- Modified file: `src/k.py`\n- **Tests:** `tests/test_k.py`\n- `src/m.py` and its test `tests/test_m.py`", ["src/k.py", "src/m.py", "tests/test_k.py", "tests/test_m.py"], []),
+    ("- Extends `src/k.py`\n- [`src/l.py`](../src/l.py)\n\n| File | Why |\n|---|---|\n| `src/m.py` | new |", ["src/k.py", "src/l.py", "src/m.py"], []),
+    ("- `src/a.py`\n\nRead-only:\n- `src/b.py`\n- `src/c.py`\n\nIts tests:\n- `tests/test_a.py`", ["src/a.py", "tests/test_a.py"], []),
 ))
 def test_the_files_that_a_section_names(runtime, tmp_path, text, names, unclear):
     """Two sections that own one file never go on at once, however their plan writes its name down."""
     write_files(tmp_path, {"Makefile": ""})
-    assert runtime.parallel_scope.owned(tmp_path, f"# One\n\n## Owned files\n\n{text}\n\n## Tests first\n\n- `tests/later.py`\n") == (names, unclear)
+    assert runtime.parallel_scope.owned(tmp_path, f"# One\n\n## Owned files\n\n{text}\n\n## Tests first\n\n- `tests/later.py`\n") == (names, unclear, [])
+
+
+def test_a_file_that_a_section_only_speaks_of_is_told(runtime, tmp_path):
+    """Whether it is the section's own is not said there, so somebody should know that nothing keeps others from it."""
+    line = "`src/k.py`: adds the handler; also touches `src/l.py`"
+    assert runtime.parallel_scope.owned(tmp_path, f"# One\n\n## Owned files\n\n- {line}\n") == (["src/k.py"], [], ["src/l.py"])
+    repo = plan_repo(tmp_path, {ONE: Part(("src/one.py",)), TWO: Part(("src/two.py",))})
+    page = repo / PLAN / "sections" / f"{ONE}.md"
+    page.write_text(page.read_text().replace("```text\nsrc/one.py\n```", f"- `src/one.py`\n- {line}"))
+    note, = parallel(runtime, repo, "plan", "--workers", "2")["notes"]
+    assert ONE in note and "src/l.py" in note and "src/k.py" not in note
 
 
 def test_a_folder_that_two_sections_own_keeps_them_apart(runtime, tmp_path):
@@ -187,7 +213,7 @@ def test_a_folder_that_two_sections_own_keeps_them_apart(runtime, tmp_path):
     page = repo / PLAN / "sections" / f"{ONE}.md"
     page.write_text(page.read_text().replace("docs/", "docs/*.md"))
     report = parallel(runtime, repo, "plan", code=1)
-    assert report["no_single_file"] == {ONE: ["docs/*.md"]} and "no pattern" in report["next_action"]
+    assert report["no_single_file"] == {ONE: ["docs/*.md"]} and "no pattern" in report["next_action"] and ONE in report["next_action"]
 
 
 def test_a_lock_file_above_the_folder_that_the_plan_builds_in(runtime, tmp_path):
@@ -201,6 +227,28 @@ def test_a_lock_file_above_the_folder_that_the_plan_builds_in(runtime, tmp_path)
     folders = plan_repo(tmp_path / "folders", {ONE: Part(("apps/shop/three",)), TWO: Part(("apps/shop/four",))}, files=files)
     report = parallel(runtime, folders, "plan", "--workers", "2")
     assert report["now"] == [ONE, TWO] and meets(report, apart=False) == {"pnpm-lock.yaml": [ONE, TWO]}
+
+
+def test_new_packages_of_a_workspace_change_its_lock_file(runtime, tmp_path):
+    """Each folder beside them has a manifest, so they will have one, although no section says so. One that has a lock file of its own is no part of it."""
+    files = {"pnpm-lock.yaml": "", **{f"packages/{name}/package.json": "{}" for name in ("one", "two", "three")}, "docs/a/text.md": "", "docs/b/text.md": ""}
+    repo = plan_repo(tmp_path, {ONE: Part(("packages/mail",)), TWO: Part(("packages/bills",)), THREE: Part(("docs/c",)), FOUR: Part(("docs/d",))}, files=files)
+    report = parallel(runtime, repo, "plan", "--workers", "4")
+    assert report["now"] == [ONE, THREE, FOUR] and meets(report, apart=True) == {"pnpm-lock.yaml": [ONE, TWO]}
+    assert "packages/bills/package.json changes it" in waits(report)[TWO][1]
+    write_files(repo, {f"packages/{name}/yarn.lock": "" for name in ("one", "two", "three")})
+    commit(repo, "a lock file for each package")
+    assert parallel(runtime, repo, "plan", "--workers", "4")["now"] == [ONE, TWO, THREE, FOUR]
+
+
+def test_a_lock_file_that_git_ignores_is_everybodys_own(runtime, tmp_path):
+    repo = plan_repo(tmp_path, {ONE: Part(("one/Cargo.toml",)), TWO: Part(("two/Cargo.toml",))}, files={"one/Cargo.toml": "", "two/Cargo.toml": ""}, ignore="Cargo.lock\n")
+    write_files(repo, {"Cargo.lock": "version = 4\n"})
+    report = parallel(runtime, repo, "plan", "--workers", "2")
+    assert report["now"] == [ONE, TWO] and not report["collisions"]
+    (repo / ".gitignore").unlink()
+    commit(repo, "a lock file for all")
+    assert parallel(runtime, repo, "plan", "--workers", "2")["now"] == [ONE]
 
 
 def test_units_in_folders_of_their_own_meet_in_the_lock_file_above_both(runtime, tmp_path):
@@ -220,7 +268,7 @@ def test_units_in_folders_of_their_own_meet_in_the_lock_file_above_both(runtime,
         return report
     why = f"both would write pnpm-lock.yaml ({one}: package.json changes it; {other}: package.json changes it)"
     assert waits(plan()) == {other: ([one], why.replace(f"{one}: package.json changes it; {other}: ", ""))}
-    for name in ("pnpm-lock.yaml", "../../pnpm-lock.yaml"):
+    for name in ("pnpm-lock.yaml", "../../pnpm-lock.yaml", str(repo / "pnpm-lock.yaml")):
         report = plan("--share", name)
         assert not report["waiting"] and meets(report, apart=False) == {"pnpm-lock.yaml": [one, other]}, "it goes by both names"
         assert "notes" not in plan("--apart", name)
@@ -274,6 +322,7 @@ def test_files_to_keep_sections_apart_are_those_that_they_speak_of(runtime, tmp_
     (("20261201120000_a.sql",), ("db/20261201120000_b.sql",), (), {}),
     (("2026-report.md",), ("db/2026-costs.md",), (), {}),
     (("0007_b.sql",), ("db/0007_b.sql",), (), {}),  # Its own, which is there already.
+    (("01-input.json",), ("db/cases/01-expected.json",), (), {}),
 ))
 def test_a_number_that_is_taken_goes_up(runtime, tmp_path, there, owned, others, names):
     write_files(tmp_path, {f"db/{name}": "" for name in there})

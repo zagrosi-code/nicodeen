@@ -17,7 +17,7 @@ import pytest
 
 from attestation_support import PLAN, commit, forge as load, git, run
 from forge_test_helpers import run_text
-from parallel_support import commit_files, desk, Hosts, parallel, Part, plan_repo, planned_project, there, write_files
+from parallel_support import commit_files, desk, Hosts, parallel, Part, plan_repo, planned_project, there, until, write_files
 from runtime_support import runtime_scope
 from test_project_ledger import AUTH, BILLING
 
@@ -198,6 +198,36 @@ def test_the_coordinator_claims_the_files_on_a_team_board(runtime, hosts, tmp_pa
     assert (code, ran["outcome"]) == (0, "passed"), ran
 
 
+def test_a_section_that_the_team_board_refuses_keeps_nothing_from_the_others(runtime, hosts, tmp_path, monkeypatch):
+    repo = plan_repo(tmp_path, PARTS)
+    refused = {"success": False, "error_code": "team-task-conflict", "error": "Kim has src/one.py."}
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime.team_workflow, "guard", lambda planning, target, section: refused if section == ONE else None)
+        report = start(runtime, repo, "--workers", "2", code=1)
+        assert [row["section"] for row in report["start"]] == [TWO] and report["not_in"][ONE] == "Kim has src/one.py."
+        decide, = parallel(runtime, repo, "status")["decide"]
+        assert (decide["section"], decide["says"]) == (ONE, "no agent can have it: Kim has src/one.py.")
+    assert {row["section"] for row in start(runtime, repo)["start"]} == {ONE, TWO}
+
+
+def test_a_build_by_hand_stays_one(runtime, hosts, tmp_path):
+    """Another host gets its words as well, and nothing that a command shows starts agents with nobody watching."""
+    repo = plan_repo(tmp_path, PARTS, files={"shared.txt": ""})
+    start(runtime, repo, "--workers", "1", "--share", str(repo / "shared.txt"), "--share", "later.txt")
+    assert "If yours has to change one, add only the lines it needs, and leave those of others: `shared.txt` (every section may write it); " \
+           "`later.txt` (every section may write it)." in page(repo, ONE)
+    refused = parallel(runtime, repo, "resume", "--section", "one", "--model", "codex=fast", code=1)
+    assert refused["error"] == f"Claude Code goes on with {ONE}. To give it to Codex, add --host codex."
+    said = parallel(runtime, repo, "resume", "--section", "one", "--host", "codex")
+    assert said["start"][0]["terminal"].startswith("codex -C") and "parallel merge" in said["next_command"]
+    said = parallel(runtime, repo, "stop")
+    assert "shows how each one goes on" in said["next_action"] and "parallel status" in said["next_command"]
+    assert hosts.log(ONE) == [] and "parallel merge" in parallel(runtime, repo, "status")["next_command"]
+    assert "parallel merge" in parallel(runtime, repo, "resume", "--section", "one", "--launch")["next_command"]
+    assert until(lambda: hosts.log(ONE))[0]["host"] == "codex", "it stays with whom it was given to"
+    until(lambda: parallel(runtime, repo, "status")["sections"][0]["now"] == "ended")
+
+
 def test_the_coordinators_hooks_leave_a_worker_alone(runtime, hosts, tmp_path, monkeypatch):
     """They speak of the whole plan. A worker has its own page, and stops when its section is done."""
     repo = plan_repo(tmp_path, PARTS)
@@ -269,7 +299,7 @@ def test_one_command_changes_a_build_at_a_time(runtime, hosts, tmp_path, monkeyp
         assert "waiting for another command that is at work on this build" in capsys.readouterr().err
         assert parallel(runtime, repo, "status")["next_action"].startswith("another command changes it now")
     again = start(runtime, repo, "--workers", "1")
-    assert [row["section"] for row in again["start"]] == [ONE] and again["not_in"][TWO] == "every worker is busy", "its agent may have just begun"
+    assert [row["section"] for row in again["start"]] == [ONE] and again["not_in"][TWO] == "no worker is free for it", "its agent may have just begun"
     text = run_text("parallel", "start", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo), "--pretty")
     assert re.search(rf"{ONE}, in .+\. It was handed out at \d\d:\d\d, so start an agent on it only if nobody did:", text)
     assert [row["section"] for row in start(runtime, repo, "--workers", "2")["start"]] == [ONE, TWO]

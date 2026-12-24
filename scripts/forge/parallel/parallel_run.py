@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from contextlib import ExitStack
 from datetime import datetime
+from pathlib import Path
 import time
 from typing import Any
 
@@ -12,7 +13,8 @@ from ..core import output as _output
 from ..core import wording as _wording
 from ..core.command_args import command
 from . import parallel_build as _build
-from . import parallel_claims as _claims
+from . import parallel_choice as _choice
+from . import parallel_cleanup as _cleanup
 from . import parallel_hosts as _hosts
 from . import parallel_ledger as _ledger
 from . import parallel_marker as _marker
@@ -49,6 +51,8 @@ def _models(names: list[str], hosts: list[str]) -> dict[str, str]:
 def _keep(run: _ledger.Run, args: argparse.Namespace) -> list[str]:
     """Save what a command was told, so that the next one needs only the plan's name. What to say about it."""
     given = {name: value for name in OPTIONS if (value := getattr(args, name, None))}
+    given |= {name: [Path(path).as_posix() for path in given[name]] for name in ("share", "apart") if name in given}
+    _choice.refuse_both(given.get("share", []), given.get("apart", []))
     words, notes, saved_hosts = _literal(args), [], run.options.get("host") or []
     hosts = given.get("host") or saved_hosts
     for host in hosts:
@@ -62,9 +66,13 @@ def _keep(run: _ledger.Run, args: argparse.Namespace) -> list[str]:
     if "model" in given:
         given["model"] = run.options.get("model", {}) | _models(given["model"], hosts)
     with _ledger.edit(run) as saved:
-        for name in {"share", "apart"} & set(given):  # Each command adds to these.
-            given[name] = list(dict.fromkeys([*saved.options.get(name, []), *given[name]]))
+        for name, other in (("share", "apart"), ("apart", "share")):  # Each command adds to these. What it says of a file goes before what one said earlier.
+            if new := given.pop(name, []):
+                saved.options[name] = list(dict.fromkeys([*saved.options.get(name, []), *new]))
+                saved.options[other] = [path for path in saved.options.get(other, []) if path not in new]
         saved.options |= given
+        for worker in saved.open_workers if "host" in given else []:
+            worker.given_to = ""
         if words and " ".join(words) not in " ".join(kept := saved.options.setdefault("more", {}).get(hosts[0], [])):
             saved.options["more"][hosts[0]] = [*kept, *words]
         saved.root, saved.target = run.root, run.target
@@ -78,7 +86,7 @@ def _try_again(run: _ledger.Run, workers: list[_ledger.Worker]) -> None:
         for worker in saved.open_workers:
             if worker.section in names:
                 worker.trouble = worker.trouble if worker.trouble.get("theirs") else {}
-                worker.checked = "" if worker.found else worker.checked
+                worker.checked = "" if worker.found else worker.checked  # Then it is looked at again.
 
 
 def run(args: argparse.Namespace) -> int:
@@ -88,9 +96,10 @@ def run(args: argparse.Namespace) -> int:
             notes = _keep(found, args)
             _try_again(found, found.open_workers)
             with _ledger.edit(found) as saved:
-                saved.failed, saved.options["wait"] = {}, args.wait
+                saved.failed, saved.options["wait"], saved.by_hand = {}, args.wait, False
                 if not any(_view.stage(saved, worker).now in _view.TAKEN for worker in saved.open_workers):
-                    saved.told_at = _ledger.now()  # Nobody is at work, so this is about those that had stopped.
+                    for worker in saved.open_workers:  # Nobody is at work, so this is about those that had stopped.
+                        worker.gone_on = len(worker.attempts)
             (found.folder / _build.STOP).unlink(missing_ok=True)
             first = _ledger.take(found, holds)
             build = _build.Build(found, args)
@@ -107,9 +116,12 @@ def start(args: argparse.Namespace) -> int:
     with _ledger.coordinate(args) as found:
         notes = _keep(found, args)
         with _ledger.edit(found) as saved:
-            saved.failed = {}
+            saved.failed, saved.by_hand = {}, not args.launch and not _ledger.builder(found)
+        waiting = [worker for worker in found.open_workers if worker.found]
+        _try_again(found, found.open_workers)
         build = _build.Build(found, args)
-        build.notes += notes
+        settled = [worker.section for worker in waiting if build.look(worker).now in {_view.READY, _view.IN}]  # By what this command says, such as --share.
+        build.notes += [*notes, *([f"Nothing is open any more on {_choice.listed(settled)}."] if settled else [])]
         hosts = build.hosts  # Before anything is handed out, as nobody may have named one, and nothing tells which one this is.
         for host in hosts if args.launch else []:
             _hosts.installed(host)
@@ -130,12 +142,14 @@ def start(args: argparse.Namespace) -> int:
         if rows and not args.launch:
             build.notes.append(f"An agent that starts others gives each one its sentence. Claude Code first needs: /add-dir {_packet.base(found)}")
         failed |= {name: why for name, why in (found.failed | build.unseen).items()}
+        if not rows and not failed:
+            build.notes.append("Nothing more can be handed out now.")
         return _output.print_json({
-            "success": bool(rows) and not failed, "headline": build.headline(stages), "start": rows,
+            "success": not failed, "headline": build.headline(stages), "start": rows,
             "not_in": {item.section: item.text for item in build.next(stages)[1]} | failed, "notes": build.notes,
             **({"next_command": _view.go_on(found)} if args.launch else
                {"next_action": "Once they report, bring their work in, and start the next ones.", "next_command": _say(found, "merge")})},
-            0 if rows and not failed else 1, text=_view.text)
+            1 if failed else 0, text=_view.text)
 
 
 def _say(found: _ledger.Run, action: str, *words: str) -> str:
@@ -146,7 +160,7 @@ def resume(args: argparse.Namespace) -> int:
     """Go on with a section that stopped, went wrong or asked something."""
     with _ledger.coordinate(args) as found:
         build, worker = _build.Build(found, args), found.worker(args.section)
-        now = _view.stage(found, worker)
+        now = build.look(worker)
         if now.now == _view.IN:
             raise ValueError(f"{worker.section} is in already.")
         words = _literal(args)
@@ -155,19 +169,20 @@ def resume(args: argparse.Namespace) -> int:
                 raise ValueError(f"{worker.section} is being built. Stop it first: {_say(found, 'stop', '--section', worker.section)}")
             return _output.print_json({"success": True, "headline": build.headline(stages := build.stages()), "notes": [f"{worker.section} is being built already."],
                                        **build.after(stages)}, text=_view.text)
-        if now.now == _view.ENDED:
-            _claims.look(found, worker)
-            now = _view.stage(found, worker)
         opens = [*now.open, *([f"The coordinator says: {args.say}"] if args.say else [])] or ["Go on from what is in your folder."]
         host, headless = (args.host or [""])[0], bool(worker.attempts and worker.attempts[-1].folder)
         if host:
             _hosts.installed(host)
         whose, rows, why = host or build.whose(worker), [], ""
-        given = {"model": _models(args.model or [], [whose]).get(whose), "minutes": args.minutes, "more": [*worker.own.get(whose, {}).get("more", []), *words]}
-        if host or any(given.values()):  # A host that was named for this section keeps it.
-            own = worker.own.get(whose, {}) | {name: value for name, value in given.items() if value}
-            _ledger.change(found, worker.section, own={**worker.own, whose: own})
-        if headless or args.launch or host or args.fresh:
+        models = _models(args.model or [], [whose])
+        if others := [other for other in models if other != whose]:
+            raise ValueError(f"{_hosts.NAMES[whose]} goes on with {worker.section}. To give it to {_hosts.NAMES[others[0]]}, add --host {others[0]}.")
+        given = {"model": models.get(whose), "minutes": args.minutes, "more": [*worker.own.get(whose, {}).get("more", []), *words]}
+        if any(given.values()):
+            _ledger.change(found, worker.section, own={**worker.own, whose: worker.own.get(whose, {}) | {name: value for name, value in given.items() if value}})
+        if host:
+            _ledger.change(found, worker.section, given_to=host)
+        if headless or args.launch or (host or args.fresh) and not found.by_hand:
             why = build.send(worker, _worker.ASKED, opens, host=whose, fresh=args.fresh or not headless)
         else:
             build.prepare(worker, opens)
@@ -185,28 +200,28 @@ def merge(args: argparse.Namespace) -> int:
             with _ledger.edit(found) as saved:
                 saved.options["timeout"] = args.timeout
         build = _build.Build(found, args)
-        chosen = [found.worker(args.section)] if args.section else sorted(found.open_workers, key=lambda worker: -build.work.chains.get(worker.section, 0.0))
+        chosen = [found.worker(args.section)] if args.section else sorted(found.open_workers, key=build.first, reverse=True)
         _try_again(found, chosen)
         review = ["--review-status", args.review_status, *(word for name in args.review_artifact for word in ("--review-artifact", name)),
                   *(word for name in args.review_model for word in ("--review-model", name))] if args.review_status else _merge.DEFERRED
         left = {}
         for worker in chosen:
-            if (now := _view.stage(found, worker)).now == _view.ENDED:
-                _claims.look(found, worker)
-                now = _view.stage(found, worker)
+            now, why = build.look(worker), ""
+            if now.now == _view.READY and not args.section:
+                now = build.stages()[worker.section]  # What the others do may hold it back.
             if now.now == _view.READY or now.kind == _view.REVIEW and args.review_status:
-                why = build.bring_in(worker, review, args.red_waiver)
-            else:
-                why = "" if now.now == _view.IN else now.says or "; ".join(now.open) or ("its agent is still at work" if now.now in _view.AT_WORK else now.now)
-            if why:
-                left[worker.section] = why
+                with build.apart(worker):
+                    why = build.bring_in(worker, review, args.red_waiver)
+                now = _view.stage(found, worker)
+            if now.now != _view.IN:
+                left[worker.section] = why or now.says or "; ".join(now.open) or ("its agent is still at work" if now.now in _view.AT_WORK else now.now)
         stages = build.stages()
         open_ = [name for name in left if name in stages and (args.section or stages[name].now not in _view.TAKEN)]
         decide = build.decisions(stages)
         return _output.print_json({
             "success": not open_, "headline": build.headline(stages), "came_in": build.came_in, **({"not_in": left} if left else {}),
             **({"decide": decide} if decide else {}), "notes": build.notes,
-            **(build.after(stages, bool(decide)) if found.headless or not build.work.tasks else {"next_command": _say(found, "start")})},
+            **(build.after(stages, bool(decide)) if not found.by_hand or not build.work.tasks else {"next_command": _say(found, "start")})},
             1 if open_ else 0, text=_view.text)
 
 
@@ -244,11 +259,11 @@ def stop(args: argparse.Namespace) -> int:
         with _ledger.coordinate(args) as run:
             for worker in [run.worker(args.section)] if args.section else run.open_workers:
                 _merge.settle(run, worker)
-                if worker.open and (stays := _merge.give_up(run, worker)):
+                if worker.open and (stays := _cleanup.give_up(run, worker)):
                     left[worker.section] = stays
             answer["next_action"] = (f"{other} hands it out anew." if (other := _ledger.builder(run)) else
                                      "These sections are free again: build them here one after the other, or hand them out anew with parallel run.")
     else:
-        answer |= {"next_action": "Their files stay as they are. This goes on with them:",
-                   "next_command": _say(found, "resume", "--section", args.section) if args.section else _view.go_on(found)}
+        answer |= {"next_action": f"Their files stay as they are. This {'shows how each one' if (each := found.by_hand and not args.section) else ''} goes on{'' if each else ' with them'}:",
+                   "next_command": _say(found, "resume", "--section", args.section) if args.section else _say(found, "status") if each else _view.go_on(found)}
     return _output.print_json(answer, 0 if answer["success"] else 1, text=_view.text)

@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import nullcontext
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import datetime
 import hashlib
 import os
 from pathlib import Path, PurePosixPath
@@ -36,15 +36,22 @@ from ..pull_requests import merge_case as _merge_case
 from ..pull_requests import pr_conflicts as _pr_conflicts
 from . import parallel_checks as _checks
 from . import parallel_collisions as _collisions
+from . import parallel_ignored as _ignored
 from . import parallel_ledger as _ledger
 from . import parallel_packet as _packet
 from . import parallel_scope as _scope
+from . import parallel_worker as _worker
 from . import parallel_worktree as _worktree
 
-DONE, BLOCKED = "done", "blocked"
 OUTSIDE, THEIRS, HIDDEN = "outside", "theirs", "hidden"  # A file that no section names, one that another section does, and one that Git ignores.
 MANY = 8  # More files than this of one folder are named by the folder.
 MARKED = re.compile(r"[<>]{7} \S")  # Git's marks around the two sides of a conflict.
+DIRTY = re.compile(r"Subproject commit \w+-dirty")  # How a diff shows a submodule with changes in it.
+WORD = re.compile(r"\b(?!(?:true|false|none|null|nil|undefined|yes|no|on|off)\b|(?=[a-f]*\d)[\da-f]{7,}\b)_*[^\W\d_]\w*", re.IGNORECASE)  # No value or digest.
+# Languages whose assertions `integrity` knows, and what else makes a test fail there.
+CODE = {".c", ".cc", ".cjs", ".cpp", ".cs", ".cts", ".dart", ".ex", ".exs", ".go", ".java", ".js", ".jsx", ".kt", ".mjs", ".mts", ".php", ".py", ".rb", ".rs",
+        ".scala", ".swift", ".ts", ".tsx"}
+FAILS = re.compile(r"\b(?:approve|check|ensure|equal|expect|fail|match|must|panic|raise|reject|should|snapshot|throw|validate|verif|warn)\w*", re.IGNORECASE)
 
 
 class Finding(NamedTuple):
@@ -70,36 +77,15 @@ def _digest(lines: Iterable[str]) -> str:
     return hashlib.sha256("\0".join(lines).encode("utf-8", "surrogateescape")).hexdigest()
 
 
-def told_path(worker: _ledger.Worker) -> Path:
-    return _packet.folder(worker) / f"{worker.short}-told.json"
-
-
-def told(worker: _ledger.Worker) -> dict[str, Any]:
-    """What a worker reported last, or nothing. Another program wrote it, so only what has the right shape counts."""
-    try:
-        saved = _storage.load_json(told_path(worker))
-        at = datetime.fromisoformat(saved["at"]).astimezone(UTC).isoformat()
-    except (OSError, ValueError, KeyError, TypeError):
-        return {}
-    texts = {name: value if isinstance(value := saved.get(name), str) else "" for name in ("status", "summary", "message", "question")}
-    lists = {name: [item for item in value if isinstance(item, str)] if isinstance(value := saved.get(name), list) else [] for name in ("files", "tests", "waiver", "told")}
-    return {**texts, **lists, "at": at} if texts["status"] in {DONE, BLOCKED} else {}
-
-
-def answered(worker: _ledger.Worker) -> dict[str, Any]:
-    """What a worker reported since it was sent to work last, or nothing: an older report says nothing of what it was sent for."""
-    said, sent = told(worker), worker.attempts[-1].started_at if worker.attempts else ""
-    return said if said and (not sent or datetime.fromisoformat(said["at"]) >= datetime.fromisoformat(sent)) else {}
-
-
 def compare(run: _ledger.Run, worker: _ledger.Worker, said: dict[str, Any]) -> list[Finding]:
     """Everything in a worker's worktree that its words or its section contradict, without what was settled with a reason."""
     if not said:
         return [Finding("no-report", "", "it ended without a report")]
     try:
-        text = _diff(worker)
+        text, lost = _diff(worker), [*_lost(worker)]
         changed = _changed(worker, text)
-        found = [*_branch(worker), *_files(run, worker, said, changed), *_runs(worker, said, list(changed)), *_change(worker, text, changed), *_lost(worker)]
+        found = [*_branch(worker), *_files(run, worker, said, changed), *_runs(worker, said, list(changed)), *_change(worker, text, changed), *lost,
+                 *(item for item in _took(run, worker, text) if item.at not in {other.at for other in lost})]
     except _integrity.IntegrityError as exc:
         raise ValueError(str(exc)) from exc
     return sorted((item for item in dict.fromkeys(found) if not item.settled(worker)), key=lambda item: item.judged)
@@ -111,7 +97,7 @@ def _branch(worker: _ledger.Worker) -> Iterator[Finding]:
         yield Finding("branch", "", f"its worktree is on {on} and not on {worker.branch}, which it was given")
     elif not any(_provenance.is_ancestor(root, worker.base, side) for side in ("HEAD", "MERGE_HEAD")):  # The second while it settles a clash.
         yield Finding("base-moved", "", f"its branch no longer holds {worker.base[:9]}, the commit it was to build on")
-    if _packet.contract(worker.plan, worker.short) != _packet.contract(worker.planning, worker.short):
+    if _packet.amended(worker):
         yield Finding("plan-changed", "", "the plan says something else about its section than it did at the hand-out")
 
 
@@ -159,26 +145,33 @@ def only_there(run: _ledger.Run, worker: _ledger.Worker, said: dict[str, Any]) -
     """What a section owns, its worker names or its settings got new that Git ignores, so that it does not come in and its worktree alone has it."""
     accepted = {name.partition(":")[2] for name in worker.accepted if name.startswith(f"{HIDDEN}:")}
     since = datetime.fromisoformat(worker.ready_at).timestamp() if worker.ready_at else 0.0
-    settings = {_from_target(worker, name) for name in _worktree.settings_changed(Path(run.root), Path(worker.worktree), since)}
+    settings = {_from_target(worker, name) for name in _ignored.settings_changed(Path(run.root), Path(worker.worktree), since)}
     places = {os.path.normpath(os.path.join(worker.target, name)): name for name in sorted({*worker.owned, *_reported(worker, said), *accepted, *settings})}
-    there = "\0".join(filter(os.path.lexists, places)).encode("utf-8", "surrogateescape")
-    ignored = _provenance.git_bytes(Path(worker.target), "check-ignore", "-z", "--stdin", check=False, data=there)
-    return [places[place.decode("utf-8", "surrogateescape")] for place in (ignored or b"").split(b"\0") if place]
+    there = [place for place in places if os.path.lexists(place)]
+    return [places[place] for place in _ignored.among(Path(worker.target), there)]
 
 
-def _may_write(run: _ledger.Run, worker: _ledger.Worker, path: str) -> bool:
-    """Whether a section may write a file: it owns it or its folder, the hand-out named it, every section may, or it is the snapshot of a test
-    that it owns."""
-    return _collisions._owns([*worker.owned, *run.options.get("share", [])], path) or path in worker.meets or _snapshot(worker.owned, path)
+def _own(worker: _ledger.Worker, path: str) -> bool:
+    """Whether a file belongs to a section: it or its folder is among those that it was given, or it is the snapshot of a test among them."""
+    return _collisions._owns(worker.owned, path) or _snapshot(worker.owned, path)
+
+
+def _shared(run: _ledger.Run, worker: _ledger.Worker) -> Callable[[str], bool]:
+    """What tells whether a section may write a file beside others: the hand-out named it, or every section may."""
+    told = _collisions.said(worker.home(run.root), run.options.get("share", []))
+    return lambda path: path in worker.meets or told.shared(path)
 
 
 def _snapshot(owned: Iterable[str], path: str) -> bool:
-    """Whether a file holds what one of these tests saw, as Jest calls it (`__snapshots__/login.test.ts.snap`) or as Syrupy does
-    (`__snapshots__/test_login.ambr`)."""
-    beside, held, inside = f"/{path}".rpartition("/__snapshots__/")
-    name = PurePosixPath(inside.partition("/")[0])
-    return bool(held) and any(test.parent == PurePosixPath("/", beside) and (name.name.startswith(f"{test.name}.") or name.stem == test.stem)
-                              for test in (PurePosixPath("/", item) for item in owned))
+    """Whether a file holds what one of these tests saw, as Jest calls it (`__snapshots__/login.test.ts.snap`), Syrupy (`__snapshots__/test_login.ambr`),
+    Playwright (`login.spec.ts-snapshots/page.png`) or insta (`snapshots/shop__login__works.snap`)."""
+    if any(path.startswith(f"{test}-snapshots/") for test in owned):
+        return True
+    if not (held := re.fullmatch(r"(?:(.*)/)?(?:__snapshots__|snapshots)/([^/]+)(?:/.*)?", path)):
+        return False
+    name = PurePosixPath(held[2])
+    return any(test.parent == PurePosixPath(held[1] or ".") and (name.name.startswith(f"{test.name}.") or test.stem in name.stem.split("__"))
+               for test in map(PurePosixPath, owned))
 
 
 def _others_files(run: _ledger.Run, worker: _ledger.Worker) -> list[tuple[str, list[str]]]:
@@ -193,7 +186,8 @@ def _others_files(run: _ledger.Run, worker: _ledger.Worker) -> list[tuple[str, l
 def _strangers(run: _ledger.Run, worker: _ledger.Worker, changed: Mapping[str, str]) -> list[Finding]:
     """The files among those that changed, each with a digest of its change, which the section may not write and that nobody accepted. Many of one
     folder go by its name."""
-    strange = [path for path in changed if not _may_write(run, worker, path)]
+    shared = _shared(run, worker)
+    strange = [path for path in changed if not _own(worker, path) and not shared(path)]
     others, folders = _others_files(run, worker) if strange else [], tuple(name for name in worker.accepted if name.endswith("/"))
     groups: dict[tuple[str, str], list[Finding]] = {}
     for path in strange:
@@ -211,6 +205,24 @@ def _strangers(run: _ledger.Run, worker: _ledger.Worker, changed: Mapping[str, s
         else:
             found += items
     return found
+
+
+def _took(run: _ledger.Run, worker: _ledger.Worker, text: str) -> Iterator[Finding]:
+    """What a section took out of files that others write too, but for lock files, which their tool writes. Each only adds its own lines there. One
+    that it changed has its words in a new one."""
+    shared, others = _shared(run, worker), None
+    for change in _integrity.parse_diff(text):
+        path = _from_target(worker, change.old_path or change.path)
+        if _own(worker, path) or not shared(path) or PurePosixPath(path).name in _collisions.LOCK_NAMES:
+            continue
+        new = {word for hunk in change.hunks for _, line in hunk.added for word in WORD.findall(line)}
+        gone = [line.strip() for hunk in change.hunks for _, line in hunk.removed if not new.issuperset(WORD.findall(line))]
+        away = change.status == "D" or bool(change.old_path)
+        if gone or away:
+            others = _others_files(run, worker) if others is None else others
+            whose = next((f"which belongs to {name}" for name, files in others if _collisions._owns(files, path)), "which other sections write too")
+            what = f"it took {path} away, {whose}" if away else f"it took {_wording.plural(len(gone), 'line')} out of {path}, {whose}"
+            yield Finding("took", path, what + ("" if away else f": {_wording.some([f'`{_wording.brief(line, 80)}`' for line in gone], 3)}"), True, _digest([what, *gone]))
 
 
 def slipped_in(run: _ledger.Run, worker: _ledger.Worker, commit: str) -> list[Finding]:
@@ -275,7 +287,8 @@ def _ran(worker: _ledger.Worker, check: list[str], now: dict[str, Any], who: str
     if not runs:
         yield Finding("not-run", shown, f"{who} `{shown}`, and no recorded run shows it")
     elif not _red_runs._passes(runs[-1]):
-        yield Finding("failed", shown, f"`{shown}` did not pass in its last recorded run (exit {runs[-1].get('exit_code')})")
+        yield Finding("failed", shown, f"`{shown}` did not pass in its last recorded run (exit {runs[-1].get('exit_code')})"
+                      + (f": {_wording.brief(why, 400)}" if (why := runs[-1].get("error")) else ""))
     elif runs[-1]["snapshot"] != now:
         yield Finding("stale", shown, f"something changed after `{shown}` passed, so that run shows nothing of the files as they are")
 
@@ -305,19 +318,32 @@ def _failed_first(worker: _ledger.Worker, greens: list[dict[str, Any]], said: di
 
 # Its change
 
+def _checks_nothing(path: Path) -> bool:
+    """Whether a file has tests in it, and none that can fail."""
+    if not path.is_file() or path.suffix not in CODE or path.stem == "conftest" or not _recognize_tests.is_test_path(path.name):
+        return False
+    lines = [line for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if not _integrity.COMMENT.match(line)]
+    return any(map(_integrity.TEST.search, lines)) and not any(
+        _integrity._context(line, match.start()) == "code" for line in lines for kind in (_integrity.ASSERTION, FAILS) for match in kind.finditer(line))
+
+
 def _change(worker: _ledger.Worker, text: str, changed: Mapping[str, str]) -> Iterator[Finding]:
     here = re.compile(r"(?:/|\\\\?)".join(map(re.escape, Path(worker.worktree).parts[-3:])))
-    for change in _integrity.parse_diff(text):
-        added, path = [line for hunk in change.hunks for _, line in hunk.added], _from_target(worker, change.path)
-        if any(map(MARKED.match, added)):
-            yield Finding("conflict", path, f"{change.path} still holds the marks of a conflict", True, changed[path])
-        if inside := [line for line in added if here.search(line)]:
-            yield Finding("own-path", path, f"{change.path} names a place in this worktree, which goes once the section is in: {_wording.brief(inside[0].strip(), 200)}",
-                          True, _digest(inside))
     scripts = {word for check in _checks.checks(worker.plan, worker.short) for word in re.findall(r"[\w:.-]+", " ".join(check))}
     weaker: dict[str, list[dict[str, Any]]] = {}
     for flag in _integrity.weakened(text, scripts):
         weaker.setdefault(flag["path"], []).append(flag)
+    for change in _integrity.parse_diff(text):
+        added, path = [line for hunk in change.hunks for _, line in hunk.added], _from_target(worker, change.path)
+        if any(map(MARKED.match, added)):
+            yield Finding("conflict", path, f"{change.path} still holds the marks of a conflict", True, changed[path])
+        if any(map(DIRTY.fullmatch, added)):
+            yield Finding(HIDDEN, path, f"{path} is a submodule, and no commit in it has what changed there, so that would not come in", True)
+        if change.path not in weaker and _checks_nothing(Path(worker.worktree, change.path)):
+            yield Finding("empty-test", path, f"no test in {change.path} checks anything", True, changed[path])
+        if inside := [line for line in added if here.search(line)]:
+            yield Finding("own-path", path, f"{change.path} names a place in this worktree, which goes once the section is in: {_wording.brief(inside[0].strip(), 200)}",
+                          True, _digest(inside))
     for path, flags in weaker.items():
         shown = [flag["kind"] + (f" at line {flag['line']}" if flag["line"] else "") for flag in flags]
         yield Finding("weakened", _from_target(worker, path), f"checks in {path} say less than before: {_wording.some(shown, 3)}", True,
@@ -363,9 +389,9 @@ def _lost(worker: _ledger.Worker) -> Iterator[Finding]:
 # The commands
 
 def look(run: _ledger.Run, worker: _ledger.Worker) -> list[Finding]:
-    """Compare a worker's words with its work, and keep what was found, and its files as they were then."""
-    found = compare(run, worker, answered(worker))
-    _ledger.change(run, worker.section, found=[{**item.row(), "of": item.of} for item in found], checked=_ledger.now(),
+    """Compare a worker's words with its work, and keep what was found, its files as they were then, and up to which sign of life that counts."""
+    seen, found = _worker.pulse(run, worker).seen, compare(run, worker, _packet.told(worker))
+    _ledger.change(run, worker.section, found=[{**item.row(), "of": item.of} for item in found], checked=seen.isoformat() if seen else _ledger.now(),
                    seen=_worktree.snapshot(Path(worker.worktree), worker.leave_out))
     return found
 
@@ -376,15 +402,15 @@ def report(args: argparse.Namespace) -> int:
     if (mine := _ledger.mine(planning)) is None:
         raise ValueError("Only a worker reports, from the worktree that parallel start or parallel run made for it.")
     run, worker = mine
-    if args.status == BLOCKED and not args.question:
+    if args.status == _packet.BLOCKED and not args.question:
         raise ValueError("Say with --question what keeps you from going on.")
     said = {"status": args.status, "summary": args.summary or "", "files": args.changed, "tests": args.ran, "message": args.message or "",
             "question": args.question or "", "waiver": args.red_waiver or [], "at": _ledger.now()}
-    found = compare(run, worker, said) if args.status == DONE else []
-    _storage.write_json(told_path(worker), {**said, "told": [item.name for item in found]})
+    found = compare(run, worker, said) if args.status == _packet.DONE else []
+    _storage.write_json(_packet.told_path(worker), {**said, "told": [item.name for item in found]})
     return _output.print_json({"success": not found, "section": worker.section, "open": [item.row() for item in found],
                                "next_action": ("Settle each of these, and report again. If one is meant, say why in --summary." if found else
-                                               "You are done: end here." if args.status == DONE else "End here. The coordinator reads your question.")},
+                                               "You are done: end here." if args.status == _packet.DONE else "End here. The coordinator reads your question.")},
                               1 if found else 0, text=_told_text)
 
 
@@ -421,11 +447,13 @@ def check(args: argparse.Namespace) -> int:
             if not chosen[0].found:  # Its worker was told, and nobody here looked yet.
                 look(run, chosen[0])
             accept(run, chosen[0], args.accept, args.reason or "")
-        else:
-            for worker in chosen:
-                look(run, worker)
-        rows = [{"section": worker.section, "open": [{key: value for key, value in row.items() if key != "of"} for row in worker.found]}
-                for worker in chosen]
+        rows = []
+        for worker in chosen:
+            try:
+                found = worker.found if args.accept else [{**item.row(), "of": item.of} for item in look(run, worker)]
+            except (OSError, ValueError) as exc:  # It keeps nothing from the others.
+                found = [{"id": "unread", "says": f"it cannot be held against its files: {exc}", "judged": False}]
+            rows.append({"section": worker.section, "open": [{key: value for key, value in row.items() if key != "of"} for row in found]})
         good = not any(row["open"] for row in rows)
         return _output.print_json({"success": good, "sections": rows}, 0 if good else 1, text=_check_text)
 

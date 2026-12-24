@@ -11,12 +11,13 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 
 import pytest
 
 from attestation_support import PLAN, commit, forge as load, git, run
 from forge_test_helpers import ROOT, run_raw
-from parallel_support import Hosts, Part, desk, in_process, parallel, plan_repo, planned_project, records, until, write_files
+from parallel_support import Hosts, Part, desk, in_process, parallel, plan_repo, planned_project, record, records, until, write_files
 from runtime_support import runtime_scope
 from test_parallel_claims import Desk
 from test_project_ledger import AUTH, BILLING
@@ -214,18 +215,20 @@ def test_one_that_never_gets_there_is_shown(runtime, hosts, tmp_path):
     assert build(runtime, repo)["state"] == "in" and [entry["again"] for entry in hosts.log(ONE)] == [False, True, True, True, False]
 
 
-def test_sections_that_meet_in_a_file_nobody_named(runtime, hosts, tmp_path):
-    """One answer settles the file for every section, and the one that comes second settles the clash."""
-    repo = plan_repo(tmp_path, PAIR, files={"shared.txt": ""})
-    hosts.play(one=["outside", "settle"], two=["outside", "settle"])
+@pytest.mark.parametrize(("play", "sent_back"), (("outside", [0, 0]), ("reword", [0, 1])))
+def test_sections_that_meet_in_a_file_nobody_named(runtime, hosts, tmp_path, play, sent_back):
+    """One answer settles the file for every section. Lines that both added stand side by side, and the agent that comes second settles any other clash."""
+    repo = plan_repo(tmp_path, PAIR, files={"shared.txt": "start\n"})
+    hosts.play(one=[play, "settle"], two=[play, "settle"])
     report = build(runtime, repo, "--host", "codex", "--workers", "2", code=1)
     while len(report["decide"]) < 2:  # The first one is told at once.
         report = build(runtime, repo, code=1)
     says = [item["says"] for item in report["decide"]]
     assert all("it changed shared.txt, which its section does not name. It says: It works as its section says." in item for item in says), says
     report = do(runtime, report["decide"][0]["ways"]["let every section write it"])
-    assert report["state"] == "in" and sorted((repo / "shared.txt").read_text().splitlines()) == ["src/one.py", "src/two.py"]
-    assert sorted(row.get("sent_back", 0) for row in report["sections"]) == [0, 1]
+    assert report["state"] == "in" and {"start", "src/one.py", "src/two.py"} == set((repo / "shared.txt").read_text().split())
+    assert sorted(row.get("sent_back", 0) for row in report["sections"]) == sent_back
+    assert any("both added lines at one place in shared.txt" in note for note in report.get("notes", [])) is (play == "outside")
 
 
 def test_a_limit_waits_for_somebody(runtime, hosts, tmp_path):
@@ -233,9 +236,76 @@ def test_a_limit_waits_for_somebody(runtime, hosts, tmp_path):
     repo = plan_repo(tmp_path, PAIR)
     hosts.play(one=["limit", "limit", "build"])
     report = build(runtime, repo, "--host", "claude", "--workers", "1", code=1)
+    assert report["next_action"].startswith("settle these, and then go on with this"), "the same command would only answer the same"
     assert build(runtime, repo, code=1)["decide"][0]["says"] == report["decide"][0]["says"] and not hosts.log(TWO), "its only host works for nobody"
     assert do(runtime, report["decide"][0]["ways"]["go on with Codex from here on"])["state"] == "in"
     assert [entry["host"] for entry in (*hosts.log(ONE), *hosts.log(TWO))] == ["claude", "claude", "codex", "codex"]
+
+
+def test_a_section_stays_with_the_host_it_was_given_to(runtime, hosts, tmp_path):
+    """The others go on with those of the build."""
+    repo = plan_repo(tmp_path, PAIR)
+    hosts.play(one=["ask", "silent", "build"])
+    build(runtime, repo, "--host", "claude", "--workers", "1", code=1)
+    parallel(runtime, repo, "resume", "--section", "one", "--host", "codex", "--say", "The left one.")
+    assert build(runtime, repo)["state"] == "in"
+    assert [entry["host"] for entry in (*hosts.log(ONE), *hosts.log(TWO))] == ["claude", "codex", "codex", "claude"]
+
+
+def test_the_last_word_about_a_file_counts(runtime, hosts, tmp_path):
+    repo = plan_repo(tmp_path, PAIR, files={"shared.txt": "", "other.txt": ""})
+    saved = lambda: [runtime.parallel_ledger.find(repo / PLAN, repo).options[name] for name in ("share", "apart")]  # noqa: E731
+    parallel(runtime, repo, "start", "--host", "claude", "--share", "shared.txt", "--share", "other.txt")
+    parallel(runtime, repo, "start", "--apart", "shared.txt")
+    assert saved() == [["other.txt"], ["shared.txt"]]
+    assert "Say either --share or --apart of other.txt, not both." == parallel(runtime, repo, "start", "--share", "other.txt", "--apart", "other.txt", code=1)["error"]
+    parallel(runtime, repo, "start", "--share", "./shared.txt")
+    assert saved() == [["other.txt", "shared.txt"], []]
+
+
+def test_a_plan_that_somebody_changes_beside_the_builder(runtime, hosts, tmp_path, monkeypatch):
+    """It may not hold for a moment then. The agents at work go on, and so does the command once it holds again."""
+    repo = plan_repo(tmp_path, PAIR)
+    hosts.play(one=["wait"])
+    page = repo / PLAN / f"sections/{TWO}.md"
+    whole = page.read_text(encoding="utf-8")
+    with building(repo, "--host", "claude", "--workers", "1") as coordinator:
+        until(lambda: hosts.log(ONE))
+        page.write_text("# Two\n", encoding="utf-8")
+        time.sleep(3)  # It looks every second.
+        assert coordinator.poll() is None
+        page.write_text(whole, encoding="utf-8")
+        (hosts.folder / "go").touch()
+        assert answer(coordinator)["came_in"] == [ONE, TWO]
+
+
+def test_a_plan_that_broke_is_said_to(runtime, hosts, tmp_path, monkeypatch):
+    repo = plan_repo(tmp_path, PAIR)
+    page, turn = repo / PLAN / f"sections/{TWO}.md", runtime.parallel_build.Build.turn
+
+    def broken(build) -> tuple[bool, str]:
+        page.write_text("# Two\n", encoding="utf-8")
+        return turn(build)
+    whole = page.read_text(encoding="utf-8")
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime.parallel_build.Build, "turn", broken)
+        report = build(runtime, repo, "--host", "claude", "--workers", "1", code=1)
+    assert report["decide"][0]["says"].startswith("it does not hold as it is now, so nothing more is handed out or merged: ") and not hosts.log(ONE)
+    page.write_text(whole, encoding="utf-8")
+    assert do(runtime, report["next_command"])["state"] == "in"
+
+
+def test_an_agent_ends_when_its_section_is_recorded_here(runtime, hosts, tmp_path):
+    """Somebody built it in this checkout meanwhile, so nobody needs what it still does."""
+    repo = plan_repo(tmp_path, PAIR)
+    hosts.play(one=["hang"])
+    build(runtime, repo, "--host", "claude", "--workers", "1", "--wait", "0")
+    until(lambda: hosts.log(ONE))
+    record(runtime, repo, ONE, *PARTS[ONE].owns)
+    commit(repo, "by hand")
+    assert build(runtime, repo)["came_in"] == [TWO] and set(records(repo)) == set(PAIR) and len(hosts.log(ONE)) == 1
+    found = runtime.parallel_ledger.find(repo / PLAN, repo)
+    assert runtime.parallel_worker.pulse(found, found.workers[ONE]).why == "it was stopped"
 
 
 def test_a_conversation_outlives_a_limit(runtime, hosts, tmp_path):
@@ -285,7 +355,7 @@ def test_stop_ends_the_command_that_builds(runtime, hosts, tmp_path):
         until(lambda: all((path := desk(repo, name) / PARTS[name].owns[0]).is_file() and path.read_text() == "half\n" for name in PAIR))
         assert parallel(runtime, repo, "stop")["stopped"] == [ONE, TWO]
         said = answer(coordinator)
-    assert (said["success"], said["state"]) == (True, "stopped") and "decide" not in said
+    assert (said["success"], said["state"]) == (True, "stopped") and "decide" not in said and said["next_action"].startswith("somebody stopped it")
     assert build(runtime, repo)["state"] == "in" and [entry["again"] for entry in hosts.log(ONE)] == [False, True]
 
 

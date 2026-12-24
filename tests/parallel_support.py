@@ -109,6 +109,18 @@ def records(repo: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8")).get("completed_sections", {}) if path.is_file() else {}
 
 
+def record(runtime, repo: Path, section: str, *owns: str) -> None:
+    """Build a section by hand in the coordinator's checkout, its test first, and record it there."""
+    flags = ("--planning-dir", str(repo / PLAN), "--target-dir", str(repo), "--section", section)
+    for name in reversed(owns):
+        write_files(repo, {name: "value = 1\n"})
+        run(runtime, "implement-verify", *flags, "--", *there(*owns))
+    code, said = run(runtime, "implement-record-section", "--sections-dir", str(repo / PLAN / "sections"), "--section", section, "--target-dir", str(repo),
+                     "--review-status", "deferred", "--verification-receipt", str(repo / PLAN / f"implementation/verification/{section}.json"), "--flight", "off",
+                     *(word for name in owns[:-1] for word in ("--file", name)), "--test-file", owns[-1])
+    assert code == 0, said
+
+
 class Hosts:
     """A folder on PATH whose `claude` and `codex` are the pretended host of parallel_host.py."""
 

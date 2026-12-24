@@ -71,14 +71,18 @@ class Worker:
     ready_at: str = ""  # Its worktree could run the checks, and its file was written.
     attempts: list[Attempt] = field(default_factory=list)
     own: dict[str, dict[str, Any]] = field(default_factory=dict)  # Per host, what was said for this section alone: model, minutes and words for the host.
-    found: list[dict[str, Any]] = field(default_factory=list)  # What the last check of its words found open, and when that was.
-    checked: str = ""
+    given_to: str = ""  # The host that somebody gave it to by name, which then keeps it.
+    gone_on: int = 0  # How many attempts it had when somebody last said to go on with what had stopped. Nothing waits for that word any more.
+    found: list[dict[str, Any]] = field(default_factory=list)  # What the last check of its words found open.
+    checked: str = ""  # The sign of life that was its last one then. A later one asks for another check.
     accepted: dict[str, str] = field(default_factory=dict)  # Mismatches that the coordinator settled, with the reasons.
     settled: dict[str, str] = field(default_factory=dict)  # And with a digest of what each of them was about.
     seen: str = ""  # A commit of its files as they were when they were last held against its words, for whoever decides about them.
     commit: str = ""  # Its work, once collected.
     merging: str = ""  # Where the coordinator's branch stood when a merge began that is not over.
+    earlier: list[list[str]] = field(default_factory=list)  # Merges of older work of its own that stay, unproven: the commit before each, and the merge.
     trouble: dict[str, Any] = field(default_factory=dict)  # Why its last merge was taken back.
+    clashes: list[str] = field(default_factory=list)  # The files, from the checkout's root, in which that one clashed.
     merge: str = ""  # The commit that brought it in, and the checks that passed there.
     proved: list[list[str]] = field(default_factory=list)
     spent: dict[str, Any] = field(default_factory=dict)  # Time, tokens and cost, once its output is not needed any more.
@@ -116,8 +120,8 @@ class Run:
     created_at: str
     branch: str = ""  # Which one of the checkout its sections come into; empty while the checkout is on none.
     options: dict[str, Any] = field(default_factory=dict)
+    by_hand: bool = False  # Whether whoever coordinates starts the agents, instead of these commands.
     workers: dict[str, Worker] = field(default_factory=dict)
-    told_at: str = ""  # When somebody said to go on with what had stopped. What ended an agent before that is no reason to wait any more.
     failed: dict[str, str] = field(default_factory=dict)  # Sections that could not be handed out, and why, until somebody says to try again.
     asked: dict[str, str] = field(default_factory=dict)  # The decision about each section that somebody was told of last.
     ahead: list[dict[str, Any]] = field(default_factory=list)  # What the last rehearsal of the next merges found.
@@ -137,12 +141,6 @@ class Run:
     @property
     def open_workers(self) -> list[Worker]:
         return [worker for worker in self.workers.values() if worker.open]
-
-    @property
-    def headless(self) -> bool:
-        """Whether agents are started here, or are to be, and not by whoever coordinates."""
-        last = [worker.attempts[-1] for worker in self.workers.values() if worker.attempts]
-        return not last or any(attempt.folder for attempt in last)
 
     def worker(self, section: str) -> Worker:
         """A worker by its section's name, or by the part of it that no other one shares."""

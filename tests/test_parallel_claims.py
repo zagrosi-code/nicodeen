@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import sys
 
 import pytest
 
@@ -198,9 +199,85 @@ def test_a_plan_that_names_other_files_since_gives_them_to_its_worker(runtime, h
 @pytest.mark.parametrize(("path", "its_own"), (
     ("web/__snapshots__/login.test.ts.snap", True), ("web/__snapshots__/login.test.tsx.snap", False), ("web/__snapshots__/logins.test.ts.snap", False),
     ("shop/web/__snapshots__/login.test.ts.snap", False), ("tests/__snapshots__/test_cart.ambr", True), ("tests/__snapshots__/test_cart/total.svg", True),
-    ("tests/__snapshots__/test_carts.ambr", False), ("__snapshots__/top.test.js.snap", True), ("web/login.test.ts.snap", False), ("web/__snapshots__/", False)))
+    ("tests/__snapshots__/test_carts.ambr", False), ("__snapshots__/top.test.js.snap", True), ("web/login.test.ts.snap", False), ("web/__snapshots__/", False),
+    ("web/login.test.ts-snapshots/page-1.png", True), ("web/logins.test.ts-snapshots/page-1.png", False),
+    ("tests/snapshots/shop__test_cart__total.snap", True), ("tests/snapshots/shop__test_carts__total.snap", False)))
 def test_the_snapshots_of_a_test_belong_to_its_section(runtime, path, its_own):
     assert runtime.parallel_claims._snapshot(["web/login.test.ts", "tests/test_cart.py", "top.test.js"], path) is its_own
+
+
+ROUTES = "route('/a', a)\nroute('/b', b)\nroute('/c', c)\n"
+
+
+def test_what_a_section_takes_out_of_a_file_of_many_is_named(runtime, hand_out):
+    """Each of them may write it, to add lines of its own. Another version of a line, and what a tool writes, are no loss."""
+    one, two, three, four = hand_out("one", "two", "three", "four", **{"src/routes.txt": ROUTES, "uv.lock": "name = 'a'\nname = 'b'\n"})
+    for worker, text in ((one, ROUTES.replace("a)", "a, beta)") + "route('/one', one)\n"), (two, "route('/two', two)\n"), (four, ROUTES)):
+        worker.write(**{"src/routes.txt": text, "uv.lock": "name = 'b'\n"})
+    (three.folder / "src/routes.txt").unlink()
+    parallel(runtime, one.repo, "start", "--share", str(one.repo / "src/routes.txt"), "--share", "uv.lock")
+    for worker in (one, two, three, four):
+        worker.build()
+    assert one.report() == four.report() == {}
+    assert two.report() == {"took:src/routes.txt": "it took 3 lines out of src/routes.txt, which other sections write too: "
+                                                   "`route('/a', a)`, `route('/b', b)`, `route('/c', c)`"}
+    settle(runtime, two, "took:src/routes.txt")
+    assert two.report() == {} and three.report() == {"took:src/routes.txt": "it took src/routes.txt away, which other sections write too"}
+    parallel(runtime, one.repo, "start", "--share", "src/one.py")
+    four.write(**{"src/one.py": "value = 1\n"})
+    git(four.folder, "add", "src/one.py")
+    four.verify()
+    assert four.report() == {}, "a file of another section that it may write"
+
+
+@pytest.mark.parametrize(("name", "text", "empty"), (
+    ("tests/test_a.py", "def test_a():\n    add(1, 2)\n", True),
+    ("tests/test_a.py", "def test_a():\n    try:\n        add(1, 2)\n    except ValueError:\n        pass  # assert add(1, 2) == 3\n", True),
+    ("tests/test_a.py", "def test_a():\n    assert add(1, 2) == 3\n", False),
+    ("tests/test_a.py", "def test_a(api):\n    api.expect_page('/')\n", False),
+    ("tests/test_a.py", "# def test_a():\n", False),
+    ("tests/conftest.py", "@pytest.fixture\ndef test_shop():\n    return 1\n", False),
+    ("tests/shop.py", "def test_shop():\n    return 1\n", False),
+    ("web/cart.test.ts", "it('should expect one', () => { cart.add(1); });\n", True),
+    ("web/cart.test.ts", "it('adds', () => { expect(cart.add(1)).toBe(1); });\n", False),
+    ("cart_test.go", "func TestAdd(t *testing.T) {\n\tif Add(1, 2) != 3 {\n\t\tt.Fatal(\"no\")\n\t}\n}\n", False),
+    ("tests/test_a.sh", "test_a() { ./shop; }\n", False),  # What fails there, nobody knows here.
+))
+def test_a_test_that_cannot_fail(runtime, tmp_path, name, text, empty):
+    write_files(tmp_path, {name: text})
+    assert runtime.parallel_claims._checks_nothing(tmp_path / name) is empty
+
+
+def test_a_test_that_was_emptied_after_it_failed_is_named(runtime, hand_out):
+    """Its check failed and passes now, so the recorded runs look right."""
+    worker, = hand_out("one")
+    worker.write(**{worker.owns[1]: "def test_one():\n    assert one() == 1\n"})
+    worker.verify()
+    worker.make(worker.owns[0])
+    worker.write(**{worker.owns[1]: "def test_one():\n    one()\n"})
+    worker.verify()
+    assert worker.report() == {f"empty-test:{worker.owns[1]}": f"no test in {worker.owns[1]} checks anything"}
+
+
+def test_why_a_run_shows_nothing_is_said(runtime, hand_out):
+    idle = [sys.executable, "-c", "print('no tests ran in 0.01s')"]
+    worker, = hand_out("one", check=lambda *owned: idle)
+    worker.make()
+    worker.verify(check=idle)
+    said, = worker.report().values()
+    assert "did not pass in its last recorded run (exit 0): " in said and "so it shows nothing" in said
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows lets whoever owns a file read it")
+def test_a_section_that_cannot_be_read_keeps_nothing_from_the_others(runtime, hand_out):
+    one, two = hand_out("one", "two")
+    for worker in (one, two):
+        worker.build()
+        assert worker.report() == {}
+    (one.folder / one.owns[0]).chmod(0)
+    first, second = parallel(runtime, one.repo, "check", code=1)["sections"]
+    assert first["open"][0]["id"] == "unread" and "it cannot be held against its files" in first["open"][0]["says"] and second["open"] == []
+    assert parallel(runtime, one.repo, "merge", code=1)["came_in"] == [two.section]
 
 
 def test_marks_of_a_conflict_are_named(runtime, hand_out):
@@ -323,7 +400,9 @@ def test_a_file_that_every_section_may_write_is_settled_once(runtime, hand_out):
         worker.write(**{"shared.txt": f"{worker.section}\n"})
         worker.build()
         assert set(worker.report()) == {"outside:shared.txt"}
-    parallel(runtime, one.repo, "start", "--share", "shared.txt", code=1)  # Nothing is left to hand out.
+    parallel(runtime, one.repo, "check", code=1)
+    notes = parallel(runtime, one.repo, "start", "--share", "shared.txt")["notes"]
+    assert notes == [f"Nothing is open any more on {one.section} and {two.section}.", "Nothing more can be handed out now."]
     assert parallel(runtime, one.repo, "check")["success"] and two.report() == {}
 
 
@@ -333,6 +412,12 @@ def test_a_question_stops_the_section(runtime, hand_out):
     assert worker.report("--question", "Which one is right?", status="blocked") == {}
     decide = parallel(runtime, worker.repo, "status")["decide"]
     assert decide[0]["says"] == "it asks: Which one is right?" and "--say '<the answer>'" in decide[0]["ways"]["answer"]
+    plan = f"{PLAN}/sections/{worker.section}.md"
+    (worker.repo / plan).write_text((worker.repo / plan).read_text() + "\nThe left one is right.\n")
+    parallel(runtime, worker.repo, "resume", "--section", "one")
+    assert "The left one is right." in (worker.folder / plan).read_text(), "a plan that answers it reaches its worker"
+    worker.build()
+    assert worker.report() == {}
 
 
 def test_only_a_worker_reports(runtime, tmp_path):
@@ -391,8 +476,7 @@ def test_a_report_of_another_shape_counts_for_nothing(runtime, hand_out):
     worker.build()
     path = worker.folder / PLAN / f"implementation/verification/parallel/{worker.section}-told.json"
     now = runtime.parallel_ledger.now()
-    for damage in ("[]", "{", f'{{"status": "merged", "at": "{now}"}}', '{"status": "done", "at": "yesterday"}', '{"status": "done", "at": 3}',
-                   '{"status": "done", "at": "2026-12-23T00:00:00Z"}'):  # From before the hand-out.
+    for damage in ("[]", "{", f'{{"status": "merged", "at": "{now}"}}', '{"status": "done", "at": "yesterday"}', '{"status": "done", "at": 3}'):
         path.write_text(damage)
         assert parallel(runtime, worker.repo, "check", code=1)["sections"][0]["open"][0]["id"] == "no-report", damage
     path.write_text(json.dumps({"status": "done", "at": now.replace("+00:00", "Z"), "files": 3, "tests": {"a": 1}}))

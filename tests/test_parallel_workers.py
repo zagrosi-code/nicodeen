@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 import json
 import os
@@ -10,6 +11,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
@@ -17,7 +19,7 @@ import pytest
 
 from attestation_support import PLAN, forge as load
 from forge_test_helpers import run_raw
-from parallel_support import Hosts, Part, desk, parallel, plan_repo, until
+from parallel_support import Hosts, Part, desk, parallel, plan_repo, until, write_files
 from runtime_support import runtime_scope
 from test_usage_lines import assistant, lines
 
@@ -142,9 +144,9 @@ def test_an_agent_that_was_stopped_first_never_starts(runtime, repo, hosts, monk
     """The process that watches it reads that before it starts anything."""
     detach = runtime.parallel_worker._detach
 
-    def stopped(argv: list[str], folder: Path) -> None:
+    def stopped(argv: list[str], folder: Path) -> subprocess.Popen:
         (folder / "stop").touch()
-        detach(argv, folder)
+        return detach(argv, folder)
     monkeypatch.setattr(runtime.parallel_worker, "_detach", stopped)
     launch(runtime, repo)
     row = ended(runtime, repo)
@@ -155,9 +157,10 @@ def test_an_agent_that_is_too_late_never_starts(runtime, repo, hosts, monkeypatc
     """On a busy machine it could else begin beside the one that comes after it."""
     late: list[tuple[list[str], Path]] = []
 
-    def keep(argv: list[str], folder: Path) -> None:
+    def keep(argv: list[str], folder: Path) -> SimpleNamespace:
         (folder / "err.log").touch()
         late.append((argv, folder))
+        return SimpleNamespace(poll=lambda: None)
     with monkeypatch.context() as patch:
         patch.setattr(runtime.parallel_worker, "BEGIN_SECONDS", 0)
         patch.setattr(runtime.parallel_worker, "_detach", keep)
@@ -186,6 +189,57 @@ def test_time_that_the_computer_slept_does_not_count(runtime, repo, hosts, monke
     over = datetime.fromisoformat(worker.attempts[0].started_at) + timedelta(minutes=62)
     (folder / "exit.json").write_text(json.dumps({"code": 0, "why": "", "at": over.isoformat()}))
     assert round(runtime.parallel_worker.minutes(run, worker, worker.attempts[0]), 1) == 2
+
+
+def test_a_computer_that_wakes_up_shows_no_quiet_agent(runtime, repo, hosts):
+    """What the agent wrote is as old as the sleep was long, until whoever watches it notes how long that was."""
+    launch(runtime, repo)
+    ended(runtime, repo)
+    run, before = runtime.parallel_ledger.find(repo / PLAN, repo), datetime.now().astimezone() - timedelta(hours=1)
+    attempt = replace(run.workers[ONE].attempts[0], started_at=before.isoformat())
+    runtime.parallel_ledger.change(run, ONE, attempts=[attempt])
+    folder = run.files(run.workers[ONE], attempt)
+    (folder / "exit.json").unlink()
+    for path in folder.iterdir():
+        os.utime(path, (before.timestamp(),) * 2)
+
+    def wake() -> None:
+        (folder / "slept.json").write_text('{"seconds": 3500}')
+        os.utime(folder / "alive.lock")
+    with (folder / "alive.lock").open("a+b") as alive, runtime.storage.exclusive_lock(alive.fileno(), 5, TimeoutError):
+        assert runtime.parallel_worker.pulse(run, run.workers[ONE]).now == "quiet"
+        timer = threading.Timer(0.2, wake)
+        timer.start()
+        assert runtime.parallel_worker.pulse(run, run.workers[ONE]).now == "works"
+        timer.join()
+
+
+def test_a_clock_that_was_set_back(runtime, repo, hosts):
+    """The end of an agent lies in the future then, and still one look at what it did is enough."""
+    launch(runtime, repo)
+    ended(runtime, repo)
+    run = runtime.parallel_ledger.find(repo / PLAN, repo)
+    later = datetime.now().astimezone() + timedelta(hours=2)
+    (run.files(run.workers[ONE], run.workers[ONE].attempts[0]) / "exit.json").write_text(json.dumps({"code": 0, "why": "", "at": later.isoformat()}))
+    assert parallel(runtime, repo, "check")["success"] and stage(runtime, repo)["says"].startswith("nothing is open")
+
+
+def test_a_lock_is_seen_where_nobody_may_write(runtime, tmp_path):
+    """The sandbox of a host keeps its commands from writing in the folder of Git, and `status` runs there as well."""
+    path = tmp_path / "alive.lock"
+    with path.open("a+b") as alive, runtime.storage.exclusive_lock(alive.fileno(), 5, TimeoutError):
+        path.chmod(0o444)
+        assert runtime.parallel_marker.locked(path)
+    assert not runtime.parallel_marker.locked(path)
+    path.chmod(0o644)
+
+
+def test_what_an_agent_started_is_found_without_ps(runtime, tmp_path, monkeypatch):
+    """Small images of Linux have none. The name of a program can hold anything, and one can end between two looks."""
+    write_files(tmp_path, {"12/stat": "12 (a b) c) S 7 12 12 0", "13/stat": "13 (sh) S 12 13 13 0", "14/stat": "", "self/stat": "15 (x) S 12", "fs/stat": "x"})
+    assert sorted(runtime.parallel_worker._processes(tmp_path)) == [("12", "7"), ("13", "12")]
+    monkeypatch.setattr(runtime.parallel_worker, "_processes", lambda: iter([("PID", "PPID"), ("12", "7"), ("13", "12"), ("14", "x"), ("20", "1")]))
+    assert runtime.parallel_worker._below(7) == [12, 13]
 
 
 def test_tokens_come_from_the_hosts_own_log(runtime, repo, hosts, monkeypatch, tmp_path):

@@ -1,9 +1,10 @@
-"""Give a worker what it needs: a worktree ready to build in, and a page with its rules, its commands and its part of the plan."""
+"""Give a worker what it needs, a worktree ready to build in and a page with its rules and its part of the plan, and read what it reports."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 import hashlib
 import json
 from pathlib import Path
@@ -23,12 +24,14 @@ from ..project import journeys as _journeys
 from . import parallel_checks as _checks
 from . import parallel_choice as _choice
 from . import parallel_collisions as _collisions
+from . import parallel_ignored as _ignored
 from . import parallel_ledger as _ledger
 from . import parallel_marker as _marker
 from . import parallel_scope as _scope
 from . import parallel_worktree as _worktree
 
 PORTS = 4000
+DONE, BLOCKED = "done", "blocked"  # What a worker says of its section.
 
 
 def helper(*args: str, folder: Path, desk: _worktree.Desk | None = None, seconds: float = 900) -> tuple[int, dict[str, Any]]:
@@ -47,6 +50,11 @@ def contract(plan: str, name: str) -> str:
     return hashlib.sha256(_checks.section(plan, name).replace(plan, "").encode()).hexdigest()
 
 
+def amended(worker: _ledger.Worker) -> bool:
+    """Whether the plan asks for something else than a worker's copy of it, which may be gone too, as git clean leaves it."""
+    return not Path(worker.plan, "sections").is_dir() or contract(worker.plan, worker.short) != contract(worker.planning, worker.short)
+
+
 def desk(run: _ledger.Run, worker: _ledger.Worker) -> _worktree.Desk:
     return _worktree.Desk(worker.number, Path(run.root), Path(worker.worktree))
 
@@ -59,6 +67,22 @@ def folder(worker: _ledger.Worker) -> Path:
 
 def page(worker: _ledger.Worker) -> Path:
     return folder(worker) / f"{worker.short}-worker.md"
+
+
+def told_path(worker: _ledger.Worker) -> Path:
+    return folder(worker) / f"{worker.short}-told.json"
+
+
+def told(worker: _ledger.Worker) -> dict[str, Any]:
+    """What a worker reported last, or nothing. Another program wrote it, so only what has the right shape counts."""
+    try:
+        saved = _storage.load_json(told_path(worker))
+        at = datetime.fromisoformat(saved["at"]).astimezone(UTC).isoformat()
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    texts = {name: value if isinstance(value := saved.get(name), str) else "" for name in ("status", "summary", "message", "question")}
+    lists = {name: [item for item in value if isinstance(item, str)] if isinstance(value := saved.get(name), list) else [] for name in ("files", "tests", "waiver", "told")}
+    return {**texts, **lists, "at": at} if texts["status"] in {DONE, BLOCKED} else {}
 
 
 def _shell(argv: list[str]) -> str:
@@ -95,7 +119,10 @@ def text(run: _ledger.Run, worker: _ledger.Worker, unsettled: Iterable[str] = ()
     others = len([other for other in run.open_workers if other.section != worker.section])
     beside = f"{_wording.plural(others, 'other agent')} {'builds another one' if others == 1 else 'build others'} at the same time, each in a folder of its own. " if others else ""
     problems = list(unsettled)
-    meets = [f"- Other sections write these files too. If yours has to, add only the lines it needs: {'; '.join(f'`{name}` ({why})' for name, why in worker.meets.items())}."]
+    told = _collisions.said(home := worker.home(run.root), run.options.get("share", [])).share
+    shared = {next((name for name in names if (home / name).exists()), names[0]): "every section may write it" for names in told.values()}
+    meets = [f"- No section has these files to itself. If yours has to change one, add only the lines it needs, and leave those of others: "
+             f"{'; '.join(f'`{name}` ({why})' for name, why in (shared | worker.meets).items())}."]
     return "\n".join([
         f"# Build {worker.section} of {Path(run.what).name}", "",
         f"You build one section. {beside}One coordinator checks each result against its files and recorded runs, and merges it.", "",
@@ -104,7 +131,7 @@ def text(run: _ledger.Run, worker: _ledger.Worker, unsettled: Iterable[str] = ()
         f"- Work in `{worker.worktree}` and nowhere else.",
         "- Change only these files: " + ", ".join(f"`{name}`" for name in worker.owned) + ". If your section cannot work without another one, make the "
         "smallest change there, and say why in your summary: the coordinator decides about it.",
-        *(meets if worker.meets else []),
+        *(meets if shared or worker.meets else []),
         *(f"- `{name}` in your section is now `{new}`: another file has its number." for name, new in worker.renamed.items()),
         "- Start no agents. Commit and push nothing, and leave the plan as it is: the coordinator commits your files.",
         "- Nobody answers while you work. Decide what the section leaves open, and say so in your summary. Only if it cannot be built as it is "
@@ -233,7 +260,7 @@ def drop(run: _ledger.Run, worker: _ledger.Worker, spent: dict[str, Any] | None 
 def missed(run: _ledger.Run) -> tuple[list[str], list[str]]:
     """The settings and the environments that the coordinator's checkout has and the worktrees do not, though checks often need them."""
     root = Path(run.root)
-    settings, environments = _worktree.missed(root, _worktree.installs(root), _worktree.included(root))
+    settings, environments = _worktree.missed(root, _worktree.installs(root), _ignored.included(root))
     return settings, [] if run.options.get("setup") else environments
 
 

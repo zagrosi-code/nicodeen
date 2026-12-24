@@ -21,9 +21,9 @@ from ..core import throwaway as _throwaway
 from ..core import tool_files as _tool_files
 from ..core import wording as _wording
 from ..team.team_git import _REPOSITORY_ENV
+from . import parallel_ignored as _ignored
 from . import parallel_ledger as _ledger
 
-INCLUDE = ".worktreeinclude"  # The ignored files that every new worktree gets, in the words of a .gitignore. Claude Code reads it too.
 PLANS = f"{_policy.STATE_DIRS[0]}/plans"  # Where a worktree keeps a plan that lives outside the repository.
 SET_UP_SECONDS, GIT_SECONDS, PROBE_SECONDS = 1200, 600, 180
 NPM = ("npm", "ci", "--prefer-offline", "--no-audit", "--no-fund")
@@ -143,37 +143,11 @@ def installs(root: Path) -> list[Install]:
     return list(found.values())
 
 
-def _ignored(root: Path, *patterns: str) -> list[str]:
-    return [name for name in (_provenance.git(root, "ls-files", "-z", "--others", "--ignored", *patterns) or "").split("\0") if name]
-
-
-def included(root: Path) -> list[str]:
-    """The ignored files that the project wants in every worktree."""
-    if not (root / INCLUDE).is_file():
-        return []
-    wanted = _ignored(root, f"--exclude-from={root / INCLUDE}")
-    ignored = _provenance.git_bytes(root, "check-ignore", "-z", "--stdin", data="\0".join(wanted).encode("utf-8", "surrogateescape"), check=False)
-    return [os.fsdecode(name) for name in (ignored or b"").split(b"\0") if name]
-
-
-def settings_changed(root: Path, folder: Path, since: float) -> list[str]:
-    """The ignored files that a worktree was given and that somebody changed there since, such as a `.env.test` that got one more line. Data, such as
-    the database that the checks fill, is none of them."""
-    found = []
-    for name in included(root):
-        place = folder / name
-        if not _tool_files.in_tool_folder(name) and place.is_file() and place.stat().st_mtime > since:
-            now = place.read_bytes()
-            if b"\0" not in now[:8192] and not ((root / name).is_file() and now == (root / name).read_bytes()):
-                found.append(name)
-    return found
-
-
 def missed(root: Path, installed: Collection[Install], copied: Collection[str]) -> tuple[list[str], list[str]]:
     """What this checkout has, a fresh one lacks, and checks often need: local settings, and environments that an install makes."""
     made = {str(PurePosixPath(item.folder) / leaf) for item in installed for lock, leaves, command in INSTALLS
             if command[0] == item.command[0] for leaf in leaves}
-    left = [name.rstrip("/") for name in _ignored(root, "--exclude-standard", "--directory") if name.rstrip("/") not in made and name not in copied]
+    left = [name.rstrip("/") for name in _ignored.listed(root, "--exclude-standard", "--directory") if name.rstrip("/") not in made and name not in copied]
     settings, environments = ([name for name in left if any(fnmatch.fnmatch(PurePosixPath(name).name, pattern) for pattern in kind)] for kind in (SETTINGS, ENVIRONMENTS))
     return settings, environments
 
@@ -206,7 +180,7 @@ def make(root: Path, start: str, folder: Path, branch: str) -> None:
         raise SetUpError(f"no worktree could be made at {folder}: {exc}. Name another place with --worktrees.") from exc
     if (root / ".gitmodules").is_file() and re.search(r"^[ +U]", _provenance.git(root, "submodule", "status", check=False) or "", re.MULTILINE):
         git(folder, "submodule", "update", "--init", "--recursive")
-    for name in included(root):
+    for name in _ignored.included(root):
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(root / name, folder / name, follow_symlinks=False)
 
@@ -418,6 +392,18 @@ def _submodules(folder: Path) -> Iterator[Path]:
         if entry.startswith("160000 ") and (place := folder / entry.partition("\t")[2]).joinpath(".git").exists():
             yield place
             yield from _submodules(place)
+
+
+def update_submodules(folder: Path, names: Collection[str], lender: Path | None = None) -> None:
+    """Have the submodules among these files where the index wants them: a merge or a checkout leaves what is in them as it was. A commit that they lack
+    comes from another worktree, if that has it, else from where the submodule comes from."""
+    listed = _provenance.git(folder, "ls-files", "--stage", "-z", "--", *(f":(literal,top){name}" for name in names)) if names else ""
+    links = {entry.partition("\t")[2]: entry.split()[1] for entry in (listed or "").split("\0") if entry.startswith("160000 ")}
+    for name, commit in links.items():
+        if lender and all((top / name / ".git").exists() for top in (folder, lender)) and not _provenance.commit_id(folder / name, commit):
+            run(folder / name, ["git", "fetch", "-q", str(lender / name), "HEAD"])
+    if links:
+        git(folder, "submodule", "update", "--init", "--recursive", "--", *links)
 
 
 def is_checkout(folder: Path) -> bool:

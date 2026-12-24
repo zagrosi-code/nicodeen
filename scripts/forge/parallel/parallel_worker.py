@@ -8,7 +8,7 @@ another program later.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
 import os
@@ -24,21 +24,21 @@ from .. import CLI_PATH
 from ..core import child_process as _child_process
 from ..core import storage as _storage
 from . import parallel_checks as _checks
-from . import parallel_claims as _claims
 from . import parallel_hosts as _hosts
 from . import parallel_ledger as _ledger
 from . import parallel_marker as _marker
 from . import parallel_packet as _packet
 from . import parallel_worktree as _worktree
 
-JOB, PROMPT, OUTPUT, ERRORS, ALIVE, STOP, PROCESS, EXIT = "job.json", "prompt", "out.jsonl", "err.log", "alive.lock", "stop", "process.json", "exit.json"
+JOB, PROMPT, OUTPUT, ERRORS, STOP, PROCESS, EXIT = "job.json", "prompt", "out.jsonl", "err.log", "stop", "process.json", "exit.json"
+ALIVE = "alive.lock"  # Held by whoever watches an agent, and by the agent. The first of them also gives it a new time every few seconds.
 SLEPT = "slept.json"  # How long the computer slept meanwhile, and as a file its last awakening.
-NAP_SECONDS = 60  # A clock is set right by less.
-BEGIN_SECONDS = 20  # For the process that watches an agent to start, on a busy machine.
+NAP_SECONDS, BEAT_SECONDS = 60, 5  # A clock is set right by less than the first one.
+BEGIN_SECONDS = 60  # For the process that watches an agent to start, on a busy machine.
 END_SECONDS = 5  # For an agent to save its conversation when it is told to end.
 QUIET_MINUTES = 15  # Longer than any one check that a host runs in the foreground.
 WORKS, QUIET, ENDED, DEAD, NONE = "works", "quiet", "ended", "dead", "not started"
-STOPPED = "it was stopped"
+STOPPED, LATE = "it was stopped", "it began too late"
 # Why an attempt began: the first one, one after its agent was cut short, one for what was open in its own work, one for what came in
 # from others since, and one that somebody asked for.
 FIRST, AGAIN, BACK, MERGED, ASKED = "first", "again", "back", "merged", "asked"
@@ -109,21 +109,36 @@ def pulse(run: _ledger.Run, worker: _ledger.Worker) -> Pulse:
     attempt, now = worker.attempts[-1], datetime.now(UTC)
     begun = _moment(attempt.started_at)
     if not attempt.folder:  # Somebody else started it, so only what it writes tells, and what they say.
-        changed, said = _changed_at(worker), _claims.answered(worker)
+        changed, said = _changed_at(worker), _packet.told(worker)
         if said:
             return Pulse(ENDED, _moment(said["at"]))
         if attempt.ended_at:
             return Pulse(ENDED, _moment(attempt.ended_at), STOPPED)
         return found if changed and changed > begun and (found := _quiet(now, changed)).now == WORKS else Pulse(NONE, changed)
     folder = run.files(worker, attempt)
-    wrote = [path.stat().st_mtime for name in (OUTPUT, ERRORS, SLEPT) if (path := folder / name).is_file()]
-    seen = max([begun, *(datetime.fromtimestamp(moment, UTC) for moment in wrote)])
     if not (folder / EXIT).exists() and (_held(folder) or not (folder / PROCESS).exists() and (now - begun).total_seconds() < BEGIN_SECONDS):
-        return _quiet(now, seen)
-    over = told(run, worker).over
+        found = _quiet(now, _wrote(folder, begun))
+        return found if found.now == WORKS or not _waking(folder) else _quiet(now, _wrote(folder, begun))
+    seen, over = _wrote(folder, begun), told(run, worker).over
     if closed := _file(folder, EXIT):  # It may have ended between the two looks.
         return Pulse(ENDED if over or closed["code"] == 0 or closed["why"] else DEAD, _moment(closed["at"]), closed["why"])
     return Pulse(ENDED if over else DEAD, seen)
+
+
+def _wrote(folder: Path, begun: datetime) -> datetime:
+    """When an attempt last showed that it lives."""
+    times = [path.stat().st_mtime for name in (OUTPUT, ERRORS, SLEPT) if (path := folder / name).is_file()]
+    return max([begun, *(datetime.fromtimestamp(moment, UTC) for moment in times)])
+
+
+def _waking(folder: Path) -> bool:
+    """Whether the computer just woke up, once whoever watches an agent noted how long it slept. That takes them a moment."""
+    begun = time.monotonic()
+    while (alive := folder / ALIVE).exists() and time.time() - alive.stat().st_mtime > NAP_SECONDS:
+        if time.monotonic() - begun > 1:
+            return False  # Nobody watches it any more.
+        time.sleep(0.05)
+    return True
 
 
 def _quiet(now: datetime, seen: datetime) -> Pulse:
@@ -184,29 +199,39 @@ def launch(run: _ledger.Run, worker: _ledger.Worker, *, host: str, why: str, mod
     _storage.write_json(folder / JOB, {"argv": argv, "worktree": worker.worktree, "root": run.root, "number": worker.number, "seconds": minutes * 60})
     (folder / PROMPT).write_text(ask or _hosts.prompt(_packet.page(worker)), encoding="utf-8")
     _ledger.change(run, worker.section, attempts=[*worker.attempts, attempt])
-    _detach([sys.executable, str(CLI_PATH), "parallel", "supervise", "--folder", str(folder)], folder)
-    until = time.monotonic() + BEGIN_SECONDS
-    while not ((folder / PROCESS).exists() or (folder / EXIT).exists()):
-        if time.monotonic() > until:
-            (folder / STOP).touch()  # Else it could still start, beside the one that comes after it.
-            said = (folder / ERRORS).read_text(encoding="utf-8", errors="replace").strip()[-500:]
-            raise ValueError(f"its agent did not start{': ' + said if said else ''}")
-        time.sleep(0.05)
+    process = _detach([sys.executable, str(CLI_PATH), "parallel", "supervise", "--folder", str(folder)], folder)
+    until, gone = time.monotonic() + BEGIN_SECONDS, False
+    try:
+        while not ((folder / PROCESS).exists() or (folder / EXIT).exists()):
+            if gone or time.monotonic() > until:
+                _storage.write_bytes(folder / STOP, LATE.encode())  # Else it could still start, beside the one that comes after it.
+                said = (folder / ERRORS).read_text(encoding="utf-8", errors="replace").strip()[-500:]
+                raise ValueError(f"its agent did not start{': ' + said if said else ''}")
+            gone = process.poll() is not None  # It may have written its files since the last look.
+            time.sleep(0.05)
+    finally:
+        process.returncode = 0  # Nobody waits for it, and Python would warn about that.
 
 
-def _detach(argv: list[str], folder: Path) -> None:
+def _detach(argv: list[str], folder: Path) -> subprocess.Popen:
     """Start a process that outlives this one, its terminal and its session."""
     with (folder / ERRORS).open("ab") as errors:
         options: dict[str, Any] = {"cwd": folder, "stdin": subprocess.DEVNULL, "stdout": errors, "stderr": errors, "close_fds": True}
         if os.name != "nt":
-            process = subprocess.Popen(argv, start_new_session=True, **options)
-        else:
-            alone = 0x8 | 0x200  # DETACHED_PROCESS and CREATE_NEW_PROCESS_GROUP.
-            try:
-                process = subprocess.Popen(argv, creationflags=alone | 0x01000000, **options)  # CREATE_BREAKAWAY_FROM_JOB, which a terminal's job may refuse.
-            except PermissionError:
-                process = subprocess.Popen(argv, creationflags=alone, **options)
-    process.returncode = 0  # Nobody waits for it, and Python would warn about that.
+            return subprocess.Popen(argv, start_new_session=True, **options)
+        alone = 0x8 | 0x200  # DETACHED_PROCESS and CREATE_NEW_PROCESS_GROUP.
+        try:
+            return subprocess.Popen(argv, creationflags=alone | 0x01000000, **options)  # CREATE_BREAKAWAY_FROM_JOB, which a terminal's job may refuse.
+        except PermissionError:
+            return subprocess.Popen(argv, creationflags=alone, **options)
+
+
+def _ended(folder: Path) -> str:
+    """Why an agent is to end, if somebody ended it."""
+    try:
+        return (folder / STOP).read_text(encoding="utf-8") or STOPPED
+    except FileNotFoundError:
+        return ""
 
 
 def supervise(args: argparse.Namespace) -> int:
@@ -214,7 +239,7 @@ def supervise(args: argparse.Namespace) -> int:
     folder = Path(args.folder)
     job = _storage.load_json(folder / JOB)
     with (folder / ALIVE).open("a+b") as alive, _storage.exclusive_lock(alive.fileno(), BEGIN_SECONDS, lambda: ValueError(f"{folder} is watched already.")):
-        code, why = (None, STOPPED) if (folder / STOP).exists() else _watch(folder, job, alive.fileno())
+        code, why = (None, ended) if (ended := _ended(folder)) else _watch(folder, job, alive.fileno())
         _storage.write_json(folder / EXIT, {"code": code, "why": why, "at": _ledger.now()})
     return 0
 
@@ -234,28 +259,42 @@ def _watch(folder: Path, job: dict[str, Any], alive: int) -> tuple[int | None, s
             return None, f"it could not start: {exc}"
         try:  # Whatever goes wrong here, such as a full disk, no agent works on with nobody to end it.
             _storage.write_json(folder / PROCESS, {"id": process.pid})
-            until, apart = time.monotonic() + job["seconds"], time.time() - time.monotonic()
+            clock, moment, beat = time.time(), time.monotonic(), 0.0
+            until = moment + job["seconds"]
             while (code := process.poll()) is None and not why:
                 time.sleep(0.25)
-                if (nap := time.time() - time.monotonic() - apart) > NAP_SECONDS:  # The second clock stands still while the computer sleeps, but not on Windows.
-                    slept, apart = slept + nap, apart + nap
+                nap, passed = time.time() - clock, time.monotonic() - moment
+                clock, moment = clock + nap, moment + passed
+                if nap > NAP_SECONDS:  # Only a computer that sleeps lets so much time pass between two turns. The second clock stands still then, but not on Windows.
+                    slept, until, beat = slept + nap, until + passed, 0.0
                     _storage.write_json(folder / SLEPT, {"seconds": slept})
-                if (folder / STOP).exists():
-                    why = STOPPED
-                elif time.monotonic() > until:
-                    why = f"its {job['seconds'] / 60:g} minutes were over"
+                if moment > beat:
+                    os.utime(folder / ALIVE)
+                    beat = moment + BEAT_SECONDS
+                why = _ended(folder) or (f"its {job['seconds'] / 60:g} minutes were over" if moment > until else "")
         finally:
             code = _end(process, code)
     return code, why
 
 
+def _processes(folder: Path = Path("/proc")) -> Iterator[tuple[str, str]]:
+    """The number of every process and of the one that started it. Linux has them in files, and its small images have no `ps`."""
+    for path in folder.glob("[0-9]*/stat"):
+        try:
+            yield path.parent.name, path.read_text(encoding="utf-8", errors="replace").rpartition(")")[2].split()[1]
+        except (IndexError, OSError):
+            pass  # It ended meanwhile.
+    if not (folder / "self").exists():
+        listed = _child_process.execute(["ps", "-A", "-o", "pid=,ppid="], Path.cwd(), timeout=END_SECONDS, output_limit=8 << 20)["stdout"]
+        yield from (pair for line in listed.splitlines() if len(pair := tuple(line.split())) == 2)
+
+
 def _below(process: int) -> list[int]:
     """Every process that one started, directly or not. Codex gives each command that it runs a session of its own, which a signal to the group misses."""
-    listed = _child_process.execute(["ps", "-A", "-o", "pid=,ppid="], Path.cwd(), timeout=END_SECONDS, output_limit=8 << 20)["stdout"]
     under: dict[int, list[int]] = {}
-    for line in listed.splitlines():
-        child, parent = map(int, line.split())
-        under.setdefault(parent, []).append(child)
+    for child, parent in _processes():
+        if child.isdigit() and parent.isdigit():
+            under.setdefault(int(parent), []).append(int(child))
     found, left = [], [process]
     while left:
         left += (more := under.get(left.pop(), []))

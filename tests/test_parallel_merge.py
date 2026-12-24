@@ -14,7 +14,7 @@ import uuid
 import pytest
 
 from attestation_support import PLAN, commit, forge as load, git, run
-from parallel_support import Hosts, Part, RUNNER, in_process, parallel, plan_repo, records, there, write_files
+from parallel_support import Hosts, Part, RUNNER, in_process, parallel, plan_repo, record, records, there, write_files
 from runtime_support import runtime_scope
 from test_parallel_claims import Desk, owns, SECTIONS, settle
 
@@ -146,6 +146,35 @@ def test_both_sides_of_a_clash_go_to_the_worker(runtime, built):
     two.verify()
     assert two.report() == {}
     assert merge(runtime, repo)["came_in"] == [TWO] and (repo / "shared.txt").read_text() == f"first line of {ONE} and {TWO}\n"
+
+
+def test_whoever_settles_a_clash_comes_in_first(runtime, built):
+    """A third section with changes to the same file would only clash with that again. Somebody can still bring it in by its name."""
+    one, two, three = built("one", "two", "three")
+    for worker in (one, two, three):
+        worker.write(**{"shared.txt": f"first line {worker.owns[0]}\n"})
+        worker.verify()
+        assert worker.report("--file", "shared.txt") == {}
+    assert merge(runtime, one.repo, "--section", "one")["came_in"] == [ONE]
+    assert "it clashes with what came in" in merge(runtime, one.repo, "--section", "two", code=1)["not_in"][TWO]
+    held = f"{TWO} settles a clash in shared.txt now, which this one changed too, and comes in first"
+    assert merge(runtime, one.repo, code=1)["not_in"][three.section] == held
+    parallel(runtime, one.repo, "resume", "--section", "two")
+    status = parallel(runtime, one.repo, "status")
+    assert [row["now"] for row in status["sections"]] == ["in", "not started", "held back"] and status["sections"][2]["says"] == held
+    two.write(**{"shared.txt": "first line src/one.py src/two.py\n"})
+    two.verify()
+    assert two.report() == {}
+    report = merge(runtime, one.repo, code=1)
+    assert report["came_in"] == [TWO] and "it clashes with what came in" in report["not_in"][three.section]
+
+
+def test_a_section_that_somebody_was_told_of_lets_the_others_pass(runtime, built):
+    """It may fail here again and again while they wait."""
+    one, _ = built("one", "two")
+    with runtime.parallel_ledger.edit(runtime.parallel_ledger.find(one.repo / PLAN, one.repo)) as saved:
+        saved.asked = {ONE: "something failed here"}
+    assert merge(runtime, one.repo)["came_in"] == [TWO, ONE]
 
 
 def test_changes_in_this_checkout_are_left_alone(runtime, built):
@@ -323,7 +352,7 @@ def test_a_section_that_is_given_up_takes_its_unproven_merge_along(runtime, buil
     assert git(one.repo, "rev-parse", "HEAD") == before and not (one.repo / one.owns[0]).exists() and (one.folder / one.owns[0]).is_file()
     assert run(runtime, "parallel", "status", "--planning-dir", str(one.repo / PLAN), "--target-dir", str(one.repo))[1]["headline"].startswith("0 of 2 sections are in, 2 not")
     left = parallel(runtime, one.repo, "clean")["not_in"][str(one.folder)]
-    assert "was given up" in left and shlex.split(left.rpartition(": ")[2])[-3:] == ["worktree", "remove", one.folder.as_posix()]
+    assert "was given up" in left and shlex.split(left.rpartition(": ")[2])[-4:] == ["worktree", "remove", "--force", one.folder.as_posix()]
 
 
 @pytest.mark.parametrize("after", (False, True))
@@ -354,14 +383,7 @@ def test_what_somebody_merged_or_recorded_by_hand_counts(runtime, built):
     commit(repo, "something on top")
     assert merge(runtime, repo, "--section", "one")["came_in"] == [ONE]
     assert records(repo)[ONE]["commit"] == git(repo, "rev-parse", "HEAD~1") and git(repo, "log", "-1", "--format=%s") == "something on top"
-    flags = ("--planning-dir", str(repo / PLAN), "--target-dir", str(repo), "--section", TWO)
-    for name in reversed(two.owns):  # Its test first, and that fails.
-        write_files(repo, {name: "value = 1\n"})
-        run(runtime, "implement-verify", *flags, "--", *there(*two.owns))
-    code, said = run(runtime, "implement-record-section", "--sections-dir", str(repo / PLAN / "sections"), "--section", TWO, "--target-dir", str(repo),
-                     "--review-status", "deferred", "--verification-receipt", str(repo / PLAN / f"implementation/verification/{TWO}.json"), "--flight", "off",
-                     "--file", two.owns[0], "--test-file", two.owns[1])
-    assert code == 0, said
+    record(runtime, repo, TWO, *two.owns)
     commit(repo, "by hand")
     report = merge(runtime, repo)
     assert [row["now"] for row in parallel(runtime, repo, "status")["sections"]] == ["in", "in"], report
@@ -374,7 +396,7 @@ def test_a_review_is_asked_for_where_the_plan_does(runtime, built, monkeypatch):
     monkeypatch.setattr(runtime.state, "review_deferrable", lambda planning: False)
     report = merge(runtime, one.repo, code=1)
     ways = report["decide"][0]["ways"]
-    assert "asks for a review" in report["not_in"][ONE] and "diff" in ways["read it"] and "--review-status pass" in ways["bring it in"]
+    assert "comes in with a review" in report["not_in"][ONE] and "diff" in ways["read it"] and "--review-status pass" in ways["bring it in"]
     monkeypatch.undo()
     assert merge(runtime, one.repo, "--section", "one", "--review-status", "pass", "--review-model", "test-model")["came_in"] == [ONE]
     assert records(one.repo)[ONE]["review_status"] == "pass"
@@ -445,6 +467,8 @@ def test_a_file_that_only_the_worktree_has_keeps_it(runtime, tmp_path, monkeypat
     report = merge(runtime, repo, "--section", "one")
     assert report["came_in"] == [ONE] and any("Git ignores .env.test, keys/made.cfg, local.cfg" in note for note in report["notes"]), report["notes"]
     assert (one.folder / "local.cfg").read_text() == "its own" and (repo / "local.cfg").read_text() == "mine"
+    write_files(repo, {name: (one.folder / name).read_text() for name in ("local.cfg", "keys/made.cfg", ".env.test", "settings/local.json")})
+    assert parallel(runtime, repo, "clean")["removed"] == [ONE] and not one.folder.exists(), "this checkout has them just as they are there"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="A symbolic link needs a privilege on Windows")
