@@ -1,5 +1,8 @@
-"""Anchor a required section's compatibility pair to its original source: when its build starts, when its plan goes on in
-another checkout, and again after review changes its declaration."""
+"""Anchor a section's compatibility pair to its original source, and re-anchor it after review changes its declaration.
+
+`activate` does the first when a build starts, `anchor_here` where a plan goes on in another checkout, and the
+`implement-reanchor` command the second.
+"""
 
 from __future__ import annotations
 

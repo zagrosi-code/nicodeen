@@ -203,7 +203,7 @@ RUNTIME_MANIFEST = {
     "forge/checks/pair_chain.py": "4831966e270e2304fbb45b8f2a6bb7019497f1517ef4408db94bf7116f0d0475",
     "forge/checks/performance.py": "7e316525017e79a057e026c104c47de5964105aaadbbc2b92226689f9df4ccbb",
     "forge/checks/probe_runner.py": "e394d0764e1083c3a5adc12ac8010f2f15b32d3a286777f7461af846856400d5",
-    "forge/checks/reanchor.py": "17a2d960d7ecee0486bd986cbf3a1698b7af1820818ef024b69c000c494a4793",
+    "forge/checks/reanchor.py": "4c50d4d5592250c813f1e2f7ecca23b8deb245419729711b7f3b3aa4e4560493",
     "forge/checks/red_runs.py": "22779943b57a2e80e14536340a424f9a2239c11cb597596c379263874a3bb4f2",
     "forge/checks/run_counts.py": "029761c15ef8e202e5bab06eeefd64e1cb555b98ebc977232d1e63cf94e54998",
     "forge/checks/verification.py": "62e024a16ee1ea8b6ae7faa2a91824fbfdf7691c0037d09d22db1e334976f537",
