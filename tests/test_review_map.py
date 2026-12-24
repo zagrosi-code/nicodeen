@@ -326,7 +326,8 @@ def test_markdown_json_and_snippet(forge):
 def test_readme_tells_a_saved_real_run(forge):
     """The README tells, and docs7/verification.mdx quotes, a real standard-depth run on examples/first-task (nicodeen
     0.8.3, 2026-12-03), never an invented one: its saved PR summary, which its saved map still renders, the sealed test
-    count its saved sealed-run receipt shows, the starter's own test count and the time its launcher measured."""
+    count its saved sealed-run receipt shows, the starter's own test count and the time its launcher measured. That
+    the one-line version passes those 25 as well was tried afterwards, hence "would"."""
     saved = ROOT / "tests/fixtures/readme_first_task"
     section = (ROOT / "README.md").read_text(encoding="utf-8").split("\n## How it works\n", 1)[1].split("\n## ", 1)[0]
     told, words = " ".join(section.split()), {4: "Four", 10: "ten"}
@@ -334,14 +335,17 @@ def test_readme_tells_a_saved_real_run(forge):
     review_map = json.loads((saved / "review-map.json").read_text(encoding="utf-8"))
     assert snippet == forge.review_map.pr_snippet(review_map).splitlines()
     quoted = snippet[0].replace("**", "").removesuffix(" Coverage: captured.")
-    assert quoted in (ROOT / "docs7/verification.mdx").read_text(encoding="utf-8").splitlines()
+    guide = (ROOT / "docs7/verification.mdx").read_text(encoding="utf-8").splitlines()
+    assert [line for line in guide if line.startswith("Proof map:")] == [quoted]
     assert quoted.endswith("0 weak · 0 unproven of 2 changed code lines · 0 surviving mutants.")
-    assert "a second changed line. Break either, and a test fails." in told
+    assert "a second changed line. Mistakes planted in either fail a test." in told
     sealed = json.loads((saved / "sealed.json").read_text(encoding="utf-8"))
     ran = re.search(r"^Ran (\d+) tests in ", sealed["stderr_tail"], re.M)
     assert sealed["outcome"] == "passed" and ran and f"It writes {ran.group(1)} more," in told
-    starter = len(re.findall(r"^    def test_", (ROOT / "examples/first-task/tests/test_labels.py").read_text(encoding="utf-8"), re.M))
-    assert f"{words[starter]} tests existed." in told and f"would pass all {starter + int(ran.group(1))}." in told
+    tests = (ROOT / "examples/first-task/tests/test_labels.py").read_text(encoding="utf-8")
+    starter = len(re.findall(r"^    def test_", tests, re.M))
+    assert f"{words[starter]} tests existed." in told
+    assert f"One line of code would pass all {starter + int(ran.group(1))}." in told
     launched = json.loads((saved / "launcher-result.json").read_text(encoding="utf-8"))
     assert launched["returncode"] == 0 and f"{words[round(launched['seconds'] / 60)]} minutes," in told
 

@@ -6,14 +6,14 @@
 [![License](https://img.shields.io/badge/license-MIT-545b61?style=flat-square&labelColor=14171a)](LICENSE)
 
 <p><a href="examples/first-task/README.md"><picture>
-  <source type="image/avif" media="(prefers-reduced-motion:no-preference) and (max-width:600px) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/247fdec0c14a/hero-phone-dark.avif">
-  <source type="image/avif" media="(prefers-reduced-motion:no-preference) and (max-width:600px)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/247fdec0c14a/hero-phone-light.avif">
-  <source type="image/avif" media="(prefers-reduced-motion:no-preference) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/247fdec0c14a/hero-dark.avif">
-  <source type="image/avif" media="(prefers-reduced-motion:no-preference)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/247fdec0c14a/hero-light.avif">
-  <source media="(max-width:600px) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/247fdec0c14a/hero-phone-dark.webp">
-  <source media="(max-width:600px)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/247fdec0c14a/hero-phone-light.webp">
-  <source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/247fdec0c14a/hero-dark.webp">
-  <img src="assets/readme-hero.webp" alt="Put a sentence in. Get a tested change out. The nicodeen machine turns a typed request into a stamped pack." width="100%">
+  <source type="image/avif" media="(prefers-reduced-motion:no-preference) and (max-width:600px) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/b39faef801cb/hero-phone-dark.avif">
+  <source type="image/avif" media="(prefers-reduced-motion:no-preference) and (max-width:600px)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/b39faef801cb/hero-phone-light.avif">
+  <source type="image/avif" media="(prefers-reduced-motion:no-preference) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/b39faef801cb/hero-dark.avif">
+  <source type="image/avif" media="(prefers-reduced-motion:no-preference)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/b39faef801cb/hero-light.avif">
+  <source media="(max-width:600px) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/b39faef801cb/hero-phone-dark.webp">
+  <source media="(max-width:600px)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/b39faef801cb/hero-phone-light.webp">
+  <source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/b39faef801cb/hero-dark.webp">
+  <img src="assets/readme-hero.png" alt="Put a sentence in. Get a tested change out. The nicodeen machine turns a typed request into a stamped pack." width="100%">
 </picture></a></p>
 
 **Highly habit-forming.** Say “use nicodeen to build …” and it writes the tests before the code, then has a second
@@ -78,21 +78,21 @@ can run daily. [Coming from Forge?](docs/upgrading.md)
 
 ## How it works
 
-[A real run](tests/fixtures/readme_first_task) of the [first task](examples/first-task/README.md): ten minutes, at
-`standard` depth with sealed tests.
+[A real run](tests/fixtures/readme_first_task) of the [first task](examples/first-task/README.md), trimming a label: ten
+minutes, at `standard` depth with [sealed tests](https://zagrosi-code-nicodeen.docs7.io/verification).
 
 <p><picture>
-  <source media="(max-width:600px) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/247fdec0c14a/run-phone-dark.webp">
-  <source media="(max-width:600px)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/247fdec0c14a/run-phone-light.webp">
-  <source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/247fdec0c14a/run-dark.webp">
-  <img src="assets/readme-run.webp" alt="The six steps: Brief, Plan, Tests, Build, Review, Proof." width="100%">
+  <source media="(max-width:600px) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/b39faef801cb/run-phone-dark.webp">
+  <source media="(max-width:600px)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/b39faef801cb/run-phone-light.webp">
+  <source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/b39faef801cb/run-dark.webp">
+  <img src="assets/readme-run.png" alt="The six steps: Brief, Plan, Tests, Build, Review, Proof." width="100%">
 </picture></p>
 
 It plans before it types: what must be true, which files it may touch, which test proves it. Four tests
 existed. It writes 21 more, and hides them from the builder. One line of code would pass all 25. You'd ship it.
 
-A second agent breaks it, with an object that only pretends to be text. That gets a test, then a
-second changed line. Break either, and a test fails.
+The reviewer breaks it, with an object that only pretends to be text. That gets a test, then a second
+changed line. Mistakes planted in either fail a test.
 
 [Evaluations](examples/evals/README.md#session-break-protocol) include runs where it lost. Skip it for typos.
 
