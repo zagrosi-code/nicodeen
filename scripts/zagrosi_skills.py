@@ -211,7 +211,7 @@ RUNTIME_MANIFEST = {
     "forge/checks/run_counts.py": "e332f78f7271028738d46ee1db921cc1d4c7b4eb71920954822577cdabdd1ba2",
     "forge/checks/verification.py": "62e024a16ee1ea8b6ae7faa2a91824fbfdf7691c0037d09d22db1e334976f537",
     "forge/checks/verification_allowance.py": "f075b59430da611ecfc3e82cefb05f5c7ab31f02e9e686804f434c5a3be47317",
-    "forge/checks/workflow_checks.py": "2631d6da3c33c169c3736dab88358d79053ac8104949c23912c5266dce716a4f",
+    "forge/checks/workflow_checks.py": "5aa3a1ff7a5701a9dd9b79358ae026e0ee58b0289dee2753183a9927a95af650",
     "forge/cli.py": "dc8a46929b2ee5d57e9a82eaaef64c4cf9eeccdb85105e71cf9118fa80e99cef",
     "forge/core/__init__.py": "2a3b69fb8b7a031947b747a9304c8d4623a70e2c396741c33663d3d86434a44e",
     "forge/core/agent_view.py": "d44ad7f14904f30f046e37876981be61930e7e195cc0fe88d581588d7e72d941",
