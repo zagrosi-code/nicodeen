@@ -130,6 +130,7 @@ def check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     change, before, base = _changed(project, args) if args.changed else (_changes.Change([], [], []), project, None)
     questions += change.questions
     bench = _judge(project, args, [asked[:2] for asked in typed])
+    bench.dropped = {row.name for row in before.wanted} - {row.name for row in project.wanted}
     verdicts = _worst(bench.answers(questions))
     _demands.tell(project, verdicts, _demands.broken(project, before))
     hidden = [*unread, *change.open, *_unlisted(bench, change, verdicts)]

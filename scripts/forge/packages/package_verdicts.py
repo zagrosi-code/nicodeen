@@ -46,6 +46,7 @@ class Reason(NamedTuple):
     kind: str
     text: str
     about: str = ""  # The other package that it is about, for a demand on one.
+    same: str = ""  # What makes it the one that another version has too, where its words tell more.
 
 
 @dataclass
@@ -68,8 +69,8 @@ class Verdict:
     def word(self) -> str:
         return max((reason.word for reason in self.reasons), key=ORDER.index, default=FINE)
 
-    def add(self, word: str, kind: str, text: str, about: str = "") -> None:
-        self.reasons.append(Reason(word, kind, text, about))
+    def add(self, word: str, kind: str, text: str, about: str = "", same: str = "") -> None:
+        self.reasons.append(Reason(word, kind, text, about, same))
 
 
 class Unmet(NamedTuple):
@@ -103,6 +104,7 @@ class Judge:
         self.project, self.sources, self.library = project, sources, library
         self.now = library.client.now
         self.moved: set[str] = set()  # The names in the questions of the moment.
+        self.dropped: set[str] = set()  # The names that nothing in the project asks for any longer.
         self.resolved = {lock.file for lock in (*project.locks, *project.unused) if lock.tool in RESOLVERS}
         self.asked: dict[tuple[str, str], list[_rows.Wanted]] = defaultdict(list)  # By ecosystem and name, the rows that ask for it themselves.
         self.forced: dict[tuple[str, str], list[_rows.Wanted]] = defaultdict(list)  # The same for overrides and constraints.
@@ -251,14 +253,17 @@ class Judge:
             self._had_before(verdict, facts, registry)
 
     def _had_before(self, verdict: Verdict, facts: _facts.Facts, registry: str) -> None:
-        """Make notes of the lasting reasons that the version until now had too. Another package that moved as well may only now break a demand on it."""
+        """Make notes of the lasting reasons that the version until now had too. Another package that moved or left as well may only now break a demand on it."""
+        def sign(reason: Reason, number: str) -> tuple[str, str]:
+            return reason.kind, reason.same or reason.text.removeprefix(f"{number} ")
+
         ecosystem, last = facts.ecosystem, verdict.question.before[-1]
         number = _ranges.spelled(ecosystem, _ranges.public(last), facts.releases)
         old = Verdict(verdict.question._replace(version=number, before=()), number, facts=facts)
         if release := facts.releases.get(number):
             self._release(old, facts, release, registry)
-        had = {(reason.kind, reason.text.removeprefix(f"{number} ")) for reason in old.reasons if reason.about not in self.moved}
-        known = [reason for reason in verdict.reasons if reason.kind in LASTING and (reason.kind, reason.text.removeprefix(f"{verdict.version} ")) in had]
+        had = {sign(reason, number) for reason in old.reasons if reason.about not in self.moved | self.dropped}
+        known = [reason for reason in verdict.reasons if reason.kind in LASTING and sign(reason, verdict.version) in had]
         verdict.reasons = [reason for reason in verdict.reasons if reason not in known]
         verdict.notes += [f"{last} had this too: {reason.text}" for reason in known]
 
@@ -366,7 +371,7 @@ class Judge:
             if has:
                 verdict.add(LOOK, "peer", f"it {asks}, and this project has {has} ({file})", peer)
             elif tool:
-                verdict.add(LOOK, "peer", f"it {asks} beside it, which this project does not have, and {tool} leaves it to you to add it", peer)
+                verdict.add(LOOK, "peer", f"it {asks} beside it, which this project does not have, and {tool} leaves it to you to add it", peer, f"no {peer}")
             else:
                 verdict.notes.append(f"{asks} beside it, which this project does not have")
 

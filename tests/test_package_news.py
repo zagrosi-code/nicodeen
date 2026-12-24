@@ -66,6 +66,19 @@ def test_a_demand_that_only_this_change_breaks_is_news(step):
     assert row["verdict"] == "look first" and "it needs react ^17, and this project has 18.3.1" in row["reasons"][0], row
 
 
+@pytest.mark.parametrize("had,beside,verdict", [("^16 || ^17", [], "fine"), (None, [], "look first"), ("^16 || ^17", ["react"], "look first")])
+def test_a_package_that_was_missing_beside_it_before_is_no_news(step, had, beside, verdict):
+    """A release that takes one more version of it changes nothing for a project which never had it; one that comes as the project drops it does."""
+    def files(version, names):
+        manifest = {**SHOP, "dependencies": dict.fromkeys(["helper", *names], ">=1")}
+        return {"package.json": manifest, ".npmrc": "legacy-peer-deps=true\n", "package-lock.json": npm_lock(manifest, {"helper": version, **dict.fromkeys(names, "17.0.2")})}
+
+    answers = raised({"peerDependencies": {"react": "^16 || ^17 || ^18"}}, had={"peerDependencies": {"react": had}} if had else {})
+    [row] = step(files("1.0.10", beside), files("1.1.0", []), answers=answers)["packages"]
+    said = "it needs react ^16 || ^17 || ^18 beside it, which this project does not have, and npm leaves it to you to add it"
+    assert row["verdict"] == verdict and said in " ".join(row["reasons"] if verdict != "fine" else row["notes"]), row
+
+
 def test_a_flaw_and_a_script_stay_worth_a_look(step):
     """The one harms as long as it is there, and the code behind the other is another one with each version."""
     script = {"scripts": {"postinstall": "node x.js"}}
