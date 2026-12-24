@@ -28,6 +28,7 @@ if os.name != "nt":
 HOSTS = {"claude": "Claude Code", "codex": "Codex"}
 TURN_ENDS = ("result", "turn.completed", "turn.failed")  # The event with which either host says that its turn is over.
 PROMPT, OUT, ERR, RECORD = "prompt.md", "out.jsonl", "err.txt", "session.json"
+SEEN, UNSEEN = "seen", 10  # Whose time is the last look at a session at work, and for how many seconds it may have gone on after.
 # What building takes. Claude Code's other tools message people, publish pages, schedule work or leave the checkout. On
 # Windows it runs commands in the Bash that comes with Git, so that one set of rules holds everywhere.
 TOOLS = ("Agent", "Bash", "Edit", "Glob", "Grep", "LSP", "NotebookEdit", "Read", "Skill", "TaskStop", "ToolSearch", "WebFetch",
@@ -160,12 +161,19 @@ def begun(folder: Path) -> bool:
     return "pid" in _record(folder) or running(folder) or out.is_file() and out.stat().st_size > 0
 
 
+def seen(folder: Path) -> None:
+    """Note that a session is at work now. It can change files for long without a word."""
+    (folder / SEEN).touch()
+
+
 def last_word(folder: Path) -> float:
-    """When a session last printed something, as a file's time; 0 for one that never began."""
-    try:
-        return (folder / OUT).stat().st_mtime
-    except FileNotFoundError:
-        return 0
+    """Until when a session may have worked, as a file's time: when it last printed something, or shortly after someone last
+    saw it at work. 0 for one that never began."""
+    times = [0.0]
+    for name, more in ((OUT, 0), (SEEN, UNSEEN)):
+        with suppress(FileNotFoundError):
+            times.append((folder / name).stat().st_mtime + more)
+    return max(times)
 
 
 class Watch:
@@ -224,6 +232,7 @@ def stop(folder: Path, patience: float = 10) -> None:
         return
     if not (pid := _record(folder).get("pid")):  # Whoever started it was killed at that very moment.
         raise OSError(f"A session is at work in {folder}, and its process number is not known: end it yourself.")
+    seen(folder)
     if os.name == "nt":
         subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=60)
         return
@@ -232,6 +241,7 @@ def stop(folder: Path, patience: float = 10) -> None:
         os.killpg(pid, signal.SIGTERM)
     until = time.monotonic() + patience
     while running(folder) and time.monotonic() < until:
+        seen(folder)
         time.sleep(.05)
     for number in (pid, *family):
         with suppress(ProcessLookupError, PermissionError):

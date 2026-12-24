@@ -54,7 +54,7 @@ def blocks(night, *before: str, section: str = SECTION):
 def test_the_same_failure_in_two_sessions_leaves_the_unit_to_the_user(night):
     def others():
         asked = night.question(f"{AUTH}-stuck")["question"]
-        assert "failed the same way in two sessions in a row: check exited 1" in asked
+        assert "failed the same way in two sessions in a row: “check exited 1”" in asked
         return night.build(BILLING, REPORTS)()
 
     end, rounds = night.go(checks(night, 1, how="budget"), checks(night, 1, how="budget"), others, checks(night, 1))
@@ -82,12 +82,12 @@ def test_a_question_of_the_runs_own_replaces_none_of_a_session(night):
 
 
 def test_a_unit_that_got_stuck_twice_or_on_no_check_stays_with_the_user(night):
-    units, others = night.runtime.overnight_units, {"unit": REPORTS, "moved": True, "ended_at": "9999"}
+    units, others = night.runtime.overnight_units, {"unit": REPORTS, "moved": True}
     stuck = {"unit": AUTH, "parked": units.park(night.project, AUTH, "It has no idea.", "session 1")}
     assert units.another_try(night.project, [stuck, others]) == []
     checks(night, 1)()
     assert units.another_try(night.project, [stuck, stuck, others]) == []
-    assert units.another_try(night.project, [stuck, {**others, "moved": False}, {**others, "ended_at": "2020"}]) == []
+    assert units.another_try(night.project, [others, stuck, {**others, "moved": False}]) == []
     assert units.another_try(night.project, [stuck, others]) == [AUTH]
 
 
@@ -149,7 +149,7 @@ def test_a_test_of_a_section_that_waits_does_not_fail_the_units_that_go_on(tmp_p
 
     _, rounds = night.go(proves_one_and_asks_about_the_other, night.build(BILLING, REPORTS))
     assert rounds[0]["recorded"] == [SECTION] and "parked" not in rounds[0]
-    assert [aside["files"] for aside in night.state()["aside"][AUTH]] == [["tests/test_tokens.py"]]
+    assert [aside["files"] for aside in night.aside[AUTH]] == [["tests/test_tokens.py"]]
     assert git(night.root, "ls-files", "src/auth.py", "tests").splitlines() == ["src/auth.py", "tests/test_auth.py"]
 
 
@@ -167,7 +167,7 @@ def test_what_a_blocked_section_left_does_not_fail_the_units_that_go_on(tmp_path
 
     end, rounds = night.go(proves_one_and_blocks_the_other, billing)
     assert end.how == "waiting" and "parked" not in rounds[0]
-    assert [aside["files"] for aside in night.state()["aside"][AUTH]] == [["tests/test_tokens.py"]]
+    assert [aside["files"] for aside in night.aside[AUTH]] == [["tests/test_tokens.py"]]
     assert git(night.root, "show", "--format=", "--name-only", rounds[0]["to"], "--", "src", "tests").splitlines() == [
         "src/auth.py", "tests/test_auth.py"]
     assert answer(f"{AUTH}-02-tokens", "Tokens", "last", "a", "day.", path=night.project)[0] == 0
@@ -205,7 +205,7 @@ def test_a_unit_whose_suite_fails_names_the_check(night):
 
     def others():
         asked = night.question(f"{AUTH}-stuck")["question"]
-        assert "a whole session brought it no further. `" in asked and "fails: check exited 1" in asked
+        assert "a whole session brought it no further. `" in asked and "fails: “check exited 1”" in asked
         return {"how": "stopped"}
 
     night.go(checks(night, 1, section=()), others)

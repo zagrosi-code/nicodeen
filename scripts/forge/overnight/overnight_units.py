@@ -140,11 +140,16 @@ def halfway(project: Path, unit: str, at: Standing, names: Collection[str]) -> b
     if not at.recorded:
         return True
     begun = {event["section"] for event in _compatibility.progress_events(project / unit)}
-    if any(name in begun or receipts for name, receipts in _receipts(project / unit, at.left).items()):
-        return True
-    built, planned = ([path for name in sections for path in _ownership.extract_section_owned_paths(
-        _storage.read_text(project / unit / "sections" / f"{name}.md"))] for sections in (at.recorded, at.left))
-    return any(any(_within(name, path) for path in planned) and not any(_within(name, path) for path in built) for name in names)
+    return (any(name in begun or receipts for name, receipts in _receipts(project / unit, at.left).items())
+            or bool(unbuilt(project, unit, at, names)))
+
+
+def unbuilt(project: Path, unit: str, at: Standing, names: Collection[str]) -> set[str]:
+    """Which of these files only sections that are not recorded yet plan. A state-first build has no such plans."""
+    built, planned = ([path for name in sections if (plan := project / unit / "sections" / f"{name}.md").is_file()
+                       for path in _ownership.extract_section_owned_paths(_storage.read_text(plan))]
+                      for sections in (at.recorded, at.left))
+    return {name for name in names if any(_within(name, path) for path in planned) and not any(_within(name, path) for path in built)}
 
 
 def _within(name: str, folder: str) -> bool:
@@ -219,10 +224,10 @@ def verdict(unit_dir: Path, entry: Mapping[str, Any], rounds: Sequence[Mapping[s
     if flipped := next((flips[name] for name in trying if name in flips), None):
         why = f"`{flipped}` passed and then failed on the very same files."
     elif same := next((failed for name, failed in fails.items() if judged["failing"].get(name, {}).get("mark") == failed["mark"]), None):
-        why = f"`{same['command']}` failed the same way in two sessions in a row: {same['said']}"
+        why = f"`{same['command']}` failed the same way in two sessions in a row: “{same['said']}”."
     elif not moved and (not judged["moved"] or entry["how"] == "finished" and after.begun == before.begun):
         why = f"{'a whole session' if judged['moved'] else 'two sessions in a row'} brought it no further. " + next(
-            (f"`{failed['command']}` fails: {failed['said']}" for failed in fails.values()), _said(entry))
+            (f"`{failed['command']}` fails: “{failed['said']}”." for failed in fails.values()), _said(entry))
     elif again > 1:
         why = f"the project was in the same place {again + 1} times: what is built here undoes something else, and the other way round."
     else:
@@ -259,8 +264,9 @@ def another_try(project: Path, rounds: Sequence[Mapping[str, Any]]) -> list[str]
     for name, question in _questions.load(project).items():
         if question["kind"] == "stuck" and question["state"] == "open":
             [unit] = question["blocks"]
-            helped = any(old["unit"] != unit and old.get("moved") and old["ended_at"] > question["asked_at"] for old in rounds)
-            if helped and sum(old["unit"] == unit and "parked" in old for old in rounds) < 2:
+            stuck = [index for index, old in enumerate(rounds, 1) if old["unit"] == unit and "parked" in old]
+            helped = any(old["unit"] != unit and old.get("moved") for old in rounds[stuck[-1] if stuck else 0:])
+            if helped and len(stuck) < 2:
                 with suppress(OSError, ValueError):  # Its own records; the other units go on.
                     if failing(project / unit, [*standing(project, unit).left, SUITE]):
                         (project / _questions.FOLDER / f"{name}.json").unlink()

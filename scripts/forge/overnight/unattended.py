@@ -20,8 +20,10 @@ LOOK = .5  # Seconds: another look at the same lock is over long before.
 # A name that says it reaches others or throws data away, as in `deploy:test` or `reset-test-db`.
 UNSAFE = re.compile(r"(?:^|[\s/:_-])(?:deploy|publish|release|upload|push|reset|drop|wipe|purge|destroy|prune|seed|migrate|prod|production)"
                     r"(?:$|[\s:._A-Z-])")
-# Programs whose arguments are further tasks: `make test deploy` does both.
-TASKS = ("make", "gmake", "gradle", "gradlew", "mvn", "mvnw", "ant", "rake", "just", "task", "nox", "invoke", "bazel")
+# Programs whose arguments are further tasks: `make test deploy` does both. After the others, one names what is run.
+TASKS = ("make", "gmake", "gradle", "gradlew", "mvn", "mvnw", "ant", "rake", "just", "task", "nox", "invoke", "bazel", "turbo", "nx",
+         "lerna", "composer")
+RUNS = ("run", "run-script", "exec", "dlx")
 STATE, ROUNDS = "run.json", "rounds"  # There too: how far the run is, and a folder for each of its sessions.
 VERSION = 1  # Of that state.
 ANSWERS = "answers"  # And what the user answered while a session ran, which the runner takes in after it.
@@ -33,16 +35,6 @@ def folder(target: Path) -> Path:
     if said.returncode:
         raise ValueError(f"{target} is not in a Git checkout.")
     return Path(said.stdout.removesuffix("\n")) / "nicodeen/overnight"
-
-
-def away(target: Path) -> str | None:
-    """The branch that the last run here built on, where another one is checked out now."""
-    try:
-        state = load(folder(target))
-        here = _storage.git(["symbolic-ref", "-q", "--short", "HEAD"], target).stdout.removesuffix("\n")
-    except (OSError, ValueError):
-        return None
-    return branch if state and (branch := state["asked"]["branch"]) != here else None
 
 
 def running(target: Path) -> Path | None:
@@ -110,9 +102,10 @@ def alone(target: Path, state: Path) -> Iterator[Path]:
         yield place
 
 
-def built_elsewhere(project: Path) -> Path | None:
+def built_elsewhere(root: Path, project: Path) -> Path | None:
     """The same project in another checkout, where a run is building it."""
-    return next((other for other in elsewhere(project) if (state := load(folder(other))) and Path(state["project"]) == other), None)
+    name = project.relative_to(root).as_posix()
+    return next((other for other in elsewhere(project) if (state := load(folder(other))) and state["asked"]["project"] == name), None)
 
 
 def elsewhere(target: Path) -> list[Path]:
@@ -161,8 +154,12 @@ def _beyond(args: argparse.Namespace) -> str | None:
 def covers(allowed: list[str], argv: Sequence[str | None]) -> bool:
     """Whether an approved command, which stands for itself and whatever arguments follow it, covers this one. A further task
     that reaches others or throws data away does not come with it."""
-    return argv[:len(allowed)] == allowed and not (
-        allowed[0].rpartition("/")[2] in TASKS and any(word and UNSAFE.search(word) for word in argv[len(allowed):]))
+    if argv[:len(allowed)] != allowed:
+        return False
+    tasks = [word for word in argv[len(allowed):] if word]
+    if allowed[0].rpartition("/")[2] not in TASKS:
+        tasks = [word for word in tasks if not word.startswith("-")][:1] if allowed[-1] in RUNS else []
+    return not any(map(UNSAFE.search, tasks))
 
 
 def words(text: str) -> list[str]:

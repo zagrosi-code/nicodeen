@@ -54,7 +54,7 @@ def test_a_session_outlives_the_process_that_started_it(tmp_path):
     folder, gate = tmp_path / "s", tmp_path / "gate"
     body = f"""
         import json, os, sys, time
-        asked = sys.stdin.read()
+        asked = sys.stdin.buffer.read().decode("utf-8")
         while not os.path.exists({str(gate)!r}):
             time.sleep(.05)
         print(json.dumps({{"type": "result", "subtype": "success", "result": asked, "session_id": "s-1"}}))
@@ -188,6 +188,17 @@ def test_a_turn_is_over_until_the_host_says_more(tmp_path, host, end):
         out.write('{"type": "system", "subtype": "task_notification"}\n')
     watch.look()
     assert watch.over is None
+
+
+def test_a_session_that_says_nothing_lasted_until_someone_last_saw_it(tmp_path):
+    """Such as one whose command writes files for minutes: they are its own, though they are newer than its last line."""
+    folder = session(tmp_path / "s")
+    os.utime(folder / headless.OUT, (1000, 1000))
+    assert headless.last_word(folder) == 1000
+    headless.seen(folder)
+    os.utime(folder / headless.SEEN, (5000, 5000))
+    assert headless.last_word(folder) == 5000 + headless.UNSEEN
+    assert headless.last_word(tmp_path / "none") == 0
 
 
 def test_a_session_that_was_only_prepared_never_began(tmp_path):

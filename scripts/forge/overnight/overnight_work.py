@@ -4,8 +4,9 @@ Before anything is moved, the run's state says where it goes, so that a run kill
 """
 from __future__ import annotations
 
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import suppress
+from functools import partial
 from pathlib import Path
 import re
 from typing import Any
@@ -13,6 +14,7 @@ from typing import Any
 from ..core import storage as _storage
 from ..core import wording as _wording
 from ..project import questions as _questions
+from . import overnight_commits as _commits
 from . import overnight_state as _state
 from . import overnight_tree as _tree
 from . import overnight_units as _units
@@ -22,7 +24,9 @@ from .overnight_units import Step
 SAID = 4000
 # How a session ended when its own unit may be to blame; after any other ending the same step is simply tried again.
 JUDGED = ("finished", "budget", "hung", "cut")
-COMMIT = re.compile(r"^\W*Commit:\s*`?(.+?)`?\W*$", re.M)
+# A commit's title in a session's last message, with the marks of Markdown around the line, or around its first word alone.
+COMMIT = re.compile(r"^[^\w\n]*?([*_`]*)Commit:(?:\1[^\S\n]*(.+?)|[^\S\n]*(.+?)\1)[^\S\n]*$", re.M)
+QUOTED = re.compile(r"([*_`\"']+|[“‘«])((?:(?!\1).)+)(?:\1|[”’»])")
 
 
 class Work:
@@ -31,17 +35,19 @@ class Work:
     def __init__(self, root: Path, project: Path, folder: Path, state: dict[str, Any]):
         self.root, self.project, self.folder, self.state = root, project, folder, state
         self.asked, self.rounds, self.never = state["asked"], state["rounds"], _state.unsaved(state)
+        # By unit: what is set aside, and what sessions committed themselves though nothing proves it.
+        self.aside, self.unproven = (state[name].setdefault(self.asked["project"], {}) for name in ("aside", "unproven"))
 
     def save(self) -> None:
         _storage.write_json(self.folder / _unattended.STATE, self.state)
 
-    def commit(self, message: str, also: Collection[str] | None = None, project: Path | None = None) -> None:
-        """Commit everything, or a project's own records `also` with some other files. Where Git refuses, as when a hook runs
+    def commit(self, message: str, also: Collection[str] | None = None, project: Path | None = None, records: bool = True) -> None:
+        """Commit everything, or a project's own `records` and `also` some other files. Where Git refuses, as when a hook runs
         tests that an unfinished file breaks, the run goes on: the next session hears of it, and a later commit takes it along."""
-        part = None if also is None else project or self.project
-        refused = _tree.commit(self.root, message, part, also or (), self.never)
+        part = project or self.project if records and also is not None else None
+        refused = _tree.commit(self.root, message, part, also, self.never)
         if refused and also is None and (others := self._others()):  # What it refused before may be all that it minds.
-            _tree.commit(self.root, message, None, (), [*self.never, *others])
+            _tree.commit(self.root, message, never=[*self.never, *others])
         if refused or not self._whole():
             self.state["git_refused"] = _wording.printable_text(" ".join(refused.split()))[-SAID:] if refused else None
 
@@ -60,7 +66,7 @@ class Work:
         if self.state["unfinished"] is None:
             return []
         others = self._others()
-        return [name for name in _tree.dirty(self.root, self.project, self.never) if name not in others]
+        return [name for name in _tree.dirty(self.root, self.project, [*self.never, *_tree.settings(self.root)]) if name not in others]
 
     def _whole(self) -> list[str]:
         """What belongs into a commit, since no unfinished unit left it."""
@@ -68,9 +74,14 @@ class Work:
         return [name for name in _tree.dirty(self.root, None, self.never) if name not in unfinished]
 
     def _proven(self, unit: str | None, names: Collection[str]) -> set[str]:
-        """Which of these files some section was recorded with. That is true of all that stood here when this unit's last one was."""
-        found, at = _units.proven(self.root, self.project, names), _units.checked_at(self.project, unit) if unit else 0
-        return found | {name for name in names if at and not _tree.touched(self.root / name, at)}
+        """Which of these files some section was recorded with. That is true of all that stood here when this unit's last one was,
+        but for what only its other sections plan: a test that cannot pass yet can stand here before the code it is for."""
+        found = _units.proven(self.root, self.project, names)
+        with suppress(OSError, ValueError):  # Records that cannot be read prove nothing.
+            if unit and (at := _units.checked_at(self.project, unit)):
+                later = _units.unbuilt(self.project, unit, _units.standing(self.project, unit), names)
+                found |= {name for name in names if name not in later and not _tree.touched(self.root / name, at)}
+        return found
 
     def begin(self, unit: str | None) -> bool:
         """Tell what the next session finds here from what it will change. Returns whether it goes on from unfinished work."""
@@ -90,17 +101,17 @@ class Work:
         for name, question in _questions.load(self.project).items():
             if question["state"] == "answered" and step.unit in _questions.units(question["blocks"]):
                 yield f"The user was asked about {name}: “{question['question']}” Their answer: “{question['answer']['text']}”"
-        for aside in self.state["aside"].get(step.unit, ()):
-            yield from self._told(aside)
+        for aside, back in _tree.ways_back(self.root, self.aside.get(step.unit, ())):
+            yield from self._told(aside, back)
+        yield from _commits.notes(self.root, self.unproven, step.unit, partial(_units.proven, self.root, self.project))
         if step.unit:
             with suppress(OSError, ValueError):  # Records that cannot be read, which the ledger's own step says.
                 standing = _units.standing(self.project, step.unit)
                 for name, failed in _units.failing(self.project / step.unit, _units.tried(standing)).items():
                     yield f"{name} last failed `{failed['command']}`: {failed['said']}"
 
-    def _told(self, aside: Mapping[str, Any]) -> Iterator[str]:
+    def _told(self, aside: Mapping[str, Any], back: Mapping[str, Any]) -> Iterator[str]:
         """Where a session finds what one before it had to leave, and how it gets that back."""
-        back = _tree.bring_back(self.root, aside)
         if self.asked["host"] == "codex" and (back["command"] or back["look"]):  # Its sandbox closes Git's folder to `undo`.
             gone = _tree.lay_out(self.root, aside, place := self.folder / _state.ASIDE / str(aside["state"]))
             since = f", but by hand where a file changed here since: {_wording.some(back['since'])}" if back["since"] else ""
@@ -108,22 +119,27 @@ class Work:
                    f"to go on from{since}." + (f" It had deleted {_wording.some(gone)}." if gone else ""))
             return
         if back["command"]:
-            yield f"What a session left unfinished here is set aside. Bring it back if you want to go on from it: {back['command']}"
+            here = [name for name in back["files"] if name not in back["since"]]
+            yield (f"What a session left unfinished here is set aside: {_wording.some(here)}. Bring it back if you want to go on from "
+                   f"it: {back['command']}")
         if back["look"]:
             yield (f"Of what is set aside, {_wording.some(back['since'])} changed here since, so take over by hand what is still "
                    f"missing. To see it: {back['look']}")
 
-    def judge(self, entry: dict[str, Any], before: _units.Standing) -> None:
-        """What a session brought its unit. One that gets nowhere is left to the user."""
+    def judge(self, entry: dict[str, Any], before: _units.Standing, commits: Sequence[Mapping[str, Any]] = ()) -> None:
+        """What a session brought its unit, and what of its own `commits` nothing proves. One that gets nowhere is left to the user."""
         unit, after = entry["unit"], _units.standing(self.project, entry["unit"])
         entry.update(now=after.mark, state=after.state, asked=[name for name in after.asked if name not in before.asked],
                      recorded=[name for name in after.recorded if name not in before.recorded])
         if unit is None:
             return
-        # What it was told of is done with once the unit is, or nothing of it is left to bring back.
-        aside = [aside for aside in self.state["aside"].get(unit, ()) if aside["state"] not in entry["told"]
-                 or after.state != "done" and _tree.bring_back(self.root, aside)["command"]]
-        self.state["aside"] = {name: rows for name, rows in {**self.state["aside"], unit: aside}.items() if rows}
+        # What it was told of is done with once that is back, or the unit done: nobody can tell here what it took over by hand.
+        _put(self.aside, unit, [aside for aside in self.aside.get(unit, ()) if aside["state"] not in entry["told"]
+                                or after.state != "done" and _tree.missing(self.root, aside)])
+        own = _tree.own(self.root, self.project)
+        _put(self.unproven, unit, [] if after.state == "done" else _commits.unproven(
+            self.root, [*self.unproven.get(unit, ()), *commits],
+            lambda names: _tree.within(self.root, names, own) | self._proven(unit, names)))
         by = f"session {entry['number']} of the run that began at {self.state['started_at']} from {self.state['from']}"
         try:
             entry["ruled"] = _units.rulings(self.project, unit, entry["started_at"], by)
@@ -135,6 +151,8 @@ class Work:
         why = verdict.pop("stuck")
         entry.update(verdict, asked=list(dict.fromkeys([*entry["asked"], *entry.get("ruled", ())])))
         if why:
+            if left := self.unproven.get(unit):
+                why += f" What it committed itself stays on the branch, though nothing proves it: {_commits.listed(left)}."
             entry["parked"] = _units.park(self.project, unit, why, by)
 
     def keep(self, entry: Mapping[str, Any]) -> None:
@@ -158,13 +176,24 @@ class Work:
         names = self._unfinished()
         proven = self._proven(unit, names)
         if aside := _tree.saved(self.root, f"what {unit} left unfinished", [name for name in names if name not in proven]):
-            self.state["aside"].setdefault(unit, []).append(aside)
+            self.aside.setdefault(unit, []).append(aside)
             self.save()  # Before anything goes: a run that is killed right here knows where it all is.
             _tree.clear(self.root, aside["files"])
         self.state["unfinished"] = None
 
 
+def _put(rows: dict[str, list[dict[str, Any]]], unit: str, left: list[dict[str, Any]]) -> None:
+    if left:
+        rows[unit] = left
+    else:
+        rows.pop(unit, None)
+
+
 def _message(entry: Mapping[str, Any]) -> str:
     """What to call the work a session left uncommitted: its own words, where it gave some."""
-    said = COMMIT.findall(entry["said"])
-    return said[-1] if said else f"chore: keep what the session on {entry['unit'] or 'the project'} left uncommitted"
+    for found in reversed([*COMMIT.finditer(entry["said"])]):
+        said = found[2] or found[3]
+        said = quoted[2] if (quoted := QUOTED.fullmatch(said)) else said
+        if " " in said:  # One word, such as “none” or a commit's number, is no message.
+            return said
+    return f"chore: keep what the session on {entry['unit'] or 'the project'} left uncommitted"

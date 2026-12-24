@@ -73,6 +73,10 @@ class Night:
     def keep(self, state: dict) -> None:
         (self.folder / "run.json").write_text(json.dumps(state), encoding="utf-8")
 
+    @property
+    def aside(self) -> dict:
+        return self.state()["aside"].get(self.asked["project"], {})
+
     def build(self, *units: str, **how):
         """A session that builds units the short way, whose own record then holds a passed final suite."""
         def session():
@@ -114,7 +118,7 @@ def test_a_fresh_session_builds_each_unit_until_the_project_is_complete(night):
                                 f"chore: keep what the session on {REPORTS} left uncommitted"]
     assert not git(night.root, "status", "--porcelain")
     assert night.prompts[0].startswith(f"/nicodeen:nicodeen Build unit {AUTH} of the project in project until its ledger counts that unit")
-    assert "references/overnight.md first" in night.prompts[0] and "`pytest`" in night.prompts[0]
+    assert "references/overnight.md first" in night.prompts[0].replace(os.sep, "/") and "`pytest`" in night.prompts[0]
     assert night.commands[0][:2] == ["claude", "-p"] and "20" in night.commands[0]
 
 
@@ -158,7 +162,7 @@ def test_a_unit_that_gets_nowhere_is_asked_about_and_its_files_make_room_for_the
 
     end, rounds = night.go(auth, nowhere, builds_reports)
     assert end.how == "waiting" and rounds[1]["parked"] == f"{BILLING}-stuck"
-    aside, = night.state()["aside"][BILLING]
+    aside, = night.aside[BILLING]
     assert sorted(aside["files"]) == ["src/auth.py", "src/billing.py"]
     stuck = night.question(f"{BILLING}-stuck")
     assert stuck["blocks"] == [BILLING] and "a whole session brought it no further. It said: “No idea.”" in stuck["question"]
@@ -381,6 +385,39 @@ def test_an_answer_that_could_not_be_taken_in_outlasts_a_crash(night):
     assert refused["name"] == "return-shipping" and refused["text"].startswith("The shop") and refused["error"] == "disk full"
 
 
+def test_an_answer_that_found_no_place_is_told_after_a_run_with_other_options_too(night):
+    ask(night.project / BILLING, "return-shipping", "money", "--requirement", "REQ-002")
+    commit(night.root, "Ask")
+
+    def answers():
+        assert answer("return-shipping", "Each side pays half.", path=night.project)[0] == 0
+
+    killed_after(night, answers)
+    brief = night.project / "requirements.md"
+    brief.write_text(brief.read_text(encoding="utf-8") + "\n```\nan example that nobody closed\n", encoding="utf-8")
+    commit(night.root, "My own edit")
+    night.runtime.overnight_run.close(night.root, night.folder, night.state())
+    night.go(night.build(AUTH), night.build(REPORTS))
+    report = night.runtime.overnight_report
+    lost, = report.report(night.root, night.project)["not_taken_in"]
+    assert lost["name"] == "return-shipping" and lost["text"] == "Each side pays half."
+
+
+def test_only_one_run_works_on_a_checkout_and_only_that_is_called_so(night, monkeypatch):
+    unattended, storage = night.runtime.unattended, night.runtime.storage
+    monkeypatch.setattr(unattended, "LOOK", .05)
+    night.folder.mkdir(parents=True, exist_ok=True)
+    with storage.file_lock(night.folder / "run"), pytest.raises(ValueError, match="is going on already: `overnight report` shows it"):
+        night.go()
+
+    def held(*_):
+        raise TimeoutError("Timed out waiting for another lock")
+
+    monkeypatch.setattr(unattended, "alone", held)
+    with pytest.raises(TimeoutError, match="another lock"):
+        night.go()
+
+
 def test_answers_for_two_projects_with_a_question_of_one_name_both_arrive(night):
     other = night.root / "second"
     shutil.copytree(night.project, other)
@@ -465,24 +502,31 @@ def test_what_is_set_aside_is_told_until_it_is_back_or_its_unit_done(night):
     assert answer(f"{AUTH}-stuck", "a", path=night.project)[0] == 0
     commit(night.root, "Answer")
 
-    def told(*names):
-        assert "undo restore 1 " in night.prompts[-1] and all(f"--path={name}" in night.prompts[-1] for name in names)
+    def told(names):
+        assert f"is set aside: {names}. Bring it back" in night.prompts[-1] and "undo restore 1 " in night.prompts[-1]
 
     def cut():
-        told("half.py", "rest.py")
+        told("half.py, rest.py")
         return {"how": "cut"}
 
-    def brings_one_back():
-        told("half.py", "rest.py")
-        (night.root / "half.py").write_text("HALF = True\n", encoding="utf-8")
+    def back(name, names):
+        def session():
+            told(names)
+            (night.root / name).write_text("HALF = True\n", encoding="utf-8")
+            return {"how": "limit", "resets_at": night.now + 60}
+        return session
+
+    def goes_on():
+        assert "set aside" not in night.prompts[-1]
+        (night.root / "half.py").rename(night.root / "whole.py")
         return {"how": "limit", "resets_at": night.now + 60}
 
     def builds():
-        told("rest.py")
+        assert "set aside" not in night.prompts[-1], "What was back once is not missing where a session moves it later."
         return night.build(AUTH)()
 
-    end, _ = night.go(cut, brings_one_back, builds)
-    assert end.how == "complete" and night.state()["aside"] == {}
+    end, _ = night.go(cut, back("half.py", "half.py, rest.py"), back("rest.py", "rest.py"), goes_on, builds)
+    assert end.how == "complete" and night.aside == {}
 
 
 def test_an_answer_during_the_last_session_counts_and_a_later_one_replaces_it(night):
@@ -558,7 +602,7 @@ def test_a_unit_that_asked_about_all_of_itself_leaves_nothing_half_done_behind(n
 
     _, rounds = night.go(asks, night.build(REPORTS))
     assert rounds[1]["unit"] == REPORTS and "src/half.py" not in git(night.root, "ls-files", "src")
-    assert night.state()["aside"][AUTH][0]["files"] == ["src/half.py"] and not (night.root / "src/half.py").exists()
+    assert night.aside[AUTH][0]["files"] == ["src/half.py"] and not (night.root / "src/half.py").exists()
     assert answer("sign-in-by", "a", path=night.project)[0] == 0
     commit(night.root, "Answer")
 
@@ -567,7 +611,7 @@ def test_a_unit_that_asked_about_all_of_itself_leaves_nothing_half_done_behind(n
         return night.build(AUTH)()
 
     night.go(goes_on, night.build(BILLING))
-    assert not night.state()["aside"], "Its next session went on from it, or did not need it."
+    assert not night.aside, "Its next session went on from it, or did not need it."
 
 
 def test_a_run_killed_while_it_makes_room_still_knows_where_everything_is(night):
@@ -584,7 +628,7 @@ def test_a_run_killed_while_it_makes_room_still_knows_where_everything_is(night)
         night.go(half)
     night.patch.setattr(tree, "clear", clear)
     end, _ = night.go(night.build(BILLING, REPORTS))
-    assert end.how == "waiting" and night.state()["aside"][AUTH][0]["files"] == ["half.py"] and not (night.root / "half.py").exists()
+    assert end.how == "waiting" and night.aside[AUTH][0]["files"] == ["half.py"] and not (night.root / "half.py").exists()
 
 
 def test_a_run_killed_once_it_has_made_room_still_names_the_way_back(night):
@@ -599,7 +643,7 @@ def test_a_run_killed_once_it_has_made_room_still_names_the_way_back(night):
         with pytest.raises(Killed):
             night.go(lambda: (night.root / "half.py").write_text("HALF = True\n", encoding="utf-8") and None)
     assert night.go(night.build(BILLING, REPORTS))[0].how == "waiting"
-    assert night.state()["aside"][AUTH][0]["files"] == ["half.py"]
+    assert night.aside[AUTH][0]["files"] == ["half.py"]
 
 
 def test_everything_built_is_the_end_though_the_plan_ran_out_with_it(night):

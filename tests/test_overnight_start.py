@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -244,8 +245,9 @@ def last_night(house) -> None:
     git(house.root, "switch", "-q", "main")
 
 
-def changed(house) -> None:
-    (house.root / "notes.txt").write_text("Mine.\n", encoding="utf-8")
+def changed(house, name: str = "notes.txt") -> None:
+    (house.root / name).parent.mkdir(exist_ok=True)
+    (house.root / name).write_text("Mine.\n", encoding="utf-8")
 
 
 @pytest.mark.parametrize("prepare, options, said", [
@@ -255,13 +257,19 @@ def changed(house) -> None:
     (lambda house: (git(house.root, "config", "commit.gpgsign", "true"), git(house.root, "config", "gpg.program", "no-such-program")), (),
      "and Git can commit nothing here: "),
     (lambda house: git(house.root, "switch", "-q", "--detach"), (), "No branch is checked out here"),
-    (changed, (), "Commit your own changes first, or put them where Git ignores them, since sessions commit what they find: notes.txt"),
+    *((lambda house, name=name: changed(house, name), (), "Commit your own changes first, or put them where Git ignores them, since "
+       f"sessions commit what they find: {name}") for name in ("notes.txt", "project/src/cart.py")),
     (lambda house: os.environ.update(CODEX_SANDBOX="seatbelt"), (), "itself runs in a sandbox"),
     (lambda house: house.account('{"loggedIn": false}'), (), "run `claude auth login` first"),
     (lambda house: house.account('{"loggedIn": true, "authMethod": "api_key"}'), (),
      "billed to your api_key account: say the most it may use with --max-usd"),
     (lambda house: os.environ.update(ANTHROPIC_API_KEY="set"), (), "billed to ANTHROPIC_API_KEY"),
+    *((None, ("--allow", given), f"`{given}` lets sessions run `{reaches}`, which reaches others, and what is published waits for you")
+      for given, reaches in (("git push origin night", "git push"), ("gh", "gh pr"), ("npm", "npm publish"), ("npx wrangler", "wrangler"))),
     (None, ("--allow", "git push"), "`git push` reaches others, and what is published waits for you"),
+    *((None, ("--allow", given), f"--allow {given}: name the Git command you mean") for given in ("git", "git -C web", "/usr/bin/git")),
+    *((None, ("--allow", f"cd {folder} && npm test"), f"--allow cd {folder} && npm test: {folder} is not in ") for folder in (
+        "../lib", "/tmp", "web/../..")),
     (lambda house: (os.environ.update(CODEX_API_KEY="set"), house.account("Logged in using ChatGPT")), ("--host", "codex"),
      "billed to CODEX_API_KEY, which Codex prefers to your plan: say the most it may use with --max-tokens"),
     *((None, ("--allow", text), f"--allow {text}: give the plain words a command starts with") for text in (
@@ -284,8 +292,7 @@ def test_what_cannot_go_well_is_refused_before_anything_runs(house, monkeypatch,
 
 
 def test_what_the_user_wrote_is_committed_before_the_first_session(house):
-    question = house.project / "notes.md"
-    question.write_text("Written tonight.", encoding="utf-8")
+    (house.project / AUTH / "notes.md").write_text("Written tonight.", encoding="utf-8")
     hook = house.root / ".git/hooks/commit-msg"
     hook.write_text("#!/bin/sh\necho 'no ticket number' >&2\nexit 1\n", encoding="utf-8")
     hook.chmod(0o755)
@@ -295,7 +302,7 @@ def test_what_the_user_wrote_is_committed_before_the_first_session(house):
     hook.unlink()
     assert house.start(*approved)[0] == 0
     first = git(house.root, "log", "--format=%H %s", "--reverse", "--grep=^docs: keep project as it was").splitlines()[0]
-    assert "project/notes.md" in git(house.root, "show", "--name-only", "--format=", first.split()[0])
+    assert f"project/{AUTH}/notes.md" in git(house.root, "show", "--name-only", "--format=", first.split()[0])
 
 
 def test_a_night_that_was_merged_squashed_leaves_its_branch_and_takes_another(house):
@@ -322,7 +329,34 @@ def test_a_project_is_named_as_git_spells_it(house):
 
 def test_a_command_for_a_folder_is_allowed_there(house):
     said = house.start("--allow", "cd web && npm run lint")[1]
-    assert "`npm run lint` in web" in said["may"][1]
+    assert "`npm run lint` in web" in said["may"][1] and "There is no folder web here yet, which `npm run lint` in web is for." in said["notes"]
+    (house.root / "web").mkdir()
+    assert not any("no folder web" in note for note in house.start("--allow", "cd web && npm run lint")[1]["notes"])
+
+
+def test_a_check_in_a_plan_that_reaches_others_waits_for_the_user_instead_of_stopping_the_start(house):
+    unit = plan_auth(house.root, house.project)
+    section = unit / "sections" / f"{SECTION}.md"
+    section.write_text(section.read_text(encoding="utf-8") + "\nCommand: `terraform validate`\n", encoding="utf-8")
+    commit(house.root, "Plan")
+    said = house.start()[1]
+    assert said["error_code"] == "approval-required" and "terraform" not in said["may"][1]
+    assert any("Sessions may not run" in note and "`terraform validate`" in note for note in said["notes"])
+
+
+def test_what_git_ignored_before_the_last_run_has_to_be_settled_before_the_next(house):
+    (house.root / ".gitignore").write_text("*.lock\n.env\n", encoding="utf-8")
+    commit(house.root, "Ignore")
+    (house.root / ".env").write_text("MODE=mine\n", encoding="utf-8")
+    assert house.helper("start", *house.approved())["success"] and house.over()
+    (house.project / BILLING / "status.json").unlink()
+    (house.root / ".gitignore").write_text("*.lock\n", encoding="utf-8")  # As a session may have left it.
+    git(house.root, "commit", "-q", "-a", "-m", "More to do")
+    code, said = house.start()
+    assert code == 1 and "Git ignored .env before the last run and does not now, so a session would commit that" in said["error"]
+    (house.root / ".gitignore").write_text("*.lock\n.env\n", encoding="utf-8")
+    commit(house.root, "Ignore it again")
+    assert house.start()[1]["error_code"] == "approval-required"
 
 
 def test_a_start_with_other_options_ends_the_run_that_was_cut_off(house):
@@ -349,7 +383,7 @@ def test_a_run_elsewhere_that_builds_this_project_is_named(house):
     folder = runtime.unattended.folder(there)
     folder.mkdir(parents=True)
     project = (there / "project").resolve()
-    (folder / "run.json").write_text(json.dumps({"version": 1, "ended": None, "project": str(project)}), encoding="utf-8")
+    (folder / "run.json").write_text(json.dumps({"version": 1, "ended": None, "asked": {"project": "project"}}), encoding="utf-8")
     with runtime.storage.file_lock(folder / "run"):
         assert f"A run is building this project already, in {project}" in house.start()[1]["error"]
         assert f"One builds this project in {project}" in house.helper("stop")["next_action"]
@@ -405,7 +439,7 @@ def test_a_codex_run_works_in_its_sandbox_and_leaves_the_commit_to_the_run(house
     _, said = house.start("--host", "codex")
     assert ("run any command in a sandbox, which writes only in this checkout and in temporary folders, and reaches no network"
             in said["may"])
-    assert "codex exec --json -s workspace-write" in said["session_command"].replace(str(house.hosts) + os.sep, "")
+    assert re.search(r"\bcodex(?:\.CMD)?[\"']? exec --json -s workspace-write", said["session_command"])
     asked = {"host": "codex", "project": "project", "each": "unit", "commands": None, "network": False}
     session = forge().overnight_session
     prompt = session.prompt(asked, forge().overnight_units.Step(AUTH, "plan it"), "07:00")
@@ -420,13 +454,14 @@ def test_the_checks_a_plan_names_are_offered_without_what_they_ran_on(house):
     section.write_text(section.read_text(encoding="utf-8") + "\nCommand: `node --test test/cart.test.js`\nCommand: <test command>\n",
                        encoding="utf-8")
     session = forge().overnight_session
-    found = session.commands(house.root, house.project)
+    decisions = forge().decision_policy.read(house.root)
+    found = session.commands(house.root, house.project, decisions)
     assert ["node", "--test"] in found[0] and ["npm", "run", "test"] in found[0]
     section.write_text(section.read_text(encoding="utf-8") + "\ntest_command: TODO\n", encoding="utf-8")
-    assert session.commands(house.root, house.project) == found
+    assert session.commands(house.root, house.project, decisions) == found
     section.write_text(section.read_text(encoding="utf-8")
                        + "\nCommand: `cd web && CI=1 npm run test -- cart`\nCommand: cd web && npm run x\n", encoding="utf-8")
-    offered, others = session.commands(house.root, house.project)
+    offered, others = session.commands(house.root, house.project, decisions)
     assert ["sh", "-c", "cd web && npm run test"] in offered and ["sh", "-c", "cd web && npm run x"] in offered and others == found[1]
 
 
@@ -447,7 +482,7 @@ def test_a_check_is_cut_only_after_the_word_that_makes_it_one(line, stem):
 def test_scripts_that_reach_others_or_throw_data_away_wait_for_the_user(house):
     scripts = ["test", "build", "typecheck", "dev", "deploy:test", "reset-test-db", "release:check"]
     (house.root / "package.json").write_text(json.dumps({"scripts": dict.fromkeys(scripts, "x")}), encoding="utf-8")
-    offered, others = forge().overnight_session.commands(house.root, house.project)
+    offered, others = forge().overnight_session.commands(house.root, house.project, forge().decision_policy.read(house.root))
     assert [argv[-1] for argv in offered if argv[:2] == ["npm", "run"]] == ["build", "test", "typecheck"]
     assert [argv[-1] for argv in others] == ["deploy:test", "dev", "release:check", "reset-test-db"]
     commit(house.root, "More scripts")

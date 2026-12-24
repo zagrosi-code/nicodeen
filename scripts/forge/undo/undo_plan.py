@@ -89,8 +89,9 @@ class Present:
         return self.planned[key]
 
 
-def tree_entries(store: Store, tree: str) -> dict[str, Entry]:
-    rows = (row.split("\t", 1) for row in split_names(store.git("ls-tree", "-r", "-z", tree)))
+def tree_entries(store: Store, tree: str, names: Iterable[str] = ()) -> dict[str, Entry]:
+    """Every file in a tree, or only what it has at these paths."""
+    rows = (row.split("\t", 1) for row in split_names(store.git("--literal-pathspecs", "ls-tree", "-r", "-z", tree, "--", *names)))
     return {name: Entry(*said.split(" ")[::2]) for said, name in rows}
 
 

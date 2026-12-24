@@ -288,7 +288,7 @@ def test_a_question_makes_no_recorded_evidence_stale(tmp_path):
     before = ledger(runtime, project)[1]["REQ-001"]
     kept = tree(repo)
     ask(project / BILLING, "return-shipping", "money", *TWO)
-    assert set(tree(repo)) - set(kept) == {"project/.zagrosi-project/questions/return-shipping.json"}
+    assert [Path(name).as_posix() for name in tree(repo) if name not in kept] == ["project/.zagrosi-project/questions/return-shipping.json"]
     assert ledger(runtime, project)[1]["REQ-001"] == before and before["state"] == "verified"
 
 

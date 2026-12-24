@@ -9,7 +9,7 @@ from typing import Any
 
 from ..core import storage as _storage
 from ..core import wording as _wording
-from .undo_pick import Pick, begin_undo, current_session, last_changed, left_alone, whole_plan
+from .undo_pick import Pick, begin_undo, current_session, last_changed, left_alone, set_aside, whole_plan
 from .undo_plan import FIRST, Entry, Plan, Present, by_reason, some_names, standing_content
 from .undo_save import head_commit, read_states, save_present, tidy
 from .undo_scan import Folders, folders_above, through_link
@@ -22,7 +22,8 @@ DIFF_LIMIT = 200_000
 def _describe(present: Present, saved: dict[str, Any], picks: list[Pick], names: list[str], plan: Plan, *, chosen: bool) -> dict[str, Any]:
     """What an undo does, or would do, and what to know about it."""
     session, head, warnings = current_session(), head_commit(present.store), []
-    if len({other["session"] for other in saved["states"] if other["id"] >= picks[-1][0]["id"] and other.get("session")}) > 1:
+    brings = _brings(picks, names)
+    if not brings and len({other["session"] for other in saved["states"] if other["id"] >= picks[-1][0]["id"] and other.get("session")}) > 1:
         warnings.append("Several sessions worked here since; this takes back what each of them changed in these files.")
     turns = [state for state in saved["states"] if state["kind"] == "turn" and session and state.get("session") == session]
     if not chosen and turns and picks[0][0] is turns[-1]:
@@ -31,6 +32,9 @@ def _describe(present: Present, saved: dict[str, Any], picks: list[Pick], names:
     if any(state["head"] != head for state, _ in picks):
         warnings.append("Commits made since stay: only files change, so Git then shows the difference.")
     kept = dict(plan.kept)
+    if brings:
+        kept |= dict.fromkeys(set_aside(present.store, picks[0][0])[1],
+                              "changed since it was set aside; name it with --path to go back to that all the same")
     for name in names:
         state = next((state for state, some in picks if name in some), None)
         if not state:
@@ -42,6 +46,11 @@ def _describe(present: Present, saved: dict[str, Any], picks: list[Pick], names:
             **({"paths": [name for _, some in picks for name in some]} if names else {}),
             **{verb: sorted(name for name, does in plan.does.items() if does == verb) for verb in ("changed", "back", "removed")},
             "kept": by_reason(kept), **({"warnings": warnings} if warnings else {})}
+
+
+def _brings(picks: list[Pick], names: list[str]) -> bool:
+    """Whether this brings back work that was set aside, which takes nothing back: only that is for some files that nobody named."""
+    return bool(picks[0][1]) and not names
 
 
 def public_state(state: dict[str, Any]) -> dict[str, Any]:
@@ -98,14 +107,16 @@ def restore(store: Store, number: int | None, paths: list[str], passed: bool = F
                                                      f"{before['id']} holds that.")
         _require(store, plan)
         # Noted before any file changes, so that the same undo, run again after it was killed, goes on where it stopped.
-        _mark(store, saved, picks)
+        if not _brings(picks, names):
+            _mark(store, saved, picks)
         saved["unfinished"] = note
         _storage.write_json(store.log, saved)
         if failed := _apply(store, plan):
             why = next(iter(failed.values())).splitlines()[0]
             raise UndoError("undo-incomplete", f"{some_names(list(failed)[:SHOWN], len(failed))} did not go back: {why}", **result,
                             next_action="close what holds these files, then run the next command; it goes on where this one stopped",
-                            next_command=undo_command(store, goals[0][0] if len(goals) == 1 else None, goals[0][1] if len(goals) == 1 else names))
+                            next_command=undo_command(store, goals[0][0] if len(goals) == 1 else None,
+                                                      goals[0][1] if names and len(goals) == 1 else names))
         tidy(store, saved)
         del saved["unfinished"]
         _storage.write_json(store.log, saved)

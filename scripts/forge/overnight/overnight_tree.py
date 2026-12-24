@@ -1,7 +1,8 @@
 """Keep a run that nobody watches on its own branch: what a session left there, and what was never its to change."""
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import suppress
 import os
 from pathlib import Path, PurePosixPath
 import time
@@ -13,6 +14,7 @@ from ..core import wording as _wording
 from ..core.command_args import command
 from ..guard import guard_config as _guard_config
 from ..implement import usage as _usage
+from ..project import architecture as _architecture
 from ..project import handover as _handover
 from ..project import projects as _projects
 from ..project import questions as _questions
@@ -22,7 +24,8 @@ from ..undo import undo_save as _undo_save
 from ..undo import undo_scan as _undo_scan
 from ..undo import undo_store as _undo_store
 
-PATHS = 200  # Per Git command, well under every system's limit.
+PATHS = 100  # Per Git command, which every system takes however long they are.
+SHOWN = 20  # In a command for a person or an agent, which can name others the same way.
 WAIT = 3  # Seconds that a Git command of someone else may take before its lock looks left behind.
 RECORDS = PurePosixPath(_questions.FOLDER).parts[0]
 SHARED = ("main", "master", "trunk", "develop", "development", "production")
@@ -52,14 +55,6 @@ def shared(root: Path, branch: str) -> bool:
             or str(_provenance.git(root, "for-each-ref", "--format=%(refname)", "refs/heads")).split() == [f"refs/heads/{branch}"])
 
 
-def holds(root: Path, commit: str) -> bool:
-    """Whether the branch checked out here has all that a commit brings, by itself or squashed into one of its own."""
-    if _provenance.is_ancestor(root, commit, "HEAD"):
-        return True
-    merged = _provenance.git(root, "merge-tree", "--write-tree", "HEAD", commit, check=False)  # Git before 2.38 cannot tell.
-    return merged is not None and merged == _provenance.git(root, "rev-parse", "HEAD^{tree}")
-
-
 def unable(root: Path) -> str | None:
     """Why Git could add no commit here, such as a missing name or a key that does not sign. It makes one that nothing
     points at to see that."""
@@ -77,10 +72,15 @@ def signed(root: Path) -> bool:
 
 
 def own(root: Path, project: Path) -> list[str]:
-    """Where a project keeps its brief, plans and records: its folder, or its own part of it where that is the checkout."""
+    """Where a project keeps its brief, plans and records. Whatever else its folder holds is code, or the user's."""
     manifest = _projects.read_manifest(project, [])
-    mine = [project] if project != root else [*(root / unit for unit in manifest.splits), root / RECORDS, manifest.path]
+    mine = [*(project / unit for unit in manifest.splits), project / RECORDS, project / _architecture.RECORD, manifest.path]
     return [name for path in (*mine, manifest.source) if path and (name := _undo_pick.inside(root, path, root))]
+
+
+def settings(root: Path) -> list[str]:
+    """The files that say what an agent may do here. No unit's work changes them."""
+    return [_usage.CONFIG, Path(_guard_config.config_path(root)).relative_to(root).as_posix(), *HOOKS]
 
 
 def within(root: Path, names: Iterable[str], paths: Iterable[str]) -> set[str]:
@@ -125,27 +125,40 @@ def touched(path: Path, moment: float) -> bool:
     return path.lstat().st_mtime > moment
 
 
-def commit(root: Path, message: str, project: Path | None = None, also: Iterable[str] = (), never: Iterable[str] = ()) -> str | None:
-    """Commit every change that Git does not ignore, or only what is a project's own `also` with some other files, but nothing
-    of what is `never` to be committed. Returns why not, such as what a hook said. Another repository in here stays out of it:
-    Git would keep its name, and none of its files."""
+def commit(root: Path, message: str, project: Path | None = None, also: Iterable[str] | None = None,
+           never: Iterable[str] = ()) -> str | None:
+    """Commit every change that Git does not ignore, or only what is a project's own or `also` named, but nothing of what is
+    `never` to be committed. Returns why not, such as what a hook said. Another repository in here stays out of it: Git
+    would keep its name, and none of its files."""
     locked(root)  # Another Git command may be about to end.
+    part = project is not None or also is not None
     try:
-        if project:
+        dropped = _dropped(root)
+        if part:
             _provenance.git(root, "reset", "--quiet")  # What a session had staged of the rest is not for this commit.
-        names = [name for name in _handover._changed(root) if not name.endswith("/")]
+        names = {*dropped, *(name for name in _handover._changed(root) if not name.endswith("/"))}
         if out := within(root, names, never) | _foreign(root, names):
             _literally(root, out, "reset", "--quiet", "HEAD")
-        only = within(root, names, [*own(root, project), *also]) if project else {*names}
-        _commit(root, message, sorted(only - out))
+        only = (within(root, names, [*(own(root, project) if project else ()), *(also or ())]) if part else names) - out
+        try:
+            _commit(root, message, sorted(only), dropped)
+        finally:
+            _literally(root, dropped - only - out, "rm", "--quiet", "--cached", "--ignore-unmatch")
     except ValueError as exc:
         return str(exc)
     return None
 
 
-def _commit(root: Path, message: str, names: list[str]) -> None:
+def _dropped(root: Path) -> set[str]:
+    """The files that someone took out of Git though they stand here, since Git ignores them now."""
+    gone = str(_provenance.git(root, "diff", "--cached", "--name-only", "-z", "--no-renames", "--diff-filter=D")).split("\0")
+    there = [name for name in gone if name and _undo_scan.stands(root, name)]
+    return {*_literally(root, there, "ls-files", "-z", "--others", "--ignored", "--exclude-standard").split("\0")} - {""}
+
+
+def _commit(root: Path, message: str, names: list[str], dropped: Collection[str]) -> None:
     for again in (False, True):
-        there = [name for name in names if os.path.lexists(root / name)]
+        there = [name for name in names if name not in dropped and _undo_scan.stands(root, name)]
         _literally(root, there, "add", "--all")
         _literally(root, sorted({*names} - {*there}), "rm", "--quiet", "--cached", "--ignore-unmatch")  # Even where that is staged.
         if _provenance.git(root, "diff", "--cached", "--quiet", check=False) is not None:
@@ -180,10 +193,8 @@ def saved(root: Path, label: str, names: Iterable[str]) -> dict[str, Any] | None
     """Have `undo` keep these files, so that `clear` can take them out of the way. None where it can keep none of them."""
     if not (names := list(names)):
         return None
-    state, facts, store = _undo_save.save(root, "aside", label)
-    out = {store.same(name.rstrip("/")) for name in facts["left_out"]}
-    names = [name for name in names if out.isdisjoint(map(store.same, _undo_scan.lineage(name)))]
-    return {"state": state["id"], "files": names, "at": tip(root)[1]} if names else None
+    state, facts, _ = _undo_save.save(root, "aside", label, aside=names)
+    return {"state": state["id"], "files": facts["aside"]} if facts["aside"] else None
 
 
 def clear(root: Path, names: Collection[str]) -> None:
@@ -192,7 +203,8 @@ def clear(root: Path, names: Collection[str]) -> None:
     _literally(root, names, "reset", "--quiet", "HEAD")
     known = _in_head(root, names)
     for path in (root / name for name in names if name not in known):
-        path.unlink(missing_ok=True)
+        with suppress(FileNotFoundError, NotADirectoryError):  # A file can stand by now where its folder was.
+            path.unlink()
         for folder in path.parents:
             if folder == root or folder.is_dir() and any(folder.iterdir()):
                 break
@@ -202,35 +214,45 @@ def clear(root: Path, names: Collection[str]) -> None:
                "checkout", "--quiet", "HEAD")
 
 
+def ways_back(root: Path, asides: Sequence[Mapping[str, Any]]) -> list[tuple[Mapping[str, Any], dict[str, Any]]]:
+    """What a unit had set aside and does not have back, newest first, each with how to get it. Of a file in several, the
+    newest then counts: undo leaves alone what is no longer as the older one left it."""
+    return [(aside, back) for aside in reversed(asides) if (back := bring_back(root, aside))["files"]]
+
+
 def bring_back(root: Path, aside: Mapping[str, Any]) -> dict[str, Any]:
-    """The command that puts back those of the files that nobody has changed since, and those that someone did, with the
-    command that shows what they were: putting them back whole would take away what was built since. None of that where
+    """The files that are not back yet: the command for those that nobody has changed since, and the others, with the command
+    that shows what the first of them were: putting them back whole would take away what was built since. No command where
     undo no longer has them."""
-    if _held(root, aside) is None:
-        return {"command": None, "since": [], "look": None}
-    since = {*_handover._changed(root), *committed(root, aside["at"], aside["files"])}
+    if (kept := held(root, aside)) is None:
+        return {"files": aside["files"], "command": None, "since": [], "look": None}
+    left, changed = _undo_pick.set_aside(*kept)
 
-    def said(action: str, names: list[str], *more: str) -> str | None:
-        return _wording.shell_command(command("undo", action, str(aside["state"]), *more, "--target-dir", str(root),
-                                             *(f"--path={name}" for name in names))) if names else None
+    def said(*words: str) -> str:
+        return _wording.shell_command(command("undo", words[0], str(aside["state"]), "--target-dir", str(root), *words[1:]))
 
-    changed = [name for name in aside["files"] if name in since]
-    return {"command": said("restore", [name for name in aside["files"] if name not in since]), "since": changed,
-            "look": said("show", changed, "--diff")}
+    return {"files": sorted([*left, *changed]), "command": said("restore") if left else None, "since": changed,
+            "look": said("show", "--diff", *(f"--path={name}" for name in changed[:SHOWN])) if changed else None}
 
 
-def _held(root: Path, aside: Mapping[str, Any]) -> dict[str, Any] | None:
-    """The state in which undo keeps this, which it drops once it is too old."""
+def missing(root: Path, aside: Mapping[str, Any]) -> bool:
+    """Whether undo has something of this that is not back yet."""
+    return (kept := held(root, aside)) is not None and any(_undo_pick.set_aside(*kept))
+
+
+def held(root: Path, aside: Mapping[str, Any]) -> tuple[_undo_store.Store, dict[str, Any]] | None:
+    """Where undo keeps this, and in which state, which it drops once it is too old."""
     if (store := _undo_store.find_store(root)) is None:
         return None
-    return next((state for state in _undo_save.read_states(store)["states"] if state["id"] == aside["state"]), None)
+    return next(((store, state) for state in _undo_save.read_states(store)["states"] if state["id"] == aside["state"]), None)
 
 
 def lay_out(root: Path, aside: Mapping[str, Any], place: Path) -> list[str]:
     """Write what is set aside into a folder, each file under its own path, for a session whose sandbox closes Git's folder,
     where undo keeps it. Returns the files that this work had deleted."""
-    store, state = _undo_store.open_store(root), _held(root, aside)
-    assert state is not None
+    kept = held(root, aside)
+    assert kept is not None
+    store, state = kept
     there = {store.same(name): name for name in _undo_plan.tree_entries(store, state["tree"])}
     with _undo_store.scratch_index(store) as index:
         store.git("read-tree", state["tree"], index=index)
@@ -250,13 +272,16 @@ class Kept:
     def now(cls, root: Path, project: Path, unit: str | None = None) -> Kept:
         """What stands there now. A session on one unit leaves the list of all units alone, too."""
         manifest = _projects.read_manifest(project, [])
-        files = [root / _usage.CONFIG, Path(_guard_config.config_path(root)), *(root / name for name in HOOKS), manifest.source,
-                 manifest.path if unit else None]
+        files = [*(root / name for name in settings(root)), manifest.source, manifest.path if unit else None]
         return cls(project, {"files": {str(path): cls._content(path) for path in files if path}, "questions": _questions.load(project)})
 
     def paths(self) -> list[Path]:
         """The files that a session may not write to; the questions it asks go through the helper."""
         return [*map(Path, self.held["files"]), _questions.Place(self.project).folder]
+
+    def names(self, root: Path) -> list[str]:
+        """Those of them in the checkout, as Git names them."""
+        return [path.relative_to(root).as_posix() for path in self.paths() if path.is_relative_to(root)]
 
     def put_back(self, aside: Path, levels: Mapping[str, str], ended: float | None = None) -> list[str]:
         """Undo what changed of that while a session ran, and say what it was. The changed files go into the folder

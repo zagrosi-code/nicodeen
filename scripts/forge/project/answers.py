@@ -18,12 +18,14 @@ from ..core import storage as _storage
 from ..core import wording as _wording
 from ..core.command_args import command
 from ..implement import state_first as _state_first
+from ..overnight import overnight_branch as _branch
 from ..overnight import unattended as _unattended
 from ..plan import artifacts as _artifacts
 from ..plan import context as _context
 from ..plan import decisions as _decisions
 from ..plan import sections as _sections
 from ..plan import validation as _validation
+from . import answer_words as _answer_words
 from . import brief as _brief
 from . import projects as _projects
 from . import question_commands as _question_commands
@@ -33,8 +35,6 @@ from . import unit_evidence as _unit_evidence
 HEADING = "## Answers"  # In the brief and in a section, over every line that came from an answer.
 SAID = re.compile(r"\(([a-z0-9-]+), answered \d{4}-\d\d-\d\d\)\s*$")  # What such a line ends with.
 CHOSEN = ("choice", "decision")  # The kinds whose answer belongs to a requirement; what others say goes to the next session.
-LETTER = re.compile(r"(?:(?:option|answer):? )?[(\[]?([a-z]|\d(?=\W*$))(?![\w'’])([)\].:,;]*)\s*(.*)", re.I | re.S)
-QUOTED = re.compile(r"((?:(?:option|answer):? )?)[\"'`“‘]([a-z])[\"'`”’]", re.I)
 
 
 def _replaced(text: str, line: str) -> str | None:
@@ -286,34 +286,6 @@ def _decision(here: _questions.Place, name: str) -> dict[str, Any]:
             "blocks": [unit or _questions.WHOLE], "state": "assumed", "asked_at": _storage.now_iso(), "answer": None}
 
 
-def _same(said: str, option: str) -> bool:
-    return said.casefold().rstrip(" .!") == option.casefold().rstrip(" .!")
-
-
-def _chosen(question: dict[str, Any], words: list[str]) -> str:
-    """The answer a letter stands for, or the user's own words."""
-    said, options = " ".join(" ".join(words).split()), question["options"]
-    if same := next((option["answer"] for option in options if _same(said, option["answer"])), None):
-        return same
-    if not re.search(r"\w", said):
-        raise ValueError("Answer with a letter, or in your own words.")
-    said = "".join(quoted.groups()) if (quoted := QUOTED.fullmatch(said)) else said
-    if SAID.search(said):
-        raise ValueError("Answer in your own words, without the note that ends an answer in the brief.")
-    lettered = LETTER.fullmatch(said)
-    if options and (len(said) == 1 or lettered):
-        letter, marked, more = lettered.groups() if lettered else (said, "", "")
-        letters = _question_commands.LETTERS[:len(options)]
-        if not more and letter.lower() not in letters:
-            raise ValueError(f"{question['name']} has the answers {', '.join(letters)}: give one, or your own words.")
-        chosen = options[letters.index(letter.lower())]["answer"] if letter.lower() in letters else None
-        if not more:
-            return str(chosen)
-        if chosen and (marked or letter.lower() not in "ai"):  # “A refund for all” and “I pay” begin with a word.
-            raise ValueError(f"Nobody who reads the brief sees the options, so say all of it in words: “{chosen.rstrip('.')}, …”.")
-    return said
-
-
 def _about(here: _questions.Place, question: dict[str, Any], given: list[str]) -> dict[str, Any]:
     """The question with the requirements its answer belongs to, without which the build would never read it."""
     known = _question_commands.requirements(here)
@@ -329,17 +301,18 @@ def _about(here: _questions.Place, question: dict[str, Any], given: list[str]) -
 
 
 def answer(args: argparse.Namespace) -> dict[str, Any]:
-    here = _question_commands.find(args.path, args.name)
+    here = _branch.project(args.path, args.name, "answer again")
     with _unattended.alone(here.root, here.folder.parent) as place:
         asked = _questions.load(here.root)
         if _decisions.DECISION_ID_RE.fullmatch(args.name.upper()):
             question = _decision(here, args.name.upper())
             question = asked.get(question["name"], question)
         elif not (question := asked.get(args.name)):
-            raise ValueError(f"There is no question {args.name}. Those here: {', '.join(asked) or 'none'}." + (
-                f" The last run here built on another branch: `git switch {branch}`, then answer." if (
-                    branch := _unattended.away(here.root)) else ""))
-        before, text, question = question, _chosen(question, args.answer), _about(here, question, args.requirement)
+            raise ValueError(f"There is no question {args.name}. Those here: {', '.join(asked) or 'none'}."
+                             + _branch.hint(here.root, "answer again"))
+        before, text, question = question, _answer_words.chosen(question, args.answer), _about(here, question, args.requirement)
+        if SAID.search(text):
+            raise ValueError("Answer in your own words, without the note that ends an answer in the brief.")
         if unknown := [name for name in _markdown.requirement_ids(text) if name not in _question_commands.requirements(here)]:
             raise ValueError(f"{here.root} has no {', '.join(unknown)}: the brief would ask for a requirement nobody wrote.")
         # Two projects here can each have a question of this name.

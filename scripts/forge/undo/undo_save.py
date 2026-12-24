@@ -8,6 +8,7 @@ import re
 import shutil
 import sys
 import time
+from collections.abc import Collection
 from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from itertools import takewhile
@@ -16,7 +17,7 @@ from typing import Any
 
 from ..core import policy as _policy
 from ..core import storage as _storage
-from .undo_scan import FILE_LIMIT, UNREADABLE, folders_above, scan_files
+from .undo_scan import FILE_LIMIT, UNREADABLE, folders_above, lineage, scan_files
 from .undo_store import (LOCK_SECONDS, Store, UndoError, ask_git, drop_references, find_store, join_names, name_tree,
                          object_sizes, open_store, run_git, scratch_index, split_names, still_there)
 
@@ -130,11 +131,14 @@ def _holds_all(store: Store, state: dict[str, Any], tree: str, facts: dict[str, 
 
 
 def save_present(store: Store, saved: dict[str, Any], kind: str, label: str = "", session: str | None = None,
-                 present: tuple[str, dict[str, Any]] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+                 present: tuple[str, dict[str, Any]] | None = None, aside: Collection[str] = ()) -> tuple[dict[str, Any], dict[str, Any]]:
     """Save the present state and return it with its facts. A state that holds the same files stands for a command or
-    for the present before going back, and a turn that changed nothing gives its place to the session's next one. The caller
-    holds the lock."""
+    for the present before going back, and a turn that changed nothing gives its place to the session's next one. Where some
+    files are about to be set `aside`, its facts name those of them that it holds. The caller holds the lock."""
     tree, facts = present or observe(store)
+    if aside:
+        out = {store.same(name.rstrip("/")) for name in facts["left_out"]}
+        facts = {**facts, "aside": [name for name in aside if out.isdisjoint(map(store.same, lineage(name)))]}
     states, number = saved["states"], saved["next"]
     alike = takewhile(lambda state: _holds_all(store, state, tree, facts), reversed(states))
     if kind in ("command", "undo") and (latest := next(alike, None)):
@@ -206,12 +210,12 @@ def _forget_removed(store: Store) -> None:
             shutil.rmtree(left) if left.is_dir() else left.unlink(missing_ok=True)
 
 
-def save(target: str | os.PathLike[str], kind: str, label: str = "",
-         session: str | None = None) -> tuple[dict[str, Any], dict[str, Any], Store]:
+def save(target: str | os.PathLike[str], kind: str, label: str = "", session: str | None = None,
+         aside: Collection[str] = ()) -> tuple[dict[str, Any], dict[str, Any], Store]:
     store = open_store(target)
     with _storage.file_lock(store.log, LOCK_SECONDS):
         saved = read_states(store)
-        state, facts = save_present(store, saved, kind, label, session)
+        state, facts = save_present(store, saved, kind, label, session, aside=aside)
         tidy(store, saved)
         return state, facts, store
 

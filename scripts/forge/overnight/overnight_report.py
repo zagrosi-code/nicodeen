@@ -5,6 +5,7 @@ import argparse
 from collections import Counter
 from collections.abc import Collection, Mapping
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -22,10 +23,13 @@ from ..project import answers as _answers
 from ..project import ledger as _ledger
 from ..project import question_commands as _question_commands
 from ..project import questions as _questions
+from . import overnight_branch as _branch
+from . import overnight_commits as _overnight_commits
 from . import overnight_copies as _copies
 from . import overnight_start as _overnight_start
 from . import overnight_state as _state
 from . import overnight_tree as _tree
+from . import overnight_units as _overnight_units
 from . import unattended as _unattended
 from .overnight_guard import Night
 
@@ -156,35 +160,28 @@ def _given(folder: Path, project: Path) -> dict[str, str]:
     return {answer["question"]["name"]: answer["text"] for answer in told if Path(answer["root"]) == project}
 
 
-def _refused_answers(state: Mapping[str, Any], questions: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+def _refused_answers(last: Mapping[str, Any], project: Path, questions: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
     """The answers that found no place, but for those that the user has given in another way since."""
-    return [row for row in state["refused_answers"]
-            if ((questions.get(row["name"]) or {}).get("answer") or {}).get("at", "") < row["at"]]
+    return [row for row in last["refused_answers"] if Path(row["root"]) == project
+            and ((questions.get(row["name"]) or {}).get("answer") or {}).get("at", "") < row["at"]]
 
 
-def _set_aside(root: Path, state: Mapping[str, Any]) -> list[dict[str, Any]]:
-    found = []
-    for unit, asides in state["aside"].items():
-        for aside in asides:
-            back = _tree.bring_back(root, aside)
-            found.append({"unit": unit, "state": aside["state"], "files": aside["files"], "bring_back": back["command"],
-                          "changed_since": back["since"], "look": back["look"]})
-    return found
+def _set_aside(root: Path, by_unit: Mapping[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    return [{"unit": unit, "state": aside["state"], "files": back["files"], "bring_back": back["command"],
+             "changed_since": back["since"], "look": back["look"]}
+            for unit, asides in by_unit.items() for aside, back in _tree.ways_back(root, asides)]
 
 
-def _elsewhere(root: Path, state: Mapping[str, Any]) -> str | None:
-    """The run's branch, while this checkout is on another one that does not have what it built."""
-    branch = state["asked"]["branch"]
-    if _tree.tip(root)[0] == branch:
-        return None
-    built = _provenance.commit_id(root, f"refs/heads/{branch}") or _provenance.commit_id(root, state.get("to") or state["from"] or "HEAD")
-    return branch if built and not _tree.holds(root, built) else None
+def _unproven(root: Path, project: Path, by_unit: Mapping[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """What sessions committed themselves for units that are not done, where nothing proves it."""
+    return [{"unit": unit, "commit": row["commit"], "files": row["files"]} for unit, rows in by_unit.items()
+            for row in _overnight_commits.unproven(root, rows, partial(_overnight_units.proven, root, project))]
 
 
 def report(root: Path, project: Path) -> dict[str, Any]:
-    folder = _unattended.folder(root)
-    if (state := _unattended.load(folder)) and Path(state["project"]) != project:
-        state = None  # The last run built another project.
+    folder, name = _unattended.folder(root), project.relative_to(root).as_posix()
+    last = _unattended.load(folder)
+    state = last if last and last["asked"]["project"] == name else None  # The last run may have built another project.
     found, questions, given = _ledger.project_ledger(project), _questions.load(project), _given(folder, project)
     units, rounds = _units(project, found["ledger"]), state["rounds"] if state else []
     refusal, never = (state["git_refused"], _state.unsaved(state)) if state else (None, [])
@@ -192,8 +189,8 @@ def report(root: Path, project: Path) -> dict[str, Any]:
     yours = _state.of_the_user(root, folder, state, uncommitted) if state and not _unattended.running(root) else []
     uncommitted = [name for name in uncommitted if name not in yours]
     payload = {"success": True, "project": str(project), "run": _now(root, folder, state) if state else None,
-               "elsewhere": _elsewhere(root, state) if state else None,
-               "also_built_in": str(other) if (other := _unattended.built_elsewhere(project)) else None,
+               "elsewhere": away._asdict() if state and (away := _branch.away(root, state)) else None,
+               "also_built_in": str(other) if (other := _unattended.built_elsewhere(root, project)) else None,
                "complete": found["next_action"].startswith("project complete") and not uncommitted and not given,
                "waits_for_you": [question for name, question in questions.items() if question["state"] == "open" and name not in given],
                "answered": given, "units": units,
@@ -201,11 +198,12 @@ def report(root: Path, project: Path) -> dict[str, Any]:
                "decided": _decided(project, state, {*given, *(name for name, row in questions.items() if row["state"] == "answered")}),
                "refused": _refused(root, folder, state) if state else {},
                "put_back": [text for entry in rounds for text in entry.get("put_back", ())],
-               "not_taken_in": _refused_answers(state, questions) if state else [],
+               "not_taken_in": _refused_answers(last, project, questions) if last else [],
                "not_in_git": _copies.changed(root, Path(state["unsaved"]["folder"]), state["unsaved"]["taken"]) if state else [],
                "not_copied": state["unsaved"]["left"] if state and rounds else [],
                "not_ignored": _tree.exposed(root, never),
-               "set_aside": _set_aside(root, state) if state else [],
+               "set_aside": _set_aside(root, last["aside"].get(name, {})) if last else [],
+               "unproven_commits": _unproven(root, project, last["unproven"].get(name, {})) if last else [],
                "flaky": sorted({text for entry in rounds for text in entry.get("flips", {}).values()}),
                "uncommitted": uncommitted, "yours": yours, "git_refused": refusal if uncommitted else None,
                "cost": _cost(state) if state else None, "answer_with": _question_commands.how_to_answer(project)}
@@ -217,8 +215,8 @@ def _next(project: Path, state: Mapping[str, Any] | None, payload: Mapping[str, 
     if run.get("state") in ("going on", "waiting"):
         return {"next_action": "leave it to work, or end it", "next_command": _wording.shell_command(
             command("overnight", "stop", "--path", str(project)))}
-    if payload["elsewhere"]:
-        return {"next_action": f"go to {payload['elsewhere']}, then ask again", "next_command": f"git switch {payload['elsewhere']}"}
+    if (away := payload["elsewhere"]) and not away["gone"]:
+        return {"next_action": f"go to {away['branch']}, then ask again", "next_command": away["command"]}
     if payload["complete"]:
         return {"next_action": "read what changed, then merge it", "next_command": f"git log --stat {_span(state) if state else 'HEAD'}"}
     if action.startswith("project complete") and payload["uncommitted"]:
@@ -245,8 +243,8 @@ def _part(title: str, lines: list[str], most: int = ROWS) -> list[str]:
 
 def _headline(payload: Mapping[str, Any]) -> str:
     units, waits = payload["units"], payload["waits_for_you"]
-    if payload["elsewhere"]:
-        return f"What the last run built is on {payload['elsewhere']}, and this checkout is on another branch."
+    if (away := payload["elsewhere"]) and not away["gone"]:
+        return f"What the last run built is on {away['branch']}, and this checkout is on another branch."
     built = sum(unit["finished"] for unit in units)
     if payload["complete"]:
         said = "Everything is built"
@@ -294,8 +292,10 @@ def _text(payload: dict[str, Any]) -> list[str]:
         return [f"Error: {payload['error']}"]
     lines = [_headline(payload), *([_run_line(payload["run"])] if payload["run"] else []),
              *([f"A run is building it now in {payload['also_built_in']}: ask there."] if payload["also_built_in"] else [])]
-    if payload["elsewhere"]:
-        return [*lines, "", f"Next: {payload['next_action']}.", f"  {payload['next_command']}"]
+    if away := payload["elsewhere"]:
+        if not away["gone"]:
+            return [*lines, "", f"Next: {payload['next_action']}.", f"  {payload['next_command']}"]
+        lines.append(f"Its branch {away['branch']} was deleted, and not all it built is here. This brings it back: {away['command']}")
     if waits := payload["waits_for_you"]:
         lines += ["", "Waits for you", *(f"  {line}" for question in waits[:ROWS] for line in _question_commands.shown(question))]
         lines += [f"  … and {len(waits) - ROWS} more: `question list` shows all"] if len(waits) > ROWS else []
@@ -326,6 +326,8 @@ def _text(payload: dict[str, Any]) -> list[str]:
           if row["bring_back"] else []),
         *([f"{_wording.some(row['changed_since'])} of {row['unit']}, changed since: {row['look']}"] if row["look"] else []),
         *([] if row["bring_back"] or row["look"] else [f"{_wording.some(row['files'])} of {row['unit']}, which `undo` no longer has"]))])
+    lines += _part("On this branch, though nothing proves it. `git revert COMMIT` takes one back",
+                   [f"{row['unit']}: {row['commit'][:12]} ({_wording.some(row['files'])})" for row in payload["unproven_commits"]])
     if refusal := payload["git_refused"]:
         lines += _part("Git refused to commit the last work", [refusal[:300]])
     lines += _part("Not committed yet; the next session goes on from it", payload["uncommitted"])

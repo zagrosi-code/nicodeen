@@ -653,6 +653,33 @@ def test_an_ignored_file_goes_back_only_when_named(project, prompt, undo):
     assert (project / ".env").read_text() == "KEY=1\n" and not (project / "new.log").exists()
 
 
+def test_work_that_a_build_set_aside_comes_back_but_for_what_changed_since(forge, repo, undo):
+    write(repo, {"src/a.txt": "half\n", "src/c.txt": "half\n", "src/new.txt": "half\n"})
+    (repo / "src/b.txt").unlink()
+    names = [f"src/{name}.txt" for name in ("a", "b", "c", "new")]
+    forge.undo_save.save(repo, "aside", "what a build left", aside=names)
+    git(repo, "checkout", "-q", "HEAD", "--", "src")
+    (repo / "src/new.txt").unlink()
+    write(repo, {"src/a.txt": "newer\n", "src/c.txt": "another\n", "src/other.txt": "other\n"})
+    before = disk(repo)
+    done = undo("restore", "1")
+    assert (done["back"], done["removed"], done["changed"]) == (["src/new.txt"], ["src/b.txt"], []) and "warnings" not in done
+    assert done["kept"] == {"changed since it was set aside; name it with --path to go back to that all the same":
+                            {"files": 2, "first": ["src/a.txt", "src/c.txt"]}}
+    assert disk(repo) == {**{name: body for name, body in before.items() if name != "src/b.txt"}, "src/new.txt": b"half\n"}
+    said = undo("restore", "1", code=1)
+    assert said["error_code"] == "undo-nothing-to-undo"
+    assert "What was set aside in state 1 is back, but for src/a.txt, src/c.txt, which changed since." in said["error"]
+    assert "-newer\n+half\n" in undo("show", "1", "--diff", "--path", "src/a.txt")["diff"]
+    undo("restore")
+    assert disk(repo) == before, "It can be taken back like any other."
+    undo("restore", "1", "--path", "src/a.txt", "--path", "src/c.txt")
+    undo("restore", "1")
+    assert disk(repo) == {**{name: body for name, body in before.items() if name != "src/b.txt"},
+                          **dict.fromkeys(["src/a.txt", "src/c.txt", "src/new.txt"], b"half\n")}
+    assert undo("restore", "1", code=1)["error"] == "What was set aside in state 1 is back."
+
+
 def test_what_no_state_holds_is_never_touched(forge, project, prompt, undo, monkeypatch):
     forge.patch(monkeypatch, "undo", "FILE_LIMIT", 100)
     write(project, {"video.bin": "v" * 200})

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from contextlib import suppress
+from operator import eq
 from pathlib import Path
 import re
 import shlex
@@ -31,6 +32,7 @@ PUBLISHING = ("git push", "gh pr", "gh release", "gh issue", "gh workflow", "gh 
               "yarn publish", "yarn npm publish", "bun publish", "cargo publish", "uv publish", "poetry publish", "twine upload",
               "gem push", "docker push", "vercel", "netlify", "wrangler", "firebase deploy", "fly deploy", "kubectl", "helm",
               "terraform")
+_RUNNERS = re.compile(r"\A(?:(?:npx|bunx|pnpx|uvx|env|sudo|(?:npm|pnpm|yarn|bun|uv|poetry) (?:exec|dlx|x|run)) )+")
 GIT = ("git add", "git commit", "git mv", "git restore", "git revert", "git rm")
 # The words that make a command a check or a build. A script or program can have one among others, as in `test:unit`.
 _CHECKS = re.compile(r"(?:^|[/:_-])(?:test|lint|typecheck|check|types|build|compile|format|fmt|codegen|vet|clippy)(?:$|[:_-]|\.\w+$)"
@@ -48,6 +50,13 @@ def _under(path: Path) -> str:
 def refused(decisions: Mapping[str, str]) -> tuple[str, ...]:
     """The commands no session of this run gets, whatever the user's own settings allow."""
     return () if decisions["publishing"] == "decide" else PUBLISHING
+
+
+def reaches_others(argv: list[str], decisions: Mapping[str, str]) -> str | None:
+    """Which of those commands an approved one would be, or would bring along, as `gh` does `gh pr`."""
+    words = _RUNNERS.sub("", " ".join(word for word in _unattended.in_folder(argv)[1] if not word.startswith("-"))).split()
+    words[:1] = [word.rpartition("/")[2] for word in words[:1]]
+    return next((text for text in refused(decisions) if words and all(map(eq, words, text.split()))), None)
 
 
 def rules(asked: Mapping[str, Any], root: Path, folder: Path, held: Iterable[Path]) -> dict[str, Any]:
@@ -132,7 +141,7 @@ def shown(asked: Mapping[str, Any], root: Path, folder: Path) -> str:
             f"< {shlex.quote(str(_unattended.session_folder(folder, 1) / _headless.PROMPT))}")
 
 
-def commands(root: Path, project: Path) -> tuple[list[list[str]], list[list[str]]]:
+def commands(root: Path, project: Path, decisions: Mapping[str, str]) -> tuple[list[list[str]], list[list[str]]]:
     """What the project and its plans run to check and build it, each as the words it always starts with; and what else they
     name, which waits for the user to add it."""
     named = _evidence.repository_commands(root, _evidence.evidence_files(root), re.compile(""))
@@ -152,7 +161,8 @@ def commands(root: Path, project: Path) -> tuple[list[list[str]], list[list[str]
             stem = _stem(words)
             if words[0] in ("TODO", "TBD"):  # A plan that is being written.
                 continue
-            unsafe = any(_unattended.UNSAFE.search(word) and not ("." in word and _checks(word)) for word in stem)
+            unsafe = reaches_others(stem, decisions) or any(
+                _unattended.UNSAFE.search(word) and not ("." in word and _checks(word)) for word in stem)
             if unsafe or text in named and not any(map(_checks, stem)):
                 others.append(_unattended.placed(folder, words))
                 continue

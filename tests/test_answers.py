@@ -227,19 +227,63 @@ def test_an_answer_during_a_run_waits_for_its_session_to_end(shop):
 
 
 @pytest.mark.parametrize("words, text", [
-    (("B",), SHOP), (("b.",), SHOP), (("(b)",), SHOP), (("b)",), SHOP), (("option", "b"), SHOP), (("the shop pays RETURN shipping",), SHOP),
-    (("'b'",), SHOP), (("“B”",), SHOP), (("answer:", "b"), SHOP), (("Option", "\"b\""), SHOP), (("I'm", "the", "payer."), "I'm the payer."),
-    (("A", "refund", "for", "all."), "A refund for all."), (("I", "pay."), "I pay."), (("7", "days."), "7 days."), (("24",), "24")])
+    (("B",), SHOP), (("option", "b", "please"), SHOP), (("the shop pays RETURN shipping",), SHOP), (("yes",), CUSTOMER),
+    (("A", "refund", "for", "all."), "A refund for all."), (("24",), "24")])
 def test_a_letter_or_a_few_words_say_it(shop, words, text):
     _, project = shop
     assert answer("return-shipping", *words, path=project)[1].get("answer") == text
 
 
+CHOICE = {"name": "return-shipping", "state": "open", "options": [
+    {"answer": CUSTOMER, "changes": "Nothing else changes."}, {"answer": SHOP, "changes": "The checkout says so."}]}
+FREE = {"name": "return-shipping", "state": "open", "options": []}
+ASSUMED = {**CHOICE, "state": "assumed"}
+RETRY = {"name": "billing-stuck", "state": "open", "options": [{"answer": "Try again.", "changes": ""}]}
+
+
+@pytest.mark.parametrize("option, wordings", [
+    (SHOP, ["b.", "(b)", "b)", "'b'", "“B”", "*b*", "**b**", "»b«", "„b“", "«b»", "ｂ", "b!", "b 👍", "answer: b", 'Option "b"', "my answer is b",
+            "it’s b", "I choose b", "I'd like b, please", "no, b", "yes, b", "b is better", "the b one", "b - the shop", "b (the shop pays)",
+            "B. The shop pays return shipping", "b  The shop pays return shipping. The checkout says so."]),
+    (CUSTOMER, ["a", "a is fine", "sure, a works for me", "a: the customer pays return shipping", "recommended", "as you recommend",
+                "go with your recommendation", "a  The customer pays return shipping. (recommended) Nothing else changes.",
+                "The customer pays return shipping. (assumed for now)"])])
+def test_an_option_is_known_in_whatever_words(option, wordings):
+    read = forge().answer_words.chosen
+    assert {said: read(CHOICE, [said]) for said in wordings} == dict.fromkeys(wordings, option)
+
+
+@pytest.mark.parametrize("question, said", [
+    *((question, said) for question in (CHOICE, ASSUMED, RETRY) for said in ("no", "the second one", "none of them", "c", "2", "1.", "б")),
+    *((CHOICE, said) for said in ("yes", "ok go ahead", "a or b", "a,b", "a/b", "ab", "b?", "both")),
+    *((question, said) for question in (CHOICE, ASSUMED, RETRY, FREE) for said in (
+        "I don’t know", "whatever", "you decide", "it's up to you", "later", "skip it", "??")), (FREE, "as you recommend")])
+def test_what_settles_nothing_leaves_the_question_open(question, said):
+    with pytest.raises(ValueError, match="your own words"):
+        forge().answer_words.chosen(question, [said])
+
+
+@pytest.mark.parametrize("said, option", [
+    ("b, but only for members", SHOP), ("b but only for members", SHOP), ("like b, but cheaper", SHOP), ("maybe b", SHOP),
+    ("yes, but only for members", CUSTOMER), ("your recommendation, but only for members", CUSTOMER)])
+def test_words_that_lean_on_an_option_have_to_say_it(said, option):
+    with pytest.raises(ValueError, match=f"say all of it in words: “{option.rstrip('.')}, …”"):
+        forge().answer_words.chosen(CHOICE, [said])
+
+
+def test_yes_is_the_only_answer_there_is_or_the_one_the_build_went_on_with():
+    read = forge().answer_words.chosen
+    assert [read(question, ["Yes,", "please."]) for question in (ASSUMED, RETRY, FREE)] == [CUSTOMER, "Try again.", "Yes, please."]
+
+
+@pytest.mark.parametrize("said", [
+    "I pay.", "I'm the payer.", "I'd like a refund for members.", "7 days.", "a/b testing decides", "No refunds if the item is used.",
+    "The shop pays return shipping, but only for members."])
+def test_other_words_stay_as_they_were_said(said):
+    assert forge().answer_words.chosen(CHOICE, said.split()) == said
+
+
 @pytest.mark.parametrize("words, said", [
-    (("c",), "has the answers a, b: give one, or your own words"), (("2",), "has the answers a, b"),
-    (("option", "2"), "has the answers a, b"), (("1.",), "has the answers a, b"),
-    (("??",), "Answer with a letter, or in your own words"),
-    (("b,", "but", "only", "for", "members"), "say all of it in words: “The shop pays return shipping, …”"),
     (("As", "in", "REQ-009."), "has no REQ-009"), (("Yes. (x, answered 2026-01-01)",), "without the note that ends an answer")])
 def test_an_answer_that_says_nothing_is_refused(shop, words, said):
     _, project = shop
@@ -320,11 +364,18 @@ def test_a_sandbox_that_closes_gits_folder_takes_an_answer_unless_a_run_is_not_o
 
 def test_the_branch_that_has_the_question_is_named(shop):
     repo, project = shop
+    commit(repo, "Ask")
+    here = git(repo, "branch", "--show-current")
+    git(repo, "switch", "-q", "-c", "overnight/project")
+    (repo / "built.py").write_text("BUILT = True\n", encoding="utf-8")
+    commit(repo, "Built")
+    git(repo, "switch", "-q", here)
     folder = forge().unattended.folder(repo)
     folder.mkdir(parents=True)
-    (folder / "run.json").write_text(json.dumps({"version": 1, "ended": {}, "asked": {"branch": "overnight/project"}}), encoding="utf-8")
+    (folder / "run.json").write_text(json.dumps({"version": 1, "ended": {}, "from": None, "rounds": [], "asked": {
+        "branch": "overnight/project", "project": "project"}}), encoding="utf-8")
     assert answer("sizes", "a", path=project)[1]["error"].endswith(
-        "Those here: return-shipping. The last run here built on another branch: `git switch overnight/project`, then answer.")
+        "Those here: return-shipping. The last run here built project on overnight/project: `git switch overnight/project`, then answer again.")
 
 
 def test_a_run_in_another_checkout_is_named(shop):
@@ -335,8 +386,9 @@ def test_a_run_in_another_checkout_is_named(shop):
     git(repo, "worktree", "add", "-q", "-b", "night", str(other))
     with runtime.storage.file_lock(runtime.unattended.folder(other) / "run"):
         code, said = run(runtime, "question", "answer", "return-shipping", "b", "--requirement", "REQ-001", "--path", str(project))
-    there = str((other / project.relative_to(repo)).resolve())
-    assert code == 0 and [there in line and line.count("return-shipping b --requirement REQ-001") for line in said["also"]] == [1], said
+    there = (other / project.relative_to(repo)).resolve().as_posix()
+    assert code == 0 and [there in line.replace("\\", "/") and line.count("return-shipping b --requirement REQ-001")
+                          for line in said["also"]] == [1], said
 
 
 def test_the_question_finds_its_project(shop, monkeypatch):

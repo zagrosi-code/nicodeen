@@ -5,9 +5,10 @@ the guard refuses every command that is neither approved nor one that only looks
 run in its sandbox instead."""
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 import itertools
 import os
+import posixpath
 import re
 import shlex
 from typing import Any, NamedTuple
@@ -23,6 +24,7 @@ from ..guard.guard_delete import deleted_targets
 from ..guard.shell_reader import ShellReader
 from ..guard.shell_state import Shell, Value
 from ..guard.shell_targets import Target
+from . import overnight_reach as _reach
 from . import unattended as _unattended
 
 EDITS = ("Edit", "MultiEdit", "Write", "NotebookEdit")
@@ -35,12 +37,6 @@ PLAIN = frozenset("""
     tee test touch tr tree true type typeset ulimit uname uniq unset uptime uuidgen wait wc which whoami xxd yq
 """.split())
 SYSTEM = ("/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/opt/homebrew/bin")  # Elsewhere, any program can be `ls`.
-# Where such a command writes a file that its arguments name in a way of its own, or runs another program.
-ASIDE = {name: re.compile(pattern) for name, pattern in {
-    "find": r"-fprint(?:0|f)?|-fls", "rg": r"--pre(?:=.*)?|--hostname-bin.*", "sort": r"-[a-zA-Z]*o.*|--(?:o|comp).*",
-    "sed": r"(?s:(?:.*[;{}\n\d$/|,#@!])?[gIipmM\d]*w\s+(?!/dev/std).+)",
-    "yq": r"-[a-zA-Z]*i[a-zA-Z]*|--inplace.*|-s|--split-exp.*"}.items()}
-VALUED = {"uniq": ("-f", "-s", "-w"), "xxd": ("-c", "-g", "-l", "-n", "-o", "-R", "-s")}  # Their second file is the one they write.
 # What says only which version stands here, for any program, and for those that spell it their own way.
 VERSION, OWN_VERSION = ("--version", "--help", "-V", "-version"), (["node", "-v"], ["npm", "-v"], ["go", "version"])
 # These run what follows them, which is judged by itself. `sudo` and `npx` do more than that.
@@ -59,7 +55,9 @@ GIT_CHANGES = ("add", "apply", "commit", "mv", "restore", "revert", "rm")
 ELSEWHERE = ("--git-dir", "--work-tree", "--namespace")  # Options that point Git at another repository.
 # Variables that switch the project's own checks off, in Git itself and in the usual tools for its hooks.
 SKIPS = re.compile(r"HUSKY\w*|LEFTHOOK\w*|SKIP|PRE_COMMIT\w*|GIT_CONFIG\w*")
-WRITES = ("chmod", "ln", "mkdir", "tee", "touch")
+WRITES = ("chmod", "ln", "mkdir", "mktemp", "tee", "touch")
+CONNECTION = re.compile(r"/dev/(?:tcp|udp)/.*")  # What Bash opens for such a name is no file.
+DEVICE = re.compile(r"/dev/(?:null|stdout|stderr|tty|fd/\d+)")
 ONLY_THE_USER = "only the user can do that. Go on without it, and say so in your last message"
 NO_COPY = ("the user answers a question about it: save one with `question ask --topic data`, and go on without changing it")
 
@@ -100,16 +98,17 @@ class Night:
         words = [shell.text(index) for index in range(len(shell.argv))]
         if not {_unattended.MARKER, "*"}.isdisjoint(shell.environment) or _drops_mark(words):
             yield Beyond(None, "a command here keeps the mark that ties it to this run", "leave the environment as it is")
-        elif any(_unattended.covers(command, words) or self._covers_in_folder(shell, command, words) for command in self.allowed):
+        elif approved := self._approved(shell, words):
             self.covered += filter(None, shell.argv)  # What `npx` runs for it is approved with it.
             if shell.cwd and not self.context.inside(shell.cwd, self.context.target) and not self.context.in_temp(shell.cwd):
                 yield Beyond(shlex.join(filter(None, words)),
                              f"that command was approved for {self.context.target}, not for {shell.cwd}", "run it there")
+            if shell.program == "git":
+                yield from self._git(shell, approved)
         elif shell.program == "git":
             yield from self._git(shell)
-        elif not self.free and _writes_aside(shell.program, words):
-            yield Beyond(None, f"`{shell.program}` would write a file or run a program by one of its own options here",
-                         "send what it prints to a file with `>` instead")
+        elif not self.free and (how := _reach.reaches_out(shell.program, words, shell.environment)):
+            yield _reaching(how)
         elif not (self.free or not words or _known(shell, words[0]) or any(shell.argv[0] is word for word in self.covered)
                   or self._is_helper(shell, words) or words in OWN_VERSION
                   or len(words) == 2 and words[1] in VERSION and shell.program == words[0]):
@@ -118,10 +117,16 @@ class Night:
                          "the user starts the next run with --allow for it. Nobody can now, so use an approved one, or go on without "
                          "it and say so in your last message")
 
-    def _covers_in_folder(self, shell: Shell, command: list[str], words: list[str | None]) -> bool:
-        folder, inner = _unattended.in_folder(command)
-        return bool(folder) and _unattended.covers(inner, words) and shell.cwd is not None and (
-            self.context.key(shell.cwd) == self.context.key(self.context.resolve(folder, self.context.target, follow=True) or ""))
+    def _approved(self, shell: Shell, words: list[str | None]) -> list[str]:
+        """The words of the approved command that covers this one, or none."""
+        for command in self.allowed:
+            if _unattended.covers(command, words):
+                return command
+            folder, inner = _unattended.in_folder(command)
+            if folder and shell.cwd is not None and _unattended.covers(inner, words) and (
+                    self.context.key(shell.cwd) == self.context.key(self.context.resolve(folder, self.context.target, follow=True) or "")):
+                return inner
+        return []
 
     def _is_helper(self, shell: Shell, words: list[str | None]) -> bool:
         """Whether it runs the helper, but for what only the host has it do: a hook can be given any command as its check."""
@@ -132,6 +137,9 @@ class Night:
 
     def _files(self, shell: Shell) -> Iterator[Beyond]:
         """What a command would do to files that a run leaves alone. Paths that nobody can tell from its words pass."""
+        for target in self._targets(shell, [values for _, values in shell.redirects]):
+            if CONNECTION.fullmatch(target.path or ""):
+                yield Beyond(None, f"{target.shown} is a connection to another computer", ONLY_THE_USER)
         for target in filter(lambda target: target.path, self._gone(shell)):
             yield from self._change(target.shown, target.path, gone=True)
             if lost := self._among(self.approved["unsaved"], target.path, below=True):
@@ -143,7 +151,7 @@ class Night:
         """Why a path is not this run's to change, or to delete with all that lies in it."""
         context = self.context
         if path is None or not context.inside(path, context.target):
-            if path is None or not (context.in_temp(path) or path.startswith("/dev/")):
+            if path is None or not self._passing(shown, path):
                 yield Beyond(None, f"this run changes files only in {context.target}, not {shown}", ONLY_THE_USER)
         elif ".git" in (parts := re.split(r"[/\\]", context.path.relpath(path, context.target).casefold())) and parts[-1] != "index.lock":
             yield Beyond(None, f"only Git itself changes its own folder, not {shown}", ONLY_THE_USER)
@@ -151,6 +159,12 @@ class Night:
             yield Beyond(None, f"only the user changes {held}", "ask with the helper's `question ask`, and go on with the rest")
         elif os.path.lexists(path) and (lost := self._among(self.approved.get("uncopied", ()), path)):
             yield Beyond(None, f"Git has no copy of {lost}, and the run could keep none", NO_COPY)
+
+    def _passing(self, shown: str, path: str) -> bool:
+        """Whether a path outside the checkout keeps nothing of anyone's: one in a temp folder, or a device such as `/dev/null`.
+        Git Bash has these on Windows, too, under the names that a command gives them."""
+        name = posixpath.normpath(shown) if self.context.nt and self.context.tool == "Bash" else path
+        return self.context.in_temp(path) or bool(DEVICE.fullmatch(name)) or self.context.nt and name.startswith("/tmp/")
 
     def _among(self, names: list[str], path: str, below: bool = False) -> str | None:
         """Which of these files the path is, or lies in where a name ends in a slash; with `below`, also one that lies in it."""
@@ -188,11 +202,16 @@ class Night:
     def _targets(self, shell: Shell, named: list[list[Value] | None]) -> Iterator[Target]:
         return itertools.chain.from_iterable(self.context.targets(values, shell.cwd) for values in named)
 
-    def _git(self, shell: Shell) -> Iterator[Beyond]:
+    def _git(self, shell: Shell, approved: Sequence[str] = ()) -> Iterator[Beyond]:
+        """What this Git command would do beyond a run, but for the words that were `approved` with it."""
         call = self.context.git_call(shell)
         if call is None or call.command is None:
             return
-        words = call.texts()
+        words = call.texts()[len(approved) - 2 if approved[1:] and not approved[1].startswith("-") else 0:]
+        given = [shell.text(index) for index in range(len(approved), len(shell.argv))]  # An alias can hold other words than these.
+        if not self.free and (how := _reach.reaches_out("git", ["git", *given, *words], shell.environment)
+                              or _reach.git_reaches_out(call.options, call.command, words)):
+            yield _reaching(how)
         if call.command in GIT_CHANGES and (call.lost or not {*call.options}.isdisjoint(ELSEWHERE)
                                             or call.cwd and not self.context.inside(call.cwd, self.context.target)):
             yield from self._change(call.cwd or "another repository", None)
@@ -203,7 +222,7 @@ class Night:
                              "commit without that option or variable")
         elif call.command == "add" and any(word and re.fullmatch(r"-[a-zA-Z]*f[a-zA-Z]*|--f(?:o(?:r(?:ce?)?)?)?", word) for word in words):
             yield Beyond("git add --force", "`git add --force` would commit what this project keeps out of Git", ONLY_THE_USER)
-        elif call.command not in GIT:
+        elif not approved and call.command not in GIT:
             listing = LISTING.get(call.command, ())
             looks = bool(listing) and not any(word and _CHANGES.fullmatch(word) for word in words) and (
                 words[:1] and words[0] in listing or call.command == "config" and len(words) == 1 or
@@ -220,20 +239,16 @@ def _known(shell: Shell, given: str | None) -> bool:
     return (not folder or folder in SYSTEM) and (shell.program in PLAIN or shell.wrapper and shell.program in THROUGH)
 
 
+def _reaching(how: str) -> Beyond:
+    return Beyond(None, f"this command has {how}",
+                  "do without it: send what a command prints to a file with `>`, and change files with your own tool for that")
+
+
 def _drops_mark(words: list[str | None]) -> bool:
     """Whether a command of the shell takes the mark of the run out of the environment of what follows."""
     if words[:1] == ["exec"]:
         return any(word and re.fullmatch(r"-[a-z]*c[a-z]*", word) for word in words[1:2])
     return words[:1] in (["unset"], ["declare"], ["typeset"], ["export"]) and any(word and _unattended.MARKER in word for word in words)
-
-
-def _writes_aside(program: str | None, words: list[str | None]) -> bool:
-    if pattern := ASIDE.get(program or ""):
-        return any(word and pattern.fullmatch(word) for word in words[1:])
-    if (valued := VALUED.get(program or "")) is None:
-        return False
-    files = [word for before, word in zip(words, words[1:], strict=False) if before not in valued and not (word or "").startswith("-")]
-    return len(files) > 1
 
 
 def _rewrites(word: str | None) -> bool:

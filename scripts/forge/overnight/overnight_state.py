@@ -48,13 +48,15 @@ def begin(root: Path, project: Path, folder: Path, asked: Mapping[str, Any], dig
     if last and not last["ended"]:
         return last
     state = {"version": _unattended.VERSION, "approved": digest, "asked": dict(asked), "billed_to": billed_to, "command": command,
-             "project": str(project), "started_at": _storage.now_iso(), "ends": ends,
+             "started_at": _storage.now_iso(), "ends": ends,
              "from": _tree.tip(root)[1], "decided": sorted(decided(project)), "ours": [], "rounds": [], "waiting": None,
-             "refused_answers": [], "left": {}, "ended": None, "aside": {}, "unfinished": None,
+             "refused_answers": [], "left": {}, "ended": None, "aside": {}, "unproven": {}, "unfinished": None,
              "others": {"at": None, "names": []}, "git_refused": None, "unsaved": _copies.make(root, _tree.own(root, project), folder)}
-    if last and last["project"] == str(project):
+    if last:  # What it knows of every project here.
+        state.update({name: last[name] for name in ("aside", "unproven", "refused_answers")})
+    if last and last["asked"]["project"] == asked["project"]:
         same_night = datetime.now(timezone.utc) - datetime.fromisoformat(last["ended"]["at"]) < NIGHT
-        state.update({name: last[name] for name in ("aside", "unfinished", "others", "git_refused", *(["ours"] if same_night else []))})
+        state.update({name: last[name] for name in ("unfinished", "others", "git_refused", *(["ours"] if same_night else []))})
     for old in (BEFORE, ASIDE):
         shutil.rmtree(folder / old, ignore_errors=True)
     if last:

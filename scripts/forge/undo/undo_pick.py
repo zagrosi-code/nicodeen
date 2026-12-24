@@ -7,11 +7,12 @@ from pathlib import Path
 from typing import Any
 
 from ..core import storage as _storage
-from .undo_plan import Plan, Present, by_reason, reasons
+from .undo_plan import FIRST, Plan, Present, by_reason, reasons, some_names, standing_content, tree_entries
 from .undo_save import observe, read_facts, stopped_undo
-from .undo_scan import Folders, folders_above, lineage
-from .undo_store import RESCUE, Store, UndoError, object_sizes
+from .undo_scan import Folders, folders_above, lineage, stands
+from .undo_store import RESCUE, Store, UndoError, ask_git, object_sizes
 
+FEW = 100  # Paths that a command takes on every system; Git tells more of them sooner by naming all there are.
 Pick = tuple[dict[str, Any], list[str]]  # A state to go back to, and the paths it is for; none for the whole project.
 
 
@@ -20,9 +21,15 @@ def _picks(present: Present, saved: dict[str, Any], number: int | None, names: l
     on its own, what `last_changed` finds."""
     states = saved["states"]
     if number is not None:
-        if state := next((state for state in states if state["id"] == number), None):
-            return [(state, names)]
-        raise UndoError("undo-unknown-state", f"No saved state {number}. See them with undo list.")
+        if not (state := next((state for state in states if state["id"] == number), None)):
+            raise UndoError("undo-unknown-state", f"No saved state {number}. See them with undo list.")
+        if state["kind"] == "aside" and not names:
+            names, changed = set_aside(present.store, state)
+            if not names:
+                raise UndoError("undo-nothing-to-undo", f"What was set aside in state {number} is back" + (
+                    f", but for {some_names(changed[:FIRST], len(changed))}, which changed since. Name one with --path: undo show with --diff "
+                    "shows what it was, and undo restore puts that back all the same." if changed else "."))
+        return [(state, names)]
     if passed:
         state = next((state for state in reversed(states) if state["kind"] == "passed"), None)
         if state and present.plan(state, names).does:
@@ -36,6 +43,41 @@ def _picks(present: Present, saved: dict[str, Any], number: int | None, names: l
     if not found:
         raise _nothing_to_undo(present, states, names)
     return [found[number] for number in sorted(found, reverse=True)]
+
+
+def set_aside(store: Store, state: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """The files that a build set aside in a state, but for those that are back: those that stand as that left them, and
+    those that someone has changed since, where going back would take away newer work."""
+    names = read_facts(store, state)["aside"]
+    asked = names if len(names) <= FEW else ()
+
+    def of_the_commit(*args: str) -> set[str]:
+        said = state["head"] and ask_git(store.root, "--literal-pathspecs", *args, "-z", "--name-only", state["head"], "--", *asked)
+        return {*map(store.same, (said or "").split("\0"))}
+
+    there, differ = of_the_commit("ls-tree", "-r"), of_the_commit("diff", "--no-renames")
+    then = {store.same(name): entry for name, entry in tree_entries(store, state["tree"], asked).items()}
+
+    def is_folder(path: Path) -> bool:
+        return path.is_dir() and not path.is_symlink()
+
+    def is_back(name: str) -> bool:
+        entry, path, here = then.get(store.same(name)), store.root / name, stands(store.root, name)
+        return here and standing_content(path, entry.blob) == entry.content if entry else not here or is_folder(path)
+
+    def as_left(name: str) -> bool:
+        path, same = store.root / name, store.same(name)
+        if same in there or not stands(store.root, name):
+            return same not in differ
+        # The commit can have a folder there, which is as it was where it holds nothing else.
+        files = (file for file in path.rglob("*") if not is_folder(file))
+        return is_folder(path) and all(store.same(file.relative_to(store.root).as_posix()) in there - differ for file in files)
+
+    left, changed = [], []
+    for name in names:
+        if not is_back(name):
+            (left if as_left(name) else changed).append(name)
+    return left, changed
 
 
 def last_changed(present: Present, states: list[dict[str, Any]], name: str | None) -> dict[str, Any] | None:

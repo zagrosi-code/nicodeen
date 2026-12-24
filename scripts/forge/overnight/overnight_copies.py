@@ -36,14 +36,17 @@ def _made(name: str) -> bool:
 
 def ignored(root: Path, own: Collection[str]) -> tuple[list[str], dict[str, str]]:
     """The files Git ignores here that no tool could make again, and each folder or file of them that cannot be copied, with
-    why. `own` are the project's paths, whose records a run writes itself."""
+    why. `own` are the project's paths, whose records a run writes itself, also where Git ignores the whole project."""
+    def mine(name: str) -> bool:
+        return any(name.rstrip("/") == path or name.startswith(f"{path}/") for path in own)
+
     listed = str(_provenance.git(root, "ls-files", "-z", "--others", "--ignored", "--directory", "--exclude-standard"))
     found: dict[str, dict[str, int]] = {}
     left: dict[str, str] = {}
     for name in sorted(filter(None, listed.split("\0"))):  # Git names a folder and what is in it, the folder first here.
-        if (name != "./" and not _made(name) and not any(name.rstrip("/") == path or name.startswith(f"{path}/") for path in own)
+        if (name != "./" and not _made(name) and not mine(name)
                 and not any(name.startswith(folder) for folder in found if folder.endswith("/"))):
-            found[name] = dict(_files(root, name, left))
+            found[name] = {file: size for file, size in _files(root, name, left) if not mine(file)}
     taken: list[str] = []
     room = MOST_BYTES
     for name, files in sorted(found.items(), key=lambda item: sum(item[1].values())):

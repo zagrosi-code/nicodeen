@@ -26,8 +26,8 @@ from ..core.command_args import command
 from ..install import hosts as _hosts
 from ..project import decision_policy as _decision_policy
 from ..project import ledger as _ledger
-from ..project import question_commands as _question_commands
 from ..team import team as _team
+from . import overnight_branch as _overnight_branch
 from . import overnight_cli as _overnight_cli
 from . import overnight_copies as _copies
 from . import overnight_run as _overnight_run
@@ -51,9 +51,14 @@ def place(path: str | None) -> tuple[Path, Path]:
     """The checkout, and the project in it: the one given, the last run's, or the only one here."""
     if path is None:
         root = _provenance.repo_root(Path.cwd())
-        if (last := _unattended.load(_unattended.folder(root))) and Path(last["project"]).is_dir():
-            return root, Path(last["project"])
-    here = _question_commands.find(path)
+        if last := _unattended.load(_unattended.folder(root)):
+            project = root / last["asked"]["project"]
+            if (project / "project-manifest.md").is_file() or _unattended.running(root):
+                return root, project
+            if there := _overnight_branch.away(root, last):
+                raise ValueError(f"The last run here built {last['asked']['project']} on {there.branch}: `{there.command}`, then ask "
+                                 "again. Another project you name with --path.")
+    here = _overnight_branch.project(path, None, "ask again")
     if not here.project:
         raise ValueError(f"{here.root} is no project: a run builds one unit after another. Split the brief into units with the "
                          "Project skill first; a plan on its own is one session's work.")
@@ -86,7 +91,7 @@ def _branch(root: Path, project: Path) -> str:
         commit = _provenance.commit_id(root, f"refs/heads/{branch}")
         if commit is None:
             return branch
-        if not _tree.holds(root, commit):
+        if not _overnight_branch.holds(root, commit):
             raise ValueError(f"{branch} holds work that {here} does not: go on there with `git switch {branch}`, or merge it first. If you "
                              f"have what you want of it, delete it with `git branch -D {branch}`.")
     raise AssertionError("unreachable")
@@ -98,7 +103,7 @@ def _host() -> str:
     return detected if detected in _headless.HOSTS else next((name for name in _headless.HOSTS if shutil.which(name)), "claude")
 
 
-def _allowed(text: str) -> list[str]:
+def _allowed(text: str, root: Path) -> list[str]:
     """The words of a command that --allow gives, which every later one is held against as they stand."""
     try:
         folder, words = _unattended.in_folder(given := _unattended.words(text))
@@ -107,6 +112,10 @@ def _allowed(text: str) -> list[str]:
     if not words or words[0].startswith("-") or "=" in words[0] or not all(map(PLAIN.fullmatch, (folder or ".", *words))):
         raise ValueError(f'--allow {text}: give the plain words a command starts with, such as --allow "npm test" or --allow "cd web '
                          '&& npm test". They end where a *, a variable, a pipe or another command would come.')
+    if words[0].rpartition("/")[2] == "git" and (len(words) == 1 or words[1].startswith("-")):
+        raise ValueError(f'--allow {text}: name the Git command you mean, such as --allow "git fetch".')
+    if folder and not _storage.holds(root, _storage.resolve_path(root / folder)):
+        raise ValueError(f"--allow {text}: {folder} is not in {root}, and a run works only there.")
     return given
 
 
@@ -119,17 +128,18 @@ def _asked(args: argparse.Namespace, root: Path, project: Path) -> dict[str, Any
         raise ValueError("--network opens Codex's sandbox. For Claude Code, --allow the commands that need the network.")
     if not 0 < args.hours <= _overnight_cli.MOST_HOURS:
         raise ValueError(f"--hours takes up to {_overnight_cli.MOST_HOURS}.")
-    allowed = [_allowed(text) for text in args.allow]
+    allowed, decisions = [_allowed(text, root) for text in args.allow], _decision_policy.read(root)
     if allowed and host == "codex":
         raise ValueError("--allow is for Claude Code: Codex runs any command in its sandbox, and none outside it.")
     free = args.sandbox or host == "codex"  # A sandbox holds whatever runs in it.
-    commands = [*allowed, *(argv for argv in _session.commands(root, project)[0] if argv not in allowed)] if not free else allowed
+    found = _session.commands(root, project, decisions)[0] if not free else []
     return {"project": project.relative_to(root).as_posix(), "branch": _branch(root, project), "host": host, "model": args.model,
-            "each": args.each, "commands": commands if not free else None, "outside": allowed if free else [], "sandbox": args.sandbox,
+            "each": args.each, "commands": [*allowed, *(argv for argv in found if argv not in allowed)] if not free else None,
+            "outside": allowed if free else [], "sandbox": args.sandbox,
             "network": args.network, "hours": None if args.until else args.hours,
             "until": _until(args.until).isoformat(timespec="minutes") if args.until else None, "max_usd": args.max_usd,
             "max_tokens": args.max_tokens, "session_usd": args.session_usd if host == "claude" else None,
-            "decisions": _decision_policy.read(root)}
+            "decisions": decisions}
 
 
 def _again(args: argparse.Namespace, project: Path) -> list[str]:
@@ -177,21 +187,32 @@ def _check(root: Path, project: Path, folder: Path, asked: Mapping[str, Any]) ->
     if _team.configured(root):
         raise ValueError("This repository has a team board, where work is claimed before it begins. A session that nobody watches can "
                          "claim nothing, so build here while you are there.")
-    if other := _unattended.built_elsewhere(project):
+    if other := _unattended.built_elsewhere(root, project):
         raise ValueError(f"A run is building this project already, in {other}: two would build the same units.")
-    if own := _state.of_the_user(root, folder, _unattended.load(folder), _tree.dirty(root, project)):
+    last, changed = _unattended.load(folder), _tree.dirty(root, project)
+    if bare := [name for name, known in _tree.exposed(root, _state.unsaved(last) if last else []).items() if not known]:
+        raise ValueError(f"Git ignored {_wording.some(bare)} before the last run and does not now, so a session would commit that. Say in "
+                         ".gitignore what stays out, or commit what does not, first.")
+    if own := _state.of_the_user(root, folder, last, changed):
         raise ValueError("Commit your own changes first, or put them where Git ignores them, since sessions commit what they find: "
                          f"{_wording.some(own)}.")
+    if last and changed:
+        # A run that was cut off is closed first, which it can be only on its own branch.
+        built, there = last["asked"], _overnight_branch.away(root, last, also_held=not last["ended"])
+        if there or built["project"] != asked["project"]:
+            raise ValueError(f"The last run left {_wording.some(changed)} unfinished, for {built['project']} on {built['branch']}. Go on "
+                             f"with that first{f' after `{there.command}`' if there else ''}, or commit or delete it.")
     if lock := _tree.locked(root):
         raise ValueError(f"Git's own lock is there, so a run could commit nothing: {lock}. If no Git command is at work here, one was "
                          "cut off: delete that file.")
     if refused := _tree.unable(root):
         raise ValueError(f"A run commits what it builds, and Git can commit nothing here: {refused}")
     for argv in asked["commands"] or asked["outside"]:
-        for text in _session.refused(asked["decisions"]):
-            if _unattended.covers(text.split(), _unattended.in_folder(argv)[1]):
-                raise ValueError(f"`{_wording.pretty_command(argv)}` reaches others, and what is published waits for you. To leave that to "
-                                 'the agent, set {"decisions": {"publishing": "decide"}} in .nicodeen/config.json.')
+        if text := _session.reaches_others(argv, asked["decisions"]):
+            said, wide = _wording.pretty_command(argv), text != _wording.pretty_command(argv)
+            raise ValueError(f"`{said}`{f' lets sessions run `{text}`, which' if wide else ''} reaches others, and what is published waits "
+                             f"for you. {'Name the commands you mean. ' if wide else ''}To leave that to the agent, set "
+                             '{"decisions": {"publishing": "decide"}} in .nicodeen/config.json.')
     paid = _account(asked["host"])
     cap = "max_usd" if asked["host"] == "claude" else "max_tokens"
     if paid and not asked[cap]:
@@ -210,7 +231,10 @@ def _notes(root: Path, asked: Mapping[str, Any], paid: str | None) -> list[str]:
         for argv in commands:
             if len(argv) == 1 and re.sub(r"[\d.]+$", "", Path(argv[0]).name) in OPEN:
                 notes.append(f"`{argv[0]}` can run anything, so allowing it allows everything.")
-        others = [argv for argv in _session.commands(root, root / asked["project"])[1] if argv not in commands]
+        for argv in commands:
+            if (inner := _unattended.in_folder(argv)[0]) and not (root / inner).is_dir():
+                notes.append(f"There is no folder {inner} here yet, which {_unattended.listed([argv])} is for.")
+        others = [argv for argv in _session.commands(root, root / asked["project"], asked["decisions"])[1] if argv not in commands]
         if others:
             more = f" and {len(others) - SHOWN} more" if len(others) > SHOWN else ""
             notes.append(f"Sessions may not run {_unattended.listed(others[:SHOWN])}{more}. If a unit needs one, add it with --allow.")
@@ -355,14 +379,14 @@ def stop(args: argparse.Namespace) -> dict[str, Any]:
     root, project = place(args.path)
     folder = _unattended.folder(root)
     state = _unattended.load(folder)
-    if state and not state["ended"] and Path(state["project"]) != project:
-        raise ValueError(f"The run here builds {state['project']}: name that one with --path, or none.")
+    if state and not state["ended"] and root / state["asked"]["project"] != project:
+        raise ValueError(f"The run here builds {root / state['asked']['project']}: name that one with --path, or none.")
     if not _unattended.running(root):
         session = _unattended.session_folder(folder, len(state["rounds"])) if state and state["rounds"] else None
         if session and _headless.running(session):  # The runner was killed, and its last session went on alone.
             _headless.stop(session)
             return {"success": True, "stopped": True, "next_command": _report(project)}
-        other = _unattended.built_elsewhere(project)
+        other = _unattended.built_elsewhere(root, project)
         return {"success": True, "stopped": False, "next_action": "nothing to stop: no run is going on here" + (
             f". One builds this project in {other}: stop it with --path for that folder" if other else "")}
     _storage.write_json(folder / _overnight_run.STOP, {"after_session": args.after_session})
