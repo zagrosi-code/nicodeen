@@ -6,12 +6,12 @@ from collections import Counter
 from collections.abc import Collection
 from dataclasses import dataclass, field
 import math
-import os
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ..changes import change_snapshot as _change_snapshot
 from ..changes import integrity as _integrity
+from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
 from ..core import policy as _policy
 from ..core import storage as _storage
@@ -72,17 +72,11 @@ def load(root: Path) -> State | None:
     return State(held.get("sizes", {}), held.get("floods", []), held.get("silent", {}), held.get("found", "").split(), held.get("missed", "").split(), held.get("version", 0))
 
 
-def _sizes(done: Replay) -> dict[str, int]:
+def _sizes(root: Path, done: Replay) -> dict[str, int]:
+    """The files that people wrote and that are too big for one read, whether or not they could be read here."""
     return {place.path: place.size for place in done.search.places
-            if place.size > ONE_READ and place.path not in done.sources.made and PurePosixPath(place.path).suffix in _integrity.CODE_SUFFIXES}
-
-
-def _on_disk(file: Path) -> int:
-    """The size of a file that was too long to read, or closed."""
-    try:
-        return file.lstat().st_size
-    except OSError:
-        return 0
+            if place.size > ONE_READ and place.path not in done.sources.made and PurePosixPath(place.path).suffix in _integrity.CODE_SUFFIXES
+            } | _own_code.unseen(root, done.sources, _integrity.CODE_SUFFIXES, ONE_READ)
 
 
 def _mute(path: str, text: str) -> bool:
@@ -99,9 +93,16 @@ def _silent(sources: Sources) -> dict[str, tuple[list[str], int]]:
     return {kind: ([path for path in sorted(paths) if _mute(path, sources.code[path])], len(paths)) for kind, paths in files.items() if len(paths) >= ENOUGH}
 
 
-def _spoken(silent: dict[str, tuple[list[str], int]]) -> dict[str, int]:
-    """The languages in which nearly all files say what they are for, with the number of those that don't."""
-    return {kind: len(mute) for kind, (mute, files) in sorted(silent.items()) if len(mute) * MUTE <= files}
+def _spoken(sources: Sources, silent: dict[str, tuple[list[str], int]], old: dict[str, int]) -> dict[str, int]:
+    """How many files may say nothing about themselves: in the `old` languages no more than before, and in others where nearly all do say something."""
+    held = dict(old)
+    unread = Counter(PurePosixPath(path).suffix for path in sources.skipped if path not in sources.code and sources.written(path))  # Each may be a silent one.
+    for kind, (mute, files) in silent.items():
+        if kind in old:
+            held[kind] = min(old[kind], len(mute) + unread[kind])
+        elif len(mute) * MUTE <= files and not unread[kind]:
+            held[kind] = len(mute)
+    return dict(sorted(held.items()))
 
 
 def _results(done: Replay) -> tuple[list[str], list[str]]:
@@ -135,7 +136,7 @@ def _moved(root: Path, old: State, now: Collection[str], done: Replay) -> dict[s
             held[new] = size
         else:
             gone[path] = size
-    new = [path for path in now if path not in held]
+    new = [path for path in now if path not in held and path in done.sources.code]
     if gone and new:
         kept = _when_kept(root)  # The move may be a part of that commit.
         looks = [_held(root, commit, gone) for commit in dict.fromkeys((kept, _provenance.commit_id(root, f"{kept}^"), _provenance.commit_id(root, "HEAD")))]
@@ -188,9 +189,8 @@ def _worse(then: int, now: int, lost: int) -> bool:
 
 def _compared(root: Path, old: State, done: Replay, last: Replay) -> _Compared:
     """The kept changes `done` again, and the `last` ones, which tell whether what a tool wrote since comes up in searches."""
-    sizes, silent = _sizes(done), _silent(done.sources)
+    sizes, silent = _sizes(root, done), _silent(done.sources)
     ceilings = _moved(root, old, sorted(sizes), done)
-    sizes |= {path: _on_disk(root / os.fsdecode(done.sources.names[path])) for path in ceilings if path in done.sources.unread}
     broken = [{"kind": "size", "path": path, "text": f"{size:,} bytes; " + (f"it was kept at {ceilings[path]:,} and may pass that by {SLACK:.0%}" if path in ceilings else f"one read shows {ONE_READ:,}")}
               for path, size in sorted(sizes.items()) if path not in ceilings or size > ceilings[path] * (1 + SLACK)]
     unknown = _unknown(old, last.sources)
@@ -227,8 +227,9 @@ def _faded(old: State, done: Replay) -> bool:
     return len(done.changes) * 2 < len({*old.found, *old.missed}) or not done.changes
 
 
-def _report(held: State, broken: list[dict[str, Any]], compared: dict[str, int] | None) -> dict[str, Any]:
-    return {"success": not broken, "file": FILE, "ceilings": {"sizes": len(held.sizes), "floods": len(held.floods), "silent": held.silent}, "since_kept": compared, "broken": broken}
+def _report(held: State, broken: list[dict[str, Any]], compared: dict[str, int] | None, sources: Sources) -> dict[str, Any]:
+    return {"success": not broken, "file": FILE, "ceilings": {"sizes": len(held.sizes), "floods": len(held.floods), "silent": held.silent}, "since_kept": compared, "broken": broken,
+            "not_looked_at": _leftovers.few([f"{path}: {why}" for path, why in sources.skipped.items()])}
 
 
 def check(root: Path, most: int) -> dict[str, Any]:
@@ -242,7 +243,7 @@ def check(root: Path, most: int) -> dict[str, Any]:
     count = len({*old.found, *old.missed})
     note = (f"Only {len(done.changes)} of {_wording.plural(count, 'kept change')} can still be compared: run agent-ready --keep, which takes newer ones." if count else
             "No past change was kept, so sizes and first lines are held, but not how code is found: run agent-ready --keep once some can be replayed.")
-    return _report(old, _compared(root, old, done, last).broken, since(done, old)) | {"note": note if _faded(old, done) else ""}
+    return _report(old, _compared(root, old, done, last).broken, since(done, old), sources) | {"note": note if _faded(old, done) else ""}
 
 
 def keep(root: Path, most: int) -> dict[str, Any]:
@@ -255,7 +256,8 @@ def keep(root: Path, most: int) -> dict[str, Any]:
         raise ValueError(SPARSE.format(_wording.plural(len(last.sources.outside), "file")))
     if old is None:
         places = sorted(fix.path for fix in _obstacles.floods(last.sources, last.changes))
-        held, broken, compared = State(_sizes(last), places, _spoken(_silent(last.sources)), *_results(last)), [], None
+        silent = _spoken(last.sources, _silent(last.sources), {})
+        held, broken, compared = State(dict(sorted(_sizes(root, last).items())), places, silent, *_results(last)), [], None
     else:
         now, compared = _compared(root, old, kept, last), since(kept, old)
         broken = now.broken
@@ -263,14 +265,12 @@ def keep(root: Path, most: int) -> dict[str, Any]:
         sizes = {path: min(size, now.sizes.get(path, size)) for path, size in now.ceilings.items() if path in now.sizes or path not in kept.sources.code}
         # A place that a search no longer sees is known no more, and a new one is not taken for granted, or it could never be told of.
         floods = sorted(set().union(*_known(old, last.sources).values()))
-        unread = Counter(PurePosixPath(path).suffix for path in kept.sources.unread)  # Each may be one that says nothing.
-        counts = {kind: len(mute) + unread[kind] for kind, (mute, _) in now.silent.items()}
-        silent = _spoken(now.silent) | {kind: min(count, counts.get(kind, count)) for kind, count in old.silent.items()}
+        silent = _spoken(kept.sources, now.silent, old.silent)
         # Changes that were lost stay on the list, or small losses would add up from one time to the next.
         renew = all(item["kind"] != "found" for item in broken) and (_faded(old, kept) or kept.score.within >= _then(old, kept))
-        held = State(dict(sorted(sizes.items())), floods, dict(sorted(silent.items())), *(_results(last) if renew else (old.found, old.missed)))
+        held = State(dict(sorted(sizes.items())), floods, silent, *(_results(last) if renew else (old.found, old.missed)))
     _storage.write_json(root / FILE, held.as_dict())
-    return _report(held, broken, compared) | {"success": True, "written": True}
+    return _report(held, broken, compared, last.sources) | {"success": True, "written": True}
 
 
 def text(report: dict[str, Any]) -> list[str]:
@@ -284,4 +284,4 @@ def text(report: dict[str, Any]) -> list[str]:
     silent = "".join(f", {_wording.plural(count, f'{kind} file')} that say nothing about themselves" for kind, count in sorted(held["silent"].items()) if count)
     floods = f", {_wording.plural(held['floods'], 'place')} with generated files" if held["floods"] else ""
     lines.append(f"Held: {_wording.plural(held['sizes'], 'file')} of more than {ONE_READ:,} bytes{silent}{floods}.")
-    return lines + ([note] if (note := report.get("note")) else [])
+    return lines + [f"Not looked at: {gap}" for gap in report["not_looked_at"]] + ([note] if (note := report.get("note")) else [])

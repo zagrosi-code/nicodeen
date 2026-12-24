@@ -77,6 +77,7 @@ PACKED = 500  # Bytes a line holds on average in a file that was minified.
 ARGUMENTS = 20_000  # Characters of rules or names that one command takes: Windows allows 32,767, and Git finds a longer pattern too large.
 GREP = ("grep", "-zI", "--full-name", "--no-color", "--no-line-number", "--no-column")  # A user may have set any of this otherwise.
 LONGEST = 16 << 20  # Bytes past which a file is not read. Code that people wrote comes to a few megabytes.
+LINK, BINARY = "a link or a submodule", "not text"  # What is no code of the project whatever its name, as `change_snapshot.look` says it.
 NO_TEXT = re.compile("[\udc80-\udcff]")  # The bytes that are no UTF-8, as Python hands them on.
 
 
@@ -89,7 +90,7 @@ class Sources:
     code: dict[str, str] = field(default_factory=dict)
     made: set[str] = field(default_factory=set)
     buried: set[str] = field(default_factory=set)  # Code that people wrote and that a search passes over, because an ignore rule names it.
-    unread: dict[str, str] = field(default_factory=dict)
+    unread: dict[str, str] = field(default_factory=dict)  # Why a file was not read, or not to its end.
     outside: set[str] = field(default_factory=set)  # Code that this sparse checkout leaves out.
     gaps: list[str] = field(default_factory=list)
 
@@ -98,6 +99,11 @@ class Sources:
         told = [f"{_wording.plural(len(files), 'file')} that {why}: {_wording.some(sorted(files), 3)}" for files, why in
                 ((self.buried, ".gitignore, .ignore or .rgignore hides from a search"), (self.outside, "this sparse checkout leaves out")) if files]
         return self.gaps + told + [f"{path}: {why}" for path, why in sorted(self.unread.items())]
+
+    @property
+    def skipped(self) -> dict[str, str]:
+        """The code that searches come up with and that was not read, or not to its end, and why."""
+        return {path: why for path, why in sorted(self.unread.items()) if why not in (LINK, BINARY) and path not in self.hidden}
 
     @property
     def no_code(self) -> list[str]:
@@ -131,7 +137,23 @@ def unclaimed(root: Path, sources: Sources, folder: str) -> list[str]:
     the tool's."""
     rest = [name for name in sorted(sources.names) if name.startswith(folder) and name not in sources.made] if sources.written(f"{folder}a.py") else []
     return [name for name in rest if name in sources.code] + [
-        name for name in rest if name not in sources.code and isinstance(data := _read(root, sources.names[name]), bytes) and not _made(name, data)]
+        name for name in rest if name not in sources.code and (data := _read(root, sources.names[name])[0]) is not None and not _made(name, data)]
+
+
+def unseen(root: Path, sources: Sources, endings: Collection[str], least: int) -> dict[str, int]:
+    """The files with such an ending and of more than `least` bytes that were not read, or not to their end, and that people wrote as far as can be
+    told; each with its size."""
+    found = {}
+    for path in (path for path in sources.skipped if PurePosixPath(path).suffix in endings and sources.written(path)):
+        name = sources.names[path]
+        try:
+            size = (root / os.fsdecode(name)).stat().st_size
+        except OSError:  # In a folder that is closed to this user.
+            continue
+        data, why = _read(root, name) if size > least else (None, BINARY)
+        if why != BINARY and (data is None or not _made(path, data)):
+            found[path] = size
+    return found
 
 
 def is_code(path: str) -> bool:
@@ -195,7 +217,7 @@ def _rules(root: Path, names: Mapping[str, bytes]) -> list[str]:
         files = {names[name] for name in names if PurePosixPath(name).name == ignore} | {ignore.encode()}  # The one at the root may be a person's own.
         for file in sorted(files, key=lambda file: (file.count(b"/"), file)):
             folder = re.sub(rb"([\\*?\[\]])", rb"\\\1", posixpath.dirname(file))
-            for line in data.split(b"\n") if isinstance(data := _read(root, file), bytes) else ():
+            for line in (_read(root, file)[0] or b"").split(b"\n"):
                 line = re.sub(rb"(?<!\\)\s+$", b"", line)
                 rule = line.removeprefix(b"!")
                 if not rule or line.startswith(b"#"):
@@ -234,19 +256,19 @@ def plain(data: bytes) -> bytes:
     return data.removeprefix(codecs.BOM_UTF8).replace(b"\r\n", b"\n")
 
 
-def _read(root: Path, name: bytes) -> bytes | str | None:
-    """What a file holds, or why it is not read; nothing where there is none."""
+def _read(root: Path, name: bytes) -> tuple[bytes | None, str]:
+    """What a file holds, up to the longest that is read, and why that is nothing or not all of it. One that is not there needs no reason."""
     file = root / os.fsdecode(name)
     try:
         if not stat.S_ISREG(file.lstat().st_mode):
-            return "a link or a submodule"
+            return None, LINK
         with open(file, "rb") as stream:
             data = stream.read(LONGEST + 1)
     except (FileNotFoundError, NotADirectoryError):  # Deleted, and not committed yet.
-        return None
+        return None, ""
     except OSError as exc:
-        return exc.strerror or "closed to this user"
-    return f"over {LONGEST >> 20} MiB" if len(data) > LONGEST else "not text" if b"\0" in data[:8000] else plain(data)
+        return None, exc.strerror or "closed to this user"
+    return (None, BINARY) if b"\0" in data[:8000] else (plain(data[:LONGEST]), f"over {LONGEST >> 20} MiB" * (len(data) > LONGEST))
 
 
 def read(root: Path) -> Sources:
@@ -257,13 +279,17 @@ def read(root: Path) -> Sources:
     found.unread = look.unread
     for path, data in look.texts.items():
         found.add(path, plain(data))
-    # Nobody finds their way in what is too long for `look` either.
+    # Nobody finds their way in what is too long for `look` either. Of the very longest, the start tells what they are.
+    room = _change_snapshot.MAX_BYTES
     for path in sorted(path for path, why in look.unread.items() if why == "over 1 MiB"):
-        if isinstance(data := _read(root, found.names[path]), bytes):
-            del found.unread[path]
+        data, why = _read(root, found.names[path]) if room > 0 else (None, f"after {_change_snapshot.MAX_BYTES >> 20} MiB of other long files")
+        if data is not None:
+            room -= len(data)
             found.add(path, data)
-        elif data:
-            found.unread[path] = data
+        if why:
+            found.unread[path] = why if data is None else f"all past its first {LONGEST >> 20} MiB"
+        else:
+            del found.unread[path]
     return found
 
 
@@ -285,11 +311,10 @@ def holding(root: Path, words: Collection[str], known: Callable[[], Iterable[str
     sure = {*known(), *(name for name in code if not named(name).isdisjoint(words))}
     places, idle = [], []
     for path in sorted(code & {*_names(held.result()), *(found.names.keys() - sizes.keys()), *sure}):
-        if (data := _read(root, found.names[path])) is None:
-            continue
-        if isinstance(data, str):
-            found.unread[path] = data
-        elif found.add(path, data) and path in found.code:
+        data, why = _read(root, found.names[path])
+        if why:
+            found.unread[path] = why
+        elif data is not None and found.add(path, data) and path in found.code:
             said = counted(data, words)
             (places if said or path in sure else idle).append(Place(path, len(data), said, named(path), {}))
     others = code - found.code.keys() - found.hidden

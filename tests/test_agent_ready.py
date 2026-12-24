@@ -78,8 +78,8 @@ def test_it_says_what_it_did_not_look_at(shop):
     words = "# remind customers of overdue invoices\n"
     write(shop, {"shop/huge.py": words * 450_000, "shop/checker.py": words * 30_000, ".gitmodules": '[submodule "till"]\n\tpath = libs/till\n\turl = ../till\n'})
     report = ask(shop)
-    assert [item for item in report["not_looked_at"] if "/" in item] == ["the code of 1 submodule: libs/till", "shop/huge.py: over 16 MiB"]
-    assert report["measure"]["search"]["first"] == 1  # The one of over a megabyte is read, and comes before the invoices.
+    assert [item for item in report["not_looked_at"] if "/" in item] == ["the code of 1 submodule: libs/till", "shop/huge.py: all past its first 16 MiB"]
+    assert report["measure"]["search"]["first"] == 1  # Those of over a megabyte are read, and come before the invoices.
 
 
 def big(kinds, lines=130):
