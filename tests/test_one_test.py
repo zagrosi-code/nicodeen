@@ -561,6 +561,16 @@ def test_nor_does_one_in_another_language(forge, tmp_path, text):
     assert time.process_time() - begun < 5
 
 
+@pytest.mark.parametrize("text", ["import" + " " * 100_000 + "x", "  import a\n" * 11_000])
+def test_nor_does_one_in_a_script(forge, tmp_path, text):
+    files = project(tmp_path, {"src/billing.ts": "export function sendReminder() {}\n", "tests/till.test.ts": f"{text}\nimport {{ sendReminder }} from '../src/billing';\n\ntest('it', sendReminder);\n",
+                               "package.json": '{"scripts": {"test": "vitest"}}'})
+    tests, runner, begun = forge.test_finder.Tests(tmp_path, files), forge.run_one_test.Runner(tmp_path, files), time.process_time()
+    assert tests.of({"src/billing.ts": files["src/billing.ts"]}) == {"src/billing.ts": ["tests/till.test.ts"]}
+    assert runner("tests/till.test.ts") == "npx vitest run tests/till.test.ts"
+    assert time.process_time() - begun < 5
+
+
 def test_a_file_that_an_index_passes_on_may_have_a_test(forge, tmp_path):
     files = project(tmp_path, {"src/money-format.ts": "const x = 1;\n", "src/index.ts": "export * from './money-format';\n", "src/desk-lamp.ts": "const y = 1;\n", "src/mail.test.ts": A_TEST[".ts"]})
     tests = forge.test_finder.Tests(tmp_path, files)

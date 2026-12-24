@@ -66,12 +66,12 @@ class Commit:
         return bool(BOT.search(self.author))
 
     @property
-    def before(self) -> set[str]:
+    def went(self) -> set[str]:
         """The names that no longer stand after it."""
         return {file.old for file in self.files if file.status in "DR"}
 
     @property
-    def after(self) -> set[str]:
+    def came(self) -> set[str]:
         """The names that did not stand before it."""
         return {file.new for file in self.files if file.status in "ACR"}
 
@@ -107,7 +107,7 @@ class History:
         many do `today`."""
         count, here = [len(today), len(last)], {*last}
         for commit in self.commits:
-            here = here - commit.after | commit.before.intersection(names)
+            here = here - commit.came | commit.went.intersection(names)
             count.append(len(here))
         back = count.index(max(count))
         return {commit.sha for commit in self.commits[:back - 1]} if back else None

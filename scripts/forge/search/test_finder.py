@@ -32,7 +32,7 @@ NEEDED = re.compile(r"""\b(?:from|import|require|mock|(?:import|require)Actual)\
 ENDING = re.compile(r"(?:/index)?(?:\.[cm]?[jt]sx?)?$")
 # What brings in names, with all of those on its lines: in Python, and in a script.
 FROM = re.compile(r"^[ \t]*from[ \t]+[\w.]+[ \t]+import[ \t]*(?:\([^()]*\)|.*)", re.MULTILINE)
-TAKES = re.compile(r"""^[ \t]*import\b[^;"'`\n]*(?:\n(?!import\b)[^;"'`\n]*)*["'`][^"'`\n]+["'`]""", re.MULTILINE)
+TAKES = re.compile(r"""^[ \t]*import\b[^;"'`\n]*(?:\n(?![ \t]*import\b)[^;"'`\n]*)*["'`][^"'`\n]+["'`]""", re.MULTILINE)
 OWN = re.compile(r"^[ \t]*\"name\"[ \t]*:[ \t]*\"([^\"]+)\"", re.MULTILINE)  # The name that a `package.json` gives its folder.
 # Names that many modules share, so that the folder has to tell which one is meant.
 SHARED = frozenset({"index", "__init__", "mod", "lib", "main"})

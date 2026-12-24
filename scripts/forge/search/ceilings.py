@@ -144,7 +144,7 @@ def _names(root: Path, old: State, done: Replay) -> dict[str, str]:
     if _held(root, last, {FILE}).get(FILE) == _own_code.text_of(_own_code.plain((root / FILE).read_bytes())):
         names = old.sizes.keys()
         # Where more of them went with the commit of the ceilings than came with it, that moved its files after these were written.
-        return history.renamed(_since(root, kept) | {commit.sha for commit in history.commits if commit.sha == kept and len(commit.before & names) > len(commit.after & names)})
+        return history.renamed(_since(root, kept) | {commit.sha for commit in history.commits if commit.sha == kept and len(commit.went & names) > len(commit.came & names)})
     # They were written since, or never committed. The most of those files had their names then.
     apart = history.apart(old.sizes, [*filter(done.sources.there, old.sizes)], _look(root, last, old.sizes).names)
     return {} if apart is None else history.renamed(apart)
