@@ -89,7 +89,7 @@ TEST_MANIFEST = {
     "test_guard_answers.py": "2b6c7d81680e284da7e93ac8cca6d159ce87bd367efcfef88141a3aaf8cddacc",
     "test_guard_binary_commit.py": "1cfe9bbc1738137a1ae45c5cc7d8c85cb28177d0d4127feef095570846061af0",
     "test_guard_delete.py": "cd9a090507481f5a8f63990a1e5768e01d4ca4e7e08585f4b311cf181d32e64f",
-    "test_guard_install.py": "8f26b1c1b9970f9d16a27aaba0eb4648bfbdfffe6aa0e60fae65ed2ddf72da0e",
+    "test_guard_install.py": "303740569e382d30293fb02a2c7b6ddcc9909b6d6c26f6fef93866e94e8c1791",
     "test_guard_push.py": "d59b463792299ffce648d075c0e3938ce7a6cb625ef6de4664c4a44da582b549",
     "test_guard_secrets.py": "98dd4ea23fdd93338eb55512f33705e036b62cf044531f8c8a9822bd842debd0",
     "test_guard_shell.py": "2384eb976ab700e3cfb9c330237220f8d8eb8bfb3f319a4ba33b75682178252a",

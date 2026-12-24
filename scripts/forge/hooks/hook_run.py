@@ -29,7 +29,7 @@ def run_arguments(command: argparse.ArgumentParser) -> argparse.ArgumentParser:
 
 def run_guard(argv: list[str]) -> int:
     """`hooks run guard ARGV`, parsed on its own. The guard answers every matched tool call, so it skips building
-    the other commands' parsers and importing their modules, which would take most of its time."""
+    the other commands' parsers and importing their modules."""
     return _answer_guard(run_arguments(argparse.ArgumentParser(prog="hooks run")).parse_args(["guard", *argv]))
 
 
