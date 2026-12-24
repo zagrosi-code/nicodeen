@@ -8,7 +8,7 @@
 - Git has two minutes to list a project instead of ten seconds. On a cold disk or a busy computer a very large project took longer, and then no check could be recorded.
 - `review-diff` no longer refuses a project for its pictures and data: its limit of 128 MiB and 50,000 files counts code and what changed. Only a check after `--`, which runs in a copy, still needs the whole project within it.
 - An agent that comes back to a project reads its status in the short form: 2 KB instead of 41 for a project of 24 built units.
-- Commands that run at the same time no longer trip over each other. A folder that one is just making for a plan no longer fails the other with "Not a regular file", and in a run without a section plan, a record that is just being replaced no longer counts as a change to the project.
+- Commands that run at the same time no longer trip over each other. A record that one is just making or removing no longer fails the other with "Not a regular file" or "No such file or directory", and in a run without a section plan, a record that is just being replaced no longer counts as a change to the project.
 
 ## 0.11.5 — commands start in a fraction of the time
 
