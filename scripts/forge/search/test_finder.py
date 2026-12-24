@@ -153,8 +153,8 @@ class Tests:
         return _recognize_tests.is_test_path(path) and bool(self._holding([path], 1))
 
     def of(self, files: Mapping[str, str], most: int = 3) -> dict[str, list[str]]:
-        """The tests that cover each of these files, given with their text, the likeliest first: those named after it that lie beside it, speak of it
-        or lie in folders like its own, or else those that bring it in. A file that holds its own is named itself."""
+        """The tests that prove to be about each of these files, given with their text, the likeliest first: those named after it that lie beside it,
+        speak of it or lie in folders like its own, or else those that bring it in. A file that holds its own is named itself."""
         self.packages |= {path: (space(text), {PurePosixPath(path).stem, *_defines(text)}) for path, text in files.items() if path.endswith(SPACED)}
         names = {path: _names(path, text) for path, text in files.items()}
         found = {path: [path] if path.endswith(".rs") and "#[cfg(test)]" in text else self._by_name(path, names[path], most) for path, text in files.items()}

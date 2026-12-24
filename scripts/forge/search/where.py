@@ -1,4 +1,4 @@
-"""`where`: the few places to open first for a few words, with what each is for, the tests that cover it and why it came up."""
+"""`where`: the few places to open first for a few words, with what each is for, the tests that prove to be about it and why it came up."""
 
 from __future__ import annotations
 
