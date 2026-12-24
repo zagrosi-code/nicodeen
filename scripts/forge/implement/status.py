@@ -117,10 +117,10 @@ def _status(args: argparse.Namespace) -> int:
     if _detached(candidate, mutable_root):
         return detached_status(raw_path, candidate)
     payload = status_payload(args.path)
-    from ..project import ledger
+    from ..project import ledger, ledger_text
 
     return _output.print_json(with_usage(payload, Path(payload["planning_dir"])), 0 if payload["success"] else 1,
-                              text=ledger.text if payload.get("mode") == ledger.MODE else None)
+                              text=ledger_text.status_text if payload.get("mode") == ledger.MODE else None)
 
 
 def _no_run(planning_dir: Path) -> dict[str, Any]:

@@ -434,8 +434,8 @@ def test_hand_given_integration_evidence_moves_no_baseline():
               "input_snapshot": {"target_dir": "/repo", "code": {"src/auth.py": "sha256:1"}},
               "completed_at": "2026-12-18T12:00:01+00:00"}
     for captured, expected in ((True, {("/repo", "src/auth.py")}), (False, set())):
-        integration = ledger_module._Integration(started, ("source", "contract"), captured)
-        assert set(ledger_module._baselines({SECTION: record}, [SECTION], integration)) == expected
+        integration = forge().unit_evidence._Integration(started, ("source", "contract"), captured)
+        assert set(forge().unit_evidence._baselines({SECTION: record}, [SECTION], integration)) == expected
 
 
 def test_a_unit_finishes_on_the_suite_run_its_last_capture_shared(tmp_path):
@@ -1086,7 +1086,7 @@ def test_a_damaged_rerun_record_names_its_path_and_a_rerun_replaces_it(tmp_path,
 
 def test_pretty_output_escapes_text_that_would_not_print_as_itself():
     ledger_module = forge().ledger
-    lines = ledger_module.rerun_text({"unit": AUTH, "error": "moved \x1b[2J", "next_action": "rerun"})
+    lines = forge().ledger_text.rerun_text({"unit": AUTH, "error": "moved \x1b[2J", "next_action": "rerun"})
     assert "Error: moved \x1b[2J" not in lines and repr("Error: moved \x1b[2J") in lines
     assert "Next action: rerun" in lines  # Printable lines print as they are.
 
@@ -1127,10 +1127,10 @@ def test_pretty_reruns_show_each_outcome_with_its_output_and_record(tmp_path, mo
 def test_a_suite_run_tests_a_record_once_its_evidence_was_taken():
     ledger_module = forge().ledger
     started = datetime.fromisoformat("2026-12-18T12:00:05.500000+00:00")
-    integration = ledger_module._Integration(started, ("source", "contract"), True)
+    integration = forge().unit_evidence._Integration(started, ("source", "contract"), True)
 
     def tested(saved: str = "2026-12-18T12:00:09+00:00", **result) -> bool:
-        return ledger_module._integration_tested({"completed_at": saved, "verification_result": result}, integration)
+        return forge().unit_evidence._integration_tested({"completed_at": saved, "verification_result": result}, integration)
 
     assert tested(snapshot={"source_digest": "source", "contract_digest": "contract"})  # The run's very tree.
     assert tested(finished_at="2026-12-18T12:00:05.400000+00:00", completed_at="2026-12-18T12:00:05+00:00")
@@ -1139,11 +1139,11 @@ def test_a_suite_run_tests_a_record_once_its_evidence_was_taken():
     assert not tested(completed_at="2026-12-18T12:00:05+00:00")  # Its second may end after the run started.
     assert tested("2026-12-18T12:00:03+00:00") and not tested()  # Evidence given by hand: the record's own time.
     assert not tested("2026-12-18T12:00:03")  # A time without its zone orders nothing.
-    assert not ledger_module._integration_tested({"completed_at": "2026-12-18T12:00:03+00:00"}, None)
+    assert not forge().unit_evidence._integration_tested({"completed_at": "2026-12-18T12:00:03+00:00"}, None)
 
 
 def test_uncovered_requirements_are_named_one_unit_at_a_time():
-    action = forge().ledger._unit_action
+    action = forge().ledger_steps.unit_action
     units = [{"unit": name, "state": "done", "commands": {"status": ["status", name]}} for name in (AUTH, BILLING)]
     rows = [{"id": req_id, "unit": split, "state": "uncovered"}
             for req_id, split in (("REQ-001", AUTH), ("REQ-002", BILLING))]
@@ -1151,7 +1151,7 @@ def test_uncovered_requirements_are_named_one_unit_at_a_time():
 
 
 def test_a_check_that_failed_outranks_one_that_gave_no_verdict():
-    outcome = forge().ledger._outcome
+    outcome = forge().project_reverify._outcome
     failed, never_ran = {"outcome": "failed", "exit_code": 1}, {"outcome": "failed", "exit_code": 127}
     assert outcome([never_ran, failed]) == outcome([failed, never_ran]) == "failed"
     assert outcome([{"outcome": "timed_out", "exit_code": 124}, failed]) == "timed_out"
@@ -1326,7 +1326,7 @@ def test_a_command_leads_here_however_it_spells_the_first_checkout(tmp_path, mon
     # No system looks the last two up.
     others = [f"{first}-old", f"x{first}", "bin/check", "s/link/bin/", "http://link/bin", "pass; " * 99, "/" + "x" * 999]
     moved = runtime.mutable_inputs.Moved(first / "plan", first, here, here)
-    assert runtime.ledger._led([*spelled, *others], moved) == [*spelled.values(), *others]
+    assert runtime.moved_commands.led_paths([*spelled, *others], moved) == [*spelled.values(), *others]
 
 
 def test_a_moved_project_stays_verified(tmp_path, monkeypatch):
@@ -1748,7 +1748,7 @@ def test_the_nicodeen_route_and_the_project_skill_resume_from_the_ledger():
     rerun = ("`project-reverify` first lists a unit's recorded checks: approve only test commands the unit's plan or "
              "journeys name, asking the user about any other, by running its `next_command` with a host timeout above "
              "`--timeout` times its checks, or in the background. Debug a failing rerun in that unit's folder.")
-    assert forge().ledger.EVIDENCE_ORDER[:2] == ("failing", "stale")  # What both skills say comes first.
+    assert forge().ledger_steps.EVIDENCE_ORDER[:2] == ("failing", "stale")  # What both skills say comes first.
     for skill, folder in (("nicodeen", "project_dir"), ("project", "planning_dir")):
         text = " ".join((ROOT / "skills" / skill / "SKILL.md").read_text(encoding="utf-8").split())
         assert f'status --path "{{{folder}}}"' in text, skill

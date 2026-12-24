@@ -19,9 +19,8 @@ from ..changes import diffs
 from ..core import git_files, recognize_tests, storage
 from ..implement import carried, state
 from ..plan import ownership, sections
-from ..project import ledger
 from ..testing import project_copy
-from . import compatibility, mutable_inputs, red_runs
+from . import compatibility, moved_commands, mutable_inputs, red_runs
 
 
 def is_test(name: str) -> bool:
@@ -41,8 +40,8 @@ class Change:
                         if isinstance(record, dict)}
         self.record = self.records.get(section, {})
         # The check that failed before the change once, as it runs here.
-        self.check = (ledger.led(self.record["red_run"]["command"], mutable_inputs.recorded_move(planning, self.record),
-                                 self.record["input_snapshot"]["target_dir"]) if self.record.get("red_run") else None)
+        self.check = (moved_commands.led(self.record["red_run"]["command"], mutable_inputs.recorded_move(planning, self.record),
+                                         self.record["input_snapshot"]["target_dir"]) if self.record.get("red_run") else None)
         declared = compatibility.declaration(planning, section) or {}
         paired = declared.get("mode") == "required"
         self.sources = [*declared["source_paths"], *declared.get("source_moves", {}).values()] if paired else []

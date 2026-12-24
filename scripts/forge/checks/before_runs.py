@@ -15,10 +15,9 @@ import tempfile
 from typing import Any, NamedTuple
 
 from ..core import git_files, storage
-from ..project import ledger
 from ..testing import mutation_stryker, project_copy
-from . import (compatibility, differential, mutable_inputs, own_change, red_runs, run_counts, verification,
-               verification_allowance)
+from . import (compatibility, differential, moved_commands, mutable_inputs, own_change, red_runs, run_counts,
+               verification, verification_allowance)
 
 BY_HAND = ("put the source back by hand to what it was before the change, a moved file's old path included but its tests left as "
            "they are, capture the check without --before, then restore the source")
@@ -49,7 +48,7 @@ class Copy(NamedTuple):
     def _led(self, word: str) -> str:
         """A word of a command or a variable with each full path into this checkout led into the copy, unless only this
         checkout holds it, such as a `.venv`."""
-        there, = ledger._led([word], mutable_inputs.Moved(self.root, self.root, self.folder, None))
+        there, = moved_commands.led_paths([word], mutable_inputs.Moved(self.root, self.root, self.folder, None))
         copied = os.path.lexists(there) or any((self.target / name).is_relative_to(there) for name in self.reverted)
         return word if Path(word).is_absolute() and os.path.lexists(word) and not copied else there
 

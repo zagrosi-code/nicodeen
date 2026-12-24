@@ -30,7 +30,6 @@ CEILINGS = {
     "flights": 550,
     "handoff_host": 750,
     "integrity": 900,
-    "ledger": 1_100,
     "leftovers": 1_000,
     "lost_files": 600,
     "mutable_inputs": 800,
@@ -59,11 +58,11 @@ CYCLES = [
     "team_inbox team_state",
     "actions architecture artifacts attestation attestation_records before_runs brief build_measurements carried "
     "change_snapshot changed_sources command_guard compatibility context context_links debugging differential "
-    "direct example_rounds features flights gates group_evidence integrity journeys ledger mutable_inputs "
-    "mutation_builtin mutation_gate mutation_plan mutation_score mutation_stryker own_change planning_contract "
-    "project_copy projects proof_inputs provenance reanchor red_runs resume review_findings review_map rules "
-    "scheduling scoring sealed session_links state state_first status team_plans team_workflow traceability usage "
-    "validation verification verification_allowance wrong_versions",
+    "direct example_rounds features flights gates group_evidence integrity journeys ledger ledger_steps ledger_text "
+    "moved_commands mutable_inputs mutation_builtin mutation_gate mutation_plan mutation_score mutation_stryker "
+    "own_change planning_contract project_copy projects proof_inputs provenance reanchor red_runs resume "
+    "review_findings review_map rules scheduling scoring sealed session_links state state_first status team_plans "
+    "team_workflow traceability unit_evidence usage validation verification verification_allowance wrong_versions",
 ]
 # The loader in scripts/zagrosi_skills.py sets these on the package, so they name no module.
 LOADER_NAMES = {"CLI_PATH", "MODULE_NAMES", "verify_sources", "exact_handoff_cli_shape", "selects_handoff"}

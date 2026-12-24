@@ -135,9 +135,9 @@ class Proof(NamedTuple):
 
 
 def _led(argv: list[str], moved: mutable_inputs.Moved, record: dict[str, Any]) -> list[str]:
-    from ..project import ledger
+    from ..checks import moved_commands
 
-    return ledger.led(argv, moved, record["input_snapshot"]["target_dir"])
+    return moved_commands.led(argv, moved, record["input_snapshot"]["target_dir"])
 
 
 def proof(planning_dir: Path, section: str, target_dir: Path) -> Proof | None:
@@ -217,10 +217,10 @@ def next_action(planning_dir: Path, target_dir: Path, section: str, found: Proof
 def _lead(planning_dir: Path, section: str, found: Proof) -> str:
     """Why a section has to be proven here, or that it need not be where the whole plan was finished elsewhere."""
     from . import actions
-    from ..project import ledger
+    from ..project import unit_evidence
 
     with suppress(OSError, ValueError):
-        if actions.whole_change_review(planning_dir)["state"] == "done" and ledger.planned_unit(planning_dir).state == "done":
+        if actions.whole_change_review(planning_dir)["state"] == "done" and unit_evidence.planned_unit(planning_dir).state == "done":
             return (f"this plan was finished in {found.place}, so nothing is left to do; to finish it here too, as attest-build "
                     f"needs, prove {section} here: ")
     return (f"{section} was recorded in {found.place}, which lets later sections build on it, but only runs made here count at "
