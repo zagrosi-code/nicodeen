@@ -32,14 +32,14 @@ def judged(runtime, tmp_path, monkeypatch):
     for name in ("TMPDIR", "TEMP", "TMP"):
         monkeypatch.setenv(name, str(tmp_path / "temp"))
 
-    def judge(call: str | dict, tool: str = "Bash", **approved) -> str | None:
+    def judge(call: str | dict, tool: str = "Bash", hook: Path | None = None, **approved) -> str | None:
         (folder / "approved.json").write_text(json.dumps({
             "commands": [["npm", "test"], ["npx", "tsc"], ["sh", "-c", "cd web && npm run lint"]], "outside": [], "helper": HELPER,
-            "unsaved": ["data/orders.json", "uploads/"], "uncopied": ["uploads/"], "decisions": WAIT, **approved}),
+            "unsaved": ["data/orders.json", "uploads/"], "uncopied": ["uploads/"], "decisions": WAIT, "root": str(root), **approved}),
             encoding="utf-8")
         event = {"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": str(root), "session_id": "s",
                  "tool_input": {"command": call} if isinstance(call, str) else call}
-        said = runtime.guardrails.decide(event, root, host="claude")
+        said = runtime.guardrails.decide(event, hook or root, host="claude")
         return said and said["hookSpecificOutput"]["permissionDecisionReason"]
     judge.root = root
     return judge
@@ -531,6 +531,16 @@ def test_a_command_reads_elsewhere_and_writes_in_temporary_folders(judged, comma
 def test_what_was_approved_runs_in_the_checkout(judged):
     said = judged("cd ~/other && npm test -- cart")
     assert f"that command was approved for {judged.root.resolve()}, not for " in said
+
+
+def test_a_hook_that_was_installed_in_another_copy_holds_a_session_to_this_one(judged, tmp_path):
+    """The user's own hook comes along in committed settings, with the folder that they installed it in."""
+    away = Path(tmp_path.anchor, "elsewhere")
+    for call, tool in (("npm test", "Bash"), ("cd web && npm run lint", "Bash"), ("git add -A && git commit -m x", "Bash"),
+                       ({"file_path": str(judged.root / "src/new.js")}, "Write")):
+        assert judged(call, tool, hook=away) is None
+    assert f"this run changes files only in {judged.root.resolve()}, not " in judged({"file_path": str(away / "x.js")}, "Write", hook=away)
+    assert "Git has no copy of data/orders.json" in judged("mv data/orders.json data/old.json", hook=away)
 
 
 def test_without_a_readable_approval_nothing_runs(judged, tmp_path):

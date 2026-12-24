@@ -230,7 +230,7 @@ class Runner(_work.Work):
     def _approved(self, held: list[str]) -> dict[str, Any]:
         """What the helper and the guard hold a session to."""
         free = self.asked["decisions"]["data"] == "decide"
-        return {**{name: self.asked[name] for name in ("decisions", "commands", "outside")}, "helper": str(CLI_PATH),
+        return {**{name: self.asked[name] for name in ("decisions", "commands", "outside")}, "root": str(self.root), "helper": str(CLI_PATH),
                 "unsaved": [] if free else self.never, "uncopied": [] if free else self.state["unsaved"]["left"], "held": held}
 
     def _follow(self, place: Path, started: datetime) -> tuple[str | None, _headless.Ending]:

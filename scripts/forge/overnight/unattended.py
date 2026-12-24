@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from itertools import pairwise, takewhile
 from operator import eq
 import os
 from pathlib import Path
 import re
 import shlex
+import tempfile
 from typing import Any
 
 from ..core import headless as _headless
@@ -72,6 +73,11 @@ VERSION_OF = re.compile(r"(?:(?<=\w)-cli|(?<=python)[\d.]+)?(?:(?<=.)@.*)?$")  #
 KNOWN = {*MANAGERS, *TASKS, *TASKED, "npm", "poetry", "dotnet", "swift"}  # The programs that these speak of.
 CONTAINED = re.compile(r"-[diqtPT]*[^-diqtPT]|--(?!(?:build|detach|init|interactive|no-\S+|oom-kill-disable|privileged|publish-all|quiet\S*"
                        r"|read-only|remove-orphans|rm|service-ports|sig-proxy|tty|use-\S+)$)[^=]+")  # For a container, with a value.
+# How a script begins that runs one command in a folder, under a name that every shell takes as it stands.
+INTO = r"cd (?:[\w@%+=:,./-]|'[^'\r\n]*'|\"[^\"$`\\\r\n]*\")+ && "
+# The options that say where a command works and what it writes. What it only reads has other names.
+PLACES = ("target_dir", "planning_dir", "project_dir", "path", "sections_dir", "implementation_root", "out", "output", "output_dir",
+          "predicate_output", "bundle")
 STATE, ROUNDS = "run.json", "rounds"  # There too: how far the run is, and a folder for each of its sessions.
 VERSION = 1  # Of that state.
 NEXT = "\0"  # Stands for a word that no command has.
@@ -177,7 +183,7 @@ def approval() -> dict[str, Any] | None:
     if (folder := os.environ.get(MARKER)) is None:
         return None
     given = _storage.load_json(Path(folder) / APPROVED) if Path(folder).is_absolute() else None
-    if not isinstance(given, dict) or not {"commands", "decisions"} <= given.keys():
+    if not isinstance(given, dict) or not {"commands", "decisions", "root"} <= given.keys():
         raise PermissionError(f"{MARKER} does not name the run that this session belongs to. Leave it as it was.")
     return given
 
@@ -206,6 +212,8 @@ def _beyond(args: argparse.Namespace) -> str | None:
         return "confirm a requirement"
     if given.get("parallel_action") not in (None, "plan", "status", "check", "report"):
         return "start or steer other agents"
+    if given.get("accept"):
+        return "settle what does not match in the work of another agent"
     if given.get("overnight_action") in ("start", "stop"):
         return "start or stop a run"
     return None
@@ -330,10 +338,11 @@ def in_folder(command: list[str]) -> tuple[str, list[str]]:
     """The folder of the checkout that an approved command is for, and its words there: a check of a subfolder reads
     `sh -c 'cd web && npm test'`, and a session that went there runs `npm test`. A script of several lines is no such command: a shell
     runs each of them, where `shlex` takes the break for a space."""
-    if command[:2] == ["sh", "-c"] and len(command) == 3 and re.fullmatch(r"cd [^;&|<>$`\r\n]+ && [^;&|<>$`\r\n]+", command[2]):
-        words = shlex.split(command[2])
-        if words[2] == "&&":
-            return words[1], words[3:]
+    if command[:2] == ["sh", "-c"] and len(command) == 3 and re.fullmatch(INTO + r"[^;&|<>$`\r\n]+", command[2]):
+        with suppress(ValueError):  # A quote that nothing closes.
+            _, folder, _, *words = shlex.split(command[2])
+            if not folder.startswith("-"):
+                return folder, words
     return "", command
 
 
@@ -358,6 +367,10 @@ def check(args: argparse.Namespace) -> None:
         return
     if what := _beyond(args):
         raise PermissionError(f"Nobody watches this session, so it cannot {what}: only the user can. Go on with the rest.")
+    if getattr(args, "hooks_action", None) != "run":  # The host calls these, for the project that they were installed in.
+        for place in filter(None, map(vars(args).get, PLACES)):
+            for path in [place] if isinstance(place, str) else place:
+                _keep_in(approved["root"], path)
     given = getattr(args, "command_argv", None) or getattr(args, "argv", None) or []
     _check(approved, given[1:] if given[:1] == ["--"] else given)
 
@@ -368,9 +381,19 @@ def check_command(argv: list[str]) -> None:
         _check(approved, argv)
 
 
+def _keep_in(root: str, place: str | Path) -> None:
+    """Refuse work outside the checkout of a run, but for temporary folders, which keep nothing of anyone's."""
+    path = _storage.resolve_path(place)
+    if not any(_storage.holds(Path(folder), path) for folder in (root, tempfile.gettempdir(), *(["/tmp"] if os.name != "nt" else []))):
+        raise PermissionError(f"This run works only in {root}, not in {path}. Do it there, or go on without it and say so in your last "
+                              "message.")
+
+
 def _check(approved: dict[str, Any], argv: list[str]) -> None:
     commands, (folder, given) = approved["commands"], in_folder(argv)
     if argv and commands is not None and not any(place in ("", folder) and covers(allowed, given, approved["decisions"])
                                                  for place, allowed in map(in_folder, commands)):
         raise PermissionError(f"`{_wording.pretty_command(argv)}` is not among the commands approved for this run: {listed(commands)}. "
                               "Use one of them, or go on without it and say so in your last message.")
+    if folder:
+        _keep_in(approved["root"], Path(approved["root"], folder))

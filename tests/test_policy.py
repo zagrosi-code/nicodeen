@@ -3,6 +3,8 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import re
+import tempfile
 
 import pytest
 
@@ -29,7 +31,7 @@ def approved(tmp_path, monkeypatch):
     def approve(repo: Path, commands=None) -> None:
         folder = tmp_path / "run"
         folder.mkdir()
-        (folder / "approved.json").write_text(json.dumps({"decisions": policy(repo), "commands": commands}), encoding="utf-8")
+        (folder / "approved.json").write_text(json.dumps({"decisions": policy(repo), "commands": commands, "root": str(repo)}), encoding="utf-8")
         monkeypatch.setenv("NICODEEN_UNATTENDED", str(folder))
     return approve
 
@@ -109,7 +111,8 @@ def test_a_session_nobody_watches_runs_only_approved_commands_through_the_helper
 
 @pytest.mark.parametrize("argv", [
     ["sh", "-c", "cd web && npm test\nmkdir ran"], ["sh", "-c", "cd web && npm test\r\nmkdir ran"],
-    ["sh", "-c", "cd web && npm test # fine\nmkdir ran"], ["sh", "-c", "cd web\nmkdir ran && npm test"], ["sh", "-c", "npm test\nmkdir ran"], ["bash", "-lc", "cd web && npm test\nmkdir ran"],
+    ["sh", "-c", "cd web && npm test # fine\nmkdir ran"], ["sh", "-c", "cd web\nmkdir ran && npm test"],
+    ["sh", "-c", "npm test\nmkdir ran"], ["bash", "-lc", "cd web && npm test\nmkdir ran"],
     ["sh", "-c", "cd web && sh -c 'npm test\nmkdir ran'"], ["sh", "-c", "cd web && sh -c $'npm test\\nmkdir ran'"],
     ["sh", "-c", "cd web && eval 'npm test\nmkdir ran'"], ["sh", "-c", "cd web && sh <<X\nnpm test\nmkdir ran\nX"]])
 def test_no_second_line_comes_with_an_approved_command_through_the_helper(tmp_path, approved, argv):
@@ -119,6 +122,57 @@ def test_no_second_line_comes_with_an_approved_command_through_the_helper(tmp_pa
     with pytest.raises(PermissionError, match="is not among the commands approved for this run: `npm test` here and in web"):
         runtime.verification.run_check(argv, tmp_path, 5)
     runtime.unattended.check_command(["sh", "-c", "cd web && npm test -- cart"])
+
+
+@pytest.mark.parametrize("folder, said", [
+    ("{up}elsewhere", "This run works only in "), ("'{up}elsewhere'", "This run works only in "), ("/elsewhere", "This run works only in "),
+    *((folder, "is not among the commands approved for this run: `npm test`") for folder in (
+        "~", "~/other", "~root", "../o*", ".[.]/other", "{{../other,}}", "..\\/other", "-", "-P", "'-'", "web 'x"))])
+def test_an_approved_command_runs_in_no_folder_outside_the_checkout(tmp_path, approved, folder, said):
+    """The guard refuses the same command where a session types it. What a shell makes of `~` or `*` nobody can tell from here."""
+    runtime = forge()
+    approved(tmp_path, [["npm", "test"]])
+    with pytest.raises(PermissionError, match=re.escape(said)):
+        runtime.unattended.check_command(["sh", "-c", f"cd {folder.format(up='../' * len(tmp_path.parts))} && npm test"])
+    for inside in ("web/../api", "'my web'", '"my web"', "'it'\"'\"'s web'", f"'{(tmp_path / 'web').as_posix()}'"):
+        runtime.unattended.check_command(["sh", "-c", f"cd {inside} && npm test"])
+
+
+@pytest.mark.parametrize("command", [
+    "undo restore 1 --target-dir {0}", "status --path {0}", "question ask x --topic naming --question ? --path {0}",
+    "next-section --planning-dir {0}", "parallel status --project-dir {0}", "implement-verify --planning-dir . --target-dir {0} -- npm test",
+    "report --planning-dir . --output {0}/x", "tdd-skeletons --planning-dir . --output-dir {0}", "design look x.html --out {0}",
+    "implement-setup --sections-dir {0}", "team check --session s --generation 1 --path src --path {0}", "review-packet --planning-dir . --bundle {0}"])
+def test_the_helper_works_only_in_the_checkout_of_the_run(tmp_path, approved, monkeypatch, command):
+    """It could take back the user's work in another project of theirs, or build in the copy that they work in meanwhile."""
+    runtime = forge()
+    root, away = tmp_path / "shop", Path(tmp_path.anchor, "elsewhere")
+    for folder in (root / "web", tmp_path / "temp"):
+        folder.mkdir(parents=True)
+    approved(root, [["npm", "test"]])
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temp"))
+    monkeypatch.chdir(root / "web")
+
+    def check(place: str) -> None:
+        runtime.unattended.check(runtime.cli.build_parser().parse_args(command.format(place).split()))
+    with pytest.raises(PermissionError, match=re.escape(f"This run works only in {root}, not in ")):
+        check(away.as_posix())
+    for place in ("..", "../api", "x/y", (tmp_path / "temp/x").as_posix()):
+        check(place)
+
+
+def test_the_folder_that_a_session_went_to_counts_too(tmp_path, approved, monkeypatch):
+    approved(tmp_path, [["npm", "test"]])
+    monkeypatch.chdir(tmp_path.anchor)
+    code, said = run(forge(), "undo", "list")
+    assert code == 1 and said["error"].startswith(f"This run works only in {tmp_path}, not in {Path(tmp_path.anchor)}.")
+
+
+def test_a_hook_of_the_host_answers_for_the_project_that_it_was_installed_in(tmp_path, approved):
+    runtime = forge()
+    approved(tmp_path, [["npm", "test"]])
+    away = str(Path(tmp_path.anchor, "elsewhere"))
+    runtime.unattended.check(runtime.cli.build_parser().parse_args(["hooks", "run", "guard", "--host", "claude", "--target-dir", away]))
 
 
 def test_any_command_runs_where_the_user_approved_any(tmp_path, approved):
@@ -140,7 +194,9 @@ def test_any_command_runs_where_the_user_approved_any(tmp_path, approved):
     ("rule that a changed requirement means the same", ["project-settle --planning-dir . --change c --same-meaning fine"]),
     ("send anything to an issue", ["issues send --from drafts.json --approve a1"]),
     ("confirm a requirement", ["issues keep --planning-dir p --confirmed REQ-1 yes"]),
-    ("start or steer other agents", [f"parallel {act} --planning-dir p" for act in ("run", "start --launch", "merge", "resume --section s", "stop", "clean")]),
+    ("start or steer other agents", [f"parallel {act} --planning-dir p" for act in (
+        "run", "start --launch", "merge", "resume --section s", "stop --give-up", "clean")]),
+    ("settle what does not match in the work of another agent", ["parallel check --planning-dir p --accept 1a --reason fine"]),
     ("start or stop a run", ["overnight start", "overnight stop"])])
 def test_what_only_the_user_may_do_is_refused_whatever_was_approved(tmp_path, approved, what, commands):
     """Looked up in the real command line, so that a handler with a new name cannot slip through."""

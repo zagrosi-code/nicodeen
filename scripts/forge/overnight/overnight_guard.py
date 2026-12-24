@@ -82,6 +82,8 @@ class Night:
 
     def __init__(self, context: Context, approved: Mapping[str, Any]):
         self.context, self.approved = context, approved
+        # The user's own hook can come from another copy of the project, along with its settings.
+        self.root = context.resolve(approved["root"], None, follow=True) or context.target
         self.allowed = approved["commands"] or approved["outside"]
         self.free = approved["commands"] is None  # A sandbox holds the others.
         self.covered: list[Any] = []
@@ -110,9 +112,9 @@ class Night:
     def _command(self, shell: Shell, words: list[str | None]) -> Iterator[Beyond]:
         if approved := self._approved(shell, words):
             self.covered += filter(None, shell.argv)  # What `npx` runs for it is approved with it.
-            if shell.cwd and not self.context.inside(shell.cwd, self.context.target) and not self.context.in_temp(shell.cwd):
+            if shell.cwd and not self.context.inside(shell.cwd, self.root) and not self.context.in_temp(shell.cwd):
                 yield Beyond(shlex.join(filter(None, words)),
-                             f"that command was approved for {self.context.target}, not for {shell.cwd}", "run it there")
+                             f"that command was approved for {self.root}, not for {shell.cwd}", "run it there")
             if shell.program == "git":
                 yield from self._git(shell, approved)
         elif shell.program == "git":
@@ -140,7 +142,7 @@ class Night:
                 return command
             folder, inner = _unattended.in_folder(command)
             if folder and shell.cwd is not None and _unattended.covers(inner, words, decisions, reads) and (
-                    self.context.key(shell.cwd) == self.context.key(self.context.resolve(folder, self.context.target, follow=True) or "")):
+                    self.context.key(shell.cwd) == self.context.key(self.context.resolve(folder, self.root, follow=True) or "")):
                 return inner
         return []
 
@@ -170,10 +172,10 @@ class Night:
     def _change(self, shown: str, path: str | None, gone: bool = False) -> Iterator[Beyond]:
         """Why a path is not this run's to change, or to delete with all that lies in it."""
         context = self.context
-        if path is None or not context.inside(path, context.target):
+        if path is None or not context.inside(path, self.root):
             if path is None or not self._passing(shown, path):
-                yield Beyond(None, f"this run changes files only in {context.target}, not {shown}", ONLY_THE_USER)
-        elif ".git" in (parts := re.split(r"[/\\]", context.path.relpath(path, context.target).casefold())) and parts[-1] != "index.lock":
+                yield Beyond(None, f"this run changes files only in {self.root}, not {shown}", ONLY_THE_USER)
+        elif ".git" in (parts := re.split(r"[/\\]", context.path.relpath(path, self.root).casefold())) and parts[-1] != "index.lock":
             yield Beyond(None, f"only Git itself changes its own folder, not {shown}", ONLY_THE_USER)
         elif held := self._among(self.approved.get("held", ()), path, below=gone):
             yield Beyond(None, f"only the user changes {held}", "ask with the helper's `question ask`, and go on with the rest")
@@ -192,7 +194,7 @@ class Night:
     def _among(self, names: list[str], path: str, below: bool = False) -> str | None:
         """Which of these files the path is, or lies in where a name ends in a slash; with `below`, also one that lies in it."""
         for name in names:
-            place = self.context.path.join(self.context.target, *name.rstrip("/").split("/"))
+            place = self.context.path.join(self.root, *name.rstrip("/").split("/"))
             if self.context.inside(path, place) or below and self.context.inside(place, path):
                 return name
         return None
@@ -236,7 +238,7 @@ class Night:
                               or _reach.git_reaches_out(call.options, call.command, words)):
             yield _reaching(how)
         if call.command in GIT_CHANGES and (call.lost or not {*call.options}.isdisjoint(ELSEWHERE)
-                                            or call.cwd and not self.context.inside(call.cwd, self.context.target)):
+                                            or call.cwd and not self.context.inside(call.cwd, self.root)):
             yield from self._change(call.cwd or "another repository", None)
         elif call.command == "commit":
             if (any("hookspath" in option.lower() for option in call.options) or any(map(_rewrites, words))
