@@ -9,7 +9,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -292,8 +291,17 @@ def test_a_prompt_does_not_wait_for_the_project_to_be_read(forge, tmp_path, caps
 
 @pytest.mark.parametrize("pace", [None, 60, 9, 5])
 def test_hooks_answer_before_the_host_gives_up_on_them(forge, tmp_path, capsys, monkeypatch, listings, pace):
-    """A host ends a hook after its limit and goes on: a stop would pass unchecked, and a resumed session lack its brief."""
-    repo, stop = finished(forge, tmp_path / "whole"), {"hook_event_name": "Stop"}
+    """A host ends a hook after its limit and goes on: a stop would pass unchecked, and a resumed session lack its brief.
+    What a late one found is no next step: a finished run would seem to need its whole test run again."""
+    repo, stop, compact = finished(forge, tmp_path / "whole"), {"hook_event_name": "Stop"}, {"hook_event_name": "SessionStart", "source": "compact"}
+
+    def brief(planning) -> str:
+        code, answer, error = run_hook(forge, capsys, monkeypatch, "compact", compact, planning)
+        assert code == 0, error
+        return answer["hookSpecificOutput"]["additionalContext"]
+
+    assert run_hook(forge, capsys, monkeypatch, "stop", stop, repo / PLAN)[1] is None
+    assert "with the current passing integration receipt" in brief(repo / PLAN)
     (repo / "src/labels.py").write_text("changed = True\n", encoding="utf-8")
     listings.clear()
     answer = run_hook(forge, capsys, monkeypatch, "stop", stop, repo / PLAN)[1]
@@ -304,23 +312,29 @@ def test_hooks_answer_before_the_host_gives_up_on_them(forge, tmp_path, capsys, 
     (write_workspace(lean) / ".planning/plan.md").write_text(STATE_FIRST, encoding="utf-8")
     code, out, _ = cli(forge, capsys, "plan-setup", "--file", str(lean / ".planning/spec.md"), "--target-dir", str(lean), "--state-first")
     assert code == 0, out
-    if pace is None:  # The time is over while Git still lists the files.
-        def ended(argv, *args, **options):
-            raise subprocess.TimeoutExpired(argv, round(options["timeout"]))
+    passed = 0.0
 
+    def look() -> float:
+        nonlocal passed
+        passed += pace or 0
+        return passed
+
+    def ended(argv, *args, **options):
+        nonlocal passed
+        passed += options["timeout"]
+        raise subprocess.TimeoutExpired(argv, options["timeout"])
+
+    # The time is over before Git is asked for the files, while they are looked up or while they are read; or Git still lists them.
+    monkeypatch.setattr(forge.answer_time, "time", SimpleNamespace(monotonic=look))
+    if pace is None:
         monkeypatch.setattr(subprocess, "run", ended)
-        late = "timed out after {} seconds"
-    else:  # Before Git is asked for them, while they are looked up, or while they are read.
-        monkeypatch.setattr(forge.answer_time, "time", SimpleNamespace(monotonic=count(step=pace).__next__))
-        late = "Reading the project took longer than the {} seconds that a hook has for it"
-    answer = run_hook(forge, capsys, monkeypatch, "stop", stop, repo / PLAN)[1]
-    assert answer is not None and answer["decision"] == "block" and late.format(50) in answer["reason"], answer
-    compact = {"hook_event_name": "SessionStart", "source": "compact"}
-    code, answer, error = run_hook(forge, capsys, monkeypatch, "compact", compact, lean / ".planning")
-    assert code == 0, error
-    brief = answer["hookSpecificOutput"]["additionalContext"]
-    warning = brief.partition("- Warning: Cannot tell whether files changed: ")[2].partition("\n")[0]
-    assert late.format(20) in warning and "- Next action: start section-01-trim" in brief
+    late = "reading the project took longer than the {} seconds that a hook has for it"
+    see = forge.wording.shell_command(forge.command_args.command("status", "--path", str(repo / PLAN)))
+    assert run_hook(forge, capsys, monkeypatch, "stop", stop, repo / PLAN)[1] == {
+        "decision": "block", "reason": f"nicodeen cannot check whether run {repo / PLAN} is finished: {late.format(50)}. See what is left: {see}"}
+    for planning in (repo / PLAN, lean / ".planning"):
+        assert f"- Next action: run the status command below, as {late.format(20)}\n" in brief(planning)
+    assert "- Section: section-01-trim\n" in brief(lean / ".planning")
 
 
 def block_section(forge, capsys, planning, reason="REQ-001 contradicts the caller contract."):

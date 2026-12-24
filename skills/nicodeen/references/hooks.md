@@ -32,8 +32,8 @@ which answers from records, plain rules or the user's own command, never from a 
 
 Without a run, `compact`, `scope` and `stop` print nothing. On an error, `stop` blocks, also when a prepared team
 plan no longer validates or the project takes over 50 seconds to read, and `guard` denies, or exits 2 when it can't
-start, which blocks the call. The other hooks exit 1, which hosts report and move past. After 20 seconds `compact`
-gives its brief from the records alone.
+start, which blocks the call. The other hooks exit 1, which hosts report and move past. After 20 seconds, `compact`
+can only name `status` as next action.
 
 ## Install
 
