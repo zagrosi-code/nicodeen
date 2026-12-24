@@ -198,6 +198,14 @@ def install_editable(repo: Path, folder: str, *, finder: str = "", environment: 
     return str(python if environment else python.relative_to(repo)), link
 
 
+def installing(folder: Path, monkeypatch) -> list[str]:
+    """Activate an environment, and return a command that installs the folder it runs in there, as `uv run --active` and `pip install -e .` do."""
+    (folder / "lib/python3/site-packages").mkdir(parents=True)
+    monkeypatch.setenv("VIRTUAL_ENV", str(folder))
+    place = "pathlib.Path(os.environ['VIRTUAL_ENV'], 'lib/python3/site-packages/_shop.pth')"
+    return [sys.executable, "-c", f"import os, pathlib; {place}.write_text(os.getcwd())"]
+
+
 # A Python that starts the program which its arguments name.
 STARTS = "import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)"
 # What is said of a command where nothing shows which version's code ran.

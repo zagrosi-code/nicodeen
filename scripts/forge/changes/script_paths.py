@@ -169,7 +169,7 @@ class Scripts:
             names = [*((stem + one for one in WRITTEN[end]) if end in WRITTEN else (candidate + one for one in ends)),
                      *(posixpath.normpath(f"{candidate}/index{one}") for one in ends)]
             matches.update(name for name in names if name in self.files)
-            systems.update(path for name in (candidate, *names) for path in self.systems.get(name, ()))
+            systems.update(path for name in (candidate, *names) for path in self.systems.get(name, ()) if path in self.files)
         self.known[place] = dict.fromkeys(systems, True) | dict.fromkeys(matches, sum(not DECLARES.search(name) for name in matches) > 1)
         return self.known[place]
 

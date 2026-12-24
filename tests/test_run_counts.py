@@ -298,10 +298,12 @@ def test_one_runners_zero_is_not_the_whole_runs(forge, folder, says, ran):
     ("All checks passed!\n", "WARN No python files found under the given path(s)\n", True),  # ty
     ("", "No Python files are present to be formatted. Nothing to do 😴\n", True),  # Black
     ("No source files found.\n0 errors, 0 warnings, 0 informations \n", "", True),  # Pyright
+    ("All checks passed!\nSuccess: no issues found in 12 source files\n", "warning: No Python files found under the given path(s)\n", False),  # mypy
+    ("All checks passed!\nChecked 0 files\n", "warning: No Python files found under the given path(s)\n", True),
     ("5 passed in 0.01s\n", "warning: No Python files found under the given path(s)\n", False),
     ("1..1\nok 1 adds\n", "warning: No Python files found under the given path(s)\n", False),
     ("All checks passed!\n", "", False),
-], ids=["hooks", "hooks in part", "ruff", "ruff in part", "ruff format", "ruff format in part", "ty", "black", "pyright", "and tests", "and TAP", "clean"])
+], ids=["hooks", "hooks in part", "ruff", "ruff in part", "ruff format", "ruff format in part", "ty", "black", "pyright", "and mypy", "and a zero", "and tests", "and TAP", "clean"])
 def test_a_linter_that_had_no_files_is_no_pass(forge, folder, out, err, idle):
     ran = {"returncode": 0, "timed_out": False, "stdout": out, "stderr": err}
     assert ("no files to check" in (forge.run_counts.failure(ran, 5, folder) or "")) == idle

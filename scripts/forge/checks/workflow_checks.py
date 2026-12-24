@@ -138,14 +138,18 @@ def _lend_git(root, copy):
     looks for something that a partial clone has left at its remote."""
     own, lacking = copy / ".git", copy.with_name("lacking")
     lent = (provenance.git(root, "config", "-z", "--get-regexp", LENT, check=False) or "").split("\0")[:-1]
-    # A monitor would outlive the copy.
-    settings = ["core.fsmonitor=false", f"core.hooksPath={own / 'hooks'}", *(setting.replace("\n", "=", 1) for setting in lent)]
+    settings = ["core.fsmonitor=false", *(setting.replace("\n", "=", 1) for setting in lent)]  # A monitor would outlive the copy.
+    if provenance.git(root, "config", "--get", "core.hooksPath", check=False):  # Without one, a check may make hooks, as `pre-commit install` does.
+        settings.append(f"core.hooksPath={own / 'hooks'}")
+    # Git shares no shallow project, but copies it: here just the commits.
+    whole = provenance.git(root, "rev-parse", "--is-shallow-repository").strip() == "false"
     provenance.git(root, "-c", "clone.defaultRemoteName=origin", "-c", "clone.rejectShallow=false", "-c", "protocol.file.allow=always", "clone",
-                   "--quiet", "--mirror", "--shared", "--template=", "--upload-pack=git -c 'safe.directory=*' upload-pack",
+                   "--quiet", "--mirror", "--shared", "--template=", *([] if whole else ["--filter=tree:0"]),
+                   "--upload-pack=git -c 'safe.directory=*' -c uploadpack.allowFilter=true upload-pack",
                    *(f"--config={setting}" for setting in settings), "--", str(root), str(own))
-    places = own / "objects/info/alternates"  # Of a shallow project, Git copies what it holds instead.
-    if places.exists() and "\n" in (place := os.fsdecode(places.read_bytes())[:-1]):  # Git ends a path there at a line break, but not in quotes.
-        places.write_bytes(os.fsencode(json.dumps(place, ensure_ascii=False) + "\n"))
+    objects = os.fsdecode(provenance.git_bytes(root, "rev-parse", "--path-format=absolute", "--git-path", "objects"))[:-1]
+    # In quotes, a path there may hold a line break.
+    (own / "objects/info/alternates").write_bytes(os.fsencode(json.dumps(objects, ensure_ascii=False) + "\n"))
     provenance.git(own, "config", "core.bare", "false")
     provenance.git(own, "config", "--remove-section", "remote.origin")
     if provenance.git(root, "symbolic-ref", "--quiet", "HEAD", check=False) is None:  # No branch is checked out, but a clone takes one that stands there.
@@ -167,7 +171,9 @@ def in_copy(root, snapshot, argv, timeout, stop=None):
         lacking = _lend_git(root, copy)
         mutation_workspace.link_packages(root, copy)
         ran = change_snapshot.probe(copy, argv, timeout, project=root, output_limit=run_counts.LIMIT, cancel_event=stop)
-        return _ended(argv, ran, timeout, copy) | ({"why": LACKING} if lacking.exists() else {})
+        installed = project_copy.installed_from(copy.parent, root)
+        why = f"it {installed}" if installed else LACKING if lacking.exists() else ""
+        return _ended(argv, ran, timeout, copy) | ({"why": why} if why else {})
 
 
 def _run_checks(root, snapshot, checks, environment, args):
@@ -256,6 +262,9 @@ def _report(root, args):
     rows, workloads, errors, notes = [], [], [], []
     snapshot = None
     try:
+        if (checks or specs) and (provenance.git(root, "config", "--type=bool", "--get", "core.sparseCheckout", check=False) or "").strip() == "true":
+            raise ValueError("The checks need a complete copy of the project, and this checkout is sparse. Fill it with git sparse-checkout disable, "
+                             "or give the checks to integration.")
         snapshot = change_snapshot.read(root)
         if snapshot.gaps:
             raise ValueError(f"The checks need a complete copy of the project. {snapshot.gaps[0]}")

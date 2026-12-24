@@ -137,7 +137,7 @@ _TASKS = re.compile(r"^ *Tasks: [^\n]+$", re.M)  # Turborepo counts the scripts 
 # What linters say when they had no files, pre-commit of each hook, then Pyright, Black, ruff and ty of a whole run, and when they had some.
 _NO_FILES = re.compile(r"\(no files to check\)Skipped$|^No source files found\.$|^No Python files are present to be formatted\."
                        r"|^(?:warning:|WARN) No [Pp]ython files found under the given path\(s\)$", re.M)
-_LOOKED = re.compile(r"\.(?:Passed|Failed)$|^(?:Found )?\d+ (?:source )?files?\b", re.M)
+_LOOKED = re.compile(r"\.(?:Passed|Failed)$|\b[1-9]\d* (?:source )?files?\b", re.M)
 
 
 def _counts(match: re.Match) -> dict[str, int]:

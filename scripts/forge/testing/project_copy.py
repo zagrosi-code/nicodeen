@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import glob
 import os
 import re
 import shutil
@@ -28,8 +29,10 @@ WRITTEN = frozenset({"UV_PROJECT_ENVIRONMENT", "HATCH_ENV_TYPE_VIRTUAL_PATH", "T
 # The parts of a word, also of code in it. One with a slash is a path, such as app/[id]/page.tsx or src/{date,sort}.ts, and any other may name programs.
 PART = re.compile(r"(?:\{[^\s\"'`{}]*\}|[^\s\"'`;|&<>=,:])+")
 PROGRAM = re.compile(r"[\w.+-]+")
-# A Python that ignores PYTHONPATH, and so what keeps it in a copy.
-ISOLATED = re.compile(r"(?:python|pypy)[\w.]*[\"']?(?>\s+-(?:[WX]\s*)?\S+)*?\s+-(?:(?![cm])\w)*[EI]")
+# A Python that ignores PYTHONPATH, and so what keeps it in a copy: a program of that name with one of its own options, not swig -python -Iinclude.
+ISOLATED = re.compile(r"(?:^|[\s\"'`;|&(])(?!-)(?:[^\s\"'`;|&()=]*[\\/])?(?:python|pypy)[\w.]*[\"']?"
+                      r"(?>\s+-(?:[WX]\s*|(?!\w*[cm]))\S+)*?\s+-(?:(?![cm])\w)*[EI]")
+ENVIRONMENT = ("pyvenv.cfg", "conda-meta")  # What marks the folder of a Python environment.
 COPY_LIMITS = ("The copy holds tracked, untracked and small ignored files, and tracked .env files as Git holds them; "
                ".git, caches, other .env files, ignored folders and virtual environments stay out (run tests through "
                "the target's interpreter path, such as .venv/bin/python -m pytest), and packages in node_modules are linked. "
@@ -136,17 +139,21 @@ def _in_copy(path: str, copy: Path, target: Path) -> str:
     return path if may_be(real) else str(copy / ways[0])
 
 
+def _listed(target: Path, path: Path, *new: str) -> bool:
+    return bool(git_result(target, "--literal-pathspecs", "ls-files", "-z", "--cached", *new, "--", str(path)).stdout)
+
+
 def _installed(target: Path, path: Path) -> bool:
-    """Whether a place in the target belongs to packages or to a Python environment that is installed there, by whichever name."""
+    """Whether a place in the target belongs to packages or to a Python environment that is installed there, by whichever name. What Git holds
+    does not, as in a project that is such an environment itself."""
     folders = [folder for folder in (path, *path.parents) if folder.is_relative_to(target)]
-    return (tool_files.is_tool_file(path.relative_to(target).as_posix())
-            or any(os.path.exists(folder / sign) for folder in folders for sign in ("pyvenv.cfg", "conda-meta")))
+    return ((tool_files.is_tool_file(path.relative_to(target).as_posix())
+             or any(os.path.exists(folder / sign) for folder in folders for sign in ENVIRONMENT)) and not _listed(target, path))
 
 
 def _held(target: Path, path: Path) -> bool:
     """Whether Git holds a file of the target or would take it with the next commit, or something in a folder of it."""
-    new = () if _installed(target, path) else ("--others", "--exclude-standard")
-    return path == target or bool(git_result(target, "--literal-pathspecs", "ls-files", "-z", "--cached", *new, "--", str(path)).stdout)
+    return path == target or _listed(target, path, *(() if _installed(target, path) else ("--others", "--exclude-standard")))
 
 
 def program_for_copy(argv: list[str], copy: Path, target: Path) -> list[str]:
@@ -247,6 +254,33 @@ def keep_apart(target: Path, argv: list[str], copy: Path) -> tuple[set[str], str
                                  "from outside the project.")
             shared.add(inside)
     return shared, f"Git ignores {some(sorted(shared))}, so each copy used the project's own." if shared else ""
+
+
+def _origins(environment: Path) -> Iterator[Path]:
+    """The files by which the packages of a Python environment lead to where they were installed from."""
+    for packages in (environment / name for kind in ("lib/*/site-packages", "Lib/site-packages") for name in glob.iglob(kind, root_dir=environment)):
+        for kind in ("*.pth", "*.egg-link", "__editable__*", "*.dist-info/direct_url.json"):
+            yield from (packages / name for name in glob.iglob(kind, root_dir=packages))
+
+
+def installed_from(folder: Path, target: Path) -> str:
+    """What a command did that installed a copy in this folder, as `uv run --active` does, or nothing. A Python environment then leads to what goes away:
+    the active one, that of the Python on PATH or one in the project."""
+    environments = [*(Path(place) for name in ("VIRTUAL_ENV", "CONDA_PREFIX") if (place := os.environ.get(name))),
+                    *(place for name in ("python3", "python") if (found := shutil.which(name)) for place in Path(found).parents[:2]),
+                    *(sign.parent for name in ENVIRONMENT for place in (name, f"*/{name}") for sign in target.glob(place))]
+    for environment in environments:
+        for origin in _origins(environment):
+            with suppress(OSError):  # A folder, or closed to this user, who then wrote nothing there.
+                if folder.name in origin.read_text(encoding="utf-8", errors="replace"):
+                    return (f"installed a copy, which is gone now, into {environment}; install the project there again, as with pip install -e ., "
+                            "and leave that out of a command that runs in a copy")
+    return ""
+
+
+def refuse_installed(folder: Path, target: Path) -> None:
+    if installed := installed_from(folder, target):
+        raise ValueError(f"The command {installed}.")
 
 
 def check_kept_names(keep: list[str]) -> None:

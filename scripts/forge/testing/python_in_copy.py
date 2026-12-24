@@ -6,28 +6,54 @@ from collections.abc import Callable, Iterable
 import os
 from pathlib import Path
 import re
+import shutil
 
 from . import project_copy
 
-# Python runs this before anything else. An editable install leads it into the project, by a folder on its path or by a finder that knows each package, as
-# setuptools and editables write it: here both lead into the copy. What Python takes from the project all the same is written down: the folder it starts
-# in, the files it is given and those it imports. An audit hook would see more, but slow down what is measured. As a text that is run and no file, this
-# stays out of what coverage tells.
-START = """import os, sys
-place, seen = os.path.dirname(__file__), set()
-elsewhere = tuple(os.path.realpath(os.path.dirname(path)) + os.sep for path in (copy, os.__file__))
+# Python runs this as it starts, after the .pth files of its environment. An editable install leads it into the project, by a folder on its path or by a
+# finder that knows each package, as setuptools and editables write it: here both lead into the copy. What Python takes from the project all the same is
+# written down: the folder it starts in, the files it is given, and those it has imported or imports later, by whichever finder. An audit hook would see
+# more, but slow down what is measured. This is a text that is run, and the file that runs it is marked, so that coverage counts none of it.
+START = """import os, site, sys
+import _frozen_importlib as machinery
+place, seen, roots, wanted = os.path.dirname(__file__), set(), {}, os.stat(target)
+
+def root(path):  # The project in a path, by whichever name: a disk may take it in other letters, and a mount shows it in a second place.
+    if path not in roots:
+        above = os.path.dirname(path)
+        try:
+            found = os.path.samestat(os.stat(path), wanted)
+        except OSError:
+            found = False
+        roots[path] = path if found else root(above) if above != path else None
+    return roots[path]
+
+# What may lie in the project and is none of its code: the copies, Python's own modules and the packages of its environment.
+others = [os.path.realpath(path) for path in (os.path.dirname(copy), os.path.dirname(os.__file__), *site.getsitepackages())]
+others = tuple(path + os.sep for path in others if root(path) not in (None, path))  # Windows also names the environment, which may be the project.
 
 def own(path):
-    real = os.path.realpath(path) + os.sep
-    part = real[len(target):]
-    if real.startswith(target + os.sep) and not real.startswith(elsewhere) and os.sep + "site-packages" + os.sep not in part:
-        return part[:-1]
+    try:
+        real = os.path.realpath(path)
+    except OSError:  # From a folder that is gone.
+        return None
+    top = root(real)
+    if top and not (real + os.sep).startswith(others):
+        return real[len(top.rstrip(os.sep)):]
 
 def led(path):
     if isinstance(path, list):
         return [led(part) for part in path]
     part = own(path) if isinstance(path, str) else None
     return path if part is None or os.path.exists(target + part) and not os.path.exists(copy + part) else copy + part
+
+def lead():
+    sys.path[:] = [led(entry) for entry in sys.path if entry != place]
+    for finder in sys.meta_path:
+        module = sys.modules.get(getattr(finder, "__module__", None))
+        for known in (getattr(module, "MAPPING", 0), getattr(module, "NAMESPACES", 0), getattr(finder, "_redirections", 0)):
+            if isinstance(known, dict):
+                known.update([(name, led(leads)) for name, leads in known.items()])
 
 def note(path):
     part = None if path in seen else own(path)
@@ -36,28 +62,33 @@ def note(path):
         with open(os.path.join(place, "used"), "ab") as used:
             used.write(os.fsencode(part[1:]) + b"\\0")
 
-class Noting:
-    def __init__(self, find):
-        self.find = find
+def noted(spec):
+    if getattr(spec, "has_location", False):
+        note(spec.origin)
+    return spec
 
-    def __call__(self, *args, **named):
-        spec = self.find(*args, **named)
-        if getattr(spec, "has_location", False):
-            note(spec.origin)
-        return spec
+def watch(module, find=machinery._find_spec, make=machinery.module_from_spec, noted=noted):
+    module._find_spec = lambda *args, **named: noted(find(*args, **named))
+    module.module_from_spec = lambda spec: make(noted(spec))
 
-sys.path[:] = [led(entry) for entry in sys.path if entry != place]
-for finder in sys.meta_path:
-    module = sys.modules.get(getattr(finder, "__module__", None))
-    for known in (getattr(module, "MAPPING", {}), getattr(module, "NAMESPACES", {}), getattr(finder, "_redirections", {})):
-        known.update([(name, led(leads)) for name, leads in known.items()])
-    if hasattr(finder, "find_spec"):
-        finder.find_spec = Noting(finder.find_spec)
-open(os.path.join(place, "used"), "ab").close()  # Empty, it tells that this ran.
+lead()
+for module in (machinery, sys.modules.get("importlib.util")):  # Every import asks the first for its module, and code that loads one itself the second.
+    if module:
+        watch(module)
 for word in getattr(sys, "orig_argv", [])[1:] or getattr(sys, "argv", []):
     if os.path.exists(word):
         note(word)
+program = (getattr(sys, "argv", None) or [""])[0]
+if os.path.basename(os.path.dirname(program)) in ("bin", "Scripts") and os.path.isfile(program):
+    with open(program, "rb") as text:
+        for line in text.read(999).splitlines():
+            if line.startswith(b"__file__ = "):  # setup.py develop writes such a program for a script of the project, and it runs that one.
+                note(os.fsdecode(line[12:-1]))
 note(os.curdir)
+for module in list(sys.modules.values()):
+    if isinstance(getattr(module, "__file__", None), str):
+        note(module.__file__)
+open(os.path.join(place, "used"), "ab").close()  # Empty, it tells that this ran.
 this = sys.modules.pop("sitecustomize")
 try:
     import sitecustomize  # The environment's own.
@@ -65,6 +96,8 @@ except ImportError as error:
     sys.modules["sitecustomize"] = this
     if getattr(error, "name", "sitecustomize") != "sitecustomize":
         raise
+finally:
+    lead()  # It may lead into the project as well.
 """
 # Where a command names Python's folders itself, as in env PYTHONPATH=lib python, but not in dict(env, PYTHONPATH=lib).
 OWN_PATH = re.compile(r"(?<![\w,(:])(?<!, )PYTHONPATH=")
@@ -76,10 +109,16 @@ def _place(copy: Path) -> Path:
 
 
 def start(target: Path, copy: Path) -> Path:
-    """The folder, beside a copy, that keeps each Python on the copy's code once it stands first on PYTHONPATH."""
+    """The folder, beside a copy, that keeps each Python on the copy's code once it stands first on PYTHONPATH. What an older editable install tells
+    of the project, such as its version, lies in the project, where Git ignores it: the copy gets it too."""
     place = _place(copy)
     place.mkdir(exist_ok=True)
-    (place / "sitecustomize.py").write_text(f"target, copy = {os.path.realpath(target)!r}, {str(copy)!r}\nexec({START!r})\n", encoding="utf-8")
+    lines = f"target, copy = {os.path.realpath(target)!r}, {str(copy)!r}", f"exec({START!r})"
+    (place / "sitecustomize.py").write_text("".join(f"{line}  # pragma: no cover\n" for line in lines), encoding="utf-8")
+    for known in (*target.glob("*.egg-info"), *target.glob("*/*.egg-info")):
+        led = copy / known.relative_to(target)
+        if os.path.isdir(known) and led.parent.is_dir() and not led.exists():
+            shutil.copytree(known, led)
     return place
 
 
@@ -94,11 +133,15 @@ def refuse_own_code(target: Path, place: Path, shared: Iterable[str]) -> None:
     for path in (target / name for name in os.fsdecode(used.read_bytes()).split("\0")[:-1]) if used.exists() else ():
         if not project_copy._installed(target, path) and not any(path.is_relative_to(target / known) for known in shared):
             raise ValueError(f"Python used {path}, the project's own, in place of what the copy has. Either the command leads there, so name files from "
-                             "the top folder, where it starts, or an editable install does, to a folder that one version lacks.")
+                             "the top folder, where it starts, or an editable install does and can't be led to the copy, such as one to a folder that "
+                             "one version lacks.")
 
 
-def doubt(note: str, copies: Iterable[Path], differing: Callable[[], Iterable[str]]) -> str:
-    """The note on what ran in these copies, and a doubt where files of Python differ but no Python told whose code it ran, as after `env -i`."""
-    if any((_place(copy) / "used").exists() for copy in copies) or not any(name.endswith(PYTHON) for name in differing()):
+def doubt(note: str, copies: list[Path], differing: Callable[[], Iterable[str]]) -> str:
+    """The note on what ran in these copies, and a doubt where files of Python differ but in one no Python told whose code it ran, as after `env -i`."""
+    silent = [copy.name for copy in copies if not (_place(copy) / "used").exists()]
+    if not silent or not any(name.endswith(PYTHON) for name in differing()):
         return note
-    return f"{note} No Python of this command told whose code it ran, so each copy may have run the project's own.".lstrip()
+    said = ("No Python of this command told whose code it ran, so each copy" if len(silent) == len(copies)
+            else f"In the {silent[0]} copy, no Python told whose code it ran, so it")
+    return f"{note} {said} may have run the project's own.".lstrip()

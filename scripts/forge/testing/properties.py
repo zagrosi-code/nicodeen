@@ -8,6 +8,7 @@ from pathlib import Path
 from ..checks import mutable_inputs
 from ..core import output, storage, wording
 from ..core.throwaway import ThrowawayFolder
+from . import project_copy
 from .testing_cli import ADAPTERS
 
 SUCCESS = ("passed", "model_checked")
@@ -126,6 +127,7 @@ def _invoke(snapshot, args, request):
         snapshot.materialize(folder)
         result = change_snapshot.probe(folder, args.argv[1:], args.timeout,
                                        prompt=None if request is None else json.dumps(request), output_limit=LIMIT)
+        project_copy.refuse_installed(folder.parent, storage.existing_path(args.target_dir))
     if result["timed_out"]:
         raise ValueError("Check timed out.")
     if result["returncode"] or result.get("termination_error"):

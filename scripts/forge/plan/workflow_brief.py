@@ -96,7 +96,7 @@ def _why_unknown(root: Path, path: str, accepted: set[str], index: impact.Index,
     if index.scripts.offered(path):
         return "Named by a package.json, so whoever uses the package may use it"
     if path in index.files and not path.endswith(".json"):
-        return ("Imported by nothing here, so search for what starts it or loads it by name" if sure
+        return ("No file that was read imports it, so search for what starts it or loads it by name" if sure
                 else "No import that could be read leads to it, but not every one could, so search for its name")
     return ("A link, or no UTF-8 text, so not traced" if PurePosixPath(path).suffix in change_snapshot.SOURCE_SUFFIXES
             else "Not traced, as only imports in Python, JavaScript and TypeScript are read")

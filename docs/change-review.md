@@ -60,7 +60,8 @@ python3 "$helper" review-packet --planning-dir planning/page --performance-repor
   files that a command or variable names are shared, and the report says so.
 - Where Python files differ but no Python told whose code it ran, as after `env -i`, the report says so. It can't see
   a path that is put together as the command runs, to open or run a file, nor a second Python that a script starts with
-  `-I` or without its variables. A package of the project that is installed without `-e` is the same on both sides.
+  `-I` or without its variables. A package of the project is the same on both sides where it is installed without `-e`,
+  or, in a Git worktree, from the main checkout.
 - Keep the JSON outside the project. A packet marks the report stale once the files differ from the candidate.
 
 ## Try a handoff locally

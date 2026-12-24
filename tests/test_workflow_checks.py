@@ -146,6 +146,25 @@ def test_a_check_runs_the_copy_of_a_package_that_is_installed_from_the_project(s
     assert check(checks=[leaves])["success"] and not (shop / "libs/cart/made").exists()
 
 
+@pytest.mark.parametrize("known, name", [("VIRTUAL_ENV", "lib/python3/site-packages/_shop.pth"), ("CONDA_PREFIX", "Lib/site-packages/shop.egg-link"),
+                                         ("PATH", "lib/python3/site-packages/__editable___shop_finder.py"),
+                                         (".venv", "lib/python3/site-packages/shop-1.dist-info/direct_url.json"), (".", "lib/python3/site-packages/_shop.pth")])
+def test_a_check_that_installs_the_project_is_no_pass(shop, check, monkeypatch, tmp_path_factory, known, name):
+    """As `uv run --active` and `pip install -e .` do. The environment then leads to a copy that is gone."""
+    place = (shop / known).resolve() if known.startswith(".") else tmp_path_factory.mktemp("env")
+    write(place, {name: str(shop), "pyvenv.cfg": ""})
+    (place / name).with_name("0.pth").mkdir()  # What can't be read hides nothing.
+    (shop / ".git/info/exclude").write_text(".venv\nlib\npyvenv.cfg\n")
+    if known == "PATH":
+        write_program(place / "bin", "python3", "")
+    if not known.startswith("."):
+        monkeypatch.setenv(known, os.pathsep.join([str(place / "bin"), os.environ["PATH"]]) if known == "PATH" else str(place))
+    assert check(checks=[ORDERS])["success"]
+    report = check(checks=[[sys.executable, "-c", "import os, sys; open(sys.argv[1], 'w').write(os.getcwd())", str(place / name)]], status=1)
+    row, = report["checks"]
+    assert row["exit"] == 0 and row["why"].startswith(f"it installed a copy, which is gone now, into {place}; install the project there again"), report
+
+
 @pytest.mark.skipif(os.name != "posix", reason="POSIX signals")
 def test_a_stop_ends_every_check_and_removes_the_copies(shop):
     begun, temporary = shop.parent / f"{shop.name}-begun", shop.parent / f"{shop.name}-tmp"
@@ -385,6 +404,15 @@ git("-c", "user.name=T", "-c", "user.email=t@example.org", "commit", "-q", "--al
     assert report["success"] and not (home / "ran").exists(), report
 
 
+def test_a_check_may_make_hooks_and_a_commit_of_what_is_staged(shop, check, home):
+    """As `pre-commit install` does, which refuses where a setting names a folder for hooks, and `pre-commit run`, also in a shallow clone."""
+    (shop / ".git/shallow").write_text(git_out(shop, "rev-parse", "HEAD") + "\n", newline="\n")
+    write(shop, {"new.py": "staged = 1\n"})
+    git_out(shop, "add", "-A")
+    commits, folder = check(checks=[["git", "write-tree"], ["git", "config", "core.hooksPath"]], status=1)["checks"]
+    assert "why" not in commits and folder["exit"] == 1 and not folder["output"], (commits, folder)
+
+
 @pytest.mark.skipif(os.name != "posix", reason="The stand-in for Git is a shell script")
 def test_a_project_of_another_user_whom_git_was_told_to_trust_can_be_checked(shop, check, home, monkeypatch):
     """As in a container that mounts it. Git has a variable for its own tests that makes each repository look like that."""
@@ -403,15 +431,17 @@ def test_a_project_with_a_line_break_in_its_path_can_be_checked(shop, tmp_path_f
     assert workflow(place, "checks", "--plan", str(plan))["success"]
 
 
-def test_a_check_that_needs_what_a_partial_clone_left_at_its_remote_is_no_pass(shop, home, tmp_path_factory):
+@pytest.mark.parametrize("options", [["--filter=tree:0"], ["--filter=blob:none", "--depth=1", "--no-single-branch"]], ids=["whole", "shallow"])
+def test_a_check_that_needs_what_a_partial_clone_left_at_its_remote_is_no_pass(shop, home, tmp_path_factory, options):
+    git_out(shop, "branch", "earlier")
     (shop / "src/orders.py").write_text("wrong = 1")
     commit(shop)
     git_out(shop, "config", "uploadpack.allowFilter", "true")
     part, plan = tmp_path_factory.mktemp("clones") / "part", shop.parent / f"{shop.name}.json"
-    git_out(shop, "clone", "-q", "--filter=tree:0", shop.as_uri(), str(part))
+    git_out(shop, "clone", "-q", *options, shop.as_uri(), str(part))
     write(home, {".gitconfig": '[protocol "file"]\n\tallow = never\n'})
-    asks = [[sys.executable, "-c", f"import subprocess; print(subprocess.run({['git', 'diff', '--name-only', *words]}, capture_output=True, text=True).stdout)"]
-            for words in ([], ["HEAD~1"])]
+    asks = [[sys.executable, "-c", f"import subprocess; print(subprocess.run(['git', *{words}], capture_output=True, text=True).stdout)"]
+            for words in (["diff", "--name-only"], ["show", "origin/earlier:src/orders.py"])]
     plan.write_text(json.dumps({"integration": PASS, "checks": asks}))
     whole, lacking = workflow(part, "checks", "--plan", str(plan), status=1)["checks"]
     assert "why" not in whole and lacking["exit"] == 0 and "partial clone" in lacking["why"]
@@ -430,6 +460,17 @@ def test_an_incomplete_copy_still_runs_integration_and_cannot_certify_checks(sho
     git_out(shop, "update-index", "--add", "--cacheinfo", f"160000,{git_out(shop, 'rev-parse', 'HEAD')},vendor")
     report = check(checks=[ORDERS], status=1)
     assert report["integration"]["exit"] == 0 and not report["current"] and not report["checks"] and "vendor" in report["error"]
+
+
+def test_a_sparse_checkout_runs_integration_alone(shop, check):
+    """A copy would lack what the checkout leaves out, and Git would call it deleted there."""
+    git_out(shop, "sparse-checkout", "set", "src")
+    assert check()["success"]
+    for plan in ({"checks": [ORDERS]}, {"base": "HEAD", "workloads": [{"files": ["src"], "argv": MEASURE, "budgets": {"queries": 1}}]}):
+        report = check(**plan, status=1)
+        assert report["integration"]["exit"] == 0 and not report["checks"] and "git sparse-checkout disable" in report["error"], report
+    git_out(shop, "sparse-checkout", "disable")
+    assert check(checks=[ORDERS])["success"]
 
 
 def test_a_link_inside_the_project_comes_along_and_one_that_leads_out_is_named(shop, check):

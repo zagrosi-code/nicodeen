@@ -433,7 +433,8 @@ def changed(root: Path, base: Snapshot, head: Snapshot) -> set[str]:
 
 def probe(folder, argv, timeout, *, project=None, shared=None, prompt=None, output_limit=child_process.OUTPUT_LIMIT, cancel_event=None):
     """Run a command in a copy. What leads into the `project`, in the command, in a variable such as PATH or in an environment of Python, leads into
-    the copy instead. With `shared`, the places that every copy uses since Git ignores them, a run of the project's own code is refused."""
+    the copy instead. With `shared`, the places that every copy uses since Git ignores them, a run of the project's own code is refused, and one that
+    installs the copy."""
     env, _, _ = project_copy.clean_environment(folder, [], project)
     env = {key: value for key, value in env.items() if not key.startswith("GIT_")}
     env["GIT_CEILING_DIRECTORIES"] = str(folder.parent)
@@ -445,5 +446,6 @@ def probe(folder, argv, timeout, *, project=None, shared=None, prompt=None, outp
     result = child_process.execute(argv, folder, timeout=timeout, env=env, inherit_env=False, prompt=prompt, output_limit=output_limit,
                                    cancel_event=cancel_event)
     if shared is not None:
+        project_copy.refuse_installed(folder.parent, project)
         python_in_copy.refuse_own_code(project, place, shared)
     return result

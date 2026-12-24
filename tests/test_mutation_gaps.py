@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from forge_test_helpers import SCRIPT, run_raw
+from forge_test_helpers import SCRIPT, installing, run_raw
 from runtime_support import load_runtime
 from test_mutation_gate import symlinks_work
 from test_undo import disk, git, write
@@ -246,6 +246,11 @@ def test_nothing_changed(repo):
     ((sys.executable, "-c", "print('Ran 0 tests in 0.000s\\n\\nNO TESTS RAN')"), "no-tests-ran")])
 def test_tests_that_cannot_judge(repo, command, code):
     assert gaps(repo, "--file", "cart.py", command=command, exit_code=1)["error_code"] == code
+
+
+def test_tests_that_install_the_copy_are_refused(repo, tmp_path, monkeypatch):
+    report = gaps(repo, "--file", "cart.py", command=installing(tmp_path / "env", monkeypatch), exit_code=1)
+    assert f"installed a copy, which is gone now, into {tmp_path / 'env'}" in report["error"], report
 
 
 def ran_before(place):

@@ -117,6 +117,11 @@ def test_a_user_is_found_however_it_imports_the_file(shop):
       "kit/a.js": "const { load } = require('./node');\n"}, ["kit/a.js"], []),
     ({"kit/web.js": "exports.load = 1;\n", "kit/node.js": "exports.load = 2;\n", "kit/package.json": '{"browser": {"./node.js": "./web.js", "fs": false}}',
       "kit/a.js": "const { load } = require('./node');\n"}, [], ["kit/a.js"]),
+    # What a package names may be built, and so be in no commit. The source of it then goes by the name of the package.
+    ({"kit/lib/index.ts": "export const load = 1;\n", "kit/package.json": '{"name": "kit", "main": "dist/index.js", "browser": "dist/web.js"}',
+      "page.ts": "import { load } from 'kit';\n", "kit/demo.ts": "import { load } from '.';\n"}, [], ["page.ts"]),
+    ({"kit/lib/index.ts": "export const load = 1;\n", "kit/package.json": '{"name": "kit", "main": "./dist/index.js", "browser": {"./dist/index.js": "./dist/web.js"}}',
+      "page.ts": "import { load } from 'kit';\n"}, [], ["page.ts"]),
     # A bundler takes one of these for the import, as the system wants it that it builds for. Another has an ending that only its settings know.
     ({"web/edited.ios.tsx": "export const load = 1;\n", "web/edited.tsx": "export const load = 2;\n", "web/page.tsx": "import { load } from './edited';\n"}, [], ["web/page.tsx"]),
     ({"web/edited.tsx": "export const load = 2;\n", "web/edited.ios.tsx": "export const load = 1;\n", "web/page.tsx": "import { load } from './edited';\n"}, ["web/page.tsx"], []),
@@ -211,7 +216,7 @@ def test_a_user_is_found_behind_whatever_stands_between(shop, files, static, unc
     write(shop, files)
     report = brief(shop, next(iter(files)))
     assert users(report) == dict.fromkeys(static, "static") | dict.fromkeys(uncertain, "uncertain"), report["gaps"]
-    assert report["gaps"] == ([] if static or uncertain else [f"Imported by nothing here, so search for what starts it or loads it by name: {next(iter(files))}."])
+    assert report["gaps"] == ([] if static or uncertain else [f"No file that was read imports it, so search for what starts it or loads it by name: {next(iter(files))}."])
 
 
 def test_a_file_that_only_uses_the_same_name_is_no_user(shop):
@@ -233,7 +238,7 @@ def test_a_file_that_a_package_names_for_others_is_not_said_to_be_unused(shop):
     write(shop, {"kit/package.json": json.dumps(names), other: "", **dict.fromkeys(named, "")})
     for file in named:
         assert brief(shop, file)["gaps"] == [f"Named by a package.json, so whoever uses the package may use it: {file}."]
-    assert brief(shop, other)["gaps"] == [f"Imported by nothing here, so search for what starts it or loads it by name: {other}."]
+    assert brief(shop, other)["gaps"] == [f"No file that was read imports it, so search for what starts it or loads it by name: {other}."]
 
 
 def test_a_file_that_nothing_leads_to_is_named_with_the_reason(shop):
@@ -242,7 +247,7 @@ def test_a_file_that_nothing_leads_to_is_named_with_the_reason(shop):
     assert report["reason"] == "Few files change, but who uses docs, main.go, src/broken.py and 2 more is unknown."
     assert report["gaps"] == [
         "A folder, so name the files in it to have them traced: docs.", "Not traced, as only imports in Python, JavaScript and TypeScript are read: main.go.",
-        "Imported by nothing here, so search for what starts it or loads it by name: src/broken.py.",
+        "No file that was read imports it, so search for what starts it or loads it by name: src/broken.py.",
         "No import that could be read leads to it, but not every one could, so search for its name: src/forms.py.",
         "Not in this project, so nothing was traced: src/ordrs.py.", "2 more like these."]
 
@@ -311,7 +316,7 @@ def test_a_link_to_a_pipe_is_not_waited_for(shop, tmp_path_factory):
     os.mkfifo(pipe := tmp_path_factory.mktemp("elsewhere") / "pipe")
     (shop / "queue").symlink_to(pipe)
     said = run_raw("workflow", "brief", "--target-dir", str(shop), "--file", "ui.py", timeout=30)
-    assert json.loads(said.stdout)["gaps"] == ["Imported by nothing here, so search for what starts it or loads it by name: ui.py."]
+    assert json.loads(said.stdout)["gaps"] == ["No file that was read imports it, so search for what starts it or loads it by name: ui.py."]
 
 
 def test_an_import_of_an_installed_package_is_none_of_the_project(shop):

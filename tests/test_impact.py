@@ -4,6 +4,7 @@ import json
 import re
 import shutil
 import subprocess
+import time
 
 import pytest
 from forge_test_helpers import ROOT, load_zagrosi_module
@@ -129,6 +130,14 @@ def test_the_end_of_a_comment_that_never_ends_is_looked_for_once(monkeypatch):
         looks.clear()
     for text in ("{" + "/* " * 99, '{"' + '\\"' * 99):  # Whatever stays open in settings takes the rest.
         assert [found.span() for found in settings.finditer(text)] == [(1, len(text))]
+
+
+def test_templates_that_open_within_each_other_are_read_quickly():
+    """Each could go on to the end of the file, as one that is damaged or made up."""
+    started, files = time.process_time(), {"a.ts": "export const load = 1;\n", "b.ts": "`}${`x" * 16666 + "\nimport { load } from './a';\n"}
+    rows = load_zagrosi_module().impact.Index(files, []).importers("a.ts", ["load"])
+    assert [(row["path"], row["line"], row["confidence"]) for row in rows] == [("b.ts", 2, "static")]
+    assert time.process_time() - started < 6  # Less than one second here, and 16 without the bound.
 
 
 def test_a_long_file_is_gone_through_once():

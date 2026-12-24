@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from forge_test_helpers import STARTS, UNTOLD, git_out, install_editable, load_zagrosi_module, run_raw, write_program
+from forge_test_helpers import STARTS, UNTOLD, git_out, install_editable, installing, load_zagrosi_module, run_raw, write_program
 from test_project_commands import BOUND_BY_PERMISSIONS, unreadable
 from test_verification_symlinks import symlink
 
@@ -75,6 +75,12 @@ def test_noisy_timing_cannot_prove_a_budget(page):
     assert measure("--max-slowdown-pct", "5")["status"] == "inconclusive"
 
 
+def test_a_command_that_installs_a_copy_is_refused(page, tmp_path, monkeypatch):
+    command = installing(tmp_path / "env", monkeypatch)
+    report = json.loads(run_raw("performance", "--target-dir", str(page[0]), "--base", "HEAD", "--max-queries", "2", "--", *command).stdout)
+    assert f"The command installed a copy, which is gone now, into {tmp_path / 'env'}" in report["error"] and "counters" not in report, report
+
+
 def test_stable_counts_and_failure_paths(page):
     _, script, measure = page
     assert measure("--max-network-calls", "1", "--max-slowdown-pct", "0")["success"]
@@ -109,7 +115,8 @@ OWN = {"before": 2, "after": 102, "limit": 200, "status": "passed"}
 
 
 @pytest.mark.parametrize("folder, name, finder", [("packages/cart/src/cart", "cart", False), ("packages/cart/cart", "cart", True),
-                                                  ("packages/log/acme/logging", "acme.logging", True), ("packages/cart/code", "cart", True), (".", "shop", True)])
+                                                  ("packages/log/acme/logging", "acme.logging", True), ("packages/cart/code", "cart", True), (".", "shop", True),
+                                                  ("vendor/site-packages/cart", "cart", False)])
 def test_each_side_runs_its_own_code_of_a_package_that_is_installed_from_the_project(compare, folder, name, finder):
     """An editable install leads to the project's folder, which holds the changed version alone and may have another name."""
     report = compare(folder, name, finder)
@@ -187,6 +194,21 @@ def test_a_python_that_cannot_be_kept_in_a_copy_is_refused(compare, option, refu
     assert ("With -I or -E" in report.get("error", "")) == refused != report["success"], report
 
 
+@pytest.mark.parametrize("refused, command", [
+    *((True, text) for text in ("/x y/bin/python3 -I x.py", "C:\\x\\python.exe -E x.py", "sh -c 'cd lib && \"/x/python\" -W error -sI x.py'", "env -S\"pypy3 -Xdev -I x.py\"",
+                                "echo $(python -I x.py)")),
+    *((False, text) for text in ("swig -python -Iinclude shop.i", "cc -lpython3.13 -I/x/include", "cc -I/x/include/python3.13 -I/x", "make PYTHON=/x/python3 -Itools",
+                                 "python -msphinx -E docs", "python -m sphinx -E docs", "python x.py -I", "ipython -I"))])
+def test_the_options_of_another_program_isolate_no_python(tmp_path, refused, command):
+    copies = load_zagrosi_module().project_copy
+    git_out(tmp_path, "init", "-q")
+    if refused:
+        with pytest.raises(ValueError, match="With -I or -E"):
+            copies.keep_apart(tmp_path, command.split(), tmp_path / "run")
+    else:
+        assert copies.keep_apart(tmp_path, command.split(), tmp_path / "run") == (set(), "")
+
+
 @pytest.mark.parametrize("linked", [False, True])
 def test_a_package_that_only_the_project_has_there_is_refused(compare, tmp_path, linked):
     """The base has its folder elsewhere, or a link in the environment leads to it, so both sides would run the changed code."""
@@ -198,12 +220,108 @@ def test_a_package_that_only_the_project_has_there_is_refused(compare, tmp_path,
             link.unlink()
         else:
             (repo / "libs").rename(repo / "packages")
+            (repo / "packages/cart.egg-info").mkdir()  # A copy gets it, but no folder just for it.
             link.write_text(str(repo / "packages"))
         return [python]
 
     report = compare("libs/cart", "cart", start=moved)
     used = repo / ("libs" if linked else "packages") / "cart/__init__.py"
     assert f"Python used {used}, the project's own" in report["error"] and "counters" not in report, report
+
+
+@pytest.mark.parametrize("text", ["import sys; sys.path.append({0!r})", "import sys; sys.path = [{0!r}, *sys.path]", "import site; site.addsitedir({1!r})"],
+                         ids=["last", "first", "finder"])
+def test_each_side_runs_its_own_code_where_the_startup_file_of_an_environment_leads_into_the_project(compare, tmp_path, monkeypatch, text):
+    """The environment's `sitecustomize` runs after that of nicodeen."""
+    def led(_, link):
+        (tmp_path / "sitecustomize.py").write_text(text.format(str(tmp_path / "shop/packages/cart/src"), str(link.parent)))
+        return [sys.executable]
+
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    report = compare("packages/cart/src/cart", "cart", finder=True, start=led, environment=tmp_path / "env")
+    assert report["success"] and report["counters"]["queries"] == OWN, report
+
+
+LEFT = ["sh", "-c", 'mkdir left && cd left && rmdir ../left && exec "$0" "$@"']
+
+
+@pytest.mark.parametrize("early, environment, starts", [
+    (True, "env", []), (True, "shop", []), (False, "env", []),
+    pytest.param(True, "env", LEFT, marks=pytest.mark.skipif(os.name == "nt", reason="Windows keeps a folder that a program runs in"))],
+    ids=["before", "before, in a project that is an environment", "after", "before, in a folder that is gone"])
+def test_a_package_that_loads_before_or_is_found_after_python_is_led_to_the_copy_is_refused(compare, tmp_path, early, environment, starts):
+    """A .pth file can import it itself, and a program can add the environment that knows it."""
+    def loaded(python, link):
+        (tmp_path / "shop/.git/info/exclude").write_text("bin\ninclude\nlib\nlib64\nscripts\npyvenv.cfg\n")
+        if early:
+            link.write_text(f"{tmp_path / 'shop/packages/cart/src'}\nimport cart\n")
+            return [*starts, python]
+        return [sys.executable, "-c", f"import site, sys; site.addsitedir({str(link.parent)!r}); exec(sys.argv[2])"]
+
+    report = compare("packages/cart/src/cart", "cart", finder=not early, start=loaded, environment=tmp_path / environment)
+    assert f"Python used {tmp_path / 'shop/packages/cart/src/cart/__init__.py'}, the project's own" in report["error"] and "counters" not in report, report
+
+
+@pytest.mark.parametrize("name, called", [("shop", "{0}/SHOP"), ("caf\u00e9", "{0}/cafe\u0301"), ("shop", "/System/Volumes/Data{0}/shop")],
+                         ids=["case", "accent", "mount"])
+def test_a_python_is_led_to_the_copy_where_an_install_has_another_name_for_the_project(tmp_path, name, called):
+    """Some disks take a name in other letters too, and a mount shows a folder in a second place, as macOS does with its data."""
+    target, copy, called = tmp_path / name, tmp_path / "run/copy", Path(called.format(tmp_path.resolve()))
+    for folder in (target, copy):
+        (folder / "lib/cart").mkdir(parents=True)
+        (folder / "lib/cart/__init__.py").touch()
+    if not called.exists():
+        pytest.skip("Nothing here has that name")
+    python, link = install_editable(target, "lib/cart", environment=tmp_path / "env")
+    link.write_text(str(called / "lib"), encoding="utf-8")
+    place = load_zagrosi_module().python_in_copy.start(target, copy)
+    subprocess.run([python, "-c", "import cart, os; assert os.path.samefile(cart.__file__, 'lib/cart/__init__.py')"], env={**os.environ, "PYTHONPATH": str(place)}, cwd=copy, check=True)
+    assert (place / "used").read_bytes() == b""
+
+
+def test_a_project_that_lies_among_the_packages_of_a_python_is_told(tmp_path):
+    """Python finds a clone in `site-packages` as it does a package there."""
+    python, link = install_editable(tmp_path, "nothing", environment=tmp_path / "env")
+    target, copy = link.with_name("shop"), tmp_path / "run/copy"
+    for folder in (target, copy):
+        folder.mkdir(parents=True)
+    (target / "__init__.py").touch()
+    place = load_zagrosi_module().python_in_copy.start(target, copy)
+    subprocess.run([python, "-c", "import shop"], env={**os.environ, "PYTHONPATH": str(place)}, cwd=copy, check=True)
+    assert (place / "used").read_bytes() == b"__init__.py\0"
+
+
+def test_a_python_whose_startup_file_fails_is_none_that_told(tmp_path):
+    """Here a module that was there before can't say where it is from."""
+    python, link = install_editable(tmp_path, "nothing", environment=tmp_path / "env")
+    link.write_text("import sys, types; sys.modules['odd'] = type('Odd', (types.ModuleType,), {'__file__': property(lambda _: 1 / 0)})('odd')\n")
+    (copy := tmp_path / "run/copy").mkdir(parents=True)
+    place = load_zagrosi_module().python_in_copy.start(tmp_path, copy)
+    said = subprocess.run([python, "-c", ""], env={**os.environ, "PYTHONPATH": str(place)}, cwd=copy, capture_output=True, text=True, check=True)
+    assert "ZeroDivisionError" in said.stderr and not (place / "used").exists(), said
+
+
+@pytest.mark.parametrize("folder", ["src/cart", "cart"])
+def test_what_an_older_editable_install_tells_of_a_package_is_there_for_each_side(compare, tmp_path, folder):
+    """`setup.py develop` leaves its version and programs in the project, where Git ignores them."""
+    def installed(python, _):
+        (tmp_path / "shop/.git/info/exclude").write_text("*.egg-info\n")
+        (told := (tmp_path / "shop" / folder).with_name("cart.egg-info")).mkdir()
+        (told / "PKG-INFO").write_text("Metadata-Version: 2.1\nName: cart\nVersion: 1.2\n")
+        return [python, "-c", "import sys; from importlib.metadata import version; assert version('cart') == '1.2'; exec(sys.argv[2])"]
+
+    report = compare(folder, "cart", start=installed)
+    assert report["success"] and report["counters"]["queries"] == OWN, report
+
+
+def test_a_program_of_an_older_editable_install_that_runs_a_file_of_the_project_is_refused(page, tmp_path):
+    """`setup.py develop` writes such a program for each script of the project."""
+    repo, script, _ = page
+    program = tmp_path / "env/bin/page"
+    program.parent.mkdir(parents=True)
+    program.write_text(f"__file__ = {str(script)!r}\nwith open(__file__) as f:\n    exec(compile(f.read(), __file__, 'exec'))\n")
+    report = json.loads(run_raw("performance", "--target-dir", str(repo), "--base", "HEAD", "--max-queries", "2", "--", sys.executable, str(program)).stdout)
+    assert f"Python used {script}, the project's own" in report["error"] and "counters" not in report, report
 
 
 @pytest.mark.skipif(os.name == "nt", reason="needs env")
@@ -223,12 +341,14 @@ def test_a_python_that_hides_whose_code_it_ran_is_told_where_the_versions_differ
     assert hidden()["note"] == UNTOLD and "note" not in measure("--max-queries", "2")
 
 
-def test_a_doubt_joins_the_note_unless_a_python_told_in_one_of_the_copies(tmp_path):
+def test_a_doubt_joins_the_note_where_no_python_told_in_one_of_the_copies(tmp_path):
     guard, copies = load_zagrosi_module().python_in_copy, [tmp_path / "base", tmp_path / "candidate"]
     for name in ("cart.py", "cart.pyi", "cart.pyw", "cart.pyx"):
         assert guard.doubt("Shared.", copies, lambda name=name: ["cart.js", name]) == f"Shared. {UNTOLD}"
     assert guard.doubt("Shared.", copies, lambda: ["cart.js", "cart.py.txt"]) == "Shared."
     (guard.start(tmp_path, copies[1]) / "used").touch()
+    assert guard.doubt("Shared.", copies, lambda: ["cart.py"]) == "Shared. In the base copy, no Python told whose code it ran, so it may have run the project's own."
+    (guard.start(tmp_path, copies[0]) / "used").touch()
     assert guard.doubt("Shared.", copies, lambda: ["cart.py"]) == "Shared."
 
 
@@ -251,6 +371,7 @@ print(sitecustomize.name, [name for name in files if "sitecustomize" in name])""
     place = load_zagrosi_module().python_in_copy.start(target, copy)
     said = subprocess.run([target / python, "-c", code], env={**os.environ, "PYTHONPATH": f"{place}{os.pathsep}{tmp_path}"}, cwd=copy, capture_output=True, text=True, check=True)
     assert said.stdout == "theirs []\n" and (place / "used").read_bytes() == os.fsencode(Path("libs/cart/__init__.py")) + b"\0", said
+    assert all(line.endswith("# pragma: no cover") for line in (place / "sitecustomize.py").read_text(encoding="utf-8").splitlines())
 
 
 COST = "import json\nprint(json.dumps(dict(workload='own', result=1, queries={})))\n"

@@ -23,7 +23,7 @@ _TEMPLATE = r"`(?<!\\`)(?:[^`\\]|\\[\s\S])*`"
 _CODE = rf"[^`{{}}]++|{_TEMPLATE}"
 _VALUE = rf"\$\{{(?>{_CODE}|\{{(?>{_CODE}){{0,400}}+\}}){{0,400}}+\}}"
 QUOTED = (r""""(?<!\\")(?:[^"\\\n]|\\[\s\S])*"|'(?<!\\')(?:[^'\\\n]|\\[\s\S])*'|"""
-          rf"`(?<!\\`)(?>[^`\\$]++|\\[\s\S]|\$(?!\{{)|{_VALUE})*+`|{_TEMPLATE}")
+          rf"`(?<!\\`)(?>[^`\\$]++|\\[\s\S]|\$(?!\{{)|{_VALUE}){{0,100}}+`|{_TEMPLATE}")
 # A regular expression, whose quotes and slashes would open a text or a comment. After a value, a slash divides.
 PATTERN = "|".join(before + r"\s*/(?![/*])(?:[^/\\\[\n]|\\.|\[(?:[^\]\\\n]|\\.){0,400}+\])++/" for before in (r"[(,=:\[!&|?{;]>?", "return"))
 _ASIDES = rf"\s*(?>(?:{ASIDE})\s*)*+"
