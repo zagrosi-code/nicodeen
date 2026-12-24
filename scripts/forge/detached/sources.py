@@ -195,7 +195,7 @@ TEST_MANIFEST = {
     "test_rule_briefs.py": "d26bcf75e89a3b8af610d2135901f4625f70393efeaa36175bc6ff02c0f186b1",
     "test_rules.py": "1ffa67565f37354eec3f038d6008121e4ced05124544740f9aeb02030c47380c",
     "test_run_counts.py": "a30476620c82f8ad5b58821577de27ed536fa42b0704b3a8491c8a3f17ca6cf7",
-    "test_runtime_binding.py": "c5e84a85ffcc91166e5b50acd03d6f1a8695489b7a45727441f407222bcbf41d",
+    "test_runtime_binding.py": "372e0203125a3f1194264d20cdb19c5cc837101b5bab96efff5c8a8527ef67cd",
     "test_runtime_lifecycle.py": "ffd28bc6c15c09565afe3deb4fc89405598d925886bb7be659c52a7065dc4f08",
     "test_runtime_loading.py": "3a16a1a1e207893eab581c0f1f130c98e03e5d794ec1daa75f925881979f157b",
     "test_runtime_performance.py": "091cdb9d78ce592a0ca8f76bf8b2f464951200da1848baabe188900977c5aa68",
