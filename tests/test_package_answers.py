@@ -151,7 +151,8 @@ def test_the_facts_of_npm(library):
     release = facts.releases["16.5.3"]
     assert (facts.latest, facts.repository, facts.gone, facts.missing, facts.why) == ("16.5.3", "github.com/vercel/next.js", "", False, "")
     assert (release.at, release.engine, release.licence, release.scripts, release.deprecated) == ("2026-12-17T05:48:56Z", ">=20.9.0", "MIT", (), "")
-    assert dict(release.peers)["react"].startswith("^18.2.0 ||") and "sass" not in dict(release.peers)  # An optional peer asks for nothing.
+    assert dict(release.peers)["react"].startswith("^18.2.0 ||") and "sass" in release.soft and "react" not in release.soft
+    assert dict(release.peers)["sass"] == "^1.3.0" and release.bins == ("next",)
     left = library().facts("npm", "left-pad")
     assert left.releases["1.3.0"].deprecated == "use String.prototype.padStart()" and left.releases["1.3.0"].licence == "WTFPL"
     assert library().facts("npm", "esbuild").releases["0.28.2"].scripts == ("postinstall",) and library().facts("npm", "node-sass").releases["9.0.0"].scripts == ("install", "postinstall")

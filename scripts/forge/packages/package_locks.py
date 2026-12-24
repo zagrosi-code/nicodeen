@@ -221,4 +221,5 @@ def read_lock(file: str, data: bytes) -> _rows.Lock:
         raise ValueError(f"cannot be read: {exc}") from None
     if not held and not picks and name == "yarn.lock" and "lockfile" not in data[:400].decode("utf-8", "replace"):
         raise ValueError("is no lockfile that can be read")
-    return _rows.Lock(file, *LOCKFILES[name], list(dict.fromkeys(held)), picks)
+    old = name == "yarn.lock" and b"\n__metadata:" not in data or name == "poetry.lock" and re.match(rb"[^\n]*by Poetry 1\.", data) is not None
+    return _rows.Lock(file, *LOCKFILES[name], list(dict.fromkeys(held)), picks, old)

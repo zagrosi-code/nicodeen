@@ -6,13 +6,19 @@ import subprocess
 
 import pytest
 from forge_test_helpers import SCRIPT
-from package_fixtures import NOW, Desk, files_of, flaw, npm_answer
+from package_fixtures import (
+    NOW,
+    OLD,
+    Desk,
+    files_of,
+    flaw,
+    made,
+    npm_lock,
+)
 from runtime_support import load_runtime
 from test_undo import git
 
 YOUNG = {"1.0.0": "2025-11-01", "1.0.1": "2026-08-01"}
-OLD = {"1.0.0": "2020-01-01", **{f"1.0.{patch}": f"2020-02-{patch:02d}" for patch in range(1, 11)}}  # A history that took years.
-KEPT = {**OLD, "1.1.0": "2026-11-20"}
 MANIFEST = {"name": "shop", "license": "MIT", "engines": {"node": ">=20"}, "dependencies": {"react": "^18.2.0", "@acme/ui": "^1.0.0"}}
 
 
@@ -33,11 +39,6 @@ def python(desk):
     (desk.root / "package.json").unlink()
     desk.write({"pyproject.toml": '[project]\nname = "shop"\nrequires-python = ">=3.11"\nlicense = "MIT"\ndependencies = ["requests>=2.31"]\n'})
     return desk
-
-
-def made(name="helper", versions=KEPT, records=None, **rest):
-    """npm's and OSV's answers about a made-up package."""
-    return {f"npm {name}": npm_answer(name, versions, **rest), f"osv npm {name}": records or {}}
 
 
 def test_crossenv_is_stopped(desk):
@@ -262,9 +263,7 @@ def test_registry_text_stays_a_quotation(desk, forge):
 # What a change brings along.
 
 def lock(packages, manifest=MANIFEST):
-    """A package-lock.json with these versions."""
-    rows = {f"node_modules/{name}": {"version": version, "resolved": f"https://registry.npmjs.org/{name}/-/{name.rpartition('/')[2]}-{version}.tgz"} for name, version in packages.items()}
-    return {"lockfileVersion": 3, "packages": {"": manifest, **rows}}
+    return npm_lock(manifest, packages)
 
 
 @pytest.fixture

@@ -15,21 +15,16 @@ from ..core import storage as _storage
 from . import package_changes as _changes
 from . import package_facts as _facts
 from . import package_projects as _projects
+from . import package_reports as _reports
 from . import package_rows as _rows
 from . import package_sources as _sources
+from . import package_upkeep as _upkeep
+from . import package_uses as _uses
 from . import package_verdicts as _verdicts
 from . import python_manifests as _python
 from . import registry_client as _client
+from . import upgrade_steps as _steps
 from . import version_ranges as _ranges
-
-SHOWN = 60
-NEXT = {
-    _verdicts.STOP: "Do not install what says stop. Tell the user why, and offer the version under `instead` or another package.",
-    _verdicts.LOOK: "Settle each reason before you install: read the script, open the repository, or ask the user.",
-    _verdicts.UNKNOWN: "Tell the user which packages were not checked, and why: that does not mean fine. Where only a company's mirror stands in the way, "
-                       "--public looks the names up, once the user says that they are no secret.",
-    _verdicts.FINE: "Install exactly these versions, lockfile first, then run `packages check --changed` on what came along.",
-}
 
 
 def question(text: str, project: _projects.Project, ecosystem: str | None) -> _rows.Question:
@@ -99,37 +94,53 @@ def check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     shown = [verdict for verdict in verdicts if verdict.word != _verdicts.FINE or verdict.question.direct]
     dates = sorted(verdict.facts.asked for verdict in verdicts if verdict.facts and verdict.facts.asked)
     return {**report, "success": worst == _verdicts.FINE, "verdict": worst, "counts": dict(Counter(verdict.word for verdict in verdicts)),
-            "packages": [_verdicts.row(verdict) for verdict in shown[:SHOWN]], "not_shown": len(verdicts) - len(shown[:SHOWN]), "gaps": gaps,
-            "asked": {"first": dates[0], "last": dates[-1]} if dates else None, "next_action": NEXT[worst] if worst != _verdicts.FINE or args.names else "Every package that the change brought in is fine." if verdicts else "No package changed."}
+            "packages": [_verdicts.row(verdict) for verdict in shown[:_reports.SHOWN]], "not_shown": len(verdicts) - len(shown[:_reports.SHOWN]), "gaps": gaps,
+            "asked": {"first": dates[0], "last": dates[-1]} if dates else None, "next_action": _reports.after_check(worst, bool(args.names), len(verdicts))}
 
 
-def _when(asked: str) -> str:
-    return asked[:16].replace("T", " ")
+def _known(bench: _verdicts.Judge, text: str, ecosystem: str | None) -> tuple[str, str]:
+    """The package that somebody typed, without a version: `next`, `npm:next` or `pypi:django`."""
+    asked = question(text, bench.project, ecosystem)
+    if asked.range:
+        raise ValueError(f"Name the package without a version: {asked.name}. `packages upgrade {asked.name} --to VERSION` takes one.")
+    return asked.ecosystem, asked.name
 
 
-def _text(report: dict[str, Any]) -> list[str]:
-    if "error" in report:
-        return [report["error"]]
-    lines = []
-    for row in report["packages"]:
-        name = row["package"] + (f" {row['version']}" if row["version"] else "") + (f" (was {', '.join(row['before'])})" if row.get("before") else "") + (", which came along" if row.get("came_along") else "")
-        facts = row.get("facts") or {}
-        origin = ("built from " if facts.get("repository_is", "").startswith("proven") else "its publisher names ") + facts["repository"] if facts.get("repository") else ""
-        fine = list(filter(None, [f"published {facts['published']}", facts["licence"], origin, "no known vulnerability" * ("vulnerabilities" not in row)])) if facts else []
-        lines.append(f"{row['verdict']}: {name}: " + "; ".join(row["reasons"] or fine))
-        lines += [f"  better: {row['instead']}"] if row.get("instead") else []
-        lines += [f'  its publisher says ({key}): "{text}"' for key, text in row.get("publisher_says", {}).items() if key in ("deprecated", "withdrawn", "status")]
-        lines += [f"  {note}" for note in row.get("notes", [])]
-    if more := report["not_shown"]:
-        lines.append(f"{_output.plural(more, 'package')} more, which came along: fine." if more <= report["counts"].get(_verdicts.FINE, 0) and len(report["packages"]) < SHOWN
-                     else f"{_output.plural(more, 'package')} more. In all: {', '.join(f'{count} {word}' for word, count in report['counts'].items())}.")
-    lines += [f"Not covered: {gap}" for gap in report["gaps"]]
-    if report["asked"]:
-        lines.append(f"The registries answered on {_when(report['asked']['last'])} UTC" + (f", the oldest answer is from {_when(report['asked']['first'])}" if _when(report["asked"]["first"]) != _when(report["asked"]["last"]) else "") + ".")
-    return [*lines, report["next_action"]]
+def upgrade(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    bench = judge(_projects.read(root), args)
+    name = _known(bench, args.name, args.ecosystem)
+    rows = [row for row in bench.project.wanted if (row.ecosystem, row.name) == name]
+    if not rows and any((row.ecosystem, row.name) == name and not row.local for row in bench.project.held):
+        if args.to:
+            raise ValueError(f"{name[1]} came along with other packages, whose ranges decide its version. Upgrade what brings it in, or ask the user about an override.")
+        found = _upkeep.brought_in(bench, name)
+        bench.library.tidy()
+        return {"success": not any(row["verdict"] == _verdicts.UNKNOWN for row in found["packages"]), "package": ":".join(name), "came_along": found,
+                "gaps": bench.project.gaps, "next_action": _reports.AFTER_RENEWAL}
+    report = _steps.plan(bench, *name, args.to or "")
+    bench.library.tidy()
+    if not report["steps"]:
+        return {"success": True, **report, "next_action": _reports.STUCK if report["in_use"] else f"{name[1]} {report['now']} is the newest version to move to. Nothing to do."}
+    release = bench.library.facts(*name).releases.get(report["now"])
+    report["uses"] = _uses.uses(root, *name, [row.alias or row.name for row in rows], release.bins if release else ())
+    return {"success": True, **report, "next_action": _reports.AFTER_UPGRADE}
 
 
-ACTIONS = {"check": check}
+def outdated(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    bench = judge(_projects.read(root), args)
+    names = [_known(bench, text, args.ecosystem) for text in args.names]
+    if missing := [name for ecosystem, name in names if (ecosystem, name) not in {(row.ecosystem, row.name) for row in bench.project.wanted}]:
+        raise ValueError(f"No manifest of this project names {', '.join(missing)}.")
+    report, known = _upkeep.outdated(bench, names)
+    bench.library.tidy()
+    if args.catalog:
+        path = _storage.resolve_path(args.catalog)
+        _storage.write_json(path, _upkeep.catalogue(known, bench.now.date().isoformat()))
+        report["catalog"] = str(path)
+    return {**report, "gaps": bench.project.gaps, "asked": max((verdict.facts.asked for verdict in known if verdict.facts), default=None), "next_action": _reports.after_outdated(report)}
+
+
+ACTIONS = {"check": check, "outdated": outdated, "upgrade": upgrade}
 
 
 def run(args: argparse.Namespace) -> int:
@@ -137,4 +148,4 @@ def run(args: argparse.Namespace) -> int:
         report = ACTIONS[args.packages_action](args, _storage.resolve_path(args.target_dir))
     except (OSError, ValueError) as exc:
         report = {"success": False, "error": str(exc)}
-    return _output.print_json(_markdown.shown(report), 0 if report["success"] else 1, text=_text)
+    return _output.print_json(_markdown.shown(report), 0 if report["success"] else 1, text=lambda shown: _reports.text(args.packages_action, shown))

@@ -10,7 +10,13 @@ def add_commands(sub, invoke_command) -> None:
     check.add_argument("names", nargs="*", metavar="NAME", help="react, react@^19, requests==2.31, npm:chalk or pypi:rich")
     check.add_argument("--changed", action="store_true", help="Check every package that the lockfiles and manifests gained since --base.")
     check.add_argument("--base", help="Commit or branch to compare with; the one this branch left by default.")
-    for command in (check,):
+    outdated = actions.add_parser("outdated", help="List what to fix first, what can move together, and what needs a step of its own.")
+    outdated.add_argument("names", nargs="*", metavar="NAME", help="Only these packages.")
+    outdated.add_argument("--catalog", metavar="FILE", help="Also write the versions of these packages, dated, for `workflow dependencies --catalog`.")
+    upgrade = actions.add_parser("upgrade", help="Plan the steps from the version in use to a newer one, with what each needs and what the project uses.")
+    upgrade.add_argument("name", metavar="NAME", help="next, npm:next or pypi:django")
+    upgrade.add_argument("--to", metavar="VERSION", help="15.5.29, 15 or a range; the newest good version by default.")
+    for command in (check, outdated, upgrade):
         command.add_argument("--target-dir", default=".")
         command.add_argument("--ecosystem", choices=("npm", "pypi"), help="Registry of names without a prefix, where the project has both.")
         command.add_argument("--public", action="store_true", help="The user said that these names are public: look them up beside a private registry too.")

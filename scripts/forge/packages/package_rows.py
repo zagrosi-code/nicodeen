@@ -29,6 +29,7 @@ class Wanted(NamedTuple):
     index: str = ""  # The registry that this entry names itself.
     local: str = ""  # Why no registry supplies it: workspace, file, git, url, ...
     optional: bool = False
+    catalog: str = ""  # The file whose list of versions the entry points to with `catalog:`.
 
 
 class Held(NamedTuple):
@@ -64,6 +65,7 @@ class Lock(NamedTuple):
     ecosystem: str
     held: list[Held]
     picks: dict[tuple[str, str], str]
+    old: bool = False  # Written by yarn 1 or Poetry 1, whose commands are not those of today.
 
 
 def valid(ecosystem: str, name: str) -> bool:

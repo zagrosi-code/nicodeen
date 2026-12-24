@@ -29,6 +29,30 @@ def npm_answer(name, versions, **rest):
             "versions": {number: {"name": name, "version": number, "license": "MIT", "repository": f"acme/{name.rpartition('/')[2]}", "dist": {}, **entry} for number, (_, entry) in rows.items()}, **rest}
 
 
+OLD = {"1.0.0": "2020-01-01", **{f"1.0.{patch}": f"2020-02-{patch:02d}" for patch in range(1, 11)}}  # A history that took years.
+KEPT = {**OLD, "1.1.0": "2026-11-20"}
+
+
+def made(name="helper", versions=KEPT, records=None, **rest):
+    """npm's and OSV's answers about a made-up package."""
+    return {f"npm {name}": npm_answer(name, versions, **rest), f"osv npm {name}": records or {}}
+
+
+def made_for_python(name, versions, records=None, **info):
+    """PyPI's and OSV's answers about a made-up package: `versions` maps each one to its date, or to its date and what it requires."""
+    rows = {number: (row, []) if isinstance(row, str) else row for number, row in versions.items()}
+    page = {"license": "MIT", "summary": "", "project_urls": {"Source": f"https://github.com/acme/{name}"}, **info}
+    files = {number: [{"packagetype": "bdist_wheel", "filename": f"{name}-{number}.whl", "upload_time_iso_8601": f"{at}T10:00:00.000000Z", "yanked": False}] for number, (at, _) in rows.items()}
+    return {f"pypi {name}": {"info": {"name": name, "version": list(rows)[-1], **page}, "releases": files}, f"simple {name}": {"name": name, "files": []}, f"osv pypi {name}": records or {},
+            **{f"pypi {name} {number}": {"info": {"name": name, "version": number, "requires_dist": needs, **page}} for number, (_, needs) in rows.items()}}
+
+
+def npm_lock(manifest, packages):
+    """A package-lock.json with these versions."""
+    rows = {f"node_modules/{name}": {"version": version, "resolved": f"https://registry.npmjs.org/{name}/-/{name.rpartition('/')[2]}-{version}.tgz"} for name, version in packages.items()}
+    return {"lockfileVersion": 3, "packages": {"": manifest, **rows}}
+
+
 def flaw(name, first="0", mended=None, *, weight="HIGH", ecosystem="npm", known="GHSA-aaaa-bbbb-cccc", **rest):
     """An answer of OSV's with one record."""
     events = [{"introduced": first}, *([{"fixed": mended}] if mended else [])]

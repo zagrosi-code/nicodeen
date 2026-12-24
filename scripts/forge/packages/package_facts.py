@@ -25,7 +25,6 @@ from . import package_rows as _rows
 from . import registry_client as _client
 from . import version_ranges as _ranges
 
-FORMAT = 1  # Raise it when the saved shape changes: older files are then asked for again.
 KEPT = datetime.timedelta(hours=6)
 SCRIPTS = ("preinstall", "install", "postinstall")  # What npm, pnpm, yarn and bun run when they install a package from a registry.
 CODE_HOSTS = {"github.com", "gitlab.com", "bitbucket.org", "codeberg.org", "git.sr.ht", "gitea.com"}
@@ -45,6 +44,8 @@ class Release(NamedTuple):
     licence: str = ""
     proof: str = ""
     built: bool = True  # False for a PyPI version that exists as source only, whose setup code runs on installing.
+    soft: tuple[str, ...] = ()  # The optional ones among the peers: they bind nobody who does not have them.
+    bins: tuple[str, ...] = ()  # The commands that it brings.
 
 
 @dataclass
@@ -62,6 +63,7 @@ class Facts:
     tags: dict[str, str] = field(default_factory=dict)  # npm's names for versions, such as `next`.
     summary: str = ""
     repository: str = ""  # As its publisher states it: host/owner/name.
+    changes: str = ""  # The page with its release notes, where PyPI's page links one.
     releases: dict[str, Release] = field(default_factory=dict)
     removed: list[str] = field(default_factory=list)  # Versions that existed and were taken away.
     unknown: list[str] = field(default_factory=list)
@@ -69,6 +71,10 @@ class Facts:
     @property
     def known(self) -> bool:
         return not self.why
+
+
+# Saved answers of another shape are asked for again. A new field changes this by itself; raise the number where a field gets another meaning.
+FORMAT = " ".join(["1", *Release._fields, *Facts.__dataclass_fields__])
 
 
 def said(text: object, limit: int = 160) -> str:
@@ -121,13 +127,16 @@ def _npm_release(entry: dict[str, Any], at: str) -> Release:
     scripts, dist = _texts(entry.get("scripts")), entry.get("dist")
     soft = entry.get("peerDependenciesMeta")
     optional = {peer for peer, meta in (soft.items() if isinstance(soft, dict) else ()) if isinstance(meta, dict) and meta.get("optional") is True}
-    peers = {peer: said(wanted, 80) for peer, wanted in _texts(entry.get("peerDependencies")).items() if peer not in optional and _rows.valid("npm", peer)}
+    peers = {peer: said(wanted, 80) for peer, wanted in _texts(entry.get("peerDependencies")).items() if _rows.valid("npm", peer)}
+    commands = entry.get("bin")
+    bins = list(commands) if isinstance(commands, dict) else [str(entry.get("name", "")).rpartition("/")[2]] if isinstance(commands, str) else []
     deprecated = entry.get("deprecated")
     proof = isinstance(dist, dict) and isinstance(dist.get("attestations"), dict)
     return Release(
         at, said(deprecated) or ("no reason given" if deprecated else ""), "", tuple(script for script in SCRIPTS if script in scripts),
         said(_texts(entry.get("engines")).get("node"), 80), tuple(sorted(peers.items())),
-        _licence(entry.get("license") or entry.get("licenses")), NPM_PROOFS if proof else "")
+        _licence(entry.get("license") or entry.get("licenses")), NPM_PROOFS if proof else "", soft=tuple(sorted(optional & set(peers))),
+        bins=tuple(sorted(name for name in bins if re.fullmatch(r"[\w.-]{1,80}", name))[:20]))
 
 
 def read_npm(name: str, data: dict[str, Any]) -> Facts:
@@ -165,11 +174,18 @@ def _python_repository(info: dict[str, Any]) -> str:
     return next((address for address in found if address.partition("/")[0] in CODE_HOSTS and "/sponsors/" not in address), "")
 
 
+def _python_changes(info: dict[str, Any]) -> str:
+    """The link that a publisher named after its release notes."""
+    links = {title: address for title, address in _texts(info.get("project_urls")).items() if re.fullmatch(r"https://[\w./~%#?=&+-]{1,200}", address)}
+    return next((address for title, address in links.items() if re.search(r"change|release|history|news|what'?s new", title, re.IGNORECASE)), "")
+
+
 def read_pypi(name: str, data: dict[str, Any], simple: _client.Answer) -> Facts:
     """The facts in PyPI's two answers: the project's page, and its index, which alone says what PyPI thinks of the project."""
     found = data.get("info")
     info = found if isinstance(found, dict) else {}
-    facts = Facts("pypi", name, latest=info["version"] if isinstance(info.get("version"), str) else "", summary=said(info.get("summary")), repository=_python_repository(info))
+    facts = Facts("pypi", name, latest=info["version"] if isinstance(info.get("version"), str) else "", summary=said(info.get("summary")), repository=_python_repository(info),
+                  changes=_python_changes(info))
     listed, proofs = data.get("releases"), {}
     if simple.data is None:
         facts.unknown.append(f"whether PyPI archived or quarantined it ({simple.why or 'its index page is missing'})")
@@ -198,6 +214,13 @@ def read_pypi(name: str, data: dict[str, Any], simple: _client.Answer) -> Facts:
     if not facts.releases and not facts.gone:
         facts.gone = "its publisher took every version off PyPI"
     return facts
+
+
+def notes(facts: Facts) -> list[str]:
+    """Where the changes between versions are written up: the page that the publisher names, and the releases of its repository."""
+    host = facts.repository.partition("/")[0]
+    releases = f"https://{facts.repository}/{'-/' if host == 'gitlab.com' else ''}releases" if host in ("github.com", "gitlab.com") else ""
+    return [link for link in (facts.changes, releases) if link]
 
 
 # Saved answers. They stand in the user's own cache folder, not in the project, whose files could otherwise bring good news about bad packages.
@@ -321,8 +344,8 @@ def _packed(facts: Facts) -> dict[str, Any]:
 def _unpacked(facts: dict[str, Any]) -> Facts:
     releases = {}
     for number, at, deprecated, yanked, same in facts.pop("releases"):
-        scripts, engine, peers, licence, proof, built = facts["sets"][same]
-        releases[number] = Release(at, deprecated, yanked, tuple(scripts), engine, tuple((peer, wanted) for peer, wanted in peers), licence, proof, built)
+        scripts, engine, peers, licence, proof, built, soft, bins = facts["sets"][same]
+        releases[number] = Release(at, deprecated, yanked, tuple(scripts), engine, tuple((peer, wanted) for peer, wanted in peers), licence, proof, built, tuple(soft), tuple(bins))
     del facts["sets"]
     return Facts(**facts, releases=releases)
 

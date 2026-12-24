@@ -77,8 +77,8 @@ def _overrides(data: dict[str, Any]) -> Iterator[tuple[str, str]]:
                 yield name, value
 
 
-def rows(file: str, data: dict[str, Any], lists: dict[str, dict[str, Any]]) -> list[_rows.Wanted]:
-    """What one package.json asks for."""
+def rows(file: str, data: dict[str, Any], lists: dict[str, dict[str, Any]], listed: str = "") -> list[_rows.Wanted]:
+    """What one package.json asks for; `listed` is the file that the lists stand in."""
     soft = data.get("peerDependenciesMeta")
     asked = [(kind, name, spec) for kind in SECTIONS for name, spec in (data[kind].items() if isinstance(data.get(kind), dict) else ())]
     found = []
@@ -90,5 +90,6 @@ def rows(file: str, data: dict[str, Any], lists: dict[str, dict[str, Any]]) -> l
             continue
         meta = soft.get(alias) if isinstance(soft, dict) and kind == "peerDependencies" else None
         found.append(_rows.Wanted("npm", name, wanted, "npm", file, kind, alias if alias != name else "", local=local,
-                                  optional=kind == "optionalDependencies" or isinstance(meta, dict) and meta.get("optional") is True))
+                                  optional=kind == "optionalDependencies" or isinstance(meta, dict) and meta.get("optional") is True,
+                                  catalog=listed if spec.strip().startswith("catalog:") else ""))
     return found

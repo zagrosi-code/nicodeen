@@ -64,7 +64,7 @@ class Project:
         folder = posixpath.dirname(row.file)
         if row.kind == "requirements":
             return next((lock for lock in self.locks if lock.file in (row.file, row.file.removesuffix(".in") + ".txt")), None)
-        for place in _above(folder):
+        for place in above(folder):
             here = [lock for lock in self.locks if posixpath.dirname(lock.file) == place and lock.ecosystem == row.ecosystem and lock.tool != "pip"]
             if here:
                 return next((lock for lock in here if lock.tool == self.managers.get(place)), here[0])
@@ -83,7 +83,7 @@ class Project:
             self._index[lock.file] = dict(index)  # Whole at once, since several threads ask.
         versions, alias = self._index[lock.file].get(row.name, {}), row.alias or row.name
         spec = f"{row.name}@{row.range}" if row.alias else row.range
-        chosen = next((version for place in _above(posixpath.dirname(row.file)) if (version := lock.picks.get((place, alias)))), None)
+        chosen = next((version for place in above(posixpath.dirname(row.file)) if (version := lock.picks.get((place, alias)))), None)
         chosen = chosen or lock.picks.get((alias, spec))
         if chosen in versions:
             return versions[chosen]
@@ -91,7 +91,7 @@ class Project:
         return versions[fitting[0]] if fitting else next(iter(versions.values())) if len(versions) == 1 else None
 
 
-def _above(folder: str) -> list[str]:
+def above(folder: str) -> list[str]:
     """A folder and every one above it, up to the project's own, which is the empty name."""
     places = [folder]
     while folder:
@@ -159,15 +159,18 @@ class _Reading:
     def npm(self, files: list[str]) -> None:
         data = {file: self.table(file) for file in files}
         lists: dict[str, dict[str, dict[str, Any]]] = {}
+        listed: dict[str, str] = {}
         for file in self.files:
             folder, name = posixpath.split(file)
             if name in ("pnpm-workspace.yaml", ".yarnrc.yml") or file in data:
                 source = data[file] if file in data else self.table(file)
                 if found := _npm.catalogs(source, source.get("workspaces")):
                     lists.setdefault(folder, {}).update(found)
+                    listed[folder] = file
         for file, content in data.items():
             folder = posixpath.dirname(file)
-            self.found.wanted += _npm.rows(file, content, next((lists[place] for place in _above(folder) if place in lists), {}))
+            place = next((place for place in above(folder) if place in lists), "")
+            self.found.wanted += _npm.rows(file, content, lists.get(place, {}), listed.get(place, ""))
             engines, manager, licence = content.get("engines"), content.get("packageManager"), content.get("license")
             if isinstance(engines, dict) and isinstance(engines.get("node"), str):
                 self.found.runtimes["npm"][file] = engines["node"]
