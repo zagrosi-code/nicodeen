@@ -102,8 +102,9 @@ def _sed_scripts(words: Sequence[str | None], mac: bool = False) -> Iterator[str
                 next(rest, None)
         if given and others:
             yield others.pop()  # Some take this one, and what follows for files.
-    if given:
-        yield None if None in given else "\n".join(filter(None, given))
+    if given:  # On a Mac, a text that goes on after a backslash ends with the part it stands in, and the next one is a command.
+        unclear = None in given or any(part and part.endswith("\\") for part in given[:-1])
+        yield None if unclear else "\n".join(filter(None, given))
     else:
         yield from others[:1]
 

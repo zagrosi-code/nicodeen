@@ -1,7 +1,7 @@
 """Choose what a run builds next, notice when that goes nowhere, and leave the user a question instead of trying on."""
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
@@ -103,18 +103,36 @@ def tried(standing: Standing) -> list[str]:
     return [] if standing.state == "done" else [SUITE]
 
 
-def proven(root: Path, project: Path, names: Collection[str]) -> set[str]:
-    """Which of these files of the checkout still are what some section was recorded with, itself or as part of a folder."""
+def done(project: Path, unit: str) -> bool:
+    found = _unit_evidence.read_unit(project / unit)
+    return found.finished or found.state == "done"
+
+
+def hashed(root: Path, project: Path) -> Iterator[tuple[str, str | None]]:
+    """What the sections of a project were recorded with: each file or folder, as the checkout names it, and its hash."""
+    with suppress(OSError, ValueError):  # Nothing that cannot be read proves anything.
+        for unit in _projects.read_manifest(project, []).splits:
+            with suppress(OSError, ValueError):
+                for record in _state.load_implementation_state(project / unit)["completed_sections"].values():
+                    target = Path((record.get("input_snapshot") or {}).get("target_dir") or root)
+                    for path, saved in _mutable_inputs.hashed_code(record).items() if target.is_relative_to(root) else ():
+                        yield (target / path).relative_to(root).as_posix(), saved
+
+
+def unchanged(root: Path, recorded: Iterable[tuple[str, str | None]], names: Collection[str]) -> set[str]:
+    """Which of these files of the checkout still are what was recorded, themselves or as part of a folder."""
     same = set()
-    for unit in _projects.read_manifest(project, []).splits:
-        with suppress(OSError, ValueError):  # Records that cannot be read prove nothing.
-            for record in _state.load_implementation_state(project / unit)["completed_sections"].values():
-                code, target = _mutable_inputs.hashed_code(record), Path((record.get("input_snapshot") or {}).get("target_dir") or root)
-                for path, saved in code.items() if target.is_relative_to(root) else ():
-                    name = (target / path).relative_to(root).as_posix()
-                    if any(_within(one, name) for one in names) and _mutable_inputs.code_observations(target, [path])[path] == saved:
-                        same.add(name)
-    return {one for one in names if any(_within(one, name) for name in same)}
+    for path, saved in recorded:
+        if any(_within(name, path) for name in names):
+            with suppress(OSError, ValueError):  # Nor does a link that leads out of here.
+                if _mutable_inputs.code_observations(root, [path])[path] == saved:
+                    same.add(path)
+    return {name for name in names if any(_within(name, path) for path in same)}
+
+
+def proven(root: Path, project: Path, names: Collection[str]) -> set[str]:
+    """Which of these files some section of the project was recorded with as they are now."""
+    return unchanged(root, hashed(root, project), names)
 
 
 def checked_at(project: Path, unit: str) -> float:

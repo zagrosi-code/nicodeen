@@ -441,6 +441,19 @@ def test_what_a_proven_section_was_checked_with_stays_though_its_record_does_not
     assert {"package.json", "src/auth.py", "src/util.py"} <= {*git(night.root, "ls-files").splitlines()} and night.aside == {}
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows does not tell when a file moved")
+def test_what_moves_after_a_check_is_not_what_that_ran_on(night):
+    two_sections(night)
+
+    def proves_one_and_moves_it():
+        record(night.runtime, night.root, night.unit)
+        (night.root / "src/auth.py").rename(night.root / "src/session.py")
+        blocks(night, section=SECOND)()
+
+    night.go(proves_one_and_moves_it, night.build(BILLING, REPORTS))
+    assert night.aside[AUTH][0]["files"] == ["src/session.py"]
+
+
 def test_a_session_whose_sandbox_closes_gits_folder_reads_what_is_set_aside(tmp_path, monkeypatch):
     night = Night(tmp_path, monkeypatch, host="codex", commands=None, session_usd=None)
     write(night.root / "old.py", "OLD = True\n")
@@ -500,13 +513,18 @@ def test_a_session_on_one_unit_leaves_the_list_of_all_alone(night):
 
 @pytest.mark.parametrize("before, after", [
     ({}, "staged-and-gone"), ({}, "staged-and-a-file-by-now"), ({"tool": "#!/bin/sh\n"}, "file-to-folder"),
-    ({"src/button.py": "OLD = True\n"}, "other-case")])
+    ({"src/button.py": "OLD = True\n"}, "other-case"), ({"tool": "#!/bin/sh\n"}, "made-runnable"),
+    # Finder writes an accent apart from its letter, and Git tells that name with both together.
+    ({"Speisen fu\u0308r alle/mittag.json": "{}\n"}, "Speisen fu\u0308r alle/abend.json"),
+    ({"Speisen f\u00fcr alle/mittag.json": "{}\n"}, "Speisen f\u00fcr alle/abend.json")])
 def test_every_change_can_be_set_aside(night, before, after):
     for name, text in before.items():
         write(night.root / name, text)
     commit(night.root, "Before")
     if after == "other-case" and not (night.root / "SRC").exists():
         pytest.skip("this disk tells upper and lower case apart")
+    if after == "made-runnable" and os.name == "nt":
+        pytest.skip("Windows tells by the name what can be run")
 
     def stuck():
         if after == "staged-and-gone":
@@ -521,21 +539,28 @@ def test_every_change_can_be_set_aside(night, before, after):
         elif after == "file-to-folder":
             (night.root / "tool").unlink()
             write(night.root / "tool/main.py", "X = 1\n")
-        else:
+        elif after == "made-runnable":
+            (night.root / "tool").chmod(0o755)
+        elif after == "other-case":
             git(night.root, "mv", "src/button.py", "src/Button.py")
             write(night.root / "src/Button.py", "NEW = True\n")
+        else:
+            write(night.root / after, '{"half": true}\n')
 
     end, _ = night.go(stuck, night.build(BILLING, REPORTS))
     assert end.how == "waiting" and git(night.root, "status", "--porcelain") == ""
     assert {name: git(night.root, "show", f"HEAD:{name}") + "\n" for name in before} == before
     assert all((night.root / name).is_file() for name in before)
+    assert os.name == "nt" or not os.access(night.root / "tool", os.X_OK), "Windows can run any file."
     command = night.runtime.overnight_tree.bring_back(night.root, night.aside[AUTH][0])["command"]
     assert (command is None) == (after == "staged-and-gone"), "Nothing was there to come back."
     if command:
         assert run(night.runtime, *helper(command))[0] == 0
         name, text = {"staged-and-a-file-by-now": ("tools", "one file instead\n"), "file-to-folder": ("tool/main.py", "X = 1\n"),
-                      "other-case": ("src/Button.py", "NEW = True\n")}[after]
+                      "other-case": ("src/Button.py", "NEW = True\n"), "made-runnable": ("tool", "#!/bin/sh\n")}.get(
+                          after, (after, '{"half": true}\n'))
         assert (night.root / name).read_text(encoding="utf-8") == text
+        assert os.name == "nt" or os.access(night.root / name, os.X_OK) == (after == "made-runnable")
         assert not night.runtime.overnight_tree.bring_back(night.root, night.aside[AUTH][0])["files"]
 
 

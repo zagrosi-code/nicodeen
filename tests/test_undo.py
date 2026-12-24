@@ -680,6 +680,16 @@ def test_work_that_a_build_set_aside_comes_back_but_for_what_changed_since(forge
     assert undo("restore", "1", code=1)["error"] == "What was set aside in state 1 is back."
 
 
+@POSIX
+def test_whether_a_file_can_be_run_belongs_to_what_a_build_set_aside(forge, repo, undo):
+    script = repo / "src/a.txt"
+    script.chmod(0o755)
+    forge.undo_save.save(repo, "aside", "what a build left", aside=["src/a.txt"])
+    git(repo, "checkout", "-q", "HEAD", "--", "src")
+    assert not os.access(script, os.X_OK) and undo("restore", "1")["changed"] == ["src/a.txt"] and os.access(script, os.X_OK)
+    assert undo("restore", "1", code=1)["error"] == "What was set aside in state 1 is back."
+
+
 def test_what_no_state_holds_is_never_touched(forge, project, prompt, undo, monkeypatch):
     forge.patch(monkeypatch, "undo", "FILE_LIMIT", 100)
     write(project, {"video.bin": "v" * 200})

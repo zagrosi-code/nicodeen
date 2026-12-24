@@ -265,7 +265,9 @@ def changed(house, name: str = "notes.txt") -> None:
      "billed to your api_key account: say the most it may use with --max-usd"),
     (lambda house: os.environ.update(ANTHROPIC_API_KEY="set"), (), "billed to ANTHROPIC_API_KEY"),
     *((None, ("--allow", given), f"`{given}` lets sessions run `{reaches}`, which reaches others, and what is published waits for you")
-      for given, reaches in (("git push origin night", "git push"), ("gh", "gh pr"), ("npm", "npm publish"), ("npx wrangler", "wrangler"))),
+      for given, reaches in (("git push origin night", "git push"), ("gh", "gh pr"), ("npm", "npm publish"), ("npx wrangler", "wrangler"),
+                             ("pnpm --filter web", "pnpm publish"), ("yarn workspace web", "yarn publish"), ("cargo +nightly", "cargo publish"),
+                             ("npm --prefix web publish", "npm publish"), ("npm exec -- vercel", "vercel"))),
     (None, ("--allow", "git push"), "`git push` reaches others, and what is published waits for you"),
     *((None, ("--allow", given), f"--allow {given}: name the Git command you mean") for given in ("git", "git -C web", "/usr/bin/git")),
     *((None, ("--allow", f"cd {folder} && npm test"), f"--allow cd {folder} && npm test: {folder} is not in ") for folder in (
@@ -332,6 +334,13 @@ def test_a_command_for_a_folder_is_allowed_there(house):
     assert "`npm run lint` in web" in said["may"][1] and "There is no folder web here yet, which `npm run lint` in web is for." in said["notes"]
     (house.root / "web").mkdir()
     assert not any("no folder web" in note for note in house.start("--allow", "cd web && npm run lint")[1]["notes"])
+
+
+def test_the_user_hears_which_commands_can_run_anything(house):
+    options = [part for text in ("node", "cd web && npx", "npm exec", "npm -s run", "uv run", "docker compose exec", "pnpm -r test")
+               for part in ("--allow", text)]
+    said = [note for note in house.start(*options)[1]["notes"] if note.endswith("can run anything, so allowing it allows everything.")]
+    assert [note.split("`")[1] for note in said] == ["node", "npx", "npm exec", "uv run", "docker compose exec"]
 
 
 def test_a_check_in_a_plan_that_reaches_others_waits_for_the_user_instead_of_stopping_the_start(house):

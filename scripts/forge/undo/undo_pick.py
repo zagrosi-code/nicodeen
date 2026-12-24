@@ -12,7 +12,6 @@ from .undo_save import observe, read_facts, stopped_undo
 from .undo_scan import Folders, folders_above, lineage, stands
 from .undo_store import RESCUE, Store, UndoError, ask_git, object_sizes
 
-FEW = 100  # Paths that a command takes on every system; Git tells more of them sooner by naming all there are.
 Pick = tuple[dict[str, Any], list[str]]  # A state to go back to, and the paths it is for; none for the whole project.
 
 
@@ -50,21 +49,24 @@ def set_aside(store: Store, state: dict[str, Any]) -> tuple[list[str], list[str]
     """The files that a build set aside in a state, but for those that are back: those that stand as that left them, and
     those that someone has changed since, where going back would take away newer work."""
     names = read_facts(store, state)["aside"]
-    asked = names if len(names) <= FEW else ()
 
     def of_the_commit(*args: str) -> set[str]:
-        said = state["head"] and ask_git(store.root, "--literal-pathspecs", *args, "-z", "--name-only", state["head"], "--", *asked)
+        """Every path that Git names. Asked about some alone, it misses one that this disk or Git spells otherwise."""
+        said = state["head"] and ask_git(store.root, *args, "-z", "--name-only", state["head"], "--")
         return {*map(store.same, (said or "").split("\0"))}
 
     there, differ = of_the_commit("ls-tree", "-r"), of_the_commit("diff", "--no-renames")
-    then = {store.same(name): entry for name, entry in tree_entries(store, state["tree"], asked).items()}
+    then = {store.same(name): entry for name, entry in tree_entries(store, state["tree"]).items()}
 
     def is_folder(path: Path) -> bool:
         return path.is_dir() and not path.is_symlink()
 
     def is_back(name: str) -> bool:
         entry, path, here = then.get(store.same(name)), store.root / name, stands(store.root, name)
-        return here and standing_content(path, entry.blob) == entry.content if entry else not here or is_folder(path)
+        if not entry:
+            return not here or is_folder(path)
+        return here and standing_content(path, entry.blob) == entry.content and (
+            os.name == "nt" or path.is_symlink() or bool(path.stat().st_mode & 0o100) == (entry.mode == "100755"))
 
     def as_left(name: str) -> bool:
         path, same = store.root / name, store.same(name)

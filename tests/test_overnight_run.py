@@ -13,6 +13,7 @@ import pytest
 from attestation_support import commit, forge, git, run
 from test_answers import answer
 from test_changed_requirements import edit
+from test_compact_plan import make_plan
 from test_project_ledger import AUTH, BILLING, SECTION, UNITS, build_auth, finish, project_repo, record
 from test_questions import SOURCE, ask
 
@@ -321,7 +322,9 @@ def killed_after(night, session=lambda: None):
     with pytest.raises(Killed):
         night.go(dies)
     night.ending = night.ended(how="cut", session=None)
-    os.utime(night.folder / "rounds/0001/out.jsonl", (night.now - 60, night.now - 60))
+    time.sleep(.05)  # What the session changed is older than its last word, and what the user does next is newer.
+    (night.folder / "rounds/0001/out.jsonl").touch()
+    time.sleep(.05)
 
 
 def test_what_the_user_does_after_a_crash_stays(night):
@@ -338,7 +341,7 @@ def test_what_the_user_does_after_a_crash_stays(night):
 
 
 def test_what_the_user_adds_or_deletes_after_a_crash_is_not_the_sessions(night):
-    for name in ("old/unused.py", "drafts/letter.md"):
+    for name in ("old/unused.py", "drafts/letter.md", "src/there.py"):
         (night.root / name).parent.mkdir()
         (night.root / name).write_text("Before\n", encoding="utf-8")
     commit(night.root, "Before")
@@ -348,12 +351,8 @@ def test_what_the_user_adds_or_deletes_after_a_crash_is_not_the_sessions(night):
         shutil.rmtree(night.root / "old")
 
     killed_after(night, half)
-    for name in ("half.py", "drafts", "."):
-        os.utime(night.root / name, (night.now - 90, night.now - 90))
     (night.root / "drafts/letter.md").unlink()
-    (night.root / "src").mkdir()
     (night.root / "src/mine.py").write_text("MINE = True\n", encoding="utf-8")
-    os.utime(night.root, (night.now - 90, night.now - 90))
     dirty = sorted(night.runtime.overnight_tree.dirty(night.root, night.project))
     assert dirty == ["drafts/letter.md", "half.py", "old/unused.py", "src/mine.py"]
     assert night.runtime.overnight_state.of_the_user(night.root, night.folder, night.state(), dirty) == ["drafts/letter.md", "src/mine.py"]
@@ -436,6 +435,21 @@ def test_answers_for_two_projects_with_a_question_of_one_name_both_arrive(night)
     assert [question["answer"]["text"].split()[1] for question in said] == ["customer", "shop"]
     assert said[1]["requirements"] == ["REQ-002", "REQ-001"], "what they named with the answer came with it"
     assert "The shop pays" in (other / AUTH / "spec.md").read_text(encoding="utf-8")
+
+
+def test_an_answer_about_a_plan_of_no_project_arrives_too(night):
+    plan = make_plan(night.root / "plans/labels")
+    ask(plan, "return-shipping", "money", "--requirement", "REQ-001", repo=night.root)
+    commit(night.root, "A plan of its own, and what it asks")
+
+    def answers():
+        assert answer("return-shipping", "b", path=plan)[1]["next_action"].startswith("the run takes it in after its current session")
+        return night.build(AUTH)()
+
+    night.go(answers, night.build(BILLING, REPORTS))
+    assert "The shop pays" in (plan / "spec.md").read_text(encoding="utf-8") and not night.state()["refused_answers"]
+    assert not git(night.root, "status", "--porcelain") and "plans/labels/spec.md" in git(
+        night.root, "log", "--grep=return-shipping", "--name-only", "--format=")
 
 
 def test_an_answer_that_comes_in_as_the_run_ends_lets_it_go_on(night):

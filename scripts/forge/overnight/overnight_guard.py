@@ -109,7 +109,7 @@ class Night:
             yield from self._git(shell)
         elif not self.free and (how := _reach.reaches_out(shell.program, words, shell.environment)):
             yield _reaching(how)
-        elif not (self.free or not words or _known(shell, words[0]) or any(shell.argv[0] is word for word in self.covered)
+        elif not (self._boxed(words) or not words or _known(shell, words[0]) or any(shell.argv[0] is word for word in self.covered)
                   or self._is_helper(shell, words) or words in OWN_VERSION
                   or len(words) == 2 and words[1] in VERSION and shell.program == words[0]):
             shown = _redaction.redact(_wording.pretty_command([word or "…" for word in words[:3]]))
@@ -117,13 +117,18 @@ class Night:
                          "the user starts the next run with --allow for it. Nobody can now, so use an approved one, or go on without "
                          "it and say so in your last message")
 
+    def _boxed(self, words: list[str | None]) -> bool:
+        """Whether a sandbox holds this command. The host lets out all that begins like one that was approved for outside of it."""
+        return self.free and not any(words[:len(inner)] == inner for _, inner in map(_unattended.in_folder, self.allowed))
+
     def _approved(self, shell: Shell, words: list[str | None]) -> list[str]:
         """The words of the approved command that covers this one, or none."""
+        decisions = self.approved["decisions"]
         for command in self.allowed:
-            if _unattended.covers(command, words):
+            if _unattended.covers(command, words, decisions):
                 return command
             folder, inner = _unattended.in_folder(command)
-            if folder and shell.cwd is not None and _unattended.covers(inner, words) and (
+            if folder and shell.cwd is not None and _unattended.covers(inner, words, decisions) and (
                     self.context.key(shell.cwd) == self.context.key(self.context.resolve(folder, self.context.target, follow=True) or "")):
                 return inner
         return []
@@ -138,7 +143,7 @@ class Night:
     def _files(self, shell: Shell) -> Iterator[Beyond]:
         """What a command would do to files that a run leaves alone. Paths that nobody can tell from its words pass."""
         for target in self._targets(shell, [values for _, values in shell.redirects]):
-            if CONNECTION.fullmatch(target.path or ""):
+            if CONNECTION.fullmatch(self._spelled(target.shown, target.path or "")):
                 yield Beyond(None, f"{target.shown} is a connection to another computer", ONLY_THE_USER)
         for target in filter(lambda target: target.path, self._gone(shell)):
             yield from self._change(target.shown, target.path, gone=True)
@@ -161,10 +166,13 @@ class Night:
             yield Beyond(None, f"Git has no copy of {lost}, and the run could keep none", NO_COPY)
 
     def _passing(self, shown: str, path: str) -> bool:
-        """Whether a path outside the checkout keeps nothing of anyone's: one in a temp folder, or a device such as `/dev/null`.
-        Git Bash has these on Windows, too, under the names that a command gives them."""
-        name = posixpath.normpath(shown) if self.context.nt and self.context.tool == "Bash" else path
+        """Whether a path outside the checkout keeps nothing of anyone's: one in a temp folder, or a device such as `/dev/null`."""
+        name = self._spelled(shown, path)
         return self.context.in_temp(path) or bool(DEVICE.fullmatch(name)) or self.context.nt and name.startswith("/tmp/")
+
+    def _spelled(self, shown: str, path: str) -> str:
+        """A path as the shell knows it. Git Bash has devices on Windows, too, under the names that a command gives them."""
+        return posixpath.normpath(shown) if self.context.nt and self.context.tool == "Bash" else path
 
     def _among(self, names: list[str], path: str, below: bool = False) -> str | None:
         """Which of these files the path is, or lies in where a name ends in a slash; with `below`, also one that lies in it."""

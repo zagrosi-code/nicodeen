@@ -6,7 +6,6 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import suppress
-from functools import partial
 from pathlib import Path
 import re
 from typing import Any
@@ -35,8 +34,7 @@ class Work:
     def __init__(self, root: Path, project: Path, folder: Path, state: dict[str, Any]):
         self.root, self.project, self.folder, self.state = root, project, folder, state
         self.asked, self.rounds, self.never = state["asked"], state["rounds"], _state.unsaved(state)
-        # By unit: what is set aside, and what sessions committed themselves though nothing proves it.
-        self.aside, self.unproven = (state[name].setdefault(self.asked["project"], {}) for name in ("aside", "unproven"))
+        self.aside = state["aside"].setdefault(self.asked["project"], {})  # By unit.
 
     def save(self) -> None:
         _storage.write_json(self.folder / _unattended.STATE, self.state)
@@ -103,7 +101,7 @@ class Work:
                 yield f"The user was asked about {name}: “{question['question']}” Their answer: “{question['answer']['text']}”"
         for aside, back in _tree.ways_back(self.root, self.aside.get(step.unit, ())):
             yield from self._told(aside, back)
-        yield from _commits.notes(self.root, self.unproven, step.unit, partial(_units.proven, self.root, self.project))
+        yield from _commits.notes(self.root, self.state["unproven"], self.project, step.unit, commits=self.asked["host"] != "codex")
         if step.unit:
             with suppress(OSError, ValueError):  # Records that cannot be read, which the ledger's own step says.
                 standing = _units.standing(self.project, step.unit)
@@ -136,10 +134,11 @@ class Work:
         # What it was told of is done with once that is back, or the unit done: nobody can tell here what it took over by hand.
         _put(self.aside, unit, [aside for aside in self.aside.get(unit, ()) if aside["state"] not in entry["told"]
                                 or after.state != "done" and _tree.missing(self.root, aside)])
-        own = _tree.own(self.root, self.project)
-        _put(self.unproven, unit, [] if after.state == "done" else _commits.unproven(
-            self.root, [*self.unproven.get(unit, ()), *commits],
-            lambda names: _tree.within(self.root, names, own) | self._proven(unit, names)))
+        key = (self.asked["project"], unit)
+        rows = [*self.state["unproven"], *({"project": key[0], "unit": unit, **commit} for commit in commits)]
+        names = {name for row in rows if (row["project"], row["unit"]) == key for name in row["files"]}
+        self.state["unproven"] = _commits.without(rows, key, names if after.state == "done" else (
+            _tree.within(self.root, names, _tree.own(self.root, self.project)) | self._proven(unit, names)))
         by = f"session {entry['number']} of the run that began at {self.state['started_at']} from {self.state['from']}"
         try:
             entry["ruled"] = _units.rulings(self.project, unit, entry["started_at"], by)
@@ -151,8 +150,8 @@ class Work:
         why = verdict.pop("stuck")
         entry.update(verdict, asked=list(dict.fromkeys([*entry["asked"], *entry.get("ruled", ())])))
         if why:
-            if left := self.unproven.get(unit):
-                why += f" What it committed itself stays on the branch, though nothing proves it: {_commits.listed(left)}."
+            if left := _commits.unproven(self.root, self.state["unproven"], self.project).get(key):
+                why += f" What it committed itself stays on the branch, though nothing proves it: {_commits.listed(left['commits'])}."
             entry["parked"] = _units.park(self.project, unit, why, by)
 
     def keep(self, entry: Mapping[str, Any]) -> None:

@@ -72,7 +72,10 @@ def signed(root: Path) -> bool:
 
 
 def own(root: Path, project: Path) -> list[str]:
-    """Where a project keeps its brief, plans and records. Whatever else its folder holds is code, or the user's."""
+    """Where a project keeps its brief, plans and records. Whatever else its folder holds is code, or the user's. A plan on its
+    own has its folder for itself."""
+    if not _questions.Place(project).project:
+        return [name] if (name := _undo_pick.inside(root, project, root)) else []
     manifest = _projects.read_manifest(project, [])
     mine = [*(project / unit for unit in manifest.splits), project / RECORDS, project / _architecture.RECORD, manifest.path]
     return [name for path in (*mine, manifest.source) if path and (name := _undo_pick.inside(root, path, root))]
@@ -106,6 +109,12 @@ def committed(root: Path, since: str | None, names: Collection[str]) -> set[str]
     return {*_literally(root, names, "diff", "--name-only", "-z", "--no-renames", since, "HEAD").split("\0")} - {""}
 
 
+def contents(root: Path, commit: str, names: Collection[str]) -> dict[str, str]:
+    """The files that a commit has at these paths, each with its mode and its blob, which are the same where it is."""
+    rows = (row.partition("\t") for row in _literally(root, names, "ls-tree", "-r", "-z", "--full-tree", commit).split("\0") if row)
+    return {name: " ".join(facts.split()[::2]) for facts, _, name in rows}
+
+
 def exposed(root: Path, names: Collection[str]) -> dict[str, bool]:
     """Which files under these paths, all of which Git ignored once, it does not ignore now, and whether someone has committed
     each of them."""
@@ -119,10 +128,12 @@ def marks(root: Path, names: Collection[str]) -> dict[str, str]:
 
 
 def touched(path: Path, moment: float) -> bool:
-    """Whether what stands at a path was written after this time, or deleted, which only the folder it was in can tell."""
+    """Whether what stands at a path was written or moved there after this time, or deleted, which only the folder it was in
+    can tell. Windows alone does not say when a file was moved."""
     while not os.path.lexists(path):
         path = path.parent
-    return path.lstat().st_mtime > moment
+    found = path.lstat()
+    return max(found.st_mtime, found.st_ctime) > moment
 
 
 def commit(root: Path, message: str, project: Path | None = None, also: Iterable[str] | None = None,
@@ -174,12 +185,7 @@ def _commit(root: Path, message: str, names: list[str], dropped: Collection[str]
 def _foreign(root: Path, names: Iterable[str]) -> set[str]:
     """Which of these are repositories of their own that someone staged, and that the last commit does not know."""
     folders = {name for name in names if (root / name).is_dir() and not (root / name).is_symlink()}
-    return folders - _in_head(root, folders)
-
-
-def _in_head(root: Path, names: Collection[str]) -> set[str]:
-    """What the last commit has at these paths."""
-    return {*_literally(root, names, "ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD").split("\0")}
+    return folders - contents(root, "HEAD", folders).keys()
 
 
 def _literally(root: Path, names: Collection[str], *args: str) -> str:
@@ -201,7 +207,7 @@ def clear(root: Path, names: Collection[str]) -> None:
     """Put these files back as the last commit has them. What is not in it goes first: a folder can stand where a file was.
     Where such a folder holds more than these files, it stays, since Git would take away what it ignores in there too."""
     _literally(root, names, "reset", "--quiet", "HEAD")
-    known = _in_head(root, names)
+    known = contents(root, "HEAD", names)
     for path in (root / name for name in names if name not in known):
         with suppress(FileNotFoundError, NotADirectoryError):  # A file can stand by now where its folder was.
             path.unlink()

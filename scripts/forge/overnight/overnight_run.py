@@ -297,7 +297,7 @@ class Runner(_work.Work):
                      denied=list(ending.denied)[:50], error=ending.error[-_work.SAID:] or ("it ended without a word" if silent else ""))
         end, commits = self._strayed(entry["from"]), []
         if not end:
-            commits = _commits.made(self.root, entry["from"])
+            commits = _commits.made(self.root, entry["from"], ended)
             kept = _tree.Kept(self.project, before["kept"])
             entry["put_back"] = kept.put_back(place / "changed", self.asked["decisions"], ended)
             # Where a session had committed what it changed there, the branch would keep that, and bring it back.

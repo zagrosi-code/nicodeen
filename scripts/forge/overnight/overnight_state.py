@@ -50,7 +50,7 @@ def begin(root: Path, project: Path, folder: Path, asked: Mapping[str, Any], dig
     state = {"version": _unattended.VERSION, "approved": digest, "asked": dict(asked), "billed_to": billed_to, "command": command,
              "started_at": _storage.now_iso(), "ends": ends,
              "from": _tree.tip(root)[1], "decided": sorted(decided(project)), "ours": [], "rounds": [], "waiting": None,
-             "refused_answers": [], "left": {}, "ended": None, "aside": {}, "unproven": {}, "unfinished": None,
+             "refused_answers": [], "left": {}, "ended": None, "aside": {}, "unproven": [], "unfinished": None,
              "others": {"at": None, "names": []}, "git_refused": None, "unsaved": _copies.make(root, _tree.own(root, project), folder)}
     if last:  # What it knows of every project here.
         state.update({name: last[name] for name in ("aside", "unproven", "refused_answers")})

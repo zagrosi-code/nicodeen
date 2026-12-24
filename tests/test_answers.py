@@ -246,7 +246,8 @@ RETRY = {"name": "billing-stuck", "state": "open", "options": [{"answer": "Try a
             "it’s b", "I choose b", "I'd like b, please", "no, b", "yes, b", "b is better", "the b one", "b - the shop", "b (the shop pays)",
             "B. The shop pays return shipping", "b  The shop pays return shipping. The checkout says so."]),
     (CUSTOMER, ["a", "a is fine", "sure, a works for me", "a: the customer pays return shipping", "recommended", "as you recommend",
-                "go with your recommendation", "a  The customer pays return shipping. (recommended) Nothing else changes.",
+                "go with your recommendation", "as suggested", "your suggestion",
+                "a  The customer pays return shipping. (recommended) Nothing else changes.",
                 "The customer pays return shipping. (assumed for now)"])])
 def test_an_option_is_known_in_whatever_words(option, wordings):
     read = forge().answer_words.chosen
@@ -255,9 +256,13 @@ def test_an_option_is_known_in_whatever_words(option, wordings):
 
 @pytest.mark.parametrize("question, said", [
     *((question, said) for question in (CHOICE, ASSUMED, RETRY) for said in ("no", "the second one", "none of them", "c", "2", "1.", "б")),
-    *((CHOICE, said) for said in ("yes", "ok go ahead", "a or b", "a,b", "a/b", "ab", "b?", "both")),
+    *((CHOICE, said) for said in ("yes", "ok go ahead", "a or b", "a,b", "a/b", "ab", "b?", "both", "same as before")),
+    *((question, said) for question in (CHOICE, ASSUMED) for said in (
+        "no b", "not b", "I don't want b", "anything but b", "b 👎", "❌ b", "a no", "a after two years", "hmm, b", "not sure, b",
+        "what does b cost?", "not recommended", "not the recommended one", "against your recommendation")),
     *((question, said) for question in (CHOICE, ASSUMED, RETRY, FREE) for said in (
-        "I don’t know", "whatever", "you decide", "it's up to you", "later", "skip it", "??")), (FREE, "as you recommend")])
+        "I don’t know", "whatever", "you decide", "it's up to you", "later", "skip it", "??", "why?", "Let me think about it.",
+        "I'll check", "not sure yet", "what do you think is best?", "I trust you")), (FREE, "as you recommend")])
 def test_what_settles_nothing_leaves_the_question_open(question, said):
     with pytest.raises(ValueError, match="your own words"):
         forge().answer_words.chosen(question, [said])
@@ -265,9 +270,10 @@ def test_what_settles_nothing_leaves_the_question_open(question, said):
 
 @pytest.mark.parametrize("said, option", [
     ("b, but only for members", SHOP), ("b but only for members", SHOP), ("like b, but cheaper", SHOP), ("maybe b", SHOP),
-    ("yes, but only for members", CUSTOMER), ("your recommendation, but only for members", CUSTOMER)])
+    ("yes, but only for members", CUSTOMER), ("your recommendation, but only for members", CUSTOMER),
+    ("only for members, else b", SHOP), ("a, but only for members", CUSTOMER), ("as recommended, but only for members", CUSTOMER)])
 def test_words_that_lean_on_an_option_have_to_say_it(said, option):
-    with pytest.raises(ValueError, match=f"say all of it in words: “{option.rstrip('.')}, …”"):
+    with pytest.raises(ValueError, match=f"all of it in your own words, such as “{option.rstrip('.')}, …”"):
         forge().answer_words.chosen(CHOICE, [said])
 
 
@@ -278,6 +284,7 @@ def test_yes_is_the_only_answer_there_is_or_the_one_the_build_went_on_with():
 
 @pytest.mark.parametrize("said", [
     "I pay.", "I'm the payer.", "I'd like a refund for members.", "7 days.", "a/b testing decides", "No refunds if the item is used.",
+    "A refund for all.", "A b2b customer pays, others don't.", "It asks “Is anything missing?”", "A year, as recommended by our lawyer.",
     "The shop pays return shipping, but only for members."])
 def test_other_words_stay_as_they_were_said(said):
     assert forge().answer_words.chosen(CHOICE, said.split()) == said

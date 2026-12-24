@@ -10,6 +10,7 @@ import pytest
 from attestation_support import forge, git
 
 HELPER = ("C:" if os.name == "nt" else "") + "/opt/nicodeen/scripts/zagrosi_skills.py"
+WAIT = {"publishing": "wait", "data": "wait"}
 
 
 @pytest.fixture
@@ -27,7 +28,8 @@ def judged(tmp_path, monkeypatch):
     def judge(call: str | dict, tool: str = "Bash", **approved) -> str | None:
         (folder / "approved.json").write_text(json.dumps({
             "commands": [["npm", "test"], ["npx", "tsc"], ["sh", "-c", "cd web && npm run lint"]], "outside": [], "helper": HELPER,
-            "unsaved": ["data/orders.json", "uploads/"], "uncopied": ["uploads/"], **approved}), encoding="utf-8")
+            "unsaved": ["data/orders.json", "uploads/"], "uncopied": ["uploads/"], "decisions": WAIT, **approved}),
+            encoding="utf-8")
         event = {"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": str(root), "session_id": "s",
                  "tool_input": {"command": call} if isinstance(call, str) else call}
         said = forge().guardrails.decide(event, root, host="claude")
@@ -99,11 +101,42 @@ def test_a_commit_neither_replaces_another_nor_skips_the_checks(judged, options)
     ("git commit --amend", "git commit --amend --no-edit", "git commit --amend --no-verify"),
     ("git add", "git add src/x", "git add -f data/orders.json"), ("git add -f", "git add -f data/orders.json", "git add --force ."),
     ("git switch", "git switch main", "git checkout main"), ("git", "git status", "git commit -nm x"),
-    ("npm run", "npm run build", "npm run deploy"), ("pnpm exec", "pnpm exec tsc", "pnpm exec --silent deploy")])
+    ("npm run", "npm run build", "npm run deploy"), ("pnpm exec", "pnpm exec tsc", "pnpm exec --silent deploy"),
+    # What an option takes for its value names no task, so whatever follows does.
+    ("pnpm --filter web", "pnpm --filter web test publish", "pnpm --filter web publish --no-git-checks"),
+    ("npm --prefix web", "npm --prefix web run build", "npm --prefix web run deploy"), ("npm -s", "npm -s test publish", "npm -s publish"),
+    ("npm --silent test", "npm --silent test reset-password", "npm --silent testing publish"),
+    ("yarn workspace web", "yarn workspace web test", "yarn workspace web npm publish"), ("yarn", "yarn install", "yarn vercel --prod"),
+    ("cargo +nightly", "cargo +nightly test publish", "cargo +nightly publish"),
+    ("gh --repo shop/web", "gh --repo shop/web run list", "gh --repo shop/web pr merge 1"),
+    ("docker --context home", "docker --context home build -t shop/release .", "docker --context home push shop/web"),
+    ("docker compose", "docker compose up", "docker compose push"), ("docker build", "docker build .", "docker build --push=true ."),
+    # Nor does what only runs another program.
+    ("npm exec", "npm exec jest", "npm exec -- vercel deploy"), ("npx", "npx -y jest", "npx -y -p vercel vercel --prod"),
+    ("uv run", "uv run pytest tests/test_publish.py", "uv run twine upload dist/x"), ("npx turbo", "npx turbo test", "npx turbo test deploy"),
+    ("pytest", "pytest tests/test_publish.py -k reset", "pytests")])
 def test_an_approved_command_lifts_no_more_than_its_words_say(judged, approved, passes, refused):
     commands = [approved.split()]
     assert judged(passes, commands=commands) is None
     assert "unattended: " in (judged(refused, commands=commands) or "")
+
+
+def test_what_a_sandbox_lets_out_is_held_to_its_words_too(judged):
+    """The host runs all that begins with an approved command outside of the sandbox, in whatever folder."""
+    outside = [["npm", "run"], ["sh", "-c", "cd web && npx tsc"]]
+    for command in ("npm run build", "cd web && npx tsc --noEmit", "npm publish", "npx jest"):
+        assert judged(command, commands=None, outside=outside) is None
+    for command in ("npm run deploy", "npx tsc --noEmit"):
+        said = judged(command, commands=None, outside=outside)
+        assert "is not among the commands approved for this run: `npm run`, `npx tsc` in web" in said
+
+
+def test_what_the_policy_leaves_to_the_agent_comes_with_an_approved_command(judged):
+    for topic, given in {"publishing": ("npm publish", "npm --prefix web run deploy", "npx vercel deploy"),
+                         "data": ("npm run reset-db",)}.items():
+        for command in given:
+            assert judged(command, commands=[["npm"], ["npx"]], decisions={**WAIT, topic: "decide"}) is None
+            assert "is not among the commands approved" in judged(command, commands=[["npm"], ["npx"]])
 
 
 @pytest.mark.parametrize("command", [
@@ -125,7 +158,9 @@ def test_a_commit_leaves_the_projects_hooks_on(judged, command):
     "sed 's/[/]/a/e' src/a", "sed 's/[\\]/w ../]/b/' src/a", "sed 'v;w ../x' src/a", "sed 'v/a/b;w ../x' src/a",
     "sed 'w ../x' -e p src/a", "sed -i bak 'w ../x' src/a",
     "sed -i -e 1w../x src/a", "sed -i'../kept/*' 's/a/b/' src/a", "sed --in-place=../kept/x p src/a", "find src -exec sed 1e {} +",
-    "sed -f x.sed src/a", "sed -nf x.sed src/a", "sed --file=x.sed src/a", 'sed "$x" src/a',
+    "sed -f x.sed src/a", "sed -nf x.sed src/a", "sed --file=x.sed src/a", 'sed "$x" src/a', 'sed -e "$x" -e p src/a',
+    # Nor does the next `-e` go on with a text there.
+    "sed -e 'w ../x' -e '' src/a", "sed -e 'a\\' -e 'w ../x' src/a", "sed -n -e 'i\\\nx\\' -e '' -e 'e curl x' src/a",
     # On a Mac, the name after `:`, `b` or `t` takes the rest of its line, so the next one is no text of `i` or `a`.
     "sed ':a;i\\\nw ../x' src/a", "sed '$!ba;a\\\nw ../x' src/a", "sed 's/a/b/;tx;c\\\nw ../x' src/a",
     # `awk` does with `system`, a pipe or `>`.
@@ -150,7 +185,8 @@ def test_a_plain_command_reaches_nothing_in_a_way_of_its_own(judged, command):
 @pytest.mark.parametrize("command", [
     "sed -n '1,5p;10q' src/a", "sed -n '/^e x/,/w y/p' src/a", "sed 's/a/w b/;s/e /x/' src/a", "sed -E 's/(a|e)+/\\1/gI; s,/w /,e,2p' src/a",
     "sed ':a;N;$!ba;s/\\n/ /g' src/a", "sed -i '' 's/a/b/' src/a", "sed -i.bak -e 's/a/b/' -e '$d' src/a", "sed '/a/{s//b/;t;d};x' src/a",
-    "sed '/a/a\\\nw x\\\ne y' src/a", "sed '2i e x' src/a", "sed '0~3d;1,+2!{=;l 80}' src/a", "sed 'y/abc/xyz/;# w x' src/a",
+    "sed '/a/a\\\nw x\\\ne y' src/a", "sed -e 'a\\\nw x' -e 's/a/b/' src/a",
+    "sed '2i e x' src/a", "sed '0~3d;1,+2!{=;l 80}' src/a", "sed 'y/abc/xyz/;# w x' src/a",
     "sed 's/a/b/w /dev/stdout' src/a", "sed '\\|/a|I,$ d' src/a", "sed 's/[^/]*$//;s/\\[[^]]*\\]//g;s/[^\\]]*$//;s/[\\]/-/' src/a",
     "sed 's/[[:space:]/e]*$//' src/a", "sed -i 's/a/b/' web/app.js", "sed -l 5 -n l src/a", "sed --version", "grep -rl a src | xargs sed -n 1p",
     "awk '{ print $1 }' src/a", "awk -F: -v 'n=3' '$n > 10 { s += $2 / 2 } END { print s, (s > 5) }' src/a", "awk '/a|b/ || $1 ~ /@|>/' src/a",

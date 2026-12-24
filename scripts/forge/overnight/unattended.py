@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
+from operator import eq
 import os
 from pathlib import Path
 import re
@@ -17,13 +18,28 @@ from ..core import wording as _wording
 MARKER = "NICODEEN_UNATTENDED"  # In the environment of a run's sessions: the run's folder.
 APPROVED = "approved.json"  # There: the policy, and the commands a session may give the helper to run, or null for any.
 LOOK = .5  # Seconds: another look at the same lock is over long before.
-# A name that says it reaches others or throws data away, as in `deploy:test` or `reset-test-db`.
-UNSAFE = re.compile(r"(?:^|[\s/:_-])(?:deploy|publish|release|upload|push|reset|drop|wipe|purge|destroy|prune|seed|migrate|prod|production)"
-                    r"(?:$|[\s:._A-Z-])")
-# Programs whose arguments are further tasks: `make test deploy` does both. After the others, one names what is run.
+# Names that say what they do to others or to data, as in `deploy:test` or `reset-test-db`, by whose decision that is.
+UNSAFE = {topic: re.compile(rf"(?:^|[\s/:_-])(?:{names}|prod|production)(?:$|[\s:._A-Z-])") for topic, names in (
+    ("publishing", "deploy|publish|release|upload|push"), ("data", "reset|drop|wipe|purge|destroy|prune|seed|migrate"))}
+# The words that make a command a check or a build. A script or program can have one among others, as in `test:unit`.
+CHECKS = re.compile(r"(?:^|[/:_-])(?:test|lint|typecheck|check|types|build|compile|format|fmt|codegen|vet|clippy)(?:$|[:_-]|\.\w+$)"
+                    r"|(?:^|/)(?:pytest|unittest|jest|vitest|mocha|ava|rspec|phpunit|ctest|tsc|eslint|prettier|biome|ruff|mypy|pyright"
+                    r"|rubocop)$")
+# What reaches others. The user's own settings may allow some of it for the hours when they are there.
+PUBLISHING = ("git push", "gh pr", "gh release", "gh issue", "gh workflow", "gh api", "glab mr", "npm publish", "pnpm publish",
+              "yarn publish", "yarn npm publish", "bun publish", "cargo publish", "uv publish", "poetry publish", "twine upload",
+              "gem push", "docker push", "vercel", "netlify", "wrangler", "firebase deploy", "fly deploy", "kubectl", "helm",
+              "terraform")
+# Programs whose arguments are all tasks: `make test deploy` does both. Those that publish take one, as their first word.
 TASKS = ("make", "gmake", "gradle", "gradlew", "mvn", "mvnw", "ant", "rake", "just", "task", "nox", "invoke", "bazel", "turbo", "nx",
          "lerna", "composer")
-RUNS = ("run", "run-script", "exec", "dlx")
+TASKED = {text.partition(" ")[0] for text in PUBLISHING if " " in text}
+MANAGERS = ("npm", "pnpm", "yarn", "bun", "uv", "poetry")  # Of those, the ones that run a script or a program by its name.
+RUNS = ("run", "run-script", "exec", "dlx")  # Behind these stands what is run, and behind the next ones too.
+RUNNERS = (*RUNS, "x", "npx", "bunx", "pnpx", "uvx", "env", "sudo")
+LEADS = ("workspace", "workspaces", "foreach", "tool", "compose", "image")  # They come before the task, some with a name.
+VALUED = re.compile(r"--(?:config|context|cwd|dir|directory|filter|host|manifest-path|prefix|profile|project|registry|repo)|-[CFHRcw]"
+                    r"|(?:--)?workspace")  # The next word is a value, and names no task.
 STATE, ROUNDS = "run.json", "rounds"  # There too: how far the run is, and a folder for each of its sessions.
 VERSION = 1  # Of that state.
 ANSWERS = "answers"  # And what the user answered while a session ran, which the runner takes in after it.
@@ -151,15 +167,56 @@ def _beyond(args: argparse.Namespace) -> str | None:
     return None
 
 
-def covers(allowed: list[str], argv: Sequence[str | None]) -> bool:
+def refused(decisions: Mapping[str, str]) -> tuple[str, ...]:
+    """The commands no session of this run gets, whatever the user's own settings allow."""
+    return () if decisions["publishing"] == "decide" else PUBLISHING
+
+
+def reaches_others(argv: Sequence[str], decisions: Mapping[str, str]) -> str | None:
+    """Which of those commands this one can be, or bring along where it was approved, as `gh` does `gh pr`."""
+    meant = [*_meant(in_folder([*argv])[1])]
+    return next((text for text in refused(decisions) if any(all(map(eq, words, text.split())) for words in meant)), None)
+
+
+def covers(allowed: list[str], argv: Sequence[str | None], decisions: Mapping[str, str]) -> bool:
     """Whether an approved command, which stands for itself and whatever arguments follow it, covers this one. A further task
     that reaches others or throws data away does not come with it."""
     if argv[:len(allowed)] != allowed:
         return False
-    tasks = [word for word in argv[len(allowed):] if word]
-    if allowed[0].rpartition("/")[2] not in TASKS:
-        tasks = [word for word in tasks if not word.startswith("-")][:1] if allowed[-1] in RUNS else []
-    return not any(map(UNSAFE.search, tasks))
+    words, more = ([word for word in part if word] for part in (argv, argv[len(allowed):]))
+    further = _tasks(words) - _tasks(allowed) | {word.partition("=")[0] for word in more if word.startswith("--push")}
+    return not reaches_others(words, decisions) and not any(unsafe(task, decisions) for task in further)
+
+
+def unsafe(word: str, decisions: Mapping[str, str]) -> bool:
+    """Whether a name says that it does what waits for the user."""
+    return any(name.search(word) for topic, name in UNSAFE.items() if decisions[topic] != "decide")
+
+
+def _tasks(words: Sequence[str]) -> set[str]:
+    return {task for program, *more in _meant(words)
+            for task in (more if program in TASKS else more[:1] if program in TASKED else [program])}
+
+
+def _meant(words: Sequence[str]) -> Iterator[list[str]]:
+    """What a command can stand for: its program and the words that are no options, from each place where its task may begin,
+    since nobody can tell from here whether an option takes the next word. What runs another program stands for that one."""
+    starts = [0]
+    for start in starts:  # It grows on the way.
+        program, named = words[start].rpartition("/")[2], False
+        for index in range(start + 1, len(words)):
+            before, word = words[index - 1:index + 1]
+            if word.startswith(("-", "+")) or "=" in word:
+                continue
+            if program not in RUNNERS:
+                yield [program, *(one for one in words[index:] if not one.startswith("-"))]
+            if index not in starts and (program in RUNNERS or program in MANAGERS or word in RUNS):
+                starts.append(index)
+            named = named or not (VALUED.fullmatch(before) or VALUED.fullmatch(word))
+            if word not in LEADS and (CHECKS.search(word) or not (before in LEADS or before.startswith("-") and "=" not in before)):
+                break
+        if not named and program not in RUNNERS:
+            yield [program]
 
 
 def words(text: str) -> list[str]:
@@ -216,7 +273,7 @@ def check_command(argv: list[str]) -> None:
 
 def _check(approved: dict[str, Any], argv: list[str]) -> None:
     commands, (folder, given) = approved["commands"], in_folder(argv)
-    if argv and commands is not None and not any(place in ("", folder) and covers(allowed, given)
+    if argv and commands is not None and not any(place in ("", folder) and covers(allowed, given, approved["decisions"])
                                                  for place, allowed in map(in_folder, commands)):
         raise PermissionError(f"`{_wording.pretty_command(argv)}` is not among the commands approved for this run: {listed(commands)}. "
                               "Use one of them, or go on without it and say so in your last message.")

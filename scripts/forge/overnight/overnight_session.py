@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from contextlib import suppress
-from operator import eq
 from pathlib import Path
 import re
 import shlex
@@ -27,17 +26,7 @@ from .overnight_units import Step
 SETTINGS = "settings.json"
 GUIDE = "skills/nicodeen/references/overnight.md"
 HELPER = (f'python3 "{CLI_PATH}"', f"python3 {CLI_PATH}")  # As the skills spell it, and as it may be retyped.
-# What reaches others. The user's own settings may allow some of it for the hours when they are there.
-PUBLISHING = ("git push", "gh pr", "gh release", "gh issue", "gh workflow", "gh api", "glab mr", "npm publish", "pnpm publish",
-              "yarn publish", "yarn npm publish", "bun publish", "cargo publish", "uv publish", "poetry publish", "twine upload",
-              "gem push", "docker push", "vercel", "netlify", "wrangler", "firebase deploy", "fly deploy", "kubectl", "helm",
-              "terraform")
-_RUNNERS = re.compile(r"\A(?:(?:npx|bunx|pnpx|uvx|env|sudo|(?:npm|pnpm|yarn|bun|uv|poetry) (?:exec|dlx|x|run)) )+")
 GIT = ("git add", "git commit", "git mv", "git restore", "git revert", "git rm")
-# The words that make a command a check or a build. A script or program can have one among others, as in `test:unit`.
-_CHECKS = re.compile(r"(?:^|[/:_-])(?:test|lint|typecheck|check|types|build|compile|format|fmt|codegen|vet|clippy)(?:$|[:_-]|\.\w+$)"
-                     r"|(?:^|/)(?:pytest|unittest|jest|vitest|mocha|ava|rspec|phpunit|ctest|tsc|eslint|prettier|biome|ruff|mypy|pyright"
-                     r"|rubocop)$")
 ALSO = {("go", "test"): ("build", "vet"), ("cargo", "test"): ("build", "check", "clippy", "fmt")}  # Which these tools do too.
 _COMMAND = re.compile(r"^\W*Command:\s*`?(.+?)`?\s*$", re.M)  # In a section, under a test case.
 
@@ -45,18 +34,6 @@ _COMMAND = re.compile(r"^\W*Command:\s*`?(.+?)`?\s*$", re.M)  # In a section, un
 def _under(path: Path) -> str:
     """An absolute path as Claude Code's rules for files spell it."""
     return "//" + path.as_posix().replace(":", "", 1).lstrip("/")
-
-
-def refused(decisions: Mapping[str, str]) -> tuple[str, ...]:
-    """The commands no session of this run gets, whatever the user's own settings allow."""
-    return () if decisions["publishing"] == "decide" else PUBLISHING
-
-
-def reaches_others(argv: list[str], decisions: Mapping[str, str]) -> str | None:
-    """Which of those commands an approved one would be, or would bring along, as `gh` does `gh pr`."""
-    words = _RUNNERS.sub("", " ".join(word for word in _unattended.in_folder(argv)[1] if not word.startswith("-"))).split()
-    words[:1] = [word.rpartition("/")[2] for word in words[:1]]
-    return next((text for text in refused(decisions) if words and all(map(eq, words, text.split()))), None)
 
 
 def rules(asked: Mapping[str, Any], root: Path, folder: Path, held: Iterable[Path]) -> dict[str, Any]:
@@ -69,7 +46,7 @@ def rules(asked: Mapping[str, Any], root: Path, folder: Path, held: Iterable[Pat
     return {
         "permissions": {
             "allow": ["Skill", *(f"Bash({command} *)" for command in (*HELPER, *GIT, *allowed))],
-            "deny": ["mcp__*", *(f"Bash({command} *)" for command in refused(asked["decisions"])),
+            "deny": ["mcp__*", *(f"Bash({command} *)" for command in _unattended.refused(asked["decisions"])),
                      *(f"Edit({_under(path)}{end})" for path in held for end in ("", "/**"))]},
         "disableAllHooks": False, "hooks": hooks,
         **({"sandbox": {"enabled": True, "failIfUnavailable": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False,
@@ -161,8 +138,8 @@ def commands(root: Path, project: Path, decisions: Mapping[str, str]) -> tuple[l
             stem = _stem(words)
             if words[0] in ("TODO", "TBD"):  # A plan that is being written.
                 continue
-            unsafe = reaches_others(stem, decisions) or any(
-                _unattended.UNSAFE.search(word) and not ("." in word and _checks(word)) for word in stem)
+            unsafe = _unattended.reaches_others(stem, decisions) or any(
+                _unattended.unsafe(word, decisions) and not ("." in word and _checks(word)) for word in stem)
             if unsafe or text in named and not any(map(_checks, stem)):
                 others.append(_unattended.placed(folder, words))
                 continue
@@ -179,7 +156,7 @@ def _shortest(commands: list[list[str]]) -> list[list[str]]:
 
 
 def _checks(word: str) -> bool:
-    return word in ("--test", "--check", "--lint") if word.startswith("-") else bool(_CHECKS.search(word))
+    return word in ("--test", "--check", "--lint") if word.startswith("-") else bool(_unattended.CHECKS.search(word))
 
 
 def _stem(argv: list[str]) -> list[str]:

@@ -1,7 +1,8 @@
 """Keep in mind what sessions committed by themselves though nothing proves it: whoever goes on builds on that."""
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+import hashlib
 from pathlib import Path
 import re
 from typing import Any
@@ -9,51 +10,128 @@ from typing import Any
 from ..changes import provenance as _provenance
 from ..core import wording as _wording
 from . import overnight_tree as _tree
+from . import overnight_units as _units
 
-_COMMIT = re.compile(r"\x01([0-9a-f]{40,64})\0")
-Proven = Callable[[Collection[str]], Collection[str]]  # Which of some files are the work of a section that was recorded.
+_COMMIT = re.compile(r"\x01([0-9a-f]{40,64})\0([0-9a-f]*)[^\0]*\0(\d+)\0")
+_CHANGE = re.compile(r":(\d+) (\d+) ([0-9a-f]+) ([0-9a-f]+) [A-Z]\0([^\0]+)\0")
+_PATTERN = re.compile(r"[*?\[\\]|^:")  # In a name: what Git would take for one.
 
 
-def made(root: Path, since: str | None) -> list[dict[str, Any]]:
-    """The commits that this branch has got since one, oldest first, each with the files it changed."""
+def made(root: Path, since: str | None, ended: float | None = None) -> list[dict[str, Any]]:
+    """The commits that this branch has got since one, oldest first: which one stood before each, and what every file it changed
+    was then and is after it. What came once a session had `ended`, where that was a while ago, is the user's own."""
     if (head := _tree.tip(root)[1]) in (None, since):
         return []
-    said = _provenance.git(root, "log", "--reverse", "--format=%x01%H", "--name-only", "-z", "--no-renames",
-                           f"{since}..{head}" if since else str(head))
+    said = _provenance.git(root, "log", "--reverse", "--first-parent", "-m", "--raw", "--no-abbrev", "--no-renames", "-z",
+                           "--format=%x01%H%x00%P%x00%ct%x00", f"{since}..{head}" if since else str(head))
     _, *parts = _COMMIT.split(str(said))
-    return [{"commit": commit, "since": since, "files": [name for name in names.removeprefix("\n").split("\0") if name]}
-            for commit, names in zip(parts[::2], parts[1::2], strict=True)]
+    return [{"commit": commit, "since": before or _nothing(root), "files": {
+                name: [f"{was} {old}" if int(was) else None, f"{now} {new}" if int(now) else None]
+                for was, now, old, new, name in _CHANGE.findall(changes)}}
+            for commit, before, at, changes in zip(parts[::4], parts[1::4], parts[2::4], parts[3::4], strict=True)
+            if ended is None or int(at) <= ended]
 
 
-def unproven(root: Path, rows: Iterable[Mapping[str, Any]], proven: Proven) -> list[dict[str, Any]]:
-    """What this branch still has of such commits, oldest first: those that nobody has taken back, each with its files that are
-    neither `proven` nor as they were before the first of these commits changed them."""
-    rows = [row for row in rows if _provenance.is_ancestor(root, row["commit"], "HEAD")]
+def _nothing(root: Path) -> str:
+    """What stood before the first commit of all: a tree without files."""
+    return (_provenance.git_bytes(root, "hash-object", "-t", "tree", "-w", "--stdin", data=b"") or b"").decode().strip()
+
+
+def without(rows: Iterable[Mapping[str, Any]], key: tuple[str, str], names: Collection[str]) -> list[dict[str, Any]]:
+    """These commits, but for files that need no word any more in those of one unit, which `key` names with its project."""
+    kept = ({**row, "files": {name: steps for name, steps in row["files"].items()
+                              if name not in names or (row["project"], row["unit"]) != key}} for row in rows)
+    return [row for row in kept if row["files"]]
+
+
+def unproven(root: Path, rows: Sequence[Mapping[str, Any]], project: Path) -> dict[tuple[str, str], dict[str, Any]]:
+    """What this branch still has of such commits, by the project and the unit they were made for, but for units that are done:
+    each commit with its files, the command that takes all of it back, if one can, and the one that shows it."""
+    done = {key: _units.done(root / key[0], key[1]) for key in dict.fromkeys((row["project"], row["unit"]) for row in rows)}
+    rows = [row for row in rows if not done[row["project"], row["unit"]] and _provenance.is_ancestor(root, row["commit"], "HEAD")]
     if not rows:
-        return []
-    before: dict[str, str | None] = {}
+        return {}
+    files = _Files(root, rows, {project, *(root / row["project"] for row in rows)})
+    found: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
     for row in rows:
-        before |= {name: row["since"] for name in row["files"] if name not in before}
-    left = {name for since in {*before.values()}
-            for name in _tree.committed(root, since, [name for name, commit in before.items() if commit == since])}
-    left -= {*proven(left)}
-    later = str(_provenance.git(root, "log", "--format=%B", f"{rows[0]['commit']}..HEAD"))
-    return [{**row, "files": files} for row in rows if f"This reverts commit {row['commit']}" not in later
-            and (files := [name for name in row["files"] if name in left])]
+        if left := [name for name in row["files"] if row in files.left.get(name, ())]:
+            found.setdefault((row["project"], row["unit"]), []).append({**row, "files": left})
+    return {key: {"commits": [{"commit": row["commit"], "files": row["files"]} for row in left], **files.back(key, left)}
+            for key, left in found.items()}
 
 
-def listed(rows: Iterable[Mapping[str, Any]]) -> str:
-    return _wording.some([f"{row['commit'][:10]} ({_wording.some(row['files'], 3)})" for row in rows])
+class _Files:
+    """The files that some commits changed: how they stand here, and what sections were recorded with. `left` has those that
+    nothing proves, each with the commits that made it so."""
+
+    def __init__(self, root: Path, rows: Sequence[Mapping[str, Any]], projects: Iterable[Path]):
+        names, recorded = {name for row in rows for name in row["files"]}, [pair for one in projects for pair in _units.hashed(root, one)]
+        self.root, self.here = root, _tree.contents(root, "HEAD", names)
+        self.recorded: dict[str, set[str | None]] = {}
+        for name, saved in recorded:
+            self.recorded.setdefault(name, set()).add(saved)
+        names -= _units.unchanged(root, recorded, names)
+        chains = {name: self._since([row for row in rows if name in row["files"]], name) for name in sorted(names)}
+        self.left = {name: chain for name, chain in chains.items() if chain}
+
+    def _since(self, rows: list[Mapping[str, Any]], name: str) -> list[Mapping[str, Any]]:
+        """The commits to a file that still count: those since it last was as before them all, or as a section was recorded with."""
+        first, left = rows[0]["files"][name][0], []
+        for row in rows:
+            was, became = row["files"][name]
+            if was == first or self._proven(name, was):
+                first, left = was, []
+            left.append(row)
+            if became == first or self._proven(name, became):
+                first, left = became, []
+        return [] if (now := self.here.get(name)) == first or self._proven(name, now) else left
+
+    def _proven(self, name: str, content: str | None) -> bool:
+        """Whether a section was recorded with a file as a commit had it. Of a folder that was recorded as a whole, nobody can
+        tell that here."""
+        saved = self.recorded.get(name, set())
+        if not (content and saved):
+            return content in saved
+        mode, blob = content.split()
+        data = _provenance.git_bytes(self.root, "cat-file", "--filters", f"--path={name}", blob, check=False) if mode[:3] == "100" else None
+        return data is not None and hashlib.sha256(data).hexdigest() in saved
+
+    def back(self, key: tuple[str, str], rows: list[Mapping[str, Any]]) -> dict[str, str | None]:
+        """How to take back what a unit's commits left. No command does that where it would take more along: what someone else has
+        changed there since, what is not committed yet, or what a section was recorded with before it was changed again."""
+        names = sorted({name for row in rows for name in row["files"]})
+        before = {name: self.left[name][0]["files"][name][0] for name in names}
+        whole = (len(names) <= _tree.SHOWN and all(self._alone(name, key) for name in names)
+                 and not _tree.within(self.root, _tree.dirty(self.root, None), names)
+                 and all(self._proven(name, before[name]) for name in _tree.within(self.root, names, self.recorded)))
+        source = next((row["since"] for row in rows if _tree.contents(self.root, row["since"], names)
+                       == {name: was for name, was in before.items() if was}), None) if whole else None
+        paths = [f":(literal){name}" if _PATTERN.search(name) else name for name in names[:_tree.SHOWN]]
+        return {"take_back": _wording.pretty_command(["git", "restore", f"--source={source[:12]}", "--staged", "--worktree", "--", *paths])
+                if source else None, "look": _wording.pretty_command(["git", "diff", (source or rows[0]["since"])[:12], "--", *paths])}
+
+    def _alone(self, name: str, key: tuple[str, str]) -> bool:
+        """Whether a file is what the commits of this one unit made of it, step by step."""
+        steps = [row["files"][name] for row in self.left[name]]
+        return ({(row["project"], row["unit"]) for row in self.left[name]} == {key}
+                and [became for _, became in steps] == [*(was for was, _ in steps[1:]), self.here.get(name)])
 
 
-def notes(root: Path, by_unit: Mapping[str, Collection[Mapping[str, Any]]], unit: str | None, proven: Proven) -> Iterator[str]:
-    """What a session on one unit has to know of them."""
-    for name, rows in by_unit.items():
-        if not (here := unproven(root, rows, proven)):
-            continue
-        if name == unit:
-            yield (f"Sessions before this one committed work on this unit that nothing proves yet: {listed(here)}. Go on from it, or take "
-                   "it back with `git revert`.")
+def listed(commits: Iterable[Mapping[str, Any]]) -> str:
+    return _wording.some([f"{row['commit'][:10]} ({_wording.some(row['files'], 3)})" for row in commits])
+
+
+def notes(root: Path, rows: Sequence[Mapping[str, Any]], project: Path, unit: str | None, *, commits: bool) -> Iterator[str]:
+    """What a session on one unit has to know of them. One that cannot commit, since its sandbox closes Git's folder, can take
+    nothing back by a command either."""
+    here = project.relative_to(root).as_posix()
+    for (place, name), left in unproven(root, rows, project).items():
+        back = left["take_back"] if commits else None
+        if (place, name) == (here, unit):
+            yield (f"Sessions before this one committed work on this unit that nothing proves yet: {listed(left['commits'])}. Go on from it, "
+                   + (f"or take it back: {back}" if back else f"or take back by hand what is wrong. To see it: {left['look']}"))
         else:
-            yield (f"{name} is not done, and this branch has work on it that nothing proves: {listed(here)}. Where that breaks a check of "
-                   "yours, take the commit back with `git revert --no-edit COMMIT`, and say so in your last message.")
+            yield (f"{name}{'' if place == here else f' of {place}'} is not done, and this branch has work on it that nothing proves: "
+                   f"{listed(left['commits'])}. Where that breaks a check of yours, take " + (
+                       f"it back, commit that by itself, and say so in your last message: {back}" if back else
+                       f"back by hand what breaks it, and say so in your last message. To see it: {left['look']}"))

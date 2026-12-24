@@ -1,11 +1,11 @@
 """The branch of a run: what sessions committed there by themselves, other projects of the checkout, and a user who goes elsewhere."""
 from __future__ import annotations
 
-import os
 from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import time
 
 import pytest
 
@@ -15,7 +15,7 @@ from test_overnight_report import report, text
 from test_overnight_run import AUTH, BILLING, REPORTS, Night, killed_after
 from test_overnight_tree import SECOND, two_sections, write
 from test_overnight_units import blocks
-from test_project_ledger import record
+from test_project_ledger import SECTION, record
 from test_questions import ask
 
 
@@ -45,36 +45,162 @@ def half(night, name: str = "half.py", **how):
     return session
 
 
-def test_what_a_stuck_session_committed_by_itself_is_named_until_someone_takes_it_back(night, capsys):
-    def stuck():
-        write(night.root / "src/half.py", "def half(:\n    THIS IS BROKEN\n")
+def wip(night, name: str = "src/half.py", then: str | None = "src/rest.py"):
+    """A session that commits half of something itself, and leaves the rest."""
+    def session():
+        write(night.root / name, "def half(:\n    THIS IS BROKEN\n")
         commit(night.root, "wip: half of the sign-in")
-        write(night.root / "src/rest.py", "REST = True\n")
+        if then:
+            write(night.root / then, "REST = True\n")
+    return session
+
+
+def named(night) -> list[tuple]:
+    """What the page names as committed though nothing proves it: by unit, each commit's title and files."""
+    return [(row["unit"], [(git(night.root, "log", "-1", "--format=%s", one["commit"]).strip(), one["files"]) for one in row["commits"]])
+            for row in report(night)["unproven_commits"]]
+
+
+def revert(night) -> None:
+    git(night.root, "revert", "--no-edit", git(night.root, "log", "--format=%H", "--grep=^wip").strip())
+
+
+def do(night, command: str) -> None:
+    subprocess.run(shlex.split(command), cwd=night.root, check=True, capture_output=True)
+
+
+def test_what_a_stuck_session_committed_by_itself_is_named_until_someone_takes_it_back(night, capsys):
+    start = git(night.root, "rev-parse", "HEAD")[:12]
+    back, half = f"git restore --source={start} --staged --worktree -- src/half.py", "src/half.py"
 
     def billing():
-        assert (f"{AUTH} is not done, and this branch has work on it that nothing proves: {wip()} (src/half.py). Where that breaks"
-                in night.prompts[-1])
+        assert (f"{AUTH} is not done, and this branch has work on it that nothing proves: {made()} ({half}). Where that breaks a check of "
+                f"yours, take it back, commit that by itself, and say so in your last message: {back}\n" in night.prompts[-1])
         return night.build(BILLING, REPORTS)()
 
-    def wip() -> str:
+    def made() -> str:
         return git(night.root, "log", "--format=%H", "--grep=^wip").strip()[:10]
 
-    night.go(stuck, billing)
+    night.go(wip(night), billing)
     assert night.aside[AUTH][0]["files"] == ["src/rest.py"]
-    assert f"stays on the branch, though nothing proves it: {wip()} (src/half.py)." in night.question(f"{AUTH}-stuck")["question"]
+    assert f"stays on the branch, though nothing proves it: {made()} ({half})." in night.question(f"{AUTH}-stuck")["question"]
     row, = report(night)["unproven_commits"]
-    assert row["unit"] == AUTH and row["commit"].startswith(wip()) and row["files"] == ["src/half.py"]
-    assert f"takes one back\n  {AUTH}: {row['commit'][:12]} (src/half.py)\n" in text(night, capsys)
+    assert row["unit"] == AUTH and row["take_back"] == back and row["look"] == f"git diff {start} -- {half}"
+    assert f"hears of it\n  {AUTH}: {made()} ({half}). To take it back, and then commit: {back}\n" in text(night, capsys)
     assert answer(f"{AUTH}-stuck", "a", path=night.project)[0] == 0
     commit(night.root, "Answer")
 
     def takes_it_back():
-        assert (f"committed work on this unit that nothing proves yet: {wip()} (src/half.py). Go on from it, or take it back"
+        assert (f"committed work on this unit that nothing proves yet: {made()} ({half}). Go on from it, or take it back: {back}\n"
                 in night.prompts[-1])
-        git(night.root, "revert", "--no-edit", row["commit"])
+        do(night, back)
+        commit(night.root, "Taken back")
 
     night.go(takes_it_back)
-    assert report(night)["unproven_commits"] == [] and "nothing proves it" not in night.question(f"{AUTH}-stuck")["question"]
+    assert named(night) == [] and "nothing proves it" not in night.question(f"{AUTH}-stuck")["question"]
+    assert not (night.root / half).exists()
+
+
+@pytest.mark.parametrize("how", ["its own file", "the same file later", "the same file at once"])
+def test_what_is_taken_back_leaves_what_a_section_was_recorded_with(night, how):
+    two_sections(night)
+    name = "src/tokens.py" if how == "its own file" else "src/auth.py"
+
+    def one_and_a_half():
+        record(night.runtime, night.root, night.unit)
+        if how == "the same file later":
+            commit(night.root, "feat: section 1, proven")
+        with (night.root / name).open("a", encoding="utf-8") as file:
+            file.write("def tokens(:\n    HALF\n")
+        commit(night.root, "wip: section 2")
+        blocks(night, section=SECOND)()
+
+    night.go(one_and_a_half, night.build(BILLING, REPORTS))
+    assert named(night) == [(AUTH, [("wip: section 2", [name])])]
+    row, = report(night)["unproven_commits"]
+    if how == "the same file at once":  # No commit has only the proven part, so nobody takes it back with one command.
+        assert row["take_back"] is None and row["look"].endswith(f"-- {name}") and f"To see it: {row['look']}\n" in night.prompts[-1]
+        return
+    do(night, row["take_back"])
+    commit(night.root, "Taken back")
+    assert named(night) == [] and (night.root / "src/auth.py").read_text(encoding="utf-8") == "def sign_in():\n    return True\n"
+    assert night.runtime.overnight_units.standing(night.project, AUTH).recorded == [SECTION] and report(night)["units"][0]["recorded"] == 1
+
+
+@pytest.mark.parametrize("since", ["changed by another unit", "changed and not committed", "taken back and done again"])
+def test_nothing_is_taken_back_that_someone_else_did_since(night, since):
+    half = night.root / "src/half.py"
+
+    def reports():
+        if since == "changed by another unit":
+            write(half, "WHOLE = True\n")
+            commit(night.root, "fix: whole")
+        elif since == "taken back and done again":
+            revert(night)
+            git(night.root, "revert", "--no-edit", "HEAD")
+
+    night.go(wip(night, then=None), reports)
+    if since == "changed and not committed":
+        write(half, "MINE = True\n")
+    found = {row["unit"]: row["take_back"] for row in report(night)["unproven_commits"]}
+    if since == "taken back and done again":
+        assert [*found] == [REPORTS] and "Reapply" in named(night)[0][1][0][0] and found[REPORTS]
+    else:
+        assert found == dict.fromkeys([AUTH, *([REPORTS] if since == "changed by another unit" else [])])
+
+
+@pytest.mark.parametrize("with_what", ["git revert", "the command"])
+def test_a_session_that_takes_work_back_has_done_none_that_nobody_proves(night, with_what):
+    def reports():
+        if with_what == "git revert":
+            revert(night)
+        else:
+            do(night, report(night)["unproven_commits"][0]["take_back"])
+            commit(night.root, "Take the half of the sign-in back")
+
+    night.go(wip(night, then=None), reports)
+    assert named(night) == [] and "nothing proves" not in night.question(f"{REPORTS}-stuck")["question"]
+    assert not (night.root / "src/half.py").exists()
+
+
+def test_what_the_user_commits_after_a_crash_is_no_work_of_a_session(night):
+    killed_after(night, wip(night, then=None))
+    write(night.root / "hotfix.py", "FIXED = True\n")
+    with night.patch.context() as later:  # Git tells no less than whole seconds.
+        later.setenv("GIT_COMMITTER_DATE", f"{int(time.time()) + 2} +0000")
+        commit(night.root, "My own fix")
+    night.go(dict, night.build(BILLING, REPORTS))
+    assert named(night) == [(AUTH, [("wip: half of the sign-in", ["src/half.py"])])]
+    assert "hotfix.py" not in "".join(night.prompts)
+
+
+def test_a_unit_that_the_user_finished_needs_no_word(night):
+    night.go(wip(night), night.build(REPORTS))
+    assert named(night) and report(night)["set_aside"]
+    night.build(AUTH)()
+    commit(night.root, "feat: sign users in")
+    assert named(night) == [] and report(night)["set_aside"] == []
+    night.go(night.build(BILLING))
+    assert "nothing proves" not in night.prompts[-1]
+
+
+def test_what_another_project_left_on_the_branch_is_named_with_it(night):
+    other = second_project(night)
+    night.go(wip(night, then=None), night.build(BILLING, REPORTS))
+    night.project, night.asked = other, {**night.asked, "project": other.name}
+    night.go(night.build(AUTH, BILLING, REPORTS))
+    assert f"{AUTH} of project is not done, and this branch has work on it that nothing proves" in night.prompts[-1]
+    assert named(night) == [], "The page is about one project."
+
+
+def test_a_session_that_cannot_commit_takes_nothing_back_by_a_command(night):
+    night.go(wip(night, then=None), night.build(BILLING, REPORTS))
+    assert answer(f"{AUTH}-stuck", "a", path=night.project)[0] == 0
+    commit(night.root, "Answer")
+    night.asked["host"] = "codex"
+    night.go(night.build(AUTH))
+    look = report(night)["unproven_commits"]
+    assert "Go on from it, or take back by hand what is wrong. To see it: git diff " in night.prompts[-1] and look == []
 
 
 @pytest.mark.parametrize("then", ["proven", "undone by hand"])
@@ -94,11 +220,11 @@ def test_what_a_session_committed_is_no_longer_named_once_that_changed(night, th
             commit(night.root, "Take it back")
 
     _, rounds = night.go(commits_and_gets_stuck, night.build(BILLING, REPORTS))
-    assert [row["files"] for row in report(night)["unproven_commits"]] == [["src/auth.py"]]
+    assert named(night) == [(AUTH, [("wip", ["src/auth.py"])])]
     answer(rounds[0]["parked"], "a", path=night.project)
     commit(night.root, "Answer")
     night.go(goes_on)
-    assert report(night)["unproven_commits"] == []
+    assert named(night) == []
 
 
 def test_what_a_session_committed_itself_with_a_proven_section_needs_no_word(night):
@@ -110,7 +236,7 @@ def test_what_a_session_committed_itself_with_a_proven_section_needs_no_word(nig
         blocks(night, section=SECOND)()
 
     night.go(proves_and_commits, night.build(BILLING, REPORTS))
-    assert report(night)["unproven_commits"] == [] and "nothing proves" not in "".join(night.prompts)
+    assert named(night) == [] and "nothing proves" not in "".join(night.prompts)
 
 
 def test_what_one_project_set_aside_outlasts_a_run_of_another(night):
@@ -155,10 +281,11 @@ def test_what_a_run_that_was_cut_off_left_is_gone_on_with_on_its_branch(night):
     """Even where that branch has no commit that this one lacks: elsewhere nobody could tell its files from the user's."""
     git(night.root, "branch", "main", "HEAD")
     killed_after(night, half(night))
-    os.utime(night.root / "half.py", (night.now - 600, night.now - 600))
     git(night.root, "switch", "-q", "main")
     assert refused(night, night.project, "overnight/project") == (
         "The last run left half.py unfinished, for project on night. Go on with that first after `git switch night`, or commit or delete it.")
+    said = report(night)
+    assert said["elsewhere"]["command"] == said["next_command"] == "git switch night" and said["run"]["state"] == "cut off"
     (night.root / "half.py").unlink()
     night.patch.setattr(night.runtime.overnight_start, "_account", lambda host: None)
     asked = {**night.asked, "branch": "overnight/project"}
@@ -175,7 +302,7 @@ def test_a_branch_that_was_deleted_comes_back_by_the_command_on_the_page(night, 
     assert report(night)["elsewhere"] == {"branch": "night", "gone": True, "command": back}
     page = text(night, capsys)
     assert page.startswith("0 of 3 units built.\n") and "\n  01-auth: not started\n" in page
-    assert f"\nIts branch night was deleted, and not all it built is here. This brings it back: {back}\n" in page
+    assert f"\nIts branch night was deleted. This brings it back, with all it built: {back}\n" in page
     subprocess.run(shlex.split(back), cwd=night.root, check=True, capture_output=True)
     assert text(night, capsys).startswith("Everything is built.\n")
 

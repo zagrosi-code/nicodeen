@@ -42,6 +42,7 @@ STARTING = 120  # Seconds a new run has to say that it is on its way: it copies 
 # Allowing one of these allows anything: what they run is written in their arguments, or in files a session can change.
 OPEN = {"sh", "bash", "zsh", "fish", "python", "node", "deno", "ruby", "perl", "npx", "bunx", "uvx", "env", "xargs", "sudo", "ssh",
         "docker", "eval"}
+OPEN_END = re.compile(r".* (?:exec|dlx|x)|(?:yarn|bun|uv|poetry)\b.* run")  # Neither does what stands behind these have an end.
 INSTALLS = {"install", "add", "sync", "ci"}
 PLAIN = re.compile(r"(?!~)[^*?$`;&|<>(){}\n]+")  # A word that every shell reads as it stands.
 SHOWN = 6  # Of what a run leaves out.
@@ -208,7 +209,7 @@ def _check(root: Path, project: Path, folder: Path, asked: Mapping[str, Any]) ->
     if refused := _tree.unable(root):
         raise ValueError(f"A run commits what it builds, and Git can commit nothing here: {refused}")
     for argv in asked["commands"] or asked["outside"]:
-        if text := _session.reaches_others(argv, asked["decisions"]):
+        if text := _unattended.reaches_others(argv, asked["decisions"]):
             said, wide = _wording.pretty_command(argv), text != _wording.pretty_command(argv)
             raise ValueError(f"`{said}`{f' lets sessions run `{text}`, which' if wide else ''} reaches others, and what is published waits "
                              f"for you. {'Name the commands you mean. ' if wide else ''}To leave that to the agent, set "
@@ -228,9 +229,9 @@ def _notes(root: Path, asked: Mapping[str, Any], paid: str | None) -> list[str]:
     if commands is not None:
         if not commands:
             notes.append('No check was found in this project. Without one, sessions cannot run tests: add it, such as --allow "npm test".')
-        for argv in commands:
-            if len(argv) == 1 and re.sub(r"[\d.]+$", "", Path(argv[0]).name) in OPEN:
-                notes.append(f"`{argv[0]}` can run anything, so allowing it allows everything.")
+        for words in (_unattended.in_folder(argv)[1] for argv in commands):
+            if len(words) == 1 and re.sub(r"[\d.]+$", "", Path(words[0]).name) in OPEN or OPEN_END.fullmatch(" ".join(words)):
+                notes.append(f"`{_wording.pretty_command(words)}` can run anything, so allowing it allows everything.")
         for argv in commands:
             if (inner := _unattended.in_folder(argv)[0]) and not (root / inner).is_dir():
                 notes.append(f"There is no folder {inner} here yet, which {_unattended.listed([argv])} is for.")
@@ -304,7 +305,7 @@ def _preview(root: Path, project: Path, folder: Path, asked: dict[str, Any], pai
             "next_action": "show the user all of this, and run next_command once they agree to it",
             "units_left": left, "first_step": step.action, "may": may, "policy": _decision_policy.described(asked["decisions"]),
             "never": ["answer a question for you, change your brief or .nicodeen/config.json, rewrite commits or leave the branch",
-                      *(["push, release, deploy or publish"] if _session.refused(asked["decisions"]) else [])],
+                      *(["push, release, deploy or publish"] if _unattended.refused(asked["decisions"]) else [])],
             "ends": _ends(asked, paid), "notes": _notes(root, asked, paid),
             **({"changed_since_last_run": changed} if last and (changed := _changed(last["asked"], asked)) else {}),
             "session_command": _session.shown(asked, root, folder), "next_command": next_command}
