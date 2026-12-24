@@ -9,6 +9,17 @@ Say “use nicodeen to make this codebase easy for agents to work in”.
 - `where invoice reminder` names the places to open first, what each is for and its tests. Replayed on sixteen open-source projects, it brought up more of the past changes than a plain search on every one.
 - `agent-ready --keep` writes limits that only fall. `agent-ready --check` then fails [CI](https://zagrosi-code-nicodeen.docs7.io/ci#fail-a-build-without-a-model) or the finish check when a big file grows by more than 5%, a new one is too big for one read, new generated files turn up in searches, a new file doesn't say what it is for where at least 80% of ten or more files do, or searches find clearly fewer of the kept changes.
 
+## 0.11.9 — a second less at every command on Windows
+
+- On Windows, every command and every hook took more than a second to start, so an agent waited before each shell command, and you at each prompt. nicodeen reads its own files before it runs any of them, and asked Windows for far more memory than they need. On GitHub's Windows machines the guard now answers in 0.14 seconds instead of 1.12, and `--help` in 0.12 instead of 1.08.
+- Four hooks also load less on every system. On GitHub's Linux machines the permission hook answers in 0.10 seconds instead of 0.21, and the hook that saves your files before a risky shell command lets a harmless one pass in 0.09 instead of 0.16.
+- The guard's no now also counts where the agent's app leaves the hook's input open. Python ended with an error after it, and Codex lets a call through when its hook ends with an error.
+- Every file is still checked before anything runs, and one that was changed is still refused. Update as usual: installed hooks use the new version by themselves.
+
+## 0.11.8 — the README shows the machine at work
+
+- The README opens with a machine that takes in a sentence and gives out a tested change, and follows a small, real run through its six steps. The header moves, fits light and dark pages, and holds still for readers who ask their device for less motion.
+
 ## 0.11.7 — a scene that is jumped past is drawn to its end
 
 - On a site made with the design kit, a reader who reloaded a page far below a scene, or jumped there by a link, left the scene at its beginning or at the picture it showed last. A page that takes its colours from the scene then stayed light where it should be dark. `scene()` now draws it once more, at its end, or at its beginning for a reader who jumps back above it.

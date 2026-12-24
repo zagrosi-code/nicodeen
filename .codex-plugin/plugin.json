@@ -29,7 +29,6 @@
     "undo",
     "pull-request",
     "agents-md",
-    "agent-ready",
     "frontend-design",
     "security",
     "gemini-cli",
@@ -60,8 +59,8 @@
     ],
     "brandColor": "#E8551E",
     "screenshots": [
-      "./assets/readme-hero.svg",
-      "./assets/readme-workflow.svg"
+      "./assets/readme-hero.png",
+      "./assets/readme-run.png"
     ]
   },
   "extensions": {
