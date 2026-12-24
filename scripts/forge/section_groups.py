@@ -6,7 +6,6 @@ from datetime import datetime, timezone
 import re
 import os
 from pathlib import Path
-import tempfile
 import uuid
 
 
@@ -137,10 +136,11 @@ def _check_snapshot(root, expected):
 
 def verify(repo, identity, argv, timeout):
     from . import child_process, team_git, team_state
+    from .throwaway import ThrowawayFolder
 
     if not argv or not 0 < timeout <= 86400:
         _fail('Supply a local check command after -- and a timeout between 1 and 86400 seconds.')
-    with tempfile.TemporaryDirectory(prefix='forge-section-group-') as private:
+    with ThrowawayFolder(prefix='forge-section-group-') as private:
         clone = Path(private) / 'checkout'
         team_git._run(Path(private), 'clone', '--shared', '--no-checkout', '--', str(repo.root), str(clone))
         team_git._run(clone, '-c', f'core.hooksPath={Path(private) / "empty-hooks"}',

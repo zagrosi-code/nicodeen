@@ -15,7 +15,6 @@ from itertools import chain, islice, repeat
 from pathlib import Path, PurePosixPath
 import re
 import shlex
-import tempfile
 from typing import Any
 
 from . import integrity as _integrity
@@ -29,6 +28,7 @@ from . import provenance as _provenance
 from . import verification as _verification
 from .merge_case import Case, Git
 from .merge_leads import WIDTH
+from .throwaway import ThrowawayFolder
 
 SHOWN = 20
 LINES = 12  # Lines shown of one block, and fewer when there are many.
@@ -317,7 +317,7 @@ def _behind(git: Git, case: Case, trial: Trial, changes: list[_loss.Changes], me
 
 
 def check(root: Path, base: str | None = None, commit: str | None = None, before: str | None = None) -> dict[str, Any]:
-    with tempfile.TemporaryDirectory(prefix="nicodeen-", ignore_cleanup_errors=True) as own:
+    with ThrowawayFolder(prefix="nicodeen-") as own:
         git = Git(root, own)
         case = _merge_case.find(git, base, commit, before)
         changes = [_changes(git, case.start, side, "--") for _, side in case.sides]

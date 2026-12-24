@@ -10,7 +10,6 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
 
 from . import git_listing as _git_listing
 from . import markdown as _markdown
@@ -20,6 +19,7 @@ from . import ownership as _ownership
 from . import quality as _quality
 from . import sections as _sections
 from . import storage as _storage
+from .throwaway import ThrowawayFolder
 
 # Git C-quotes a name holding `"`, `\`, control bytes or, by default, non-ASCII bytes.
 _QUOTED_NAME = re.compile(r'"(?:[^"\\]|\\.)*"')
@@ -139,7 +139,7 @@ def revealed_index(repo: Path) -> Iterator[dict[str, str]]:
     again; the real index keeps its flags."""
     hidden = _hidden(repo)
     index = Path(repo, os.fsdecode(_git(repo, "rev-parse", "--git-path", "index").strip()))
-    with tempfile.TemporaryDirectory() as scratch:
+    with ThrowawayFolder() as scratch:
         copy = Path(scratch) / "index"
         if index.is_file():
             shutil.copy2(index, copy)  # Its timestamp keeps Git's recheck of same-second edits.

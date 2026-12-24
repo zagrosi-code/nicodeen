@@ -1,6 +1,6 @@
 # Releases
 
-## 0.11.1 — code that agents find their way in
+## 0.11.2 — code that agents find their way in
 
 Say “use nicodeen to make this codebase easy for agents to work in”.
 
@@ -8,6 +8,11 @@ Say “use nicodeen to make this codebase easy for agents to work in”.
 - `agent-ready --split FILE` shows how a file too big for one read would split: the groups of definitions that use one another, in Python, JavaScript, TypeScript, Go, Java, Kotlin, C#, Ruby, PHP, Rust and Swift.
 - `where invoice reminder` names the places to open first, what each is for, its tests and the command that runs them. Replayed on sixteen open-source projects, it brought up more of the past changes than a plain search on every one.
 - `agent-ready --keep` writes limits that only fall, and `agent-ready --check` fails [CI](https://zagrosi-code-nicodeen.docs7.io/ci#fail-a-build-without-a-model) or the finish check when a file outgrows its limit, generated files turn up in searches, a new file doesn't say what it is for, or searches find clearly less than before.
+
+## 0.11.1 — a finished check keeps its answer on Windows
+
+- On Windows, `design check` could do all its work and then answer only `[WinError 5] Access is denied`, because the browser still held a file of its temporary folder. nicodeen now tries again for two seconds, gives the answer either way and names on stderr a folder it had to leave behind.
+- Other commands that work in a temporary folder do the same, such as `pr conflicts`, `test-gaps`, `mutation-gate`, `performance`, `implement-verify --before` and a review by another provider.
 
 ## 0.11.0 — say what you need, and seven new skills
 
