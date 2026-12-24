@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from guard_support import allow, bash, denied, forge, guard, root, rules_of, settings, write_config
+from guard_support import allow, bash, denied, forge, guard, root, rules_of, write_config
 
 
 @pytest.mark.parametrize("command, entry", [

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from guard_support import ORIGIN, allow, bash, config_hint, denied, forge, git, guard, repo, rules_of
+from guard_support import ORIGIN, allow, bash, config_hint, denied, forge, git, guard, repo, root, rules_of, tree
 
 
 def test_push_rules_deny_unlisted_remotes_with_a_tokenless_hint(guard, repo):

@@ -14,7 +14,7 @@ import pytest
 
 from guard_support import (ROOT, allow, bash, denied, event, forge, git, guard, hooks, installed_command, log_records,
                            make_run, media, patch, project_command, reason, repo, root, rules_of, run_installed,
-                           settings_file, tamper_line)
+                           settings_file, tamper_line, tree)
 from runtime_support import load_runtime
 from test_hooks import cache_copy, runtime_copy, update
 

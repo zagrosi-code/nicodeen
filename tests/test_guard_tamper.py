@@ -7,8 +7,8 @@ import os
 
 import pytest
 
-from guard_support import (CLAUDE_SETTINGS, allow, bash, config_hint, denied, event, forge, git, guard, patch, root,
-                           rules_of, settings, tamper_line, tree, windows, write_config)
+from guard_support import (CLAUDE_SETTINGS, allow, bash, config_hint, denied, event, forge, git, guard, patch, repo,
+                           root, rules_of, settings, tamper_line, tree, windows, write_config)
 
 
 def test_guard_tamper_denies_tool_writes_to_the_config_and_hook_keys(guard, settings, tmp_path):

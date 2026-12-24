@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from guard_support import allow, bash, denied, forge, git, guard, media, repo, rules_of, write_config
+from guard_support import allow, bash, denied, forge, git, guard, media, repo, root, rules_of, tree, write_config
 
 
 def test_binary_commit_denies_new_media_staged_or_added_in_the_command(guard, repo):

@@ -7,7 +7,7 @@ import os
 
 import pytest
 
-from guard_support import bash, config_hint, denied, event, forge, guard, rules_of, tree, windows, write_config
+from guard_support import bash, config_hint, denied, event, forge, guard, root, rules_of, tree, windows, write_config
 
 
 def quoted(path) -> str:
