@@ -22,7 +22,10 @@ NODE = frozenset("assert assert/strict async_hooks buffer child_process cluster 
                  "querystring readline readline/promises repl require stream stream/consumers stream/promises stream/web string_decoder sys timers timers/promises "
                  "tls trace_events tty url util util/types v8 vm wasi worker_threads zlib".split())
 # What an import may name that is no script.
-_OTHER = re.compile(r"\.(?:css|less|s[ac]ss|styl|avif|gif|ico|jpe?g|png|svg|webp|mp[34]|webm|otf|ttf|woff2?|wasm|json5?|ya?ml|txt|md|gql|graphql|glsl)$")
+_OTHER = re.compile(r"\.(?:css|less|s[ac]ss|styl|avif|gif|ico|jpe?g|png|svg|webp|mp[34]|webm|otf|ttf|woff2?|wasm|node|json5?|ya?ml|txt|mdx?|gql|graphql|glsl"
+                    r"|astro|html?|svelte|vue)$")
+# A bundler takes Button.ios.tsx for one system where an import says Button.
+_SYSTEM = re.compile(r"\.(?:android|ios|macos|native|web|windows)(?=\.[cm]?[jt]sx?$)")
 # What a compiler's settings have beside JSON: comments, and a comma after the last item.
 _BESIDE_JSON = re.compile(rf'"(?:[^"\\\n]|\\.)*"|{COMMENT}|,(?=(?>\s+|{ASIDE})*+[}}\]])')
 
@@ -58,10 +61,14 @@ class Scripts:
         self.packages: dict[str, list[tuple[str, dict[str, Any]]]] = defaultdict(list)
         self.installed: set[str] = set()
         self.inner: dict[str, dict[str, Any]] = {}  # What the imports that begin with # mean, by the folder of the package.
+        self.mains: dict[str, list[str]] = {}  # What an import of the folder itself means.
+        self.systems: dict[str, list[str]] = defaultdict(list)  # The files for one system, by the name they have without it.
         self.configs: dict[str, tuple[str | None, dict[str, Any] | None, list[str]]] = {}
         self.aliases: dict[str, list[tuple[str, dict[str, Any]]]] = defaultdict(list)
         self.above: dict[str, tuple[list[tuple[str, dict[str, Any]]], str]] = {}
         for path, text in files.items():
+            if (plain := _SYSTEM.sub("", path)) != path:
+                self.systems[plain].append(path)
             if path.endswith(".json") and SETTINGS.search(path) and len(text) <= 1_000_000:
                 try:
                     self._read(path, text)
@@ -83,6 +90,7 @@ class Scripts:
             for table in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
                 self.installed.update(package.removeprefix("@types/") for package in data.get(table, ()))
             self.inner[folder] = dict(data.get("imports", {}))
+            self.mains[folder] = [target for field in ("types", "module", "main") for target in _targets(data.get(field))]
             return
         data = json.loads(_BESIDE_JSON.sub(lambda found: found[0] if found[0][0] == '"' else " ", text))
         options = data.get("compilerOptions", {})
@@ -115,7 +123,9 @@ class Scripts:
 
     def _bases(self, folder: str, module: str) -> Iterator[str]:
         if module.startswith("."):
-            yield posixpath.join(folder, module)
+            yield (place := posixpath.join(folder, module))
+            for target in self.mains.get(posixpath.normpath(place).removeprefix("."), ()):
+                yield posixpath.join(place, target)
             return
         aliases, own = self._near(folder)
         for root, table in aliases:
@@ -143,14 +153,15 @@ class Scripts:
         place = posixpath.dirname(path), module
         if place in self.known:
             return self.known[place]
-        matches = set()
+        matches, systems = set(), set()
         for candidate in map(posixpath.normpath, self._bases(*place)):
             stem, end = posixpath.splitext(candidate)
             ends = (*TS_SUFFIXES, ".d.ts")
             names = [*((stem + one for one in WRITTEN[end]) if end in WRITTEN else (candidate + one for one in ends)),
                      *(posixpath.normpath(f"{candidate}/index{one}") for one in ends)]
             matches.update(name for name in names if name in self.files)
-        self.known[place] = dict.fromkeys(matches, sum(not DECLARES.search(name) for name in matches) > 1)
+            systems.update(path for name in names for path in self.systems.get(name, ()))
+        self.known[place] = dict.fromkeys(systems, True) | dict.fromkeys(matches, sum(not DECLARES.search(name) for name in matches) > 1)
         return self.known[place]
 
     def below(self, path: str, beginning: str) -> list[str] | None:
@@ -167,16 +178,18 @@ class Scripts:
         return None if any(place == "/" for place, _ in places) else ["/" + place + "/" * folder for place, folder in places]
 
     def outer(self, module: str) -> str:
-        """What an import calls its module when it leads nowhere: nothing for a path from the file itself, for Node's own, for an
-        installed package and for what is no script."""
+        """What an import calls its module when it leads nowhere: nothing for Node's own, for an installed package and for what is no
+        script."""
         name = _package(module)
-        return ("" if module.startswith(".") or ":" in module or module in NODE or _OTHER.search(module)
-                or name in self.installed and name not in self.packages else module)
+        return "" if ":" in module or module in NODE or _OTHER.search(module) or name in self.installed and name not in self.packages else module
 
-    def may_mean(self, module: str, path: str) -> bool:
-        """Whether an import that leads nowhere may mean this file, as one by an alias that only a bundler knows."""
+    def may_mean(self, module: str, path: str, by: str) -> bool:
+        """Whether an import that leads nowhere may mean this file, as one by an alias or an ending that only a bundler knows."""
         *folders, name = path.split("/")
         name = name.split(".")[0]
+        if module.startswith("."):
+            plain = "/".join([*folders, name])
+            return posixpath.normpath(posixpath.join(posixpath.dirname(by), module)) in (plain, plain.removesuffix("/index"))
         if name == "index":  # It goes by the folder it stands for.
             name = next((folder for folder in reversed(folders) if folder not in ("src", "lib", "dist")), name)
         return posixpath.basename(module).split(".")[0] == name

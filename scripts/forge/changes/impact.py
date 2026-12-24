@@ -132,7 +132,7 @@ class Index:
             if standard and not part and not any(re.search(rf"\b{re.escape(name.name)}\b", self.files[held]) for held in whole):
                 continue  # Python's own module has it, not the one here of the same name.
             # Where one of the two is here, the other is no import that leads nowhere.
-            outer = "" if node.level or whole or part else self.modules.outer(module)
+            outer = "" if whole or part else module if node.level else self.modules.outer(module)
             self._link(whole, Link(path, name.lineno, name.name, local, "import", exports, uncertain=name.name == "*", module=outer))
             self._link(part, Link(path, name.lineno, "*", local, "namespace", exports, module=submodule if outer and not file else ""))
 
@@ -166,10 +166,10 @@ class Index:
         links, members = [], {}
         line, previous = 1, 0
 
-        def link(module, line, name, local, kind, exports=(), uncertain=False):
+        def link(module, line, name, local, kind, exports=(), uncertain=False, whole=False):
             module = module.rpartition("!")[2].partition("?")[0]  # The rest is for the bundler.
-            files = self.scripts.found(path, module)
-            self._link(files, Link(path, line, name, local, kind, exports, uncertain, "" if files else self.scripts.outer(module)))
+            files = self.scripts.found(path, module)  # An address is `whole`, so one that leads to no script means another file.
+            self._link(files, Link(path, line, name, local, kind, exports, uncertain, "" if files or whole else self.scripts.outer(module)))
 
         def loads(texts):
             """Link to whatever these beginnings of a path lead to."""
@@ -185,7 +185,7 @@ class Index:
             if match["namespace"]:
                 members.setdefault(match["namespace"] + "." + match["member"], line)
             elif loaded := match["url"] or match["whole"] and match["dynamic"]:
-                link(loaded, line, "*", "*", "dynamic", uncertain=True)
+                link(loaded, line, "*", "*", "dynamic", uncertain=True, whole=bool(match["url"]))
             elif match["load"]:
                 if source[previous - 1:previous] != ".":  # Not a method of that name.
                     loads([match["dynamic"] or ""])
@@ -230,7 +230,8 @@ class Index:
     def _may_mean(self, link, path):
         """Whether an import that leads to no file here may mean this one."""
         python = path.endswith(".py")
-        return link.path.endswith(".py") == python and (self.modules if python else self.scripts).may_mean(link.module, path)
+        return link.path.endswith(".py") == python and (self.modules.may_mean(link.module, path) if python
+                                                        else self.scripts.may_mean(link.module, path, link.path))
 
     def _peers(self, path):
         return [{"name": row["name"], "id": row["id"], "stale": row.get("stale", False)}

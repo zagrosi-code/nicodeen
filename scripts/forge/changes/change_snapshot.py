@@ -15,6 +15,7 @@ from typing import NamedTuple
 
 from ..core import child_process
 from ..core.git_files import blob_hash, blob_id
+from ..core.wording import some
 from ..testing import project_copy
 from . import script_paths
 from .diffs import _decoded
@@ -30,6 +31,9 @@ BINARY = re.compile(r"\.(?:7z|a|avif?|bin|bmp|bz2|class|dat|db|dll|dylib|eot|exe
                     r"onnx|otf|parquet|pdf|png|psd|pyc|safetensors|so|sqlite3?|tar|tgz|tiff?|ttf|war|wasm|wav|web[mp]|whl|woff2?|xz|zip|zst)$", re.IGNORECASE)
 CHANGING = "Unmerged or changing file. Resolve it and retry."
 SOURCE_SUFFIXES = {".py", ".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"}
+# What imports Python, or else JavaScript, and is no source here: by its ending, and without one by what its first line starts, as in bin/www.
+UNREAD = {True: (".ipynb", ".pyi", ".pyw", ".pyx"), False: (".astro", ".htm", ".html", ".mdx", ".svelte", ".vue")}
+STARTS = {True: re.compile(rb"#!.*(?:python|pypy|\buv\b)"), False: re.compile(rb"#!.*\b(?:bun|deno|node|tsx|zx)")}
 WORKTREE = "worktree"  # What a snapshot of the files on disk has in place of a commit.
 MOST_STEPS = 1000  # Through the folders and links that one link names; more are a loop.
 
@@ -57,6 +61,25 @@ def _path(name: str) -> Path:
 
 def is_source(path):
     return path.suffix in SOURCE_SUFFIXES or path.suffix == ".json" and bool(script_paths.SETTINGS.search(path.name))
+
+
+def unread(root: Path, names: Collection[str]) -> dict[bool, list[str]]:
+    """The files on disk that import Python, or else JavaScript, and are not read for it."""
+    firsts = {}
+    for name in names:
+        if "." not in name.rpartition("/")[2]:
+            try:
+                with open(root / name, "rb") as stream:
+                    firsts[name] = stream.readline(200)
+            except OSError:  # Gone, a submodule or closed to this user, who then can't run it either.
+                continue
+    return {python: sorted(name for name in names if name.endswith(kinds) or STARTS[python].match(firsts.get(name, b"")))
+            for python, kinds in UNREAD.items()}
+
+
+def not_searched(unread: list[str]) -> list[str]:
+    """What to say of files that are not read and may hide a user."""
+    return [f"Their imports are not read, so search them: {some(unread, 3)}."] if unread else []
 
 
 @dataclass

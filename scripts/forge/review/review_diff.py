@@ -37,7 +37,7 @@ def impact_command(args):
             sessions = []
             snapshot.gaps.append("Team reservations are unavailable. Confirm ownership before editing.")
         result = impact.analyze(files, args.source, args.symbol, sessions)
-        result["gaps"].extend(snapshot.gaps)
+        result["gaps"] += change_snapshot.not_searched(change_snapshot.unread(root, snapshot.listed)[args.source.endswith(".py")]) + snapshot.gaps
         return output.print_json({"success": True, **result}, text=_impact_lines)
     except (OSError, ValueError, RecursionError) as exc:
         return output.print_json({"success": False, "error": str(exc)}, 1)

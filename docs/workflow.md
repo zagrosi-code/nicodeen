@@ -26,8 +26,9 @@ It reads the project as it is on disk, changes nothing and names the first few o
   matching [lessons](lessons.md); and who reserved what on the [team board](collaboration.md), as this computer last saw it.
 - **A depth** to build at. It is advice, and yours counts. It says lean, unless a path speaks of sign-in, payments or the
   database (deep), or more than four code files change or more than five may import them (standard).
-- **What it could not cover**, such as another language or the imports in a notebook, a stub or a `.vue` or `.html` file.
-  It says “Imported by nothing here” only when it read every import. Then search for what starts the file.
+- **What it could not cover**, such as another language or the imports in a notebook, a stub, a script without an ending
+  or a `.vue` or `.html` file. It says “Imported by nothing here” only when it read every import. Then search for what
+  starts the file.
 
 ## Compare dependencies
 

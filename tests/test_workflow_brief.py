@@ -106,6 +106,17 @@ def test_a_user_is_found_however_it_imports_the_file(shop):
     ({"edited.py": "def load(): return 1\n", "__init__.py": "from . import edited\n"}, ["__init__.py"], []),
     # A script takes the file beside it, not one that another folder has under src.
     ({"b/edited.py": "def load(): return 1\n", "b/main.py": "from edited import load\n", "a/src/edited.py": "def load(): return 2\n"}, ["b/main.py"], []),
+    # What a folder's own settings call its main file, by whoever takes the folder.
+    ({"kit/lib/edited.js": "exports.load = 1;\n", "kit/package.json": '{"main": "./lib/edited"}', "kit/demo/basic.js": "const kit = require('..');\nkit.load;\n",
+      "page.ts": "import { load } from './kit/';\n", "kit/lib/a.js": "require('.');\n"}, ["kit/demo/basic.js", "page.ts"], []),
+    # A bundler takes one of these for the import, as the system wants it that it builds for. Another has an ending that only its settings know.
+    ({"web/edited.ios.tsx": "export const load = 1;\n", "web/edited.tsx": "export const load = 2;\n", "web/page.tsx": "import { load } from './edited';\n"}, [], ["web/page.tsx"]),
+    ({"web/edited.tsx": "export const load = 2;\n", "web/edited.ios.tsx": "export const load = 1;\n", "web/page.tsx": "import { load } from './edited';\n"}, ["web/page.tsx"], []),
+    ({"web/edited.desktop.ts": "export const load = 1;\n", "web/page.ts": "import { load } from './edited';\n", "kit/page.ts": "import { load } from './edited';\n"},
+     [], ["web/page.ts"]),
+    ({"web/edited/index.desktop.ts": "export const load = 1;\n", "web/page.ts": "import './edited';\n"}, [], ["web/page.ts"]),
+    # One package that two folders hold a part of.
+    ({"b/src/acme/edited.py": "def load(): return 1\n", "a/src/acme/shop.py": "from .edited import load\n"}, [], ["a/src/acme/shop.py"]),
     # Git ignores it, and others import it all the same.
     ({"made/edited.ts": "export const load = 1;\n", ".gitignore": "made/\n", "page.ts": "import { load } from './made/edited';\n"}, ["page.ts"], []),
     # The compiler's settings say where an import starts: with a folder that is called like a module of Node, by what they extend, in a jsconfig.json.
@@ -208,18 +219,31 @@ def test_a_file_that_nothing_leads_to_is_named_with_the_reason(shop):
     # Files that import too: some that nothing here reads, one with a name that is computed, one that does not parse, an alias of a bundler.
     ({"edited.py": "", "tour.ipynb": "{}", "types/a.pyi": "", "run.pyw": "", "b.vue": ""}, "Their imports are not read, so search them: run.pyw, tour.ipynb, types/a.pyi."),
     ({"edited.ts": "", "index.html": "", "docs/a.mdx": "", "b.pyi": ""}, "Their imports are not read, so search them: docs/a.mdx, index.html."),
+    ({"edited.js": "", "bin/www": "#!/usr/bin/env node\nrequire('../edited');\n", "bin/serve": "#!/usr/bin/python3 -I\n", "bin/x": "#!/bin/sh\nnode .\n", "NOTICE": ""},
+     "Their imports are not read, so search them: bin/www."),
+    ({"edited.py": "", "bin/www": "#!/usr/bin/env -S bun run\n", "bin/serve": "#! /usr/bin/env -S uv run --script\n"}, "Their imports are not read, so search them: bin/serve."),
     ({"edited.py": "", "a.py": "import importlib\n\nfor name in NAMES: importlib.import_module(name)\n", "b.py": "import runpy\nrunpy.run_path(NAME)\n"},
      "These load a module by a name that is computed as they run: a.py:3, b.py:2."),
     ({"edited.js": "", "a.js": "exports.load = (name) => require(name);\n", "b.ts": "const all = import.meta.glob(PLACES);\n", "c.js": "tool.require(name);\n"},
      "These load a module by a name that is computed as they run: a.js:1, b.ts:1."),
-    ({"edited.ts": "", "a.ts": "import { load } from '$kit/orders';\nimport './gone';\nimport 'node:fs';\nimport '@/theme.css';\n"},
-     "These imports lead to no file that was found: $kit/orders (a.ts:1)."),
+    ({"edited.ts": "", "a.ts": "import { load } from '$kit/orders';\nimport './gone';\nimport 'node:fs';\nimport '@/theme.css';\nimport './App.vue';\n"
+       "const here = new URL('./', import.meta.url);\n"}, "These imports lead to no file that was found: ./gone (a.ts:2), $kit/orders (a.ts:1)."),
     ({"edited.py": "", "a.py": "import ("}, "a.py: invalid or unsupported Python. Inspect its imports manually."),
     ({"edited.ts": "", "web/tsconfig.json": "{"}, "web/tsconfig.json: cannot resolve project aliases from this configuration.")])
 def test_what_no_import_leads_to_may_be_used_where_one_was_not_read(shop, files, said):
     write(shop, files)
     edited = next(iter(files))
     assert brief(shop, edited)["gaps"] == [f"No import that could be read leads to it, but not every one could, so search for its name: {edited}.", said]
+
+
+def test_impact_names_the_same_users_and_what_was_not_read(shop):
+    write(shop, {"web/Button.ios.tsx": "export const Button = 1;\n", "web/Wide.desktop.tsx": "export const Wide = 1;\n", "app.js": "exports.start = 1;\n",
+                 "web/Home.tsx": "import { Button } from './Button';\nimport { Wide } from './Wide';\n", "bin/www": "#!/usr/bin/env node\nrequire('../app');\n"})
+    for path, name, by in (("web/Button.ios.tsx", "Button", {"web/Home.tsx": "uncertain"}), ("web/Wide.desktop.tsx", "Wide", {"web/Home.tsx": "uncertain"}), ("app.js", "start", {})):
+        impact = json.loads(run_raw("impact", "--target-dir", str(shop), "--file", path, "--symbol", name).stdout)
+        report, missing = brief(shop, path), "Their imports are not read, so search them: bin/www."
+        assert {row["path"]: row["confidence"] for row in impact["callers"]} == users(report) == by
+        assert missing in impact["gaps"] and missing in report["gaps"]
 
 
 def test_an_import_of_an_installed_package_is_none_of_the_project(shop):

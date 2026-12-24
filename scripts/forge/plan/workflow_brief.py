@@ -30,8 +30,6 @@ BUILDS = re.compile("|".join((pr_split.PACKAGES.pattern, dependency_advice.REQUI
                               r"(?:^|/)(?:CMakeLists\.txt|Makefile)$")))
 PROSE = (".md", ".mdx", ".rst", ".txt")
 WORKLOAD = re.compile(r"(?<![a-z0-9])(?:bench(?:mark)?s?|perf|workloads?)(?![a-z0-9])", re.IGNORECASE)
-# What imports Python, or else JavaScript, and is not read.
-UNREAD = {True: (".ipynb", ".pyi", ".pyw", ".pyx"), False: (".astro", ".htm", ".html", ".mdx", ".svelte", ".vue")}
 
 
 def _namesakes(path: str, names: Iterable[str]) -> list[str]:
@@ -178,7 +176,7 @@ def _brief(root: Path, given: list[str], base: str | None, most: dict[str, int |
     index = impact.Index(sources, [], dependency_advice.declared(root, working.listed) if any(path.endswith(".py") for path in files) else ())
     found, used = _callers(index, sources, files, gaps)
     sparse = (provenance.git(root, "config", "--bool", "--get", "core.sparseCheckout", check=False) or "").strip() == "true"
-    unread = {python: sorted(name for name in working.listed if name.endswith(kinds)) for python, kinds in UNREAD.items()}
+    unread = change_snapshot.unread(root, working.listed)
 
     def sure(path: str) -> bool:
         """Whether every import was read that may lead to a file."""
@@ -193,8 +191,7 @@ def _brief(root: Path, given: list[str], base: str | None, most: dict[str, int |
             *(doubt for python in sorted({path.endswith(".py") for path in unknown if path in sources}) for doubt in index.doubts(python)), *gaps]
     if start.note or not start.tip:
         gaps.append(start.note if start.tip else "No accepted branch is known here, so nothing is shown as an example. Name one with --base.")
-    if others := [name for python in sorted({path.endswith(".py") for path in files if path in sources}) for name in unread[python]]:
-        gaps.append(f"Their imports are not read, so search them: {wording.some(others, 3)}.")
+    gaps += change_snapshot.not_searched([name for python in sorted({path.endswith(".py") for path in files if path in sources}) for name in unread[python]])
     if sparse:
         gaps.append("This is a sparse checkout, so nothing outside it was read.")
     sessions = _board(root, gaps)
