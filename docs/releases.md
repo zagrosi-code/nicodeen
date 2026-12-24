@@ -1,10 +1,15 @@
 # Releases
 
-## 0.11.1 — verify before publishing
+## 0.11.3 — finds old names in your instructions
 
-- The release command and npm workflow check the latest main push and final validation job for the exact commit. A missing, pending or failed check stops publication.
-- `doc-check` flags retired user test calls in saved instructions. The stable updater explains the [replacement commands](upgrading.md) without editing instructions.
-- Windows runs browser-heavy CLI tests in sequence. A failed check now shows its original diagnostics.
+- `doc-check` points out calls to the old skill `usertest` in `AGENTS.md`, `CLAUDE.md` and other instruction files, and names its new name, `user-testing`. On a Mac, the automatic updater reminds you once. Neither edits your files: [what to change](upgrading.md#check-saved-instructions-from-before-0110).
+- When macOS refuses the schedule for automatic updates, `auto-update install` still shows what its check found.
+- A release now needs a green test run of exactly its commit on main, and the npm workflow looks again before it publishes.
+
+## 0.11.1 — a finished check keeps its answer on Windows
+
+- On Windows, `design check` could do all its work and then answer only `[WinError 5] Access is denied`, because the browser still held a file of its temporary folder. nicodeen now tries again for two seconds, gives the answer either way and names on stderr a folder it had to leave behind.
+- Other commands that work in a temporary folder do the same, such as `pr conflicts`, `test-gaps`, `mutation-gate`, `performance`, `implement-verify --before` and a review by another provider.
 
 ## 0.11.0 — say what you need, and seven new skills
 

@@ -82,8 +82,8 @@ def _check_release(previous, state, messages):
         "commit": release.commit,
         "last_success_date": datetime.now().date().isoformat(),
     }
-    # A standalone runner from before 0.11.1 may already have installed this version.
-    remind = verified and not is_ahead("0.11.1", release.version) and not previous.get("user_testing_reminded")
+    # A standalone runner from before 0.11.3 may already have installed this version.
+    remind = verified and not is_ahead("0.11.3", release.version) and not previous.get("user_testing_reminded")
     if remind:
         stamp["user_testing_reminded"] = True
     # The commits of newer releases withdrawn since, so that none returns on another commit unnoticed.

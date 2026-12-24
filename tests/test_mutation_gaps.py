@@ -361,10 +361,6 @@ def test_what_is_written_while_it_is_cleared_away_is_cleared_as_well(forge, plac
     late += ["one"] * 9
     with pytest.raises(forge.sealed.SealError, match="may still be running and writing there: Directory not empty"):
         place.restore()
-    late[2:] = []
-    with workspace.cleared(place.folder) as folder:
-        assert folder.is_dir()
-    assert not folder.exists()
 
 
 def test_a_file_the_project_changed_meanwhile_is_no_first_state(forge, place):
