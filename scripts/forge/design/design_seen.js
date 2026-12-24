@@ -22,7 +22,7 @@
     first = !kept.first;
   if (first) kept.first = new Map();
   const root = document.documentElement,
-    scroller = document.scrollingElement,
+    scroller = document.scrollingElement ?? root, // A page of the old kind may name none.
     READER = [document.body, ...document.querySelectorAll("body *")]
       .filter(el => el && el.scrollHeight > el.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(el).overflowY) && el.clientHeight > innerHeight * 0.5 && el.clientWidth > innerWidth * 0.4)
       .sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0],

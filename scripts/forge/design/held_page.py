@@ -15,7 +15,7 @@ from . import browser as _browser
 SLICE, SLICES = 50, 20  # Milliseconds the page lives before the browser draws and we look whether it has asked for something, or more, so that a long wait takes this many.
 PATIENCE = 8.0  # Seconds for a request or a picture that is on its way. One that takes longer never ends, and isn't waited for again.
 TILE = 2048  # Pixels of the squares a page is drawn in. A curve on the border of two comes out a few shades off, so there should be few borders.
-# Animated pictures show their first frame, scrolling jumps, and a frame is drawn as soon as one is asked for, with every picture in it. The processor paints and
+# Animated pictures show their first frame and drawings what is written in them, scrolling jumps, and a frame is drawn as soon as one is asked for, with every picture in it. The processor paints and
 # lays the layers over each other: a graphics card sets the same letters a shade apart from one visit to the next. What a page draws with WebGL is still the card's.
 FLAGS = ("--blink-settings=imageAnimationPolicy=2", "--disable-smooth-scrolling", "--disable-frame-rate-limit", "--disable-gpu-vsync",
          "--disable-checker-imaging", "--disable-gpu-compositing", "--disable-partial-raster",
@@ -28,9 +28,11 @@ CLOCK = """start => {
   const {port1, port2} = new MessageChannel(), timers = new Map(), told = new WeakMap(), still = new CSSStyleSheet();
   still.replaceSync("*{scroll-behavior:auto!important;caret-color:transparent!important}progress:indeterminate{appearance:none!important}");
   const turns = [];
-  let now = 0, count = 0, level = 0, busy = 0, seed = 1, frames = new Map(), drawn, patience = 2000, lost = new Set(), age = 0;
+  let now = 0, questions = 0, count = 0, level = 0, busy = 0, seed = 1, frames = new Map(), drawn, patience = 2000, lost = new Set(), age = 0;
   // Whatever waits in the browser's queue goes first.
-  port1.onmessage = () => turns.shift()();
+  port1.onmessage = () => { questions = 0; turns.shift()(); };
+  // A script may wait by asking for the time until enough of it has passed. After so many questions in one turn, each of them takes a moment.
+  const time = () => ++questions > 10000 ? now += .02 : now;
   const turn = () => new Promise(done => { turns.push(done); port2.postMessage(0); });
   const run = (work, given) => { try { typeof work === "function" ? work.apply(globalThis, given) : (0, eval)(String(work)); } catch (error) { complain(error); } };
   const put = (work, ms, again, given) => { const id = ++count, late = Math.max(Number(ms) || 0, again || level > 4 ? 4 : 0); timers.set(id, {id, at: now + late, every: again && late, level: level + 1, work, given}); return id; };
@@ -40,9 +42,9 @@ CLOCK = """start => {
   give(globalThis, "clearTimeout", drop); give(globalThis, "clearInterval", drop);
   give(globalThis, "requestAnimationFrame", work => { frames.set(++count, work); return count; }); give(globalThis, "cancelAnimationFrame", id => { frames.delete(id); drawn?.delete(id); });
   give(globalThis, "requestIdleCallback", work => put(() => work({didTimeout: false, timeRemaining: () => 50}), 1, false, [])); give(globalThis, "cancelIdleCallback", drop);
-  give(Performance.prototype, "now", () => now); Object.defineProperty(Performance.prototype, "timeOrigin", {get: () => start, configurable: true});
+  give(Performance.prototype, "now", time); Object.defineProperty(Performance.prototype, "timeOrigin", {get: () => start, configurable: true});
   Object.defineProperty(Event.prototype, "timeStamp", {get() { if (!told.has(this)) told.set(this, now); return told.get(this); }, configurable: true});
-  const Real = Date, date = () => Math.floor(start + now);
+  const Real = Date, date = () => Math.floor(start + time());
   globalThis.Date = new Proxy(Real, {construct: (_, given, made) => Reflect.construct(Real, given.length ? given : [date()], made), apply: () => new Real(date()).toString(), get: (_, name) => name === "now" ? date : Reflect.get(Real, name)});
   give(Real.prototype, "constructor", globalThis.Date);
   const next = () => seed = seed * 48271 % 2147483647;
@@ -59,6 +61,10 @@ CLOCK = """start => {
   heed(globalThis.SubtleCrypto?.prototype, ["decrypt", "deriveBits", "deriveKey", "digest", "encrypt", "importKey", "sign", "verify"], promised);
   heed(IDBFactory.prototype, ["open", "deleteDatabase"], asked); for (const kind of [IDBObjectStore, IDBIndex]) heed(kind.prototype, ["add", "clear", "count", "delete", "get", "getAll", "getAllKeys", "getKey", "openCursor", "put"], asked);
   heed(Worker.prototype, ["postMessage"], (_, end, worker) => { worker.addEventListener("message", end, {once: true}); wait(end, 1000); });  // One that never answers is not waited for.
+  // A component keeps what is in it to itself, so each of them is asked.
+  const trees = new Set([document]), attach = Element.prototype.attachShadow, films = () => [...trees].flatMap(tree => [...tree.querySelectorAll("video")]);
+  give(Element.prototype, "attachShadow", function (...given) { const tree = attach.apply(this, given); trees.add(tree); return tree; });
+  const written = () => { for (const tree of trees) for (const one of tree.querySelectorAll("*")) if (one.shadowRoot) trees.add(one.shadowRoot); };
   // The zoom by a hair that a picture is taken with is no news.
   let wide = Math.round(visualViewport.width); visualViewport.addEventListener("resize", event => { const was = wide; wide = Math.round(visualViewport.width); if (wide === was) event.stopImmediatePropagation(); });
   const step = async ms => {
@@ -73,27 +79,26 @@ CLOCK = """start => {
       else { if (first.every) first.at = now + first.every; else timers.delete(first.id); level = first.level; run(first.work, first.given); }
       await turn(); level = 0;
     }
-    now = end;
+    now = Math.max(now, end);
     for (let i = 0; i < globalThis.length; i++) try { await globalThis[i][key]?.step(ms); } catch { /* A frame of another site. */ }
   };
   // Whoever waits to come into view, or for another size, hears of it with the next drawing. A page that was drawn before will be again, however busy the computer is.
   const shown = () => Promise.race([new Promise(done => draw(() => turn().then(turn).then(() => { patience = 20000; done(); }))), new Promise(done => wait(done, patience))]);
   const rest = () => {
     let ended = 0;
-    if (!document.adoptedStyleSheets.includes(still)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, still];
-    for (const one of document.getAnimations()) { if (one.playState !== "running" || one.timeline !== document.timeline) continue;
+    for (const tree of trees) if (!tree.adoptedStyleSheets.includes(still)) tree.adoptedStyleSheets = [...tree.adoptedStyleSheets, still];
+    for (const one of [...trees].flatMap(tree => tree.getAnimations())) { if (one.playState !== "running" || !(one.timeline instanceof DocumentTimeline)) continue;
       try { if (one.effect.getComputedTiming().endTime === Infinity) { one.pause(); one.currentTime = 0; } else { one.finish(); ended++; } } catch { /* One that runs backwards for ever. */ } }
-    for (const drawing of document.querySelectorAll("svg")) if (!drawing.ownerSVGElement && !drawing.animationsPaused()) { drawing.pauseAnimations(); drawing.setCurrentTime(3); }
-    for (const film of document.querySelectorAll("video")) if (!film.paused || film.currentTime) { film.pause(); film.currentTime = 0; }
+    for (const film of films()) if (!film.paused || film.currentTime) { film.pause(); film.currentTime = 0; }
     for (let i = 0; i < globalThis.length; i++) try { ended += globalThis[i][key]?.rest() ?? 0; } catch { /* A frame of another site. */ }
     return ended;
   };
   // Whether nothing of the page's own is due for so long.
   const idle = ms => { if (frames.size) return false; for (const one of timers.values()) if (one.at <= now + ms) return false;
     for (let i = 0; i < globalThis.length; i++) try { if (globalThis[i][key]?.idle(ms) === false) return false; } catch { /* A frame of another site. */ } return true; };
-  const seeking = () => [...document.querySelectorAll("video")].filter(film => film.seeking);
+  const seeking = () => films().filter(film => film.seeking);
   globalThis[key] = {step, rest, idle, busy: () => busy + seeking().filter(film => !lost.has(film)).length, forget: () => { age++; busy = 0; lost = new Set(seeking()); },
-    advance: async (ms, left, first) => { if (first) await shown(); await step(ms); await shown(); const ended = rest(); if (ended) await shown(); return [ended, idle(left)]; }};
+    advance: async (ms, left, first) => { if (first) { await shown(); written(); } await step(ms); await shown(); const ended = rest(); if (ended) await shown(); return [ended, idle(left)]; }};
 }"""
 GONE = ("Cannot find context", "context was destroyed", "navigated or closed", "Promise was collected")  # The page has gone to another address.
 # Has all that is in sight painted from nothing, the pictures decoded. The browser keeps a layer that grows as it first painted it, one that moves by a share of a pixel
@@ -117,6 +122,8 @@ class HeldPage(_browser.Page):
         self._beside: int | None = None  # The world our own functions run in.
         self._endless: set[str] = set()
         self.before(CLOCK, start)
+        self.call("Animation.enable")  # An animation has the browser's own clock. It ends when `rest` says so, and not by itself on a slow computer.
+        self.call("Animation.setPlaybackRate", {"playbackRate": 0})
 
     def open(self, url: str, seconds: float = 30) -> None:
         self._endless.clear()

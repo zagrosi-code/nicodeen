@@ -52,15 +52,15 @@ LACKS = {"scripts": ("js", "mjs"), "pictures": ("webp", "avif", "jpg", "jpeg", "
 NO_WEBGL = "() => { const real = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...more) { return /webgl/.test(kind) ? null : real.call(this, kind, ...more); }; }"
 SHEET = 1560  # Pixels on a sheet's longer side: what current vision models read without shrinking it.
 LOCAL = re.compile(r"(?:file|data|about):|https?://(?:localhost|127\.0\.0\.1|\[::1\])(?:[:/]|$)")
-# What the reader scrolls: the window, or the large box inside it that an app scrolls instead.
-READER = """const root = document.scrollingElement, reader = root.scrollHeight > innerHeight + 2 ? root : [document.body, ...document.querySelectorAll("body *")]
+# What the reader scrolls: the window, or the large box inside it that an app scrolls instead. A page of the old kind may name no element that stands for the window.
+READER = """const root = document.scrollingElement ?? document.documentElement, reader = root.scrollHeight > innerHeight + 2 ? root : [document.body, ...document.querySelectorAll("body *")]
   .filter(el => el && el.scrollHeight > el.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(el).overflowY) && el.clientHeight > innerHeight * .5 && el.clientWidth > innerWidth * .4)
   .sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0] || root;"""
 HEIGHT = f"() => {{ {READER} return Math.round(reader === root ? root.scrollHeight : reader.scrollHeight - reader.clientHeight + innerHeight); }}"
 PLACE = f"() => {{ {READER} return Math.round(reader === root ? scrollY : reader.scrollTop); }}"
 # Go to a place and wait for what starts there. A script's own motion cannot be seen, so a stage gets the whole time, and what that sets off a little more.
 GO = f"""(top, most, held) => new Promise(done => {{
-  {READER} reader.scrollTo({{top, behavior: "instant"}});
+  {READER} (reader === root ? globalThis : reader).scrollTo({{top, behavior: "instant"}});
   const began = performance.now(), busy = () => document.getAnimations().some(a => a.playState === "running" && a.effect?.getComputedTiming().iterations !== Infinity);
   const look = () => performance.now() - began > most + 500 || (performance.now() - began > most || !held) && !busy() ? done() : setTimeout(look, 50);
   setTimeout(look, 150);
@@ -68,9 +68,9 @@ GO = f"""(top, most, held) => new Promise(done => {{
 # Read through the page once, so lazy images load and reveals run, then return to where it opened.
 SETTLE = f"""async () => {{
   const jump = new CSSStyleSheet(); jump.replaceSync("*{{scroll-behavior:auto!important}}"); document.adoptedStyleSheets = [...document.adoptedStyleSheets, jump];
-  {READER} const top = reader === root ? scrollY : reader.scrollTop;
-  for (let y = 0; y < Math.min(reader.scrollHeight, 40000); y += innerHeight * .7) {{ reader.scrollTo({{top: y, behavior: "instant"}}); await new Promise(done => setTimeout(done, 50)); }}
-  reader.scrollTo({{top, behavior: "instant"}});
+  {READER} const top = reader === root ? scrollY : reader.scrollTop, go = y => (reader === root ? globalThis : reader).scrollTo({{top: y, behavior: "instant"}});
+  for (let y = 0; y < Math.min(reader.scrollHeight, 40000); y += innerHeight * .7) {{ go(y); await new Promise(done => setTimeout(done, 50)); }}
+  go(top);
   await new Promise(done => setTimeout(done, 700));
 }}"""
 STAGES = f"""() => {{
@@ -89,7 +89,7 @@ COVER = """async png => {
   return off / (W * H);
 }"""
 FULL = 0.45  # On pages people praise, the fullest moment of a scene covers 60% of the screen or more.
-MOVE = f"top => {{ {READER} reader.scrollTo({{top, behavior: 'instant'}}); }}"
+MOVE = f"top => {{ {READER} (reader === root ? globalThis : reader).scrollTo({{top, behavior: 'instant'}}); }}"
 # Slows a page's clock, so that a film taken frame by frame plays at the page's own speed, and sets it to where a part of the film begins.
 SLOW = """(rate, start) => {
   const now = performance.now.bind(performance), date = Date.now, first = date(), frame = requestAnimationFrame.bind(globalThis), wait = setTimeout.bind(globalThis), again = setInterval.bind(globalThis);

@@ -169,7 +169,7 @@ def test_an_answer_that_is_never_read_to_its_end_is_waited_for_once(page, monkey
 
 
 def test_animations_that_start_each_other_without_end_are_left_at_the_same_place(page):
-    with server(lambda _: "<p id=out>0</p><script>let n = 0; (function next() { out.textContent = n++; out.animate([{opacity: 1}, {opacity: .5}], 400).onfinish = next; })()</script>") as address:
+    with server(lambda _: "<p id=out>0</p><script>let n = 0; (function next() { out.textContent = n++; out.animate([{opacity: 1}, {opacity: .5}], 9).onfinish = next; })()</script>") as address:
         page.open(address)
         page.advance(2000)
         page.advance(700)
@@ -178,6 +178,35 @@ def test_animations_that_start_each_other_without_end_are_left_at_the_same_place
         page.advance(2000)
         page.advance(700)
         assert int(said(page)) == first < 100
+
+
+def test_what_moves_inside_a_component_comes_to_its_end_too(page):
+    """No list of a document's animations names those in its components."""
+    inside = """<style>@keyframes in{from{opacity:0}}.a{animation:in .6s both}.b{opacity:0;transition:opacity .4s}</style><p class=a>one</p><p class=b>two</p><p class=c>three</p>"""
+    with server(lambda _: f"""<x-open></x-open><x-closed></x-closed><x-written><template shadowrootmode=open>{inside}</template></x-written><script>
+          window.trees = [];
+          const fill = (tree, deeper) => {{ tree.innerHTML = `{inside}<i></i>`; start(tree); if (deeper) fill(tree.querySelector("i").parentNode.appendChild(document.createElement("div")).attachShadow({{mode: "closed"}})); }};
+          const start = tree => {{ trees.push(tree); setTimeout(() => {{ tree.querySelector(".b").style.opacity = 1; tree.querySelector(".c").animate([{{opacity: 0}}, {{opacity: 1}}], {{duration: 500, fill: "both"}}); }}, 60); }};
+          for (const mode of ["open", "closed"]) customElements.define(`x-${{mode}}`, class extends HTMLElement {{ connectedCallback() {{ fill(this.attachShadow({{mode}}), true); }} }});
+          start(document.querySelector("x-written").shadowRoot);</script>""") as address:
+        page.open(address)
+        page.advance(2000)
+        assert page._evaluate("() => trees.map(tree => [...tree.querySelectorAll('p')].map(one => getComputedStyle(one).opacity).join())", ()) == ["1,1,1"] * 5
+
+
+def test_a_script_that_waits_by_asking_for_the_time_gets_there(page):
+    with server(lambda _: """<p id=out></p><script>const wait = (clock, ms) => { const began = clock(); while (clock() - began < ms); return Math.round(clock() - began); };
+          out.textContent = wait(() => performance.now(), 8); requestAnimationFrame(() => out.textContent += ` ${wait(Date.now, 50)}`); setTimeout(() => out.textContent += ` ${performance.now() >= 66}`, 20);</script>""") as address:
+        page.open(address)
+        page.advance(100)
+        assert said(page) == "8 50 true"
+
+
+@pytest.mark.parametrize("body", ["<body><p>Kept in a box of its own", "<frameset cols=100%><frame src=frame></frameset>"])
+def test_a_page_of_the_old_kind_that_names_nothing_that_scrolls_is_read(held, body):
+    with server(lambda path: f"<style>html,body{{height:100%;margin:0;overflow:auto}}</style>{body}" if path == "/" else "") as address:
+        seen = visit(held, address)
+    assert {"html", "body" if "<body" in body else "frameset"} <= {one.tag for one in seen.kin.values()} and len(seen.stops) == 1
 
 
 def test_a_page_that_sends_its_visitor_on_is_followed(held, tmp_path):
