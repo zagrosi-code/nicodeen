@@ -200,6 +200,16 @@ def test_a_file_that_no_commit_knows_leaves_its_ceiling_to_one_of_its_size(shop)
     assert broken(shop) == [("size", "travel/orders.py")]
 
 
+def test_a_project_without_commits_has_ceilings_too(tmp_path):
+    git(tmp_path, "init", "-q")
+    write(tmp_path, {"shop/orders.py": orders(6000)})
+    ask(tmp_path, "--keep")
+    (tmp_path / "shop/orders.py").rename(tmp_path / "orders.py")
+    assert ask(tmp_path, "--check")["success"]
+    write(tmp_path, {"orders.py": orders(5000)})
+    assert broken(tmp_path) == [("size", "orders.py")]  # Nothing shows any more that it is the one that was kept.
+
+
 @pytest.mark.parametrize("told", ["not at all", "after them", "with them", "before them"])
 def test_two_files_may_change_names(shop, told):
     commit(shop, {"shop/desk.py": DESK, "shop/mail.py": MAIL}, "Write a desk and mail")
@@ -298,6 +308,18 @@ def test_files_that_changed_names_between_their_ceilings_and_the_commit(two):
         (two / f"shop/{old}.py").rename(two / f"shop/{new}.py")
     commit(two, {}, "Change the names of three files at once")
     assert ask(two, "--check")["success"]  # The commit before it holds only two of the three names, but both of them as they were kept.
+
+
+def test_a_ceiling_that_no_commit_explains_may_be_that_of_a_file_without_one(shop):
+    client, desk, mail = (f'"""The {name}."""\n' + f"{name.upper()} = 1\n" * lines for name, lines in (("client", 6000), ("desk", 5500), ("mail", 5200)))
+    commit(shop, {"shop/client.py": client, "shop/desk.py": desk, "shop/mail.py": mail}, "Write clients, a desk and mail")
+    (shop / "shop/mail.py").replace(shop / "shop/desk.py")
+    (shop / "shop/client.py").rename(shop / "shop/till.py")
+    ask(shop, "--keep")
+    write(shop, {"shop/desk.py": client, "shop/till.py": mail[:-4000]})  # The two change names, and one gets much shorter.
+    assert ask(shop, "--check")["success"]
+    write(shop, {"shop/answers.py": '"""Answers."""\n' + "ANSWER = 1\n" * 4000})
+    assert broken(shop) == [("size", "shop/answers.py")]
 
 
 def test_a_person_may_raise_the_ceiling_of_a_file_that_moved(two):

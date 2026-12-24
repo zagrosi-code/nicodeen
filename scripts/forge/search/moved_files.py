@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass
 import json
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from ..changes import change_snapshot as _change_snapshot
 from ..changes import provenance as _provenance
 from . import own_code as _own_code
 from .past_changes import History
-from .replay import Replay
+from .replay import ONE_READ, Replay
 
 SLACK = .05  # How far a file may pass the size it was kept at. Without it, every seventh to third commit in projects with such files would fail.
 HALF = .5  # The share of their lines from which on two files are one. Git, too, then calls one of them the other after a move.
@@ -44,10 +45,18 @@ def _sizes_in(text: str) -> dict[str, int]:
         return {}
 
 
-def _back_then(root: Path, file: str, sizes: Mapping[str, int], history: History) -> tuple[dict[str, str], set[str], dict[str, str]]:
-    """What the files held whose `sizes` a file keeps, for which of them that is sure, and what those are called today, as far as Git knows. That one
-    may have been committed with a move, after one or not at all. So the last state counts in which the most of its files were just as long as they
-    may be, and the most of them stood there. Another file may have had a name there whose ceiling was written later."""
+@dataclass
+class _Then:
+    """The state of the project that ceilings were written for, as far as Git knows."""
+    commit: str | None
+    was: dict[str, str]  # What the files with a ceiling held.
+    sure: set[str]  # Those of them that had it. Another file may have had the name of one whose ceiling was written later.
+    names: dict[str, str]  # What the files are called today that have another name now.
+
+
+def _back_then(root: Path, file: str, sizes: Mapping[str, int], history: History) -> _Then:
+    """The state that the `sizes` in a file were written for. That one may have been committed with a move, after one or not at all. So the last state
+    counts in which the most of its files were just as long as they may be, and the most of them stood there."""
     last = _provenance.commit_id(root, "HEAD")
     committed = held(look(root, last, {file})).get(file) == _own_code.text_of(_own_code.plain((root / file).read_bytes()))
     at = when_written(root, file) if committed else last
@@ -77,7 +86,7 @@ def _back_then(root: Path, file: str, sizes: Mapping[str, int], history: History
         if there != at:
             was, stood = state(there)
     known = _sizes_in(was.pop(file, ""))
-    return was, right(stood) | {name for name in stood if known.get(name) == sizes[name]}, history.renamed(apart)
+    return _Then(there, was, right(stood) | {name for name in stood if known.get(name) == sizes[name]}, history.renamed(apart))
 
 
 def _lines(text: str) -> Counter[str]:
@@ -129,16 +138,16 @@ def names_then(root: Path, file: str, sizes: Mapping[str, int], now: Mapping[str
     sources, code = done.sources, done.sources.code
     if all(map(sources.there, sizes)) and all(size <= sizes.get(path, 0) * (1 + SLACK) for path, size in now.items()):
         return {name: name for name in sizes}
-    was, sure, names = _back_then(root, file, sizes, done.history)
+    then = _back_then(root, file, sizes, done.history)
     own: dict[str, str] = {}
-    for name in (name for name in (*names, *sizes) if name in sizes):  # What was moved last has its name now, whatever else was called so.
-        own.setdefault(names.get(name, name), name)
-    alike = _alike(was, {path: code[path] for path in now if path in code})
+    for name in (name for name in (*then.names, *sizes) if name in sizes):  # What was moved last has its name now, whatever else was called so.
+        own.setdefault(then.names.get(name, name), name)
+    alike = _alike(then.was, {path: code[path] for path in now if path in code})
     ways, likely = {}, {}
     for path in dict.fromkeys([*now, *(path for path in own if sources.there(path) and path not in code)]):
         mine, size, like = own.get(path), now.get(path, 0), alike.get(path, {})
-        near = [name for name in sizes if sure.isdisjoint(like) and (name not in sure or path not in code) and abs(size - sizes[name]) <= SLACK * sizes[name]]
-        same = path if path in sizes and path not in sure else None  # It may be the one that was kept so, whatever Git says came of that name.
+        near = [name for name in sizes if then.sure.isdisjoint(like) and (name not in then.sure or path not in code) and abs(size - sizes[name]) <= SLACK * sizes[name]]
+        same = path if path in sizes and path not in then.sure else None  # It may be the one that was kept so, whatever Git says came of that name.
         likely[path] = [name for name in dict.fromkeys([*([mine] if mine in like or path not in code else []), *like, mine, same, *near]) if name]
         # What still says the most of what it said under its name is no other file, however long it got.
         ways[path] = [name for name in likely[path] if size <= sizes[name] * (1 + SLACK) and (name in (mine, same) or mine not in like or size <= sizes[mine] * (1 + SLACK))]
@@ -148,4 +157,10 @@ def names_then(root: Path, file: str, sizes: Mapping[str, int], now: Mapping[str
     for path in order:  # What is past them all is held to the one that it would have had.
         if path not in has and (name := next((name for name in likely[path] if name not in has.values()), None)):
             has[path] = name
+    left = [name for name in sizes if name not in then.sure and name not in has.values()]
+    bare = {path: code[path] for path in order if path not in has and path in code and then.sure.isdisjoint(alike[path])}
+    if left and bare and then.commit:  # No commit shows whose these ceilings are. A file that stood there under another name is not new, so one of them may be its own.
+        big = [name for name, size in _own_code.committed(root, then.commit).items() if size > ONE_READ and _own_code.is_program(name)]
+        before = _alike(held(look(root, then.commit, big)), bare)
+        has |= _dealt({path: [name for name in left if now[path] <= sizes[name] * (1 + SLACK)] for path in bare if before[path]})
     return has
