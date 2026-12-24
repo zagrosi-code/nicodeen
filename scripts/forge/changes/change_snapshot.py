@@ -16,7 +16,7 @@ from typing import NamedTuple
 from ..core import child_process
 from ..core.git_files import blob_hash, blob_id
 from ..core.wording import some
-from ..testing import project_copy
+from ..testing import project_copy, python_in_copy
 from . import script_paths
 from .diffs import _decoded
 from .git_listing import look_up_entry, named_from
@@ -426,13 +426,19 @@ def changed(root: Path, base: Snapshot, head: Snapshot) -> set[str]:
     return differ
 
 
-def probe(folder, argv, timeout, *, project=None, prompt=None, output_limit=child_process.OUTPUT_LIMIT, cancel_event=None, packages=()):
-    """Run a command in a copy. A path into the `project`, in the command or in a variable such as PATH, leads into the copy instead.
-    Python finds the copy's own code first, also in `packages`, folders in it or elsewhere."""
+def probe(folder, argv, timeout, *, project=None, shared=None, prompt=None, output_limit=child_process.OUTPUT_LIMIT, cancel_event=None):
+    """Run a command in a copy. What leads into the `project`, in the command, in a variable such as PATH or in an environment of Python, leads into
+    the copy instead. With `shared`, the places that every copy uses since Git ignores them, a run of the project's own code is refused."""
     env, _, _ = project_copy.clean_environment(folder, [], project)
     env = {key: value for key, value in env.items() if not key.startswith("GIT_")}
     env["GIT_CEILING_DIRECTORIES"] = str(folder.parent)
-    own = [folder, folder / "src", *(folder / name for name in sorted(packages))]
-    env["PYTHONPATH"] = os.pathsep.join([*map(str, own), *([env["PYTHONPATH"]] if project else [])])
-    return child_process.execute(project_copy.command_in_copy(list(argv), folder, project) if project else argv, folder, timeout=timeout,
-                                 env=env, inherit_env=False, prompt=prompt, output_limit=output_limit, cancel_event=cancel_event)
+    first = [folder, folder / "src"]
+    if project:
+        first = [place := python_in_copy.start(project, folder), env["PYTHONPATH"]]
+        argv = python_in_copy.keep_first(project_copy.command_in_copy(list(argv), folder, project), place)
+    env["PYTHONPATH"] = os.pathsep.join(map(str, first))
+    result = child_process.execute(argv, folder, timeout=timeout, env=env, inherit_env=False, prompt=prompt, output_limit=output_limit,
+                                   cancel_event=cancel_event)
+    if shared is not None:
+        python_in_copy.refuse_own_code(project, place, shared)
+    return result

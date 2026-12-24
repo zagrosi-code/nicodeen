@@ -6,7 +6,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
-from forge_test_helpers import ROOT, git_out, install_editable, load_zagrosi_module, run_raw, write_program
+from forge_test_helpers import ROOT, STARTS, git_out, install_editable, load_zagrosi_module, run_raw, write_program
 from test_project_commands import BOUND_BY_PERMISSIONS, closed_places, link_to_itself, unreadable
 
 
@@ -59,7 +59,7 @@ def test_existing_diff_has_caller_evidence_and_a_verified_counterexample(project
     assert not (project / "__pycache__").exists()
 
 
-def test_each_side_of_a_check_runs_its_own_code(project, monkeypatch):
+def test_each_side_of_a_check_runs_its_own_code(project, tmp_path, monkeypatch):
     """An editable install and a folder on PATH lead to the project, which holds the changed version alone."""
     (project / "libs/kit").mkdir(parents=True)
     (project / "libs/kit/__init__.py").write_text("total = 1\n")
@@ -71,10 +71,19 @@ def test_each_side_of_a_check_runs_its_own_code(project, monkeypatch):
     (project / "libs/kit/__init__.py").write_text("total = 2\n")
     (project / "bin/count.py").write_text("raise SystemExit(1)\n")
     monkeypatch.setenv("PATH", os.pathsep.join([str(project / "bin"), os.environ["PATH"]]))
-    for command in ([python, "-c", "import kit; assert kit.total == 1"], [str(project / python), "-c", "import kit; assert kit.total == 1"], ["count"]):
+    kit = ["-c", "import kit; assert kit.total == 1"]
+
+    def sides(*command):
         found = review(project, "--", *command)["reproduction"]
-        assert (found["before"], found["after"]) == (0, 1), found
-    kept = [str(project / python), "-c", "import sys; open(sys.argv[1]).close()", str(project / "orders.db")]
+        return found["before"], found["after"]
+
+    assert sides(python, *kit) == sides(str(project / python), *kit) == sides("count") == (0, 1)
+    (project / ".venv").rename(tmp_path / ".venv")  # Out there, only its Python can tell what is installed.
+    assert sides(sys.executable, "-c", STARTS, str(tmp_path / python), *kit) == (0, 1)
+    unseen = f"import sys; sys.path.insert(0, {str(tmp_path)!r} + '/labels' '/libs'); import kit"  # No word leads there before it runs.
+    refused = json.loads(run_raw("review-diff", "--target-dir", str(project), "--", sys.executable, "-c", unseen).stdout)
+    assert f"Python used {project.resolve() / 'libs/kit/__init__.py'}, the project's own" in refused["error"]
+    kept = [sys.executable, "-c", "import sys; open(sys.argv[1]).close()", str(project / "orders.db")]
     assert review(project, "--", *kept)["reproduction"]["before"]  # Neither side has it.
     (project / ".gitignore").write_text(".venv\norders.db\n")
     (project / "orders.db").touch()

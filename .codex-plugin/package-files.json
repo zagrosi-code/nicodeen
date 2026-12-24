@@ -465,6 +465,7 @@
   "scripts/forge/testing/project_copy.py",
   "scripts/forge/testing/proof_inputs.py",
   "scripts/forge/testing/properties.py",
+  "scripts/forge/testing/python_in_copy.py",
   "scripts/forge/testing/sealed.py",
   "scripts/forge/testing/testing_cli.py",
   "scripts/forge/testing/wrong_versions.py",

@@ -27,18 +27,8 @@ WRITTEN = frozenset({"UV_PROJECT_ENVIRONMENT", "HATCH_ENV_TYPE_VIRTUAL_PATH", "T
 # The parts of a word, also of code in it. One with a slash is a path, such as app/[id]/page.tsx or src/{date,sort}.ts, and any other may name programs.
 PART = re.compile(r"(?:\{[^\s\"'`{}]*\}|[^\s\"'`;|&<>=,:])+")
 PROGRAM = re.compile(r"[\w.+-]+")
-# A Python that ignores PYTHONPATH.
+# A Python that ignores PYTHONPATH, and so what keeps it in a copy.
 ISOLATED = re.compile(r"(?:python|pypy)[\w.]*[\"']?(?>\s+-(?:[WX]\s*)?\S+)*?\s+-(?:(?![cm])\w)*[EI]")
-# Where a Python imports from. An editable install adds a folder to its path or, with setuptools, a finder that knows each package.
-# Prints =folder, or name=folder for a package that no folder in the project holds by its name.
-IMPORTS = """import os, sys
-for folder in sys.path:
-    print("", folder, sep="=")
-for finder in sys.meta_path:
-    for name, place in getattr(sys.modules.get(getattr(finder, "__module__", "")), "MAPPING", {}).items():
-        end = os.sep + name.replace(".", os.sep)
-        held = place.endswith(end) and os.path.realpath(place) != os.path.realpath(".")
-        print("" if held else name, place[:-len(end)] if held else place, sep="=")"""
 COPY_LIMITS = ("The copy holds tracked, untracked and small ignored files, and tracked .env files as Git holds them; "
                ".git, caches, other .env files, ignored folders and virtual environments stay out (run tests through "
                "the target's interpreter path, such as .venv/bin/python -m pytest), and packages in node_modules are linked. "
@@ -220,55 +210,18 @@ def leads_beyond_git(target: Path, texts: Iterable[str]) -> bool:
 
 
 def _plainly(text: str, env: dict[str, str]) -> str:
-    """What a shell makes of a text: ~ and variables by their values, and no backslash before a space."""
-    if os.name != "nt":
-        text = re.sub(r"\\(.)", r"\1", text)
+    """What a shell makes of a text: ~ and variables by their values, no quotes and, but on Windows, no backslash before a space."""
+    text = re.sub(r"[\"']" if os.name == "nt" else r"\\.|[\"']", lambda found: found[0][1:], text)
     text = re.sub(r"(?<![\w./~-])~(?![\w~-])", lambda _: env.get("HOME") or env.get("USERPROFILE", ""), text)
     return re.sub(r"\$(?:env:)?(\w+)|\$\{(\w+)\}|%(\w+)%", lambda found: env.get(_fold(found[1] or found[2] or found[3]), found[0]), text)
 
 
-def _imports(target: Path, argv: list[str]) -> set[tuple[str, Path]]:
-    """What the Pythons that a command may use import from: folders, with an empty name, and packages that only a finder leads to."""
-    program = os.path.join(target, argv[0]) if os.path.dirname(argv[0]) else shutil.which(argv[0]) or ""
-    linked = (os.path.realpath(one) for one in (program, *programs(argv)) if os.path.islink(one))  # As `uv tool install` puts them in ~/.local/bin.
-    places = {"", *map(os.path.dirname, (program, *linked)), *(str(target / folder) for folder in (".venv/bin", ".venv/Scripts", "venv/bin", "venv/Scripts"))}
-    imports = set()
-    for python in {found for place in places for name in ("python", "python3") if (found := shutil.which(name, path=place or None))}:
-        said = execute([python, "-c", IMPORTS], target, env={"PYTHONPATH": "", "PYTHONIOENCODING": "utf-8"})["stdout"]
-        told = (line.partition("=") for line in said.splitlines())
-        imports |= {(name, Path(os.path.realpath(folder))) for name, _, folder in told if os.path.isabs(folder)}
-    return imports
-
-
-def _editable(target: Path, imports: set[tuple[str, Path]]) -> set[str]:
-    inside = {folder.relative_to(target).as_posix() for name, folder in imports if not name and folder.is_relative_to(target) and os.path.isdir(folder)}
-    return {folder for folder in inside if not tool_files.is_tool_file(folder)}
-
-
-def editable_installs(target: Path, argv: list[str], scratch: Path | None = None) -> set[str]:
-    """Folders of the project that the Python of a command imports from: an editable install leads there, not to a copy. Those of
-    a scratch folder count too: a command that installs its copy leads the project's Python there."""
-    imports = _imports(target, argv)
-    return _editable(target, imports) | {str(folder) for _, folder in imports if scratch and folder.is_relative_to(scratch)}
-
-
-def keep_apart(target: Path, argv: list[str], copy: Path, place: Path) -> tuple[set[str], str]:
-    """For a command that tests other versions than the target's: the folders that Python needs to import each version's own packages, and
-    a note on what Git ignores, such as a local database, since every copy uses the target's. Code of the target is refused: a program that
-    Git ignores, such as a build, whatever Git holds and a word or a variable still leads to, and a package that an editable install finds
-    by a name that no folder has. The last refuses when it is imported, by a module in `place`."""
-    imports = _imports(target, argv)
-    own = sorted(folder for _, folder in imports if folder.is_relative_to(target) and not _installed(target, folder))
-    if own and ISOLATED.search(" ".join(argv)):
-        raise ValueError(f"An editable install leads Python to {own[0]}, and with -I or -E it looks nowhere else, so each copy would run the "
-                         "project's own code. Leave the option out.")
-    for name, folder in imports:
-        if name and folder.is_relative_to(target):
-            module = place.joinpath(*name.split("."), "__init__.py")
-            module.parent.mkdir(parents=True, exist_ok=True)
-            why = f"An editable install finds {name} in {folder}. No folder in a copy has that name, so each copy would run the project's own."
-            module.write_text(f"raise ImportError({why!r})\n", encoding="utf-8")
-
+def keep_apart(target: Path, argv: list[str], copy: Path) -> tuple[set[str], str]:
+    """For a command that tests other versions than the target's: what Git ignores there and every copy uses, such as a local database, and a
+    note on it. Code of the target is refused: a program that Git ignores, such as a build, and whatever Git holds and a word or a variable
+    still leads to. Where Python finds its code, only its run shows: see python_in_copy."""
+    if ISOLATED.search(" ".join(argv)):
+        raise ValueError("With -I or -E, Python ignores what keeps it in a copy, so it may run the project's own code. Leave the option out.")
     env = clean_environment(copy, [], target)[0]
     words = [_plainly(word, env) for word in command_in_copy(argv, copy, target)]
     started, scratch, shared = programs(words, env.get("PATH")), copy.parent.resolve(), set()
@@ -284,7 +237,7 @@ def keep_apart(target: Path, argv: list[str], copy: Path, place: Path) -> tuple[
                 raise ValueError(f"Git ignores {inside}, so each copy would run the project's own. Let the command build it there, or use a program "
                                  "from outside the project.")
             shared.add(inside)
-    return _editable(target, imports) | {str(place)}, f"Git ignores {some(sorted(shared))}, so each copy used the project's own." if shared else ""
+    return shared, f"Git ignores {some(sorted(shared))}, so each copy used the project's own." if shared else ""
 
 
 def check_kept_names(keep: list[str]) -> None:

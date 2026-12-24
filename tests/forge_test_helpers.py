@@ -183,17 +183,23 @@ def install():
 """
 
 
-def install_editable(repo: Path, folder: str, *, finder: str = "") -> tuple[str, Path]:
-    """Give the project a `.venv` with an editable install of the package in one of its folders, which a finder knows by the name
-    that is given. Return that environment's Python as a command of the project names it, and the file that leads to the package."""
-    venv.create(repo / ".venv", symlinks=os.name != "nt")
-    installed = [*repo.glob(".venv/lib/python*/site-packages"), repo / ".venv/Lib/site-packages"][0]
+def install_editable(repo: Path, folder: str, *, finder: str = "", environment: Path | None = None) -> tuple[str, Path]:
+    """Give the project a `.venv`, or an environment elsewhere, with an editable install of the package in one of its folders, which a finder
+    knows by the name that is given. Return its Python as a command of the project names it, and the file that leads to the package."""
+    place = environment or repo / ".venv"
+    venv.create(place, symlinks=os.name != "nt")
+    installed = [*place.glob("lib/python*/site-packages"), place / "Lib/site-packages"][0]
     source = repo / folder
     link, name = installed / f"_{source.name}.pth", f"__editable___{source.name}_1_0_finder"
     if finder:
         (installed / f"{name}.py").write_text(FINDER.format(finder, str(source)), encoding="utf-8")
     link.write_text(f"import {name}; {name}.install()\n" if finder else f"{source.parent}\n", encoding="utf-8")
-    return str(Path(".venv", "Scripts", "python.exe") if os.name == "nt" else Path(".venv/bin/python")), link
+    python = place / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    return str(python if environment else python.relative_to(repo)), link
+
+
+# A Python that starts the program which its arguments name.
+STARTS = "import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)"
 
 
 def write_program(folder: Path, name: str, code: str) -> None:

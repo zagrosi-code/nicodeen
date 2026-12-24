@@ -147,8 +147,7 @@ def in_copy(root, snapshot, argv, timeout, stop=None):
         snapshot.materialize(copy)
         _lend_git(root, copy)
         mutation_workspace.link_packages(root, copy)
-        ran = change_snapshot.probe(copy, argv, timeout, project=root, output_limit=run_counts.LIMIT, cancel_event=stop,
-                                    packages=project_copy.editable_installs(root, argv))
+        ran = change_snapshot.probe(copy, argv, timeout, project=root, output_limit=run_counts.LIMIT, cancel_event=stop)
         return _ended(argv, ran, timeout, copy)
 
 

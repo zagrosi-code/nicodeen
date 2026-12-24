@@ -4,7 +4,7 @@ import sys
 
 import pytest
 import test_delivery
-from forge_test_helpers import install_editable, write_program
+from forge_test_helpers import STARTS, install_editable, write_program
 from test_delivery import git
 from test_project_commands import BOUND_BY_PERMISSIONS, closed_places
 
@@ -152,7 +152,7 @@ def test_a_place_that_is_closed_to_this_user_stops_no_rehearsal(stack, monkeypat
         assert call("rehearse", *PAIR, "--", sys.executable, "-c", "pass")["success"]
 
 
-def test_a_rehearsal_runs_the_merged_code_wherever_the_command_finds_it(stack, monkeypatch):
+def test_a_rehearsal_runs_the_merged_code_wherever_the_command_finds_it(stack, monkeypatch, tmp_path_factory):
     """PATH, the command and an editable install lead to the project, whose own version is another."""
     repo, call, *_ = stack
     git(repo, "checkout", "parent")
@@ -166,10 +166,17 @@ def test_a_rehearsal_runs_the_merged_code_wherever_the_command_finds_it(stack, m
     (repo / "libs/kit/__init__.py").write_text("release = 'uncommitted'\n")
     python, _ = install_editable(repo, "libs/kit")
     monkeypatch.setenv("PATH", os.pathsep.join([str(repo / "bin"), os.environ["PATH"]]))
-    kit = [str(repo / python), "-c", "import kit; assert kit.release == 'merged'"]
-    for command in (["check"], [sys.executable, str(repo / "bin/check.py")], kit):
+    kit, elsewhere = ["-c", "import kit; assert kit.release == 'merged'"], tmp_path_factory.mktemp("elsewhere")
+
+    def merged(*command):
         result = call("rehearse", *PAIR, "--", *command)
-        assert result["success"] and "note" not in result
+        return result["success"] and "note" not in result
+
+    assert merged("check") and merged(sys.executable, str(repo / "bin/check.py")) and merged(str(repo / python), *kit)
+    (repo / ".venv").rename(elsewhere / ".venv")  # Out there, only its Python can tell what is installed.
+    assert merged(sys.executable, "-c", STARTS, str(elsewhere / python), *kit)
+    unseen = f"import sys; sys.path.insert(0, {str(repo.parent)!r} + '/{repo.name}' '/libs'); import kit"  # No word leads there before it runs.
+    assert "the project's own" in call("rehearse", *PAIR, "--", sys.executable, "-c", unseen, ok=False)["error"]
 
     write_program(repo / "build", "check", "raise SystemExit(0)\n")  # Built from the project's own version.
     named = [str(repo / "build/check.cmd" if os.name == "nt" else repo / "build/check")]

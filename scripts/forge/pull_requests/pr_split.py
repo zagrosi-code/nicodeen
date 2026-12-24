@@ -13,6 +13,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shlex
+import shutil
 from typing import Any
 
 from ..changes import changed_file as _changed_file
@@ -24,6 +25,7 @@ from ..core import git_files as _git_files
 from ..core import output as _output
 from ..core import recognize_tests as _recognize_tests
 from ..core import redaction as _redaction
+from ..core import tool_files as _tool_files
 from ..core import wording as _wording
 from ..testing import mutation_stryker as _mutation_stryker
 from ..testing import project_copy as _project_copy
@@ -39,6 +41,11 @@ TAIL = 1500  # Characters of a failing check's output.
 TEST_WORDS = re.compile(r"(?i:(?:^|[._-])(?:tests?|spec|e2e)(?=$|[._-]))|(?<=[a-z0-9])(?:Tests?|Spec)$")
 COMMON = {"", "app", "index", "init", "layout", "lib", "main", "mod", "page", "route"}  # Names that many folders hold.
 PLACES = frozenset("__tests__ app e2e java kotlin lib main spec specs src test tests".split())  # Folders that don't say what of.
+# Where a Python imports from. An editable install adds a folder to its path or, with setuptools, a finder that knows each package.
+IMPORTS = """import os, sys
+for finder in sys.meta_path:
+    sys.path += map(os.path.dirname, getattr(sys.modules.get(getattr(finder, "__module__", "")), "MAPPING", {}).values())
+print(*sys.path, sep="\\n")"""
 PACKAGES = re.compile(_pull_requests.RISKS["dependencies"] + r"|(?:^|/)(?:package-lock\.json|[\w-]+\.lock|[\w-]+-lock\.yaml|go\.sum)$")
 
 
@@ -133,6 +140,19 @@ def _leads(changes: list[list[dict[str, Any]]]) -> list[tuple[int, dict[str, Any
                 found.append((max(homes), {"kind": "test-apart", "path": path,
                                            "text": f"The test of {homes[max(homes)]}, {path}, comes only in step {index}: put them together."}))
     return found
+
+
+def _editable(target: Path, argv: list[str], scratch: Path) -> set[str]:
+    """Folders of the project that the Python of the check imports from: an editable install leads there, not to a step. Those
+    of the scratch folder count too: a check that installs itself leads the project's Python there."""
+    program = os.path.join(target, argv[0]) if os.path.dirname(argv[0]) else shutil.which(argv[0]) or ""
+    places = {"", os.path.dirname(program), *(str(target / folder) for folder in (".venv/bin", ".venv/Scripts", "venv/bin", "venv/Scripts"))}
+    folders = set()
+    for python in {found for place in places for name in ("python", "python3") if (found := shutil.which(name, path=place or None))}:
+        said = _child_process.execute([python, "-c", IMPORTS], target, env={"PYTHONPATH": "", "PYTHONIOENCODING": "utf-8"})["stdout"]
+        folders |= {Path(os.path.realpath(line)) for line in said.splitlines() if os.path.isabs(line)}
+    inside = {folder.relative_to(target).as_posix() for folder in folders if folder.is_relative_to(target) and os.path.isdir(folder)}
+    return {folder for folder in inside if not _tool_files.is_tool_file(folder)} | {str(folder) for folder in folders if folder.is_relative_to(scratch)}
 
 
 def _borrowed(target: Path, copy: Path, folders: set[str]) -> tuple[str, str] | None:
@@ -255,7 +275,7 @@ def _run_checks(root: Path, checkout: Path, setup: dict[str, str], report: dict[
                 timeout: float) -> str | None:
     """Run the check on every step, and say what to do about the first that it doesn't prove."""
     report["command"] = argv
-    rows, findings, folders = report["steps"], report["findings"], _project_copy.editable_installs(root, argv, checkout.parent)
+    rows, findings, folders = report["steps"], report["findings"], _editable(root, argv, checkout.parent)
     lists = [{row["path"] for row in _numbers(checkout, setup, head, heads[-1]) if PACKAGES.search(row["path"])} for head in heads]
     for row, head, other in zip(rows, heads, lists, strict=True):
         row["check"] = _check(root, checkout, setup, head, f"step-{row['step']}", argv, timeout, folders)
@@ -266,7 +286,7 @@ def _run_checks(root: Path, checkout: Path, setup: dict[str, str], report: dict[
             row["look_at"].append({"kind": "borrowed", "path": borrowed[1],
                                    "text": f"It imports {borrowed[0]}, which it lacks. The check may have used {borrowed[1]} of the project: the Python "
                                            "environment has an editable install that leads there."})
-    if _project_copy.editable_installs(root, argv, checkout.parent) != folders:
+    if _editable(root, argv, checkout.parent) != folders:
         findings.append({"kind": "installed", "text": "The check installed its temporary copy into the Python environment of the project."})
         return f"{findings[-1]['text']} Install the project there, such as with pip install -e ., and leave the installing out of the check."
     bad = [row for row in rows if not row["check"]["passed"]]

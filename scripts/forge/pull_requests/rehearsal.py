@@ -85,8 +85,8 @@ def _rehearse(repo, basis, argv, timeout):
         if os.path.dirname(command[0]) and not os.path.isabs(command[0]):
             command[0] = str(checkout / command[0])
         project = Path(source).resolve()
-        packages, note = project_copy.keep_apart(project, command, checkout, checkout.parent / "refused")
-        check = change_snapshot.probe(checkout, command, timeout, project=project, packages=packages)
+        shared, note = project_copy.keep_apart(project, command, checkout)
+        check = change_snapshot.probe(checkout, command, timeout, project=project, shared=shared)
         outcome = "failed" if check["returncode"] else "passed"
         if check["timed_out"]:
             outcome = "timed_out"
