@@ -24,9 +24,13 @@ from ..guard.wipe_addresses import bare_host, final_host, is_local
 from ..guard.wipe_calls import UNKNOWN
 from ..guard.wipe_settings import HOSTS, SETTING
 from ..testing import line_mutants as _line_mutants
+from . import project_code as _project_code
+from . import scanned_code as _scanned_code
 from . import security_data as _data
 from . import security_doors as _doors
 from . import security_sheet as _sheet
+from . import shared_checks as _shared_checks
+from . import unread_routes as _unread_routes
 
 SHOWN = 60
 SECRET_NAME = r"\w*(?:SECRET|PASSWORD|PASSWD|TOKEN|SALT|PRIVATE_KEY|API_KEY|SIGNING_KEY|ENCRYPTION_KEY)\w*"
@@ -181,14 +185,14 @@ def secrets_in(name: str, text: str, *, code: bool) -> list[tuple[int, str, str]
     return [(line, what, secret) for line, (what, secret) in lines.items()]
 
 
-def _secrets(sources: _doors.Sources) -> Iterator[dict[str, Any]]:
+def _secrets(sources: _project_code.Sources) -> Iterator[dict[str, Any]]:
     """Secrets in the files that belong to the project, named by kind and place. Each has a fingerprint of what an answer is about, beyond its line."""
     listed = _provenance.git(sources.root, "ls-files", "-z", check=False)
     tracked = set((listed or "").split("\0"))
     ignored = any(".env" in line for line in sources.text(".gitignore").splitlines())
 
     def row(name: str, line: int | None, text: str, *about: str) -> dict[str, Any]:
-        return {"kind": "secret", "file": name, "line": line, "text": text, "fingerprint": _doors.hashed(*about)}
+        return {"kind": "secret", "file": name, "line": line, "text": text, "fingerprint": _scanned_code.hashed(*about)}
 
     for name in sources.names:
         text = "" if BUILT.search(name) else sources.text(name)
@@ -211,7 +215,7 @@ def _secrets(sources: _doors.Sources) -> Iterator[dict[str, Any]]:
             yield row(name, None, f"deleted in {commit}, but the history still holds its secrets: replace each one where it was issued", left[1])
 
 
-def _risks(sources: _doors.Sources, answering: set[str]) -> Iterator[dict[str, Any]]:
+def _risks(sources: _project_code.Sources, answering: set[str]) -> Iterator[dict[str, Any]]:
     for name in sources.names:
         suffix = PurePosixPath(name).suffix.lower()
         code = name in sources.code and suffix not in (".rules", ".toml", ".yml", ".yaml") and (name in answering or not _leftovers.SPEAKS.search(name))
@@ -231,7 +235,7 @@ def _risks(sources: _doors.Sources, answering: set[str]) -> Iterator[dict[str, A
                             yield {"kind": kind, "file": name, "line": number + 1, "text": why}
 
 
-def _reach(sources: _doors.Sources) -> list[dict[str, Any]]:
+def _reach(sources: _project_code.Sources) -> list[dict[str, Any]]:
     """What starting this project here would touch. The settings are read from disk, since Git ignores them, and only their names are told."""
     folders = sorted({".", *(PurePosixPath(name).parent.as_posix() for name in sources.names if MANIFESTS.search(name))})
     files = [path.relative_to(sources.root).as_posix() for folder in folders for path in sorted((sources.root / folder).glob(".env*")) if path.is_file() and ENV_FILE.search(path.name)]
@@ -252,7 +256,7 @@ def _reach(sources: _doors.Sources) -> list[dict[str, Any]]:
     return rows
 
 
-def _absent(sources: _doors.Sources) -> list[dict[str, str]]:
+def _absent(sources: _project_code.Sources) -> list[dict[str, str]]:
     manifests = [name for name in sources.names if MANIFESTS.search(name)]
 
     def found(pattern: str, texts: dict[str, str]) -> bool:
@@ -271,9 +275,9 @@ def _absent(sources: _doors.Sources) -> list[dict[str, str]]:
 
 def scan(root: Path) -> tuple[dict[str, Any], list[_sheet.Row]]:
     """The report, and each way in as a row that wants an answer."""
-    sources = _doors.Sources(root)
+    sources = _project_code.Sources(root)
     doors = _doors.doors(sources)
-    shared = _doors.shared(sources)
+    shared = _shared_checks.shared(sources)
     tables, gaps = _data.tables(sources)
     rules, unknown = _data.rules(sources)
     worst = list(dict.fromkeys(["secret", "open-rules", "any-account-rules", *(kind for kind, _, _ in RISKS)]))
@@ -287,7 +291,7 @@ def scan(root: Path) -> tuple[dict[str, Any], list[_sheet.Row]]:
             row["maybe"] = f"{above[-1]['text'].partition(', for ')[0]} in line {above[-1]['line']}"
     shown = [{name: value for name, value in row.items() if name != "fingerprint"} for row in findings[:SHOWN]]  # A weak secret can be guessed from it.
     report = {"success": True, "doors": rows, "shared_checks": shared, "tables": [table.as_dict() for table in tables], "findings": shown, "more": max(0, len(findings) - SHOWN),
-              "starting_it_touches": _reach(sources), "absent": _absent(sources) if doors else [], "gaps": gaps + unknown + _doors.unread(sources, doors)}
+              "starting_it_touches": _reach(sources), "absent": _absent(sources) if doors else [], "gaps": gaps + unknown + _unread_routes.unread(sources, doors)}
     return report, _sheet.rows(doors, tables, findings, sources)
 
 

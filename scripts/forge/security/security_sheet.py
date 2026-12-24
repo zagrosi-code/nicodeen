@@ -18,7 +18,8 @@ from ..core import storage as _storage
 
 if TYPE_CHECKING:
     from .security_data import Table
-    from .security_doors import Door, Sources
+    from .caller_checks import Door
+    from .project_code import Sources
 
 FOLDER = "security"
 NAME = "check.md"

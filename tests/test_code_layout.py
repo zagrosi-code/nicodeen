@@ -45,7 +45,6 @@ CEILINGS = {
     "rules": 900,
     "scheduling": 600,
     "sealed": 900,
-    "security_doors": 1_050,
     "state": 550,
     "state_first": 850,
     "transaction_io": 850,

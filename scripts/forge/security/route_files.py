@@ -1,0 +1,55 @@
+"""Which files of a project declare routes: those whose place is their address, and those that make a router."""
+
+from __future__ import annotations
+
+import re
+from pathlib import PurePosixPath
+
+from ..changes import integrity as _integrity
+from ..changes import leftovers as _leftovers
+from ..core import recognize_tests as _recognize_tests
+
+JS = _integrity.JS_SUFFIXES
+
+# The methods that a script's router has, by the names of its calls, and what makes such a router.
+METHODS = {"get": "GET", "post": "POST", "put": "PUT", "patch": "PATCH", "delete": "DELETE", "del": "DELETE", "all": "ALL", "any": "ALL", "ws": "WS"}
+_MAKERS = (r"(?:new\s+)?(?:require\([\"'][\w@/.-]+[\"']\)(?:\.Router)?|(?:\w+\.)?Router|express|Hono|OpenAPIHono|[fF]astify|Elysia|Koa\w*|polka|(?:Auto|Itty)Router|createRouter|httpRouter"
+           r"|restify\.createServer)\s*(?:<[^()]*>)?\(")
+MADE = re.compile(rf"(?:\b(?P<name>[\w$]+)\s*(?::[^=\n;]+)?=\s*(?:await\s+)?)?(?<![\w$.]){_MAKERS}")
+
+# A file whose place is its address: what it hands out that answers there, and what must stand in it. An empty name means the whole file.
+VERBS = {verb: verb for verb in ("GET", "POST", "PUT", "PATCH", "DELETE")}
+FILE_ROUTES = tuple((re.compile(place), prefix, answers, re.compile(needs)) for place, prefix, answers, needs in (
+    (r"(?:^|/)app/(?:(?P<path>.*)/)?route\.[jt]sx?$", "", VERBS, ""),
+    (r"(?:^|/)app/(?:(?P<path>.*)/)?page\.[jt]sx?$", "", {"default": "GET"}, r"\A(?![\s\S]*[\"']use client[\"'])[\s\S]*(?:\bdefault\s+async\b|\basync\s+function\s+[A-Z]|\b[A-Z]\w*\s*(?::[^=\n]+)?=\s*async\b)"),
+    (r"(?:^|/)pages/(?P<path>api/.+?)\.[jt]sx?$", "", {"default": "ALL"}, ""), (r"(?:^|/)pages/(?P<path>(?!api/).+?)\.[jt]sx?$", "", {"getServerSideProps": "GET"}, ""),
+    (r"(?:^|/)src/routes/(?:(?P<path>.*)/)?\+server\.[jt]s$", "", {**VERBS, "fallback": "ALL"}, ""),
+    (r"(?:^|/)src/routes/(?:(?P<path>.*)/)?\+page\.server\.[jt]s$", "", {"actions": "ACTIONS", "load": "LOAD"}, ""),
+    (r"(?:^|/)app/routes/(?P<path>.+)\.[jt]sx?$", "", {"loader": "LOADER", "action": "ACTION"}, ""),
+    (r"(?:^|/)server/api/(?P<path>.+?)(?:\.(?P<verb>get|post|put|patch|delete))?\.[jt]s$", "/api", {"default": "ALL"}, ""),
+    (r"(?:^|/)server/routes/(?P<path>.+?)(?:\.(?P<verb>get|post|put|patch|delete))?\.[jt]s$", "", {"default": "ALL"}, r"[eE]ventHandler\b"),
+    (r"(?:^|/)src/pages/(?P<path>.+)\.[jt]s$", "", {**VERBS, "ALL": "ALL"}, ""),
+    (r"(?:^|/)src/pages/(?P<path>.+)\.astro$", "", {"": "GET"}, r"\A(?![\s\S]*\bgetStaticPaths\b)[\s\S]*\bAstro\.(?:request|cookies|locals|session|params)\b"),
+    (r"(?:^|/)supabase/functions/(?P<path>[^_/][^/]*)/index\.ts$", "", {"": "ALL"}, r"\bserve\s*\(|\bexport\s+default\b"),
+    (r"(?:^|/)netlify/(?:edge-)?functions/(?P<path>.+?)\.[cm]?[jt]s$", "/.netlify/functions", {"default": "ALL", "handler": "ALL"}, ""),
+    (r"(?:^|/)functions/(?P<path>.+?)\.[jt]s$", "", {"onRequest": "ALL", **{f"onRequest{verb.title()}": verb for verb in VERBS}}, r"\bcontext\b"),
+    (r"^(?:(?:apps|packages)/[^/]+/)?(?P<path>api/.+?)\.[cm]?[jt]s$", "", {"default": "ALL", **VERBS}, r"\b(?:_?req|request|VercelRequest)\b")))
+OWN_TEST = re.compile(r"[._](?:test|spec)s?\.\w+$|(?:^|/)__(?:tests|mocks)__/")
+PYTHON_ROUTERS = re.compile(r"^[ \t]*(?P<name>\w+)\s*(?::[^=\n]+)?=\s*(?:\w+\.)*(?:APIRouter|FastAPI|Flask|Quart|Sanic|Blueprint|APIBlueprint|NinjaAPI|Router|Namespace|namespace|RouteTableDef)(?P<open>\()", re.MULTILINE)
+GO_MADE = re.compile(r"\b(?P<name>\w+)\s*:?=\s*(?P<on>[\w.]+)\.(?:(?P<group>Group|Party|PathPrefix)|NewRouter|NewServeMux|NewMux|Default|New)(?P<open>\()"
+                     r"|\b(?P<typed>\w+)\s+\*?(?:chi\.(?:Router|Mux)|gin\.\w*(?:Engine|Group|Router|Routes)|echo\.(?:Echo|Group)|http\.ServeMux|mux\.Router|fiber\.(?:App|Router)|httprouter\.Router)\b"
+                     r"|\b(?P<outer>\w+)\.(?:Route|Group)(?P<inside>\()[^{]*?\bfunc\(\s*(?P<inner>\w+)\s")
+ROUTE_CALL = re.compile(r"\.\s*(?:get|post|put|patch|delete|GET|POST|PUT|PATCH|DELETE)\(\s*[\"'`]/")
+
+
+def is_addressed(name: str) -> bool:
+    """Whether a file's place is its address, and it stands neither among tests nor in what a tool made."""
+    for place, _, _, _ in FILE_ROUTES:
+        if found := place.search(name):
+            before = f"{name[:found.start()]}/x"
+            return not (_recognize_tests.is_test_path(before) or _leftovers.GENERATED.search(before) or OWN_TEST.search(name) or "node_modules/" in name)
+    return False
+
+
+def makes_routes(name: str, text: str) -> bool:
+    return bool({".py": PYTHON_ROUTERS, ".go": GO_MADE}.get(PurePosixPath(name).suffix, MADE).search(text) or "@Controller(" in text)
