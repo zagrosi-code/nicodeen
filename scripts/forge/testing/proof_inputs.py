@@ -12,6 +12,7 @@ import subprocess
 from typing import Any
 
 from ..checks import mutable_inputs
+from ..core import tool_files
 from ..team.team_git import _REPOSITORY_ENV
 
 # Command-line options override user config that would reshape the parsed output; hunk bodies are
@@ -162,7 +163,7 @@ def changed_files(target: Path, base: str, exclude=()) -> tuple[str, list[dict[s
             added, removed, binary = _patch_lines(entry["path"], text)
             files.append({**entry, "added": added, "removed": removed, "binary": binary})
     for path in filter(None, _git(target, "ls-files", "--others", "--exclude-standard", "-z").split("\0")):
-        if kept(path) and not mutable_inputs.in_tool_folder(path):
+        if kept(path) and not tool_files.in_tool_folder(path):
             lines = file_lines(target, path)  # unreadable files are not scored; Git has not classified them
             files.append({"kind": "untracked", "old_path": None, "path": path, "removed": 0, "binary": False,
                           "added": list(range(1, len(lines) + 1)) if lines else []})

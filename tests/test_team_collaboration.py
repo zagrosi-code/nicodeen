@@ -523,9 +523,9 @@ def test_service_never_substitutes_latest_generation_for_stale_caller(repositori
         forge.team._observe(context)
         before = context['snapshot'].revision
         for generation in (None, original['generation']):
-            with pytest.raises(forge.team_state.TeamError):
+            with pytest.raises(forge.models.TeamError):
                 forge.team.check(context, original['id'], generation=generation)
-            with pytest.raises(forge.team_state.TeamError):
+            with pytest.raises(forge.models.TeamError):
                 forge.team.mutate(context, 'finish', identity=original['id'], generation=generation, note='Stale caller')
         assert context['transport'].read().revision == before
         assert forge.team.check(context, original['id'], generation=recovered['generation'])['clearance']
@@ -739,7 +739,7 @@ def test_full_live_binding_capacity_rejects_before_remote_publication(team, repo
         context['checkout']['bindings'] = bindings
         context['local'].save(context['state'])
         before = context['snapshot'].revision
-        with pytest.raises(forge.team_state.TeamError) as failed:
+        with pytest.raises(forge.models.TeamError) as failed:
             forge.team.mutate(context, 'update', identity=row['id'], generation=row['generation'],
                               binding='f' * 64, note='Another binding')
         assert context['transport'].read().revision == before

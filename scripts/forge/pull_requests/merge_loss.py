@@ -20,8 +20,8 @@ import tomllib
 from typing import Any
 import warnings
 
+from ..changes import copied_code as _copied_code
 from ..changes import integrity as _integrity
-from ..changes import leftovers as _leftovers
 from ..review import review_map as _review_map
 
 TELLING = 12  # Characters from which a line found in another file counts as moved there.
@@ -83,7 +83,7 @@ def defined(text: str) -> tuple[str, bool]:
 
 def once(text: str) -> bool:
     """Whether a file needs this line only once, wherever it stands."""
-    return bool(_leftovers.IMPORT.match(text))
+    return bool(_copied_code.IMPORT.match(text))
 
 
 def _span(hunk: _integrity.Hunk) -> tuple[int, int]:

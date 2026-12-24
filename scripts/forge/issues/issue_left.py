@@ -10,7 +10,7 @@ from typing import Any
 
 from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
-from ..core import markdown as _markdown
+from ..core import evidence_text as _evidence_text, wording as _wording
 from ..core import storage as _storage
 from ..implement import debugging as _debugging
 from ..implement import state as _state
@@ -25,11 +25,6 @@ HEAD = re.compile(rf"(?:.*\b)?{OPEN}\b.*|(?:limits|limitations|questions|gaps|la
 LABEL = re.compile(rf"(?P<kind>{OPEN})\s*:\s*(?P<text>\S.*)", re.IGNORECASE)
 STATUS = re.compile(r"\|\s*open\s*(?:\||$)|\bstatus\W{1,4}open\b", re.IGNORECASE)  # A user test's or a review's finding.
 MARKS = re.compile(r"[*_`]")
-
-
-def add_command(actions, invoke_command) -> None:
-    left = _issue_command.add_action(actions, "left", "What a build left open, each with its place, as material for new issues.", ("issues.issue_left", "run"), invoke_command)
-    left.add_argument("--planning-dir", required=True, help="A plan's folder, or a project's.")
 
 
 def run(args: argparse.Namespace) -> int:
@@ -73,7 +68,7 @@ def _records(plan: Path) -> Iterator[Row]:
     for path, section, notes in [*((progress, event.get("section"), event.get("notes")) for event in events),
                                  *((_state.implementation_state_path(plan), section, record.get("notes")) for section, record in records)]:
         if isinstance(notes, str) and (put_off := re.search(rf"\b{OPEN}\b.*", notes, re.IGNORECASE | re.DOTALL)):
-            yield "Review", path, section, _markdown.brief(put_off[0], 1200)
+            yield "Review", path, section, _wording.brief(put_off[0], 1200)
 
 
 def _said(folder: Path) -> Iterator[Row]:
@@ -87,8 +82,8 @@ def _said(folder: Path) -> Iterator[Row]:
             if kind is None and STATUS.search(text):
                 kind = "Open finding"
             said = " · ".join(filter(None, (cell.strip() for cell in said.split("|"))))
-            if kind and _markdown.substantive(said.rstrip(".")):
-                yield kind, path, passage.first, _markdown.brief(said, 1200)
+            if kind and _evidence_text.substantive(said.rstrip(".")):
+                yield kind, path, passage.first, _wording.brief(said, 1200)
 
 
 def _text(report: dict[str, Any]) -> Iterator[str]:

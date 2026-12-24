@@ -7,7 +7,9 @@ from typing import Any
 import argparse
 import re
 
+from ..core import evidence_text as _evidence_text
 from ..core import markdown as _markdown
+from ..core import markdown_layout as _markdown_layout
 from ..core import models as _models
 from ..core import quality as _quality
 from ..core import storage as _storage
@@ -15,25 +17,26 @@ from ..implement import state as _state
 from . import artifacts as _artifacts
 from . import planning_contract as _contract
 
+
 def traceability_analysis(planning_dir: Path) -> tuple[list[_models.Finding], dict[str, Any]]:
     spec_path = _artifacts.requirement_source_spec(planning_dir)
     plan_path = _artifacts.implementation_plan_path(planning_dir)
     tdd_path = _artifacts.planning_artifacts(planning_dir)["tdd"]
     sections_dir = planning_dir / "sections"
 
-    plan_text = _markdown.visible_markdown(_storage.read_text(plan_path)) if plan_path else ""
+    plan_text = _markdown_layout.visible_markdown(_storage.read_text(plan_path)) if plan_path else ""
     tdd_text = _artifacts.planning_artifact_text(planning_dir, "tdd", tdd_path)
     section_files = _storage.entries(sections_dir, "section-*.md")
     section_text_by_file = {path.name: _storage.read_text(path) for path in section_files}
     req_ids, _ = _contract.requirements(planning_dir)
 
     plan_ids = set(_markdown.requirement_ids(plan_text))
-    tdd_ids = set(_markdown.requirement_ids(_markdown.visible_markdown(tdd_text)))
-    verified_tdd = _markdown.has_verification(tdd_text)
-    section_ids = {name: set(_markdown.requirement_ids(_markdown.visible_markdown(text))) for name, text in section_text_by_file.items()}
+    tdd_ids = set(_markdown.requirement_ids(_markdown_layout.visible_markdown(tdd_text)))
+    verified_tdd = _evidence_text.has_verification(tdd_text)
+    section_ids = {name: set(_markdown.requirement_ids(_markdown_layout.visible_markdown(text))) for name, text in section_text_by_file.items()}
     tested_sections = {
         name for name, text in section_text_by_file.items()
-        if _markdown.has_verification(text)
+        if _evidence_text.has_verification(text)
     }
     coverage: dict[str, Any] = {}
     for req_id in req_ids:

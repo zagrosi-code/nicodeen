@@ -10,8 +10,8 @@ import re
 from typing import Any
 
 from ..changes import provenance as _provenance
-from ..core import markdown as _markdown
-from ..testing import mutation as _mutation
+from ..core import git_files as _git_files
+from ..core import wording as _wording
 
 WORD = re.compile(r"[^\W_]{3,}")
 LINK = re.compile(r"https?://\S+")
@@ -25,7 +25,7 @@ FORM = 3  # Issues that share a line before it counts as their form's.
 
 def trunk(root: Path) -> str | None:
     """The default branch as this checkout knows it."""
-    return _mutation._first_ref(root, _provenance.DEFAULT_REFS)
+    return _git_files.first_ref(root, _provenance.DEFAULT_REFS)
 
 
 def in_project(root: Path, where: str) -> str:
@@ -97,7 +97,7 @@ def _commits(root: Path, about: dict[str, Any], issues: list[dict[str, Any]]) ->
     for row in log.split("\x1e"):
         commit, _, said = row.strip().partition("\x1f")
         for match in pattern.finditer(said):
-            found.setdefault(int(match[match.lastindex]), [f"commit {commit} on {label} names it: {_markdown.brief(said.partition(chr(31))[0], 160)}"])
+            found.setdefault(int(match[match.lastindex]), [f"commit {commit} on {label} names it: {_wording.brief(said.partition(chr(31))[0], 160)}"])
     return found
 
 

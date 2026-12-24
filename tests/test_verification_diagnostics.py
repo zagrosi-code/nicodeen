@@ -321,7 +321,7 @@ def test_compatibility_readback_error_retains_the_completed_process(
     forge, planning, target = workspace
     compatibility_inputs(workspace)
     owner, name = ((forge.mutable_inputs, "verification_snapshot") if readback == "snapshot"
-                   else (forge.compatibility, "_observations"))
+                   else (forge.compatibility, "observe_declared"))
     original = getattr(owner, name)
     completed = False
 

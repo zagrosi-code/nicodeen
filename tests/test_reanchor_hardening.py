@@ -95,7 +95,7 @@ def test_hand_edited_event_fields_are_never_keys(forge, tmp_path, capsys):
     assert code == 0 and "saved it again" in payload["note"], payload
     # A hand edit can copy that saved note onto an event without a stage; Finish still lists the change once.
     saved = json.loads(path.read_text())
-    [again] = [event for event in saved["events"] if forge.scheduling.saved_again(event)]
+    [again] = [event for event in saved["events"] if forge.pair_chain.saved_again(event)]
     saved["events"].insert(0, {"section": SECTION, "notes": again["notes"]})
     path.write_text(json.dumps(saved))
     row = {"section": SECTION, "finding": FINDING, "timestamp": entry["reanchored_at"]}
@@ -758,7 +758,7 @@ def test_lost_amendments_match_each_step_once(forge):
 
     def lost(events):
         return [(item["reason"], item["compatibility"], item["timestamp"])
-                for item in forge.scheduling.lost_amendments(SECTION, events, pair)]
+                for item in forge.pair_chain.lost_amendments(SECTION, events, pair)]
 
     def kept(*entries):
         return [(item["finding"], {key: item[key] for key in ("from", "to", "amended_at")}, item["amended_at"])
@@ -790,7 +790,7 @@ def test_lost_reanchors_match_each_receipt(forge):
 
     def lost(events):
         return [(item["timestamp"], item["reason"], item["compatibility"]["superseded"])
-                for item in forge.scheduling.lost_reanchors(SECTION, events, pair)]
+                for item in forge.pair_chain.lost_reanchors(SECTION, events, pair)]
 
     both = [(entry["reanchored_at"], entry["reason"], entry["superseded"]) for entry in entries]
     assert lost([]) == both

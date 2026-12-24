@@ -8,37 +8,16 @@ import hashlib
 import json
 import os
 from itertools import takewhile
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PureWindowsPath
 import stat
 import subprocess
-from typing import NamedTuple
 
 from ..changes import git_listing
 from ..core import policy, session, storage
+from ..core.tool_files import BYTECODE_SUFFIXES, TOOL_FOLDERS, cache_artifact
 from ..plan import artifacts, context, ownership, sections
 from ..project import lessons
-
-# Bytecode and the caches test runners leave beside sources; they are inputs only where Git tracks them.
-CACHE_DIRECTORIES = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"})
-BYTECODE_SUFFIXES = (".pyc", ".pyo")
-_IGNORED_SOURCE_DIRECTORIES = {".git", ".venv", "venv", "node_modules", *CACHE_DIRECTORIES}
-
-
-def cache_artifact(name: str) -> bool:
-    """Bytecode, or anything in a cache folder, by its relative POSIX path."""
-    return name.endswith(BYTECODE_SUFFIXES) or not CACHE_DIRECTORIES.isdisjoint(PurePosixPath(name).parts)
-
-
-def in_tool_folder(name: str) -> bool:
-    """Whether a relative POSIX path lies inside a cache, dependency or environment folder, such as `__pycache__`,
-    `node_modules` or `.venv`; the file's own name never counts."""
-    return not _IGNORED_SOURCE_DIRECTORIES.isdisjoint(PurePosixPath(name).parts[:-1])
-
-
-def cached_bytecode(name: str) -> bool:
-    """Bytecode in a `__pycache__` folder, by its relative POSIX path. Python loads it only for the source beside
-    that folder, so, unlike a sourceless `.pyc` elsewhere, it never stands in for a missing module."""
-    return PurePosixPath(name).parent.name == "__pycache__" and name.endswith(BYTECODE_SUFFIXES)
+from .moved_commands import Moved
 
 
 def _link_mode(path: Path) -> int:
@@ -64,11 +43,12 @@ def digest(value) -> str:
 
 def prepared_contract(planning_dir: Path, target_dir: Path | None = None) -> dict | None:
     """Revalidate outside analysis caches; stale contracts invalidate saved evidence."""
-    from ..team import team_plans, team_state
+    from ..core import models
+    from ..team import team_plans
 
     try:
         return team_plans.validate(planning_dir, target_dir)
-    except team_state.TeamError as exc:
+    except models.TeamError as exc:
         raise ValueError(str(exc)) from exc
 
 
@@ -97,7 +77,7 @@ def target_directory(planning_dir: Path, target_dir: Path | None = None) -> Path
 
 def _setup_command(planning_dir: Path, target_dir: Path | None) -> str:
     from ..core.command_args import command
-    from ..core.output import shell_command
+    from ..core.wording import shell_command
 
     return shell_command(command("implement-setup", "--sections-dir", str(planning_dir / "sections"), "--target-dir",
                                  str(target_dir or "<target>")))
@@ -115,17 +95,6 @@ def _above(path: Path, names: int) -> Path:
 def _alike(names: Iterable[str], others: Iterable[str]) -> int:
     """How many names two paths begin with alike or, when both are reversed, end with."""
     return sum(1 for _ in takewhile(lambda pair: pair[0] == pair[1], zip(names, others)))
-
-
-class Moved(NamedTuple):
-    """How a plan moved since a completion record was made: the folder it was in, the one that came along with it, then
-    and now, and where the record's target is now, if anything tells. Where that is not sure, only its files unchanged
-    confirm it."""
-    home: Path
-    then: Path
-    now: Path
-    target: Path | None
-    sure: bool = True
 
 
 def relocation(here: Path, home: Path, target: Path, code: dict) -> Moved:
@@ -401,7 +370,7 @@ def _code_observation(target_dir: Path, path: Path) -> str | None:
             return "directory:" + digest({
                 child.name: _code_observation(target_dir, child)
                 for child in sorted(path.iterdir())
-                if not (child.name in _IGNORED_SOURCE_DIRECTORIES and child.is_dir())
+                if not (child.name in TOOL_FOLDERS and child.is_dir())
                 and not child.name.endswith(BYTECODE_SUFFIXES)
             })
         descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
@@ -441,7 +410,7 @@ def regular_tree_observations(target_dir: Path, paths, *, allow_missing: bool = 
             raise ValueError(f"Compatibility inputs must not contain symlinks: {path}")
         if stat.S_ISDIR(info.st_mode):
             children = {child.name: observe(child) for child in sorted(path.iterdir())
-                        if not (child.name in _IGNORED_SOURCE_DIRECTORIES
+                        if not (child.name in TOOL_FOLDERS
                                 and stat.S_ISDIR(child.lstat().st_mode))}
             return {"mode": stat.S_IMODE(info.st_mode), "children": children}
         if not stat.S_ISREG(info.st_mode):
@@ -559,7 +528,7 @@ def _filesystem_paths(target_dir: Path, *, include_directories: bool) -> list[Pa
     for directory, directories, files in storage.walk(target_dir):
         # A state folder's hook folders hold the guard's denial log and the briefs' records, written at any time.
         in_state_folder = os.path.basename(directory) in policy.STATE_DIRS
-        directories[:] = [name for name in directories if name not in _IGNORED_SOURCE_DIRECTORIES
+        directories[:] = [name for name in directories if name not in TOOL_FOLDERS
                           and not (in_state_folder and name in policy.HOOK_FOLDERS)]
         paths.extend(Path(directory) / name for name in directories
                      if include_directories or (Path(directory) / name).is_symlink())
@@ -740,14 +709,13 @@ def verification_coverage(planning_dir: Path, target_dir: Path, section: str | N
     excluded = planning_records(planning_dir, names)
     paths = source_paths(target_dir)
     if planning_dir.is_relative_to(target_dir):
-        from ..project import features
-        from . import verification
+        from ..core import managed_path
 
         # Removing a binding must not revive a receipt whose driver was outside the snapshot.
         # The map defines required sources even when the project ignores it in Git.
-        feature_map = target_dir / features.MAP
+        feature_map = target_dir / policy.FEATURE_MAP
         try:
-            if verification._check_managed_path(target_dir, feature_map, single_link=True):
+            if managed_path.check_managed_path(target_dir, feature_map, single_link=True):
                 paths.setdefault(feature_map, [])
         except (OSError, ValueError):
             # Keep ordinary checks available without traversing a link. Distinguish an

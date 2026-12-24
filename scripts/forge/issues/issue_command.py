@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 from collections.abc import Callable, Iterable
 import json
 from pathlib import Path
@@ -10,16 +9,8 @@ import sys
 from typing import Any
 
 from ..core import command_args as _command_args
-from ..core import output as _output
+from ..core import output as _output, wording as _wording
 from ..core import storage as _storage
-
-
-def add_action(actions, name: str, text: str, handler: tuple[str, str], invoke_command) -> argparse.ArgumentParser:
-    action = actions.add_parser(name, help=text)
-    action.add_argument("--target-dir", default=".")
-    action.add_argument("--repo", help="OWNER/NAME, or HOST/OWNER/NAME. Defaults to the repository that this one's remotes point at.")
-    action.set_defaults(func=invoke_command, handler=handler)
-    return action
 
 
 def answer(find: Callable[[], dict[str, Any]], text: Callable[[dict[str, Any]], Iterable[str]]) -> int:
@@ -27,14 +18,14 @@ def answer(find: Callable[[], dict[str, Any]], text: Callable[[dict[str, Any]], 
     try:
         report = find()
     except (OSError, ValueError) as exc:
-        return _output.print_json({"success": False, "error": str(exc)}, 1, text=lambda shown: _output.printable_lines([shown["error"]]))
-    return _output.print_json(report, 0 if report["success"] else 1, text=lambda shown: _output.printable_lines(list(text(shown))))
+        return _output.print_json({"success": False, "error": str(exc)}, 1, text=lambda shown: _wording.printable_lines([shown["error"]]))
+    return _output.print_json(report, 0 if report["success"] else 1, text=lambda shown: _wording.printable_lines(list(text(shown))))
 
 
 def following(root: Path, repository: str | None, action: str, *words: str) -> str:
     """The command that comes next, for the same project and repository wherever it is run."""
     where = () if root == Path.cwd() else ("--target-dir", str(root))
-    return _output.pretty_command(_command_args.command("issues", action, *where, *(("--repo", repository) if repository else ()), *words))
+    return _wording.pretty_command(_command_args.command("issues", action, *where, *(("--repo", repository) if repository else ()), *words))
 
 
 def given(source: str, what: str) -> list[dict[str, Any]]:

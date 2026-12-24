@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 import re
 
 from ..checks import mutable_inputs
-from ..core import markdown, policy
+from ..core import plan_blocks, policy
 from ..core.throwaway import ThrowawayFolder
 from ..plan import ownership
 from . import team_git, team_plans, team_state, team_workflow
@@ -39,7 +39,7 @@ def describe(repo, plan, target, selected, pr, *, check_checkout=False):
         with ThrowawayFolder(prefix="forge-group-plan-") as directory:
             team_plans._materialize_contract(Path(directory), content)
     manifest = content["sections/index.md"].decode("utf-8")
-    known, errors = markdown.parse_numbered_manifest(manifest, "SECTION_MANIFEST", policy.SECTION_RE, prefix="section-")
+    known, errors = plan_blocks.parse_numbered_manifest(manifest, "SECTION_MANIFEST", policy.SECTION_RE, prefix="section-")
     if errors or not set(selected).issubset(known):
         raise ValueError("A reported section is absent from the committed plan manifest.")
     paths = set()

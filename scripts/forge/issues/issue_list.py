@@ -8,17 +8,16 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ..core import markdown as _markdown
-from ..core import output as _output
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..pull_requests import pull_requests as _pull_requests
 from . import issue_command as _issue_command
 from . import issue_leads as _issue_leads
 from . import issue_reader as _issue_reader
 from . import issue_shelf as _issue_shelf
 from . import issue_text as _issue_text
+from .issues_cli import MOST
 
-MOST = 200  # Issues listed, unless --max says otherwise.
 BATCH = 25  # Issues read in one query, each with its newest comments.
 NEWEST = 5  # Comments read of each.
 BODY, COUNTS, REPORT = 1200, 600, 250  # Characters kept of an issue's text, of a comment whose author can write, and of any other.
@@ -29,12 +28,6 @@ NUMBERS = f"""query Numbers($owner: String!, $name: String!, $after: String) {{ 
   totalCount pageInfo {{ hasNextPage endCursor }} nodes {{ {LIGHT} }} }} }} }}"""
 CLOSED = """query Closed($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
   issues(states: CLOSED, first: 100, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { number title body state stateReason } } } }"""
-
-
-def add_command(actions, invoke_command) -> None:
-    command = _issue_command.add_action(actions, "list", "The open issues that are not sorted yet, each with leads. Only those that moved are read again.", ("issues.issue_list", "run"), invoke_command)
-    command.add_argument("--label", action="append", default=[], help="Only issues with this label. Repeat for each.")
-    command.add_argument("--max", type=int, default=MOST, dest="most", help=f"Issues to list, those updated last first. Defaults to {MOST}.")
 
 
 def run(args: argparse.Namespace) -> int:
@@ -61,7 +54,7 @@ def refresh(path: Path, place: _issue_reader.Place, about: dict[str, Any], rows:
             if issue := kept["issues"].get(str(row["number"])):
                 issue |= _issue_reader.around(row)
         if closed is not None:
-            kept["closed"] = [{"number": row["number"], "title": _markdown.brief(row["title"], 300), "text": _markdown.shown(row["body"][:BODY]), "state": _issue_reader.state(row)} for row in closed]
+            kept["closed"] = [{"number": row["number"], "title": _wording.brief(row["title"], 300), "text": _wording.shown(row["body"][:BODY]), "state": _issue_reader.state(row)} for row in closed]
         if about["visibility"] != "PUBLIC":
             for number, title, texts in [*((issue["number"], issue["title"], [part["text"] for part in issue["parts"]]) for issue in read.values()),
                                          *((issue["number"], issue["title"], [issue["text"]]) for issue in kept["closed"])]:
@@ -82,9 +75,9 @@ def _read(place: _issue_reader.Place, about: dict[str, Any], numbers: list[int])
     for number, issue in found.items():
         body, *comments = _issue_text.parts(issue | {"comments": issue["comments"]["nodes"]}, may_write)
         rows[number] = {
-            "number": number, "name": f"{about['nameWithOwner']}#{number}", "title": _markdown.brief(issue["title"], 300), "url": issue["url"], "mark": _mark(issue),
+            "number": number, "name": f"{about['nameWithOwner']}#{number}", "title": _wording.brief(issue["title"], 300), "url": issue["url"], "mark": _mark(issue),
             "created_at": issue["createdAt"], "comments": issue["comments"]["totalCount"], "reactions": issue["reactions"]["totalCount"],
-            "labels": [_markdown.brief(label["name"], 60) for label in issue["labels"]["nodes"]], "boxes": _issue_leads.boxes(issue["body"]), **_issue_reader.around(issue),
+            "labels": [_wording.brief(label["name"], 60) for label in issue["labels"]["nodes"]], "boxes": _issue_leads.boxes(issue["body"]), **_issue_reader.around(issue),
             "parts": [_issue_text.cut(body, BODY), *(_issue_text.cut(comment, COUNTS if comment["counts"] else REPORT) for comment in comments)]}
     return rows
 
@@ -165,7 +158,7 @@ def _text(report: dict[str, Any]) -> Iterator[str]:
 def _told(issue: dict[str, Any]) -> Iterator[str]:
     """An issue as the list shows it. A comment goes by the end of its link, and what only hides in the text is named where it calls for care."""
     yield ""
-    yield f"{issue['name']} “{issue['title']}” ({_output.plural(issue['comments'], 'comment')}, {_output.plural(issue['reactions'], 'reaction')}) {issue['url']}"
+    yield f"{issue['name']} “{issue['title']}” ({_wording.plural(issue['comments'], 'comment')}, {_wording.plural(issue['reactions'], 'reaction')}) {issue['url']}"
     yield from (f"  {said}" for said in (_issue_text.facts(issue), *issue.get("leads", ())) if said)
     for number, part in enumerate(issue["parts"], 1):
         yield from _issue_text.told(part | {"url": part["url"].removeprefix(issue["url"]), "hidden": []}, number)

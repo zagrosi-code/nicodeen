@@ -13,9 +13,8 @@ import re
 from typing import Any
 
 from ..changes import provenance as _provenance
-from ..core import markdown as _markdown
-from ..core import output as _output
 from ..core import storage as _storage
+from ..core import wording as _wording, recognize_tests as _recognize_tests
 from . import issue_command as _issue_command
 from . import issue_leads as _issue_leads
 from . import issue_list as _issue_list
@@ -28,13 +27,6 @@ SAYS = {"ready": ("goal", "done_when"), "ask": ("question", "whom"), "same": ("a
 MAY = {"ready": {"after"}}  # What a verdict may say besides: the issues to build first.
 USER = "user:"  # What a source starts with that is the user's own word.
 UNLISTED = "Nothing is listed yet: run `issues list` first."
-
-
-def add_command(actions, invoke_command) -> None:
-    sort = _issue_command.add_action(actions, "sort", "Keep a verdict on each listed issue, and print the six piles.", ("issues.issue_sort", "run"), invoke_command)
-    sort.add_argument("--from", dest="source", metavar="FILE", help="Verdicts as a JSON list; - reads them from standard input.")
-    ready = _issue_command.add_action(actions, "ready", "The issues that are ready to build now, those that others wait for first.", ("issues.issue_sort", "run"), invoke_command)
-    ready.add_argument("--brief", metavar="FILE", help="Also write them as a new brief, for the project skill: one part for each issue, each requirement with its source.")
 
 
 def run(args: argparse.Namespace) -> int:
@@ -155,10 +147,10 @@ class _Judge:
             commit = _provenance.commit_id(self.root, shown)
             if commit is None or not _provenance.is_ancestor(self.root, commit, self.trunk):
                 raise ValueError(f"{shown} is no commit on the default branch")
-            return {"subject": _markdown.brief(_provenance.git(self.root, "log", "-1", "--format=%s", commit) or "", 160)}  # So that anyone sees whether it fits.
+            return {"subject": _wording.brief(_provenance.git(self.root, "log", "-1", "--format=%s", commit) or "", 160)}  # So that anyone sees whether it fits.
         path, _, test = shown.partition("::")
         body = _provenance.git(self.root, "show", f"{self.trunk}:{path}", check=False)
-        if body is None or not _markdown.is_test_path(path):
+        if body is None or not _recognize_tests.is_test_path(path):
             raise ValueError(f"{path} is no commit and no test on the default branch")
         if test and test.rpartition("::")[2].partition("[")[0] not in body:
             raise ValueError(f"{path} holds no {test}")
@@ -276,14 +268,14 @@ def _sort_text(report: dict[str, Any]) -> Iterator[str]:
         yield ""
         yield f"{title} ({len(rows)})"
         for row in rows:
-            yield f"  #{row['issue']} “{_markdown.brief(row['title'], 100)}”{_verdict(row)}"
+            yield f"  #{row['issue']} “{_wording.brief(row['title'], 100)}”{_verdict(row)}"
             for item in row.get("done_when", ()):
                 yield f"      done when {item['text']} ({item['from']})"
             for at, piece in enumerate(row.get("split", ()), 1):
                 yield f"      {at}. {piece}"
     if report["unsorted"]:
         yield ""
-        yield f"Not sorted yet: {_markdown.some([f'#{number}' for number in report['unsorted']], 20)}. To go on: {report['next_command']}"
+        yield f"Not sorted yet: {_wording.some([f'#{number}' for number in report['unsorted']], 20)}. To go on: {report['next_command']}"
 
 
 def _verdict(row: dict[str, Any]) -> str:
@@ -302,7 +294,7 @@ def _verdict(row: dict[str, Any]) -> str:
 
 
 def _ready_text(report: dict[str, Any]) -> Iterator[str]:
-    yield f"{report['repository']}: {_output.plural(len(report['ready']), 'issue')} ready to build now."
+    yield f"{report['repository']}: {_wording.plural(len(report['ready']), 'issue')} ready to build now."
     for row in report["ready"]:
         yield f"  #{row['issue']} {row['goal']}" + (f" (after {', '.join(f'#{number}' for number in row['after'])})" if row["after"] else "") + f" {row['url']}"
         yield from (f"      {item['id']}: {item['text']} ({item['from']})" for item in row["done_when"])

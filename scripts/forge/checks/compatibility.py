@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from datetime import datetime
 import hashlib
 import json
 from pathlib import Path, PurePath, PureWindowsPath
@@ -11,20 +10,16 @@ import re
 import subprocess
 from typing import TYPE_CHECKING
 
-from ..core import markdown, output, policy, storage
-from . import mutable_inputs
+from ..core import evidence_text, markdown, markdown_layout, output, policy, storage
+from . import moved_commands, mutable_inputs
+from .pair_chain import (BROKEN_CHAIN, MALFORMED_REANCHORS, are_reanchors, are_steps, follow, is_declaration,
+                         is_digest, reanchor_changes, step_events, superseded_amendments)
 
 if TYPE_CHECKING:
     from . import before_runs
 
 ORIGIN_CHANGED = "Compatibility origin has a changed contract, target, or malformed identity; it cannot be reset automatically."
-AMENDMENT_FIELDS = frozenset({"from", "to", "finding", "amended_at"})
-REANCHOR_FIELDS = frozenset({"reason", "reanchored_at", "superseded", "amendments", "declaration", "base"})
-BROKEN_CHAIN = ("Compatibility amendments do not link the activation contract to the current one; they cannot be "
-                "repaired automatically.")
-MALFORMED_REANCHORS = "Compatibility reanchors is malformed; it cannot be reset automatically."
 CAME_ALONG = "The plan goes on in another checkout"  # The reason of a re-anchor that changes no declaration.
-_PLACEHOLDER = re.compile(r"<[^<>]*>|\{[^{}]*\}")
 UNBOUND_ACTION = ("rerun implement-progress --section {section} --stage amended, adding --reason only if the contract "
                   "changed again since: progress saved an amendment its compatibility pair does not bind yet, and "
                   "evidence waits until it does")
@@ -44,7 +39,7 @@ def _paths_overlap(first: PurePath, second: PurePath) -> bool:
 
 
 def parse_declaration(text: str) -> dict | None:
-    bodies = [body for title, body in markdown.markdown_h2_sections(markdown.visible_markdown(text))
+    bodies = [body for title, body in markdown.markdown_h2_sections(markdown_layout.visible_markdown(text))
               if title.casefold() == "compatibility"]
     if not bodies:
         return None
@@ -63,7 +58,7 @@ def parse_declaration(text: str) -> dict | None:
     if not isinstance(value, dict) or type(value.get("version")) is not int or value["version"] != 1:
         raise ValueError("Compatibility requires an object with version 1.")
     if value.get("mode") == "not_required":
-        if set(value) != {"version", "mode", "reason"} or not markdown.substantive(value.get("reason")):
+        if set(value) != {"version", "mode", "reason"} or not evidence_text.substantive(value.get("reason")):
             raise ValueError("Compatibility not_required needs a substantive reason.")
         return value
     if value.get("mode") != "required" or set(value) - {"source_moves"} != {
@@ -74,7 +69,7 @@ def parse_declaration(text: str) -> dict | None:
     if (not isinstance(provenance, dict) or set(provenance) != {"source", "author"}
             or not isinstance(provenance["source"], str)
             or provenance["source"] not in {"existing", "independent", "writer", "external"}
-            or not markdown.substantive(provenance["author"])):
+            or not evidence_text.substantive(provenance["author"])):
         raise ValueError("Compatibility check_provenance needs a derivation source and author attestation.")
     for field in ("source_paths", "check_paths"):
         paths = value[field]
@@ -104,24 +99,7 @@ def parse_declaration(text: str) -> dict | None:
     return value
 
 
-def is_finding(text) -> bool:
-    """One printable line a pair keeps for good: neither blank nor only a placeholder such as <finding>."""
-    from ..plan import decisions
-
-    return (isinstance(text, str) and text.isprintable() and text.strip().lower() not in decisions.BLANK
-            and not _PLACEHOLDER.fullmatch(text.strip()))
-
-
-def instant(text) -> datetime | None:
-    """A time as nicodeen writes it, ISO 8601 with its offset, or None."""
-    try:
-        moment = datetime.fromisoformat(text)
-    except (TypeError, ValueError):
-        return None
-    return moment if moment.tzinfo else None
-
-
-def contract_digest(planning: Path, section: str, moved: mutable_inputs.Moved | None = None) -> str:
+def contract_digest(planning: Path, section: str, moved: moved_commands.Moved | None = None) -> str:
     """The section's contract digest, as activation and each amendment bind it."""
     return mutable_inputs.digest(mutable_inputs.contract_inputs(planning, section, moved)[0])
 
@@ -138,27 +116,27 @@ def receipt_path(planning: Path, section: str) -> Path:
     return planning / "implementation" / "verification" / f"{section}-compatibility.json"
 
 
-def _identity(planning: Path, target: Path, section: str, declared: dict,
-              moved: mutable_inputs.Moved | None = None) -> dict:
+def pair_identity(planning: Path, target: Path, section: str, declared: dict,
+                  moved: moved_commands.Moved | None = None) -> dict:
     """What a pair must name. For a plan that `moved` since, that is where it was, and `target` is as saved then."""
     return {"version": 1, "planning_dir": str(moved.home if moved else planning.resolve()),
             "target_dir": str(target if moved else storage.real_path(target)),
             "section": section, "declaration": declared, "contract_digest": contract_digest(planning, section, moved)}
 
 
-def _anchored(planning: Path, target: Path, section: str, declared: dict,
-              pair) -> tuple[dict, mutable_inputs.Moved | None]:
+def anchored_identity(planning: Path, target: Path, section: str, declared: dict,
+                      pair) -> tuple[dict, moved_commands.Moved | None]:
     """What a saved pair must name, and how it came here where another checkout anchored it: it then names the folders
     there."""
     moved = None
-    if isinstance(pair, dict) and _declared(pair.get("declaration")):
+    if isinstance(pair, dict) and is_declaration(pair.get("declaration")):
         paths = [*pair["declaration"]["source_paths"], *pair["declaration"]["check_paths"]]
         moved = mutable_inputs.came_from(planning, target, pair, dict.fromkeys(paths, "protected"))
     if moved is None:
-        return _identity(planning, target, section, declared), None
+        return pair_identity(planning, target, section, declared), None
     # The plan may have moved between that folder and its last setup.
     moved = moved._replace(home=Path(str(pair.get("planning_dir"))))
-    return _identity(planning, Path(pair["target_dir"]), section, declared, moved), moved
+    return pair_identity(planning, Path(pair["target_dir"]), section, declared, moved), moved
 
 
 class AnchoredElsewhere(ValueError):
@@ -177,7 +155,7 @@ def _source_paths(declared: dict, candidate: bool) -> list[str]:
     return [moves.get(path, path) for path in declared["source_paths"]]
 
 
-def _observations(target: Path, declared: dict, *, candidate=False, allow_missing_checks=False) -> tuple[dict, dict]:
+def observe_declared(target: Path, declared: dict, *, candidate=False, allow_missing_checks=False) -> tuple[dict, dict]:
     moves = declared.get("source_moves", {})
     if moves:
         absent = list(moves) if candidate else list(moves.values())
@@ -201,12 +179,8 @@ def _observations(target: Path, declared: dict, *, candidate=False, allow_missin
     return source, checks
 
 
-def _digest(value) -> bool:
-    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
-
-
 def _hashes(value, paths) -> bool:
-    return isinstance(value, dict) and set(value) == set(paths) and all(map(_digest, value.values()))
+    return isinstance(value, dict) and set(value) == set(paths) and all(map(is_digest, value.values()))
 
 
 class DeclarationChanged(ValueError):
@@ -227,7 +201,7 @@ def _chain_end(pair, identity: dict) -> str:
 
     Each amendment follows the one before it, changes the contract and keeps its finding and the time nicodeen wrote
     it, so the chain links activation, or the latest re-anchor, to now."""
-    if not isinstance(pair, dict) or type(pair.get("version")) is not int or not _digest(pair.get("contract_digest")):
+    if not isinstance(pair, dict) or type(pair.get("version")) is not int or not is_digest(pair.get("contract_digest")):
         raise ValueError(ORIGIN_CHANGED)
     changed = {key for key, value in identity.items() if key != "contract_digest" and pair.get(key) != value}
     if changed == {"declaration"} and isinstance(pair["declaration"], dict):
@@ -238,25 +212,7 @@ def _chain_end(pair, identity: dict) -> str:
         return pair["contract_digest"]
     if pair["amendments"] == []:
         raise ValueError(BROKEN_CHAIN)
-    return _follow(pair["contract_digest"], pair["amendments"])
-
-
-def _steps(amendments) -> bool:
-    return isinstance(amendments, list) and all(
-        isinstance(entry, dict) and set(entry) == AMENDMENT_FIELDS and _digest(entry["from"]) and _digest(entry["to"])
-        and is_finding(entry["finding"]) and instant(entry["amended_at"]) is not None for entry in amendments)
-
-
-def _follow(end: str, amendments) -> str:
-    """The contract digest a chain of amendments reaches from `end`, refused unless each changes the contract it
-    follows."""
-    if not _steps(amendments):
-        raise ValueError(BROKEN_CHAIN)
-    for entry in amendments:
-        if entry["from"] != end or entry["to"] == end:
-            raise ValueError(BROKEN_CHAIN)
-        end = entry["to"]
-    return end
+    return follow(pair["contract_digest"], pair["amendments"])
 
 
 class UnboundSteps(ValueError):
@@ -271,14 +227,6 @@ class UnboundSteps(ValueError):
                          "only if the contract changed again since.")
 
 
-def superseded_amendments(pair: dict) -> list[dict]:
-    """The amendments the section's re-anchors superseded, in order: its own chain starts after them."""
-    entries = pair.get("reanchors", [])
-    if entries != [] and not _valid_reanchors(entries):
-        raise ValueError(MALFORMED_REANCHORS)
-    return [step for entry in entries for step in entry["amendments"]]
-
-
 def _validate_pair(pair, identity: dict, *, events: list | None = None, hint: str = "") -> None:
     """A pair binds the current contract through a well-formed chain and keeps well-formed records. Given progress
     events, it also binds every amended step they saved: those its re-anchors superseded, then its own."""
@@ -291,7 +239,7 @@ def _validate_pair(pair, identity: dict, *, events: list | None = None, hint: st
     _validate_records(pair, identity)
 
 
-def _validate_live_pair(planning: Path, pair, identity: dict) -> None:
+def validate_live_pair(planning: Path, pair, identity: dict) -> None:
     """The section's own pair also binds the amended steps progress saved and keeps every receipt it superseded, and a
     contract it does not bind names the amendment command; a copied pair needs a new candidate and record instead."""
     _validate_pair(pair, identity, events=progress_events(planning), hint=(
@@ -310,17 +258,17 @@ def check_superseded(planning: Path, pair: dict) -> dict[str, str]:
     """Each receipt a re-anchor superseded stays byte for byte in history, holding the declaration and amendments the
     re-anchor replaced and the origin the pair carries: every receipt keeps its captured_at and agrees on the hash of
     each source path more than one of them recorded. Returns every source hash the receipts recorded."""
-    from .verification import _check_managed_path
+    from ..core.managed_path import check_managed_path
 
     entries, section = pair.get("reanchors", []), pair["section"]
     folder, recorded = history_folder(planning, section), dict(pair["origin"]["source"])
     for number, entry in enumerate(entries, 1):
         path = folder / f"{entry['superseded']}.json"
-        raw = path.read_bytes() if _check_managed_path(planning, path) else None
+        raw = path.read_bytes() if check_managed_path(planning, path) else None
         if raw is None or hashlib.sha256(raw).hexdigest() != entry["superseded"]:
             raise ValueError(f"The receipt that re-anchor {number} of {section} superseded is missing from {folder} "
                              "or changed there; restore it, since the pair cannot show its origin without it.")
-        if not _carries(_read_pair(path, raw), entry, entries[:number - 1], pair["origin"], recorded):
+        if not _carries(read_pair(path, raw), entry, entries[:number - 1], pair["origin"], recorded):
             raise ValueError(f"The receipt that re-anchor {number} of {section} superseded does not hold the "
                              "declaration and amendments it replaced or the origin it carried; restore the receipts it "
                              "cannot be reset from.")
@@ -334,12 +282,12 @@ def _carries(before, entry: dict, earlier: list, origin: dict, recorded: dict) -
         return False
     try:
         _validate_records(before, {"declaration": entry["declaration"]})
-        _follow(before["contract_digest"], entry["amendments"])
+        follow(before["contract_digest"], entry["amendments"])
     except (KeyError, TypeError, ValueError):
         return False
     bound = before.get("amendments", [])
     return (before.get("declaration") == entry["declaration"] and before.get("reanchors", []) == earlier
-            and _steps(bound) and entry["amendments"][:len(bound)] == bound
+            and are_steps(bound) and entry["amendments"][:len(bound)] == bound
             and before["origin"]["captured_at"] == origin["captured_at"]
             and all(recorded.setdefault(name, value) == value for name, value in before["origin"]["source"].items()))
 
@@ -347,7 +295,7 @@ def _carries(before, entry: dict, earlier: list, origin: dict, recorded: dict) -
 def _validate_records(pair: dict, identity: dict) -> None:
     """The origin, prior attempts and captured stages a pair keeps beside its contract binding."""
     origin = pair.get("origin")
-    if (not isinstance(origin, dict) or not markdown.substantive(origin.get("captured_at"))
+    if (not isinstance(origin, dict) or not evidence_text.substantive(origin.get("captured_at"))
             or not _hashes(origin.get("source"), identity["declaration"]["source_paths"])):
         raise ValueError("Compatibility origin is malformed; it cannot be reset automatically.")
     history = pair.get("prior_attempts")
@@ -358,50 +306,8 @@ def _validate_records(pair: dict, identity: dict) -> None:
     for stage in ("baseline", "candidate"):
         if stage in pair and not isinstance(pair[stage], dict):
             raise ValueError(f"Compatibility {stage} is malformed.")
-    if "reanchors" in pair and not _valid_reanchors(pair["reanchors"]):
+    if "reanchors" in pair and not are_reanchors(pair["reanchors"]):
         raise ValueError(MALFORMED_REANCHORS)
-
-
-def _valid_reanchors(entries) -> bool:
-    """Re-anchors in order, each with its finding, time, superseded receipt's SHA-256, the amendments it superseded
-    (those the receipt bound, then any a stopped run left unbound), the declaration it replaced and the base commit
-    that proved new source paths, if any."""
-    return isinstance(entries, list) and bool(entries) and all(
-        isinstance(entry, dict) and set(entry) == REANCHOR_FIELDS and is_finding(entry["reason"])
-        and instant(entry["reanchored_at"]) is not None and _digest(entry["superseded"])
-        and _steps(entry["amendments"]) and _declared(entry["declaration"])
-        and (entry["base"] is None or (isinstance(entry["base"], str)
-                                       and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", entry["base"]) is not None))
-        for entry in entries)
-
-
-def _declared(value) -> bool:
-    return isinstance(value, dict) and all(
-        isinstance(value.get(field), list) and all(isinstance(name, str) for name in value[field])
-        for field in ("source_paths", "check_paths"))
-
-
-def reanchor_changes(pair) -> list[dict]:
-    """Each re-anchor a pair records, with what it changed in the declaration: the source and check paths it added and
-    dropped, and any other field it changed, such as the checks' provenance. Copied records are read as saved, so a
-    malformed one fails."""
-    if not isinstance(pair, dict):
-        raise ValueError(MALFORMED_REANCHORS)
-    entries = pair.get("reanchors", [])
-    if entries == []:
-        return []
-    if not _valid_reanchors(entries) or not _declared(pair.get("declaration")):
-        raise ValueError(MALFORMED_REANCHORS)
-    shown = []
-    for entry, after in zip(entries, [*(item["declaration"] for item in entries[1:]), pair["declaration"]]):
-        before = entry["declaration"]
-        shown.append({"reason": entry["reason"], "reanchored_at": entry["reanchored_at"], "base": entry["base"],
-                      **{f"{kind}_{change}": [name for name in new[field] if name not in old[field]]
-                         for kind, field in (("source", "source_paths"), ("checks", "check_paths"))
-                         for change, old, new in (("added", before, after), ("dropped", after, before))},
-                      "other_changes": sorted(key for key in {*before, *after} - {"source_paths", "check_paths"}
-                                              if before.get(key) != after.get(key))})
-    return shown
 
 
 class OriginMissing(ValueError):
@@ -416,7 +322,7 @@ class NotActivated(ValueError):
     code = "section-not-activated"
 
 
-def _require_first_activation(planning: Path, section: str, saved: dict | None = None) -> None:
+def require_first_activation(planning: Path, section: str, saved: dict | None = None) -> None:
     """Missing evidence cannot make previously started work a fresh section."""
     from ..implement import state
 
@@ -454,37 +360,10 @@ def require_activation(planning: Path, section: str) -> None:
     saved = state.load_implementation_state(planning)
     if section in saved.get("completed_sections", {}):
         return
-    _require_first_activation(planning, section, saved)
+    require_first_activation(planning, section, saved)
     raise NotActivated(f"{section} declares required compatibility checks and has neither a compatibility receipt at "
                        f"{path} nor saved work: run implement-setup --section {section} first, so its original "
                        "source is recorded before any capture or progress.")
-
-
-def activate(planning: Path, target: Path, section: str) -> dict | None:
-    """Anchor the selected section once. The setup caller holds the mutable lock."""
-    mutable_inputs.prepared_contract(planning, target)
-    declared = declaration(planning, section)
-    if not declared or declared["mode"] == "not_required":
-        return declared
-    path = receipt_path(planning, section)
-    if storage.has_record(path):
-        pair = _read_pair(path)
-        identity, moved = _anchored(planning, target, section, declared, pair)
-        _validate_live_pair(planning, pair, identity)
-        from ..implement import state
-
-        if moved is None or state.reopen_error(planning, section):  # An unproven section waits for the user as it is.
-            return pair
-        from .reanchor import anchor_here
-
-        return anchor_here(planning, target, section)
-    identity = _identity(planning, target, section, declared)
-    _require_first_activation(planning, section)
-    source, _ = _observations(target, declared, allow_missing_checks=True)
-    pair = {**identity, "origin": {"source": source, "captured_at": storage.now_iso()}, "prior_attempts": []}
-    mutable_inputs.prepared_contract(planning, target)
-    storage.write_json(path, pair)
-    return pair
 
 
 def _load_pair(planning: Path, target: Path, section: str) -> dict:
@@ -493,11 +372,11 @@ def _load_pair(planning: Path, target: Path, section: str) -> dict:
         raise ValueError("This section has no required Compatibility declaration.")
     path = receipt_path(planning, section)
     if not storage.has_record(path):
-        _require_first_activation(planning, section)  # Saved work needs its original receipt, not a new origin.
+        require_first_activation(planning, section)  # Saved work needs its original receipt, not a new origin.
         raise ValueError("Compatibility origin is missing; activate this section before changing source.")
-    pair = _read_pair(path)
-    identity, moved = _anchored(planning, target, section, declared, pair)
-    _validate_live_pair(planning, pair, identity)
+    pair = read_pair(path)
+    identity, moved = anchored_identity(planning, target, section, declared, pair)
+    validate_live_pair(planning, pair, identity)
     if moved:
         raise AnchoredElsewhere(section)
     return pair
@@ -506,20 +385,20 @@ def _load_pair(planning: Path, target: Path, section: str) -> dict:
 def kept_pair(planning: Path, section: str) -> dict | None:
     """The section's live pair as Finish lists the changes it keeps, or None when it is missing, unsafe, unreadable or
     keeps malformed amendments or re-anchors: status refuses such a pair itself."""
-    from .verification import _check_managed_path
+    from ..core.managed_path import check_managed_path
 
     path = receipt_path(planning, section)
     try:
-        pair = _read_pair(path) if _check_managed_path(planning, path) else None
+        pair = read_pair(path) if check_managed_path(planning, path) else None
     except (OSError, ValueError):
         return None
-    if (not isinstance(pair, dict) or not _steps(pair.get("amendments", []))
-            or (pair.get("reanchors", []) != [] and not _valid_reanchors(pair["reanchors"]))):
+    if (not isinstance(pair, dict) or not are_steps(pair.get("amendments", []))
+            or (pair.get("reanchors", []) != [] and not are_reanchors(pair["reanchors"]))):
         return None
     return pair
 
 
-def _read_pair(path: Path, raw: bytes | None = None):
+def read_pair(path: Path, raw: bytes | None = None):
     """A saved pair, from its file or the bytes read from it; one that is not JSON fails naming its file."""
     try:
         return json.loads(storage.read_text(path) if raw is None else raw.decode("utf-8"), object_pairs_hook=_json_object)
@@ -532,10 +411,10 @@ def anchored(planning: Path, target: Path, section: str, path: Path, raw: bytes)
     """The section's saved pair, from the bytes read from its file, as a re-anchor finds it: well-formed for the
     declaration it binds, which may differ from the current one, and keeping every receipt it superseded; with every
     source hash those receipts recorded."""
-    pair = _read_pair(path, raw)
-    if not isinstance(pair, dict) or not _declared(pair.get("declaration")):
+    pair = read_pair(path, raw)
+    if not isinstance(pair, dict) or not is_declaration(pair.get("declaration")):
         raise ValueError(ORIGIN_CHANGED)
-    found = AmendablePair(path, pair, _anchored(planning, target, section, pair["declaration"], pair)[0])
+    found = AmendablePair(path, pair, anchored_identity(planning, target, section, pair["declaration"], pair)[0])
     return found, check_superseded(planning, pair)
 
 
@@ -544,7 +423,7 @@ def reanchored_pair(planning: Path, target: Path, section: str, old: dict, decla
     """The pair a re-anchor writes: bound to the current declaration and contract with the origin it carries, the
     replaced pair's captures kept as prior attempts in capture's shape, and no amendments or captures of its own, so
     evidence waits for a fresh baseline and candidate. The entry keeps the amendments it superseded."""
-    identity = _identity(planning, target, section, declared)
+    identity = pair_identity(planning, target, section, declared)
     pair = {**identity, "origin": origin,
             "prior_attempts": [*old["prior_attempts"], *({"stage": stage, "result": old[stage]}
                                                          for stage in ("baseline", "candidate") if stage in old)],
@@ -555,6 +434,7 @@ def reanchored_pair(planning: Path, target: Path, section: str, old: dict, decla
 
 def progress_events(planning: Path) -> list:
     """Saved progress events; unreadable progress fails naming its file, so it can be repaired."""
+    from ..core import models
     from ..implement import state
 
     path = storage.progress_path(planning / "implementation")
@@ -563,19 +443,8 @@ def progress_events(planning: Path) -> list:
     try:
         saved = storage.load_json(path)
     except ValueError as exc:
-        raise state.MutableStateError(f"Cannot read progress: {exc}; repair it, then rerun this command.") from exc
+        raise models.MutableStateError(f"Cannot read progress: {exc}; repair it, then rerun this command.") from exc
     return state.validate_implementation_progress(saved, path).get("events", [])
-
-
-def is_step(event, section: str) -> bool:
-    """An amended event of the section that carries a compatibility step."""
-    return (isinstance(event, dict) and event.get("section") == section and event.get("stage") == "amended"
-            and isinstance(event.get("compatibility"), dict))
-
-
-def step_events(section: str, events: list) -> list[dict]:
-    """The section's amended events that carry a compatibility step, in the order progress saved them."""
-    return [event for event in events if is_step(event, section)]
 
 
 def _origin_digest(pair: dict) -> str:
@@ -616,7 +485,7 @@ class AmendablePair:
 
 def _amendable(planning: Path, target: Path, section: str, declared: dict | None, path: Path) -> AmendablePair:
     """The section's saved pair, refused when it is malformed or its declaration changed."""
-    pair = _read_pair(path)
+    pair = read_pair(path)
     if not isinstance(pair, dict) or not isinstance(pair.get("declaration"), dict):
         raise ValueError(ORIGIN_CHANGED)
     keeps = ("An amendment keeps the Compatibility declaration, so protected source and checks stay as activated; "
@@ -626,7 +495,7 @@ def _amendable(planning: Path, target: Path, section: str, declared: dict | None
     if pair["declaration"] != declared:
         raise ValueError(f"{keeps} If review changed what the section must preserve, re-anchor it instead: "
                          f"implement-reanchor --section {section} --reason '<finding>'.")
-    return AmendablePair(path, pair, _anchored(planning, target, section, declared, pair)[0])
+    return AmendablePair(path, pair, anchored_identity(planning, target, section, declared, pair)[0])
 
 
 def amendable(planning: Path, target: Path, section: str) -> AmendablePair | None:
@@ -646,22 +515,22 @@ def amending(planning: Path, target: Path, section: str, admitted: str):
     Origin, baseline, declaration and checks stay as activated, so completion still needs a candidate captured
     against the amended contract. The caller checked the finding and the plan's admission against the contract digest
     it passes as admitted, so a contract edited while this run waited for the lock is refused."""
-    from .verification import _verification_lock
+    from .verification import verification_lock
 
     declared = declaration(planning, section)
     path = receipt_path(planning, section)
     if not storage.has_record(path):
         if declared and declared["mode"] == "required":
-            _require_first_activation(planning, section)
+            require_first_activation(planning, section)
             raise NothingToAmend(f"{section} has no compatibility origin yet, and activation binds the current "
                                  f"contract, so it needs no amendment: activate it with implement-setup --section "
                                  f"{section}.")
         yield None
         return
     mutable_inputs.prepared_contract(planning, target)
-    with _verification_lock(planning):
+    with verification_lock(planning):
         if not storage.has_record(path):  # Removed while this run waited for the lock: lost, not absent.
-            _require_first_activation(planning, section)
+            require_first_activation(planning, section)
             raise ValueError(f"Compatibility origin is missing for {section}; restore the original receipt at {path}.")
         found = _amendable(planning, target, section, declared, path)
         if contract_digest(planning, section) != admitted:
@@ -683,7 +552,7 @@ def _stage_error(pair: dict, stage: str) -> str | None:
     snapshot = result.get("snapshot")
     if (not isinstance(snapshot, dict) or type(snapshot.get("version")) is not int or snapshot["version"] != 1
             or any(snapshot.get(key) != pair[key] for key in ("planning_dir", "target_dir", "section"))
-            or not all(_digest(snapshot.get(key)) for key in ("source_digest", "contract_digest"))
+            or not all(is_digest(snapshot.get(key)) for key in ("source_digest", "contract_digest"))
             or type(snapshot.get("source_file_count")) is not int or snapshot["source_file_count"] < 0
             or not _hashes(result.get("protected_source"), _source_paths(pair["declaration"], stage == "candidate"))
             or not _hashes(result.get("checks"), pair["declaration"]["check_paths"])
@@ -710,8 +579,8 @@ def has_baseline(planning: Path, section: str) -> bool:
 def is_original(planning: Path, target: Path, section: str) -> bool:
     """Whether a target holds the source that the section's pair recorded as its original."""
     try:
-        pair = _read_pair(receipt_path(planning, section))
-        return _observations(target, pair["declaration"], allow_missing_checks=True)[0] == pair["origin"]["source"]
+        pair = read_pair(receipt_path(planning, section))
+        return observe_declared(target, pair["declaration"], allow_missing_checks=True)[0] == pair["origin"]["source"]
     except (OSError, ValueError, TypeError, KeyError):
         return False
 
@@ -720,7 +589,7 @@ def capture(planning: Path, target: Path, section: str, stage: str, command: lis
             *, allowance_seconds=None, copy: before_runs.Copy | None = None) -> dict:
     """Run only explicit argv, publishing pending first and retaining prior attempts. A baseline may run in a `copy` of the
     target that holds the original source."""
-    from .verification import _capture, _capture_summary, _verification_lock, result_error
+    from .verification import check_summary, result_error, run_check, verification_lock
     from .verification_allowance import Allowance
 
     if stage not in {"baseline", "candidate"} or not isinstance(command, list) or not command or not all(isinstance(arg, str) and arg for arg in command):
@@ -729,9 +598,9 @@ def capture(planning: Path, target: Path, section: str, stage: str, command: lis
         raise ValueError("Compatibility timeout must be positive and at most 86400 seconds.")
     mutable_inputs.prepared_contract(planning, target)
     where = copy.target if copy else target
-    with _verification_lock(planning):
+    with verification_lock(planning):
         pair = _load_pair(planning, target, section)
-        source, checks = _observations(where, pair["declaration"], candidate=stage == "candidate")
+        source, checks = observe_declared(where, pair["declaration"], candidate=stage == "candidate")
         if stage == "baseline":
             if source != pair["origin"]["source"]:
                 raise ValueError("Compatibility baseline requires unchanged original source; add --before to run it in a copy with "
@@ -760,12 +629,12 @@ def capture(planning: Path, target: Path, section: str, stage: str, command: lis
         try:
             with allowance.preparation():
                 mutable_inputs.prepared_contract(planning, target)
-            result = {**pending, **(copy.run(command, timeout) if copy else _capture(command, target, timeout)),
+            result = {**pending, **(copy.run(command, timeout) if copy else run_check(command, target, timeout)),
                       "completed_at": storage.now_iso()}
             allowance.settle(result)
             error = result.get("error") or result_error(result)
             if (snapshot != mutable_inputs.verification_snapshot(planning, target, section)
-                    or (source, checks) != _observations(where, pair["declaration"], candidate=stage == "candidate")):
+                    or (source, checks) != observe_declared(where, pair["declaration"], candidate=stage == "candidate")):
                 error = "Compatibility inputs changed during execution; the result cannot establish preservation."
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             result, error = {**result, "outcome": "failed", "completed_at": storage.now_iso()}, str(exc)
@@ -778,11 +647,11 @@ def capture(planning: Path, target: Path, section: str, stage: str, command: lis
         return {"success": error is None, "receipt_path": str(path), "stage": stage, "error": error,
                 "outcome": result["outcome"],
                 **allowance.report(),
-                **_capture_summary(result)}
+                **check_summary(result)}
 
 
 def evidence_error(planning: Path, target: Path, section: str, evidence,
-                   moved: mutable_inputs.Moved | None = None) -> str | None:
+                   moved: moved_commands.Moved | None = None) -> str | None:
     """Validate a copied historical pair; later sections may legitimately change code. Completion and attestation
     both read records through this check."""
     try:
@@ -792,7 +661,7 @@ def evidence_error(planning: Path, target: Path, section: str, evidence,
         if declared["mode"] == "not_required":
             return None if evidence == declared else "Compatibility not_required decision is missing or changed."
         try:
-            _validate_pair(evidence, _identity(planning, target, section, declared, moved))
+            _validate_pair(evidence, pair_identity(planning, target, section, declared, moved))
         except DeclarationChanged as exc:
             return _superseded_record(planning, section, evidence) or str(exc)
         return (_superseded_record(planning, section, evidence) or _stage_error(evidence, "baseline")
@@ -803,7 +672,7 @@ def evidence_error(planning: Path, target: Path, section: str, evidence,
 
 def _generation(pair: dict) -> list:
     entries = pair.get("reanchors", [])
-    if not _valid_reanchors(entries):
+    if not are_reanchors(entries):
         return entries
     after = [*(entry["declaration"] for entry in entries[1:]), pair.get("declaration")]
     return [entry for entry, declared in zip(entries, after) if entry["declaration"] != declared]
@@ -817,7 +686,7 @@ def _superseded_record(planning: Path, section: str, evidence: dict) -> str | No
     later re-anchor restored the declaration and contract it binds. One that changed no declaration only anchored the
     pair in another checkout, so it supersedes no copy. Without a readable live pair, the copy stands."""
     try:
-        live = _read_pair(receipt_path(planning, section))
+        live = read_pair(receipt_path(planning, section))
     except (OSError, ValueError):
         return None
     if not isinstance(live, dict) or _generation(live) == _generation(evidence):
@@ -834,7 +703,7 @@ def completion_evidence(planning: Path, target: Path, section: str) -> dict | No
     pair = _load_pair(planning, target, section)
     if error := evidence_error(planning, target, section, pair):
         raise ValueError(error)
-    source, checks = _observations(target, declared, candidate=True)
+    source, checks = observe_declared(target, declared, candidate=True)
     result = pair["candidate"]
     if (result["snapshot"] != mutable_inputs.verification_snapshot(planning, target, section)
             or source != result["protected_source"] or checks != result["checks"]):
@@ -849,8 +718,8 @@ def status(planning: Path, target: Path, section: str) -> dict:
         if not declared or declared["mode"] == "not_required":
             return {"mode": declared["mode"] if declared else "legacy", "stage": None, "error": None}
         if not storage.has_record(receipt_path(planning, section)):
-            _require_first_activation(planning, section)
-            _observations(target, declared, allow_missing_checks=True)
+            require_first_activation(planning, section)
+            observe_declared(target, declared, allow_missing_checks=True)
             return {"mode": "required", "stage": "activate", "error": None}
         pair = _load_pair(planning, target, section)
         shown = {"reanchors": reanchor_changes(pair)} if pair.get("reanchors") else {}
@@ -860,7 +729,7 @@ def status(planning: Path, target: Path, section: str) -> dict:
             error = "Compatibility checks changed after baseline capture."
         if error:
             try:
-                source, _ = _observations(target, declared, allow_missing_checks=True)
+                source, _ = observe_declared(target, declared, allow_missing_checks=True)
                 original = source == pair["origin"]["source"]
             except ValueError:
                 original = False

@@ -39,7 +39,7 @@ def replace_verification(planning: Path, verification: str) -> None:
 def test_language_neutral_regression_contract_passes_compact_and_readiness(modules, tmp_path, text):
     planning = make_plan(tmp_path / "planning", "deep")
     replace_verification(planning, text)
-    assert modules.markdown.has_verification(text)
+    assert modules.evidence_text.has_verification(text)
     assert not modules.artifacts.compact_plan_findings(planning)
     findings, _ = modules.scoring.implementation_readiness_analysis(planning, 12)
     assert not findings
@@ -55,7 +55,7 @@ def test_language_neutral_regression_contract_passes_compact_and_readiness(modul
 def test_incomplete_verification_cannot_admit_compact_plan(modules, tmp_path, text):
     planning = make_plan(tmp_path / "planning")
     replace_verification(planning, text)
-    assert not modules.markdown.has_verification(text)
+    assert not modules.evidence_text.has_verification(text)
     assert "compact-plan-no-tests" in {finding.code for finding in modules.artifacts.compact_plan_findings(planning)}
     findings, _ = modules.scoring.implementation_readiness_analysis(planning, 12)
     assert "missing-verification" in {finding.code for finding in findings}
@@ -71,7 +71,7 @@ def test_recorded_inspection_passes_readiness_and_tdd_at_every_depth(modules, tm
     before, after = text.split("## Implementation contract\n", 1)
     after = after.split("\n## Evidence", 1)[1]
     section.write_text(before + "## Implementation contract\nClarify the guide heading; preserve its meaning and anchor.\n\n## Evidence" + after)
-    assert modules.markdown.has_verification(INSPECTION)
+    assert modules.evidence_text.has_verification(INSPECTION)
     findings, readiness = modules.scoring.implementation_readiness_analysis(planning, 12)
     assert not findings
     assert readiness["sections"][0]["files"] == ["docs/guide.md"]
@@ -89,8 +89,8 @@ def test_next_action_does_not_require_a_duplicate_file(modules, plan, expected):
 
 def test_display_names_expand_without_changing_exact_owned_test_metadata(modules):
     text = "`TestTrimEdges`, `trims_edges`, `test_trim_edges`, `go test ./labels`."
-    assert {"TestTrimEdges", "trims_edges", "test_trim_edges"}.issubset(modules.markdown.test_names(text))
-    assert modules.markdown.section_owned_test_names(text) == ["test_trim_edges"]
+    assert {"TestTrimEdges", "trims_edges", "test_trim_edges"}.issubset(modules.recognize_tests.test_names(text))
+    assert modules.recognize_tests.section_owned_test_names(text) == ["test_trim_edges"]
 
 
 REGRESSION = "REQ-001\nCase: trim label edges\nExpected: internal spaces remain.\nCommand: ./scripts/check-labels\n"
@@ -109,7 +109,7 @@ REGRESSION = "REQ-001\nCase: trim label edges\nExpected: internal spaces remain.
 def test_equivalent_labels_share_all_verification_gates(modules, tmp_path, capsys, depth, verification):
     planning = make_plan(tmp_path / "planning", depth)
     replace_verification(planning, verification)
-    assert modules.markdown.has_verification(verification)
+    assert modules.evidence_text.has_verification(verification)
     assert not modules.artifacts.compact_plan_findings(planning)
     assert not modules.scoring.implementation_readiness_analysis(planning, 12)[0]
     assert not modules.validation.plan_analysis(planning)[0]
@@ -140,7 +140,7 @@ def test_equivalent_labels_share_all_verification_gates(modules, tmp_path, capsy
 def test_hidden_incomplete_or_conflicting_evidence_is_not_verification(modules, tmp_path, verification):
     planning = make_plan(tmp_path / "planning")
     replace_verification(planning, verification)
-    assert not modules.markdown.has_verification(verification)
+    assert not modules.evidence_text.has_verification(verification)
     assert "compact-plan-no-tests" in {finding.code for finding in modules.artifacts.compact_plan_findings(planning)}
     assert "missing-verification" in {finding.code for finding in modules.scoring.implementation_readiness_analysis(planning, 12)[0]}
     findings, trace = modules.traceability.traceability_analysis(planning)
@@ -159,7 +159,7 @@ def test_hidden_incomplete_or_conflicting_evidence_is_not_verification(modules, 
     REGRESSION + "test_command: ./scripts/check-labels\n",
 ])
 def test_visible_and_executable_contracts_remain_valid(modules, verification):
-    assert modules.markdown.has_verification(verification)
+    assert modules.evidence_text.has_verification(verification)
 
 
 @pytest.mark.parametrize("depth", ["lean", "standard", "deep"])
@@ -194,7 +194,7 @@ def test_multiple_complete_cases_remain_valid(modules, tmp_path, depth, separato
     verification = REGRESSION + separator + "Case: empty label\nExpected: empty string.\nCommand: ./scripts/check-empty\n"
     planning = make_plan(tmp_path / "planning", depth)
     replace_verification(planning, verification)
-    assert modules.markdown.has_verification(verification)
+    assert modules.evidence_text.has_verification(verification)
     assert not modules.artifacts.compact_plan_findings(planning)
     assert not modules.scoring.implementation_readiness_analysis(planning, 12)[0]
     assert not modules.traceability.traceability_analysis(planning)[0]
@@ -206,11 +206,11 @@ def test_multiple_complete_cases_remain_valid(modules, tmp_path, depth, separato
     "Case: empty label\nExpected: empty string.\nCommand: ./scripts/check-empty\nExpected: pending\n",
 ])
 def test_complete_case_does_not_hide_an_incomplete_or_conflicting_case(modules, suffix):
-    assert not modules.markdown.has_verification(REGRESSION + "\n### Empty labels\n" + suffix)
+    assert not modules.evidence_text.has_verification(REGRESSION + "\n### Empty labels\n" + suffix)
 
 
 def test_multiple_cases_can_share_a_command(modules):
-    assert modules.markdown.has_verification(
+    assert modules.evidence_text.has_verification(
         "Command: ./scripts/check-labels\nCase: trim edges\nExpected: interior spaces remain.\n"
         "Case: empty labels\nExpected: empty string.\n"
     )
@@ -219,14 +219,14 @@ def test_multiple_cases_can_share_a_command(modules):
 @pytest.mark.parametrize("prefix", ["\\`", "\\\\\\`", "`literal\\`"])
 def test_literal_or_closed_backtick_cannot_hide_a_comment_opener(modules, prefix):
     verification = prefix + "<!--\nCase: hidden\nExpected: hidden result\nCommand: ./hidden-test\n` -->\n"
-    assert "Case: hidden" not in modules.markdown.visible_markdown(verification)
-    assert not modules.markdown.has_verification(verification)
+    assert "Case: hidden" not in modules.markdown_layout.visible_markdown(verification)
+    assert not modules.evidence_text.has_verification(verification)
 
 
 @pytest.mark.parametrize("slashes", [1, 2, 3, 4])
 def test_opening_backtick_respects_prose_escape_parity(modules, slashes):
     source = "\\" * slashes + "`<!-- literal -->`"
-    visible = modules.markdown.visible_markdown(source)
+    visible = modules.markdown_layout.visible_markdown(source)
     assert ("<!-- literal -->" in visible) is (slashes % 2 == 0)
 
 
@@ -236,20 +236,20 @@ def test_opening_backtick_respects_prose_escape_parity(modules, slashes):
 def test_one_line_code_span_is_not_a_fence(modules, span):
     markdown = modules.markdown
     text = f"## Checks\n{span}\n<!-- hidden -->\n## Regression\n{REGRESSION}"
-    assert markdown.markdown_fence_opening(span) is None
-    assert "hidden" not in markdown.visible_markdown(text)
+    assert modules.markdown_layout.markdown_fence_opening(span) is None
+    assert "hidden" not in modules.markdown_layout.visible_markdown(text)
     assert [title for title, _ in markdown.markdown_h2_sections(text)] == ["Checks", "Regression"]
-    assert markdown.split_markdown_fences(text) == ([], text.splitlines())
-    assert markdown.has_verification(text)
-    assert markdown.passing_review(f"{span}\nVerdict: pass\nReviewed: the diff and its callers.\n")
+    assert markdown.split_markdown_fences_with_closure(text) == ([], text.splitlines())
+    assert modules.evidence_text.has_verification(text)
+    assert modules.evidence_text.passing_review(f"{span}\nVerdict: pass\nReviewed: the diff and its callers.\n")
 
 
 def test_code_span_closing_where_a_line_starts_keeps_later_comments_hidden(modules):
-    markdown = modules.markdown
+    evidence, visible = modules.evidence_text, modules.markdown_layout.visible_markdown
     text = "Ran ```check\n```ok <!-- hidden ```\nVerdict: pass\nReviewed: the diff.\n" + REGRESSION + "-->\n"
-    assert "Verdict: pass" not in markdown.visible_markdown(text)
-    assert not markdown.passing_review(markdown.visible_markdown(text))
-    assert not markdown.has_verification(text)
+    assert "Verdict: pass" not in visible(text)
+    assert not evidence.passing_review(visible(text))
+    assert not evidence.has_verification(text)
     assert modules.context_links.local_links("Ran ```check\n```ok``` [x](x.md) ```\n") == []
 
 
@@ -260,7 +260,7 @@ def test_code_span_closing_where_a_line_starts_keeps_later_comments_hidden(modul
     ("~~~ `x` ~~~", ("~", 3, "`x`")),
 ])
 def test_fence_openings_keep_valid_info_strings(modules, line, opening):
-    assert modules.markdown.markdown_fence_opening(line) == opening
+    assert modules.markdown_layout.markdown_fence_opening(line) == opening
 
 
 @pytest.mark.parametrize(("line", "heading"), [
@@ -272,17 +272,17 @@ def test_fence_openings_keep_valid_info_strings(modules, line, opening):
     ("#5 bolt", None), ("", None), ("Text # not a heading", None),
 ])
 def test_atx_headings_read_as_commonmark_does(modules, line, heading):
-    assert modules.markdown.atx_heading(line) == heading
+    assert modules.markdown_layout.atx_heading(line) == heading
 
 
 def test_code_spans_that_close_on_their_own_line_never_scan_past_it(modules, monkeypatch):
     # Many spans on one long line stay linear: only a span that closes on a later line looks for fences between.
-    markdown, searched = modules.markdown, []
-    line_break = markdown.LINE_BREAK
+    layout, searched = modules.markdown_layout, []
+    line_break = layout.LINE_BREAK
     text = " ".join(["`x`"] * 2000) + "\n`open\nclose` <!-- hidden -->\n"
     fenced = "x ```a\n```\n<!-- kept --> [x](x.md)\n```\n"  # a closing run that starts a line can open a fence
-    assert "<!-- kept -->" in markdown.visible_markdown(fenced) and modules.context_links.local_links(fenced) == []
-    expected = markdown.visible_markdown(text)
+    assert "<!-- kept -->" in layout.visible_markdown(fenced) and modules.context_links.local_links(fenced) == []
+    expected = layout.visible_markdown(text)
     assert "hidden" not in expected and expected.startswith("`x` `x`")
 
     class Spy:
@@ -290,15 +290,15 @@ def test_code_spans_that_close_on_their_own_line_never_scan_past_it(modules, mon
             searched.append(position)
             return line_break.search(text, position)
 
-    monkeypatch.setattr(markdown, "LINE_BREAK", Spy())
-    assert markdown.visible_markdown(text) == expected
+    monkeypatch.setattr(layout, "LINE_BREAK", Spy())
+    assert layout.visible_markdown(text) == expected
     assert len(searched) == 1, len(searched)
 
 
 def test_code_spans_end_where_reading_each_later_line_of_their_paragraph_ends_them(modules, monkeypatch):
     # Generated texts read the same when each span checks every later line through its closing run, so the shortcut
     # for a span that closes on its own line changes nothing.
-    markdown, links = modules.markdown, modules.context_links
+    layout, links = modules.markdown_layout, modules.context_links
 
     def line_by_line(text, run, position, next_line, containers=()):
         close = re.compile(rf"(?<!`){run}(?!`)").search(text, position)
@@ -309,15 +309,15 @@ def test_code_spans_end_where_reading_each_later_line_of_their_paragraph_ends_th
             if next_line <= start <= close.start():
                 rows.append(row.rstrip("\r\n").expandtabs(4))
             start += len(row)
-        return None if any(markdown._ends_span(row, containers) for row in rows) else close.end()
+        return None if any(layout._ends_span(row, containers) for row in rows) else close.end()
 
     pieces = ["`", "``", "```", "x", " ", "\n", "\n\n", "# h\n", "~~~\n", "<!--", "-->", "[x](x.md)", "- ", "    ", "> ",
               "* * *\n", "---\n", "=\n"]
     generator = random.Random(118)
     texts = ["".join(generator.choices(pieces, k=generator.randint(1, 24))) for _ in range(3000)]
-    expected = [(markdown.visible_markdown(text), links.local_links(text)) for text in texts]
-    monkeypatch.setattr(markdown, "code_span_end", line_by_line)
-    assert [(markdown.visible_markdown(text), links.local_links(text)) for text in texts] == expected
+    expected = [(layout.visible_markdown(text), links.local_links(text)) for text in texts]
+    monkeypatch.setattr(layout, "code_span_end", line_by_line)
+    assert [(layout.visible_markdown(text), links.local_links(text)) for text in texts] == expected
 
 
 @pytest.mark.parametrize("text", [
@@ -336,22 +336,22 @@ def test_code_spans_end_where_reading_each_later_line_of_their_paragraph_ends_th
 def test_fences_in_list_items_open_and_close_at_the_item_content(modules, text):
     # A line less indented than the item ends the item and the fence in it, so indented code after it starts from
     # the page margin again.
-    visible = modules.markdown.visible_markdown(text)
+    visible = modules.markdown_layout.visible_markdown(text)
     assert "<!-- code -->" in visible and "note" not in visible, visible
 
 
 def test_a_list_item_closes_its_earlier_siblings(modules, monkeypatch):
     # The open items stay as many as the list is deep, however long it runs, so each line reads in the same time.
-    markdown, sizes = modules.markdown, []
-    continued = markdown._continued
+    layout, sizes = modules.markdown_layout, []
+    continued = layout._continued
 
     def spy(expanded, containers):
         sizes.append(len(containers))
         return continued(expanded, containers)
 
-    monkeypatch.setattr(markdown, "_continued", spy)
+    monkeypatch.setattr(layout, "_continued", spy)
     text = "- a\n  - b\n" * 1000 + "- c\n\n  ~~~\n  <!-- code -->\n  ~~~\n"
-    assert "<!-- code -->" in markdown.visible_markdown(text)
+    assert "<!-- code -->" in layout.visible_markdown(text)
     assert len(sizes) > 2000 and max(sizes) <= 2, max(sizes)
 
 
@@ -361,7 +361,7 @@ def test_a_list_item_closes_its_earlier_siblings(modules, monkeypatch):
 ], ids=["blank-line", "heading"])
 def test_a_code_span_never_closes_past_its_paragraph(modules, text):
     # A stray backtick stays text when its paragraph ends first, so the comment after it still hides what it holds.
-    visible = modules.markdown.visible_markdown(text)
+    visible = modules.markdown_layout.visible_markdown(text)
     assert "R-OLD-001" not in visible and visible.endswith("`x`.\n"), visible
 
 
@@ -375,7 +375,7 @@ def test_a_code_span_never_closes_past_its_paragraph(modules, text):
 ], ids=["quoted", "nested-quotes", "quoted-blank-line", "deeper-quote-inside", "list-item-in-a-quote",
         "ended-by-the-quote"])
 def test_fences_in_block_quotes_open_and_close_inside_the_quote(modules, text):
-    visible = modules.markdown.visible_markdown(text)
+    visible = modules.markdown_layout.visible_markdown(text)
     assert "<!-- code -->" in visible and "note" not in visible, visible
 
 
@@ -433,13 +433,13 @@ def test_every_block_reads_the_same_inside_every_container(modules, container, b
     opener, inside, blank = CONTAINERS[container]
     starts = {"open": opener, "in": inside, "blank": blank, "out": ""}
     text = "".join(f"{starts[where]}{line}\n" for where, line in BLOCKS[block])
-    visible, unclosed = modules.markdown.visible_markdown(text), modules.markdown.markdown_visible_lines(text)[1]
+    visible, unclosed = modules.markdown_layout.visible_markdown(text), modules.markdown_layout.markdown_visible_lines(text)[1]
     assert "<!-- code -->" in visible and "note" not in visible and unclosed == [], (text, visible, unclosed)
 
 
 def test_a_lone_dash_underlines_only_the_text_above_it(modules):
     # With no text above it, a lone `-` opens an empty list item, so the comment two columns into it is no code.
-    visible = modules.markdown.visible_markdown("-\n    <!-- note -->\nText\n-\n    <!-- code -->\n")
+    visible = modules.markdown_layout.visible_markdown("-\n    <!-- note -->\nText\n-\n    <!-- code -->\n")
     assert "<!-- code -->" in visible and "note" not in visible, visible
 
 
@@ -449,8 +449,8 @@ def test_markdown_readers_take_headings_indented_up_to_three_spaces(modules, tmp
     assert [title for title, _ in markdown.markdown_h2_sections(text)] == ["Checks", "Regression"]
     assert markdown.markdown_headings(" # Plan\n#hashtag\n## Goal ##\n    # Code\n") == ["Plan", "Goal"]
     assert markdown.largest_part("Intro.\n\n  ## One\nword\n\n  ## Two\nmany more words here\n") == ("`## Two`", 5)
-    assert markdown.passing_review("Verdict: pass\n#42 fixed in the retry path.\n", allow_legacy=True)
-    assert not markdown.passing_review("  ## Review\n\nVerdict: pass\n", allow_legacy=True)  # headings are no body
+    assert modules.evidence_text.passing_review("Verdict: pass\n#42 fixed in the retry path.\n", allow_legacy=True)
+    assert not modules.evidence_text.passing_review("  ## Review\n\nVerdict: pass\n", allow_legacy=True)  # headings are no body
     contract = "  ## Retry contract\nKeep retries idempotent.\n## Next\nOther.\n"
     assert modules.context_links.heading_contract(contract, "retry-contract") == (0, 2)
     spec = tmp_path / "codex-spec.md"
@@ -514,7 +514,7 @@ def test_hidden_requirement_cannot_disagree_between_traceability_and_packet(tmp_
     "./node_modules/.bin/vitest run",
 ])
 def test_shell_command_prefixes_preserve_regression_contracts(modules, command):
-    assert modules.markdown.has_verification(f"`test_trim_edges` removes edge whitespace. Run `{command}`.")
+    assert modules.evidence_text.has_verification(f"`test_trim_edges` removes edge whitespace. Run `{command}`.")
 
 
 @pytest.mark.parametrize("command", [
@@ -535,8 +535,8 @@ def test_shell_command_prefixes_preserve_regression_contracts(modules, command):
     "This project uses pytest",
 ])
 def test_command_prefix_support_does_not_accept_non_test_commands(modules, command):
-    assert not modules.markdown.has_verification(f"`test_trim_edges` removes edge whitespace. Run `{command}`.")
+    assert not modules.evidence_text.has_verification(f"`test_trim_edges` removes edge whitespace. Run `{command}`.")
 
 
 def test_prefixed_commands_in_hidden_evidence_do_not_count(modules):
-    assert not modules.markdown.has_verification("<!-- `test_trim_edges` removes edges. Run `PYTHONPATH=src pytest -q`. -->")
+    assert not modules.evidence_text.has_verification("<!-- `test_trim_edges` removes edges. Run `PYTHONPATH=src pytest -q`. -->")

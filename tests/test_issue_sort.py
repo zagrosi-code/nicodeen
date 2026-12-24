@@ -328,7 +328,7 @@ def test_ready_issues_become_a_brief(forge, tracker, issues, sort, repo):
     assert "Export button does nothing" not in text  # A stranger's title is no goal.
     assert "already exists" in issues("ready", "--brief", brief, code=1)["error"]
     # The brief names its sources the way `keep` checks them.
-    assert report["next_command"].endswith(forge.output.pretty_command(["--confirmed", "REQ-2-2", "yes, a mail as well"]))
+    assert report["next_command"].endswith(forge.wording.pretty_command(["--confirmed", "REQ-2-2", "yes, a mail as well"]))
     kept = issues("keep", "--planning-dir", brief.parent, "--confirmed", "REQ-2-2", "yes, a mail as well")["requirements"]
     assert kept["REQ-2-1"]["shown_by"] == {"at": "README.md:3", "says": "An empty order is refused."} and kept["REQ-2-2"]["confirmed"] == "yes, a mail as well" and kept["REQ-1-1"]["parts"] == [ADA]
     write(repo, {"docs/plan/requirements.md": text.replace("README.md:3", "README.md:33")})

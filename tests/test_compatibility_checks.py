@@ -41,7 +41,7 @@ def workspace(tmp_path):
 
 def activate(workspace):
     forge, planning, target = workspace
-    return forge.compatibility.activate(planning, target, SECTION)
+    return forge.reanchor.activate(planning, target, SECTION)
 
 
 def run(workspace, stage, command=COMMAND):
@@ -132,7 +132,7 @@ def test_baseline_failure_is_retained_after_check_repair(workspace):
 def test_mutation_during_command_cannot_create_passing_evidence(workspace, monkeypatch, changed):
     forge, planning, target = workspace
     baseline(workspace)
-    original = forge.verification._capture
+    original = forge.verification.run_check
 
     def mutate(*args):
         result = original(*args)
@@ -140,7 +140,7 @@ def test_mutation_during_command_cannot_create_passing_evidence(workspace, monke
             handle.write("\n# modified during capture\n")
         return result
 
-    monkeypatch.setattr(forge.verification, "_capture", mutate)
+    monkeypatch.setattr(forge.verification, "run_check", mutate)
     result = run(workspace, "candidate")
     assert not result["success"] and result["outcome"] == "failed"
     assert "during execution" in result["error"]
@@ -154,7 +154,7 @@ def test_interrupted_retry_invalidates_old_pass_and_retains_it(workspace, monkey
     def interrupt(*args):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(forge.verification, "_capture", interrupt)
+    monkeypatch.setattr(forge.verification, "run_check", interrupt)
     with pytest.raises(KeyboardInterrupt):
         run(workspace, "candidate")
     with pytest.raises(ValueError, match="pending"):
@@ -365,7 +365,7 @@ def test_baseline_cannot_complete_or_supply_missing_candidate(workspace):
 def test_capture_keeps_mutable_lock_while_command_runs(workspace, monkeypatch):
     forge, planning, _ = workspace
     baseline(workspace)
-    original = forge.verification._capture
+    original = forge.verification.run_check
 
     def check_lock(*args):
         with pytest.raises(TimeoutError):
@@ -373,7 +373,7 @@ def test_capture_keeps_mutable_lock_while_command_runs(workspace, monkeypatch):
                 pytest.fail("A concurrent setup could change the active origin")
         return original(*args)
 
-    monkeypatch.setattr(forge.verification, "_capture", check_lock)
+    monkeypatch.setattr(forge.verification, "run_check", check_lock)
     assert run(workspace, "candidate")["success"]
 
 

@@ -6,8 +6,8 @@ from pathlib import Path
 from typing import Any
 
 from ..core import command_args as _command_args
-from ..core import output as _output
 from ..core import storage as _storage
+from ..core import wording as _wording
 
 RECORD = ".zagrosi-project/issues.json"
 
@@ -35,7 +35,7 @@ def note(planning_dir: Path) -> dict[str, Any] | None:
     """What `status` says of the issues behind a plan, and any change there that nobody has settled."""
     if (folder := holder(planning_dir)) is None:
         return None
-    command = _output.pretty_command(_command_args.command("issues", "changes", "--planning-dir", str(folder), "--pretty"))
+    command = _wording.pretty_command(_command_args.command("issues", "changes", "--planning-dir", str(folder), "--pretty"))
     try:
         record = load(folder)
     except (OSError, ValueError) as exc:

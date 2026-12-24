@@ -20,6 +20,27 @@ from ..core import policy as _policy
 from ..core import session as _session
 from ..core import storage as _storage
 
+SUCCESS_GATE_PAYLOAD_KEYS = (
+    "gate",
+    "score",
+    "finding_count",
+    "forge_score",
+    "state",
+    "next_section",
+    "progress",
+    "deferred_gate",
+    "output",
+    "check_count",
+    "checks",
+    "duration_seconds",
+)
+
+LOCAL_GATE_VALUE_OPTIONS = frozenset({
+    "--planning-dir", "--plugin-root", "--path", "--phase", "--depth", "--profile",
+    "--max-files", "--min-files", "--target-dir", "--max-tests",
+})
+
+
 def bounded_output_tail(value: Any, limit: int | None = 1000) -> str:
     if isinstance(value, bytes):
         text = value.decode("utf-8", errors="replace")
@@ -37,7 +58,7 @@ def compact_gate_record(gate: dict[str, Any]) -> dict[str, Any]:
             payload = compact["payload"]
             compact["payload"] = {
                 key: payload[key]
-                for key in _policy.SUCCESS_GATE_PAYLOAD_KEYS
+                for key in SUCCESS_GATE_PAYLOAD_KEYS
                 if key in payload
             }
         compact.pop("command", None)
@@ -57,7 +78,7 @@ def read_only_gate(name: str, command: list[str]) -> bool:
     for option in options:
         if option == "--strict":
             continue
-        if option not in _policy.LOCAL_GATE_VALUE_OPTIONS:
+        if option not in LOCAL_GATE_VALUE_OPTIONS:
             return False
         value = next(options, None)
         if value is None or value.startswith("--"):

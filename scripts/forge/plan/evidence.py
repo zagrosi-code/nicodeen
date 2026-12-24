@@ -13,14 +13,26 @@ import subprocess
 import tomllib
 
 from ..changes import git_listing as _git_listing
-from ..core import markdown as _markdown
 from ..core import output as _output
-from ..core import policy as _policy
+from ..core import recognize_tests as _recognize_tests
 from ..core import storage as _storage
+
+EVIDENCE_IGNORE_PARTS = {
+    ".git",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".venv",
+    "__pycache__",
+    "build",
+    "dist",
+    "node_modules",
+}
+
 
 def evidence_path_ignored(relative_path: Path) -> bool:
     parts = set(relative_path.parts)
-    if parts.intersection(_policy.EVIDENCE_IGNORE_PARTS):
+    if parts.intersection(EVIDENCE_IGNORE_PARTS):
         return True
     if ".codex" in parts and "cache" in parts:
         return True
@@ -135,7 +147,7 @@ def repository_commands(target_dir: Path, files: list[Path]) -> list[str]:
     }
     python_tests = {directory: [] for directory in python_roots}
     for path in files:
-        if path.suffix == ".py" and _markdown.is_test_path(path.as_posix()):
+        if path.suffix == ".py" and _recognize_tests.is_test_path(path.as_posix()):
             for parent in path.parents:
                 if parent in python_roots:
                     python_tests[parent].append(path)
@@ -207,7 +219,7 @@ def codebase_evidence(args: argparse.Namespace) -> int:
     test_files = [
         path.as_posix()
         for path in all_files
-        if _markdown.is_test_path(path.as_posix())
+        if _recognize_tests.is_test_path(path.as_posix())
         and path.suffix in {".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".rb"}
     ][: args.max_tests]
     source_files, source_truncated = cap_paths(
@@ -215,7 +227,7 @@ def codebase_evidence(args: argparse.Namespace) -> int:
             path.as_posix()
             for path in all_files
             if path.suffix in {".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".rb", ".sh"}
-            and not _markdown.is_test_path(path.as_posix())
+            and not _recognize_tests.is_test_path(path.as_posix())
         ]
     )
     skill_files, skill_truncated = cap_paths(

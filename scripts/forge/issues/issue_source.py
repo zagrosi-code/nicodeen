@@ -15,8 +15,8 @@ import re
 from typing import Any
 
 from ..changes import provenance as _provenance
-from ..core import markdown as _markdown
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..plan import artifacts as _artifacts
 from ..project import brief as _brief
 from ..project import projects as _projects
@@ -35,15 +35,6 @@ SETTLE = ("Tell the user what changed. Where it alters a requirement, alter that
 NEWS = "No requirement rests on the news: tell the user of it in a line each, and let it stop nothing"
 
 
-def add_command(actions, invoke_command) -> None:
-    keep = _issue_command.add_action(actions, "keep", "Tie each requirement of a plan's brief to the issue or comment it comes from.", ("issues.issue_source", "run"), invoke_command)
-    keep.add_argument("--confirmed", nargs=2, action="append", default=[], metavar=("REQ", "WORDS"),
-                      help="Requirements, with commas between, that no one with write access asked for, and the user's own words that confirm them.")
-    changes = _issue_command.add_action(actions, "changes", "What changed in a plan's issues since then, and which requirements rest on it.", ("issues.issue_source", "run"), invoke_command)
-    for action in (keep, changes):
-        action.add_argument("--planning-dir", required=True)
-
-
 def run(args: argparse.Namespace) -> int:
     folder, root = _storage.resolve_path(args.planning_dir), _storage.resolve_path(args.target_dir)
     if args.issues_action == "keep":
@@ -58,7 +49,7 @@ def _read(root: Path, name: str, number: int) -> dict[str, Any]:
     """An issue as the record holds it, with the whole text of every part."""
     place, about = _issue_reader.home(root, name)
     issue, parts = _issue_shelf.whole(root, place, about, number)
-    return {"name": f"{about['nameWithOwner']}#{number}", "place": name, "number": number, "url": issue["url"], "title": _markdown.brief(issue["title"], 300),
+    return {"name": f"{about['nameWithOwner']}#{number}", "place": name, "number": number, "url": issue["url"], "title": _wording.brief(issue["title"], 300),
             "private": about["visibility"] != "PUBLIC", **_mark(issue, issue["comment_count"]), "whole": len(issue["comments"]) == issue["comment_count"], "parts": parts,
             "digest": _issue_text.digest(json.dumps([issue["state"], *([part["url"], part["sha256"]] for part in parts)]))}
 
@@ -258,9 +249,9 @@ def _compared(record: dict[str, Any], issue: dict[str, Any], read: dict[str, Any
     for url, part in now.items():
         row = {"issue": issue["name"], "url": url, "by": part["by"], "standing": part["standing"], "counts": part["counts"], "requirements": _resting(record, [part])}
         if url not in kept:
-            yield row | {"what": f"has a new comment by {part['by']}", "now": _markdown.brief(part["text"], 1200)}
+            yield row | {"what": f"has a new comment by {part['by']}", "now": _wording.brief(part["text"], 1200)}
         elif part["sha256"] != kept[url]["sha256"]:
-            was, new = _brief.excerpt([["", kept[url]["text"]]], [["", part["text"]]]) if "text" in kept[url] else (None, _markdown.brief(part["text"], 1200))
+            was, new = _brief.excerpt([["", kept[url]["text"]]], [["", part["text"]]]) if "text" in kept[url] else (None, _wording.brief(part["text"], 1200))
             yield row | {"what": f"has an edited {'text' if url == issue['url'] else 'comment'} by {part['by']}", "was": was, "now": new}
 
 
@@ -280,7 +271,7 @@ def _keep_text(report: dict[str, Any]) -> Iterator[str]:
         yield from (f"  Careful: {_issue_reader.closes(pull)} it already: {pull['url']}" for pull in issue["pulls"])
     for req_id, row in report["requirements"].items():
         shown = row["shown_by"]
-        yield (f"{req_id}: {', '.join(row['parts']) or 'no issue'}" + (f", shown by {shown['at']} “{_markdown.brief(shown['says'], 160)}”" if shown else "")
+        yield (f"{req_id}: {', '.join(row['parts']) or 'no issue'}" + (f", shown by {shown['at']} “{_wording.brief(shown['says'], 160)}”" if shown else "")
                + (f", confirmed: {row['confirmed']}" if row["confirmed"] else ""))
     yield f"Saved in {report['record']}"
 

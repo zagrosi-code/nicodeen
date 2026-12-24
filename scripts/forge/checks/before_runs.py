@@ -13,12 +13,11 @@ from pathlib import Path, PurePosixPath
 import shutil
 from typing import Any, NamedTuple
 
-from ..core import storage
+from ..core import git_files, storage
 from ..core.throwaway import ThrowawayFolder
-from ..project import ledger
-from ..testing import mutation, mutation_stryker, sealed
-from . import (compatibility, differential, mutable_inputs, own_change, red_runs, run_counts, verification,
-               verification_allowance)
+from ..testing import linked_packages, project_copy
+from . import (compatibility, differential, moved_commands, mutable_inputs, own_change, red_runs, run_counts,
+               verification, verification_allowance)
 
 BY_HAND = ("put the source back by hand to what it was before the change, a moved file's old path included but its tests left as "
            "they are, capture the check without --before, then restore the source")
@@ -49,21 +48,21 @@ class Copy(NamedTuple):
     def _led(self, word: str) -> str:
         """A word of a command or a variable with each full path into this checkout led into the copy, unless only this
         checkout holds it, such as a `.venv`."""
-        there, = ledger._led([word], mutable_inputs.Moved(self.root, self.root, self.folder, None))
+        there, = moved_commands.led_paths([word], moved_commands.Moved(self.root, self.root, self.folder, None))
         copied = os.path.lexists(there) or any((self.target / name).is_relative_to(there) for name in self.reverted)
         return word if Path(word).is_absolute() and os.path.lexists(word) and not copied else there
 
     def _launch(self, command: list[str]) -> tuple[list[str], dict[str, str]]:
-        environment, *_ = mutation._environment(self.target, [name for name in os.environ if name not in mutation.GIT_LOCATION])
+        environment, *_ = project_copy.clean_environment(self.target, [name for name in os.environ if name not in project_copy.GIT_LOCATION])
         environment.pop("UV_PROJECT_ENVIRONMENT", None)  # uv would install the copy there. It makes one in the copy instead.
-        return (mutation._program([self._led(word) for word in command], self.target, self.here),
+        return (project_copy.program_for_copy([self._led(word) for word in command], self.target, self.here),
                 {name: os.pathsep.join(map(self._led, value.split(os.pathsep))) if str(self.root) in value else value
                  for name, value in environment.items()})
 
     def run(self, command: list[str], timeout: float) -> dict[str, Any]:
         """A check in the copy, saved as the command it is here."""
         argv, environment = self._launch(command)
-        return {**verification._capture(argv, self.target, timeout, environment, inherit=False), "command": command,
+        return {**verification.run_check(argv, self.target, timeout, environment, inherit=False), "command": command,
                 "before": {"commit": self.commit, "changed": sorted(self.reverted)}}
 
     def unread(self, names: Iterable[str], command: list[str], timeout: float) -> dict[str, Any]:
@@ -71,9 +70,9 @@ class Copy(NamedTuple):
         installed package, and the seconds that took."""
         if not (found := [name for name in names if (self.target / name).is_file()]):
             return {"unread": False, "seconds": 0}
-        result = mutation._altered(self.target, found, lambda name, raw: NOT_SOURCE, *self._launch(command), timeout)
+        result = project_copy.run_altered(self.target, found, lambda name, raw: NOT_SOURCE, *self._launch(command), timeout)
         tested = not run_counts.problem(run_counts.read(result["stdout"], result["stderr"], root=self.target))
-        return {"unread": tested and mutation._passed(result), "seconds": result["seconds"]}
+        return {"unread": tested and project_copy.passed(result), "seconds": result["seconds"]}
 
 
 def capture(planning: Path, target: Path, section: str, command: list[str], *, stage: str | None, commit: str | None,
@@ -95,7 +94,7 @@ def capture(planning: Path, target: Path, section: str, command: list[str], *, s
                          f"make its change. If the change is here already, {_otherwise(target)}")
     with ThrowawayFolder(prefix="nicodeen-before-") as temporary:
         folder, number = Path(temporary).resolve(), count()
-        staged = mutation._git_output(target, "ls-files", "--stage", "-z").split(b"\0")
+        staged = git_files.git_output(target, "ls-files", "--stage", "-z").split(b"\0")
         submodules = {os.fsdecode(entry.partition(b"\t")[2]) for entry in staged if entry.startswith(b"160000 ")}
 
         def copy() -> Copy:
@@ -113,7 +112,7 @@ def capture(planning: Path, target: Path, section: str, command: list[str], *, s
                                          lambda name: goes_back(name) and name not in submodules)
             if tests:
                 names += differential._revert(target, planning, tests, made.target, notes,
-                                              lambda name: not goes_back(name) and not mutation._private(name) and name not in submodules)
+                                              lambda name: not goes_back(name) and not project_copy.is_env_file(name) and name not in submodules)
             if notes and not whole:
                 raise ValueError(f"A copy cannot hold the earlier source ({notes[0]}): {BY_HAND}.")
             if notes or not (names or stage):  # The original source of a pair may differ from this in its modes alone.
@@ -123,7 +122,7 @@ def capture(planning: Path, target: Path, section: str, command: list[str], *, s
         if stage:
             result = _baseline(change, command, commits, earlier, timeout, allowance_seconds)
         else:
-            with verification._verification_lock(planning):
+            with verification.verification_lock(planning):
                 result = _check(change, command, commits, earlier, copy, timeout,
                                 verification_allowance.Allowance(planning, target, allowance_seconds))
         if installed := _installed(folder):
@@ -144,7 +143,7 @@ def _installed(folder: Path) -> str | None:
 
 def _placed(folder: Path) -> tuple[Path, Path]:
     """The checkout that holds a folder, and the folder, as Git spells both: some disks know them in any letter case."""
-    shown = sealed._git(folder, "rev-parse", "--show-toplevel", "--show-prefix")
+    shown = git_files.git_result(folder, "rev-parse", "--show-toplevel", "--show-prefix")
     if shown.returncode:
         raise ValueError(f"--before reads the source from Git, which refuses ({shown.stderr.decode(errors='replace').strip()}): "
                          f"{BY_HAND}.")
@@ -155,7 +154,7 @@ def _placed(folder: Path) -> tuple[Path, Path]:
 
 def _otherwise(target: Path) -> str:
     """What is left where no commit tried shows the source before a change."""
-    shallow = sealed._git(target, "rev-parse", "--is-shallow-repository").stdout.strip() == b"true"
+    shallow = git_files.git_result(target, "rev-parse", "--is-shallow-repository").stdout.strip() == b"true"
     return (f"{'run git fetch --unshallow, as this clone is shallow, or ' if shallow else ''}name the commit right before the change "
             f"with --before <commit>, or {BY_HAND}. If nothing shows it, finish the section where it was recorded, or ask the user.")
 
@@ -163,13 +162,13 @@ def _otherwise(target: Path) -> str:
 def _copy(root: Path, planning: Path, destination: Path) -> list[str]:
     """Copy a checkout for a check of its own code: beyond what a mutant gets, its local settings as they are and its
     ignored folders, such as installed or generated code, up to a budget. Return what was too large or closed to this user."""
-    left_out = [note.partition(": ")[2] for note in mutation._copy(root, planning, destination) if note.startswith(LEFT_OUT)]
-    prefix, budget = mutation._planning_prefix(planning, root), mutation.IGNORED_COPY_BYTES
-    ignored = mutation._names(root, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", ".")
-    for name in [*ignored, *mutation._names(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")]:
+    left_out = [note.partition(": ")[2] for note in project_copy.copy_project(root, planning, destination) if note.startswith(LEFT_OUT)]
+    prefix, budget = project_copy.planning_prefix(planning, root), project_copy.IGNORED_COPY_BYTES
+    ignored = git_files.git_names(root, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", ".")
+    for name in [*ignored, *git_files.git_names(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")]:
         source, copied, modules = root / name, destination / name, PurePosixPath(name).name == "node_modules"
         link = source.is_symlink() and not modules
-        if (not (modules or link or mutation._private(name) or name.endswith("/")) or mutation._left_out(name, prefix) and not modules
+        if (not (modules or link or project_copy.is_env_file(name) or name.endswith("/")) or project_copy.is_left_out(name, prefix) and not modules
                 or not os.path.lexists(source)):
             continue
         try:
@@ -181,7 +180,7 @@ def _copy(root: Path, planning: Path, destination: Path) -> list[str]:
             elif source.is_file():
                 shutil.copy2(source, copied)
             elif modules and source.is_dir() and not os.path.lexists(copied):
-                mutation_stryker.stage(source, copied, root, destination)
+                linked_packages.stage(source, copied, root, destination)
             elif not copied.exists():
                 size = None if destination.is_relative_to(source) else _size(source, budget)
                 if size is None:
@@ -226,7 +225,7 @@ def _check(change: own_change.Change, command: list[str], commits: list[str], ea
 
     def refused(error: str, result: dict[str, Any]) -> dict[str, Any]:
         return {"success": False, "error": error, "outcome": result["outcome"], **allowance.report(),
-                **verification._capture_summary(result)}
+                **verification.check_summary(result)}
 
     def runs(before: Copy) -> dict[str, Any]:
         return {**_charged(allowance, before.run, command, timeout), "version": 1, "completed_at": storage.now_iso(),
@@ -272,7 +271,7 @@ def _check(change: own_change.Change, command: list[str], commits: list[str], ea
     if now.get("error"):  # It ran no test there.
         return refused(now["error"], now)
     if now["outcome"] != "passed":
-        left_out = (f", nor what is over {mutation.IGNORED_COPY_BYTES >> 20} MiB or cannot be read: "
+        left_out = (f", nor what is over {project_copy.IGNORED_COPY_BYTES >> 20} MiB or cannot be read: "
                     + ", ".join(present.left_out[:5]) if present.left_out else "")
         return refused("The check does not pass in a copy of this checkout as it is, so what it does without the change shows "
                        "nothing: install what it needs first. A copy holds no .git, cache or virtual environment"
@@ -290,7 +289,7 @@ def _check(change: own_change.Change, command: list[str], commits: list[str], ea
     if mutable_inputs.verification_snapshot(planning, target, section) != here:
         return refused("This checkout changed while the check ran: run it again.", found)
     path = verification.receipt_path(planning, section)
-    verification._archive_receipts(planning, [path])
+    verification.archive_receipts(planning, [path])
     storage.write_json(path, found)
     guess = {}
     if not change.record:  # Nothing tells for sure what it changed.
@@ -299,7 +298,7 @@ def _check(change: own_change.Change, command: list[str], commits: list[str], ea
             guess["next_action"] = ("The check passes without what went back. Unless this is the baseline of a refactor, name an older "
                                     "commit with --before <commit>, or use a check that tests this change.")
     return {"success": True, "receipt_path": str(path), "outcome": found["outcome"], "before": found["before"], **guess,
-            **allowance.report(), **verification._capture_summary(found)}
+            **allowance.report(), **verification.check_summary(found)}
 
 
 def _charged(allowance: verification_allowance.Allowance, run: Callable[[list[str], float], dict[str, Any]],
@@ -329,7 +328,7 @@ def _baseline(change: own_change.Change, command: list[str], commits: list[str],
             if (made := earlier(commit, whole)) is None or not original(made):
                 continue
             names = [path.relative_to(made.target).as_posix() for path in _within(made.target, sources)]
-            with verification._verification_lock(planning):
+            with verification.verification_lock(planning):
                 unread = _charged(verification_allowance.Allowance(planning, target, allowance_seconds), partial(made.unread, names),
                                   command, timeout)["unread"]
             if unread:

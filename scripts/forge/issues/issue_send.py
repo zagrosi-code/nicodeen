@@ -15,9 +15,9 @@ import time
 from typing import Any
 from urllib.parse import quote
 
-from ..core import markdown as _markdown
 from ..core import redaction as _redaction
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..pull_requests import pull_requests as _pull_requests
 from . import issue_command as _issue_command
 from . import issue_leads as _issue_leads
@@ -40,13 +40,6 @@ DRAFTS = """query Drafts($owner: String!, $name: String!) { repository(owner: $o
   issues(states: OPEN, first: 100, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number title url viewerDidAuthor } } LABELS } }"""
 
 Write = tuple[str, str, dict[str, Any] | None]  # The method, the path below the repository's, and what is sent.
-
-
-def add_command(actions, invoke_command) -> None:
-    command = _issue_command.add_action(actions, "send", "Show drafts as they would be sent: new issues, comments, labels, assignments, closings. Only --approve sends.",
-                         ("issues.issue_send", "run"), invoke_command)
-    command.add_argument("--from", dest="source", metavar="FILE", required=True, help="Drafts as a JSON list; - reads them from standard input.")
-    command.add_argument("--approve", nargs="+", metavar="CODE", help="Send the drafts with these codes, which the user saw and said yes to.")
 
 
 def run(args: argparse.Namespace) -> int:
@@ -144,7 +137,7 @@ class _Desk:
         """Why a text may not leave this computer."""
         for number, (line, safe) in enumerate(zip(text.splitlines(), _redaction.redact(text, note=True).splitlines()), 1):
             if line != safe:
-                yield f"looks like a secret in line {number}: {_markdown.brief(safe, 160)}"
+                yield f"looks like a secret in line {number}: {_wording.brief(safe, 160)}"
                 break
         if any(home in text for home in {str(Path.home()), Path.home().as_posix()}):
             yield "names your home folder: write the path from the project's own folder"
@@ -237,7 +230,7 @@ def _names(value: Any) -> list[str]:
 
 
 def _named(issue: dict[str, Any]) -> str:
-    return f"#{issue['number']} “{_markdown.brief(issue['title'], 100)}”"
+    return f"#{issue['number']} “{_wording.brief(issue['title'], 100)}”"
 
 
 def _followed(issue: dict[str, Any]) -> str:

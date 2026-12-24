@@ -474,7 +474,7 @@ def test_readable_observation_is_advisory_and_preserves_default_json(forge, caps
         'success': True, 'clearance': True, 'protocol_version': 2,
         'dependency_awareness': readable_awareness()}}
     before = deepcopy(payload)
-    pretty = forge.output.format_pretty(payload)
+    pretty = forge.readable.format_pretty(payload)
     assert re.search(r'dependency awareness\W+observed\b', pretty, re.I)
     assert 'declared' in pretty.lower() and 'advisory' in pretty.lower()
     assert 'Status: PASS' in pretty
@@ -494,7 +494,7 @@ def test_readable_partial_observation_keeps_bounded_witnesses_and_omission_count
             'partial', warnings=warnings, omitted_warnings=9, unknown_sessions=2,
             alias_issues={'count': 3, 'first': {'session_id': 'f' * 32, 'path': 'broken/input.py'}})}}
     before = deepcopy(payload)
-    pretty = forge.output.format_pretty(payload)
+    pretty = forge.readable.format_pretty(payload)
     assert re.search(r'dependency awareness\W+partial\b', pretty, re.I)
     for warning in warnings:
         assert warning['name'] in pretty
@@ -522,7 +522,7 @@ def test_readable_unavailable_observation_does_not_invent_measured_zeroes(
             'unavailable', reason=reason, omitted_warnings=None, unknown_sessions=None,
             alias_issues={'count': None, 'first': None})}}
     before = deepcopy(payload)
-    pretty = forge.output.format_pretty(payload)
+    pretty = forge.readable.format_pretty(payload)
     assert re.search(r'dependency awareness\W+unavailable\b', pretty, re.I)
     assert visible_reason in pretty.lower()
     assert not re.search(r'(?im)^.*(?:unknown|omitted|alias issues)[^\n]*\b0\b', pretty)
@@ -546,7 +546,7 @@ def test_readable_saved_completion_and_blocked_next_entry_keep_separate_warnings
                            'dependency_awareness': readable_awareness(warnings=[next_warning])}},
     }
     before = deepcopy(payload)
-    pretty = forge.output.format_pretty(payload)
+    pretty = forge.readable.format_pretty(payload)
     current, following = pretty.split('Next entry: BLOCKED', 1)
     assert 'Status: PASS' in current and 'Recorded: yes' in current
     assert 'current task' in current.lower()
@@ -595,7 +595,7 @@ def test_public_pretty_dependency_drift_keeps_copyable_refresh_command(forge, ca
     assert forge.entrypoint.main([str(arg) for arg in arguments] + ['--pretty']) == code
     pretty = capsys.readouterr().out
     assert result['error'] in pretty
-    assert forge.output.pretty_command(repair) in pretty
+    assert forge.wording.pretty_command(repair) in pretty
     assert 'Editing clearance: not established' in pretty
 
 
