@@ -30,7 +30,7 @@ FILES = f'"{sys.executable}" -m http.server {{port}} --bind 127.0.0.1'  # A serv
 def write(folder, files):
     for name, body in files.items():
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
-        (folder / name).write_text(body, encoding="utf-8")
+        (folder / name).write_text(body, encoding="utf-8", newline="\n")
     return folder
 
 
@@ -574,7 +574,7 @@ def test_a_picture_that_git_lfs_holds_comes_from_its_store(shop, compare, monkey
     write(shop, {"apps/web/sign.svg": red})
     code, data = compare(shop / "apps/web", "--before", "HEAD", *WIDE)  # The rule for LFS lies above the site.
     assert (code, data.get("same"), data.get("blocked")) == (0, ["terms.html"], {}), data
-    write(shop, {"note.py": f"import sys\nsys.stdin.buffer.read()\nsys.stdout.write({pointer!r})\n"})
+    write(shop, {"note.py": f"import sys\nsys.stdin.buffer.read()\nsys.stdout.buffer.write({pointer.encode()!r})\n"})
     git_out(shop, "config", "filter.lfs.clean", f'"{sys.executable}" note.py')  # With its filter Git sees by itself that the picture is the one that it has a note of.
     code, data = compare(shop / "apps/web", "--before", "HEAD", *WIDE)
     assert (code, data["changed"], data.get("same")) == (0, [], None), data
