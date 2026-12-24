@@ -41,6 +41,7 @@ APP_URLS = re.compile(r"(?:include\(\s*\(?\s*)?(?:self\.)?(?P<app>\w+)\.urls\b")
 PLAIN_VIEW = re.compile(r"(?<![\w.])(?:\w+\.)*(?:(?:TemplateView|RedirectView)\b|site\.urls\b)")  # Django's own, which need no code and are no door to guard.
 ADDRESS = re.compile(r"[rRfFbB]{0,2}[\"'`]")
 WRAPS = re.compile(r"(?:(?!(?:async|function|func|lambda)\b)[\w$.]+\()*")  # What a function that is written there is handed to: `wrap(async (req) => …)`.
+NAMED_CLASS = re.compile(r"[\"'](?P<module>\w+(?:\.\w+)+)[\"']\s*,\s*[\"'](?P<name>\w+)[\"']")
 ON_ERROR = re.compile(r"(?:async\s*)?(?:function\b\s*\w*\s*)?\(\s*\w+(?:\s*:[^,()]+)?(?:\s*,\s*\w+(?:\s*:[^,()]+)?){3}\s*\)")  # Express calls a function of four only when something failed.
 SERVICE = re.compile(r"^[ \t]*service\s+(\w+)", re.MULTILINE)
 SINGLE = frozenset(("page", "screen", "export", "table"))  # Of any other kind, two of one name in a file are two ways in.
@@ -86,12 +87,16 @@ def _place_of(project: Project, file: str, text: str, further: bool = True) -> t
     code = project.sources.read(file)
     for word in reversed([word for word, called in words.items() if not called] or list(words)):  # `wrap(handler)` is about the one it does not call.
         parts = [part for part in re.split(r"\.|::", word) if part not in _project_code.RECEIVERS]
-        if place := project.sources._place(parts, file) if parts else None:
+        if place := project.sources.place(word, file):
             return place
         given = re.search(rf"\b{parts[-1]}\s*=(?!=)\s*[^\n(]*(\()?", code.text) if parts and further else None
-        if given:  # `view = get_class("shop.views", "CartView")`
+        if given:
             held = code.text[given.start():code.end(given.start(1)) + 1 if given[1] else given.end()].partition("=")[2]
-            if place := _place_of(project, file, re.sub(r"[\"'](\w+)[\"']", r"\1", held), False):
+            if named := NAMED_CLASS.search(held):  # `view = get_class("shop.views", "CartView")`
+                modules = project.sources.modules
+                module = modules.file(modules.python(named["module"], file), file)
+                return project.sources.place(named["name"], module) if module else None
+            if place := _place_of(project, file, held, False):
                 return place
     return None
 

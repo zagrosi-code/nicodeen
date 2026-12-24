@@ -60,7 +60,8 @@ def rust_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 yield from (Door(verb, path, name, sources.line(name, spans[0][0]), f"{text[found.start():close]}\n{behind.text}", behind.front, behind.missing, opening=found.start("open")) for path in paths)
     own = [match for match in RUST_OWN.finditer(bare) if text.startswith("/", match.end("open"))]
     for match, after in zip(own, [*own[1:], None]):  # A macro that the project made itself, `route!(POST "/orders", serve: create)`, names last what answers.
-        said = code.block(match.start("verb"))[:after.start() - match.start("verb") if after else None]
+        within = code.end(next(code.around(match.start("verb")), len(bare)))
+        said = text[match.start("verb"):min(within, after.start()) if after else within]
         flat = code.flat(match.end(), match.start("verb") + len(said)).rstrip(" \t\n,;")
         at = match.end() + max(flat.rfind(",") + 1, flat.rfind("=>") + 2)
         behind = sources.follow(name, code, [(entry.end() if (entry := RUST_ENTRY.match(bare, at)) else at, match.end() + len(flat))])

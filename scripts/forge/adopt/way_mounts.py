@@ -76,7 +76,7 @@ class Mounts:
     """Where every router of a project hangs."""
 
     def __init__(self, project: Project) -> None:
-        self.project, self.sources = project, project.sources
+        self.project, self.sources, self.modules = project, project.sources, project.sources.modules
         self.hung: dict[str, list[Hung]] = defaultdict(list)
         self.lost: set[str] = set()  # Files that hang up what was not found,
         self.handed: list[tuple[str, Part | None]] = []  # and those that hand a group of routes to a function.
@@ -224,12 +224,12 @@ class Mounts:
         names = [name for name in re.split(r"\s*\.\s*", word) if name not in ("this", "self")]
         if not names or not steps:
             return None
-        module, own = self.sources._imported(near).get(names[0], ("", ""))
+        module, own = self.modules.imports(near).get(names[0], ("", ""))
         if not module:
             return self._within(near, names, steps)
-        file, inside = self.project.imported(f"{module}/{own}", near) if own not in ("", "default") else None, names[1:]
+        file, inside = self.modules.file(f"{module}/{own}", near) if own not in ("", "default") else None, names[1:]
         if not file:
-            file, inside = self.project.imported(module, near), [*names[1:], own]
+            file, inside = self.modules.file(module, near), [*names[1:], own]
         return (self._within(file, inside, steps) or Part(file)) if file else None
 
     def _within(self, file: str, names: list[str], steps: int) -> Part | None:
@@ -241,7 +241,7 @@ class Mounts:
         for name in names:
             if name in self._named_routers(file):
                 return Part(file, name)
-            if name in self.sources._imported(file):
+            if name in self.modules.imports(file):
                 return self._meant(name, file, steps - 1)
             given = re.search(rf"(?<![\w$.]){re.escape(name)}\s*(?::[^=\n,{{}}]{{1,80}})?[:=](?!=)\s*(?P<what>[^\n;,]+)", code.text)
             if given and (found := REQUIRED.match(given["what"])):
@@ -250,12 +250,12 @@ class Mounts:
                 return part
             if given and given["what"].startswith("[") and code.python:
                 return Part(file, None, given.start("what"), code.end(given.start("what")) + 1)
-            if (at := next((at for place, at in self.sources._defined.get(name, ()) if place == file), None)) is not None:
-                return self._extent(file, at)
+            if place := self.sources.place(name, file):
+                return self._extent(*place)
         return None
 
     def _required(self, found: re.Match[str], near: str) -> Part | None:
-        file = self.project.imported(_project_code.script_module(found["path"], near), near)
+        file = self.modules.file(self.modules.script(found["path"], near), near)
         return (self._within(file, [found["name"] or ""], 4) or Part(file)) if file else None
 
     def _script(self, name: str, code: _scanned_code.Code) -> None:
@@ -314,7 +314,7 @@ class Mounts:
     def _python_part(self, name: str, code: _scanned_code.Code, start: int, end: int) -> Part | None:
         if code.bare[start] in "[(":
             return Part(name, None, start, end)
-        if (written := re.match(r"[\"']([\w.]+)\.(\w+)[\"']", code.text[start:end])) and (file := self.project.imported(written[1].replace(".", "/"), name)):
+        if (written := re.match(r"[\"']([\w.]+)\.(\w+)[\"']", code.text[start:end])) and (file := self.modules.file(self.modules.python(written[1], name), name)):
             return self._within(file, [written[2]], 4) or Part(file)  # `api.add_router("/events/", "events.api.router")`
         word = NAMED.match(code.text, start, end)
         return self._meant(word["word"], name) if word else None
@@ -329,7 +329,7 @@ class Mounts:
                 return None
             start, end = spans[0]
         if include and (module := re.match(r"[\"']([\w.]+)[\"']", code.text[start:end])):
-            file = self.project.imported(module[1].replace(".", "/"), name)
+            file = self.modules.file(self.modules.python(module[1], name), name)
             return Part(file) if file else None
         if urls := URLS.match(code.bare, start, end):
             return self._configured(urls["word"].rpartition(".")[2], name) or self._meant(urls["word"], name)
@@ -372,7 +372,7 @@ class Mounts:
                 self._hang(part, name, call.start(), [_addresses.join_address(front, "".join(_addresses.addresses(code, *spans[0], True)[:1])) if spans else front],
                            stood=_scanned_code.scope_at(scopes, router, part.start).prefix)
             elif own in self.takers:
-                place = self.sources._place(call["word"].split("."), name)
+                place = self.sources.place(call["word"], name, call.start())
                 part, takes = next((one for one in self.takers[own] if place and one[0].file == place[0] and one[0].start <= place[1] < one[0].end), self.takers[own][0] if len(self.takers[own]) == 1 else (None, ()))
                 for (start, end), taken in zip(spans, takes):
                     given = GO_GROUP.match(code.bare, start, end) if taken else None
@@ -388,7 +388,7 @@ class Mounts:
         self.handed += [(name, None) for given in GO_HANDED.finditer(code.text) if given.start("open") not in followed]
 
     def _go_function(self, word: str, near: str) -> Part | None:
-        place = self.sources._place(re.split(r"\s*\.\s*", word), near)
+        place = self.sources.place(word, near)
         return self._extent(*place) if place else None
 
     def _rust(self, name: str, code: _scanned_code.Code) -> None:
@@ -413,8 +413,8 @@ class Mounts:
         if not word:
             return
         given = re.search(rf"\blet\s+(?:mut\s+)?{word[0]}\b[^=;]*=\s*(?P<what>(?:self\.)?(?:\w+::)*\w+)", code.bare) if word[0].isidentifier() else None
-        words = (given["what"] if given else word[0]).replace("self.", "Self::").split("::")
-        if place := self.sources._place(words, name) if words[-1] != "new" else (name, given.start()) if given else None:
+        meant = (given["what"] if given else word[0]).replace("self.", "Self::")
+        if place := self.sources.place(meant, name) if not meant.endswith("::new") else (name, given.start()) if given else None:
             self._hang(self._extent(*place), name, at, path, shown=place[0] == name and place[1] in (shown or ()))
         elif given:  # `let users = make!();`
             self._hang(self._extent(name, given.start()), name, at, path, shown=given.start() in (shown or ()))

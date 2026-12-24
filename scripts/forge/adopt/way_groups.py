@@ -10,8 +10,8 @@ from collections.abc import Iterator
 from pathlib import PurePosixPath
 import re
 
+from ..security import go_names as _go_names
 from ..security import route_files as _route_files
-from ..security import project_code as _project_code
 from ..security import scanned_code as _scanned_code
 from .way import Project, Way, called, first_name, kebab
 
@@ -137,7 +137,7 @@ class Clicked:
         for name, code, match in adds:
             if not (spans := code.parts(match.start("open"))) or not (child := self._key(name, code.text[slice(*spans[0])])):
                 continue
-            own = first_name(code, match.start("open"), 1) or self.names.get(child, "" if ".add_typer(" in match[0] else kebab(child[1]))
+            own = first_name(code, match.start("open"), 1) or self.names.get(child, "")
             self.held.setdefault(child, (self._key(name, match["on"]), own))
 
     def _key(self, file: str, word: str) -> tuple[str, str] | None:
@@ -145,8 +145,9 @@ class Clicked:
         if not re.fullmatch(r"(?:\w+\.)*\w+", word):
             return None
         first, _, rest = word.partition(".")
-        module, own = self.project.sources._imported(file).get(first, ("", ""))
-        if rest and module and (other := self.project.imported(f"{module}/{own}".rstrip("/"), file)):
+        modules = self.project.sources.modules
+        module, own = modules.imports(file).get(first, ("", ""))
+        if rest and module and (other := modules.file(f"{module}/{own}".rstrip("/"), file)):
             return self.project.origin(other, rest.rpartition(".")[2])
         return self.project.origin(file, first)
 
@@ -238,7 +239,7 @@ class _GoFile:
 
     def __init__(self, name: str, code: _scanned_code.Code) -> None:
         self.name, self.code, self.folder = name, code, PurePosixPath(name).parent.as_posix()
-        self.packages = _project_code.go_packages(code.text)
+        self.packages = _go_names.go_packages(code.text)
         self._functions = [(match["name"], match.start(), code.end(code.bare.find("{", code.end(match.end() - 1)))) for match in GO_FUNCTION.finditer(code.bare)]
 
     def function(self, at: int) -> str:

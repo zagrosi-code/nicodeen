@@ -20,7 +20,7 @@ HANDLER_NAME = re.compile(r"^\s*(?:endpoint|name|methods?|response_model|strict_
 CLASS_VERB = re.compile(r"^[ \t]+(?:async\s+)?def\s+(get|post|put|patch|delete)\b", re.MULTILINE)
 DJANGO = re.compile(r"\b(?:(?:re_)?path|url|(?P<set>\w*[rR]outer\.register))(?P<open>\()")
 DJANGO_FILE = re.compile(r"\burlpatterns\b|\brouter\.register\(|\bdef get_urls\(")
-PLAIN_VIEW = re.compile(r"^(?:include|admin|RedirectView|TemplateView|static|serve)$")
+PLAIN_VIEW = re.compile(r"^(?:(?:include|RedirectView|TemplateView|static|serve)(?!\w)|admin(?:\.site\b|$))")
 TRANSLATED = re.compile(r"(?:\w+\.)*(?:_|\w*gettext\w*)\s*(\()")
 
 
@@ -34,7 +34,7 @@ def django_address(code: Code, start: int, end: int, sure: bool) -> str | None:
 
 def django_answers(code: Code, start: int, end: int) -> bool:
     """Whether Django itself answers here: with a template, another address, its admin, or what another file lists."""
-    return any(PLAIN_VIEW.match(word.partition(".")[0]) for word in WORD.findall(code.bare[start:end]) if word not in NO_NAME)
+    return any(PLAIN_VIEW.match(word) for word in WORD.findall(code.bare[start:end]) if word not in NO_NAME)
 
 
 def _verbs(given: str, other: str) -> str:
@@ -43,14 +43,14 @@ def _verbs(given: str, other: str) -> str:
     return "|".join(re.findall(r"[A-Z]{3,}", found[0].upper().partition("=")[2])) or "ALL" if found else other
 
 
-def _per_method(sources: Sources, name: str, at: int, path: str, answer: Answer, asks: str) -> Iterator[Door]:
+def _per_method(sources: Sources, name: str, at: int, path: str, answer: Answer, asks: str, opening: int) -> Iterator[Door]:
     """A class that answers each method with a function of its own name."""
     text = answer.text
     verbs = list(CLASS_VERB.finditer(text))
     head = text[:re.search(r"^[ \t]+(?:@|(?:async\s+)?def\b)", text, re.MULTILINE).start()] if verbs else text
     code = Code(text, ".py")
     for verb, own in [(verb[1].upper(), f"{head}\n{code.block(first_mark(code, verb.start(1)))}") for verb in verbs] or [("ALL", text)]:
-        yield Door(verb, path, name, sources.line(name, at), own, f"{asks}\n{sources.in_front(own, answer.file)}")
+        yield Door(verb, path, name, sources.line(name, at), own, f"{asks}\n{sources.in_front(own, answer.file)}", opening=opening)
 
 
 def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
@@ -83,7 +83,7 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             for path in paths if "=" not in bare[slice(*first)] else ():
                 address = join_address(scope.prefix, path or "/")
                 if written["kind"] == "class":
-                    yield from _per_method(sources, name, first[0], address, Answer(whole, file=name), scope.asks)
+                    yield from _per_method(sources, name, first[0], address, Answer(whole, file=name), scope.asks, one.start("open"))
                 else:
                     yield Door(_verbs(text[one.start("open"):code.end(one.start("open"))], ROUTED[one["verb"]]), address, name, sources.line(name, first[0]), whole, f"{scope.asks}\n{front}", None, sent, opening=one.start("open"))
         group = []
@@ -97,7 +97,7 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
         listed = "|".join(re.findall(r"[\"']([A-Z]{3,7})[\"']", text[opening:code.end(opening)]))
         for path in (path for span in paths for path in addresses(code, *span, False)):
             if re.search(r"^class\s", behind.text, re.MULTILINE) and not listed:
-                yield from _per_method(sources, name, paths[0][0], join_address(asks.prefix, path), behind, asks.asks)
+                yield from _per_method(sources, name, paths[0][0], join_address(asks.prefix, path), behind, asks.asks, opening)
             else:
                 yield Door((match["verb"] or listed or ("ALL" if behind.missing else "GET")).upper(), join_address(asks.prefix, path), name, sources.line(name, paths[0][0]),
                            f"{text[match.start():code.end(opening) + 1]}\n{behind.text}", f"{asks.asks}\n{behind.front}", behind.missing, opening=opening)

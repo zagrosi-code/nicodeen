@@ -28,6 +28,7 @@ ASSIGNED = re.compile(r"[?!]?\s*(?::(?![:=])[^=\n,;(){}]*(?:[<\[(][^=\n;{}]*[>\]
 PAIR = re.compile(r"[ \t]*(?:,[ \t]*[\w$*.]+[ \t]*)+:?=(?![=>])")
 WHOLE = {True: re.compile(_ENDS % ""), False: re.compile(_ENDS % ",")}  # What ends a text's statement, a comma only where that adds nothing to it.
 IMPORTED = re.compile(r"\bimport\b[^;\"'()=]*$|(?:^|[\n;])\s*(?:import|from|use|using)\b[^;\"'\n]*$")
+REQUIRED = re.compile(r"\s*=\s*(?:await\s+)?(?:require|import)\s*\(")  # `const { API } = require("./paths")`
 NAMED = re.compile(rf"\b(?:{_HOLDERS}|def|function\s*\*?|fn|func|fun|type|as|global|nonlocal|catch|except)\s+$|\blambda\b[^:\n]*$"
                    r"|\bfor(?:each)?\b(?:(?!\b(?:in|of)\b)[^=;:\n])*$")
 CLOSURE = {".rb": re.compile(r"\|[^|\n]*$"), ".rs": re.compile(r"\|[^|\n]*$")}
@@ -76,6 +77,8 @@ def _gives(code: Code, start: int, end: int) -> str:
     """What this place does to the name on it: it is `assigned` a value or `imported`, or `bound` to what may be anything. "" where it is only used."""
     inner, line = next(code.around(start), None), code.bare[max(code.bare.rfind("\n", 0, start) + 1, start - 300):start]
     behind = code.bare[end:end + 200]
+    if code.suffix in SCRIPTS and REQUIRED.match(behind):
+        return "imported"
     if (assigned := ASSIGNED.match(code.bare, end)) and (code.suffix == ".go" or not assigned["typed"]):
         if start in code.attributes:
             return ""
@@ -93,6 +96,8 @@ def _gives(code: Code, start: int, end: int) -> str:
         kind, front, close = code.bare[opening], code.bare[max(0, opening - 200):opening], code.closing[opening] + 1
         if IMPORTED.search(front):
             return "imported"
+        if kind == "{" and code.suffix in SCRIPTS and REQUIRED.match(code.bare, close):
+            return "imported"
         if kind == "(" and _takes(code, opening) or APART.search(front) or re.match(r"\s*(?:=(?![=>])|(?:of|in)\b)", code.bare[close:close + 40]) and not re.search(r"[\w$)\]]\s*$", front):
             return "bound"  # `const { path } = hook`, `[a, name] = pair`
         if kind == "{" and (opening == inner and re.match(r"\s*\??:(?!:)", behind) or not VALUE.search(front)):
@@ -105,7 +110,7 @@ def _below(code: Code, start: int, depth: int) -> int:
     return next((at for at, indent in code.margins[bisect_right(code.margins, (start, sys.maxsize)):] if indent <= depth), len(code.bare))
 
 
-def _block(code: Code, at: int) -> tuple[int, int, str]:
+def block_around(code: Code, at: int) -> tuple[int, int, str]:
     """The block around a place, from where to where it goes and how it begins; the whole file at its top."""
     if code.suffix not in INDENTED:
         opening = next((opening for opening in code.around(at) if code.bare[opening] == "{"), None)
@@ -128,7 +133,7 @@ def _holds(code: Code, header: str) -> bool:
 def _directly(code: Code, at: int, start: int) -> bool:
     """Whether a place stands in the block that begins here, and not deeper."""
     inner = next(code.around(at), -1)
-    return inner == start - 1 if code.suffix not in INDENTED else inner < start and _block(code, at)[0] == start
+    return inner == start - 1 if code.suffix not in INDENTED else inner < start and block_around(code, at)[0] == start
 
 
 def _given(code: Code, name: str) -> list[tuple[str, int, int]]:
@@ -137,7 +142,7 @@ def _given(code: Code, name: str) -> list[tuple[str, int, int]]:
         found = code.known[name] = []
         for start, end in _places(code, name):
             if how := _gives(code, start, end):
-                block, _, header = _block(code, start)
+                block, _, header = block_around(code, start)
                 found.append(("member" if how == "assigned" and _holds(code, header) and _directly(code, start, block) else how, start, end))
     return code.known[name]
 
@@ -149,7 +154,7 @@ def _text(code: Code, end: int) -> str | None:
 
 def _reaches(code: Code, start: int, at: int | None) -> bool:
     """Whether what a name is given at one place still stands for it at another, or at the file's top."""
-    first, last, _ = _block(code, start)
+    first, last, _ = block_around(code, start)
     return first <= at < last if at is not None else first == 0
 
 
@@ -178,9 +183,9 @@ def _own(code: Code, name: str, at: int) -> str | None:
     texts = {_text(code, end) for how, _, end in _given(code, name) if how == "member"}
     if len(texts) != 1 or re.search(rf"\b(?:this|self|cls)\s*\.\s*{re.escape(name)}\s*(?::[^=\n]+)?[-+*/|&?.]{{0,2}}=(?![=>])", code.bare):
         return None
-    start, end, header = _block(code, at)
+    start, end, header = block_around(code, at)
     while header and not _holds(code, header):
-        start, end, header = _block(code, start - 1)
+        start, end, header = block_around(code, start - 1)
     return texts.pop() if header and any(how == "member" and _directly(code, place, start) for how, place, _ in _given(code, name)) else None
 
 
@@ -221,6 +226,9 @@ def text_of(code: Code, name: str, at: int | None = None) -> str | None:
 def handed_out(code: Code, name: str) -> str | None:
     """The text that a file gives others under a name: one of its top, or an entry of the object that a script exports."""
     text = text_of(code, name)
-    if text is None and code.suffix in SCRIPTS and (given := EXPORTED.search(code.bare)):
-        return _entry(code, (given.end() + 1, code.end(given.end())), name.split("."))
+    if text is None and code.suffix in SCRIPTS:
+        if given := EXPORTED.search(code.bare):
+            return _entry(code, (given.end() + 1, code.end(given.end())), name.split("."))
+        texts = {_text(code, match.end()) for match in re.finditer(rf"\bexports\s*\.\s*{re.escape(name)}(?![\w$])", code.bare) if ASSIGNED.match(code.bare, match.end())}
+        return texts.pop() if len(texts) == 1 else None
     return text

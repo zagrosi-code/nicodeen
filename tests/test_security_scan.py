@@ -52,9 +52,9 @@ def doors(report):
     ({"server/api/users.ts": "export default defineEventHandler(async (event) => {});\n"}, [("ALL /api/users", False)]),
     ({"src/pages/feed.ts": "export async function GET() {}\n"}, [("GET /feed", False)]),
     ({"supabase/functions/notify/index.ts": "Deno.serve(async (req) => {});\n"}, [("ALL /notify", False)]),
-    ({"src/app.js": 'const app = express();\napp.get("/me", requireAuth, show);\napp.post("/login", login);\n', "src/login.js": "function login(req, res) {\n  res.end();\n}\n"},
+    ({"src/app.js": 'const { login } = require("./login");\nconst app = express();\napp.get("/me", requireAuth, show);\napp.post("/login", login);\n', "src/login.js": "function login(req, res) {\n  res.end();\n}\nmodule.exports = { login };\n"},
      [("GET /me", True), ("POST /login", False)]),
-    ({"src/app.js": 'const app = express();\napp.put("/me", update);\n', "src/me.js": "async function update(req, res)\n{\n  if (!req.user) return res.end();\n}\n"}, [("PUT /me", True)]),
+    ({"src/app.js": 'import { update } from "./me.js";\nconst app = express();\napp.put("/me", update);\n', "src/me.js": "export async function update(req, res)\n{\n  if (!req.user) return res.end();\n}\n"}, [("PUT /me", True)]),
     ({"src/app.ts": 'const app = new Hono()\n  .get("/a", (c) => c.text("a"))\n  .post("/b", authMiddleware, (c) => c.text("b"));\n'}, [("GET /a", False), ("POST /b", True)]),
     ({"app/actions.ts": '"use server";\nexport async function rename(name: string) {\n  await db.rename(name);\n}\nexport const wipe = authedAction(async () => {});\n'},
      [("action rename", False), ("action wipe", True)]),
@@ -67,7 +67,7 @@ def doors(report):
      [("DELETE /users/:id", False), ("GET /users/:id", True)]),
     ({"api.py": '@app.get("/items/{id}")\nasync def one(id: int, user=Depends(get_current_user)):\n    return 1\n\n\n@app.route("/pay", methods=["POST", "PUT"])\ndef pay():\n    return 2\n'},
      [("GET /items/{id}", True), ("POST|PUT /pay", False)]),
-    ({"shop/urls.py": 'urlpatterns = [\n    path("admin/", admin.site.urls),\n    path("me/", views.me),\n    path("all/", views.All.as_view()),\n    path("api/", include("api.urls")),\n]\n',
+    ({"shop/urls.py": 'from . import views\nurlpatterns = [\n    path("admin/", admin.site.urls),\n    path("me/", views.me),\n    path("all/", views.All.as_view()),\n    path("api/", include("api.urls")),\n]\n',
       "shop/views.py": "@login_required\ndef me(request):\n    return 1\n\n\nclass All(View):\n    def get(self, request):\n        return 2\n"}, [("ALL /all/", False), ("ALL /me/", True)]),
     ({"main.go": 'func main() {\n\tmux.HandleFunc("POST /orders", create)\n\tr.Get("/me", requireUser(me))\n}\nfunc create(w http.ResponseWriter, r *http.Request) {\n\tsave(r)\n}\n'},
      [("GET /me", True), ("POST /orders", False)]),
@@ -125,7 +125,7 @@ def listed(report):
     ({"views.py": 'bp = Blueprint("x", __name__, url_prefix="/x")\n\n\n@bp.route(\n    "/a",\n    methods=["DELETE"],\n)\ndef a():\n    pass\n\n\n@bp.route("/b")\n@roles_required("admin")\ndef b():\n    pass\n\n\n'
       'class Item(MethodView):\n    def get(self, id):\n        pass\n\n    @jwt_required()\n    def delete(self, id):\n        pass\n\n\nbp.add_url_rule("/c", view_func=Item.as_view("c"))\napi.add_resource(Item, "/d", "/e")\n'},
      "DELETE /d asks, DELETE /e asks, DELETE /x/a, DELETE /x/c asks, GET /d, GET /e, GET /x/b asks, GET /x/c"),
-    ({"shop/urls.py": 'router.register(r"orders", views.Orders)\nurlpatterns = [\n    path("me/", login_required(views.me)),\n    path("hook/", csrf_exempt(views.hook)),\n    path("board/", login_required(TemplateView.as_view())),\n'
+    ({"shop/urls.py": 'from shop import views\nrouter.register(r"orders", views.Orders)\nurlpatterns = [\n    path("me/", login_required(views.me)),\n    path("hook/", csrf_exempt(views.hook)),\n    path("board/", login_required(TemplateView.as_view())),\n'
       '    path("about/", TemplateView.as_view()),\n    path("staff/", views.staff),\n]\n', "shop/views.py": "def me(request):\n    pass\n\n\ndef hook(request):\n    pass\n\n\n@staff_member_required\ndef staff(request):\n    pass\n\n\n"
       "class Orders(ModelViewSet):\n    permission_classes = [IsAuthenticated]\n"}, "ALL /board/ asks, ALL /hook/, ALL /me/ asks, ALL /orders asks, ALL /staff/ asks"),
     ({"main.go": 'func (s *Server) routes() {\n\tr := chi.NewRouter()\n\tr.With(requireAdmin).Delete("/users/{id}", s.drop)\n\tr.Route("/orders", func(r chi.Router) {\n\t\tr.Get("/", s.list)\n\t})\n\tr.Method("DELETE", "/all", s.wipe())\n'
@@ -146,7 +146,7 @@ def listed(report):
      "GET /orders/open, GET /staff/all asks, POST /orders asks"),
     ({"src/create.rs": 'pub const ROUTE: Route = route!(\n    POST "/v1/orders",\n    name: "create",\n    responses: &[(201, "order")],\n    serve: Rust(action)\n);\n\npub async fn action(context: &mut Context) -> Response {\n    require_user(context);\n}\n',
       "src/all.rs": 'routes! { GET "/a" => list, PUT "/b" => change }\n\nfn list() {}\n\nfn change(user: Claims) {}\n\nfn told() {\n    println!("GET \\"/x\\"");\n}\n'}, "GET /a, POST /v1/orders asks, PUT /b asks"),
-    ({"shop/urls.py": 'BASE = "shop/"\nurlpatterns = [\n    path(_("about/"), views.about),\n    path(BASE + "orders/", views.orders),\n    path(BASE, views.shop),\n    path(settings.STAFF_URL, views.staff),\n'
+    ({"shop/urls.py": 'from . import views\nBASE = "shop/"\nurlpatterns = [\n    path(_("about/"), views.about),\n    path(BASE + "orders/", views.orders),\n    path(BASE, views.shop),\n    path(settings.STAFF_URL, views.staff),\n'
       '    re_path(\n        r"^pictures/(?P<id>\\d+)/"\n        r"(?P<size>\\d+)/$",\n        views.picture),\n    re_path((r"^thumb/" r"(?P<id>\\d+)/$"), views.thumb),\n]\n\n\nclass Picture:\n    def url(self, name):\n        return storage.url(name, None)\n',
       "shop/views.py": "".join(f"def {name}(request):\n    pass\n\n\n" for name in ("about", "orders", "shop", "picture", "thumb")) + "@staff_member_required\ndef staff(request):\n    pass\n"},
      "ALL /${settings.STAFF_URL} asks, ALL /about/, ALL /pictures/(?P<id>\\d+)/(?P<size>\\d+)/, ALL /shop/, ALL /shop/orders/, ALL /thumb/(?P<id>\\d+)/"),
@@ -220,20 +220,20 @@ def test_a_function_from_another_file_is_read(scan, imported, file, text):
     ({f"{app}/{file}": text for app in ("shop", "blog") for file, text in {"urls.py": 'from . import views\nurlpatterns = [path("' + app + '/", views.all)]\n',
       "views.py": ("@login_required\n" if app == "shop" else "") + "def all(request):\n    pass\n"}.items()}, "ALL /blog/, ALL /shop/ asks"),
     ({"shop/api/urls.py": 'from ..orders import views\nurlpatterns = [path("a/", views.all)]\n', "shop/orders/views.py": "@login_required\ndef all(request):\n    pass\n", "shop/bills/views.py": "def all(request):\n    pass\n"}, "ALL /a/ asks"),
-    ({"urls.py": 'urlpatterns = [path("mine/", views.mine), path("all/", views.every)]\n', "views.py": "@login_required\n@cache_control(private=True,\n               max_age=60)\ndef mine(request):\n    pass\n\n\n@cache_control(private=True,\n               max_age=60)\ndef every(request):\n    pass\n"},
+    ({"urls.py": 'import views\nurlpatterns = [path("mine/", views.mine), path("all/", views.every)]\n', "views.py": "@login_required\n@cache_control(private=True,\n               max_age=60)\ndef mine(request):\n    pass\n\n\n@cache_control(private=True,\n               max_age=60)\ndef every(request):\n    pass\n"},
      "ALL /all/, ALL /mine/ asks"),
-    ({"main.go": 'func main() {\n\tr := gin.Default()\n\tr.GET("/a", users.List)\n\tr.GET("/b", orders.List)\n}\n', "users/list.go": "package users\nfunc List(c *gin.Context) {\n\trequireUser(c)\n}\n",
+    ({"go.mod": "module shop\n", "main.go": 'import (\n\t"shop/orders"\n\t"shop/users"\n)\n\nfunc main() {\n\tr := gin.Default()\n\tr.GET("/a", users.List)\n\tr.GET("/b", orders.List)\n}\n', "users/list.go": "package users\nfunc List(c *gin.Context) {\n\trequireUser(c)\n}\n",
       "orders/list.go": "package orders\nfunc List(c *gin.Context) {\n}\n"}, "GET /a asks, GET /b"),
-    ({"main.go": 'func List() {\n\tr := gin.Default()\n\tpeople := users.Handler{DB: db}\n\tr.GET("/a", people.List)\n}\n', "users/list.go": "package users\nfunc (h *Handler) List(c *gin.Context) {\n\trequireUser(c)\n}\n",
+    ({"go.mod": "module shop\n", "main.go": 'import "shop/users"\n\nfunc List() {\n\tr := gin.Default()\n\tpeople := users.Handler{DB: db}\n\tr.GET("/a", people.List)\n}\n', "users/list.go": "package users\nfunc (h *Handler) List(c *gin.Context) {\n\trequireUser(c)\n}\n",
       "database/list.go": "package database\nfunc (d *DB) List() {\n}\n"}, "GET /a asks"),
-    ({"main.go": 'func main() {\n\tr := gin.Default()\n\torders := handlers.NewOrders(db)\n\tusers := handlers.NewUsers(db)\n\tr.DELETE("/orders/:id", orders.Delete)\n\tr.DELETE("/users/:id", users.Delete)\n}\n',
+    ({"go.mod": "module shop\n", "main.go": 'import "shop/handlers"\n\nfunc main() {\n\tr := gin.Default()\n\torders := handlers.NewOrders(db)\n\tusers := handlers.NewUsers(db)\n\tr.DELETE("/orders/:id", orders.Delete)\n\tr.DELETE("/users/:id", users.Delete)\n}\n',
       "handlers/users.go": "package handlers\nfunc (h *Users) Delete(c *gin.Context) {\n\th.db.Delete(1)\n}\n", "handlers/orders.go": "package handlers\nfunc (h *Orders) Delete(c *gin.Context) {\n\trequireAdmin(c)\n}\n"},
      "DELETE /orders/:id asks, DELETE /users/:id"),
     ({"shop/admin.py": 'class OrderAdmin(admin.ModelAdmin):\n    def get_urls(self):\n        return [path("mine/", self.admin_site.admin_view(self.mine)), path("open/", self.mine)]\n\n    def mine(self, request):\n        return render(request)\n'},
      "ALL /mine/ asks, ALL /open/"),
     ({"src/app.ts": 'import Fastify from "fastify";\nconst app = Fastify();\napp.register(async (api) => {\n  api.get("/me", { preHandler: [requireUser] }, show);\n  api.get("/ping", ping);\n}, { prefix: "/inner" });\n'}, "GET /me asks, GET /ping"),
     ({"api/main.py": 'from core.auth import gate as asks\nfrom core import deps\n\n\n@app.get("/a")\ndef a(user=Depends(asks)):\n    pass\n', "core/auth.py": "def gate(request):\n    return request.user\n", "core/deps.py": "def gate():\n    pass\n"}, "GET /a asks"),
-    ({"app.py": '@app.route("/a")\n@gate\ndef a():\n    pass\n\n\n@app.route("/b")\n@timed\ndef b():\n    pass\n', "lib/marks.py": "def gate(view):\n    @wraps(view)\n    def inner(**named):\n        if g.user is None:\n            abort(401)\n        return view(**named)\n    return inner\n\n\n"
+    ({"app.py": 'from lib.marks import gate, timed\n\n\n@app.route("/a")\n@gate\ndef a():\n    pass\n\n\n@app.route("/b")\n@timed\ndef b():\n    pass\n', "lib/marks.py": "def gate(view):\n    @wraps(view)\n    def inner(**named):\n        if g.user is None:\n            abort(401)\n        return view(**named)\n    return inner\n\n\n"
       "def timed(view):\n    return view\n"}, "GET /a asks, GET /b"),
     ({"src/main.rs": 'mod admin;\nmod orders;\n\nfn app() -> Router {\n    Router::new().route("/admin", get(admin::list)).route("/orders", get(orders::list)).route("/users", get(Users::list))\n}\n\nimpl Repo for Carts {\n    async fn list(user: Claims) {}\n}\n\nimpl Users {\n    async fn list() {}\n}\n',
       "src/admin/mod.rs": "pub async fn list() {}\n", "src/orders.rs": "pub async fn list(user: Claims) {}\n"}, "GET /admin, GET /orders asks, GET /users"),
@@ -732,7 +732,7 @@ ANSWERS = {"GET": ("public", "home page"), "DELETE": ("refused", "tests/access.t
     ({"src/app.js": APP["src/app.js"].replace("\n", "\napp.use(requireAdmin);\n", 1)}, [DELETE, GET]),
     ({"src/app.js": APP["src/app.js"].replace("\n", "\napp.use((req, res, next) => req.user?.staff ? next() : res.end());\n", 1)}, [DELETE, GET]),
     ({"src/app.js": APP["src/app.js"].replace("\n", '\napp.use("/users", requireAdmin);\n', 1)}, [DELETE]), ({"src/app.js": APP["src/app.js"] + "app.use(requireAdmin);\n"}, []),
-    ({"src/server.js": 'app.use("/api", staffOnly, routes);\n', "src/staff.js": "export function staffOnly(req, res, next) { return req.user?.staff ? next() : res.end(); }\n"}, []),
+    ({"src/server.js": 'import { staffOnly } from "./staff.js";\napp.use("/api", staffOnly, routes);\n', "src/staff.js": "export function staffOnly(req, res, next) { return req.user?.staff ? next() : res.end(); }\n"}, []),
     ({"api/main.py": "app.include_router(orders.router, dependencies=[Depends(get_current_user)])\n"}, [])], ids=["above", "written there", "for some", "below", "in another file", "in Python"])
 def test_a_check_that_comes_asks_again_about_what_it_covers_and_one_that_goes_about_all(sheet, files, asked):
     """A new one opens no door, while one that went may have closed any, in whichever file."""
@@ -758,7 +758,7 @@ def test_a_middleware_that_lets_more_addresses_through_asks_again(sheet):
 def test_a_check_before_a_whole_router_is_no_part_of_its_routes(sheet):
     routes = 'export function routes() {\n  const api = Router();\n  api.get("/a", (q, r) => r.end("a"));\n  api.get("/b", (q, r) => r.end("b"));\n  return api;\n}\n'
     asks = "export function onlyUs(req, res, next) {\n  return req.user ? next() : res.end();\n}\n"
-    sheet({"src/server.js": 'app.use("/api", onlyUs, routes());\n', "src/routes.js": routes, "src/asks.js": asks})
+    sheet({"src/server.js": 'import { onlyUs } from "./asks.js";\nimport { routes } from "./routes.js";\napp.use("/api", onlyUs, routes());\n', "src/routes.js": routes, "src/asks.js": asks})
     answers = {"GET /a": ("public", "home page"), "GET /b": ("public", "home page")}
     assert sheet(**answers)["complete"]
     assert sheet({"src/routes.js": routes.replace('end("a")', 'end("A")')})["changed"] == ["GET /a in src/routes.js"]

@@ -35,7 +35,7 @@ FILE_ROUTES = tuple((re.compile(place), prefix, answers, re.compile(needs)) for 
     (r"(?:^|/)functions/(?P<path>.+?)\.[jt]s$", "", {"onRequest": "ALL", **{f"onRequest{verb.title()}": verb for verb in VERBS}}, r"\bcontext\b"),
     (r"^(?:(?:apps|packages)/[^/]+/)?(?P<path>api/.+?)\.[cm]?[jt]s$", "", {"default": "ALL", **VERBS}, r"\b(?:_?req|request|VercelRequest)\b")))
 OWN_TEST = re.compile(r"[._](?:test|spec)s?\.\w+$|(?:^|/)__(?:tests|mocks)__/")
-PYTHON_ROUTERS = re.compile(r"^[ \t]*(?P<name>\w+)\s*(?::[^=\n]+)?=\s*(?:\w+\.)*(?:APIRouter|FastAPI|Flask|Quart|Sanic|Blueprint|APIBlueprint|NinjaAPI|Router|Namespace|namespace|RouteTableDef)(?P<open>\()", re.MULTILINE)
+PYTHON_ROUTERS = re.compile(r"^[ \t]*(?P<name>\w+)\s*(?::[^=\n]+)?=\s*(?:\w+\.)*(?:\w*(?:Router|Blueprint)|FastAPI|Flask|Quart|Sanic|NinjaAPI|Namespace|namespace|RouteTableDef)(?P<open>\()", re.MULTILINE)
 GO_MADE = re.compile(r"\b(?P<name>\w+)\s*:?=\s*(?P<on>[\w.]+)\.(?:(?P<group>Group|Party|PathPrefix)|NewRouter|NewServeMux|NewMux|Default|New)(?P<open>\()"
                      r"|\b(?P<typed>\w+)\s+\*?(?:\w+\.(?:Router|RouterGroup)|chi\.Mux|gin\.\w*(?:Engine|Group|Router|Routes)|echo\.(?:Echo|Group)|http\.ServeMux|fiber\.App)\b"
                      r"|\b(?P<outer>\w+)\.(?:Route|Group)(?P<inside>\()(?:[^{}()]|\([^{}()]*\))*?\bfunc\(\s*(?:(?P<inner>\w+)\s|\)\s*\{)")

@@ -133,7 +133,7 @@ def _handlers(project: Project) -> Callable[[str, str, str | None], tuple[str, i
             place = runs[holds]
         elif found := arms.get((enum, variant)):
             name, arm = found
-            place = project.sources._place(arm["calls"].split("::"), name) if arm["calls"] else None
+            place = project.sources.place(arm["calls"], name) if arm["calls"] else None
             if not place or place[0] == name:
                 code, at = project.sources.read(name), arm.start("does")
                 while (step := STEP.search(code.bare, at)) and step[0] in "([{":

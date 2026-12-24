@@ -385,7 +385,7 @@ LEADS = {
         {"POST /a": ("cart.ts:1", "{preHandler:[requireUser]}, addItem"), "GET /b": ("cart.ts:1", "requireUser, addItem")}),
     "echo, which names what comes first last": (
         {"go.mod": "module x\nrequire github.com/labstack/echo/v4 v4.13.0\n", "api/cart.go": "package api\nfunc AddItem(c echo.Context) error { return nil }\nfunc RequireUser(next echo.HandlerFunc) echo.HandlerFunc { return next }\n",
-         "web/web.go": 'package web\nimport "github.com/labstack/echo/v4"\nfunc run() {\n\te := echo.New()\n\te.POST("/a", api.AddItem, api.RequireUser)\n}\n'},
+         "web/web.go": 'package web\nimport (\n\t"github.com/labstack/echo/v4"\n\t"x/api"\n)\nfunc run() {\n\te := echo.New()\n\te.POST("/a", api.AddItem, api.RequireUser)\n}\n'},
         {"POST /a": ("api/cart.go:2", "api.RequireUser, api.AddItem")}),
     "fastapi, where the function stands right below": (
         {"models.py": "class Item(BaseModel):\n    title: str\n", "items.py": 'from models import Item\nrouter = FastAPI()\n@router.get("/a", response_model=Item)\ndef read(): ...\n'}, {"GET /a": ("", "")}),
@@ -404,7 +404,7 @@ def test_a_route_leads_to_the_code_that_answers(tmp_path, case):
 
 def test_go_chains_and_methods_are_read_and_lead_to_their_code(tmp_path):
     write(tmp_path, {
-        "router/router.go": 'package router\nfunc Create() {\n\tg := gin.New()\n\torders := api.OrderAPI{DB: db}\n\tg.Group("/user").Use(auth.RequireAdmin).POST("", users.Create)\n\tg.Group("/").Use(auth.Require).POST("/order", orders.Create)\n'
+        "go.mod": "module shop\n", "router/router.go": 'package router\nimport "shop/api"\nfunc Create() {\n\tg := gin.New()\n\torders := api.OrderAPI{DB: db}\n\tg.Group("/user").Use(auth.RequireAdmin).POST("", users.Create)\n\tg.Group("/").Use(auth.Require).POST("/order", orders.Create)\n'
                             '\tg.Match([]string{http.MethodGet, "HEAD"}, "/health", health)\n\tg.GET("version", version)\n}\n',
         "api/order.go": "package api\n\nfunc (a *OrderAPI) Create(c *gin.Context) {\n\ta.DB.Create(o)\n}\n", "database/order.go": "package database\n\nfunc (d *DB) Create(o Order) {}\n"})
     ways = {way.name: way for way in forge.adopt_ways.find(tmp_path)[1] if way.kind == "route"}
@@ -591,7 +591,7 @@ def test_sign_in_is_one_area_wherever_its_pages_stand(tmp_path):
     *(({"cli.py": 'import argparse\nsub = argparse.ArgumentParser().add_subparsers()\nbring = sub.add_parser("import").add_subparsers()\nbring.add_parser("z")', "tests/test_cli.py": f"def test_it():\n    assert run({words})"}, "command import z", tested)
       for words, tested in ((["add", "z"], False), (["import", "z"], True), (["import z --merge"], True))),
     ({"app.go": 'package a\nfunc run() { g.GET("/current/user", a.GetUser) }', "app_test.go": 'package a\nfunc Test() { get("current/user") }'}, "GET /current/user", True),
-    ({"go.mod": "module x\n", "app.go": 'package a\nfunc run() { g.GET("/me", a.CurrentUser) }', "user.go": "package a\nfunc (a *API) CurrentUser() {}", "user_test.go": "package a\nfunc Test() { a.CurrentUser() }"}, "GET /me", True)])
+    ({"go.mod": "module x\n", "app.go": 'package a\nfunc run(a *API) { g.GET("/me", a.CurrentUser) }', "user.go": "package a\nfunc (a *API) CurrentUser() {}", "user_test.go": "package a\nfunc Test() { a.CurrentUser() }"}, "GET /me", True)])
 def test_whether_a_test_names_a_way_in(tmp_path, files, name, tested):
     write(tmp_path, files)
     listed = {one["name"]: one for one in survey(tmp_path, "--all")[1]["list"]}

@@ -7,7 +7,6 @@ import fnmatch
 import functools
 import json
 from pathlib import Path, PurePosixPath
-import posixpath
 import re
 import tomllib
 from typing import Any, NamedTuple
@@ -152,27 +151,19 @@ class Project:
         text = _constants.text_of(code, name, at)
         if text is not None or _constants.bound(code, head):
             return text
-        module, own = self.sources._imported(file).get(head, ("", ""))
+        module, own = self.sources.modules.imports(file).get(head, ("", "")) if not file.endswith(".go") else ("", "")
         if file.endswith(".go"):  # The files of a package share their names.
-            folder = self.sources._package(head, file) if module else PurePosixPath(file).parent.as_posix()
-            places = [(other, rest if module else [head, *rest]) for other in self._folders.get(folder or "", ()) if other != file]
+            packed = head in self.sources.go.imports(file)
+            folder = self.sources.go.package(head, file) if packed else PurePosixPath(file).parent.as_posix()
+            places = [(other, rest if packed else [head, *rest]) for other in self.sources.go.folders.get(folder or "", ()) if other != file]
         elif module:
-            other, given = self.origin(file, head) if own else (self.imported(module, file), "")
-            inside = self.imported(f"{module}/{own}", file) if own not in ("", "default") else None  # `from app import config`
+            other, given = self.origin(file, head) if own else (self.sources.modules.file(module, file), "")
+            inside = self.sources.modules.file(f"{module}/{own}", file) if own not in ("", "default") else None  # `from app import config`
             places = [(inside, rest), (other, rest if given in ("", "default") else [given, *rest])]
         else:
             places = [(other, [head, *rest]) for other in self._classes.get(head, ()) if rest]
         found = {text for other, names in places if other and other != file and names and (text := _constants.handed_out(self.sources.read(other), ".".join(names))) is not None}
         return found.pop() if len(found) == 1 else None
-
-    @functools.cached_property
-    def _folders(self) -> dict[str, list[str]]:
-        """Go's files by their folder."""
-        found = defaultdict(list)
-        for name in self.sources.code:
-            if name.endswith(".go"):
-                found[PurePosixPath(name).parent.as_posix()].append(name)
-        return found
 
     @functools.cached_property
     def _classes(self) -> dict[str, list[str]]:
@@ -190,31 +181,9 @@ class Project:
         held = [text for manifest, text in self.manifests.items() if manifest.endswith("package.json") and PurePosixPath(manifest).parent.as_posix() in folders]
         return "\n".join(held) or self.packages
 
-    @functools.cached_property
-    def _modules(self) -> dict[str, list[tuple[str, str]]]:
-        """The code files by the last part of what an import calls them."""
-        found = defaultdict(list)
-        for name in self.sources.code:
-            path = f"/{_project_code.MODULE.sub('', name)}"
-            found[path.rpartition("/")[2]].append((path, name))
-        return found
-
-    def imported(self, module: str, near: str) -> str | None:
-        """The file that an import names, the nearest where several would do; None for what is not the project's own."""
-        end = f"/{module.strip('/')}"
-        found = [name for path, name in self._modules.get(end.rpartition("/")[2], ()) if name != near and (path == end if module.startswith("/") else path.endswith(end))]
-        return max(found, key=lambda name: len(posixpath.commonprefix([name, near])), default=None)
-
     def origin(self, file: str, name: str) -> tuple[str, str]:
         """The file in which a name that this one uses is given its value, and what it is called there."""
-        for _ in range(4):
-            module, own = self.sources._imported(file).get(name, ("", ""))
-            if not module or not own or not (other := self.imported(module, file)):
-                break
-            if own == "default" and (given := _project_code.DEFAULT.search(self.sources.code[other])) and given["same"]:
-                own = given["same"]
-            file, name = other, own
-        return file, name
+        return self.sources.scripts.origin(file, name)
 
     def table(self, name: str) -> dict[str, Any]:
         """What a manifest in TOML or JSON holds, or nothing where it can't be read."""
