@@ -18,7 +18,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
@@ -26,6 +25,7 @@ from pathlib import Path, PurePosixPath
 from ..changes import diffs
 from ..core import command_args, output, policy, redaction, storage
 from ..core.child_process import execute
+from ..core.throwaway import ThrowawayFolder
 from ..plan import gates
 from ..testing import mutation, proof_inputs, sealed
 from ..testing.sealed import SealError
@@ -429,7 +429,7 @@ def run(args) -> int:
         started, started_at = time.monotonic(), storage.now_iso()
         # No verification lock: implement-verify holds it while it captures this command, so a divergence can stand
         # as a section's failed receipt. Writes are atomic, and the snapshot check below catches concurrent edits.
-        with tempfile.TemporaryDirectory(prefix="forge-differential-", ignore_cleanup_errors=True) as temporary:
+        with ThrowawayFolder(prefix="forge-differential-") as temporary:
             copies = {side: Path(temporary).resolve() / side / "target" for side in ("base", "head")}
             before = mutable_inputs.verification_snapshot(planning, target)
             head_commit = sealed._checked_git(target, "rev-parse", "HEAD")

@@ -14,7 +14,6 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
 import time
 from collections import Counter
 from dataclasses import dataclass
@@ -25,6 +24,7 @@ from ..checks import mutable_inputs, verification
 from ..core import markdown, storage
 from ..core.child_process import execute
 from ..core.policy import ENV_PREFIXES, PRODUCT
+from ..core.throwaway import ThrowawayFolder
 from ..plan import gates
 from . import mutation_plan, mutation_stryker, sealed, wrong_versions
 from .mutants import BUILTIN, STATEMENT_OPERATORS, build, mutants, split_lines
@@ -814,7 +814,7 @@ def run(args) -> int:
             raise ValueError("Use a timeout from 1 to 86400 seconds.")
         _check_keep(args.keep_env)
         started, started_at = time.monotonic(), storage.now_iso()
-        with tempfile.TemporaryDirectory(prefix=f"{PRODUCT}-mutation-", ignore_cleanup_errors=True) as temporary:
+        with ThrowawayFolder(prefix=f"{PRODUCT}-mutation-") as temporary:
             copy = Path(temporary).resolve() / "target"
             with verification._verification_lock(planning):  # Runs happen in the copy, outside the lock.
                 archive = sealed._revealed(planning, target, record)

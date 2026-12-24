@@ -12,7 +12,6 @@ import os
 import re
 import shlex
 import sys
-import tempfile
 from collections import Counter
 from collections.abc import Callable, Collection, Generator
 from contextlib import contextmanager, suppress
@@ -1136,11 +1135,12 @@ def _guard_cases(host: str, target: Path, scratch: str, config: str) -> list[dic
 
 def _probe_guard(args: argparse.Namespace, target: Path, report: dict[str, Any],
                  config: guardrails.Config) -> dict[str, Any]:
+    from ..core.throwaway import ThrowawayFolder
     from ..guard import guardrails
 
     rules: set[str] = set()
     with (_without_repository_variables(),
-          tempfile.TemporaryDirectory(prefix=f"{_policy.PRODUCT}-self-test-", ignore_cleanup_errors=True) as scratch):
+          ThrowawayFolder(prefix=f"{_policy.PRODUCT}-self-test-") as scratch):
         _staged_screenshot(Path(scratch))
         cases = _guard_cases(args.host, target, scratch, config.path)
         for case in cases:

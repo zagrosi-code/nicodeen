@@ -5,10 +5,10 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 import re
-import tempfile
 
 from ..checks import mutable_inputs
 from ..core import markdown, policy
+from ..core.throwaway import ThrowawayFolder
 from ..plan import ownership
 from . import team_git, team_plans, team_state, team_workflow
 
@@ -36,7 +36,7 @@ def describe(repo, plan, target, selected, pr, *, check_checkout=False):
     if check_checkout:
         team_plans._contract(repo.root / plan)
     else:
-        with tempfile.TemporaryDirectory(prefix="forge-group-plan-") as directory:
+        with ThrowawayFolder(prefix="forge-group-plan-") as directory:
             team_plans._materialize_contract(Path(directory), content)
     manifest = content["sections/index.md"].decode("utf-8")
     known, errors = markdown.parse_numbered_manifest(manifest, "SECTION_MANIFEST", policy.SECTION_RE, prefix="section-")
