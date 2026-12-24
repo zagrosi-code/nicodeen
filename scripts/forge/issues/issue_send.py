@@ -43,8 +43,6 @@ WHO = re.compile(r"(?<![\w/.@-])@[a-z\d][a-z\d-]{0,38}(?:/[\w-]+)?", re.IGNORECA
 DRAFTS = """query Drafts($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
   issues(states: OPEN, first: 100, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number title url viewerDidAuthor } } LABELS } }"""
 
-Write = tuple[str, str, dict[str, Any] | None]  # The method, the path below the repository's, and what is sent.
-
 
 def run(args: argparse.Namespace) -> int:
     return _issue_command.answer(lambda: send(_storage.resolve_path(args.target_dir), args.repo, args.source, args.approve), _text)

@@ -9,8 +9,9 @@ import sys
 from typing import Any
 
 from ..core import command_args as _command_args
-from ..core import output as _output, wording as _wording
+from ..core import output as _output
 from ..core import storage as _storage
+from ..core import wording as _wording
 
 
 def answer(find: Callable[[], dict[str, Any]], text: Callable[[dict[str, Any]], Iterable[str]]) -> int:
