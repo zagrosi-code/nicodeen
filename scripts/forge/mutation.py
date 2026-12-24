@@ -14,7 +14,6 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
 import time
 from collections import Counter
 from dataclasses import dataclass
@@ -27,6 +26,7 @@ from .mutants import BUILTIN, STATEMENT_OPERATORS, build, mutants, split_lines
 from .policy import ENV_PREFIXES, PRODUCT
 from .proof_inputs import HAND_WRITTEN
 from .sealed import Archive, SealError
+from .throwaway import ThrowawayFolder
 
 KIND = "forge-mutation-results"
 CONTROL = f"{PRODUCT} mutation control"
@@ -811,7 +811,7 @@ def run(args) -> int:
             raise ValueError("Use a timeout from 1 to 86400 seconds.")
         _check_keep(args.keep_env)
         started, started_at = time.monotonic(), storage.now_iso()
-        with tempfile.TemporaryDirectory(prefix=f"{PRODUCT}-mutation-", ignore_cleanup_errors=True) as temporary:
+        with ThrowawayFolder(prefix=f"{PRODUCT}-mutation-") as temporary:
             copy = Path(temporary).resolve() / "target"
             with verification._verification_lock(planning):  # Runs happen in the copy, outside the lock.
                 archive = sealed._revealed(planning, target, record)

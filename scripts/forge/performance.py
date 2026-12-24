@@ -4,11 +4,11 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import tempfile
 from pathlib import Path
 from statistics import median
 
 from . import change_snapshot, output, provenance
+from .throwaway import ThrowawayFolder
 
 COUNTERS = ("queries", "network_calls")
 
@@ -63,7 +63,7 @@ def _compare(args):
     root = provenance.repo_root(Path(args.target_dir))
     base, head = (change_snapshot.read(root, ref) for ref in (args.base, args.head))
     before, after = [], []
-    with tempfile.TemporaryDirectory(prefix="nicodeen-perf-") as directory:
+    with ThrowawayFolder(prefix="nicodeen-perf-") as directory:
         pair = [(Path(directory) / "base", before), (Path(directory) / "candidate", after)]
         for snapshot, (folder, _) in zip((base, head), pair):
             snapshot.materialize(folder)

@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 import os
-import tempfile
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
 from . import change_snapshot, child_process, delivery, git_listing, mutable_inputs, output
+from .throwaway import ThrowawayFolder
 
 
 def _basis(repo, prs, args):
@@ -50,7 +50,7 @@ def scratch(source, environment):
                  GIT_ALLOW_PROTOCOL="file", GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1",
                  GIT_AUTHOR_NAME="nicodeen", GIT_COMMITTER_NAME="nicodeen",
                  GIT_AUTHOR_EMAIL="nicodeen@example.invalid", GIT_COMMITTER_EMAIL="nicodeen@example.invalid")
-    with tempfile.TemporaryDirectory(prefix="nicodeen-rehearsal-", ignore_cleanup_errors=True) as directory:
+    with ThrowawayFolder(prefix="nicodeen-rehearsal-") as directory:
         checkout = Path(directory).resolve() / "checkout"
         _git(checkout.parent, setup, "clone", "--shared", "--no-checkout", "--template=", "--", str(source), str(checkout))
         _git(checkout, setup, "remote", "remove", "origin")
