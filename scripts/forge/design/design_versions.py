@@ -69,15 +69,17 @@ class Versions:
     loaded: set[str] = field(default_factory=set)  # Changed files that a page asked for, by the names that Git has for them.
 
     @contextmanager
-    def open(self, home: str = "") -> Iterator[tuple[str, str, Changed]]:
-        """The addresses of both for one look at the site in `home`, and what to ask once the new one has loaded."""
-        with self.before.open(home) as before, self.now.open(home) as now:
-            yield (before.address if before else self.before.address, now.address if now else self.now.address,
-                   lambda: self._differing(now.seen) if before and now else None)
-            for server in filter(None, (before, now)):
-                self.restless |= server.changed
+    def open(self, home: str = "") -> Iterator[tuple[str, str, Changed, Callable[[], None]]]:
+        """The addresses of both for one look at the site in `home`, and what to ask once the new one has loaded and once the old one has."""
+        def reached() -> None:
             for path in [*before.seen] if before else []:  # The new page may have dropped it.
                 self._reached(path.relative_to(self.before.folder).as_posix())
+
+        with self.before.open(home) as before, self.now.open(home) as now:
+            yield (before.address if before else self.before.address, now.address if now else self.now.address,
+                   lambda: self._differing(now.seen) if before and now else None, reached)
+            for server in filter(None, (before, now)):
+                self.restless |= server.changed
 
     def path_of(self, address: str) -> str:
         """What follows the address of a version in that of a page, so that the page can be opened in both."""

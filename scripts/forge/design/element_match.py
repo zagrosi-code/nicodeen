@@ -159,7 +159,6 @@ class _Match:
                 if homes and (old := homes.most_common(1)[0][0]) in self.old.kin and old not in self.now:
                     self.pair(old, new)
 
-
     def stay(self) -> None:
         """What only got or lost a box around it is where it was, as long as it stands in the same order with all else that the same element holds."""
         def home(tree: _Tree, at: int, known: Container[int]) -> int:

@@ -90,7 +90,7 @@ def _named(pages: list[str], both: Versions, running: bool, home: str | None) ->
 def _found(both: Versions, share: Callable[..., list[Any]], running: bool, home: str | None, here: Path) -> list[Place]:
     """The pages to look at when nobody named any."""
     if running:
-        with both.open() as (before, now, _):
+        with both.open() as (before, now, *_):
             paths, more = site_pages.linked(share, [now, before])
         if more:
             both.notes.append(f"{more} more pages are linked and were not looked at. Name those that matter: design compare / /pricing …")
@@ -199,10 +199,11 @@ def _compare(args) -> int:
 
             how = {**place.how, **({"dark": True} if dark else {}), **({"still": True} if args.still else {})}
             try:
-                with both.open(place.home) as (before, now, differing):
+                with both.open(place.home) as (before, now, differing, reached):
                     got = compare_screen.compare(browser, before, now, size, how, start, path=place.path, whole=place.whole, meant=selectors, files=loaded, served=running, sharp=sharp, light=light)
-                if got:
-                    both.met(got.asked)
+                    if got and got.state in ("changed", "same"):
+                        reached()
+                        both.met(got.asked)
             except OutOfReach as exc:
                 got = compare_screen.Screen("unread", str(exc))
             if got and running and (name := _wanting(both, got)):
