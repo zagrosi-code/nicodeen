@@ -17,17 +17,20 @@ ASIDE = r"//[^\n]*|/\*[\s\S]{0,4096}?\*/"  # A comment within a declaration, whe
 QUOTED = r""""(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`"""
 # A regular expression, whose quotes and slashes would open a text or a comment. After a value, a slash divides.
 PATTERN = "|".join(before + r"\s*/(?![/*])(?:[^/\\\[\n]|\\.|\[(?:[^\]\\\n]|\\.){0,400}+\])++/" for before in (r"[(,=:\[!&|?{;]>?", "return"))
-_AHEAD = rf"\(\s*(?>(?:{ASIDE})\s*)*+"
+_ASIDES = rf"\s*(?>(?:{ASIDE})\s*)*+"
+_AHEAD = rf"\({_ASIDES}"
 # Comments and literals match before declarations, so that a quoted example creates no dependency. The grammar of a named list
 # leaves out arbitrary expressions on purpose.
 SCRIPT = re.compile(
     rf"{COMMENT}|{QUOTED}|{PATTERN}|(?<![\w$])(?:"
     rf"""export\s+default\s+(?:(?:abstract\s+|async\s+)?(?:class|function|interface)\b\s*\*?\s*)?(?P<default>(?!from\s*['"]){IDENTIFIER})"""
-    r"|(?P<action>import|export)(?:\s+(?:type\s+(?!from\b))?|(?=[{*]))"
+    r"|(?P<action>import|export)(?:\s+(?:(?:type(?:of)?|defer)\s+(?!from\b))?|(?=[{*]))"
     rf"(?P<items>(?:{IDENTIFIER}\s*,\s*)?(?:\{{(?>[^{{}}/]+|{ASIDE}|/)*+\}}|\*(?:\s*as\s+{IDENTIFIER})?|{IDENTIFIER}))"
-    r"""(?:\s*from\s*['"](?P<module>[^'"\n]+)['"])?"""
+    rf"""(?:\s*from{_ASIDES}['"](?P<module>[^'"\n]+)['"])?"""
+    # The list of AMD, as in `define(['./orders'], …)`.
+    rf"""|(?:define\s*{_AHEAD}(?:(?:{QUOTED})\s*,\s*)?|require\s*{_AHEAD})\[(?P<listed>[^\]]*+)"""
     # What is loaded: a whole text, or the beginning of one that goes on with a value, or neither.
-    rf"""|(?P<load>(?:import|require(?:\.resolve)?)\s*{_AHEAD}(?:(?P<quote>['"`])(?P<dynamic>(?:(?!(?P=quote)|\$\{{)[^\\\n])*+)"""
+    rf"""|(?P<load>(?:(?:jest|vi)\.)?(?:import(?:Actual|\.meta\.resolve)?|require(?:Actual|\.resolve)?)\s*{_AHEAD}(?:(?P<quote>['"`])(?P<dynamic>(?:(?!(?P=quote)|\$\{{)[^\\\n])*+)"""
     r"""(?:(?P<whole>(?P=quote)(?!\s*\+))|(?:\$\{(?:(?!(?P=quote))[^\\]|\\[\s\S])*+)?(?P=quote))?)?)"""
     rf"""|(?P<folder>(?:import\.meta\.glob\w*\s*(?:<[^()]{{0,400}}>\s*)?|require\.context\s*){_AHEAD}"""
     rf"""(?P<globs>\[(?>[^\]'"`]{{1,400}}|{QUOTED}){{0,400}}+\]|{QUOTED})?)"""
@@ -36,6 +39,8 @@ SCRIPT = re.compile(
     rf"|(?P<namespace>{IDENTIFIER})\s*[?!]?\.\s*(?P<member>{IDENTIFIER}))"
 )
 _VALUE = re.compile(r"\$\{(?:[^{}]|\{[^{}]*+\})*+\}")
+# What a comment takes from a module: the types that JSDoc names, and a file that TypeScript reads first. An example loads it by await or then.
+NOTED = re.compile(r"""(?:import(?<!await import)(?<!=> import)\(\s*|@import\s[^'"@]*|<reference\s+path\s*=\s*)['"](?P<module>[^'"\n]+)['"](?!\s*\)\s*\.\s*then\b)""")
 _LINE = r"^[^\S\n]*"  # Up to the first sign of a line.
 _START = rf"(?:{_LINE}|(?:[;}}]|\*/)[^\S\n]*)"  # Up to the first sign of a statement.
 _EXPORT = re.compile(rf"{_START}export\s+(?:default\s+)?(?:declare\s+)?(?:abstract\s+|async\s+)?"
@@ -58,7 +63,7 @@ def items(spec: str) -> Iterator[tuple[str, str]]:
             yield "default", default.strip(" ,\n\t")
         for name in re.sub(COMMENT, " ", names).rstrip("}").split(","):
             parts = name.strip().split()
-            if parts[:1] == ["type"] and len(parts) > 1:
+            if parts[:1] in (["type"], ["typeof"]) and len(parts) > 1:
                 parts.pop(0)
             if parts:
                 yield parts[0], parts[-1]

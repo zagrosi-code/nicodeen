@@ -16,10 +16,10 @@ WRITTEN = {**{end: (end,) for end in TS_SUFFIXES}, ".js": (".js", ".jsx", ".ts",
            ".mjs": (".mjs", ".mts", ".d.mts"), ".cjs": (".cjs", ".cts", ".d.cts")}
 DECLARES = re.compile(r"\.d\.[cm]?ts$")
 SETTINGS = re.compile(r"(?:^|/)(?:package|[jt]sconfig(?:[.-][\w.-]+)?)\.json$")
-# Node's own modules. A project may well have a folder that is called like one, so below them only these are Node's too.
+# Node's own modules, and what AMD hands in. A project may well have a folder that is called like one, so below them only these are Node's too.
 NODE = frozenset("assert assert/strict async_hooks buffer child_process cluster console constants crypto dgram diagnostics_channel dns dns/promises domain "
-                 "events fs fs/promises http http2 https inspector inspector/promises module net os path path/posix path/win32 perf_hooks process punycode "
-                 "querystring readline readline/promises repl stream stream/consumers stream/promises stream/web string_decoder sys timers timers/promises "
+                 "events exports fs fs/promises http http2 https inspector inspector/promises module net os path path/posix path/win32 perf_hooks process punycode "
+                 "querystring readline readline/promises repl require stream stream/consumers stream/promises stream/web string_decoder sys timers timers/promises "
                  "tls trace_events tty url util util/types v8 vm wasi worker_threads zlib".split())
 # What an import may name that is no script.
 _OTHER = re.compile(r"\.(?:css|less|s[ac]ss|styl|avif|gif|ico|jpe?g|png|svg|webp|mp[34]|webm|otf|ttf|woff2?|wasm|json5?|ya?ml|txt|md|gql|graphql|glsl)$")

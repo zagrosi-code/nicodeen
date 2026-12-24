@@ -167,7 +167,7 @@ class Index:
         line, previous = 1, 0
 
         def link(module, line, name, local, kind, exports=(), uncertain=False):
-            module = module.partition("?")[0]  # What stands behind it is for the bundler.
+            module = module.rpartition("!")[2].partition("?")[0]  # The rest is for the bundler.
             files = self.scripts.found(path, module)
             self._link(files, Link(path, line, name, local, kind, exports, uncertain, "" if files else self.scripts.outer(module)))
 
@@ -189,6 +189,9 @@ class Index:
             elif match["load"]:
                 if source[previous - 1:previous] != ".":  # Not a method of that name.
                     loads([match["dynamic"] or ""])
+            elif match["listed"]:
+                for text in re.findall(module_names.QUOTED, match["listed"]):
+                    link(text[1:-1], line, "*", "*", "dynamic", uncertain=True)
             elif match["folder"]:
                 loads(module_names.folders(match["folder"], match["globs"] or ""))
             elif match["default"]:
@@ -205,6 +208,10 @@ class Index:
                         aliases[name].append(local)
                     else:
                         links.append((line, module, name, local, exporting))
+            elif match[0].startswith(("/**", "///")):
+                for found in module_names.NOTED.finditer(match[0]):
+                    below = match[0].count("\n", 0, found.start())
+                    self._link(dict.fromkeys(self.scripts.found(path, found["module"]), True), Link(path, line + below, "*", "*", "dynamic", uncertain=True))
             elif match[0].startswith("`"):
                 for name, below in module_names.inserted(match[0]):
                     members.setdefault(name, line + below)
