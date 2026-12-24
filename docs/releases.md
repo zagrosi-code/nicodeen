@@ -11,7 +11,17 @@ Say “use nicodeen to take over this codebase”. You get a list of what the pr
 - **It is a normal project from then on.** Each area is a unit of the [project ledger](project-ledger.md): `status` says where you stand, a new session goes on with the next area, and a larger change gets a plan of its own beside it.
 - `adopt structure` finds the few rules that the code follows, such as the one folder that reaches the database, and the places that break them. What you confirm [holds for later plans and reviews](rules.md).
 - **[Write tests](https://zagrosi-code-nicodeen.docs7.io/write-tests):** `test-gaps` first tries a missing access check, row filter or password check, where a mistake costs most. It now also breaks what arrow functions return, statements over several lines, and the buttons and shown values of a JSX page.
-- `security-scan` also finds the routes that a Django app returns from `get_urls` and those of nested Go groups.
+- `security-scan` also finds the routes that a Django app returns from `get_urls`, those of nested Go groups and those in React Router's own list. A bracket that nothing closes no longer stops it.
+
+## 0.11.6 — very large projects
+
+- The commands an agent runs at each step of a build, such as `next-section`, `implement-verify` and `status`, take about a third of the processor time they did. `implement-verify` takes 18 seconds of processor time instead of 61 on a project of 50,000 files, and 73 instead of 212 with 200,000. `review-diff` and `impact` do between a third and four fifths of theirs.
+- A prompt no longer waits while the scope hook reads the project, which took 8 seconds of processor time with 10,000 files and 27 with 50,000, close to the 30 seconds after which the host gives up on the hook. It now answers from the plan's records, in half a second.
+- The stop and compact hooks answer before the host gives up on them. In a project that takes longer to read, the stop gate now says so, where the stop went through unchecked, and the brief names `status` as the next action, where there was none.
+- Git has two minutes to list a project instead of ten seconds. On a cold disk or a busy computer a very large project took longer, and then no check could be recorded.
+- `review-diff` no longer refuses a project for its pictures and data: its limit of 128 MiB and 50,000 files counts code and what changed. Only a check after `--`, which runs in a copy, still needs the whole project within it.
+- An agent that comes back to a project reads its status in the short form: 2 KB instead of 41 for a project of 24 built units.
+- Commands that run at the same time no longer trip over each other. A record that one is just making or removing no longer fails the other with "Not a regular file" or "No such file or directory", and in a run without a section plan, a record that is just being replaced no longer counts as a change to the project.
 
 ## 0.11.5 — commands start in a fraction of the time
 

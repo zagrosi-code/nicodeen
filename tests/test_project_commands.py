@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import shlex
@@ -10,6 +11,7 @@ import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import partial
+from itertools import count
 from pathlib import Path
 
 import pytest
@@ -1159,6 +1161,33 @@ def test_a_command_stops_at_a_closed_record(
     """Another user's records are closed, such as those a container's root saved."""
     make(tmp_path / "plan")
     assert_stops_at_a_closed_record(tmp_path / "plan", record, command)
+
+
+@pytest.mark.parametrize("removed", [False, True], ids=["makes", "removes"])
+@pytest.mark.parametrize("name", ["implementation", "status.json"])
+def test_a_record_that_another_command_makes_or_removes_meanwhile_stops_none(
+        tmp_path: Path, monkeypatch, name: str, removed: bool) -> None:
+    """Commands may run at once, so the record comes or goes right before each look at the plan in turn."""
+    guard = load_zagrosi_module().command_guard
+    for moment in count():
+        record, looks = tmp_path / str(moment) / name, count()
+        record.parent.mkdir()
+        make, remove = (record.touch, record.unlink) if record.suffix else (record.mkdir, record.rmdir)
+        if removed:
+            make()
+
+        def after(look: Callable, *args, **options) -> object:
+            if next(looks) == moment:
+                (remove if removed else make)()
+            return look(*args, **options)
+
+        with monkeypatch.context() as patch:
+            for module, looking in ((os, "stat"), (os, "lstat"), (os, "scandir"), (io, "open")):
+                patch.setattr(module, looking, partial(after, getattr(module, looking)))
+            guard.check_records(record.parent)
+        if next(looks) <= moment:
+            break
+    assert moment
 
 
 @pytest.mark.parametrize("closed", [False, pytest.param(True, marks=BOUND_BY_PERMISSIONS)])

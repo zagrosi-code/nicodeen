@@ -156,15 +156,15 @@ def _target_unsure(planning_dir: Path) -> str | None:
 
 def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any]:
     """The mutable, state-first, Direct or project status of a planning path, or why it has none; the caller rules
-    out detached roots. `check_fresh=False` is for callers that show no next action: it skips hashing the source tree
-    for a started section's next action, and a project's ledger, which reads every unit's records."""
+    out detached roots. `check_fresh=False` is for callers that show no next action: it leaves the source tree unread, and
+    a project's ledger, which reads every unit's records."""
     path, planning_dir = _storage.resolve_path(path_text), planning_folder(path_text)
     from . import direct, state_first
 
     if direct.active(planning_dir):
-        return with_debug(direct.status_payload(planning_dir), planning_dir, True)
+        return with_debug(direct.status_payload(planning_dir, check_fresh=check_fresh), planning_dir, True)
     if state_first.active(planning_dir):
-        return with_debug(state_first.status_payload(planning_dir), planning_dir, True)
+        return with_debug(state_first.status_payload(planning_dir, check_fresh=check_fresh), planning_dir, True)
     project_state, legacy_project_state = (planning_dir / name for name in _artifacts.PROJECT_SESSION_FILES)
     if not _storage.looked_up(project_state).exists() and _storage.looked_up(legacy_project_state).exists():
         project_state = legacy_project_state
@@ -225,16 +225,18 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
                     brief = _resume.resume_brief(planning_dir, pending[0], target_dir=target)
                     details["resume"] = brief
                     next_action = brief["next_action"] if brief else "recheck pending completion state"
+                elif not check_fresh:
+                    next_action = "read the next action with status"
                 elif readiness["next_section"] and implementation_state.exists():
                     from . import needed_proof as _needed_proof
 
                     section = readiness["next_section"]
-                    brief = _resume.resume_brief(planning_dir, section, target_dir=target, check_fresh=check_fresh)
+                    brief = _resume.resume_brief(planning_dir, section, target_dir=target)
                     details["resume"] = brief
                     unread = _state.unreadable_contract(planning_dir, section, target)
                     next_action = (f"restore an unreadable record. {unread}" if unread else
                                    brief["next_action"] if brief else
-                                   _needed_proof.start_action(planning_dir, section, target, check_fresh))
+                                   _needed_proof.start_action(planning_dir, section, target))
                 elif readiness["remaining_sections"] and not readiness["ready_sections"]:
                     next_action = "resolve blocked section dependencies"
                 elif not readiness["remaining_sections"]:

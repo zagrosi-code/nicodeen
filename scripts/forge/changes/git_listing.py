@@ -70,12 +70,13 @@ def named_from(top: Path, error: Exception) -> str:
     return said
 
 
-def look_up_entry(path: Path) -> None:
-    """Raise why the system cannot tell what entry `path` is, as below a folder closed to this user, which it names and
-    Python 3.14 and later take for a missing file. The entry is not followed, so a link Git tracks binds as a link,
-    even one that loops. A name the system cannot hold, as Windows refuses a line break with EINVAL, holds nothing."""
+def look_up_entry(path: Path) -> os.stat_result | None:
+    """What entry `path` is, or None where nothing is. It raises why the system cannot tell, as below a folder closed to
+    this user, which it names and Python 3.14 and later take for a missing file. The entry is not followed, so a link Git
+    tracks binds as a link, even one that loops. A name the system cannot hold, as Windows refuses a line break with
+    EINVAL, holds nothing."""
     try:
-        os.lstat(path)
+        return os.lstat(path)
     except (FileNotFoundError, NotADirectoryError):
         pass  # The work tree lost it since Git listed it.
     except PermissionError as exc:
@@ -84,6 +85,7 @@ def look_up_entry(path: Path) -> None:
     except OSError as exc:
         if exc.errno != errno.EINVAL:
             raise
+    return None
 
 
 def _own(env: Mapping[str, str]) -> dict[str, str]:
@@ -100,11 +102,10 @@ def _ask(folder: Path, env: Mapping[str, str], *args: str) -> tuple[bytes, bytes
     return result.stdout, result.stderr
 
 
-def _linked(folder: Path, name: bytes) -> bool:
+def linked(folder: Path, name: Path) -> bool:
     """Whether a link stands below `folder` where Git tracks the folder `name` or one above it. Git follows none: it
     takes the files it tracks there for deleted."""
-    path = Path(os.fsdecode(name))
-    return any(os.path.islink(folder / part) for part in (path, *path.parents) if part.name)
+    return any(os.path.islink(folder / part) for part in (name, *name.parents) if part.name)
 
 
 def unseen(folder: Path, names: Iterable[bytes]) -> dict[bytes, OSError]:
@@ -117,7 +118,7 @@ def unseen(folder: Path, names: Iterable[bytes]) -> dict[bytes, OSError]:
         try:
             look_up_entry(folder / os.fsdecode(name))
         except OSError as exc:
-            if not _linked(folder, parent):
+            if not linked(folder, Path(os.fsdecode(parent))):
                 found[parent] = exc
     return found
 
@@ -229,7 +230,7 @@ def _read(folder: Path, env: Mapping[str, str] | None, *, others: bool = True, s
         raise error
     for name in submodules:
         submodule = folder / os.fsdecode(name)
-        if _linked(folder, name):
+        if linked(folder, Path(os.fsdecode(name))):
             continue
         look_up_entry(submodule / ".git")
         if os.path.lexists(submodule / ".git"):

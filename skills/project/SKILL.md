@@ -80,8 +80,8 @@ When the user already authorized delivery, continue into Plan and Implement in
 dependency order, preserving their depth, preferences and permissions. Ask only
 for a new material decision.
 
-Resume with `status --path "{planning_dir}"` and follow the `next_action` each
-call returns, which takes failing and stale evidence first. Before both comes a
+Resume with `status --path "{planning_dir}" --pretty` and follow the `next_action`
+each call returns, which takes failing and stale evidence first. Before both comes a
 [changed requirement](../../docs/project-ledger.md): update its unit's spec, settle it
 with `next_command`, then revise the plan and build what that changes. Skip the
 rework only if the user rules that the meaning is the same: give `--same-meaning`
