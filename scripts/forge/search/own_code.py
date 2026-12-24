@@ -59,13 +59,22 @@ ONCE = re.compile(rb"\b(?:by|using)\W+(?:[\w.-]+\W+){0,4}?(?:(?-i:AI|LLM)|claude
                   rb"|init|scaffold\w*|quickstart|startproject)(?![\w/-]|\.\w)|\b(?:feel\sfree|(?<!not\s)safe)\sto\s(?:edit|change|modify)\b"
                   rb"|\b(?:and|then|now)\s(?:is\s)?(?:edited|kept|maintained|changed)\sby\shand\b", re.IGNORECASE)
 DATA = re.compile(rb"\bRun(?:Python|SQL)\(")  # Django writes the frame of such a migration, and people what it does.
-COMMENT = re.compile(rb" ?(?:#|//|/?\*|--|;|<!--|\"\"\")")  # Not further in, where it is about a field.
+# Not further in, where it is about a field.
+COMMENT = re.compile(rb" ?(?:#(?![!\[]|(?:if|ifn?def|elif|else|endif|define|undef|include|import|pragma|line|region|nullable|error|warning)\b)|//|/?\*|--|;|<!--|\"\"\")")
 BLOCK = re.compile(rb" ?(/\*|<!--|\"\"\")")
 CLOSED = {b"/*": b"*/", b"<!--": b"-->", b'"""': b'"""'}  # What ends a comment that goes on over lines, which need no sign of their own.
 MARKS = re.compile(rb"^(?:<!--|[^\w@<])*")
 OPENS = re.compile(rb"`|\"\"\"|'''")  # A text that goes on over lines: what stands there is no comment, but what a generator writes.
-# At the end of a line, these say that the sentence goes on, so that the next line does not begin one.
+# The first line of code ends the top of a file, except for those that say what it belongs to and what it brings in.
+STARTS = re.compile(rb"(?!(?:package|import|from|use|using|mod|extern|namespace|module|require\w*|include\w*|library|declare)\b|[\"']use\s|<[?!]|<html|#)[\w@$\[(\"'<]",
+                    re.IGNORECASE)
+# At the end of a line, these say that the sentence goes on, so that the next line does not begin one; and so does a small letter after most others.
 RUNS_ON = re.compile(rb"\b(?:the|this|that|an?|its|our|your|any|each|is|are|was|were|be|been|being|gets?|and|or|of|for|with|from|by|to|in|on|at|as|which|not)\W*$", re.IGNORECASE)
+GOES_ON = re.compile(rb"(?:\S+[ \t]+){2}.*[^\s.!?:;][ \t]*\n(?!(?:this|the)\s)[a-z]")
+LISTS = re.compile(rb"generated\s.*:\s*$", re.IGNORECASE | re.MULTILINE)  # With a listing below, it tells how the numbers after that were found.
+# What writes a file may quote the header of that.
+WRITER = re.compile(rb"this\s(?:script|tool|program)\b|(?:(?:re)?generates?|writes?|creates?|builds?|makes?|updates?|prints?|emits?)\s(?:the|an?|all|every|each|our|\S*\.\w)",
+                    re.IGNORECASE)
 # Pages that a documentation tool wrote say so at their start or their end.
 PAGE = re.compile(rb"<meta name=.generator|<!--[^>]{0,60}\bgenerated (?:by|on|with|from)\b|\b(?:jazzy|doxygen|javadoc|typedoc|jsdoc|rustdoc)\b", re.IGNORECASE)
 # Code that people write: templates, since a search by words brings those up as well, and languages that nicodeen knows by their names alone. What
@@ -183,18 +192,27 @@ def _lent(names: Collection[str]) -> tuple[str, ...]:
 
 def _signed(head: bytes, warned: bool) -> bool:
     """Whether a comment at the top of a file says that a tool wrote it, and `warned` that it has to tell people not to edit it as well."""
-    lines = head.split(b"\n") if b"generated" in head.lower() else []
-    top = takewhile(lambda line: COMMENT.match(line) or b"<<" not in line and len(OPENS.findall(line)) % 2 == 0, lines)
-    comments: list[bytes | None] = []
-    until = b""
-    for line in top:
-        comments.append(MARKS.sub(b"", line) if until or COMMENT.match(line) else None)
+    said: list[tuple[bytes, bytes]] = []  # Each line of the comments and the first of its comment, and nothing for a line of code.
+    first = until = b""
+    for line in head.split(b"\n") if b"generated" in head.lower() else []:
+        comment = bool(until or COMMENT.match(line))
+        if not comment and (STARTS.match(line) or b"<<" in line or len(OPENS.findall(line)) % 2):
+            break
+        text = MARKS.sub(b"", line) if comment else b""
+        first = first or text if comment else b""
+        said.append((text, first))
         block = None if until else BLOCK.match(line)
         until = CLOSED[block[1]] if block else until
         if until and until in line[block.end() if block else 0:]:
             until = b""
-    begins = [b"\n".join(takewhile(bool, comments[at:at + 3])) for at, (above, line) in enumerate(zip([None, *comments], comments)) if line and not RUNS_ON.search(above or b"")]
-    return any(GENERATED.match(said) and (WARNS.search(said) or not warned and not ONCE.search(said)) for said in begins)
+
+    def signs(at: int) -> bool:
+        text, above = b"\n".join(takewhile(bool, (line for line, _ in said[at:at + 3]))), said[at - 1][0] if at else b""
+        if not GENERATED.match(text) or RUNS_ON.search(above) or GOES_ON.match(above + b"\n" + text) or said[at][0] != said[at][1] and WRITER.match(said[at][1]):
+            return False
+        return bool(WARNS.search(text)) or not warned and not ONCE.search(text) and not (LISTS.match(text) and any(line for line, _ in said[:at]))
+
+    return any(map(signs, range(len(said))))
 
 
 def _made(path: str, data: bytes) -> bool:
