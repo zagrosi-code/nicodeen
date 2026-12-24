@@ -1,6 +1,6 @@
 """The scripts of the design kit, each played in a real browser: scenes, heaps, cameras, living pictures and drawings."""
 import base64
-from contextlib import closing
+from contextlib import closing, contextmanager
 import math
 import os
 
@@ -120,6 +120,209 @@ def test_a_hidden_step_keeps_its_words_and_gives_up_the_keyboard(browser, tmp_pa
             assert page.evaluate("() => [f1.getAttribute('tabindex'), g1.getAttribute('tabindex'), e1.getAttribute('tabindex'), f2.getAttribute('tabindex'), g2.getAttribute('tabindex'), e2.getAttribute('tabindex'), h2.getAttribute('tabindex')]") == ["-1", "-1", "-1", "0", "-1", None, None]
     finally:
         page.close()
+
+
+FILMS = """<!doctype html><html lang=en><meta name=viewport content="width=device-width"><title>t</title><style>html{scroll-behavior:smooth}body{margin:0;font:18px/27px Arial;user-select:none}nav{position:fixed;z-index:1;top:0;width:100%;height:20px}header,footer{height:100vh;display:grid;align-items:end}#one{height:1000vh}#two>div{height:calc(500vh + 1400px)}i{display:block;position:sticky;top:0;height:100vh}u{display:block;position:relative;margin-top:-100vh;height:3000px}nav b{display:block;height:20px}aside{position:fixed;z-index:-1;inset:0}s{display:block;position:sticky;top:0;height:9px}em{position:absolute;z-index:-1;inset:0}svg{display:block}footer{height:200vh}
+  article{position:relative;max-width:640px;margin:auto}p{margin:0 0 20px}#words{margin-bottom:60px}#sheet{margin-top:-100vh}</style><nav><b>Home</b></nav><header><b>The harbour</b></header><main><section id=one style="min-height: 9px"><i></i><u></u></section><article id=words></article><div></div><section id=two style="padding: var(--room, 0px)"><div><i></i></div></section><article id=sheet><aside></aside><s></s><em></em></article><article id=plain></article><article><svg id=map viewBox="0 0 10 20"><path d="M0 15h2v1h-2z"/></svg></article></main><footer id=foot><b>The end</b></footer><dialog id=ask>Sure?</dialog>
+  <script type=module>import { scene } from './scene.js'; for (const [box, count] of [[words, 14], [sheet, 60]]) for (let i = 0; i < count; i++) box.append(' ', Object.assign(document.createElement('p'), { innerHTML: 'The <a>harbour</a> wakes early. '.repeat(5 + i * 5 % 9) })); plain.append('The harbour wakes early. '.repeat(300), document.createElement('hr'));
+  const lines = [...document.querySelectorAll('p')], films = { one: [one, 0], two: [two, 1], text: [sheet, 0], main: [document.querySelector('main'), 0], body: [document.body, 0] }, boxes = { plain, map, foot }, top = box => box.getBoundingClientRect().top, way = (film, after) => film.offsetHeight - innerHeight * (1 + after); Object.assign(window, { scene, lines, drawn: {}, scripted: 0, spot: 'page', path: [], again: null });
+  window.stop = {}; window.play = name => { stop[name] = scene(films[name][0], p => { drawn[name] = [p, innerWidth, innerHeight, document.scrollingElement.clientHeight]; }, { after: films[name][1], smooth: 1 }); }; play('one'); play('two');
+  for (const name of ['scroll', 'scrollTo', 'scrollBy']) { const real = window[name]; window[name] = (...how) => { const from = scrollY; scripted++; real.apply(window, how); again?.(from); }; }
+  // A place is a share of a film, of the screen above the sheet, of a hundred pixels above the second film, of a box, or some pixels into a paragraph or the page.
+  window.put = (where, how) => { const [film, after] = films[where] ?? []; scrollTo({ behavior: 'instant', top: where === 'page' ? how : scrollY + (film ? top(film) + how * way(film, after) : where in boxes ? top(boxes[where]) + how * boxes[where].getBoundingClientRect().height : where === 'sheet' ? top(sheet) - how * innerHeight : where === 'gap' ? top(two) - how * 100 : top(lines[where]) + how) }); spot = where; path = []; again = null; scripted = 0; };
+  window.seen = where => { const [film, after] = films[where] ?? []; if (film) return Math.min(1, Math.max(0, -top(film) / way(film, after))); if (where === 'page') return scrollY; if (where in boxes) return -top(boxes[where]) / boxes[where].getBoundingClientRect().height; if (where === 'sheet') return top(sheet) / innerHeight; if (where === 'gap') return top(two) / 100; const i = lines.findIndex(line => line.getBoundingClientRect().bottom > 0); return i < 0 ? lines.length : i - top(lines[i]) / lines[i].offsetHeight; };
+  // What the reader has before them in every frame, once the kit has done its work.
+  (function watch() { requestAnimationFrame(watch); path.push(drawn[spot]?.[0] ?? seen(spot)); })();
+  // WebKit can give the page its new size a frame after the window, or a frame before it, and finds no words in that frame. In an app it then shows the page for two frames more where it was before a script scrolled.
+  window.apart = first => { const { clientWidth, clientHeight, scrollHeight } = document.documentElement, sizes = ['innerWidth', 'innerHeight'].map(key => [key, Object.getOwnPropertyDescriptor(window, key), { value: window[key], configurable: true }]); addEventListener('resize', () => {
+    if (first === 'window') Object.defineProperty(document, 'scrollingElement', { value: { clientWidth, clientHeight, scrollHeight }, configurable: true }); else for (const [key, , held] of sizes) Object.defineProperty(window, key, held);
+    document.elementsFromPoint = () => []; requestAnimationFrame(() => { delete document.scrollingElement; delete document.elementsFromPoint; for (const [key, real] of sizes) Object.defineProperty(window, key, real); }); }, { once: true });
+    const place = top => document.documentElement.scrollTo({ top, behavior: 'instant' }); if (first === 'page') again = from => { again = null; addEventListener('scroll', async () => { const to = scrollY; place(from); for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame); place(to); }, { once: true }); }; };
+  window.rest = async (wide, high, where) => { for (let i = 0, same = 0, last; i < 300 && same < 2; i++) { await new Promise(requestAnimationFrame); const now = [innerWidth, innerHeight, scrollY, ...Object.values(drawn)].join(); same = innerWidth === wide && innerHeight === high && now === last ? same + 1 : 0; last = now; if (i === 299) throw new Error(`no rest at ${wide}x${high}: ${now}`); }
+    const moves = scripted, astray = Math.max(...path.map(place => Math.abs(place - path.at(-1)))); scripted = 0; path = []; return [seen(where), moves, drawn[where], astray]; }; window.ready = 1;</script>"""
+
+
+@contextmanager
+def _films(browser, tmp_path, html=FILMS, broken=0):
+    """A page with two films, the second under a sheet that slides over its end, and words after each."""
+    (tmp_path / "scene.js").write_bytes((ROOT / "skills/design/kit/scene.js").read_bytes())
+    (tmp_path / "index.html").write_text(html, encoding="utf-8")
+    with FORGE.design._site(tmp_path) as address, closing(browser.page()) as page:
+        page.open(f"{address}/index.html")
+        assert until(browser, lambda: page.evaluate("() => window.ready")), page.problems()
+        yield page
+        assert len(page.problems()) == broken, page.problems()
+
+
+def _rest(page, size, where, touch=False):
+    """Where the reader is once the page has come to rest in a window of this size, how often a script scrolled, what was drawn last, and how far they were from there in any frame."""
+    page.viewport(*size, touch=touch)
+    return page.evaluate("(wide, high, where) => rest(wide, high, where)", *size, where)
+
+
+def _at(page, where, how, size=(1280, 800), touch=False):
+    """Put the reader somewhere, and say where that is."""
+    _rest(page, size, where, touch)
+    page.evaluate("(where, how) => put(where, how)", where, how)
+    return _rest(page, size, where, touch)[0]
+
+
+def test_a_reader_keeps_their_place_when_the_window_changes(browser, tmp_path):
+    lower, phone, narrow = ((1280, 800), (1280, 500)), ((390, 844), (844, 390)), ((1280, 800), (560, 800))
+    turned, after, gap = ("a turned phone", phone, True, "one", 1 / 3), ("words after both", lower, False, 40, 10), ("a gap between paragraphs, narrow", narrow, False, 30, -12)
+    cases = (turned, ("a lower window", lower, False, "one", 1 / 3), ("a window that changes a little", ((560, 800), (560, 770), (530, 800)), False, 40, 10), ("a narrow window", narrow, False, "one", 1 / 3), ("words between the films", lower, False, 4, 10), ("words that wrap anew", phone, False, 4, 10),
+             ("a turned phone, second film", phone, True, "two", 0.6), ("a lower window, second film", lower, False, "two", 0.6), after, ("words after both, narrow", narrow, False, 40, 10),
+             gap, ("a gap before the second film, narrow", narrow, False, "gap", 0.4), ("a sheet half up", lower, False, "sheet", 0.5), ("the first words on the sheet, narrow", narrow, False, 16, 10), ("a big shrink near the end", ((1280, 1400), (1280, 500)), False, "two", 0.97), ("above every film", lower, False, "page", 300), ("words without a paragraph, narrow", narrow, False, "plain", 0.75), ("a drawing, narrow", narrow, False, "map", 0.3), ("a tall box with its words at the foot", lower, False, "foot", 0.2))
+    wrong = []
+
+    def expect(name, now, start, sound=True):
+        if abs(now - start) > 0.02 or not sound:
+            wrong.append(f"{name}: from {start:.3f} to {now:.3f}")
+
+    with _films(browser, tmp_path) as page:
+        # Safari never holds the words by itself. Chrome does, and the two must not add up. A scene can also be a bar that shows how much of the page has been read: there the words count.
+        for anchor, begin, end, played in (("none", "", "", cases), ("auto", "", "", cases[:6]),
+                                           ("none", "play('text'); document.querySelector('header').style.cssText = 'position: sticky; top: 0; z-index: -1'", "stop.text(); document.querySelector('header').style.cssText = ''", (after, gap)),
+                                           ("none", "stop.one(); play('main'); play('one')", "stop.main()", (turned,)), ("none", "play('body')", "stop.body()", (("the very top", lower[::-1], False, "page", 0),)),
+                                           ("none", "two.style.display = 'none'", "two.style.display = ''", (turned,)), ("none", "two.style.marginTop = '900px'", "two.style.marginTop = ''", (("a gap longer than the screen", lower, False, "gap", 8.5),)),
+                                           ("none", "sheet.style.cssText = 'max-width: 40%; margin-left: 0'", "sheet.style.cssText = ''", (("words beside the middle", narrow, False, 40, 10),))):
+            page.evaluate(f"() => {{ document.documentElement.style.overflowAnchor = '{anchor}'; {begin}; }}")
+            for name, sizes, touch, where, how in played:
+                start = _at(page, where, how, sizes[0], touch)
+                for size in sizes[::-1]:
+                    now, scripted, drawn, astray = _rest(page, size, where, touch)
+                    expect(f"{name} at {size}, overflow-anchor {anchor}, {begin}, {scripted} scrolls by script, {astray:.3f} astray, drawn {drawn}", now, start,
+                           scripted <= 1 and astray < 0.02 and (where not in ("one", "two") or drawn and abs(drawn[0] - start) < 0.02 and tuple(drawn[1:]) == (*size, size[1])))
+            page.evaluate(f"() => {{ {end}; }}")
+        # A reader who goes on as soon as the window has changed is followed in the next frame.
+        _at(page, "one", 0.4)
+        page.evaluate("() => { window.next = new Promise(done => addEventListener('resize', () => requestAnimationFrame(() => { put('one', 0.7); requestAnimationFrame(() => done(drawn.one[0])); }), { once: true })); }")
+        _rest(page, lower[1], "one")
+        expect("a reader who goes on at once", page.evaluate("() => next"), 0.7)
+        # What comes late above the reader moves them, and that is where they are when the window changes. A film far away waits until it comes near.
+        _at(page, "one", 0.4)
+        far = page.evaluate("() => { document.querySelector('header').style.paddingBottom = '400px'; return drawn.two; }")
+        start, now = (_rest(page, size, "one")[0] for size in lower)
+        expect("a title that grows late", now, start, start < 0.36 and page.evaluate("() => { document.querySelector('header').style.paddingBottom = ''; return drawn.two; }") == far)
+        # A menu gives scrolling back, which brings the scrollbar, and jumps to its link at once: the window has not changed.
+        _at(page, 4, 10)
+        start = page.evaluate("() => { Object.defineProperty(document.documentElement, 'clientWidth', { value: 1265, configurable: true }); put('one', 0.7); return seen('one'); }")
+        now, scripted, drawn, _ = _rest(page, lower[0], "one")
+        expect(f"a jump that a scrollbar comes with, drawn {drawn}", now, start, not scripted and abs(drawn[0] - start) < 0.01)
+        page.evaluate("() => { delete document.documentElement.clientWidth; }")
+        # Behind an open dialog no words can be found, and a page may swap them for others: then the end of the film stays as far away as it was.
+        page.evaluate("() => ask.showModal()")
+        start = _at(page, 40, 10)
+        expect("words behind a dialog", _rest(page, lower[1], 40)[0], start)
+        page.evaluate("() => ask.close()")
+        start = _at(page, 44, 10)
+        page.evaluate("() => addEventListener('resize', () => { const twin = lines[44].cloneNode(true); lines[44].replaceWith(twin); lines[44] = twin; }, { once: true })")
+        expect("words made anew", _rest(page, lower[1], 44)[0], start)
+        # The window and the page get their new size one frame apart. A film that is as long in every window, with nothing above it, still has to be drawn for the new size.
+        for first, where, how, long, wide in (("window", "one", 0.9, "", 560), ("window", "one", 0.5, "9000px", 1280), ("window", 40, 10, "", 560), ("page", "one", 0.5, "", 560), ("page", 40, 10, "", 560)):
+            page.evaluate("long => { one.style.height = long; document.querySelector('header').style.display = long && 'none'; }", long)
+            start = _at(page, where, how)
+            page.evaluate("first => apart(first)", first)
+            now, scripted, drawn, astray = _rest(page, (wide, 500), where)
+            expect(f"{where} {long}, the {first} first, {scripted} scrolls by script, {astray:.3f} astray, drawn {drawn}", now, start, scripted <= 1 and (drawn is None or drawn[3] == 500 and astray < 0.02))
+        # A pinch shows less of a page than it is laid out for, and the film stays where it is. A phone whose toolbar has gone shows more: the second film is over as the sheet comes into view, not after it.
+        start = _at(page, "one", 0.4)
+        expect("a film under a pinch", page.evaluate("async () => { Object.defineProperty(window, 'innerHeight', { value: 400, configurable: true }); return (await rest(1280, 400, 'one'))[2][0]; }"), start)
+        over = page.evaluate("async () => { Object.defineProperty(window, 'innerHeight', { value: 910, configurable: true }); put('sheet', 1); return (await rest(1280, 910, 'two'))[2]; }")
+        expect(f"the end of the second film, drawn {over}", over[0], 1)
+    # Without a doctype the browser asks another element for the size of the window.
+    with _films(browser, tmp_path, FILMS.removeprefix("<!doctype html>")) as page:
+        _at(page, "one", 0.4)
+        now, _, drawn, _ = _rest(page, lower[1], "one")
+        expect(f"without a doctype, drawn {drawn}", now, 0.4, abs(drawn[0] - 0.4) < 0.02)
+    assert not wrong, "\n".join(wrong)
+
+
+def test_a_page_that_grows_under_a_finger_is_not_scrolled(browser, tmp_path):
+    # The browser inside an app takes its toolbar away while the finger scrolls, and every `vh` grows.
+    with _films(browser, tmp_path) as page:
+        page.evaluate("() => { document.documentElement.style.overflowAnchor = 'none'; document.querySelector('header').style.height = '700px'; }")
+        for where, how in (("one", 0.4), (4, 10)):
+            _at(page, where, how, (390, 700), touch=True)
+            page.evaluate("() => { const line = document.querySelectorAll('p')[4]; window.trail = []; window.following = true; (function follow() { if (following) requestAnimationFrame(follow); trail.push([drawn.one[0], line.getBoundingClientRect().top + scrollY, innerHeight, scrollY]); })(); }")
+            for step in range(25):
+                page.call("Input.dispatchTouchEvent", {"type": "touchMove" if step else "touchStart", "touchPoints": [{"x": 200, "y": 600 - 12 * step}]})
+                if step in (8, 16):
+                    page.evaluate("() => apart('page')")
+                    page.viewport(390, 700 + 30 * step // 8, touch=True)
+                if step > 1:  # A finger that rested longer would select the words.
+                    page.frame()
+            browser.listen(0.2)  # A finger that lifts while it moves would send the page on.
+            page.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+            scripted = _rest(page, (390, 760), where, touch=True)[1]
+            trail = page.evaluate("() => { following = false; return trail; }")
+            assert scripted == 0 and trail[-1][2] == 760 and abs(trail[-1][3] - trail[0][3] - 280) < 20, (where, scripted, trail[0], trail[-1])  # The page goes as far as the finger does after its first pixels.
+            assert all(after[0] >= before[0] for before, after in zip(trail, trail[1:])), (where, trail[0], trail[-1])  # The film never runs back,
+            assert max(line for _, line, *_ in trail) - min(line for _, line, *_ in trail) < 1, (where, trail[0], trail[-1])  # and the words follow the finger alone.
+        _at(page, "one", 0.4, (390, 760), touch=True)
+        now, scripted, drawn, _ = _rest(page, (760, 390), "one", touch=True)
+        assert abs(now - 0.4) < 0.01 and scripted <= 1 and drawn[1:] == [760, 390, 390]  # A turned phone measures the film anew.
+        assert page.evaluate("() => [one.offsetHeight, one.style.cssText]") == [3900, "min-height: 9px;"]
+        page.evaluate("() => { one.style.minHeight = '8px'; }")  # What the page sets itself from then on stays.
+        start = _at(page, "map", 0.9, (390, 760), touch=True)
+        assert page.evaluate("() => one.style.cssText") == "min-height: 8px;"
+        # A keyboard makes the window lower. The films shrink with it for a moment, and the page ends above the reader.
+        now, scripted, *_ = _rest(page, (390, 700), "map", touch=True)
+        assert abs(now - start) < 0.002 and scripted <= 1
+        # In a short film a toolbar alone changes how far the reader is. Once it is back, a turn starts from there.
+        page.evaluate("() => { one.style.height = '120vh'; for (const box of document.querySelectorAll('header, footer, #two, #two ~ *')) box.style.display = 'none'; }")
+        _rest(page, (760, 390), "one", touch=True)
+        _at(page, "one", 0.5, (390, 700), touch=True)
+        there, back, turned = (_rest(page, size, "one", touch=True)[0] for size in ((390, 760), (390, 700), (760, 390)))
+        assert there > 0.8 and abs(back - 0.5) < 0.01 and abs(turned - 0.5) < 0.02, (there, back, turned)
+        # At the very end of the page a longer window leaves nothing to go back to.
+        for high in (760, 700):
+            _rest(page, (390, high), "page", touch=True)
+        page.evaluate("() => put('page', 99999)")
+        assert [_rest(page, (390, high), "page", touch=True)[1] for high in (700, 760)] == [0, 0]
+
+
+def test_a_section_stays_as_long_as_it_was_only_while_its_scene_plays(browser, tmp_path):
+    with _films(browser, tmp_path, broken=3) as page:
+        dress = page.evaluate("() => two.style.cssText")
+
+        def size(high):
+            _rest(page, (390, high), "one", touch=True)
+            return page.evaluate("() => [one.offsetHeight, one.style.minHeight, two.offsetHeight, two.scrollHeight, two.style.cssText]")
+
+        page.evaluate("() => { one.style.height = '7000px'; }")  # A section that is as long in every window is left alone.
+        assert [size(high)[:2] for high in (760, 700)] == [[7000, "9px"]] * 2
+        page.evaluate("() => { one.style.height = ''; }")
+        assert size(700) == [7000, "9px", 4900, 4900, dress]
+        # What is in the second section makes it as long as it is: kept shorter its film would lie over the words, and kept longer it would end in a gap.
+        assert size(760) == [7000, "7000px", 5200, 5200, dress] and size(700) == [7000, "7000px", 4900, 4900, dress] and size(760) == [7000, "7000px", 5200, 5200, dress]
+        page.evaluate("() => { two.style.display = 'none'; }")  # A section that is not shown has no length to keep.
+        assert [size(high)[4] for high in (760, 700, 760)] == [f"{dress} display: none;"] * 3
+        page.evaluate("() => { two.style.display = ''; }")
+        _at(page, 4, 10, (390, 760), touch=True)
+        page.evaluate("() => { stop.one(); stop.two(); }")
+        assert size(760) == [7600, "9px", 5200, 5200, dress] and size(700) == [7000, "9px", 4900, 4900, dress]
+        # A scene that begins later, in another window or in the same one, starts from where the reader is by then, and one that has stopped holds nobody any more.
+        for _ in range(2):
+            start = _at(page, 40, 10)
+            page.evaluate("() => { document.documentElement.style.overflowAnchor = 'none'; play('one'); play('two'); }")
+            for high, scrolls in ((800, 0), (500, 1), (800, 1)):
+                now, scripted, *_ = _rest(page, (1280, high), 40)
+                assert scripted == scrolls and abs(now - start) < 0.01
+            page.evaluate("() => { stop.one(); stop.two(); }")
+        page.evaluate("() => { play('one'); play('two'); }")
+        _at(page, "one", 0.4, (1280, 500))
+        page.evaluate("() => stop.one()")
+        assert [_rest(page, (1280, high), "one")[1] for high in (500, 800)] == [0, 0]
+        # A scene without a section of its own, or one that breaks, lets go of it and leaves the others running.
+        page.evaluate("() => { for (const none of [null, document.querySelectorAll('section')]) scene(none, () => {}); scene(one, p => { if (p > .5) throw new Error('broken on purpose'); }); }")
+        assert size(700)[0] == 7000 and size(760)[0] == 7000
+        _at(page, "one", 0.6, (390, 760), touch=True)
+        assert size(760)[:2] == [7600, "9px"]
+        start = _at(page, "two", 0.5, (390, 760), touch=True)
+        page.evaluate("() => play('main')")  # A scene that begins while the page stands still is drawn as far as it is by then.
+        main, _, drawn, _ = _rest(page, (390, 760), "main", touch=True)
+        assert abs(page.evaluate("() => drawn.two[0]") - start) < 0.01 and abs(drawn[0] - main) < 0.01
 
 
 def test_the_kit_flies_a_camera_through_pictures_inside_each_other(browser, tmp_path):
