@@ -444,6 +444,7 @@
   "scripts/forge/security/security_scan.py",
   "scripts/forge/security/security_sheet.py",
   "scripts/forge/security/shared_checks.py",
+  "scripts/forge/security/unread_calls.py",
   "scripts/forge/security/unread_routes.py",
   "scripts/forge/stable_update/__init__.py",
   "scripts/forge/stable_update/claude_updater.py",

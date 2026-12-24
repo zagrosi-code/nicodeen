@@ -13,6 +13,7 @@ from .way import Project, Way
 CLASS = re.compile(r"^[ \t]*class\s+(?P<name>\w+)\s*\((?P<bases>[^)]*)\)\s*:", re.MULTILINE)
 MODEL = re.compile(r"(?:^|\.)(?:models|db)\.Model$|^(?:TimeStampedModel|MPTTModel)$")
 KEEPS = re.compile(r"^\s+\w+\s*(?::[^=\n]+)?=\s*models\.(?:\w+Field|ForeignKey)\(", re.MULTILINE)  # A column, whatever the class is made from.
+KEPT_IN = re.compile(r"(?:^|/)\w*models?\w*(?:/|\.py$)")  # Where Django looks for them; types of an API can have the same names.
 UNKEPT = re.compile(r"^\s+(?:abstract|proxy)\s*=\s*True\b|^\s+__tablename__\s*[:=]", re.MULTILINE)  # The last is listed by the name it gives.
 
 _ID = r"(?:\"[^\"\n]+\"|`[^`\n]+`|\[[^\]\n]+\]|[\w$]+)"
@@ -28,6 +29,7 @@ UNDO = re.compile(r"(?:^|[/._-])(?:down|rollbacks?|revert|undo)(?=[/._-])|(?:^|/
 SORTS = re.compile(r"migrat\w*|versions?|deploy|up|sql|ddl|schemas?|tables|init|[vV]?\d[\w.-]*|mysql|mariadb|pg|postgres\w*|sqlite\d?|mssql|sqlserver|oracle|cockroach\w*", re.IGNORECASE)
 TEXT = re.compile(r"'[^'\n]*'")  # What a column says by default may itself read like SQL.
 EMBEDDED = re.compile(r"\bcreate\s+table\b", re.IGNORECASE)
+MOVES = re.compile(r"(?:^|/)(?:migrat\w*|alembic)/")  # Folders of steps, each of which speaks of tables that others made.
 
 
 def spellings(name: str) -> set[str]:
@@ -50,7 +52,7 @@ def models(project: Project) -> Iterator[Way]:
         kept |= more
     for name, bases, file, at, own in classes:
         code = project.sources.read(file)
-        if (own or any(base.rpartition(".")[2] in kept - {name} for base in bases)) and not UNKEPT.search(block := code.block(at)):
+        if (own or KEPT_IN.search(file) and any(base.rpartition(".")[2] in kept - {name} for base in bases)) and not UNKEPT.search(block := code.block(at)):
             yield Way("table", f"table {name}", file, code.line(at), block)
 
 
@@ -81,7 +83,7 @@ def written(project: Project) -> Iterator[Way]:
 
     sources = project.sources
     files = sorted((name for name in project.names if name.endswith(".sql") and not _recognize_tests.is_test_path(name) and not UNDO.search(name)), key=_in_order)
-    inside = [name for name, text in sources.code.items() if not name.endswith(".sql") and EMBEDDED.search(text) and not re.search(r"(?:^|/)migrat\w*/", name)]
+    inside = [name for name, text in sources.code.items() if not name.endswith((".sql", ".tsx", ".jsx", ".vue", ".svelte", ".astro")) and EMBEDDED.search(text) and not MOVES.search(name)]
     for name in [*files, *inside]:
         text, database = project.text(name), _database(name)
         if name in files:
@@ -116,9 +118,15 @@ def tables(project: Project) -> Iterator[Way]:
 
 
 def without_doubles(ways: list[Way]) -> list[Way]:
-    """These ways in, without the tables that SQL makes for a model that is listed already."""
+    """These ways in, without the tables that SQL or a migration makes for a model that is listed already, each once however many steps name it."""
+    ways = [way for way in ways if way.kind != "table" or not way.file.endswith(".py") or not MOVES.search(way.file)]  # Alembic's steps copy the models that they need.
     own = {id(way): way.name.removeprefix("table ") for way in ways if way.kind == "table"}
     sql = {id(way) for way in ways if way.kind == "table" and STEP.match(way.text)}
-    listed = {spelling for number, name in own.items() if number not in sql for spelling in spellings(name)}
+    steps = sql | {id(way) for way in ways if way.kind == "table" and MOVES.search(way.file)}
+    listed = {spelling for number, name in own.items() if number not in steps for spelling in spellings(name)}
     times = Counter(name.rpartition(".")[2].lower() for number, name in own.items() if number in sql)
-    return [way for way in ways if id(way) not in sql or not listed & spellings(own[id(way)]) or "." in own[id(way)] and times[own[id(way)].rpartition(".")[2].lower()] > 1]
+    first: dict[tuple[str, str], int] = {}
+    for way in sorted((way for way in ways if id(way) in steps - sql), key=lambda way: _in_order(way.file)):
+        first.setdefault((own[id(way)], _database(way.file)), id(way))
+    return [way for way in ways if id(way) not in steps or (id(way) in sql or id(way) in first.values())
+            and (not listed & spellings(own[id(way)]) or "." in own[id(way)] and times[own[id(way)].rpartition(".")[2].lower()] > 1)]

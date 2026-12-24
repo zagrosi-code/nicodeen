@@ -27,7 +27,12 @@ NEEDED = re.compile(r"(?:^[ \t]*@|\b(?:Depends|Security|method_decorator)\(\s*)(
 DEFINED = re.compile(r"(?:\bfunction\s*\*?\s+|\b(?:const|let|var)\s+|\bdef\s+|\bfn\s+|\bfunc\s+(?:\([^)]*\)\s*)?|\bclass\s+|\bexports\.)(?P<name>[A-Za-z_$][\w$]*)\s*(?=[=(:<{])"
                      r"|^[ \t]+(?:(?:static|public|private|protected|override|readonly|async)\s+)*(?!(?:if|for|while|switch|catch|return|function|with|await)\b)(?P<member>[A-Za-z_$][\w$]*)"
                      r"(?=\s*(?:\([^;{}]*\)\s*(?::[^;{}=]*)?\{|[=:]\s*(?:async\s*)?(?:function\b|\([^;{}]*\)\s*(?::[^;{}=]*)?=>|\w+\s*=>)))", re.MULTILINE)
+RUST_TESTS = re.compile(r"^[ \t]*#\[cfg\(test\)\]\s*(?:#\[[^\]\n]*\]\s*)*(?:pub(?:\([^)\n]*\))?\s+)?mod\s+\w+\s*(?P<open>\{)", re.MULTILINE)
+GO_IMPORT = re.compile(r"^\s*(?:import\s+)?(?:(?P<alias>\w+)\s+)?\"(?P<path>[^\"\n]+)\"\s*$", re.MULTILINE)
+GO_MODULE = re.compile(r"^module\s+\"?([^\s\"]+)", re.MULTILINE)
 DEFAULT = re.compile(r"(?:\bexport\s+default\s+|\bmodule\.exports\s*=\s*)(?:(?P<same>[A-Za-z_$][\w$]*)\s*(?:;|$)|(?=async\b|function\b|\(|[\w$.]+\s*(?:=>|\()))", re.MULTILINE)
+PACKAGE = re.compile(r"[{,]\s*\"name\"\s*:\s*\"([^\"\n]+)\"")
+PACKAGED = re.compile(r"(?:@[^/]+/)?[^/]+")
 MODULE = re.compile(r"(?:/(?:index|mod|__init__))?\.[^./]+$")  # What an import leaves out of a file's path.
 IMPORTS = re.compile(r"\b(?:import|export|const|let|var)\b(?P<names>[^;\"'`=()]{1,2000}?)(?:\bfrom\s*|=\s*(?:await\s+)?(?:require|import)\(\s*)[\"'](?P<script>[^\"'\n]+)[\"']"
                      r"|^[ \t]*from\s+(?P<module>[\w.]+)\s+import\s+(?P<taken>\([^)]*|[^\n(]+)|^[ \t]*import\s+(?P<whole>[\w.]+)(?:[ \t]+as[ \t]+(?P<alias>\w+))?", re.MULTILINE)
@@ -43,6 +48,20 @@ RECEIVERS = frozenset({"this", "self", "bind", "call", "as_view", "default"})  #
 def _tail(module: str) -> str:
     """The last two parts of a module's path, or its only one."""
     return "/".join(module.split("/")[-2:]).lstrip("/")
+
+
+def without_rust_tests(text: str) -> str:
+    """The code of a Rust file, with blanks for the modules of tests in it."""
+    code = Code(text, ".rs")
+    for match in RUST_TESTS.finditer(code.bare):
+        start, end = match.start(), code.end(match.start("open")) + 1
+        text = text[:start] + re.sub(r"[^\n]", " ", text[start:end]) + text[end:]
+    return text
+
+
+def go_packages(text: str) -> dict[str, str]:
+    """The packages that a file of Go imports, by what it calls them."""
+    return {match["alias"] or re.sub(r"/v\d+$", "", match["path"]).rpartition("/")[2]: match["path"] for match in GO_IMPORT.finditer(text)}
 
 
 def script_module(path: str, near: str) -> str:
@@ -71,6 +90,8 @@ class Sources:
                 text = self.text(name)
                 if not text and (root / name).stat().st_size > 1024 * 1024:
                     self.large.append(name)
+                if "#[cfg(test)]" in text and name.endswith(".rs"):
+                    text = without_rust_tests(text)
                 if is_addressed(name):
                     self.code[name] = text
                 elif _recognize_tests.is_test_path(name) and (_recognize_tests.is_test_path(f"{PurePosixPath(name).parent}/x") or OWN_TEST.search(name) or TESTS.search(text) or not makes_routes(name, text)):
@@ -113,12 +134,14 @@ class Sources:
 
     def _imported(self, near: str) -> dict[str, tuple[str, str]]:
         """The names that a file imports, each with where it comes from and what it is called there. A path from the project's top begins with a slash."""
-        if near not in self._imports:
+        if near not in self._imports and near.endswith(".go"):
+            self._imports[near] = {name: (path, "") for name, path in go_packages(self.code[near]).items()}
+        elif near not in self._imports:
             names = self._imports[near] = {}
             folder = f"/{PurePosixPath(near).parent.as_posix()}".removesuffix("/.")
             for match in IMPORTS.finditer(self.code[near]):
                 if match["script"]:
-                    module = script_module(match["script"], near)
+                    module = self._within(script_module(match["script"], near))
                     head, _, listed = match["names"].partition("{")
                     names |= {one["name"]: (module, "default") for one in IMPORTED.finditer(re.sub(r":.*", "", head.replace("*", "")))}
                 else:
@@ -131,6 +154,30 @@ class Sources:
                 names |= {one["alias"] or one["name"]: (module, one["name"]) for one in IMPORTED.finditer(re.sub(r"[#/].*", "", listed))}
         return self._imports[near]
 
+    @functools.cached_property
+    def _packages(self) -> tuple[dict[str, str], set[str]]:
+        """The folder of each package of scripts in this project, by its name, and what can be imported from this project."""
+        named = {own[1]: PurePosixPath(name).parent.as_posix() for name in self.names if PurePosixPath(name).name == "package.json" and (own := PACKAGE.search(self.text(name)))}
+        return named, {MODULE.sub("", name) for name in self.code} if named else set()
+
+    def _within(self, module: str) -> str:
+        """`@shop/api/orders` as a path from the project's top, where a package of this project holds it: `/packages/api/src/orders`."""
+        folders, written = self._packages
+        if not (own := PACKAGED.match(module)) or own[0] not in folders:
+            return module
+        paths = (posixpath.normpath(f"{folders[own[0]]}/{within}{module[own.end():]}") for within in ("", "src"))
+        return next((f"/{path}" for path in paths if path in written), module)
+
+    @functools.cached_property
+    def _modules(self) -> dict[str, str]:
+        """The folder of each module of Go, by the path that others import it with."""
+        return {made[1]: PurePosixPath(name).parent.as_posix() for name in self.names if PurePosixPath(name).name == "go.mod" and (made := GO_MODULE.search(self.text(name)))}
+
+    def _package(self, word: str, near: str) -> str | None:
+        """The folder of this project that a file of Go imports under this name: `apiv1 "example.com/shop/routers/api/v1"`."""
+        path = self._imported(near).get(word, ("", ""))[0]
+        return next((posixpath.normpath(f"{folder}/{path.removeprefix(module)}".replace("//", "/")) for module, folder in self._modules.items() if f"{path}/".startswith(f"{module}/")), None)
+
     def _place(self, words: list[str], near: str) -> tuple[str, int] | None:
         """Where the function or class is written: where this file imports it from, in this file, beside it, in the file or folder its name
         begins with, or in the only file that has it. None where that leaves several."""
@@ -139,9 +186,12 @@ class Sources:
 
     def _places(self, words: list[str], near: str) -> Iterator[list[tuple[str, int]]]:
         """What `_place` chooses from, the surest first."""
-        module, own = self._imported(near).get(words[0], ("", ""))
         folder, homes = PurePosixPath(near).parent, self._homes(words[-1])
         part = len(words) > 1  # `orders.list`: the import may name a file, or a folder that holds it.
+        module, own = self._imported(near).get(words[0], ("", ""))
+        if near.endswith(".go"):
+            yield homes.get(("folder", self._package(words[0], near)), []) if part else []
+            module = ""
         for name in (words[-1:] if part else [own, "default"]) if module else ():
             ends = {f"/{module.lstrip('/')}", *([posixpath.normpath(f"/{module.lstrip('/')}/{own}")] if part else [])}
             yield list({place: None for end in ends for place in self._homes(name).get(("module", _tail(end)), []) if f"/{MODULE.sub('', place[0])}".endswith(end)})

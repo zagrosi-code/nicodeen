@@ -26,7 +26,7 @@ from . import code_places as _places
 from . import observed as _observed
 from .adopted import Product
 from .observed import Area, State
-from .way import Way, owns
+from .way import Way, owns, shares
 
 ORDER = ("failing", "stale", "pending", "partly-proven", "unproven", "verified")
 SHOWN, LISTED = 5, 12
@@ -87,7 +87,7 @@ def _coverage(product: Product, ways: list[Way]) -> tuple[dict[str, list[str]], 
     for way in ways:
         if way not in listed:
             own = _adopted.owner(way, boundaries)
-            beside = addresses.get(way.own)
+            beside = addresses.get(way.own) if shares(way) else None
             new.setdefault(beside if own is None and beside and way.label not in known[beside] else own, []).append(way)
     for name in product.areas:
         open_ = [way for way in new.get(name, []) if way.label in known[name]]

@@ -32,7 +32,7 @@ ROWS = tuple(Row(kind, re.compile(files), re.compile(needs), re.compile(content.
     # Folders of files that anyone can fetch. The name is the address they hang under.
     ("route", JS, r"", r"\.use\(\s*(?:<a name>\s*,\s*)?(?:\w+\.static|serveStatic)\("),
     ("route", PY, r"", r"\.mount\(\s*<a name>\s*,\s*(?:app\s*=\s*)?StaticFiles\("),
-    ("route", GO, r"", r"\.Static(?:FS)?\(\s*<a name>\s*,"),
+    ("route", GO, r"", rf"\.Static(?:FS)?\(\s*{_Q}(?P<name>[^\"'`\n]*){_Q}\s*,"), ("route", GO, r"", rf"\.Static(?:FS)?\(\s*<a name>\s*,\s*{_Q}"),
     ("route", r"\.rs$", r"", r"(?:\.nest_service\(\s*(?=[^\n]*,\s*ServeDir::)|\bFiles::new\(\s*)<a name>\s*,"),
 
     ("command", JS, r"\bcitty\b", r"\bdefineCommand\(\s*\{\s*meta\s*:\s*\{[^}]*?\bname\s*:\s*<a name>"),
@@ -61,8 +61,7 @@ ROWS = tuple(Row(kind, re.compile(files), re.compile(needs), re.compile(content.
     ("schedule", JS, r"", r"\bcrons\.(?:interval|hourly|daily|weekly|monthly|cron)\(\s*<a name>"),
     ("schedule", JS, r"\bfirebase-functions\b", r"\bexport\s+const\s+(?P<name>\w+)\s*=\s*(?:[\w.]+(?:\([^()]*\))?\.)*(?:onSchedule|onRun)\b"),
     ("schedule", GO, r"\brobfig/cron\b", r"\.(?:AddFunc|AddJob)\(\s*<a name>"),
-    ("schedule", GO, r"\bgocron\b", r"\.Do\(\s*(?P<name>[\w.]+)|\bgocron\.NewTask\(\s*(?P<other>[\w.]+)"),
-    ("schedule", GO, r"", r"\btime\.(?:NewTicker|Tick)\(\s*(?P<name>[^()\n]+)"),
+    ("schedule", GO, r"\bgocron\b", r"\.(?:Every|Cron|CronWithSeconds)\([^;{}]*?\)\s*\.Do\(\s*(?P<name>[\w.]+)|\bgocron\.NewTask\(\s*(?P<other>[\w.]+)"),
     ("schedule", r"\.rs$", r"\btokio[-_]cron[-_]scheduler\b", r"\bJob::new(?:_async)?\(\s*<a name>"),
     ("schedule", r"(?:^|/)config/schedule\.rb$", r"", r"^\s*every\s+(?P<name>[^\n]+?)\s+do\b"),
     ("schedule", PHP, r"", rf"(?:\$schedule->|\bSchedule::)(?:command|job|call|exec)\(\s*(?:new\s+)?{_Q}?(?P<name>[\w:\\-]+)"),
@@ -74,14 +73,16 @@ ROWS = tuple(Row(kind, re.compile(files), re.compile(needs), re.compile(content.
     ("job", JS, r"\bagenda\b", r"\bagenda\.define\(\s*<a name>"),
     ("job", JS, r"\bfirebase-functions\b", r"\bexport\s+const\s+(?P<name>\w+)\s*=\s*(?:[\w.]+(?:\([^()]*\))?\.)*(?:onDocument\w+|onMessagePublished|onObject\w+|onValue\w+|onCreate|onUpdate|onDelete|onWrite|onPublish|onFinalize)\b"),
     ("job", GO, r"\briverqueue/river\b", r"\briver\.AddWorker\(\s*\w+,\s*&?(?P<name>[\w.]+)"),
-    ("job", RB, r"", r"^\s*class\s+(?P<name>[\w:]+)\s*<\s*(?:ApplicationJob|ActiveJob::Base)\b"),
+    ("job", RB, r"", r"^\s*class\s+(?!ApplicationJob\b)(?P<name>[\w:]+)\s*<\s*(?:ApplicationJob|ActiveJob::Base)\b"),
+    ("job", r"(?:^|/)app/(?:jobs|workers|sidekiq)/.+\.rb$", r"", r"^\s*class\s+(?!(?:\w+::)*(?:Application\w*|Base|Scheduled)\b)(?P<name>[\w:]+)\s*<(?!\s*(?:\w*::)*(?:\w*(?:Error|Exception)|Struct)\b)"),
     ("job", RB, r"", r"^\s*class\s+(?P<name>[\w:]+)[^\n]*\n(?:(?!\s*class\b)[^\n]*\n){0,6}?\s*include\s+Sidekiq::(?:Job|Worker)\b"),
     ("job", PHP, r"", r"\bclass\s+(?P<name>\w+)[^{]*\bimplements\b[^{]*\bShouldQueue\b"),
     ("job", r"\.cs$", r"", r"\bclass\s+(?P<name>\w+)[^{]*:\s*[^{]*\b(?:BackgroundService|IHostedService|IJob)\b"),
     ("job", r"\.ex$", r"", r"\bdefmodule\s+(?P<name>[\w.]+)\s+do(?:(?!\bdefmodule\b)[\s\S]){0,2000}?\buse\s+Oban\.Worker\b"),
 
     ("queue", JS, r"\bbullmq\b", r"\bnew\s+Worker(?:<[^()]*>)?\(\s*<a name>\s*,"),
-    ("queue", JS, r"[\"'](?:bull|bee-queue)[\"']", rf"\b(?P<name>\w+)\.process\(\s*(?:{_Q}|async\b|\w|\()"),
+    ("queue", JS, r"[\"'](?:bull|bee-queue)[\"']", rf"\b(?P<name>\w*[qQ]ueue\w*)\.process\(\s*(?:{_Q}|async\b|\w|\()"),
+    ("queue", JS, r"[\"'](?:bull|bee-queue)[\"']", r"\b(?P<name>(?!\w*[qQ]ueue)\w+)\s*(?::[^=\n]{1,80})?=\s*new\s+(?:Queue|Bull)\b(?=[\s\S]*?\b(?P=name)\.process\()"),
     ("queue", JS, r"\bpg-boss\b", r"\bboss\.work\(\s*<a name>"),
     ("queue", JS, r"@nestjs/", r"@(?:Processor|EventPattern|MessagePattern|RabbitSubscribe|SqsMessageHandler)\(\s*(?:\{[^}]*?\b(?:name|queue|cmd)\s*:\s*)?<a name>"),
     ("queue", JS, r"\bkafkajs\b", r"\.subscribe\(\s*\{[^{}]*?\btopics?\s*:\s*\[?\s*<a name>"),
@@ -99,7 +100,8 @@ ROWS = tuple(Row(kind, re.compile(files), re.compile(needs), re.compile(content.
 
     ("table", r"\.prisma$", r"", r"^\s*model\s+(?P<name>\w+)\s*\{(?:[^}]*?@@map\(\s*(?:name\s*:\s*)?\"(?P<other>[^\"\n]+)\")?"),
     ("table", JS, r"\bdrizzle-orm\b", r"\b(?:pg|mysql|sqlite)Table\(\s*<a name>"),
-    ("table", JS, r"\bsequelize\b", r"\bsequelize\.define\(\s*<a name>"),
+    ("table", JS, r"\bsequelize\b", r"\bsequelize\.define\(\s*<a name>"), ("table", JS, r"", r"@Table\(\s*(?:\{[^{}]*?\b(?:tableName|name)\s*:\s*)?<a name>"),
+    ("table", JS, r"\bsequelize-typescript\b", r"@Table\b(?:\((?![^()]*\b(?:tableName|name)\s*:)[^()]*\))?\s*(?:export\s+)?(?:default\s+)?class\s+(?P<name>\w+)"),
     ("table", JS, r"\bmongoose\b", rf"\bmodel(?:<[^()]*>)?\(\s*{_Q}(?P<name>\w+){_Q}\s*,"),
     ("table", JS, r"\btypeorm\b|@mikro-orm/", rf"@Entity\((?:[^()]*?{_Q}(?P<other>\w+){_Q})?[^()]*\)\s*(?:@[^\n]*\n\s*)*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+(?P<name>\w+)"),
     ("table", JS, r"\bknex\b", r"\bcreateTable\(\s*<a name>"),
@@ -126,9 +128,14 @@ DECORATED = {
     "agent": ("queue", re.compile(r"\bfaust\b")), "subscriber": ("queue", re.compile(r"\bfaststream\b"))}
 
 # Whose code can hold what no row above names, and how to list it by hand.
-GAPS = tuple((what, re.compile(files), re.compile(content), how) for what, files, content, how in (
+GAPS = tuple((what, re.compile(files), re.compile(content, re.MULTILINE), how) for what, files, content, how in (
     ("Screens of a native app", r"\.(?:swift|kt)$", r"\bimport SwiftUI\b|\bUIViewController\b|@Composable\b|\bAppCompatActivity\b", "read the views and their navigation"),
     ("Windows of a desktop program", r"\.(?:cs|vb|cpp|py|java)$", r"\bSystem\.Windows\b|\bWinForms\b|\bQMainWindow\b|\bimport tkinter\b|\bjavafx\b", "read each window and its buttons"),
+    ("Addresses below which a library answers", r"\.[cm]?[jt]s$", r"\.\s*(?:use|route|register|mount)\(\s*[\"'`]/[^\"'`\n]*[\"'`]\s*,[^;\n]*\b(?:getRouter|registerPlugin|build(?:Authenticated)?Router|graphqlHTTP|expressMiddleware|createExpressMiddleware|createHandler|createProxyMiddleware|swaggerUi|trpcServer)\b",
+     "read what it adds there"),
+    ("Jobs that a timer repeats", r"\.go$", r"\btime\.(?:NewTicker|Tick)\(", "read what each one starts"),
     ("Commands and jobs of a shell script", r"\.(?:sh|bash|zsh|ps1)$", r"\bcase\s+[\"']?\$\{?1\b|\bgetopts\b|^param\(", "read what each argument does"),
     ("Addresses in front of pages that loadChildren brings in", r"\.ts$", r"\bloadChildren\s*:", "read each loadChildren"),
-    ("Handlers of a bot", r"\.(?:py|[cm]?[jt]s)$", r"\b(?:discord|telegram|telebot|aiogram|slack_bolt|@slack/bolt|grammy|telegraf)\b", "read each command and event it answers")))
+    ("Screens that a Flutter app names in code of its own", r"\.dart$", r"\b(?:AutoRoute|MaterialPageRoute|CupertinoPageRoute)\(|\bonGenerateRoute\b", "read each route"),
+    ("Handlers of a bot", r"\.(?:py|[cm]?[jt]s)$", r"^[ \t]*(?:import|from)\s+(?:discord|telegram|telebot|aiogram|slack_bolt)\b|(?:\bfrom\s*|\brequire\(\s*|\bimport\s*)[\"'](?:discord\.js|@slack/bolt|grammy|telegraf|node-telegram-bot-api)[\"'/]",
+     "read each command and event it answers")))

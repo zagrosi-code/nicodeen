@@ -122,7 +122,7 @@ class _Tests:
 
     def __init__(self, project: Project) -> None:
         self.code = project.sources.code
-        within = (text.partition("#[cfg(test)]")[2] for name, text in self.code.items() if name.endswith(".rs"))  # Rust keeps tests below their code.
+        within = (project.sources.text(name).partition("#[cfg(test)]")[2] for name in self.code if name.endswith(".rs"))  # Rust keeps tests below their code.
         self.text = "\n".join([*project.sources.tests.values(), *within])
         self.names = {word.lower() for word in re.findall(r"[A-Za-z_]\w{2,}", self.text)}
         self.addresses = defaultdict(set)

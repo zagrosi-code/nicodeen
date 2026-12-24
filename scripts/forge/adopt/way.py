@@ -18,7 +18,7 @@ from ..security import scanned_code as _scanned_code
 from ..security import security_doors as _doors
 from ..testing import line_mutants as _line_mutants
 
-ASIDE = re.compile(r"(?:^|/)(?:docs?|examples?|samples?|demos?|sandbox|fixtures?|benchmarks?|playgrounds?|\.storybook)/", re.IGNORECASE)
+ASIDE = re.compile(r"(?:^|/)(?:docs?|examples?|samples?|demos?|sandbox|fixtures?|benchmarks?|playgrounds?|(?:[\w-]+-)?snippets?|\.storybook)/", re.IGNORECASE)
 MANIFESTS = re.compile(r"(?:^|/)(?:package\.json|pyproject\.toml|setup\.(?:py|cfg)|requirements[\w.-]*\.txt|Pipfile|go\.mod|Cargo\.toml|Gemfile|composer\.json|pom\.xml|build\.gradle(?:\.kts)?|[\w.-]+\.csproj|mix\.exs)$")
 
 
@@ -67,11 +67,18 @@ def owns(token: str, way: Way) -> bool:
     return reach(token, way) is not None
 
 
+def shares(way: Way) -> bool:
+    """Whether the other methods of its address belong to the area that has it. One that takes whatever is left, `/*`, says nothing."""
+    return way.own == "/" or way.own.startswith("/") and bool(way.own.strip("/*"))
+
+
 def called(code: _scanned_code.Code, start: int, end: int) -> str:
     """The name that this part of a call gives, up to its first blank: a text, the one that the file gives a constant, or `${…}` where the program
     puts it together. "" for what is no name, such as `*`."""
     part = re.compile(r"\s*(?:\w+\s*=(?!=)\s*)?").match(code.bare, start, end)
     held = code.text[part.end():end].strip()
+    if re.match(r"(?:async|function|func|lambda)\b|\{", held) or "=>" in code.bare[part.end():end]:
+        return ""  # What it does or takes, as in `editor.command(({ tr }) => …)`.
     if re.fullmatch(r"[a-zA-Z]{0,2}([\"'`])_*\1", code.bare[part.end():end].strip()):
         word = re.match(r"(?:\$?\{[^{}]*\}|[^\s{}])*", re.sub(r"^[a-zA-Z]{0,2}[\"'`]|[\"'`]$", "", held))[0]
         return word if re.fullmatch(r"[\w:.-]+", word) or "{" in word else ""
@@ -97,6 +104,9 @@ def kebab(name: str) -> str:
     return re.sub(r"(?<=[a-z\d])(?=[A-Z])", "-", name).replace("_", "-").lower()
 
 
+HOLDS = re.compile(r"\$\{([\w$.]+)\}")
+
+
 class Project:
     """The sources with what every finder asks of them: the manifests, and any file's text without its comments."""
 
@@ -107,11 +117,27 @@ class Project:
         self.packages = "\n".join(self.manifests.values())
         self.doors = _doors.doors(self.sources)
         self.gaps: list[str] = []  # What a finder could not read.
+        self._values: dict[str, str] = {}
 
     def text(self, name: str) -> str:
         if name in self.sources.code:
             return self.sources.read(name).text
         return _line_mutants.code(self.sources.text(name), PurePosixPath(name).suffix.lower(), strings=True)
+
+    def known(self, path: str) -> str:
+        """An address with the values of the names in it, such as `API` and `settings.api`, as far as the project gives each only one."""
+        def value(match: re.Match[str]) -> str:
+            holder, _, own = match[1].rpartition(".")
+            if own == match[1].lower():
+                return match[0]
+            if match[1] not in self._values:
+                given = re.compile(rf"\b{re.escape(own)}\b[\"']?\s*(?::[^=\n,]{{1,80}})?[:=]\s*[\"'`]([^\"'`\n]*)[\"'`]")
+                texts = [text for text in self.sources.code.values() if own in text]
+                made = re.compile(rf"\b(?:const|let|var|enum|class|object)\s+{re.escape(holder.rpartition('.')[2])}\b")  # `RoutePaths` of `RoutePaths.LOGIN`
+                found = {one for text in (holder and [text for text in texts if made.search(text)] or texts) for one in given.findall(text)}
+                self._values[match[1]] = next(iter(found)) if len(found) == 1 and next(iter(found)).startswith("/") else ""
+            return self._values[match[1]] or match[0]
+        return re.sub(r"^/{2,}", "/", HOLDS.sub(value, path))
 
     def above(self, name: str) -> str:
         """What the package.json files in a file's folder and above it hold, or all manifests where none stands there."""

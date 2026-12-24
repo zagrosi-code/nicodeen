@@ -37,8 +37,8 @@ FILE_ROUTES = tuple((re.compile(place), prefix, answers, re.compile(needs)) for 
 OWN_TEST = re.compile(r"[._](?:test|spec)s?\.\w+$|(?:^|/)__(?:tests|mocks)__/")
 PYTHON_ROUTERS = re.compile(r"^[ \t]*(?P<name>\w+)\s*(?::[^=\n]+)?=\s*(?:\w+\.)*(?:APIRouter|FastAPI|Flask|Quart|Sanic|Blueprint|APIBlueprint|NinjaAPI|Router|Namespace|namespace|RouteTableDef)(?P<open>\()", re.MULTILINE)
 GO_MADE = re.compile(r"\b(?P<name>\w+)\s*:?=\s*(?P<on>[\w.]+)\.(?:(?P<group>Group|Party|PathPrefix)|NewRouter|NewServeMux|NewMux|Default|New)(?P<open>\()"
-                     r"|\b(?P<typed>\w+)\s+\*?(?:chi\.(?:Router|Mux)|gin\.\w*(?:Engine|Group|Router|Routes)|echo\.(?:Echo|Group)|http\.ServeMux|mux\.Router|fiber\.(?:App|Router)|httprouter\.Router)\b"
-                     r"|\b(?P<outer>\w+)\.(?:Route|Group)(?P<inside>\()[^{]*?\bfunc\(\s*(?P<inner>\w+)\s")
+                     r"|\b(?P<typed>\w+)\s+\*?(?:\w+\.(?:Router|RouterGroup)|chi\.Mux|gin\.\w*(?:Engine|Group|Router|Routes)|echo\.(?:Echo|Group)|http\.ServeMux|fiber\.App)\b"
+                     r"|\b(?P<outer>\w+)\.(?:Route|Group)(?P<inside>\()(?:[^{}()]|\([^{}()]*\))*?\bfunc\(\s*(?:(?P<inner>\w+)\s|\)\s*\{)")
 ROUTE_CALL = re.compile(r"\.\s*(?:get|post|put|patch|delete|GET|POST|PUT|PATCH|DELETE)\(\s*[\"'`]/")
 
 

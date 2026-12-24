@@ -30,6 +30,7 @@ PAIRS = {"(": ")", "[": "]", "{": "}"}
 _STEP = re.compile(r"[,(\[{]")
 _END = re.compile(r"[;()\[\]{}]")
 _LINK = re.compile(r"\s*\??\.\s*(\w+)\s*(?:<[^()]*>)?\s*\(")
+_CALLED = re.compile(r"(?P<on>[\w$]*|\))\s*[?!]?\s*\.\s*[\w$]+\s*(?:<[^()]*>\s*)?$")  # What stands in front of a call: its router, or the end of the call before it.
 _KEY = re.compile(r"(?:async\s+)?[\"']?([\w$]+)[\"']?\s*(?::\s*)?")
 # A list of parameters and a written-out return type also close at the top, but the body follows them.
 _GOES_ON = {"}": re.compile(r"\s*(?:[>{|&]|\[\])"), ")": re.compile(r"(?![ \t]*(?:;|\n(?!\s*[{.])|\Z))"), "]": re.compile("")}
@@ -129,6 +130,18 @@ class Code:
             yield link[1], link.start(1), link.end() - 1
             at = self.end(link.end() - 1) + 1
 
+    def before(self, opening: int) -> tuple[str, int, list[int]]:
+        """On what a call stands, also further along a chain: the name in front, where that begins, and where the arguments open of the calls between."""
+        at, between = opening, []
+        while found := _CALLED.search(self.bare, max(0, at - 200), at):
+            if found["on"] != ")":
+                return found["on"], found.start("on"), between
+            if (opened := self.opening.get(found.start("on"))) is None:
+                break
+            at = opened
+            between.append(at)
+        return "", at, between
+
     def flat(self, start: int, end: int) -> str:
         """This part with the inside of its brackets blanked."""
         pieces, at = [], start
@@ -171,10 +184,10 @@ class Code:
         return self.text[first:at]
 
 
-def decoded(raw: bytes) -> str:
-    """The text in a file's bytes, "" when they are more than 1 MiB or no text."""
+def decoded(raw: bytes, largest: int = LARGEST) -> str:
+    """The text in a file's bytes, "" when they are more than 1 MiB, or than this, or no text."""
     wide = raw.startswith((b"\xff\xfe", b"\xfe\xff"))  # What PowerShell writes.
-    if len(raw) > LARGEST or not wide and b"\0" in raw[:8000]:
+    if len(raw) > largest or not wide and b"\0" in raw[:8000]:
         return ""
     try:
         text = raw.decode("utf-16" if wide else "utf-8-sig")
@@ -183,12 +196,12 @@ def decoded(raw: bytes) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def written(path: Path) -> str:
-    """The text of a file, "" when it is larger than 1 MiB or no text."""
+def written(path: Path, largest: int = LARGEST) -> str:
+    """The text of a file, "" when it is larger than 1 MiB, or than this, or no text."""
     if text := _evidence.optional_text(path):
         return text.removeprefix("\ufeff") if "\0" not in text[:8000] else ""
     try:
-        return decoded(path.read_bytes() if path.stat().st_size <= LARGEST else b"")
+        return decoded(path.read_bytes() if path.stat().st_size <= largest else b"", largest)
     except OSError:
         return ""
 
@@ -250,6 +263,8 @@ def addresses(code: Code, start: int, end: int, loose: bool) -> list[str]:
     """The addresses an argument names: a string, a list of them, a pattern, or parts put together. Unless `loose`, one has to look like a path."""
     if code.bare[start:end][:1] == "[":
         return [path for one in code.parts(start) for path in addresses(code, *one, loose)]
+    if code.bare[start:end][:1] == "(" and code.end(start) == end - 1:
+        return addresses(code, *(code.parts(start) or [(end, end)])[0], loose)
     if code.bare[start:end][:1] == "/":
         return [code.text[start:end][:60]]
     at, path, named = start, "", False
@@ -264,9 +279,14 @@ def addresses(code: Code, start: int, end: int, loose: bool) -> list[str]:
         rest = code.bare[at:end].lstrip()
         if not rest:
             return [path] if loose or named or ADDRESS.match(path) else []
-        if not rest.startswith("+"):
+        if rest.startswith(("||", "??")):  # `BASE || "/api"`: what stands there unless someone sets another.
+            return addresses(code, end - len(rest[2:].lstrip()), end, loose) if path.startswith("${") else [path]
+        if beside := piece["text"] and re.match(r"[rRfFbB]{0,2}[\"']", rest):  # `r"^orders/" r"(?P<id>\d+)/$"`
+            at = end - len(rest)
+        elif rest.startswith("+"):
+            at = end - len(rest) + 1
+        if not beside and not rest.startswith("+"):
             break
-        at = end - len(rest) + 1
     return ["${" + " ".join(code.text[start:end].split())[:60] + "}"] if loose and not INLINE.search(code.bare[start:end]) else []
 
 

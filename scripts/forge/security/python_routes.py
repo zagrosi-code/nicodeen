@@ -20,6 +20,20 @@ CLASS_VERB = re.compile(r"^[ \t]+(?:async\s+)?def\s+(get|post|put|patch|delete)\
 DJANGO = re.compile(r"\b(?:(?:re_)?path|url|(?P<set>\w*[rR]outer\.register))(?P<open>\()")
 DJANGO_FILE = re.compile(r"\burlpatterns\b|\brouter\.register\(|\bdef get_urls\(")
 PLAIN_VIEW = re.compile(r"^(?:include|admin|RedirectView|TemplateView|static|serve)$")
+TRANSLATED = re.compile(r"(?:\w+\.)*(?:_|\w*gettext\w*)\s*(\()")
+
+
+def django_address(code: Code, start: int, end: int, sure: bool) -> str | None:
+    """The address that `path("cart/", …)`, `path(_("cart/"), …)` or `re_path(BASE + r"cart/$", …)` names. Unless `sure`, it has to look like one."""
+    if said := TRANSLATED.match(code.bare, start, end):
+        start, end = (code.parts(said.start(1)) or [(end, end)])[0]
+    found = addresses(code, start, end, sure or bool(re.match(r"\(*\s*[rRfFbB]{0,2}[\"']", code.bare[start:end])))
+    return "/" + found[0].lstrip("^/").removesuffix("$") if found else None
+
+
+def django_answers(code: Code, start: int, end: int) -> bool:
+    """Whether Django itself answers here: with a template, another address, its admin, or what another file lists."""
+    return any(PLAIN_VIEW.match(word.partition(".")[0]) for word in WORD.findall(code.bare[start:end]) if word not in NO_NAME)
 
 
 def _verbs(given: str, other: str) -> str:
@@ -88,11 +102,10 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                            f"{text[match.start():code.end(opening) + 1]}\n{behind.text}", f"{asks.asks}\n{behind.front}", behind.missing, opening=opening)
     for match in DJANGO.finditer(bare) if DJANGO_FILE.search(bare) else ():
         spans = code.parts(match.start("open"))
-        if len(spans) < 2 or not re.match(r"[rRfF]?[\"']", text[slice(*spans[0])]):
+        if len(spans) < 2 or not WORD.search(bare, *spans[1]):
             continue
-        view = [word for word in WORD.findall(bare[slice(*spans[1])]) if word not in NO_NAME]
         behind = sources.follow(name, code, spans[1:2])
-        if view and (not any(PLAIN_VIEW.match(word.partition(".")[0]) for word in view) or CHECK.search(bare, *spans[1])):
-            path = text[slice(*spans[0])].lstrip("rRfF").strip("\"'")
-            yield Door("ALL", "/" + path.lstrip("^/"), name, sources.line(name, match.start()), f"{text[slice(*spans[1])]}\n{behind.text}", behind.front,
+        path = django_address(code, *spans[0], bool(behind.text))
+        if path is not None and (not django_answers(code, *spans[1]) or CHECK.search(bare, *spans[1])):
+            yield Door("ALL", path, name, sources.line(name, match.start()), f"{text[slice(*spans[1])]}\n{behind.text}", behind.front,
                        behind.missing if not CHECK.search(bare, *spans[1]) else None, ("id",) if match["set"] else (), opening=match.start("open"))  # A set answers for one record as well.

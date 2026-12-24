@@ -16,6 +16,10 @@ RUST_PREFIX = re.compile(r"\.nest(?P<nest>\()|\bweb::scope(?P<scope>\()")
 RUST_ATTRIBUTE = re.compile(r"^[ \t]*#\[(?:\w+::)?(?P<verb>get|post|put|patch|delete|route)(?P<open>\()", re.MULTILINE)
 
 
+RUST_OWN = re.compile(r"(?:^|(?<=[({\[,;]))[ \t]*(?P<verb>GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)[ \t]+(?P<open>\")_*\"", re.MULTILINE)
+RUST_ENTRY = re.compile(r"\s*\w+\s*:(?!:)")
+
+
 def rust_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
     text, bare = code.text, code.bare
     scopes = []
@@ -46,6 +50,13 @@ def rust_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                     continue  # `web::delete().to(handler)`
                 behind = sources.follow(name, code, given)
                 yield Door(verb, path, name, sources.line(name, spans[0][0]), f"{text[found.start():close]}\n{behind.text}", behind.front, behind.missing, opening=found.start("open"))
+    own = [match for match in RUST_OWN.finditer(bare) if text.startswith("/", match.end("open"))]
+    for match, after in zip(own, [*own[1:], None]):  # A macro that the project made itself, `route!(POST "/orders", serve: create)`, names last what answers.
+        said = code.block(match.start("verb"))[:after.start() - match.start("verb") if after else None]
+        flat = code.flat(match.end(), match.start("verb") + len(said)).rstrip(" \t\n,;")
+        at = match.end() + max(flat.rfind(",") + 1, flat.rfind("=>") + 2)
+        behind = sources.follow(name, code, [(entry.end() if (entry := RUST_ENTRY.match(bare, at)) else at, match.end() + len(flat))])
+        yield Door(match["verb"], text[match.end("open"):match.end() - 1], name, sources.line(name, match.start("verb")), f"{said}\n{behind.text}", behind.front, behind.missing)
     for match in RUST_ATTRIBUTE.finditer(bare):
         given = text[match.start("open"):code.end(match.start("open"))]
         if path := re.search(r"\"([^\"]*)\"", given):

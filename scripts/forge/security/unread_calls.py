@@ -1,0 +1,108 @@
+"""Find the calls that add a route in a way no reader knows, so that a gap names them instead of saying nothing.
+
+Such a call stands on a router of which other routes were read, or is a framework's own way to add one, and it names an address:
+`r.Head("/orders", has)`, `app.sse("/news", tell)`, `@mcp.custom_route("/health")`, `.route("/orders", made())`."""
+
+from __future__ import annotations
+
+from bisect import bisect_left
+from collections.abc import Callable, Iterator
+from pathlib import PurePosixPath
+import re
+
+from .caller_checks import Door
+from .project_code import Sources
+from .python_routes import ADDED, DECORATOR, DJANGO, DJANGO_FILE, django_answers
+from .route_files import JS, METHODS
+from .rust_routes import RUST_ROUTE
+from .scanned_code import Code
+
+ADDRESS = re.compile(r"\s*(?:(?:[\"'`][A-Z, ]+[\"'`]|(?:\w+\.)?Method\w+)\s*,\s*)?[rRfF]?[\"'`]/")
+# These hang up routes or files, stand in front of them, answer a browser that asks about another origin, or use an address for something else.
+NO_ROUTE = re.compile(r"(?i:use|with|group|route|mount|register|party|pathprefix|basepath|host|param|set|options|on|guard|static\w*|stripprefix|newrequest\w*|request|inject|render)$")
+HINTS = {".py": re.compile(r"@[\w.]+\(\s*[rRfF]?[\"']/|\badd_\w+\(|\burlpatterns\b|\bRoute\(|\bweb\."), ".rs": re.compile(r"\.route\(|\bweb::resource\(|#\[(?:\w+::)*\w+\(\s*\"/")}
+RUST_MARK = re.compile(r"^[ \t]*#\[(?:\w+::)*(?P<verb>\w+)(?P<open>\()\s*\"", re.MULTILINE)
+Read = Callable[[int, int], bool]  # Whether a route was read between these two places.
+Call = tuple[int, str]
+
+
+def _chained(code: Code, openings: list[int], read: Read) -> Iterator[Call]:
+    """The calls on each router that a file's routes stand on."""
+    names, starts = set(), set()
+    for opening in openings:
+        on, start, between = code.before(opening)
+        if on:
+            names.add(on)
+        elif between:  # `new Hono().get("/orders", list)` stands on the call that makes the router.
+            starts.add(code.end(between[-1]) + 1)
+    if names:
+        starts.update(match.end() for match in re.finditer(rf"(?<![\w$])(?:{'|'.join(map(re.escape, sorted(names)))})(?=\s*\??\.)", code.bare))
+    for start in sorted(starts):
+        links = list(code.links(start))
+        for (link, at, opening), after in zip(links, [*links[1:], None]):
+            spans = code.parts(opening)
+            if after and not ADDRESS.match(code.text, after[2] + 1) and read(after[2], after[2]):
+                continue  # `r.Combo("/orders", mayRead).Get(list)` names the address of what follows it.
+            table = link == "openapi" or link == "route" and spans and code.bare[spans[0][0]] in "{["
+            called = len(spans) > 1 and (link in METHODS or not NO_ROUTE.match(link) and ADDRESS.match(code.text, opening + 1))
+            if (table or called) and not read(opening, code.end(opening)):
+                yield at, link
+
+
+def _python(code: Code, read: Read) -> Iterator[Call]:
+    group: list[re.Match[str]] = []
+    for mark in DECORATOR.finditer(code.bare):
+        group += [mark] if mark["open"] and ADDRESS.match(code.text, mark.end()) else []
+        after = code.end(mark.start("open")) + 1 if mark["open"] else mark.end()
+        if re.match(r"\s*@", code.bare[after:after + 200]):
+            continue
+        known = {one["on"] for one in group if read(one.start("open"), one.end())}
+        for one in group:  # `@limits("/orders")` below `@app.get("/orders")` adds nothing, and `@app.head("/orders")` does.
+            if (not known or one["on"] in known) and not NO_ROUTE.match(one["verb"]) and not read(one.start("open"), one.end()):
+                yield one.start("verb"), one["verb"]
+        group = []
+    for call in ADDED.finditer(code.bare):
+        spans = code.parts(call.start("open"))
+        if len(spans) > 1 and "/" in code.text[slice(*spans[0])] and not read(call.start("open"), call.end()):
+            yield call.start(), re.split(r"\W", call[0].rstrip("("))[-1]
+    for call in DJANGO.finditer(code.bare) if DJANGO_FILE.search(code.bare) else ():
+        spans = code.parts(call.start("open"))
+        named = re.search(r"(?:\.|\bdef\s+)$", code.bare[max(0, call.start() - 40):call.start()])  # `def url(self, name)`, `storage.url(name, None)`
+        if len(spans) > 1 and not named and not django_answers(code, *spans[1]) and not read(call.start("open"), call.end()):
+            yield call.start(), call[0].rstrip("(")
+
+
+def _rust(code: Code, openings: list[int], read: Read) -> Iterator[Call]:
+    for call in RUST_ROUTE.finditer(code.bare):
+        opening = call.start("open")
+        links = [code.end(opened) for _, _, opened in code.links(code.end(opening) + 1)] if "resource" in call[0] else []
+        if (openings or ADDRESS.match(code.text, call.end())) and (links or len(code.parts(opening)) > 1) and not read(opening, max(links, default=code.end(opening))):
+            yield call.start(), "resource" if "resource" in call[0] else "route"
+    for mark in RUST_MARK.finditer(code.bare):
+        if code.text.startswith("/", mark.end()) and not NO_ROUTE.match(mark["verb"]) and not read(mark.start("open"), mark.end()):
+            yield mark.start("verb"), mark["verb"]
+
+
+def unread_calls(sources: Sources, doors: list[Door]) -> dict[str, list[str]]:
+    """What each file calls to add a route that is in no list, by the names of those calls in the order of the file."""
+    found: dict[str, list[str]] = {}
+    by_file: dict[str, list[Door]] = {}
+    for door in doors:
+        by_file.setdefault(door.file, []).append(door)
+    for name in sources.code:
+        suffix = PurePosixPath(name).suffix.lower()
+        own = by_file.get(name, [])
+        if not own and not (suffix in HINTS and HINTS[suffix].search(sources.code[name])):
+            continue
+        code = sources.read(name)
+        openings = sorted({door.opening for door in own if door.opening is not None})
+        lines = {door.line for door in own if door.opening is None}
+
+        def read(start: int, end: int) -> bool:
+            at = bisect_left(openings, start)
+            return at < len(openings) and openings[at] <= end or bool(lines) and not lines.isdisjoint(range(code.line(start), code.line(end) + 1))
+
+        calls = _chained(code, openings, read) if suffix == ".go" or suffix in JS else _python(code, read) if suffix == ".py" else _rust(code, openings, read)
+        if some := list(dict.fromkeys(called for _, called in sorted(set(calls)))):
+            found[name] = some
+    return found

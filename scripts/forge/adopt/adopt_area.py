@@ -26,7 +26,7 @@ from . import adopt_survey as _survey
 from . import adopt_ways as _ways
 from . import adopted as _adopted
 from . import observed as _observed
-from .way import Way, owns
+from .way import Way, owns, shares
 
 BRIEF = """# What this product does today
 
@@ -212,7 +212,7 @@ def area(target: Path, given: str | None, names: list[str], covers: list[str], l
             _spec(folder, target, split, source, ", ".join(f"`{token}`" for token in held[split]))
         splits.append(split)
     owned = {way: _adopted.owner(way, held) for way in ways}
-    beside = {way.own: own for way, own in owned.items() if own and way.own.startswith("/")}  # Other methods of an address that an area has.
+    beside = {way.own: own for way, own in owned.items() if own and shares(way)}  # Other methods of an address that an area has.
     rated = _survey.rate(project, ways)
     areas = []
     for split in splits:

@@ -87,7 +87,7 @@ def _covered(text: str, suffix: str, strings: bool) -> str:
             return found[:begin] + marks(suffix).sub(cover, found[begin:end]) + (found[end:] if strings else re.sub(r"[^\n]", "_", found[end:]))
         if strings:
             return found
-        begin = (len(match["sign"] or "") or len(found) - len(found.lstrip())) + 1  # A text in brackets is an argument, however it stands there.
+        begin = (len(match["sign"] or "") or len(found) - len(found.lstrip().lstrip("rRuU"))) + 1  # A text in brackets is an argument, however it stands there.
         end = found.rindex(found[begin - 1]) if match["sign"] else len(found) - 1
         return found[:begin] + re.sub(r"[^\n]", "_", found[begin:end]) + found[end:]
 

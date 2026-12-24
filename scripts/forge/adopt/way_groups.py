@@ -11,12 +11,14 @@ from pathlib import PurePosixPath
 import re
 
 from ..security import route_files as _route_files
+from ..security import project_code as _project_code
 from ..security import scanned_code as _scanned_code
 from .way import Project, Way, called, first_name, kebab
-from .way_mounts import before
 
 ARGUED = re.compile(r"\bdef\s+\w+\s*\((?P<takes>[^)]*)\)|(?<![\w.])(?:(?:self\.)?(?P<held>\w+)\s*(?::[^=\n]{1,80})?=\s*)?(?:\w+\.)*(?P<on>\w+)\.add_(?P<what>parser|subparsers)\s*(?P<open>\()")
 SCRIPTED = re.compile(r"\b(?:commander|yargs|cac|sade|caporal|gluegun|vorpal)\b")
+PROGRAM = re.compile(rf"{SCRIPTED.pattern}|\bnew\s+(?:\w+\.)?Command\b|\bcreateCommand\(")
+CALLED_ON = re.compile(r"(?:program|prog|cli|yargs)$", re.IGNORECASE)
 COMMANDER = re.compile(r"\bcommander\b")
 COMMANDED = re.compile(r"\.\s*command\s*(?P<open>\()|\b(?:new\s+(?:\w+\.)?Command|createCommand)\s*(?P<new>\()|\.\s*addCommand\s*(?P<add>\()")
 HELD = re.compile(r"(?:(?:\b(?:const|let|var)\s+|(?<![\w$.]))(?P<name>[\w$]+)\s*(?::[^=\n]{1,80})?=|\bexport\s+default|\bmodule\.exports\s*=)\s*(?:await\s+)?$")
@@ -31,7 +33,6 @@ CALLED = re.compile(r"\bname\s*=\s*[\"']([^\"']+)[\"']")
 GO_COMMAND = re.compile(r"(?<![\w.])(?:(?P<held>\w+(?:\.\w+)*)\s*(?::?=|\*?(?:cobra|cli)\.Command\s*=)\s*)?(?:&?\b(?:cobra\.Command|cli\.(?:Command|App))|(?P<list>\[\]\*?cli\.Command))\s*(?P<open>\{)")
 GO_ADDS = re.compile(r"(?<![\w.])(?P<on>\w+(?:\.\w+)*)\.AddCommand(?P<open>\()")
 GO_FUNCTION = re.compile(r"^func\s+(?:\([^)\n]*\)\s*)?(?P<name>\w+)\s*\(", re.MULTILINE)
-GO_IMPORT = re.compile(r"^\s*(?:import\s+)?(?:(?P<alias>\w+)\s+)?\"(?P<path>[^\"\n]+)\"\s*$", re.MULTILINE)
 GO_NAME = re.compile(r"\s*(?:(?P<package>\w+)\.)?(?P<name>\w+)")
 
 RAKE = re.compile(r"^(?P<indent>[ \t]*)(?P<what>namespace|(?:multi)?task)\b[ \t]*\(?[ \t]*(?::?[\"'](?P<text>[^\"'\n]+)[\"']|:(?P<sign>\w+)|(?P<pair>\w+):(?!:)|(?P<held>\w[\w.]*)(?=[ \t]*(?:do\b|=>|,|\)|\{|$)))", re.MULTILINE)
@@ -75,14 +76,14 @@ def scripted(project: Project) -> Iterator[Way]:
         around: list[tuple[int, int]] = []
         for match in COMMANDED.finditer(code.bare):
             opening = next(match.start(group) for group in ("open", "new", "add") if match[group])
-            on, start, chain = before(code, opening) if not match["new"] else ("", match.start(), [])
+            on, start, chain = code.before(opening) if not match["new"] else ("", match.start(), [])
             last = next((opened[one] for one in chain if one in opened), None) if nested else None
             last = held.get((name, on)) if last is None else last
             if match["add"]:
                 for first, end in code.parts(opening):
                     added.append((name, on, last, code.text[first:end]))
                 continue
-            if not (said := first_name(code, opening)):
+            if not (said := first_name(code, opening)) or said.startswith("$") and not (PROGRAM.search(text) or CALLED_ON.match(on)):  # A menu's `props.command(item)`.
                 continue
             while around and around[-1][0] < opening:
                 around.pop()
@@ -243,7 +244,7 @@ class _GoFile:
 
     def __init__(self, name: str, code: _scanned_code.Code) -> None:
         self.name, self.code, self.folder = name, code, PurePosixPath(name).parent.as_posix()
-        self.packages = {match["alias"] or match["path"].rpartition("/")[2]: match["path"] for match in GO_IMPORT.finditer(code.text)}
+        self.packages = _project_code.go_packages(code.text)
         self._functions = [(match["name"], match.start(), code.end(code.bare.find("{", code.end(match.end() - 1)))) for match in GO_FUNCTION.finditer(code.bare)]
 
     def function(self, at: int) -> str:

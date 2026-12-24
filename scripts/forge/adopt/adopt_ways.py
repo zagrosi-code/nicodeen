@@ -33,6 +33,7 @@ from .way import ASIDE, Project, Way, by_constant, kebab
 KINDS = ("page", "screen", "route", "webhook", "action", "procedure", "query", "mutation", "subscription", "rpc", "message", "command", "schedule", "job", "queue", "export", "table")
 WEBHOOK = re.compile(r"web_?-?hooks?\b|(?:^|/)hooks?/", re.IGNORECASE)
 FIELDS = re.compile(r"\btype\s+(?P<kind>Query|Mutation|Subscription)\b[^{]*(?P<open>\{)|\bextend\s+type\s+(?P<more>Query|Mutation|Subscription)\b[^{]*(?P<opened>\{)")
+SCHEMA = 8 << 20  # A schema that a tool wrote can be long.
 STAR = re.compile(r"\bexport\s*\*\s*(?:as\s+(?P<name>\w+)\s+)?from\s*[\"'](?P<module>[^\"']+)[\"']")
 PUBLIC = {".go": re.compile(r"^(?:func|type)\s+(?P<name>[A-Z]\w*)", re.MULTILINE),
           ".rs": re.compile(r"^pub\s+(?:(?:async|unsafe|const)\s+)*(?:fn|struct|enum|trait|type|mod|use)\s+(?P<name>[\w:]+)", re.MULTILINE)}
@@ -104,9 +105,9 @@ def _plain(project: Project, mounts: _mounts.Mounts) -> Iterator[Way]:
             for match in _python_routes.DJANGO.finditer(code.bare):
                 spans = code.parts(match.start("open"))
                 line = code.line(match.start())
-                if len(spans) > 1 and (name, line) not in doors and PLAIN_VIEW.match(code.bare, spans[1][0]) and (path := re.match(r"[rRfF]?[\"']\^?/?([^\"'$]*)", code.text[slice(*spans[0])])):
+                if len(spans) > 1 and (name, line) not in doors and PLAIN_VIEW.match(code.bare, spans[1][0]) and (path := _python_routes.django_address(code, *spans[0], True)):
                     for front in mounts.over(name, match.start("open")) or [""]:
-                        yield Way("route", f"GET {_mounts.under(front, f'/{path[1]}')}", name, line, code.text[match.start():code.end(match.start("open")) + 1])
+                        yield Way("route", f"GET {_mounts.under(front, path)}", name, line, code.text[match.start():code.end(match.start("open")) + 1])
 
 
 def _routes(project: Project) -> Iterator[Way]:
@@ -178,10 +179,16 @@ def _declared(project: Project) -> Iterator[Way]:
 def _fields(project: Project) -> Iterator[Way]:
     """What a GraphQL schema lets a caller ask for and change."""
     for name in project.names:
-        if not re.search(r"\.(?:graphqls?|gql|[jt]s)$", name) or name in project.sources.tests or not FIELDS.search(raw := project.sources.text(name)):
+        script = re.search(r"\.[jt]s$", name)
+        if not script and not re.search(r"\.(?:graphqls?|gql)$", name) or name in project.sources.tests or script and name not in project.sources.code:
             continue
+        if not FIELDS.search(raw := project.sources.text(name) if script else _scanned_code.written(project.sources.root / name, SCHEMA)):
+            continue
+        plain = project.sources.read(name).bare if script else ""
         code = _scanned_code.Code(re.sub(r"#[^\n]*|\"\"\"[\s\S]*?\"\"\"", lambda match: re.sub(r"[^\n]", " ", match[0]), raw).replace("`", " "), ".go")
         for match in FIELDS.finditer(code.text):
+            if script and plain[match.start()] != "_":  # TypeScript has a `type Query = {` of its own.
+                continue
             opening = match.start("open") if match["open"] else match.start("opened")
             inside = code.flat(opening + 1, code.end(opening))
             for field in re.finditer(r"(?:^|\n|,)\s*(\w+)\s*(?:\(\s*\))?\s*:", inside):
@@ -287,7 +294,7 @@ def find(root: Path) -> tuple[Project, list[Way], list[str]]:
     ways = _once([way for way in found if not ASIDE.search(way.file)] or found)
     ways.sort(key=lambda way: (KINDS.index(way.kind), way.file, way.line))
     kinds = {way.kind for way in ways}
-    gaps = [gap for gap in _unread_routes.unread(project.sources, project.doors)
+    gaps = [gap for gap in _unread_routes.unread(project.sources, project.doors, ASIDE)
             if not (gap.startswith("No route was found") and "listens" not in gap) and not any(gap.startswith(what) and kinds.intersection(covers) for what, covers in COVERED.items())]
     for what, files, content, how in _patterns.GAPS:
         if held := [name for name, text in project.sources.code.items() if files.search(name) and content.search(text) and not ASIDE.search(name)]:

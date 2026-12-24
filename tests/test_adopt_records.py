@@ -259,6 +259,15 @@ def test_a_new_method_of_a_listed_address_is_new_there(tmp_path):
     assert "DELETE /cart/:id/lines" in adopt(tmp_path, "check")[1]["in_no_area"]["examples"]
 
 
+def test_what_takes_every_other_address_claims_nothing(root):
+    """`page /*` of an area and the files that another program serves at `/*` have nothing in common."""
+    write(root, {"src/pages.tsx": '<Route path="/*" element={<Shop />} />;\n', "tools/serve.ts": 'import express from "express";\nconst app = express();\napp.use(express.static("build"));\n'})
+    edit(root, SPEC, "Boundary: `/cart`", "Boundary: `/cart`, `page /*`")
+    edit(root, SPEC, "- Ways in: `POST /cart`", "- Ways in: `POST /cart`, `page /*`")
+    code, payload = adopt(root, "record", "--req", "REQ-CART-01")
+    assert (code, payload["findings"], payload["areas"][0]["findings"]) == (0, [], []) and "GET /*" in payload["in_no_area"]["examples"]
+
+
 def test_a_way_in_that_was_recorded_later_is_known_to_vanish(root):
     edit(root, SPEC, "## Left out\n", "## Left out\n\n- `GET /health`: only the load balancer asks\n")
     (root / "docs/product/01-cart/observed.json").unlink()

@@ -48,7 +48,7 @@ def pages(project: Project) -> Iterator[Way]:
             continue
         found = _elements if TAG.search(text) else None, _objects if KEY.search(text) and ANSWERED.search(text) and (ROUTERS.search(text) or ROUTERS.search(project.packages)) else None
         code = project.sources.read(name) if any(found) or FILE_ROUTE.search(text) else None
-        for path, at in [*(one for finder in found if finder for one in finder(code)), *_files(project, name, code)] if code else ():
+        for path, at in [*(one for finder in found if finder for one in finder(project, code)), *_files(project, name, code)] if code else ():
             yield Way("page", f"page {path}", name, code.line(at), code.block(at))
 
 
@@ -97,7 +97,7 @@ def _below(above: str, path: str) -> str:
     return "/" + (path if path.startswith("/") else f"{above}/{path}").strip("/")
 
 
-def _elements(code: _scanned_code.Code) -> Iterator[tuple[str, int]]:
+def _elements(project: Project, code: _scanned_code.Code) -> Iterator[tuple[str, int]]:
     """`<Route path="orders"><Route path="new" element={<New />} /></Route>`."""
     above: list[str] = []
     for tag in TAG.finditer(code.bare):
@@ -116,14 +116,14 @@ def _elements(code: _scanned_code.Code) -> Iterator[tuple[str, int]]:
         if given:
             start = tag.end() + given.start("value")
             end = code.end(start) if given["value"] == "{" else code.bare.find(given["value"], start + 1) + 1
-            own = _below(own, "".join(_scanned_code.addresses(code, start + (given["value"] == "{"), end, True)[:1]))
+            own = _below(own, project.known("".join(_scanned_code.addresses(code, start + (given["value"] == "{"), end, True)[:1])))
         if (given or re.search(r"(?<![\w-])index\b", flat)) and (alone or SHOWN.search(flat) or not BELOW.match(code.bare, step.end())):
             yield own or "/", tag.start()
         if not alone:
             above.append(own)
 
 
-def _objects(code: _scanned_code.Code) -> Iterator[tuple[str, int]]:
+def _objects(project: Project, code: _scanned_code.Code) -> Iterator[tuple[str, int]]:
     """`{ path: "/orders", component: Orders, children: [{ path: "new", component: New }] }`."""
     outer: dict[int, int | None] = {}  # The bracket around each bracket.
     around: list[int] = []
@@ -148,7 +148,7 @@ def _objects(code: _scanned_code.Code) -> Iterator[tuple[str, int]]:
         holder = outer[listed] if listed is not None and code.bare[listed] == "[" else None
         inside = holder is not None and code.bare[holder] == "{" and "children" in entries(holder) and entries(holder)["children"][0] == listed
         above = address(holder) if inside else ""
-        return _below(above, "".join(_scanned_code.addresses(code, *path, True)[:1]) if path else "")
+        return _below(above, project.known("".join(_scanned_code.addresses(code, *path, True)[:1])) if path else "")
 
     read: dict[int, dict[str, tuple[int, int]]] = {}
     seen = set()
@@ -163,8 +163,9 @@ def _objects(code: _scanned_code.Code) -> Iterator[tuple[str, int]]:
 
 
 def _files(project: Project, name: str, code: _scanned_code.Code) -> Iterator[tuple[str, int]]:
-    """TanStack's `createFileRoute("/orders")`; a page's lazy half is no page of its own."""
-    if ".lazy." in name and name.replace(".lazy.", ".") in project.sources.code:
+    """TanStack's `createFileRoute("/orders")`; a page's lazy half is no page of its own, and neither is the frame around one."""
+    stem, _, suffix = name.rpartition(".")
+    if ".lazy." in name and name.replace(".lazy.", ".") in project.sources.code or any(f"{re.sub(r'[./]route$', '', stem)}{sign}index.{suffix}" in project.sources.code for sign in "./"):
         return
     for match in FILE_ROUTE.finditer(code.bare):
         for path in _scanned_code.addresses(code, *code.parts(match.start("open"))[0], True) if code.parts(match.start("open")) else ():

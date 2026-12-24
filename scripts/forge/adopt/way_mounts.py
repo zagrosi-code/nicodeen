@@ -15,6 +15,7 @@ from typing import NamedTuple
 
 from ..security import go_routes as _go_routes
 from ..security import project_code as _project_code
+from ..security import python_routes as _python_routes
 from ..security import route_files as _route_files
 from ..security import scanned_code as _scanned_code
 from ..security import script_routes as _script_routes
@@ -32,15 +33,13 @@ PREFIXED = re.compile(r"(?:url_)?prefix\s*=(?!=)\s*")
 KEYWORD = re.compile(r"(\w+)\s*=(?!=)\s*")
 INCLUDE = re.compile(r"(?:\w+\.)*include\s*(\()")
 URLS = re.compile(r"(?:self\.)?(?P<word>\w+(?:\.\w+)*?)\.(?:get_)?urls\b")
-TRANSLATED = re.compile(r"(?:\w+\.)*(?:_|\w*gettext\w*)\s*(\()")
 PY_ROUTER = re.compile(r"^[ \t]*(?:self\.)?(?P<name>\w+)\s*(?::[^=\n]{1,80})?=\s*(?:\w+\.)*(?P<maker>\w*(?:Router|Blueprint|API|Flask|Quart|Sanic|Starlette|Application|RouteTableDef))(?P<open>\()", re.MULTILINE)
-CALLED = re.compile(r"(?P<on>[\w$]*|\))\s*[?!]?\s*\.\s*[\w$]+\s*(?:<[^()]*>\s*)?$")  # What stands in front of a call: its router, or the end of the call before it.
 GO_FUNCTION = re.compile(r"^func\s+(?:\([^)\n]*\)\s*)?(?P<name>\w+)\s*\((?P<takes>[^{}]*?)\)[^{}\n]*\{", re.MULTILINE)
 GO_CALL = re.compile(r"(?<![\w.])(?P<word>[A-Za-z_]\w*(?:\.\w+)*)\s*(?P<open>\()")
 GO_GROUP = re.compile(r"(?P<on>\w+(?:\.\w+)*?)(?:\.(?:Group|PathPrefix|Party)\s*(?P<open>\()|\s*$)")
+GO_KEPT = re.compile(r"\b(?P<name>\w+)\s*:?=\s*func\(\s*\)\s*(?P<open>\{)")  # `addLines := func() {`
 GO_HANDED = re.compile(r"[(,]\s*\w+\.Group(?P<open>\()\s*\"[^\"\n]*\"\s*\)\s*[,)]")
 RUST_NAME = re.compile(r"(?:\w+::)*\w+(?![\w!:])")
-HOLDS = re.compile(r"\$\{([\w$.]+)\}")
 EXPRESS = re.compile(r"\b(?:express|koa|koa-router|@koa/router)\b")
 
 
@@ -55,6 +54,7 @@ class Hung(NamedTuple):
     shown: bool = False  # Whether the door finder has put this address in front already,
     inline: bool = False  # and whether it does so at any depth.
     replaces: bool = False  # Flask lets go of the address that a blueprint begins with.
+    stood: str = ""  # What the door finder put in front as the routes stand below it, which `path` holds as well.
 
 
 class Part(NamedTuple):
@@ -70,19 +70,6 @@ def under(prefix: str, path: str) -> str:
     return f"{prefix.rstrip('/')}/{path.strip('/')}{'/' if path.endswith('/') else ''}" if path.strip("/") else prefix or "/"
 
 
-def before(code: _scanned_code.Code, opening: int) -> tuple[str, int, list[int]]:
-    """On what a call stands, also further along a chain: the name in front, where that begins, and where the arguments open of the calls between."""
-    at, between = opening, []
-    while found := CALLED.search(code.bare, max(0, at - 200), at):
-        if found["on"] != ")":
-            return found["on"], found.start("on"), between
-        if (opened := code.opening.get(found.start("on"))) is None:
-            break
-        at = opened
-        between.append(at)
-    return "", at, between
-
-
 class Mounts:
     """Where every router of a project hangs."""
 
@@ -93,7 +80,6 @@ class Mounts:
         self.handed: list[tuple[str, Part | None]] = []  # and those that hand a group of routes to a function.
         self.takers: dict[str, list[tuple[Part, list[str]]]] = defaultdict(list)  # Go's functions that are given a router, with the names of what they take.
         self._routers: dict[str, set[str]] = {}
-        self._values: dict[str, str] = {}
         readers = {".py": self._python, ".rs": self._rust, **dict.fromkeys(_route_files.JS, self._script)}
         for name, text in self.sources.code.items():
             suffix = PurePosixPath(name).suffix.lower()
@@ -116,7 +102,7 @@ class Mounts:
 
     def addresses(self, door: Door) -> list[str]:
         """Each address under which a route answers."""
-        own = self._known(door.path if re.match(r"[/$*^(]", door.path) else f"/{door.path}")
+        own = self.project.known(door.path if re.match(r"[/$*^(]", door.path) else f"/{door.path}")
         code, suffix = self.sources.read(door.file), PurePosixPath(door.file).suffix.lower()
         if door.opening is None and suffix != ".rs":
             return [under(self.nest, own)] if self.nest and suffix in _route_files.JS and _script_routes.BASE.search(code.bare) else [own]
@@ -125,6 +111,8 @@ class Mounts:
         begins, shown = self._begins(door.file, on)
         if shown and any(one.replaces for one in self._covering(door.file, at, on)):
             own = f"/{own.removeprefix(begins).lstrip('/')}"
+        if stood := next((one.stood for one in self._covering(door.file, at, on) if one.stood), ""):
+            own = f"/{own.removeprefix(stood).lstrip('/')}"
         return list(dict.fromkeys(under(front, own) if front else own for front in self.over(door.file, at, door.opening is not None))) or [own]
 
     def over(self, file: str, at: int, door: bool = False, seen: tuple[Hung, ...] = ()) -> list[str]:
@@ -154,7 +142,7 @@ class Mounts:
         if file.endswith(".rs"):
             return ""
         code = self.sources.read(file)
-        on, start, _ = before(code, at)
+        on, start, _ = code.before(at)
         return on if on or file.endswith((".py", ".go")) else next((scope.name or str(opening) for scope, opening, _ in _script_routes.script_scopes(code) if opening == start), "")
 
     def _covering(self, file: str, at: int, on: str) -> list[Hung]:
@@ -196,27 +184,14 @@ class Mounts:
             if given := _scanned_code.PREFIX.search(code.text, match.end(), code.end(match.start("open"))):
                 found[match["name"]] = given[1], True
             elif given := next((path for start, end in code.parts(match.start("open")) if (key := PREFIXED.match(code.bare, start, end)) for path in _scanned_code.addresses(code, key.end(), end, True)), ""):
-                found[match["name"]] = self._known(given), False  # `APIRouter(prefix=f"{settings.API}/users")`
+                found[match["name"]] = self.project.known(given), False  # `APIRouter(prefix=f"{settings.API}/users")`
         if PurePosixPath(file).suffix.lower() in _route_files.JS:
-            found = {scope.name or str(opening): (self._known(scope.prefix), True) for scope, opening, _ in _script_routes.script_scopes(code) if scope.prefix}
+            found = {scope.name or str(opening): (self.project.known(scope.prefix), True) for scope, opening, _ in _script_routes.script_scopes(code) if scope.prefix}
         return found
 
-    def _known(self, path: str) -> str:
-        """An address with the values of the names in it, such as `API` and `settings.api`, as far as the project gives each only one."""
-        def value(match: re.Match[str]) -> str:
-            own = match[1].rpartition(".")[2]
-            if own == match[1].lower():
-                return match[0]
-            if own not in self._values:
-                given = re.compile(rf"\b{re.escape(own)}\b[\"']?\s*(?::[^=\n,]{{1,80}})?[:=]\s*[\"'`]([^\"'`\n]*)[\"'`]")
-                found = {one for text in self.sources.code.values() if own in text for one in given.findall(text)}
-                self._values[own] = next(iter(found)) if len(found) == 1 and next(iter(found)).startswith("/") else ""
-            return self._values[own] or match[0]
-        return HOLDS.sub(value, path)
-
-    def _hang(self, part: Part | None, near: str, at: int, paths: list[str], **more: bool) -> None:
+    def _hang(self, part: Part | None, near: str, at: int, paths: list[str], **more: bool | str) -> None:
         if part:
-            self.hung[part.file] += [Hung(near, at, self._known(path), *part[1:], **more) for path in paths]
+            self.hung[part.file] += [Hung(near, at, self.project.known(path), *part[1:], **more) for path in paths]
 
     def _extent(self, file: str, at: int) -> Part:
         """The function, class or statement that begins here, with the marks above it."""
@@ -327,7 +302,7 @@ class Mounts:
                 continue
             table = match["table"] not in (None, "Mount")
             part = self._listed(name, code, *hung) if table else self._python_part(name, code, *hung)
-            if prefix and (said := TRANSLATED.match(code.bare, *prefix)):
+            if prefix and (said := _python_routes.TRANSLATED.match(code.bare, *prefix)):
                 prefix = (said.end(), prefix[1])
             paths = _scanned_code.addresses(code, *prefix, True)[:1] if prefix else [""]
             if table:  # `^shop/$` is a pattern.
@@ -366,17 +341,21 @@ class Mounts:
         return Part(file) if file else None
 
     def _go(self, name: str, code: _scanned_code.Code) -> None:
-        """`users.Register(api.Group("/users"))`, `r.Mount("/users", users.Routes())` and `r.Route("/users", users.Routes)`."""
+        """`users.Register(api.Group("/users"))`, `r.Mount("/users", users.Routes())`, `r.Route("/users", users.Routes)` and `m.Group("/users", addUsers)`."""
         scopes = _go_routes.go_scopes(code)
 
         def within(on: str, at: int) -> str | None:
             scope = _scanned_code.scope_at(scopes, on.rpartition(".")[2], at)
             return scope.prefix if scope.end or _go_routes.GO_ROUTERS.match(scope.name) else None
 
+        kept = {}  # The functions that one keeps for itself, each with the router to which it adds.
+        for made in GO_KEPT.finditer(code.bare) if ".Group(" in code.bare else ():
+            if used := _go_routes.GO_ON.search(code.bare, made.end(), end := code.end(made.start("open"))):
+                kept[made["name"]] = Part(name, None, made.start(), end + 1), used["on"]
         followed = set()
         for call in GO_CALL.finditer(code.bare):
             on, _, own = call["word"].rpartition(".")
-            if own not in self.takers and own not in ("Mount", "Route") or re.search(r"\bfunc\s+(?:\([^)\n]*\)\s*)?$", code.bare[max(0, call.start() - 200):call.start()]):
+            if own not in self.takers and own not in ("Mount", "Route", "Group") and call["word"] not in kept or re.search(r"\bfunc\s+(?:\([^)\n]*\)\s*)?$", code.bare[max(0, call.start() - 200):call.start()]):
                 continue
             spans = code.parts(call.start("open"))
             if own in ("Mount", "Route") and len(spans) > 1 and (front := within(on, call.start())) is not None:
@@ -385,6 +364,11 @@ class Mounts:
                 part = Part(name, local.name, local.start, local.end) if local and local.end else self._go_function(word["word"], name) if word and word["word"] != "func" else None
                 paths = _scanned_code.addresses(code, *spans[0], True)[:1]
                 self._hang(part, name, call.start(), [_scanned_code.join_address(front, path) for path in paths])
+            elif call["word"] in kept and not spans or own == "Group" and len(spans) > 1 and (word := NAMED.match(code.bare, *spans[1])) and word["word"] in kept:
+                part, router = kept[word["word"] if spans else call["word"]]
+                front = _scanned_code.scope_at(scopes, on.rpartition(".")[2] if spans else router, call.start()).prefix
+                self._hang(part, name, call.start(), [_scanned_code.join_address(front, "".join(_scanned_code.addresses(code, *spans[0], True)[:1])) if spans else front],
+                           stood=_scanned_code.scope_at(scopes, router, part.start).prefix)
             elif own in self.takers:
                 place = self.sources._place(call["word"].split("."), name)
                 part, takes = next((one for one in self.takers[own] if place and one[0].file == place[0] and one[0].start <= place[1] < one[0].end), self.takers[own][0] if len(self.takers[own]) == 1 else (None, ()))
@@ -427,7 +411,7 @@ class Mounts:
         words = [part for part in word[0].split("::") if part not in ("crate", "self", "super")]
         if len(words) == 1 and (given := re.search(rf"\blet\s+(?:mut\s+)?{words[0]}\b[^=;]*=\s*(?P<what>(?:\w+::)*\w+)", code.bare)):
             words = [part for part in given["what"].split("::") if part not in ("crate", "self", "super")]
-            if not self.sources._defined.get(words[-1]):  # `let users = Router::new()…`
+            if not words or not self.sources._defined.get(words[-1]):  # `let users = Router::new()…`, `let users = self.users()`
                 self._hang(self._extent(name, given.start()), name, at, path, shown=nest)
                 return
         if place := self.sources._place(words, name) if words and words[-1] != "new" else None:

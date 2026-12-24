@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from .caller_checks import PUBLIC, Door
 from .project_code import Sources
 from .route_files import FILE_ROUTES, MADE, METHODS, place_address
-from .scanned_code import BODY_CHARS, PREFIX, Code, Scope, addresses, join_address
+from .scanned_code import BODY_CHARS, PREFIX, Answer, Code, Scope, addresses, join_address
 
 # `app.get("/users", …)` and its like, on a router that is made in the file, typed as one or named like one.
 TYPED = re.compile(r"\b(?P<name>[\w$]+)\??\s*:\s*(?:\w+\.)?(?:Express|Application|I?Router|FastifyInstance|Hono|OpenAPIHono|Elysia)\b")
@@ -19,6 +19,7 @@ ON = re.compile(rf"(?<![\w$.\])])(?:(?:this|self)\s*\.\s*)?(?P<on>[A-Za-z_$][\w$
 MOUNT = re.compile(r"\.\s*(?:use|route)\s*(?P<open>\()")
 ASKED = re.compile(r"(?:async\s*)?(?:function\b\s*\w*\s*)?\(?\s*(?:_?req|_?request|ctx|c|context)\b[^()]*\)?\s*(?::[^=]+)?(?:=>|\{)")
 ANSWERS = re.compile(r"(?:async\s*)?(?:function\b\s*\w*\s*)?\(\s*\w+\s*,\s*(?!next\b)(\w+)\s*\)[\s\S]*\b\1\s*\.\s*(?:json|send\w*|end|render|redirect|download|status)\b")
+LISTED = re.compile(r"[\[,]\s*(?P<open>\{)(?=[^{}]*\bmethod\s*:)")  # An entry of a list, with its method.
 FASTIFY_FIRST = ("onRequest", "preValidation", "preHandler")
 
 # What a browser calls by name.
@@ -39,7 +40,7 @@ LITERAL = re.compile(r"[^=]*=\s*(?:[\"'`\d\[{]|true\b|false\b)")
 CLASS = re.compile(r"(?P<marks>(?:@[\w.]+\s*(?:\(\s*\))?\s*)*)(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+\w+[^{;]*(?P<body>\{)")
 MEMBER = re.compile(r"(?P<marks>(?:@[\w.]+\s*(?:\(\s*\))?\s*)+)(?:(?:public|private|protected|async|static|override)\s+)*(?P<name>[\w$]+)\s*[(=]")
 BASE = re.compile(r"@(?P<kind>\w*Controller|Route|Resolver|WebSocketGateway)\s*(?P<open>\()?")
-MARK = re.compile(r"@(?P<verb>Get|Post|Put|Patch|Delete|All|Sse|Query|Mutation|Subscription|SubscribeMessage)\s*(?P<open>\()?")
+MARK = re.compile(r"@(?P<verb>Head|Get|Post|Put|Patch|Delete|All|Sse|Query|Mutation|Subscription|SubscribeMessage)\b\s*(?P<open>\()?")
 
 
 def script_scopes(code: Code) -> Iterator[tuple[Scope, int, int]]:
@@ -59,14 +60,32 @@ def script_scopes(code: Code) -> Iterator[tuple[Scope, int, int]]:
         yield Scope(0, 0, match["name"] or "", prefix, asks), match.end() - 1, end + 1
 
 
+def _entry(code: Code, span: tuple[int, int]) -> tuple[list[tuple[str, str]], list[tuple[int, int]]]:
+    """What `{ method: "GET", path: "/orders", handler }` adds, as Fastify and hapi take it, and what answers there."""
+    entries = code.entries(span[0])
+    verbs = re.findall(r"[\"'`](\w+|\*)[\"'`]", code.text[slice(*entries.get("method", (0, 0)))])
+    address = entries.get("url") or entries.get("path")
+    within = next((entries[key] for key in ("options", "config") if key in entries and code.bare[entries[key][0]] == "{"), None)
+    handler = entries.get("handler") or within and code.entries(within[0]).get("handler")
+    return ([(verb.upper().replace("*", "ALL"), one) for verb in verbs or ["ALL"] for one in addresses(code, *address, True)] if address else [],
+            [*(entries[key] for key in FASTIFY_FIRST if key in entries), handler or span])
+
+
+def _listed(sources: Sources, name: str, code: Code) -> Iterator[Door]:
+    """The entries of a list such as `[{ method: "GET", path: "/orders", handler }, …]`, wherever the list is handed to the server."""
+    for match in LISTED.finditer(code.bare):
+        span = match.start("open"), code.end(match.start("open")) + 1
+        if {"method", "path", "handler"} <= (keys := set(code.entries(span[0]))) or {"method", "path"} <= keys and keys & {"options", "config"}:
+            places, rest = _entry(code, span)
+            behind = sources.follow(name, code, rest) if rest[-1] != span else Answer()
+            yield from (Door(verb, one, name, sources.line(name, span[0]), f"{code.text[slice(*span)]}\n{behind.text}", behind.front, behind.missing, opening=span[0]) for verb, one in places)
+
+
 def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
     """`app.get("/users", …)`, `router.route("/users").get(…)`, `fastify.route({ method, url, handler })` and their like."""
     made = {match["name"]: Scope(0, 0, match["name"]) for match in TYPED.finditer(code.text)}
-    chains: list[tuple[int, Scope, int]] = []  # How sure it is that this is a router: 2 made here, 1 named like one, 0 neither.
-    for scope, _, end in script_scopes(code):
-        chains.append((2, scope._replace(asks=""), end))
-        if scope.name:
-            made[scope.name] = scope
+    own = [(scope, end) for scope, _, end in script_scopes(code)]
+    made |= {scope.name: scope for scope, _ in own if scope.name}
     handed = {match["name"] for match in HANDED.finditer(code.text)}
     mounted: dict[str, list[Scope]] = {}
     for match in MOUNT.finditer(code.bare):  # `app.use("/admin", requireAdmin, admin)` holds for every route of `admin`, and there can be several.
@@ -74,6 +93,8 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
         if len(spans) > 1 and (held := made.get(code.text[slice(*spans[-1])])):
             asks = code.text[match.start():match.end()] + code.text[spans[0][1]:spans[-1][0]] + held.asks
             mounted.setdefault(held.name, []).extend(held._replace(prefix=join_address(path, held.prefix), asks=asks) for path in addresses(code, *spans[0], False))
+    # How sure it is that this is a router: 2 made here, 1 named like one, 0 neither. What `new Hono().use(requireUser).get(…)` asks is read on the way.
+    chains = [(2, one._replace(asks=one.asks.removesuffix(scope.asks)), end) for scope, end in own for one in mounted.get(scope.name) or [scope]]
     for match in ON.finditer(code.bare):
         on = match["on"]
         if not CLIENTS.match(on) or on in made:
@@ -102,11 +123,7 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 verbs = re.findall(r"[\"'`](\w+)[\"'`]", code.text[slice(*first)])
                 places, rest = [(verb, one) for verb in verbs if verb.isupper() for one in addresses(code, *spans[1], True)], spans[2:]
             elif link == "route" and shape == "{":
-                entries = code.entries(first[0])
-                verbs = re.findall(r"[\"'`](\w+)[\"'`]", code.text[slice(*entries.get("method", (0, 0)))])
-                address = entries.get("url") or entries.get("path")
-                places = [(verb.upper().replace("*", "ALL"), one) for verb in verbs or ["ALL"] for one in addresses(code, *address, True)] if address else []
-                rest = [*(entries[key] for key in FASTIFY_FIRST if key in entries), entries.get("handler", first)]
+                places, rest = _entry(code, first)
             elif link == "openapi" and rest:
                 about = code.text[slice(*first)] + sources.definition(code.bare[slice(*first)], name).text
                 found = re.search(r"\bmethod\s*:\s*[\"'`](\w+)", about), re.search(r"\bpath\s*:\s*[\"'`]([^\"'`]+)", about)
@@ -191,7 +208,7 @@ def _classes(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             marks = code.text[start:opening + 1 + member.end("marks")]
             for mark in MARK.finditer(code.bare, start, opening + 1 + member.end("marks")):
                 spans = code.parts(mark.start("open")) if mark["open"] else []
-                verb = METHODS.get(mark["verb"].lower()) or {"Sse": "GET", "SubscribeMessage": "message"}.get(mark["verb"], mark["verb"])
+                verb = METHODS.get(mark["verb"].lower()) or {"Sse": "GET", "Head": "HEAD", "SubscribeMessage": "message"}.get(mark["verb"], mark["verb"])
                 own = [path for span in spans[:1] for path in addresses(code, *span, True)]
                 paths = [join_address(prefix or "/", one).rstrip("/") or "/" for prefix in prefixes or [""] for one in own or [""]] if verb.isupper() else own[:1] or [member["name"]]
                 # What a method says about who may call it goes before what its class says.
@@ -201,6 +218,7 @@ def _classes(sources: Sources, name: str, code: Code) -> Iterator[Door]:
 
 def script_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
     yield from _called(sources, name, code)
+    yield from _listed(sources, name, code)
     yield from _by_place(sources, name, code)
     yield from _by_name(sources, name, code)
     if BASE.search(code.bare):

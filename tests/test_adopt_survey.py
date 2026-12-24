@@ -62,7 +62,6 @@ DECLARED = {
     "node-cron": ({"jobs.ts": 'cron.schedule("0 4 * * *", purge)'}, ["schedule 0 4 * * *"]),
     "nest schedule": ({"package.json": '{"dependencies": {"@nestjs/schedule": "6"}}', "a.service.ts": 'class A {\n  @Cron(CronExpression.EVERY_HOUR)\n  async closeOrders() {}\n}'}, ["schedule closeOrders"]),
     "convex crons": ({"convex/crons.ts": 'crons.daily("clear carts", { hourUTC: 3 }, internal.carts.clear)'}, ["schedule clear carts"]),
-    "go ticker": ({"a.go": "package a\nfunc run() { t := time.NewTicker(5 * time.Minute) }"}, ["schedule 5 * time.Minute", "export run"][:1]),
     "robfig cron": ({"go.mod": "module x\nrequire github.com/robfig/cron/v3 v3.0.1", "main.go": 'package main\nfunc main() { c.AddFunc("@daily", clean) }'}, ["command x", "schedule @daily"]),
     "whenever": ({"config/schedule.rb": "every 1.day, at: '4:30 am' do\n  rake 'x'\nend"}, ["schedule 1.day, at: '4:30 am'"]),
     "laravel schedule": ({"routes/console.php": "<?php Schedule::command('orders:prune')->daily();"}, ["schedule orders:prune"]),
@@ -133,6 +132,41 @@ DECLARED = {
     "a job and a schedule, without texts": ({"jobs.py": 'from celery import shared_task\n@shared_task(bind=True, name=NAME)\ndef a(self): ...', "jobs.js": 'const DAILY = "0 0 * * *";\ncron.schedule(DAILY, send);\ncron.schedule(every(5), send);'}, ["job ${NAME}", "schedule 0 0 * * *", "schedule ${every(5)}"]),
     "queues and tables, without texts": ({"package.json": '{"dependencies": {"amqplib": "1", "knex": "3", "@nestjs/bullmq": "11"}}', "a.ts": 'channel.consume(queue.name, read);\n@Processor(QUEUES.MAIL)\nclass Mail {}\nknex.schema.createTable(name, (table) => {});'},
                                          ["queue ${queue.name}", "queue ${QUEUES.MAIL}", "table ${name}"]),
+    "an editor's and a menu's commands are none": ({"package.json": '{"dependencies": {"commander": "14", "@tiptap/core": "3"}}', "cli.ts": 'import { program } from "commander";\nprogram.command("sync");\nprogram.command(names.PULL);',
+        "image.ts": "editor.chain().focus().command(({ tr }) => { tr.setMeta('a', 1); return true; }).run();", "Emoji.vue": "<script setup>\nprops.command(item)\n</script>", "task.ts": "editor.command(function (props) { return true; });"},
+        ["command sync", "command ${names.PULL}"]),
+    "a type of TypeScript is no GraphQL": ({"query.ts": "export type Query = {\n  duration: number;\n  progress: number;\n};\nexport type Subscription = { endpoint: string };",
+        "schema.ts": "export const typeDefs = gql`\n  type Query {\n    orders: [Order]\n  }\n`;"}, ["query orders"]),
+    "steps of a migration copy tables": ({"shop/models.py": "class Order(Base):\n    __tablename__ = 'orders'", "migrations/versions/a1_x.py": "class Order(Base):\n    __tablename__ = 'orders'\nclass Old(Base):\n    __tablename__ = 'old'"}, ["table orders"]),
+    "a table that several steps name": ({"package.json": '{"dependencies": {"knex": "3"}}', "src/migrations/v1/10_b.ts": "await knex.schema.createTable(Tables.ORDERS, (t) => {});", "src/migrations/v1/2_a.ts": "await knex.schema.createTable(Tables.ORDERS, (t) => {});"},
+        ["table ${Tables.ORDERS}"]),
+    "tables by decorator": ({"a.ts": "@Table('person')\nexport class PersonTable {}\n@Table({ schema: 'x', name: 'face' })\nexport class FaceTable {}"}, ["table person", "table face"]),
+    "sequelize's classes": ({"a.ts": "import { Table, Model } from 'sequelize-typescript';\n@Table\nexport class Person extends Model {}\n@Table({ timestamps: true })\nexport class Pet extends Model {}\n@Table({ tableName: 'toys' })\nexport class Toy extends Model {}"},
+        ["table Person", "table Pet", "table toys"]),
+    "bull's queues and what else processes": ({"package.json": '{"dependencies": {"bull": "4"}}', "a.js": 'mailQueue.process(send);\naliasMapper.process(response, (key) => key);\nconst videos = new Queue("video");\nvideos.process(async (job) => cut(job));'},
+        ["queue mailQueue", "queue videos"]),
+    "go's timers and what else is done once": ({"go.mod": "module x\nrequire github.com/go-co-op/gocron v1.37.0", "main.go": 'package main\nfunc main() {\n\tonce.Do(load)\n\tresp, err := client.Do(req)\n\ttick := time.NewTicker(time.Second)\n\ts.Every(1).Day().\n\t\tAt("10:30").Do(sweep)\n\ts.Cron("0 0 * * *").Do(backup)\n}'},
+        ["command x", "schedule sweep", "schedule backup"]),
+    "types of an API are no models": ({"shop/models.py": "class Permission(models.Model):\n    name = models.CharField()\nclass Special(Permission):\n    pass", "shop/graphql/types.py": "class UserPermission(Permission):\n    pass"}, ["table Permission", "table Special"]),
+    "rust's tests in the file they test": ({"Cargo.toml": '[package]\nname = "shop"', "src/lib.rs": 'pub mod db;\n', "src/db.rs": 'fn make(c: &Connection) { c.execute("CREATE TABLE orders (id int)"); }\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn makes() { c.execute("CREATE TABLE a (id int)"); }\n}\n'},
+        ["export db", "table orders"]),
+    "a frame around pages is none": ({"src/routes/_public/shops.tsx": 'export const Route = createFileRoute("/_public/shops")({ component: Outlet })', "src/routes/_public/shops.index.tsx": 'export const Route = createFileRoute("/_public/shops/")({ component: Shops })',
+        "src/routes/orders/route.tsx": 'export const Route = createFileRoute("/orders")({ component: Outlet })', "src/routes/orders/index.tsx": 'export const Route = createFileRoute("/orders/")({ component: Orders })',
+        "src/routes/about.tsx": 'export const Route = createFileRoute("/about")({ component: About })'}, ["page /shops", "page /orders", "page /about"]),
+    "a constant that begins with a slash": ({"src/const.ts": 'export const PREFIX = "/api/v2";', "src/orders.controller.ts": 'import { PREFIX } from "./const";\n@Controller()\nexport class Orders {\n  @Get(`${PREFIX}/orders`)\n  list() { return []; }\n}\n'},
+        ["GET /api/v2/orders"]),
+    "where a pattern of Django ends": ({"shop/urls.py": 'urlpatterns = [re_path(r"^orders/(?P<pk>[0-9]+)/$", views.show), re_path(r"^graphql/$", views.ask)]\n', "shop/views.py": "def show(request, pk):\n    pass\n\n\ndef ask(request):\n    pass\n"},
+        ["ALL /orders/(?P<pk>[0-9]+)/", "ALL /graphql/"]),
+    "an import by a package's name": ({"package.json": '{"workspaces": ["packages/*", "apps/*"], "dependencies": {"hono": "4"}}', "packages/auth/package.json": '{\n  "name": "@shop/auth"\n}', "packages/bills/package.json": '{"name":"bills"}',
+        "packages/auth/server/index.ts": 'import { orders } from "bills/orders";\nimport { twoFactor } from "./routes/two-factor";\nexport const auth = new Hono().route("/two-factor", twoFactor).route("/bills", orders);\n',
+        "packages/auth/server/routes/two-factor.ts": 'export const twoFactor = new Hono().post("/setup", (c) => c.json({}));\n', "packages/bills/src/orders.ts": 'export const orders = new Hono().get("/open", (c) => c.json({}));\n',
+        "apps/web/router.ts": 'import { auth } from "@shop/auth/server";\nconst app = new Hono();\napp.route("/api/auth", auth);\nexport default app;\n',
+        "apps/web/main.ts": 'import app from "./router";\nconst inner = new Hono().get("/state", (c) => c.json({}));\nconst server = new Hono();\nserver.route(basePath || "/", app);\nserver.route(process.env.INNER ?? "/inner", inner);\n'}, ["GET /inner/state", "POST /api/auth/two-factor/setup", "GET /api/auth/bills/open"]),
+    "pages whose addresses are constants": ({"package.json": '{"dependencies": {"react-router-dom": "6"}}', "src/paths.ts": "export const RoutePaths = {\n  LAYERS: '/layers/list/',\n  TAGS: '/tags/',\n};\n", "src/api.ts": "export const Api = { TAGS: '/api/v1/tags/' };\n",
+        "src/routes.tsx": "export const routes = [\n  { path: RoutePaths.LAYERS, Component: Layers },\n];\nexport const more = <Route path={RoutePaths.TAGS} element={<Tags />} />;\n"}, ["page /layers/list", "page /tags"]),
+    "SQL that a page shows": ({"src/Sample.tsx": "export function Sample() {\n  return <Code text={'CREATE TABLE memories (id int)'} />;\n}\n"}, []),
+    "jobs of Rails": ({"app/jobs/application_job.rb": "class ApplicationJob < ActiveJob::Base\nend", "app/jobs/mail_job.rb": "class MailJob < ApplicationJob\nend", "app/jobs/regular/sweep.rb": "module Jobs\n  class Failed < StandardError; end\n  class Sweep < ::Jobs::Scheduled\n    every 1.hour\n  end\nend"},
+        ["job MailJob", "job Sweep"]),
     "a signature is no command": ({"a.php": "<?php $signature = hash_hmac('sha256', $body, $key);"}, []),
     "a name that calls and tags give is no constant": ({"cli.py": 'def add(sub, name):\n    sub.add_argument("--x", action="append")\n    for action in ALL:\n        sub.add_parser(action)\n    sub.add_parser(name)', "Tabs.tsx": 'const more = <Tabs.Screen\n  name="Home"\n/>;\nconst all = names.map((name) => <Tabs.Screen name={name} />);'},
                                                    ["command ${action}", "command ${name}", "screen Home", "screen ${name}"]),
@@ -273,6 +307,29 @@ def test_a_route_says_the_address_under_which_its_router_hangs(tmp_path, case):
     assert sorted(way.name for way in ways) == sorted(expected) and not any("may lack" in gap or "group elsewhere" in gap for gap in gaps)
 
 
+def test_routes_that_functions_without_a_router_add_in_go(tmp_path):
+    """Gitea's own router, and packages under names of their own."""
+    write(tmp_path, {"go.mod": "module example.com/shop\n", "routers/init.go": 'package routers\nimport (\n\tapiv1 "example.com/shop/routers/api/v1"\n\tweb_routers "example.com/shop/routers/web"\n\t"example.com/shop/modules/web"\n)\n'
+                     'func Normal() *web.Router {\n\tr := web.NewRouter()\n\tr.Mount("/api/v1", apiv1.Routes())\n\tr.Mount("/admin", web_routers.Routes())\n\treturn r\n}\n',
+                     "main.go": "package main\nfunc main() {}\n", "routers/web/web.go": 'package web\nfunc Routes() *web.Router {\n\tm := web.NewRouter()\n\taddOrders(m)\n\taddLines := func() {\n\t\tm.Get("/lines", lines.List)\n\t}\n\tm.Group("/{type:open}", addLines, signedIn)\n\tm.Group("/{type:paid}", addLines)\n\tm.Group("/shops", func() {\n\t\tm.Get("/{id}", shops.Show)\n\t\taddLines()\n\t\taddPrices := func() {\n\t\t\tm.Get("/prices", prices.List)\n\t\t}\n\t\tm.Group("/{type:new}", addPrices)\n\t})\n\treturn m\n}\nfunc addOrders(m *web.Router) {\n\tm.Get("/orders", orders.List)\n}\n',
+                     "routers/api/v1/api.go": 'package v1\nfunc Routes() *web.Router {\n\tm := web.NewRouter()\n\tm.Group("/user", func() {\n\t\tm.Combo("/repos", scoped()).Get(repo.List).\n\t\t\tPost(bind(Option{}), repo.Create)\n\t\tm.Group("/{id}", func() {\n\t\t\tm.Get("", user.Show)\n'
+                     '\t\t\tm.Methods("PUT, DELETE", "/star", user.Star)\n\t\t}, reqToken())\n\t})\n\tm.Get("/version", misc.Version)\n\treturn m\n}\n'})
+    assert names(tmp_path) == ["GET /api/v1/user/repos", "POST /api/v1/user/repos", "GET /api/v1/user/{id}", "PUT /api/v1/user/{id}/star", "DELETE /api/v1/user/{id}/star", "GET /api/v1/version", "GET /admin/{type:open}/lines", "GET /admin/{type:paid}/lines", "GET /admin/shops/lines", "GET /admin/shops/{id}", "GET /admin/shops/{type:new}/prices", "GET /admin/orders", "command shop"]
+
+
+def test_a_router_of_any_type_is_followed_and_what_only_looks_like_one_is_left_out(tmp_path):
+    write(tmp_path, {"go.mod": "module example.com/base\n", "apis/base.go": 'package apis\nfunc NewRouter(app core.App) {\n\tpbRouter := router.NewRouter(app)\n\tapiGroup := pbRouter.Group("/api")\n\tbindOrders(app, apiGroup)\n}\n',
+                     "main.go": "package main\nfunc main() {}\n", "apis/orders.go": 'package apis\nfunc bindOrders(app core.App, rg *router.RouterGroup[*core.RequestEvent]) {\n\tsub := rg.Group("/orders").Bind(RequireAuth())\n\tsub.GET("/{id}", show)\n}\n',
+                     "jsvm/binds.go": 'package jsvm\nfunc bind(v any) {\n\tapis.Static(v, true)\n\tapis.Static(os.DirFS(v), true)\n\te.Static(assets, "public")\n}\n',
+                     "tools/src/main.rs": "fn main() {\n    let r = self;\n    total.merge(r);\n}\n"})
+    assert names(tmp_path) == ["GET /api/orders/{id}", "GET /${assets}/*", "command base"]
+
+
+def test_a_long_schema_is_read(tmp_path):
+    write(tmp_path, {"schema.graphql": '"""' + "x" * (1 << 20) + '"""\ntype Query {\n  orders: [Order]\n}\n'})
+    assert names(tmp_path) == ["query orders"]
+
+
 def test_a_router_that_nothing_hangs_up_is_told(tmp_path):
     write(tmp_path, {"package.json": EXPRESS, "a.js": "const router = express.Router();\nrouter.get('/list', list);\nmodule.exports = router;\n", "app.js": "for (const file of files) app.use(prefix(file), load(file));\n",
                      "examples/b.js": "const router = express.Router();\nrouter.get('/demo', demo);\nmodule.exports = router;\n"})
@@ -355,6 +412,18 @@ def test_what_only_shows_the_product_is_left_out_and_said(tmp_path):
     _, ways, gaps = forge.adopt_ways.find(tmp_path)
     assert [way.name for way in ways] == ["GET /orders"]
     assert gaps == ["1 way in under examples left out: they show the product, they are not it."]
+
+
+@pytest.mark.parametrize("name,text,said", [
+    ("mobile/router.dart", "AutoRoute(page: Home.page, initial: true),", "Screens that a Flutter app names in code of its own"), ("views.py", "from flask_appbuilder import expose", "Flask-AppBuilder's routes"),
+    ("bot.js", 'const { Client } = require("discord.js");', "Handlers of a bot"), ("bot.py", "from telegram.ext import Application", "Handlers of a bot"),
+    ("sweep.go", "package shop\nfunc sweep() {\n\ttick := time.NewTicker(5 * time.Minute)\n}", "Jobs that a timer repeats"),
+    ("board.js", 'app.use("/admin/queues", requireAdmin, serverAdapter.getRouter());', "Addresses below which a library answers"), ("limits.js", 'app.use("/api", rateLimit({ max: 5 }));', None),
+    ("icons.ts", 'export const icons = { discord, telegram };\nconst help = "ask us on discord";', None)])
+def test_what_a_project_uses_is_told_and_not_what_it_mentions(tmp_path, name, text, said):
+    write(tmp_path, {name: text, "app.js": "app.get('/orders', list);"})
+    gaps = adopt(tmp_path, "survey")[1]["gaps"]
+    assert [gap.partition(" are not")[0] for gap in gaps] == ([said] if said else [])
 
 
 def test_what_cannot_be_read_is_said(tmp_path):

@@ -138,6 +138,23 @@ def listed(report):
     ({"shop/apps.py": 'class Shop(AppConfig):\n    def get_urls(self):\n        return [\n            path("cart/", self.cart_view.as_view()),\n            path("mine/", login_required(self.mine_view.as_view())),\n        ]\n'}, "ALL /cart/, ALL /mine/ asks"),
     ({"router.go": 'func Create() {\n\tg := gin.New()\n\tg.Group("/user").Use(RequireAdmin).POST("", add)\n\tg.Group("/open").GET("/a", list)\n\tg.Match([]string{http.MethodGet, "HEAD"}, "/health", health)\n}\n'},
      "GET /health, GET /open/a, HEAD /health, POST /user asks"),
+    ({"web.go": 'func routes(m *web.Router) {\n\tm.Group("/orders", func() {\n\t\tm.Get("/{id}", show)\n\t\tm.Combo("/{id}/lines").Get(lines).Post(add)\n\t}, requireUser)\n\tm.Group("/open", func() {\n\t\tm.Combo("/b", requireAdmin).Delete(drop)\n\t\tm.Get("/a", list)\n\t})\n'
+      '\tm.Methods("GET, HEAD", "/health", health)\n\tm.Methods("PUT", "/all", requireAdmin, all)\n}\n'},
+     "DELETE /open/b asks, GET /health, GET /open/a, GET /orders/{id} asks, GET /orders/{id}/lines asks, HEAD /health, POST /orders/{id}/lines asks, PUT /all asks"),
+    ({"src/lib.rs": 'fn app() -> Router {\n    Router::new().route("/a", get(list))\n}\n\n#[cfg(test)]\nmod tests {\n    fn one() -> Router {\n        Router::new().route("/made-up", get(list))\n    }\n}\n'}, "GET /a"),
+    ({"src/app.ts": 'import { Hono } from "hono";\nconst orders = new Hono().get("/open", list).use(requireUser).post("/", add);\nconst staff = new Hono().get("/all", all);\nconst app = new Hono();\napp.route("/orders", orders);\napp.use("/staff", requireAdmin, staff);\n'},
+     "GET /orders/open, GET /staff/all asks, POST /orders asks"),
+    ({"src/create.rs": 'pub const ROUTE: Route = route!(\n    POST "/v1/orders",\n    name: "create",\n    responses: &[(201, "order")],\n    serve: Rust(action)\n);\n\npub async fn action(context: &mut Context) -> Response {\n    require_user(context);\n}\n',
+      "src/all.rs": 'routes! { GET "/a" => list, PUT "/b" => change }\n\nfn list() {}\n\nfn change(user: Claims) {}\n\nfn told() {\n    println!("GET \\"/x\\"");\n}\n'}, "GET /a, POST /v1/orders asks, PUT /b asks"),
+    ({"shop/urls.py": 'BASE = "shop/"\nurlpatterns = [\n    path(_("about/"), views.about),\n    path(BASE + "orders/", views.orders),\n    path(BASE, views.shop),\n    path(settings.STAFF_URL, views.staff),\n'
+      '    re_path(r"^pictures/(?P<id>\\d+)/"\n            r"(?P<size>\\d+)/$", views.picture),\n    re_path((r"^thumb/" r"(?P<id>\\d+)/$"), views.thumb),\n]\n\n\nclass Picture:\n    def url(self, name):\n        return storage.url(name, None)\n',
+      "shop/views.py": "".join(f"def {name}(request):\n    pass\n\n\n" for name in ("about", "orders", "shop", "picture", "thumb")) + "@staff_member_required\ndef staff(request):\n    pass\n"},
+     "ALL /${settings.STAFF_URL} asks, ALL /about/, ALL /pictures/(?P<id>\\d+)/(?P<size>\\d+)/, ALL /shop/, ALL /shop/orders/, ALL /thumb/(?P<id>\\d+)/"),
+    ({"server.js": 'const Hapi = require("@hapi/hapi");\nconst server = Hapi.server({ port: 3000 });\nserver.route([\n  { method: "GET", path: "/orders", handler: list },\n  { method: ["POST", "PUT"], path: "/orders/{id}", options: { handler: change } },\n]);\nfunction list() {}\n'
+      'function change(request) {\n  requireUser(request);\n}\n', "parts/users.js": 'const { show } = require("./show");\nmodule.exports = [\n  { path: "/users/{id}", method: "GET", handler: show },\n];\n', "parts/show.js": "exports.show = (request) => requireUser(request);\n",
+      "client.js": 'export const calls = [{ method: "GET", path: "/elsewhere" }];\naxios({ method: "POST", url: "/elsewhere", data: {} });\n'},
+     "GET /orders, GET /users/{id} asks, POST /orders/{id} asks, PUT /orders/{id} asks"),
+    ({"src/files.controller.ts": '@Controller("files")\nexport class FilesController {\n  @Get(":id") show() {}\n  @UseGuards(AuthGuard)\n  @Head(":id") has() {}\n}\n'}, "GET /files/:id, HEAD /files/:id asks"),
 ], ids=lambda value: next(iter(value)) if isinstance(value, dict) else "")
 def test_the_usual_ways_to_declare_a_route_are_read(scan, files, found):
     assert listed(scan(files)) == found
@@ -563,6 +580,28 @@ def test_what_is_left_out_is_said(scan, file, text, said):
 @pytest.mark.parametrize("file,text", [("src/a.js", "// app[method](path, run) and http.createServer((req, res) => 1)\n"), ("a.py", '"""How tornado.web compares."""\n# import strawberry\n')])
 def test_a_server_in_a_comment_is_none(scan, file, text):
     assert scan({file: text})["gaps"] == ["No route was found in 1 code file."]
+
+
+@pytest.mark.parametrize("file,text,calls", [
+    ("app.ts", 'const app = express();\napp.get("/a", (req, res) => res.end());\napp.head("/a", has);\napp.sse("/news", tell);\napp.sse("/more", tell);\n', "head, sse"),
+    ("app.ts", 'const app = new Hono().get("/a", list).sse("/news", tell);\n', "sse"),
+    ("app.ts", 'const app = express();\napp.get("/a", (req, res) => res.end());\napp.openapi(made, answer);\napp.route(more());\nserver.route(table);\n', "openapi"),
+    ("main.go", 'func routes() {\n\tr := chi.NewRouter()\n\tr.Get("/a", list)\n\tr.PathGroup("/npm/*", func(g *web.Group) {\n\t\tg.MatchPath("GET", "/<name>", show)\n\t})\n\tr.Announce("SUBSCRIBE", "/a", tell)\n}\n', "PathGroup, Announce"),
+    ("main.py", 'app = FastAPI()\n\n\n@app.get("/a")\ndef a():\n    pass\n\n\n@mcp.custom_route("/health", methods=["GET"])\ndef health(request):\n    pass\n\n\napp.add_api_route(prefix + "/late", a)\n', "custom_route, add_api_route"),
+    ("urls.py", "urlpatterns = [\n    path(settings.HOOK, shop.hook),\n]\n", "path"),
+    ("main.rs", 'fn app() -> Router {\n    Router::new().route("/a", get(list)).route("/made", made()).route(PATH, get(list))\n}\n\n#[head("/b")]\nasync fn b() {}\n', "route, head")])
+def test_calls_that_add_a_route_in_an_unknown_way_are_named(scan, file, text, calls):
+    assert f"Not every route could be read in {file} (see {calls}): list them by hand." in scan({file: text})["gaps"]
+
+
+@pytest.mark.parametrize("file,text", [
+    ("app.ts", 'const app = express();\napp.get("/a", (req, res) => res.end());\napp.options("/a", cors());\napp.use("/api", limit, log);\napp.use("/files", express.static("public"));\napp.set("/x", 1);\nconst found = path.join("/a", name);\nfetchAll("/a", 1);\n'),
+    ("main.go", 'func routes() {\n\thttp.HandleFunc("/a", list)\n\thttp.Handle("/files/", http.StripPrefix("/files/", files))\n\tr, err := http.NewRequest("GET", "/a", nil)\n\tr.Group("/b", func() {\n\t\tr.Get("/c", list)\n\t})\n\tfmt.Sprintf("/a/%d", 1)\n}\n'),
+    ("main.py", 'app = FastAPI()\n\n\n@app.get("/a")\n@app.post("/b", status_code=201)\n@limits("/a")\ndef a():\n    pass\n\n\nadmin.add_view(Orders, "a/b")\napp.add_api_route("/late", a)\n'),
+    ("urls.py", 'urlpatterns = [\n    path("a/", views.a),\n    path(settings.ADMIN, admin.site.urls),\n    path(settings.SHOP, include("shop.urls")),\n]\n'),
+    ("main.rs", 'fn app() -> Router {\n    Router::new().route("/a", get(list)).nest("/b", b())\n}\n\nfn way(map: Map) {\n    map.route(from);\n}\n')])
+def test_calls_that_add_no_route_are_not_named(scan, file, text):
+    assert scan({file: text})["gaps"] == []
 
 
 def test_a_project_whose_routes_are_all_read_has_no_gaps(scan):
