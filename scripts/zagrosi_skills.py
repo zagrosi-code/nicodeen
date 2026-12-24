@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import builtins
 import hashlib
-import importlib.abc
 import importlib.util
 import os
 import json
@@ -14,32 +13,38 @@ import shutil
 import signal
 import stat
 import sys
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from types import MappingProxyType
 
 
 _SOURCE_LIMIT = 16 * 1024 * 1024
 
 
-def _regular_bytes(descriptor: int, path: Path) -> bytes:
-    with os.fdopen(descriptor, "rb") as source:
-        before = os.fstat(source.fileno())
+def _regular_bytes(descriptor: int, path: str) -> bytes:
+    try:
+        before = os.fstat(descriptor)
         if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > _SOURCE_LIMIT:
             raise ImportError(f"Not a bounded single-link regular source: {path}")
-        data = source.read(_SOURCE_LIMIT + 1)
-        after = os.fstat(source.fileno())
+        # What the file holds and one byte more, which tells of a file that grows. Never the limit: Windows goes through
+        # every page of the buffer that a read asks for, which takes a second for all the sources.
+        data = b""
+        while part := os.read(descriptor, before.st_size + 1 - len(data)):
+            data += part
+        after = os.fstat(descriptor)
         def signature(item):
             return (item.st_dev, item.st_ino, item.st_size, item.st_mtime_ns, item.st_ctime_ns)
-        if len(data) > _SOURCE_LIMIT or signature(before) != signature(after):
+        if len(data) != before.st_size or signature(before) != signature(after):
             raise ImportError(f"Source changed while reading: {path}")
         return data
+    finally:
+        os.close(descriptor)
 
 
-def _unlinked(*paths: Path) -> list[tuple]:
+def _unlinked(*paths: str | Path) -> list[tuple]:
     """What tells each path from another one put in its place. A link among them is refused."""
     identities = []
     for path in paths:
-        info = path.lstat()
+        info = os.lstat(path)
         attributes = getattr(info, "st_file_attributes", 0)
         if stat.S_ISLNK(info.st_mode) or attributes & 0x400:
             raise ImportError(f"Linked source path: {path}")
@@ -54,9 +59,10 @@ def _read_sources(folder: Path, names) -> dict[str, bytes]:
         way = _unlinked(folder, *folder.parents)
         flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
         sources = {}
-        for path in (folder / name for name in names):
+        for name in names:
+            path = os.path.join(folder, name)
             before = _unlinked(path)
-            sources[path.name] = _regular_bytes(os.open(path, flags), path)
+            sources[name] = _regular_bytes(os.open(path, flags), path)
             if _unlinked(path) != before:
                 raise ImportError(f"Source path changed while reading: {path}")
         if _unlinked(folder, *folder.parents) != way:
@@ -69,7 +75,8 @@ def _read_sources(folder: Path, names) -> dict[str, bytes]:
             child = os.open(part, flags | os.O_DIRECTORY, dir_fd=directory)
             os.close(directory)
             directory = child
-        return {name: _regular_bytes(os.open(name, flags | os.O_NONBLOCK, dir_fd=directory), folder / name) for name in names}
+        return {name: _regular_bytes(os.open(name, flags | os.O_NONBLOCK, dir_fd=directory), os.path.join(folder, name))
+                for name in names}
     finally:
         os.close(directory)
 
@@ -93,12 +100,12 @@ def bootstrap(manifest: dict[str, str], cli_path: Path, namespace: str):
     for relative, digest in dict(manifest).items():
         if not isinstance(relative, str) or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise ImportError("Invalid source manifest entry")
-        path = PurePosixPath(relative)
-        if path.is_absolute() or str(path) != relative or ".." in path.parts or len(path.parts) < 2 or path.suffix != ".py":
+        folder, _, file = relative.rpartition("/")
+        if not folder or not file.endswith(".py"):
             raise ImportError(f"Invalid source path: {relative}")
-        parts = (*path.parts[:-1], path.stem)
-        package = parts[-1] == "__init__"
-        names = parts[:-1] if package else parts
+        names = [*folder.split("/"), file[:-3]]  # Text, not a Path for each file: this runs at the start of every command.
+        if package := names[-1] == "__init__":
+            names.pop()
         if any(not identifier.fullmatch(name) or name in forbidden or keyword.iskeyword(name) or name.startswith("__") for name in names):
             raise ImportError(f"Invalid or shadowing module path: {relative}")
         if root is None:
@@ -108,9 +115,9 @@ def bootstrap(manifest: dict[str, str], cli_path: Path, namespace: str):
         name = ".".join((namespace, *names[1:]))
         if name in modules or name in {namespace + ".CLI_PATH", namespace + ".MODULE_NAMES", namespace + ".verify_sources"}:
             raise ImportError(f"Module name collision: {name}")
-        modules[name] = (source_root / relative, package)
+        modules[name] = (relative, package)
         hashes[name] = digest
-        folders.setdefault(modules[name][0].parent, {})[path.name] = name
+        folders.setdefault(folder, {})[file] = name
     if namespace not in modules or not modules[namespace][1]:
         raise ImportError("Package __init__.py is missing")
     for name in modules:
@@ -119,7 +126,8 @@ def bootstrap(manifest: dict[str, str], cli_path: Path, namespace: str):
 
     def verify_sources():
         checked = {}
-        for folder, names in folders.items():
+        for relative, names in folders.items():
+            folder = source_root / relative
             try:
                 sources = _read_sources(folder, names)
             except OSError as exc:
@@ -132,28 +140,31 @@ def bootstrap(manifest: dict[str, str], cli_path: Path, namespace: str):
 
     sources = verify_sources()  # Nothing is compiled or executed before this completes.
 
-    class BoundModules(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    class BoundModules:
+        """Finds and loads these modules for the import system. Up to Python 3.13 its base classes, in `importlib.abc`, would
+        load others that no command uses."""
+
         def find_spec(self, fullname, path=None, target=None):
             if fullname != namespace and not fullname.startswith(namespace + "."):
                 return None
             if fullname not in modules:
                 raise ModuleNotFoundError(f"Unbound module: {fullname}", name=fullname)
-            filename, package = modules[fullname]
-            return importlib.util.spec_from_loader(fullname, self, origin=str(filename), is_package=package)
+            relative, package = modules[fullname]
+            return importlib.util.spec_from_loader(fullname, self, origin=str(source_root / relative), is_package=package)
 
         def create_module(self, spec):
             return None
 
         def exec_module(self, module):
-            path, package = modules[module.__name__]
-            module.__file__, module.__cached__ = str(path), None
+            relative, package = modules[module.__name__]
+            module.__file__, module.__cached__ = str(source_root / relative), None
             if package:
                 module.__path__ = []
             if module.__name__ == namespace:
                 module.CLI_PATH = cli_path
-                module.MODULE_NAMES = MappingProxyType({path.relative_to(source_root).as_posix(): name for name, (path, _) in modules.items()})
+                module.MODULE_NAMES = MappingProxyType({relative: name for name, (relative, _) in modules.items()})
                 module.verify_sources = verify_sources
-            exec(compile(sources[module.__name__], str(path), "exec", dont_inherit=True), module.__dict__)
+            exec(compile(sources[module.__name__], module.__file__, "exec", dont_inherit=True), module.__dict__)
 
     finder = BoundModules()
     package = importlib.util.module_from_spec(finder.find_spec(namespace))
@@ -198,7 +209,7 @@ RUNTIME_MANIFEST = {
     "forge/checks/differential.py": "b8d8ff3b29b1c2a9649a8f523aa9ff1804ee607576cba54c329b1d86c07b0dc1",
     "forge/checks/implement_verify.py": "3e74a4218cf0e06380d5135ef650eec2cc7b61d832120c2fb6790774d1303ae8",
     "forge/checks/moved_commands.py": "183797a998330f96abff68d547965ee9ad03177a04d00e640a194f3f69536122",
-    "forge/checks/mutable_inputs.py": "1d83c71975590e1533bc4458f439d03b748386167076be9feaac773dae65b315",
+    "forge/checks/mutable_inputs.py": "9dbaf1a2ea47d0ca2f448cdf07f1f7d51b07c1158451471e15a672ab78b43413",
     "forge/checks/own_change.py": "621ed84387a136549135daab753952b706976fc4ef9497597921c91d2f31d589",
     "forge/checks/pair_chain.py": "4831966e270e2304fbb45b8f2a6bb7019497f1517ef4408db94bf7116f0d0475",
     "forge/checks/performance.py": "7e316525017e79a057e026c104c47de5964105aaadbbc2b92226689f9df4ccbb",
@@ -208,32 +219,32 @@ RUNTIME_MANIFEST = {
     "forge/checks/run_counts.py": "029761c15ef8e202e5bab06eeefd64e1cb555b98ebc977232d1e63cf94e54998",
     "forge/checks/verification.py": "62e024a16ee1ea8b6ae7faa2a91824fbfdf7691c0037d09d22db1e334976f537",
     "forge/checks/verification_allowance.py": "f075b59430da611ecfc3e82cefb05f5c7ab31f02e9e686804f434c5a3be47317",
-    "forge/cli.py": "be3df2e0d03ad5a935a0fd7572ac4436c1d5e67bfc890a9f347b45604e301e6c",
+    "forge/cli.py": "73601d31995539279e13c50acfee17dba6d3ce7ec3fd424da85746fea75b9f15",
     "forge/core/__init__.py": "2a3b69fb8b7a031947b747a9304c8d4623a70e2c396741c33663d3d86434a44e",
     "forge/core/agent_view.py": "d44ad7f14904f30f046e37876981be61930e7e195cc0fe88d581588d7e72d941",
     "forge/core/answer_time.py": "a640e6a6d490841133880815b8c2b830f5e09ab2646c0fcb21d6a93672933c97",
     "forge/core/child_process.py": "0aca1562379c5c5f898247ce4deec7011fe1da7c88267c3715c2c0fd0a53e03a",
     "forge/core/command_args.py": "0ef88105c7e39f78b858a5f57936c15a4882ed50bb4d6ba6fc6ade6da8a36a5f",
-    "forge/core/command_catalog.py": "5b2b8b6604126d1029a75c2c3b4a2bad2dfc009233fee1dc48cc32095fa68a62",
+    "forge/core/command_catalog.py": "c785041602a47524548cc36d4f03bcd9176640f02920e71baef5d4226fa094be",
     "forge/core/diagnostics.py": "c64e17223795d5a3ad4208ee8c357a55084fe08776bde325e351566ae2e1bbc4",
     "forge/core/evidence_text.py": "e69fb5c13bd465b60e9cc52ee33a5c4769ef36c0dc5774996cf24d7703a7629d",
-    "forge/core/git_files.py": "afb00bc308e345165d6f1359071ea5c2bb019c3f9dddb2ff95beca1963cf5dda",
+    "forge/core/git_files.py": "3cf27b68866fdf2d44c45023de8c73b9bf132a1c3c500ce41bcd0ce087cd510f",
     "forge/core/left_behind.py": "0a60bdbebe1b2a506a4ff9d8d533e222d7ec11321154c1a730f2b6b7b0092923",
     "forge/core/managed_path.py": "aa9e0a351ca3ffb1d5e91e00c00df94a6340b4e17dc6faa465f01af3a2a3f0d9",
     "forge/core/markdown.py": "61f681bb15ce17e36d45a77a904eb316a6130f508eb25f3a0d76c32d4c05f96e",
-    "forge/core/markdown_layout.py": "40bd1ff271b9c4a996c2bf7cfaab555a31630875b21cac813c612fae2f77ef37",
+    "forge/core/markdown_layout.py": "9b8346d244abc03a850163f621d130d996230bd805f0bbd0b745bfeb15f716a8",
     "forge/core/model_names.py": "d7e41901fac1ef9f614f6b14462053a7faf314cf5103e54414596e28fe9e8219",
     "forge/core/models.py": "d559705fa0ef6b19824fefd243e938417edca6748a43a467425bdf9c51977e23",
     "forge/core/output.py": "0a3dc4cd237490203416f7c81f147f0d753a153f680ec0ee157aff8c17301213",
     "forge/core/plan_blocks.py": "9bde41573c53b803124c39b6c582012bef7d179f56cf5bdba5b4e491e2868fa7",
-    "forge/core/policy.py": "fda46a0373725442a52f2a1c513efbc3056ae2f84b4dbcc39951c2ee0f238b38",
+    "forge/core/policy.py": "1b4e51b499af3af7401ac0b3dbb723a8c02e941092c6ec48082710f2cb2b4d6a",
     "forge/core/quality.py": "ac168003ffe0423dace11041a79ccac69576aac308f3802d3bd9c75f3ff2b148",
     "forge/core/quality_profiles.py": "3d74a4c6a2178e1e538802da5330bc3b4ecdefc43f96b3faa6ac6a96610657eb",
     "forge/core/readable.py": "d6e0cee4a2a376f6bdf1c2d0dc05dcf8bf4c7ff1b8bf369ec011d7bf31f323c2",
     "forge/core/readable_flight.py": "86d136460620e3c4d74775641a13a45e0b6b82859742fe9500de78297d066960",
-    "forge/core/readable_run.py": "46ccf1a66c9d87882a5a9a019d39f626d162e4fc98cc9c5c7e1a485f2562f86e",
+    "forge/core/readable_run.py": "2ed401da3516abf26a3e19dc28454f01fd0e09cebf73a6fd8f587af7afdfddff",
     "forge/core/recognize_tests.py": "eb1944d0f56aa33b5d75539eb2dc134152cde4772f91ec47e6dc6d52ab1ea131",
-    "forge/core/redaction.py": "76cd39d200fc2212eff852913d02b486f7fe6557055f04aa7d5d32fdd57cb446",
+    "forge/core/redaction.py": "129a3ad325723eeec071d001f3ab8151efcc346a997d05a7ae2447b236f999b6",
     "forge/core/session.py": "1cbdd0a858abc9dc59d47f1bb0a0641d9a00879cc073f1e03a2b4b5dd8f2dde3",
     "forge/core/shared_options.py": "61711a18a4b76f9f2155df7c942fc92e6e95f2939fa3f2bcc6f451385fa9298b",
     "forge/core/storage.py": "0a1966c51c0f3dea708b326fd894e7f49d4da326c66722adcdd76cbd7377d337",
@@ -245,7 +256,7 @@ RUNTIME_MANIFEST = {
     "forge/delivery/__init__.py": "60b2ab1a2aeb16ce850bbcf9dc8c151a734dd0ba33e139e969848afe4714ed1b",
     "forge/delivery/attestation.py": "67147ec053474031bfd723e7f620d0efc3423482e24334a25ae6fc50d2afb3ad",
     "forge/delivery/attestation_records.py": "8c26ccbfa415b5e96f43c7a090b2b07015625ec785b8d71e7740ebb5474f8a56",
-    "forge/delivery/certificate.py": "20e5df88aa91120a1f3e597270da8ca53034d86dbde78be6aa8627f80e42f11f",
+    "forge/delivery/certificate.py": "840d07feb0f245fd956cc102a3bca8a0e7763c644a5b4c9094d3d4263f576d12",
     "forge/delivery/delivery.py": "4ad475c4884d8c57ee29a688e35230bb8ed59d1a820721d0e637379494699d50",
     "forge/delivery/delivery_artifacts.py": "dc83b921f38e57c1cc06d373577be7b31c3cab016f6c547bedbe1f71bc0bc84c",
     "forge/delivery/delivery_cli.py": "57e0238b37ff819c01995241300fd9ffb4b79dc7c0bbaec6a89acd7b9013ca96",
@@ -307,7 +318,7 @@ RUNTIME_MANIFEST = {
     "forge/detached/recovery.py": "7221b25c4d656888fd1b3ea3d829f1c2d9a0bc4507d06b4a1b2ca83a5a2e4649",
     "forge/detached/secure_io.py": "423b4a54f0f71a13c0231d877ff6189b20530f6d0a6a357bd8ad99e7b766a97f",
     "forge/detached/sources.py": "b24561393329dc21d5e68f92c9e5d91bf2ff03c15e487f2e46852a3aa14187b9",
-    "forge/detached/test_hashes.py": "0a0bbe0b5f7a0848b3ff47c80a8c64e12a49c8a297bfb596c0c83096b17079e6",
+    "forge/detached/test_hashes.py": "b7a47a3dfc3db3989f9ff64c424392e0295f77f3947297d29b0bc1ca6dabbe92",
     "forge/detached/transaction_io.py": "fe9486ee699f30f77b8b49fb09480009b6a3b5492b24c6fa14c21f97655c0be6",
     "forge/detached/transaction_state.py": "0483a8a61c34add850a872717590575409db24813af947bf78ab03852130287f",
     "forge/detached/unit12_adapter.py": "1b51a650381436058329ac489070cfcde4ef5b9855dac5962a091b818d9f7a0a",
@@ -334,7 +345,7 @@ RUNTIME_MANIFEST = {
     "forge/guard/guard_tamper.py": "d82b8e1ab1a619188603d5f466638f694a2c6c91b7ddf570540586535d6e4dc1",
     "forge/guard/guard_text.py": "98f3eebbf0a735da5d613d8e53dd9f3a15e68a698e935a7b5886148566d5dc42",
     "forge/guard/guard_wget.py": "6e543565a063394deada7af332696ad47d74f908f37407d62cd47726dda96c50",
-    "forge/guard/guardrails.py": "e9b8e88378f4ad10786e95727e8a546f1bcfd8d5ae314132259d619b331148b0",
+    "forge/guard/guardrails.py": "4a0b0abd5885c94e75873f912eb8d1c1af48ef761919808382ea3f7b1c781979",
     "forge/guard/shell_effects.py": "367da4617f2f786751844931895e60d25b092c3884618c5168c832f0335b9241",
     "forge/guard/shell_expansion.py": "4750126e2c9b6eaebe8cf98bed1b523d54455fa5ed5402b1f0f8618ececb388b",
     "forge/guard/shell_globs.py": "468ed5ad12cac199ca34fd32079274d6d8bde2931d08bfe1693c0a62251a2bd9",
@@ -355,28 +366,28 @@ RUNTIME_MANIFEST = {
     "forge/guard/wipe_settings.py": "5201c3defc1a8dd8f8e98772940135d8bbe1c9e691c690f76254da27777a03a9",
     "forge/guard/wipe_tools.py": "b7885ed8984fffa7d845b59c41f471a8569cca9c7882755a83d964cece15bdce",
     "forge/hooks/__init__.py": "4562aabd31cffcc8bc7518c070e001cdb4567db38cc51b0c33ba14a5d9e79103",
-    "forge/hooks/context_hooks.py": "9d643d276769efd8b3abf96d8cadeb8975145d1cbc73b8bbd98bc7ef8d17e353",
-    "forge/hooks/finish_check.py": "fa54201b6d918f1a11ca024478c0ea6acaa424591797a6a033d04e226a66d72a",
+    "forge/hooks/context_hooks.py": "acf7da6f70d84c80e423e7372e3868b301ecd8c996cd7138895824519ffb48b2",
+    "forge/hooks/finish_check.py": "24c16fee426742f4fc8440d29518e706b47f229cfd15dfae195301044c050083",
     "forge/hooks/helper_allowlist.py": "830195f2b5de0712df6b27c41524c681781a93ac0ccbb4b85cd46e6a7166eee1",
-    "forge/hooks/hook_calls.py": "5dfe9cec9c06b1a75f1bc6b0ebd65406cec25993b7a4c2c3aec1046a13c457b3",
+    "forge/hooks/hook_calls.py": "5c0dd6fd94405ceb6be8e04b4d4c72ceedb8e2a4b56b5ead275c0e73e2cec3f7",
     "forge/hooks/hook_entries.py": "83ff59e9c1815bf88e89afa8b6cc68fcd5e99d68f213652d76373ed1c5daca48",
     "forge/hooks/hook_install.py": "7e50bdcada9b56624a75c41f16622214a3d1609ebb34c9ff8fb2d80f1e1348c6",
     "forge/hooks/hook_launcher.py": "81688dd0b5d2dce504036ceed909c2aaf1823c63d29de1acca0c371d8e864ca7",
-    "forge/hooks/hook_run.py": "573305e1706fef40c342dcfe873805f81c1d9a73e760d81a8ca0a03b48b5c536",
+    "forge/hooks/hook_run.py": "6186f759f145b7802ee7f2849b08e8dde2eba2bdacf5f7ef6df0b1ccacf0b4dc",
     "forge/hooks/hook_self_test.py": "a7bf1ae2e39e6ce9ebcd4c37f0bcb5b3eb15cd7d100469856a7f88f5c9255b8b",
     "forge/hooks/hook_settings.py": "c126e306413574c6a14f12f127c02085f57d29071b0189da7105f3a39c1f9f8a",
     "forge/hooks/hook_table.py": "1daa4318e87e5c91f970b6b7ffd8e60b038abac6cf61c5e9355db6691631e11e",
     "forge/hooks/hooks.py": "c7fb1430b3372e870604702335e4b6a622b1719e3e4bb2db5c0cdb9cab9ba820",
     "forge/hooks/hooks_cli.py": "6aa4f60db93f398404282a07e7cf6b4f5bc84eb7e506000212de5fae83fef749",
     "forge/hooks/resume_brief.py": "ef19e2f4cce7fa65291196ada58d22aaeac3f242db2cc14aa21eec151718185c",
-    "forge/hooks/rule_briefs.py": "db35c1ddf39c59da614361ded07d0867c370de4c756cc70a1f9dcc68ac3fd49b",
+    "forge/hooks/rule_briefs.py": "3d1dedcaf5f1e142ee2c892486caeae0fd3b41a9ff01f0866f26e942629eda02",
     "forge/hooks/stop_gate.py": "a75f611b5e161dcaab4e0d20054169ced33de14cb39329654c23ce4e0db7bfb0",
     "forge/implement/__init__.py": "6abfaba3c059c9dd570881b3be031260bf8da63c2c75dc2bdc6172945be014d3",
     "forge/implement/actions.py": "93b52feb8607a609b0ccb0e354e4b2874da886ed56d42258e7a40486a5ab4ae6",
     "forge/implement/build_measurements.py": "735817b053324845c964805daf76edba7e815fbb14ca3b23126e211a79a3ebe8",
     "forge/implement/carried.py": "9dacbfe2e63adf8d162cf0afe3afa5d7da056564b01655471922c3b691ae212b",
     "forge/implement/debugging.py": "24de3e5ddaa2a9ac37d371a564736843828b126828ba0e0227675f81b1eb03a9",
-    "forge/implement/direct.py": "043aa90a9d1db2e9727130c175b8dfbc70876394045f6a36dabf49bff1ffcec0",
+    "forge/implement/direct.py": "7479b523258a95bfaf524e8efa74e80eba82da817476e09637179e36ecdb9d30",
     "forge/implement/direct_stages.py": "e8f49308d0765e130f31217d1e45179fbb200127765f03c68906cfc8809c9257",
     "forge/implement/implement_cli.py": "c752d83c9fe705730b0d8acba6debcfdd352a13e0adfef876b91ec4b37332662",
     "forge/implement/implement_setup.py": "5793dd546d2ffe552077bf2029ef8667889d616ef40a03f9695d9b514c24fc41",
@@ -388,8 +399,8 @@ RUNTIME_MANIFEST = {
     "forge/implement/scheduling.py": "2408989d269ee90b32b0abefc0f8ed293f10e3897215f91761451ca70620dd23",
     "forge/implement/session_links.py": "72710fec5558c65035e633c82bfe511cb0e807a74cbbc24aabb26c5b40b7670c",
     "forge/implement/state.py": "480abd3c2485544e42dae5240592a7abb2854dbce2b5c7b5fcc16c3592779ffb",
-    "forge/implement/state_first.py": "574bb0e850dd7da889736c1402bef8a8a7778ebb0c493c34e5c50b06c7e0059f",
-    "forge/implement/status.py": "b928dc96cddadd2f28c014e391ccf805f37d15e09b0111cee899e22504bb0137",
+    "forge/implement/state_first.py": "34e8264b00d9a4499b0c7d92340a478ef54017a7c93cdba51e11cb7172bb3926",
+    "forge/implement/status.py": "b285bc03e962ec430bf7e6bc626a33a79ae53e5e595ef4936983fb8119d7e713",
     "forge/implement/usage.py": "cd6efb21bbb52775c56fb280271d344c71a396130e250e9f2cb83d652483cc70",
     "forge/install/__init__.py": "7db8061e26b27e3ea6326cb2de5db4388cbe673f2051c45318e39a397b27e3ce",
     "forge/install/automatic_updates.py": "6b1a8e68f29b1d3b36b06090805867a45e0c969d0b223e6110cff990e2641e58",
@@ -400,9 +411,24 @@ RUNTIME_MANIFEST = {
     "forge/install/install_cli.py": "3dd80d82086bb24a1ae2ba7be2532fdd03182aaf7696d960527a0592cf2e99ae",
     "forge/install/installation.py": "7a8ca2d02aa43e366dc4cd46c04b0aa1574600fd19ce2621243c656c52809e5d",
     "forge/install/plugin_cache.py": "08b395da7c9c813dd4fcdb798bf4e952d4c3d54521b085c31ca71d211b95d43e",
+    "forge/issues/__init__.py": "ef91ff6fb5b5d20979b812bc42cf53e364949e0385f199f51a70fd065d43aaac",
+    "forge/issues/issue_command.py": "d500148459af100fbb3907c7c54db5f91707b62fe0efefa8a6a5c470666f82af",
+    "forge/issues/issue_leads.py": "697d64393e10fcfcefbac205d7856deaf120b36a0be55d37a868e2e0b5fb44a9",
+    "forge/issues/issue_left.py": "b69ea2e2e4e13357389945fffe2ee6e2817fdd7c8aa84bb0062f1e987218d7cd",
+    "forge/issues/issue_list.py": "0f6a7114bc87d04c98ae3a809843f9de360c1ca2f8779789ce835b499ea4085e",
+    "forge/issues/issue_privacy.py": "10caf34bf7bb378f8243f295484c2501742444e81d46b6af05f056f6b941d5eb",
+    "forge/issues/issue_reader.py": "993b30d99a30bd76ca6916e09932c0b98225b649ecbf72f165d5dafc589d6dfe",
+    "forge/issues/issue_record.py": "de63da5b10db8977c5d1c768f940c946e0c05acf6a7164de9a991cf467180705",
+    "forge/issues/issue_send.py": "fb982f8fac263d8d2cf886e83d0a6295caffd8e0fb6ecdf1068b51647225b9f9",
+    "forge/issues/issue_shelf.py": "acd415888e8850898773a1099b90f4cf613a66f43bcee2533c6653109074a907",
+    "forge/issues/issue_sort.py": "2bc0a41e7d674c269e04dc2d5c8c4c6d3e116cb17522d5d150a59720721cb1f5",
+    "forge/issues/issue_source.py": "04346e44dc5371af0a87761a4e7972961bfd585c53bed534c6c265acdc1f9f19",
+    "forge/issues/issue_text.py": "46213ef3f63a92f059b8987560f32ee522b3113653e36424e31ac3c3e21b31bb",
+    "forge/issues/issues.py": "153ede80884966b2f4f346f3963cc30ce63a386f023471551a999131a19b8461",
+    "forge/issues/issues_cli.py": "45b2dd0608aabd42cc05cf3dd9e5372660171b151dd36414e39d95b919eadf7c",
     "forge/plan/__init__.py": "27c8d74841a6cbe1c63e163b6d73a38ceb8e1bc197f1083f5590486dfd1f2ae1",
     "forge/plan/admission.py": "c8137b7532c42046db40f48fa050fd15c7e6aa4e79d362378c6b2eb670bfd642",
-    "forge/plan/artifacts.py": "47e2b25c40fadc209840e5f1bc9776fe2bc53fde4554cb91c97aca060965d85b",
+    "forge/plan/artifacts.py": "006729565b06a6ffef94c7a9784c82fdbb811ee58b146abebde09773c03c1bcd",
     "forge/plan/context.py": "16cee0bd0876efb9608f179818cf52843a4f3216377144979a4551feb71955a3",
     "forge/plan/context_links.py": "19996146ec2f351c59882d3d0c31c8473f62d83bd5a610a333719d06ec9a7319",
     "forge/plan/decisions.py": "d86e652b96fcb368009b941f32fcfc2c5fa14335f003d1cfe1db8eb8c08b17cb",
@@ -426,12 +452,12 @@ RUNTIME_MANIFEST = {
     "forge/project/architecture.py": "5bccd70233bbca1de76b37e445d55bfdd89b36a53df8ca909407083d19a308f1",
     "forge/project/brief.py": "901f96bc12a561f985dd71cfa4dfe8d5afc66f8624d1da069546a1eaf95ca4d0",
     "forge/project/features.py": "4f620a84b75fa66aa3a69a289ae4d3b664ed954adc7aa21c8e02fb33cf4741a8",
-    "forge/project/handover.py": "84a56c4dfeb096c3f1a0c1fceb2ad1d9a6e3070329b6227092d058d201ae9356",
-    "forge/project/help_project.py": "4a79daa0916cd2c0aa83f48d8bb48b5ad79f1fba306083d2bcd856be44438b3d",
+    "forge/project/handover.py": "4c3b824d19151ec8899d21f6aedc1e4e33cd86eaa024cd3fc8f36272f46732d3",
+    "forge/project/help_project.py": "485814ce70ad2fde63522fe5ee1d8f83445996239dce47878726ca9c065c4dd0",
     "forge/project/journeys.py": "374b2264aadbf02afaf4b892a3d5114e9625c202443cd5b64a8c466045df23bb",
     "forge/project/ledger.py": "a9b895802526b54373e4eb89d90174f8dcc68e770aa6a1d674b3373acbedc0d4",
     "forge/project/ledger_steps.py": "2f41cb5903bc937923de8f421146163f965581605dca2586b15d50b86e0320cb",
-    "forge/project/ledger_text.py": "1187c7e97c9b38a7c065b55f25660037ad9641de1d9c6f05b28a98c705c66333",
+    "forge/project/ledger_text.py": "b3b2a62d3f0c2ac516bd96a6f4ec00ac142374149a8e39a743383bddff15d088",
     "forge/project/lesson_commands.py": "e31a4e9fe8964aa3b2c0e4416088bbce6f79ca4db0645654a0f7a49915c680cc",
     "forge/project/lessons.py": "650584a55437b25d58593a872552aff0c17fead9657e15f7fc8a530261665772",
     "forge/project/project_cli.py": "69d7a97d9ba27355e108df33dd334a4478596a89e57de8ea226a5b752e08ea28",
@@ -455,8 +481,8 @@ RUNTIME_MANIFEST = {
     "forge/pull_requests/pr_conflicts.py": "5d711abb3923b125c008ab556d803ed16aa40ab1def750701224bd87d0eab9b2",
     "forge/pull_requests/pr_ready.py": "abb2d76fc55c047c0ae2f74c8a06ef14c6b4b53f0b898e9c1e7dfa5861fca633",
     "forge/pull_requests/pr_split.py": "fc44349c88970e6f45ff539aa4ba96be9d8782550a5131436723554aba5a1ff5",
-    "forge/pull_requests/pull_requests.py": "785ce2bfd0129e64d1664143d13eee7444725fddcd6634b0b3d00be3c5c2cce6",
-    "forge/pull_requests/pull_requests_cli.py": "f534e3b6479a460cec9cb49f1f14e5e001e86009896fe8ad079af5ba05b7b0eb",
+    "forge/pull_requests/pull_requests.py": "91581a72ca1075676b6728f111ab3efa36ec220c4669cf2886d3a273e7150ff4",
+    "forge/pull_requests/pull_requests_cli.py": "df98408685c5cccbf90815c96c6f2982f95ce8d782d6179d6e6493799946ebff",
     "forge/pull_requests/rehearsal.py": "e4b1674b7f180f584fb28422854f194ffcb1959153b40956f39a0de51daceaf1",
     "forge/review/__init__.py": "b425294a15d7fef0fc525b8c1cecd3de659feb3d4410037886d810ffd90a45cd",
     "forge/review/doc_check.py": "d5a924976eb9e98b514ea1fceb85243cb18ca4dd5e5dcff956b229577b925c8b",
@@ -533,7 +559,7 @@ RUNTIME_MANIFEST = {
     "forge/undo/lost_files.py": "bea9bf412232266bb06947fe8eaf9548f258ccfc21351426ecb2dd0712c51583",
     "forge/undo/undo.py": "4f08bb964f796c4044c8675f6b772c0e98c625983798478a0e181c82a2676e5f",
     "forge/undo/undo_cli.py": "df69944cfbe633237f13bf18af67bd809197acf3c1932b6dfcf989b4e3d15c64",
-    "forge/undo/undo_hooks.py": "77857dda41c6608abc1301a6399dad410a2e2871cee1f14cc26bf378d14e2073",
+    "forge/undo/undo_hooks.py": "b20e1533fc470d8855bc18b47fb09666fdbbf4cbffece5e4c618a1579f2c4d68",
     "forge/undo/undo_marks.py": "9d421418fa5a2930ce848606f65aeee3bf3f01d1a0e49316cd4625d61b5bc632",
     "forge/undo/undo_pick.py": "60ec753e4baadddb3f47705ba007c03ccfb15968fb6442105d72a8e4ef5ebb35",
     "forge/undo/undo_plan.py": "24220cc90a2c2c6bf740fd6aecc25412fae8e1bb7e6d131b2c0c0ec1953b9552",
@@ -585,7 +611,7 @@ GUARD_INPUT_LIMIT = 32 * 1024 * 1024  # The guard reads at most this much of an 
 
 
 # Hooks besides the guard that answer without the other commands' parsers.
-LIGHT_HOOKS = ("brief", "brief-reset", "undo", "undo-command", "check-start", "check")
+LIGHT_HOOKS = ("permission", "brief", "brief-reset", "undo", "undo-command", "check-start", "check")
 
 
 def light_run(raw_args: list[str]) -> bool:

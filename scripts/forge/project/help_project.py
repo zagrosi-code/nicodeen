@@ -34,6 +34,11 @@ TOPICS = {
                    r"(?:block|stop|prevent) (?:\w+ ){0,4}(?:from|delet\w*|push\w*|read\w*|command\w*)|before (?:you|it|the agent) (?:stops?|finish\w*)",
                    ["hooks install", "hooks self-test", "hooks uninstall"],
                    "Use nicodeen to block risky commands in this project, and to keep you working until its tests pass."),
+    "issues": (r"issues?[ /]#?\d+|(?:open|github|our|stale|duplicate) issues|which issues (?:are|can|could|should)|triag\w*|backlog|"
+               r"(?:file|open|draft|create|sort|label|close|go through) (?:(?:an?|the|this|that|these|those|all|any|our|my|some|every|each|new|old|open|stale|duplicate|github|\d+) ){0,4}issues?|"
+               r"(?:file|turn|post|write) (?:\w+ ){1,6}(?:as|into) (?:(?:an?|new|github) ){0,2}issues?",
+               ["issues read", "issues list", "issues sort", "issues left", "issues send"],
+               "Use nicodeen to go through our open issues: show which are ready to build, and ask me what only I can answer."),
     "screens": (r"(?:did|does|do) to (?:\w+ ){0,2}(?:screens?|pages?)|(?:did|does|has|have) (?:\w+ ){1,4}chang\w* (?:\w+ ){0,3}(?:look|layout|screens?|pages?)|"
                 r"which (?:screens?|pages?) (?:\w+ ){0,4}(?:chang\w*|mov\w*)|before[- ]and[- ]after (?:pictures?|screenshots?|images?)|visual (?:regress\w*|diff\w*)",
                 ["design compare"],
@@ -220,8 +225,8 @@ def _guidance(topic: str, plans: list[dict], notes: list[dict], packages: list[d
             needs.append("Identify the test command and affected files. No Python or TypeScript sources detected.")
     if topic in {"review", "impact", "team", "delivery", "pull-request"} and not tools["git"]:
         needs.append("Git is missing from PATH. Local repository checks need Git.")
-    if topic in {"delivery", "pull-request"} and not tools["gh"]:
-        needs.append("GitHub CLI is missing from PATH. A remote status refresh requires an authorised connection.")
+    if topic in {"delivery", "pull-request", "issues"} and not tools["gh"]:
+        needs.append("GitHub CLI is missing from PATH. " + ("Issues are read through it." if topic == "issues" else "A remote status refresh requires an authorised connection."))
     if topic == "updates":
         needs.append("See docs/automatic-updates.md. Setup requires macOS, Git, curl and an enabled official "
                      "installation. Only install the per-user 09:00 LaunchAgent on explicit request.")

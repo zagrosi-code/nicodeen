@@ -312,12 +312,24 @@ def test_code_spans_end_where_reading_each_later_line_of_their_paragraph_ends_th
         return None if any(layout._ends_span(row, containers) for row in rows) else close.end()
 
     pieces = ["`", "``", "```", "x", " ", "\n", "\n\n", "# h\n", "~~~\n", "<!--", "-->", "[x](x.md)", "- ", "    ", "> ",
-              "* * *\n", "---\n", "=\n"]
+              "* * *\n", "---\n", "=\n", ">", "\n>", "\n  ", "\n     # h", "\t", "\r"]
     generator = random.Random(118)
-    texts = ["".join(generator.choices(pieces, k=generator.randint(1, 24))) for _ in range(3000)]
+    texts = ["".join(generator.choices(pieces, k=generator.randint(1, 24))) for _ in range(5000)]
     expected = [(layout.visible_markdown(text), links.local_links(text)) for text in texts]
     monkeypatch.setattr(layout, "code_span_end", line_by_line)
     assert [(layout.visible_markdown(text), links.local_links(text)) for text in texts] == expected
+
+
+@pytest.mark.parametrize("marker", ["", ">", "1. "])
+def test_code_spans_that_never_close_do_not_read_the_rest_for_each(modules, monkeypatch, marker):
+    # Anyone may write runs of 60 lengths, each inside other containers, that all close only behind a long paragraph.
+    layout, asked = modules.markdown_layout, []
+    ends_span = layout._ends_span
+    monkeypatch.setattr(layout, "_ends_span", lambda *line: asked.append(line) or ends_span(*line))
+    runs = ["`" * length for length in range(1, 61)]
+    text = "".join(f"{marker * depth} a{run}\n" for depth, run in enumerate(runs)) + "a\n" * 2000 + "\n" + " ".join(runs)
+    assert "hidden" not in layout.visible_markdown(f"{text}\n<!-- hidden -->")
+    assert len(asked) < 10_000
 
 
 @pytest.mark.parametrize("text", [
