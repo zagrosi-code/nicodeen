@@ -231,7 +231,7 @@ COMMANDS = {
     "a folder for neither": (scripts(test_server="mocha server --recursive", test_client="jest client"), "lib/desk.test.js", None),
     "a word that may be a folder or a value": (scripts(test="jest --globals client", test_server="mocha server"), "client/desk.test.js", None),
     "a runner for one part": (scripts(test="mocha", test_ui="jest"), "ui/desk.test.js", "npx jest ui/desk.test.js"),
-    "a folder after an option that few know": (scripts(test_server="mocha --grape server/", test_client="jest client"), "lib/desk.test.js", None),
+    "a folder after an option that few know": (scripts(test="jest", check="mocha --grape server/"), "server/desk.test.js", None),
     "settings that no script speaks of": ({"package.json": "{}", "vitest.config.ts": "export default {};\n"}, DESK, "npx vitest run test/desk.test.js"),
     "the usual one of two": (scripts(test="mocha", test_ui="jest"), "lib/desk.test.js", "npx mocha lib/desk.test.js"),
     "two in one script": (scripts(test="jest && mocha"), DESK, None),
@@ -375,6 +375,11 @@ ABOUT = {
                                                        "shop/till/filters.py", ["tests/letters/test_filters.py", "tests/till/test_filters.py"]),
     "one in all folders but one": ({"tests/old/till/pound/test_filters.py": A_TEST[".py"], "tests/tests.py": brings("from shop.till.pound.filters import PriceFilter", "PriceFilter()")},
                                    "shop/till/pound/filters.py", ["tests/old/till/pound/test_filters.py"]),
+    "one in no folder of its": ({"tests/test_filters.py": A_TEST[".py"], "tests/tests.py": brings("from shop.till.filters import PriceFilter", "PriceFilter()")}, "shop/till/filters.py", ["tests/tests.py"]),
+    "one in a folder with a number": ({"tests/v1/test_filters.py": A_TEST[".py"], "tests/tests.py": brings("from shop.till.v1.filters import PriceFilter", "PriceFilter()")},
+                                      "shop/till/v1/filters.py", ["tests/v1/test_filters.py"]),
+    "one among the unit tests": ({"tests/unit/till/test_filters.py": A_TEST[".py"], "tests/tests.py": brings("from shop.desk.till.filters import PriceFilter", "PriceFilter()")},
+                                 "shop/desk/till/filters.py", ["tests/unit/till/test_filters.py"]),
     "a word of its name in another form": ({"tests/till/test_price_filter.py": A_TEST[".py"], "tests/tests.py": brings("from shop.till.price_filters import PriceFilter", "PriceFilter()")},
                                            "shop/till/price_filters.py", ["tests/till/test_price_filter.py"]),
     "its only word in another form": ({"tests/test_filter.py": A_TEST[".py"]}, "shop/filters.py", ["tests/test_filter.py"]),
@@ -430,7 +435,7 @@ def test_of_several_tests_the_one_that_is_about_a_file(forge, tmp_path, name):
     {"shop/till/desks/base.py": "class TillDesk: ...\n", "shop/mail/desks/letters/base.py": "class LetterDesk: ...\n",  # And one that imports it from a folder called alike.
      "tests/mail/tests.py": "from shop.mail.desks.letters.base import LetterDesk\n\n\ndef test_it(): LetterDesk()\n"},
     {"shop/billing.py": "", "shop/test_mail.py": "from shop import mail\n\n\ndef test_it(): ...\n"},
-    {"shop/mail/base.py": "", "shop/desk/base.py": "", "shop/till/base.py": "", "tests/till/test_base.py": A_TEST[".py"]},  # It belongs to the third.
+    {"shop/till/mail/base.py": "", "shop/till/desk/base.py": "", "shop/till/pound/base.py": "", "tests/till/pound/test_base.py": A_TEST[".py"]},  # It belongs to the third.
     {"shop/till/desk/base.py": "", "shop/till/mail/base.py": "", "tests/till/mail/test_base.py": A_TEST[".py"], "tests/desk_money/test_base.py": A_TEST[".py"]},  # One less near than that.
     {"shop/admin/base.py": "class AdminBase: ...\n", "tests/files/test_base.py": A_TEST[".py"], "tests/fields/test_base.py": A_TEST[".py"]},  # Tests of who knows what.
     {"shop/billing.py": "", "tests/test_billing_printer.py": A_TEST[".py"]}, {"shop/till/desk/billing.py": "", "tests/test_billings.py": A_TEST[".py"]},  # Of something that is called alike.

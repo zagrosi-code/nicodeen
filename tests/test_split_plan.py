@@ -144,7 +144,7 @@ CUT = {
                                                 "open": "function open() {\n" + LONG + "}\n"}, "", ""),
     "a pattern that an arrow returns": ("till.ts", "", {"kept": "function kept(rows: string[]) {\n  return rows.filter(row => /^['`{]/.test(row));\n}\n",
                                                        "most": "const most =\n  /[`(]/;\n", "open": "function open() {\n" + LONG + "}\n"}, "", ""),
-    "a backtick in the text of a page": ("till.tsx", "", {"Till": "function Till() {\n  return <p>Write \\`total\\` or {\n    most} here</p>;\n}\n", "open": "function open() {\n" + LONG + "}\n"}, "", ""),
+    "a backtick in the text of a page": ("till.tsx", "", {"Till": "function Till() {\n  return <p>Write \\`total\\` or {most} here</p>;\n}\n", "Mark": "const Mark = () => { return <p>Write \\`</p>; };\n", "open": "function open() {\n" + LONG + "}\n"}, "", ""),
     "a function that takes apart what it is given": ("till.tsx", "", {"rows": "const rows = 1;\n", "Till": "export const Till = ({\n  total,\n  most = 2,\n}: Props) => {\n" + LONG + "};\n"}, "", ""),
     "one with a name": ("till.tsx", "", {"rows": "const rows = 1;\n", "Till": "export default function Till({\n  total,\n  most = 2,\n}) {\n" + LONG + "}\n"}, "", ""),
     "one that waits": ("till.ts", "", {"rows": "const rows = 1;\n", "load": "export const load = async ({\n  total,\n  most = 2,\n}) => {\n" + LONG + "};\n"}, "", ""),
