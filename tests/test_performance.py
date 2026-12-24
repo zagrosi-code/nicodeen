@@ -168,7 +168,7 @@ def test_each_side_runs_its_own_code_behind_a_variable_that_leads_into_the_proje
     assert report["success"] and report["counters"]["queries"] == {"before": 2, "after": 102, "limit": 200, "status": "passed"}, report
 
 
-@pytest.mark.parametrize("text", ["python3 ~/shop/bin/cost.py", "cd $HOME/shop && bin/cost", "cd ${{HOME}} && python3 shop/bin/cost.py", "%USERPROFILE%/shop/bin/cost",
+@pytest.mark.parametrize("text", ["python3 ~/shop/bin/cost.py", "cd $HOME/shop && bin/cost", "cd ${{HOME}} && python3 shop/bin/cost.py", "%USERPROFILE%/shop/bin/cost.py",
                                   "cd {home} && python3 shop/bin/cost.py",
                                   pytest.param("cd {home}/sh\\op && bin/cost", marks=pytest.mark.skipif(os.name == "nt", reason="There it parts folders"))])
 def test_what_still_leads_into_the_project_is_refused(cost, monkeypatch, text):

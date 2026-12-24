@@ -163,7 +163,7 @@ TEST_MANIFEST = {
     "test_parallel_ownership.py": "bf068ec0bca1449293e59c892e37da82549edb574fc5089c8369b1b18f9f330d",
     "test_parsed_plan_reuse.py": "22e46722adf88a2f0aa9e282c2bd9ed74abe241259d205ff725443adaff7a535",
     "test_patch_scope.py": "2cc1c6a2873a249cb0cc312b88897dcb6758c159651fd6c7f051f70e4240190a",
-    "test_performance.py": "775b2d7bce93a69d8ebaf2b4af7d2dc5ddc3025db3581c8d9ed364b04a0d58f3",
+    "test_performance.py": "50f938b46380c66011ce391d443921f922ebc1fbd95fd876e0e548f06d03b1aa",
     "test_pinner_reads.py": "0cff8d5a22643e517d26c84dde1b9d5b7efdad6e100c530f8205d76896ad9498",
     "test_plan_modes.py": "4640b7d2af1ee79398a27a41e117f23c6bf12cc0acdcc3eae3e92d7450b8c1ce",
     "test_plan_names.py": "5b02f8bc13ef9d72bb32a0a237a3b1956e440dd9917efa036120a15b8965776d",
