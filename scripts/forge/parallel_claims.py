@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
+import os
 from pathlib import Path, PurePosixPath
 import re
 from typing import Any, NamedTuple
@@ -17,20 +18,20 @@ from . import leftovers as _leftovers
 from . import markdown as _markdown
 from . import mutable_inputs as _mutable_inputs
 from . import output as _output
+from . import parallel_checks as _checks
 from . import parallel_collisions as _collisions
 from . import parallel_ledger as _ledger
 from . import parallel_packet as _packet
+from . import parallel_worktree as _worktree
 from . import provenance as _provenance
 from . import red_runs as _red_runs
 from . import sections as _sections
 from . import storage as _storage
-from . import verification as _verification
 from .command_args import command
 
 DONE, BLOCKED = "done", "blocked"
-OUTSIDE, THEIRS = "outside", "theirs"  # A file that no section names, and one that another section does.
-# Options that run a part of a check, so that a pass says little about the whole of it.
-NARROWS = frozenset({"-k", "-t", "-g", "-run", "--grep", "--filter", "--testNamePattern", "--deselect", "--ignore", "--lf", "--last-failed"})
+OUTSIDE, THEIRS, HIDDEN = "outside", "theirs", "hidden"  # A file that no section names, one that another section does, and one that Git ignores.
+MANY = 8  # More files than this of one folder are named by the folder.
 MARKED = re.compile(r"[<>]{7} \S")  # Git's marks around the two sides of a conflict.
 
 
@@ -70,7 +71,10 @@ def compare(run: _ledger.Run, worker: _ledger.Worker, said: dict[str, Any]) -> l
     if not said:
         return [Finding("no-report", "", "it ended without a report")]
     try:
-        found = [*_branch(worker), *_files(run, worker, said), *_runs(worker, said), *_change(worker)]
+        text = _diff(worker)
+        # Moved files under both names, as the plan names files.
+        changed = sorted({_from_target(worker, path) for change in _integrity.parse_diff(text) for path in (change.path, change.old_path) if path})
+        found = [*_branch(worker), *_files(run, worker, said, changed), *_runs(worker, said, changed), *_change(worker, text)]
     except _integrity.IntegrityError as exc:
         raise ValueError(str(exc)) from exc
     return sorted((item for item in dict.fromkeys(found) if item.name not in worker.accepted), key=lambda item: item.judged)
@@ -78,8 +82,7 @@ def compare(run: _ledger.Run, worker: _ledger.Worker, said: dict[str, Any]) -> l
 
 def _branch(worker: _ledger.Worker) -> Iterator[Finding]:
     root = Path(worker.worktree)
-    on = (_provenance.git(root, "symbolic-ref", "-q", "--short", "HEAD", check=False) or "no branch").strip()
-    if on != worker.branch:
+    if (on := _ledger.branch(root) or "no branch") != worker.branch:
         yield Finding("branch", "", f"its worktree is on {on} and not on {worker.branch}, which it was given")
     elif not any(_provenance.is_ancestor(root, worker.base, side) for side in ("HEAD", "MERGE_HEAD")):  # The second while it settles a clash.
         yield Finding("base-moved", "", f"its branch no longer holds {worker.base[:9]}, the commit it was to build on")
@@ -90,103 +93,124 @@ def _branch(worker: _ledger.Worker) -> Iterator[Finding]:
 # Its files
 
 def _diff(worker: _ledger.Worker) -> str:
-    """The worktree as it is against the commit it builds on, new files included and the plan left out."""
+    """The worktree as it is, and as it would be committed, against the commit it builds on."""
     root = Path(worker.worktree)
-    plan = tuple(f"{name}/" if (root / name).is_dir() else name for name in worker.leave_out)
-    with _integrity._scratch_index(root, plan, "--intent-to-add", every_file=True) as env:
+    with _worktree.scratch_index(root, worker.leave_out, "--intent-to-add") as env:
+        env.pop("GIT_DIFF_OPTS", None)  # It could widen the hunks, which are read one by one.
         ran = _integrity._git(root, "-c", f"core.bigFileThreshold={_change_snapshot.MAX_TEXT}", "diff", "--no-color", "--no-ext-diff", "--no-textconv",
                               "--unified=1", "--inter-hunk-context=0", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short", worker.base,
-                              "--", ":/", *(f":(exclude,top,literal){name}" for name in worker.leave_out), env=env)
+                              "--", *_worktree.besides(worker.leave_out), env=env)
     return _integrity._checked(ran, "compare the worktree").stdout.decode("utf-8", "replace")
 
 
 def _from_target(worker: _ledger.Worker, path: str) -> str:
-    """A path from the checkout's root as the plan names it, from the folder it builds in."""
+    """A path from the checkout's root as the plan names it, from the folder it builds in. One outside that folder starts with a slash."""
     inside = PurePosixPath(Path(worker.target).relative_to(worker.worktree).as_posix())
     return str(PurePosixPath(path).relative_to(inside)) if PurePosixPath(path).is_relative_to(inside) else f"/{path}"
 
 
-def files_changed(worker: _ledger.Worker) -> list[str]:
-    """What a worker changed, moved files under both names, as the plan names files; one outside the plan's folder starts with a slash."""
-    changes = _integrity.parse_diff(_diff(worker))
-    return sorted({_from_target(worker, path) for change in changes for path in (change.path, change.old_path) if path})
+def _reported(worker: _ledger.Worker, said: dict[str, Any]) -> set[str]:
+    """The files that a worker names, as the plan names files: it may give them in full, or from the root of its worktree."""
+    top, target, found = Path(worker.worktree), Path(worker.target), set()
+    for name in said.get("files", []):
+        place = next((path for path in (target / name, top / name) if os.path.lexists(path)), target / name)
+        place = Path(os.path.realpath(place.parent), place.name)  # The file itself may be a link.
+        found.add(_from_target(worker, place.relative_to(top).as_posix()) if place.is_relative_to(top) else name)
+    return found
 
 
-def allowed(run: _ledger.Run, worker: _ledger.Worker, path: str) -> bool:
-    """Whether a section may write a file: it owns it or its folder, the hand-out named it, every section may, or it is the snapshot of a
-    test that it owns."""
+def only_there(run: _ledger.Run, worker: _ledger.Worker, said: dict[str, Any]) -> list[str]:
+    """What a section owns, its worker names or its settings got new that Git ignores, so that it does not come in and its worktree alone has it."""
+    accepted = {name.partition(":")[2] for name in worker.accepted if name.startswith(f"{HIDDEN}:")}
+    settings = {_from_target(worker, name) for name in _worktree.settings_changed(Path(run.root), Path(worker.worktree))}
+    places = {os.path.join(worker.worktree, name[1:]) if name.startswith("/") else os.path.join(worker.target, name): name
+              for name in sorted({*worker.owned, *_reported(worker, said), *accepted, *settings})}
+    there = "\0".join(filter(os.path.lexists, places)).encode("utf-8", "surrogateescape")
+    ignored = _provenance.git_bytes(Path(worker.target), "check-ignore", "-z", "--stdin", check=False, data=there)
+    return [places[place.decode("utf-8", "surrogateescape")] for place in (ignored or b"").split(b"\0") if place]
+
+
+def _may_write(run: _ledger.Run, worker: _ledger.Worker, path: str) -> bool:
+    """Whether a section may write a file: it owns it or its folder, the hand-out named it, every section may, or it is the snapshot of a test
+    that it owns."""
     place = PurePosixPath(path)
     return (_collisions._owns([*worker.owned, *run.options.get("share", [])], path) or path in worker.meets
             or place.parent.name == "__snapshots__" and any(place.name.startswith(PurePosixPath(name).stem) for name in worker.owned))
 
 
-def _owner(run: _ledger.Run, worker: _ledger.Worker, path: str) -> str:
-    """Whose file it is, for a file that is not this section's."""
+def _others_files(run: _ledger.Run, worker: _ledger.Worker) -> list[tuple[str, list[str]]]:
+    """The other sections, of its plan or in other hands, with the files that belong to each."""
     planning = Path(worker.planning)
-    for name in _sections.check_section_progress(planning).get("sections", []):
-        if name != worker.short and _collisions._owns(_sections.section_metrics(name, planning / "sections" / f"{name}.md", {})["files"], path):
-            return name
-    return next((other.section for other in run.open_workers if other.section != worker.section and _collisions._owns(other.owned, path)), "")
+    return [*((name, _sections.section_metrics(name, planning / "sections" / f"{name}.md", {})["files"])
+              for name in _sections.check_section_progress(planning).get("sections", []) if name != worker.short),
+            *((other.section, other.owned) for other in run.open_workers if other.section != worker.section)]
 
 
-def _files(run: _ledger.Run, worker: _ledger.Worker, said: dict[str, Any]) -> Iterator[Finding]:
-    changed, target = files_changed(worker), Path(worker.target)
+def _strangers(run: _ledger.Run, worker: _ledger.Worker, changed: Iterable[str]) -> list[Finding]:
+    """The files among those that changed which the section may not write and that nobody accepted, many of one folder by its name."""
+    strange = [path for path in changed if not _may_write(run, worker, path)]
+    others, folders = _others_files(run, worker) if strange else [], tuple(name for name in worker.accepted if name.endswith("/"))
+    groups: dict[tuple[str, str], list[str]] = {}
+    for path in strange:
+        whose = next((name for name, files in others if _collisions._owns(files, path)), "")
+        if not (name := f"{THEIRS if whose else OUTSIDE}:{path}").startswith(folders) and name not in worker.accepted:
+            top, inside, _ = path.lstrip("/").partition("/")
+            groups.setdefault((whose, top if inside else path), []).append(path)
+    found = []
+    for (whose, _), paths in groups.items():
+        kind, which = (THEIRS, f"belongs to {whose}") if whose else (OUTSIDE, "its section does not name")
+        if len(paths) > MANY:
+            folder = os.path.commonpath(paths).replace(os.sep, "/") + "/"
+            found.append(Finding(kind, folder, f"it changed {len(paths)} files in {folder}, such as {paths[0]}, which {which}", True))
+        else:
+            found += [Finding(kind, path, f"it changed {path}, which {which}", True) for path in paths]
+    return found
+
+
+def slipped_in(run: _ledger.Run, worker: _ledger.Worker, commit: str) -> list[Finding]:
+    """What a commit of a worker's work holds beyond its section, as a commit hook can add it."""
+    listed = _provenance.git(Path(worker.worktree), "diff", "--name-only", "--no-renames", "-z", worker.base, commit) or ""
+    return _strangers(run, worker, [_from_target(worker, name) for name in listed.split("\0") if name])
+
+
+def _files(run: _ledger.Run, worker: _ledger.Worker, said: dict[str, Any], changed: list[str]) -> Iterator[Finding]:
     if not changed:
         yield Finding("nothing-changed", "", "it changed no file")
         return
-    for path in changed:
-        if not allowed(run, worker, path):
-            whose = _owner(run, worker, path)
-            yield Finding(THEIRS if whose else OUTSIDE, path, f"it changed {path}, which {f'belongs to {whose}' if whose else 'its section does not name'}", True)
-    ignored = _provenance.git_bytes(target, "check-ignore", "-z", "--stdin", check=False,
-                                    data="\0".join(path for path in {*worker.owned, *said["files"]} if (target / path).is_file()).encode("utf-8", "surrogateescape"))
-    hidden = {name.decode("utf-8", "replace") for name in (ignored or b"").split(b"\0") if name}
-    for path in sorted(hidden):
-        yield Finding("hidden", path, f"Git ignores {path}, so it would not come in", True)
-    for path in sorted({name.removeprefix("./") for name in said["files"]} - {*changed, *hidden}):
-        yield Finding("unchanged", path, f"it says that it changed {path}, and it did not", True)
+    yield from _strangers(run, worker, changed)
+    hidden = only_there(run, worker, said)
+    for path in hidden:
+        yield Finding(HIDDEN, path, f"Git ignores {path}, so it would not come in", True)
+    for path in sorted(_reported(worker, said) - {*changed, *hidden}):
+        if not any(_collisions._owns([path], name) for name in changed):  # It may name a folder.
+            yield Finding("unchanged", path, f"it says that it changed {path}, and it did not", True)
     for path in worker.owned:
-        if not (target / path).exists() and path not in changed:
+        if not (Path(worker.target) / path).exists() and path not in changed:
             yield Finding("missing", path, f"its section names {path}, which is not there", True)
 
 
 # Its runs
 
-def covers(ran: Any, check: list[str]) -> bool:
-    """Whether a recorded command is a check, or runs it through another program, as `uv run pytest` runs pytest, and not just a part of it."""
-    if not _verification._argv(ran):
-        return False
-    if _verification.runs_declared_command(ran, check):
-        return True
-    asked = [word.removeprefix("./") for word in check if not word.startswith("-") and word != "env" and not _markdown.ENV_ASSIGNMENT.fullmatch(word)]
-    words = [word.removeprefix("./") for part in ran for word in part.split()]
-    if not asked or {word.partition("=")[0] for word in words} & NARROWS - set(check):
-        return False
-    start = next((at for at, word in enumerate(words) if _markdown.program_name(word) == _markdown.program_name(asked[0])), None)
-    rest = iter(words[start + 1:] if start is not None else [])
-    return start is not None and all(word in rest for word in asked[1:])  # In this order: each one takes the search further.
-
-
 def runs_of(worker: _ledger.Worker, check: list[str]) -> list[dict[str, Any]]:
     """The recorded runs of a check in a worker's worktree, oldest first."""
-    return [receipt for receipt in _red_runs._receipts(Path(worker.plan), worker.short) if covers(receipt.get("command"), check)]
+    return [receipt for receipt in _red_runs._receipts(Path(worker.plan), worker.short) if _checks.covers(receipt.get("command"), check)]
 
 
-def _runs(worker: _ledger.Worker, said: dict[str, Any]) -> Iterator[Finding]:
+def _runs(worker: _ledger.Worker, said: dict[str, Any], changed: list[str]) -> Iterator[Finding]:
     planning, target = Path(worker.plan), Path(worker.target)
-    if _packet.inspected(worker.plan, worker.short):
+    if _checks.inspected(worker.plan, worker.short):
         if not _markdown.substantive(said.get("summary")):
             yield Finding("no-evidence", "", "its section asks for an inspection, and its report does not say what it saw")
         return
     now = _mutable_inputs.verification_snapshot(planning, target, worker.short)
-    checks = _packet.checks(worker.plan, worker.short)
+    checks = _checks.checks(worker.plan, worker.short)
     for check in checks:
         yield from _ran(worker, check, now, "its section asks for")
-    for claim in filter(None, map(_packet.words, said["tests"])):
-        if not any(covers(claim, check) for check in checks):
+    for claim in filter(None, map(_checks.words, said["tests"])):
+        if not any(_checks.covers(claim, check) for check in checks):
             yield from _ran(worker, claim, now, "it says that it ran")
     greens = [run for check in checks for run in runs_of(worker, check)[-1:] if _red_runs._passes(run) and run["snapshot"] == now]
-    if greens and (why := _no_red(worker, greens, said)):
+    if greens and (why := _no_red(worker, greens, said, changed)):
         yield Finding("no-red", "", why)
     for row in _journeys.observed(planning, target, worker.short, _journeys.for_section(planning, worker.short)):
         if row["status"] != "passed":
@@ -207,10 +231,10 @@ def _ran(worker: _ledger.Worker, check: list[str], now: dict[str, Any], who: str
         yield Finding("stale", shown, f"something changed after `{shown}` passed, so that run shows nothing of the files as they are")
 
 
-def _no_red(worker: _ledger.Worker, greens: list[dict[str, Any]], said: dict[str, Any]) -> str:
+def _no_red(worker: _ledger.Worker, greens: list[dict[str, Any]], said: dict[str, Any], changed: list[str]) -> str:
     """Why no check of a section shows that its change made the difference, or nothing when one does."""
     planning, target = Path(worker.plan), Path(worker.target)
-    changed = [path for path in files_changed(worker) if not path.startswith("/")]
+    changed = [path for path in changed if not path.startswith("/")]
     waiver = said["waiver"] if len(said["waiver"]) == 2 else None
     why = ""
     for green in greens:
@@ -229,8 +253,7 @@ def _no_red(worker: _ledger.Worker, greens: list[dict[str, Any]], said: dict[str
 
 # Its change
 
-def _change(worker: _ledger.Worker) -> Iterator[Finding]:
-    text = _diff(worker)
+def _change(worker: _ledger.Worker, text: str) -> Iterator[Finding]:
     for change in _integrity.parse_diff(text):
         if any(MARKED.match(line) for hunk in change.hunks for _, line in hunk.added):
             yield Finding("conflict", _from_target(worker, change.path), f"{change.path} still holds the marks of a conflict")

@@ -26,7 +26,7 @@ class Mark(NamedTuple):
     root: str  # The coordinator's checkout.
 
 
-def _git_folder(folder: Path) -> Path | None:
+def git_folder(folder: Path) -> Path | None:
     """The Git folder of the checkout that a folder is in, which is a linked worktree's own."""
     for place in (folder, *folder.parents):
         link = place / ".git"
@@ -40,7 +40,7 @@ def _git_folder(folder: Path) -> Path | None:
 def read(folder: Path) -> Mark | None:
     """The mark of the checkout that a folder is in, or None for one that is no worker's."""
     try:
-        if (place := _git_folder(folder)) and (place / FILE).is_file():
+        if (place := git_folder(folder)) and (place / FILE).is_file():
             return Mark(**_storage.load_json(place / FILE))
     except (OSError, TypeError, ValueError):
         pass  # What cannot be read marks nothing: the checks that follow name what is wrong with the checkout.
@@ -48,7 +48,7 @@ def read(folder: Path) -> Mark | None:
 
 
 def put(worktree: Path, mark: Mark) -> None:
-    place = _git_folder(worktree)
+    place = git_folder(worktree)
     if place is None or not (place / "commondir").is_file():
         raise ValueError(f"{worktree} is no worktree")
     _storage.write_json(place / FILE, mark._asdict())
@@ -56,7 +56,7 @@ def put(worktree: Path, mark: Mark) -> None:
 
 def clear(worktree: Path) -> None:
     """Make a worker's worktree one like any other."""
-    if place := _git_folder(worktree):
+    if place := git_folder(worktree):
         (place / FILE).unlink(missing_ok=True)
 
 
@@ -76,7 +76,7 @@ def held(planning: Path, target: str = "") -> dict[str, Any]:
 
     It is empty in any checkout but the one that coordinates them, whose plan the ledger names by its path. A plan that lies outside
     the repository is found by the folder that it builds in."""
-    if (own := _git_folder(Path(target or planning))) is None:
+    if (own := git_folder(Path(target or planning))) is None:
         return {}
     shared = own / (own / "commondir").read_text(encoding="utf-8").strip() if (own / "commondir").is_file() else own
     here = os.path.realpath(planning)

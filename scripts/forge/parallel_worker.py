@@ -22,6 +22,7 @@ import uuid
 
 from . import CLI_PATH
 from . import child_process as _child_process
+from . import parallel_checks as _checks
 from . import parallel_claims as _claims
 from . import parallel_hosts as _hosts
 from . import parallel_ledger as _ledger
@@ -164,7 +165,7 @@ def launch(run: _ledger.Run, worker: _ledger.Worker, *, host: str, why: str, mod
            minutes: float, again: str = "", ask: str = "") -> None:
     """Start an agent on a section, or go on with the conversation that `again` names. Without words to it, it reads its page."""
     session = again or ("" if host == _hosts.CODEX else str(uuid.uuid4()))  # Codex names its own.
-    checks = _packet.checks(worker.plan, worker.short)
+    checks = _checks.checks(worker.plan, worker.short)
     argv = _hosts.unattended(host, session=session, again=bool(again), model=model or None, checks=checks, more=more)
     number = len(worker.attempts) + 1
     while (run.files(worker) / str(number)).exists():  # Of a hand-out before this one, whose worktree is gone.

@@ -217,13 +217,12 @@ def find(target: Path, works: dict[str, Work], after: dict[str, set[str]], *, sh
             if one and other:
                 why = one.why if one.why == other.why else f"{left}: {one.why}; {right}: {other.why}"
                 found.append(Collision(left, right, path, why, one.apart or other.apart))
-    free, kept_apart = ({path.rstrip("/") for path in paths} for paths in (share, apart))
     kept: dict[tuple[str, str, str], Collision] = {}
     for item in found:
         path = item.path.rstrip("/")
-        if path in free:
+        if _owns(share, path):
             item = item._replace(apart=False, last=None)
-        elif path in kept_apart:
+        elif _owns(apart, path):
             item = item._replace(apart=True)
         kept.setdefault((min(item.left, item.right), max(item.left, item.right), item.path), item)
     return Found(list(kept.values()), guesses)

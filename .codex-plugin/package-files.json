@@ -227,6 +227,7 @@
   "scripts/forge/own_change.py",
   "scripts/forge/ownership.py",
   "scripts/forge/parallel.py",
+  "scripts/forge/parallel_checks.py",
   "scripts/forge/parallel_choice.py",
   "scripts/forge/parallel_claims.py",
   "scripts/forge/parallel_collisions.py",

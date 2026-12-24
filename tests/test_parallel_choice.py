@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -136,6 +137,17 @@ def test_ready_units_of_a_project_are_taken_together(runtime, tmp_path):
     assert "--project-dir" in report["next_command"]
 
 
+def test_a_file_that_two_sections_declare_can_be_shared(runtime, tmp_path):
+    """Then only what else they both own keeps them apart."""
+    repo = plan_repo(tmp_path, {ONE: Part(("src/one.py", "web/routes.py", "docs/a.md")), TWO: Part(("src/two.py", "web/routes.py", "docs"))})
+    def now(*share: str) -> tuple[list[str], list[str]]:
+        report = parallel(runtime, repo, "plan", "--workers", "2", *(word for path in share for word in ("--share", path)))
+        return report["now"], [item["why"] for item in report["waiting"]]
+    assert now() == ([ONE], ["both own docs and web/routes.py"])
+    assert now("web/") == ([ONE], ["both own docs"])
+    assert now("web/", "docs/a.md") == ([ONE, TWO], [])
+
+
 def test_a_folder_without_git_is_judged_by_names_alone(runtime, tmp_path):
     repo = plan_repo(tmp_path, {ONE: Part(("src/one.py",)), TWO: Part(("src/two.py",))})
     plain = tmp_path / "plain"
@@ -145,7 +157,7 @@ def test_a_folder_without_git_is_judged_by_names_alone(runtime, tmp_path):
 
 
 def test_odd_names_are_read_and_a_commit_that_touched_everything_tells_nothing(runtime, tmp_path):
-    odd = "src/od'd na\tme.py"
+    odd = "src/od'd na me.py" if os.name == "nt" else "src/od'd na\tme.py"  # Windows allows no tab in a name.
     repo = plan_repo(tmp_path, {ONE: Part(("src/one.py",)), TWO: Part(("src/two.py",))}, files={"src/one.py": "a = 1\n", "src/two.py": "a = 1\n"})
     commit_files(repo, [{odd: f"{turn}\n", "src/one.py": f"a = {turn}\n", "src/two.py": f"b = {turn}\n"} for turn in range(4)]
                  + [{f"wide/{number}.py": f"{turn}\n" for number in range(60)} | {"src/one.py": f"wide = {turn}\n"} for turn in range(5)])

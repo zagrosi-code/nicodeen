@@ -23,6 +23,7 @@ from .command_args import command
 
 IN, MAKING, NEW, ENDED, BACK, AGAIN, READY, DECIDE = "in", "being set up", "handed out", "ended", "goes back", "goes on", "ready", "yours to decide"
 AT_WORK = {_worker.WORKS, _worker.QUIET}
+TAKEN = AT_WORK | {_worker.NONE}  # Also by an agent that somebody else starts, and that shows nothing of it yet.
 TRIES = 2  # How often a worker goes on by itself before somebody has to look.
 QUESTION, JUDGED, TIRED, REVIEW, LIMIT, STOPPED, TROUBLE, SILENT, OPEN = "question", "judged", "tries", "review", "limit", "stopped", "trouble", "silent", "open"
 
@@ -149,7 +150,8 @@ def ways(run: _ledger.Run, worker: _ledger.Worker, stage: Stage) -> dict[str, st
 
 def go_on(run: _ledger.Run, *words: str) -> str:
     """The command that goes on with a build. Agents that somebody starts by hand get no headless ones beside them."""
-    return _output.shell_command(command("parallel", "run" if run.headless else "start" if words else "merge", *run.flags, *words))
+    by_hand = "merge" if run.open_workers and not words else "start"
+    return _output.shell_command(command("parallel", "run" if run.headless else by_hand, *run.flags, *words))
 
 
 class Picture:
@@ -175,8 +177,8 @@ class Picture:
 
     def next(self, stages: dict[str, Stage]) -> tuple[list[str], list[_choice.Wait]]:
         """What can be handed out beside what is, and why the rest waits."""
-        at_work = [name for name, found in stages.items() if found.now in AT_WORK]
-        return self.work.now(self.workers, running=at_work, held=[name for name in stages if name not in at_work])
+        taken = [name for name, found in stages.items() if found.now in TAKEN]
+        return self.work.now(self.workers, running=taken, held=[name for name in stages if name not in taken])
 
     def decisions(self, stages: dict[str, Stage]) -> list[dict[str, Any]]:
         return [{"section": name, "says": found.says + _besides(self.run, self.run.workers[name], found), "ways": ways(self.run, self.run.workers[name], found)}
@@ -284,9 +286,8 @@ def status(args: argparse.Namespace) -> int:
     what, target = _ledger.named(args)
     run = _ledger.find(what, target)
     if run is None:
-        flag = "--project-dir" if args.project_dir else "--planning-dir"
         return _output.print_json({"success": True, "headline": f"No section of {what.name} is handed out yet.", "sections": [],
-                                   "next_command": _output.shell_command(command("parallel", "plan", flag, str(what)))}, text=text)
+                                   "next_command": _output.shell_command(command("parallel", "plan", *_choice.named(args)))}, text=text)
     picture = Picture(run, args)
     stages = picture.stages()
     if args.ahead:

@@ -15,17 +15,18 @@ from . import parallel_choice as _choice
 from . import parallel_claims as _claims
 from . import parallel_hosts as _hosts
 from . import parallel_ledger as _ledger
+from . import parallel_marker as _marker
 from . import parallel_merge as _merge
 from . import parallel_packet as _packet
 from . import parallel_rehearse as _rehearse
 from . import parallel_view as _view
 from . import parallel_worker as _worker
 from . import parallel_worktree as _worktree
-from . import provenance as _provenance
 from . import team_workflow as _team_workflow
 from .command_args import command
 
 STOP = "stop"  # In a run's folder: ends the command that builds it.
+STOP_SECONDS = 30  # For that command to end. A merge or a hand-out takes it longer.
 POLL_SECONDS = 1.0
 MINUTES = 90  # For one attempt at a section.
 OPTIONS = ("workers", "share", "apart", "setup", "worktrees", "host", "model", "minutes", "tries", "timeout", "more")
@@ -76,6 +77,8 @@ class Build(_view.Picture):
 
     def __init__(self, run: _ledger.Run, args: argparse.Namespace):
         super().__init__(run, args)
+        _ledger.refuse_other_branch(run)
+        (run.folder / STOP).unlink(missing_ok=True)  # It was for the command before this one.
         self.came_in: list[str] = []
         self.failed: dict[str, str] = {}
         self.notes: list[str] = []
@@ -87,6 +90,11 @@ class Build(_view.Picture):
     def say(self, words: str) -> None:
         """Tell whoever watches, at the moment it happens."""
         print(f"{datetime.now():%H:%M} {words}", file=sys.stderr, flush=True)
+
+    @property
+    def stopped(self) -> bool:
+        """Whether somebody ended the build while this command works on it. It starts nothing any more then."""
+        return (self.run.folder / STOP).exists()
 
     def tidy(self) -> None:
         """Free the sections whose hand-out was cut short, or whose worktree somebody removed."""
@@ -123,8 +131,7 @@ class Build(_view.Picture):
         """What the worktrees will lack although this checkout has it, and where the work goes when it is on no branch."""
         root = Path(self.run.root)
         new, missed = _packet.uncommitted(root, self.plans, untracked=True), _packet.missed(self.run)
-        detached = _provenance.git(root, "symbolic-ref", "-q", "HEAD", check=False) is None
-        return [*(["This checkout is on no branch, so what comes in is on none either: give it one with git switch -c NAME."] if detached else []),
+        return [*([] if _ledger.branch(root) else ["This checkout is on no branch, so what comes in is on none either: give it one with git switch -c NAME."]),
                 *([f"No commit has {_markdown.some(new)}, so the workers do not see it."] if new else []),
                 *([f"The worktrees do not get {_markdown.some(missed)}, which Git ignores. If the checks need it, list it in {_worktree.INCLUDE}, or name "
                    "with --setup the command that makes it."] if missed else [])]
@@ -143,7 +150,10 @@ class Build(_view.Picture):
         _worker.by_hand(self.run, worker, host, why)
         return {"section": worker.section, "worktree": worker.worktree, **_hosts.by_hand(host, Path(worker.worktree), _packet.page(worker))}
 
-    def launch(self, worker: _ledger.Worker, host: str, why: str, **words: str) -> None:
+    def launch(self, worker: _ledger.Worker, host: str, why: str, **words: str) -> bool:
+        """Start an agent on a section, unless the build was stopped; whether it works."""
+        if self.stopped:
+            return False
         options, own = self.run.options, worker.own.get(host, {})
         chosen = {"model": options.get("model", {}).get(host, ""), "minutes": options.get("minutes", MINUTES)} | own
         chosen["more"] = [*(options.get("more", []) if self.hosts == [host] else []), *own.get("more", [])]
@@ -151,6 +161,10 @@ class Build(_view.Picture):
             _worker.launch(self.run, worker, host=host, why=why, **chosen, **words)
         except (OSError, ValueError) as exc:
             self.failed[worker.section] = str(exc)
+            return False
+        if self.stopped:  # Whoever did that did not see this agent yet.
+            _worker.stop(self.run, worker)
+        return not self.stopped
 
     def prepare(self, worker: _ledger.Worker, opens: list[str]) -> Path:
         """Write a worker's page again, with what is open on it, and close the books on what it did before."""
@@ -176,6 +190,8 @@ class Build(_view.Picture):
         self.tidy()
         did = False
         for worker in self.run.open_workers:
+            if self.stopped:
+                return did
             found = _view.stage(self.run, worker, self.begun)
             if found.now == _view.ENDED:
                 opens = _claims.look(self.run, worker)
@@ -191,12 +207,11 @@ class Build(_view.Picture):
                 self.send(worker, why, list(found.open))
                 did = True
         ready = [name for name, found in self.stages().items() if found.now == _view.READY]
-        if ready:
+        if ready and not self.stopped:
             self.bring_in(self.run.workers[max(ready, key=lambda name: self.work.chains.get(name, 0.0))])
             did = True
-        for worker in self.hand_out() if not self.failed else []:
-            self.launch(worker, self.host(worker), _worker.FIRST)
-            if worker.section not in self.failed:
+        for worker in self.hand_out() if not (self.failed or self.stopped) else []:
+            if self.launch(worker, self.host(worker), _worker.FIRST):
                 self.say(f"{worker.section} is being built with {_hosts.NAMES[worker.attempts[-1].host]}")
             did = True
         return did
@@ -239,11 +254,11 @@ class Build(_view.Picture):
         while True:
             did = self.step()
             stages = self.stages()
-            if (self.run.folder / STOP).exists():
+            if self.stopped:
                 return "stopped"
             if self.failed or self._new(stages):
                 return "decide"
-            if not did and not any(found.now in _view.AT_WORK for found in stages.values()):
+            if not did and not any(found.now in _view.TAKEN for found in stages.values()):
                 return "decide" if self.work.tasks else "in"
             if until is not None and time.monotonic() > until:
                 return "works"
@@ -260,7 +275,7 @@ class Build(_view.Picture):
 
     def answer(self, state: str) -> int:
         stages = self.stages()
-        done, going = state == "in", any(found.now in _view.AT_WORK for found in stages.values())
+        done, going = state == "in", any(found.now in _view.TAKEN for found in stages.values())
         decide = [item for item in self.decisions(stages) if state != "stopped" or stages[item["section"]].kind != _view.STOPPED]
         for why in dict.fromkeys(self.failed.values()):
             names = [name for name, reason in self.failed.items() if reason == why and not any(item["section"] == name for item in decide)]
@@ -275,7 +290,6 @@ class Build(_view.Picture):
 def run(args: argparse.Namespace) -> int:
     """Build with headless agents until everything is in or somebody has to decide."""
     with _ledger.coordinate(args) as found:
-        (found.folder / STOP).unlink(missing_ok=True)
         _keep(found, args)
         build = Build(found, args)
         _hosts.installed(build.hosts[0])
@@ -297,8 +311,7 @@ def start(args: argparse.Namespace) -> int:
         rows = []
         for worker in [*left, *build.hand_out()]:
             if args.launch:
-                build.launch(worker, build.host(worker), _worker.FIRST)
-                rows.append({"section": worker.section, "worktree": worker.worktree})
+                rows += [{"section": worker.section, "worktree": worker.worktree}] if build.launch(worker, build.host(worker), _worker.FIRST) else []
             else:
                 rows.append(build.by_hand(worker, _worker.FIRST))
         stages = build.stages()
@@ -367,7 +380,7 @@ def merge(args: argparse.Namespace) -> int:
             if why:
                 build.failed[worker.section] = why
         stages = build.stages()
-        open_ = [name for name in build.failed if name in stages and (args.section or stages[name].now not in _view.AT_WORK)]
+        open_ = [name for name in build.failed if name in stages and (args.section or stages[name].now not in _view.TAKEN)]
         return _output.print_json({
             "success": not open_, "headline": build.headline(stages), "came_in": build.came_in, **({"not_in": build.failed} if build.failed else {}),
             **({"decide": decide} if (decide := build.decisions(stages)) else {}), "notes": build.notes,
@@ -381,22 +394,33 @@ def stop(args: argparse.Namespace) -> int:
     _ledger.refuse_worker(target)
     if (found := _ledger.find(what, target)) is None:
         raise ValueError(f"No section of {what.name} is handed out.")
-    if not args.section:
-        (found.folder / STOP).touch()  # First: else the command that builds it would start them again.
     ended, left, notes = [], {}, []
-    chosen = [found.worker(args.section)] if args.section else found.open_workers
-    for worker in chosen:
-        if _worker.pulse(found, worker).at_work:
-            if why := _worker.stop(found, worker):
-                left[worker.section] = why
-                continue
-            ended.append(worker.section)
-            if not worker.attempts[-1].folder:
-                notes.append(f"{worker.section}: somebody else started its agent. End it there too, if it still works.")
+    until = time.monotonic() + STOP_SECONDS
+    while True:
+        if not args.section:
+            (found.folder / STOP).touch()  # First: else the command that builds it would start them again.
+        for worker in [found.worker(args.section)] if args.section else found.open_workers:
+            if (now := _worker.pulse(found, worker)).at_work or now.now == _worker.NONE and worker.attempts:
+                if why := _worker.stop(found, worker):
+                    left[worker.section] = why
+                elif worker.section not in ended:
+                    ended.append(worker.section)
+                    notes += [] if worker.attempts[-1].folder else [f"{worker.section}: somebody else started its agent. End it there too, if it still works."]
+        busy = not args.section and _marker.busy(found.folder)
+        if not busy or time.monotonic() > until:
+            break
+        time.sleep(POLL_SECONDS)
+        found = _ledger.find(what, target) or found  # It may have begun to start one more agent.
+    if args.section and not ended and not left:
+        notes.append(f"No agent is at work on {found.worker(args.section).section}.")
+    if busy:
+        notes.append("The command that builds it ends once the merge or the hand-out that it is in is over. It starts no agent any more.")
     answer: dict[str, Any] = {"success": not left, "stopped": ended, "not_in": left, "notes": notes}
-    if args.give_up and not left:
+    if args.give_up and busy:
+        answer |= {"success": False, "next_action": "Give the sections up once it has ended:", "next_command": _say(found, "stop", "--give-up")}
+    elif args.give_up and not left:
         with _ledger.coordinate(args) as run:
-            for worker in [worker for worker in run.open_workers if worker.section in {item.section for item in chosen}]:
+            for worker in [run.worker(args.section)] if args.section else run.open_workers:
                 _merge.settle(run, worker)
                 if worker.open and (stays := _merge.give_up(run, worker)):
                     left[worker.section] = stays

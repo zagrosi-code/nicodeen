@@ -9,12 +9,14 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sys
 from typing import Any, NamedTuple
 
 from . import CLI_PATH
 from . import hosts as _hosts
 from . import markdown as _markdown
 from . import output as _output
+from . import policy as _policy
 from . import usage as _usage
 from .command_args import INTERPRETER
 
@@ -95,7 +97,8 @@ def _allowed(checks: Iterable[list[str]]) -> list[str]:
             words = words[1:]
         runner = next((index for index, word in enumerate(words) if _markdown.is_test_command(_output.pretty_command(words[index:]))), 0)
         until = next((index for index in range(runner + 1, len(words) + 1) if _markdown.is_test_command(_output.pretty_command(words[:index]))), 2)
-        rules += [f"Bash({_output.pretty_command(check)})", f"Bash({_output.pretty_command(words)})", f"Bash({_output.pretty_command(words[:until])} *)"]
+        rules += [f"Bash({_output.pretty_command(check)})", f"Bash({_output.pretty_command(words)})"]
+        rules += [] if words[:2] == ["sh", "-c"] else [f"Bash({_output.pretty_command(words[:until])} *)"]  # Which would allow every command there is.
     return list(dict.fromkeys(rules))
 
 
@@ -220,6 +223,9 @@ def _read(host: str, output: Path, errors: Path, _now: tuple) -> Told:
 
 
 def link(host: str, session: str, planning: Path) -> None:
-    """Count a worker's tokens in the usage of the plan it builds."""
-    if host in _usage.SESSION_VARIABLES and _usage.SESSION_RE.fullmatch(session) and (store := _usage._store(planning, None)):
-        _usage._add(store, planning, (host, session))
+    """Count a worker's tokens in the usage of the plan it builds. What keeps that from working keeps nothing else from it."""
+    try:
+        if host in _usage.SESSION_VARIABLES and _usage.SESSION_RE.fullmatch(session) and (store := _usage._store(planning, None)):
+            _usage._add(store, planning, (host, session))
+    except _usage.DATA_ERRORS as exc:
+        print(f"{_policy.PRODUCT}: usage link skipped: {exc}", file=sys.stderr)

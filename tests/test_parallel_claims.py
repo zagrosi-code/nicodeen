@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import shlex
 
@@ -176,6 +177,38 @@ def test_a_file_that_git_ignores_is_named(runtime, hand_out):
     assert worker.report(files=(*worker.owns, "run.log")) == {"hidden:run.log": "Git ignores run.log, so it would not come in"}
 
 
+def test_what_git_was_told_to_pass_over_is_named(runtime, hand_out):
+    """An agent can hide a change from Git. A file that a sparse checkout leaves out is not there either, and nobody deleted it."""
+    worker, = hand_out("one")
+    worker.build()
+    git(worker.folder, "update-index", "--skip-worktree", "source.py")
+    (worker.folder / "source.py").unlink()
+    git(worker.folder, "update-index", "--assume-unchanged", "tests/test_old.py")
+    worker.write(**{"tests/test_old.py": OLD_TEST.replace("    assert add(2, 2) == 4\n", "")})
+    assert set(worker.report()) == {"outside:tests/test_old.py", "weakened:tests/test_old.py"} | {f"stale:{shlex.join(there(*worker.owns))}"}
+    assert git(worker.folder, "ls-files", "-v", "tests/test_old.py").startswith("h "), "a look changes nothing"
+
+
+def test_files_count_as_an_agent_names_them(runtime, hand_out):
+    worker, = hand_out("one")
+    worker.build()
+    assert worker.report(files=(str(worker.folder / worker.owns[0]), f"./{worker.owns[1]}")) == {}
+
+
+def test_many_files_of_one_folder_are_one_mismatch(runtime, hand_out):
+    worker, = hand_out("one")
+    worker.build()
+    worker.write(**{f"dist/{number}.js": "made" for number in range(9)}, **{"node_modules/tool/index.js": "a tool's own"})
+    worker.verify()
+    found = worker.report()
+    assert found == {"outside:dist/": "it changed 9 files in dist/, such as dist/0.js, which its section does not name"}
+    parallel(runtime, worker.repo, "check", code=1)
+    parallel(runtime, worker.repo, "check", "--section", "one", "--accept", "outside:dist/", "--reason", "The page is served from there.")
+    worker.write(**{"dist/10.js": "made"})
+    worker.verify()
+    assert worker.report() == {}, "the reason is about the folder"
+
+
 def test_a_reason_settles_what_can_be_judged(runtime, hand_out):
     worker, = hand_out("one")
     worker.build()
@@ -218,22 +251,34 @@ def test_only_a_worker_reports(runtime, tmp_path):
 
 
 @pytest.mark.parametrize(("ran", "check", "same"), (
-    (["pytest", "tests/test_a.py"], ["pytest", "tests/test_a.py"], True),
-    (["uv", "run", "pytest", "-q", "tests/test_a.py"], ["pytest", "tests/test_a.py"], True),
-    (["python3", "-m", "pytest", "tests/test_a.py", "-q"], ["pytest", "tests/test_a.py"], True),
-    (["pytest", "tests/test_a.py", "-k", "one"], ["pytest", "tests/test_a.py"], False),
-    (["pytest", "tests/test_a.py::test_one"], ["pytest", "tests/test_a.py"], False),
-    (["pytest", "tests/test_b.py"], ["pytest", "tests/test_a.py"], False),
-    (["pytest", "tests/test_b.py", "tests/test_a.py"], ["pytest", "tests/test_a.py", "tests/test_b.py"], False),
-    (["npm", "test", "--", "cart"], ["npm", "test", "--", "cart"], True),
-    (["npm", "test"], ["npm", "test", "--", "cart"], False),
-    (["env", "CI=1", "npm", "test"], ["npm", "test"], True),
-    (["echo", "pytest", "tests/test_a.py"], ["npm", "test"], False),
-    ("pytest tests/test_a.py", ["pytest", "tests/test_a.py"], False),
-    (None, ["pytest"], False),
+    ("pytest a.py", "pytest a.py", True),
+    ("uv run pytest a.py", "pytest a.py", True),
+    ("pytest a.py", "uv run pytest a.py", True),
+    ("uv run --with pytest --frozen -- python3 -m pytest a.py", "pytest a.py", True),
+    ("/usr/bin/python3.12 -m pytest a.py", "python -m pytest a.py", True),
+    ("./node_modules/.bin/vitest run", "npx --yes vitest run", True),
+    ("env CI=1 npm test", "npm test", True),
+    ("npm test", "env CI=1 npm test", os.name == "nt"),
+    ("env PYTEST_ADDOPTS=-q pytest a.py", "env PYTEST_ADDOPTS=-q pytest a.py", True),
+    ("env PYTEST_ADDOPTS=--collect-only pytest a.py", "pytest a.py", False),
+    ("env PATH=stubs npm test", "npm test", False),
+    ("pytest --collect-only a.py", "pytest a.py", False),
+    ("pytest -q a.py", "pytest a.py", False),
+    ("pytest a.py -k one", "pytest a.py", False),
+    ("pytest a.py::test_one", "pytest a.py", False),
+    ("pytest b.py a.py", "pytest a.py b.py", False),
+    ("uv run --directory other pytest a.py", "pytest a.py", False),
+    ("npm test", "npm test -- cart", False),
+    ("echo npm test", "npm test", False),
+    ("uv run", "pytest", False),
 ))
 def test_whether_a_recorded_run_is_the_check(runtime, ran, check, same):
-    assert runtime.parallel_claims.covers(ran, check) is same
+    assert runtime.parallel_checks.covers(ran.split(), check.split()) is same
+
+
+@pytest.mark.parametrize("ran", (None, [], "pytest a.py", ["pytest", 1]))
+def test_a_run_of_another_shape_is_no_check(runtime, ran):
+    assert not runtime.parallel_checks.covers(ran, ["pytest", "a.py"])
 
 
 def test_a_report_of_another_shape_counts_for_nothing(runtime, hand_out):

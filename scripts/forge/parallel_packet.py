@@ -6,9 +6,7 @@ from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
-import os
 from pathlib import Path
-import re
 import shlex
 import sys
 from typing import Any
@@ -16,10 +14,9 @@ from typing import Any
 from . import CLI_PATH
 from . import actions as _actions
 from . import child_process as _child_process
-from . import context as _context
 from . import journeys as _journeys
-from . import markdown as _markdown
 from . import output as _output
+from . import parallel_checks as _checks
 from . import parallel_choice as _choice
 from . import parallel_collisions as _collisions
 from . import parallel_ledger as _ledger
@@ -28,14 +25,9 @@ from . import parallel_worktree as _worktree
 from . import provenance as _provenance
 from . import red_runs as _red_runs
 from . import storage as _storage
-from . import verification as _verification
 from .command_args import command
 
 PORTS = 4000
-WORDS = 4000  # Of the plan, in one worker's file.
-# `Command: pytest tests/test_a.py`, also as **Test command:** or in a list.
-LABELLED = re.compile(r"^\s*(?:[-*]\s+)?[*_]*(?:test\s+)?commands?[*_]*\s*:[*_]*\s*(\S.*?)\s*$", re.IGNORECASE | re.MULTILINE)
-INSPECTED = re.compile(r"^\s*(?:[-*]\s+)?[*_]*verification_mode[*_]*\s*:[*_]*\s*`?inspection\b", re.IGNORECASE | re.MULTILINE)
 
 
 def helper(*args: str, folder: Path, desk: _worktree.Desk | None = None, seconds: float = 900) -> tuple[int, dict[str, Any]]:
@@ -49,49 +41,9 @@ def helper(*args: str, folder: Path, desk: _worktree.Desk | None = None, seconds
     return done["returncode"], answer
 
 
-def words(command_line: str) -> list[str]:
-    """A command as a program gets it, or nothing when it is not one."""
-    try:
-        found = shlex.split(command_line)
-    except ValueError:
-        return []
-    return ["env", *found] if found and _markdown.ENV_ASSIGNMENT.fullmatch(found[0]) and os.name != "nt" else found
-
-
-def _bare(text: str) -> str:
-    """A command without the marks and the full stop around it. A dot of its own is an argument."""
-    return inner[1] if (inner := re.match(r"[*_\s]*`([^`]+)`", text)) else re.sub(r"(?<=[^\s.])\.$", "", text.strip("*_ "))
-
-
-def _commands(text: str) -> list[list[str]]:
-    """The checks that a section's text names, in its order: those it calls its command, else each one that runs tests."""
-    found = [_bare(match[1]) for match in LABELLED.finditer(text)] or [
-        item for item in re.findall(r"`([^`\n]+)`", text) + text.splitlines() if _markdown.is_test_command(item.strip())]
-    return [split for item in dict.fromkeys(item.strip() for item in found) if (split := words(item))]
-
-
-def checks(plan: str, name: str) -> list[list[str]]:
-    """What shows that a section works: the commands it names, else the one that checks the whole plan."""
-    environment, argv = _verification.integration_command(Path(plan))
-    return _commands(section(plan, name)) or [[*(["env", *environment] if environment else []), *argv]]
-
-
-def inspected(plan: str, name: str) -> bool:
-    """Whether a section is looked at instead of run, as documentation is."""
-    return bool(INSPECTED.search(section(plan, name)))
-
-
-def section(plan: str, name: str) -> str:
-    """The part of a plan that a section needs."""
-    found = _context.build_context(Path(plan), name, WORDS)
-    if not found["success"]:
-        raise ValueError(f"The part of the plan for {name} cannot be read: {found['error']}")
-    return found["content"]
-
-
 def contract(plan: str, name: str) -> str:
     """A digest of what a section asks for, the same in every copy of a plan."""
-    return hashlib.sha256(section(plan, name).replace(plan, "").encode()).hexdigest()
+    return hashlib.sha256(_checks.section(plan, name).replace(plan, "").encode()).hexdigest()
 
 
 def desk(run: _ledger.Run, worker: _ledger.Worker) -> _worktree.Desk:
@@ -116,10 +68,10 @@ def _steps(worker: _ledger.Worker) -> list[str]:
     verify = ("implement-verify", "--planning-dir", worker.plan, "--target-dir", worker.target, "--section", worker.short)
     report = ("parallel", "report", "--planning-dir", worker.plan, "--status", "done", "--summary", "<what works now>", "--message", "<commit subject>",
               "--file", "<changed file>")
-    if inspected(worker.plan, worker.short):
+    if _checks.inspected(worker.plan, worker.short):
         return ["Make the change, and do the inspection that the section names.",
                 "Report what you looked at and what you saw. Repeat `--file` for each file:\n\n" + _shell(command(*report))]
-    run = checks(worker.plan, worker.short)
+    run = _checks.checks(worker.plan, worker.short)
     pair = _actions.implementation_commands(Path(worker.plan), worker.short, target_dir=Path(worker.target))
     callers = pair["commands"].get("verify_baseline") if pair["compatibility"]["stage"] in {"activate", "baseline"} else None
     steps = ["Before you change anything, record how the callers behave now:\n\n" + _shell(callers)] if callers else []
@@ -138,7 +90,7 @@ def _steps(worker: _ledger.Worker) -> list[str]:
 
 def text(run: _ledger.Run, worker: _ledger.Worker, unsettled: Iterable[str] = ()) -> str:
     """A worker's whole file. `unsettled` is what the coordinator found open in what it, or the one before it, left."""
-    contract = section(worker.plan, worker.short)
+    contract = _checks.section(worker.plan, worker.short)
     others = len([other for other in run.open_workers if other.section != worker.section])
     beside = f"{_output.plural(others, 'other agent')} {'builds another one' if others == 1 else 'build others'} at the same time, each in a folder of its own. " if others else ""
     problems = list(unsettled)
@@ -177,12 +129,7 @@ def base(run: _ledger.Run) -> Path:
 
 def renew(run: _ledger.Run, worker: _ledger.Worker) -> None:
     """Give a worker the plan as it is now. What it recorded for the old one shows nothing any more, and goes."""
-    planning, copy = Path(worker.planning), Path(worker.plan)
-    if planning.is_relative_to(run.root):
-        for name in worker.leave_out:
-            _worktree._copy(Path(run.root) / name, Path(worker.worktree) / name)
-    else:
-        _worktree._copy(planning, copy)
+    _worktree.give_plan(Path(run.root), Path(worker.worktree), worker.leave_out, Path(worker.planning), Path(worker.plan))
     _begin(worker, desk(run, worker))
 
 
@@ -195,7 +142,7 @@ def _begin(worker: _ledger.Worker, place: _worktree.Desk) -> None:
 
 def set_up_commands(run: _ledger.Run) -> list[_worktree.Install]:
     """What makes a checkout able to run the project's checks: what the user named, else the installs that this one has."""
-    return [_worktree.Install(".", split) for item in run.options.get("setup") or [] if (split := words(item))] or _worktree.installs(Path(run.root))
+    return [_worktree.Install(".", split) for item in run.options.get("setup") or [] if (split := _checks.words(item))] or _worktree.installs(Path(run.root))
 
 
 def hand_out(run: _ledger.Run, tasks: Iterable[_choice.Task], guesses: Mapping[str, Mapping[str, _collisions.Guess]]) -> dict[str, str]:
@@ -203,6 +150,8 @@ def hand_out(run: _ledger.Run, tasks: Iterable[_choice.Task], guesses: Mapping[s
     root = Path(run.root)
     if (start := _provenance.commit_id(root, "HEAD")) is None:
         raise ValueError(f"{root} has no commit yet, and a worktree starts from one.")
+    with _ledger.edit(run) as saved:
+        saved.branch = _ledger.branch(root)
     installs = set_up_commands(run)
     failed: dict[str, str] = {}
     made: list[_ledger.Worker] = []
@@ -211,13 +160,13 @@ def hand_out(run: _ledger.Run, tasks: Iterable[_choice.Task], guesses: Mapping[s
         try:
             made.append(_place(run, task, root, start, guesses.get(task.name, {})))
             check = check or _worktree.quickest(task.plan.folder)
-        except ValueError as exc:
+        except (OSError, ValueError) as exc:
             failed[task.name] = str(exc)
 
     def ready(worker: _ledger.Worker) -> str:
         place = desk(run, worker)
         try:
-            _worktree.set_up(place, installs)
+            _worktree.set_up(place, installs, worker.leave_out)
             if check and worker is made[0]:  # One tells for all: they are alike.
                 _worktree.probe(place, Path(worker.target), check)
             _begin(worker, place)
@@ -240,18 +189,25 @@ def _place(run: _ledger.Run, task: _choice.Task, root: Path, start: str, guesses
     planning, target = task.plan.folder, task.plan.target
     if not target.is_relative_to(root):
         raise ValueError(f"it builds in {target}, which is outside this repository")
-    kept = _worktree.plan_paths(planning, target, root)
-    folder, branch, copy = _worktree.make(root, start, base(run) / task.name, f"nicodeen/{run.folder.name.rpartition('-')[0]}/{task.name}", kept, planning)
+    inside = planning.is_relative_to(root)
+    folder, branch = _worktree.free(base(run) / task.name, f"nicodeen/{run.folder.name.rpartition('-')[0]}/{task.name}", root)
+    copy = folder / (planning.relative_to(root) if inside else Path(_worktree.PLANS, planning.name))
     taken = {worker.number for worker in run.open_workers}
     worker = _ledger.Worker(
         task.name, str(planning), str(copy), str(folder), str(folder / target.relative_to(root)), branch, start, start,
         next(number for number in range(1, len(taken) + 2) if number not in taken), _ledger.now(),
         owned=[*task.work.owned, *(path for path, guess in guesses.items() if guess.apart)],
         meets={path: guess.why for path, guess in guesses.items() if not guess.apart},
-        leave_out=kept if planning.is_relative_to(root) else [_worktree.PLANS])
+        leave_out=_worktree.plan_paths(planning, target, root) if inside else [_worktree.PLANS])
     with _ledger.edit(run) as saved:
-        saved.workers[task.name] = worker
-    _marker.put(folder, _marker.Mark(task.name, str(run.folder), run.root))
+        saved.workers[task.name] = worker  # First, so that the next command finds what a killed one has begun to make.
+    try:
+        _worktree.make(root, start, folder, branch)
+        _worktree.give_plan(root, folder, worker.leave_out, planning, copy)
+        _marker.put(folder, _marker.Mark(task.name, str(run.folder), run.root))
+    except (OSError, ValueError):
+        drop(run, worker)
+        raise
     return worker
 
 

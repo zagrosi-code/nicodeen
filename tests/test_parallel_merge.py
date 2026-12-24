@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import random
 import shutil
+import sys
+import uuid
 
 import pytest
 
@@ -140,6 +143,90 @@ def test_a_commit_hook_that_formats_is_obeyed(runtime, built):
     assert merge(runtime, one.repo)["came_in"] == [ONE] and "# formatted" in (one.repo / "src/one.py").read_text()
 
 
+def test_what_a_commit_hook_adds_is_held_against_the_section_too(runtime, built):
+    """What comes in is what was looked at. A file that appears with the commit is somebody's to decide."""
+    one, = built("one")
+    hook = one.repo / ".git/hooks/pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\necho made > made.txt && git add made.txt\n")
+    hook.chmod(0o755)
+    report = merge(runtime, one.repo, code=1)
+    assert "its commit holds more than what was checked" in report["not_in"][ONE] and not records(one.repo) and not (one.repo / "made.txt").exists()
+    parallel(runtime, one.repo, "resume", "--section", "one")
+    page = runtime.parallel_packet.page(runtime.parallel_ledger.find(one.repo / PLAN, one.repo).workers[ONE])
+    assert "it changed made.txt, which its section does not name" in page.read_text(encoding="utf-8")
+    one.verify()
+    assert set(one.report()) == {"outside:made.txt"}
+    parallel(runtime, one.repo, "check", code=1)
+    parallel(runtime, one.repo, "check", "--section", "one", "--accept", "outside:made.txt", "--reason", "The hook keeps a list of what is there.")
+    assert merge(runtime, one.repo)["came_in"] == [ONE] and (one.repo / "made.txt").is_file()
+
+
+def test_what_a_tool_leaves_does_not_come_in(runtime, built):
+    """Nobody told Git to ignore `node_modules/`. It is no work of the section, and it keeps no worktree."""
+    one, = built("one", also={"web/node_modules/tool/index.js": "", "node_modules/.cache/x": ""})
+    assert merge(runtime, one.repo)["came_in"] == [ONE] and not one.folder.exists()
+    assert not git(one.repo, "ls-files", "--", ":(glob)**/node_modules/**")
+
+
+JOURNEY = """
+## Acceptance journeys
+
+```json
+[{"id": "count", "requirement": "REQ-001", "actor": "member", "starting_state": "A page", "action": "Count", "expected": "One", "check": "src/one.py", "argv": %s}]
+```
+"""
+
+
+def test_a_journey_runs_again_with_what_comes_in_later(runtime, tmp_path, monkeypatch):
+    """The second section breaks what a user does with the first one, which its own checks do not show."""
+    Hosts(tmp_path / "bin", monkeypatch)
+    in_process(runtime, monkeypatch)
+    words = [sys.executable, "walk.py", "src/one.py"]
+    walk = "import pathlib, sys\nsys.exit(pathlib.Path('src/two.py').is_file() and 'two is in the way')\n"
+    repo = plan_repo(tmp_path, {ONE: Part(owns("one"), text=JOURNEY % json.dumps(words)), TWO: Part(owns("two"))}, files={"walk.py": walk})
+    parallel(runtime, repo, "start", "--host", "claude", "--workers", "2")
+    one, two = (Desk(runtime, repo, name) for name in ("one", "two"))
+    one.build()
+    one.verify("--journey", "count", check=words)
+    one.verify()
+    two.build()
+    assert one.report() == two.report() == {}
+    report = merge(runtime, repo, code=1)
+    assert report["came_in"] == [ONE] and f"walk.py src/one.py` of {ONE} fails, which came in since it started" in report["not_in"][TWO]
+    assert "two is in the way" in report["not_in"][TWO] and set(records(repo)) == {ONE}
+
+
+def test_the_same_words_in_another_folder_are_another_check(runtime, built, monkeypatch):
+    one, two = built("one", "two")
+    merge(runtime, one.repo, "--section", "one")
+    build = runtime.parallel_ledger.find(one.repo / PLAN, one.repo)
+    build.workers[ONE].target += "/app"  # As a unit of a project that builds in a folder of its own.
+    step, ran = runtime.parallel_merge._Merge(build, build.workers[TWO], (), None), []
+    step.ran = [there(*one.owns)]
+    monkeypatch.setattr(runtime.parallel_worktree, "run", lambda folder, words, **more: ran.append((folder, words)) or (0, ""))
+    step._others()
+    assert ran == [(one.repo / "app", there(*one.owns))]
+
+
+def test_usage_that_cannot_be_kept_takes_nothing_back(runtime, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(runtime.usage, "_add", lambda *args: (_ for _ in ()).throw(KeyError("plans")))
+    repo = plan_repo(tmp_path, {ONE: Part(owns("one"))})
+    runtime.parallel_hosts.link("claude", str(uuid.uuid4()), repo / PLAN)
+    assert "usage link skipped" in capsys.readouterr().err
+
+
+def test_a_record_from_before_the_plan_changed_counts_for_nothing(runtime, built):
+    one, = built("one")
+    merge(runtime, one.repo)
+    worker = runtime.parallel_ledger.find(one.repo / PLAN, one.repo).workers[ONE]
+    recorded = lambda: runtime.parallel_merge._recorded(one.repo / PLAN, worker, one.repo)  # noqa: E731
+    assert recorded()
+    plan = one.repo / PLAN / "sections" / f"{ONE}.md"
+    plan.write_text(plan.read_text() + "\nIt also counts sheep.\n")
+    assert not recorded() and ONE in records(one.repo)
+
+
 class Killed(BaseException):
     """The coordinator's process ends here."""
 
@@ -187,6 +274,7 @@ def test_an_interrupted_merge_goes_on(runtime, built, monkeypatch, point):
     assert git(one.repo, "log", "--format=%s", "--first-parent").splitlines()[:2] == ["Merge branch 'nicodeen/feature/section-01-one'", "plan several sections"]
     assert not git(one.repo, "status", "--porcelain", "--untracked-files=no") and not one.folder.exists()
     assert not list((one.repo.parent / "repo-workers").rglob("*")) and not git(one.repo, "branch", "--list", "nicodeen/*")
+    assert runtime.parallel_ledger.find(one.repo / PLAN, one.repo).workers[ONE].proved == [there(*one.owns)], "later sections run its check again"
 
 
 def test_a_section_that_is_given_up_takes_its_unproven_merge_along(runtime, built, monkeypatch):
@@ -303,21 +391,23 @@ def test_clean_never_drops_work(runtime, tmp_path):
 
 
 def test_a_file_that_only_the_worktree_has_keeps_it(runtime, tmp_path, monkeypatch):
-    """A file of the section that Git ignores does not come in, so it stays where it is, and its worktree too."""
+    """A file that Git ignores does not come in, whether its section names it or its worker did. It stays where it is, and its worktree too."""
     Hosts(tmp_path / "bin", monkeypatch)
     in_process(runtime, monkeypatch)
-    repo = plan_repo(tmp_path, {ONE: Part((*owns("one"), "local.cfg")), TWO: Part(owns("two"))}, ignore="*.cfg\n")
+    repo = plan_repo(tmp_path, {ONE: Part((*owns("one"), "local.cfg")), TWO: Part(owns("two"))}, ignore="*.cfg\n.env*\n", files={".worktreeinclude": ".env*\n"})
+    write_files(repo, {".env.test": "PORT=1", ".env": "A=1"})
     parallel(runtime, repo, "start", "--host", "claude", "--workers", "1")
     one = Desk(runtime, repo, "one")
     one.owns = (*owns("one"), "local.cfg")
     write_files(repo, {"local.cfg": "mine"})
-    write_files(one.folder, {"local.cfg": "its own"})
+    write_files(one.folder, {"local.cfg": "its own", "keys/made.cfg": "made", "keys/other.cfg": "nobody speaks of it", ".env.test": "PORT=1\nMODE=2"})
     one.build()
-    assert set(one.report()) == {"hidden:local.cfg"}
+    hidden = {"hidden:.env.test", "hidden:keys/made.cfg", "hidden:local.cfg"}
+    assert set(one.report("--file", "keys/made.cfg")) == hidden
     parallel(runtime, repo, "check", "--section", "one", code=1)
-    parallel(runtime, repo, "check", "--section", "one", "--accept", "hidden:local.cfg", "--reason", "Everybody has a file of their own.")
+    parallel(runtime, repo, "check", "--section", "one", *(word for name in hidden for word in ("--accept", name)), "--reason", "Everybody has their own.")
     report = merge(runtime, repo, "--section", "one")
-    assert report["came_in"] == [ONE] and any("Git ignores local.cfg, which is only there" in note for note in report["notes"])
+    assert report["came_in"] == [ONE] and any("Git ignores .env.test, keys/made.cfg, local.cfg, which is only there" in note for note in report["notes"]), report["notes"]
     assert (one.folder / "local.cfg").read_text() == "its own" and (repo / "local.cfg").read_text() == "mine"
 
 

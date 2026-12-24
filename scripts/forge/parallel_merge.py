@@ -16,6 +16,7 @@ from . import compatibility as _compatibility
 from . import journeys as _journeys
 from . import markdown as _markdown
 from . import output as _output
+from . import parallel_checks as _checks
 from . import parallel_claims as _claims
 from . import parallel_collisions as _collisions
 from . import parallel_hosts as _hosts
@@ -114,6 +115,8 @@ class _Merge:
                                        _markdown.brief(self.said.get("message", ""), 100) or f"Build {worker.section}")
         except ValueError as exc:
             raise NotIn("commit", f"its files cannot be committed: {exc}", theirs=True) from exc
+        if added := _claims.slipped_in(self.run, worker, commit):
+            raise NotIn("commit", f"its commit holds more than what was checked, as a commit hook can add it: {'; '.join(item.says for item in added)}", theirs=True)
         self.worker = worker = _ledger.change(self.run, worker.section, commit=commit, merging=head)
         if self._merged(commit):
             return
@@ -182,63 +185,67 @@ class _Merge:
 
     def prove(self) -> None:
         """Run every check of the section on the merged result, the one that failed first last: its run is the one that is recorded."""
-        inspected = _packet.inspected(self.worker.plan, self.worker.short)
-        checks = [] if inspected else [self.here(runs[-1]["command"]) if (runs := _claims.runs_of(self.worker, check)) else check
-                                       for check in _packet.checks(self.worker.plan, self.worker.short)]
-        if checks:
-            reds = [run["command"] for run in _red_runs._receipts(Path(self.worker.plan), self.worker.short) if _red_runs.red_problem(run) is None]
-            main = next((check for check in checks if any(self.here(red) == check for red in reversed(reds))), checks[-1])
+        worker, inspected = self.worker, _checks.inspected(self.worker.plan, self.worker.short)
+        # Each check the way its worker ran it last, such as through `uv run`.
+        asked = [] if inspected else [(check, self.here(runs[-1]["command"]) if (runs := _claims.runs_of(worker, check)) else check)
+                                      for check in _checks.checks(worker.plan, worker.short)]
+        main = []
+        if asked:
+            reds = [run["command"] for run in _red_runs._receipts(Path(worker.plan), worker.short) if _red_runs.red_problem(run) is None]
+            main = next((ran for red in reversed(reds) for check, ran in asked if _checks.covers(red, check)), asked[-1][1])
             if not self.waiver or self.waiver[0] == "refactor":
                 self.fails_first(main)
-            checks = [check for check in checks if check != main]
-        for check in checks:
-            self.passes("--", *check)
-        for name, case in _journeys.for_section(self.planning, self.worker.short).items():
+        for _, check in asked:
+            if check != main:
+                self.passes("--", *check)
+                self.ran.append(check)
+        for name, case in _journeys.for_section(self.planning, worker.short).items():
             self.passes("--journey", name, "--", *case["argv"])
-        if _compatibility.status(self.planning, self.target, self.worker.short)["stage"] == "candidate":
-            self.passes("--stage", "candidate", "--", *self.callers())
-        if not inspected:
+            self.ran.append(case["argv"])
+        if _compatibility.status(self.planning, self.target, worker.short)["stage"] == "candidate":
+            self.passes("--stage", "candidate", "--", *(callers := self.callers()))
+            self.ran.append(callers)
+        if main:
             self.passes("--", *main)
-            self.ran = [*checks, main]
+            self.ran.append(main)
         self._others()
+        _ledger.change(self.run, worker.section, proved=self.ran)  # Before its record, which may be the last thing that this command does.
 
     def _others(self) -> None:
         """Run the checks of the sections that came in since this one started: no run has seen them together yet."""
-        ran = list(self.ran)
+        ran = [(self.target, check) for check in self.ran]
         for other in self.run.workers.values():
             if other.merge and other.section != self.worker.section and not _provenance.is_ancestor(self.root, other.merge, self.worker.base):
                 for check in other.proved:
-                    if check not in ran:
-                        ran.append(check)
-                        code, said = _worktree.run(other.home(self.run.root), check, seconds=self.seconds)
+                    if (what := (other.home(self.run.root), check)) not in ran:
+                        ran.append(what)
+                        code, said = _worktree.run(*what, seconds=self.seconds)
                         if code:
                             end = "\n".join(said.splitlines()[-15:])
                             raise NotIn("together", f"with it, `{_output.pretty_command(check)}` of {other.section} fails, which came in since it started. "
                                                     f"That work is in its folder now:\n{end}", theirs=True)
 
     def record(self) -> None:
+        """Record the section in the coordinator's checkout, with the runs that were captured there."""
         worker, planning = self.worker, self.planning
         tests = [name for name in self.files if _markdown.is_test_path(name)]
         spent = _worker.spent(self.run, worker)
         notes = "; ".join(f"{name}: {reason}" for name, reason in worker.accepted.items())
         waiver = self.waiver
-        if _packet.inspected(worker.plan, worker.short):
+        if _checks.inspected(worker.plan, worker.short):
             evidence = ["--verification-source", "inspection", "--verification-outcome", "passed", "--verification", self.said.get("summary", "")]
             waiver = waiver or ["manual", "Its section asks for an inspection."]
         else:
             evidence = ["--verification-receipt", str(_verification.receipt_path(planning, worker.short))]
         pending = worker.short in _state.load_implementation_state(planning).get("pending_sections", {})
-        if answer := _helped(self.target, "implement-record-section", "--sections-dir", str(planning / "sections"), "--section", worker.short, "--target-dir",
+        if (answer := _helped(self.target, "implement-record-section", "--sections-dir", str(planning / "sections"), "--section", worker.short, "--target-dir",
                              str(self.target), "--commit", self.after, "--flight", "strict" if pending else "off", *evidence, *self.review,
                              *(part for model in spent["models"] or ["host default"] for part in ("--model", model)),
                              *(part for name in self.files if name not in tests for part in ("--file", name)),
                              *(part for name in tests for part in ("--test-file", name)),
-                             *(["--notes", f"Accepted: {notes}"] if notes else []), *(["--red-waiver", *waiver] if waiver else [])):
+                             *(["--notes", f"Accepted: {notes}"] if notes else []), *(["--red-waiver", *waiver] if waiver else []))
+            ) and not _recorded(planning, worker, self.target):  # It may stand although its command did not end well.
             raise NotIn("record", f"its record is refused: {answer}")
-        _ledger.change(self.run, worker.section, merge=self.after, recorded_at=_ledger.now(), merging="", trouble={}, found=[], asked="", proved=self.ran,
-                       spent=spent)
-        for attempt in worker.attempts:
-            _hosts.link(attempt.host, _worker.told(self.run, worker, attempt).session, planning)
 
     def take_back(self) -> str:
         """Undo the merge while nothing builds on it; why it stays, or nothing."""
@@ -278,13 +285,21 @@ def bring_in(run: _ledger.Run, worker: _ledger.Worker, review: Collection[str], 
         step.install()
         step.prove()
         step.record()
-        return run.workers[worker.section]
     except (OSError, ValueError) as exc:
         why = exc if isinstance(exc, NotIn) else NotIn("here", str(exc))
         stays = step.take_back()
         if why.kind in {"together", "red"} and not stays:
             _follow(run, run.workers[worker.section], step.before)
         raise _keep(run, worker, NotIn(why.kind, f"{why}\n{stays}" if stays else str(why), theirs=why.theirs and not stays), step.before if stays else "") from exc
+    return _is_in(run, worker, step.after)  # Its record stands from here on, so nothing takes the merge back any more.
+
+
+def _is_in(run: _ledger.Run, worker: _ledger.Worker, merge: str) -> _ledger.Worker:
+    """Note that a section came in, and count its agents' tokens in the usage of the plan."""
+    worker = _ledger.change(run, worker.section, merge=merge, recorded_at=_ledger.now(), merging="", trouble={}, found=[], asked="", spent=_worker.spent(run, worker))
+    for attempt in worker.attempts:
+        _hosts.link(attempt.host, _worker.told(run, worker, attempt).session, Path(worker.planning))
+    return worker
 
 
 def _keep(run: _ledger.Run, worker: _ledger.Worker, why: NotIn, merging: str = "") -> NotIn:
@@ -300,8 +315,8 @@ def settle(run: _ledger.Run, worker: _ledger.Worker) -> str:
     if merge and (left := _worktree.changed(root, _worktree.plan_paths(planning, worker.home(run.root), root), untracked=False)):
         if not _provenance.git(root, "diff", "--name-only", f"{merge}^1", "--", *(f":(literal,top){name}" for name in left)):
             _worktree.git(root, "checkout", "-q", "--no-overlay", "HEAD", "--", *(f":(literal,top){name}" for name in left))  # As `_put` left them.
-    if worker.short in _state.load_implementation_state(planning).get("completed_sections", []):
-        _ledger.change(run, worker.section, merge=merge, recorded_at=_ledger.now(), merging="", trouble={}, found=[], asked="", spent=_worker.spent(run, worker))
+    if _recorded(planning, worker, worker.home(run.root)):
+        _is_in(run, worker, merge)
         return "it is recorded already"
     if not head:
         return ""
@@ -315,11 +330,16 @@ def settle(run: _ledger.Run, worker: _ledger.Worker) -> str:
     return ""
 
 
+def _recorded(planning: Path, worker: _ledger.Worker, home: Path) -> bool:
+    """Whether a record of a section holds, one made here or one that came with a merge. One from before its plan changed does not."""
+    state = _state.load_implementation_state(planning)
+    return worker.short in state.get("completed_sections", {}) and any(worker.short in found for found in _state.recorded_sections(planning, state, target_dir=home))
+
+
 def _remove(run: _ledger.Run, worker: _ledger.Worker) -> str:
     """Remove a section's worktree and branch; what only they have, so that they stay, or nothing."""
-    folder, target = Path(worker.worktree), Path(worker.target)
-    hidden = [name for name in worker.owned if (target / name).is_file() and _provenance.git(target, "check-ignore", "-q", "--", name, check=False) is not None]
-    if hidden and _worktree.is_checkout(folder):
+    folder = Path(worker.worktree)
+    if _worktree.is_checkout(folder) and (hidden := _claims.only_there(run, worker, _claims.told(worker))):
         return f"Git ignores {_markdown.some(hidden)}, which is only there"
     return _worktree.remove(Path(run.root), folder, worker.branch, worker.leave_out)
 

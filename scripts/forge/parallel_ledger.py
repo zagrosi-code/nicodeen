@@ -26,7 +26,7 @@ from . import storage as _storage
 from . import usage as _usage
 
 VERSION = 1
-COORDINATOR = "coordinator.json"  # Which command works on a run, for whoever has to wait for it.
+ALONE = "nicodeen-coordinator.lock"  # In a checkout's own Git folder: whatever plan a command builds, it has the checkout for itself.
 NUMBER = "NICODEEN_WORKER"  # What a worker's commands find in their environment: its number, for ports and databases of its own.
 
 
@@ -107,6 +107,7 @@ class Run:
     root: str  # The coordinator's checkout.
     target: str
     created_at: str
+    branch: str = ""  # Which one of the checkout its sections come into; empty while the checkout is on none.
     options: dict[str, Any] = field(default_factory=dict)
     workers: dict[str, Worker] = field(default_factory=dict)
     ahead: list[dict[str, Any]] = field(default_factory=list)  # What the last rehearsal of the next merges found.
@@ -164,7 +165,7 @@ def _load(path: Path) -> Run:
         raise ValueError(f"{path} is of another version of nicodeen: finish that build with it, or remove the file.")
     try:
         workers = {name: Worker.read(row) for name, row in saved["workers"].items()}
-        return Run(path.parent, saved["what"], saved["root"], saved["target"], saved["created_at"], saved["options"], workers, saved["ahead"], saved["spent"])
+        return Run(path.parent, workers=workers, **{item.name: saved[item.name] for item in fields(Run) if item.name not in {"folder", "workers"}})
     except (AttributeError, KeyError, TypeError) as exc:
         raise ValueError(f"{path} is damaged: {exc}") from exc
 
@@ -193,7 +194,7 @@ def edit(run: Run) -> Generator[Run]:
         latest = _load(path) if path.is_file() else run
         yield latest
         _save(latest)
-    run.options, run.ahead, run.spent = latest.options, latest.ahead, latest.spent
+    run.branch, run.options, run.ahead, run.spent = latest.branch, latest.options, latest.ahead, latest.spent
     run.workers = {name: _renewed(run.workers.get(name), worker) for name, worker in latest.workers.items()}
 
 
@@ -229,6 +230,11 @@ def named(args: argparse.Namespace) -> tuple[Path, Path]:
     return what, _mutable_inputs.target_directory(plan, Path(args.target_dir) if args.target_dir else None)
 
 
+def branch(root: Path) -> str:
+    """The branch that a checkout is on, or nothing."""
+    return (_provenance.git(root, "symbolic-ref", "-q", "--short", "HEAD", check=False) or "").strip()
+
+
 @contextmanager
 def coordinate(args: argparse.Namespace) -> Generator[Run]:
     """The run that a command names, new if there is none, while no other command coordinates it.
@@ -238,8 +244,7 @@ def coordinate(args: argparse.Namespace) -> Generator[Run]:
     refuse_worker(target)
     folder, root = common_dir(target) / _marker.BUILDS / place(what), _provenance.repo_root(target)
     folder.mkdir(parents=True, exist_ok=True)
-    with (folder / _marker.LOCK).open("a+b") as handle, _storage.exclusive_lock(handle.fileno(), 5, lambda: ValueError(
-            f"Another command is building {what.name} with several agents{_who(folder)}. Wait for it, or stop it with parallel stop.")):
+    with _alone(folder / _marker.LOCK, what), _alone((_marker.git_folder(root) or folder) / ALONE, what):
         if other := next((run for run in runs(folder.parent.parent) if run.folder != folder and run.root == str(root) and run.open_workers), None):
             raise ValueError(f"{other.what} is being built with several agents in this checkout too: finish it first, or use another checkout.")
         run = find(what, target) or Run(folder, str(what), str(root), str(target), now())
@@ -247,19 +252,40 @@ def coordinate(args: argparse.Namespace) -> Generator[Run]:
             if run.open_workers:
                 raise ValueError(f"{what.name} is being built with several agents from {run.root}: go on there.")
             run.root, run.target = str(root), str(target)
-        _storage.write_json(folder / COORDINATOR, {"pid": os.getpid(), "since": _storage.now_iso()})
+        yield run
+
+
+@contextmanager
+def _alone(lock: Path, what: Path) -> Generator[None]:
+    """Hold a lock while a command builds a plan, and say beside it who does, for whoever has to wait."""
+    beside = lock.with_suffix(".json")
+
+    def busy() -> ValueError:
         try:
-            yield run
+            saved = json.loads(beside.read_text(encoding="utf-8"))
+            who = f"{saved['plan']} with several agents since {saved['since']} (process {saved['pid']})"
+        except (OSError, ValueError, KeyError, TypeError):
+            who = "with several agents here"
+        return ValueError(f"Another command is building {who}. Wait for it, or stop it with parallel stop.")
+
+    with lock.open("a+b") as handle, _storage.exclusive_lock(handle.fileno(), 5, busy):
+        _storage.write_json(beside, {"plan": what.name, "pid": os.getpid(), "since": _storage.now_iso()})
+        try:
+            yield
         finally:
-            (folder / COORDINATOR).unlink(missing_ok=True)
+            beside.unlink(missing_ok=True)
 
 
-def _who(folder: Path) -> str:
-    try:
-        saved = json.loads((folder / COORDINATOR).read_text(encoding="utf-8"))
-        return f" since {saved['since']} (process {saved['pid']})"
-    except (OSError, ValueError, KeyError, TypeError):
-        return ""
+def refuse_other_branch(run: Run) -> None:
+    """Sections come into the branch that they were handed out from. One that is gone has another name now, if its commits are here."""
+    root = Path(run.root)
+    here = branch(root)
+    if run.open_workers and run.branch not in ("", here) and _provenance.commit_id(root, f"refs/heads/{run.branch}"):
+        raise ValueError(f"{Path(run.what).name} is being built into the branch {run.branch}, and this checkout is on {here or 'no branch'}: "
+                         f"go back with git switch {run.branch}.")
+    if away := [worker.section for worker in run.open_workers if not _provenance.is_ancestor(root, worker.base, "HEAD")]:
+        raise ValueError(f"{', '.join(away)} builds on commits that {here or 'this checkout'} does not have, and would bring them back: "
+                         "go to the branch that has them, or free the section with parallel stop --give-up.")
 
 
 def mine(folder: Path) -> tuple[Run, Worker] | None:

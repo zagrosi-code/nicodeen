@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, NamedTuple
 import argparse
@@ -12,7 +13,6 @@ from . import mutable_inputs as _mutable_inputs
 from . import actions as _actions
 from . import models as _models
 from . import output as _output
-from . import ownership as _ownership
 from . import resume as _resume
 from . import sections as _sections
 from . import state as _state
@@ -77,10 +77,10 @@ def next_section(args: argparse.Namespace) -> int:
     return _output.print_json(payload, 0 if payload["success"] else 1)
 
 
-def ownership_keys(target: Path, text: str) -> set[str | tuple[int, int]]:
+def path_keys(target: Path, names: Iterable[str]) -> set[str | tuple[int, int]]:
     """Treat linked names for an existing file as the same owner."""
     keys: set[str | tuple[int, int]] = set()
-    for name in _ownership.extract_section_owned_paths(text):
+    for name in names:
         path = target / name
         # Plans can move to case-insensitive filesystems before these files exist.
         keys.add(os.path.normcase(os.path.realpath(path)).casefold())

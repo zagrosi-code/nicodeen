@@ -49,7 +49,8 @@ def ledger(repo: Path) -> dict:
 def test_worktree_can_run_the_checks(runtime, hosts, tmp_path):
     """The worktree gets the installs and the local files that the checkout has, and the plan as it is now."""
     installs = Path(hosts.folder) / ("npm.cmd" if os.name == "nt" else "npm")
-    installs.write_text("@mkdir node_modules\n@echo %*> node_modules\\ran\n" if os.name == "nt" else '#!/bin/sh\nmkdir node_modules && echo "$@" > node_modules/ran\n')
+    installs.write_text("@mkdir node_modules\n@echo %*> node_modules\\ran\n@echo again> package-lock.json\n" if os.name == "nt" else
+                        '#!/bin/sh\nmkdir node_modules && echo "$@" > node_modules/ran && echo again > package-lock.json\n')
     installs.chmod(0o755)
     repo = plan_repo(tmp_path, PARTS, files={"web/package-lock.json": "{}", ".worktreeinclude": "*.env\n"}, ignore="node_modules/\n*.env\n.cache/\n")
     write_files(repo, {"web/node_modules/there": "", "local.env": "PORT=1\n", ".cache/big": "big", "notes.txt": "mine"})
@@ -82,6 +83,33 @@ def test_failed_set_up_leaves_nothing(runtime, hosts, tmp_path):
     assert git(repo, "branch", "--format=%(refname:short)").split() == [git(repo, "branch", "--show-current")]
     assert len(git(repo, "worktree", "list").splitlines()) == 1
     assert len(start(runtime, repo, "--setup", f'"{sys.executable}" --version')["start"]) == 2
+
+
+class Killed(BaseException):
+    """The coordinator's process ends here."""
+
+
+@pytest.mark.parametrize("how", (OSError("no space left"), Killed()))
+def test_a_worktree_that_is_half_made_goes(runtime, hosts, tmp_path, monkeypatch, how):
+    """What fails is taken back at once, and what a killed command leaves by the next one."""
+    repo = plan_repo(tmp_path, PARTS)
+    with monkeypatch.context() as patch:
+        def fail(*args):
+            if isinstance(how, Killed):  # Git holds one that it is still making.
+                (repo / ".git/worktrees" / ONE / "locked").write_text("initializing\n")
+            raise how
+        patch.setattr(runtime.parallel_worktree, "give_plan", fail)
+        if isinstance(how, Killed):
+            with pytest.raises(Killed):
+                start(runtime, repo, "--workers", "1")
+            assert desk(repo, ONE).is_dir() and parallel(runtime, repo, "status")["sections"][0]["now"] == "being set up"
+        else:
+            assert start(runtime, repo, "--workers", "1", code=1)["not_in"][ONE] == "no space left"
+            assert not (repo.parent / "repo-workers").exists() and not ledger(repo)["workers"]
+            assert not git(repo, "branch", "--list", "nicodeen/*")
+    report = start(runtime, repo, "--workers", "1")
+    assert report["start"][0]["worktree"] == str(desk(repo, ONE)) and len(git(repo, "worktree", "list").splitlines()) == 2
+    assert git(repo, "branch", "--list", "nicodeen/*", "--format=%(refname:short)") == f"nicodeen/feature/{ONE}"
 
 
 def test_a_worktree_that_lacks_something_is_not_handed_out(runtime, hosts, tmp_path):
@@ -215,20 +243,40 @@ def test_one_command_coordinates_at_a_time(runtime, hosts, tmp_path):
     repo = plan_repo(tmp_path, PARTS)
     start(runtime, repo, "--workers", "1")
     build = runtime.parallel_ledger.find(repo / PLAN, repo)
-    with (build.folder / "coordinator.lock").open("r+b") as handle, runtime.storage.exclusive_lock(handle.fileno(), 5, TimeoutError):
-        assert "Another command is building feature" in parallel(runtime, repo, "merge", code=1)["error"]
+    with runtime.parallel_ledger._alone(build.folder / "coordinator.lock", repo / PLAN):
+        said = parallel(runtime, repo, "merge", code=1)["error"]
+        assert "Another command is building feature with several agents since" in said and f"(process {os.getpid()})" in said
         assert parallel(runtime, repo, "status")["next_action"] == "A command builds it now: wait for that."
+    assert start(runtime, repo, "--workers", "1", code=1)["not_in"][TWO] == "every worker is busy", "its agent may have just begun"
     assert start(runtime, repo, "--workers", "2")["start"][0]["section"] == TWO
 
 
 def test_one_checkout_takes_one_build(runtime, hosts, tmp_path):
     repo = plan_repo(tmp_path, PARTS)
+    with (repo / ".git/nicodeen-coordinator.lock").open("a+b") as handle, runtime.storage.exclusive_lock(handle.fileno(), 5, TimeoutError):
+        assert "Another command is building with several agents here" in start(runtime, repo, code=1)["error"], "also before it hands anything out"
     start(runtime, repo, "--workers", "1")
     other = repo / "planning/other"
     (repo / PLAN).rename(other)
     commit(repo, "move the plan")
     code, said = run(runtime, "parallel", "start", "--planning-dir", str(other), "--target-dir", str(repo), "--host", "claude")
     assert code == 1 and "is being built with several agents in this checkout too" in said["error"]
+
+
+def test_a_build_stays_on_its_branch(runtime, hosts, tmp_path):
+    """Nothing is merged where it does not belong. A branch under a new name is the same one, and giving up works anywhere."""
+    repo = plan_repo(tmp_path, PARTS)
+    start(runtime, repo, "--workers", "1")
+    branch = git(repo, "branch", "--show-current")
+    git(repo, "switch", "-q", "-c", "other")
+    for action in ("merge", "start"):
+        said = parallel(runtime, repo, action, code=1)["error"]
+        assert said == f"feature is being built into the branch {branch}, and this checkout is on other: go back with git switch {branch}."
+    git(repo, "branch", "-q", "-m", branch, "renamed")
+    assert start(runtime, repo, "--workers", "2")["start"][0]["section"] == TWO
+    git(repo, "commit", "-q", "--amend", "-m", "another history")
+    assert f"{ONE}, {TWO} builds on commits that other does not have" in parallel(runtime, repo, "merge", code=1)["error"]
+    assert parallel(runtime, repo, "stop", "--give-up")["success"] and not ledger(repo)["workers"]
 
 
 @pytest.mark.parametrize("damage", ("{", '{"version": 1, "workers": {}}', '{"version": 99}'))
@@ -301,9 +349,14 @@ def test_units_of_a_project_are_handed_out_together(runtime, hosts, tmp_path):
     ("Nothing is said about checks.", []),
 ))
 def test_the_checks_that_a_section_names(runtime, text, expected):
-    assert runtime.parallel_packet._commands(text) == expected
+    assert runtime.parallel_checks.named(text) == expected
 
 
-@pytest.mark.skipif(os.name == "nt", reason="env is a program of its own on POSIX alone")
-def test_a_check_with_settings_of_its_own(runtime):
-    assert runtime.parallel_packet._commands("Command: `CI=1 pytest tests/test_a.py`") == [["env", "CI=1", "pytest", "tests/test_a.py"]]
+@pytest.mark.parametrize(("line", "argv"), (
+    ("CI=1 pytest tests/test_a.py", ["env", "CI=1", "pytest", "tests/test_a.py"]),
+    (r'"C:\Program Files\node.exe" tests\cart.js', [r"C:\Program Files\node.exe", r"tests\cart.js"]),
+    ("cd api && pytest", ["sh", "-c", "cd api && pytest"]),
+    ("CI=1", []),
+))
+def test_a_line_as_a_program_gets_it(runtime, line, argv):
+    assert runtime.parallel_checks.words(line) == argv

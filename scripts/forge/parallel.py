@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from importlib import import_module
+from pathlib import PurePosixPath
 from typing import Any
 
 from . import models as _models
@@ -33,6 +34,11 @@ def _minutes(value: str) -> float:
     raise argparse.ArgumentTypeError("give minutes, up to 1440")
 
 
+def _path(value: str) -> str:
+    """A file or folder as a plan names it."""
+    return PurePosixPath(value.replace("\\", "/")).as_posix()
+
+
 def _add(actions, name: str, act: tuple[str, str], text: str, invoke_command) -> argparse.ArgumentParser:
     parser = actions.add_parser(name, help=text, description=text)
     parser.set_defaults(func=invoke_command, handler=("parallel", "act"), act=act)
@@ -48,10 +54,10 @@ def _add_plan(parser: argparse.ArgumentParser) -> None:
 
 def _add_choice(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--workers", type=_count, help="How many at once. Defaults to as many as pay.")
-    parser.add_argument("--share", action="append", default=[], metavar="PATH",
-                        help="Let sections that would both write this file go on at once, and settle it when they are merged; repeat for more.")
-    parser.add_argument("--apart", action="append", default=[], metavar="PATH",
-                        help="Never let two sections that would write this file go on at once; repeat for more.")
+    parser.add_argument("--share", action="append", type=_path, default=[], metavar="PATH",
+                        help="Let sections that would both write this file or folder go on at once, and settle it when they are merged; repeat for more.")
+    parser.add_argument("--apart", action="append", type=_path, default=[], metavar="PATH",
+                        help="Never let two sections that would write this file or folder go on at once; repeat for more.")
 
 
 def _add_host(parser: argparse.ArgumentParser) -> None:
@@ -175,9 +181,8 @@ def plan(args: argparse.Namespace) -> int:
         "pays": pay._asdict(), **({"other_units": others} if others else {}),
     }
     if pay.worth and report["success"]:
-        flags = [("--project-dir", args.project_dir) if args.project_dir else ("--planning-dir", args.planning_dir), ("--workers", str(workers)),
-                 *(("--share", path) for path in args.share), *(("--apart", path) for path in args.apart)]
-        report["next_command"] = _output.shell_command(command("parallel", "run", *(part for flag in flags for part in flag)))
+        flags = [("--workers", str(workers)), *(("--share", path) for path in args.share), *(("--apart", path) for path in args.apart)]
+        report["next_command"] = _output.shell_command(command("parallel", "run", *_choice.named(args), *(part for flag in flags for part in flag)))
     return _output.print_json(report, 0 if report["success"] else 1, text=_plan_text)
 
 

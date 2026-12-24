@@ -13,6 +13,8 @@ import tempfile
 from typing import NamedTuple
 
 from . import child_process as _child_process
+from . import diffs as _diffs
+from . import git_listing as _git_listing
 from . import mutable_inputs as _mutable_inputs
 from . import output as _output
 from . import parallel_ledger as _ledger
@@ -102,11 +104,16 @@ def _end(said: str, lines: int = 12) -> str:
     return "\n".join(said.splitlines()[-lines:]) or "it said nothing"
 
 
+def besides(plan: Iterable[str]) -> list[str]:
+    """Every file of a checkout but the plan's, as Git takes it."""
+    return [":/", *(f":(exclude,top,literal){name}" for name in plan)]
+
+
 def changed(folder: Path, leave_out: Iterable[str] = (), *, untracked: bool = True, staged: bool = True) -> list[str]:
-    """The files that differ from the last commit, or only what is not staged, but none of the plan's."""
-    out = [f":(exclude,top,literal){name}" for name in leave_out]
-    listed = _provenance.git(folder, "status", "--porcelain=v1", "-z", f"--untracked-files={'all' if untracked else 'no'}", "--no-renames", "--", ":/", *out) or ""
-    return sorted({entry[3:] for entry in listed.split("\0") if entry and (staged or entry[1] != " ")})
+    """The files that differ from the last commit, or only what is not staged, but none of the plan's and no new one in a tool's folder."""
+    listed = _provenance.git(folder, "status", "--porcelain=v1", "-z", f"--untracked-files={'all' if untracked else 'no'}", "--no-renames", "--", *besides(leave_out)) or ""
+    return sorted({entry[3:] for entry in listed.split("\0") if entry and (staged or entry[1] != " ")
+                   and not (entry.startswith("??") and _mutable_inputs.in_tool_folder(entry[3:]))})
 
 
 def plan_paths(planning: Path, target: Path, root: Path) -> list[str]:
@@ -145,6 +152,12 @@ def included(root: Path) -> list[str]:
     return [os.fsdecode(name) for name in (ignored or b"").split(b"\0") if name]
 
 
+def settings_changed(root: Path, folder: Path) -> list[str]:
+    """The local settings that a worktree was given and that are other ones now, such as a `.env.test` that got one more line."""
+    return [name for name in included(root) if fnmatch.fnmatch(PurePosixPath(name).name, ".env*") and (folder / name).is_file()
+            and (folder / name).read_bytes() != (root / name).read_bytes()]
+
+
 def missed(root: Path, installed: Collection[Install], copied: Collection[str]) -> list[str]:
     """What this checkout has, a fresh one lacks, and checks often need: local settings and environments."""
     made = {str(PurePosixPath(item.folder) / leaf) for item in installed for lock, leaves, command in INSTALLS
@@ -154,40 +167,40 @@ def missed(root: Path, installed: Collection[Install], copied: Collection[str]) 
             and name.rstrip("/") not in made and name not in copied]
 
 
-def _free(folder: Path, branch: str, root: Path) -> tuple[Path, str]:
-    """A folder and a branch that are not there yet."""
+def free(folder: Path, branch: str, root: Path) -> tuple[Path, str]:
+    """A folder and a branch that are not there yet, by names like these."""
     for number in range(1, 100):
         more = "" if number == 1 else f"-{number}"
         path, name = folder.with_name(folder.name + more), branch + more
         if not os.path.lexists(path) and _provenance.commit_id(root, f"refs/heads/{name}") is None:
-            return path, name
+            return path.resolve(), name
     raise SetUpError(f"{folder} and 98 folders after it exist already: remove those that are done.")
 
 
-def make(root: Path, start: str, folder: Path, branch: str, plan: list[str], planning: Path) -> tuple[Path, str, Path]:
-    """A worktree at a commit, on a branch of its own, with the plan as it is now: its folder, its branch and its copy of the plan."""
-    folder, branch = _free(folder, branch, root)
+def make(root: Path, start: str, folder: Path, branch: str) -> None:
+    """A worktree at a commit, on a branch of its own, with what the project wants in every worktree."""
     try:
         folder.parent.mkdir(parents=True, exist_ok=True)
         _hide(root, folder.parent)
         git(root, "worktree", "add", "-b", branch, str(folder), start)
     except (OSError, ValueError) as exc:
-        undo(root, folder, branch, start)
         raise SetUpError(f"no worktree could be made at {folder}: {exc}. Name another place with --worktrees.") from exc
-    folder = folder.resolve()
     if (root / ".gitmodules").is_file() and re.search(r"^[ +U]", _provenance.git(root, "submodule", "status", check=False) or "", re.MULTILINE):
         git(folder, "submodule", "update", "--init", "--recursive")
-    if planning.is_relative_to(root):
-        for name in plan:
-            _copy(root / name, folder / name)
-        copy = folder / planning.relative_to(root)
-    else:
-        copy = folder / PLANS / planning.name
-        _copy(planning, copy)
     for name in included(root):
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(root / name, folder / name, follow_symlinks=False)
-    return folder, branch, copy
+
+
+def give_plan(root: Path, folder: Path, plan: Iterable[str], planning: Path, copy: Path) -> None:
+    """Give a worktree the plan as it is now, which may differ from the commit or not be in it at all."""
+    for source, place in ((root / name, folder / name) for name in plan) if planning.is_relative_to(root) else ((planning, copy),):
+        if source.is_dir():
+            shutil.rmtree(place, ignore_errors=True)
+            shutil.copytree(source, place, symlinks=True, ignore=shutil.ignore_patterns("*.lock"))
+        elif source.is_file():
+            place.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, place)
 
 
 def _hide(root: Path, folder: Path) -> None:
@@ -199,36 +212,35 @@ def _hide(root: Path, folder: Path) -> None:
             handle.write(f"\n# Worktrees of nicodeen's parallel workers.\n/{folder.resolve().relative_to(root).as_posix()}/\n")
 
 
-def _copy(source: Path, place: Path) -> None:
-    """The plan as it is, which may differ from the commit or not be in it at all."""
-    if source.is_dir():
-        shutil.rmtree(place, ignore_errors=True)
-        shutil.copytree(source, place, symlinks=True, ignore=shutil.ignore_patterns("*.lock"))
-    elif source.is_file():
-        place.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, place)
-
-
 def undo(root: Path, folder: Path, branch: str, start: str) -> None:
-    """Take back a worktree that was just made and that nobody worked in."""
-    if folder.exists():
-        run(root, ["git", "worktree", "remove", "--force", str(folder)])
+    """Take back a worktree that was just made, wholly or in part, and that nobody worked in."""
+    ours = is_checkout(folder)  # Else somebody else made what is there.
+    run(root, ["git", "worktree", "remove", "--force", "--force", str(folder)])  # Twice, so that Git also takes one whose making was cut short.
+    if ours:
         shutil.rmtree(folder, ignore_errors=True)
-    run(root, ["git", "worktree", "prune"])
     if _provenance.commit_id(root, f"refs/heads/{branch}") == start:
         run(root, ["git", "branch", "-D", branch])
-    for parent in (folder.parent, folder.parent.parent):
-        try:
-            parent.rmdir()  # Only an empty one goes.
-        except OSError:
-            break
+    _clear(folder, branch)
 
 
-def set_up(desk: Desk, commands: Iterable[Install]) -> None:
+def _clear(folder: Path, branch: str) -> None:
+    """Remove a worktree's folder once it holds nothing, and those around it that were made for it: one for each part of its branch's name."""
+    for place in (folder, *folder.parents)[:branch.count("/") + 1]:
+        if place.is_dir():
+            try:
+                place.rmdir()
+            except OSError:
+                break
+
+
+def set_up(desk: Desk, commands: Iterable[Install], plan: Collection[str]) -> None:
+    """Make a new worktree able to run the checks. What an install changes in committed files, such as its lock file, is nobody's work."""
     for item in commands:
         code, said = run(desk.folder / item.folder, item.command, seconds=SET_UP_SECONDS, desk=desk)
         if code:
             raise SetUpError(f"{item.shown} failed there: {_end(said)}")
+    if left := changed(desk.folder, plan, untracked=False):
+        git(desk.folder, "restore", "--source=HEAD", "--staged", "--worktree", "--", *(f":(literal,top){name}" for name in left))
 
 
 def quickest(planning: Path) -> list[str]:
@@ -292,12 +304,46 @@ def put_back(folder: Path, plan: Collection[str]) -> None:
         aside.rmdir()
 
 
+def _index(folder: Path, env: dict[str, str], *args: str, names: Iterable[bytes] = ()) -> str:
+    return _diffs._git(folder, "-c", "core.splitIndex=false", *args, env=env, stdin=b"".join(name + b"\0" for name in names)).decode("utf-8", "replace").strip()
+
+
+def _reveal(folder: Path, env: dict[str, str]) -> None:
+    """Let Git see changes to files that it was told to pass over. Those that are not there are what a sparse checkout leaves out."""
+    hidden = [(name, flag) for name, flag in _diffs._hidden(folder) if os.path.lexists(os.path.join(os.fsencode(folder), name))]
+    for flag in dict.fromkeys(flag for _, flag in hidden):
+        _index(folder, env, "update-index", f"--no-{flag}", "-z", "--stdin", names=[name for name, kind in hidden if kind == flag])
+
+
+def _stage(folder: Path, plan: Collection[str], env: dict[str, str], *intent: str) -> None:
+    """Make an index hold a worker's work: every change to a file that Git knows, and every new file. The plan is none of it, and neither
+    is what lies in a tool's folder, such as a `node_modules/` that nobody told Git to ignore."""
+    _reveal(folder, env)
+    if not intent:
+        _index(folder, env, "add", "--update", "--", *besides(plan))
+    new = [name for name in _git_listing.untracked(folder) if not name.endswith(b"/")  # So Git lists a repository of its own.
+           and not _mutable_inputs.in_tool_folder(text := os.fsdecode(name)) and not any(text == part or text.startswith(f"{part}/") for part in plan)]
+    if new:
+        _index(folder, env, "--literal-pathspecs", "add", *intent, "--pathspec-from-file=-", "--pathspec-file-nul", names=new)
+
+
+@contextmanager
+def scratch_index(folder: Path, plan: Collection[str], *intent: str) -> Generator[dict[str, str]]:
+    """Git's environment over a copy of a worktree's index that holds the work in it, or with `--intent-to-add` only the names of new
+    files, for which nothing is written into the repository. The index itself stays as it is."""
+    index = Path(os.path.join(folder, (_provenance.git(folder, "rev-parse", "--git-path", "index") or "").strip()))
+    with tempfile.TemporaryDirectory(prefix="nicodeen-index-", ignore_cleanup_errors=True) as temporary:
+        env = {**environment(), "GIT_INDEX_FILE": str(shutil.copy2(index, Path(temporary) / "index"))}
+        _stage(folder, plan, env, *intent)
+        yield env
+
+
 def collect(folder: Path, branch: str, plan: Collection[str], base: str, message: str) -> str:
     """Commit everything a worker left, but nothing of the plan, on its own branch, as the user commits: with their name and hooks."""
-    if (_provenance.git(folder, "symbolic-ref", "-q", "--short", "HEAD", check=False) or "").strip() != branch:
+    if _ledger.branch(folder) != branch:
         raise ValueError(f"{folder} is not on {branch} any more: go back to it with git switch.")
     for again in (False, True):
-        git(folder, "add", "--all", "--", ":/", *(f":(exclude,top,literal){name}" for name in plan))
+        _stage(folder, plan, environment())
         if plan:  # A worker that committed by itself may have taken its copy of the plan along.
             git(folder, "reset", "-q", base, "--", *(f":(literal,top){name}" for name in plan))
         if _provenance.git(folder, "diff", "--cached", "--quiet", check=False) is not None and not _provenance.commit_id(folder, "MERGE_HEAD"):
@@ -314,23 +360,11 @@ def collect(folder: Path, branch: str, plan: Collection[str], base: str, message
 def snapshot(folder: Path, plan: Collection[str]) -> str:
     """A commit of a worktree as it is now, on no branch and without touching its index, to try a merge with."""
     head = _provenance.commit_id(folder, "HEAD") or ""
-    index = Path(os.path.join(folder, (_provenance.git(folder, "rev-parse", "--git-path", "index") or "").strip()))
-    with tempfile.TemporaryDirectory(prefix="nicodeen-snapshot-", ignore_cleanup_errors=True) as temporary:
-        copy = Path(temporary) / "index"
-        shutil.copy2(index, copy)
-        env = {**environment(), "GIT_INDEX_FILE": str(copy)}
-
-        def step(*args: str) -> str:
-            done = _child_process.execute(["git", *args], folder, timeout=GIT_SECONDS, env=env, inherit_env=False)
-            if done["returncode"]:
-                raise ValueError(f"git {args[0]} failed: {_end(done['stderr'])}")
-            return done["stdout"].strip()
-
-        step("add", "--all", "--", ":/", *(f":(exclude,top,literal){name}" for name in plan))
-        tree = step("write-tree")
+    with scratch_index(folder, plan) as env:
+        tree = _index(folder, env, "write-tree")
         if tree == (_provenance.git(folder, "rev-parse", "HEAD^{tree}") or "").strip():
             return head
-        return step("-c", "user.name=nicodeen", "-c", "user.email=nicodeen@example.invalid", "commit-tree", tree, "-p", head, "-m", "a look ahead")
+        return _index(folder, env, "-c", "user.name=nicodeen", "-c", "user.email=nicodeen@example.invalid", "commit-tree", tree, "-p", head, "-m", "a look ahead")
 
 
 # Removing one
@@ -345,7 +379,10 @@ def _submodules(folder: Path) -> Iterator[Path]:
 
 def is_checkout(folder: Path) -> bool:
     """Whether a folder still is a worktree of its own. In one that Git half removed, its commands would reach the checkout around it."""
-    return (folder / ".git").is_file() and _provenance.repo_root(folder) == folder
+    try:
+        return (folder / ".git").is_file() and _provenance.repo_root(folder) == folder
+    except ValueError:
+        return False
 
 
 def unsaved(root: Path, folder: Path, branch: str, plan: Collection[str]) -> str:
@@ -355,6 +392,7 @@ def unsaved(root: Path, folder: Path, branch: str, plan: Collection[str]) -> str
     commits = [commit for name in ("HEAD", f"refs/heads/{branch}") if (commit := _provenance.commit_id(folder, name))]
     if not all(_provenance.is_ancestor(root, commit, "HEAD") for commit in commits):
         return "it has commits that are not merged"
+    _reveal(folder, environment())
     if left := changed(folder, plan):
         return f"it has changes that are not committed: {', '.join(left[:5])}" + (f" and {len(left) - 5} more" if len(left) > 5 else "")
     for place in _submodules(folder):
@@ -364,28 +402,33 @@ def unsaved(root: Path, folder: Path, branch: str, plan: Collection[str]) -> str
     return ""
 
 
+def _tool_folders(folder: Path) -> list[str]:
+    """The folders of tools that nobody told Git to ignore, such as a `node_modules/`, with new files in them."""
+    found = set()
+    for name in map(os.fsdecode, _git_listing.untracked(folder)):
+        above = [*map(str, PurePosixPath(name).parents)][-2::-1]  # The outer one first, without the root.
+        found.update([place for place in above if _mutable_inputs.in_tool_folder(f"{place}/any")][:1])
+    return sorted(found)
+
+
 def remove(root: Path, folder: Path, branch: str, plan: Collection[str]) -> str:
     """Remove a worktree whose work is in; why it stays, or nothing when it is gone."""
     if folder.is_dir():
         if why := unsaved(root, folder, branch, plan):
             return why
-        if plan:  # The copy of the plan holds what its worker recorded, which counts for this worktree alone.
-            if tracked := _tracked(folder, plan):
-                git(folder, "restore", "--staged", "--worktree", "--", *tracked)
-            git(folder, "clean", "-fdq", "--", *(f":(literal,top){name}" for name in plan))
+        if tracked := _tracked(folder, plan):  # The copy of the plan holds what its worker recorded, which counts for this worktree alone.
+            git(folder, "restore", "--staged", "--worktree", "--", *tracked)
+        if rest := [*plan, *_tool_folders(folder)]:
+            git(folder, "clean", "-fdq", "--", *(f":(literal,top){name}" for name in rest))
         try:
             git(root, "worktree", "remove", *(["--force"] if any(_submodules(folder)) else []), str(folder))  # Git asks for it with submodules.
         except ValueError as exc:
             return str(exc)
-    else:
-        git(root, "worktree", "prune")
+    elif f"worktree {folder.as_posix()}" in (_provenance.git(root, "worktree", "list", "--porcelain") or "").splitlines():
+        git(root, "worktree", "remove", "--force", str(folder))  # Somebody removed it by hand, and Git still counts it.
     if commit := _provenance.commit_id(root, f"refs/heads/{branch}"):
         if not _provenance.is_ancestor(root, commit, "HEAD"):
             return f"the branch {branch} has commits that are not merged"
         git(root, "branch", "-d", branch)
-    for parent in (folder.parent, folder.parent.parent):
-        try:
-            parent.rmdir()
-        except OSError:
-            break
+    _clear(folder, branch)
     return ""

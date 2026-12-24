@@ -140,14 +140,19 @@ def plans(args: argparse.Namespace) -> tuple[list[Plan], dict[str, str]]:
     return [read(_storage.resolve_path(args.planning_dir), target)], {}
 
 
+def named(args: argparse.Namespace) -> list[str]:
+    """What a command names, as the next one has to."""
+    return [word for flag in ("project-dir", "planning-dir", "target-dir") if (value := getattr(args, flag.replace("-", "_"))) for word in (f"--{flag}", value)]
+
+
 def listed(names: Iterable[str]) -> str:
     """Names as a sentence holds them: `a, b and c`."""
     *most, last = names
     return f"{', '.join(most)} and {last}" if most else last
 
 
-def _tasks(plans: list[Plan]) -> dict[str, Task]:
-    """Every section still to be built; ChoiceError when one does not say which files it owns."""
+def _tasks(plans: list[Plan], share: Collection[str]) -> dict[str, Task]:
+    """Every section still to be built; ChoiceError when one does not say which files it owns. Nobody has what is shared for itself."""
     found: dict[str, Task] = {}
     for plan in plans:
         silent = []
@@ -157,8 +162,9 @@ def _tasks(plans: list[Plan]) -> dict[str, Task]:
             path = plan.folder / "sections" / f"{section}.md"
             text = _storage.read_text(path)
             metrics = _sections.section_metrics(section, path, plan.dependencies)
-            if not (keys := _scheduling.ownership_keys(plan.target, text)):
+            if not metrics["files"]:
                 silent.append(section)
+            keys = _scheduling.path_keys(plan.target, (name for name in metrics["files"] if not _collisions._owns(share, name)))
             after = [plan.name(name) for name in plan.dependencies.get(section, []) if name not in plan.built]
             found[plan.name(section)] = Task(plan.name(section), plan, section, after, keys, _collisions.Work(metrics["files"], text),
                                              WEIGHTS[metrics["effort"]])
@@ -174,7 +180,8 @@ class OpenWork:
     """The sections still to be built, what keeps them apart, and which goes first."""
 
     def __init__(self, plans: list[Plan], *, share: Collection[str] = (), apart: Collection[str] = ()):
-        self.tasks = _tasks(plans)
+        self.share = share
+        self.tasks = _tasks(plans, share)
         self.collisions: list[_collisions.Collision] = []
         self.guesses: dict[str, dict[str, _collisions.Guess]] = {}
         self.ruled = {plan.name(section): row for plan in plans for section, row in plan.readiness["unproven_sections"].items()}
@@ -220,7 +227,7 @@ class OpenWork:
     def _why_apart(self, left: Task, right: Task) -> str:
         if _scheduling.ownership_overlaps(left.keys, right.keys):
             both = sorted({path for path in left.work.owned for owned in right.work.owned
-                           if (path + "/").startswith(owned + "/") or (owned + "/").startswith(path + "/")})
+                           if (_collisions._owns([owned], path) or _collisions._owns([path], owned)) and not _collisions._owns(self.share, path)})
             return f"both own {listed(both[:3])}" if both else "both own one file under two names"
         return next((item.why if item.last else f"both would write {item.path} ({item.why})" for item in self.collisions
                      if item.apart and {item.left, item.right} == {left.name, right.name}), "")

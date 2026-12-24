@@ -16,6 +16,7 @@ from attestation_support import PLAN, commit, forge as load, git, run
 from forge_test_helpers import ROOT, run_raw
 from parallel_support import Hosts, Part, desk, in_process, parallel, plan_repo, planned_project, records, until, write_files
 from runtime_support import runtime_scope
+from test_parallel_claims import Desk
 from test_project_ledger import AUTH, BILLING
 
 ONE, TWO, THREE, FOUR = "section-01-one", "section-02-two", "section-03-three", "section-04-four"
@@ -177,6 +178,43 @@ def test_stop_ends_the_command_that_builds(runtime, hosts, tmp_path):
     assert build(runtime, repo)["state"] == "in" and [entry["again"] for entry in hosts.log(ONE)] == [False, True]
 
 
+@pytest.mark.parametrize("at", ("hand_out", "launch"))
+def test_stop_starts_nothing_more(runtime, hosts, tmp_path, monkeypatch, at):
+    """It comes while worktrees are being made, or while the first agent starts, which the ledger does not show yet."""
+    repo = plan_repo(tmp_path, PAIR)
+    hosts.play(one=["hang", "build"], two=["hang", "build"])
+    module = runtime.parallel_packet if at == "hand_out" else runtime.parallel_worker
+    real = getattr(module, at)
+
+    def stopped(build, *args, **more):
+        answer = real(build, *args, **more)
+        (build.folder / "stop").touch()
+        return answer
+    with monkeypatch.context() as patch:
+        patch.setattr(module, at, stopped)
+        report = build(runtime, repo, "--host", "claude", "--workers", "2")
+    assert (report["success"], report["state"]) == (True, "stopped") and "decide" not in report
+    build_ = runtime.parallel_ledger.find(repo / PLAN, repo)
+    assert len(build_.workers) == 2 and not any(runtime.parallel_worker.pulse(build_, worker).at_work for worker in build_.workers.values())
+    assert [len(worker.attempts) for worker in build_.workers.values()] == ([0, 0] if at == "hand_out" else [1, 0])
+    hosts.play()
+    assert build(runtime, repo)["state"] == "in"
+
+
+def test_stop_waits_for_a_command_that_is_busy(runtime, hosts, tmp_path, monkeypatch):
+    """While a merge goes on, it says that the command ends after it, and gives nothing up."""
+    repo = plan_repo(tmp_path, PAIR)
+    parallel(runtime, repo, "start", "--host", "claude", "--workers", "1")
+    assert parallel(runtime, repo, "stop", "--section", "one")["stopped"] == [ONE], "whoever started it says so"
+    assert parallel(runtime, repo, "stop", "--section", "one")["notes"] == [f"No agent is at work on {ONE}."]
+    monkeypatch.setattr(runtime.parallel_run, "STOP_SECONDS", 0)
+    folder = runtime.parallel_ledger.find(repo / PLAN, repo).folder
+    with (folder / "coordinator.lock").open("r+b") as handle, runtime.storage.exclusive_lock(handle.fileno(), 5, TimeoutError):
+        said = parallel(runtime, repo, "stop", "--give-up", code=1)
+    assert "ends once the merge or the hand-out that it is in is over" in said["notes"][-1] and "stop --planning-dir" in said["next_command"]
+    assert "--give-up" in said["next_command"] and (folder / "stop").exists() and parallel(runtime, repo, "status")["sections"][0]["now"] != "in"
+
+
 def test_sections_can_be_given_up(runtime, hosts, tmp_path):
     """They are free again, and what an agent wrote stays in its worktree."""
     repo = plan_repo(tmp_path, PAIR)
@@ -191,6 +229,20 @@ def test_sections_can_be_given_up(runtime, hosts, tmp_path):
     assert re.match(r"0 of 2 sections are in, 2 not handed out: .*tokens in", parallel(runtime, repo, "status")["headline"]), "what they took still counts"
     assert build(runtime, repo)["state"] == "in" and (half / "src/one.py").read_text() == "half\n"
     assert [entry["again"] for entry in hosts.log(ONE)] == [False, False] and not half.with_name(TWO).exists()
+
+
+def test_agents_started_by_hand_go_on_by_hand(runtime, hosts, tmp_path):
+    """Once the last one that was handed out is in, the next command hands out more. It does not merge nothing."""
+    repo = plan_repo(tmp_path, {ONE: PARTS[ONE], TWO: Part(PARTS[TWO].owns, after=(ONE,))})
+    parallel(runtime, repo, "start", "--host", "claude")
+    assert "parallel merge" in parallel(runtime, repo, "status")["next_command"]
+    worker = Desk(runtime, repo, "one")
+    worker.build()
+    assert worker.report() == {}
+    assert "parallel start" in parallel(runtime, repo, "merge")["next_command"]
+    status = parallel(runtime, repo, "status")
+    assert "parallel start" in status["next_command"] and [row["now"] for row in status["sections"]] == ["in", "can start"]
+    assert do(runtime, status["next_command"])["start"][0]["section"] == TWO
 
 
 def test_the_users_own_changes_stop_only_the_next_hand_out(runtime, hosts, tmp_path):
