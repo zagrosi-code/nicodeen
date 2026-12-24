@@ -13,6 +13,11 @@ Say “use nicodeen to build issue 42”, “to go through our open issues” or
 - `pr status` and `pr queue` now pick the repository as `gh` does: the one you chose with `gh repo set-default`, then the remote called `upstream`, `github` or `origin`, also behind a name in your SSH settings. A repository that you name without a server is looked for on your checkout's own GitHub server. Where only the environment holds your GitHub Enterprise token, set `GH_HOST` to that server too, as `gh` itself asks.
 - A line of a test's output, or of an issue, can no longer keep the filter that hides secrets busy. Until now `token=` with forty `_.` behind it took it hours.
 
+## 0.11.10 — a new icon, and a page of its own
+
+- nicodeen has a page at [nicodeen.zagrosi.com](https://nicodeen.zagrosi.com), where a machine takes a sentence through a real run as you scroll. The README, the menu of the guides, npm and the plugin's entry in Claude Code and Codex lead there.
+- The icon is a pack from that machine, in place of the pixel art.
+
 ## 0.11.9 — a second less at every command on Windows
 
 - On Windows, every command and every hook took more than a second to start, so an agent waited before each shell command, and you at each prompt. nicodeen reads its own files before it runs any of them, and asked Windows for far more memory than they need. On GitHub's Windows machines the guard now answers in 0.14 seconds instead of 1.12, and `--help` in 0.12 instead of 1.08.
