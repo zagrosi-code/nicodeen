@@ -1,4 +1,4 @@
-"""Settle a clash where each side of a merge only added entries of its own at one place, such as a route each at the end of a table."""
+"""Settle a clash where each side of a merge only added whole entries of its own at one place, such as an import or a function each."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def _names(sides: bytes) -> set[str]:
 
 
 def _joined(folder: Path, env: Mapping[str, str], sides: bytes) -> list[tuple[bytes, bytes, bytes]]:
-    """What becomes of the files that a merge could not join, given their sides as Git lists them, where both only added entries to a list in each: its
+    """What becomes of the files that a merge could not join, given their sides as Git lists them, where both only added whole entries at each place: its
     mode, its text and its name. Or nothing."""
     def git(*words: str, stdin: bytes | None = None) -> bytes:
         return _diffs._git(folder, *words, env=dict(env), stdin=stdin)

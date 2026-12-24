@@ -272,7 +272,7 @@ def test_units_of_a_project_are_built_together(runtime, hosts, tmp_path):
 
 def test_every_way_out_of_a_decision_is_a_command(runtime, hosts, tmp_path):
     """What the output shows can be run as it stands."""
-    repo = plan_repo(tmp_path, {**PAIR, THREE: Part(PARTS[THREE].owns)}, files={"shared.txt": ""})
+    repo = plan_repo(tmp_path, {**PAIR, THREE: Part(PARTS[THREE].owns)}, files={"shared.md": ""})
     hosts.play(one=["outside"], two=["ask"], three=["limit"])
     while len(build(runtime, repo, "--host", "claude", "--workers", "3", code=1)["decide"]) < 3:
         pass  # It answers as soon as there is something new to decide.
