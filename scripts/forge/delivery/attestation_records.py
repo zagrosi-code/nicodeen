@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import stat
 
-from ..checks import compatibility, mutable_inputs
+from ..checks import compatibility, mutable_inputs, pair_chain
 from ..checks.red_runs import plan_folder, precedes, red_problem, saved_path
 from ..core import markdown, markdown_layout, models, storage
 from ..implement import state, state_first
@@ -285,7 +285,7 @@ def _reanchors(records: Records, planning: Path, name: str, evidence) -> dict:
     if not isinstance(evidence, dict) or evidence.get("mode") == "not_required":
         return {}
     try:
-        changes = compatibility.reanchor_changes(evidence)
+        changes = pair_chain.reanchor_changes(evidence)
     except ValueError as exc:
         raise EvidenceError("invalid-record", f"{name} compatibility: {exc}") from exc
     folder = compatibility.history_folder(planning, name)

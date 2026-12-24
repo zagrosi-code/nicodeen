@@ -28,6 +28,7 @@ from ..core import redaction as _redaction
 from ..core import wording as _wording
 from ..testing import mutation_stryker as _mutation_stryker
 from ..testing import project_copy as _project_copy
+from ..core import tool_files as _tool_files
 from ..testing import sealed as _sealed
 from . import pr_ready as _pr_ready
 from . import pull_requests as _pull_requests
@@ -151,7 +152,7 @@ def _editable(target: Path, argv: list[str], scratch: Path) -> set[str]:
         said = _child_process.execute([python, "-c", IMPORTS], target, env={"PYTHONPATH": "", "PYTHONIOENCODING": "utf-8"})["stdout"]
         folders |= {Path(os.path.realpath(line)) for line in said.splitlines() if os.path.isabs(line)}
     inside = {folder.relative_to(target).as_posix() for folder in folders if folder.is_relative_to(target) and folder.is_dir()}
-    return {folder for folder in inside if not _sealed._cache(folder)} | {str(folder) for folder in folders if folder.is_relative_to(scratch)}
+    return {folder for folder in inside if not _tool_files.is_tool_file(folder)} | {str(folder) for folder in folders if folder.is_relative_to(scratch)}
 
 
 def _borrowed(target: Path, copy: Path, folders: set[str]) -> tuple[str, str] | None:

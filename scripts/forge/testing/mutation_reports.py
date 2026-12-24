@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from xml.etree import ElementTree
 
-from ..checks import verification
+from ..core import managed_path
 from ..core.policy import ENV_PREFIXES, PRODUCT
 from .changed_sources import line_ranges
 from .mutants import split_lines
@@ -111,7 +111,7 @@ def _mark(copy: Path, names: list[str]) -> list[str]:
 
 def _report_path(copy: Path, report: Path) -> None:
     try:
-        verification._check_managed_path(copy, report)
+        managed_path.check_managed_path(copy, report)
     except ValueError as exc:
         raise SealError("mutation-report-invalid", "The report must be a plain file inside the copy, outside linked folders.") from exc
 

@@ -9,10 +9,12 @@ from collections.abc import Callable
 from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
+from ..plan import admission as _admission
 from ..plan import flights as _flights
 from ..plan import gates as _gates
 from ..plan import sections as _sections
 from . import actions as _actions
+from . import readiness as _readiness
 from . import state as _state
 
 
@@ -50,7 +52,7 @@ def with_plan_locked(args: argparse.Namespace,
 
 
 def _set_up(args: argparse.Namespace) -> int:
-    from ..checks import compatibility, mutable_inputs
+    from ..checks import compatibility, mutable_inputs, reanchor
 
     sections_dir = _storage.resolve_path(args.sections_dir)
     planning_dir = sections_dir.parent
@@ -66,7 +68,7 @@ def _set_up(args: argparse.Namespace) -> int:
     if progress["state"] in {"invalid_index", "no_index"}:
         return _output.print_json({"success": False, "section_progress": progress}, 1)
 
-    admission = _flights.plan_admission_report(planning_dir, depth=args.depth, profile=args.profile, target_dir=target_dir)
+    admission = _admission.plan_admission_report(planning_dir, depth=args.depth, profile=args.profile, target_dir=target_dir)
     if not admission["success"]:
         return _output.print_json({**admission, "error": f"Planning admission failed; finish {_policy.skill_ref('plan')} before implementation."}, 1)
 
@@ -85,7 +87,7 @@ def _set_up(args: argparse.Namespace) -> int:
     if earlier := mutable_inputs.taken_over(planning_dir, target_dir):
         place[mutable_inputs.EARLIER] = earlier
         _storage.write_json(config_path, {**saved, **place})  # First, since it tells how to read what is recorded.
-    readiness = _state.mutable_admitted_readiness(planning_dir, state=state, profile=args.profile,
+    readiness = _readiness.mutable_admitted_readiness(planning_dir, state=state, profile=args.profile,
                                                 progress=progress, admission=admission, target_dir=target_dir)
     readiness.pop("admission")
     selected = getattr(args, "section", None) or readiness["next_section"]
@@ -173,7 +175,7 @@ def _set_up(args: argparse.Namespace) -> int:
         if team is not None:
             payload["team"] = team
         if selected:
-            compatibility.activate(planning_dir, target_dir, selected)
+            reanchor.activate(planning_dir, target_dir, selected)
         mutable_inputs.prepared_contract(planning_dir, target_dir)
         if not state_path.exists():
             if repo.get("available"):

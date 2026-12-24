@@ -234,7 +234,7 @@ def test_blocked_outcome_needs_a_reason_and_evidence(tmp_path, capsys):
     refused("outcome-evidence", "blocked", *cite)
     passing = json.loads(receipt.read_text())
     for forged in ({"outcome": "timed_out"}, {"outcome": "timed_out", "exit_code": 124, "seconds": 0},
-                   {"outcome": "timed_out", "exit_code": 124, "seconds": True}):  # Only _capture's own timeout counts.
+                   {"outcome": "timed_out", "exit_code": 124, "seconds": True}):  # Only run_check's own timeout counts.
         receipt.write_text(json.dumps({**passing, **forged}))
         assert "exit code 124" in refused("outcome-evidence", "blocked", *cite)
     verify("--", str(tmp_path / "missing-check"))

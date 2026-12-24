@@ -10,12 +10,14 @@ from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
 from ..core.model_names import check_models
+from ..plan import admission as _admission
 from ..plan import artifacts as _artifacts
 from ..plan import flights as _flights
 from ..plan import gates as _gates
 from ..plan import sections as _sections
 from ..plan import traceability as _traceability
 from . import actions as _actions
+from . import readiness as _readiness
 from . import state as _state
 from .implement_setup import with_plan_locked
 
@@ -42,7 +44,7 @@ def _record(args: argparse.Namespace) -> int | Callable[[], int]:
     planning_dir = sections_dir.parent
     state = _state.load_implementation_state(planning_dir)
     target_dir = _storage.looked_up(mutable_inputs.target_directory(planning_dir, getattr(args, "target_dir", None)))
-    admission = _flights.plan_admission_report(planning_dir, depth=args.depth, profile=args.profile, target_dir=target_dir)
+    admission = _admission.plan_admission_report(planning_dir, depth=args.depth, profile=args.profile, target_dir=target_dir)
     if not admission["success"]:
         return _output.print_json({**admission, "error": f"Planning admission failed; finish {_policy.skill_ref('plan')} before recording implementation."}, 1)
     progress = _sections.check_section_progress(planning_dir)
@@ -171,7 +173,7 @@ def _record(args: argparse.Namespace) -> int | Callable[[], int]:
     traceability_path = None
     if not compact and not _artifacts.compact_plan_descriptor(planning_dir):
         traceability_path = _traceability.refresh_traceability_matrix(planning_dir)
-    readiness = _state.mutable_readiness_snapshot(
+    readiness = _readiness.mutable_readiness_snapshot(
         progress,
         dependencies,
         *_state.recorded_sections(planning_dir, state, target_dir=target_dir),

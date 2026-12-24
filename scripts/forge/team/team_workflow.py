@@ -23,14 +23,6 @@ def _repo_paths(target: Path, root: Path, paths) -> list[str]:
     return team_state.normalize_paths([(prefix / name).as_posix() for name in names], root=root)
 
 
-def plan_scope(planning: Path, target: Path, repo_root: Path, section: str | list[str] | None = None) -> tuple[str, list[str]]:
-    """Reserve declared source paths and any shared planning directory."""
-    from . import team_plans
-
-    prepared = team_plans.validate(planning, target)
-    return _plan_scope(planning, target, repo_root, section, prepared=prepared)
-
-
 def group_selection(names) -> list[str]:
     if (not isinstance(names, list) or not 0 < len(names) <= 99
             or any(not isinstance(name, str) or not policy.SECTION_RE.fullmatch(name) for name in names)
@@ -55,7 +47,7 @@ def _plan_key(planning: Path, target: Path, section: str | list[str] | None) -> 
     return hashlib.sha256(identity.encode()).hexdigest()
 
 
-def _plan_scope(planning: Path, target: Path, repo_root: Path, section: str | list[str] | None, *, prepared,
+def plan_scope(planning: Path, target: Path, repo_root: Path, section: str | list[str] | None, *, prepared,
                 contracts: dict[str, str] | None = None) -> tuple[str, list[str]]:
     """Derive scope using the contract validated in this same observation."""
     planning, target, repo_root = planning.resolve(), target.resolve(), repo_root.resolve()
@@ -81,7 +73,7 @@ def _plan_scope(planning: Path, target: Path, repo_root: Path, section: str | li
     return _plan_key(planning, target, section), team_state.normalize_paths(sorted(set(repo_paths)), root=repo_root)
 
 
-def _binding_scope(planning: Path, target: Path, section: str | list[str] | None, bindings: dict, *, actor=None):
+def binding_scope(planning: Path, target: Path, section: str | list[str] | None, bindings: dict, *, actor=None):
     """Prefer the selected section, then its whole-plan binding for the same actor."""
     planning, target = planning.resolve(), target.resolve()
     candidates = [section]
@@ -102,7 +94,7 @@ def _binding_scope(planning: Path, target: Path, section: str | list[str] | None
     return None, section
 
 
-def _declared_dependencies(contracts: dict[str, str], target: Path, repo_root: Path) -> dict | None:
+def declared_dependencies(contracts: dict[str, str], target: Path, repo_root: Path) -> dict | None:
     """Parse each bound section once; absence is unknown, malformed input is not."""
     paths, complete = [], True
     for name, text in contracts.items():
@@ -120,7 +112,7 @@ def _declared_dependencies(contracts: dict[str, str], target: Path, repo_root: P
     return {'paths': _repo_paths(target, repo_root, sorted(set(paths))), 'complete': complete} if paths else None
 
 
-def _check_dependencies(row: dict, declared: dict | None) -> None:
+def check_dependencies(row: dict, declared: dict | None) -> None:
     if row.get('dependencies') != declared:
         raise models.TeamError('team-dependency-binding',
                                'Declared inputs changed; explicitly refresh this task\'s actual plan binding before continuing.')
@@ -144,12 +136,12 @@ def guard(planning: Path, target: Path, section: str | list[str] | None = None, 
         repo, checkout = context['repo'], context['checkout']
         snapshot = context['snapshot']
         contracts = {}
-        _, required = _plan_scope(planning, target, repo.root, section, prepared=prepared, contracts=contracts)
+        _, required = plan_scope(planning, target, repo.root, section, prepared=prepared, contracts=contracts)
         extra_paths = _repo_paths(target, repo.root, required_paths)
         bindings = checkout.get('bindings', {})
-        binding, bound_section = _binding_scope(planning, target, section, bindings)
+        binding, bound_section = binding_scope(planning, target, section, bindings)
         if section is not None and (binding is None or section != bound_section):
-            _plan_scope(planning, target, repo.root, bound_section if binding else None, prepared=prepared, contracts=contracts)
+            plan_scope(planning, target, repo.root, bound_section if binding else None, prepared=prepared, contracts=contracts)
         binding_args = ['--planning-dir', str(planning)] + selector_args(bound_section)
         if binding is None:
             candidates = [{'id': identity, **row} for identity, row in snapshot.board['sessions'].items()
@@ -199,7 +191,7 @@ def guard(planning: Path, target: Path, section: str | list[str] | None = None, 
         if prepared is not None and checked['session'].get('plan') != {**prepared, 'section': board_section(bound_section)}:
             raise models.TeamError('team-plan-binding', 'Update the team session to bind this prepared contract and section before working.')
         if checked.get('protocol_version') in (2, 4):
-            _check_dependencies(checked['session'], _declared_dependencies(contracts, target, repo.root))
+            check_dependencies(checked['session'], declared_dependencies(contracts, target, repo.root))
         return {'success': True, 'session_id': session_id, 'generation': generation,
                 'revision': snapshot.revision, 'paths': required,
                 **{key: checked[key] for key in ('protocol_version', 'dependency_awareness') if key in checked}}

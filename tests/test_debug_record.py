@@ -388,18 +388,18 @@ def test_a_command_that_cannot_run_is_no_symptom_and_no_red_run(debug):
 
 def test_a_run_that_leaves_processes_behind_proves_nothing(debug, monkeypatch):
     make_plan(debug.planning)
-    capture = debug.forge.verification._capture
+    capture = debug.forge.verification.run_check
 
     def leaves_processes(*args, **kwargs):
         return {**capture(*args, **kwargs), "termination_error": "a child process kept running"}
 
-    monkeypatch.setattr(debug.forge.verification, "_capture", leaves_processes)
+    monkeypatch.setattr(debug.forge.verification, "run_check", leaves_processes)
     assert "did not finish on its own (a child process" in refused(debug, "--symptom", "Checkout fails", argv=FAIL)
     monkeypatch.undo()
     investigated(debug)
     ok(debug, "--cause", "The coupon applies once per cart line", "--cites", "E1")
     (debug.target / "fixed").touch()
-    monkeypatch.setattr(debug.forge.verification, "_capture", leaves_processes)
+    monkeypatch.setattr(debug.forge.verification, "run_check", leaves_processes)
     error = refused(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", argv=FAIL)
     assert "check did not finish on its own" in error and "symptom" not in error
     assert debug.status()["debug"]["failed_fixes"] == 0
@@ -1002,7 +1002,7 @@ def test_a_capture_observes_its_tree_once_before_and_once_after_it_runs(debug, m
         monkeypatch.setattr(module, name, wrapper)
 
     counted(debug.forge.state_first, "observe_tree", "observe_tree")
-    counted(debug.forge.verification, "_capture", "capture")
+    counted(debug.forge.verification, "run_check", "capture")
     # The unchanged tree is refused on the observation the check would run on, before the check runs.
     assert "Nothing changed since S1" in refused(debug, "--fix", "Nothing yet", "--req", "REQ-001", argv=FAIL)
     assert calls == {"observe_tree": 1, "capture": 0}
@@ -1070,7 +1070,7 @@ def test_a_fix_binds_its_tree_and_stands_on_no_run_without_one(debug, monkeypatc
     # The reproduction fails here, but with no tree to tell, E3 from another tree could carry the fix: it never runs.
     unobservable(debug, monkeypatch)
     ran: list = []
-    monkeypatch.setattr(debug.forge.verification, "_capture", lambda *args, **kwargs: ran.append(args))
+    monkeypatch.setattr(debug.forge.verification, "run_check", lambda *args, **kwargs: ran.append(args))
     assert "a link left the target" in refused(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", argv=CHECK)
     assert not ran
     monkeypatch.undo()

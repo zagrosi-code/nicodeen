@@ -16,18 +16,16 @@ CEILINGS = {
     "brief": 650,
     "browser": 650,
     "build_measurements": 550,
-    "compatibility": 900,
+    "compatibility": 800,
     "context": 600,
     "debugging": 750,
     "design_check": 650,
     "design_pictures": 600,
     "detached_state": 550,
     "differential": 550,
-    "direct": 550,
     "doc_check": 650,
     "example_rounds": 900,
     "finish_check": 550,
-    "flights": 550,
     "handoff_host": 750,
     "integrity": 900,
     "lost_files": 600,
@@ -38,10 +36,8 @@ CEILINGS = {
     "review_findings": 700,
     "review_map": 900,
     "review_packet": 800,
-    "scheduling": 600,
     "sealed": 900,
-    "state": 550,
-    "state_first": 850,
+    "state_first": 800,
     "transaction_io": 850,
     "validation": 700,
     "why": 800,
@@ -53,13 +49,10 @@ CYCLES = [
     "lessons rule_sources",
     "event_intake outcomes",
     "team_inbox team_state",
-    "actions architecture artifacts attestation attestation_records before_runs brief build_measurements carried "
-    "change_snapshot changed_sources command_guard compatibility context context_links debugging differential "
-    "direct example_rounds features flights gates group_evidence integrity journeys ledger ledger_steps ledger_text "
-    "moved_commands mutable_inputs mutation_builtin mutation_gate mutation_plan mutation_score mutation_stryker "
-    "own_change planning_contract project_copy projects proof_inputs provenance reanchor red_runs resume "
-    "review_findings review_map rule_gate rule_scope rule_verdicts scheduling scoring sealed session_links state "
-    "state_first status team_plans team_workflow traceability unit_evidence usage validation verification "
+    "actions artifacts attestation_records before_runs brief carried change_snapshot compatibility context "
+    "context_links debugging differential example_rounds features gates group_evidence integrity journeys "
+    "mutable_inputs own_change planning_contract projects proof_inputs provenance red_runs review_findings "
+    "review_map scoring sealed state state_first team_plans team_workflow traceability validation verification "
     "verification_allowance wrong_versions",
 ]
 # The loader in scripts/zagrosi_skills.py sets these on the package, so they name no module.

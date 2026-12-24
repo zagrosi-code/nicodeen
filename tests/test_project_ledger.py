@@ -918,7 +918,7 @@ def test_reverification_keeps_no_record_when_evidence_or_its_record_moves(tmp_pa
     assert not reruns(unit)
     monkeypatch.delenv("LEDGER_EDIT")
 
-    capture_check = runtime.verification._capture
+    capture_check = runtime.verification.run_check
 
     def review_during_the_run(*args, **kwargs):
         result = capture_check(*args, **kwargs)
@@ -927,13 +927,13 @@ def test_reverification_keeps_no_record_when_evidence_or_its_record_moves(tmp_pa
         (project / STATE).write_text(json.dumps(saved))
         return result
 
-    monkeypatch.setattr(runtime.verification, "_capture", review_during_the_run)
+    monkeypatch.setattr(runtime.verification, "run_check", review_during_the_run)
     code, result = approve(runtime, project)
     [section] = result["sections"]
     assert code == 1 and (section["outcome"], section["changed_files"], section["record_changed"]) == (
         "changed", [], True)
     assert not reruns(unit)
-    monkeypatch.setattr(runtime.verification, "_capture", capture_check)
+    monkeypatch.setattr(runtime.verification, "run_check", capture_check)
 
     listing = reverify(runtime, project)[1]
     saved = json.loads((project / STATE).read_text())
@@ -1051,7 +1051,7 @@ def test_sections_sharing_a_check_keep_no_record_when_either_moves(tmp_path, mon
     assert not reruns(unit)
     monkeypatch.delenv("LEDGER_EDIT")
 
-    capture_check = runtime.verification._capture
+    capture_check = runtime.verification.run_check
 
     def review_during_the_run(*args, **kwargs):  # Only the first section's record changes.
         result = capture_check(*args, **kwargs)
@@ -1060,7 +1060,7 @@ def test_sections_sharing_a_check_keep_no_record_when_either_moves(tmp_path, mon
         (project / STATE).write_text(json.dumps(saved))
         return result
 
-    monkeypatch.setattr(runtime.verification, "_capture", review_during_the_run)
+    monkeypatch.setattr(runtime.verification, "run_check", review_during_the_run)
     code, result = approve(runtime, project)
     first, second = result["sections"]
     assert code == 1 and (first["outcome"], first["record_changed"]) == ("changed", True)

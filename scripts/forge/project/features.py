@@ -7,8 +7,9 @@ import re
 from subprocess import TimeoutExpired
 import unicodedata
 
-from ..core import output, policy, storage, wording
-from ..core.policy import FEATURE_MAP
+from ..core import output, storage, wording
+from ..core.policy import FEATURE_MAP, SECTION_RE
+
 BINDING = {"plan", "section", "journey"}
 FIELDS = BINDING | {"name", "aliases", "entry", "driver", "route", "controls", "prerequisites",
                     "readiness", "cleanup"}
@@ -61,10 +62,10 @@ def _declaration(target: Path, row: dict) -> dict | None:
     from ..changes import change_snapshot
     from . import journeys
     from ..core import plan_blocks
-    from ..checks.verification import _check_managed_path
+    from ..core.managed_path import check_managed_path
 
     def require(path):
-        if not _check_managed_path(target, path, single_link=True):
+        if not check_managed_path(target, path, single_link=True):
             raise ValueError(f"Missing {path.relative_to(target)}. Repair its reference in {FEATURE_MAP}.")
 
     def resolve(field):
@@ -85,7 +86,7 @@ def _declaration(target: Path, row: dict) -> dict | None:
     index = folder / "index.md"
     require(index)
     members, _ = plan_blocks.parse_numbered_manifest(storage.read_text(index), "SECTION_MANIFEST",
-                                                     policy.SECTION_RE, prefix="section-")
+                                                     SECTION_RE, prefix="section-")
     for member in members:
         require(folder / f"{member}.md")
     cases = journeys.for_section(planning, section)
@@ -96,10 +97,10 @@ def _declaration(target: Path, row: dict) -> dict | None:
 
 def _load_map(target: Path) -> tuple[list[dict], dict[str, list[dict]]]:
     from ..team import team_git
-    from ..checks import verification
+    from ..core import managed_path
 
     path = target / FEATURE_MAP
-    if not verification._check_managed_path(target, path, single_link=True):
+    if not managed_path.check_managed_path(target, path, single_link=True):
         return [], {}
     raw = storage.read_no_follow(str(path), 256 * 1024)
     rows = json.loads(raw.decode("utf-8"), object_pairs_hook=team_git._object)
@@ -114,7 +115,7 @@ def journey_sources(planning: Path, target: Path, rows: list[dict] | None = None
                     ) -> dict[tuple[str, str], set[str] | None] | None:
     """Union all bindings for this plan. None means an unreadable map or an unsafe or missing case input."""
     from ..changes import change_snapshot
-    from ..checks import verification
+    from ..core import managed_path
 
     if not planning.is_relative_to(target):
         return {}
@@ -134,7 +135,7 @@ def journey_sources(planning: Path, target: Path, rows: list[dict] | None = None
         try:
             for name in _sources(row):
                 path = target / change_snapshot._path(name)
-                if not verification._check_managed_path(target, path, single_link=True):
+                if not managed_path.check_managed_path(target, path, single_link=True):
                     sources[key] = None
                     break
                 required.add(name)

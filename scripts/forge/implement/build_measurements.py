@@ -9,8 +9,7 @@ import hashlib
 import json
 import math
 
-from ..checks import verification
-from ..core import output, storage
+from ..core import managed_path, output, storage
 from ..plan import sections
 from . import direct, state_first
 
@@ -388,11 +387,11 @@ def _read_checks(planning, names, observations):
             stem = scope + suffix
             current = folder / f"{stem}.json"
             history = folder / "history" / stem
-            paths = [current] if verification._check_managed_path(planning, current) else []
-            if verification._check_managed_path(planning, history, directory=True):
+            paths = [current] if managed_path.check_managed_path(planning, current) else []
+            if managed_path.check_managed_path(planning, history, directory=True):
                 paths.extend(storage.entries(history, "*.json"))
             for path in paths:
-                if not verification._check_managed_path(planning, path):
+                if not managed_path.check_managed_path(planning, path):
                     continue
                 try:
                     receipt = storage.load_json(path)
@@ -432,9 +431,9 @@ def _read_checks(planning, names, observations):
         observations.check(scope, check)
     # Status keeps only the latest check of each kind; measurements keep the earlier runs.
     measurements = folder / "measurements"
-    if verification._check_managed_path(planning, measurements, directory=True):
+    if managed_path.check_managed_path(planning, measurements, directory=True):
         for path in storage.entries(measurements, "*.json"):
-            verification._check_managed_path(planning, path, single_link=True)
+            managed_path.check_managed_path(planning, path, single_link=True)
             row = storage.load_json(path)
             observations.check(row.get("section") or INTEGRATION, row)
 

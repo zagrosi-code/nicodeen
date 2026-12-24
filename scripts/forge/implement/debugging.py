@@ -476,12 +476,12 @@ def _capture(planning: Path, command: list[str], target: Path, timeout: float, t
     if not target.is_dir():
         raise ValueError(f"Target directory not found: {target}")
     try:
-        with verification._verification_lock(planning):
+        with verification.verification_lock(planning):
             bound = _allowance_target(planning, target, total, home)
             allowance = verification_allowance.Allowance(planning, bound, total)
             before = _tree(planning, target)
             admit(before)
-            result = verification._capture(command, target, allowance.reserve(timeout))
+            result = verification.run_check(command, target, allowance.reserve(timeout))
             allowance.settle(result)
             after = _tree(planning, target)
     except TimeoutError as exc:
@@ -491,7 +491,7 @@ def _capture(planning: Path, command: list[str], target: Path, timeout: float, t
     trees = ({"tree": before["tree"], **({"tree_after": after["tree"]} if "tree" in after
                                          else {"unobserved_after": after["unobserved"]})}
              if "tree" in before else {"unobserved": before["unobserved"]})
-    run = {"command": command, "target": str(target), "outcome": result["outcome"], **verification._capture_summary(result),
+    run = {"command": command, "target": str(target), "outcome": result["outcome"], **verification.check_summary(result),
            **({"termination_error": result["termination_error"]} if "termination_error" in result else {}), **trees}
     return run, allowance.report()
 

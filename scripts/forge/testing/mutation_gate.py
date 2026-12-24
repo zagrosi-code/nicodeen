@@ -5,8 +5,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from ..checks import mutable_inputs, verification
-from ..core import storage
+from ..checks import mutable_inputs
+from ..core import managed_path, storage
 from ..plan import gates
 from . import mutation_plan, sealed, wrong_versions
 from .changed_sources import changed_lines
@@ -119,7 +119,7 @@ def gate(planning: Path, target_dir=None) -> dict | None:
         target = sealed._target(planning, target_dir, record)
         archive = sealed._archive(target, record)
         path = mutation_receipt_path(planning)
-        if not verification._check_managed_path(planning, path):
+        if not managed_path.check_managed_path(planning, path):
             raise SealError("mutation-missing", "Run mutation-gate over the changed lines after the sealed run.")
         receipt = _checked(storage.load_json(path), record, archive)
         if receipt.get("snapshot") != mutable_inputs.verification_snapshot(planning, target):

@@ -15,7 +15,7 @@ from collections import Counter
 from pathlib import Path
 
 from ..checks import mutable_inputs, verification
-from ..core import storage
+from ..core import managed_path, storage
 from ..core.policy import PRODUCT
 from ..core.throwaway import ThrowawayFolder
 from . import mutation_plan, mutation_stryker, sealed, wrong_versions
@@ -54,7 +54,7 @@ def _automatic(copy: Path, target: Path, env: dict[str, str], argv: list[str], c
         ranges = [f"{name}:{start}-{end}" for name, lines in local.items() for start, end in line_ranges(lines)]
         for name in row["files"]:
             path = copy / name
-            if (not verification._check_managed_path(copy, path, single_link=True)
+            if (not managed_path.check_managed_path(copy, path, single_link=True)
                     or path.read_bytes() != (target / name).read_bytes()):
                 raise SealError("mutation-stale", f"{name} changed in the copy before Stryker ran.")
         command, report = mutation_stryker.command(folder, row["command"], ranges)
@@ -90,7 +90,7 @@ def run(args) -> int:
         started, started_at = time.monotonic(), storage.now_iso()
         with ThrowawayFolder(prefix=f"{PRODUCT}-mutation-") as temporary:
             copy = Path(temporary).resolve() / "target"
-            with verification._verification_lock(planning):  # Runs happen in the copy, outside the lock.
+            with verification.verification_lock(planning):  # Runs happen in the copy, outside the lock.
                 archive = sealed._revealed(planning, target, record)
                 changed, generated = changed_lines(planning, target, archive)
                 if args.report and wrong_versions.saved(planning):
@@ -121,10 +121,10 @@ def run(args) -> int:
                          **({"generated": generated} if generated else {}), **({"kept_env": kept} if kept else {}),
                          "snapshot": before}
         path = mutation_receipt_path(planning)
-        with verification._verification_lock(planning):
+        with verification.verification_lock(planning):
             if mutable_inputs.verification_snapshot(planning, target) != before:
                 raise SealError("mutation-stale", "Code or plan changed during the mutation run; run it again.")
-            verification._archive_receipts(planning, [path])
+            verification.archive_receipts(planning, [path])
             storage.write_json(path, receipt)
         hand = Counter(row["status"] for row in receipt["mutants"] if row.get("origin") == HAND_WRITTEN)
         summary = {"receipt_path": str(path), **{key: receipt[key] for key in (

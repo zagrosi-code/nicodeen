@@ -240,12 +240,12 @@ LOCK_SITES = {
     ("reanchor.py", "_restore"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
     ("review_findings.py", "_state_lock"): {".mutable-state.lock", "code_review/**/*.findings.json.lock"},
     ("rules.py", "check_command"): {"code_review/rules.json.lock"},
-    ("scheduling.py", "_save_amendment"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
-    ("scheduling.py", "implement_progress"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
+    ("progress.py", "_save_amendment"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
+    ("progress.py", "implement_progress"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
     ("session_links.py", "_add"): set(),
     **{site: set() for site in (("undo_restore.py", "restore"), ("undo_restore.py", "show"), ("undo_save.py", "current"),
                                 ("undo_save.py", "save"), ("undo_store.py", "open_store"))},  # Its store, outside any plan.
-    ("verification.py", "_verification_lock"): {".mutable-state.lock"},
+    ("verification.py", "verification_lock"): {".mutable-state.lock"},
 }
 
 

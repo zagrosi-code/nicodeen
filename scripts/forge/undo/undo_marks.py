@@ -8,11 +8,13 @@ from typing import Any
 from ..core import policy as _policy
 from ..core import storage as _storage
 
+# The commands that start a build and record a section of it, by their handlers.
+BUILDS = frozenset({("implement.implement_setup", "implement_setup"), ("implement.record_section", "record_section")})
+
 
 def mark(args: Any) -> None:
     """Save the state a build reaches at its start and after each recorded section, so that one section can be undone."""
-    builds = ("implement.implement_setup", "implement_setup"), ("implement.record_section", "record_section")
-    if tuple(args.handler) not in builds or getattr(args, "implementation_root", None):
+    if tuple(args.handler) not in BUILDS or getattr(args, "implementation_root", None):
         return
     from ..checks import mutable_inputs
     from ..implement import state

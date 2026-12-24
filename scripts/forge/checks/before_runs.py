@@ -15,7 +15,7 @@ from typing import Any, NamedTuple
 
 from ..core import git_files, storage
 from ..core.throwaway import ThrowawayFolder
-from ..testing import mutation_stryker, project_copy
+from ..testing import linked_packages, project_copy
 from . import (compatibility, differential, moved_commands, mutable_inputs, own_change, red_runs, run_counts,
                verification, verification_allowance)
 
@@ -48,7 +48,7 @@ class Copy(NamedTuple):
     def _led(self, word: str) -> str:
         """A word of a command or a variable with each full path into this checkout led into the copy, unless only this
         checkout holds it, such as a `.venv`."""
-        there, = moved_commands.led_paths([word], mutable_inputs.Moved(self.root, self.root, self.folder, None))
+        there, = moved_commands.led_paths([word], moved_commands.Moved(self.root, self.root, self.folder, None))
         copied = os.path.lexists(there) or any((self.target / name).is_relative_to(there) for name in self.reverted)
         return word if Path(word).is_absolute() and os.path.lexists(word) and not copied else there
 
@@ -62,7 +62,7 @@ class Copy(NamedTuple):
     def run(self, command: list[str], timeout: float) -> dict[str, Any]:
         """A check in the copy, saved as the command it is here."""
         argv, environment = self._launch(command)
-        return {**verification._capture(argv, self.target, timeout, environment, inherit=False), "command": command,
+        return {**verification.run_check(argv, self.target, timeout, environment, inherit=False), "command": command,
                 "before": {"commit": self.commit, "changed": sorted(self.reverted)}}
 
     def unread(self, names: Iterable[str], command: list[str], timeout: float) -> dict[str, Any]:
@@ -122,7 +122,7 @@ def capture(planning: Path, target: Path, section: str, command: list[str], *, s
         if stage:
             result = _baseline(change, command, commits, earlier, timeout, allowance_seconds)
         else:
-            with verification._verification_lock(planning):
+            with verification.verification_lock(planning):
                 result = _check(change, command, commits, earlier, copy, timeout,
                                 verification_allowance.Allowance(planning, target, allowance_seconds))
         if installed := _installed(folder):
@@ -180,7 +180,7 @@ def _copy(root: Path, planning: Path, destination: Path) -> list[str]:
             elif source.is_file():
                 shutil.copy2(source, copied)
             elif modules and source.is_dir() and not os.path.lexists(copied):
-                mutation_stryker.stage(source, copied, root, destination)
+                linked_packages.stage(source, copied, root, destination)
             elif not copied.exists():
                 size = None if destination.is_relative_to(source) else _size(source, budget)
                 if size is None:
@@ -225,7 +225,7 @@ def _check(change: own_change.Change, command: list[str], commits: list[str], ea
 
     def refused(error: str, result: dict[str, Any]) -> dict[str, Any]:
         return {"success": False, "error": error, "outcome": result["outcome"], **allowance.report(),
-                **verification._capture_summary(result)}
+                **verification.check_summary(result)}
 
     def runs(before: Copy) -> dict[str, Any]:
         return {**_charged(allowance, before.run, command, timeout), "version": 1, "completed_at": storage.now_iso(),
@@ -289,7 +289,7 @@ def _check(change: own_change.Change, command: list[str], commits: list[str], ea
     if mutable_inputs.verification_snapshot(planning, target, section) != here:
         return refused("This checkout changed while the check ran: run it again.", found)
     path = verification.receipt_path(planning, section)
-    verification._archive_receipts(planning, [path])
+    verification.archive_receipts(planning, [path])
     storage.write_json(path, found)
     guess = {}
     if not change.record:  # Nothing tells for sure what it changed.
@@ -298,7 +298,7 @@ def _check(change: own_change.Change, command: list[str], commits: list[str], ea
             guess["next_action"] = ("The check passes without what went back. Unless this is the baseline of a refactor, name an older "
                                     "commit with --before <commit>, or use a check that tests this change.")
     return {"success": True, "receipt_path": str(path), "outcome": found["outcome"], "before": found["before"], **guess,
-            **allowance.report(), **verification._capture_summary(found)}
+            **allowance.report(), **verification.check_summary(found)}
 
 
 def _charged(allowance: verification_allowance.Allowance, run: Callable[[list[str], float], dict[str, Any]],
@@ -328,7 +328,7 @@ def _baseline(change: own_change.Change, command: list[str], commits: list[str],
             if (made := earlier(commit, whole)) is None or not original(made):
                 continue
             names = [path.relative_to(made.target).as_posix() for path in _within(made.target, sources)]
-            with verification._verification_lock(planning):
+            with verification.verification_lock(planning):
                 unread = _charged(verification_allowance.Allowance(planning, target, allowance_seconds), partial(made.unread, names),
                                   command, timeout)["unread"]
             if unread:

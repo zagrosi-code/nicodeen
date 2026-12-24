@@ -5,8 +5,9 @@ from pathlib import Path
 
 from ..core import output, policy, readable_run, session, storage
 from ..core.models import TeamError
-from . import team, team_plans, team_workflow
-from .team_workflow import _binding_scope, _check_dependencies, _declared_dependencies, _plan_scope
+from . import team, team_plans
+from .team_workflow import (binding_scope, board_section, check_dependencies, declared_dependencies, group_selection,
+                            plan_scope, selector_args)
 
 
 def _dispatch(args):
@@ -48,15 +49,15 @@ def _dispatch(args):
         plan_fields, contracts = {}, {}
         selected = getattr(args, "section", None)
         if getattr(args, "sections", None):
-            selected = team_workflow.group_selection(args.sections)
+            selected = group_selection(args.sections)
         if selected and not args.planning_dir:
             raise TeamError("team-invalid-plan", "A section selector requires --planning-dir.")
         if getattr(args, "planning_dir", None):
             prepared = team_plans.validate(Path(args.planning_dir), Path(args.target_dir))
-            binding, declared = _plan_scope(Path(args.planning_dir), Path(args.target_dir), context["repo"].root,
-                                            selected, prepared=prepared, contracts=contracts)
+            binding, declared = plan_scope(Path(args.planning_dir), Path(args.target_dir), context["repo"].root,
+                                           selected, prepared=prepared, contracts=contracts)
             paths = sorted(set((paths or []) + declared))
-            plan_fields["plan"] = {**prepared, "section": team_workflow.board_section(selected)} if prepared is not None else None
+            plan_fields["plan"] = {**prepared, "section": board_section(selected)} if prepared is not None else None
         if action == "check":
             result = team.check(context, args.session, generation=args.generation, paths=paths or [])
             if plan_fields.get("plan") is not None:
@@ -67,7 +68,7 @@ def _dispatch(args):
                 planning, target = Path(args.planning_dir), Path(args.target_dir)
                 actor = (args.session, args.generation)
                 bindings = context["checkout"].get("bindings", {})
-                bound, bound_section = _binding_scope(planning, target, selected, bindings, actor=actor)
+                bound, bound_section = binding_scope(planning, target, selected, bindings, actor=actor)
                 grouped = any("sections" in value and (value["session_id"], value["generation"]) == actor
                               for value in bindings.values())
                 if bound is None and (grouped or isinstance(selected, list)):
@@ -76,13 +77,13 @@ def _dispatch(args):
                 from ..implement import actions
 
                 if selected is not None and selected != bound_section:
-                    _plan_scope(planning, target, context["repo"].root, bound_section,
-                                prepared=prepared, contracts=contracts)
+                    plan_scope(planning, target, context["repo"].root, bound_section,
+                               prepared=prepared, contracts=contracts)
                 try:
-                    _check_dependencies(result["session"],
-                                        _declared_dependencies(contracts, target, context["repo"].root))
+                    check_dependencies(result["session"],
+                                       declared_dependencies(contracts, target, context["repo"].root))
                 except TeamError as exc:
-                    selection = team_workflow.selector_args(bound_section)
+                    selection = selector_args(bound_section)
                     command = actions.command("team", "update", "--target-dir", str(target),
                                               "--session", args.session, "--generation", args.generation,
                                               "--planning-dir", str(planning), *selection)
@@ -94,7 +95,7 @@ def _dispatch(args):
             upgrading = (getattr(args, "upgrade_protocol", False) and snapshot.board["version"] == 1
                          and getattr(args, "expect", None) == snapshot.revision)
             if snapshot.board["version"] in (2, 4) or upgrading:
-                plan_fields["dependencies"] = _declared_dependencies(
+                plan_fields["dependencies"] = declared_dependencies(
                     contracts, Path(args.target_dir), context["repo"].root)
         fields = {key: getattr(args, key) for key in ("generation", "task", "host", "state", "note", "expect", "reason", "upgrade_protocol")
                   if hasattr(args, key)}

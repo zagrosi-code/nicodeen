@@ -7,8 +7,8 @@ from collections import Counter
 from collections.abc import Iterator
 from pathlib import PurePosixPath
 
-from ..checks import mutable_inputs as _mutable_inputs
 from ..core import recognize_tests as _recognize_tests
+from ..core import tool_files as _tool_files
 from ..core import wording as _wording
 from ..testing import changed_sources as _changed_sources
 from . import integrity as _integrity
@@ -102,7 +102,7 @@ def repeated_code(files: list[Changed], texts: dict[str, bytes], length: int) ->
     for name, data in texts.items():
         suffix = PurePosixPath(name).suffix.lower()
         if (suffix not in _integrity.CODE_SUFFIXES or suffix == ".pyi" or GENERATED.search(name) or _recognize_tests.is_test_path(name)
-                or _mutable_inputs.in_tool_folder(name) or _changed_sources.GENERATED.search(data[:2000])):
+                or _tool_files.in_tool_folder(name) or _changed_sources.GENERATED.search(data[:2000])):
             continue
         text = split_lines(data)
         text = text[:shipped_lines(text)] if suffix == ".rs" else text

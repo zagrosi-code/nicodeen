@@ -16,9 +16,9 @@ import tempfile
 
 from ..changes import integrity, provenance
 from ..checks import mutable_inputs, verification
-from ..core import markdown, markdown_layout, output, redaction, storage
-from ..delivery import attestation, attestation_records
-from ..delivery.attestation_records import EvidenceError
+from ..core import managed_path, markdown, markdown_layout, output, redaction, storage
+from ..delivery import attestation
+from ..delivery.attestation_records import EvidenceError, collect, reanchor_summary
 from ..implement import actions, session_links, state, state_first
 from ..plan import artifacts
 from ..plan.ownership import extract_section_owned_paths
@@ -101,7 +101,7 @@ def _findings(planning: Path, target: Path) -> list[dict]:
     found = []
     # By name, as POSIX orders paths: Windows orders them ignoring case, so the packet's bytes would differ there.
     for path in sorted(folder.glob("*.findings.json"), key=_name) if folder.is_dir() else []:
-        if not verification._check_managed_path(planning, path, single_link=True):
+        if not managed_path.check_managed_path(planning, path, single_link=True):
             continue
         with review_findings._state_lock(planning, path):  # never read while a check replaces it
             try:
@@ -241,7 +241,7 @@ def gather(planning: Path, target: Path) -> dict:
     current = verification.integration_report(planning, target)
     if not current["success"]:
         raise _integration_error(current)
-    collected = attestation_records.collect(planning, target, external=True)
+    collected = collect(planning, target, external=True)
     names = collected["plan"]["sections"]
     saved_map, map_state = _map(planning, target)
     found = _findings(planning, target)
@@ -402,7 +402,7 @@ def _needs_eyes(data: dict, links: dict[str, str] | None) -> list[str]:
             eyes.append(f"- {name}'s compatibility checks were re-anchored after its work started, binding its "
                         "contract as it then stood; check that the checks still protect what callers rely on and "
                         "that the contract still meets the request "
-                        f"({attestation_records.reanchor_summary(item, _code)}): {_summary(item['reason'], target)}")
+                        f"({reanchor_summary(item, _code)}): {_summary(item['reason'], target)}")
     for item in data["amendments"]:
         eyes.append(f"- {item['section']}'s contract was amended after its work started; check that it still meets the "
                     f"request: {_summary(item['finding'], target) if item['finding'] else 'no finding was saved.'}")
@@ -749,7 +749,7 @@ def build(args) -> int:
         if args.bundle is not None and not args.bundle.strip():
             raise EvidenceError("invalid-bundle", "Name the folder to bundle into after --bundle.")
         bundle = storage.absolute_path_no_follow(args.bundle) if args.bundle is not None else None
-        with verification._verification_lock(planning):
+        with verification.verification_lock(planning):
             data = gather(planning, target)
             if getattr(args, "property_report", None):
                 from ..testing import properties
@@ -764,7 +764,7 @@ def build(args) -> int:
 
                 data["performance"] = performance.packet(Path(args.performance_report), target)
             destination = planning.joinpath(*review_map.RECORDS, NAME)
-            verification._check_managed_path(planning, destination, single_link=True)
+            managed_path.check_managed_path(planning, destination, single_link=True)
             links = _bundle(bundle, planning, target, data) if bundle else None
             storage.write_bytes(destination, _private(render(data), target).encode("utf-8"))
             if bundle:  # after the packet, so a bundle that fails leaves the packet current and nothing else

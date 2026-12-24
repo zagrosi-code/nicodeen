@@ -12,7 +12,7 @@ import re
 import subprocess
 
 from ..checks import mutable_inputs, verification, verification_allowance
-from ..core import evidence_text, markdown_layout, output, redaction, storage
+from ..core import evidence_text, managed_path, markdown_layout, output, redaction, storage
 from ..delivery.attestation_records import EvidenceError
 from .review_map import RECORDS, _plural
 
@@ -279,7 +279,7 @@ def _captured_run(planning: Path, target: Path, text: str) -> bool:
                                                    "plan command holds the plan's verification lock; check this review "
                                                    "again once that command ends.") from None
     return (isinstance(run, dict) and run.get("version") == 1 and run.get("source") == "captured"
-            and verification._argv(run.get("command")) and type(run.get("exit_code")) is int
+            and verification.is_argv(run.get("command")) and type(run.get("exit_code")) is int
             and run.get("outcome") in ("passed", "failed", "timed_out"))
 
 
@@ -344,7 +344,7 @@ def _location_ok(value) -> bool:
 
 def _run_ok(run) -> bool:
     optional_text = ("outcome", "stdout_tail", "stderr_tail", "expect_failure")
-    return (isinstance(run, dict) and type(run.get("confirmed")) is bool and verification._argv(run.get("command"))
+    return (isinstance(run, dict) and type(run.get("confirmed")) is bool and verification.is_argv(run.get("command"))
             and (run.get("exit_code") is None or type(run.get("exit_code")) is int)
             and all(isinstance(run.get(key), (str, type(None))) for key in optional_text))
 
@@ -431,8 +431,8 @@ def _paths(args) -> tuple[Path, Path, Path, Path]:
         raise EvidenceError("invalid-report", "That is a findings record; pass the saved review itself.")
     record = report.with_name(f"{report.stem}.findings.json")
     try:
-        exists = verification._check_managed_path(planning, report, single_link=True)
-        verification._check_managed_path(planning, record, single_link=True)
+        exists = managed_path.check_managed_path(planning, report, single_link=True)
+        managed_path.check_managed_path(planning, record, single_link=True)
     except ValueError as exc:
         raise EvidenceError("invalid-report", str(exc)) from None
     if not exists:
@@ -467,9 +467,9 @@ def _state_lock(planning: Path, state: Path, timeout_seconds: float = storage.LO
     """The lock of one of the plan's state files, its lock file checked as the verification lock's is. A findings
     record has its own, not the plan's verification lock, so a capture never holds up a check."""
     lock = state.with_name(f"{state.name}.lock")
-    verification._check_managed_path(planning, lock, single_link=True)
+    managed_path.check_managed_path(planning, lock, single_link=True)
     with storage.file_lock(state, timeout_seconds):
-        verification._check_managed_path(planning, lock, single_link=True)
+        managed_path.check_managed_path(planning, lock, single_link=True)
         yield
 
 
@@ -615,7 +615,7 @@ def confirm(args) -> int:
         team = team_workflow.guard(planning, target, None)
         if team is not None and not team["success"]:
             return output.print_json({**team, "team": team}, 1)
-        with verification._verification_lock(planning):
+        with verification.verification_lock(planning):
             with _state_lock(planning, path):  # never read while a check replaces it
                 record, finding = _current(path, report, args.finding)
             target_digest = mutable_inputs.digest(str(target))
@@ -626,7 +626,7 @@ def confirm(args) -> int:
             timeout = allowance.reserve(args.timeout)  # at most what the allowance has left
             with allowance.preparation():
                 before = _sources(planning, target)
-            result = verification._capture(argv, target, timeout)
+            result = verification.run_check(argv, target, timeout)
             reason = None
             try:
                 allowance.settle(result)
@@ -646,8 +646,8 @@ def confirm(args) -> int:
                 reason = (f"The verification allowance stopped the check after {timeout:g} s, before its --timeout; "
                           "that timeout confirms nothing.")
             if reason is None:
-                reason = _diagnostic_error(result, expected) or verification._failure_error({**result, "version": 1})
-            run = {**verification._capture_summary(result), "command": result["command"], "outcome": result["outcome"],
+                reason = _diagnostic_error(result, expected) or verification.failure_error({**result, "version": 1})
+            run = {**verification.check_summary(result), "command": result["command"], "outcome": result["outcome"],
                    "started_at": result.get("started_at"), "finished_at": result.get("finished_at"),
                    "target_digest": target_digest, "expect_failure": expected,
                    "timeout": timeout, "confirmed": reason is None, "reason": reason}

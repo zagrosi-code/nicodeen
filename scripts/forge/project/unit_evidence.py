@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from ..checks import mutable_inputs, verification
-from ..core import markdown, markdown_layout, policy, storage
+from ..core import managed_path, markdown, markdown_layout, policy, storage
 from ..implement import actions, state, state_first
 from ..plan import sections
 
@@ -169,8 +169,8 @@ def has_replaceable_record(unit_dir: Path, section: str) -> bool:
     and writes it."""
     path = reverification_path(unit_dir, section)
     try:
-        verification._check_managed_path(unit_dir, path.parent / "history" / path.stem, directory=True)
-        return verification._check_managed_path(unit_dir, path)
+        managed_path.check_managed_path(unit_dir, path.parent / "history" / path.stem, directory=True)
+        return managed_path.check_managed_path(unit_dir, path)
     except ValueError as exc:
         raise _Unreplaceable(str(exc)) from None
 
@@ -181,7 +181,7 @@ def _reverification(unit_dir: Path, name: str, record: dict[str, Any]) -> dict[s
     if not has_replaceable_record(unit_dir, name):
         return None
     try:
-        verification._check_managed_path(unit_dir, path, single_link=True)  # Another link could change it unseen.
+        managed_path.check_managed_path(unit_dir, path, single_link=True)  # Another link could change it unseen.
         saved = storage.load_json(path)
     except ValueError as exc:
         raise ValueError(f"Re-verification record is unreadable: {path}: {exc}") from None

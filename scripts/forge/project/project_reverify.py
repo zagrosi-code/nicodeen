@@ -11,6 +11,7 @@ from ..checks.moved_commands import led
 from ..core import output, storage, wording
 from ..core.command_args import command
 from ..implement import state
+from ..implement.status import with_debug
 from . import journeys, projects
 from .ledger import MODE, project_ledger
 from .ledger_steps import failing_step, is_rerunnable, lapsed_step, restore_step
@@ -41,7 +42,7 @@ def _checks(unit_dir: Path, name: str, record: dict[str, Any]) -> list[list[str]
     moved, target = mutable_inputs.recorded_move(unit_dir, record), record["input_snapshot"]["target_dir"]
     checks: list[list[str]] = []
     for argv in (result.get("command"), *(cases.get(case, {}).get("argv") for case in record.get("journeys") or {})):
-        if not (isinstance(argv, list) and verification._argv(argv)):
+        if not (isinstance(argv, list) and verification.is_argv(argv)):
             raise ValueError(f"{name}'s record names a check that is not an argument list: {argv!r}")
         argv = led(argv, moved, target)
         if argv not in checks:
@@ -90,7 +91,7 @@ def _prepare(unit_dir: Path, names: list[str]) -> None:
     folder = ledger_folder(unit_dir)
     try:
         storage.ignored_folder(str(folder.parent), folder.name)
-        verification._archive_receipts(unit_dir, [reverification_path(unit_dir, name) for name in names])
+        verification.archive_receipts(unit_dir, [reverification_path(unit_dir, name) for name in names])
     except (OSError, ValueError) as exc:
         raise ValueError(f"Re-verification records cannot be kept, so nothing ran: {exc}") from None
 
@@ -141,7 +142,7 @@ def _rerun(unit_dir: Path, runs: list[dict[str, Any]], before: dict[str, dict[st
     for run in runs:
         for key in keys[run["section"]]:
             if key not in results:
-                results[key] = verification._capture(list(key[1]), Path(key[0]), timeout)
+                results[key] = verification.run_check(list(key[1]), Path(key[0]), timeout)
     moved = _drift(unit_dir, runs, before)
     reported = []
     for run in runs:
@@ -233,7 +234,7 @@ def _reverify(args) -> tuple[dict[str, Any], int]:
     if split not in manifest.splits:
         raise ValueError(f"{split} is not a unit of {manifest.path}; its units: {', '.join(manifest.splits) or 'none'}.")
     _eligible(project, split)  # Before the lock, which writes into the unit's implementation folder.
-    with verification._verification_lock(unit_dir):
+    with verification.verification_lock(unit_dir):
         unit = _eligible(project, split)
         recorded = [name for name, entry in unit.sections.items() if entry["status"] == "recorded"]
         for name in args.section:
@@ -268,9 +269,7 @@ def _reverify(args) -> tuple[dict[str, Any], int]:
                                                       if row["unit"] == split],
                **({"error": f"Re-verification of {split} did not pass: {', '.join(unproven)}."} if unproven else {}),
                "next_action": action, **({"next_command": shown} if shown else {})}
-    from ..implement.status import _with_debug  # Status reads this module's ledger; its debug case leads here as there.
-
-    return _with_debug(payload, project, True), 1 if unproven else 0
+    return with_debug(payload, project, True), 1 if unproven else 0
 
 
 def reverify(args) -> int:

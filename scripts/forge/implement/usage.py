@@ -425,3 +425,13 @@ def plan_report(planning_dir: Path, *, link: bool = False) -> dict[str, Any] | N
             return {"notes": [f"unavailable: {_reason(exc)}"]}
 
     return _shown(planning, None, link, compute)
+
+
+def with_usage(payload: dict[str, Any], planning_dir: Path, *, link: bool = False) -> dict[str, Any]:
+    """Add usage lines to a status, next-section or Finish payload; `status_payload`, which hooks read, has none.
+
+    Finish passes `link`, being a plan command: its own session counts even when Finish is its first.
+    """
+    if shown := plan_report(planning_dir, link=link):
+        payload["usage"] = shown
+    return payload

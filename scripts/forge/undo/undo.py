@@ -9,7 +9,7 @@ Going back saves the present first, so it can be taken back too, and it never ov
 present content no state holds. What it cannot bring back, it names.
 
 This module is the `undo` command. In the order they run: `undo_store`, `undo_scan`, `undo_save`, `undo_plan`,
-`undo_pick`, `undo_restore`; `undo_hooks` is what saves by itself.
+`undo_pick`, `undo_restore`. `undo_hooks` and `undo_marks` save by themselves, for a host's hooks and for a build.
 """
 
 from __future__ import annotations

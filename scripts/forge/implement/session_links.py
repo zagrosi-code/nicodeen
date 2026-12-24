@@ -22,8 +22,8 @@ SESSION_VARIABLES = {"claude": "CLAUDE_CODE_SESSION_ID", "codex": "CODEX_THREAD_
 SESSION_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 # Commands that act on a plan; viewers such as `status` never link their session.
 LINKING = frozenset({("plan.plan_setup", "plan_setup"), ("implement.implement_setup", "implement_setup"),
-                     ("implement.scheduling", "implement_progress"), ("checks.verification", "implement_verify"),
-                     ("implement.record_section", "record_section"), ("implement.direct", "run"),
+                     ("implement.progress", "implement_progress"), ("checks.implement_verify", "implement_verify"),
+                     ("implement.record_section", "record_section"), ("implement.direct_stages", "run"),
                      ("plan.flights", "postflight")})
 LINK_WAIT_SECONDS = 2.0
 # Transcripts and plan records are data this code does not control: a shape they should not have becomes a

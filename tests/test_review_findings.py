@@ -550,7 +550,7 @@ def no_lock_wait(forge, monkeypatch):
 
 def test_a_check_never_waits_on_a_running_capture(forge, repo, no_lock_wait):
     report = review(repo, EQUALITY + LIMITS)
-    with forge.verification._verification_lock(repo / PLAN):  # as a capture holds it for its whole run
+    with forge.verification.verification_lock(repo / PLAN):  # as a capture holds it for its whole run
         status, result = findings(forge, repo, report)
     assert status == 0 and result["supported"] == ["F1"], result
     assert record(report)["findings"][0]["status"] == "supported"
@@ -585,7 +585,7 @@ def test_a_check_never_waits_but_refuses_a_receipt_still_being_captured(forge, r
 
     with contextlib.ExitStack() as held:
         if locked:
-            held.enter_context(forge.verification._verification_lock(repo / PLAN))
+            held.enter_context(forge.verification.verification_lock(repo / PLAN))
         monkeypatch.setattr(forge.storage, "file_lock", file_lock)
         status, result = findings(forge, repo, report)
     probed = name == f"{SECTION}.json" and receipt == PENDING
@@ -603,7 +603,7 @@ def test_checks_and_confirms_take_turns_on_the_record_lock(forge, repo, monkeypa
     """Each reads and saves a findings record only under its lock; a refusal after confirm's run still shows it."""
     report = review(repo, EQUALITY + LIMITS)
     findings(forge, repo, report)
-    path, capture = report.with_name(f"{report.stem}.findings.json"), forge.verification._capture
+    path, capture = report.with_name(f"{report.stem}.findings.json"), forge.verification.run_check
     saved = path.read_bytes()
     with contextlib.ExitStack() as held:
         def hold_the_record(*args):
@@ -611,7 +611,7 @@ def test_checks_and_confirms_take_turns_on_the_record_lock(forge, repo, monkeypa
             return capture(*args)
 
         if when == "after the run":
-            monkeypatch.setattr(forge.verification, "_capture", hold_the_record)
+            monkeypatch.setattr(forge.verification, "run_check", hold_the_record)
         else:
             held.enter_context(no_lock_wait(path))
         status, result = (findings(forge, repo, report) if when == "check"
@@ -690,7 +690,7 @@ def test_confirm_saves_its_run_only_to_the_report_it_ran_for(forge, repo, monkey
     while it holds the same finding of the unchanged report; otherwise confirm refuses and keeps that record."""
     report = review(repo, text)
     findings(forge, repo, report)
-    path, capture = report.with_name(f"{report.stem}.findings.json"), forge.verification._capture
+    path, capture = report.with_name(f"{report.stem}.findings.json"), forge.verification.run_check
 
     def during_the_run(*args):
         if during == "delete":
@@ -716,7 +716,7 @@ def test_confirm_saves_its_run_only_to_the_report_it_ran_for(forge, repo, monkey
             assert findings(forge, repo, report)[0] == 0
         return capture(*args)
 
-    monkeypatch.setattr(forge.verification, "_capture", during_the_run)
+    monkeypatch.setattr(forge.verification, "run_check", during_the_run)
     status, result = confirm(forge, repo, report, finding, *exits(1))
     assert status == code and (code == 0 or result["error_code"] == "changed-report"), result
     assert result["exit_code"] == 1, result  # the run's result shows even when it is not saved

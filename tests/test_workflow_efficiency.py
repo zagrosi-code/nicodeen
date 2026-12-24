@@ -51,12 +51,15 @@ def cli_commands(parser: argparse.ArgumentParser) -> dict[tuple[str, ...], argpa
 
 def test_every_cli_command_resolves_its_lazy_handler():
     forge = load_zagrosi_module()
-    cli = forge.cli
+    cli, handlers = forge.cli, set()
     for command in cli_commands(cli.build_parser()).values():
         handler = command.get_default("handler")
         assert isinstance(handler, tuple) and len(handler) == 2, command.prog
         module = importlib.import_module(f".{handler[0]}", cli.__package__)
         assert callable(getattr(module, handler[1])), command.prog
+        handlers.add(handler)
+    # Those that link a session or save a state for undo know their commands by these names alone.
+    assert forge.session_links.LINKING | forge.undo_marks.BUILDS <= handlers
 
 
 def detached_argv(path: tuple[str, ...], command: argparse.ArgumentParser, root: Path) -> list[str]:

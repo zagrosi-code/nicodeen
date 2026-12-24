@@ -660,7 +660,7 @@ def _scratch_index(target_dir: Path, excluded: tuple[str, ...], *add: str, every
     """Git's environment over a scratch copy of the index that reads hidden entries again and holds the untracked
     files Git does not ignore, added with `add` options: the code, test and config files the scan reads, or with
     `every_file` all of them, each at most `max_file_bytes` when given. The real index stays untouched."""
-    from ..checks.mutable_inputs import in_tool_folder
+    from ..core.tool_files import in_tool_folder
 
     with _refuse("integrity-git-failed"):
         listed = _git_listing.untracked(target_dir, os.environ)

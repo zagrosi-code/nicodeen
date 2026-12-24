@@ -26,9 +26,10 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from ..checks import mutable_inputs, verification
-from ..core import output, storage, wording
+from ..core import managed_path, output, storage, wording
 from ..core.git_files import git_result, git_text
 from ..core.policy import CANARY_PREFIXES, PRODUCT, REQUIREMENT_MARKERS, REQ_ID_RE, SEALED_REFS
+from ..core.tool_files import TOOL_FOLDERS, cache_artifact, is_bytecode, is_tool_file
 from ..plan import artifacts, gates, sections
 
 DEFAULT_THRESHOLD = 0.6
@@ -186,7 +187,7 @@ def _receipt_path(planning: Path, name: str = "sealed") -> Path:
 
 def _reveal_record(planning: Path) -> dict:
     path = _receipt_path(planning, "sealed-reveal")
-    record = storage.load_json(path) if verification._check_managed_path(planning, path) else {}
+    record = storage.load_json(path) if managed_path.check_managed_path(planning, path) else {}
     valid = (isinstance(record, dict) and isinstance(record.get("commitment"), str)
              and isinstance(record.get("revealed_at", ""), str) and all(
                  isinstance(record.get(key), list) and all(isinstance(name, str) for name in record[key])
@@ -230,14 +231,6 @@ def _folder(path: str) -> str | None:
     return next((parent.as_posix() for parent in PurePosixPath(path).parents if "sealed" in parent.name.lower()), None)
 
 
-def _bytecode(name: str) -> bool:
-    return name.endswith(mutable_inputs.BYTECODE_SUFFIXES) or "__pycache__" in PurePosixPath(name).parts
-
-
-def _cache(name: str) -> bool:
-    return _bytecode(name) or any(part in mutable_inputs._IGNORED_SOURCE_DIRECTORIES for part in PurePosixPath(name).parts)
-
-
 def _staged(staging: Path) -> dict[str, bytes]:
     files, total = {}, 0
     for directory, directories, names in storage.walk(staging, strict=True):  # What it seals must hold still.
@@ -246,10 +239,10 @@ def _staged(staging: Path) -> dict[str, bytes]:
             raise SealError("sealed-invalid-staging", "The staging folder must not contain a Git repository.")
         if any((here / name).is_symlink() for name in directories):
             raise SealError("sealed-invalid-staging", "The staging folder must not contain links.")
-        directories[:] = sorted(name for name in directories if name not in mutable_inputs._IGNORED_SOURCE_DIRECTORIES)
+        directories[:] = sorted(name for name in directories if name not in TOOL_FOLDERS)
         for name in sorted(names):
             path = here / name
-            if _cache(name):
+            if is_tool_file(name):
                 continue
             if path.is_symlink() or not path.is_file():
                 raise SealError("sealed-invalid-staging", "Staged tests must be regular files, not links.")
@@ -545,7 +538,7 @@ def _sources(planning: Path, target: Path) -> dict[str, Path]:
     """Target source files outside the planning folder, whose records may quote revealed tests."""
     return {name: path for path in mutable_inputs.source_paths(target)
             if not path.is_relative_to(planning) and not path.is_dir()
-            and not _cache(name := path.relative_to(target).as_posix())}
+            and not is_tool_file(name := path.relative_to(target).as_posix())}
 
 
 def _copies(planning: Path, target: Path, archive: Archive) -> list[str]:
@@ -559,7 +552,7 @@ def _extra(target: Path, archive: Archive) -> list[str]:
     extra = []
     for folder in archive.folders:
         try:
-            present = verification._check_managed_path(target, target / folder, directory=True)
+            present = managed_path.check_managed_path(target, target / folder, directory=True)
         except ValueError:
             extra.append(folder)
             continue
@@ -570,7 +563,7 @@ def _extra(target: Path, archive: Archive) -> list[str]:
                 relative = (here / name).relative_to(target).as_posix()
                 # A sealed run may leave bytecode and test-runner caches in a sealed folder.
                 if (here / name).is_symlink() or (name in names and relative not in archive.files
-                                                  and not mutable_inputs.cache_artifact(relative)):
+                                                  and not cache_artifact(relative)):
                     extra.append(relative)
     return sorted(extra)
 
@@ -581,7 +574,7 @@ def _purge_bytecode(target: Path, archive: Archive) -> None:
         for directory, directories, names in os.walk(target / folder):
             here = Path(directory)
             for name in names:
-                if _bytecode(name):
+                if is_bytecode(name):
                     (here / name).unlink()
             for name in [name for name in directories if name == "__pycache__"]:
                 shutil.rmtree(here / name)
@@ -770,7 +763,7 @@ def seal(args) -> int:
 def reveal(args) -> int:
     def action() -> dict:
         planning, record, target = _context(args)
-        with verification._verification_lock(planning):
+        with verification.verification_lock(planning):
             from ..implement.state import implementation_recording_status
 
             archive = _archive(target, record)
@@ -789,7 +782,7 @@ def reveal(args) -> int:
                 "folders": archive.folders, "revealed_at": again and previous.get("revealed_at") or storage.now_iso()})
             restored = []
             for name, data in archive.files.items():
-                verification._check_managed_path(target, target / name)
+                managed_path.check_managed_path(target, target / name)
                 if _edited(target, {name: data}):
                     storage.write_bytes(target / name, data)
                     restored.append(name)
@@ -804,15 +797,15 @@ def run(args) -> int:
         planning, record, target = _context(args)
         if not 0 < args.timeout <= 86400:
             raise ValueError("Timeout must be positive and at most 86400 seconds.")
-        with verification._verification_lock(planning):
+        with verification.verification_lock(planning):
             archive = _revealed(planning, target, record)
             _purge_bytecode(target, archive)
             path = _receipt_path(planning)
             identity = {"kind": "sealed", "commitment": record["commitment"], "files": sorted(archive.files)}
             before = mutable_inputs.verification_snapshot(planning, target)
-            verification._archive_receipts(planning, [path])
+            verification.archive_receipts(planning, [path])
             storage.write_json(path, {"version": 1, "source": "captured", "outcome": "pending", "snapshot": before, **identity})
-            result = verification._capture(archive.run, target, args.timeout)
+            result = verification.run_check(archive.run, target, args.timeout)
             result.update(version=1, completed_at=storage.now_iso(), snapshot=before, **identity)
             code = None if result["outcome"] == "passed" else "sealed-run-failed"
             if edited := _edited(target, archive.files):
@@ -824,14 +817,14 @@ def run(args) -> int:
             storage.write_json(path, result)
         return {"success": code is None, "receipt_path": str(path), "outcome": result["outcome"],
                 **({"error_code": code, "error": result.get("error") or f"Sealed tests {result['outcome']}."} if code else {}),
-                **verification._capture_summary(result)}
+                **verification.check_summary(result)}
 
     return _respond(action)
 
 
 def _check_run(planning: Path, target: Path, record: dict, archive: Archive) -> str:
     path = _receipt_path(planning)
-    if not verification._check_managed_path(planning, path):
+    if not managed_path.check_managed_path(planning, path):
         raise SealError("sealed-run-missing", "Run the revealed sealed tests with sealed-tests run.")
     receipt = storage.load_json(path)
     if (not isinstance(receipt, dict) or receipt.get("kind") != "sealed" or receipt.get("command") != archive.run

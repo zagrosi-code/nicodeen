@@ -23,7 +23,7 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--outcome", choices=["passed", "failed", "timed_out", "skipped", "pending"])
     p.add_argument("--evidence", action="append", default=[])
     p.add_argument("command_argv", nargs=argparse.REMAINDER, help="Explicit argument vector after --; never read from the plan.")
-    p.set_defaults(handler=("checks.verification", "implement_verify"))
+    p.set_defaults(handler=("checks.implement_verify", "implement_verify"))
 
     p = sub.add_parser("implement-reanchor", help="Re-anchor a required section's compatibility pair after review "
                                                   "changed its Compatibility declaration.")

@@ -65,7 +65,7 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--timeout", type=float, default=540, help="Seconds before a state-first check stops.")
     p.add_argument("--allowance-seconds", type=float, help="Optional total seconds for this plan's checks; persists across calls.")
     p.add_argument("command_argv", nargs=argparse.REMAINDER, help="State-first baseline or done: the check after --.")
-    p.set_defaults(handler=("implement.scheduling", "implement_progress"))
+    p.set_defaults(handler=("implement.progress", "implement_progress"))
 
     p = sub.add_parser("implement-record-section", help=command_help("implement-record-section"),
                        aliases=["zagrosi-implement-record-section", "deep-implement-record-section"])
@@ -128,7 +128,7 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--timeout", type=float, default=540, help="Seconds before a check stops.")
     p.add_argument("--allowance-seconds", type=float, help="Optional total seconds for this record's checks; persists across calls.")
     p.add_argument("command_argv", nargs=argparse.REMAINDER, help="red, baseline, green and integration: the check after --.")
-    p.set_defaults(handler=("implement.direct", "run"))
+    p.set_defaults(handler=("implement.direct_stages", "run"))
 
     p = sub.add_parser("debug-record", help=command_help("debug-record"))
     p.add_argument("--planning-dir", required=True)

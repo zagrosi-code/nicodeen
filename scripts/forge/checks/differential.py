@@ -23,7 +23,7 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 from ..changes import diffs
-from ..core import command_args, git_files, policy, redaction, storage, wording
+from ..core import command_args, git_files, managed_path, policy, redaction, storage, wording
 from ..core.child_process import execute
 from ..core.throwaway import ThrowawayFolder
 from ..plan import gates
@@ -113,7 +113,7 @@ def _probe(item, planning: Path) -> dict:
     examples = item.get("examples")
     if "corpus" in item:  # a JSON list next to the probes, folded in so the digest covers it
         corpus = planning / _relative(item["corpus"])
-        if not verification._check_managed_path(planning, corpus) or not corpus.is_file():
+        if not managed_path.check_managed_path(planning, corpus) or not corpus.is_file():
             raise _invalid(f"Probe {name} corpus {item['corpus']} is not a file in the planning folder.")
         loaded = storage.load_json(corpus)
         if not isinstance(loaded, list) or not isinstance(examples or [], list):
@@ -131,7 +131,7 @@ def _probe(item, planning: Path) -> dict:
 def load_probes(planning: Path) -> tuple[dict, str]:
     """The declared probes, validated with corpora folded in, and their digest."""
     path = planning / PROBES
-    if not verification._check_managed_path(planning, path) or not path.is_file():
+    if not managed_path.check_managed_path(planning, path) or not path.is_file():
         raise SealError("differential-probes-missing", f"Declare probes in {path} first.")
     try:
         data = storage.load_json(path)
@@ -184,7 +184,7 @@ def _revert(target: Path, planning: Path, base: str, copy: Path, notes: list[str
     # Every removal comes before any restore, so a case-only rename or a restored link never loses a restored file.
     for name in reverted:
         path = copy / name
-        verification._check_managed_path(copy, path.parent, directory=True)  # never through a link
+        managed_path.check_managed_path(copy, path.parent, directory=True)  # never through a link
         if path.is_symlink() or path.is_file():
             path.unlink()
         elif path.is_dir():
@@ -200,7 +200,7 @@ def _revert(target: Path, planning: Path, base: str, copy: Path, notes: list[str
         if mode == "160000":
             notes.append(f"Submodule left out of the base copy: {name}")
             continue
-        verification._check_managed_path(copy, path.parent, directory=True)
+        managed_path.check_managed_path(copy, path.parent, directory=True)
         path.parent.mkdir(parents=True, exist_ok=True)
         if mode == "120000":
             link = os.fsdecode(git_files.git_output(target, "cat-file", "blob", f"{base}:./{name}"))
@@ -280,7 +280,7 @@ class Side:
             for name, text in probe["files"].items():
                 path = self.copy / name
                 try:  # Never through a link, such as the linked node_modules, into the real tree.
-                    exists = verification._check_managed_path(self.copy, path)
+                    exists = managed_path.check_managed_path(self.copy, path)
                 except ValueError as exc:
                     return {"error": f"cannot write probe file {name}: {exc}"}
                 if exists and name not in self.written:
@@ -469,7 +469,7 @@ def run(args) -> int:
         path = _receipt_path(planning)
         if mutable_inputs.verification_snapshot(planning, target) != before:
             raise SealError("differential-stale", "Code or plan changed during the differential check; run it again.")
-        verification._archive_receipts(planning, [path])
+        verification.archive_receipts(planning, [path])
         storage.write_json(path, record)
         shown = {"receipt_path": str(path), "outcome": record["outcome"], "claim": CLAIM, "base_ref": base_ref,
                  "base_commit": base, "counts": record["counts"], "changed_paths": len(reverted)}
@@ -507,7 +507,7 @@ def gate(planning: Path, target_dir=None) -> dict | None:
         return None
     try:
         _, digest = load_probes(planning)  # A record without its probes file fails here, so deleting it does not pass.
-        if not verification._check_managed_path(planning, path) or not path.is_file():
+        if not managed_path.check_managed_path(planning, path) or not path.is_file():
             raise SealError("differential-missing", "Probes are declared; run differential-check before the final postflight.")
         record = _checked(storage.load_json(path))
         target = mutable_inputs.target_directory(planning, target_dir)

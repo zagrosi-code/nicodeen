@@ -53,11 +53,11 @@ def _validate(note: dict) -> None:
 
 
 def _load(planning: Path) -> list[dict]:
-    from ..checks import verification
+    from ..core import managed_path
     from ..delivery.attestation import STATEMENT_LIMIT, load_statement
 
     path = planning / NOTES
-    if not verification._check_managed_path(planning, path, single_link=True):
+    if not managed_path.check_managed_path(planning, path, single_link=True):
         return []
     try:
         data = load_statement(storage.read_no_follow(str(path), STATEMENT_LIMIT))
@@ -87,14 +87,15 @@ def _lines(run: dict) -> list[str]:
 
 
 def _confirmation(planning: Path, target: Path, note: dict) -> tuple[dict, dict]:
-    from ..checks import mutable_inputs, verification
+    from ..checks import mutable_inputs
+    from ..core import managed_path
     from . import review_findings
     from ..delivery.attestation_records import EvidenceError, moment
 
     report = planning / note["report"]
     path = report.with_name(f"{report.stem}.findings.json")
     for file in (report, path):
-        if not verification._check_managed_path(planning, file, single_link=True):
+        if not managed_path.check_managed_path(planning, file, single_link=True):
             raise ValueError(f"Missing review report or findings record: {file.name}.")
     with review_findings._state_lock(planning, path):
         record, finding = review_findings._current(path, report, note["finding"])
@@ -120,11 +121,11 @@ def _confirmation(planning: Path, target: Path, note: dict) -> tuple[dict, dict]
 
 
 def _receipt(planning: Path, path: Path, *, archived: bool = False) -> tuple[dict, str]:
-    from ..checks import verification
+    from ..core import managed_path
     from ..delivery.attestation import STATEMENT_LIMIT, load_statement
     from ..delivery.attestation_records import EvidenceError
 
-    if not verification._check_managed_path(planning, path, single_link=True):
+    if not managed_path.check_managed_path(planning, path, single_link=True):
         raise EvidenceError("missing-control", "Capture the control with implement-verify --section first.")
     raw = storage.read_no_follow(str(path), STATEMENT_LIMIT)
     digest = hashlib.sha256(raw).hexdigest()
@@ -169,7 +170,7 @@ def _control(planning: Path, target: Path, note: dict, red: dict) -> dict:
         raise EvidenceError("stale-receipt", "The recorded section receipt path changed.")
     green, digest = _receipt(planning, path)
     if ("receipt_sha256" in note and green.get("source") == "captured"
-            and verification._argv(green.get("command")) and green["command"] != red["command"]):
+            and verification.is_argv(green.get("command")) and green["command"] != red["command"]):
         digest = note["receipt_sha256"]
         path, green = _archived_control(planning, path, digest)
     if green.get("source") != "captured" or green.get("error") or verification.result_error(green):
@@ -207,7 +208,7 @@ def record(args) -> int:
         note = {key: getattr(args, key) for key in (*DETAILS, "section", "expect_pass", "method", "finding")}
         note["report"] = report.relative_to(planning).as_posix()
         _validate(note)
-        with verification._verification_lock(planning):
+        with verification.verification_lock(planning):
             incidents = _load(planning)
             note.update(_evidence(planning, target, note))
             kept = [item for item in incidents if item["identity"] != note["identity"]]
@@ -260,7 +261,7 @@ def status(args) -> int:
         planning = storage.resolve_path(args.planning_dir)
         exhibits.require_plan(planning)
         target = storage.looked_up(mutable_inputs.target_directory(planning, args.target_dir))
-        with verification._verification_lock(planning):
+        with verification.verification_lock(planning):
             notes = inspect(planning, target)
     except ERRORS as exc:
         return output.print_json({"success": False, **output.error_fields(exc)}, 1)

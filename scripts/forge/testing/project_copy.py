@@ -7,10 +7,10 @@ import re
 import shutil
 from pathlib import Path, PurePosixPath
 
-from ..checks import mutable_inputs
+from ..core import tool_files
 from ..core.child_process import execute
 from ..core.git_files import git_names, git_output, git_result
-from . import mutation_stryker, sealed
+from . import linked_packages
 
 OUTPUT_LIMIT = 2000
 IGNORED_COPY_BYTES = 256 << 20
@@ -35,7 +35,7 @@ def planning_prefix(planning: Path | None, target: Path) -> str | None:
 
 def is_left_out(name: str, prefix: str | None) -> bool:
     """Paths neither mutated nor copied: caches, environments and the planning folder."""
-    return sealed._cache(name) or bool(prefix and name.startswith(prefix))
+    return tool_files.is_tool_file(name) or bool(prefix and name.startswith(prefix))
 
 
 def is_env_file(name: str) -> bool:
@@ -63,7 +63,7 @@ def copy_project(target: Path, planning: Path | None, destination: Path) -> list
                 copied.symlink_to(os.readlink(source), target_is_directory=source.is_dir())
             elif source.is_dir():  # A submodule checkout.
                 shutil.copytree(source, copied, symlinks=True,
-                                ignore=shutil.ignore_patterns(*mutable_inputs._IGNORED_SOURCE_DIRECTORIES, "*.pyc", "*.pyo"))
+                                ignore=shutil.ignore_patterns(*tool_files.TOOL_FOLDERS, "*.pyc", "*.pyo"))
             elif is_env_file(name):  # Git's copy, so local secrets added to a tracked .env file stay out.
                 content = git_output(target, "cat-file", "blob", f":./{name}")
                 copied.write_bytes(content)
@@ -94,7 +94,7 @@ def copy_project(target: Path, planning: Path | None, destination: Path) -> list
     # Virtual environments stay out because tools such as uv rewrite them.
     if (target / "node_modules").is_dir():
         try:
-            mutation_stryker.stage(target / "node_modules", destination / "node_modules", target, destination)
+            linked_packages.stage(target / "node_modules", destination / "node_modules", target, destination)
         except OSError as exc:
             shutil.rmtree(destination / "node_modules", ignore_errors=True)
             notes.append(f"node_modules is not linked into the copy: {exc}")

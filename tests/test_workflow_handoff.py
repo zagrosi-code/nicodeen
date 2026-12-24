@@ -46,7 +46,7 @@ def test_completed_handoff_reuses_fresh_receipt(tmp_path, capsys, monkeypatch, d
     source.write_text("value = 1\n")
     setup, recorded = complete_plan(forge, capsys, planning, target, depth)
     assert forge.verification.integration_report(planning, target)["success"]
-    monkeypatch.setattr(forge.verification, "_capture", lambda *_a, **_kw: pytest.fail("Handoff repeated tests"))
+    monkeypatch.setattr(forge.verification, "run_check", lambda *_a, **_kw: pytest.fail("Handoff repeated tests"))
     results = [recorded]
     commands = [setup, ("next-section", "--planning-dir", str(planning)), ("status", "--path", str(planning))]
     for args in commands:

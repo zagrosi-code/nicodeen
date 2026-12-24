@@ -1,18 +1,29 @@
-"""Lead a recorded command's paths to where its folder is now, when a plan went on in another checkout."""
+"""Where a plan's folder and target went since a record was made, and a recorded command led to where they are now."""
 
 from __future__ import annotations
 
 import re
 from contextlib import suppress
 from pathlib import Path
+from typing import NamedTuple
 
 from ..core import storage
-from . import mutable_inputs
 
 # A full path inside a word of a command, such as after `--root=` or `cd `. In quotes it goes on over a blank, unless that
 # starts another path or an option.
 _START = r"""(?:~|\$HOME|\$\{HOME\}|"\$HOME"|"\$\{HOME\}")?/(?!/)"""
 _PATH = rf"""(?<=['"]){_START}(?:(?!\s+[-~/$])[^'"`:;\n])+(?=['"])|(?<![\w.~/-]){_START}(?:\\.|[^\s'"`\\:;,&|()<>])+"""
+
+
+class Moved(NamedTuple):
+    """How a plan moved since a completion record was made: the folder it was in, the one that came along with it, then
+    and now, and where the record's target is now, if anything tells. Where that is not sure, only its files unchanged
+    confirm it."""
+    home: Path
+    then: Path
+    now: Path
+    target: Path | None
+    sure: bool = True
 
 
 def _leads(path: Path, folder: Path) -> bool:
@@ -27,7 +38,7 @@ def _escaped(path: Path) -> str:
     return re.sub(r"[ ()&;'\"$]", r"\\\g<0>", str(path))
 
 
-def led_paths(argv: list[str], moved: mutable_inputs.Moved) -> list[str]:
+def led_paths(argv: list[str], moved: Moved) -> list[str]:
     """A recorded command with each full path into the folder that came along with a plan led to where that is now, so
     that no program or file, such as of a `.venv`, comes from another checkout."""
 
@@ -52,7 +63,7 @@ def led_paths(argv: list[str], moved: mutable_inputs.Moved) -> list[str]:
     return [spelled(word) for word in argv]
 
 
-def led(argv: list[str], moved: mutable_inputs.Moved | None, target: str) -> list[str]:
+def led(argv: list[str], moved: Moved | None, target: str) -> list[str]:
     """A recorded command as it runs where its target is now: its full paths lead there, also those into a target of its
     own, which did not come along with the plan's folder."""
     if moved is None or str(moved.target) == target:

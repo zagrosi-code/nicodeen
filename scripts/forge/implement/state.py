@@ -10,17 +10,16 @@ import json
 
 from ..core import command_args as _command_args
 from ..core import evidence_text as _evidence_text
-from ..core import models as _models
 from ..core import policy as _policy
 from ..core import quality as _quality
 from ..core import quality_profiles as _quality_profiles
 from ..core import storage as _storage
 from ..core import wording as _wording
-from ..core.models import MutableStateError
+from ..core.models import Finding, MutableStateError
 from ..plan import sections as _sections
 
 if TYPE_CHECKING:
-    from ..checks.mutable_inputs import Moved
+    from ..checks.moved_commands import Moved
 
 
 class TargetUnsure(MutableStateError):
@@ -159,11 +158,11 @@ def unproven_outcome(planning_dir: Path, section: str, *, reason: str | None, re
                      requirement: str | None) -> dict[str, Any]:
     """The reason and evidence that end a section blocked or disputed instead of done: this section's current
     captured receipt that failed or timed out against current inputs, a requirement it cannot meet as written, or both."""
-    from ..checks import compatibility, mutable_inputs, verification
+    from ..checks import compatibility, mutable_inputs, pair_chain, verification
     from ..plan import context, planning_contract
 
     reason = (reason or "").strip()
-    if not compatibility.is_finding(reason):  # One check for the lines outcomes and amendments keep.
+    if not pair_chain.is_finding(reason):  # One check for the lines outcomes and amendments keep.
         raise ValueError("Give --reason: one printable line saying why the section cannot be done as written, "
                          "not a placeholder.")
     if not receipt and not requirement:
@@ -255,62 +254,6 @@ def load_implementation_state(planning_dir: Path) -> dict[str, Any]:
     return validate_implementation_state(saved, state_path)
 
 
-def mutable_readiness_snapshot(
-    progress: dict[str, Any],
-    dependencies: dict[str, list[str]],
-    completed: set[str],
-    carried: dict[str, str],
-    *,
-    planning_dir: Path,
-) -> dict[str, Any]:
-    """Unproven sections wait for the user's ruling, so ready_sections never offers them as work. Carried ones still
-    have to be recorded here: next_section offers them once nothing else is ready."""
-    built = completed | carried.keys()
-    ready = _sections.ready_sections(progress, dependencies, built)
-    remaining = [section for section in progress["sections"] if section not in completed]
-    unproven = unproven_sections(planning_dir, remaining)
-    actionable = [section for section in ready if section not in unproven]
-    to_prove = [section for section in remaining if section in carried]
-    blocked = {
-        section: [dependency for dependency in dependencies.get(section, []) if dependency not in built]
-        for section in remaining
-        if section not in ready and section not in carried
-    }
-    return {
-        # With no other ready work, next_section still names an unproven one so its stop guidance comes back.
-        "next_section": (actionable or to_prove or ready or [None])[0],
-        "ready_sections": actionable,
-        "remaining_sections": remaining,
-        **({"carried_sections": {section: carried[section] for section in to_prove}} if to_prove else {}),
-        "blocked_sections": blocked,
-        "completed_sections": sorted(completed),
-        "unproven_sections": unproven,
-    }
-
-
-def mutable_admitted_readiness(planning_dir: Path, *, state=None, profile=None, progress=None, admission=None,
-                               target_dir: Path | None = None) -> dict[str, Any]:
-    from . import actions
-    from ..plan import flights
-    from ..checks import mutable_inputs
-
-    state = load_implementation_state(planning_dir) if state is None else validate_implementation_state(state, implementation_state_path(planning_dir))
-    progress = _sections.check_section_progress(planning_dir) if progress is None else progress
-    admission = flights.plan_admission_report(planning_dir, profile=actions.implementation_profile(planning_dir, profile),
-                                              target_dir=target_dir) if admission is None else admission
-    readiness = mutable_readiness_snapshot(
-        {**progress, "sections": progress.get("sections", [])},
-        _sections.dependency_graph(planning_dir, progress), *recorded_sections(planning_dir, state, target_dir=target_dir),
-        planning_dir=planning_dir,
-    )
-    if not admission["success"]:
-        readiness.update(next_section=None, ready_sections=[])
-    warnings = mutable_inputs.target_warnings(planning_dir, target_dir, bool(readiness["ready_sections"])) if target_dir else []
-    return {"success": bool(admission["success"]), "admission": admission,
-            "section_progress": progress, **readiness, **({"warnings": warnings} if warnings else {}),
-            "pending_sections": sorted(state.get("pending_sections", {}))}
-
-
 def implementation_evidence_by_section(planning_dir: Path) -> dict[str, dict[str, Any]]:
     state = load_implementation_state(planning_dir)
     completed = state.get("completed_sections", {})
@@ -362,7 +305,7 @@ def unreadable_contract(planning_dir: Path, section: str, target_dir: Path | Non
 
 
 def completion_evidence_findings(planning_dir: Path, section: str, record: Any, *, target_dir: Path | None = None,
-                                 moved: Moved | None = None) -> list[_models.Finding]:
+                                 moved: Moved | None = None) -> list[Finding]:
     """Use the same evidence contract for new records, legacy records, and readiness. Asked about a target, a record
     holds where it was made, or, with `moved`, as it was made where the plan was then."""
     path = implementation_state_path(planning_dir)
@@ -478,8 +421,8 @@ def _setup_target(planning_dir: Path) -> Path | None:
 
 def implementation_state_analysis(
     planning_dir: Path, state: dict[str, Any] | None = None, *, target_dir: Path | None = None,
-) -> tuple[list[_models.Finding], dict[str, Any]]:
-    findings: list[_models.Finding] = []
+) -> tuple[list[Finding], dict[str, Any]]:
+    findings: list[Finding] = []
     progress = _sections.check_section_progress(planning_dir)
     state_path = implementation_state_path(planning_dir)
     if progress["state"] in {"invalid_index", "no_index"}:

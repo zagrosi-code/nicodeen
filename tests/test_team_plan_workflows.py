@@ -13,7 +13,7 @@ from test_compatibility_checks import block, contract
 from test_project_commands import BOUND_BY_PERMISSIONS, UNKNOWN_HOME, link_to_itself, unreadable
 from test_rule_briefs import symlink
 from test_team_git import git
-from test_team_workflows import call, configure, record, repositories, reserve, setup, team, verify
+from test_team_workflows import call, configure, record, repositories, reserve, reserved_scope, setup, team, verify
 
 
 @pytest.fixture
@@ -261,10 +261,10 @@ def test_nested_prepared_contract_cannot_be_rewritten_by_authoring_helper(prepar
 
 def test_prepared_scope_reserves_only_code_and_validates_target(prepared):
     forge, planning, target, _ = prepared
-    _, paths = forge.team_workflow.plan_scope(planning, target, target, SECTION)
+    _, paths = reserved_scope(forge, planning, target, target, SECTION)
     assert paths == ['src/labels.py', 'tests/test_labels.py']
     with pytest.raises(forge.team_state.TeamError, match='target'):
-        forge.team_workflow.plan_scope(planning, target / 'other', target, SECTION)
+        reserved_scope(forge, planning, target / 'other', target, SECTION)
 
 
 @pytest.mark.parametrize('change', ['missing', 'path', 'digest', 'commit', 'section'])
@@ -282,7 +282,7 @@ def test_guard_requires_exact_prepared_contract_binding(prepared, monkeypatch, c
 
 
 def bind_guard(forge, planning, target, monkeypatch, descriptor, *, full=False):
-    key, _ = forge.team_workflow.plan_scope(planning, target, target, None if full else SECTION)
+    key, _ = reserved_scope(forge, planning, target, target, None if full else SECTION)
     context = {'repo': SimpleNamespace(root=target),
                'checkout': {'bindings': {key: {'session_id': 'a' * 32, 'generation': 'b' * 32}}},
                'snapshot': SimpleNamespace(revision='c' * 40)}
@@ -424,13 +424,13 @@ def test_changed_canonical_contract_cannot_produce_passing_capture(prepared, mon
         section.write_text(section.read_text() + block(contract()), encoding='utf-8')
         (target / 'source.py').write_text('value = 1\n', encoding='utf-8')
         (target / 'checks.py').write_text('assert True\n', encoding='utf-8')
-        forge.compatibility.activate(planning, target, SECTION)
+        forge.reanchor.activate(planning, target, SECTION)
 
     def capture(command, *args):
         current['stale'] = True
         return {'source': 'captured', 'command': command, 'exit_code': 0, 'outcome': 'passed'}
 
-    monkeypatch.setattr(forge.verification, '_capture', capture)
+    monkeypatch.setattr(forge.verification, 'run_check', capture)
     extra = ['--stage', stage] if stage else []
     code, result = verify(forge, capsys, planning, target, '--section', SECTION, *extra,
                           '--', sys.executable, '-c', 'pass')
@@ -456,7 +456,7 @@ def test_drift_after_pending_receipt_prevents_execution(prepared, monkeypatch, c
         return {'source': 'captured', 'command': command, 'exit_code': 0, 'outcome': 'passed'}
 
     monkeypatch.setattr(forge.storage, 'write_json', write_pending)
-    monkeypatch.setattr(forge.verification, '_capture', capture)
+    monkeypatch.setattr(forge.verification, 'run_check', capture)
     code, result = verify(forge, capsys, planning, target, '--section', SECTION,
                           '--', sys.executable, '-c', 'pass')
     assert code == 1 and not result['success'], result

@@ -1,4 +1,4 @@
-"""When a hook or a build saves a state on its own: before a prompt or a command that can discard work, and after each section."""
+"""When a hook saves a state for undo on its own: before a prompt and before a shell command that can discard work."""
 
 from __future__ import annotations
 

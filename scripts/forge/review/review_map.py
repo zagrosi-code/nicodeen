@@ -19,7 +19,7 @@ from typing import Any
 import unicodedata
 
 from ..checks import mutable_inputs, verification, verification_allowance
-from ..core import command_args, output, storage, wording
+from ..core import command_args, managed_path, output, storage, wording
 from ..core.recognize_tests import is_test_path
 from ..core.policy import ENV_PREFIXES, PLAN_OUTPUTS, STATE_DIRS
 from ..plan import sections
@@ -674,13 +674,13 @@ def _captured(planning: Path, target: Path, command: list[str], timeout: float,
     timeout = allowance.reserve(timeout)
     with allowance.preparation():
         # Reports left by an earlier run would claim coverage this run never measured.
-        if verification._check_managed_path(planning, folder, directory=True):
+        if managed_path.check_managed_path(planning, folder, directory=True):
             shutil.rmtree(folder)
         folder.mkdir(parents=True)
         mutable_inputs.prepared_contract(planning, target)
-    result = verification._capture(argv, target, timeout,
-                                   env={"COVERAGE_FILE": str(folder / ".coverage"),
-                                        **{f"{prefix}_COVERAGE_DIR": str(folder) for prefix in ENV_PREFIXES}})
+    result = verification.run_check(argv, target, timeout,
+                                    env={"COVERAGE_FILE": str(folder / ".coverage"),
+                                         **{f"{prefix}_COVERAGE_DIR": str(folder) for prefix in ENV_PREFIXES}})
     allowance.settle(result)
     errors = []
     if result["outcome"] != "passed":
@@ -706,7 +706,7 @@ def _captured(planning: Path, target: Path, command: list[str], timeout: float,
 
 def _mutation_results(planning: Path, supplied: str | None) -> tuple[dict | None, str | None]:
     path = storage.resolve_path(supplied) if supplied else planning / "implementation" / "verification" / "mutation.json"
-    if not supplied and not verification._check_managed_path(planning, path, single_link=True):
+    if not supplied and not managed_path.check_managed_path(planning, path, single_link=True):
         return None, None
     return proof_inputs.load_mutations(path), str(path)
 
@@ -723,7 +723,7 @@ def _receipt(path: Path) -> tuple[dict, dict]:
 def _save(planning: Path, result: dict) -> dict:
     paths = {key: _records(planning) / name for key, name in SAVED.items()}
     for path in paths.values():
-        verification._check_managed_path(planning, path, single_link=True)
+        managed_path.check_managed_path(planning, path, single_link=True)
     paths["review_map"].unlink(missing_ok=True)  # a failed save must leave no older map to attest
     # Git names may carry undecodable bytes; render both texts before writing anything, and the JSON last,
     # since attestation reads it.
@@ -767,7 +767,7 @@ def run(args) -> int:
         team = team_workflow.guard(planning, target, None)
         if team is not None and not team["success"]:
             return output.print_json({**team, "team": team}, 1)
-        with verification._verification_lock(planning):
+        with verification.verification_lock(planning):
             current = verification.integration_report(planning, target)
             if not current["success"]:
                 reason = "none found; capture integration first" if current["outcome"] == "missing" else current["error"]
@@ -859,7 +859,7 @@ def attestation_summary(planning_dir, target_dir=None) -> dict | None:
     current passing integration receipt, its sources and its mutation results; ValueError for a malformed map."""
     planning = storage.resolve_path(planning_dir)
     path = _records(planning) / SAVED["review_map"]
-    if not verification._check_managed_path(planning, path, single_link=True):
+    if not managed_path.check_managed_path(planning, path, single_link=True):
         return None
     raw = path.read_bytes()
     try:

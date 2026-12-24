@@ -1,4 +1,4 @@
-"""Find stray files, such as notes, backups and scratch scripts, and packages that a change adds and nothing uses."""
+"""Find stray files, such as notes, backups and scratch scripts, and the packages a change adds, noting which nothing names."""
 
 from __future__ import annotations
 
