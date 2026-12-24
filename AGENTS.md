@@ -1,7 +1,7 @@
 # Contributing to nicodeen
 
-How to change this repository, for people and agents. Codex reads this file; Claude Code
-loads it through [`.claude/CLAUDE.md`](.claude/CLAUDE.md).
+How to change this repository. Codex reads this file directly, Claude Code through
+[`.claude/CLAUDE.md`](.claude/CLAUDE.md).
 
 ## Layout
 
@@ -20,6 +20,7 @@ loads it through [`.claude/CLAUDE.md`](.claude/CLAUDE.md).
   `docs/development/`, for local plans and reports.
 - `examples/`: the [first task](examples/first-task/README.md), example briefs and
   the plans `eval-suite` scores in CI.
+- `assets/`: the icon and two README pictures. The rest are at `refs/readme/media`.
 - `evals/`: `claude plugin eval` cases that check which skill a request starts.
 - `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/`, `gemini-extension.json`:
   host manifests and marketplaces.
@@ -34,7 +35,7 @@ its `__init__.py`:
 - `hooks`: host hooks, rule briefs, the finish check
 - `undo`: saved states and lost files
 - `project`, `plan`, `implement`: the phases, as in the skills
-- `parallel`: one plan built by several agents together
+- `parallel`: one plan, built by several agents
 - `checks`: a plan's checks and their receipts
 - `testing`: planted mistakes, sealed tests, generated inputs
 - `changes`: what changed in Git, by whom and why
@@ -48,8 +49,8 @@ its `__init__.py`:
 - `install`: hosts, updates, `doctor`; it schedules `stable_update`
 
 To find a command's code, search for `add_parser("undo"`: `handler` below it names the
-module and function. Aliases stand beside the name. To find a module's tests, search
-`tests/` for `.undo`, or for its command.
+module and function. Aliases stand beside the name. For a module's tests, search `tests/`
+for `.undo`.
 
 ## Checks
 
@@ -144,8 +145,7 @@ for modules other systems cannot run. Guard a Linux-only step with
   `tests/test_release_identity.py` cites a reason.
 - Keep the parody line as it is: the README ends with the parody warning and the
   non-affiliation line, word for word, and the Codex listing's `longDescription`
-  repeats that line, as `tests/test_zagrosi_skills.py` holds. It never appears in the
-  art under `assets/`.
+  repeats that line, as `tests/test_zagrosi_skills.py` holds. It never appears in the art.
 - Docs describe nicodeen on its own; they never compare it with other products.
 - Each `SKILL.md` stays within 8,000 bytes, which is all Codex reads, and under
   1,000 words; its description says "Use when" and "Not for". Longer guidance

@@ -197,7 +197,7 @@ TEST_MANIFEST = {
     "test_retry_trial.py": "7dc38231f6157837bf5c4f6c428bb974c84971415cd55d2de751077559194a74",
     "test_review_diff.py": "8aed36d2adda1412196e75e0260ead0a29fbf90b4b962be984ff28073997567b",
     "test_review_findings.py": "c335c562d3a1b55fa1117badbf200664c86300e50abd12f8c062c30d204595c6",
-    "test_review_map.py": "dfd32a441c3727d43ba0bd12e8c9a9fdfec0a1499e5f326bc0c6be4b9c7a9f00",
+    "test_review_map.py": "baf36d3ba8736409f6693c58da835b0d70d582bc08ef67586b690ad7db0d27e7",
     "test_review_map_scope.py": "2fbf0b5b2db67309cc349c8f5f83d9e87701a89f5891bfb365653b5b08265039",
     "test_review_packet.py": "cff883bc85e15fd098b9ffa017f1ef2ed8cddcfc342d092be1aa51b29f200c72",
     "test_risk_terms.py": "c584ee6c3d5c842ebf3089584cc4e9a425a650bbedbfffc2e69c6d6f9484542d",
