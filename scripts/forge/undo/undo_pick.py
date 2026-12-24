@@ -26,9 +26,10 @@ def _picks(present: Present, saved: dict[str, Any], number: int | None, names: l
         if state["kind"] == "aside" and not names:
             names, changed = set_aside(present.store, state)
             if not names:
-                raise UndoError("undo-nothing-to-undo", f"What was set aside in state {number} is back" + (
-                    f", but for {some_names(changed[:FIRST], len(changed))}, which changed since. Name one with --path: undo show with --diff "
-                    "shows what it was, and undo restore puts that back all the same." if changed else "."))
+                raise UndoError("undo-nothing-to-undo", (
+                    f"All that is not back yet of state {number} changed since it was set aside: {some_names(changed[:FIRST], len(changed))}. "
+                    "Name one with --path: undo show with --diff shows what it was, and undo restore puts that back all the same.")
+                    if changed else f"What was set aside in state {number} is back.")
         return [(state, names)]
     if passed:
         state = next((state for state in reversed(states) if state["kind"] == "passed"), None)

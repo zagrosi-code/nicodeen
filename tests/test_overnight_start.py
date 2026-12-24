@@ -363,13 +363,14 @@ def test_a_start_with_other_options_ends_the_run_that_was_cut_off(house):
     gate = house.hosts / "gate"
     gate.touch()
     house.helper("start", *house.approved())
-    assert wait_until(house.calls)
+    session = house.root / ".git/nicodeen/overnight/rounds/0001"
+    assert wait_until((session / forge().headless.SEEN).is_file)  # Until then its files are its own, though it says nothing.
     os.kill(house.state["pid"], signal.SIGTERM)
     assert wait_until(lambda: forge().unattended.running(house.root) is None)
     other = house.approved("--hours", "2")
     assert "A session of the last run is still at work" in house.helper("start", *other)["error"]
     gate.unlink()
-    assert wait_until(lambda: not forge().headless.running(house.root / ".git/nicodeen/overnight/rounds/0001"))
+    assert wait_until(lambda: not forge().headless.running(session))
     assert house.helper("start", *other)["started"] and house.over()
     before = json.loads((house.root / ".git/nicodeen/overnight/previous/run.json").read_text(encoding="utf-8"))
     assert before["ended"]["said"] == "another run took its place" and before["rounds"][0]["state"] == "done"

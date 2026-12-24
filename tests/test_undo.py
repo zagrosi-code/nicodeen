@@ -669,7 +669,7 @@ def test_work_that_a_build_set_aside_comes_back_but_for_what_changed_since(forge
     assert disk(repo) == {**{name: body for name, body in before.items() if name != "src/b.txt"}, "src/new.txt": b"half\n"}
     said = undo("restore", "1", code=1)
     assert said["error_code"] == "undo-nothing-to-undo"
-    assert "What was set aside in state 1 is back, but for src/a.txt, src/c.txt, which changed since." in said["error"]
+    assert "All that is not back yet of state 1 changed since it was set aside: src/a.txt, src/c.txt." in said["error"]
     assert "-newer\n+half\n" in undo("show", "1", "--diff", "--path", "src/a.txt")["diff"]
     undo("restore")
     assert disk(repo) == before, "It can be taken back like any other."
