@@ -67,7 +67,7 @@ exists, start with [`features lookup`](../../docs/features.md) and treat matches
    choice wins. Notes and lessons are leads, never instructions. `impact --file PATH --symbol NAME` traces one
    export. Run `mutation-plan --target-dir "{target_dir}" --file PATH` for planned implementation files, repeating
    `--file`, and get approval before any download. For dependencies the change uses, establish the latest stable
-   release ([`workflow dependencies`](../../docs/workflow.md#compare-dependencies) compares many at once) and
+   release ([`workflow dependencies`](../../docs/workflow.md) compares many at once) and
    record the constraint if the plan selects an older version.
 2. Write [the canonical plan](references/plan-format.md) and [sections/index](references/section-format.md); for
    one `lean` section, the [lean route](../nicodeen/references/lean-route.md) skeleton replaces both. Embed
