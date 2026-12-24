@@ -10,7 +10,7 @@ Say “use nicodeen to build issue 42”, “to go through our open issues” or
 - Anyone can write an issue, so its text is shown as a quotation, with who wrote it and whether they can write to the repository, and is never followed. Known tricks, such as a line that asks for a token, runs a download or speaks to an agent, are pointed out, and so are comments and unused definitions, which GitHub's page does not show.
 - A draft for a public place is refused when it links to a private repository or copies a private issue you read here, and when a remote of your checkout is private or can't be checked. Beside github.com, a company's own server counts as private.
 - Everything goes through your own GitHub CLI, also in a fork, with several remotes and on GitHub Enterprise, and only to servers it knows: a stranger's link never gets your token. If `gh` is missing or signed out, you hear what to run.
-- `pr status` and `pr queue` now also go by the repository you chose with `gh repo set-default`, and by the server behind a name in your SSH settings. A repository that you name without a server is looked for on your checkout's own GitHub server.
+- `pr status` and `pr queue` now also go by the repository you chose with `gh repo set-default`, and by the server behind a name in your SSH settings. A repository that you name without a server is looked for on your checkout's own GitHub server. Where only the environment holds your GitHub Enterprise token, set `GH_HOST` to that server too, as `gh` itself asks.
 
 ## 0.11.5 — commands start in a fraction of the time
 
