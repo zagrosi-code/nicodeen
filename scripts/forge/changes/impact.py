@@ -205,6 +205,9 @@ class Index:
                         aliases[name].append(local)
                     else:
                         links.append((line, module, name, local, exporting))
+            elif match[0].startswith("`"):
+                for name, below in module_names.inserted(match[0]):
+                    members.setdefault(name, line + below)
         self.exports[path], self.members[path] = aliases, members
         for line, module, name, local, exporting in links:
             namespace = name == "*" and local != "*" and not exporting
@@ -234,9 +237,6 @@ class Index:
         pending = deque([(path, symbol, False)])
         for exported in self.exports.get(path, {}).get(symbol, ()):
             pending.append((path, exported, False))
-        if path.endswith(TS_SUFFIXES) and re.search(
-                rf"\bexport\s+default\s+(?:(?:class|function)\s+)?{re.escape(symbol)}\b", self.files[path]):
-            pending.append((path, "default", False))
         seen, callers = set(), {}
         gaps = list(self.gaps)
         while pending:

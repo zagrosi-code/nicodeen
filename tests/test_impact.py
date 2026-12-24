@@ -93,6 +93,16 @@ def test_direct_local_export_aliases_default_import_and_alias_false_positives():
         assert any("generated.ts" in gap for gap in result["gaps"])
 
 
+def test_a_name_is_read_wherever_a_statement_or_a_text_holds_it():
+    files = {"model.ts": "/** All. */ export class Orders {}; export const marks = /['`]/, plain = clean(/[/\"]/g), load = 1;\nexport default async function save() {}\n",
+             "page.ts": "import * as model from './model';\nconst text = `All\n  ${row({ sum: model?.load })}`;\nmodel.plain!.length;\n", "form.ts": "import put from './model';\n"}
+    module = load_zagrosi_module()
+    assert module.module_names.exported(files["model.ts"]) == ["Orders", "marks", "plain", "load", "save"]
+    index = module.impact.Index(files, [])
+    used = {name: [(row["path"], row["line"]) for row in index.analyze("model.ts", name)["callers"]] for name in ("Orders", "plain", "load", "save")}
+    assert used == {"Orders": [], "plain": [("page.ts", 4)], "load": [("page.ts", 3)], "save": [("form.ts", 1)]}
+
+
 def test_consumer_compilation_detects_removal_missed_by_library_check(tmp_path):
     compiler = ROOT / "tools/node_modules/typescript/bin/tsc"
     if not compiler.exists() or not shutil.which("node"):

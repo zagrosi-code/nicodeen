@@ -150,6 +150,13 @@ def test_a_user_is_found_however_it_imports_the_file(shop):
     ({"web/edited.ts": "export const a = (x, y) => [x, y], /* and */ load = 1;\nexport function *walk() {}\n", "web/index.ts": "export * from './edited';\n",
       "page.ts": "import { load } from './web';\n", "tour.ts": "import { walk } from './web';\n", "x.ts": "import { y } from './web';\n"},
      ["web/index.ts"], ["page.ts", "tour.ts"]),
+    # Code behind a path that a value completes, behind a regular expression with a quote in it, and without spaces.
+    ({"web/edited.ts": "export default 1;\nexport const load = 1;\n",
+      "a.js": "const text = (name) => require(`./texts/${name}`);\nimport { load } from './web/edited';\nconst mark = `x`;\n",
+      "b.js": "const text = (name) => require('./texts/' + name); import { load } from './web/edited'; const mark = 'x';\n",
+      "c.js": "const plain = (text) => text.replace(/[/`]/g, '');\nimport { load } from './web/edited';\nconst mark = `x`;\n",
+      "d.js": "const mark = '';import{load}from'./web/edited';\n", "e.ts": "import type from './web/edited';\n"},
+     ["a.js", "b.js", "c.js", "d.js", "e.ts"], []),
     ({"web/edited.ts": "export const load = 1;\n", "web/index.ts": "export {\n  load, // the {first}\n  /* and */ load as save,\n} from './edited';\n",
       "page.ts": "import { save } from './web';\n"}, ["page.ts", "web/index.ts"], []),
     ({"kit/edited.py": "try:\n    import fast\nexcept ImportError:\n    def load(): return 1\nwith open(NAME) as text:\n    for row in text: pass\n",

@@ -191,7 +191,7 @@ def _compare(root, raw):
             raise ValueError("versions that are no list")
         packages = [_describe(*row, locks, catalog) for row in found]
     except UNREADABLE as exc:
-        raise ValueError(f"{raw} must be JSON with as_of, a date that has passed, and packages, each with its versions.") from exc
+        raise ValueError(f"{raw} must be JSON with as_of, a date that has passed, and packages, each with a list of its versions.") from exc
     return {"success": True, "as_of": evidence["as_of"], "stale": age > STALE, "packages": packages, "gaps": gaps}
 
 
