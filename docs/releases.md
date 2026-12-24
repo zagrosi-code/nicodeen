@@ -4,12 +4,12 @@
 
 Say “use nicodeen to tell me who uses `src/orders.py` and what to watch for, before you change it”.
 
-- The answer comes from [`workflow brief`](workflow.md#look-ahead): the files that import it, the tests that cover it, examples on the main branch to follow, what a rollout has to mind, notes from your other worktrees and the lessons that match. It names what it could not trace and suggests how deep to plan. New plans begin with it. It reads Python, JavaScript and TypeScript.
+- The answer comes from [`workflow brief`](workflow.md#look-ahead): the files that import it, the tests that cover it, examples on the main branch to follow, what a rollout has to mind, notes from all your worktrees and the lessons that match. It names what it could not trace and suggests how deep to plan. New plans begin with it. It reads Python, JavaScript and TypeScript.
 - [`workflow checks`](workflow.md#run-checks-side-by-side) runs several checks at the same time, each in a copy of the project that can use its installed packages, and then your whole suite once. It shows the command that failed with the end of its output. Benchmarks can be tied to files, so that they run only when one of those changed.
 - [`performance`](change-review.md#application-performance) can cap peak memory too, beside time, queries and network calls.
 - [`workflow dependencies`](workflow.md#compare-dependencies) compares the versions in your npm and Python manifests with a dated list that your agent looks up first, and says where the newest one doesn't fit.
 - `design check` also visits a page as somebody on a slow phone who scrolls before it has settled, flicks back and turns the phone. So it finds words that lie on top of each other for just a moment.
-- For those who work on nicodeen, `python3 tools/release_status.py` says how far a release has come, from main to the copies people installed, and [two new trials](../examples/evals/README.md#follow-up-trials) compare how easily a change can be changed again, and whether one designer gives six clients the same page.
+- For those who work on nicodeen, `python3 tools/release_status.py` says how far a release has come, from main to the copies people installed, and [two new trials](../examples/evals/README.md#follow-up-and-design-trials) compare how easily a change can be changed again, and whether one designer gives six clients the same page.
 
 ## 0.11.3 — finds old names in your instructions
 

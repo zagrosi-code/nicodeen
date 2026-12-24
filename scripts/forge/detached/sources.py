@@ -182,7 +182,7 @@ TEST_MANIFEST = {
     "test_release_example.py": "2e0b6c76b99e7e15e77ad7f967503c3a9c827c7f2bcb08f71a6d5c4455d964df",
     "test_release_handoff.py": "55e94f2fba503e0b19313f5b78b40457a17293c64d236390675c0b96b468bb4b",
     "test_release_identity.py": "d6564474b38894de5906fabc0a3f3f23e2d6ac8553a4926fd7157fdd4762bbc0",
-    "test_release_status.py": "8656fc1b34311d475bfa0db10721b01a9d52b36e74fc7b7f5d0758fd4a285cde",
+    "test_release_status.py": "c9f8c8f287c164daf04cbe8b2abdfae6e38387d9e9ee86df84935c0b8de4e72c",
     "test_repository_paths.py": "3d8e63aa6ab85c4a5b7db1c0de6c3409a81f3f5ab831122333ebceeb2deece68",
     "test_required_delivery.py": "7a38db0eb7d4031e2686ca73d8f9e40900943c3618df73fad6ebc45028e45789",
     "test_resume_context.py": "1e88a5e89333d976c83100b788a0405d9528a9be253b2b752780b32bf8d29a5c",

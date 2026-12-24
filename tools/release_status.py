@@ -55,7 +55,7 @@ def _text(url):
 
 
 def _mentions(text, version):
-    return re.search(r"nicodeen release " + re.escape(version) + r"(?![\w.+-])", text) is not None
+    return re.search(r"nicodeen release " + re.escape(version) + r"(?!\.?[\w+-])", text) is not None  # A full stop may follow.
 
 
 def indexed(path, version):

@@ -21,8 +21,8 @@ It reads the project as it is on disk, changes nothing and names:
 - **Accepted examples**: the files beside them on the main branch, or on `--base`, the most imported first.
 - **What a rollout has to mind**, where a path speaks of sign-in, payments, the database, deployment or dependencies.
 - **What others left**: [notes](https://zagrosi-code-nicodeen.docs7.io/resume#leave-a-handoff-note-when-there-is-no-plan)
-  in the project's worktrees on this computer that name the files, and whether their checks still hold; matching
-  [lessons](lessons.md); and who reserved what on the [team board](collaboration.md), as this computer last saw it.
+  from the project's worktrees on this computer, first those that name a file, and whether their checks still hold;
+  matching [lessons](lessons.md); and who reserved what on the [team board](collaboration.md), as this computer last saw it.
 - **A depth** to build at. It is advice, and yours counts. It says lean, unless a path speaks of sign-in, payments or the
   database (deep), or more than four code files change or more than five import them (standard).
 - **What it could not cover**, such as a path that doesn't exist, another language, or a file that nothing imports.

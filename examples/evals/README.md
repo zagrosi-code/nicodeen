@@ -62,10 +62,11 @@ criteria. A [partial Claude Code run](https://github.com/zagrosi-code/nicodeen/b
 stopped after two of four repetitions, without blind review. Its `plain` agents
 kept notes on their own, so the probe could not separate them from `notes`.
 
-## Follow-up Trials
+## Follow-up and Design Trials
 
 [`followup-trials.md`](followup-trials.md) compares two versions of one change by the follow-up that fresh editors
-make to them. `tools/followup_trials.py` runs it.
+make to them. `tools/followup_trials.py` runs it. [`six-briefs.md`](six-briefs.md) has one designer build pages for six
+unlike clients, and `tools/six_briefs.py` names the pairs that look alike.
 
 ## Trigger Evals
 

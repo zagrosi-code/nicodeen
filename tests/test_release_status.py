@@ -76,10 +76,10 @@ def test_an_installation_is_compared_file_by_file_and_never_with_this_checkout(r
 
 def test_an_excerpt_must_name_this_release_and_come_from_the_guide(tool, tmp_path):
     path = tmp_path / "context.json"
-    data = {"library": "/zagrosi-code/nicodeen", "text": "nicodeen release 0.12.0", "source": "https://github.com/zagrosi-code/nicodeen/blob/main/docs7/index.mdx"}
+    data = {"library": "/zagrosi-code/nicodeen", "text": "These guides describe nicodeen release 0.12.0. Compare it.", "source": "https://github.com/zagrosi-code/nicodeen/blob/main/docs7/index.mdx"}
     path.write_text(json.dumps(data))
     assert tool.indexed(path, "0.12.0")
-    for change in ({"text": "nicodeen release 0.12.01"}, {"source": "https://example.org"}, {"library": "/other/nicodeen"}):
+    for change in ({"text": "nicodeen release 0.12.01"}, {"text": "nicodeen release 0.12.0.1"}, {"text": "nicodeen release 0.12.0-rc.1"}, {"source": "https://example.org"}, {"library": "/other/nicodeen"}):
         path.write_text(json.dumps(data | change))
         assert not tool.indexed(path, "0.12.0")
 
