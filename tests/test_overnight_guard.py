@@ -13,8 +13,14 @@ HELPER = ("C:" if os.name == "nt" else "") + "/opt/nicodeen/scripts/zagrosi_skil
 WAIT = {"publishing": "wait", "data": "wait"}
 
 
+@pytest.fixture(scope="module")
+def runtime():
+    """Loaded once for all of them: the guard keeps nothing of a call but what its text says."""
+    return forge()
+
+
 @pytest.fixture
-def judged(tmp_path, monkeypatch):
+def judged(runtime, tmp_path, monkeypatch):
     """What the guard says to a call of a run's session: the reason it is refused, or nothing."""
     root, folder = tmp_path / "shop", tmp_path / "run"
     for place in (root / "data", root / "src", root / "web", folder):
@@ -32,7 +38,7 @@ def judged(tmp_path, monkeypatch):
             encoding="utf-8")
         event = {"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": str(root), "session_id": "s",
                  "tool_input": {"command": call} if isinstance(call, str) else call}
-        said = forge().guardrails.decide(event, root, host="claude")
+        said = runtime.guardrails.decide(event, root, host="claude")
         return said and said["hookSpecificOutput"]["permissionDecisionReason"]
     judge.root = root
     return judge
@@ -48,6 +54,8 @@ def judged(tmp_path, monkeypatch):
     "node -v; java -version; go version", "ulimit -n 4096; npm test", "rm -f .git/index.lock", "/usr/bin/env ls /bin",
     "sort -k2,2 -u src/x | uniq -c -f 1", "xxd -l 64 -s 16 src/x", "yq -o=json .name src/x", "rg --pre-glob '*.md' cart src",
     "sed 's/new way/old/;s/a/b/' src/x", "find src -printf '%p'", "git branch --format='%(refname)' && git tag -n", "declare -x CI=1",
+    "git restore --source=0123456789ab --staged --worktree -- :/src/half.py ':(top,literal)src/[id].py'", "git show 0123456789ab",
+    "cd web && git diff 0123456789ab -- :/src/half.py ':(top,literal)src/[id].py'",
     f"python3 {HELPER} hooks status"])
 def test_a_session_runs_what_was_approved_and_looks_at_what_it_needs(judged, command):
     assert judged(command) is None
@@ -120,11 +128,85 @@ def test_a_commit_neither_replaces_another_nor_skips_the_checks(judged, options)
     # Nor does what only runs another program.
     ("npm exec", "npm exec jest", "npm exec -- vercel deploy"), ("npx", "npx -y jest", "npx -y -p vercel vercel --prod"),
     ("uv run", "uv run pytest tests/test_publish.py", "uv run twine upload dist/x"), ("npx turbo", "npx turbo test", "npx turbo test deploy"),
-    ("pytest", "pytest tests/test_publish.py -k reset", "pytests")])
+    ("pytest", "pytest tests/test_publish.py -k reset", "pytests"), ("cross-env CI=1", "cross-env CI=1 npm test", "cross-env CI=1 npm publish"),
+    ("corepack pnpm", "corepack pnpm test", "corepack pnpm publish"), ("cargo xtask", "cargo xtask test", "cargo xtask release"),
+    # A version and the name of the package say which program it is, and a container's name what runs it.
+    ("npx", "npx jest@29", "npx vercel@latest --prod"), ("npx", "npx @playwright/test", "npx -y netlify-cli deploy"),
+    ("docker compose exec web", "docker compose exec web npm test", "docker compose exec web npm publish"),
+    ("docker compose run", "docker compose run --rm -e A=1 -Tu root upload npm test", "docker compose run --rm -e A=1 web npm run seed"),
+    ("docker run", "docker run -p80:80 --name push shop/release npm test", "docker run -it -v a:/b shop/web npm run deploy"),
+    ("docker compose run", "docker compose run --rm web", "docker compose run --rm migrate"),
+    ("docker-compose", "docker-compose up", "docker-compose push"),
+    # An option can name a task, or send what was built, unless it says not to.
+    ("npx nx affected", "npx nx affected --target=test", "npx nx affected --target=deploy"), ("nox", "nox --session=lint", "nox --session=release"),
+    ("nx run-many", "nx run-many -t test build", "nx run-many -t test deploy"), ("tox", "tox -e py312", "tox -e py312,release"),
+    ("nx run-many", "nx run-many --targets=test,build", "nx run-many --targets=build,deploy"),
+    ("npm run dist", "npm run dist -- --publish=never", "npm run dist -- --publish=always"),
+    ("npm run dist", "npm run dist -- --publish never", "npm run dist -- --publish"), ("make", "make DEPLOY=no test", "make DEPLOY=no deploy"),
+    ("docker run", "docker run --publish 80:80 nginx", "docker run --publish 80:80 web npm publish"),
+    ("docker buildx build", "docker buildx build --push=false .", "docker buildx build --output type=registry ."),
+    ("docker buildx build", "docker buildx build -o type=image,push=false .", "docker buildx build -o type=image,push=true ."),
+    # Every tool writes the names of its tasks in a way of its own.
+    ("npm run", "npm run testDropdown", "npm run dbReset"), ("npm run", "npm run build", "npm run Deploy"), ("make", "make test", "make DEPLOY"),
+    ("deno task", "deno task test", "deno task deploy"), ("sbt", "sbt clean test", "sbt +publish"), ("sbt", "sbt web/test", "sbt ';clean ;publish'"),
+    ("./gradlew", "./gradlew assembleRelease", "./gradlew :web:dockerPush"), ("fastlane", "fastlane ios test", "fastlane ios release")])
 def test_an_approved_command_lifts_no_more_than_its_words_say(judged, approved, passes, refused):
     commands = [approved.split()]
     assert judged(passes, commands=commands) is None
     assert "unattended: " in (judged(refused, commands=commands) or "")
+
+
+@pytest.mark.parametrize("approved, passes, refused", [
+    ("pnpm --filter", "pnpm --filter upload-service test", "pnpm --filter upload-service deploy"),
+    ("pnpm -r", "pnpm -r -F push build", "pnpm -r -F push publish"), ("npm run", "npm run -w release-notes test", "npm run -w web release"),
+    ("yarn workspace", "yarn workspace upload-service test", "yarn workspace web deploy"),
+    ("yarn workspaces", "yarn workspaces foreach --include push run test", "yarn workspaces foreach --include web run deploy"),
+    ("npx turbo run", "npx turbo run test --filter upload-service", "npx turbo run test deploy --filter web"),
+    ("npx turbo run test", "npx turbo run test -- -t 'reset password'", "npx turbo run test deploy"),
+    ("npx nx", "npx nx test upload-service", "npx nx deploy web"), ("nx run", "nx run upload-service:test", "nx run web:deploy:staging"),
+    ("nx run-many", "nx run-many -t test -p upload-service", "nx run-many -p web -t deploy"),
+    ("npx lerna run", "npx lerna run test --scope upload-service", "npx lerna run deploy --scope web"),
+    ("./gradlew", "./gradlew :upload-service:test", "./gradlew :web:publish"),
+    ("./gradlew", "./gradlew -p seed build -x publish", "./gradlew -p web build publish"),
+    ("./gradlew test", "./gradlew test --tests shop.CartTest.shouldResetPassword", "./gradlew test --tests CartTest appengineDeploy"),
+    ("just", "just test PasswordResetTest", "just test PasswordReset"), ("sbt", "sbt 'testOnly shop.PasswordResetSpec'", "sbt test dbReset"),
+    ("mvn", "mvn -pl upload-service -am verify", "mvn -pl web deploy"), ("make", "make -C upload test", "make -w deploy"),
+    ("bazel", "bazel test //upload-service:push_test", "bazel run //web:push"), ("tox", "tox -e py312 -- -k push", "tox -e release -- -k x"),
+    ("uv run", "uv run --package upload-service pytest", "uv run --package web deploy"), ("cargo run", "cargo run -p shop", "cargo run -p seed")])
+def test_a_part_of_the_project_may_be_named_like_a_task(judged, approved, passes, refused):
+    test_an_approved_command_lifts_no_more_than_its_words_say(judged, approved, passes, refused)
+
+
+@pytest.mark.parametrize("approved, passes, refused, does", [
+    ("npx prisma", "npx prisma migrate dev", "npx prisma migrate reset --force", "prisma migrate reset"),
+    ("npx prisma", "npx prisma db push", "npx prisma db push --force-reset", "prisma db push"),
+    ("bin/rails", "bin/rails db:migrate", "bin/rails db:reset", "rails db:reset"),
+    ("uv run", "uv run manage.py check", "uv run manage.py flush", "manage.py flush"),
+    ("docker compose", "docker compose down", "docker compose down -v", "docker compose down"),
+    ("docker compose exec", "docker compose exec db psql -c 'select 1'", "docker compose exec db psql -c 'drop table x'", "psql with DROP TABLE"),
+    ("supabase", "supabase db diff", "supabase db reset", "supabase db reset"),
+    ("redis-cli", "redis-cli get x", "redis-cli -n 1 flushdb", "redis-cli with FLUSHDB"),
+    ("psql", "echo 'select 1' | psql shop", "echo 'drop table orders' | psql shop", "psql with DROP TABLE"),
+    ("psql", "psql shop <<'X'\nselect 1\nX", "psql shop <<'X'\ntruncate orders\nX", "psql with TRUNCATE O")])
+def test_an_approved_command_empties_no_database_unless_it_says_so(judged, approved, passes, refused, does):
+    """Not even one on this computer, which it may do while someone watches."""
+    commands = [approved.split()]
+    assert judged(passes, commands=commands) is None
+    assert f"`{does}` is not among the commands approved for this run: `{approved}`" in (judged(refused, commands=commands) or "")
+    assert judged(refused, commands=commands, decisions={**WAIT, "data": "decide"}) is None
+    if refused.startswith(approved) and "'" not in refused:
+        assert judged(refused, commands=[refused.split()]) is None
+
+
+def test_an_approval_that_says_nothing_allows_nothing(judged, runtime, tmp_path):
+    assert judged("npm test") is None
+    (tmp_path / "run/approved.json").write_text("{}", encoding="utf-8")
+    event = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(judged.root), "session_id": "s",
+             "tool_input": {"command": "npm test"}}
+    said = runtime.guardrails.decide(event, judged.root, host="claude")["hookSpecificOutput"]["permissionDecisionReason"]
+    assert "NICODEEN_UNATTENDED does not name the run that this session belongs to" in said
+    with pytest.raises(PermissionError, match="does not name the run"):
+        runtime.unattended.check_command(["npm", "test"])
 
 
 def test_what_a_sandbox_lets_out_is_held_to_its_words_too(judged):

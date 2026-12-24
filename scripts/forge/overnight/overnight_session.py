@@ -139,7 +139,7 @@ def commands(root: Path, project: Path, decisions: Mapping[str, str]) -> tuple[l
             if words[0] in ("TODO", "TBD"):  # A plan that is being written.
                 continue
             unsafe = _unattended.reaches_others(stem, decisions) or any(
-                _unattended.unsafe(word, decisions) and not ("." in word and _checks(word)) for word in stem)
+                _unattended.unsafe(word, decisions) and not ("." in word and _checks(word)) for word in _unattended.plain(stem))
             if unsafe or text in named and not any(map(_checks, stem)):
                 others.append(_unattended.placed(folder, words))
                 continue

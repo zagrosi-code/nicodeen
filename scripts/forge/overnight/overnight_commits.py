@@ -5,16 +5,18 @@ from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 import hashlib
 from pathlib import Path
 import re
+import shlex
 from typing import Any
 
 from ..changes import provenance as _provenance
 from ..core import wording as _wording
+from ..undo import undo_scan as _undo_scan
 from . import overnight_tree as _tree
 from . import overnight_units as _units
 
 _COMMIT = re.compile(r"\x01([0-9a-f]{40,64})\0([0-9a-f]*)[^\0]*\0(\d+)\0")
 _CHANGE = re.compile(r":(\d+) (\d+) ([0-9a-f]+) ([0-9a-f]+) [A-Z]\0([^\0]+)\0")
-_PATTERN = re.compile(r"[*?\[\\]|^:")  # In a name: what Git would take for one.
+_PLAIN = re.compile(r"(?:[^\W_]|\.)[^*?\[\\]*")  # A name that Git takes as it stands, for a file and not for a pattern.
 
 
 def made(root: Path, since: str | None, ended: float | None = None) -> list[dict[str, Any]]:
@@ -75,16 +77,19 @@ class _Files:
         self.left = {name: chain for name, chain in chains.items() if chain}
 
     def _since(self, rows: list[Mapping[str, Any]], name: str) -> list[Mapping[str, Any]]:
-        """The commits to a file that still count: those since it last was as before them all, or as a section was recorded with."""
-        first, left = rows[0]["files"][name][0], []
+        """The commits to a file that still count: none before it was as a section was recorded with, and none that was taken
+        back since, whoever did that."""
+        left: list[Mapping[str, Any]] = []
+
+        def stands(content: str | None) -> list[Mapping[str, Any]]:
+            back = next((number for number, row in enumerate(left) if row["files"][name][0] == content), len(left))
+            return [] if self._proven(name, content) else left[:back]
+
         for row in rows:
             was, became = row["files"][name]
-            if was == first or self._proven(name, was):
-                first, left = was, []
-            left.append(row)
-            if became == first or self._proven(name, became):
-                first, left = became, []
-        return [] if (now := self.here.get(name)) == first or self._proven(name, now) else left
+            left = [*stands(was), row]
+            left = stands(became)
+        return stands(self.here.get(name))
 
     def _proven(self, name: str, content: str | None) -> bool:
         """Whether a section was recorded with a file as a commit had it. Of a folder that was recorded as a whole, nobody can
@@ -100,15 +105,19 @@ class _Files:
         """How to take back what a unit's commits left. No command does that where it would take more along: what someone else has
         changed there since, what is not committed yet, or what a section was recorded with before it was changed again."""
         names = sorted({name for row in rows for name in row["files"]})
+        if len(names) > _tree.SHOWN:
+            return {"take_back": None, "look": shlex.join(["git", "show", *(row["commit"][:12] for row in rows)])}
         before = {name: self.left[name][0]["files"][name][0] for name in names}
-        whole = (len(names) <= _tree.SHOWN and all(self._alone(name, key) for name in names)
+        whole = (all(self._alone(name, key) for name in names)
                  and not _tree.within(self.root, _tree.dirty(self.root, None), names)
                  and all(self._proven(name, before[name]) for name in _tree.within(self.root, names, self.recorded)))
         source = next((row["since"] for row in rows if _tree.contents(self.root, row["since"], names)
                        == {name: was for name, was in before.items() if was}), None) if whole else None
-        paths = [f":(literal){name}" if _PATTERN.search(name) else name for name in names[:_tree.SHOWN]]
-        return {"take_back": _wording.pretty_command(["git", "restore", f"--source={source[:12]}", "--staged", "--worktree", "--", *paths])
-                if source else None, "look": _wording.pretty_command(["git", "diff", (source or rows[0]["since"])[:12], "--", *paths])}
+        # From the top, whatever folder the shell is in. Where a folder took a file's place, or a file a folder's, its name stands for both.
+        paths = [f":/{name}" if _PLAIN.fullmatch(name) else f":(top,literal){name}"
+                 for name in names if not any(folder in names for folder in _undo_scan.folders_above(name))]
+        back = shlex.join(["git", "restore", f"--source={source[:12]}", "--staged", "--worktree", "--", *paths]) if source else None
+        return {"take_back": back, "look": shlex.join(["git", "diff", (source or rows[0]["since"])[:12], "--", *paths])}
 
     def _alone(self, name: str, key: tuple[str, str]) -> bool:
         """Whether a file is what the commits of this one unit made of it, step by step."""

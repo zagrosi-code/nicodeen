@@ -27,6 +27,7 @@ from ..undo import undo_store as _undo_store
 PATHS = 100  # Per Git command, which every system takes however long they are.
 SHOWN = 20  # In a command for a person or an agent, which can name others the same way.
 WAIT = 3  # Seconds that a Git command of someone else may take before its lock looks left behind.
+TICK = 2  # Seconds that the times of one change can lie apart, by the disk it was made on.
 RECORDS = PurePosixPath(_questions.FOLDER).parts[0]
 SHARED = ("main", "master", "trunk", "develop", "development", "production")
 HOOKS = (".claude/settings.json", ".claude/settings.local.json")  # What these name runs in the next session, outside every rule.
@@ -129,11 +130,12 @@ def marks(root: Path, names: Collection[str]) -> dict[str, str]:
 
 def touched(path: Path, moment: float) -> bool:
     """Whether what stands at a path was written or moved there after this time, or deleted, which only the folder it was in
-    can tell. Windows alone does not say when a file was moved."""
+    can tell. Windows alone does not say when a file was moved. Elsewhere its folder changed right then, which it does not when
+    a file gets another mode, or an attribute from a program that keeps files in step."""
     while not os.path.lexists(path):
         path = path.parent
     found = path.lstat()
-    return max(found.st_mtime, found.st_ctime) > moment
+    return found.st_mtime > moment or found.st_ctime > moment and path.parent.lstat().st_mtime > found.st_ctime - TICK
 
 
 def commit(root: Path, message: str, project: Path | None = None, also: Iterable[str] | None = None,

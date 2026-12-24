@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 
 from .shell_parse import parse
 from .shell_reader import ShellReader
@@ -21,7 +21,7 @@ from .wipe_calls import (UNKNOWN, Call, find_action, first_operand, names_no_add
 from .wipe_places import SSH_VALUED, remote_runner, works_here
 from .wipe_settings import (SETTING, Settings, as_words_see, configured_host, fill_variables, possible_environments,
                             settings_for, settings_text)
-from .wipe_tools import (CLIENTS, CLOUD, CONTAINERS, DATABASE, JUDGED, MYSQL_OPTIONS, NICKNAMES, QUERIES, RUNNERS,
+from .wipe_tools import (CLIENTS, CLOUD, CONTAINERS, DATABASE, HERE, JUDGED, MYSQL_OPTIONS, NICKNAMES, QUERIES, RUNNERS,
                          SENDERS, TOOLS)
 
 OPTIONS = r"^\$\{?\w*(?:ARG|OPT|FLAG|PARAM|CONN|HOST|URL)\w*\}?$"  # A variable by one of these names may hold several words, such as `-h HOST`.
@@ -69,15 +69,20 @@ def _wiped(call: Call, pairs: Iterable[tuple[str, str]]) -> str | None:
     return None
 
 
+def _pairs(call: Call) -> list[tuple[str, str]]:
+    """The options of a database client's command, each with its value, and its words."""
+    [client] = CLIENTS[call.tool]
+    words = [word for word in call.words if word != "-p" or client.values is not MYSQL_OPTIONS]  # That one asks for a password.
+    if "--cluster" in words and "call" in words[(at := words.index("--cluster")):at + 2]:  # `redis-cli --cluster call HOST:PORT flushall`
+        words[at:at + 2] = ["-h"]
+    return list(options_and_words(words, {*client.host.split(), *client.address.split(), *client.values.split(), *NICKNAMES}))
+
+
 def _client(context: ShellReader, call: Call, around: tuple[Call, ...]) -> tuple[str, str] | None:
     """Why a database client's command is refused, and the entry that would allow it. A server it names decides; what else only the
     shell knows, such as a user, a port or a password, does not."""
     [client] = CLIENTS[call.tool]
-    named, addresses = client.host.split(), client.address.split()
-    words = [word for word in call.words if word != "-p" or client.values is not MYSQL_OPTIONS]  # That one asks for a password.
-    if "--cluster" in words and "call" in words[(at := words.index("--cluster")):at + 2]:  # `redis-cli --cluster call HOST:PORT flushall`
-        words[at:at + 2] = ["-h"]
-    pairs = list(options_and_words(words, {*named, *addresses, *client.values.split(), *NICKNAMES}))
+    named, addresses, pairs = client.host.split(), client.address.split(), _pairs(call)
     if not (what := _wiped(call, pairs)):
         return None
     if place := remote_runner(context, around):
@@ -184,6 +189,24 @@ def wipes(context: ShellReader, commands: Iterable[Shell]) -> Iterator[tuple[str
     for shell in commands:
         if shell.argv and tool_name(read_word(shell, context.command_text, 0)) in JUDGED:
             yield from _judged(context, read_call(shell, context.command_text))
+
+
+def emptied(words: Sequence[str], reads: Sequence[str] = ()) -> str | None:
+    """What a command, or one that it runs, takes away for good, wherever that is. Development does that every day on its own
+    computer, but only while someone watches. `reads` holds what the command is handed to read."""
+    for at, tool in enumerate(map(tool_name, words)):
+        if tool not in TOOLS:
+            continue
+        inner = Call([*words[at:]], None, [*reads], frozenset(), frozenset())
+        if tool in CLIENTS:
+            what = _wiped(inner, _pairs(inner))
+        else:
+            what = find_action([row for rows in (CLOUD, DATABASE, HERE) for row in rows.get(tool, ())], inner)
+            if not what and find_action([row for rows in (QUERIES, SENDERS) for row in rows.get(tool, ())], inner):
+                what = _wiped(inner, options_and_words(inner.words))
+        if what:
+            return what
+    return None
 
 
 def allowed(entry: str, allow: list[str]) -> bool:

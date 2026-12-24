@@ -15,6 +15,7 @@ from typing import Any, NamedTuple
 
 from ..core import redaction as _redaction
 from ..core import wording as _wording
+from ..guard import guard_data as _guard_data
 from ..guard import guard_secrets as _guard_secrets
 from ..guard import guard_tamper as _guard_tamper
 from ..guard import guard_text as _guard_text
@@ -24,6 +25,7 @@ from ..guard.guard_delete import deleted_targets
 from ..guard.shell_reader import ShellReader
 from ..guard.shell_state import Shell, Value
 from ..guard.shell_targets import Target
+from ..guard.wipe_calls import read_call
 from . import overnight_reach as _reach
 from . import unattended as _unattended
 
@@ -71,8 +73,8 @@ class Beyond(NamedTuple):
 
 def refused(context: Context) -> Iterator[tuple[str, str]]:
     """Why this call is beyond the run, and what to do instead: one pair for each reason."""
-    if approved := _unattended.approval():
-        yield from (found[1:] for found in Night(context, approved).beyond())
+    if (approved := _unattended.approval()) is not None:
+        yield from dict.fromkeys(found[1:] for found in Night(context, approved).beyond())
 
 
 class Night:
@@ -120,7 +122,8 @@ class Night:
         elif not (self._boxed(words) or not words or _known(shell, words[0]) or any(shell.argv[0] is word for word in self.covered)
                   or self._is_helper(shell, words) or words in OWN_VERSION
                   or len(words) == 2 and words[1] in VERSION and shell.program == words[0]):
-            shown = _redaction.redact(_wording.pretty_command([word or "…" for word in words[:3]]))
+            shown = _guard_data.emptied([*filter(None, words)], self._reads(shell)) or _redaction.redact(
+                _wording.pretty_command([word or "…" for word in words[:3]]))
             yield Beyond(shown, f"`{shown}` is not among the commands approved for this run: {_unattended.listed(self.allowed)}",
                          "the user starts the next run with --allow for it. Nobody can now, so use an approved one, or go on without "
                          "it and say so in your last message")
@@ -131,15 +134,19 @@ class Night:
 
     def _approved(self, shell: Shell, words: list[str | None]) -> list[str]:
         """The words of the approved command that covers this one, or none."""
-        decisions = self.approved["decisions"]
+        decisions, reads = self.approved["decisions"], self._reads(shell)
         for command in self.allowed:
-            if _unattended.covers(command, words, decisions):
+            if _unattended.covers(command, words, decisions, reads):
                 return command
             folder, inner = _unattended.in_folder(command)
-            if folder and shell.cwd is not None and _unattended.covers(inner, words, decisions) and (
+            if folder and shell.cwd is not None and _unattended.covers(inner, words, decisions, reads) and (
                     self.context.key(shell.cwd) == self.context.key(self.context.resolve(folder, self.context.target, follow=True) or "")):
                 return inner
         return []
+
+    def _reads(self, shell: Shell) -> list[str]:
+        """What a command is handed to read, such as SQL."""
+        return read_call(shell, self.context.command_text).reads if shell.argv else []
 
     def _is_helper(self, shell: Shell, words: list[str | None]) -> bool:
         """Whether it runs the helper, but for what only the host has it do: a hook can be given any command as its check."""

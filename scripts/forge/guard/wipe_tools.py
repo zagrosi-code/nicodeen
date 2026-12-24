@@ -75,6 +75,7 @@ DATABASE: dict[str, list[Wipe]] = _by_tool(
     ("manage.py|django|django-admin", "flush|reset_db"), ("console", "doctrine:(?:database|schema):drop", "--force|-f"),
     ("supabase", "db reset", "--db-url"), ("mix", r"ecto\.(?:drop|reset)"), ("flyway", "clean"), ("dbmate", "drop"),
     ("migrate", "drop", "--?database"))
+HERE: dict[str, list[Wipe]] = _by_tool(Wipe, ("supabase", "db reset"))  # These wipe only one on this computer.
 # These hand SQL to that database.
 QUERIES: dict[str, list[Wipe]] = _by_tool(
     Wipe, ("prisma", "db execute"), ("typeorm|typeorm-ts-node-commonjs|typeorm-ts-node-esm", "query"), ("artisan", "db"),

@@ -690,6 +690,19 @@ def test_whether_a_file_can_be_run_belongs_to_what_a_build_set_aside(forge, repo
     assert undo("restore", "1", code=1)["error"] == "What was set aside in state 1 is back."
 
 
+@POSIX
+def test_a_file_is_back_on_a_disk_that_does_not_know_which_can_be_run(forge, repo, undo):
+    """As on a memory stick, or on a Windows disk in WSL: every file can be run there, and Git's own setting says so."""
+    script = repo / "src/a.txt"
+    write(repo, {"src/a.txt": "half\n"})
+    forge.undo_save.save(repo, "aside", "what a build left", aside=["src/a.txt"])
+    git(repo, "checkout", "-q", "HEAD", "--", "src")
+    git(repo, f"--git-dir={forge.undo_store.find_store(repo).folder}", "config", "core.fileMode", "false")
+    undo("restore", "1")
+    script.chmod(0o755)
+    assert undo("restore", "1", code=1)["error"] == "What was set aside in state 1 is back."
+
+
 def test_what_no_state_holds_is_never_touched(forge, project, prompt, undo, monkeypatch):
     forge.patch(monkeypatch, "undo", "FILE_LIMIT", 100)
     write(project, {"video.bin": "v" * 200})

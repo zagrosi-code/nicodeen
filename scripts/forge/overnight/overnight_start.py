@@ -40,9 +40,10 @@ from . import unattended as _unattended
 APPROVAL = "approval-required"
 STARTING = 120  # Seconds a new run has to say that it is on its way: it copies files first, and a busy computer takes long.
 # Allowing one of these allows anything: what they run is written in their arguments, or in files a session can change.
-OPEN = {"sh", "bash", "zsh", "fish", "python", "node", "deno", "ruby", "perl", "npx", "bunx", "uvx", "env", "xargs", "sudo", "ssh",
-        "docker", "eval"}
-OPEN_END = re.compile(r".* (?:exec|dlx|x)|(?:yarn|bun|uv|poetry)\b.* run")  # Neither does what stands behind these have an end.
+OPEN = {*_unattended.RUNNERS, "sh", "bash", "zsh", "fish", "python", "node", "tsx", "deno", "ruby", "perl", "php", "xargs", "ssh", "docker",
+        "podman", "eval"}
+# Neither does what stands behind these have an end, nor behind the container they name.
+OPEN_END = re.compile(r".* (?:exec|dlx|x)|(?:yarn|bun|uv|poetry)\b.* run|(?:docker|podman)\b.* (?:run|exec)(?: -\S+(?: \w+=\S*)?)*(?: \S+)?")
 INSTALLS = {"install", "add", "sync", "ci"}
 PLAIN = re.compile(r"(?!~)[^*?$`;&|<>(){}\n]+")  # A word that every shell reads as it stands.
 SHOWN = 6  # Of what a run leaves out.

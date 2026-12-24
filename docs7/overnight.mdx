@@ -11,8 +11,8 @@ everything that doesn't depend on the answer, and tells you in the morning.
 Use nicodeen to keep building planning/shop until 7:00 and don't stop for questions.
 ```
 
-You need a Git project without a [team board](/team), and a brief that is [split into units](/large-projects). Each unit
-gets a fresh session, so none works from a full, forgetful memory.
+You need a Git project without a [team board](/team), and a brief that is [split into units](/large-projects). Each gets
+a fresh session, so none works from a full, forgetful memory.
 
 ## Agree to what it may do
 
@@ -73,7 +73,7 @@ Decided for you
 | Checked | Its check ran and passed |
 | Claimed | The agent says so, and no check showed it |
 
-Below that come commands it was refused, unfinished work it set aside or committed, the cost and the next step.
+Below that come refused commands, unfinished work it set aside or committed, the cost and the next step.
 
 ## Answer in a word
 
@@ -98,8 +98,7 @@ Say “use nicodeen to ask me before it adds a library”, or edit `.nicodeen/co
 | `assume` | Asks, and goes on with its recommendation | `dependencies`, `interface`, `schema`, `scope` |
 | `wait` | Asks, and builds nothing that depends on it | `money`, `data`, `security`, `legal`, `publishing` |
 
-Money, deleted data and published work can't be assumed. A session can't widen the levels: it works by those you
-agreed to.
+Money, deleted data and published work can't be assumed. A session can't widen the levels you agreed to.
 
 ## When it stops trying
 
@@ -110,12 +109,12 @@ other units changed the code since.
 
 ## Keep it safe
 
-Claude Code runs only the commands you agreed to, whatever your own settings allow. Files that Git ignores and no tool
-could make again, such as a local database, are copied first, up to 200 MB, and the report names each that changed.
+Claude Code runs only the commands you agreed to, whatever your own settings allow. What deploys, or empties a database,
+needs its own yes, even after one to `npx`. Files that Git ignores and no tool could make again, such as a local
+database, are copied first, up to 200 MB, and the report names each that changed.
 
-A test can still do whatever its code does. For a stricter line, add “in a sandbox”: every command may then write only
-in the project and reach no network. Codex always works like that. Its sandbox can't commit, so the run commits after
-each session.
+A test can still do whatever its code does. For a stricter line, add “in a sandbox”: commands then write only in the
+project and reach no network. Codex always works like that, and the run commits for it.
 
 On a plan you pay nothing extra. Claude Code never goes on with paid credits unless your policy leaves `money` to it;
 Codex doesn't say when it uses them. With an API key, it asks for a limit first.

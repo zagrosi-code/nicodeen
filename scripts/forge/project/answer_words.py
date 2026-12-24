@@ -49,8 +49,8 @@ PICKS = _says(r"(?:first|second|third|fourth|last|former|latter|other|1st|2nd|3r
 LEANS = re.compile(r"\b(?:you|your|you've|as|what|than|not) (?:(?:do|did)(?:n't| not) )?(?:recommend|suggest)(?!\w* by\b)"
                    r"|\b(?:recommend|suggest)ed (?:one|option|answer|choice)\b|^(?:yes|ok|okay|sure|agreed) (?:but|only|except|unless|if)\b")
 # So does a letter by itself, wherever it stands. “A” is a word of its own only in front of what it can belong to.
-LONE = re.compile(r"(?<![\w/#+&'.°-])(?:[b-i](?![\w/#+&'-]|\.\w)|a(?=\W*\Z|[,;:)!]|\s+(?:[–—-]\s|(?:and|or|but|not|no|then|if|unless"
-                  r"|until|when|because|since|as|with|without|for|after|before|in|on|at|from|to|only|except|is|was|would)(?![\w/-]))))")
+LONE = re.compile(r"(?<![\w/#+&'.°-])(?:[b-i](?![\w/#+&'-]|\.\w)|a(?=\W*\Z|[,;:)!…]|\.(?!\w)|\s+(?:[–—-]\s|(?:and|or|but|not|no|then|if"
+                  r"|unless|until|when|because|since|as|with|without|for|after|before|in|on|at|from|to|only|except|is|was|would)(?![\w/-]))))")
 ASKS = re.compile(r"\?\s*\Z")  # But a text to be shown, which stands in quotes, may end so.
 
 
@@ -87,7 +87,8 @@ def chosen(question: Mapping[str, Any], words: Sequence[str]) -> str:
         letter, more = "a", ""
     doubted = "?" in plain or any(unicodedata.category(sign) == "So" and sign not in GLAD for sign in plain)
     if letter in options and not doubted and (
-            FILLER.fullmatch(more) or " ".join(WORD.findall(options[letter]["answer"].casefold())).startswith(more)):
+            FILLER.fullmatch(more) or letter == "a" and (more in NOTES or RECOMMENDED.fullmatch(more))
+            or " ".join(WORD.findall(options[letter]["answer"].casefold())).startswith(more)):
         return str(options[letter]["answer"])
     several = {*bare.split()} - {"and", "or"} <= {*options} or {*bare} <= {*options} and [*bare] == sorted({*bare})
     alone = len(bare) == 1 or found and (not more or letter not in options and FILLER.fullmatch(more))

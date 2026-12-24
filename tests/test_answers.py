@@ -262,7 +262,8 @@ RETRY = {"name": "billing-stuck", "state": "open", "options": [{"answer": "Try a
             "it’s b", "I choose b", "I'd like b, please", "no, b", "yes, b", "b is better", "the b one", "b - the shop", "b (the shop pays)",
             "B. The shop pays return shipping", "b  The shop pays return shipping. The checkout says so."]),
     (CUSTOMER, ["a", "a is fine", "sure, a works for me", "a: the customer pays return shipping", "recommended", "as you recommend",
-                "go with your recommendation", "as suggested", "your suggestion",
+                "go with your recommendation", "as suggested", "your suggestion", "a (recommended)", "a. Recommended.", "a, as you recommend",
+                "a (assumed for now)", "a. The customer pays return shipping. (recommended)",
                 "a  The customer pays return shipping. (recommended) Nothing else changes.",
                 "The customer pays return shipping. (assumed for now)"])])
 def test_an_option_is_known_in_whatever_words(option, wordings):
@@ -275,6 +276,7 @@ def test_an_option_is_known_in_whatever_words(option, wordings):
     *((CHOICE, said) for said in ("yes", "ok go ahead", "a or b", "a,b", "a/b", "ab", "b?", "both", "same as before")),
     *((question, said) for question in (CHOICE, ASSUMED) for said in (
         "no b", "not b", "I don't want b", "anything but b", "b 👎", "❌ b", "a no", "a after two years", "hmm, b", "not sure, b",
+        "b (recommended)", "a, not recommended",
         "what does b cost?", "not recommended", "not the recommended one", "against your recommendation")),
     *((question, said) for question in (CHOICE, ASSUMED, RETRY, FREE) for said in (
         "I don’t know", "whatever", "you decide", "it's up to you", "later", "skip it", "??", "why?", "Let me think about it.",
@@ -287,7 +289,8 @@ def test_what_settles_nothing_leaves_the_question_open(question, said):
 @pytest.mark.parametrize("said, option", [
     ("b, but only for members", SHOP), ("b but only for members", SHOP), ("like b, but cheaper", SHOP), ("maybe b", SHOP),
     ("yes, but only for members", CUSTOMER), ("your recommendation, but only for members", CUSTOMER),
-    ("only for members, else b", SHOP), ("a, but only for members", CUSTOMER), ("as recommended, but only for members", CUSTOMER)])
+    ("only for members, else b", SHOP), ("a, but only for members", CUSTOMER), ("as recommended, but only for members", CUSTOMER),
+    ("a. Only for members.", CUSTOMER), ("a… only for members", CUSTOMER), ("b. Only for members.", SHOP), ("a. The shop pays", CUSTOMER)])
 def test_words_that_lean_on_an_option_have_to_say_it(said, option):
     with pytest.raises(ValueError, match=f"all of it in your own words, such as “{option.rstrip('.')}, …”"):
         forge().answer_words.chosen(CHOICE, [said])

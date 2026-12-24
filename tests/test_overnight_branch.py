@@ -1,6 +1,7 @@
 """The branch of a run: what sessions committed there by themselves, other projects of the checkout, and a user who goes elsewhere."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import shlex
 import shutil
@@ -12,7 +13,7 @@ import pytest
 from attestation_support import commit, git, run
 from test_answers import answer
 from test_overnight_report import report, text
-from test_overnight_run import AUTH, BILLING, REPORTS, Night, killed_after
+from test_overnight_run import AUTH, BILLING, REPORTS, Killed, Night, killed_after
 from test_overnight_tree import SECOND, two_sections, write
 from test_overnight_units import blocks
 from test_project_ledger import SECTION, record
@@ -65,13 +66,13 @@ def revert(night) -> None:
     git(night.root, "revert", "--no-edit", git(night.root, "log", "--format=%H", "--grep=^wip").strip())
 
 
-def do(night, command: str) -> None:
-    subprocess.run(shlex.split(command), cwd=night.root, check=True, capture_output=True)
+def do(night, command: str, folder: str = ".") -> None:
+    subprocess.run(shlex.split(command), cwd=night.root / folder, check=True, capture_output=True)
 
 
 def test_what_a_stuck_session_committed_by_itself_is_named_until_someone_takes_it_back(night, capsys):
     start = git(night.root, "rev-parse", "HEAD")[:12]
-    back, half = f"git restore --source={start} --staged --worktree -- src/half.py", "src/half.py"
+    back, half = f"git restore --source={start} --staged --worktree -- :/src/half.py", "src/half.py"
 
     def billing():
         assert (f"{AUTH} is not done, and this branch has work on it that nothing proves: {made()} ({half}). Where that breaks a check of "
@@ -85,7 +86,7 @@ def test_what_a_stuck_session_committed_by_itself_is_named_until_someone_takes_i
     assert night.aside[AUTH][0]["files"] == ["src/rest.py"]
     assert f"stays on the branch, though nothing proves it: {made()} ({half})." in night.question(f"{AUTH}-stuck")["question"]
     row, = report(night)["unproven_commits"]
-    assert row["unit"] == AUTH and row["take_back"] == back and row["look"] == f"git diff {start} -- {half}"
+    assert row["unit"] == AUTH and row["take_back"] == back and row["look"] == f"git diff {start} -- :/{half}"
     assert f"hears of it\n  {AUTH}: {made()} ({half}). To take it back, and then commit: {back}\n" in text(night, capsys)
     assert answer(f"{AUTH}-stuck", "a", path=night.project)[0] == 0
     commit(night.root, "Answer")
@@ -119,12 +120,107 @@ def test_what_is_taken_back_leaves_what_a_section_was_recorded_with(night, how):
     assert named(night) == [(AUTH, [("wip: section 2", [name])])]
     row, = report(night)["unproven_commits"]
     if how == "the same file at once":  # No commit has only the proven part, so nobody takes it back with one command.
-        assert row["take_back"] is None and row["look"].endswith(f"-- {name}") and f"To see it: {row['look']}\n" in night.prompts[-1]
+        assert row["take_back"] is None and row["look"].endswith(f"-- :/{name}") and f"To see it: {row['look']}\n" in night.prompts[-1]
         return
     do(night, row["take_back"])
     commit(night.root, "Taken back")
     assert named(night) == [] and (night.root / "src/auth.py").read_text(encoding="utf-8") == "def sign_in():\n    return True\n"
     assert night.runtime.overnight_units.standing(night.project, AUTH).recorded == [SECTION] and report(night)["units"][0]["recorded"] == 1
+
+
+@pytest.mark.parametrize("folder", ["web", "project"])
+def test_work_is_taken_back_from_whatever_folder_the_shell_is_in(night, folder):
+    """A path that counted from there would name a file of the user's, and throw their own change to it away."""
+    names = ["src/half.py", "src/__init__.py", "src/[id].py", "-half.py", "_half.py", "~half's.py", "hälf 1.py",
+             *([":half.py", "*.py"] if os.name != "nt" else [])]  # Windows has no file of such a name.
+    mine = {path: f"MINE = {number}\n" for number, path in enumerate([night.root / "mine.py", *(night.root / folder / name for name in names)])}
+
+    def session():
+        for name in names:
+            write(night.root / name, "HALF = True\n")
+        commit(night.root, "wip: many names")
+
+    for path in mine:
+        write(path, "MINE = True\n")
+    commit(night.root, "Mine")
+    night.go(session, night.build(BILLING, REPORTS))
+    for path, changed in mine.items():
+        write(path, changed)
+    row, = report(night)["unproven_commits"]
+    do(night, row["look"], folder)
+    do(night, row["take_back"], folder)
+    assert [name for name in names if (night.root / name).exists()] == []
+    assert {path: path.read_text(encoding="utf-8") for path in mine} == mine
+
+
+@pytest.mark.parametrize("was, became", [("bin/shop", "bin/shop/main.py"), ("bin/shop/main.py", "bin/shop")])
+def test_a_folder_in_a_files_place_is_taken_back_and_a_file_in_a_folders(night, was, became):
+    write(night.root / was, "WHOLE = True\n")
+    commit(night.root, "Before")
+
+    def session():
+        git(night.root, "rm", "-q", was)
+        write(night.root / became, "HALF = True\n")
+        commit(night.root, "wip: half of a move")
+
+    night.go(session, night.build(BILLING, REPORTS))
+    before = git(night.root, "rev-parse", ":/^Before")
+    row, = report(night)["unproven_commits"]
+    do(night, row["take_back"])
+    assert git(night.root, "diff", before, "--", "bin") == "" and (night.root / was).read_text(encoding="utf-8") == "WHOLE = True\n"
+
+
+@pytest.mark.parametrize("many", [20, 21])
+def test_a_command_for_part_of_the_work_is_none_to_take_it_back(night, many):
+    def session():
+        for number in range(many):
+            write(night.root / f"src/part{number}.py", "HALF = True\n")
+        commit(night.root, "wip: many files")
+
+    night.go(session, night.build(BILLING, REPORTS))
+    row, = report(night)["unproven_commits"]
+    if many == 20:
+        do(night, row["take_back"])
+        assert not [*night.root.glob("src/part*")]
+    else:
+        made = git(night.root, "log", "--format=%H", "--grep=^wip").strip()[:12]
+        assert row["take_back"] is None and row["look"] == f"git show {made}" and f"To see it: git show {made}\n" in night.prompts[-1]
+
+
+@pytest.mark.parametrize("who", ["the session", "the user"])
+def test_only_who_still_has_work_in_a_file_is_named_for_it(night, who):
+    shared = night.root / "src/shared.py"
+
+    def another():
+        write(shared, "ONE = 1\nTWO = 2\n")
+        commit(night.root, "wip: two")
+        if who == "the session":
+            git(night.root, "revert", "--no-edit", "HEAD")
+
+    night.go(wip(night, "src/shared.py", then=None), another)
+    if who == "the user":
+        assert [unit for unit, _ in named(night)] == [AUTH, REPORTS]
+        git(night.root, "revert", "--no-edit", git(night.root, "rev-parse", ":/^wip: two").strip())
+    assert named(night) == [(AUTH, [("wip: half of the sign-in", ["src/shared.py"])])]
+
+
+def test_commits_are_named_once_where_the_power_went_off_right_after_they_were_kept(night):
+    def session():
+        wip(night, then=None)()
+        write(night.root / "src/half.py", "def half():\n    STILL BROKEN\n")
+        commit(night.root, "wip: more of it")
+        write(night.root / "src/rest.py", "REST = True\n")
+
+    def dies(root, names):
+        raise Killed
+
+    with night.patch.context() as patch:
+        patch.setattr(night.runtime.overnight_tree, "clear", dies)
+        with pytest.raises(Killed):
+            night.go(session)
+    assert len(night.state()["unproven"]) == 2 and "ended_at" not in night.state()["rounds"][0]
+    night.go(night.build(BILLING, REPORTS))
+    assert [title for title, _ in named(night)[0][1]] == ["wip: half of the sign-in", "wip: more of it"]
 
 
 @pytest.mark.parametrize("since", ["changed by another unit", "changed and not committed", "taken back and done again"])

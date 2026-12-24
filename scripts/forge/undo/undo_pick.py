@@ -57,6 +57,7 @@ def set_aside(store: Store, state: dict[str, Any]) -> tuple[list[str], list[str]
 
     there, differ = of_the_commit("ls-tree", "-r"), of_the_commit("diff", "--no-renames")
     then = {store.same(name): entry for name, entry in tree_entries(store, state["tree"]).items()}
+    modes = store.word("config", "--type=bool", "--default=true", "core.fileMode") == "true"  # Whether the disk knows runnable files.
 
     def is_folder(path: Path) -> bool:
         return path.is_dir() and not path.is_symlink()
@@ -66,7 +67,7 @@ def set_aside(store: Store, state: dict[str, Any]) -> tuple[list[str], list[str]
         if not entry:
             return not here or is_folder(path)
         return here and standing_content(path, entry.blob) == entry.content and (
-            os.name == "nt" or path.is_symlink() or bool(path.stat().st_mode & 0o100) == (entry.mode == "100755"))
+            not modes or path.is_symlink() or bool(path.stat().st_mode & 0o100) == (entry.mode == "100755"))
 
     def as_left(name: str) -> bool:
         path, same = store.root / name, store.same(name)

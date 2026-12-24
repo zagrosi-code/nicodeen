@@ -337,10 +337,12 @@ def test_a_command_for_a_folder_is_allowed_there(house):
 
 
 def test_the_user_hears_which_commands_can_run_anything(house):
-    options = [part for text in ("node", "cd web && npx", "npm exec", "npm -s run", "uv run", "docker compose exec", "pnpm -r test")
-               for part in ("--allow", text)]
+    anything = ["node", "npx", "pnpx", "time", "npm exec", "uv run", "docker compose exec", "docker compose run", "docker compose exec -T web",
+                "docker run --rm node:22"]
+    options = [part for text in (*anything, "cd web && npx", "npm -s run", "pnpm -r test", "docker compose run --rm app pytest", "docker build",
+                                 "docker compose up") for part in ("--allow", text)]
     said = [note for note in house.start(*options)[1]["notes"] if note.endswith("can run anything, so allowing it allows everything.")]
-    assert [note.split("`")[1] for note in said] == ["node", "npx", "npm exec", "uv run", "docker compose exec"]
+    assert [note.split("`")[1] for note in said] == [*anything, "npx"]
 
 
 def test_a_check_in_a_plan_that_reaches_others_waits_for_the_user_instead_of_stopping_the_start(house):
@@ -487,6 +489,19 @@ def test_the_checks_a_plan_names_are_offered_without_what_they_ran_on(house):
         "node --import tsx --test-name-pattern=a deploy.js"))])
 def test_a_check_is_cut_only_after_the_word_that_makes_it_one(line, stem):
     assert forge().overnight_session._stem(line.split()) == stem.split()
+
+
+def test_a_check_of_a_part_that_is_named_like_a_task_is_offered(house):
+    offered = ["pnpm --filter upload-service test", "yarn workspace release-notes lint", "npx nx run push:test",
+               "./gradlew :deploy-tools:check", "make -C seed test", "docker compose exec push-gateway npm test"]
+    left = ["pnpm --filter web deploy:test", "npx nx run web:deploy", "./gradlew publish check", "make deploy test",
+            "docker compose exec web npm run seed:test"]
+    section = plan_auth(house.root, house.project) / "sections" / f"{SECTION}.md"
+    section.write_text("\n".join([section.read_text(encoding="utf-8"), *(f"Command: `{line}`" for line in (*offered, *left))]), encoding="utf-8")
+    runtime = forge()
+    allowed, others = runtime.overnight_session.commands(house.root, house.project, runtime.decision_policy.read(house.root))[:2]
+    assert [line for line in (*offered, *left) if line.split() in allowed] == offered
+    assert [line for line in (*offered, *left) if line.split() in others] == left
 
 
 def test_scripts_that_reach_others_or_throw_data_away_wait_for_the_user(house):

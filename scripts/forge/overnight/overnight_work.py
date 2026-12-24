@@ -134,8 +134,9 @@ class Work:
         # What it was told of is done with once that is back, or the unit done: nobody can tell here what it took over by hand.
         _put(self.aside, unit, [aside for aside in self.aside.get(unit, ()) if aside["state"] not in entry["told"]
                                 or after.state != "done" and _tree.missing(self.root, aside)])
-        key = (self.asked["project"], unit)
-        rows = [*self.state["unproven"], *({"project": key[0], "unit": unit, **commit} for commit in commits)]
+        key, known = (self.asked["project"], unit), {row["commit"] for row in self.state["unproven"]}
+        rows = [*self.state["unproven"], *({"project": key[0], "unit": unit, **commit} for commit in commits  # A run that was cut
+                                           if commit["commit"] not in known)]  # off right after this comes by here again.
         names = {name for row in rows if (row["project"], row["unit"]) == key for name in row["files"]}
         self.state["unproven"] = _commits.without(rows, key, names if after.state == "done" else (
             _tree.within(self.root, names, _tree.own(self.root, self.project)) | self._proven(unit, names)))

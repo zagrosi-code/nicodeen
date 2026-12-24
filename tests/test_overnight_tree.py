@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import time
 
 import pytest
 
@@ -439,6 +440,25 @@ def test_what_a_proven_section_was_checked_with_stays_though_its_record_does_not
 
     night.go(proves_one_and_blocks_the_other, billing)
     assert {"package.json", "src/auth.py", "src/util.py"} <= {*git(night.root, "ls-files").splitlines()} and night.aside == {}
+
+
+def test_what_a_check_ran_on_is_not_touched_by_what_only_marks_it(night):
+    """As a program does that keeps files in step, or `chmod`: the disk then says that the file changed, but not its folder."""
+    two_sections(night)
+    helper = night.root / "src/util.py"
+
+    def proves_one_and_blocks_the_other():
+        write(helper, "def trim(name):\n    return name.strip()\n")
+        long_ago = time.time() - 60
+        for path in (helper, helper.parent):
+            os.utime(path, (long_ago, long_ago))
+        record(night.runtime, night.root, night.unit, auth="from src.util import trim\n")
+        os.utime(helper.parent, (long_ago, long_ago))
+        helper.chmod(0o600)
+        blocks(night, section=SECOND)()
+
+    night.go(proves_one_and_blocks_the_other, night.build(BILLING, REPORTS))
+    assert "src/util.py" in git(night.root, "ls-files") and night.aside == {}
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows does not tell when a file moved")
