@@ -12,6 +12,7 @@ import sys
 from coding_trial_evidence import files
 from coding_trial_process import execute
 from native_trial_session import progress_events
+import plugin_layout
 
 TESTS = [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests", "-v"]
 ORACLE = '''
@@ -47,7 +48,7 @@ def loaded_runtime(root):
 
 def runtime_module(root, name):
     runtime = loaded_runtime(root)
-    return importlib.import_module(runtime.MODULE_NAMES[f"forge/{name}.py"])
+    return importlib.import_module(plugin_layout.runtime_module(runtime, name))
 
 
 def admission(root, workspace, depth):

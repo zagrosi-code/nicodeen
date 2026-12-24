@@ -1,22 +1,18 @@
 from __future__ import annotations
 
-import importlib
 import random
 import re
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
+from forge_test_helpers import SCRIPT
+from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 
 
 @pytest.fixture(scope="module")
 def modules():
-    root = Path(__file__).resolve().parents[1]
-    from runtime_support import load_entrypoint
-    entrypoint = load_entrypoint(root / "scripts/zagrosi_skills.py")
-    package = entrypoint.load_runtime()
-    return SimpleNamespace(entrypoint=entrypoint, **{name: importlib.import_module(f"{package.__name__}.{name}") for name in ("markdown", "artifacts", "scoring", "validation", "quality", "traceability", "context_links", "planning_contract", "state_first")})
+    return load_runtime(SCRIPT)
 
 
 INSPECTION = (

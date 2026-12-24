@@ -623,7 +623,7 @@ def test_redaction_catches_keys_cut_by_the_tail_limit(workspace, capsys):
 
 
 def test_redaction_takes_every_body_line_of_a_key_whose_header_the_tail_limit_cut(workspace, capsys):
-    redact = workspace[0].verification.redact
+    redact = workspace[0].redaction.redact
     lines = [fake("MIIEvQ", "IBADAN", "B" * 50, "x9") for _ in range(60)]
     escaped = "\\n".join(lines[:4])
     assert redact(f'{escaped[9:]}", "client_email": "ci"}}', cut=True) == '[REDACTED]", "client_email": "ci"}'
@@ -644,7 +644,7 @@ def test_redaction_takes_every_body_line_of_a_key_whose_header_the_tail_limit_cu
 
 
 def test_redaction_leaves_ordinary_output_alone_and_is_idempotent(workspace):
-    redact = workspace[0].verification.redact
+    redact = workspace[0].redaction.redact
     ordinary = "\n".join([
         "FAILED tests/test_auth.py::test_password_reset - AssertionError: assert token == expected",
         "E   AssertionError: Bearer tokens expire after 3600 seconds",
@@ -755,7 +755,7 @@ REDACTIONS = {
 
 @pytest.mark.parametrize("output,expected", REDACTIONS.values(), ids=REDACTIONS)
 def test_redaction_covers_printed_secret_forms(workspace, output, expected):
-    redact = workspace[0].verification.redact
+    redact = workspace[0].redaction.redact
     assert redact(output) == expected and redact(expected) == expected
     # Windows output ends its lines with \r\n, and redaction keeps them.
     assert redact(output.replace("\n", "\r\n")) == expected.replace("\n", "\r\n")
@@ -770,7 +770,7 @@ ISSUED = [fake("glrt", "-", BODY[:20]), fake("xapp", "-1-A0-", BODY[:20]), fake(
 
 
 def test_redaction_knows_what_services_issue_and_not_what_only_starts_alike(workspace):
-    redact = workspace[0].verification.redact
+    redact = workspace[0].redaction.redact
     assert [form for form in ISSUED if redact(f"got {form}: 401") != "got [REDACTED]: 401"] == []
     for kept in ("npm_config_registry_of_the_project", "napi_get_value_string_utf8", "xai-grok-4-fast-reasoning-latest", "re_exported_internationalization", "bot:123456789",
                  "hooks.slack.com/services", "Navigation-with-many-words.module.css", "do_v1_migration_of_everything_at_once"):
@@ -789,7 +789,7 @@ NAMED = fake("hunter2", "-prod-", "9f3k")
     "Secrets: `STRIPE_KEY_2` in Vercel", "Password hash — argon2id, 64 MiB", 'It answers {"password": "required"} without one.', "| password | 'optional' |", 'password: "DB_PASSWORD"',
     'Password: "kept in the vault"', 'token: "SessionToken"']}.items() for line in lines])
 def test_redaction_leaves_what_only_says_where_a_secret_is_or_what_it_is_like(workspace, note, line):
-    assert workspace[0].verification.redact(line, note=note) == line
+    assert workspace[0].redaction.redact(line, note=note) == line
 
 
 @pytest.mark.parametrize("line", [
@@ -798,14 +798,14 @@ def test_redaction_leaves_what_only_says_where_a_secret_is_or_what_it_is_like(wo
     f"The password for the admin user is {NAMED}", f"DB_PASSWORD (see .env): {NAMED}", f"DB password — {NAMED}", f"- password -> `{NAMED}`", f"Token → {NAMED}",
     f"export DB_PASSWORD={NAMED}", f"`curl -u admin:{NAMED} https://api.shop.test`"])
 def test_redaction_reads_a_note_past_its_markdown(workspace, line):
-    redact = workspace[0].verification.redact
+    redact = workspace[0].redaction.redact
     once = redact(line, note=True)
     assert once == line.replace(NAMED, "[REDACTED]") and redact(once, note=True) == once
     assert redact("DB_PASSWORD=correct horse battery staple", note=True) == "DB_PASSWORD=[REDACTED]"
 
 
 def test_a_password_in_quotes_may_be_one_plain_word(workspace):
-    redact, word = workspace[0].verification.redact, fake("meadow", "orchard", "lantern")
+    redact, word = workspace[0].redaction.redact, fake("meadow", "orchard", "lantern")
     for line in (f'Password: "{word}"', f"- **DB password**: '{word}'", f'{{"client_secret": "{word}"}}', f'| Passphrase | "{word}" |', f'db_pass = "{word}"'):
         assert redact(line, note=True) == line.replace(word, "[REDACTED]")
 
@@ -813,7 +813,7 @@ def test_a_password_in_quotes_may_be_one_plain_word(workspace):
 @pytest.mark.parametrize("note", [False, True])
 def test_redaction_knows_the_options_that_take_a_password(workspace, note):
     """As the guard logs them from a command it denied, and a note tells how to run something."""
-    redact = workspace[0].verification.redact
+    redact = workspace[0].redaction.redact
     for line in (f"mysql -h db -uapp -p{NAMED} shop < fix.sql", f"docker exec db mysqldump -u root -p'{NAMED}' shop", f'{{"command": "mariadb -p\\"{NAMED}\\" -e x"}}',
                  f"run `redis-cli -h r -a {NAMED}`; then wait", f"redis-cli --pass {NAMED} info", f"mongosh db/shop -u a -p {NAMED} x.js", f"sshpass -p{NAMED} ssh a@b",
                  f"docker login -u ci -p {NAMED} r.test", f"sqlcmd -S db -U sa -P {NAMED}; exit", f"vercel deploy --token {NAMED}", f'mongosh --password "{NAMED}" x.js',
@@ -829,7 +829,7 @@ def test_redaction_knows_the_options_that_take_a_password(workspace, note):
 
 
 def test_redaction_of_a_cut_tail_takes_its_partial_first_word(workspace):
-    redact = workspace[0].verification.redact
+    redact = workspace[0].redaction.redact
     token = fake("a1B2c3D4e5", "f6G7h8I9j0")
     assert redact(f"ORD={SECRETS['password']} ok", cut=True) == "ORD=[REDACTED] ok"
     assert redact(f"{token}\nFAILED x", cut=True) == "[REDACTED]\nFAILED x"
@@ -853,7 +853,7 @@ def test_redaction_catches_json_keys_and_pair_names_cut_by_the_tail_limit(worksp
 
 
 def test_redaction_stays_fast_on_adversarial_output(workspace):
-    redact = workspace[0].verification.redact
+    redact = workspace[0].redaction.redact
     blobs = ["A\n" * 1000, "-a" * 1000, "a=" * 1000, "a:" * 1000, "x" * 2000, "\\n" * 1000, " " * 2000, "=" * 2000,
              "-----BEGIN PRIVATE KEY-----" * 74, "-----BEGIN PRIVATE KEY-----\n" + "A\n" * 985,
              "Authorization: " * 130, "app-1  | A\n" * 180, "password=" * 220, "\n" * 1999 + "-----END PRIVATE KEY-----",
@@ -867,7 +867,7 @@ def test_redaction_stays_fast_on_adversarial_output(workspace):
 
 def test_redaction_stays_fast_on_a_long_list(workspace):
     """Each of its lines could be the first of a key whose start was cut off."""
-    redact, footer = workspace[0].verification.redact, "-----END " + "PRIVATE KEY-----"
+    redact, footer = workspace[0].redaction.redact, "-----END " + "PRIVATE KEY-----"
     numbers = "\n".join(map(str, range(20_000)))
     started = time.perf_counter()
     assert redact(numbers) == numbers and redact(f"{footer}\n{numbers}") == f"{footer}\n{numbers}"

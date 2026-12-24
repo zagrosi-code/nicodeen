@@ -686,7 +686,7 @@ def test_plan_review_checks_selected_rules() -> None:
     assert [(args.rules_action, args.stage) for args in parsed] == [("select", None), ("select", "plan"),
                                                                     ("check", "plan")]
     for args in parsed:
-        assert args.handler == ("rules", f"{args.rules_action}_command"), args
+        assert args.handler == ("project.rules", f"{args.rules_action}_command"), args
         assert args.target_dir == "{target_dir}" and args.words == "{key words}", args
     assert parsed[0].touched == ["{path}"] and parsed[2].verdicts == "{verdicts_file}"
     assert parsed[1].planning_dir == parsed[2].planning_dir == "{planning_dir}" and parsed[1].limit == parsed[2].limit
@@ -730,7 +730,7 @@ def test_finish_checks_selected_rules_and_learn_scopes_lessons(tmp_path: Path) -
     parsed = [parser.parse_args(argv[2:]) for argv in commands]
     assert [(args.rules_action, args.stage) for args in parsed] == [("select", "finish"), ("check", "finish")]
     for args in parsed:
-        assert args.handler == ("rules", f"{args.rules_action}_command"), args
+        assert args.handler == ("project.rules", f"{args.rules_action}_command"), args
         assert (args.planning_dir, args.target_dir, args.words) == ("{planning_dir}", "{target_dir}", "{key words}")
     # The verdicts file and the rulings log are the ones the check reads, beside the record it writes.
     verdicts, log = (f"{{planning_dir}}/{path.as_posix()}" for path in (forge.rules.VERDICTS_PATH, forge.rules.RULINGS_LOG))
@@ -827,7 +827,7 @@ def test_lessons_load_through_lessons_select() -> None:
     lines = [line for path in (*ROOT.glob("skills/**/*.md"), *ROOT.glob("docs/*.md"))
              for line in path.read_text(encoding="utf-8").splitlines() if line.startswith(prefix)]
     parsed = [parser.parse_args(shlex.split(line)[2:]) for line in lines]
-    assert parsed and all(args.handler == ("rules", "lessons_command") for args in parsed), lines
+    assert parsed and all(args.handler == ("project.rules", "lessons_command") for args in parsed), lines
     for args in parsed:
         assert args.target_dir == "{target_dir}" and args.touched == ["{path}"] and args.words == ["{key words}"], args
     research = " ".join((ROOT / "skills/plan/references/research.md").read_text(encoding="utf-8").split())
@@ -1043,7 +1043,7 @@ def test_debug_skill_records_each_step_with_the_real_parser() -> None:
         argv = shlex.split(line)
         assert argv[:2] == ["python3", "{plugin_root}/scripts/zagrosi_skills.py"], line
         args = parser.parse_args(argv[2:])
-        assert args.handler == ("debugging", "debug_record") and args.planning_dir == "{planning_dir}", line
+        assert args.handler == ("implement.debugging", "debug_record") and args.planning_dir == "{planning_dir}", line
         assert bool(args.command_argv) == (args.target_dir == "{target_dir}"), line  # captures need the target
         recorded.update(kind for kind in kinds if getattr(args, kind) is not None)
     assert recorded == set(kinds)

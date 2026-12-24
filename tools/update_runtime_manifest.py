@@ -29,7 +29,7 @@ def update(script: Path, *, check: bool = False) -> bool:
         tests = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(tests_dir.glob("*.py"))}
         if "test_zagrosi_skills.py" not in tests:
             raise ValueError("Implementation test anchor is missing")
-        tests_current = update_manifest(script.parent / "forge/sources.py", "TEST", tests, check=check)
+        tests_current = update_manifest(script.parent / "forge/detached/sources.py", "TEST", tests, check=check)
     manifest = {
         path.relative_to(script.parent).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in sorted((script.parent / "forge").rglob("*.py"))

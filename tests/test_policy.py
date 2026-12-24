@@ -57,7 +57,8 @@ def test_an_agent_finds_the_name_of_each_topic(tmp_path, monkeypatch, capsys):
     assert lines.index("  money         prices, payments and anything that spends money") < lines.index("  animations    animations")
 
 
-@pytest.mark.parametrize("topic, who", [("naming", "decided by `default`"), ("dependencies", "decided by `user`, with “.nicodeen/config.json")])
+@pytest.mark.parametrize("topic, who", [
+    ("naming", "decided by `default`"), ("dependencies", "decided by `user`, with “.nicodeen/config.json")])
 def test_a_choice_left_to_the_agent_is_logged_as_the_plan_check_wants_it(tmp_path, topic, who):
     """A log row that calls a costly choice the agent's own is refused, unless the user left it to the agent."""
     config(tmp_path, {"dependencies": "decide"})

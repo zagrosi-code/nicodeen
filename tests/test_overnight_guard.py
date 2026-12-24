@@ -25,7 +25,7 @@ def judged(tmp_path, monkeypatch):
     def judge(call: str | dict, tool: str = "Bash", **approved) -> str | None:
         (folder / "approved.json").write_text(json.dumps({
             "commands": [["npm", "test"], ["npx", "tsc"], ["sh", "-c", "cd web && npm run lint"]], "outside": [], "helper": HELPER,
-            "unsaved": ["data/orders.json", "uploads/"], **approved}), encoding="utf-8")
+            "unsaved": ["data/orders.json", "uploads/"], "uncopied": ["uploads/"], **approved}), encoding="utf-8")
         event = {"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": str(root), "session_id": "s",
                  "tool_input": {"command": call} if isinstance(call, str) else call}
         said = forge().guardrails.decide(event, root, host="claude")
@@ -40,7 +40,8 @@ def judged(tmp_path, monkeypatch):
     "npx tsc --noEmit", "bash -c 'npm test'", "for f in src/*; do cat $f; done", "find . -name '*.js' | xargs grep -l cart | sort",
     f'python3 "{HELPER}" --pretty status --path .', "mkdir -p src/x && mv src/x src/y && rm -rf src/y", "sed -n 1,5p src/cart.js",
     "git status --short", "git log --oneline -5 | head", "git branch --show-current", "git config user.name", "git stash list",
-    "git add -A && git commit -m 'feat: say no to --amend'", "git commit -am 'fix: -n'", "git restore src/cart.js", "git remote -v"])
+    "git add -A && git commit -m 'feat: say no to --amend'", "git commit -am 'fix: -n'", "git restore src/cart.js", "git remote -v",
+    "node -v; java -version; go version", "ulimit -n 4096; npm test", "rm -f .git/index.lock"])
 def test_a_session_runs_what_was_approved_and_looks_at_what_it_needs(judged, command):
     assert judged(command) is None
 
@@ -84,6 +85,13 @@ def test_a_commit_neither_replaces_another_nor_skips_the_checks(judged, options)
     assert "neither replaces another one" in judged("git -c core.hooksPath=/dev/null commit -m x")
 
 
+@pytest.mark.parametrize("command", [
+    "HUSKY=0 git commit -m x", "SKIP=eslint git commit -m x", "export LEFTHOOK=0; git commit -m x"])
+def test_a_commit_leaves_the_projects_hooks_on(judged, command):
+    assert "nor steps around the project's own checks" in judged(command)
+    assert judged("CI=1 git commit -m x") is None
+
+
 def test_a_sandbox_holds_any_other_command(judged):
     assert judged("node build.js && curl https://example.com", commands=None) is None
     assert judged("git fetch", commands=None, outside=[["git", "fetch"]]) is None
@@ -91,24 +99,56 @@ def test_a_sandbox_holds_any_other_command(judged):
 
 @pytest.mark.parametrize("command, lost", [
     ("rm -rf data", "data/orders.json"), ("rm data/orders.json", "data/orders.json"), ("cd data && rm *.json", "data/orders.json"),
-    ("rm -r uploads/2025", "uploads/")])
+    ("rm -r uploads/2025", "uploads/"), ("find data -type f -delete", "data/orders.json"), ("mv data old", "data/orders.json"),
+    ("find data -type f | xargs rm", "data/orders.json"), ("mv data/orders.json /tmp/x", "data/orders.json")])
 def test_what_git_has_no_copy_of_is_not_deleted(judged, command, lost):
     assert f"Git has no copy of {lost}" in judged(command)
-    assert judged(command, unsaved=[]) is None
+    assert judged(command, unsaved=[], uncopied=[]) is None
+
+
+@pytest.mark.parametrize("command", ["> uploads/a.bin", "cp src/x uploads/a.bin", "tee uploads/a.bin < x", "sed -i s/a/b/ uploads/a.bin"])
+def test_what_the_run_could_not_copy_is_not_written_over(judged, command):
+    (judged.root / "uploads").mkdir()
+    assert judged(command) is None  # A new file takes nothing away.
+    (judged.root / "uploads/a.bin").touch()
+    assert "too big for the run to keep one" in judged(command)
+    assert judged(command, uncopied=[]) is None
+    assert "too big for the run to keep one" in judged({"file_path": str(judged.root / "uploads/a.bin")}, "Write")
+
+
+@pytest.mark.parametrize("command", [
+    "rm -rf .git", "mv .git x", "echo '{}' > .git/nicodeen/overnight/approved.json", "tee .git/config < x"])
+def test_only_git_changes_its_own_folder(judged, command):
+    assert "only Git itself changes its own folder" in judged(command)
+    assert "only Git itself changes its own folder" in judged({"file_path": str(judged.root / ".git/config")}, "Edit")
+
+
+@pytest.mark.parametrize("command", ["git add -f data/orders.json", "git add --force .", "git add -Af"])
+def test_what_git_ignores_is_not_committed(judged, command):
+    assert "would commit what this project keeps out of Git" in judged(command)
+    assert judged("git add -A && git add src/f.js") is None
+
+
+def test_a_further_task_does_not_come_with_an_approved_one(judged):
+    commands = [["make", "test"], ["./gradlew", "test"]]
+    for command in ("make test deploy", "./gradlew test publishToMavenCentral"):
+        assert f"`{command}` is not among the commands approved" in judged(command, commands=commands)
+    assert judged("make test -j4 && ./gradlew test --tests CartTest", commands=commands) is None
 
 
 # On Linux, pytest's own folder is a temporary one, where a run may write: what lies elsewhere is named from the home folder.
 def test_files_are_edited_only_in_the_checkout(judged):
     for tool, key in (("Write", "file_path"), ("Edit", "file_path"), ("NotebookEdit", "notebook_path")):
         assert judged({key: str(judged.root / "src/new.js")}, tool) is None
-        assert "changes files only in" in judged({key: str(Path.home() / "elsewhere.js")}, tool)
+        for elsewhere in (str(Path.home() / "elsewhere.js"), "~/elsewhere.js"):
+            assert "changes files only in" in judged({key: elsewhere}, tool)
 
 
 @pytest.mark.parametrize("command", [
     "git -C ~/other restore .", "cd ~/other && git commit -am x", "git --work-tree=src restore .",
     "GIT_DIR=~/other/.git git add .", "mv ~/other/x.js src/", "mv src/x.js ~/other", "cp src/x.js ~/other/", "echo x > ~/other/x.js",
     "npm test >> ~/log.txt", "npm test | tee ~/log.txt", "sed -i 's/a/b/' ~/other/x.js", "touch ~/x", "mkdir -p ~/other/src",
-    "chmod -R 755 ~/other", "ln -s ~/other src/other", "for f in src/*; do cp $f ~/other; done"])
+    "chmod -R 755 ~/other", "ln -s ~/other src/other", "for f in src/*; do cp $f ~/other; done", "rm ~/other/x.js"])
 @pytest.mark.parametrize("commands", [[["npm", "test"]], None])
 def test_a_command_changes_files_only_in_the_checkout(judged, command, commands):
     assert "this run changes files only in" in (judged(command, commands=commands) or "")

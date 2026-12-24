@@ -1,0 +1,130 @@
+"""What a session that nobody watches may do through the helper: only what the user approved before it started."""
+from __future__ import annotations
+
+import argparse
+from collections.abc import Iterable, Sequence
+import os
+from pathlib import Path
+import re
+import shlex
+from typing import Any
+
+from ..core import output as _output
+from ..core import storage as _storage
+
+MARKER = "NICODEEN_UNATTENDED"  # In the environment of a run's sessions: the run's folder.
+APPROVED = "approved.json"  # There: the policy, and the commands a session may give the helper to run, or null for any.
+LOOK = .5  # Seconds: another look at the same lock is over long before.
+# A name that says it reaches others or throws data away, as in `deploy:test` or `reset-test-db`.
+UNSAFE = re.compile(r"(?:^|[\s/:_-])(?:deploy|publish|release|upload|push|reset|drop|wipe|purge|destroy|prune|seed|migrate|prod|production)"
+                    r"(?:$|[\s:._A-Z-])")
+# Programs whose arguments are further tasks: `make test deploy` does both.
+TASKS = ("make", "gmake", "gradle", "gradlew", "mvn", "mvnw", "ant", "rake", "just", "task", "nox", "invoke", "bazel")
+ANSWERS = "answers"  # There too: what the user answered while a session ran, which the runner takes in after it.
+
+
+def folder(target: Path) -> Path:
+    """Where a run over this checkout keeps its state: in Git's own folder, which both hosts keep a session from changing."""
+    said = _storage.git(["rev-parse", "--absolute-git-dir"], target)
+    if said.returncode:
+        raise ValueError(f"{target} is not in a Git checkout.")
+    return Path(said.stdout.removesuffix("\n")) / "nicodeen/overnight"
+
+
+def running(target: Path) -> Path | None:
+    """The folder of the run that is going on in this checkout."""
+    try:
+        place = folder(target)
+    except (OSError, ValueError):  # Not a Git checkout, or no Git.
+        return None
+    if not (place / "run.lock").exists():
+        return None
+    try:
+        with _storage.file_lock(place / "run", LOOK):
+            return None
+    except TimeoutError:
+        return place
+
+
+def approval() -> dict[str, Any] | None:
+    """What the user approved for the run this session belongs to; None where someone watches."""
+    folder = os.environ.get(MARKER)
+    return _storage.load_json(Path(folder) / APPROVED) if folder else None
+
+
+def _beyond(args: argparse.Namespace) -> str | None:
+    """What a command would do that only the user may: reach past the project, or lift what they said."""
+    handler, given = ".".join(args.handler), vars(args)
+    if (handler in ("install.installation.install_codex", "install.automatic_updates.run")
+            or given.get("hooks_action") in ("install", "uninstall")):
+        return "change what is installed"
+    if handler in ("review.providers.provider_review", "design.design.pictures") or given.get("allow_provider"):
+        return "send the project to another provider"
+    if handler == "delivery.outcomes.run" and given["action"] == "reproduce":
+        return "run a driver that has to be reviewed first"
+    if handler == "team.team_cli.run" and given["team_action"] not in ("status", "inbox", "check"):
+        return "write to the team's board"
+    if given.get("allow_download"):
+        return "download a tool"
+    if given.get("question_action") == "answer":
+        return "answer a question"
+    if given.get("same_meaning") is not None:
+        return "rule that a changed requirement means the same"
+    if given.get("overnight_action") in ("start", "stop"):
+        return "start or stop a run"
+    return None
+
+
+def covers(allowed: list[str], argv: Sequence[str | None]) -> bool:
+    """Whether an approved command, which stands for itself and whatever arguments follow it, covers this one. A further task
+    that reaches others or throws data away does not come with it."""
+    return argv[:len(allowed)] == allowed and not (
+        allowed[0].rpartition("/")[2] in TASKS and any(word and UNSAFE.search(word) for word in argv[len(allowed):]))
+
+
+def in_folder(command: list[str]) -> tuple[str, list[str]]:
+    """The folder of the checkout that an approved command is for, and its words there: a check of a subfolder reads
+    `sh -c 'cd web && npm test'`, and a session that went there runs `npm test`."""
+    if command[:2] == ["sh", "-c"] and len(command) == 3 and re.fullmatch(r"cd [^;&|<>$`]+ && [^;&|<>$`]+", command[2]):
+        words = shlex.split(command[2])
+        if words[2] == "&&":
+            return words[1], words[3:]
+    return "", command
+
+
+def listed(commands: Iterable[list[str]]) -> str:
+    """The commands in a line of text, each once with the folders of the checkout that it is for."""
+    places: dict[str, list[str]] = {}
+    for folder, words in map(in_folder, commands):
+        places.setdefault(_output.pretty_command(words), []).append(folder)
+    return ", ".join(f"`{text}`" + _where(folders) for text, folders in places.items()) or "none"
+
+
+def _where(folders: list[str]) -> str:
+    below = [folder for folder in folders if folder]
+    more = f" and {_output.plural(len(below) - 3, 'more folder')}" if len(below) > 3 else ""
+    return (" here and" if below and "" in folders else "") + (f" in {', '.join(below[:3])}{more}" if below else "")
+
+
+def check(args: argparse.Namespace) -> None:
+    """Refuse a command that is the user's, or that hands the helper another command which the session could not run
+    itself: the host decides on `helper implement-verify -- ANYTHING` by its first words."""
+    if (approved := approval()) is None:
+        return
+    if what := _beyond(args):
+        raise PermissionError(f"Nobody watches this session, so it cannot {what}: only the user can. Go on with the rest.")
+    given = getattr(args, "command_argv", None) or getattr(args, "argv", None) or []
+    _check(approved, given[1:] if given[:1] == ["--"] else given)
+
+
+def check_command(argv: list[str]) -> None:
+    """Refuse a command from a record or a plan, which a session can write, unless the user approved it."""
+    if approved := approval():
+        _check(approved, argv)
+
+
+def _check(approved: dict[str, Any], argv: list[str]) -> None:
+    commands = approved["commands"]
+    if argv and commands is not None and not any(covers(allowed, argv) for allowed in commands):
+        raise PermissionError(f"`{_output.pretty_command(argv)}` is not among the commands approved for this run: {listed(commands)}. "
+                              "Use one of them, or go on without it and say so in your last message.")

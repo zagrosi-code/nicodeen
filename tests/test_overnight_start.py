@@ -268,12 +268,42 @@ def test_the_checks_a_plan_names_are_offered_without_what_they_ran_on(house):
     section.write_text(section.read_text(encoding="utf-8") + "\nCommand: `node --test test/cart.test.js`\nCommand: <test command>\n",
                        encoding="utf-8")
     session = forge().overnight_session
-    found = session.checks(house.root, house.project)
-    assert ["node", "--test"] in found and ["npm", "run", "test"] in found
+    found = session.commands(house.root, house.project)
+    assert ["node", "--test"] in found[0] and ["npm", "run", "test"] in found[0]
     section.write_text(section.read_text(encoding="utf-8") + "\ntest_command: TODO\n", encoding="utf-8")
-    assert session.checks(house.root, house.project) == found
-    assert session._stem(["pytest", "tests/test_a.py", "-q"]) == ["pytest"]
-    assert session._stem(["uv", "run", "pytest", "-q", "tests"]) == ["uv", "run", "pytest", "-q", "tests"]
+    assert session.commands(house.root, house.project) == found
+
+
+@pytest.mark.parametrize("line, stem", [
+    ("pytest tests/test_a.py -q", "pytest"), ("uv run pytest -q tests", "uv run pytest"),
+    ("python -m unittest tests.test_a", "python -m unittest"),
+    ("./gradlew test --tests CartTest", "./gradlew test"), ("npx tsc --noEmit", "npx tsc"), ("go test ./cart/...", "go test"),
+    ("vendor/bin/phpunit tests/CartTest.php", "vendor/bin/phpunit"), ("python manage.py test shop", "python manage.py test"),
+    # Without the word that makes them a check, these would allow anything.
+    *((line, line) for line in (
+        "pnpm --filter @shop/api test", "npm --prefix web/app test", "make -C web/app test", "timeout 60 scripts/test.sh",
+        "uv run scripts/check.py", "docker compose -f x.yml run --rm app npm test", "psql -f tests/check.sql",
+        "node --import tsx --test-name-pattern=a deploy.js"))])
+def test_a_check_is_cut_only_after_the_word_that_makes_it_one(line, stem):
+    assert forge().overnight_session._stem(line.split()) == stem.split()
+
+
+def test_scripts_that_reach_others_or_throw_data_away_wait_for_the_user(house):
+    scripts = ["test", "build", "typecheck", "dev", "deploy:test", "reset-test-db", "release:check"]
+    (house.root / "package.json").write_text(json.dumps({"scripts": dict.fromkeys(scripts, "x")}), encoding="utf-8")
+    offered, others = forge().overnight_session.commands(house.root, house.project)
+    assert [argv[-1] for argv in offered if argv[:2] == ["npm", "run"]] == ["build", "test", "typecheck"]
+    assert [argv[-1] for argv in others] == ["deploy:test", "dev", "release:check", "reset-test-db"]
+    commit(house.root, "More scripts")
+    notes = " ".join(house.start()[1]["notes"])
+    assert "Sessions may not run `npm run deploy:test`, `npm run dev`, " in notes and "add it with --allow" in notes
+
+
+def test_a_check_of_many_folders_is_named_once():
+    commands = [["npm", "test"], *(["sh", "-c", f"cd packages/{name} && npm test"] for name in "abcde"),
+                ["sh", "-c", "cd web && npm run lint"]]
+    assert forge().unattended.listed(commands) == (
+        "`npm test` here and in packages/a, packages/b, packages/c and 2 more folders, `npm run lint` in web")
 
 
 def test_a_session_gets_its_rules_from_the_run(house):
