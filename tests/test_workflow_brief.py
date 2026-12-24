@@ -145,9 +145,10 @@ def test_a_user_is_found_however_it_imports_the_file(shop):
      [], ["jobs/a.py", "jobs/main.py"]),
     ({"kit/__init__.py": "def load(): return 1\n", "kit/orders.py": "", "main.py": "import kit.orders\nkit.load()\n", "a.py": "import kit.orders\nkit.orders.x\n"},
      ["main.py"], []),
-    # The nearest of three goes first. The one at the top may be meant too, and the one of another part is not.
-    ({"b/config.py": "LIMIT = 1\n", "b/app/views.py": "from config import LIMIT\n", "config.py": "LIMIT = 2\n", "a/src/config.py": "LIMIT = 3\n"}, ["b/app/views.py"], []),
-    ({"config.py": "LIMIT = 1\n", "b/app/views.py": "from config import LIMIT\n", "b/config.py": "LIMIT = 2\n", "b/main.py": "import config\n"}, [], ["b/app/views.py"]),
+    # The file that is started decides which of those above goes first, also where one stands beside the import. The one of another part is not meant.
+    ({"b/config.py": "LIMIT = 1\n", "b/app/views.py": "from config import LIMIT\n", "config.py": "LIMIT = 2\n", "a/src/config.py": "LIMIT = 3\n"}, [], ["b/app/views.py"]),
+    ({"config.py": "LIMIT = 1\n", "b/app/views.py": "from config import LIMIT\n", "b/config.py": "LIMIT = 2\n"}, [], ["b/app/views.py"]),
+    ({"b/config.py": "LIMIT = 1\n", "b/app/views.py": "from config import LIMIT\n", "b/app/config.py": "PORT = 2\n", "b/main.py": "from app import views\n"}, [], ["b/app/views.py"]),
     ({"a/src/config.py": "LIMIT = 1\n", "b/app/views.py": "from config import LIMIT\n", "b/config.py": "LIMIT = 2\n"}, [], []),
     ({"a/src/config.py": "LIMIT = 1\n", "b/app/views.py": "from config import LIMIT\n"}, [], ["b/app/views.py"]),
     # Names behind a wildcard or an index, however they are written.

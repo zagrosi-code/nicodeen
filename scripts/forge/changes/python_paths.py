@@ -60,19 +60,14 @@ class Modules:
         return guesses(self.files.get(module, ()))
 
     def found(self, path: str, module: str) -> dict[str, bool]:
-        """The files that an import without dots may mean. The nearest folder wins, so a file further up is a guess, and so is a loose
-        one in the src folder of another part."""
-        found: dict[str, bool] = {}
+        """The files that an import without dots may mean. Which folder comes first depends on the file that was started, so each of several
+        is a guess, and so is a loose one in the src folder of another part."""
         if module.rpartition("/")[2] not in self.names:
-            return found
-        folder = posixpath.dirname(path)
-        for way in self._ways(folder):
-            if files := self.files.get(way + module):
-                found = guesses(files, bool(found)) | found
-                if way.rstrip("/") == folder:  # Whatever runs there has its own folder first.
-                    return found
+            return {}
+        if files := [file for way in self._ways(posixpath.dirname(path)) for file in self.files.get(way + module, ())]:
+            return guesses(files)
         files = self.below.get(module, ())
-        return found or guesses(files, "/" not in module and not any(file.endswith("/__init__.py") for file in files))
+        return guesses(files, "/" not in module and not any(file.endswith("/__init__.py") for file in files))
 
     def outer(self, module: str) -> str:
         """What an import calls its module when it leads nowhere: nothing for Python's own and for an installed package, which may go by a
