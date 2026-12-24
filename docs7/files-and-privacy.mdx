@@ -20,6 +20,7 @@ Your coding agent still sends what it reads to its own model, as it does without
 | `planning/`, or the folder you name | Plans, results of checks, reviews | If your team should share them |
 | `.nicodeen/` files such as `guardrails.json`, `team.json`, `lessons.md` and `rules/` | What you allow, the team board's address, what the project learned | Yes |
 | `.nicodeen/guardrails/`, `security/`, `packages/`, `briefs/`, `hooks/`, `issues/` and `handover/` | What was blocked, the answers of a security check, the checks of an upgrade's last step, rules already shown, when each hook last ran, drafts for [issues](/issues), [notes](/resume#leave-a-handoff-note-when-there-is-no-plan) for the next session | No. A `.gitignore` in each keeps them out |
+| `.git/nicodeen-parallel`, `<project>-workers` beside the project, and branches named `nicodeen/…` | What each agent of a [parallel build](/parallel) did, and its worktree and branch until its work is in | It can't be. Leave the branches unpushed |
 | `.git/nicodeen/undo` and `issues` | States saved for [undo](/undo), and what a [finish check](/finish-check) compares with. [Issues](/issues) as they were read, with your verdicts | It can't be |
 | `.claude/settings.json`, `.codex/hooks.json` | The [hooks](/hooks) you installed | No. They hold paths from this computer |
 | `~/Library/LaunchAgents`, `~/Library/Logs/nicodeen` | [Daily updates](/update), if you turned them on | – |
@@ -39,6 +40,7 @@ Nothing by itself. Each of these starts with your request:
 | You ask for | What goes where |
 | --- | --- |
 | A [second opinion](/models#ask-another-model-for-a-second-opinion) | The packet you saw, at most 256 KiB, to the model you chose |
+| [Several agents at once](/parallel) | What each agent reads, to its own model on your account, like a session you start |
 | A [pull request](/pull-request), a review answered, an [issue](/issues) filed | What you approved, through your own GitHub CLI |
 | A [team board](/team) | Names, tasks, file paths and notes, to a branch of your own repository. Never source code or prompts |
 | [Pictures for a design](/design#pictures) | Your descriptions, to Codex's image tool on your account. Trying typefaces loads them from Google Fonts |
@@ -52,10 +54,12 @@ Pages it checks open in a hidden browser with an empty profile, so your sign-ins
 
 The skills ask your host to allow three commands in advance: `status`, `next-section` and `team status`. They read
 progress and never push, run a check or call a model. Everything else goes through your host's own permission
-prompts. `capability-inventory` lists the plugins and servers set up in Codex and Claude Code, by name and without
+prompts. The agents of a parallel build have no window to ask in, so they do [what is allowed beforehand](/parallel#what-the-agents-may-do-alone)
+and are refused the rest. `capability-inventory` lists the plugins and servers set up in Codex and Claude Code, by name and without
 their keys. To refuse dangerous commands even where the host would allow them, add [guardrails](/guardrails).
 
 ## Delete everything
 
 [Remove nicodeen](/troubleshooting#remove-nicodeen) first. Then, in each project, delete `.nicodeen/`,
-`.git/nicodeen/` and the planning folder, and once the cache folder above. The saved states go with them, so check that you no longer need one.
+`.git/nicodeen/`, `.git/nicodeen-parallel/` and the planning folder, and once the cache folder above. The saved states go with them, so check that you no longer need one.
+`git worktree list` shows what is left of a parallel build, and `git worktree remove` takes it away.

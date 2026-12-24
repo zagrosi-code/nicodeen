@@ -44,7 +44,7 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 | Bug, failing test or crash of unknown cause, or an unresolved `debug` case in `status` | [Debug](../debug/SKILL.md); it fixes through Plan and Implement, tied to a `REQ-*` |
 | Feature, bug with a known cause, or coherent change without an admitted plan | At `lean`, the [lean route](references/lean-route.md) first; [Plan](../plan/SKILL.md), then Implement |
 | Unfinished or unadmitted plan | [Plan](../plan/SKILL.md); finish its existing contract |
-| Admitted plan or interrupted implementation | [Implement](../implement/SKILL.md); resume persisted progress |
+| Admitted plan or interrupted implementation, also with [several agents](../implement/references/parallel.md) | [Implement](../implement/SKILL.md) |
 | Small change the user routes to Direct, or a Direct `status.json` | [Direct](../implement/references/direct.md); convert in place when outgrown |
 | Design, redesign or critique a page, screen or design system | [Design](../design/SKILL.md); several screens go through Plan |
 | Simplify code or remove leftovers, with no new feature, bug fix or intended behavior change | [Cleanup](../cleanup/SKILL.md) |

@@ -1,6 +1,6 @@
 # Releases
 
-## 0.17.0 — safe packages, and upgrades one tested step at a time
+## 0.14.0 — safe packages, and upgrades one tested step at a time
 
 Say “use nicodeen to check this package before we add it”, “use nicodeen to upgrade Next.js” or “use nicodeen to bring our dependencies up to date”. The [guide](https://zagrosi-code-nicodeen.docs7.io/packages) shows what you get.
 
@@ -10,6 +10,19 @@ Say “use nicodeen to check this package before we add it”, “use nicodeen t
 - **Your own checks run before and after each step.** `packages step` tells what the step broke from what failed before. It stops when the lockfile doesn't fit the manifest or other packages than those in the lockfile are installed, because the checks would then prove nothing.
 - It reads the lockfiles of npm, pnpm, Yarn, Bun, uv, Poetry, PDM and Pipenv, requirements files and workspaces.
 - **Private names stay private.** A name that your settings, lockfiles or workflows tie to a private registry or scope is not looked up and counts as not checked. The registries learn the names of public packages, and nothing about you or the project.
+
+## 0.13.0 — build one plan with several agents at once
+
+Say “use nicodeen to build this plan with four agents at once”. Each agent gets a part of the plan and a Git worktree of its own, nicodeen holds what it says against what it did, and only what passes its checks on the merged result lands on your branch. [How it works](https://zagrosi-code-nicodeen.docs7.io/parallel).
+
+- **What runs at once:** `parallel plan` names the parts that can start now, why each other part waits, and whether several agents would be faster at all. Parts that would write the same file wait for each other, also when no plan names that file: a lock file, the next migration number, a list of routes, a file that exports everything, or what your Git history always changed together.
+- **Building:** `parallel run --workers 4` makes the worktrees, installs the packages, starts Claude Code, Codex or Gemini CLI without a window, and merges one part after the other. Two hosts can share a plan: `--host claude --host codex`. Without `--workers`, it takes as many agents as pay.
+- **Claims:** an agent's report counts for nothing by itself. A test run that nicodeen didn't record, a missing file or a failed check sends the part back, with the reason. A file outside the agent's part, a weakened test or a stand-in for real work that its agent leaves in is yours to decide, and so is a part that still fails after two more tries. You get the command for each way out, and the other agents go on meanwhile.
+- **Merging:** each part's tests run again on the merged result, together with those of the parts that came in meanwhile. If one fails, the merge is taken back. When two parts clash in a file, the agent of the later one gets both sides and settles it, and nicodeen names each line of the other part that got lost. A merge never writes over a file of yours that Git ignores.
+- **Interruptions:** close the terminal, restart the computer or kill an agent: the same command goes on, and what an agent wrote is still there. A worktree goes only once its work is in.
+- **The picture:** `parallel status` says in a few lines what runs, what waits for what, what came in, and the minutes, tokens and cost of each part.
+- To watch the agents yourself, `parallel start` prints the line that starts each one, and `parallel merge` brings in what they report.
+- `parallel-plan` works as before.
 
 ## 0.12.0 — from GitHub issues, and back to them
 
@@ -47,7 +60,7 @@ Say “use nicodeen to build issue 42”, “to go through our open issues” or
 
 ## 0.11.6 — very large projects
 
-- The commands an agent runs at each step of a build, such as `next-section`, `implement-verify` and `status`, do about a quarter of the work they did. `implement-verify` takes 18 seconds of processor time instead of 61 on a project of 50,000 files, and 73 instead of 212 with 200,000. `review-diff` and `impact` do between a third and four fifths of theirs.
+- The commands an agent runs at each step of a build, such as `next-section`, `implement-verify` and `status`, take about a third of the processor time they did. `implement-verify` takes 18 seconds instead of 61 on a project of 50,000 files, and 73 instead of 212 with 200,000. `review-diff` and `impact` take between a third and four fifths of theirs.
 - A prompt no longer waits while the scope hook reads the project, which took 8 seconds of processor time with 10,000 files and 27 with 50,000, close to the 30 seconds after which the host gives up on the hook. It now answers from the plan's records, in half a second.
 - The stop and compact hooks answer before the host gives up on them. In a project that takes longer to read, the stop gate now says so, where the stop went through unchecked, and the brief names `status` as the next action, where there was none.
 - Git has two minutes to list a project instead of ten seconds. On a cold disk or a busy computer a very large project took longer, and then no check could be recorded.

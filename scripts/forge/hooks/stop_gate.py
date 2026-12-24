@@ -39,6 +39,7 @@ def stop_check(planning: Path) -> tuple[str | None, str | None]:
     document a recorded one links to cannot be read: as status says, restoring it comes before any ruling."""
     from ..implement import actions, carried, state
     from ..checks import mutable_inputs, verification
+    from ..parallel import parallel_marker
     from ..plan import sections
     from ..team import command_guard
 
@@ -46,6 +47,8 @@ def stop_check(planning: Path) -> tuple[str | None, str | None]:
         return None, None
     # As status refuses one, in a Debug case's folder too: whatever a record it cannot read holds may be work.
     command_guard.check_records(planning)
+    if held := parallel_marker.held(planning, state.load_implementation_config(planning).get("target_dir", "")):
+        return parallel_marker.unfinished(planning, held), None
     records = planning / "implementation"
     started = _storage.has_record(state.implementation_state_path(planning))
     progress = _storage.progress_path(records)
