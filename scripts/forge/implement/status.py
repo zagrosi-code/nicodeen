@@ -14,6 +14,8 @@ from ..core import models as _models
 from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
+from ..issues import issue_record as _issue_record
+from ..parallel import parallel_marker as _parallel_marker
 from ..plan import artifacts as _artifacts
 from ..plan import planning_contract as _planning_contract
 from ..plan import sections as _sections
@@ -65,7 +67,8 @@ def status(args: argparse.Namespace) -> int:
 
 def with_debug(payload: dict[str, Any], planning_dir: Path, own_action: bool) -> dict[str, Any]:
     """Add the saved debug case; it leads where the payload has no next step of its own (no plan or project ledger),
-    while its cause is unknown, when fixes must stop, or once damaged, and then the payload's own command goes."""
+    while its cause is unknown, when fixes must stop, or once damaged, and then the payload's own command goes. Add what
+    is known of the GitHub issues behind the plan too: a change nobody has settled leads before all else."""
     try:
         debug = _debugging.view(planning_dir)
     except (OSError, ValueError) as exc:
@@ -78,6 +81,11 @@ def with_debug(payload: dict[str, Any], planning_dir: Path, own_action: bool) ->
         if not own_action or debug.get("probe_required") or debug["state"] in {"investigating", "escalate", "damaged"}:
             payload["next_action"] = debug["next_action"]
             payload.pop("next_command", None)
+    if issues := _issue_record.note(planning_dir):
+        payload["issues"] = issues
+        if issues["changed"]:
+            payload |= {"next_action": "ask the user about what changed in the issues, before more is built",
+                        "next_command": issues["next_command"]}
     return payload
 
 
@@ -191,7 +199,7 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
         view = (ledger.project_ledger(planning_dir) if check_fresh
                 else {"mode": ledger.MODE, "next_action": "read the project's ledger with status"})
         return with_debug({"success": True, "path": str(path), "planning_dir": str(planning_dir), "files": files,
-                            **view}, planning_dir, True)
+                            **view, **_parallel_marker.held(planning_dir)}, planning_dir, True)
     plan_artifacts = _artifacts.plan_artifact_state(planning_dir) if has_plan else None
     plan_config_payload = _artifacts.planning_config(planning_dir)
     next_action = START
@@ -252,4 +260,5 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
     }
     if plan_artifacts is not None:
         payload["plan_artifacts"] = _artifacts.plan_artifact_payload(plan_artifacts)
-    return with_debug(payload, planning_dir, has_plan)
+    held = _parallel_marker.held(planning_dir, _state.load_implementation_config(planning_dir).get("target_dir", ""))
+    return with_debug(payload | held, planning_dir, has_plan)

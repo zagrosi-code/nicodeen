@@ -95,7 +95,7 @@ def test_damaged_plan_does_not_hide_help_or_leak_untrusted_content(tmp_path):
     ("How do I count database queries?", "performance"), ("Tell me about PR reviews", "review"),
     ("How do I investigate a failing test?", "debug"), ("What can nicodeen do?", "browse"),
     ("Can you redesign our landing page?", "design"), ("Design a site for my bakery", "design"), ("Design our homepage", "design"), ("How do I run design check?", "design"), ("How do I design a database schema?", "plan"), ("Plan this brief", "plan"),
-    ("Can you undo what you just did?", "undo"), ("Block force pushes to main", "guardrails"), ("Get my PR ready", "pull-request"),
+    ("Can four agents build this plan at once?", "parallel"), ("Work on it in parallel", "parallel"), ("Can you undo what you just did?", "undo"), ("Block force pushes to main", "guardrails"), ("Get my PR ready", "pull-request"),
     ("Answer the review comments", "pull-request"), ("Which PRs need me first?", "pull-request"), ("Explain this codebase", "explain"),
     ("How does the login work?", "explain"), ("How do I check this change?", "verify"), ("Our CLAUDE.md is out of date", "agents-md"),
     ("Is my app safe to launch?", "security"), ("Did I leak any API keys?", "security"), ("Keep the agent away from my secrets", "guardrails"),
@@ -105,6 +105,14 @@ def test_capability_topics_are_discoverable(question, topic, tmp_path):
     result = run_cmd("help", "--target-dir", str(tmp_path), "--question", question)
     assert result["topic"] == topic and result["prompt"] and result["follow_up"]
     assert {"help", "review", "user-testing", "debug", "nicodeen", "design"} <= set(result["skills"])
+
+
+def test_a_missing_gh_is_named_where_it_is_needed(tmp_path, capsys, monkeypatch):
+    runtime = load_zagrosi_module()
+    monkeypatch.setattr(runtime.capabilities.shutil, "which", lambda name, **options: None if name == "gh" else f"/bin/{name}")
+    for question, words in (("Build issue 42", "Issues are read through it."), ("Get my PR ready", "A remote status refresh")):
+        assert runtime.entrypoint.main(["help", "--target-dir", str(tmp_path), "--question", question]) == 0
+        assert f"GitHub CLI is missing from PATH. {words}" in " ".join(json.loads(capsys.readouterr().out)["prerequisites"])
 
 
 def test_every_command_that_a_topic_names_can_be_run(capsys):

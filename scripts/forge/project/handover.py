@@ -18,7 +18,7 @@ import sys
 from typing import Any
 
 from ..changes import provenance as _provenance
-from ..checks import mutable_inputs as _mutable_inputs
+from ..core import git_files as _git_files
 from ..core import output as _output
 from ..core import policy as _policy
 from ..core import redaction as _redaction
@@ -49,7 +49,7 @@ def _root(target: Path) -> tuple[Path, bool]:
     try:
         return _provenance.repo_root(target), True
     except ValueError as exc:
-        if held := _mutable_inputs._checkout(target):  # Git refuses a folder of another user, for one.
+        if held := _git_files.checkout(target):  # Git refuses a folder of another user, for one.
             said = str(exc.__cause__ or exc)  # Its advice, to trust the folder everywhere, is not for an agent to follow.
             raise ValueError(f"Git can't read the repository at {held}: {(re.search('fatal: .*', said) or [said])[0]}") from exc
         return target, False
@@ -150,7 +150,7 @@ def notes(root: Path) -> Iterator[dict[str, Any]]:
 
 def current(target: Path) -> list[dict[str, Any]]:
     """The notes about what is checked out around a folder, found without running Git."""
-    root = _mutable_inputs._checkout(target)
+    root = _git_files.checkout(target)
     admin = _team_git.admin_folder(root) if root else None
     here = _storage.read_text(admin / "HEAD").strip().removeprefix("ref: refs/heads/") if admin else ""
     return [note for note in notes(root or target) if here in ("", ".invalid", note["branch"] or note["commit"])]  # A reftable names no branch there.

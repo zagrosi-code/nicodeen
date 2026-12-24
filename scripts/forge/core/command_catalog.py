@@ -81,6 +81,11 @@ COMMAND_CATALOG = [
         "aliases": [], "examples": ["pr ready --target-dir . --pretty"],
     },
     {
+        "name": "issues", "phase": "utility",
+        "summary": "Work on GitHub issues",
+        "aliases": [], "examples": ["issues list --target-dir . --pretty"],
+    },
+    {
         "name": "handover", "phase": "utility",
         "summary": "Leave or read a note",
         "aliases": [], "examples": ["handover show --target-dir . --pretty"],
@@ -215,6 +220,11 @@ COMMAND_CATALOG = [
         "name": "implementation-packet", "phase": "implement",
         "summary": "Save a packet",
         "aliases": [], "examples": ["implementation-packet --planning-dir planning/01-auth --section section-01-auth"],
+    },
+    {
+        "name": "parallel", "phase": "implement",
+        "summary": "Build with agents",
+        "aliases": [], "examples": ["parallel plan --planning-dir planning/01-auth", "parallel run --planning-dir planning/01-auth --workers 4"],
     },
     {
         "name": "parallel-plan", "phase": "implement",

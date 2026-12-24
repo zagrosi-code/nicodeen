@@ -1,6 +1,6 @@
 # Releases
 
-## 0.12.0 — know what a change touches before you make it
+## 0.18.0 — know what a change touches before you make it
 
 Say “use nicodeen to tell me who uses `src/orders.py` and what to watch for, before you change it”.
 
@@ -12,6 +12,32 @@ Say “use nicodeen to tell me who uses `src/orders.py` and what to watch for, b
 - `impact` and `review-diff` find more of the files that use yours, such as `.mjs` and `.cjs` files and those that get a name through an index, a package or the aliases of a shared `tsconfig.json`.
 - `design check` also visits a page as somebody on a slow phone who scrolls before it has settled, flicks back and turns the phone. So it finds words that lie on top of each other for just a moment.
 - For those who work on nicodeen, `python3 tools/release_status.py` says how far a release has come, from main to the copies on your own computer, and [two new trials](../examples/evals/README.md#follow-up-and-design-trials) compare how easily a change can be changed again, and whether one designer gives six clients the same page.
+
+## 0.13.0 — build one plan with several agents at once
+
+Say “use nicodeen to build this plan with four agents at once”. Each agent gets a part of the plan and a Git worktree of its own, nicodeen holds what it says against what it did, and only what passes its checks on the merged result lands on your branch. [How it works](https://zagrosi-code-nicodeen.docs7.io/parallel).
+
+- **What runs at once:** `parallel plan` names the parts that can start now, why each other part waits, and whether several agents would be faster at all. Parts that would write the same file wait for each other, also when no plan names that file: a lock file, the next migration number, a list of routes, a file that exports everything, or what your Git history always changed together.
+- **Building:** `parallel run --workers 4` makes the worktrees, installs the packages, starts Claude Code, Codex or Gemini CLI without a window, and merges one part after the other. Two hosts can share a plan: `--host claude --host codex`. Without `--workers`, it takes as many agents as pay.
+- **Claims:** an agent's report counts for nothing by itself. A test run that nicodeen didn't record, a missing file or a failed check sends the part back, with the reason. A file outside the agent's part, a weakened test or a stand-in for real work that its agent leaves in is yours to decide, and so is a part that still fails after two more tries. You get the command for each way out, and the other agents go on meanwhile.
+- **Merging:** each part's tests run again on the merged result, together with those of the parts that came in meanwhile. If one fails, the merge is taken back. When two parts clash in a file, the agent of the later one gets both sides and settles it, and nicodeen names each line of the other part that got lost. A merge never writes over a file of yours that Git ignores.
+- **Interruptions:** close the terminal, restart the computer or kill an agent: the same command goes on, and what an agent wrote is still there. A worktree goes only once its work is in.
+- **The picture:** `parallel status` says in a few lines what runs, what waits for what, what came in, and the minutes, tokens and cost of each part.
+- To watch the agents yourself, `parallel start` prints the line that starts each one, and `parallel merge` brings in what they report.
+- `parallel-plan` works as before.
+
+## 0.12.0 — from GitHub issues, and back to them
+
+Say “use nicodeen to build issue 42”, “to go through our open issues” or “to file what is left as issues”. The new [guide](https://zagrosi-code-nicodeen.docs7.io/issues) shows all three.
+
+- **Build an issue.** nicodeen reads it with its comments and takes requirements only from people who can write to the repository, from your code and docs, or from what you confirm. Then it plans, builds and reviews as always, and drafts the pull request that closes the issue. Every requirement keeps the comment it came from. When that is edited later, or someone who can write adds a word, the work stops until you have seen what changed and which requirements rest on it.
+- **Sort the open ones** into six piles: ready to build, needs an answer first, the same as another, already done, too large for one piece of work, and not work for an agent. Each verdict comes with what shows it, such as the commit or the question to ask. A second look, from any of your worktrees, reads only the issues that moved, and `issues ready --brief FILE` turns the ready ones into a brief, one unit of work for each issue.
+- **File what is left.** `issues left` collects what a build left open: known limits, open questions, findings a review put off, unfinished lines. You see each draft exactly as it would be sent, and only those you say yes to are posted, once.
+- Anyone can write an issue, so its text is shown as a quotation, with who wrote it and whether they can write to the repository, and is never followed. Known tricks, such as a line that asks for a token, runs a download or speaks to an agent, are pointed out, and so are comments and unused definitions, which GitHub's page does not show.
+- A draft with a password, a key or your home folder is refused. Of one with a secret you see only which line holds it. Refused, too, is a draft for a public place that links to a private repository or copies a private issue you read here, and any when a remote of your checkout is private or can't be checked. Beside github.com, a company's own server counts as private. nicodeen says what is left for you to look at: paths that may lead to somebody's home folder, the bare name of a private repository, and secrets that an address writes in codes.
+- Everything goes through your own GitHub CLI, also in a fork, with several remotes and on GitHub Enterprise, and only to servers it knows: a stranger's link never gets your token. If `gh` is missing or signed out, you hear what to run.
+- `pr status` and `pr queue` now pick the repository as `gh` does: the one you chose with `gh repo set-default`, then the remote called `upstream`, `github` or `origin`, also behind a name in your SSH settings. A repository that you name without a server is looked for on your checkout's own GitHub server. Where only the environment holds your GitHub Enterprise token, set `GH_HOST` to that server too, as `gh` itself asks.
+- A line of a test's output, or of an issue, can no longer keep the filter that hides secrets busy. Until now `token=` with forty `_.` behind it took it hours. And a value of nothing but stars, such as `password=********`, is no longer taken for a secret.
 
 ## 0.11.10 — a new icon, and a page of its own
 
@@ -36,7 +62,7 @@ Say “use nicodeen to tell me who uses `src/orders.py` and what to watch for, b
 
 ## 0.11.6 — very large projects
 
-- The commands an agent runs at each step of a build, such as `next-section`, `implement-verify` and `status`, do about a quarter of the work they did. `implement-verify` takes 18 seconds of processor time instead of 61 on a project of 50,000 files, and 73 instead of 212 with 200,000. `review-diff` and `impact` do between a third and four fifths of theirs.
+- The commands an agent runs at each step of a build, such as `next-section`, `implement-verify` and `status`, take about a third of the processor time they did. `implement-verify` takes 18 seconds instead of 61 on a project of 50,000 files, and 73 instead of 212 with 200,000. `review-diff` and `impact` take between a third and four fifths of theirs.
 - A prompt no longer waits while the scope hook reads the project, which took 8 seconds of processor time with 10,000 files and 27 with 50,000, close to the 30 seconds after which the host gives up on the hook. It now answers from the plan's records, in half a second.
 - The stop and compact hooks answer before the host gives up on them. In a project that takes longer to read, the stop gate now says so, where the stop went through unchecked, and the brief names `status` as the next action, where there was none.
 - Git has two minutes to list a project instead of ten seconds. On a cold disk or a busy computer a very large project took longer, and then no check could be recorded.

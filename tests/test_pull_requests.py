@@ -1,6 +1,9 @@
 """A pull request before review and after: what the text claims, what the project asks, and what GitHub says blocks it."""
 
 import json
+import os
+from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -561,7 +564,9 @@ def test_queue_says_what_it_did_not_read(github):
 
 @pytest.mark.parametrize("url,place", [
     ("https://github.com/acme/app.git", ("github.com", "acme", "app")), ("ssh://git@github.com:22/acme/app", ("github.com", "acme", "app")),
-    ("https://token@ghe.acme.com/team/app.js/", ("ghe.acme.com", "team", "app.js")), ("/srv/git/app.git", None)])
+    ("https://token@ghe.acme.com/team/app.js/", ("ghe.acme.com", "team", "app.js")), ("/srv/git/app.git", None),
+    ("github.com:acme/app.git", ("github.com", "acme", "app")), ("https://www.GitHub.com/acme/app", ("github.com", "acme", "app")),
+    ("ssh://git@ssh.github.com:443/acme/app.git", ("github.com", "acme", "app")), ("C:acme/app.git", None), ("C:/acme/app.git", None), ("file:///acme/app.git", None)])
 def test_repositories_come_from_remotes(forge, repo, url, place):
     git(repo, "remote", "add", "origin", url)
     if place:
@@ -572,6 +577,78 @@ def test_repositories_come_from_remotes(forge, repo, url, place):
     for name in ("acme", "acme/..", "a/b/c/d", "acme/app;rm"):
         with pytest.raises(ValueError, match="OWNER/NAME"):
             forge.pull_requests.repositories(repo, name)
+
+
+def test_a_place_that_is_only_pushed_to_is_not_read_from(forge, repo, monkeypatch):
+    monkeypatch.setattr(shutil, "which", lambda name: f"/bin/{name}")
+    git(repo, "remote", "add", "origin", "/srv/git/app.git")
+    git(repo, "remote", "set-url", "--push", "origin", "git@github.com:acme/app.git")
+    with pytest.raises(ValueError, match="No remote here points at a GitHub repository; name it with --repo OWNER/NAME.$"):
+        forge.pull_requests.repositories(repo, None)
+
+
+def test_a_name_from_the_ssh_settings_is_looked_up(forge, repo, monkeypatch):
+    """People with two accounts give each a name of its own there, as in `git@github.com-work:acme/app.git`."""
+    asked, execute = [], forge.child_process.execute
+
+    def ssh(args, *rest, **options):
+        if Path(args[0]).stem != "ssh":
+            return execute(args, *rest, **options)
+        asked.append(args[-1])
+        return {"returncode": 0, "stderr": "", "stdout": "user git\nhostname " + {"github.com-work": "github.com", "work": "ssh.github.com"}.get(args[-1], args[-1]) + "\nport 22\n"}
+
+    monkeypatch.setattr(forge.child_process, "execute", ssh)
+    monkeypatch.setattr(shutil, "which", lambda name: f"/bin/{name}")
+    for url, host in (("git@github.com-work:acme/app.git", "github.com"), ("ssh://git@work/acme/app", "github.com"), ("git@ghe.acme.com:acme/app.git", "ghe.acme.com"),
+                      ("git@github.com:acme/app.git", "github.com"), ("https://ghe.acme.com/acme/app", "ghe.acme.com")):
+        git(repo, "remote", "add", "origin", url)
+        assert forge.pull_requests.repositories(repo, None) == [(host, "acme", "app")]
+        git(repo, "remote", "remove", "origin")
+    assert set(asked) == {"github.com-work", "work", "ghe.acme.com"}
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    git(repo, "remote", "add", "origin", "git@github.com-work:acme/app.git")
+    assert forge.pull_requests.repositories(repo, None) == [("github.com-work", "acme", "app")]
+
+
+def test_a_computer_behind_ssh_is_no_github_server(forge, repo, monkeypatch):
+    """`nas:git/app.git` may be a backup: without a user in front, as GitHub's own addresses have one, only a server that `gh` knows counts."""
+    monkeypatch.setattr(forge.pull_requests, "signed_in", {"github.com", "ghe.acme.com"}.__contains__)
+    monkeypatch.setattr(forge.pull_requests, "_server", lambda name: {"work": "ghe.acme.com", "corp": "ghe.example"}.get(name, name))
+    git(repo, "remote", "add", "origin", "corp:acme/app.git")
+    for program, advice in (("/bin/gh", "no sign-in for ghe.example, .*: gh auth login --hostname ghe.example,"), (None, "needs the GitHub CLI")):  # It may be the company's server.
+        monkeypatch.setattr(shutil, "which", lambda name: program)
+        with pytest.raises(ValueError, match=f"No remote here points at a GitHub repository; name it with --repo OWNER/NAME. .*{advice}"):
+            forge.pull_requests.repositories(repo, None)
+    git(repo, "remote", "set-url", "origin", "nas:git/app.git")
+    git(repo, "remote", "add", "hub", "https://github.com/acme/app")
+    assert forge.pull_requests.repositories(repo, None) == [("github.com", "acme", "app")]
+    git(repo, "remote", "set-url", "origin", "work:acme/app.git")
+    assert forge.pull_requests.repositories(repo, None) == [("ghe.acme.com", "acme", "app"), ("github.com", "acme", "app")]
+    git(repo, "remote", "set-url", "origin", "git@gitlab.example:acme/app.git")  # Not taken for the other: that `gh` has no sign-in there is said.
+    assert forge.pull_requests.repositories(repo, None)[0] == ("gitlab.example", "acme", "app")
+
+
+def test_the_repository_chosen_in_gh_comes_first(forge, repo):
+    """`gh repo set-default` writes its answer into the checkout's Git settings."""
+    for remote, owner in (("bo", "bo"), ("origin", "me"), ("GitHub", "we"), ("upstream", "acme")):
+        git(repo, "remote", "add", remote, f"https://github.com/{owner}/app")
+    mine = ("github.com", "me", "app")
+    assert [owner for _, owner, _ in forge.pull_requests.repositories(repo, None)] == ["acme", "we", "me", "bo"]
+    for said, place in (("base", mine), ("acme/other", ("github.com", "acme", "other"))):
+        git(repo, "config", "remote.origin.gh-resolved", said)
+        assert forge.pull_requests.repositories(repo, None)[0] == place
+
+
+def test_a_name_without_a_server_is_on_the_checkouts_own(forge, repo, monkeypatch):
+    """Where `gh` knows that, as it does GitHub's servers only. The same name on github.com may be somebody else's."""
+    signed_in = {"ghe.acme.com"}
+    monkeypatch.setattr(forge.pull_requests, "signed_in", signed_in.__contains__)
+    assert forge.pull_requests.repositories(repo, "acme/other") == [("github.com", "acme", "other")]
+    git(repo, "remote", "add", "origin", "https://ghe.acme.com/acme/app")
+    assert forge.pull_requests.repositories(repo, "acme/other") == [("ghe.acme.com", "acme", "other")]
+    assert forge.pull_requests.repositories(repo, "GitHub.com/acme/other") == [("github.com", "acme", "other")]
+    signed_in.clear()  # GitLab, for one.
+    assert forge.pull_requests.repositories(repo, "acme/other") == [("github.com", "acme", "other")]
 
 
 def test_github_that_does_not_answer(forge, github, repo, monkeypatch):
@@ -585,8 +662,40 @@ def test_github_that_does_not_answer(forge, github, repo, monkeypatch):
         forge.pull_requests._gh("github.com", "api")
     monkeypatch.setattr(shutil, "which", lambda name: "/bin/gh")
     monkeypatch.setattr(forge.child_process, "execute", lambda *args, **options: {"returncode": 1, "stdout": "", "stderr": "HTTP 401:\n Bad credentials"})
-    with pytest.raises(ValueError, match="HTTP 401: Bad credentials"):
-        forge.pull_requests._gh("github.com", "api")
+    monkeypatch.setenv("GH_HOST", "ghe.acme.com")
+    for host, name in (("github.com", "GitHub"), ("ghe.acme.com", "ghe.acme.com")):
+        with pytest.raises(ValueError, match=f"^{name} did not answer: HTTP 401: Bad credentials"):
+            forge.pull_requests._gh(host, "api")
+
+
+def test_only_servers_that_gh_knows_are_asked(forge, monkeypatch):
+    """`gh` sends a token from the environment to whatever server it is asked for, and a link in an issue may name any."""
+    asked, old = [], []
+
+    def execute(args, *rest, env, **options):
+        if args[1] == "auth":
+            held, host = {**os.environ, **env}, re.sub(r".+[.](github[.]com|acme[.]ghe[.]com)", r"\1", args[-1])  # `gh` takes a name before these for the server itself.
+            known = host in ("github.com", "ghe.acme.com", "acme.ghe.com") or any(held.get(name) for name in ("GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"))
+            if old and args[2] == "token":
+                return {"returncode": 1, "stderr": 'unknown command "token" for "gh auth"'}
+            assert old or args[2] == "token"  # The other asks the server too.
+            return {"returncode": 0 if known else 1, "stderr": "" if known else f"no oauth token found for {host}"}
+        asked.append(env["GH_HOST"])
+        return {"returncode": 0, "stdout": "{}"}
+
+    monkeypatch.setattr(shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(forge.child_process, "execute", execute)
+    monkeypatch.setenv("GH_ENTERPRISE_TOKEN", "made up")
+    monkeypatch.setenv("GH_HOST", "GHE.example")
+    for version in ("2.106", "2.4"):  # Before 2.17 it had no `auth token`.
+        old += [version] if version == "2.4" else []
+        forge.pull_requests.signed_in.cache_clear()
+        for host in ("github.com", "ghe.acme.com", "ghe.example"):
+            forge.pull_requests._gh(host, "api")
+        for host in ("evil.example", "docs.github.com", "api.acme.ghe.com"):
+            with pytest.raises(forge.pull_requests.Refused, match=f"no sign-in for {host}, so nothing was sent there. Only if that is the user's own GitHub server"):
+                forge.pull_requests._gh(host, "api")
+    assert asked == ["github.com", "ghe.acme.com", "ghe.example"] * 2
 
 
 def test_the_queries_are_valid_graphql_reads(forge):

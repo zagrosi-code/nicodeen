@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: issues-fires-on-open-issues
+description: A request to sort a repository's open issues should start Issues.
+tags: [triggers]
+execution:
+  max_turns: 12
+  allowed_tools: [Read, Glob, Grep, Skill]
+  prompt: |
+    We have about sixty open issues on GitHub and nobody has looked at them since the summer.
+    Go through them and tell me which are done, which are the same thing twice and which you could build now.
+graders:
+  - name: issues-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:nicodeen:)?issues"'
