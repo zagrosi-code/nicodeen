@@ -53,7 +53,7 @@ FAULTS = {
                           ["3 × article.card (such as “Starter”, “Quay” and “Port”): border 1px solid #dfe3ea → 3px solid #dfe3ea, 4 px taller"], ["Other elements moved 4 px down"]),
     "a gap": (swap("style", ";gap:16px;margin:0 0 32px", ";gap:24px;margin:0 0 32px"), ["section.cards “Starter”: gap 16px → 24px"], ["3 × article.card (such as “Starter”, “Quay” and “Port”): 5 px narrower"]),
     "a margin": (swap("style", "h1{margin:0 0 8px", "h1{margin:0 0 20px"), ["h1 “Team”: margin 0px 0px 8px → 0px 0px 20px"], ["Other elements moved 12 px down"]),
-    "room that nothing shows": (swap("page", "<section class=cards>", "<div style=height:20px></div><section class=cards>"), ["section.cards “Starter”: moved down 20 px"], ["Other elements moved 20 px down"]),
+    "room that nothing shows": (swap("page", "<section class=cards>", "<div style=height:20px></div><section class=cards>"), ["div: new"], ["Other elements moved 20 px down"]),
     "a shadow": (swap("style", "0 1px 3px #0001", "0 8px 24px #0003"),
                  ["3 × article.card (such as “Starter”, “Quay” and “Port”): box-shadow #000000 at 7% 0px 1px 3px 0px → #000000 at 20% 0px 8px 24px 0px"], []),
     "a ground": (add(".card{background:linear-gradient(120deg,#fff,#f2f6ff 40%,#e8eefc)}"),
@@ -90,6 +90,45 @@ REACH = {"index.html": """<!doctype html><meta charset=utf-8><title>Till</title>
 def test_what_an_element_draws_outside_its_box_belongs_to_it(site, rule, own):
     changed = {**REACH, "styles.css": REACH["styles.css"] + rule}
     assert site(REACH, changed)[0] == [own]
+
+
+def test_the_parts_that_a_rule_draws_outside_an_elements_new_box_belong_to_it(site):
+    page = plain("<h2>Boats</h2><p>Ask for a <b class=tag>rope</b> here</p><div class=bubble>Words</div><p class=edge>Mail</p><nav><a class=link>Prices</a></nav>", "p,nav{margin:20px 0}.tag,.bubble,.edge{position:relative}.bubble,.edge{width:200px}"
+                 "h2::after{content:'';display:block;width:60px;height:6px;margin-top:8px;background:#246}.tag::after{content:'';display:inline-block;width:16px;height:10px;background:#246}.bubble::after{content:'';position:absolute;top:100%;left:20px;border:8px solid transparent;"
+                 "border-top-color:#246}.edge::after{content:'';position:absolute;top:-10px;right:-10px;width:16px;height:16px;background:#246}.link{text-decoration:underline;text-underline-offset:4px}")
+    rules = "h2::after{height:2px}.tag::after{width:10px}.bubble::after{border-top-color:#c33}.edge::after{background:#c33}.link{text-underline-offset:10px}"
+    own, _, _ = site(page, {**page, "styles.css": page["styles.css"] + rules})
+    assert len(own) == 5 and all(any(part in line for line in own) for part in ("h2::after: height 6px → 2px", "b.tag::after: width 16px → 10px", "div.bubble::after: border", "p.edge::after: background-color", "a.link “Prices”: text-underline-offset 4px → 10px")), own
+
+
+def test_room_that_somebody_put_between_two_things_is_told_beside_a_change_elsewhere(site):
+    own, _, _ = site(plain("<p class=note>Note</p><p>One</p>@<p>Two</p>".replace("@", "")), plain("<p class=note>Note</p><p>One</p><div style=height:40px></div><br><br><p>Two</p>", ".note{color:#c33}"))
+    assert own == ["div: new", "body: empty lines none → 2", "p.note “Note”: color #000000 → #cc3333"], own
+
+
+def test_a_box_put_around_others_or_taken_from_them_moved_none_of_them(site):
+    page = "<h2>{}</h2>{}<table><tr><td>Ada</td></tr></table><button>Go</button>{}"
+    short, long = "Open today", "Open today and on every other day of the week, from six in the morning until the last boat has come in, and in the summer for one more hour than that, as the light is good until then"
+    bare, wrapped = plain(page.format(short, "", "")), plain(page.format(long, "<div class=wrap><div>", "</div></div>"))
+    for old, new in ((bare, wrapped), ({**wrapped, "index.html": wrapped["index.html"].replace(long, short)}, {**bare, "index.html": bare["index.html"].replace(short, long)})):
+        own, followed, _ = site(old, new)
+        assert len(own) == 1 and own[0].startswith("h2 “Open today") and followed == ["Other elements moved 24 px down"], (own, followed)
+
+
+# Pictures of every kind that show something else now, on a page whose other ink and new line could explain that they look different.
+PICTURED = """{new}<canvas data-rows="{rows}" width=200 height=60></canvas><iframe src=card.html title=Card height=60></iframe><iframe srcdoc="<p>{words}</p>" title=Note height=60></iframe><video poster={still} width=200 height=100></video>
+<svg width=40 height=40 aria-label=Cart><use href=icons.svg#cart /></svg><script>const chart = document.querySelector("canvas"), pen = chart.getContext("2d"); chart.dataset.rows.split(",").forEach((row, i) => pen.fillRect(i * 40, 60 - row * 6, 30, row * 6));</script>"""
+
+
+def test_a_picture_that_shows_something_else_is_told_beside_what_could_explain_it(site):
+    icons, card = '<svg xmlns="http://www.w3.org/2000/svg"><symbol id="cart" viewBox="0 0 24 24"><path d="M3 4h3l3 11h9"/></symbol></svg>', "<!doctype html><title>Card</title><p>Open daily</p>"
+    was = {"new": "", "rows": "3,7", "words": "Low water", "still": "map.svg"}
+    old = {**plain(PICTURED.format(**was)), "icons.svg": icons, "card.html": card, "quay.svg": MAP.replace("#246", "#c33")}
+    stirred = {**old, **plain(PICTURED.format(**{**was, "new": "<p>A new line</p>"}), "body{color:#246}")}
+    quiet, _, _ = site(old, stirred)
+    assert len(quiet) == 2 and any(line.startswith("body: color") for line in quiet) and any(line.endswith("“A new line”: new") for line in quiet), quiet
+    own, _, _ = site(old, {**stirred, **plain(PICTURED.format(new="<p>A new line</p>", rows="3,2", words="High water", still="quay.svg"), "body{color:#246}"), "icons.svg": icons.replace("11h9", "14h6"), "card.html": card.replace("daily", "never")})
+    assert all(any(line.startswith(one) for line in own) for one in ("2 × iframe (such as “Note” and “Card”): drawn", "canvas: drawn", "video: drawn", "svg “Cart”: drawn")), own
 
 
 ICONS = {"index.html": PAGE.replace("<p class=note>", "<p class=note><svg viewBox='0 0 20 20' width=20 height=20><circle cx=10 cy=10 r=8 fill=currentColor /></svg><svg viewBox='0 0 20 20' width=20 height=20><circle class=dot cx=10 cy=10 r=8 /></svg>"),

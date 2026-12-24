@@ -116,6 +116,42 @@ def test_what_a_server_gave_tells_a_drawing_that_only_has_other_room_from_one_th
         assert (code, [text for _, text in says(data)]) == (0, [menu, *more]) and (more or any(line.startswith("svg “Orders”") for line in data["followed"])), data
 
 
+# Pictures come by a redirect, from an address that names them after its question mark alone, out of a file of many, or through a script; and numbers come one by one.
+WAYS = """import http.server, pathlib, sys
+from urllib.parse import parse_qs, urlsplit
+here = pathlib.Path.cwd()
+class Shop(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        asked = urlsplit(self.path)
+        if asked.path == "/photo": self.send_response(302); self.send_header("Location", "/quay.svg"); self.end_headers(); return
+        file = here / (parse_qs(asked.query)["url"][0] if asked.path == "/image" else asked.path[1:] or "index.html")
+        body = f"data: {file.read_text()}\\n\\n".encode() if file.name == "tide.txt" else file.read_bytes() if file.is_file() else b""
+        kind = {".svg": "image/svg+xml", ".css": "text/css", ".txt": "text/event-stream"}.get(file.suffix, "text/html")
+        self.send_response(200 if body else 404); self.send_header("Content-Type", kind); self.end_headers(); self.wfile.write(body)
+    def log_message(self, *_): pass
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Shop).serve_forever()
+"""
+GIVEN = """<!doctype html><meta name=viewport content="width=device-width"><title>Tide</title><link rel=stylesheet href=/styles.css><link rel=prefetch href=/next.html><div class=app><aside>Menu</aside><main><h1>Tide</h1><img src=/photo alt=Photo>
+<img src="/image?url=crane.svg" alt=Crane><img src="/image?url=boat.svg" alt=Boat><img src="/image?url=rope.svg" alt=Rope><svg width=40 height=40 aria-label=Cart><use href=/icons.svg#cart /></svg><img id=fetched alt=Fetched><div class=bar></div></main></div>
+<script>fetch("/fetched.svg").then(got => got.blob()).then(blob => { document.querySelector("#fetched").src = URL.createObjectURL(blob); }); new EventSource("/tide.txt").onmessage = event => { document.querySelector(".bar").style.width = `${event.data}%`; };</script>"""
+
+
+def test_what_a_server_gave_is_known_however_it_came(shop, compare):
+    looks, icons = ".app{display:flex}aside{width:%dpx;flex:none}main{flex:1;min-width:0}.bar{height:8px;background:#246}img{width:100px}", '<svg xmlns="http://www.w3.org/2000/svg"><symbol id="cart" viewBox="0 0 24 24"><path d="M3 4h3l3 11h9"/></symbol></svg>'
+    pictures = {f"{name}.svg": MAP.replace("50", str(place)) for place, name in enumerate(("quay", "crane", "boat", "rope", "fetched"), 40)}
+    write(shop, {"serve.py": WAYS, "index.html": GIVEN, "styles.css": looks % 120, "icons.svg": icons, "tide.txt": "40", "next.html": "<!doctype html>", **pictures})
+    commit(shop)
+    write(shop, {"styles.css": looks % 160})
+    started = "/", "--before", "HEAD", "--serve", f'"{sys.executable}" serve.py {{port}}', *WIDE
+    menu = "aside “Menu”: width 120px → 160px, 120 → 160 px wide"
+    code, data = compare(shop, *started, "--meant", "aside")
+    assert (code, [text for _, text in says(data)]) == (0, [menu]), data
+    write(shop, {"icons.svg": icons.replace("11h9", "14h6"), "tide.txt": "70", **{name: pictures[name].replace("#246", "#c33") for name in ("quay.svg", "boat.svg", "fetched.svg")}})
+    code, data = compare(shop, *started, "--meant", "aside")
+    told = " ".join(text for _, text in says(data))
+    assert code == 1 and all(name in told for name in ("“Photo”", "“Boat”", "“Fetched”", "“Cart”", "div.bar: width 40% → 70%")) and "Crane" not in told and "Rope" not in told, data
+
+
 @pytest.mark.parametrize("asked, found", [
     ("/static/app.css", "shop/static/app.css"), ("/shop/static/app.css", "shop/static/app.css"), ("/under/shop/static/app.css", "shop/static/app.css"), ("/assets/main.js", "dist/assets/main.js"),
     ("/dist/assets/main.js", "dist/assets/main.js"), ("/", None), ("/api/prices", None), ("/assets/other.js", None)])

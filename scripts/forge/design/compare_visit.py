@@ -17,12 +17,13 @@ from . import design_look as _look
 from . import design_plan, page_script
 from .held_page import HeldPage
 
-SEEN, SEEN_SHA256 = "design_seen.js", "a8d627c73a7530bd42fab283285d6f4c8cd2d8c5993ee16dc77d3b7867743fc5"
-WROTE, WROTE_SHA256 = "design_wrote.js", "dbd46fa843e20974ba78969d5d3393dd1a2aee1783b8b1b83676e91f918bb6fb"
+SEEN, SEEN_SHA256 = "design_seen.js", "bf8eb80f91b4d2ee55bc8ff42f70900f37e5d5194099057daf0a63fffa22a7fa"
+WROTE, WROTE_SHA256 = "design_wrote.js", "5562db6b404846e0bc2f366e16934f398709c61e741833c4fb2e0430bb9f2692"
 ENTRANCE, REST, PASS = 2000, 700, 100  # Milliseconds a page lives as it opens, at each stop, and at each step of the first read-through.
 TRAIL = 1500  # And at a place that is only read, so that what trails behind the scroll has caught up.
 QUERY = re.compile(r"""((?:https?:/)?/[^\s?#"']*)\?[^\s)"']+""")
 PLACE = re.compile(r":\d+(?::\d+)?\b")  # Of a line in a script.
+WORDLESS = {"Stylesheet", "Font", "Image", "Media", "EventSource", "Preflight", "Ping", "CSPViolationReport"}  # What a page asks for that gives its scripts nothing to go by, or not as one file.
 VERSIONED = re.compile(r"""(["'][^"'\s?]*)\?[tv]=[\w.-]+(?=\\?["'&])""")  # What a server adds to the address of a file in a script, which is another one after each build.
 LONGEST = 40_000  # Pixels that are read through before the first stop.
 ROUND = 8  # The read-through takes a multiple of so many steps, for what moves by the clock is elsewhere after one step more, on a page that is only a little longer.
@@ -57,8 +58,7 @@ class Kin(NamedTuple):
     meant: int  # Which of the selectors of what was meant to change fit it or what holds it, a bit for each.
 
 
-# Each property that is given to an element, with the rules in one, those that fit it by its place among others behind a colon, the custom properties that have a value of its own,
-# and a star where a script put it.
+# Each property that is given to an element, with how that is written, as `how` in `design_wrote.js` says.
 Way = tuple[tuple[str, str], ...]
 
 
@@ -73,6 +73,9 @@ class Row(NamedTuple):
     lines: int
     along: str  # Where its own words lie on their lines: the same for the same places.
     down: str  # And how far down in its box.
+    wide: str  # How wide each of those lines is.
+    aside: float  # How far the words stick out beside its box,
+    beyond: float  # and above or below it.
     look: tuple[str, ...]
     words: str
     way: Way  # How it is written, whatever that comes to.
@@ -106,7 +109,8 @@ class Visit:
     base: str = ""  # What the version's address has after its host, where it lies below a path.
     host: str = ""  # And with that host.
     scripts: tuple[Any, ...] = ()  # The same for two pages that have the same scripts, and where these got the same to go by.
-    pictures: dict[str, int] = field(default_factory=dict)  # Those from the page's own server, by their path, with the same number for the same picture.
+    pictures: dict[str, int | None] = field(default_factory=dict)  # Those from the page's own server, by the address that the page asked for, with the same number for the same picture.
+    frames: dict[str, int] = field(default_factory=dict)  # The same for all that a page inside this one is made of, by the address of that page.
     asked: set[str] = field(default_factory=set)  # All that the page asked its own server for.
     problems: dict[str, str] = field(default_factory=dict)  # What the console says, by the words that stay the same when a script grows by a line.
     missed: dict[str, bool] = field(default_factory=dict)  # What the page asked its own server for in vain, and whether it is a style or a script.
@@ -142,8 +146,8 @@ class Visit:
         return next((rows[at] for rows in (self.rows, *(stop.rows for stop in self.stops), self.opening) if at in rows), None)
 
     def replaced(self, old: Visit) -> list[str]:
-        """The paths of the pictures that are others than in the old version."""
-        return [path for path, number in self.pictures.items() if old.pictures.get(path, number) != number]
+        """The addresses of the pictures that are others than in the old version, or may be."""
+        return [address for address, number in self.pictures.items() if number is None or old.pictures.get(address, number) != number]
 
     def driven(self) -> dict[int, set[str]]:
         """What the scroll drives: the properties of each element that are not the same at every stop, `words`, `there` for what comes and goes, and `new` as well for what was not on the page before."""
@@ -207,8 +211,7 @@ def visit(browser: _browser.Browser, site: str, size: _look.View, how: dict[str,
             said, *frames = clean(note.replace(f"{home.scheme}://{seen.host}", "").replace(f"{home.scheme}://{home.netloc}", "")).split("\n")
             seen.problems.setdefault(PLACE.sub("", said), " ".join([said, *(frame.strip() for frame in frames[:1] if frame.strip().startswith("at "))]))
         seen.missed = _missed(page, home.netloc)
-        if served:
-            _given(seen, page, home.netloc)
+        _given(seen, page, home.netloc, served)
         return seen
     except design_plan.LostStep as exc:
         exc.width = size.width
@@ -245,25 +248,47 @@ def _missed(page: HeldPage, host: str) -> dict[str, bool]:
     return found
 
 
-def _given(seen: Visit, page: HeldPage, host: str) -> None:
-    """Keep what the page got for its scripts to go by, and the pictures that came from its own server."""
-    goes_by = [("", hash(event["response"]["payloadData"].replace(host, ""))) for event in page.events("Network.webSocketFrameReceived")]
+def _given(seen: Visit, page: HeldPage, host: str, served: bool) -> None:
+    """Keep what the pages inside this one are made of. Where a program has `served` it, also the pictures that came from its own server, and what its scripts got to go by."""
+    first: dict[str, str] = {}  # What the page asked for, wherever its server sent it on to.
+    for event in page.events("Network.requestWillBeSent"):
+        ahead = any(name.lower().endswith("purpose") and "prefetch" in value for name, value in event["request"].get("headers", {}).items())  # For the next page.
+        if not ahead and (event.get("type") == "Document" or event["initiator"]["type"] != "other"):  # What the browser asks for by itself is an icon for its tab.
+            first.setdefault(event["requestId"], event["request"]["url"])
+    goes_by = [("", _same(event.get("data") or event["response"]["payloadData"], host)) for event in page.events("Network.eventSourceMessageReceived", "Network.webSocketFrameReceived")]
+    inside: dict[str, list[tuple[str, int]]] = defaultdict(list)
+    homes: dict[str, str] = {}
     for event in page.events("Network.responseReceived"):
-        answer, kind = event["response"], event.get("type")
-        own, path = urlsplit(answer["url"]).netloc == host, server_path(answer["url"])
-        if own:
+        answer, kind, asked, frame = event["response"], event.get("type"), first.get(event["requestId"], ""), event.get("frameId")
+        own, within = urlsplit(asked).netloc == host, bool(frame) and frame != page.target
+        if own and served:
             seen.asked.add(unquote(answer["url"]))
-        if kind not in ("XHR", "Fetch") and not (own and kind in ("Script", "Image", "Media")):
-            continue
-        try:
-            body = page.call("Network.getResponseBody", {"requestId": event["requestId"]})["body"]
-        except _browser.BrowserError:  # A film, or more than the browser keeps.
-            body = None
-        if kind in ("Image", "Media"):
-            seen.pictures[path] = hash(next((value for name, value in answer["headers"].items() if name.lower() == "content-length"), "") if body is None else body)
-        else:
-            goes_by.append((path, id(seen) if body is None else hash(VERSIONED.sub(r"\1", body.replace(host, "")))))
-    seen.scripts += tuple(sorted(goes_by))
+        address, pictured = asked.partition("://")[2].removeprefix(seen.host).removeprefix(host), kind in ("Image", "Media") or kind == "Other" and answer.get("mimeType", "").startswith("image/")
+        if within and own:
+            if kind == "Document":
+                homes[frame] = address
+            inside[frame].append((address, _number(page, event, host, seen)))
+        elif served and own and pictured:
+            seen.pictures[address] = _number(page, event, host)
+        elif served and not within and kind not in WORDLESS and kind != "Document" and (own or kind in ("XHR", "Fetch")):
+            goes_by.append((address, _number(page, event, host, seen)))
+    seen.frames = {homes.get(frame, ""): hash(tuple(sorted(files))) for frame, files in inside.items()}
+    if served:
+        seen.scripts += tuple(sorted(goes_by))
+
+
+def _same(text: str, host: str) -> int:
+    """The same number for the same text, though it names the address of its version, or a file by a number of its build."""
+    return hash(VERSIONED.sub(r"\1", text.replace(host, "")))
+
+
+def _number(page: HeldPage, event: dict[str, Any], host: str, seen: Visit | None = None) -> int | None:
+    """The same number for the same file. Where the browser has not kept it, its length must do, if that is known. Else it is like none that another visit has `seen`."""
+    try:
+        return _same(page.call("Network.getResponseBody", {"requestId": event["requestId"]})["body"], host)
+    except _browser.BrowserError:  # A film, or more than the browser keeps.
+        long = next((value for name, value in event["response"]["headers"].items() if name.lower() == "content-length"), "")
+        return hash(long) if long else id(seen) if seen else None
 
 
 def _stops(page: HeldPage, size: _look.View, whole: bool, places: Iterable[int] | None, ms: float) -> Iterator[int]:

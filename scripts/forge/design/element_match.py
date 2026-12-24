@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Hashable
+from collections.abc import Container, Hashable
 from difflib import SequenceMatcher
+from itertools import accumulate
 import re
 
 from .compare_visit import Kin, Visit, unbroken
@@ -159,10 +160,31 @@ class _Match:
                     self.pair(old, new)
 
 
+    def stay(self) -> None:
+        """What only got or lost a box around it is where it was, as long as it stands in the same order with all else that the same element holds."""
+        def home(tree: _Tree, at: int, known: Container[int]) -> int:
+            while (at := tree.kin[at].up) in tree.kin and at not in known:
+                pass
+            return at
+
+        rows: dict[int, list[int]] = defaultdict(list)
+        for at in self.new.kin:
+            if at in self.was:
+                rows[home(self.new, at, self.was)].append(at)
+        order = {at: place for place, at in enumerate(self.old.kin)}
+        for holds, row in rows.items():
+            if self.was.away.isdisjoint(row):
+                continue
+            places = [order[self.was[at]] for at in row]
+            before, behind = [-1, *accumulate(places, max)], [*accumulate(places[::-1], min)][::-1][1:] + [len(order)]
+            self.was.away -= {at for at, place, low, high in zip(row, places, before, behind) if low < place < high and home(self.old, self.was[at], self.now) == self.was.get(holds, -1)}
+
+
 def match(old: Visit, new: Visit) -> Pairs:
     """Find each element of the new page in the old one."""
     pages = _Match(old, new)
     for one, two in pages.align(pages.old.below[-1], pages.new.below[-1]):
         pages.pair(one, two)
     pages.rejoin()
+    pages.stay()
     return pages.was

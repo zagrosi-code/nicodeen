@@ -1,4 +1,6 @@
 """What another change makes an element do, by the room that is left or the words beside it, is no change of its own. What nobody else explains is."""
+import pytest
+
 from design_support import LAPTOP, MAP, held, plain, site  # noqa: F401
 
 LONG = "The harbour opens at six in the morning on every day of the week, and boats that come later wait at the outer quay until somebody has the time to take them in. "
@@ -38,9 +40,9 @@ def test_a_chart_that_a_script_draws_for_the_room_it_has_did_not_change_by_itsel
     old, new = app(CHART, DRAWN, 200), app(CHART, DRAWN, 240)
     own, followed, _ = site(old, new)
     assert own == ["aside.side “Menu”: width 200px → 240px, 200 → 240 px wide"] and any(line.startswith("svg “Orders”") for line in followed), (own, followed)
-    # Another script may draw it differently for any reason.
+    # Another script may draw it differently, or give it another width, for any reason.
     own, _, _ = site(old, {**new, "index.html": new["index.html"].replace("100 - row * 6", "100 - row * 5")})
-    assert own[1:] == ["svg “Orders”: drawn differently, 1,200 → 1,160 px wide", "canvas: drawn differently, 1,200 → 1,160 px wide"], own
+    assert {"svg “Orders”: drawn differently, width 1200px → 1160px, 1,200 → 1,160 px wide", "canvas: drawn differently, width 1200px → 1160px, 1,200 → 1,160 px wide"} < {*own}, own
 
 
 def test_numbers_that_a_page_keeps_for_its_chart_changed_even_where_the_room_did_too(site):
@@ -52,6 +54,26 @@ def test_numbers_that_a_page_keeps_for_its_chart_changed_even_where_the_room_did
     for numbers in (("3,2", "4,9"), ("3,7", "4,1")):
         own, _, _ = site(old, app(chart.format(*numbers), DRAWN, 240))
         assert len(own) == 2 and any(line.startswith("svg: drawn differently") for line in own), own
+
+
+# Where a page keeps what its script draws by, and how the script reads that.
+KEPT = {
+    "an attribute of the page": ("<body data-share=@>", "document.body.dataset.share"),
+    "a field that nobody sees": ("<input type=hidden value=@>", "document.querySelector('[type=hidden]').value"),
+    "a template": ("<template>@</template>", "document.querySelector('template').innerHTML"),
+    "an element of its own": ("<sea-level value=@></sea-level>", "document.querySelector('sea-level').getAttribute('value')"),
+    "words for a script": ("<script type=text/plain>@</script>", "document.querySelector('[type=\"text/plain\"]').text"),
+    "a class that no rule names": ("<p class=level-@>Tide</p>", "document.querySelector('[class^=level]').className.slice(6)"),
+    "a custom property that a rule uses as well": ("<style>:root{--share:@}.other{flex-grow:var(--share)}</style>", "getComputedStyle(document.documentElement).getPropertyValue('--share')"),
+}
+
+
+@pytest.mark.parametrize("name", KEPT)
+def test_a_width_that_a_script_takes_from_elsewhere_on_the_page_is_told(site, name):
+    kept, reads = KEPT[name]
+    room = f"{kept}<div class=bar></div><script>document.querySelector('.bar').style.width = `${{{reads}}}%`;</script>"
+    own, _, _ = site(app(room.replace("@", "40"), ".bar{height:6px;background:#246}", 200), app(room.replace("@", "70"), ".bar{height:6px;background:#246}", 240))
+    assert len(own) == 2 and own[1].startswith("div.bar: width 40% → 70%"), own
 
 
 def test_a_length_that_somebody_wrote_is_told_even_where_it_fits_the_room(site):
@@ -78,6 +100,12 @@ def test_words_that_make_way_for_others_did_not_change(site):
     parts, looks = f"<div class=two><h2>@</h2><p>{LONG}</p><p>{LONG}</p></div>", ".two{columns:2;width:700px}"
     own, _, _ = site(plain(parts.replace("@", "Quay"), looks), plain(parts.replace("@", "Quay seven, the one behind the old customs house at the northern end"), looks))
     assert len(own) == 1 and own[0].startswith("h2 "), own
+
+
+def test_words_in_the_middle_of_a_box_that_grew_by_a_hair_lie_where_they_did(site):
+    looks = ".mid{width:%spx;text-align:center}.mid b{display:block}"
+    own, _, _ = site(plain(f"<div class=mid><b>Quay</b><p>{LONG}</p></div>", looks % 300), plain(f"<div class=mid><b>Quay</b><p>{LONG}</p></div>", looks % 301.4))
+    assert own == ["div.mid “Quay”: width 300px → 301.4px, 300 → 301 px wide"], own
 
 
 def test_words_that_break_elsewhere_for_no_other_reason_are_told(site):

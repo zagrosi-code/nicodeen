@@ -7,9 +7,11 @@ from functools import cache
 from pathlib import PurePosixPath
 import re
 
-from .compare_elements import DRAWN, Fact, under
+from .compare_elements import Fact
 from .compare_visit import Visit, clean, server_path, unbroken
 from .element_match import steady_id
+from .element_readings import DRAWN, under
+from .picture_files import FRAMES
 
 CLASS = re.compile(r"[A-Za-z][\w-]{1,30}")
 LONG = re.compile(r"-?\d+\.\d{3,}")
@@ -64,7 +66,9 @@ def fact(one: Fact, tag: str = "") -> str:
     if one.name == "picture":
         return "drawn differently"
     if one.name == "file":
-        return "another file under the same name"
+        return "a file of the page in it changed" if tag in FRAMES else "another file under the same name"
+    if one.name == "unsure":
+        return "may show something else, which nobody could compare"
     if one.name == "stays":
         return "stays in sight now while the page scrolls" if one.now else "no longer stays in sight while the page scrolls"
     if one.name == "opening":
@@ -106,7 +110,7 @@ def _rest(one: Fact) -> list[Fact]:
     if one.name != "rest":
         return [one]
     before, now = (dict(line.split(": ", 1) for line in text.split("\n") if line) for text in (one.before, one.now))
-    return [Fact(name, before.get(name, "not set"), now.get(name, "not set")) for name in sorted(before.keys() | now.keys()) if before.get(name) != now.get(name)]
+    return [Fact(name, *(text.get(name, "none" if name == "empty lines" else "not set") for text in (before, now))) for name in sorted(before.keys() | now.keys()) if before.get(name) != now.get(name)]
 
 
 def _gap(parts: list[Fact]) -> list[Fact]:

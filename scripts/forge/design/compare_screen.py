@@ -1,7 +1,7 @@
 """One screen at one width, before and now: two looks at each version, and what is different for certain."""
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from functools import partial
@@ -10,10 +10,12 @@ from typing import Any, NamedTuple
 from . import browser as _browser
 from . import design_look as _look
 from . import design_plan, element_match, scroll_driven
-from .compare_elements import Change, Fact, Moment, held_by, merged, stays, under
-from .compare_pixels import FILMS, SPOKEN, Box, Pictures, beside, holders, meets
+from .compare_elements import Change, Fact, Moment, merged, stays
+from .compare_pixels import SPOKEN, Box, Pictures, beside, holders, meets
 from .compare_visit import Kin, Row, Stop, Visit, clean, visit
 from .compare_words import names, says
+from .element_readings import held_by, under
+from .picture_files import FILMS, FRAMES, replaced
 
 PLAIN = (".css", ".html", ".htm")  # Files that draw no picture.
 FONTS = (".woff2", ".woff", ".ttf", ".otf")
@@ -112,7 +114,7 @@ class Apart:
         plain = all(file.lower().endswith(PLAIN) for file in files or ())  # A picture may have been replaced where none of ours shows it.
         if plain and [stop[:4] for stop in old.stops] == [stop[:4] for stop in new.stops] and list(old.rows.items()) == list(new.rows.items()) and old.kin == new.kin and old.opening == new.opening:
             return found
-        same = files is not None and (served or all(file.lower().endswith(PLAIN + FONTS + PHOTOS) for file in files)) and old.scripts == new.scripts and _unheard(old) == _unheard(new)
+        same = files is not None and (served or all(file.lower().endswith(PLAIN + FONTS + PHOTOS) for file in files)) and old.scripts == new.scripts
         moments = [Moment(old, new, pairs, old.at(stop), new.at(stop), same, plain, tuple((one.top, one.top + pictures.size.height / one.scale) for one in (was, now)))
                    for stop, (was, now) in enumerate(zip(old.stops, new.stops))]
         turns = [(0, list(Moment(old, new, pairs, old.rows, new.rows, same, plain).changes()))]
@@ -121,7 +123,7 @@ class Apart:
         if shifted:
             scroll_driven.sweep(old, new, moments, turns, pictures.size.height, look)
         found.changes = merged([*(changes for _, changes in turns), stays(moments)])
-        found.seen = pictures.visible(old, new, moments, found.changes, files)
+        found.seen = pictures.visible(old, new, moments, found.changes, replaced(old, new, moments[0].names, files, served, same and plain), files is not None)
         found.beyond = pictures.beyond(old, new, moments, found.changes, found.seen)
         early = found._opening(Moment(old, new, pairs, old.rows | old.opening, new.rows | new.opening, same, plain))
         found.early |= {*range(len(found.changes), len(found.changes) + len(early))}
@@ -129,7 +131,7 @@ class Apart:
         # A film that the scroll winds is at another picture then, too, unless a script or a picture may have changed.
         if shifted and same and plain:
             own = [change for change in found.changes if change.kind == "own"]
-            films = [change for change in own if change.facts == [Fact("picture", "", "")] and new.kin[change.now].tag in FILMS]
+            films = [change for change in own if change.facts == [Fact("picture", "", "")] and new.kin[change.now].tag in (FILMS if old.frames == new.frames else FILMS - FRAMES)]
             for change in films if len(films) < len(own) else ():
                 change.kind = "then"
         return found
@@ -183,11 +185,6 @@ class Apart:
                 for side, at in zip(found, (change.was, change.now)):
                     side[at] |= {"words", "size", "place", "picture"}
         return found
-
-
-def _unheard(seen: Visit) -> Counter[str]:
-    """The words on a page that nobody sees. A script may go by them, as one that draws a chart from a hidden table does."""
-    return Counter(row.words for row in seen.rows.values() if row.words and not row.see)
 
 
 def _sort(kin: Kin) -> str:

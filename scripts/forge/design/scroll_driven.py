@@ -73,16 +73,17 @@ class Way:
         return None
 
     def _places(self, side: int, turn: int, change: Change) -> dict[str, int]:
-        """Where one version should look as the other does at a stop, by what may drive it: how far the page is scrolled, or what share of it; where the element, or the scene that holds it,
-        lies on the screen, or what share of its way is behind it; and for what no scene holds, where other things on the page are."""
+        """Where one version should look as the other does at a stop, by what may drive it: how far the page is scrolled, or what share of it; where the element, what is around it, or the scene
+        that holds it lies on the screen, or what share of its way is behind it; and for what no scene holds, where other things on the page are."""
         here, one, kin = 1 - side, change.now, self.sides[1].kin
         top, (tall, high) = self.tops[here][turn], (self.highs[side], self.highs[here])
         end, last = self.sides[side].height - tall, self.sides[here].height - high
         found = {"scrolled": top, "share": top * end / last if last > 0 else 0}
         while one in kin and (row := self.rows[1][turn].get(one)) and row.pin:
             one = kin[one].up
-        ats = self.pairs.get(one, -1), one
-        there, mine = self.rows[side][turn].get(ats[side]), self.rows[here][turn].get(ats[here])
+        (there, mine), around = ([self.rows[which][turn].get((self.pairs.get(at, -1), at)[which]) for which in (side, here)] for at in (one, kin[one].up))
+        if all(around):  # It may itself be moved by as much as it has been scrolled.
+            found["around"] = around[0].y + top - around[1].y
         if there and mine:
             found["place"] = there.y + top - mine.y
             if one == change.now:

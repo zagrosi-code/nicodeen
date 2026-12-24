@@ -1,6 +1,8 @@
 """How each property is written tells a change from what only follows: neither a wider menu nor a row that came explains what somebody wrote anew."""
 import re
 
+import pytest
+
 from design_support import held, plain, site  # noqa: F401
 
 APP = ".app{display:flex}.side{width:«200¦240»px;flex:none;background:#eef}main{flex:1;min-width:0;padding:20px;container-type:inline-size}"
@@ -32,7 +34,31 @@ EDITS = {
     "the hint in a field": ("<input class=field placeholder=Quay>", ".field::placeholder{color:«#999¦#c33»}", "input.field “Quay”: ::placeholder color #999999 → #cc3333"),
     "the mark of a list": ("<ul><li class=rope>Ropes</li></ul>", ".rope::marker{color:«#999¦#c33»}", "li.rope “Ropes”: ::marker color #999999 → #cc3333"),
     "the edge of letters": ("<p class=big>Quay</p>", ".big{-webkit-text-stroke:«1¦2»px #246}", "p.big “Quay”: -webkit-text-stroke-width 1px → 2px"),
+    "a class with its value in brackets": ("<h4 class='type-[«32¦40»px]'>Rope</h4>", r".type-\[«32¦40»px\]{font-size:«32¦40»px}", "h4 “Rope”: font-size 32px → 40px"),
+    "one that adds a mark": ("<h5 class='before:ink-[#«246¦c33»]'>Knot</h5>", r".before\:ink-\[\#«246¦c33»\]::before{content:'';display:block;height:4px;background:#«246¦c33»}", "h5::before: background-color #224466 → #cc3333"),
+    "one for a state": ("<h6 class='data-[state=open]:bold' data-state=open>Hatch</h6>", r".data-\[state\=open\]\:bold[data-state=open]{letter-spacing:«1¦3»px}", "h6 “Hatch”: letter-spacing 1px → 3px"),
+    "a rule for one part of the page": ("<div class=dock><b class=crane>Crane</b></div>", "@scope (.«dock¦deck»){.crane{padding-left:«40¦40»px}}", "b.crane “Crane”: padding 0px 0px 0px 40px → 0px"),
+    "how full a bar is": ("<progress max=100 value=«40¦70»></progress>", "progress{width:100%}", "progress: shows 70%, was 40%"),
+    "how much a gauge says": ("<meter max=100 value=«30¦80»></meter>", "meter{width:100%}", "meter: shows 80%, was 30%"),
+    "where a knob stands": ("<input type=range value=«40¦70»>", "[type=range]{width:100%}", "input “70%”: “40%” → “70%”"),
+    "the colour of a bar": ("<progress class=tide value=.4></progress>", ".tide{width:100%;appearance:none}.tide::-webkit-progress-value{background:«#246¦#c33»}", "progress.tide: ::-webkit-progress-value background-color #224466 → #cc3333"),
+    "how far a plain ground reaches": ("<p class=ground>Pier</p>", ".ground{padding:8px;background-color:#cde;background-clip:«border-box¦content-box»}", "p.ground “Pier”: background-image none → none content-box"),
+    "where a drawing's line runs": ("<svg class=route width=100% height=60 viewBox='0 0 600 60' aria-label=Route><path d='M0 50L300 «10¦40»L600 20' fill=none stroke=#246 /></svg><script>document.querySelector('.route path').style.strokeDasharray = 900</script>", "",
+                                    "svg.route “Route”: drawn differently"),
+    "a box that others measure themselves by": ("<div class=hold><b class=fit>Keel</b></div>", ".hold{width:50%;«container-type:inline-size¦»}.fit{font-size:4cqi}", "div.hold “Keel”: container-type inline-size → not set"),
+    "what a rule asks a box for": ("<div class=tone><b class=mast>Mast</b></div>", ".tone{--tone:«calm¦wild»}@container style(--tone:wild){.mast{padding-left:12px}}", "b.mast “Mast”: padding 0px → 0px 0px 0px 12px"),
 }
+
+
+COMPONENT = """<sea-button kind=«calm¦wild»><b>Go</b></sea-button><script>customElements.define("sea-button", class extends HTMLElement { connectedCallback() { this.attachShadow({mode: "open"}).innerHTML =
+  "<style>:host([kind=wild]) u{padding-left:40px}::slotted(b){letter-spacing:3px}</style><u>Sail</u><i part=face>Hull</i><slot></slot>"; } });</script>"""
+
+
+def test_a_component_is_told_by_the_rules_that_reach_into_it(site):
+    own, _ = beside_a_wider_menu(site, COMPONENT, "sea-button::part(face){margin-left:«8¦48»px}")
+    assert len(own) == 2 and "u “Sail”: padding 0px → 0px 0px 0px 40px" in own[0] and "i “Hull”: margin 0px 0px 0px 8px → 0px 0px 0px 48px" in own[1], own
+    own, _ = beside_a_wider_menu(site, COMPONENT.replace("«calm¦wild»", "calm").replace("3px", "«3¦4»px"), "")
+    assert len(own) == 1 and "b “Go”: letter-spacing 3px → 4px" in own[0], own
 
 
 def test_an_edit_is_told_beside_another_that_could_explain_it(site):
@@ -43,6 +69,38 @@ def test_an_edit_is_told_beside_another_that_could_explain_it(site):
         assert any(says in line for line in own), (name, own)
     # And without any of them, all of it only follows.
     assert beside_a_wider_menu(site, *(re.sub("«(.*?)¦.*?»", r"\1", text) for text in (room, looks)))[0] == []
+
+
+# A state, a class or an attribute that a rule asks for besides a place among others. Each time something new stands there too, by which alone such a rule may fit others.
+NEW = "«¦<li>New</li>»"
+ASKED = {
+    "a box that is ticked": ("<div>«¦<p>New</p>»<input type=checkbox«¦ checked»><label>Ropes</label></div>", "input:checked + label{color:#c33}", "label “Ropes”: color #111111 → #cc3333"),
+    "more room between rows": (f"<ul class=rows-«4¦8»>{NEW}<li>Ada</li><li>Ben</li></ul>", ".rows-4>*+*{margin-top:16px}.rows-8>*+*{margin-top:32px}", "li:nth-of-type(3) “Ben”: margin 16px 0px 0px → 32px 0px 0px"),
+    "a table that got stripes": ("<table class='«¦striped»'>«¦<tr><td>New</td></tr>»<tr><td>Cleo</td></tr><tr><td>Dora</td></tr></table>", ".striped tr:nth-child(even) td{background:#eef}", "td “Cleo”: background-color transparent → #eeeeff"),
+    "a button that is open": ("<div>«¦<p>New</p>»<button aria-expanded=«false¦true»>More</button><p class=more>Words</p></div>", "[aria-expanded=true] + .more{padding-left:24px}", "p.more “Words”: padding 0px → 0px 0px 0px 24px"),
+    "a row that holds what is ticked": ("<ul class=picks>«¦<li>New</li>»<li>Quay <input type=radio«¦ checked»></li></ul>", ".picks li:has(:checked){background:#efe}", "li:nth-of-type(2) “Quay”: background-color transparent → #eeffee"),
+    "a badge without a number": ("<p>«¦<b>New</b> »<b class=badge>«3¦»</b> boats</p>", ".badge{display:inline-block;width:20px;height:20px;background:#246}.badge:empty{background:#c33}", "b.badge: "),
+}
+
+
+@pytest.mark.parametrize("name", ASKED)
+def test_what_a_rule_asks_for_besides_a_place_is_no_place(site, name):
+    body, looks, says = ASKED[name]
+    own, _, _ = site(*both(body, "body{color:#111}ul,ol{padding:0;list-style:none}" + looks))
+    assert any(says in line for line in own), own
+
+
+# What a build names anew each time, for the same look.
+BUILT = {"modules": ("<li class=row_{0}>", ".row_{0}"), "scoped": ("<li class='row svelte-{0}'>", ".row.svelte-{0}"), "marked": ("<li class=row data-v-{0}>", ".row[data-v-{0}]")}
+
+
+@pytest.mark.parametrize("name", BUILT)
+def test_a_build_that_names_its_classes_anew_changed_no_stripe(site, name):
+    row, rule = BUILT[name]
+    old, new = (plain(f"<ul>{''.join(row.format(build) + one for one in names)}</ul>", "li{list-style:none}" + f"{rule.format(build)}:nth-child(even){{background:#eef}}{rule.format(build)}:not(:last-child){{border-bottom:1px solid #ccc}}")
+                for build, names in (("x7y8z9", ["Ada", "Ben"]), ("a1b2c3", ["Eve", "Ada", "Ben"])))
+    own, followed, _ = site(old, new)
+    assert len(own) == 1 and own[0].endswith("“Eve”: new") and sum("background-color" in line for line in followed) == 2, (own, followed)
 
 
 # Ways to write one rule: for the letters in an element of that class, whose size goes by the room there is.
@@ -67,6 +125,8 @@ def test_letters_that_go_by_the_room_follow_however_their_rule_is_written(site):
 
 
 def test_what_goes_by_the_type_size_follows_it_and_a_number_that_somebody_wrote_does_not(site):
+    own, _, _ = site(*both("<p class=mark>Rope</p>", "body{line-height:«1.5¦1.6»}.mark::before{content:'+ '}"))
+    assert own == ["body: line-height 1.5 → 1.6"], own  # Of what comes before a word the browser gives only pixels.
     looks = "html{font-size:«16¦18»px}.em{padding:1.5rem;border-radius:.5rem;box-shadow:0 .25rem 1rem #0003;letter-spacing:.02em}.em::before{content:'';display:block;width:1em;height:1em;background:#246}.own{padding:«24¦27»px}"
     own, _, _ = site(*both("<div class=em>Boats</div><div class=own>Quay</div>", looks))
     assert own == ["html: font-size 16px → 18px", "div.own “Quay”: padding 24px → 27px, 72 → 78 px tall"], own
