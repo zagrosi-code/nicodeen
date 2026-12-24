@@ -166,8 +166,8 @@ function frame() {
   const changed = key => now[key] !== seen[key],
     moved = Object.keys(now).some(changed),
     told = changed('innerWidth') || changed('innerHeight');
-  seen.late = changed('clientWidth') !== changed('innerWidth') && !seen.late;
-  if (seen.late) return; // A turned phone may give the page its size a frame before the window, as in an app, or a frame after it: look at both in the next one.
+  seen.late = !seen.late && (changed('clientWidth') ? !changed('innerWidth') : changed('innerWidth') && !changed('scrollY'));
+  if (seen.late) return; // A turned phone may give the page its size a frame before the window, as in an app, or a frame after it: look at both in the next one. While only the window changes, whoever scrolls need not wait: that is a pinch.
   if (moved) keep(now, changed, told);
   for (const job of jobs.keys())
     try {

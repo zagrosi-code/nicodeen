@@ -218,17 +218,22 @@ def test_a_reader_keeps_their_place_when_the_window_changes(browser, tmp_path):
         start = _at(page, 44, 10)
         page.evaluate("() => addEventListener('resize', () => { const twin = lines[44].cloneNode(true); lines[44].replaceWith(twin); lines[44] = twin; }, { once: true })")
         expect("words made anew", _rest(page, lower[1], 44)[0], start)
-        # The window and the page get their new size one frame apart. A film that is as long in every window, with nothing above it, still has to be drawn for the new size.
-        for first, where, how, long, wide in (("window", "one", 0.9, "", 560), ("window", "one", 0.5, "9000px", 1280), ("window", 40, 10, "", 560), ("page", "one", 0.5, "", 560), ("page", 40, 10, "", 560)):
-            page.evaluate("long => { one.style.height = long; document.querySelector('header').style.display = long && 'none'; }", long)
+        # The window and the page get their new size one frame apart. A film that is as long in every window, and alone on its page, still has to be drawn for the new size. One that gets shorter ends above the reader for a moment.
+        for first, where, how, long, wide in (("window", "one", 0.9, "", 560), ("window", "one", 0.5, "9000px", 1280), ("window", 40, 10, "", 560), ("page", "one", 0.9, "1000vh", 560), ("page", "one", 0.5, "", 560), ("page", 40, 10, "", 560)):
+            page.evaluate("long => { one.style.height = long; for (const other of document.querySelectorAll('header, article, #two, footer')) other.style.display = long && 'none'; }", long)
             start = _at(page, where, how)
             page.evaluate("first => apart(first)", first)
             now, scripted, drawn, astray = _rest(page, (wide, 500), where)
             expect(f"{where} {long}, the {first} first, {scripted} scrolls by script, {astray:.3f} astray, drawn {drawn}", now, start, scripted <= 1 and (drawn is None or drawn[3] == 500 and astray < 0.02))
+        # A jump that comes with the window's new size, before the page has it, is the reader's: they stay in the film they went to.
+        _at(page, "one", 0.4)
+        page.evaluate("() => { apart('window'); addEventListener('resize', () => put('two', 0.5), { once: true }); }")
+        share = _rest(page, (560, 500), "two")[0]
+        expect(f"a jump while only the window has its new size, to {share:.3f} of the second film", 0 < share < 1, True)
         # A pinch shows less of a page than it is laid out for, and the film stays where it is. A phone whose toolbar has gone shows more: the second film is over as the sheet comes into view, not after it.
         start = _at(page, "one", 0.4)
-        expect("a film under a pinch", page.evaluate("async () => { Object.defineProperty(window, 'innerHeight', { value: 400, configurable: true }); return (await rest(1280, 400, 'one'))[2][0]; }"), start)
-        over = page.evaluate("async () => { Object.defineProperty(window, 'innerHeight', { value: 910, configurable: true }); put('sheet', 1); return (await rest(1280, 910, 'two'))[2]; }")
+        expect("a film under a pinch", page.evaluate("async () => { for (const [key, value] of [['innerWidth', 640], ['innerHeight', 400]]) Object.defineProperty(window, key, { value, configurable: true }); return (await rest(640, 400, 'one'))[2][0]; }"), start)
+        over = page.evaluate("async () => { for (const [key, value] of [['innerWidth', 1280], ['innerHeight', 910]]) Object.defineProperty(window, key, { value, configurable: true }); put('sheet', 1); return (await rest(1280, 910, 'two'))[2]; }")
         expect(f"the end of the second film, drawn {over}", over[0], 1)
     # Without a doctype the browser asks another element for the size of the window.
     with _films(browser, tmp_path, FILMS.removeprefix("<!doctype html>")) as page:
