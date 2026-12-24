@@ -1090,6 +1090,18 @@ def test_what_was_renamed_only_in_case_comes_back(repo, prompt, undo, ignorecase
     assert disk(repo) == after
 
 
+def test_a_folder_in_the_place_of_a_file_named_in_another_case_goes_and_comes_back(project, prompt, undo):
+    write(project, {"Tool": "one\n"})
+    before = disk(project)
+    prompt("make it a folder")
+    (project / "Tool").unlink()
+    write(project, {"tool/main.py": "two\n"})
+    after = disk(project)
+    done = undo("restore")
+    assert disk(project) == before and not done["kept"]
+    assert not undo("restore", str(done["saved_before"]))["kept"] and disk(project) == after
+
+
 @CLOSABLE
 def test_a_folder_that_was_closed_is_named_and_what_it_holds_stays(project, prompt, undo):
     write(project, {"pgdata/base": "rows\n"})
