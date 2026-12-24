@@ -237,6 +237,7 @@ LOCK_SITES = {
     ("issue_shelf.py", "change"): set(),  # What was read of a repository's issues, under the common Git directory or in .nicodeen.
     ("lessons.py", "add"): set(),  # In the folder of the briefs, which Git ignores.
     ("plugin_cache.py", "materialize_plugin_cache"): set(),
+    ("parallel_ledger.py", "edit"): set(),  # In the Git folder of the repository, outside any plan.
     ("reanchor.py", "_reanchor"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
     ("reanchor.py", "_restore"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
     ("review_findings.py", "_state_lock"): {".mutable-state.lock", "code_review/**/*.findings.json.lock"},

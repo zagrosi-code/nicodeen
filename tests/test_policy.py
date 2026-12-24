@@ -126,6 +126,7 @@ def test_any_command_runs_where_the_user_approved_any(tmp_path, approved):
     ("rule that a changed requirement means the same", ["project-settle --planning-dir . --change c --same-meaning fine"]),
     ("send anything to an issue", ["issues send --from drafts.json --approve a1"]),
     ("confirm a requirement", ["issues keep --planning-dir p --confirmed REQ-1 yes"]),
+    ("start or steer other agents", [f"parallel {act} --planning-dir p" for act in ("run", "start --launch", "merge", "resume --section s", "stop", "clean")]),
     ("start or stop a run", ["overnight start", "overnight stop"])])
 def test_what_only_the_user_may_do_is_refused_whatever_was_approved(tmp_path, approved, what, commands):
     """Looked up in the real command line, so that a handler with a new name cannot slip through."""
@@ -170,4 +171,5 @@ def test_every_command_that_takes_another_command_is_checked():
             elif action.nargs == argparse.REMAINDER:
                 yield parser.prog, action.dest
     taking = dict(commands(forge().cli.build_parser()))
-    assert len(taking) > 10 and set(taking.values()) == {"command_argv", "argv"}, taking
+    agents = {name.split()[-1] for name, kept in taking.items() if kept == "more"}  # For those of a parallel build, which no session of a run starts.
+    assert len(taking) > 10 and set(taking.values()) == {"command_argv", "argv", "more"} and agents == {"run", "start", "resume"}, taking

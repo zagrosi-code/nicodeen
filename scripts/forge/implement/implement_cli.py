@@ -98,10 +98,6 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     add_flight_args(p)
     p.set_defaults(handler=("implement.record_section", "record_section"))
 
-    p = sub.add_parser("parallel-plan", help=command_help("parallel-plan"))
-    p.add_argument("--planning-dir", required=True)
-    p.set_defaults(handler=("implement.scheduling", "parallel_plan"))
-
     p = sub.add_parser("section-estimates")
     p.add_argument("--planning-dir", required=True)
     p.set_defaults(handler=("implement.scheduling", "section_estimates"))

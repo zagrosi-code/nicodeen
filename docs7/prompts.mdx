@@ -5,12 +5,12 @@ description: What to say to nicodeen, job by job, with the words that steer it -
 ---
 
 Say what you want in your own words and start with “Use nicodeen to”. These work as they
-stand in Claude Code and Codex: change the parts about your project. Naming files, a pull
-request number or a link helps more than describing them.
+stand in Claude Code and Codex: change the parts about your project. A file, pull request
+number or link helps more than a description.
 
 ## Build
 
-- Use nicodeen to add CSV export to the reports page. Ask me before you choose a library.
+- Use nicodeen to add CSV export to the reports page.
 - Use nicodeen to build @requirements.md. Show me the plan first, then wait.
 - Use nicodeen to keep building planning/shop until 7:00 and don't stop for questions.
 - Use nicodeen to build issue 42.
@@ -19,10 +19,12 @@ request number or a link helps more than describing them.
 - Use nicodeen to split @planning/shop/requirements.md into parts I can build one at a time.
 - Use nicodeen to upgrade React to the newest major version. First list what breaks for us.
 - Use nicodeen to port billing.py to TypeScript, and run both on the same inputs.
+- Use nicodeen to build this plan with four agents at once.
 - Use nicodeen to carry on where we left off.
-- Use nicodeen to write down where we are, so that a new session can go on.
+- Use nicodeen to write down where we are, so a new session can go on.
 
-Read [Plan and build](/build), [GitHub issues](/issues), [Large projects](/large-projects), [Build overnight](/overnight) and [Resume a plan](/resume).
+Read [Plan and build](/build), [GitHub issues](/issues), [Large projects](/large-projects),
+[Several agents](/parallel), [Overnight](/overnight) and [Resume a plan](/resume).
 
 ## Fix
 
@@ -40,8 +42,7 @@ Read [Debug a failure](/debug).
 - Use nicodeen to show which changed lines no test would catch.
 - Use nicodeen to write the tests that `src/cart.js` is missing.
 - Use nicodeen to try this app as a new customer on a phone, and tell me where they get stuck.
-- Use nicodeen to compare query and network counts for the same 100 rows before and after this
-  change.
+- Use nicodeen to compare query and network counts for 100 rows before and after this change.
 - Use nicodeen to check this app is safe to launch.
 
 Read [Review](/review), [Write tests](/write-tests), [Verify](/verification),
@@ -100,21 +101,22 @@ Add any of these to a request:
 | --- | --- |
 | “Stop after the plan.” | You read and correct the plan before any code changes |
 | “Change nothing.” | You get findings or an answer, and no edits |
-| “Keep it lean.” | One short plan and one review. This is the default |
+| “Keep it lean.” | One short plan, one review: the default |
 | “Use standard depth.” | More research, separate acceptance tests and a mutation check |
 | “Use deep.” | The widest research and review, for risky work |
 | “Go Direct.” | For small, low-risk changes: a short record instead of a plan |
-| “Use sealed tests.” | Another agent writes the acceptance tests, and the builder can't see them |
+| “Use sealed tests.” | Another agent writes acceptance tests the builder can't see |
+| “Ask me before you choose a library.” | It waits at that decision |
 | “Have Codex and Claude review it separately.” | Two outside opinions, one agent writing |
 | “Commit each part.” | Otherwise it follows your project's rules on commits, and never pushes without your word |
 
 ## Name a skill yourself
 
-To choose the skill instead of letting nicodeen pick it, type `/nicodeen:review` in Claude
-Code or `$nicodeen:review` in Codex, then your request. The names are `nicodeen`, `project`,
-`plan`, `implement`, `debug`, `review`, `write-tests`, `cleanup`, `design`, `user-testing`,
-`security-check`, `undo`, `guardrails`, `issues`, `pull-request`, `explain-code`, `agents-md` and
-`help`. Agents can read [which skill fits what](/agents#pick-the-skill).
+To choose the skill yourself, type `/nicodeen:review` in Claude Code or `$nicodeen:review` in
+Codex, then your request. The names are `nicodeen`, `project`, `plan`, `implement`, `debug`,
+`review`, `write-tests`, `cleanup`, `design`, `user-testing`, `security-check`, `undo`,
+`guardrails`, `issues`, `pull-request`, `explain-code`, `agents-md` and `help`. Agents can read
+[which skill fits what](/agents#pick-the-skill).
 
 If your words didn't start nicodeen, see
 [a skill doesn't start](/troubleshooting#nicodeen-doesnt-start).

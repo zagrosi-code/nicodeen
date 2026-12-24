@@ -204,6 +204,8 @@ def _beyond(args: argparse.Namespace) -> str | None:
         return "send anything to an issue"
     if given.get("confirmed"):
         return "confirm a requirement"
+    if given.get("parallel_action") not in (None, "plan", "status", "check", "report"):
+        return "start or steer other agents"
     if given.get("overnight_action") in ("start", "stop"):
         return "start or stop a run"
     return None

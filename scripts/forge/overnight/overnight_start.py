@@ -24,8 +24,10 @@ from ..core import storage as _storage
 from ..core import wording as _wording
 from ..core.command_args import command
 from ..install import hosts as _hosts
+from ..parallel import parallel_marker as _parallel_marker
 from ..project import decision_policy as _decision_policy
 from ..project import ledger as _ledger
+from ..project import projects as _projects
 from ..team import team as _team
 from . import overnight_branch as _overnight_branch
 from . import overnight_cli as _overnight_cli
@@ -186,6 +188,9 @@ def _check(root: Path, project: Path, folder: Path, asked: Mapping[str, Any]) ->
                          "claim nothing, so build here while you are there.")
     if other := _unattended.built_elsewhere(root, project):
         raise ValueError(f"A run is building this project already, in {other}: two would build the same units.")
+    for unit in _projects.read_manifest(project, []).splits:
+        if held := _parallel_marker.held(project / unit, str(root)):
+            raise ValueError(f"Several agents are building {unit} at once: {held['next_action']}. A run can go on once their work is in.")
     last, changed = _unattended.load(folder), _tree.dirty(root, project)
     if bare := [name for name, known in _tree.exposed(root, _state.unsaved(last) if last else []).items() if not known]:
         raise ValueError(f"Git ignored {_wording.some(bare)} before the last run and does not now, so a session would commit that. Say in "

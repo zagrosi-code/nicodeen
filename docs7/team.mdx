@@ -1,12 +1,12 @@
 ---
-title: Run several Claude Code or Codex agents in parallel on one repository
+title: Several people and their coding agents on one repository, without overwriting each other
 sidebarTitle: Work as a team
-description: Let several agents work in parallel. Each reserves its files before it edits them, sees who is working on what, and hands work to a teammate over a Git branch you already host.
+description: Each person's agent reserves its files before it edits them, sees who is working on what, and hands work to a teammate over a Git branch you already host.
 ---
 
-Parallel agents that edit the same files cost you a merge, or each other's work. Give each its own clone or
-`git worktree`. On a team board, a branch in your own repository, each task also reserves its files
-first, and the second one is told who has them.
+Two people whose agents edit the same files cost each other a merge, or their work. On a team board, a
+branch in your own repository, each task reserves its files first, and the second one is told who has them.
+For one plan that several agents build for you alone, see [Build with several agents](/parallel).
 
 ```text
 Use nicodeen to reserve src/auth and its tests for me before we start.

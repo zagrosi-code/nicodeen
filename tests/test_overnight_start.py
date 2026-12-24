@@ -15,6 +15,7 @@ import pytest
 
 from attestation_support import commit, forge, git, run
 from forge_test_helpers import SCRIPT
+from parallel_support import planned_project
 from test_headless import wait_until
 from test_policy import config
 from test_project_commands import BOUND_BY_PERMISSIONS
@@ -389,6 +390,26 @@ def test_a_start_with_other_options_ends_the_run_that_was_cut_off(house):
     before = json.loads((house.root / ".git/nicodeen/overnight/previous/run.json").read_text(encoding="utf-8"))
     assert before["ended"]["said"] == "another run took its place" and before["rounds"][0]["state"] == "done"
     assert house.state["ended"]["how"] == "complete" and [entry["unit"] for entry in house.state["rounds"]] == [BILLING]
+
+
+@pytest.mark.usefixtures("house")
+@pytest.mark.parametrize("whole", [True, False])
+def test_neither_a_run_nor_several_agents_begin_beside_the_other(tmp_path, whole):
+    """Two that build one plan would write the same sections."""
+    runtime = forge()
+    (tmp_path / "second").mkdir()
+    repo, project = planned_project(tmp_path / "second")
+    git(repo, "switch", "-q", "-c", "night")
+    what = ("--project-dir", project) if whole else ("--planning-dir", project / AUTH)
+    several = ("parallel", "start", *map(str, what), "--target-dir", str(repo), "--host", "claude")
+    folder = runtime.unattended.folder(repo)
+    folder.mkdir(parents=True)
+    with runtime.storage.file_lock(folder / "run"):
+        code, said = run(runtime, *several)
+    assert code == 1 and "`overnight stop` ends it" in said["error"] and not (repo.parent / "repo-workers").exists()
+    assert run(runtime, *several)[0] == 0
+    code, said = run(runtime, "overnight", "start", "--path", str(project))
+    assert code == 1 and f"Several agents are building {AUTH} at once: see how the parallel build stands" in said["error"]
 
 
 def test_a_run_elsewhere_that_builds_this_project_is_named(house):

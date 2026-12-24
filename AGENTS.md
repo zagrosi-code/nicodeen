@@ -34,6 +34,7 @@ its `__init__.py`:
 - `hooks`: host hooks, rule briefs, the finish check
 - `undo`: saved states and lost files
 - `project`, `plan`, `implement`: the skills' phases
+- `parallel`: one plan, built by several agents
 - `overnight`: unattended builds
 - `checks`: a plan's checks and their receipts
 - `testing`: planted mistakes, sealed tests, generated inputs
@@ -49,8 +50,8 @@ its `__init__.py`:
 - `install`: hosts, updates, `doctor`; it schedules `stable_update`
 
 To find a command's code, search for `add_parser("undo"`: `handler` below it names the
-module and function. An alias such as `install` stands beside the name. To find a
-module's tests, search `tests/` for `.undo`.
+module and function. Aliases stand beside the name. For a module's tests, search `tests/`
+for `.undo`.
 
 ## Checks
 
@@ -150,5 +151,4 @@ for modules other systems cannot run. Guard a Linux-only step with
 - Each `SKILL.md` stays within 8,000 bytes, which is all Codex reads, and under
   1,000 words; its description says "Use when" and "Not for". Longer guidance
   belongs in `references/`. The README stays under 900 words.
-- Commit messages start with a Conventional Commits type, such as `feat:`, `fix:`
-  or `docs:`.
+- Commit messages start with a Conventional Commits type, such as `feat:`.
