@@ -357,7 +357,7 @@ def test_failed_bootstrap_keeps_the_completed_plugin_check(agent, updates, monke
     from types import SimpleNamespace
 
     reminder = "Replace with $nicodeen:user-testing and /nicodeen:user-testing."
-    checked = dict(CHECKED, version="0.11.1", messages=[reminder])
+    checked = dict(CHECKED, version="0.11.3", messages=[reminder])
     agent.check.side_effect = [checked, dict(checked, messages=[])]
     agent.fail_bootstrap = True
     output = Mock()

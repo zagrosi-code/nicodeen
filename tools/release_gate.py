@@ -46,11 +46,15 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--verify-tag", metavar="TAG", help="check a published tag before npm")
     mode.add_argument("--create", action="store_true", help="create the tag and GitHub release after verification")
+    parser.add_argument("--notes-file", metavar="FILE", help="the release's text; without it GitHub lists the merged pull requests")
     args = parser.parse_args()
     version = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
     tag = f"v{version}"
     if not re.fullmatch(r"v\d+\.\d+\.\d+", tag) or args.verify_tag not in (None, tag):
         raise ValueError(f"Expected stable release {tag}.")
+    notes = ["--generate-notes"]
+    if args.notes_file:  # Looked up before there is a tag.
+        notes = ["--notes-file", str(Path(args.notes_file).resolve(strict=True))]
     sha = run("git", "rev-parse", "HEAD")
     if run("git", "status", "--porcelain", "--untracked-files=no"):
         raise ValueError("Commit tracked changes before checking a release.")
@@ -63,7 +67,7 @@ def main():
         if not any(item["ref"] == ref for item in matches):
             run("gh", "api", f"repos/{REPOSITORY}/git/refs", "-f", f"ref={ref}", "-f", f"sha={sha}")
         verify(tag, sha, True)
-        print(run("gh", "release", "create", tag, "--verify-tag", "--repo", REPOSITORY, "--generate-notes"))
+        print(run("gh", "release", "create", tag, "--verify-tag", "--repo", REPOSITORY, "--title", f"nicodeen {version}", *notes))
 
 
 if __name__ == "__main__":

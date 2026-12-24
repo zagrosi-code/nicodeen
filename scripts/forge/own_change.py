@@ -10,11 +10,11 @@ from itertools import groupby, islice, takewhile
 import json
 import os
 from pathlib import Path, PurePosixPath
-import tempfile
 from typing import Any
 
 from . import (carried, compatibility, diffs, ledger, markdown, mutable_inputs, mutation, ownership, red_runs, sealed, sections,
                state, storage)
+from .throwaway import ThrowawayFolder
 
 
 def is_test(name: str) -> bool:
@@ -279,7 +279,7 @@ def _moves(target: Path, commit: str) -> list[tuple[str, str]]:
     """The files that moved since a commit, each by its old and its new place, also where Git was not told or another file was
     there. What Git writes to find them stays out of the repository."""
     objects = os.path.join(target, os.fsdecode(diffs._git(target, "rev-parse", "--git-path", "objects").strip()))
-    with diffs.revealed_index(target) as env, tempfile.TemporaryDirectory() as scratch:
+    with diffs.revealed_index(target) as env, ThrowawayFolder() as scratch:
         env = {**env, "GIT_OBJECT_DIRECTORY": scratch, "GIT_ALTERNATE_OBJECT_DIRECTORIES": objects}
         with suppress(ValueError):  # It adds the others, and refuses a file outside a sparse checkout.
             diffs._git(target, "add", "--intent-to-add", "--", ".", env=env)

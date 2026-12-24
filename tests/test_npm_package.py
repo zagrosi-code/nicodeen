@@ -140,7 +140,7 @@ def test_stable_release_gate_rejects_moved_tag_and_non_main_checkout():
             verify("v1.2.3", SHA, published, wrong_commit)
 
 
-def test_release_retries_after_tag_creation_without_moving_a_ref(monkeypatch):
+def test_release_retries_after_tag_creation_without_moving_a_ref(monkeypatch, tmp_path):
     main = gate()["main"]
     calls, tags = [], {}
     tag = "v" + json.loads((ROOT / "package.json").read_text())["version"]
@@ -150,7 +150,7 @@ def test_release_retries_after_tag_creation_without_moving_a_ref(monkeypatch):
             return SHA
         if args[:2] == ("git", "status"):
             return ""
-        calls.append(args[:3])
+        calls.append(args)
         if args[:2] == ("gh", "api"):
             if ref in tags:
                 raise subprocess.CalledProcessError(1, args)
@@ -168,8 +168,13 @@ def test_release_retries_after_tag_creation_without_moving_a_ref(monkeypatch):
                 raise ValueError("wrong tag")
         return {"html_url": "https://example.org/validate", "run_attempt": 1}
     verifications = []
-    monkeypatch.setattr("sys.argv", ["release_gate.py", "--create"])
+    notes = tmp_path / "notes.md"
+    monkeypatch.setattr("sys.argv", ["release_gate.py", "--create", "--notes-file", str(notes)])
     main.__globals__.update(run=run, api=read, verify=verify)
+    with pytest.raises(FileNotFoundError):
+        main()
+    assert calls == [] and tags == {}, "a missing text is noticed before there is a tag"
+    notes.write_text("What changed for you.", encoding="utf-8")
     with pytest.raises(TimeoutError):
         main()
     main()
@@ -177,3 +182,4 @@ def test_release_retries_after_tag_creation_without_moving_a_ref(monkeypatch):
     with pytest.raises(ValueError, match="wrong tag"):
         main()
     assert [args[:2] for args in calls] == [("gh", "api"), ("gh", "release")]
+    assert calls[1][-4:] == ("--title", f"nicodeen {tag[1:]}", "--notes-file", str(notes.resolve()))

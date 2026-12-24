@@ -13,7 +13,7 @@ In Codex, change `$nicodeen:usertest` to `$nicodeen:user-testing`. In Claude Cod
 `/nicodeen:usertest` to `/nicodeen:user-testing`. Run `doc-check` in each project and also
 give it the paths of your personal instruction files if you use them. Look for `retired-skill`.
 On Mac, run `auto-update install` from the upgraded plugin to [refresh the standalone updater](automatic-updates.md).
-The updated runner includes a reminder in its first verified check of 0.11.1 or later. It leaves your instructions alone.
+The updated runner includes a reminder in its first verified check of 0.11.3 or later. It leaves your instructions alone.
 
 ## Let your agent do it
 

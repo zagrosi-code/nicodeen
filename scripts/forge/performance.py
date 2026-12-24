@@ -4,11 +4,11 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import tempfile
 from pathlib import Path
 from statistics import median
 
 from . import change_snapshot, output, provenance
+from .throwaway import ThrowawayFolder
 
 COUNTERS = ("queries", "network_calls", "memory_bytes")
 
@@ -68,7 +68,7 @@ def compare_snapshots(args, base, head):
     if not 3 <= args.runs <= 25 or args.argv[:1] != ["--"] or len(args.argv) < 2:
         raise ValueError("Supply 3 to 25 runs and a trusted workload command after --.")
     before, after = [], []
-    with tempfile.TemporaryDirectory(prefix="nicodeen-perf-") as directory:
+    with ThrowawayFolder(prefix="nicodeen-perf-") as directory:
         pair = [(Path(directory) / "base", before), (Path(directory) / "candidate", after)]
         for snapshot, (folder, _) in zip((base, head), pair):
             snapshot.materialize(folder)
