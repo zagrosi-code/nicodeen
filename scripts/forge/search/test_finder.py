@@ -22,6 +22,7 @@ from .request_words import stem, stems
 MARK = re.compile(r"(?:^|[._-])(?:tests?|specs?|cy|e2e)(?=[._-]|$)|^(?:Test|Spec)(?=[A-Z0-9_])|(?:Tests?|Specs?|IT)$")
 NAME = re.compile(r"[A-Za-z_$][\w$]*")
 BRINGS = re.compile(r"\s*(?:import|from|use|using|require\w*|include\w*|export\b.*\bfrom|\}\s*from|(?:const|let|var)\b.*\brequire\(|(?:jest|vi)\.mock)\b")
+PACKAGE = re.compile(r"^\s*(?:import\s+)?(?:[\w.]+\s+)?\"([\w./~-]+)\"\s*$", re.MULTILINE)  # What Go brings in, on a line of its own.
 # What a line of Python brings in: how many folders up, the module, and the names from it, or the modules themselves.
 MODULES = re.compile(r"\s*(?:from\s+(?P<up>\.*)(?P<module>[\w.]*)\s+import\b(?P<names>.*)|import\s+(?P<whole>.+))")
 # A path that a script brings something in by, and what a path leaves out.
@@ -306,10 +307,11 @@ def _brings(text: str, test: str, source: str, types: Collection[str]) -> bool:
     """Whether a test imports the file, or a folder of it that may pass its names on, in languages where it has to say so; in the others, whether
     it names one of its `types`. Names alone would also find the tests of another file that defines the same."""
     file = PurePosixPath(source)
+    beside = PurePosixPath(test).parent == file.parent
+    if file.suffix == ".go" and (beside or file.parent.name):  # A package is a folder, whose files need not name each other. Others bring it in by its name.
+        return beside or file.parent.name in map(posixpath.basename, PACKAGE.findall(text))
     if file.suffix not in (".py", *SCRIPTS):
-        beside = file.suffix == ".go" and PurePosixPath(test).parent == file.parent  # One package, whose files need not name each other.
-        return beside or not types or not {*NAME.findall(text)}.isdisjoint(types) or any(
-            BRINGS.match(line) and not {file.stem, file.parent.name if file.suffix == ".go" else file.stem}.isdisjoint(re.findall(r"\w+", line)) for line in text.split("\n"))
+        return not types or not {*NAME.findall(text)}.isdisjoint(types) or any(BRINGS.match(line) and file.stem in re.findall(r"\w+", line) for line in text.split("\n"))
     if _leads(text, test, source):
         return True
     own, whole = {file.stem, *file.parent.parts} - ROOTS, {str(file.with_suffix("")), *map(str, file.parents)}

@@ -84,6 +84,22 @@ def test_where_opens_a_file_at_the_definition(shop, path, text, line, role):
     assert (found["path"], found["line"], found["role"]) == (path, line, role)
 
 
+def test_a_definition_counts_for_more_than_a_mention_and_what_a_change_brought_for_nothing(forge):
+    search = forge.code_search
+    calls, makes = (search.place(path, text, {"tariff"}, closely=True) for path, text in (("calls.py", "tariff(1, 2, 3)\n"), ("makes.py", "def tariff():...\n")))
+    both = search.Search([calls, makes])
+
+    def found(own):
+        return [[place.path for _, place in ranked] for ranked in (both.plain(["tariff"], own), both.guided(["tariff"], {}, own))]
+
+    assert found({}) == [["calls.py", "makes.py"], ["makes.py", "calls.py"]]
+    # One mention is left of two, and no definition.
+    twice = search.Search([calls, search.place("makes.py", "def tariff(): ...\ntariff()\n", {"tariff"}, closely=True)])
+    ranked = twice.guided(["tariff"], {}, {"makes.py": makes})
+    assert [place.path for _, place in ranked] == ["calls.py", "makes.py"]
+    assert found({"makes.py": makes}) == [["calls.py"], ["calls.py"]]
+
+
 def test_another_form_of_a_word_finds_the_same(shop):
     commit(shop, {"shop/category.py": "def shelf_of(thing): ...\n", "shop/notes.py": "def pin(paper): ...\n", "shop/other.py": "if not shop:\n    pass\n"}, "Sort what is sold")
     assert [place["path"] for place in where(shop, "categories")["places"]] == ["shop/category.py"]

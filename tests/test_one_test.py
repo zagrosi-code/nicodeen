@@ -101,6 +101,9 @@ PROJECTS = {
               "test/billing_test.js", "npx jest test/billing_test.js"),
     "Go": ({"go.mod": "module shop\n", "till/billing.go": "", "till/billing_test.go": "", "till/mail_test.go": ""}, "till/billing_test.go", "go test ./till"),
     "a Go package": ({"till/go.mod": "module till\n", "till/billing.go": "", "till/mail_test.go": "", "mail_test.go": ""}, "till/mail_test.go", "cd till && go test ."),
+    "a Go test in another package": ({"go.mod": "module shop\n", "till/billing.go": "package till\n\nfunc SendReminder() {}\nfunc OverdueTotal() {}\n",
+                                      "flows/flows_test.go": 'package flows\n\nimport (\n\t"testing"\n\n\t"example.com/shop/till"\n)\n\nfunc TestIt(t *testing.T) { till.SendReminder(till.OverdueTotal()) }\n'},
+                                     "flows/flows_test.go", "go test ./flows"),
     "Go with a tag": ({"go.mod": "module shop\n", "till/billing.go": "", "till/billing_test.go": "//go:build integration && !windows && go1.22\n\npackage till\n\nfunc TestIt(t *testing.T) {}\n"},
                       "till/billing_test.go", "go test -tags integration ./till"),
     "Maven": ({"pom.xml": MAVEN, "mvnw": "", "src/main/java/shop/Billing.java": "", "src/test/java/shop/BillingTest.java": ""}, "src/test/java/shop/BillingTest.java", "./mvnw test -Dtest=BillingTest"),
@@ -181,7 +184,11 @@ def test_the_tests_of_a_file_and_how_to_run_only_them(forge, tmp_path, name):
     {"shop/billing.py": "", "tests/test_billing_printer.py": A_TEST[".py"]}, {"shop/till/desk/billing.py": "", "tests/test_billings.py": A_TEST[".py"]},  # Of something that is called alike.
     {"web/src/billing.ts": "", "tests/test_billing.py": "from shop.till import billing\n" + A_TEST[".py"]},  # Of something in another language.
     {"a/src/billing.ts": "", "b/src/billing.ts": "", "b/src/billing.test.ts": A_TEST[".ts"]},  # The test of another package.
-    {"packages/ui/src/format.ts": "", "packages/api/test/format.test.ts": A_TEST[".ts"]}])
+    {"packages/ui/src/format.ts": "", "packages/api/test/format.test.ts": A_TEST[".ts"]},
+    {"till/billing.go": "package till\n\nfunc SendReminder() {}\nfunc OverdueTotal() {}\n",  # The same names in a package that knows nothing of this one.
+     "mail/flows_test.go": "package mail\n\nfunc TestIt(t *testing.T) { SendReminder(OverdueTotal()) }\n"},
+    {"shop/billing.py": "def price(): ...\ndef tariff(): ...\n", "tests/test_desk.py": "from shop import desk\n\n\ndef test_it(): desk.price(desk.tariff())\n"},  # Two words that any file might define.
+    {"shop/till/billing.py": "class TillDesk: ...\n", "tests/test_desk.py": "import billing\n\n\ndef test_it(): billing.TillDesk()\n"}])  # A module at the root that is called like this one.
 def test_a_file_is_not_given_the_tests_of_another(forge, tmp_path, files):
     source = next(iter(project(tmp_path, files)))
     assert forge.test_finder.Tests(tmp_path, files).of({source: files[source]}) == {source: []}

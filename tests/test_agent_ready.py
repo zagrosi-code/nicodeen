@@ -38,6 +38,42 @@ def test_what_floods_a_search_comes_first(shop):
     assert after["measure"]["search"]["within"] == 2 and not [item for item in after["obstacles"] if item["kind"] == "flood"]
 
 
+def test_the_report_in_words(shop):
+    write(shop, {f"shop/static/vendor/editor{number}.js": "// remind customers of overdue invoices, reserve only free items\n" * 9 + "var a = 1;\n" * 5000 for number in range(3)})
+    git(shop, "add", "-A")
+    git(shop, "commit", "-qm", "Add the editor")
+    flood = "3 files with its words came first, 120 KB: shop/static/vendor/editor0.js, shop/static/vendor/editor1.js and 1 more"
+    assert re.sub(r"\b[0-9a-f]{9}\b", "COMMIT", run_raw("agent-ready", "--target-dir", str(shop), "--pretty").stdout) == f"""\
+For 0 of the last 3 changes that can be replayed, searching for the words of the request brings up the lines to change within 100 KB of reading, about 40,000 tokens; for 2 a file to change is among the first ten.
+With nicodeen's where command it is 2; with the fixes below plain search gets to 2.
+So few changes say little; read the reasons rather than the share.
+
+What held the searches up, by the reading a fix saves
+  37.5%  shop/static/vendor/ (3 files, 167 KB): a tool wrote them, or they come from elsewhere. Helps 2 changes, finds 2 more.
+  Put shop/static/vendor/ into .ignore, which rg reads, and nothing else changes. What a build can write again may leave Git instead.
+
+Found late or not at all
+  COMMIT Give wholesalers a faster thingamajig: none of its words stood in shop/mail.py before
+  COMMIT fix(warehouse): reserve only free items (#12): {flood}
+  COMMIT Remind customers of overdue invoices: {flood}
+
+Changed often, and no test was found by name or use: shop/mail.py (1 change), shop/stock.py (1 change)
+No instructions for agents: agents-md writes the commands and traps an agent can't work out by itself.
+Changes left out, by reason: edits no code that was there before (3); made by a bot (1); a release, a merge or housekeeping (1).
+Not looked at: 1 file taken for no code by the ending: .md
+"""
+
+
+def test_only_the_newest_failures_are_shown(shop):
+    friends = ["bakers", "brewers", "dentists", "drivers", "farmers", "florists", "teachers", "tailors"]
+    commit(shop, {f"shop/desk_{number}.py": f"gadget_{number} = 'whatsit'\n" for number in range(8)}, "Open the desks")
+    for number, friend in enumerate(friends):
+        commit(shop, {f"shop/desk_{number}.py": f"gadget_{number} = 'whatsit, please'\n"}, f"Give {friend} a quicker gizmo")
+    measure = ask(shop)["measure"]
+    assert (len(measure["failed"]), measure["more_failed"], measure["failed"][0]["asked"]) == (8, 1, "Give tailors a quicker gizmo")
+    assert "Found late or not at all (9, the newest 8)\n" in run_raw("agent-ready", "--target-dir", str(shop), "--pretty").stdout
+
+
 def test_it_says_what_it_did_not_look_at(shop):
     words = "# remind customers of overdue invoices\n"
     write(shop, {"shop/huge.py": words * 450_000, "shop/checker.py": words * 30_000})
@@ -75,6 +111,38 @@ def test_big_files_that_no_split_would_help_are_named_with_the_reason(shop):
                f"Lower what {word} cost our customers")
     report = ask(shop)
     assert (report["obstacles"], report["big_but_fine"], report["big_without_seam"]) == ([], ["shop/desk.py"], ["shop/rates.py"])
+
+
+@pytest.mark.parametrize(("sizes", "at", "read", "within"), [
+    ({"a.py": 90_000, "till.py": 100_000}, 10_000, 80_000, True),  # One read shows at most 40,000 bytes of a file.
+    ({"a.py": 20_000, "till.py": 90_000}, 50_000, 100_000, True),  # The second read of the right one brings its lines up.
+    ({"a.py": 20_001, "till.py": 90_000}, 50_000, 100_001, False),
+    ({"a.py": 1_000, "till.py": 50_000}, 45_000, 51_000, True)])
+def test_reading_is_counted_as_tools_show_files(forge, sizes, at, read, within):
+    replay, place = forge.replay, forge.code_search.Place
+    change = forge.past_changes.Change("1", "Round", ("round",), {"till.py": at}, {}, frozenset(), 0)
+    found, seen = replay.opened([place(path, size, {}, frozenset(), {}) for path, size in sizes.items()], change)
+    assert (found.rank, found.read, found.within, sum(seen.values())) == (2, read, within, read)
+
+
+def test_what_a_change_brought_to_a_big_file_goes_with_its_part(forge):
+    text, search = big(["receipt", "shelf", "parcel", "voucher"]), forge.code_search
+    fix = forge.obstacles.split("shop/desk.py", text, {"parcel", "tariff"})
+    brought = search.place("shop/desk.py", "tariff\n", {"tariff"})
+    change = forge.past_changes.Change("1", "Add a tariff", ("tariff",), {"shop/desk.py": text.index("parcel_3"), "shop/mail.py": 7}, {"shop/desk.py": brought}, frozenset(), 0)
+    turned = fix.turn(change)
+    [part] = [place.path for place in fix.puts.places if place.path in turned.right]
+    assert part in turned.own and turned.own[part] is brought and turned.right["shop/mail.py"] == 7
+    assert fix.puts.by_path[part].said["parcel"]
+
+
+def test_the_big_files_that_searches_read_most_are_tried_first(forge, monkeypatch, tmp_path):
+    monkeypatch.setattr(forge.obstacles, "PLANNED", 1)
+    places = [forge.code_search.Place(path, 90_000, {}, frozenset(), {}) for path in ("shop/a.py", "shop/desk.py")]
+    done = SimpleNamespace(sources=forge.own_code.Sources(code={place.path: "" for place in places}), changes=[], search=forge.code_search.Search(places),
+                           read={"shop/a.py": 40_000, "shop/desk.py": 80_000}, spent=120_000)
+    found = forge.obstacles.find(tmp_path, done)
+    assert (found.whole, found.untried) == (["shop/desk.py"], ["shop/a.py"])
 
 
 def test_a_fix_is_listed_when_it_finds_more_or_saves_much(forge, tmp_path):
