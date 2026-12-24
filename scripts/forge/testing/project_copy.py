@@ -5,11 +5,13 @@ from __future__ import annotations
 import os
 import re
 import shutil
+from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 
 from ..core import tool_files
 from ..core.child_process import execute
 from ..core.git_files import git_names, git_output, git_result
+from ..core.wording import some
 from . import linked_packages
 
 OUTPUT_LIMIT = 2000
@@ -125,9 +127,17 @@ def _in_copy(path: str, copy: Path, target: Path) -> str:
     return path if real.exists() else str(copy / ways[0])
 
 
+def _installed(target: Path, path: Path) -> bool:
+    """Whether a place in the target belongs to packages or to a Python environment that is installed there, by whichever name."""
+    folders = [folder for folder in (path, *path.parents) if folder.is_relative_to(target)]
+    return (tool_files.is_tool_file(path.relative_to(target).as_posix())
+            or any((folder / sign).exists() for folder in folders for sign in ("pyvenv.cfg", "conda-meta")))
+
+
 def _held(target: Path, path: Path) -> bool:
-    """Whether Git holds a file of the target, or something in a folder of it."""
-    return bool(git_result(target, "--literal-pathspecs", "ls-files", "-z", "--", str(path)).stdout)
+    """Whether Git holds a file of the target or would take it with the next commit, or something in a folder of it."""
+    new = () if _installed(target, path) else ("--others", "--exclude-standard")
+    return bool(git_result(target, "--literal-pathspecs", "ls-files", "-z", "--cached", *new, "--", str(path)).stdout)
 
 
 def program_for_copy(argv: list[str], copy: Path, target: Path) -> list[str]:
@@ -135,24 +145,28 @@ def program_for_copy(argv: list[str], copy: Path, target: Path) -> list[str]:
     lacks belongs to another version of the code. Windows starts a command such as npm, there npm.cmd, only by its full name."""
     program = Path(argv[0])
     if os.name == "nt" and len(program.parts) == 1 and (found := shutil.which(argv[0])):
-        return [found, *argv[1:]]
+        return [_in_copy(found, copy, target), *argv[1:]]
     if (not program.is_absolute() and len(program.parts) > 1 and not (copy / program).exists() and (target / program).exists()
             and not _held(target, target / program)):
         return [str(target / program), *argv[1:]]
     return argv
 
 
-def command_in_copy(argv: list[str], copy: Path, target: Path) -> list[str]:
-    """The command as it runs in the copy: a path into the target leads into the copy, through whichever link it goes and also where it is part of a word."""
+def _paths(target: Path) -> re.Pattern[str]:
+    """What finds each full path in a word of a command."""
     whole = re.escape(str(target)).replace(r"\\", r"[\\/]+")  # Matched as it is, since it can hold a space.
     root = r"[A-Za-z]:[\\/]" if os.name == "nt" else "/(?!/)"  # What follows the two slashes of a URL is no file.
-    path = re.compile(rf"(?:(?<![\w.-])|(?<=^-[A-Za-z]))(?:{whole}(?![\w.-])|{root})[^\s\"'`;|&()<>:,=]*")
+    return re.compile(rf"(?:(?<![\w.-])|(?<=^-[A-Za-z]))(?:{whole}(?![\w.-])|{root})[^\s\"'`;|&()<>:,=]*")
 
+
+def command_in_copy(argv: list[str], copy: Path, target: Path) -> list[str]:
+    """The command as it runs in the copy: a path into the target leads into the copy, through whichever link it goes and also where it is part of a word."""
     def moved(found: str) -> str:
         led = _in_copy(found, copy, target)
         return found if led == found else led.replace(os.sep, "/") + "/" * found.endswith(("/", os.sep))  # In code, a backslash would escape.
 
-    return program_for_copy([moved(word) if os.path.lexists(word) else path.sub(lambda match: moved(match[0]), word) for word in argv], copy, target)
+    paths = _paths(target)
+    return program_for_copy([moved(word) if os.path.lexists(word) else paths.sub(lambda match: moved(match[0]), word) for word in argv], copy, target)
 
 
 def _imports(target: Path, argv: list[str]) -> set[tuple[str, Path]]:
@@ -167,24 +181,43 @@ def _imports(target: Path, argv: list[str]) -> set[tuple[str, Path]]:
     return imports
 
 
+def _editable(target: Path, imports: set[tuple[str, Path]]) -> set[str]:
+    inside = {folder.relative_to(target).as_posix() for name, folder in imports if not name and folder.is_relative_to(target) and folder.is_dir()}
+    return {folder for folder in inside if not tool_files.is_tool_file(folder)}
+
+
 def editable_installs(target: Path, argv: list[str], scratch: Path | None = None) -> set[str]:
     """Folders of the project that the Python of a command imports from: an editable install leads there, not to a copy. Those of
     a scratch folder count too: a command that installs its copy leads the project's Python there."""
     imports = _imports(target, argv)
-    inside = {folder.relative_to(target).as_posix() for name, folder in imports if not name and folder.is_relative_to(target) and folder.is_dir()}
-    return ({folder for folder in inside if not tool_files.is_tool_file(folder)}
-            | {str(folder) for _, folder in imports if scratch and folder.is_relative_to(scratch)})
+    return _editable(target, imports) | {str(folder) for _, folder in imports if scratch and folder.is_relative_to(scratch)}
 
 
-def refuse_shared(target: Path, argv: list[str], place: Path) -> None:
-    """Fill a folder for PYTHONPATH with modules that refuse, one for each package of the project that two copies would share, since
-    an editable install leads to it by a name that no folder in a copy has."""
-    for name, folder in _imports(target, argv):
+def keep_apart(target: Path, argv: list[str], copy: Path, place: Path) -> tuple[set[str], str]:
+    """For a command that tests other versions than the target's: the folders that Python needs to import each version's own packages, and
+    a note on what Git ignores, such as a local database, since every copy uses the target's. Code of the target is refused: a program that
+    Git ignores, such as a build, and a package that an editable install finds by a name that no folder has. The second refuses when it is
+    imported, by a module in `place`."""
+    imports = _imports(target, argv)
+    for name, folder in imports:
         if name and folder.is_relative_to(target):
             module = place.joinpath(*name.split("."), "__init__.py")
             module.parent.mkdir(parents=True, exist_ok=True)
-            why = f"An editable install finds {name} in {folder}. No folder in a copy has that name, so both sides would run the project's own."
+            why = f"An editable install finds {name} in {folder}. No folder in a copy has that name, so each copy would run the project's own."
             module.write_text(f"raise ImportError({why!r})\n", encoding="utf-8")
+
+    def ignored(words: Iterable[str]) -> list[str]:
+        named = (Path(os.path.realpath(path)) for word in words for path in ([word] if os.path.lexists(word) else _paths(target).findall(word))
+                 if os.path.isabs(path))
+        return sorted({path.relative_to(target).as_posix() for path in named
+                       if path.is_relative_to(target) and path.exists() and not _installed(target, path)})
+
+    led, env = command_in_copy(argv, copy, target), clean_environment(copy, [], target)[0]
+    if built := ignored([shutil.which(led[0], path=env.get("PATH")) or ""]):
+        raise ValueError(f"Git ignores {built[0]}, so each copy would run the project's own. Let the command build it there, or use a program "
+                         "from outside the project.")
+    shared = ignored([*led[1:], *(part for name, value in env.items() if name.upper().endswith("PATH") for part in value.split(os.pathsep))])
+    return _editable(target, imports) | {str(place)}, f"Git ignores {some(shared)}, so each copy used the project's own." if shared else ""
 
 
 def check_kept_names(keep: list[str]) -> None:

@@ -79,15 +79,18 @@ The plan lies outside the project, so that a change can't rewrite its own checks
   ignores, such as generated code. The copies are **not a sandbox**: run only commands you trust, and none that share a
   port or a database.
 - **Workloads** compare the project with `base` as [`performance`](change-review.md#application-performance) does, when
-  one of their `files` differs from it. The others are skipped, and the report says so.
+  one of their `files` differs from it: paths, folders or globs, where `*` stays within a folder and `**` spans any
+  number. The others are skipped, and the report says so.
 - **Integration** runs last, once and in the project itself, even when a check failed.
 
 Every command starts in the project's top folder. Nothing passes unless everything did: a check that failed, never ran or
-says that it ran no tests, a budget that is exceeded, or a file that changed meanwhile ends with exit code 1. Each failed
-command is shown with the end of its output, secrets in a known form masked.
+says that it ran no tests, a budget that is exceeded, or a file that changed meanwhile ends with exit code 1. So do a
+project over 128 MiB or with a submodule or a link that leads out of it, a benchmark that `base` lacks, and a check that
+needs Git, as `git diff --check` does: give that one to `integration`. Each failed command is shown with the end of its
+output, secrets in a known form masked.
 
-Checks run again every time. To let a pass count for an hour, add `"environment"`, a text that names what else the
-checks depend on, such as `"python 3.12, uv.lock of 23 December"`. Any change to the project, the command, its program or
-the environment variables ends that at once. In a project with packages of its own, such as `node_modules` or an active
-`.venv`, passes never count again. Integration always runs. In a nicodeen build, `implement-verify` still captures
-the proof.
+Checks run again every time. To let a pass count for an hour, add `"environment"`, a text that names what else they
+depend on, such as `"python 3.12, uv.lock of 23 December"`. A change to the project, the command, a program or file it
+names or the environment variables ends that at once. No pass counts again for a command that starts a shell or a version
+manager such as pyenv or hides an outside path in a longer word, or in a project with packages of its own, such as
+`node_modules` or an active `.venv`. In a nicodeen build, `implement-verify` still captures the proof.

@@ -1,9 +1,10 @@
 """Matched workloads require identical results and reproducible counters."""
 import json
+import os
 import sys
 
 import pytest
-from forge_test_helpers import git_out, install_editable, load_zagrosi_module, run_raw
+from forge_test_helpers import git_out, install_editable, load_zagrosi_module, run_raw, write_program
 
 
 @pytest.fixture
@@ -113,6 +114,55 @@ def test_a_package_that_both_sides_would_share_is_refused(compare, folder, name)
     """A finder leads to it by a name that no folder of a copy has."""
     report = compare(folder, name, True)
     assert report["status"] == "error" and f"An editable install finds {name} in " in report["output"], report
+
+
+COST = "import json\nprint(json.dumps(dict(workload='own', result=1, queries={})))\n"
+
+
+@pytest.fixture
+def cost(page, monkeypatch):
+    """Compare a command that finds programs in `bin`, where `cost` makes 102 queries instead of the two that Git holds."""
+    repo, _, _ = page
+    write_program(repo / "bin", "cost", COST.format(2))
+    (repo / ".gitignore").write_text("build\n")
+    git_out(repo, "add", ".")
+    git_out(repo, "-c", "commit.gpgsign=false", "commit", "-qm", "cost")
+    (repo / "bin/cost.py").write_text(COST.format(102))
+    others = os.environ["PATH"]
+
+    def run(*command, path="bin", pretty=()):
+        monkeypatch.setenv("PATH", os.pathsep.join([str(repo / path), others]))
+        monkeypatch.setenv("NODE_PATH", str(repo / path))
+        said = run_raw(*pretty, "performance", "--target-dir", str(repo), "--base", "HEAD", "--max-queries", "200", "--", *command).stdout
+        return said if pretty else json.loads(said)
+    return repo, run
+
+
+@pytest.mark.parametrize("command", [["cost"], [sys.executable, "-c", "import os, sys; sys.path.insert(0, os.environ['NODE_PATH']); import cost"]],
+                         ids=["PATH", "NODE_PATH"])
+def test_each_side_runs_its_own_code_behind_a_variable_that_leads_into_the_project(cost, command):
+    report = cost[1](*command)
+    assert report["success"] and report["counters"]["queries"] == {"before": 2, "after": 102, "limit": 200, "status": "passed"}, report
+
+
+def test_a_program_that_the_base_lacks_is_not_borrowed_from_the_project(cost):
+    """Although no commit holds it yet, both sides would run the same one, with the changed code beside it."""
+    repo, run = cost
+    write_program(repo / "new", "fresh", COST.format(102))
+    assert "missing" in run("fresh", path="new")["error"]
+    assert "exit code 2" in run(sys.executable, str(repo / "new/fresh.py"))["error"]
+
+
+def test_a_build_of_the_project_is_no_program_to_compare(cost):
+    repo, run = cost
+    write_program(repo / "build", "fresh", COST.format(102))
+    for command in ("fresh", str(repo / "build" / ("fresh.cmd" if os.name == "nt" else "fresh"))):
+        report = run(command, path="build")
+        assert "Git ignores build/fresh" in report["error"] and "counters" not in report
+    data = [sys.executable, "-c", "import runpy, sys; runpy.run_path(sys.argv[1])", str(repo / "build/fresh.py")]
+    note = "Git ignores {}build/fresh.py, so each copy used the project's own."
+    assert run(*data)["note"] == note.format("")
+    assert note.format("build, ") in run(*data, path="build", pretty=["--pretty"])  # PATH and NODE_PATH lead there too.
 
 
 def test_sqlite_workload_counts_queries_and_reaches_the_human_packet(tmp_path):

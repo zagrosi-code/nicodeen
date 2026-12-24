@@ -11,6 +11,7 @@ from ..checks import mutable_inputs
 from ..core import child_process, output
 from ..core.throwaway import ThrowawayFolder
 from ..delivery import delivery
+from ..testing import project_copy
 
 
 def _basis(repo, prs, args):
@@ -83,7 +84,9 @@ def _rehearse(repo, basis, argv, timeout):
         command = list(argv)
         if os.path.dirname(command[0]) and not os.path.isabs(command[0]):
             command[0] = str(checkout / command[0])
-        check = change_snapshot.probe(checkout, command, timeout)
+        project = Path(source).resolve()
+        packages, note = project_copy.keep_apart(project, command, checkout, checkout.parent / "refused")
+        check = change_snapshot.probe(checkout, command, timeout, project=project, packages=packages)
         outcome = "failed" if check["returncode"] else "passed"
         if check["timed_out"]:
             outcome = "timed_out"
@@ -91,7 +94,7 @@ def _rehearse(repo, basis, argv, timeout):
             check["snapshot_error"] = changed
             outcome = "failed"
         return {"outcome": outcome, "tree_sha": tree, "returncode": check["returncode"],
-                "seconds": check["seconds"]}, check
+                "seconds": check["seconds"], **({"note": note} if note else {})}, check
 
 
 def _status(record, current):
@@ -143,6 +146,8 @@ def _text(result):
         lines.append("Conflicts: " + ", ".join(result["conflicts"]))
     if "returncode" in result:
         lines.append(f"Check exited {result['returncode']} in {result['seconds']} s")
+    if "note" in result:
+        lines.append(result["note"])
     return lines
 
 

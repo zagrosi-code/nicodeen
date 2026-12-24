@@ -34,7 +34,7 @@ def _fingerprint(value):
 
 
 def _sample(root, folder, args, budgets, packages):
-    result = change_snapshot.probe(folder, project_copy.command_in_copy(args.argv[1:], folder, root), args.timeout, packages=packages)
+    result = change_snapshot.probe(folder, args.argv[1:], args.timeout, project=root, packages=packages)
     if why := run_counts.failure(result, args.timeout, folder):
         raise WorkloadFailed(why, run_counts.last_words(result))
     if result.get("stdout_truncated"):
@@ -83,18 +83,18 @@ def compare_snapshots(root, args, base, head):
         raise ValueError("Budgets must be finite and non-negative.")
     if not 3 <= args.runs <= 25 or args.argv[:1] != ["--"] or len(args.argv) < 2:
         raise ValueError("Supply 3 to 25 runs and a trusted workload command after --.")
-    before, after, packages = [], [], project_copy.editable_installs(root, args.argv[1:])
+    before, after = [], []
     with ThrowawayFolder(prefix="nicodeen-perf-") as directory:
         pair = [(Path(directory) / "base", before), (Path(directory) / "candidate", after)]
-        project_copy.refuse_shared(root, args.argv[1:], shared := Path(directory) / "shared")
         for snapshot, (folder, _) in zip((base, head), pair):
             snapshot.materialize(folder)
             mutation_workspace.link_packages(root, folder)
+        packages, note = project_copy.keep_apart(root, args.argv[1:], pair[0][0], Path(directory) / "refused")
         for i in range(args.runs):
             for folder, samples in (pair if i % 2 == 0 else reversed(pair)):
-                samples.append(_sample(root, folder, args, budgets, {*packages, str(shared)}))
+                samples.append(_sample(root, folder, args, budgets, packages))
     report = {"version": 1, "base": base.revision, "head": head.revision, "digest": head.digest(),
-              "command": _fingerprint(args.argv[1:]), "workload": before[0]["workload"], "runs": args.runs}
+              "command": _fingerprint(args.argv[1:]), "workload": before[0]["workload"], "runs": args.runs, **({"note": note} if note else {})}
     if len({(row["workload"], row["result"]) for row in before + after}) != 1:
         return {**report, "status": "mismatch", "equivalent": False}
     counters = {}
@@ -141,7 +141,7 @@ def packet(path: Path, target: Path) -> str:
 
 
 def _text(report):
-    lines = [f"Performance {report['status']} · {report['base']} → {report['head']}"]
+    lines = [f"Performance {report['status']} · {report['base']} → {report['head']}", *([report["note"]] if "note" in report else [])]
     if not report["equivalent"]:
         return lines + ["Workload or output changed. No comparison is valid."]
     for key, row in report["counters"].items():

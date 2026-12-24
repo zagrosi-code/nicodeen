@@ -15,8 +15,9 @@ holds the limits and the performance check. Set `helper` to the absolute path of
   project. Check unresolved items and large or unsupported files by hand.
 - Static matches are leads: follow re-exports, and check dynamic imports and runtime uses yourself. Success
   means the report was produced. Its excerpts can hold private code.
-- A check after `--` runs on two temporary copies without Git metadata or ignored dependencies. The copies are
-  **not a sandbox**, so run only commands you trust. Reading a remote PR never runs one.
+- A check after `--` runs on two temporary copies without Git metadata or ignored dependencies, each with
+  [its own code](#application-performance). They are **not a sandbox**, so run only commands you trust. Reading a remote
+  PR never runs one.
 
 ## Reproduce a finding
 
@@ -50,9 +51,11 @@ python3 "$helper" review-packet --planning-dir planning/page --performance-repor
   spread above 10% of a median, make that measurement inconclusive, which fails the comparison only when you set
   a limit for it.
 - Each side runs 3 to 25 times in its own copy, with the packages that the project has installed, in alternating
-  order. A package installed from the project itself, as with `pip install -e`, comes from each side's copy if its
-  Python environment is active, in `.venv` or named by the command. One whose folder has another name makes the
-  workload fail, as both sides would share it. Reset fixtures inside the workload and avoid live services.
+  order. Reset fixtures inside the workload and avoid live services.
+- Each side runs its own code, also where the command, `PATH` or another variable leads into the project, or
+  `pip install -e` does and its Python environment is active, in `.venv` or named by the command. A program that Git
+  ignores, such as a build, would be the same on both sides and is refused: let the command build it. So is a package
+  whose folder has another name. Other ignored files that a command names are shared, and the report says so.
 - Keep the JSON outside the project. A packet marks the report stale once the files differ from the candidate.
 
 ## Try a handoff locally

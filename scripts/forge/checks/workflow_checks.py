@@ -1,7 +1,6 @@
 """Run a trusted plan's checks side by side in copies, then its integration command on the project itself."""
 from argparse import Namespace
 from concurrent.futures import ThreadPoolExecutor
-from fnmatch import fnmatchcase
 from hashlib import file_digest, sha256
 import json
 import math
@@ -16,6 +15,7 @@ import time
 from ..changes import change_snapshot, provenance
 from ..core import child_process, output, storage, wording
 from ..core.throwaway import ThrowawayFolder
+from ..project import rule_globs
 from ..testing import mutation_workspace, project_copy
 from . import performance, run_counts
 
@@ -23,8 +23,14 @@ MAX_AGE = 3600  # Seconds for which a pass counts again.
 PLAN = {"base", "checks", "environment", "integration", "workloads"}
 WORKLOAD = {"argv", "budgets", "files"}
 BUDGETS = {*performance.COUNTERS, "slowdown_pct"}
-# A full path within a longer word, as in --config=/etc/tool.toml, -I/usr/include or code after -c.
-INNER = re.compile(r"(?:(?<![\w.-])|(?<=^-[A-Za-z]))(?:[A-Za-z]:[\\/]|/(?!/))[^\s\"'`;|&()<>:,=]+")
+# What may lead out of the project within a word: a full path, as in --config=/etc/tool.toml, -I/usr/include or code after -c but not in
+# src/**/*.ts, a home folder or a variable.
+ELSEWHERE = re.compile(r"(?:(?<![\w.*?)\]}-])|^--?[A-Za-z]+)(?:[A-Za-z]:[\\/]|/(?!/))[^\s\"'`;|&()<>:,=]|(?<![\w.-])~|\$[\w{(]|%[A-Za-z_]{3,}%")
+PROGRAM = re.compile(r"(?<![\w./\\+-])[\w.+-]+(?![\w./\\+-])")  # What can name one: a word, also within code, that is no part of a path.
+# Programs that start others which their text names, and those that start the version which a setting picked, also from these folders.
+STARTERS = {"ash", "bash", "cmd", "csh", "dash", "env", "fish", "ksh", "nu", "powershell", "pwsh", "sh", "tcsh", "zsh",
+            "py", "rustup", "rustup-init", "volta-shim"}
+SHIMS = {"corepack", "shims"}
 
 
 def command(value):
@@ -74,18 +80,23 @@ def _own_tools(root, snapshot):
             or any(os.path.isabs(folder) and storage.holds(root, Path(folder)) for folder in os.get_exec_path()))
 
 
+def _starts_others(program):
+    """Whether a program's content cannot say what will run, as it starts another one."""
+    real = program.resolve()
+    return bool({program.stem.lower(), real.stem.lower()} & STARTERS or {*program.parts, *real.parts} & SHIMS
+                or program.stat().st_nlink > 5)  # macOS has one file for python3, git and make, and rustup can have one for cargo and rustc.
+
+
 def inputs(root, argv):
-    """The tool and each other file that a command names in full, by content. None where the tool is not found or is the project's own,
-    and where a longer word holds the path of a file, whose change nothing here would notice."""
-    tool = shutil.which(argv[0])
-    named = [Path(part) for part in (tool, *argv[1:]) if part and os.path.isabs(part)]
-    if not tool or not os.path.isabs(tool) or not all(map(Path.is_file, named)):
+    """Each program and other file that a command names, by content. None where that is not all it names, or not for certain: nothing here
+    would notice a change to the rest."""
+    programs = [shutil.which(argv[0]) or "", *filter(None, (shutil.which(name) for word in argv[1:] for name in PROGRAM.findall(word)))]
+    named = [Path(path) for path in dict.fromkeys([*programs, *filter(os.path.isabs, argv[1:])])]
+    if (not all(map(os.path.isabs, programs)) or not all(map(Path.is_file, named)) or any(map(_starts_others, named))
+            or any(ELSEWHERE.search(word) for word in argv if not os.path.isabs(word))):
         return None
-    here = re.compile(re.escape(str(root)).replace(r"\\", r"[\\/]+"))  # As it is, since it can hold a space.
-    if any(here.search(word) or any(map(os.path.lexists, INNER.findall(word))) for word in argv if not os.path.isabs(word)):
-        return None
-    if any(storage.holds(root, place) for place in (Path(tool).parent, Path(tool).resolve())):  # .venv/bin/python links to a shared one.
-        return None
+    if any(storage.holds(root, place) for path in map(Path, programs) for place in (path.parent, path.resolve())):
+        return None  # What a program of the project does depends on the packages beside it, as with .venv/bin/python.
     found = []
     for path in named:
         with path.open("rb") as stream:
@@ -115,8 +126,8 @@ def in_copy(root, snapshot, argv, timeout, stop=None):
         copy = Path(directory) / "project"
         snapshot.materialize(copy)
         mutation_workspace.link_packages(root, copy)
-        ran = change_snapshot.probe(copy, project_copy.command_in_copy(list(argv), copy, root), timeout, output_limit=run_counts.LIMIT,
-                                    cancel_event=stop, packages=project_copy.editable_installs(root, argv))
+        ran = change_snapshot.probe(copy, argv, timeout, project=root, output_limit=run_counts.LIMIT, cancel_event=stop,
+                                    packages=project_copy.editable_installs(root, argv))
         return _ended(argv, ran, timeout, copy)
 
 
@@ -160,14 +171,13 @@ def _measure(root, snapshot, specs, base_ref, timeout):
     if base.gaps:
         raise ValueError(f"The workloads have no complete base. {base.gaps[0]}")
     changed, rows = change_snapshot.changed(root, base, snapshot), []
-    names = {*base.files, *snapshot.files}
     for patterns, argv, limits in specs:
         row = {"argv": argv, "files": patterns}
-        nothing = [glob for glob in patterns if not any(fnmatchcase(name, glob) for name in names)]
-        if nothing:
+        found = {glob: {name for name in {*base.files, *snapshot.files} if rule_globs.glob_match(glob, name)} for glob in patterns}
+        if nothing := [glob for glob, names in found.items() if not names]:
             row |= {"status": "error", "why": f"no file of the project matches {', '.join(nothing)}"}
-        elif not any(fnmatchcase(name, glob) for name in changed for glob in patterns):
-            row |= {"status": "skipped", "why": f"none of its files differs from {base_ref}"}
+        elif changed.isdisjoint(files := set().union(*found.values())):
+            row |= {"status": "skipped", "why": f"nothing differs from {base_ref} in {wording.plural(len(files), 'matching file')}"}
         else:
             budgets = {"max_" + key: limits.get(key) for key in BUDGETS}
             try:

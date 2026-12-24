@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from forge_test_helpers import SCRIPT, git_out, install_editable, load_zagrosi_module, run_raw
+from forge_test_helpers import SCRIPT, git_out, install_editable, load_zagrosi_module, run_raw, write_program
 from test_verification_symlinks import symlink
-from test_workflow_brief import shop as shop, workflow
+from test_workflow_brief import shop as shop, workflow, write
 
 PASS = [sys.executable, "-c", "pass"]
 ORDERS = [sys.executable, "-c", "import src.orders"]
@@ -189,6 +189,18 @@ def test_a_workload_that_did_not_run_says_why(shop, check):
     assert "Workload error, exit code 1" in page and "  no such table: orders" in page
 
 
+def test_the_files_of_a_workload_match_as_rules_do(shop, check):
+    """`**` spans folders, a folder stands for all in it, and a bracket is part of a name."""
+    write(shop, {"app/[id]/page.tsx": "", "src/deep/er/x.py": ""})
+    commit(shop)
+    write(shop, {"app/[id]/page.tsx": "// changed", "src/orders.py": "# changed", "src/deep/er/x.py": "# changed"})
+    measure = [sys.executable, "-c", """print('{"workload": "x", "result": 1, "queries": 0}')"""]
+    globs = ["src/**/*.py", "src/*.py", "src", "app/[id]/page.tsx", "**/page.tsx", "src/forms.py", "src/*/x.py"]
+    rows = check(base="HEAD", workloads=[{"files": [glob], "argv": measure, "budgets": {"queries": 1}} for glob in globs], status=1)["workloads"]
+    assert [row["status"] for row in rows] == ["passed"] * 5 + ["skipped", "error"]
+    assert rows[5]["why"] == "nothing differs from HEAD in 1 matching file" and "src/*/x.py" in rows[6]["why"]
+
+
 def test_a_workload_compares_memory_time_queries_and_network(shop, check):
     measure = [sys.executable, "-c", """import json
 from pathlib import Path
@@ -262,6 +274,28 @@ def test_a_link_inside_the_project_comes_along_and_one_that_leads_out_is_named(s
         gap, = snapshots.read(shop).gaps
         assert f"Skipped link {name}." in gap
         (shop / name).unlink()
+
+
+def test_a_pass_is_kept_only_where_all_that_a_command_names_is_certain(shop, monkeypatch, tmp_path_factory):
+    inputs, place, suffix = load_zagrosi_module().workflow_checks.inputs, tmp_path_factory.mktemp("installed"), ".cmd" if os.name == "nt" else ""
+    for folder in ("tools", "shims", "many"):
+        write_program(place / folder, f"lint-{folder}", "")
+    write_program(place / "tools", "rustup", "")
+    symlink(place / f"tools/cargo{suffix}", f"rustup{suffix}", directory=False)
+    for number in range(6):  # As macOS has one file for python3, git and make.
+        os.link(place / f"many/lint-many{suffix}", place / f"many/also-{number}{suffix}")
+    monkeypatch.setenv("PATH", os.pathsep.join([*(str(place / folder) for folder in ("tools", "shims", "many")), os.environ["PATH"]]))
+    python = sys.executable
+    for argv in (["lint-tools"], ["lint-tools", "--fix", "src/**/*.ts", "app/[id]/page.tsx", "a/b", "HEAD~2", "x$", "1/2"], [python, "-c", "import src.orders"],
+                 [python, "-m", "unittest", "tests/test_a.py::test_x[a/b]"], ["lint-tools", str(place / "tools/lint-tools.py")]):
+        assert inputs(shop, argv), argv
+    for names in (["10", "lint-tools"], ["-c", "import subprocess; subprocess.run(['lint-tools'])"], ["--with=lint-tools", "tests/lint-many"]):
+        assert any("lint-tools" in place for place, _ in inputs(shop, [python, *names])), names  # A program that another one starts can change too.
+    for argv in (["sh", "-c", "lint-tools"], ["env", "lint-tools"], [python, "sh", "-c", "x"], ["lint-shims"], ["lint-many"], ["cargo"], [python, "lint-shims"],
+                 *(["lint-tools", word] for word in ("~/conf.txt", "--config=~/x", "$HOME/x", "${HOME}/x", "$(which x)", "%USERPROFILE%/x", "-I/usr/include",
+                                                     "-isystem/usr/include", "open('/not there/x')", "--config=/etc/no such", "@/etc/words", "https://example.org/x",
+                                                     f"--root={shop}", str(place / "gone"), str(place)))):
+        assert inputs(shop, argv) is None, argv
 
 
 def test_a_pass_is_not_kept_for_a_command_that_names_a_file_inside_a_word(shop, check):

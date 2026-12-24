@@ -1,8 +1,10 @@
 """Real branch combinations, including changes that only fail together."""
+import os
 import sys
 
 import pytest
 import test_delivery
+from forge_test_helpers import install_editable, write_program
 from test_delivery import git
 from test_project_commands import BOUND_BY_PERMISSIONS
 
@@ -95,7 +97,9 @@ def test_explicit_bounded_command_and_ref_changes_during_check(stack):
     timeout = call("rehearse", *PAIR, "--timeout", "0.1", "--", sys.executable, "-c",
                    "import time; time.sleep(10)", ok=False)
     assert timeout["status"] == "timed_out"
-    changed = call("rehearse", *PAIR, "--", "git", "-C", str(repo), "branch", "-f", "parent", child, ok=False)
+    # The folder in two pieces, since a path into the project would lead into the checkout.
+    move = "import subprocess, sys; subprocess.run(['git', '-C', '/'.join(sys.argv[1:3]), 'branch', '-f', 'parent', sys.argv[3]], check=True)"
+    changed = call("rehearse", *PAIR, "--", sys.executable, "-c", move, str(repo.parent), repo.name, child, ok=False)
     assert changed["status"] == "stale" and changed["outcome"] == "passed"
 
 
@@ -139,3 +143,29 @@ def test_rehearsal_imports_only_the_merged_source(stack, monkeypatch):
     probe = ("import os, pathlib, shop; assert pathlib.Path(os.environ['PWD']).samefile('.'); "
              "assert shop.release == 'merged'")
     assert call("rehearse", *PAIR, "--", sys.executable, "-c", probe)["success"]
+
+
+def test_a_rehearsal_runs_the_merged_code_wherever_the_command_finds_it(stack, monkeypatch):
+    """PATH, the command and an editable install lead to the project, whose own version is another."""
+    repo, call, *_ = stack
+    git(repo, "checkout", "parent")
+    write_program(repo / "bin", "check", "raise SystemExit(0)\n")
+    (repo / "libs/kit").mkdir(parents=True)
+    (repo / "libs/kit/__init__.py").write_text("release = 'merged'\n")
+    (repo / ".gitignore").write_text(".venv\nbuild\n")
+    git(repo, "add", ".gitignore", "bin", "libs")
+    git(repo, "commit", "-m", "check")
+    (repo / "bin/check.py").write_text("raise SystemExit('uncommitted')\n")
+    (repo / "libs/kit/__init__.py").write_text("release = 'uncommitted'\n")
+    python, _ = install_editable(repo, "libs/kit")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(repo / "bin"), os.environ["PATH"]]))
+    kit = [str(repo / python), "-c", "import kit; assert kit.release == 'merged'"]
+    for command in (["check"], [sys.executable, str(repo / "bin/check.py")], kit):
+        result = call("rehearse", *PAIR, "--", *command)
+        assert result["success"] and "note" not in result
+
+    write_program(repo / "build", "check", "raise SystemExit(0)\n")  # Built from the project's own version.
+    named = [str(repo / "build/check.cmd" if os.name == "nt" else repo / "build/check")]
+    assert "Git ignores build/check" in call("rehearse", *PAIR, "--", *named, ok=False)["error"]
+    assert call("rehearse", *PAIR, "--", sys.executable, str(repo / "build/check.py"))["note"] == (
+        "Git ignores build/check.py, so each copy used the project's own.")

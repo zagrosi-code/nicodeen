@@ -28,7 +28,7 @@ _WORDS = {
 }
 _KIND = {word: kind for kind, words in _WORDS.items() for word in words}
 _ANY = "|".join(sorted((word for word in _KIND if word.isalpha() or " " in word), key=len, reverse=True))
-_ITEM = re.compile(rf"(?P<count>\d+) (?:tests? )?(?P<word>{_ANY})\b"
+_ITEM = re.compile(rf"(?P<count>\d+) (?:tests? |scenarios? )?(?P<word>{_ANY})\b"
                    rf"|(?:\b(?P<name>{_ANY})\s*[:=]?\s*|(?P<sign>[+~-]))(?P<value>\d+)", re.I)
 _SECONDS = r"\d+(?:\.\d+)?"
 _LISTED = r"\d+ [a-z]+(?: [a-z]+)?"
@@ -87,6 +87,13 @@ _SUMMARIES = [re.compile(pattern, re.M) for pattern in (
     # Dart and Flutter.
     r"^\d\d:\d\d (?P<items>\+\d+(?: ~\d+)?(?: -\d+)?): (?:All tests passed!|All tests skipped\.|Some tests failed\.)$",
     r"^No tests ran\.$",
+    # Behave, whose features and steps count nothing that its scenarios don't.
+    r"^(?P<items>\d+ scenarios? passed, \d+ failed[^\n]*)$",
+    # Gradle, one line per task, then ScalaTest and sbt.
+    r"^> Task (?::[^\s:]+)*:(?:test|\w*Test) (?:NO-SOURCE|SKIPPED)$",
+    r"^(?:\[\w+\] )?No tests (?:were executed\.$|to run for )",
+    # Turborepo, when the filter left it no script to run.
+    r"^ *Tasks: +0 successful, 0 total$",
 )]
 _PEST_RAN = re.compile(r"\b(?:deprecated|warnings?|notices?|risky)\b")
 # node --test and tape. Node counts a file in which no test ran as one passing test, named after the file. A suite or a
@@ -113,7 +120,7 @@ _OTHERS = re.compile(
     rf"|\b{_PASSES} [1-9]\d{{0,8}}\b(?! ?(?:m?s|sec|min|m|h)\b)"
     r"|\bassertions\s{0,20}[|│]\s{0,40}[1-9]"  # Newman's table.
     r"|^\[\d+/\d+\] Testing "  # swift test --parallel.
-    r"|^> Task :\S*test\S*(?: UP-TO-DATE| FROM-CACHE)?$", re.I | re.M)
+    r"|^> Task (?::[^\s:]+)*:(?-i:test|\w*Tests?)(?: UP-TO-DATE| FROM-CACHE)?$", re.I | re.M)  # Not compileTestJava or testClasses.
 _TAP = re.compile(r"^ok [1-9](?![^\n]*# (?:SKIP|TODO))", re.I | re.M)
 _TASKS = re.compile(r"^ *Tasks: [^\n]+$", re.M)  # Turborepo counts the scripts it ran.
 

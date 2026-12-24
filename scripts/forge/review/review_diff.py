@@ -12,6 +12,7 @@ from ..core import output
 from ..core.models import TeamError
 from ..core.throwaway import ThrowawayFolder
 from ..team import team
+from ..testing import project_copy
 
 EXPORT = re.compile(r"^\s*export\s+(?:default\s+)?(?:declare\s+)?(?:abstract\s+|async\s+)?"
                     r"(?:class|interface|function(?:\s*\*)?|type|const(?:\s+enum)?|let|var|enum|namespace)\s+([\w$]+)", re.MULTILINE)
@@ -125,18 +126,22 @@ def _inspect(path, before, after, findings, gaps):
                    *impact.exported_aliases(before), *impact.exported_aliases(after)})
 
 
-def _reproduce(base, head, args):
+def _reproduce(root, base, head, args, gaps):
     if args.argv[:1] != ["--"] or len(args.argv) < 2:
         raise ValueError("Supply the trusted reproduction command after --.")
-    runs = []
+    argv = args.argv[1:]
     with ThrowawayFolder(prefix="nicodeen-review-") as directory:
-        for label, snapshot in (("before", base), ("after", head)):
-            folder = Path(directory) / label
+        folders = [Path(directory) / label for label in ("before", "after")]
+        for folder, snapshot in zip(folders, (base, head)):
             snapshot.materialize(folder)
-            runs.append(change_snapshot.probe(folder, args.argv[1:], args.timeout))
-    before, after = runs
+        packages, note = project_copy.keep_apart(root, argv, folders[0], Path(directory) / "refused")
+        before, after = (change_snapshot.probe(folder, argv, args.timeout, project=root, packages=packages) for folder in folders)
+    if note:
+        gaps.insert(0, note)
+    if before["returncode"] or before["timed_out"] or after["timed_out"]:
+        gaps.insert(0, "Probe timed out or the baseline failed. The result cannot isolate a regression.")
     return {"before": before["returncode"], "after": after["returncode"],
-            "timed_out": any(run["timed_out"] for run in runs),
+            "timed_out": before["timed_out"] or after["timed_out"],
             "diagnostic": (after["stderr"] or after["stdout"])[-1800:]}
 
 
@@ -212,11 +217,9 @@ def _review(args):
                 analyses.append({"revision": label, **result})
     if args.pr and args.argv:
         raise ValueError("Remote PR code is read-only. Inspect and trust it before probing a local --head.")
-    reproduction = _reproduce(base, head, args) if args.argv else None
+    reproduction = _reproduce(root, base, head, args, gaps) if args.argv else None
     if not reproduction:
         gaps.insert(0, "No check ran. Confirm each candidate with a targeted reproduction.")
-    elif reproduction["before"] or reproduction["timed_out"]:
-        gaps.insert(0, "Probe timed out or the baseline failed. The result cannot isolate a regression.")
     gaps = list(dict.fromkeys(gaps))
     return {"success": True, "base": base.revision, "head": head.revision, "digest": head.digest(),
             "changed": changed, "patches": patches, "findings": findings, "impact": analyses,

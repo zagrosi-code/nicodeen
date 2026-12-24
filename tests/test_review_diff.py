@@ -6,7 +6,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
-from forge_test_helpers import ROOT, git_out, load_zagrosi_module, run_raw
+from forge_test_helpers import ROOT, git_out, install_editable, load_zagrosi_module, run_raw, write_program
 from test_project_commands import BOUND_BY_PERMISSIONS, link_to_itself, unreadable
 
 
@@ -57,6 +57,28 @@ def test_existing_diff_has_caller_evidence_and_a_verified_counterexample(project
     assert "test_non_string_methods_are_not_called" in checked["reproduction"]["diagnostic"]
     assert git_out(project, "status", "--porcelain") == original
     assert not (project / "__pycache__").exists()
+
+
+def test_each_side_of_a_check_runs_its_own_code(project, monkeypatch):
+    """An editable install and a folder on PATH lead to the project, which holds the changed version alone."""
+    (project / "libs/kit").mkdir(parents=True)
+    (project / "libs/kit/__init__.py").write_text("total = 1\n")
+    write_program(project / "bin", "count", "raise SystemExit(0)\n")
+    (project / ".gitignore").write_text(".venv\n")
+    git_out(project, "add", ".")
+    git_out(project, "-c", "commit.gpgsign=false", "commit", "-qm", "kit")
+    python, _ = install_editable(project, "libs/kit")
+    (project / "libs/kit/__init__.py").write_text("total = 2\n")
+    (project / "bin/count.py").write_text("raise SystemExit(1)\n")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(project / "bin"), os.environ["PATH"]]))
+    for command in ([python, "-c", "import kit; assert kit.total == 1"], [str(project / python), "-c", "import kit; assert kit.total == 1"], ["count"]):
+        found = review(project, "--", *command)["reproduction"]
+        assert (found["before"], found["after"]) == (0, 1), found
+    kept = [str(project / python), "-c", "import sys; open(sys.argv[1]).close()", str(project / "orders.db")]
+    assert review(project, "--", *kept)["reproduction"]["before"]  # Neither side has it.
+    (project / ".gitignore").write_text(".venv\norders.db\n")
+    (project / "orders.db").touch()
+    assert "Git ignores orders.db, so each copy used the project's own." in review(project, "--", *kept)["gaps"]
 
 
 def test_pr_review_uses_remote_head_without_creating_local_refs(project, tmp_path):

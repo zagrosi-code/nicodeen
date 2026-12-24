@@ -196,6 +196,17 @@ def install_editable(repo: Path, folder: str, *, finder: str = "") -> tuple[str,
     return str(Path(".venv", "Scripts", "python.exe") if os.name == "nt" else Path(".venv/bin/python")), link
 
 
+def write_program(folder: Path, name: str, code: str) -> None:
+    """Give a folder that PATH can name a program, which runs the Python file beside it."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{name}.py").write_text(code, encoding="utf-8")
+    if os.name == "nt":
+        (folder / f"{name}.cmd").write_text(f'@"{sys.executable}" "%~dp0{name}.py" %*\n', encoding="utf-8")
+    else:
+        (folder / name).write_text(f'#!/bin/sh\nexec "{sys.executable}" "$(dirname "$0")/{name}.py" "$@"\n', encoding="utf-8")
+        (folder / name).chmod(0o755)
+
+
 def load_zagrosi_module(script: Path = SCRIPT):
     from runtime_support import load_runtime
     return load_runtime(script)
