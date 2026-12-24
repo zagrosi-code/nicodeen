@@ -117,14 +117,6 @@ def test_both_sides_of_a_clash_go_to_the_worker(runtime, built):
     assert merge(runtime, repo)["came_in"] == [TWO] and (repo / "shared.txt").read_text().count("first line") == 2
 
 
-def test_a_check_that_tests_nothing_goes_back(runtime, built, monkeypatch):
-    """A test that passes without the change shows nothing of it, although the worker recorded a failing run."""
-    one, = built("one")
-    monkeypatch.setattr(runtime.parallel_merge._Merge, "_put", lambda self, commit: None)
-    report = merge(runtime, one.repo, code=1)
-    assert "passes even without its change" in report["not_in"][ONE] and not records(one.repo) and git(one.repo, "log", "--format=%s", "-1") == "plan several sections"
-
-
 def test_changes_in_this_checkout_are_left_alone(runtime, built):
     one, = built("one")
     (one.repo / "source.py").write_text("value = 7\n")

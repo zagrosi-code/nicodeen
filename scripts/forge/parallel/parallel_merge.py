@@ -8,7 +8,8 @@ from __future__ import annotations
 import argparse
 from collections.abc import Collection
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import re
 import time
 from typing import Any
 
@@ -35,6 +36,8 @@ from . import parallel_worktree as _worktree
 
 SECONDS = 540  # For one check, as implement-verify takes it.
 DEFERRED = ["--review-status", _policy.DEFERRED_REVIEW]  # How a section is recorded whose review waits for the one of the whole change.
+# Tests that stand in a source file: Rust's, its examples in comments, those of Python and Elixir, Vitest's, Zig's and D's.
+INSIDE = re.compile(r"#\[(?:\w+::)*test\b|#\[cfg\(test\)\]|^\s*//[/!]\s*```|^[\s/#*!]*(?:>>>|iex(?:\(\d+\))?>) |\bimport\.meta\.vitest\b|^\s*(?:test \"[^\"]*\"|unittest)\s*\{")
 
 
 class NotIn(ValueError):
@@ -51,8 +54,7 @@ class _Merge:
     def __init__(self, run: _ledger.Run, worker: _ledger.Worker, review: Collection[str], waiver: list[str] | None):
         self.run, self.worker, self.review = run, worker, review
         self.root, self.target, self.planning = Path(run.root), worker.home(run.root), Path(worker.planning)
-        self.said = _claims.told(worker)
-        self.waiver = waiver or (self.said["waiver"] if len(self.said.get("waiver", [])) == 2 else None)
+        self.said, self.waiver = _claims.told(worker), waiver
         self.plan = _scope.plan_paths(self.planning, self.target, self.root)
         self.seconds = float(run.options.get("timeout") or SECONDS)
         self.before = self.after = ""
@@ -76,7 +78,7 @@ class _Merge:
             self.fails(argv, "\n".join(filter(None, (answer.get("stdout_tail"), answer.get("stderr_tail")))) if "outcome" in answer else str(answer.get("error")))
 
     def fails(self, argv: list[str], said: str) -> None:
-        """A check that passed in the worktree fails here: because of what came in since, or because of this checkout."""
+        """A check that passed in the worktree fails here: because of what came in since its worker saw it, or because of this checkout."""
         shown, end = _output.pretty_command(argv), "\n".join(said.splitlines()[-15:])
         if self.worker.base != self.before:
             raise NotIn("together", f"with what came in since it started, `{shown}` fails. That work is in its folder now:\n{end}", theirs=True)
@@ -115,6 +117,8 @@ class _Merge:
             commit = _worktree.collect(Path(worker.worktree), worker.branch, worker.leave_out, worker.base,
                                        _markdown.brief(self.said.get("message", ""), 100) or f"Build {worker.section}")
         except ValueError as exc:
+            if why := _worktree.refuses_commits(Path(worker.worktree)):
+                raise NotIn("checkout", f"Git makes no commit in {worker.worktree}: {why}") from exc
             raise NotIn("commit", f"its files cannot be committed: {exc}", theirs=True) from exc
         if added := _claims.slipped_in(self.run, worker, commit):
             raise NotIn("commit", f"its commit holds more than what was checked, as a commit hook can add it: {'; '.join(item.says for item in added)}", theirs=True)
@@ -154,35 +158,51 @@ class _Merge:
                 f"clash so that both keep what they wanted, take the marks out, and record the checks passing again:\n{wanted.strip()}")
 
     def install(self) -> None:
-        """Bring this checkout's packages up to a lock file that came in."""
+        """Give this checkout the packages of its lock file, where the merge changed that."""
         locks = {lock for names in _collisions.LOCKS.values() for lock in names}
         if not any(Path(name).name in locks for name in self.changed):
             return
         for item in _packet.set_up_commands(self.run):
             code, said = _worktree.run(self.root / item.folder, item.command, seconds=_worktree.SET_UP_SECONDS)
             if code:
-                raise NotIn("here", f"{item.shown} fails in {self.root} after the merge: {said[-600:]}")
+                raise NotIn("here", f"{item.shown} fails in {self.root}: {said[-600:]}")
 
-    def _put(self, commit: str) -> None:
-        """Give the section's own source, but not its tests, the state it had at a commit."""
+    def _put(self, commit: str, names: Collection[str]) -> None:
+        """Give files of the section the state they had at a commit."""
+        _worktree.git(self.root, "checkout", "-q", "--no-overlay", commit, "--", *(f":(literal,top){name}" for name in names))
+
+    def fails_first(self, main: list[str], red: dict[str, Any] | None) -> None:
+        """Record that a check fails here with the section's tests alone, so that the pass after it shows what its change does. Where no state has the
+        one without the other, the failing run that its worker recorded has to do."""
         source = [name for name in self.changed if not _markdown.is_test_path(name)]
-        if source:
-            _worktree.git(self.root, "checkout", "-q", "--no-overlay", commit, "--", *(f":(literal,top){name}" for name in source))
-
-    def fails_first(self, main: list[str]) -> None:
-        """Record that a check fails here with the section's tests alone, so that the pass after it shows what its change does."""
-        self._put(self.before)
-        try:
-            answer = self.capture("--", *main)
-            failed = _red_runs.current_red(self.planning, self.worker.short, self.target) is not None
-        finally:
-            time.sleep(1.05 - time.time() % 1)  # Compiled files count as new for the whole second in which their source was written.
-            self._put("HEAD")
-        if self.waiver and not failed or failed:
+        # A section that builds nothing but a helper for tests has that one put back.
+        without = source or [name for name in self.changed if not _markdown.is_test_path(PurePosixPath(name).name)]
+        failed, answer = False, {"outcome": "passed"}
+        if without:
+            self._put(self.before, without)
+            try:
+                answer = self.capture("--", *main)
+                failed = _red_runs.current_red(self.planning, self.worker.short, self.target) is not None
+            finally:
+                time.sleep(1.05 - time.time() % 1)  # Compiled files count as new for the whole second in which their source was written.
+                self._put("HEAD", without)
+        if failed or self.waiver:
             return
-        shown = _output.pretty_command(main)
-        raise NotIn("red", f"`{shown}` {'passes' if answer.get('outcome') == 'passed' else 'shows nothing (' + str(answer.get('error')) + ')'} "
-                           "even without its change, so it tests nothing of it", theirs=True)
+        why = "It changes tests alone, so no run here can lack what they test" if not without else (
+            "Its tests stand in the files of its source, so no run here can lack the one without the other" if source and self._inside(source) else "")
+        if red and why:
+            reason = f"{why}. Its agent recorded the check failing: exit {red['exit_code']}, {red['finished_at']}."
+            self.waiver = ["config", reason]
+            self.worker = _ledger.change(self.run, self.worker.section, accepted={**self.worker.accepted, "waived:config": reason})
+            return
+        shown = "passes" if answer.get("outcome") == "passed" else f"shows nothing ({answer.get('error')})"
+        raise NotIn("red", f"`{_output.pretty_command(main)}` {shown} even without its change, so it tests nothing of it", theirs=True)
+
+    def _inside(self, source: Collection[str]) -> bool:
+        """Whether tests came in with these files."""
+        text = _provenance.git(self.root, "diff", "--no-ext-diff", "--no-textconv", "--unified=0", self.before, self.after, "--",
+                               *(f":(literal,top){name}" for name in source)) or ""
+        return any(INSIDE.search(line[1:]) for line in text.splitlines() if line.startswith("+"))
 
     def prove(self) -> None:
         """Run every check of the section on the merged result, the one that failed first last: its run is the one that is recorded."""
@@ -190,12 +210,14 @@ class _Merge:
         # Each check the way its worker ran it last, such as through `uv run`.
         asked = [] if inspected else [(check, self.here(runs[-1]["command"]) if (runs := _claims.runs_of(worker, check)) else check)
                                       for check in _checks.checks(worker.plan, worker.short)]
-        main = []
+        main, red = [], None
         if asked:
-            reds = [run["command"] for run in _red_runs._receipts(Path(worker.plan), worker.short) if _red_runs.red_problem(run) is None]
-            main = next((ran for red in reversed(reds) for check, ran in asked if _checks.covers(red, check)), asked[-1][1])
+            reds = [run for run in _red_runs._receipts(Path(worker.plan), worker.short) if _red_runs.red_problem(run) is None]
+            main, red = next(((ran, red) for red in reversed(reds) for check, ran in asked if _checks.covers(red["command"], check)), (asked[-1][1], None))
+            if not (self.waiver or red) and len(given := self.said.get("waiver", [])) == 2:  # What its worker says counts only where no run does.
+                self.waiver = given
             if not self.waiver or self.waiver[0] == "refactor":
-                self.fails_first(main)
+                self.fails_first(main, red)
         for _, check in asked:
             if check != main:
                 self.passes("--", *check)
@@ -213,18 +235,20 @@ class _Merge:
         _ledger.change(self.run, worker.section, proved=self.ran)  # Before its record, which may be the last thing that this command does.
 
     def _others(self) -> None:
-        """Run the checks of the sections that came in since this one started: no run has seen them together yet."""
+        """Run the checks of the sections that came in since this one started. Its worker may have their work in its folder by now, but it does
+        not run their checks."""
         ran = [(self.target, check) for check in self.ran]
         for other in self.run.workers.values():
-            if other.merge and other.section != self.worker.section and not _provenance.is_ancestor(self.root, other.merge, self.worker.base):
+            if other.merge and other.section != self.worker.section and not _provenance.is_ancestor(self.root, other.merge, self.worker.start):
                 for check in other.proved:
                     if (what := (other.home(self.run.root), check)) not in ran:
                         ran.append(what)
                         code, said = _worktree.run(*what, seconds=self.seconds)
                         if code:
                             end = "\n".join(said.splitlines()[-15:])
-                            raise NotIn("together", f"with it, `{_output.pretty_command(check)}` of {other.section} fails, which came in since it started. "
-                                                    f"That work is in its folder now:\n{end}", theirs=True)
+                            knew = _provenance.is_ancestor(self.root, other.merge, self.worker.base)  # Then it broke that itself.
+                            raise NotIn("breaks" if knew else "together", f"with it, `{_output.pretty_command(check)}` of {other.section} fails, which came in "
+                                                                          f"since it started. That work is in its folder now:\n{end}", theirs=True)
 
     def record(self) -> None:
         """Record the section in the coordinator's checkout, with the runs that were captured there."""
@@ -250,11 +274,20 @@ class _Merge:
             raise NotIn("record", f"its record is refused: {answer}")
 
     def take_back(self) -> str:
-        """Undo the merge while nothing builds on it; why it stays, or nothing."""
-        if not self.after or _provenance.commit_id(self.root, "HEAD") != self.after:
-            return "" if not self.after else f"The merge {self.after[:9]} is still in {self.root}, where other commits follow it"
+        """Undo the merge while nothing builds on it, and the packages that came with it. What of it is still here, or nothing."""
+        if not self.after:
+            return ""
+        if _provenance.commit_id(self.root, "HEAD") != self.after:
+            return f"The merge {self.after[:9]} is still in {self.root}, where other commits follow it"
         code, said = _worktree.run(self.root, ["git", "reset", "--keep", self.before])
-        return f"The merge {self.after[:9]} is still in {self.root}, because Git does not take it back: {said}" if code else ""
+        if code:
+            return f"The merge {self.after[:9]} is still in {self.root}, because Git does not take it back: {said}"
+        self.after = ""
+        try:
+            self.install()
+        except NotIn as exc:
+            return f"The packages in {self.root} may still be the ones that came with it: {exc}"
+        return ""
 
 
 def _helped(folder: Path, *args: str) -> str:
@@ -289,10 +322,10 @@ def bring_in(run: _ledger.Run, worker: _ledger.Worker, review: Collection[str], 
         step.record()
     except (OSError, ValueError) as exc:
         why = exc if isinstance(exc, NotIn) else NotIn("here", str(exc))
-        stays = step.take_back()
-        if why.kind in {"together", "red"} and not stays:
+        left = step.take_back()
+        if why.kind in {"together", "red"} and not left:
             _follow(run, run.workers[worker.section], step.before)
-        raise _keep(run, worker, NotIn(why.kind, f"{why}\n{stays}" if stays else str(why), theirs=why.theirs and not stays), step.before if stays else "") from exc
+        raise _keep(run, worker, NotIn(why.kind, f"{why}\n{left}" if left else str(why), theirs=why.theirs and not left), step.before if step.after else "") from exc
     return _is_in(run, worker, step.after)  # Its record stands from here on, so nothing takes the merge back any more.
 
 

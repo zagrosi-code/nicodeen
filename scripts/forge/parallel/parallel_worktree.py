@@ -335,15 +335,24 @@ def _reveal(folder: Path, env: dict[str, str]) -> None:
         _index(folder, env, "update-index", f"--no-{flag}", "-z", "--stdin", names=[name for name, kind in hidden if kind == flag])
 
 
+def _new(folder: Path, plan: Collection[str]) -> list[bytes]:
+    """The files that Git does not know yet, but none of the plan's and none in a tool's folder. A repository of its own is one name with a slash."""
+    return [name for name in _git_listing.untracked(folder) if not _mutable_inputs.in_tool_folder(text := os.fsdecode(name))
+            and not any(text == part or text.startswith(f"{part}/") for part in plan)]
+
+
+def nested(folder: Path, plan: Collection[str]) -> list[str]:
+    """The repositories in a worktree that are none of its submodules, such as a clone to look things up in."""
+    return [os.fsdecode(name).rstrip("/") for name in _new(folder, plan) if name.endswith(b"/")]
+
+
 def _stage(folder: Path, plan: Collection[str], env: dict[str, str], *intent: str) -> None:
     """Make an index hold a worker's work: every change to a file that Git knows, and every new file. The plan is none of it, and neither
     is what lies in a tool's folder, such as a `node_modules/` that nobody told Git to ignore."""
     _reveal(folder, env)
     if not intent:
         _index(folder, env, "add", "--update", "--", *besides(plan))
-    new = [name for name in _git_listing.untracked(folder) if not name.endswith(b"/")  # So Git lists a repository of its own.
-           and not _mutable_inputs.in_tool_folder(text := os.fsdecode(name)) and not any(text == part or text.startswith(f"{part}/") for part in plan)]
-    if new:
+    if new := [name for name in _new(folder, plan) if not name.endswith(b"/")]:
         _index(folder, env, "--literal-pathspecs", "add", *intent, "--pathspec-from-file=-", "--pathspec-file-nul", names=new)
 
 
@@ -375,6 +384,13 @@ def collect(folder: Path, branch: str, plan: Collection[str], base: str, message
             if again or not changed(folder, plan, staged=False):
                 raise  # Else a hook, such as a formatter, changed files and wants them added again.
     return _provenance.commit_id(folder, "HEAD") or ""
+
+
+def refuses_commits(folder: Path) -> str:
+    """Why Git makes no commit in a worktree at all, such as a name or a signature that it lacks. Nothing where only a hook can be in the way."""
+    signs = (_provenance.git(folder, "config", "--type=bool", "commit.gpgsign", check=False) or "").strip() == "true"
+    code, said = run(folder, ["git", "commit-tree", *(["-S"] if signs else []), "-p", "HEAD", "-m", "a try", "HEAD^{tree}"])  # On no branch.
+    return _end(said) if code else ""
 
 
 def snapshot(folder: Path, plan: Collection[str]) -> str:

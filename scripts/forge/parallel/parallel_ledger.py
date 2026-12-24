@@ -68,6 +68,7 @@ class Worker:
     found: list[dict[str, Any]] = field(default_factory=list)  # What the last check of its words found open, and when that was.
     checked: str = ""
     accepted: dict[str, str] = field(default_factory=dict)  # Mismatches that the coordinator settled, with the reasons.
+    settled: dict[str, str] = field(default_factory=dict)  # And with a digest of what each of them was about.
     asked: str = ""  # The decision about it that the coordinator was told of last.
     commit: str = ""  # Its work, once collected.
     merging: str = ""  # Where the coordinator's branch stood when a merge began that is not over.

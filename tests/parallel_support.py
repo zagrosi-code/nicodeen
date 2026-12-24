@@ -62,11 +62,11 @@ def write_sections(unit: Path, parts: Mapping[str, Part], check=there) -> None:
     declare_test_command(unit, *check(*dict.fromkeys(path for part in parts.values() for path in part.owns)))
 
 
-def plan_repo(tmp_path: Path, parts: Mapping[str, Part], *, files: Mapping[str, str] | None = None, ignore: str = "") -> Path:
+def plan_repo(tmp_path: Path, parts: Mapping[str, Part], *, files: Mapping[str, str] | None = None, ignore: str = "", check=there) -> Path:
     """A repository with an admitted plan of these sections, and these files committed before it."""
     repo = new_repository(tmp_path / "repo", ignore=ignore)
     write_files(repo, {CHECK: RUNNER, **(files or {})})
-    write_sections(repo / PLAN, parts)
+    write_sections(repo / PLAN, parts, check)
     commit(repo, "plan several sections")
     return repo
 

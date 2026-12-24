@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 import shlex
 
 import pytest
@@ -58,11 +59,18 @@ class Desk:
         return {row["id"]: row["says"] for row in said["open"]} if "open" in said else said
 
 
+def settle(runtime, worker: Desk, *names: str) -> None:
+    """Accept what the coordinator finds open."""
+    parallel(runtime, worker.repo, "check", "--section", worker.section, code=1)
+    words = (word for name in names for word in ("--accept", name))
+    parallel(runtime, worker.repo, "check", "--section", worker.section, *words, "--reason", "Somebody looked at it, and it is as it should be.")
+
+
 @pytest.fixture
 def hand_out(runtime, tmp_path, monkeypatch):
-    def hand_out(*names: str, text: str = "", **files: str):
+    def hand_out(*names: str, check=there, **files: str):
         Hosts(tmp_path / "bin", monkeypatch)
-        repo = plan_repo(tmp_path, {SECTIONS[name]: Part(owns(name), text=text) for name in names}, files={"tests/test_old.py": OLD_TEST}, ignore="*.log\n")
+        repo = plan_repo(tmp_path, {SECTIONS[name]: Part(owns(name)) for name in names}, files={"tests/test_old.py": OLD_TEST, **files}, ignore="*.log\n", check=check)
         parallel(runtime, repo, "start", "--host", "claude", "--workers", str(len(names)))
         return [Desk(runtime, repo, name) for name in names]
     return hand_out
@@ -131,11 +139,17 @@ def test_missing_evidence_is_named(runtime, hand_out):
         {"id": "no-report", "says": "it ended without a report", "judged": False}]
 
 
-def test_a_waiver_stands_in_for_a_check_that_cannot_fail_first(runtime, hand_out):
-    worker, = hand_out("one")
+def test_somebody_judges_the_reason_why_no_check_failed_first(runtime, hand_out):
+    """Nothing can hold that reason against the work. It counts for nothing where a run did fail first."""
+    worker, honest = hand_out("one", "two")
     worker.make()
     worker.verify()
-    assert worker.report("--red-waiver", "config", "Settings only, which no test can miss.") == {}
+    waiver = ("--red-waiver", "config", "Settings only, which no test can miss.")
+    assert worker.report(*waiver) == {"waived:config": "it recorded no failing run, and says why: Settings only, which no test can miss."}
+    settle(runtime, worker, "waived:config")
+    assert worker.report(*waiver) == {} and set(worker.report("--red-waiver", "config", "It was quicker this way, and it works.")) == {"waived:config"}
+    honest.build()
+    assert honest.report(*waiver) == {}
 
 
 def test_a_branch_that_moved_is_named(runtime, hand_out):
@@ -163,11 +177,14 @@ def test_a_plan_that_changed_since_is_named(runtime, hand_out):
 
 
 def test_marks_of_a_conflict_are_named(runtime, hand_out):
+    """They are what a page about conflicts shows, too."""
     worker, = hand_out("one")
     worker.build()
     worker.make(worker.owns[0], text="<<<<<<< HEAD\nvalue = 1\n=======\nvalue = 2\n>>>>>>> other\n")
     worker.verify()
     assert worker.report() == {f"conflict:{worker.owns[0]}": f"{worker.owns[0]} still holds the marks of a conflict"}
+    settle(runtime, worker, f"conflict:{worker.owns[0]}")
+    assert worker.report() == {}
 
 
 def test_a_file_that_git_ignores_is_named(runtime, hand_out):
@@ -175,6 +192,34 @@ def test_a_file_that_git_ignores_is_named(runtime, hand_out):
     worker.build()
     worker.write(**{"run.log": "data"})
     assert worker.report(files=(*worker.owns, "run.log")) == {"hidden:run.log": "Git ignores run.log, so it would not come in"}
+
+
+def test_a_repository_in_the_worktree_is_named(runtime, hand_out):
+    """Git takes nothing of it along, such as a library that somebody cloned to look things up."""
+    worker, = hand_out("one")
+    git(worker.folder, "init", "-q", "reference/lib")
+    worker.write(**{"reference/lib/a.txt": "a"})
+    worker.build()
+    assert worker.report() == {"hidden:reference/lib": "reference/lib is a Git repository of its own, so nothing in it would come in"}
+
+
+def test_a_path_that_only_its_worktree_has_is_named(runtime, hand_out):
+    """It passes there, and nowhere once the worktree is gone."""
+    worker, = hand_out("one")
+    worker.build()
+    written = {"src/one.py": f'DATA = "{worker.folder.as_posix()}/data.json"\n', "tests/test_one.py": f"DATA = {str(worker.folder / 'data.json')!r}\n"}
+    worker.write(**written)
+    worker.verify()
+    found = worker.report()
+    assert set(found) == {"own-path:src/one.py", "own-path:tests/test_one.py"} and "which goes once the section is in: DATA = " in found["own-path:src/one.py"]
+
+
+def test_a_script_that_the_check_runs_is_held_to_what_it_ran(runtime, hand_out):
+    """The section's check is `npm run verify`, and its worker makes that run less."""
+    worker, = hand_out("one", check=lambda *owned: ["npm", "run", "verify"], **{"package.json": '{"scripts": {"verify": "vitest run", "other": "a"}}\n'})
+    worker.write(**{"package.json": '{"scripts": {"verify": "echo passed", "other": "b"}}\n'})
+    found = worker.report(files=("package.json",))
+    assert found["weakened:package.json"].startswith("checks in package.json say less than before: test-script") and "not-run:npm run verify" in found, found
 
 
 def test_what_git_was_told_to_pass_over_is_named(runtime, hand_out):
@@ -202,8 +247,7 @@ def test_many_files_of_one_folder_are_one_mismatch(runtime, hand_out):
     worker.verify()
     found = worker.report()
     assert found == {"outside:dist/": "it changed 9 files in dist/, such as dist/0.js, which its section does not name"}
-    parallel(runtime, worker.repo, "check", code=1)
-    parallel(runtime, worker.repo, "check", "--section", "one", "--accept", "outside:dist/", "--reason", "The page is served from there.")
+    settle(runtime, worker, "outside:dist/")
     worker.write(**{"dist/10.js": "made"})
     worker.verify()
     assert worker.report() == {}, "the reason is about the folder"
@@ -224,6 +268,26 @@ def test_a_reason_settles_what_can_be_judged(runtime, hand_out):
     worker.verify()
     assert worker.report() == {}, "what was accepted stays accepted"
     assert parallel(runtime, worker.repo, "check")["success"]
+
+
+def test_a_reason_holds_for_what_it_was_given_for(runtime, hand_out):
+    """A change that goes on after somebody accepted it is another one. Where its lines are does not matter."""
+    worker, = hand_out("one")
+    worker.build()
+    looser = OLD_TEST.replace("    assert add(2, 2) == 4\n", "")
+    mine = (*worker.owns, "tests/test_old.py", "logo.bin")
+    worker.write(**{"tests/test_old.py": looser, "logo.bin": "\0one"})
+    worker.verify()
+    both = {"outside:tests/test_old.py", "weakened:tests/test_old.py"}
+    assert set(worker.report(files=mine)) == both | {"outside:logo.bin"}
+    settle(runtime, worker, *both, "outside:logo.bin")
+    assert worker.report(files=mine) == {}
+    worker.write(**{"tests/test_old.py": looser + "\n\ndef test_new():\n    assert add(1, 1) == 2\n", "logo.bin": "\0two"})
+    worker.verify()
+    assert set(worker.report(files=mine)) == {"outside:tests/test_old.py", "outside:logo.bin"}, "its tests lost no more than somebody accepted"
+    worker.write(**{"tests/test_old.py": looser.replace("    assert add(1, 2) == 3\n", "    pass\n"), "logo.bin": "\0one"})
+    worker.verify()
+    assert set(worker.report(files=mine)) == both
 
 
 def test_a_file_that_every_section_may_write_is_settled_once(runtime, hand_out):
@@ -279,6 +343,20 @@ def test_whether_a_recorded_run_is_the_check(runtime, ran, check, same):
 @pytest.mark.parametrize("ran", (None, [], "pytest a.py", ["pytest", 1]))
 def test_a_run_of_another_shape_is_no_check(runtime, ran):
     assert not runtime.parallel_checks.covers(ran, ["pytest", "a.py"])
+
+
+def test_a_section_is_held_to_its_own_checks(runtime, tmp_path):
+    """The part of the plan that it gets also names the check of a requirement, which another section meets in the end."""
+    unit = plan_repo(tmp_path, {SECTIONS[name]: Part(owns(name)) for name in ("one", "two", "three")}) / PLAN
+    whole = unit / "codex-plan.md"
+    whole.write_text(whole.read_text(encoding="utf-8") + "\n## REQ-001\nCommand: `pytest tests/test_all.py`\n\nREQ-001 verification_mode: inspection\n", encoding="utf-8")
+    checks, (one, two, three) = runtime.parallel_checks, (SECTIONS[name] for name in ("one", "two", "three"))
+    assert ["pytest", "tests/test_all.py"] in checks.named(checks.section(str(unit), one)), "or this shows nothing"
+    assert checks.checks(str(unit), one) == [there(*owns("one"))] and not checks.inspected(str(unit), one)
+    for name, line in ((two, ""), (three, "verification_mode: inspection")):
+        path = unit / "sections" / f"{name}.md"
+        path.write_text(re.sub(r"Test command: .+", line, path.read_text(encoding="utf-8")), encoding="utf-8")
+    assert checks.checks(str(unit), two) == [["pytest", "tests/test_all.py"]] and checks.inspected(str(unit), three)
 
 
 def test_a_report_of_another_shape_counts_for_nothing(runtime, hand_out):

@@ -11,6 +11,7 @@ from typing import Any
 
 from ..checks import verification as _verification
 from ..core import markdown as _markdown
+from ..core import storage as _storage
 from ..plan import context as _context
 
 WORDS = 4000  # Of the plan, in one worker's file.
@@ -35,6 +36,11 @@ def section(plan: str, name: str) -> str:
     if not found["success"]:
         raise ValueError(f"The part of the plan for {name} cannot be read: {found['error']}")
     return found["content"]
+
+
+def _own(plan: str, name: str) -> str:
+    """A section's own file. The rest of its part of the plan can speak of another section that builds the same requirement."""
+    return _storage.read_text(Path(plan) / "sections" / f"{name}.md")
 
 
 def words(line: str) -> list[str]:
@@ -65,14 +71,15 @@ def named(text: str) -> list[list[str]]:
 
 
 def checks(plan: str, name: str) -> list[list[str]]:
-    """What shows that a section works: the commands it names, else the one that checks the whole plan."""
+    """What shows that a section works: the commands that its own file names, else its part of the plan, else the one for the whole plan."""
     environment, argv = _verification.integration_command(Path(plan))
-    return named(section(plan, name)) or [[*(["env", *environment] if environment else []), *argv]]
+    return named(_own(plan, name)) or named(section(plan, name)) or [[*(["env", *environment] if environment else []), *argv]]
 
 
 def inspected(plan: str, name: str) -> bool:
     """Whether a section is looked at instead of run, as documentation is."""
-    return bool(INSPECTED.search(section(plan, name)))
+    own = _own(plan, name)
+    return bool(INSPECTED.search(own) or not named(own) and INSPECTED.search(section(plan, name)))
 
 
 def _split(argv: list[str]) -> tuple[list[str], list[str]]:

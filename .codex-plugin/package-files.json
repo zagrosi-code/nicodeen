@@ -585,6 +585,7 @@
   "tests/test_parallel_handout.py",
   "tests/test_parallel_merge.py",
   "tests/test_parallel_ownership.py",
+  "tests/test_parallel_prove.py",
   "tests/test_parallel_run.py",
   "tests/test_parallel_workers.py",
   "tests/test_parsed_plan_reuse.py",

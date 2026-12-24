@@ -133,7 +133,7 @@ jobs:
         run: python -m pytest -q -n auto --dist loadgroup tests/test_carried_sections.py --durations=20 --durations-min=1
       - name: Check parallel builds
         if: contains(matrix.suites, 'parallel')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_parallel_choice.py tests/test_parallel_handout.py tests/test_parallel_claims.py tests/test_parallel_merge.py tests/test_parallel_run.py --durations=20 --durations-min=1
+        run: python -m pytest -q -n auto --dist loadgroup tests/test_parallel_choice.py tests/test_parallel_handout.py tests/test_parallel_claims.py tests/test_parallel_merge.py tests/test_parallel_prove.py tests/test_parallel_run.py --durations=20 --durations-min=1
       - name: Check project workflows
         if: contains(matrix.suites, 'project')
         run: python -m pytest -q -n auto --dist loadgroup tests/test_workflow_admission.py tests/test_trial_realism.py tests/test_project_commands.py --durations=20 --durations-min=1
