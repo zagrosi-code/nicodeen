@@ -9,6 +9,12 @@ Say “use nicodeen to make this codebase easy for agents to work in”.
 - `where invoice reminder` names the places to open first, what each is for, its tests and the command that runs them. Replayed on sixteen open-source projects, it brought up more of the past changes than a plain search on every one.
 - `agent-ready --keep` writes limits that only fall, and `agent-ready --check` fails [CI](https://zagrosi-code-nicodeen.docs7.io/ci#fail-a-build-without-a-model) or the finish check when a file outgrows its limit, generated files turn up in searches, a new file doesn't say what it is for, or searches find clearly less than before.
 
+## 0.11.2 — a quicker start, and code in folders
+
+- Every command and hook starts with less work. nicodeen checks its own files before it runs any of them, and it now walks to each folder once instead of to every file. On a Mac, the guard's answer to a tool call takes about an eighth less processor time.
+- The runtime's modules sit in folders named for what they do, such as `guard`, `undo`, `review` and `pull_requests`, and each says in its first line what it is for. [AGENTS.md](https://github.com/zagrosi-code/nicodeen/blob/main/AGENTS.md#modules) leads contributors from a command to its code and its tests.
+- Commands, options, saved records and installed hooks stay as they are.
+
 ## 0.11.1 — a finished check keeps its answer on Windows
 
 - On Windows, `design check` could do all its work and then answer only `[WinError 5] Access is denied`, because the browser still held a file of its temporary folder. nicodeen now tries again for two seconds, gives the answer either way and names on stderr a folder it had to leave behind.

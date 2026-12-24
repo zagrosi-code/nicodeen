@@ -53,7 +53,7 @@ for a moment before calling it a failure, as `child_process._terminate` does. A 
 state still: a helper outside the group that is slow to reap the child it put there.
 
 ## Place every other section's work before asking what one changed
-paths: scripts/forge/own_change.py, scripts/forge/before_runs.py
+paths: scripts/forge/checks/own_change.py, scripts/forge/checks/before_runs.py
 applies_when: telling from Git which commits or files are a section's own
 retire_when: commits name the section they belong to
 

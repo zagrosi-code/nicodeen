@@ -9,6 +9,8 @@ import json
 from pathlib import Path
 import sys
 
+import plugin_layout
+
 
 def files(root: Path) -> dict[str, str]:
     return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
@@ -210,8 +212,8 @@ def workflow_summary(plugin_root: Path, workspace: Path, depth: str) -> int:
         runtime = launcher.load_runtime()
     except ImportError:
         return launcher.main(argv)  # Preserve the launcher's integrity-failure contract.
-    output = importlib.import_module(runtime.MODULE_NAMES["forge/output.py"])
-    artifacts = importlib.import_module(runtime.MODULE_NAMES["forge/artifacts.py"])
+    output = importlib.import_module(plugin_layout.runtime_module(runtime, "output"))
+    artifacts = importlib.import_module(plugin_layout.runtime_module(runtime, "artifacts"))
     original_print = output.print_json
     resolved_depth = artifacts.planning_depth(planning)
     if ("lean" if resolved_depth == "fast" else resolved_depth) != depth:

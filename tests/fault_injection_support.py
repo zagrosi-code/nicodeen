@@ -16,6 +16,7 @@ from forge_test_helpers import (
     ROOT,
     run_script_raw,
 )
+from runtime_support import module_file
 
 
 # The one bound on every wait for a runtime child: a busy machine can stall one for many seconds.
@@ -98,7 +99,8 @@ def instrument_runtime_modules(
                     fragment = re.sub(rf"(?<![\w.]){symbol}\b", f"_{owner}.{symbol}", fragment)
         return fragment
 
-    texts = {name: (plugin_root / "scripts/forge" / f"{name}.py").read_text() for name in module_names}
+    paths = {name: module_file(name, plugin_root / "scripts/forge") for name in module_names}
+    texts = {name: path.read_text() for name, path in paths.items()}
     changed = set()
     for needle, replacement in replacements.items():
         matches = []
@@ -115,7 +117,7 @@ def instrument_runtime_modules(
         texts[name] = texts[name][:match.start()] + injected + texts[name][match.end():]
         changed.add(name)
     for name in changed:
-        path = plugin_root / "scripts/forge" / f"{name}.py"
+        path = paths[name]
         anchor = "from __future__ import annotations\n"
         helper = "\nimport os\nimport signal\nimport time\nfrom pathlib import Path\n" + qualify(insertion, name)
         assert texts[name].count(anchor) == 1
