@@ -1,7 +1,8 @@
 """List what an attacker would try first in a web project: every door, every open table and every secret in reach.
 
-It reads files and runs nothing. Each row is a lead to try against a local copy: a door with a check in sight can still
-hand one customer's data to another, and one without may be public on purpose. Secrets are named by place, never shown."""
+It reads files and Git's history, and runs none of the project's code. Each row is a lead to try against a local copy:
+a door with a check in sight can still hand one customer's data to another, and one without may be public on purpose.
+Secrets are named by place, never shown."""
 
 from __future__ import annotations
 

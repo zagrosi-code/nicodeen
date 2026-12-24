@@ -4,12 +4,12 @@ from __future__ import annotations
 import ast
 import difflib
 import re
-import tempfile
 from pathlib import Path
 
 from ..changes import change_snapshot, impact
 from ..changes.provenance import git, repo_root
 from ..core import output
+from ..core.throwaway import ThrowawayFolder
 from ..team import team
 from ..core.models import TeamError
 
@@ -57,7 +57,7 @@ def _snapshots(root, args):
     elif not re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)[\w.-]+/[\w.-]+/?", url):
         raise ValueError("Use a GitHub remote or local mirror, or review fetched revisions using --head.")
     # Fetch both names in a single negotiation. No FETCH_HEAD, ref, object or checkout in the source changes.
-    with tempfile.TemporaryDirectory(prefix="nicodeen-pr-") as directory:
+    with ThrowawayFolder(prefix="nicodeen-pr-") as directory:
         scratch = Path(directory)
         git(scratch, "init", "--bare", "--template=")
         git(scratch, "fetch", "--no-tags", "--no-recurse-submodules", "--", url,
@@ -129,7 +129,7 @@ def _reproduce(base, head, args):
     if args.argv[:1] != ["--"] or len(args.argv) < 2:
         raise ValueError("Supply the trusted reproduction command after --.")
     runs = []
-    with tempfile.TemporaryDirectory(prefix="nicodeen-review-") as directory:
+    with ThrowawayFolder(prefix="nicodeen-review-") as directory:
         for label, snapshot in (("before", base), ("after", head)):
             folder = Path(directory) / label
             snapshot.materialize(folder)

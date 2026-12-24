@@ -10,11 +10,11 @@ import os
 from pathlib import Path
 import shlex
 import subprocess
-import tempfile
 from typing import Any, NamedTuple
 
 from ..changes import diffs
 from ..core import output, storage
+from ..core.throwaway import ThrowawayFolder
 from ..implement import state
 from ..implement.scheduling import (ProgressSteps, Refusal, admitted_contract, lost_reanchors, progress_steps, refused,
                                     restore, restored_notes)
@@ -381,7 +381,7 @@ def _base_source(target: Path, base: str, captured_at: str, recorded: dict[str, 
                             if mode not in ("100644", "100755")):
             raise Refusal("reanchor-refused", f"--base {commit} holds {', '.join(linked)} as links or submodules, "
                           "which compatibility inputs never are.")
-        with tempfile.TemporaryDirectory() as scratch:
+        with ThrowawayFolder() as scratch:
             # One temporary index and one checkout write every file as `git --attr-source=<base> checkout <base> --
             # <path>` would: with the base's own `.gitattributes`, this repository's filters and the umask, whatever
             # the work tree holds now. The index never splits, which would leave a shared index file in `.git`.

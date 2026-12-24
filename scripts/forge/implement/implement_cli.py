@@ -67,11 +67,8 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("command_argv", nargs=argparse.REMAINDER, help="State-first baseline or done: the check after --.")
     p.set_defaults(handler=("implement.scheduling", "implement_progress"))
 
-    p = sub.add_parser(
-        "implement-record-section",
-        aliases=["zagrosi-implement-record-section", "deep-implement-record-section"],
-        help=command_help("implement-record-section"),
-    )
+    p = sub.add_parser("implement-record-section", help=command_help("implement-record-section"),
+                       aliases=["zagrosi-implement-record-section", "deep-implement-record-section"])
     p.add_argument("--sections-dir", required=True)
     p.add_argument("--section", required=True)
     p.add_argument("--commit")

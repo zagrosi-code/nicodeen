@@ -1,4 +1,4 @@
-"""What Git says changed: names in a diff and hidden files, for `patch-scope`, `commit-message`, `implementation-drift`."""
+"""What Git says changed, for `patch-scope` and `implementation-drift`; also drafts a section's `commit-message`."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
 
 from ..core import markdown as _markdown
 from ..core import models as _models
@@ -18,6 +17,7 @@ from ..core import output as _output
 from ..core import quality as _quality
 from ..core import recognize_tests as _recognize_tests
 from ..core import storage as _storage
+from ..core.throwaway import ThrowawayFolder
 from ..plan import ownership as _ownership
 from ..plan import sections as _sections
 from . import git_listing as _git_listing
@@ -140,7 +140,7 @@ def revealed_index(repo: Path) -> Iterator[dict[str, str]]:
     again; the real index keeps its flags."""
     hidden = _hidden(repo)
     index = Path(repo, os.fsdecode(_git(repo, "rev-parse", "--git-path", "index").strip()))
-    with tempfile.TemporaryDirectory() as scratch:
+    with ThrowawayFolder() as scratch:
         copy = Path(scratch) / "index"
         if index.is_file():
             shutil.copy2(index, copy)  # Its timestamp keeps Git's recheck of same-second edits.

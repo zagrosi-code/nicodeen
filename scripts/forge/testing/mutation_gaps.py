@@ -12,7 +12,6 @@ from pathlib import Path, PurePosixPath
 import platform
 import re
 import subprocess
-import tempfile
 import time
 import tokenize
 from typing import Any, NamedTuple
@@ -27,6 +26,7 @@ from ..core import policy as _policy
 from ..core import redaction as _redaction
 from ..core import storage as _storage
 from ..core import wording as _wording
+from ..core.throwaway import ThrowawayFolder
 from . import changed_sources as _changed_sources
 from . import line_mutants as _line_mutants
 from . import mutants as _mutants
@@ -35,7 +35,7 @@ from . import project_copy as _project_copy
 from . import sealed as _sealed
 
 SHOWN = 40
-SPARE = 1  # Seconds to stop a run and clear up.
+SPARE = 1  # Seconds to stop a run and clear up. It can take one more while a program holds on to the copy.
 ROOM = 1.25  # Of the longest run so far, for the next one.
 TAIL = 64 * 1024  # Of the test run's output; its last lines hold the count.
 PLACE = re.compile(r"(?P<name>.+?)(?::(?P<first>\d+)(?:-(?P<last>\d+))?)?")
@@ -254,9 +254,8 @@ def _judge(tests: _Tests, rows: list[Row], sources: dict[str, Source]) -> _Found
 
 def find(target: Path, argv: list[str], changed: dict[str, set[int]], *, budget: float, keep: list[str], git: bool = True) -> dict[str, Any]:
     started = time.monotonic()
-    with (tempfile.TemporaryDirectory(prefix=f"{_policy.PRODUCT}-gaps-", ignore_cleanup_errors=True) as temporary,
-          _mutation_workspace.cleared(Path(temporary).resolve()) as folder):
-        copy = folder / "target"
+    with ThrowawayFolder(prefix=f"{_policy.PRODUCT}-gaps-") as temporary:
+        copy = Path(temporary).resolve() / "target"
         notes = _project_copy.copy_project(target, None, copy) if git else _mutation_workspace.copy_folder(target, copy)
         _mutation_workspace.link_packages(target, copy)
         env, dropped, _ = _project_copy.clean_environment(copy, keep, target)

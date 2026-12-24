@@ -1,4 +1,4 @@
-"""Run one child process for detached work, with a deadline, and prove that nothing it started is left."""
+"""Run one child process for detached work, with a deadline, and prove that its process group is empty."""
 
 from __future__ import annotations
 

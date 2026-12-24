@@ -10,7 +10,6 @@ Python mutants, `mutation_reports` runs other tools and `project_copy` holds the
 
 from __future__ import annotations
 
-import tempfile
 import time
 from collections import Counter
 from pathlib import Path
@@ -18,6 +17,7 @@ from pathlib import Path
 from ..checks import mutable_inputs, verification
 from ..core import storage
 from ..core.policy import PRODUCT
+from ..core.throwaway import ThrowawayFolder
 from . import mutation_plan, mutation_stryker, sealed, wrong_versions
 from .changed_sources import changed_lines, line_ranges
 from .mutation_builtin import run_builtin, select_mutants
@@ -88,7 +88,7 @@ def run(args) -> int:
             raise ValueError("Use a timeout from 1 to 86400 seconds.")
         check_kept_names(args.keep_env)
         started, started_at = time.monotonic(), storage.now_iso()
-        with tempfile.TemporaryDirectory(prefix=f"{PRODUCT}-mutation-", ignore_cleanup_errors=True) as temporary:
+        with ThrowawayFolder(prefix=f"{PRODUCT}-mutation-") as temporary:
             copy = Path(temporary).resolve() / "target"
             with verification._verification_lock(planning):  # Runs happen in the copy, outside the lock.
                 archive = sealed._revealed(planning, target, record)

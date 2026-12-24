@@ -1,4 +1,4 @@
-"""The one privileged gate a hand-off may run, fixed here in code and never read from a user's settings."""
+"""The two privileged gates a hand-off may run, fixed here in code and never read from a user's settings."""
 
 HANDOFF_REQUEST_SCHEMA = "unit12-privileged-darwin-apfs-gate-handoff-request-v1"
 

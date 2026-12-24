@@ -1,4 +1,4 @@
-"""Refuse a build command that the team's claims do not cover, before it writes anything."""
+"""Refuse a build command that the team's claims do not cover."""
 from __future__ import annotations
 
 import hashlib

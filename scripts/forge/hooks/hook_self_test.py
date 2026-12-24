@@ -7,7 +7,6 @@ import json
 import os
 import re
 import shlex
-import tempfile
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime
@@ -19,6 +18,7 @@ from ..core import command_args as _command_args
 from ..core import output as _output
 from ..core import policy as _policy
 from ..core import wording as _wording
+from ..core.throwaway import ThrowawayFolder
 from . import hook_calls as _hook_calls
 from .context_hooks import answer
 from .hook_entries import hook_argv, render_handler
@@ -95,7 +95,7 @@ def _probe_guard(args: argparse.Namespace, target: Path, report: dict[str, Any],
 
     rules: set[str] = set()
     with (_without_repository_variables(),
-          tempfile.TemporaryDirectory(prefix=f"{_policy.PRODUCT}-self-test-", ignore_cleanup_errors=True) as scratch):
+          ThrowawayFolder(prefix=f"{_policy.PRODUCT}-self-test-") as scratch):
         _staged_screenshot(Path(scratch))
         cases = _guard_cases(args.host, target, scratch, config.path)
         for case in cases:

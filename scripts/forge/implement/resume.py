@@ -1,4 +1,4 @@
-"""Pick up a build after a break: what changed since progress was saved, and the next useful action."""
+"""Pick up a build after a break, for `next-section` and `status`: what changed since, and what to do next."""
 
 from __future__ import annotations
 

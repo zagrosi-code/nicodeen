@@ -207,7 +207,8 @@ def test_a_linked_module_folder_is_refused(bundle, tmp_path, monkeypatch, portab
     folder, elsewhere = bundle / "scripts/forge/implement", tmp_path / "implement"
     folder.rename(elsewhere)
     folder.symlink_to(elsewhere, target_is_directory=True)
-    with pytest.raises(ImportError, match="Linked source path" if portable else "Cannot safely read the sources"):
+    by_descriptor = os.open in os.supports_dir_fd  # Never so on Windows, which looks for links itself.
+    with pytest.raises(ImportError, match="Cannot safely read the sources" if by_descriptor else "Linked source path"):
         package.verify_sources()
 
 

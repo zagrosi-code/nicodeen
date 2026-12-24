@@ -11,10 +11,10 @@ from itertools import count
 import os
 from pathlib import Path, PurePosixPath
 import shutil
-import tempfile
 from typing import Any, NamedTuple
 
 from ..core import git_files, storage
+from ..core.throwaway import ThrowawayFolder
 from ..testing import mutation_stryker, project_copy
 from . import (compatibility, differential, moved_commands, mutable_inputs, own_change, red_runs, run_counts,
                verification, verification_allowance)
@@ -92,7 +92,7 @@ def capture(planning: Path, target: Path, section: str, command: list[str], *, s
         raise ValueError(f"No commit here shows the source right before {section}'s change: {_otherwise(target)}" if change.record else
                          f"{section} changed nothing yet that a commit here shows: capture its check failing without --before, then "
                          f"make its change. If the change is here already, {_otherwise(target)}")
-    with tempfile.TemporaryDirectory(prefix="nicodeen-before-", ignore_cleanup_errors=True) as temporary:
+    with ThrowawayFolder(prefix="nicodeen-before-") as temporary:
         folder, number = Path(temporary).resolve(), count()
         staged = git_files.git_output(target, "ls-files", "--stage", "-z").split(b"\0")
         submodules = {os.fsdecode(entry.partition(b"\t")[2]) for entry in staged if entry.startswith(b"160000 ")}

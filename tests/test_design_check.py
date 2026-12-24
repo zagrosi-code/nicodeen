@@ -9,6 +9,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from urllib.error import HTTPError
@@ -28,6 +29,13 @@ button{font:inherit;padding:12px 18px;border:2px solid #0b4a5c;background:#fff}:
 The crossing takes a quarter of an hour, and dogs ride free on the lower deck.</p><p><a href="#fares">Fares for today</a></p>
 <button onclick="const fares = document.getElementById('fares'); fares.hidden = !fares.hidden">Show or hide fares</button>
 <p id=fares>A return is six pounds; children under five pay nothing.</p></main></body></html>"""
+
+
+def told(done):
+    """What a command answered. An error of its own shows here, and not as a key that is missing."""
+    answer = json.loads(done.stdout or "{}")
+    assert answer and "error" not in answer, done.stdout + done.stderr
+    return answer
 
 
 @pytest.fixture
@@ -661,7 +669,7 @@ def test_check_passes_a_sound_page_and_fails_a_faulty_one(browser, tmp_path):
     done = run_raw("--pretty", "design", "check", str(good), "--facts", str(facts), timeout=120)
     assert done.returncode == 0 and "0 to fix, 0 to decide; 30 widths from 320 to 2560 px" in done.stdout, done.stdout + done.stderr
     done = run_raw("design", "check", str(bad), "--facts", str(facts), timeout=120)
-    rows = {row["rule"]: row for row in json.loads(done.stdout)["pages"][0]["findings"]}
+    rows = {row["rule"]: row for row in told(done)["pages"][0]["findings"]}
     assert done.returncode == 1 and rows["sideways-scroll"]["widths"][0] == 320 and max(rows["sideways-scroll"]["widths"]) < 760
     assert "Trusted by" in rows["unsourced"]["note"] and rows["text-overlap"]["widths"] == [844]
 
@@ -1193,14 +1201,14 @@ def test_what_a_script_places_when_it_is_seen_is_not_called_cut_off(tmp_path):
     (tmp_path / "index.html").write_text(SOUND.replace("</main>", """</main><div style="height:3000px"></div><p id=tag style="position:absolute;left:0;top:2900px;white-space:nowrap">Four roof panels</p>
       <script>new IntersectionObserver(all => { if (all.at(-1).isIntersecting) tag.style.left = `${innerWidth - 180}px`; }).observe(tag); addEventListener('resize', () => { if (tag.getBoundingClientRect().top < innerHeight) tag.style.left = `${innerWidth - 180}px`; })</script>"""), encoding="utf-8")
     done = run_raw("design", "check", str(tmp_path / "index.html"), timeout=200)
-    assert "cut-off" not in {row["rule"] for row in json.loads(done.stdout)["pages"][0]["findings"]}, done.stdout
+    assert "cut-off" not in {row["rule"] for row in told(done)["pages"][0]["findings"]}, done.stdout
 
 
 def test_a_state_only_a_phone_has_is_read_there(tmp_path):
     (tmp_path / "index.html").write_text(SOUND.replace("</style>", "#burger{display:none}@media(max-width:600px){#burger{display:block}}</style>").replace("<main>", """<main><button id=burger onclick="menu.hidden = !menu.hidden">Menu</button><p id=menu hidden style="color:#ccc">Fares coming soon</p>"""), encoding="utf-8")
     (tmp_path / "design.json").write_text(json.dumps({"version": 1, "screens": {"home": {"open": "index.html", "never": dict.fromkeys(("empty", "loading", "error", "long"), "One page of words."), "states": {"menu open": {"do": [{"click": "#burger"}]}}}}}), encoding="utf-8")
     done = run_raw("design", "check", "--plan", str(tmp_path / "design.json"), "--screen", "home (menu open)", timeout=200)
-    [page] = json.loads(done.stdout)["pages"]
+    [page] = told(done)["pages"]
     assert {row["rule"]: row["widths"] for row in page["findings"]} == {"low-contrast": [390], "placeholder-text": [390], "partial-state": [820, 1440]} and "#burger" in page["findings"][-1]["note"], page
     assert page["widths"] == [320, 384, 390, 448, 512, 576]
     look = run_raw("design", "look", "--plan", str(tmp_path / "design.json"), "--screen", "home (menu open)", "--out", str(tmp_path / "look"), timeout=200)
@@ -1212,7 +1220,7 @@ def test_a_screen_no_width_can_reach_is_lost_and_not_partly_there(tmp_path):
     (tmp_path / "index.html").write_text(SOUND, encoding="utf-8")
     (tmp_path / "design.json").write_text(json.dumps({"version": 1, "screens": {"home": {"open": "index.html", "do": [{"click": "text=No such button"}], "never": dict.fromkeys(("empty", "loading", "error", "long"), "One page of words.")}}}), encoding="utf-8")
     done = run_raw("design", "check", "--plan", str(tmp_path / "design.json"), timeout=200)
-    [page] = json.loads(done.stdout)["pages"]
+    [page] = told(done)["pages"]
     assert done.returncode == 1 and [row["rule"] for row in page["findings"]] == ["lost-state"], page
 
 
@@ -1223,7 +1231,7 @@ def test_a_state_that_is_lost_does_not_hide_the_others(tmp_path):
     plan.write_text(json.dumps({"version": 1, "screens": {"home": {"open": "index.html", "never": never, "states": {
         "gone": {"do": [{"click": "text=Buy a boat"}]}, "fares hidden": {"do": [{"click": "text=Show or hide fares"}]}}}}}), encoding="utf-8")
     done = run_raw("design", "check", "--plan", str(plan), "--screen", "home (gone)", "--screen", "home (fares hidden)", timeout=180)
-    pages = json.loads(done.stdout)["pages"]
+    pages = told(done)["pages"]
     assert done.returncode == 1 and [(page["page"], [row["rule"] for row in page["findings"]]) for page in pages] == [("home (gone)", ["lost-state"]), ("home (fares hidden)", [])]
     assert "Buy a boat" in pages[0]["findings"][0]["note"] and done.stderr.count(": done") == 2
 
@@ -1257,6 +1265,18 @@ def test_a_browser_uses_its_watchdog_if_the_first_stop_did_not_finish(browser, m
     finally:
         if own._process.poll() is None:
             module.child_process._terminate(own._process)
+
+
+def test_a_browser_closes_when_its_profile_cannot_be_removed(browser, monkeypatch):
+    """Windows refuses this for a file that the browser deleted and still has open. The answer is known by then."""
+    def refused(folder):
+        raise PermissionError(13, "Access is denied", folder.name)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tempfile.TemporaryDirectory, "cleanup", refused)
+        with FORGE.browser.Browser(str(browser.path)) as own:
+            answer = own.page().evaluate("() => 2 + 2")
+    assert answer == 4 and own._process.poll() is not None
 
 
 def test_a_crew_shares_jobs_and_leaves_no_browser_behind(browser):
@@ -1301,7 +1321,7 @@ def test_a_look_shows_the_page_loading_and_every_stop(browser, tmp_path):
     saved.write_bytes(b"existing image")
     (tmp_path / "page.html").write_text(TALE, encoding="utf-8")
     done = run_raw("design", "look", str(tmp_path / "page.html"), "--width", "390", "--out", str(tmp_path / "shots"), timeout=180)
-    result = json.loads(done.stdout)
+    result = told(done)
     named = [Path(name).name for item in result["pictures"] for name in item["files"]]
     assert result["success"] and [Path(item["files"][0]).name for item in result["pictures"]] == ["film-1.png", "first.png", "squint.png", "odd.png", "390-1.png"]
     assert any("scenes that hold still play for 3 screens of the scroll, too few to tell a story" in note and "never covers more than" in note for note in result["notes"]), result["notes"]
@@ -1318,7 +1338,7 @@ def test_a_look_goes_to_any_place_between_the_stops(browser, tmp_path):
     assert red[0] > 120 > 60 > red[2] and blue[2] > 120 > 60 > blue[0]
     path = tmp_path / "long.html"
     path.write_text('<!doctype html><html lang=en><title>t</title><h1>Boats</h1><div style="height:4000px"></div>', encoding="utf-8")
-    notes = json.loads(run_raw("design", "look", str(path), "--width", "1440", "--out", str(tmp_path / "long"), timeout=120).stdout)["notes"]
+    notes = told(run_raw("design", "look", str(path), "--width", "1440", "--out", str(tmp_path / "long"), timeout=120))["notes"]
     assert any("nothing holds still on 5 screens of page" in note for note in notes), notes
     assert "share from 0 to 1" in json.loads(run_raw("design", "look", str(tmp_path / "page.html"), "--at", "-1", "--out", "o").stdout)["error"]
 
@@ -1463,7 +1483,7 @@ def test_a_page_draws_a_picture_and_its_photograph_is_bent_back_onto_the_lines(b
     # The command itself opens the page, at the size of a picture. From a page with a fault nothing is taken, or a photograph would be paid for that is made from it.
     done = run_raw("design", "pictures", str(shoot_list(tmp_path, plan={"page": "plan.html#x"}, tall={"page": "plan.html", "shape": "tall"})), "--out", str(tmp_path / "shots"), timeout=90)
     assert done.returncode == 2 and "nothing was taken. plan: Uncaught: Error: no ink" in done.stdout and not (tmp_path / "shots/plan.png").exists(), done.stdout + done.stderr
-    again = json.loads(run_raw("design", "pictures", str(shoot_list(tmp_path, plan={"page": "plan.html?view=front"}, tall={"page": "plan.html", "shape": "tall"})), "--out", str(tmp_path / "shots"), timeout=90).stdout)
+    again = told(run_raw("design", "pictures", str(shoot_list(tmp_path, plan={"page": "plan.html?view=front"}, tall={"page": "plan.html", "shape": "tall"})), "--out", str(tmp_path / "shots"), timeout=90))
     assert again["success"] and again["taken"] == ["plan", "tall"] and again["notes"] == []
     assert [pictures.size(tmp_path / f"shots/{name}.png") for name in ("plan", "tall")] == [(1536, 1024), (1024, 1536)] and dots(browser, (tmp_path / "shots/plan.png").read_bytes(), [1500, 1000])[0] == [32, 192, 64]
 
@@ -1609,7 +1629,7 @@ def test_a_picture_is_graded_scaled_and_set_on_the_page_s_own_colour(browser, tm
     source = tmp_path / "cup.png"
     source.write_bytes(painted(browser, '<div style="height:200px;background:linear-gradient(90deg,#d6dada,#dfe2e1)"><div style="position:absolute;left:100px;top:60px;width:100px;height:80px;background:#203038"></div></div>'))
     done = run_raw("design", "prepare", str(source), "--ground", "#E9ECEB", "--width", "150", "--kind", "png", "--out", str(tmp_path / "web"), timeout=60)
-    row = json.loads(done.stdout)["pictures"][0]
+    row = told(done)["pictures"][0]
     corner, side, thing = dots(browser, (tmp_path / "web/cup.png").read_bytes(), [0, 0], [149, 99], [75, 50])
     assert os.name == "nt" or (tmp_path / "web/cup.png").stat().st_mode & 0o044 == 0o044  # A web server may run as another user.
     assert (row["width"], row["height"]) == (150, 100) and set(row["edges"].values()) == {"#e9eceb"} and corner == side == [233, 236, 235] and max(thing) < 80
@@ -1651,7 +1671,7 @@ def test_a_cut_out_is_cleaned_trimmed_and_split_into_its_things(browser, tmp_pat
     finally:
         page.close()
     (tmp_path / "cards.png").write_bytes(base64.b64decode(drawn))
-    split = json.loads(run_raw("design", "prepare", str(tmp_path / "cards.png"), "--split", "--width", "90", "--kind", "png", "--out", str(tmp_path / "web"), timeout=60).stdout)["pictures"]
+    split = told(run_raw("design", "prepare", str(tmp_path / "cards.png"), "--split", "--width", "90", "--kind", "png", "--out", str(tmp_path / "web"), timeout=60))["pictures"]
     assert [(Path(row["picture"]).name, row["width"] - row["width"] % 10, row["height"] - row["height"] % 10) for row in split] == [("cards-1.png", 90, 50), ("cards-2.png", 80, 90)], split  # The width is each thing's own, not the sheet's.
     seen = "async data => { const image = await createImageBitmap(await (await fetch(`data:image;base64,${data}`)).blob()), c = new OffscreenCanvas(image.width, image.height).getContext('2d'); c.drawImage(image, 0, 0); return [[50, 30], [0, 0]].map(([x, y]) => [...c.getImageData(x, y, 1, 1).data]); }"
     page = browser.page()
@@ -1660,7 +1680,7 @@ def test_a_cut_out_is_cleaned_trimmed_and_split_into_its_things(browser, tmp_pat
     finally:
         page.close()
     assert middle[3] == 255 and middle[0] > 180 and corner[3] == 0  # Solid through and through, and nothing around it.
-    trimmed, = json.loads(run_raw("design", "prepare", str(tmp_path / "cards.png"), "--trim", "--out", str(tmp_path / "web"), timeout=60).stdout)["pictures"]
+    trimmed, = told(run_raw("design", "prepare", str(tmp_path / "cards.png"), "--trim", "--out", str(tmp_path / "web"), timeout=60))["pictures"]
     assert Path(trimmed["picture"]).name == "cards.webp" and 288 <= trimmed["width"] <= 296 and 98 <= trimmed["height"] <= 106
     (tmp_path / "wall.png").write_bytes(painted(browser, '<div style="height:200px;background:#c02010"></div>'))
     for name, extra, says in (("wall", ("--trim",), "nothing to cut along"), ("cards", ("--trim", "--ground", "#ffffff"), "keeps its transparent ground"), ("cards", ("--split", "--kind", "jpg"), "keeps its transparent ground")):

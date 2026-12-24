@@ -1,11 +1,10 @@
-"""Hand a group of a committed plan's sections to another checkout and verify what comes back: `section-group`."""
+"""Hand a group of a plan's sections to another checkout, which checks it on that exact commit: `section-group`."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
 import re
 import os
 from pathlib import Path
-import tempfile
 import uuid
 
 
@@ -121,11 +120,12 @@ def _check_snapshot(root, expected):
 def verify(repo, identity, argv, timeout):
     from ..core import child_process
     from ..core import models
+    from ..core.throwaway import ThrowawayFolder
     from . import team_git
 
     if not argv or not 0 < timeout <= 86400:
         _fail('Supply a local check command after -- and a timeout between 1 and 86400 seconds.')
-    with tempfile.TemporaryDirectory(prefix='forge-section-group-') as private:
+    with ThrowawayFolder(prefix='forge-section-group-') as private:
         clone = Path(private) / 'checkout'
         team_git._run(Path(private), 'clone', '--shared', '--no-checkout', '--', str(repo.root), str(clone))
         team_git._run(clone, '-c', f'core.hooksPath={Path(private) / "empty-hooks"}',

@@ -1,4 +1,4 @@
-"""Score example plans against saved snapshots: `eval-suite`, `html-report` and `e2e-trial-record`."""
+"""Score example plans against snapshots (`eval-suite`), write a plan's HTML `report`, record an `e2e-trial-record`."""
 
 from __future__ import annotations
 

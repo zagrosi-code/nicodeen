@@ -1,4 +1,4 @@
-"""Locks of a detached run: one for the whole computer and one for recording a section."""
+"""Locks of a detached run, both held by every command: one for the whole computer, one for the run's folder."""
 
 from __future__ import annotations
 

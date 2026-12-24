@@ -57,11 +57,8 @@ def _add_writing(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--answers", required=True, help="JSON file mapping each example ID to its answer.")
     p.set_defaults(handler=("plan.example_rounds", "examples_record"))
 
-    p = sub.add_parser(
-        "plan-generate-section-prompts",
-        aliases=["zagrosi-plan-generate-section-prompts", "deep-plan-generate-section-prompts"],
-        help=command_help("plan-generate-section-prompts"),
-    )
+    p = sub.add_parser("plan-generate-section-prompts", help=command_help("plan-generate-section-prompts"),
+                       aliases=["zagrosi-plan-generate-section-prompts", "deep-plan-generate-section-prompts"])
     p.add_argument("--planning-dir", required=True)
     add_depth(p)
     p.add_argument("--batch-size", type=int, default=4)

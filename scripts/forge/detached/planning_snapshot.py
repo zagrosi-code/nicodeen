@@ -1,4 +1,4 @@
-"""Fingerprint a planning folder and hold it unchanged while a detached command runs."""
+"""Fingerprint a planning folder, and refuse when it changes while a detached command runs."""
 
 from __future__ import annotations
 

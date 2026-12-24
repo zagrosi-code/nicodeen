@@ -1,4 +1,7 @@
-"""Install nicodeen in Codex, look for an update and check a release: `install`, `update-check`, `release-check`."""
+"""Install nicodeen in Codex, compare what is installed with this source, check a release.
+
+The commands are `install`, `update-check` and `release-check`; `auto-update`, in `automatic_updates`, is the one that looks for new releases.
+"""
 
 from __future__ import annotations
 
@@ -12,7 +15,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 
 from ..core import child_process as _child_process
@@ -21,6 +23,7 @@ from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
 from ..core import wording as _wording
+from ..core.throwaway import ThrowawayFolder
 from ..plan import gates as _gates
 from . import codex_config as _codex_config
 from . import hosts as _hosts
@@ -34,7 +37,7 @@ SUITE_COMMAND = ["uv", "run", "--with", "pytest", "python", "-m", "pytest"]
 SUITE_INPUT = ".github/workflows/validate.yml"
 
 def release_check(args: argparse.Namespace) -> int:
-    with tempfile.TemporaryDirectory(prefix="forge-release-check-") as directory:
+    with ThrowawayFolder(prefix="forge-release-check-") as directory:
         return _release_check(args, Path(directory) / "config.toml")
 
 

@@ -7,25 +7,25 @@ import argparse
 from ..core.shared_options import add_depth, add_profile, add_quality_args, command_help
 
 
+def _add_codex_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--plugin-root", default=".")
+    p.add_argument("--config")
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--no-backup", action="store_true")
+    p.add_argument("--verify-codex", action="store_true",
+                   help="Fail if the codex CLI is unavailable or the installed skills are not visible.")
+    p.add_argument("--no-verify-codex", action="store_true", help="Skip codex debug prompt-input verification.")
+    p.set_defaults(handler=("install.installation", "install_codex"))
+
+
 def add_commands(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("doctor", help=command_help("doctor"))
     p.add_argument("--plugin-root")
     add_quality_args(p)
     p.set_defaults(handler=("install.doctor", "doctor"))
 
-    for name, aliases in (("install-codex", ["install", "install-plugin"]), ("self-update", [])):
-        p = sub.add_parser(name, aliases=aliases, help=command_help(name))
-        p.add_argument("--plugin-root", default=".")
-        p.add_argument("--config")
-        p.add_argument("--dry-run", action="store_true")
-        p.add_argument("--no-backup", action="store_true")
-        p.add_argument(
-            "--verify-codex",
-            action="store_true",
-            help="Fail if the codex CLI is unavailable or the installed skills are not visible.",
-        )
-        p.add_argument("--no-verify-codex", action="store_true", help="Skip codex debug prompt-input verification.")
-        p.set_defaults(handler=("install.installation", "install_codex"))
+    _add_codex_args(sub.add_parser("install-codex", aliases=["install", "install-plugin"], help=command_help("install-codex")))
+    _add_codex_args(sub.add_parser("self-update", help=command_help("self-update")))
 
     p = sub.add_parser("update-check", help=command_help("update-check"))
     p.add_argument("--plugin-root")
