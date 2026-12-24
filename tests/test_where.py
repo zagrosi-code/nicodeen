@@ -187,18 +187,20 @@ def test_a_project_without_commits_can_be_searched(tmp_path):
 
 
 @pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs POSIX permissions that bind the caller")
-def test_what_this_user_cannot_open_is_named(shop):
+def test_what_this_user_cannot_open_is_named(forge, shop):
     write(shop, {"shop/new/invoice.py": "def invoice(): ...\n", "tests/test_stock.py": "from shop.stock import reserve\n\n\ndef test_it(): reserve()\n"})
-    git(shop, "add", "tests")
+    (shop / "shop/stock_mail.py").symlink_to("stock.py")
+    git(shop, "add", "tests", "shop/stock_mail.py")
     closed = [shop / "shop/new", shop / "shop/mail.py", shop / "tests/test_stock.py"]
     for path in closed:
         path.chmod(0)
     try:
-        found, report = where(shop, "stock", "mail"), ask(shop)
+        found, report, unread = where(shop, "stock", "mail"), ask(shop), forge.own_code.holding(shop, ["stock", "mail"], lambda: [])[0].unread
     finally:
         for path in closed:
             path.chmod(0o755)
     assert [place["path"] for place in found["places"]] == ["shop/stock.py"] and found["gaps"][0] == "tests/test_stock.py: Permission denied"
+    assert unread == {"shop/mail.py": "Permission denied", "shop/stock_mail.py": "a link or a submodule"}
     assert [name for name in ("shop/new", "shop/mail.py", "tests/test_stock.py") if not any(name in gap for gap in report["not_looked_at"])] == []
     assert report["tests"]["none_found"] == []  # The closed test may be about any of them.
 
