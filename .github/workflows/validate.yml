@@ -4,17 +4,23 @@ on:
   workflow_dispatch:
 
 jobs:
-  parts:
+  start:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 8
+    timeout-minutes: 20
+    env:
+      TIMES: "9"
     steps:
       - uses: actions/checkout@v7
         with:
           path: tools
+      - uses: actions/checkout@v7
+        with:
+          ref: 505e160
+          path: before
       - uses: actions/checkout@v7
         with:
           ref: zagrosi/fast-start
@@ -22,5 +28,10 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: python tools/tools/ways.py after
-      - run: python tools/tools/loader_parts.py after
+      - name: Start profile
+        run: python tools/tools/start_profile.py before after
+      - name: Tests of the start and the hooks
+        working-directory: after
+        run: |
+          python -m pip install -q pytest pytest-xdist
+          python -m pytest -q -n auto --dist loadgroup tests/test_runtime_performance.py tests/test_runtime_binding.py tests/test_runtime_loading.py tests/test_runtime_lifecycle.py tests/test_hook_calls.py tests/test_hooks.py tests/test_finish_check.py tests/test_guard_answers.py tests/test_guard_install.py tests/test_rule_briefs.py tests/test_undo.py --durations=15 --durations-min=1
