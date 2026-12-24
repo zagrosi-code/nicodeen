@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
+<meta name="generator" content="nicodeen design compare">
 <title>Before and after</title>
 <style>
 :root{color-scheme:light dark;
@@ -25,7 +26,7 @@ h1{font-size:20px;font-weight:600;line-height:1.3;letter-spacing:-.012em;text-wr
 .told p{color:var(--soft);font-size:13px;text-wrap:pretty;overflow-wrap:anywhere}
 h2{padding:0 12px 6px;font-size:13px;font-weight:500;color:var(--soft)}
 ul{list-style:none;padding:0}
-.wrong button{display:grid;grid-template-columns:16px 1fr;gap:10px;width:100%;padding:9px 12px;border-radius:8px;font-size:13px;overflow-wrap:anywhere;background:var(--wash)}
+.wrong li>*{display:grid;grid-template-columns:16px 1fr;gap:10px;width:100%;padding:9px 12px;border-radius:8px;font-size:13px;overflow-wrap:anywhere;background:var(--wash)}
 .wrong li+li{margin-top:4px}
 .wrong svg{margin-top:2px;color:var(--say)}
 .screens ul+h2{margin-top:20px}
@@ -62,11 +63,13 @@ main{display:flex;flex-direction:column;min-width:0;overflow:auto}
 figure{min-width:0}
 figcaption{display:flex;gap:8px;align-items:baseline;padding-bottom:8px;font-size:13px;font-weight:500}
 figcaption span{color:var(--soft);font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+figcaption .part{margin-left:auto;flex:none}
 .frame{position:relative;overflow:hidden;border-radius:10px;background:var(--sunk);box-shadow:0 0 0 1px var(--edge),0 12px 32px -18px #00000059}
+.pane{position:absolute;inset:0;overflow:hidden;mask:linear-gradient(90deg,#0000,#000 var(--l,0px),#000 calc(100% - var(--r,0px)),#0000) intersect,linear-gradient(#0000,#000 var(--t,0px),#000 calc(100% - var(--b,0px)),#0000)}
 .view{position:absolute;inset:0 auto auto 0;transform-origin:0 0;transition:transform .3s cubic-bezier(.2,.8,.2,1)}
 .view img{display:block;width:100%;height:100%}
 .box{position:absolute;border-radius:calc(4px / var(--z));box-shadow:0 0 0 calc(1.5px / var(--z)) var(--tone),0 0 0 calc(2.5px / var(--z)) #ffffff8c;--tone:var(--mark);opacity:.9;transition:opacity .15s}
-.number{position:absolute;--tone:var(--mark);transform-origin:0 0;scale:calc(1 / var(--z));min-width:18px;padding:0 5px;border-radius:9px;background:color-mix(in srgb,var(--tone),#000 24%);color:#fff;font:600 12px/18px system-ui,sans-serif;text-align:center}
+.number{position:absolute;inset:0 auto auto 0;--tone:var(--mark);transform-origin:0 0;scale:calc(1 / var(--z));min-width:18px;padding:0 5px;border-radius:9px;background:color-mix(in srgb,var(--tone),#000 24%);color:#fff;font:600 12px/18px system-ui,sans-serif;text-align:center}
 .calm{--tone:#5b7083}
 .plain .number,.plain .change>span:first-child{display:none}
 .bare .frame{border-radius:0;box-shadow:none}
@@ -111,15 +114,15 @@ figcaption span{color:var(--soft);font-weight:400;overflow:hidden;text-overflow:
   body{display:flex;flex-direction:column;height:auto;min-height:100dvh;overflow:visible}
   aside{display:contents}
   .told{padding:28px 20px 0}
-  .wrong{padding:18px 12px 0}.wrong button{padding:12px}
+  .wrong{padding:18px 12px 0}.wrong li>*{padding:12px}
   .screens,.keys{display:none}
   main{order:1;overflow:visible}
   .rest{order:2;margin:auto 20px 0;padding:20px 0 32px;border-top:1px solid var(--line)}
   .bar{position:static;gap:10px;padding:22px 20px 14px}.bar h2{display:none}
-  .pick{display:block;flex:1 1 200px}
+  .pick{display:block;flex:1 1 100%}
   .pick select{appearance:none;width:100%;min-height:44px;padding:0 40px 0 14px;border:1px solid var(--edge);border-radius:10px;font-size:16px;font-weight:500;text-overflow:ellipsis;
     background:var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2382828d' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 14px center/16px}
-  .toggle{width:44px;min-height:44px;padding:0;border-radius:10px}.toggle span,.set small{display:none}
+  .toggle{min-height:44px;padding:0 14px;border-radius:10px}.set small{display:none}
   .set button{min-height:36px}.step button{width:44px;height:44px}
   #widths{order:1}#places{order:2}#views{order:3}
   .work{padding:0 20px 36px;gap:20px}
@@ -145,6 +148,7 @@ figcaption span{color:var(--soft);font-weight:400;overflow:hidden;text-overflow:
     <h2></h2>
     <div class="step" id="places"></div>
     <button class="toggle" id="whole" aria-label="Show the whole screen"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg><span>Whole screen</span></button>
+    <button class="toggle" id="marks" aria-label="Mark what changed"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="4.5" width="11" height="7" rx="1.5"/></svg><span>Marks</span></button>
     <div class="set" id="widths" role="group" aria-label="Width of the screen"></div>
     <div class="set" id="views" role="group" aria-label="How to compare"></div>
   </div>
@@ -154,31 +158,31 @@ figcaption span{color:var(--soft);font-weight:400;overflow:hidden;text-overflow:
 <script>
 const data = JSON.parse(document.getElementById("data").textContent), $ = query => document.querySelector(query);
 const ARROW = '<svg width="12" height="12" viewBox="0 0 12 12" aria-label="to" role="img"><path d="M1.5 6h9M7 2.5 10.5 6 7 9.5"/></svg>', ALERT = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2 14.5 13.5h-13zM8 6.5v3M8 11.6v.1"/></svg>';
-const at = {screen: 0, look: 0, shot: 0, view: "pair", whole: false, change: null, cut: 50};
+const at = {screen: 0, look: 0, shot: 0, view: "pair", whole: false, marks: true, change: null, cut: 50};
 const el = (tag, set = {}, ...inside) => { const one = document.createElement(tag); for (const [name, value] of Object.entries(set)) name.startsWith("on") ? one.addEventListener(name.slice(2), value) : name === "html" ? one.innerHTML = value : value === true ? one.setAttribute(name, "") : value !== false && value != null && one.setAttribute(name, value); one.append(...inside.filter(part => part != null)); return one; };
 const screen = () => data.screens[at.screen], look = () => screen()?.looks[at.look], shot = () => look()?.shots[at.shot];
 const count = number => number ? `${number} change${number > 1 ? "s" : ""}` : "";
 const go = (to, keep) => { Object.assign(at, to); if (!keep) at.change = null; draw(); };
 
-// The part of the screen to show: all of it, the chosen change, or whatever changed, with room around it.
+const inside = box => box && box[0] < look().width && box[1] < look().height && box[0] + box[2] > 0 && box[1] + box[3] > 0;
+// The part of the screen to show: all of it, the chosen change, or whatever changed, with room around it. A phone's screen is small enough to show whole until a change is chosen.
 function part() {
   const {width: W, height: H} = look(), marks = shot().marks.filter(one => at.change === null || one.row === at.change), all = {x: 0, y: 0, w: W, h: H};
-  const boxes = marks.flatMap(one => [one.before, one.now]).filter(Boolean);
-  if (at.whole || !boxes.length) return all;
+  const boxes = marks.flatMap(one => [one.before, one.now]).filter(inside);
+  if (at.whole || !boxes.length || W < 600 && at.change === null) return all;
   const left = Math.min(...boxes.map(b => b[0])), top = Math.min(...boxes.map(b => b[1])), right = Math.max(...boxes.map(b => b[0] + b[2])), low = Math.max(...boxes.map(b => b[1] + b[3])), room = W < 600 ? 28 : 56, least = W < 600 ? .7 : at.view === "pair" ? .42 : .72;  // Closer up, the picture would blur.
   const w = Math.min(W, Math.max(right - left + room * 2, (low - top + room * 2) * W / H, W * least)), h = w * H / W;
   if (w > W * .86) return all;
   return {x: Math.min(W - w, Math.max(0, (left + right - w) / 2)), y: Math.min(H - h, Math.max(0, (top + low - h) / 2)), w, h};
 }
-// Places of one change that lie close together share one mark, so that marks never bury what they show. A change that was chosen shows each of its places.
-const NEAR = 24;
+// Places of one change that lie close together share one mark, so that marks never bury what they show. A change that was chosen shows each of its places, but for those that touch, as the cells of a table do.
 function regions(side) {
-  const found = [];
+  const found = [], room = at.change === null ? 24 : 2;
   for (const {row, [side]: box} of shot().marks) {
-    if (!box || at.change !== null && row !== at.change) continue;
+    if (!inside(box) || at.change !== null && row !== at.change) continue;
     let [left, top, right, low] = [box[0], box[1], box[0] + box[2], box[1] + box[3]];
-    const near = one => one.row === row && one.left < right + NEAR && one.right > left - NEAR && one.top < low + NEAR && one.low > top - NEAR;
-    for (let index; at.change === null && (index = found.findIndex(near)) >= 0;) {
+    const near = one => one.row === row && one.left < right + room && one.right > left - room && one.top < low + room && one.low > top - room;
+    for (let index; (index = found.findIndex(near)) >= 0;) {
       const [one] = found.splice(index, 1);
       [left, top, right, low] = [Math.min(left, one.left), Math.min(top, one.top), Math.max(right, one.right), Math.max(low, one.low)];
     }
@@ -188,36 +192,42 @@ function regions(side) {
 }
 function layer(side) {
   const {width: W, height: H, dark} = look(), now = shot(), view = el("div", {class: "view", style: `width:${W}px;height:${H}px`}, el("img", {src: now[side], alt: `${screen().name} at ${look().at}, ${side === "now" ? "now" : "before"}`, width: W, height: H}));
-  const places = regions(side), mark = (tag, one, ...more) => el(tag, {class: `${tag === "span" ? "number" : "box"}${look().rows[one.row]?.meant ? " calm" : ""}`, style: `left:${one.left}px;top:${one.top}px;${tag === "span" ? "" : `width:${one.right - one.left}px;height:${one.low - one.top}px`}`}, ...more);
-  view.append(...places.map(one => mark("div", one)), ...(at.change === null ? places.map(one => mark("span", one, String(one.row + 1))) : []));
-  return view;
+  const places = at.marks ? regions(side) : [], mark = (tag, name, one, ...more) => Object.assign(el(tag, {class: `${name}${look().rows[one.row]?.meant ? " calm" : ""}`}, ...more), {place: one});
+  view.append(...places.map(one => mark("div", "box", one)), ...(at.change === null ? places.map(one => mark("span", "number", one, String(one.row + 1))) : []));
+  return el("div", {class: "pane"}, view);
 }
 function frame(...inside) { const {width: W, height: H} = look(); return el("div", {class: "frame", style: `aspect-ratio:${W}/${H}`}, ...inside); }
 function fit() {
   if (!shot()) return;
-  const show = part();
+  const {width: W, height: H} = look(), show = part();
   for (const view of document.querySelectorAll(".view")) {
-    const z = view.closest(".frame").clientWidth / show.w, boxes = view.querySelectorAll(".box"), taken = [];  // Places of the numbers so far, so that the next one stands beside them.
+    const z = view.closest(".frame").clientWidth / show.w, taken = [];  // Places of the numbers so far, so that the next one stands beside them.
     view.style.setProperty("--z", z);
     view.style.transform = `translate(${-show.x * z}px,${-show.y * z}px) scale(${z})`;
-    view.querySelectorAll(".number").forEach((number, index) => {
-      const {offsetLeft, offsetTop, offsetWidth, offsetHeight} = boxes[index], [left, top, wide, tall] = [offsetLeft - show.x, offsetTop - show.y, offsetWidth, offsetHeight].map(size => size * z);
+    // The picture fades where the screen goes on, or words that are cut there would look like a fault of the page.
+    for (const [side, goes] of [["l", show.x > 1], ["r", show.x + show.w < W - 1], ["t", show.y > 1], ["b", show.y + show.h < H - 1]]) view.parentElement.style.setProperty(`--${side}`, goes ? "32px" : "0px");
+    // A mark keeps a distance, so that it hides no edge and no shadow, and no words beside it, and stays on the screen.
+    const room = Math.min(5 / z, 8), held = (value, most) => Math.min(Math.max(value, 3 / z), most - 3 / z);
+    const around = ({left, top, right, low}) => { const x = held(left - room, W), y = held(top - room, H); return [x, y, held(right + room, W) - x, held(low + room, H) - y]; };
+    for (const box of view.querySelectorAll(".box")) [box.style.left, box.style.top, box.style.width, box.style.height] = around(box.place).map(size => `${size}px`);
+    view.querySelectorAll(".number").forEach(number => {
+      const [x0, y0, w0, h0] = around(number.place), [left, top, wide, tall] = [x0 - show.x, y0 - show.y, w0, h0].map(size => size * z);
       const small = Math.min(wide, tall) < 26;  // Its number would hide it, and goes in front, or behind where there is no room.
       let x = !small ? Math.max(-9, 2 - left) : left > 24 ? -23 : wide + 5;
       const y = Math.max(small ? tall / 2 - 9 : -9, 2 - top);
       while (taken.some(([a, b]) => Math.abs(a - left - x) < 21 && Math.abs(b - top - y) < 19)) x += small && x < 0 ? -21 : 21;
       taken.push([left + x, top + y]);
-      number.style.translate = `${x / z}px ${y / z}px`;
+      number.style.translate = `${x0 + x / z}px ${y0 + y / z}px`;
     });
   }
 }
 function stage() {
-  const now = shot(), box = $(".stage"), named = (name, ...more) => el("figcaption", {}, name, ...more.map(text => el("span", {}, text)));
+  const now = shot(), box = $(".stage"), close = now && part().w < look().width, named = (name, ...more) => el("figcaption", {}, name, ...more.map(text => el("span", {}, text)), close ? el("span", {class: "part"}, "Close-up") : null);
   box.className = "stage";
   if (!now) return box.replaceChildren(el("div", {class: "blank"}, el("strong", {}, screen() ? screen().why ? `${screen().name} ${screen().why}` : "No picture shows this" : data.title), el("p", {}, screen() ? look()?.trouble.join(", ") ?? "" : data.rest.join(" "))));
   if (!now.before) return box.replaceChildren(el("figure", {}, named("New", "there was none before"), frame(layer("now"))));
   if (at.view === "pair") { box.classList.add("pair"); return box.replaceChildren(el("figure", {}, named("Before", data.before), frame(layer("before"))), el("figure", {}, named("Now"), frame(layer("now")))); }
-  if (at.view === "flip") return box.replaceChildren(el("figure", {}, named(at.back ? "Before" : "Now", "press the picture to see the other one"), el("button", {class: "frame", style: `display:block;width:100%;aspect-ratio:${look().width}/${look().height}`, "aria-label": at.back ? "Show it as it is now" : "Show it as it was before", onclick: () => go({back: !at.back}, true)}, layer(at.back ? "before" : "now"))));
+  if (at.view === "flip") return box.replaceChildren(el("figure", {}, named(at.back ? "Before" : "Now", "press the picture to see the other one"), el("button", {class: "frame", style: `display:block;width:100%;aspect-ratio:${look().width}/${look().height}`, "aria-label": at.back ? "Show it as it is now" : "Show it as it was before", onclick: () => { go({back: !at.back}, true); $("button.frame").focus(); }}, layer(at.back ? "before" : "now"))));
   const cut = value => { at.cut = value; box.style.setProperty("--cut", `${value}%`); };
   cut(at.cut); box.classList.add("slide");
   box.replaceChildren(el("figure", {}, named("Before and now", "drag the line"), frame(layer("before"), el("div", {class: "over"}, layer("now")), el("input", {type: "range", min: 0, max: 100, step: .5, value: at.cut, "aria-label": "How much of the screen shows it as it was before", oninput: event => cut(event.target.value)}), el("div", {class: "grip"}), el("span", {class: "tag left"}, "Before"), el("span", {class: "tag right"}, "Now"))));
@@ -225,7 +235,7 @@ function stage() {
 // One thing that is different, with its colours shown.
 function fact(text) {
   const [, name, rest] = /^([a-z-]+) (.+ → .+)$/.exec(text) ?? [, "", text];
-  const parts = rest.split(/( → |#[0-9a-f]{6}\b|(?:ok)?(?:lab|lch)\([^()]*\))/i).map(piece => piece === " → " ? el("span", {html: ARROW}) : /^(#[0-9a-f]{6}|(ok)?(lab|lch)\(.*\))$/i.test(piece) ? el("span", {class: "colour"}, el("span", {class: "chip", style: `background:${piece}`}), piece) : piece);
+  const parts = rest.split(/( → |#[0-9a-f]{6}\b|(?:ok)?(?:lab|lch)\([^()]*\))/i).map(piece => piece === " → " ? el("span", {html: ARROW}) : /^(#[0-9a-f]{6}|(ok)?(lab|lch)\([^()]*\))$/i.test(piece) ? el("span", {class: "colour"}, el("span", {class: "chip", style: `background:${piece}`}), piece) : piece);
   return el("span", {class: "fact"}, name ? el("u", {}, `${name} `) : null, ...parts);
 }
 function list() {
@@ -243,17 +253,21 @@ function draw() {
   $("main").className = `${now && now.width >= now.height ? "wide" : "tall"}${now?.rows.length > 1 ? "" : " plain"}`;
   $("main").style.setProperty("--fit", now ? now.width >= now.height ? `${Math.min(now.width, 1200)}px` : `calc((100dvh - 150px) * ${now.width / now.height})` : "none");
   set("#widths", (screen()?.looks ?? []).map((one, index) => [index, String(one.width), el("small", {}, " px"), one.dark ? " dark" : ""]), at.look, value => go({look: value, shot: 0}));
-  $("#whole").hidden = !many; $("#whole").setAttribute("aria-pressed", String(at.whole));
+  $("#whole").hidden = !many || !at.whole && part().w >= now.width; $("#whole").setAttribute("aria-pressed", String(at.whole));
+  $("#marks").hidden = !shot()?.marks.length; $("#marks").setAttribute("aria-pressed", String(at.marks));
   set("#views", shot()?.before ? [["pair", "Side by side"], ["slide", "Slide"], ["flip", "Flip"]] : [], at.view, value => go({view: value}, true));
   const step = (by, name, path) => el("button", {"aria-label": name, disabled: at.shot + by < 0 || at.shot + by >= many, onclick: () => go({shot: at.shot + by}), html: `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="${path}"/></svg>`});
   $("#places").hidden = many < 2; $("#places").replaceChildren(step(-1, "The place above", "M10 3.5 5.5 8l4.5 4.5"), `Place ${at.shot + 1} of ${many}`, step(1, "The place below", "M6 3.5 10.5 8 6 12.5"));
   stage(); list(); fit();
   if (focus) [...document.querySelectorAll(`#${focus} button`)].find(one => one.textContent === mark)?.focus();
 }
-document.title = data.title; $("h1").textContent = data.title;
+document.title = data.site ? `${data.site}: ${data.title}` : data.title; $("h1").textContent = data.title;
 $(".told").append(...data.lines.map(line => el("p", {}, line)));
 $(".wrong").hidden = !data.wrong.length;
-$(".wrong").append(...data.wrong.map(one => el("li", {}, el("button", {onclick: () => { const index = data.screens.findIndex(other => other.name === one.screen); if (index >= 0) go({screen: index, look: Math.max(0, data.screens[index].looks.findIndex(other => other.trouble.includes(one.says))), shot: 0}); }}, el("span", {html: ALERT}), el("span", {}, one.text)))));
+$(".wrong").append(...data.wrong.map(one => {
+  const index = data.screens.findIndex(other => other.name === one.screen), show = () => go({screen: index, look: Math.max(0, data.screens[index].looks.findIndex(other => other.trouble.includes(one.says))), shot: 0});
+  return el("li", {}, el(index < 0 ? "div" : "button", index < 0 ? {} : {onclick: show}, el("span", {html: ALERT}), el("span", {}, one.text)));
+}));
 $(".screens").hidden = !data.screens.length; $(".keys").hidden = data.screens.length < 2; $(".pick").hidden = !data.screens.length;
 for (const group of new Set(data.screens.map(one => one.group))) {
   const own = data.screens.map((one, index) => [one, index]).filter(([one]) => one.group === group);
@@ -271,7 +285,8 @@ addEventListener("keydown", event => {
   event.preventDefault();
 });
 addEventListener("resize", fit);
-$("#whole").addEventListener("click", () => go({whole: !at.whole}));
+$("#whole").addEventListener("click", () => go({whole: !at.whole}, true));
+$("#marks").addEventListener("click", () => go({marks: !at.marks}, true));
 at.look = data.screens[0]?.first ?? 0;
 draw();
 </script>

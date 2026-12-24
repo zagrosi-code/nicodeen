@@ -1,0 +1,124 @@
+"""The servers that `design compare --serve` starts in a copy of each version: what the copies get, how a server is known, and what stays once it ends."""
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import time
+
+import pytest
+
+from design_support import FORGE, compare, held, server  # noqa: F401
+from forge_test_helpers import SCRIPT, git_out
+from test_design_compare import WIDE, commit, says, write
+
+SERVERS = FORGE.version_servers
+# Works as the tools of a real project do: it builds, patches a package, writes its own settings, asks Git for the commit, names the server its data comes from, and takes a while to start.
+SERVE = """import http.server, pathlib, subprocess, sys, time
+here, port, data = pathlib.Path.cwd(), int(sys.argv[1]), sys.argv[2]
+owner = (here / ".env").read_text()
+for name in ("built.txt", ".env", "node_modules/kit/kit.js"):
+    (here / name).write_text("written by the command")
+subprocess.run(["git", "rev-parse", "HEAD"], check=True, stdout=subprocess.DEVNULL)
+print(f"Data from {data}", flush=True)
+time.sleep(1)
+class Shop(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        page = {"/": "index.html", "/our%20team": "team.html"}.get(self.path)
+        body = (here / page).read_text().replace("{{owner}}", owner) if page else ""
+        self.send_response(200 if page else 404); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(body.encode())
+    def log_message(self, *_): pass
+print(f"Shop at http://localhost:{port}/", flush=True)
+http.server.ThreadingHTTPServer(("127.0.0.1", port), Shop).serve_forever()
+"""
+PAGE = "<!doctype html><title>Shop</title><h1>Shop of {{owner}}</h1><a href='/our team'>Team</a>"
+RED = PAGE.replace("<h1>", "<h1 style='color:#c00'>")
+
+
+def kept(folder):
+    """Every file of a project but Git's own, with what is in it."""
+    return {path.relative_to(folder).as_posix(): path.read_text(encoding="utf-8") for path in folder.rglob("*") if path.is_file() and ".git" not in path.relative_to(folder).parts}
+
+
+@pytest.fixture
+def shop(tmp_path):
+    shop = write(tmp_path / "shop", {"serve.py": SERVE, "index.html": PAGE, "team.html": "<!doctype html><title>Team</title><h1>Team</h1>", ".gitignore": ".env\nnode_modules\ngenerated\n"})
+    git_out(shop, "init", "-q", "-b", "main")
+    commit(shop)
+    return write(shop, {".env": "Ada", "node_modules/kit/kit.js": "as it was installed", "index.html": RED})
+
+
+def test_a_server_runs_in_a_copy_of_each_version_and_leaves_the_project_as_it_is(shop, compare):
+    before = kept(shop)
+    with server(lambda _: "[]") as data:
+        code, got = compare(shop, "--serve", f'"{sys.executable}" serve.py {{port}} {data}', *WIDE)
+    assert (code, got["changed"], got["same"], got["notes"]) == (0, ["/"], ["/our%20team"], [])
+    assert says(got) == [(["/"], "h1 “Shop of Ada”: color #000000 → #cc0000")]
+    assert kept(shop) == before
+
+
+def serves(shop, command):
+    """Has another command from the start of the branch on, so that both versions run it."""
+    write(shop, {"serve.py": command, "index.html": PAGE})
+    commit(shop)
+    write(shop, {"index.html": RED})
+
+
+def test_a_command_that_fails_is_told_as_the_servers_fault_with_its_own_words(shop, compare):
+    serves(shop, "print('No table of prices\\nAsk Ada'); raise SystemExit(3)")
+    code, data = compare(shop, "--serve", f'"{sys.executable}" serve.py', *WIDE)
+    assert code == 126 and re.search(r"ended with code 3 in a copy of (the old|this) version\. Both copies may have asked for the same port: write \{port\} in the command", data["error"]), data
+    assert data["error"].endswith("It said:\nNo table of prices\nAsk Ada")
+
+
+def test_where_every_page_fails_nothing_was_compared_and_what_the_copies_lack_is_named(shop, compare):
+    write(shop, {"generated/prices.json": "{}"})
+    serves(shop, SERVE.replace("200 if page else 404", "200 if (here / 'generated').exists() else 500"))
+    code, data = compare(shop, "--serve", f'"{sys.executable}" serve.py {{port}} here', "/", *WIDE)
+    assert code == 126 and data["error"].startswith("Nothing was compared: in both versions / cannot be opened: the server answers 5"), data
+    assert data["error"].endswith(" Neither copy has generated/, which Git ignores.")
+
+
+def test_installed_packages_are_copied_and_those_of_a_workspace_lead_into_the_copy(tmp_path):
+    repo, copy = tmp_path / "shop", tmp_path / "copy"
+    write(repo, {"packages/ui/button.js": "ours", "node_modules/kit/kit.js": "kit", "node_modules/.cache/old.js": "old", "node_modules/@shop/tool/tool.js": "tool"})
+    write(copy, {"packages/ui/button.js": "ours before"})
+    try:
+        (repo / "node_modules/@shop/ui").symlink_to("../../packages/ui", target_is_directory=True)
+    except OSError:
+        pytest.skip("This system lets this person make no links.")
+    SERVERS._packages(repo.resolve(), repo.resolve() / "node_modules", copy / "node_modules")
+    there = copy / "node_modules"
+    assert sorted(path.relative_to(there).as_posix() for path in there.rglob("*.js")) in (["@shop/tool/tool.js", "kit/kit.js"], ["@shop/tool/tool.js", "@shop/ui/button.js", "kit/kit.js"])
+    assert (there / "@shop/ui/button.js").read_text(encoding="utf-8") == "ours before"
+    (there / "kit/kit.js").write_text("patched", encoding="utf-8")
+    assert (repo / "node_modules/kit/kit.js").read_text(encoding="utf-8") == "kit"
+
+
+def _runs(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()[:1] not in ("", "Z")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no signal that a program cannot see coming")
+def test_no_server_and_no_copy_outlives_a_command_that_was_killed(shop, tmp_path):
+    serves(shop, f"import os, pathlib, time\npathlib.Path({str(tmp_path)!r}, f'at-{{os.getpid()}}').write_text(os.getcwd())\ntime.sleep(300)")
+    asked = subprocess.Popen([sys.executable, str(SCRIPT), "design", "compare", "--serve", f'exec "{sys.executable}" serve.py {{port}}'], cwd=shop, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 60
+        while len(started := [path for path in tmp_path.glob("at-*") if path.read_text(encoding="utf-8")]) < 2 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert len(started) == 2
+        copies, servers = [Path(path.read_text(encoding="utf-8")) for path in started], [int(path.name.removeprefix("at-")) for path in started]
+        assert all(copy.is_dir() for copy in copies) and all(map(_runs, servers))
+    finally:
+        asked.send_signal(signal.SIGKILL)
+        asked.wait()
+    deadline = time.monotonic() + 30
+    while (any(copy.exists() for copy in copies) or any(map(_runs, servers))) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert [copy for copy in copies if copy.exists()] == [pid for pid in servers if _runs(pid)] == []

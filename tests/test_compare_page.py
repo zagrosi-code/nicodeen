@@ -72,16 +72,37 @@ def test_the_line_and_the_flip_show_both_versions_in_one_place(page):
     show("Flip")
     assert page.evaluate(seen) == ["team.html at 800 px, now"]
     page.evaluate("() => document.querySelector('button.frame').click()")
-    assert page.evaluate(seen) == ["team.html at 800 px, before"]
+    assert page.evaluate(seen) == ["team.html at 800 px, before"] and page.evaluate("() => document.activeElement.className") == "frame"  # So that the next press turns it back.
+
+
+def test_a_small_change_is_shown_close_up_and_its_marks_can_go(page):
+    state = "() => ['.part', '.box'].map(name => document.querySelectorAll(`.stage ${name}`).length)"
+    assert page.evaluate(state) == [2, 2]
+    page.evaluate("() => { document.querySelector('#whole').click(); document.querySelector('#marks').click(); }")
+    assert page.evaluate(state) == [0, 0]
+
+
+def test_what_no_picture_shows_is_told_on_the_page_and_in_the_pull_request(browser, tmp_path):
+    screen, report = FORGE.compare_screen, FORGE.compare_report
+    told = screen.Told("own", "nav > a", "Home", "a", "", False, True, [FORGE.compare_elements.Fact("color", "oklch(0.62 0.2 25)", "#cc0000")], None, (0, 0))
+    looks = [report.Look("index.html", 800, False, screen.Screen("changed", changes=[told]), ["index.html"], "index.html", False)]
+    PAGE.write(tmp_path / "out", looks, report.answer(looks, "main", notes=[]), "shop", lambda jobs: jobs)
+    text = (tmp_path / "out" / PAGE.TEXT).read_text(encoding="utf-8")
+    assert "\n1. `nav > a “Home”`: `color oklch(0.62 0.2 25) → #cc0000`, `out of sight`\n" in text and "![" not in text
+    page = browser.page()
+    page.open((tmp_path / "out/index.html").as_uri())
+    assert page.evaluate("() => [document.querySelector('.stage').textContent, document.querySelectorAll('.fact .chip').length, document.querySelectorAll('.fact').length]") == ["No picture shows this", 2, 2]
+    page.close()
 
 
 def test_no_word_of_a_page_is_more_than_a_word(report, page):
-    assert page.evaluate("() => [document.title, document.scripts.length, [...document.images].every(one => one.src.startsWith('data:'))]") == ["3 of 4 screens changed", 2, True]
+    title, scripts, here = page.evaluate("() => [document.title, document.scripts.length, [...document.images].every(one => one.src.startsWith('data:'))]")
+    assert (title, scripts, here) == ("shop: 3 of 4 screens changed, and index.html is wrong now", 2, True)
     page.press("ArrowRight", 39)
     assert "</script><script>" in page.evaluate("() => document.querySelector('.list').textContent")
     text = (report[0] / "pull-request.md").read_text(encoding="utf-8")
     assert "@someone" in text or "</script>" in text
-    bare = re.sub(r"(`+) .*? \1(?!`)|`[^`\n]*`", "", text)
+    bare = re.sub(r"(`+) .*? \1(?!`)|`[^`\n]*`", "", re.sub(r"(?s)```text\n.*?\n```\n|</?(details|summary)>", "", text))
     assert not re.search(r"[`@<]|https?:", bare), bare
 
 
@@ -90,9 +111,10 @@ def test_a_pull_request_gets_the_pictures_its_text_names(report):
     text = (out / "pull-request.md").read_text(encoding="utf-8")
     named = re.findall(r"\]\(\./([^)]+)\)", text)
     assert sorted(named) == sorted(path.name for path in out.glob("*.png")) == ["page-before.png", "page-now.png", "team-before.png", "team-now.png", "terms-before.png", "terms-now.png"]
-    assert text.endswith("\nNew: `jobs.html`.\n") and "Wrong now, and not before: `index.html runs 54 px" in text
+    assert "\nNew: `jobs.html`.\n" in text and "\n- `index.html runs 54 px past the edge of its screen at 390 px`\n" in text
+    assert text.endswith("Looked at index.html, jobs.html, terms.html and team.html at 390 and 800 px.\n```\n\n</details>\n")
     person, reviewer = data["files"]
-    assert person == f"For a person: {out / 'index.html'}" and reviewer.startswith("For a pull request: gh pr comment --body-file ") and reviewer.count("--attach ") == 6
+    assert person == f"For a person: {out / 'index.html'}" and reviewer.startswith("For a pull request that is open: gh pr comment --body-file ") and reviewer.count("--attach ") == 6
 
 
 def test_words_with_code_marks_stay_one_piece_of_code():
@@ -101,5 +123,5 @@ def test_words_with_code_marks_stay_one_piece_of_code():
 
 def test_with_a_gate_what_nobody_meant_stands_first():
     changes = [{"meant": True, "screens": ["home", "prices"]}, {"meant": False, "screens": ["prices"]}]
-    data = {"gate": True, "changed": ["home", "prices"], "changes": changes, "new": ["jobs"], "lost": ["old"], "own": ["home"], "through": {"prices": ["a.css"]}}
-    assert PAGE._groups(data) == [("Can no longer be opened", ["old"]), ("Not meant", ["prices"]), ("Meant", ["home"]), ("New", ["jobs"])]
+    data = {"gate": True, "stray": ["prices", "jobs"], "changed": ["home", "prices"], "changes": changes, "new": ["jobs", "team"], "lost": ["old"], "own": ["home"], "through": {"prices": ["a.css"]}}
+    assert PAGE._groups(data) == [("Can no longer be opened", ["old"]), ("Not meant", ["prices", "jobs"]), ("Meant", ["home"]), ("New", ["team"])]

@@ -23,7 +23,7 @@ RESTLESS = """<!doctype html><html lang=en><meta charset=utf-8><title>Restless</
 const words = "Typed letter by letter, for ever."; let n = 0; setInterval(() => typed.textContent = words.slice(0, n++ % (words.length + 1)), 40);
 let from; requestAnimationFrame(function up(t) { from ??= t; count.textContent = Math.round(Math.min(1, (t - from) / 1500) * 12345); if (t - from < 1500) requestAnimationFrame(up); });
 setInterval(() => clock.textContent = new Date().toISOString(), 100);
-new Worker("worker.js").onmessage = event => worker.textContent = `worker ${event.data > 5 ? "many" : "few"}`;
+const clerk = new Worker("worker.js"); clerk.onmessage = event => worker.textContent = `worker ${event.data}`; clerk.postMessage(6);
 const pen = stars.getContext("2d"), all = Array.from({length: 80}, () => ({x: Math.random() * 300, y: Math.random() * 100, v: Math.random()}));
 (function sky() { pen.clearRect(0, 0, 300, 100); for (const one of all) { one.x = (one.x + one.v) % 300; pen.fillRect(one.x, one.y, 2, 2); } requestAnimationFrame(sky); })();
 box.addEventListener("transitionend", () => box.classList.add("c"), {once: true}); setTimeout(() => box.classList.add("b"), 200);
@@ -43,7 +43,7 @@ def words(seen):
 
 
 def test_a_page_where_everything_moves_is_the_same_on_a_computer_six_times_slower(held, tmp_path, monkeypatch):
-    for name, body in (("index.html", RESTLESS), ("frame.html", FRAME), ("worker.js", "let n = 0; setInterval(() => postMessage(++n), 20);"), ("rows.json", '["Ada", "Ben", "Cleo"]')):
+    for name, body in (("index.html", RESTLESS), ("frame.html", FRAME), ("worker.js", "onmessage = event => setTimeout(() => postMessage(event.data * 7), 200);"), ("rows.json", '["Ada", "Ben", "Cleo"]')):
         (tmp_path / name).write_text(body, encoding="utf-8")
     (tmp_path / "blink.gif").write_bytes(BLINK)
 
@@ -61,9 +61,19 @@ def test_a_page_where_everything_moves_is_the_same_on_a_computer_six_times_slowe
     assert [stop.picture == other.picture for stop, other in zip(first.stops, slow.stops)] == [True] * len(first.stops)
     # What comes to an end is shown at its end, and what a visitor scrolls to has come in.
     said = words(first)
-    assert said["count"] == "12345" and said["worker"] == "worker many" and said["clock"].startswith("2027-01-15T08:00:")
+    assert said["count"] == "12345" and said["worker"] == "worker 42" and said["clock"].startswith("2027-01-15T08:00:")
     shown = {row.words.split()[0]: row for stop in range(len(first.stops)) for row in first.at(stop).values() if row.words}
     assert all(shown[name].see == 2 for name in ("Entered", "First", "Second", "Third", "Ada", "Ben", "Cleo"))
+
+
+def test_what_starts_once_it_is_seen_starts_at_the_same_moment_on_every_visit(held, tmp_path):
+    (tmp_path / "index.html").write_text("""<!doctype html><title>Meters</title><style>section{height:700px}</style>""" + "<section><b>0</b></section>" * 12 + """<script>
+      for (const meter of document.querySelectorAll("b")) { let seen = false, on = false, began = 0; const loop = time => { if (!(on = seen)) return; meter.textContent = Math.round(time - (began ||= time)); requestAnimationFrame(loop); };
+        new IntersectionObserver(([entry]) => { seen = entry.isIntersecting; if (seen && !on) requestAnimationFrame(loop); }).observe(meter); }</script>""", encoding="utf-8")
+    with FORGE.design._site(tmp_path) as home:
+        visits = [visit(held, f"{home}/index.html") for _ in range(4)]
+    read = [[[row.words for at, row in seen.at(stop).items() if seen.kin[at].tag == "b"] for stop in range(len(seen.stops))] for seen in visits]
+    assert read[0][-1][-1] != "0" and read == [read[0]] * 4
 
 
 @pytest.fixture
@@ -97,6 +107,25 @@ def test_time_passes_only_when_it_is_told_to(page):
         assert said(page).endswith("then late ")
 
 
+@pytest.mark.parametrize("rule", ["width=device-width", "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"])
+def test_a_picture_is_the_same_whatever_was_drawn_on_the_way_there(page, rule):
+    """The browser keeps a layer as it first painted it, though it has grown or has moved by a share of a pixel since."""
+    page.viewport(390, 600, touch=True)
+    with server(lambda _: f"""<!doctype html><meta name=viewport content="{rule}"><style>p{{margin:0;width:120px;font:20px/30px sans-serif;transform-origin:0 0;will-change:transform}}b{{position:absolute;top:200px;background:#fc4}}</style>
+          <p id=grown hidden>Grown words</p><b id=moved hidden>Moved words</b><script>window.heard = []; for (const home of [window, visualViewport]) home.addEventListener("resize", () => heard.push(1))</script>""") as address:
+        taken = []
+        for way in ([(3, 7.624)], [(.5, 0), (1, 7.3), (3, 7.624)]):
+            page.open(address)
+            for size, down in way:
+                page.evaluate("(size, down) => { grown.hidden = moved.hidden = false; grown.style.transform = `scale(${size})`; moved.style.transform = `translateY(${down}px)`; }", size, down)
+                page.frame()
+            page._evaluate("() => { heard = []; }", ())
+            taken.append(page.picture())
+            assert page.evaluate("() => [document.querySelector('meta').content, visualViewport.scale, document.adoptedStyleSheets.length]") == [rule, 1, 0]
+            assert page._evaluate("() => heard", ()) == []  # Nor does the page hear of how it was taken.
+    assert taken[0] == taken[1]
+
+
 def test_a_slow_server_changes_nothing_a_page_shows(page):
     def answers(path):
         time.sleep(0.6 if path != "/" else 0)
@@ -127,6 +156,28 @@ def test_a_request_that_never_ends_is_waited_for_once(page, monkeypatch):
             assert time.monotonic() - begun < 50
         finally:
             release.set()
+
+
+def test_an_answer_that_is_never_read_to_its_end_is_waited_for_once(page, monkeypatch):
+    monkeypatch.setattr(FORGE.held_page, "PATIENCE", 0.5)
+    with server(lambda _: "<p id=out></p><script>new Response(new ReadableStream({start() {}})).json(); setTimeout(() => out.textContent = 'went on', 50)</script>") as address:
+        page.open(address, 2)
+        page.advance(100)
+        begun = time.monotonic()
+        page.settle(100)
+        assert said(page) == "went on" and time.monotonic() - begun < 50
+
+
+def test_animations_that_start_each_other_without_end_are_left_at_the_same_place(page):
+    with server(lambda _: "<p id=out>0</p><script>let n = 0; (function next() { out.textContent = n++; out.animate([{opacity: 1}, {opacity: .5}], 400).onfinish = next; })()</script>") as address:
+        page.open(address)
+        page.advance(2000)
+        page.advance(700)
+        first = int(said(page))
+        page.open(address)
+        page.advance(2000)
+        page.advance(700)
+        assert int(said(page)) == first < 100
 
 
 def test_a_page_that_sends_its_visitor_on_is_followed(held, tmp_path):

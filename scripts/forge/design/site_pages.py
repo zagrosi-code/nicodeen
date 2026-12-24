@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from functools import partial
 import os
 from pathlib import Path, PurePosixPath
@@ -17,6 +17,7 @@ from . import design_look as _look
 MOST = 24  # Pages that are looked at when nobody named any.
 ALIKE = 3  # Of the pages in one folder of a running site, such as the articles of a blog.
 ASIDE = {"node_modules", "vendor", "bower_components", "test", "tests", "__tests__", "spec", "e2e", "fixtures", "__fixtures__", "coverage"}  # Folders whose pages no visitor sees.
+REPORT = '<meta name="generator" content="nicodeen design compare">'  # In the page that `--out` writes, which is no page of the site.
 PAGE = re.compile(r"<(?:!doctype html|html|head|body)\b", re.IGNORECASE)
 TEMPLATE = re.compile(r"\{%|<%|<\?(?!xml)")  # A server fills these in first.
 NAMED = re.compile(r"""\s(?:href|src|poster)\s*=\s*["']?(?![a-z]+:|//|#)([^"'\s>#?]+)""", re.IGNORECASE)  # Files of the same site.
@@ -34,6 +35,15 @@ class Place(NamedTuple):
     screen: str = ""  # Whose state it is.
     home: str = ""  # The folder it is served from, by its path from the versions' folder.
     own: str | None = None  # Its file, by the same path.
+
+
+    @property
+    def names(self) -> set[str]:
+        """What a person may call it: its label, its file or address, or in short `pricing` for pricing.html, pricing/index.html and /pricing/."""
+        file = self.own or self.path.split("#")[0].split("?")[0].strip("/")
+        parts = [part for part in PurePosixPath(PurePosixPath(file).with_suffix("") if file else "index").parts]
+        short = parts[-2:-1] or ["index", "home"] if parts[-1] == "index" else parts[-1:]
+        return {name.casefold() for name in (self.label, self.screen, self.path, file, *short) if name}
 
 
 def path_of(address: str) -> str:
@@ -65,21 +75,34 @@ def _home(folder: Path, page: Path) -> str:
     return "" if best == folder else best.relative_to(folder).as_posix()
 
 
-def kept(folder: Path, changed: Iterable[str]) -> list[str]:
-    """The pages that Git keeps in a folder and those it lost since, the ones that changed first and then the ones nearest to the top."""
-    changed = {name for name in changed if name.lower().endswith((".html", ".htm"))}
-    names = {name for name in (provenance.git(folder, "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "*.html", "*.htm") or "").split("\0") if name}
+def reach(folder: Path, pages: Iterable[Path], within: Path) -> Path:
+    """The folder that holds some pages and all that they name, as far as `within`: a page may take its styles from above the folder one works in."""
+    return Path(os.path.commonpath([folder, *(within / _home(within, page) for page in pages)]))
 
+
+def kept(folder: Path) -> Iterator[str]:
+    """The files that Git keeps in a folder, or would."""
+    yield from filter(None, (provenance.git(folder, "ls-files", "--cached", "--others", "--exclude-standard", "-z") or "").split("\0"))
+
+
+def held(folder: Path) -> Iterator[str]:
+    """The files in a folder that Git knows nothing of."""
+    for home, folders, files in os.walk(folder):
+        folders[:] = [name for name in folders if name.lower() not in ASIDE and not name.startswith(".")]
+        yield from (Path(home, name).relative_to(folder).as_posix() for name in files)
+
+
+def pages(names: Iterable[str], folders: Sequence[Path], changed: Collection[str] = ()) -> list[str]:
+    """Those files that are pages a browser can open by itself, in the first of the folders that has them: the changed ones first, then the ones nearest to the top."""
     def page(name: str) -> bool:
-        if not ASIDE.isdisjoint(part.lower() for part in PurePosixPath(name).parts[:-1]):
+        parts = PurePosixPath(name.lower()).parts
+        if not parts[-1].endswith((".html", ".htm")) or not ASIDE.isdisjoint(parts[:-1]) or ".." in parts:
             return False
-        try:
-            text = (folder / name).read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            return name in changed
-        return bool(PAGE.search(text)) and not TEMPLATE.search(text)
+        file = next((folder / name for folder in folders if (folder / name).is_file()), None)
+        text = file.read_text(encoding="utf-8", errors="replace") if file else ""
+        return bool(PAGE.search(text)) and not TEMPLATE.search(text) and REPORT not in text
 
-    return sorted(filter(page, names | changed), key=lambda name: (name not in changed, name.count("/"), not name.endswith("index.html"), name))
+    return sorted(filter(page, {*names}), key=lambda name: (name not in changed, name.count("/"), not name.endswith("index.html"), name))
 
 
 def _linked(url: str, browser: _browser.Browser) -> list[str]:

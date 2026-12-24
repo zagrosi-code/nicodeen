@@ -6,10 +6,9 @@ from collections.abc import Callable
 from functools import cache
 from pathlib import PurePosixPath
 import re
-from urllib.parse import unquote, urlsplit
 
 from .compare_elements import DRAWN, Fact, under
-from .compare_visit import Visit
+from .compare_visit import Visit, server_path
 from .element_match import steady_id
 
 CLASS = re.compile(r"[A-Za-z][\w-]{1,30}")
@@ -62,7 +61,7 @@ def fact(one: Fact, tag: str = "") -> str:
     if one.name == "lines":
         return f"{one.now} lines, was {one.before}" if one.now != "1" else f"1 line, was {one.before}"
     if one.name == "words" and tag in DRAWN - FIELDS - {"svg"}:
-        before, now = (cut(unquote(PurePosixPath(urlsplit(address).path).name) or address, 60) for address in (one.before, one.now))
+        before, now = (cut(PurePosixPath(server_path(address)).name or address, 60) for address in (one.before, one.now))
         return f"shows {now or 'nothing'}, was {before or 'nothing'}"
     if one.name == "words":
         return f"“{cut(one.before)}” → “{cut(one.now)}”" if one.before and one.now else f"says “{cut(one.now)}”" if one.now else f"no longer says “{cut(one.before)}”"

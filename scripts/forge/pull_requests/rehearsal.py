@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -56,8 +57,18 @@ def scratch(source, environment, within=None):
     with ThrowawayFolder(prefix="nicodeen-rehearsal-", dir=within) as directory:
         checkout = Path(directory).resolve() / "checkout"
         _git(checkout.parent, setup, "clone", "--shared", "--no-checkout", "--template=", "--", str(source), str(checkout))
+        _lend(source, checkout, setup)
         _git(checkout, setup, "remote", "remove", "origin")
         yield checkout, setup
+
+
+def _lend(source, checkout, setup):
+    """Git copies a shallow clone instead of sharing its objects, and copies only what its branches hold. Share all it has, as with any other."""
+    common = Path(_git(Path(source), setup, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    if (common / "shallow").is_file():
+        shutil.copy(common / "shallow", checkout / ".git/shallow")
+        (checkout / ".git/objects/info").mkdir(parents=True, exist_ok=True)
+        (checkout / ".git/objects/info/alternates").write_text(f"{common / 'objects'}\n", encoding="utf-8")
 
 
 def merge(checkout, setup, commit):

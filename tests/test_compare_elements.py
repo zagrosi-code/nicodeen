@@ -42,17 +42,18 @@ FAULTS = {
     "a colour that is used twice": ({"styles.css": swap("style", "#1f6feb", "#2673ed")["styles.css"] + "h1{border-top:4px solid var(--brand);margin-top:-4px}"},
                                     ["button.primary “Invite”: background-color #1f6feb → #2673ed", "h1 “Team”: border none → top 4px solid #2673ed, right none, bottom none, left none, margin 0px 0px 8px → -4px 0px 8px, 40 → 44 px tall"], []),
     "words": (swap("page", "Invite", "Ask in"), ["button.primary “Ask in”: “Invite” → “Ask in”"], []),
-    "a row that went": (swap("page", BEN, ""), ["li.person:nth-of-type(2) “Ben Moss”: gone"], ["What lies around it moved 64 px up"]),
-    "a row that came": (swap("page", BEN, BEN + BEN.replace("Ben Moss", "Dora Finch")), ["li.person:nth-of-type(3) “Dora Finch”: new"], ["What lies around it moved 64 px down", "The page is 26 px taller"]),
-    "another place": ({"index.html": PAGE.replace(CARDS, "").replace("<ul", CARDS + "<ul")}, ["section.cards “Starter”: moved up 224 px"], ["What lies around it moved 122 px down"]),
-    "another order": (add(".card:first-child{order:1}"), ["article.card:nth-of-type(1) “Starter”: order 0 → 1, moved right 619 px"], ["What lies around it moved 309 px to the left"]),
+    "a row that went": (swap("page", BEN, ""), ["li.person:nth-of-type(2) “Ben Moss”: gone"], ["Other elements moved 64 px up"]),
+    "a row that came": (swap("page", BEN, BEN + BEN.replace("Ben Moss", "Dora Finch")), ["li.person:nth-of-type(3) “Dora Finch”: new"], ["Other elements moved 64 px down", "The page is 26 px taller"]),
+    "another place": ({"index.html": PAGE.replace(CARDS, "").replace("<ul", CARDS + "<ul")}, ["section.cards “Starter”: moved up 224 px"], ["Other elements moved 122 px down"]),
+    "another order": (add(".card:first-child{order:1}"), ["article.card:nth-of-type(1) “Starter”: order 0 → 1, moved right 619 px"], ["Other elements moved 309 px to the left"]),
     "what a script draws": (swap("page", "45, 90", "45, 70"), ["#chart: drawn differently"], []),
     "a picture of the same name": (swap("map", 'r="20"', 'r="26"'), ["img “The harbour”: drawn differently"], []),
-    "a larger picture": (swap("page", "width=200 height=100", "width=260 height=130"), ["img “The harbour”: width 200px → 260px, height 100px → 130px, 200 × 100 → 260 × 130 px"], ["What lies around it moved 30 px down"]),
+    "a larger picture": (swap("page", "width=200 height=100", "width=260 height=130"), ["img “The harbour”: width 200px → 260px, height 100px → 130px, 200 × 100 → 260 × 130 px"], ["Other elements moved 30 px down"]),
     # The curves of the picture below lie across the squares the browser draws in, and come out a few shades off.
     "borders that push": (swap("style", ".card{padding:20px;border:1px", ".card{padding:20px;border:3px"),
-                          ["3 × article.card (such as “Starter”, “Quay” and “Port”): border 1px solid #dfe3ea → 3px solid #dfe3ea, 4 px taller"], ["What lies around it moved 4 px down"]),
-    "a margin": (swap("style", "h1{margin:0 0 8px", "h1{margin:0 0 20px"), ["h1 “Team”: margin 0px 0px 8px → 0px 0px 20px"], ["What lies around it moved 12 px down"]),
+                          ["3 × article.card (such as “Starter”, “Quay” and “Port”): border 1px solid #dfe3ea → 3px solid #dfe3ea, 4 px taller"], ["Other elements moved 4 px down"]),
+    "a margin": (swap("style", "h1{margin:0 0 8px", "h1{margin:0 0 20px"), ["h1 “Team”: margin 0px 0px 8px → 0px 0px 20px"], ["Other elements moved 12 px down"]),
+    "room that nothing shows": (swap("page", "<section class=cards>", "<div style=height:20px></div><section class=cards>"), ["section.cards “Starter”: moved down 20 px"], ["Other elements moved 20 px down"]),
     "a shadow": (swap("style", "0 1px 3px #0001", "0 8px 24px #0003"),
                  ["3 × article.card (such as “Starter”, “Quay” and “Port”): box-shadow #000000 at 7% 0px 1px 3px 0px → #000000 at 20% 0px 8px 24px 0px"], []),
     "a ground": (add(".card{background:linear-gradient(120deg,#fff,#f2f6ff 40%,#e8eefc)}"),
@@ -114,17 +115,104 @@ def test_a_drawing_at_another_part_of_a_pixel_is_the_same_drawing_until_its_ink_
     old = {"index.html": f"<!doctype html><meta charset=utf-8><title>Icons</title><link rel=stylesheet href=styles.css><p class=above>Above</p><div class=row>{DRAWINGS}</div>", "styles.css": ".above{height:40px;background:#eee}"}
     lower = {**old, "styles.css": old["styles.css"].replace("40px", "52.4px")}
     own, followed, _ = site(old, lower)
-    assert own == ["p.above “Above”: height 40px → 52.4px, 40 → 52 px tall"] and followed == ["What lies around it moved 12 px down"]
+    assert own == ["p.above “Above”: height 40px → 52.4px, 40 → 52 px tall"] and followed == ["Other elements moved 12 px down"]
     own, _, _ = site(old, {**lower, "styles.css": lower["styles.css"] + "svg:first-child *{stroke:#666}"})
     assert own[1:] == ["svg:nth-of-type(1): drawn differently"]
     assert site(old, {**old, "styles.css": old["styles.css"] + "text{fill:#555}"})[0] == ["3 × svg (such as “Ag9”): drawn differently"]
 
 
+TALL = {"index.html": "<!doctype html><meta charset=utf-8><title>Tides</title><link rel=stylesheet href=styles.css><h1>Tides</h1><i class=gap></i>"
+                      + "".join(f"<section><h2>Harbour {n}</h2><p>Low water at {n}.</p></section>" for n in range(6)), "map.svg": MAP,
+        "styles.css": "*{box-sizing:border-box;margin:0}body{font:16px/24px sans-serif;padding:40px}h1{font-size:40px;line-height:48px}.gap{display:block;height:30px}section{height:500px;padding-top:60px}"}
+
+
+@pytest.mark.parametrize("rule, own, far", [
+    ("h1{line-height:62.4px}", "h1 “Tides”: line-height 48px → 62.4px, 48 → 62 px tall", "14"),  # What lies below is smoothed anew, on every screen of the page.
+    ("h1{line-height:48.4px}", "", ""),  # Too little for anyone to see.
+    (".gap{height:50px}", "i.gap: height 30px → 50px, 30 → 50 px tall", "20"),  # Nothing shows that it grew.
+])
+def test_what_only_made_way_is_never_the_change(site, rule, own, far):
+    told = site(TALL, {**TALL, "styles.css": TALL["styles.css"] + rule})
+    assert told == ([own] if own else [], [f"Other elements moved {far} px down", f"The page is {far} px taller"] if far else [], [])
+
+
+def test_a_drawing_over_a_photograph_shows_another_part_of_it_once_it_moved(site):
+    icon = "<svg viewBox='0 0 24 24' width=24 height=24 fill=none stroke=#fff stroke-width=2><path d='M12 3v18M5 14l7 7 7-7'/></svg>"
+    old = {"index.html": f"<!doctype html><meta charset=utf-8><title>Quay</title><link rel=stylesheet href=styles.css><header><h1>Quay</h1><p>Down {icon}</p></header>",
+           "styles.css": "body{margin:0}header{height:600px;padding:40px;color:#fff;background:repeating-linear-gradient(170deg,#123 0 9px,#357 19px,#123 30px)}h1{height:60px;margin:0}"}
+    own, followed, _ = site(old, {**old, "styles.css": old["styles.css"].replace("height:60px", "height:73.5px")})
+    assert own == ["h1 “Quay”: height 60px → 73.5px, 60 → 74 px tall"] and followed == ["Drawn differently with it: svg", "Other elements moved 14 px down"]
+    # One that stays in sight comes to lie on an even ground, where its own ink tells.
+    pinned = {"index.html": old["index.html"].replace(icon, f"<b class=pin><i></i>{icon}</b>") + "<section></section>", "styles.css": old["styles.css"] + ".pin{position:fixed;top:200px;left:300px}i{display:block;height:0}section{height:2000px;background:#123}"}
+    new = {"index.html": pinned["index.html"].replace("#fff", "#fb0"), "styles.css": pinned["styles.css"].replace("height:0", "height:10px")}
+    assert "svg: drawn differently, moved down 10 px" in site(pinned, new)[0] and not any("drawn" in line for line in site(pinned, {**new, "index.html": pinned["index.html"]})[0])
+
+
+def plain(body, style=""):
+    """A small page."""
+    return {"index.html": f"<!doctype html><meta charset=utf-8><title>Till</title><link rel=stylesheet href=styles.css><h1>Till</h1>{body}", "styles.css": f"*{{box-sizing:border-box;margin:0}}body{{font:16px/24px sans-serif}}{style}", "map.svg": MAP}
+
+
+PARTS = "".join(f"<section>Part {n}</section>" for n in range(5))
+SPRITE = "<svg hidden><symbol id=cart viewBox='0 0 24 24'><path d='M3 4h3l3 11h9'/></symbol></svg><p>Cart <svg width=24 height=24 fill=none stroke=currentColor><use href='#cart'/></svg></p>"
+ROWS = "<ul><li>Bread</li><li>Milk and honey</li><li>Salt</li></ul>"
+FADE = ".turn{display:inline-block;width:60px;animation:turn 3s infinite}@keyframes turn{0%,100%{opacity:0}20%,80%{opacity:1}}"
+# Pages on which something stands in the way of the answer: the old page, the new one, what changed, and what only followed.
+SMALL = {
+    "a form that hands out its fields by names of its own": (plain("<form><input type=hidden name=id value=4><input name=children value=2></form>"), plain("<form><input type=hidden name=id value=4><input name=children value=2></form>", "h1{color:#c00}"),
+                                                             ["h1 “Till”: color #000000 → #cc0000"], []),
+    "a file with a larger picture": (plain("<p><img src=map.svg alt=Map></p><p>End</p>"), {**plain("<p><img src=map.svg alt=Map></p><p>End</p>"), "map.svg": MAP.replace('width="200" height="100"', 'width="260" height="130"', 1)},
+                                     ["img “Map”: drawn differently, 200 × 100 → 260 × 130 px"], ["Other elements moved 30 px down"]),
+    "a field with more rows": (plain("<p><textarea rows=2>Words</textarea></p><p>End</p>", "textarea{font:16px/20px monospace;border:0;padding:0}"), plain("<p><textarea rows=6>Words</textarea></p><p>End</p>", "textarea{font:16px/20px monospace;border:0;padding:0}"),
+                               ["textarea “Words”: rows 2 → 6, 40 → 120 px tall"], ["Other elements moved 80 px down"]),
+    "a part of a drawing that lies elsewhere": (plain(SPRITE), plain(SPRITE.replace("h9", "h6")), ["p > svg: drawn differently"], []),
+    "a margin that comes out of its box": (plain("<main><h2>Goods</h2><p>One</p></main>"), plain("<main><h2>Goods</h2><p>One</p></main>", "h2{margin-top:16px}"), ["h2 “Goods”: margin 0px → 16px 0px 0px"], ["Other elements moved 16 px down"]),
+    "another order in a list that grew": (plain(ROWS, "ul{padding:10px}"), plain(ROWS.replace("<li>Bread</li><li>Milk and honey</li>", "<li>Milk and honey</li><li>Bread</li>"), "ul{padding:20px}"),
+                                          ["ul “Milk and honey”: padding 10px → 20px, 92 → 112 px tall", "li:nth-of-type(1) “Milk and honey”: moved up 14 px and right 10 px"], []),
+    "words that take turns": (plain("<p>Built <b class=turn>fast</b></p>", FADE), plain("<p>Built <b class=turn>slow</b></p>", FADE), ["b.turn “slow”: “fast” → “slow”, out of sight"], []),
+    "a field whose words look like an address": (plain("<p><input placeholder='https://[your-domain]/hook'></p>", "input{background:none;border:0;width:300px}"), plain("<p><input placeholder='https://[your-domain]/hook'></p>", "input{background:none;border:0;width:300px}p{background:#def}"),
+                                                 ["p “https://[your-domain]/hook”: background-color transparent → #ddeeff"], ["Drawn differently with it: input"]),
+    "the end of a page": (plain(f"{PARTS}<footer>Harbour Street 4</footer>", "section{height:400px}footer{height:300px;background:#123;color:#fff}"), plain(PARTS, "section{height:400px}"), ["footer “Harbour Street 4”: gone"], ["The page is 300 px shorter"]),
+    "what a box holds below its edge": (plain(f"<div class=box>{PARTS}</div>", "section{height:80px}.box{height:200px;overflow:auto}"), plain(f"<div class=box>{PARTS}</div>", "section{height:80px}.box{height:200px;overflow:auto}section:last-child{color:#c00}"),
+                                        ["section:nth-of-type(5) “Part 4”: color #000000 → #cc0000, out of sight"], []),
+    "a layout that comes to the same": (plain("<nav><p>Home</p></nav>", "nav{position:fixed;left:-300px;width:200px}"), plain("<nav><p>Home</p></nav>", "nav{position:fixed;left:-300px;width:200px;display:grid;z-index:3}"), [], []),
+    "one that comes where another does by scrolling": (
+        plain("<div class=tall></div><div class=late hidden>Late</div><script>addEventListener('scroll', () => document.querySelector('.late').hidden = scrollY < 300)</script>", ".tall{height:2400px}.late{position:fixed;top:0;right:0}"),
+        plain("<div class=promo>Buy now</div><div class=tall></div><div class=late hidden>Late</div><script>addEventListener('scroll', () => document.querySelector('.late').hidden = scrollY < 300)</script>", ".tall{height:2400px}.late{position:fixed;top:0;right:0}"),
+        ["div.promo “Buy now”: new"], ["Other elements moved 24 px down", "The page is 24 px taller"]),
+}
+
+
+@pytest.mark.parametrize("name", SMALL)
+def test_nothing_on_a_page_stands_in_the_way_of_the_answer(site, name):
+    old, new, own, followed = SMALL[name]
+    assert site(old, new) == (own, followed, [])
+
+
+@pytest.mark.parametrize("size", [LAPTOP, PHONE])
+def test_an_icon_in_another_ink_is_told_wherever_it_went(site, size):
+    own, followed, _ = site(ICONS, {**ICONS, **add(".dot{fill:#c00}h1{margin-bottom:30px}")}, size)
+    assert own == ["h1 “Team”: margin 0px 0px 8px → 0px 0px 30px", "svg:nth-of-type(2): drawn differently"] and not any(line.startswith("Drawn") for line in followed)
+
+
+def test_what_moves_by_the_clock_is_at_the_same_point_when_the_page_grew(site):
+    old = {"index.html": "<!doctype html><meta charset=utf-8><title>Buoy</title><link rel=stylesheet href=styles.css><canvas id=sea width=300 height=100></canvas><section>Low</section><script>const pen = sea.getContext('2d');"
+                         "(function draw(time) { pen.clearRect(0, 0, 300, 100); pen.fillRect(150 + 140 * Math.sin(time / 300), 40, 10, 10); requestAnimationFrame(draw); })(0)</script>", "styles.css": "body{margin:0}section{height:4000px}"}
+    new = {"index.html": old["index.html"].replace("sea.getContext", "document.querySelector('canvas').getContext"), "styles.css": "body{margin:0}section{height:4700px}"}
+    assert site(old, new)[:2] == (["section “Low”: height 4000px → 4700px, 4,000 → 4,700 px tall"], ["The page is 700 px taller"])
+
+
 def test_what_is_wrong_now_is_told_first(site):
     own, followed, wrong = site(FILES, {**FILES, **swap("style", "canvas{max-width:100%", "canvas{")}, PHONE)
-    assert own == ["#chart: max-width 100% → none, 342 × 91 → 600 × 160 px"] and followed == ["What lies around it moved 69 px down"]
+    assert own == ["#chart: max-width 100% → none, 342 × 91 → 600 × 160 px"] and followed == ["Other elements moved 69 px down"]
     assert wrong == ["runs 234 px past the edge of its screen"]
     assert site(FILES, {**FILES, **swap("page", "const pen", "queueMicrotask(() => { throw new Error('gone wrong'); }); const pen")}) == ([], [], ["logs Uncaught: Error: gone wrong"])
+
+
+def test_a_file_that_is_missing_now_is_told_without_what_its_address_asks_for(site):
+    asks = "<script>for (const _ of [1, 2]) fetch(`prices.json?sig=${Math.random()}`)</script>"  # Another address on each visit, and perhaps a key.
+    own, followed, (wrong,) = site(plain("<p>Words</p>"), plain(f"<p>Words</p>{asks}"))
+    assert (own, followed) == ([], []) and wrong.startswith("logs Failed to load resource: ") and wrong.endswith(" (/prices.json)")
     assert site(FILES, {**FILES, **add("@media(max-width:600px){h1{font-size:24px}}")}, PHONE)[0] == ["h1 “Team”: font-size 32px → 24px"]
 
 
@@ -140,7 +228,7 @@ def test_what_scrolling_drives_is_no_change_when_the_page_above_it_grew(site):
     assert site(old, {**old, "styles.css": SEA + "/* What comes into the page on the way is known in both. */"}) == ([], [], [])
     own, followed, _ = site(old, {**old, "styles.css": SEA.replace("line-height:48px", "line-height:85px")})
     assert own == ["h1 “Down”: line-height 48px → 85px, 152 → 189 px tall"]
-    assert followed == ["What scrolling drives is at another point of its run: i.far", "What lies around it moved 37 px down", "The page is 37 px taller"]
+    assert followed == ["What scrolling drives is at another point of its run: i.far", "Other elements moved 37 px down", "The page is 37 px taller"]
     # A scene that runs another way is a change, whatever the scroll does.
     own, _, _ = site(old, {**old, "index.html": SCENE.replace("share * 700", "share * 300")})
     assert own and all(line.startswith("img “The harbour”: transform ") for line in own)
@@ -158,7 +246,41 @@ def test_what_differs_on_each_visit_is_not_compared_and_named(held):
     with server(answers) as address:
         got = FORGE.compare_screen.compare(held, address, address, LAPTOP, {}, 1_800_000_000_000, whole=True)
     assert (got.state, got.changes, got.unsteady) == ("same", [], ["#ticket"])
-    assert "Different on each visit, so not compared: #ticket." in FORGE.compare_report.rest(FORGE.compare_report.answer([FORGE.compare_report.Look("/", 1440, False, got, None, None, False)], "before", gate=False, notes=[]))
+    assert "Different on each visit, so not compared: #ticket." in FORGE.compare_report.rest(FORGE.compare_report.answer([FORGE.compare_report.Look("/", 1440, False, got, None, None, False)], "before", notes=[]))
+
+
+def test_what_is_new_beside_a_notice_that_comes_and_goes_is_told(held):
+    visits = []
+
+    def page(more):
+        def answers(path):
+            if path != "/":
+                return ""
+            visits.append(path)
+            return f"<!doctype html><title>Till</title><h1>Till</h1>{'<div class=notice>Notice</div>' if len(visits) % 2 else ''}{more}<p>End</p>"
+        return answers
+
+    with server(page("")) as before, server(page("<section>Goods</section>")) as now:
+        got = FORGE.compare_screen.compare(held, before, now, LAPTOP, {}, 1_800_000_000_000, whole=True)
+    assert [(change.name, change.facts[0].now) for change in got.changes if change.kind == "own"] == [("section", "new")] and got.unsteady == ["div.notice"]
+
+
+def test_a_step_that_can_be_taken_once_gives_an_answer_that_says_so(held, tmp_path):
+    said, left = ("Ada", "Ada Brook"), [set(), set()]
+
+    def page(side):
+        def answers(path):
+            if path == "/gone":
+                left[side].add(path)
+                return "{}"
+            return f"<!doctype html><title>Till</title><h1>{said[side]}</h1>{'' if left[side] else '<button onclick=fetch(`gone`)>Delete</button>'}" if path == "/" else ""
+        return answers
+
+    with server(page(0)) as before, server(page(1)) as now:
+        got = FORGE.compare_screen.compare(held, before, now, LAPTOP, {"do": [{"click": "text=Delete"}]}, 1_800_000_000_000, whole=False, sharp=1)
+    assert [(change.name, change.facts[0].now) for change in got.changes] == [("h1", "Ada Brook")] and len(got.shots) == 1
+    told = FORGE.compare_report.rest(FORGE.compare_report.answer([FORGE.compare_report.Look("/", 1440, False, got, None, None, False)], "before", notes=[]))
+    assert told[0].startswith("Looked at once only, so some of it may be different on each visit: on the second it could not be reached: ")
 
 
 @pytest.fixture
@@ -171,6 +293,13 @@ def site(held, tmp_path):
                 (tmp_path / side / name).write_text(body, encoding="utf-8")
         with FORGE.design._site(tmp_path / "old") as before, FORGE.design._site(tmp_path / "new") as now:
             got = FORGE.compare_screen.compare(held, f"{before}/index.html", f"{now}/index.html", size, how, 1_800_000_000_000, whole=True, files=lambda: [name for name in new if old.get(name) != new[name]] or None)
-        data = FORGE.compare_report.answer([FORGE.compare_report.Look("index.html", size.width, False, got, ["styles.css"], "index.html", False)], "before", gate=False, notes=[])
+        data = FORGE.compare_report.answer([FORGE.compare_report.Look("index.html", size.width, False, got, ["styles.css"], "index.html", False)], "before", notes=[])
+        compare.got = got
         return [f"{change['element']}: {change['says']}" for change in data["changes"]], data["followed"], [row["says"] for row in data["wrong"]]
     return compare
+
+
+def test_a_page_that_shows_its_own_address_shows_another_one_in_each_version(site):
+    old = plain("<p>Share <b id=here></b></p><input id=link><script>link.value = location.href; here.textContent = location.host</script>")
+    assert site(old, {**old, "styles.css": old["styles.css"] + "h1{color:#c00}"}) == (["h1 “Till”: color #000000 → #cc0000"], [], [])
+    assert sorted(site.got.unsteady) == ["#here", "#link"]

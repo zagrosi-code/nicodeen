@@ -2,15 +2,16 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 import os
 from pathlib import Path, PurePosixPath
+import posixpath
 import re
 import shutil
 
 from ..changes import change_range, provenance
-from ..core import storage
+from ..core import left_behind, storage
 from ..pull_requests import rehearsal
 from . import design as _design
 from . import version_servers
@@ -26,6 +27,7 @@ class Version:
     """One side: a folder to serve pages from, or the address of a server."""
     folder: Path | None = None
     address: str = ""
+    within: Path | None = None  # The project it is a part of, which its links may lead to.
 
     @contextmanager
     def open(self, home: str) -> Iterator[_design._Server | None]:
@@ -33,7 +35,7 @@ class Version:
         if self.folder is None:
             yield None
         else:
-            with _design._served(self.folder / home) as server:
+            with _design._served(self.folder / home, self.within) as server:
                 yield server
 
 
@@ -46,6 +48,9 @@ class Versions:
     changed: set[str] | None = None  # Files that Git finds changed, by their path from the new version's folder.
     missing: dict[str, str] = field(default_factory=dict)  # Files whose old version is out of reach, and why.
     notes: list[str] = field(default_factory=list)
+    guessed: str = ""  # Why nobody can tell where the branch began, so that its own commits were left out.
+    lacks: str = ""  # What copies of a project went without.
+    site: str = ""  # The project and its branch.
     restless: set[str] = field(default_factory=set)  # Files that changed while they were looked at.
     absent: set[str] = field(default_factory=set)  # Files that a page asked for and neither version has.
 
@@ -70,15 +75,22 @@ class Versions:
             was = self.before.folder / name
             if not path.exists() and not was.exists():
                 self.absent.add(name)
-            if self.changed is not None and name not in self.changed and path.is_file() and not was.exists():
+            changed = self.changed is not None and not self.changed.isdisjoint(self._names(path, name))
+            if self.changed is not None and not changed and path.is_file() and not was.exists():
                 if INSTALLED.isdisjoint(PurePosixPath(name).parts):
                     raise ValueError(f"Git keeps no {name}, so there is no old one to compare with. If it is built, give the command that builds and serves the site with --serve, "
                                      "or a folder with the old build with --before.")
                 was.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(path, was)
-            elif name in self.changed if self.changed is not None else not _alike(was, path):
+            elif changed if self.changed is not None else not _alike(was, path):
                 found.append(name)
         return sorted(found)
+
+    def _names(self, path: Path, name: str) -> set[str]:
+        """A file's name in this folder, and the one that Git knows it by where a link leads to it."""
+        with suppress(ValueError):  # The link leads to another drive.
+            return {name, Path(os.path.relpath(os.path.realpath(path), os.path.realpath(self.now.folder))).as_posix()}
+        return {name}
 
 
 def _alike(one: Path, other: Path) -> bool:
@@ -88,13 +100,18 @@ def _alike(one: Path, other: Path) -> bool:
         return one.exists() == other.exists()
 
 
+def elsewhere(version: str | None) -> bool:
+    """Whether it is a folder or an address, and not one of Git's versions."""
+    return bool(version and (_design.ADDRESS.match(version) or Path(version).is_dir()))
+
+
 def _side(value: str) -> Version:
     """A folder or an address, as a person names it."""
     if _design.ADDRESS.match(value):
         return Version(address=value.rstrip("/"))
-    folder = storage.existing_path(value)
+    folder = storage.resolve_path(value)
     if not folder.is_dir():
-        raise ValueError(f"{value} is a file. A version is a folder, an address or a Git revision.")
+        raise ValueError(f"{value} is no folder and no address. To look at another branch, check it out beside this one with `git worktree add`, and name its folder.")
     return Version(folder=folder)
 
 
@@ -102,7 +119,7 @@ def _side(value: str) -> Version:
 def versions(root: Path, before: str | None, after: str | None, serve: str | None) -> Iterator[Versions]:
     """The two versions of the site in `root`. Without other words they are its files as this branch found them and as they are now."""
     now = _side(after) if after else Version(folder=root)
-    if before and (_design.ADDRESS.match(before) or Path(before).is_dir()):
+    if elsewhere(before):
         if serve:
             raise ValueError("--serve starts both versions from Git. Leave it out when --before names a folder or an address.")
         yield Versions(_side(before), now, before)
@@ -113,24 +130,27 @@ def versions(root: Path, before: str | None, after: str | None, serve: str | Non
         repo = provenance.repo_root(root)
     except ValueError:
         raise ValueError(f"{root} is in no Git repository, so say with --before where the old version is: a folder or an address.") from None
-    start = change_range.start_of(repo, before)
+    start, head = change_range.start_of(repo, before), provenance.commit_id(repo, "HEAD")
     inside = root.resolve().relative_to(repo).as_posix()
-    named = f"{start.commit[:9]}, {f'where this branch left {start.ref}' if start.ref else 'the last commit'}"
-    changed = {PurePosixPath(name).relative_to(inside).as_posix() for name in (
-        *listed(repo, "diff", "--name-only", "--no-renames", "-z", start.commit, "--", inside), *listed(repo, "ls-files", "--others", "--exclude-standard", "-z", "--", inside))}
-    notes = [start.note] if start.note else []
+    known = f"where this branch left {start.ref}" if start.ref else "the last commit" if start.commit == head else before
+    named = ", ".join(filter(None, (start.commit[:9], known if known != start.commit[:len(known or "")] else "")))
+    places = ["."] if serve or inside == "." else [inside, *_linked(repo, inside)]
+    changed = {posixpath.relpath(name, inside) for name in (
+        *listed(repo, "diff", "--name-only", "--no-renames", "-z", start.commit, "--", *places), *listed(repo, "ls-files", "--others", "--exclude-standard", "-z", "--", *places))}
+    notes, guessed = [start.note] if start.note else [], start.note if head and start.note and not start.tip else ""
     with rehearsal.scratch(repo, dict(os.environ), within=version_servers.beside(repo) if serve else None) as (checkout, setup):
         rehearsal._git(checkout, setup, "read-tree", start.commit)
-        place = "." if serve else inside
-        if rehearsal._git(checkout, setup, "ls-files", "--", place):
-            rehearsal._git(checkout, setup, "checkout", "--quiet", "--", place)
+        if there := [place for place in places if listed(checkout, "ls-files", "-z", "--", place)]:
+            rehearsal._git(checkout, setup, "checkout", "--quiet", "--", *there)
         (checkout / inside).mkdir(parents=True, exist_ok=True)
-        missing = _pictures(repo, checkout, place, inside, changed)
+        missing = _pictures(repo, checkout, places, inside, changed)
         if not serve:
-            yield Versions(Version(folder=checkout / inside), now, named, changed, missing, notes)
+            yield Versions(Version(folder=checkout / inside, within=checkout), Version(folder=root, within=repo), named, changed, missing, notes, guessed, site=_called(repo))
             return
-        with version_servers.both(repo, checkout, inside, serve) as (addresses, told):
-            yield Versions(*(Version(address=address) for address in addresses), named, notes=[*notes, *told])
+        with left_behind.Watch() as watch:
+            watch.over(str(checkout.parent))
+            with version_servers.both(repo, checkout, inside, serve, watch) as (addresses, told, without):
+                yield Versions(*(Version(address=address) for address in addresses), named, notes=[*notes, *told], guessed=guessed, lacks=version_servers.lacks(without), site=_called(repo))
 
 
 def listed(root: Path, *args: str) -> list[str]:
@@ -138,13 +158,31 @@ def listed(root: Path, *args: str) -> list[str]:
     return [name for name in (provenance.git(root, *args) or "").split("\0") if name]
 
 
-def _pictures(repo: Path, checkout: Path, place: str, inside: str, changed: set[str]) -> dict[str, str]:
+def _called(repo: Path) -> str:
+    """The project and its branch as people know them. The folder of a worktree often has a name of its own."""
+    common = Path((provenance.git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir") or "").strip())
+    branch = (provenance.git(repo, "branch", "--show-current", check=False) or "").strip()
+    return ", ".join(filter(None, (common.parent.name if common.name == ".git" else repo.name, branch)))
+
+
+def _linked(repo: Path, inside: str) -> list[str]:
+    """Where the links that Git keeps in a folder lead, if that is elsewhere in the project."""
+    found = set()
+    for line in listed(repo, "ls-files", "--stage", "-z", "--", inside):
+        mode, name = line.split(" ", 1)[0], line.split("\t", 1)[1]
+        leads = Path(os.path.realpath(repo / name)) if mode == "120000" else repo / inside
+        if leads.is_relative_to(repo) and not leads.is_relative_to(repo / inside):
+            found.add(leads.relative_to(repo).as_posix())
+    return sorted(found)
+
+
+def _pictures(repo: Path, checkout: Path, places: list[str], inside: str, changed: set[str]) -> dict[str, str]:
     """Git LFS keeps large files elsewhere, and a checkout without its filter holds notes of where. Put the files there that this computer has, and name the others."""
     lost = {}
-    names = listed(checkout, "ls-files", "-z", "--", f":(top,attr:filter=lfs){'' if place == '.' else place}")
+    names = listed(checkout, "ls-files", "-z", "--", *(f":(top,attr:filter=lfs){'' if place == '.' else place}" for place in places))
     store = Path((provenance.git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir") or "").strip(), "lfs/objects") if names else repo
     for name in names:
-        file, own = checkout / name, PurePosixPath(name).relative_to(inside).as_posix() if PurePosixPath(name).is_relative_to(inside) else name
+        file, own = checkout / name, posixpath.relpath(name, inside)
         if not file.is_file() or not (note := POINTER.match(file.read_bytes()[:1024])):
             continue
         oid = note[1].decode()

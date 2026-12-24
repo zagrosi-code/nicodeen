@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -12,11 +13,11 @@ from urllib.parse import quote, urlsplit
 from ..changes import provenance
 from ..core import storage
 from . import browser as _browser
-from . import compare_page, compare_report, compare_screen, design_plan, held_page, site_pages, version_servers
+from . import compare_page, compare_report, compare_screen, design_plan, held_page, outside_files, site_pages, version_servers
 from . import design as _design
 from . import design_look as _look
 from .compare_report import Look, listed
-from .design_versions import Versions, versions
+from .design_versions import Versions, elsewhere, versions
 from .site_pages import Place
 
 SHOWN = {".html", ".htm", ".css", ".js", ".mjs", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".woff", ".woff2", ".mp4", ".webm"}  # Files that a page may show.
@@ -75,6 +76,8 @@ def _named(pages: list[str], both: Versions, running: bool, home: str | None) ->
         file = storage.resolve_path(page)
         if not file.is_relative_to(both.now.folder):
             raise ValueError(f"{file} is not inside {both.now.folder}. Name the folder of the site with --root.")
+        if file.is_dir():
+            raise ValueError(f"{page} is a folder. Name the pages in it, or give the folder that the site is served from with --root.")
         name = file.relative_to(both.now.folder).as_posix()
         if not file.is_file() and not (both.before.folder / name).is_file():
             raise ValueError(f"There is no {page}, neither now nor before.")
@@ -82,7 +85,7 @@ def _named(pages: list[str], both: Versions, running: bool, home: str | None) ->
     return places
 
 
-def _found(both: Versions, share: Callable[..., list[Any]], running: bool, home: str | None) -> list[Place]:
+def _found(both: Versions, share: Callable[..., list[Any]], running: bool, home: str | None, here: Path) -> list[Place]:
     """The pages to look at when nobody named any."""
     if running:
         with both.open() as (before, now, _):
@@ -90,8 +93,9 @@ def _found(both: Versions, share: Callable[..., list[Any]], running: bool, home:
         if more:
             both.notes.append(f"{more} more pages are linked and were not looked at. Name those that matter: design compare / /pricing …")
         return [Place(path, path) for path in paths]
-    folder = both.now.folder
-    names = site_pages.kept(folder, both.changed) if both.changed is not None else [path.relative_to(folder).as_posix() for path in sorted(folder.rglob("*.htm*"))]
+    folder, was = both.now.folder, both.before.folder
+    names = site_pages.pages([*site_pages.held(folder), *site_pages.held(was)] if both.changed is None else [
+        name for name in (*site_pages.kept(folder), *both.changed) if (folder / name).is_relative_to(here)], (folder, was), both.changed or ())
     if not names:
         raise ValueError(f"Found no page in {folder} that a browser can open by itself. {version_servers.advice(folder)}")
     if left := names[site_pages.MOST:]:
@@ -99,16 +103,14 @@ def _found(both: Versions, share: Callable[..., list[Any]], running: bool, home:
     return [site_pages.file_place(folder, name, home) for name in names[:site_pages.MOST]]
 
 
-def _meant(values: list[str], places: list[Place], share: Callable[..., list[Any]]) -> tuple[set[str], str | None]:
+def _meant(values: list[str], places: list[Place], share: Callable[..., list[Any]]) -> tuple[set[str], list[str]]:
     """The screens that were meant to change, and the selectors of the elements that were."""
-    names: dict[str, str] = {}
-    for place in places:
-        for name in (place.label, place.screen, place.path, PurePosixPath(place.path).stem):
-            names.setdefault(name.casefold(), name)
     screens, selectors = set(), []
     for value in values:
-        if value.casefold() in names:
-            screens |= {place.label for place in places if value.casefold() in {name.casefold() for name in (place.label, place.screen, place.path, PurePosixPath(place.path).stem)}}
+        if not value.strip():
+            raise ValueError("--meant names nothing. Give a screen or a CSS selector, or the word `nothing` where no screen should change.")
+        if fitting := {place.label for place in places if value.casefold() in place.names}:
+            screens |= fitting
         elif value != "nothing":
             selectors.append(value)
 
@@ -123,11 +125,11 @@ def _meant(values: list[str], places: list[Place], share: Callable[..., list[Any
         for words, fine in zip(selectors, share([right])[0]):
             if not fine:
                 raise ValueError(f"--meant {words} is neither a screen here nor a CSS selector. The screens: {listed(place.label for place in places)}.")
-    return screens, ", ".join(selectors) or None
+    return screens, selectors
 
 
 def _root(args, plan: design_plan.Plan | None) -> Path:
-    """The folder whose versions are compared."""
+    """The folder that was named, or that of the plan or of the pages."""
     if args.root:
         return storage.existing_path(args.root)
     if plan:
@@ -138,6 +140,16 @@ def _root(args, plan: design_plan.Plan | None) -> Path:
     return Path(os.path.commonpath([file.parent for file in files]))
 
 
+def _reach(root: Path, args) -> Path:
+    """The folder whose versions are compared. In a folder within a site, the pages take their styles from above it."""
+    try:
+        repo = provenance.repo_root(root)
+    except ValueError:
+        return root
+    pages = [file for file in map(storage.resolve_path, args.page) if file.is_file()] if args.page else [root / name for name in site_pages.pages(site_pages.kept(root), (root,))[:site_pages.MOST]]
+    return site_pages.reach(root.resolve(), pages, repo)
+
+
 def _compare(args) -> int:
     sizes = [_look.view(width) for width in args.width] or list(_look.VIEWS)
     if any(not 200 <= size.width <= 3840 for size in sizes):
@@ -146,21 +158,29 @@ def _compare(args) -> int:
         if not args.before:
             raise ValueError(f"{address} shows one version only. {version_servers.advice(storage.resolve_path('.'))}")
         args.after = f"{urlsplit(address).scheme}://{urlsplit(address).netloc}"
+    if args.out:
+        compare_page.ready(storage.resolve_path(args.out))
     plan = _plan(args, storage.resolve_path(args.root or "."))
-    root, start = _root(args, plan), time.time() * 1000
-    with versions(root, args.before, args.after, args.serve) as both, _browser.crew(args.browser, more=held_page.FLAGS) as share:
+    here, start = _root(args, plan), time.time() * 1000
+    root = here if args.root or plan or args.serve or elsewhere(args.before) else _reach(here, args)
+    with versions(root, args.before, args.after, args.serve) as both, _browser.crew(
+            args.browser, make=partial(outside_files.Browser, outside_files.Shelf(side.address for side in (both.before, both.now)), held_page.FLAGS)) as share:
         running = not (both.now.folder and both.before.folder)
+        if both.guessed and args.meant:
+            raise ValueError(f"{both.guessed} A checkout in CI needs the whole history, which actions/checkout gets with fetch-depth: 0.")
         if both.changed == set():
-            return _design._print({"success": True, "compared_with": both.named, "changed": []}, 0, lambda data: [
-                f"Nothing to compare: no file in {root} differs from {data['compared_with']}. An older one goes by --before, such as --before HEAD~1."])
+            if args.out:
+                compare_page.clear(storage.resolve_path(args.out))
+            return _design._print({"success": True, "compared_with": both.named, "changed": [], "notes": both.notes}, 0, lambda data: [
+                f"Nothing to compare: no file in {root} differs from {data['compared_with']}. Add --before HEAD~1 to compare with an older one.", *data["notes"]])
         home = "" if args.root or plan else None
-        places = _planned(plan, args.screen, running) if plan else _named(args.page, both, running, home) if args.page else _found(both, share, running, home)
+        places = _planned(plan, args.screen, running) if plan else _named(args.page, both, running, home) if args.page else _found(both, share, running, home, here.resolve())
         if running:
             version_servers.warm([side.address + place.path for place in places for side in (both.before, both.now) if side.address])
         screens, selectors = _meant(args.meant, places, share)
         sharp = compare_page.pictured(len(places) * (len(sizes) + 1)) if args.out else 0
 
-        def look(place: Place, size: _look.View, dark: bool, light: bytes | None, browser: _browser.Browser) -> Look | None:
+        def look(place: Place, size: _look.View, dark: bool, light: tuple[int, int] | None, browser: _browser.Browser) -> Look | None:
             files: list[str] | None = None
 
             def loaded() -> list[str] | None:
@@ -178,18 +198,23 @@ def _compare(args) -> int:
         looks = share([lambda browser, job=(place, size, args.dark, None): look(*job, browser) for place in places for size in sizes])
         # What changed in the light may have changed in the dark too, or there alone, wherever the page has a look for it.
         again = [(place, found) for place, found in zip(places, looks[len(sizes) - 1::len(sizes)]) if place.whole and not found.dark and found.files != [] and found.got.state in ("changed", "same")]
-        looks += filter(None, share([lambda browser, job=(place, sizes[-1], True, found.got.first): look(*job, browser) for place, found in again]))
-        data = compare_report.answer(looks, both.named, gate=bool(args.meant), notes=[*both.notes, *_unread(both, looks)])
+        looks += filter(None, share([lambda browser, job=(place, sizes[-1], True, found.got.faces): look(*job, browser) for place, found in again]))
+        if all(look.got.state == "absent" for look in looks):
+            failed = any(look.got.failed for look in looks)
+            raise (_browser.Unreachable if failed else ValueError)(f"Nothing was compared: in both versions {listed(place.label for place in places)} {looks[0].got.why}.{both.lacks if failed else ''}")
+        unfit = [words for index, words in enumerate(selectors) if not any(look.got.fits >> index & 1 for look in looks)]
+        data = compare_report.answer(looks, both.named, meant=args.meant, unfit=unfit, asked={place.label for place in places} if args.page else set(), notes=[*both.notes, *_unread(both, looks)])
+        if data["blocked"] and both.lacks:
+            data["notes"].append(both.lacks.strip())
         if args.out:
-            data["files"] = compare_page.write(storage.resolve_path(args.out), looks, data, share)
+            data["files"] = compare_page.write(storage.resolve_path(args.out), looks, data, both.site, share)
     return _design._print(data, int(not data["success"]), compare_report.lines)
 
 
 def _unread(both: Versions, looks: list[Look]) -> list[str]:
     """What changed and no screen here shows, and what changed while they were looked at."""
     loaded = {file for look in looks for file in look.files or ()} | {look.own for look in looks}
-    left = sorted(name for name in (both.changed or set()) - loaded if PurePosixPath(name).suffix.lower() in SHOWN
-                  and not any(part.startswith(".") or part.lower() in site_pages.ASIDE for part in PurePosixPath(name).parts))
+    left = sorted(name for name in (both.changed or set()) - loaded if PurePosixPath(name).suffix.lower() in SHOWN and not any(part.startswith(".") for part in PurePosixPath(name).parts))
     lost = sorted(name for name in both.absent if PurePosixPath(name).suffix.lower() in SHOWN)
     return [*([f"No screen here loads {listed(left, 6)}, which changed too."] if left else []),
             *([f"Neither version has {listed(lost, 4)}, which a page asks for. If they lie elsewhere, name the folder the site is served from with --root."] if lost else []),

@@ -1124,8 +1124,7 @@ def test_steps_reach_into_dialogs_drag_and_hold_keys(browser, tmp_path):
 
 def test_a_browser_lets_go_at_once_and_takes_long_messages(browser, tmp_path):
     own = FORGE.browser.Browser()
-    failed = []
-    waiting = threading.Thread(target=lambda: failed.append(pytest.raises(FORGE.browser.BrowserError, own.call, "Runtime.evaluate", {"expression": "1"}, "no-such-session", 60)) or None)
+    failed, link = [], own._socket
     page = own.page()
 
     def wait():
@@ -1141,6 +1140,9 @@ def test_a_browser_lets_go_at_once_and_takes_long_messages(browser, tmp_path):
     own.close()
     waiting.join(20)
     assert len(failed) == 1 and time.monotonic() - began < 10
+    own._socket = link
+    with pytest.raises(FORGE.browser.BrowserError, match="Lost the browser"):  # Whoever still speaks to it hears so.
+        own.call("Browser.getVersion")
     page = browser.page()
     try:  # A wait that has just ended leaves no short deadline for the next, long message.
         page.evaluate("() => { setInterval(() => console.log('x'), 3); }")
@@ -1264,7 +1266,7 @@ def test_a_browser_uses_its_watchdog_if_the_first_stop_did_not_finish(browser, m
             patch.setattr(module.child_process, "_terminate", lambda process: "Process leader did not exit after termination")
             own.close()
         assert own._process.poll() is not None
-        assert own._watch.poll() is not None
+        assert own._watch.process.poll() is not None
     finally:
         if own._process.poll() is None:
             module.child_process._terminate(own._process)

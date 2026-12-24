@@ -1,18 +1,21 @@
 // Lists what a page shows, so that two versions of it can be compared. compare_visit.py runs it and pins this file by its digest.
 // The first call in a page gives every element. Later ones give those in sight that are new or no longer as they were then.
-(meant = null) => {
+(meant = []) => {
   const INHERITED =
       "color font-family font-size font-weight font-style font-stretch font-variant font-feature-settings font-variation-settings line-height letter-spacing word-spacing " +
       "text-transform text-align text-indent text-shadow white-space word-break overflow-wrap hyphens list-style-type",
     OWN =
       "background-color background-image border border-radius outline box-shadow opacity filter backdrop-filter mix-blend-mode clip-path mask-image rotate scale " +
       "text-decoration text-overflow object-fit object-position display position float flex-direction flex-wrap flex-grow flex-shrink order justify-content align-items align-content " +
-      "justify-items align-self justify-self grid-auto-flow grid-area overflow z-index box-sizing vertical-align aspect-ratio column-count",
+      "justify-items align-self justify-self grid-auto-flow grid-area overflow z-index box-sizing vertical-align aspect-ratio column-count picture rows cols",
     // As they are written, for a share of the page or `auto` says more than the pixels it comes to.
     WRITTEN = "transform translate padding margin inset width height min-width min-height max-width max-height flex-basis row-gap column-gap grid-template-columns grid-template-rows",
     SIDES = ["top", "right", "bottom", "left"],
     SKIP = ["script", "style", "noscript", "template", "link", "meta", "title", "base", "br", "wbr", "source", "track", "param", "map", "head"],
-    DRAWN = ["img", "svg", "canvas", "video", "iframe", "object", "embed", "input", "select", "textarea", "meter", "progress"];
+    DRAWN = ["img", "svg", "canvas", "video", "iframe", "object", "embed", "input", "select", "textarea", "meter", "progress"],
+    INK = ("fill stroke stroke-width stroke-dasharray stroke-dashoffset stroke-linecap stroke-linejoin fill-opacity stroke-opacity opacity fill-rule stop-color stop-opacity display visibility " +
+      "transform text-anchor filter clip-path mask offset-distance d x y width height cx cy r rx ry font-size font-family font-weight").split(" "),
+    MUTE = /^(class|id|style|role|focusable|tabindex|(data|aria|xmlns)\b.*)$/;
   const names = [INHERITED, OWN, WRITTEN].map(list => list.split(" "));
   // What earlier calls found stays with the page, in the world this runs in.
   const kept = (globalThis.nicodeenSeen ??= { numbers: new WeakMap(), count: 0, looks: new Map(), first: null, known: new Set() }),
@@ -27,13 +30,10 @@
   // A form hands out its fields by their names, even one called `children`.
   const children = Object.getOwnPropertyDescriptor(Element.prototype, "children").get,
     kids = e => [...(e instanceof Element ? children.call(e) : e.children)];
-  const clean = text => String(text ?? "").replace(/\s+/g, " ").trim();
-  const cut = text => {
-    if (text.length <= 600) return text;
-    let sum = 0;
-    for (const one of text) sum = (sum * 31 + one.codePointAt(0)) | 0;
-    return `${text.slice(0, 600)}… ${text.length} ${sum}`;
-  };
+  const clean = text => String(text ?? "").replace(/\s+/g, " ").trim(),
+    fits = el => meant.reduce((bits, one, index) => el.closest(one) ? bits + 2 ** index : bits, 0);
+  const digest = text => { let sum = 0; for (let i = 0; i < text.length; i++) sum = (Math.imul(sum, 31) + text.charCodeAt(i)) | 0; return `${text.length} ${(sum >>> 0).toString(36)}`; };
+  const cut = text => (text.length <= 600 ? text : `${text.slice(0, 600)}… ${digest(location.port ? text.replaceAll(location.host, "") : text)}`);
   const here = address => String(address ?? "").replaceAll(location.origin, "").replace(/blob:[^"') ]*/g, "blob:"); // Two versions may lie at two addresses.
   const round = value => Math.round(value * 100) / 100;
   const shorthand = ([t, r, b, l]) => (r === l ? (t === b ? (t === r ? t : `${t} ${r}`) : `${t} ${r} ${b}`) : `${t} ${r} ${b} ${l}`);
@@ -49,6 +49,25 @@
       ["input", "select", "textarea"].includes(el.localName) ? typed(el)
         : el.localName === "svg" ? [...el.querySelectorAll("text")].map(one => one.textContent).join(" ")
           : drawn(el) ? here(el.currentSrc || el.src || el.data) : [...el.childNodes].map(node => (node.nodeType === 3 ? node.data : " ")).join("")));
+  // What an element draws by its own account: the parts of a drawing with their ink, but not what they take from the text around it, or the size of a picture before anything stretches it.
+  const parts = (el, known = new Set([el])) => [...el.querySelectorAll("*")].flatMap(part => {
+    const other = part.localName === "use" && document.getElementById((part.getAttribute("href") ?? part.getAttribute("xlink:href") ?? "").replace("#", ""));
+    return other && !known.has(other) ? [part, ...parts(other, known.add(other))] : [part];
+  });
+  const ink = (part, around) => {
+    const s = getComputedStyle(part), given = [s.color, ...INK.slice(-3).map(name => around.getPropertyValue(name))];
+    return [part.localName, ...INK.map(name => { const value = s.getPropertyValue(name); return given.includes(value) ? "" : value.replace(/url\(.*?\)/g, "url"); }),
+      // An id is another one after the next build, and what lies behind it is among the parts.
+      ...[...part.attributes].filter(({ name }) => !MUTE.test(name) && !INK.includes(name)).map(({ name, value }) => `${name}=${name.endsWith("href") ? value.replace(/^#.*|^[^#]*(?=#)/, "") : value}`)].join();
+  };
+  const picture = el => {
+    if (el.localName === "svg") {
+      const all = parts(el), around = getComputedStyle(el);
+      return digest([el.getAttribute("viewBox"), el.getAttribute("preserveAspectRatio"), ...(all.length > 4000 ? [el.innerHTML] : all.map(part => ink(part, around)))].join("\n"));
+    }
+    const [w, h] = { img: [el.naturalWidth, el.naturalHeight], video: [el.videoWidth, el.videoHeight], canvas: [el.width, el.height] }[el.localName] ?? [];
+    return w === undefined ? "" : `${w} × ${h}`;
+  };
   const lines = el => {
     const range = document.createRange(), tops = [];
     for (const node of el.childNodes)
@@ -60,7 +79,7 @@
   };
 
   // Everything that decides how an element looks, but what is the same without effect, such as the colour of no border, is left out.
-  const look = (s, map) => {
+  const look = (s, map, el) => {
     const get = name => s.getPropertyValue(name), ink = get("color"), edge = (kind, side) => {
       const on = `${kind}${side && `-${side}`}`, style = get(`${on}-style`), width = get(`${on}-width`), colour = get(`${on}-color`);
       return style === "none" || style === "hidden" || width === "0px" ? "none" : `${width} ${style} ${colour === ink ? "currentcolor" : colour}`;
@@ -73,6 +92,9 @@
       "aspect-ratio": () => get("aspect-ratio").replace(/^auto .*/, "auto"),  // The width and height a picture is given say it too.
       "background-image": () => painted("background", {size: "auto", position: "0% 0%", repeat: "repeat", clip: "border-box"}),
       "mask-image": () => painted("mask", {size: "auto", position: "0% 0%"}),
+      picture: () => (el && drawn(el) ? picture(el) : ""),
+      rows: () => String(el?.localName === "textarea" ? el.rows : el?.localName === "select" ? el.size : ""),
+      cols: () => String(el?.localName === "textarea" ? el.cols : el?.localName === "input" ? el.size : ""),
     };
     const written = name => { try { return map?.get(name)?.toString() ?? get(name); } catch { return get(name); } };
     const length = name =>
@@ -96,31 +118,37 @@
     if (!kept.known.has(at)) { kept.known.add(at); kin.push([at, up, ...about()]); }
     rows.push([at, ...row]);
   };
-  // `held` is what an ancestor passes on: what cuts off its insides, and those of its own that are placed by hand; whether it stays put while the page scrolls; whether the reader scrolls it.
+  // What an animation without an end hides at its start, where it is held, such as words that take turns, is on the page all the same.
+  const asleep = new Set(document.getAnimations().filter(one => one.playState === "paused" && one.effect?.getComputedTiming().endTime === Infinity).map(one => one.effect.target));
+  // `held` is what an ancestor passes on: what cuts off its insides, and those of its own that are placed by hand; whether it stays put while the page scrolls; whether the reader scrolls it;
+  // whether it can be seen, and whether such an animation hides it.
   (function read(el, up, held) {
     if (SKIP.includes(el.localName)) return;
     const s = getComputedStyle(el), r = el.getBoundingClientRect(), at = number(el), place = s.position, whole = el === root || el === document.body;
     const pin = held.pin || place === "fixed" || place === "sticky", away = place === "fixed" ? null : place === "absolute" ? held.placed : held.clip,
       insides = whole || (s.overflowX === "visible" && s.overflowY === "visible") ? away : meet(away, box(r)), left = away ? meet(away, box(r)) : box(r);
-    const inSight = first || (r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth), shows = el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    const inSight = first || (r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth), shows = el.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+      waits = held.waits || (held.shows && asleep.has(el));
     if (inSight) {
       // Text kept for screen readers alone sits in a clipped box of a pixel or two.
-      const see = !shows || r.width <= 2 && r.height <= 2 ? 0 : left[2] - left[0] > 0.5 && left[3] - left[1] > 0.5 && r.right + scrollX > 0 && r.bottom + scrollY > 0 ? 2 : 1,
+      const see = !shows || r.width <= 2 && r.height <= 2 ? Number(waits && el.checkVisibility({ visibilityProperty: true }))
+          : left[2] - left[0] > 0.5 && left[3] - left[1] > 0.5 && r.right + scrollX > 0 && r.bottom + scrollY > 0 ? 2 : 1,
         [x, y] = pin ? [0, 0] : held.inner ? [reader.scrollLeft + scrollX, reader.scrollTop + scrollY] : [scrollX, scrollY], said = words(el),
         where = [round(r.left + x), round(r.top + y), round(r.width), round(r.height)];
-      tell(at, up, [see, pin ? 1 : 0, ...where, said && see && !drawn(el) ? lines(el) : 0, look(s, el.computedStyleMap()), said],
-        () => [el.localName, el.id, el.getAttribute("data-testid") ?? el.getAttribute("data-test") ?? "", clean(el.getAttribute("class")), clean(el.getAttribute("aria-label") ?? el.getAttribute("alt") ?? el.getAttribute("title")),
-          !!meant && !!el.closest(meant)]);
+      tell(at, up, [see, pin ? 1 : 0, ...where, said && see && !drawn(el) ? lines(el) : 0, look(s, el.computedStyleMap(), el), said],
+        () => [el.localName, el.getAttribute("id") ?? "", el.getAttribute("data-testid") ?? el.getAttribute("data-test") ?? "", clean(el.getAttribute("class")), clean(el.getAttribute("aria-label") ?? el.getAttribute("alt") ?? el.getAttribute("title")),
+          fits(el)]);
       if (shows && !drawn(el)) for (const part of ["::before", "::after"]) {
         const own = getComputedStyle(el, part), content = own.content;
-        if (content !== "none" && content !== "normal" && own.display !== "none") tell(number(el, part), at, [see, pin ? 1 : 0, ...where, 0, look(own), cut(here(clean(content.replace(/^"([^]*)"$/, "$1"))))], () => [part, "", "", "", "", !!meant && !!el.closest(meant)]);
+        if (content !== "none" && content !== "normal" && own.display !== "none") tell(number(el, part), at, [see, pin ? 1 : 0, ...where, 0, look(own), cut(here(clean(content.replace(/^"([^]*)"$/, "$1"))))], () => [part, "", "", "", "", fits(el)]);
       }
     }
     if (drawn(el)) return;
-    const own = { pin, clip: insides, placed: place !== "static" || s.transform !== "none" ? insides : held.placed, inner: held.inner || (el === reader && reader !== scroller) };
+    const own = { pin, clip: insides, placed: place !== "static" || s.transform !== "none" ? insides : held.placed, inner: held.inner || (el === reader && reader !== scroller), shows, waits };
     if (el.shadowRoot) for (const kid of kids(el.shadowRoot)) read(kid, at, own);
     for (const kid of kids(el)) read(kid, at, own);
-  })(root, -1, { pin: false, clip: null, placed: null, inner: false });
-  return { names, looks, kin, rows, width: scroller.scrollWidth, height: Math.round(reader === scroller ? scroller.scrollHeight : reader.scrollHeight - reader.clientHeight + innerHeight), top: reader === scroller ? scrollY : reader.scrollTop,
+  })(root, -1, { pin: false, clip: null, placed: null, inner: false, shows: true, waits: false });
+  const scripts = [...document.scripts].filter(one => !one.src && !/json|template|text\/(?!javascript)/.test(one.type)).map(one => one.text);
+  return { names, looks, kin, rows, scripts: digest(scripts.join("\n")), width: scroller.scrollWidth, height: Math.round(reader === scroller ? scroller.scrollHeight : reader.scrollHeight - reader.clientHeight + innerHeight), top: reader === scroller ? scrollY : reader.scrollTop,
     scale: visualViewport.scale }; // A phone shrinks a page that is wider than its screen.
 }

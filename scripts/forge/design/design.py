@@ -33,12 +33,12 @@ class _Files(SimpleHTTPRequestHandler):
         if urlsplit(f"//{self.headers.get('Host', '')}").hostname not in (None, "127.0.0.1", "localhost"):  # Another site could call this port by a name of its own, and read the folder.
             self.send_error(404)
             return None
-        home = Path(self.directory).resolve()
+        home = self.server.within
         asked = Path(self.translate_path(self.path))
         try:
             if asked.is_dir():
                 asked = next(asked / name for name in ("index.html", "index.htm") if (asked / name).is_file())
-            # Neither the name asked for nor the file a link leads to may be hidden or lie elsewhere.
+            # Neither the name asked for nor the file a link leads to may be hidden or lie outside.
             parts = [*asked.relative_to(self.directory).parts, *asked.resolve().relative_to(home).parts]
         except (OSError, ValueError, StopIteration):
             parts = [".outside"]
@@ -99,9 +99,10 @@ class _Server(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 128
 
-    def __init__(self, *args: Any) -> None:
-        super().__init__(*args)
+    def __init__(self, folder: Path, within: Path | None) -> None:
+        super().__init__(("127.0.0.1", 0), partial(_Files, directory=str(folder)))
         self.address = f"http://127.0.0.1:{self.server_port}"
+        self.within = (within or folder).resolve()  # Where the links in it may lead.
         self.seen: dict[Path, tuple[int, int] | None] = {}  # What was asked for, and None for a file that isn't there.
         self.changed: set[str] = set()
 
@@ -120,10 +121,10 @@ class _Server(ThreadingHTTPServer):
 
 
 @contextmanager
-def _served(folder: Path) -> Iterator[_Server]:
-    """A local server for one folder, on a port of its own."""
+def _served(folder: Path, within: Path | None = None) -> Iterator[_Server]:
+    """A local server for one folder, on a port of its own. Links in it may lead to what lies `within` a larger one."""
     installed_browser.confined()
-    server = _Server(("127.0.0.1", 0), partial(_Files, directory=str(folder)))
+    server = _Server(folder, within)
     threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     try:
         yield server

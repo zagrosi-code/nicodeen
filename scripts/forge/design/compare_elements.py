@@ -14,6 +14,7 @@ NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
 PIXELS = re.compile(r"-?\d+(?:\.\d+)?(?=px)")
 TYPEFACE = {"font-family", "font-weight", "font-style", "font-stretch", "font-variation-settings"}
 ONE = 0.9  # Pixels from which a move or another size is worth a word.
+LITTLE = 0.02  # Pixels below which there is none: a box is read to a hundredth.
 DRAWN = {"img", "svg", "canvas", "video", "iframe", "object", "embed", "input", "select", "textarea", "meter", "progress"}
 # What an element shows of itself, however empty it is, and the value that shows nothing.
 PAINTS = {"background-color": "rgba(0, 0, 0, 0)", "background-image": "none", "border": "none", "box-shadow": "none", "outline": "none", "backdrop-filter": "none"}
@@ -117,11 +118,16 @@ class Moment:
         if not (rows := self.drawn(at)):
             return 0, 0
         x, y = rows[1].x - rows[0].x, rows[1].y - rows[0].y
-        return (0 if abs(x) < 0.02 else x, 0 if abs(y) < 0.02 else y)
+        return (0 if abs(x) < LITTLE else x, 0 if abs(y) < LITTLE else y)
 
     def size(self, at: int) -> tuple[float, float, float, float] | None:
         rows = self.drawn(at)
         return (rows[0].w, rows[0].h, rows[1].w, rows[1].h) if rows and max(abs(rows[0].w - rows[1].w), abs(rows[0].h - rows[1].h)) >= ONE else None
+
+    def resized(self, at: int) -> bool:
+        """Whether it takes up other room, be it by a share of a pixel: enough for what lies below to be smoothed anew."""
+        rows = self.drawn(at)
+        return bool(rows) and max(abs(rows[0].w - rows[1].w), abs(rows[0].h - rows[1].h)) >= LITTLE
 
     def paints(self, seen: Visit, row: Row | None, at: int) -> bool:
         """Whether an element shows something of its own, and does not only hold others."""
@@ -157,17 +163,20 @@ class Moment:
                 continue
             facts, size, shift, part = self.facts(at), self.size(at), self.shift(at), kin.tag.startswith("::")
             along = kin.up in carried and shift == self.shift(kin.up)
-            if facts:
-                yield Change("own", at, pairs[at], facts, None if part else size, (0, 0) if part else shift)
+            if facts:  # That it moved is worth a word where what holds it did not go the same way.
+                yield Change("own", at, pairs[at], facts, None if part else size, (0, 0) if part or shift == self.shift(kin.up) else shift)
                 (settled if size else carried).add(at)
             elif part:
                 continue
+            elif at in pairs.away and not along and max(map(abs, shift)):
+                carried.add(at)
+                yield Change("own", at, pairs[at], [Fact("place", "", "")], shift=shift)
             elif size:
                 yield self._resized(at, rows, size, shift, restless)
             elif along or max(map(abs, shift)) and at not in settled:
                 carried.add(at)
                 if not along:
-                    yield Change("own", at, pairs[at], [Fact("place", "", "")], shift=shift) if at in pairs.away else Change("moved", at, pairs[at], shift=shift)
+                    yield Change("moved", at, pairs[at], shift=shift)
 
     def _resized(self, at: int, rows: tuple[Row, Row], size: tuple[float, float, float, float], shift: tuple[float, float], restless: set[int]) -> Change:
         """An element of another size, though nothing about itself was changed."""

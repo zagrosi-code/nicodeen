@@ -95,7 +95,9 @@ class _Match:
             return self.alike(olds, news)
         keys = [[(level, at, side) if (key := self.key(tree, at, level)) is None else key for at in row] for side, (tree, row) in enumerate(((self.old, olds), (self.new, news)))]
         found, i, j = [], 0, 0
-        for start, other, length in SequenceMatcher(None, *keys, autojunk=False).get_matching_blocks():
+        # In a long list all rows may have the same key, and looking for the longest run among them would take minutes.
+        alike = len({*keys[0], *keys[1]}) == 1
+        for start, other, length in [(0, 0, min(len(olds), len(news)))] if alike else SequenceMatcher(None, *keys, autojunk=False).get_matching_blocks():
             found += self.align(olds[i:start], news[j:other], level + 1)
             found += zip(olds[start:start + length], news[other:other + length])
             i, j = start + length, other + length

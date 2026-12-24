@@ -5,7 +5,7 @@
 - Say “use nicodeen to show me what my change did to every screen”. [`design compare`](https://zagrosi-code-nicodeen.docs7.io/design#see-what-a-change-did-to-every-screen) opens each page as it was when your branch started and as it is now, at three widths and in the dark, and names what grew, moved, changed colour or words, came or went, and by how much. Screens that changed though nobody edited them come first, then what is wrong now and was not before.
 - `--out` writes a page that shows each changed screen before and now, side by side or under a line you drag, with the changed places marked, and a text with pictures for your [pull request](https://zagrosi-code-nicodeen.docs7.io/pull-request).
 - `--meant pricing` makes it a check for CI: it fails when anything but that screen changed. An app that needs its own server goes by `--serve "npm run dev -- --port {port}"`, which runs in a copy of each version, or by two addresses. With a `design.json` it compares every screen in every state.
-- A clock, an animation, a random number or a late typeface is no change: both versions run on one clock of nicodeen's own. What still differs on each visit is named, and not compared.
+- A clock, an animation, a random number or a late typeface is no change: both versions run on one clock of nicodeen's own, and get the same files from other sites. What still differs on each visit is named, and not compared.
 - `design check` asks again when a busy computer loses one of the pictures it judges, in place of giving up after a minute. It also no longer says that the focus is hidden inside a wrapper that has no box of its own (`display: contents`).
 
 ## 0.11.5 — commands start in a fraction of the time

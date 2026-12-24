@@ -24,7 +24,7 @@ import time
 from typing import Any
 from urllib.parse import urlsplit
 
-from ..core import child_process
+from ..core import child_process, left_behind
 from ..core.throwaway import ThrowawayFolder
 from .installed_browser import BrowserError, confined, locate, profile_home
 
@@ -37,29 +37,9 @@ FLAGS = ("--headless=new", "--remote-debugging-port=0", "--no-first-run", "--no-
 START_SECONDS = 30.0
 CALL_SECONDS = 60.0
 LOST_SECONDS = 20.0  # A picture takes a fraction of a second, or a few on a busy computer. One that takes this long won't come.
-HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # On Windows, closing the terminal would take the watcher along with it.
 BLUNDERS = {"TypeError", "ReferenceError", "SyntaxError", "RangeError", "URIError", "EvalError"}  # Nobody throws these to say that a server failed.
 QUIET_SECONDS = 0.25  # No request for this long counts as a page that has finished loading.
 PASSING = {"net::ERR_NETWORK_CHANGED", "net::ERR_NO_BUFFER_SPACE", "net::ERR_INSUFFICIENT_RESOURCES"}  # Docker has started, or the computer is busy.
-# Waits for this program to end, however it ends, then stops the browser it left behind.
-WATCH = """import os, shutil, signal, subprocess, sys, time
-if not sys.stdin.buffer.read():
-    pid = int(sys.argv[1])
-    try:
-        if os.name == "nt":
-            system = os.environ.get("SystemRoot", "C:/Windows")
-            subprocess.run([os.path.join(system, "System32", "taskkill.exe"), "/T", "/F", "/PID", str(pid)], capture_output=True)
-        else:
-            os.killpg(pid, signal.SIGKILL)
-    except OSError:
-        pass
-    for _ in range(20):  # Windows lets go of a stopped program's files a moment later.
-        shutil.rmtree(sys.argv[2], ignore_errors=True)
-        if not os.path.exists(sys.argv[2]):
-            break
-        time.sleep(.1)"""
-
-
 # The share of a screen that differs between two pictures of it. The same page drawn twice may differ by a shade here and there.
 CHANGED = """async (...pngs) => {
   const [a, b] = await Promise.all(pngs.map(async png => { const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))])), pen = new OffscreenCanvas(360, 225).getContext("2d", {willReadFrequently: true});
@@ -171,14 +151,15 @@ class Browser:
         try:
             self._process = subprocess.Popen([str(self.path), *flags, "about:blank"], stdin=subprocess.DEVNULL,
                                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                             start_new_session=os.name == "posix", creationflags=HIDDEN)
+                                             start_new_session=os.name == "posix", creationflags=left_behind.HIDDEN)
         except OSError as exc:
             self._profile.cleanup()
             raise BrowserError(f"Cannot start {self.path}: {exc}") from exc
-        self._watch: subprocess.Popen | None = None
+        self._watch: left_behind.Watch | None = None
         try:
-            self._watch = subprocess.Popen([sys.executable, "-I", "-c", WATCH, str(self._process.pid), self._profile.name], stdin=subprocess.PIPE,
-                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=os.name == "posix", creationflags=HIDDEN)
+            self._watch = left_behind.Watch()
+            self._watch.over(self._process.pid)
+            self._watch.over(self._profile.name)
             self._socket = _Socket(*self._address())
         except BaseException:
             self.close()
@@ -251,8 +232,10 @@ class Browser:
     def _send(self, method: str, params: dict[str, Any], session: str | None) -> int:
         assert self._socket is not None
         self._next += 1
-        self._socket.send(json.dumps({"id": self._next, "method": method, "params": params,
-                                      **({"sessionId": session} if session else {})}))
+        try:
+            self._socket.send(json.dumps({"id": self._next, "method": method, "params": params, **({"sessionId": session} if session else {})}))
+        except OSError as exc:
+            raise BrowserError(f"Lost the browser: {exc}") from exc
         return self._next
 
     def call(self, method: str, params: dict[str, Any] | None = None, session: str | None = None,
@@ -297,13 +280,8 @@ class Browser:
         try:
             child_process._terminate(self._process)
             if self._watch is not None:
-                # A timed-out tree stop can leave Chrome alive. EOF asks the watchdog to retry it.
-                stopped = self._process.poll() is not None
-                try:
-                    self._watch.communicate(b"done" if stopped else b"", timeout=5)
-                except (OSError, subprocess.TimeoutExpired):
-                    self._watch.kill()
-                    self._watch.wait(timeout=5)
+                # A timed-out tree stop can leave Chrome alive, and the watch tries once more.
+                self._watch.end(done=self._process.poll() is not None)
             if self._process.poll() is None:
                 self._process.kill()
                 self._process.wait(timeout=5)
@@ -550,14 +528,14 @@ class Page:
 
 
 @contextmanager
-def crew(explicit: str | None = None, most: int = 4, more: Iterable[str] = ()) -> Iterator[Callable[[Iterable[Callable[[Browser], Any]]], list[Any]]]:
-    """Browsers that share a list of jobs, because nearly all of the work is waiting for a page. One starts when a job finds none idle.
+def crew(explicit: str | None = None, most: int = 4, make: Callable[[str | None], Browser] | None = None) -> Iterator[Callable[[Iterable[Callable[[Browser], Any]]], list[Any]]]:
+    """Browsers that share a list of jobs, because nearly all of the work is waiting for a page. One starts when a job finds none idle, as `make` starts it.
     The answers keep the jobs' order."""
     idle: queue.SimpleQueue[Browser] = queue.SimpleQueue()
-    turn, leaving, more = threading.Lock(), False, tuple(more)
+    turn, leaving = threading.Lock(), False
 
     def start() -> Browser:
-        own = Browser(explicit, more)
+        own = (make or Browser)(explicit)
         with turn:
             if not leaving:
                 return running.enter_context(own)

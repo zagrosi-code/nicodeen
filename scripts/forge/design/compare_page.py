@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Callable
+from datetime import date
 import json
 from pathlib import Path
+import re
 import shlex
 from typing import Any
 
@@ -14,15 +16,33 @@ from . import design as _design
 from . import design_look as _look
 from . import design_plan, page_script
 from .compare_report import Look
+from .site_pages import REPORT
 
-PAGE, PAGE_SHA256 = "compare_page.html", "036f84b830a2d2d0db23596db4a5bf9ba48f2661870889513f3f96c99b14e730"
+PAGE, PAGE_SHA256 = "compare_page.html", "b1beba7a7301a1659d6b345d5723b77f9c6017334fb43807d7e73ddc938a8028"
 PLACES, PICTURED = 96, 8  # Places of all screens together that the page shows, and the most of one screen at one width.
 PULLED = 6  # Screens that a pull request shows.
 GONE, NEW = "Can no longer be opened", "New"
+TEXT = "pull-request.md"
+PNG = b"\x89PNG"
 # Brings the page to one screen and gives the places of its pictures.
 SHOW = """async index => { document.body.className = "bare"; go({screen: index, look: data.screens[index].first, shot: 0, view: "pair", whole: false, change: null});
   await Promise.all([...document.images].map(image => image.decode())); fit();
   return [...document.querySelectorAll(".frame")].map(frame => { const box = frame.getBoundingClientRect(); return [box.x, box.y + scrollY, box.width, box.height]; }); }"""
+
+
+def ready(out: Path) -> None:
+    """A report gets a folder of its own, or takes the place of an earlier one."""
+    page = out / "index.html"
+    if out.exists() and (not out.is_dir() or {one.name for one in out.iterdir()} - {".gitignore"}) and not (page.is_file() and REPORT in page.read_text(encoding="utf-8", errors="replace")):
+        raise ValueError(f"{out} holds something else, which the report could overwrite. Name a new folder with --out, such as --out compared.")
+
+
+def clear(out: Path) -> None:
+    """Take an earlier report away, with the pictures that its text names, so that nobody takes them for this one's."""
+    text = out / TEXT
+    old = re.findall(r"\]\(\./([^()/]+\.png)\)", text.read_text(encoding="utf-8", errors="replace")) if text.is_file() else []
+    for file in (out / "index.html", text, *(out / name for name in old)):
+        file.unlink(missing_ok=True)
 
 
 def pictured(looks: int) -> int:
@@ -31,7 +51,7 @@ def pictured(looks: int) -> int:
 
 
 def _picture(data: bytes) -> str:
-    return f"data:image/webp;base64,{base64.b64encode(data).decode()}" if data else ""
+    return f"data:image/{'png' if data.startswith(PNG) else 'webp'};base64,{base64.b64encode(data).decode()}" if data else ""
 
 
 def _shown(look: Look) -> dict[str, Any]:
@@ -46,15 +66,16 @@ def _shown(look: Look) -> dict[str, Any]:
 
 def _groups(data: dict[str, Any]) -> list[tuple[str, list[str]]]:
     """The screens as a reader wants them: first those that nobody meant to change."""
-    stray = {screen for change in data["changes"] if not change["meant"] for screen in change["screens"]}
-    first, others = (("Not meant", [screen for screen in data["changed"] if screen in stray]), "Meant") if data["gate"] else (
+    first, others = (("Not meant", data["stray"]), "Meant") if data["gate"] else (
         ("Outside the pages that were edited", list(data["through"])), "Edited") if data["own"] and data["through"] else (("Changed", data["changed"]), "")
-    return [(title, screens) for title, screens in ((GONE, data["lost"]), first, (others, [screen for screen in data["changed"] if screen not in first[1]]), (NEW, data["new"])) if screens]
+    return [(title, screens) for title, screens in ((GONE, data["lost"]), first, (others, [screen for screen in data["changed"] if screen not in first[1]]),
+                                                    (NEW, [screen for screen in data["new"] if screen not in first[1]])) if screens]
 
 
-def _content(looks: list[Look], data: dict[str, Any]) -> dict[str, Any]:
+def _content(looks: list[Look], data: dict[str, Any], site: str) -> dict[str, Any]:
     """What the page's script lays out."""
     title, more = _report.headline(data)
+    today = date.today()
     screens, troubled = [], {row["screen"] for row in data["wrong"]}
     for group, names in _groups(data):
         for name in sorted(names, key=lambda name: name not in troubled):
@@ -64,44 +85,56 @@ def _content(looks: list[Look], data: dict[str, Any]) -> dict[str, Any]:
             # A person opens it at the width where something is wrong, or else at the widest one in the light.
             first = min(pictured or [0], key=lambda number: (not shown[number]["trouble"], found[number].dark, -found[number].width))
             screens.append({"name": name, "group": group, "why": found[0].got.why, "first": first, "looks": shown})
-    return {"title": title, "lines": [f"Compared with {data['compared_with']}.", *more], "before": data["compared_with"].split(",")[0], "screens": screens, "rest": _report.rest(data),
-            "wrong": [{"screen": row["screen"], "says": row["says"], "text": f"{row['screen']} {row['says']}{' ' + row['at'] if row['at'] else ''}"} for row in data["wrong"]]}
+    return {"title": title, "site": site.split(",")[0], "lines": [", ".join(filter(None, (site, f"{today.day} {today:%B %Y}"))), f"Compared with {data['compared_with']}.", *more],
+            "before": data["compared_with"].split(",")[0], "screens": screens, "rest": _report.rest(data),
+            "wrong": [*({"screen": row["screen"], "says": row["says"], "text": f"{row['screen']} {row['says']}{' ' + row['at'] if row['at'] else ''}"} for row in data["wrong"]),
+                      *({"screen": screen, "says": why, "text": f"{screen} was not compared. In both versions it {why}"} for screen, why in data["blocked"].items())]}
+
+
+def _fence(words: str, least: int = 1) -> str:
+    """A run of code marks that no run in the words can end."""
+    return "`" * max(least, 1 + max(map(len, re.findall("`+", words)), default=0))
 
 
 def _code(words: str) -> str:
-    """Words of the page as code, so that none of them turns into a link, a picture or a call to someone."""
-    longest = max((len(run) for run in "".join(letter if letter == "`" else " " for letter in words).split()), default=0)
-    fence = "`" * (longest + 1)
-    return f"{fence} {words} {fence}" if longest else f"`{words}`"
+    """Words of the page as code, so that none of them turns into a link, a picture or a call to someone. A blank line among them would end it."""
+    words = " ".join(words.split())
+    fence = _fence(words)
+    return f"{fence} {words} {fence}" if len(fence) > 1 else f"`{words}`"
 
 
-def _pulled(content: dict[str, Any], stems: list[str]) -> str:
-    """The text for a pull request, which names the pictures beside it."""
-    said = [f"**{content['title']}.** {' '.join(content['lines'])}"]
-    said += [f"- Wrong now, and not before: {_code(row['text'])}" for row in content["wrong"]]
-    for screen, stem in zip(content["screens"], stems):
+def _pulled(content: dict[str, Any], data: dict[str, Any], told: list[dict[str, Any]], stems: dict[str, str]) -> str:
+    """The text for a pull request: the changes on the screens that are `told`, with the pictures beside it under their `stems`, and at its end what it rests on."""
+    title, more = _report.headline(data, _code)
+    said = [f"**{title}.** {' '.join([content['lines'][1], *more])}"]
+    said += [f"- {_code(row['text'])}" for row in content["wrong"]]
+    for screen in told:
         look = screen["looks"][screen["first"]]
-        said += ["", f"{_code(screen['name'])} at {look['at']}", "", "| Before | Now |", "| --- | --- |", f"| ![{stem} before](./{stem}-before.png) | ![{stem} now](./{stem}-now.png) |", ""]
+        said += ["", f"{_code(screen['name'])} at {look['at']}", ""]
+        if stem := stems.get(screen["name"]):
+            said += ["| Before | Now |", "| --- | --- |", f"| ![{stem} before](./{stem}-before.png) | ![{stem} now](./{stem}-now.png) |", ""]
         said += [f"{number}. {_code(' '.join(filter(None, (row['element'], row['words']))))}: {', '.join(map(_code, row['facts']))}" for number, row in enumerate(look["rows"], 1)]
     left: dict[str, list[str]] = {}
-    for screen in content["screens"][len(stems):]:
-        left.setdefault(screen["group"] if screen["group"] in (GONE, NEW) else "Also changed", []).append(_code(screen["name"]))
+    for screen in content["screens"]:
+        if screen not in told:
+            left.setdefault(screen["group"] if screen["group"] in (GONE, NEW) else "Also changed", []).append(_code(screen["name"]))
     said += ["", *(f"{title}: {', '.join(names)}." for title, names in left.items())] if left else []
-    return "\n".join(said) + "\n"
+    rest = "\n".join(content["rest"])
+    return "\n".join([*said, "", "<details><summary>What was looked at</summary>", "", f"{_fence(rest, 3)}text", rest, _fence(rest, 3), "", "</details>"]) + "\n"
 
 
-def write(out: Path, looks: list[Look], data: dict[str, Any], share: Callable[..., list[Any]]) -> list[str]:
+def write(out: Path, looks: list[Look], data: dict[str, Any], site: str, share: Callable[..., list[Any]]) -> list[str]:
     """Write the page and what a pull request needs into a folder, and say what is there."""
-    content = _content(looks, data)
-    page = out / "index.html"
+    content = _content(looks, data, site)
+    page, text = out / "index.html", out / TEXT
+    clear(out)
+    _design._save(out / ".gitignore", b"*\n")
     words = json.dumps(content, ensure_ascii=False).replace("<", "\\u003c")  # No word of a page can end the script that holds it.
     _design._save(page, page_script.read(PAGE, PAGE_SHA256).replace("{}</script>", f"{words}</script>", 1).encode())
-    said = [f"For a person: {page}"]
-    shown = [number for number, screen in enumerate(content["screens"]) if screen["looks"][screen["first"]]["shots"] and screen["looks"][screen["first"]]["shots"][0]["before"]][:PULLED]
-    if not shown:
-        return said
-    content["screens"] = [content["screens"][number] for number in shown] + [screen for number, screen in enumerate(content["screens"]) if number not in shown]
-    stems = _design._stems([screen["name"] for screen in content["screens"][:len(shown)]])
+    first = [screen["looks"][screen["first"]] for screen in content["screens"]]
+    told = [number for number, look in enumerate(first) if look["rows"]][:PULLED]
+    shown = [number for number in told if first[number]["shots"]]
+    stems = _design._stems([content["screens"][number]["name"] for number in shown])
 
     def pictures(browser: _browser.Browser) -> list[Path]:
         view, files = browser.page(), []
@@ -117,7 +150,6 @@ def write(out: Path, looks: list[Look], data: dict[str, Any], share: Callable[..
         finally:
             view.close()
 
-    files = share([pictures])[0]
-    text = out / "pull-request.md"
-    _design._save(text, _pulled(content, stems).encode())
-    return [*said, f"For a pull request: gh pr comment --body-file {shlex.quote(str(text))} {' '.join(f'--attach {shlex.quote(str(file))}' for file in files)}"]
+    files = share([pictures])[0] if shown else []
+    _design._save(text, _pulled(content, data, [content["screens"][number] for number in told], {content["screens"][number]["name"]: stem for number, stem in zip(shown, stems)}).encode())
+    return [f"For a person: {page}", " ".join([f"For a pull request that is open: gh pr comment --body-file {shlex.quote(str(text))}", *(f"--attach {shlex.quote(str(file))}" for file in files)])]

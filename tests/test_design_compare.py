@@ -1,12 +1,11 @@
-"""`design compare` on real versions of a site: a branch, two folders, two addresses, and a server started in a copy of each."""
+"""`design compare` on real versions of a site: a branch, two folders and two addresses, what fails a gate, and what may never pass for an answer."""
 import hashlib
 import json
 import os
-import sys
 
 import pytest
 
-from design_support import FORGE, compare, held  # noqa: F401
+from design_support import FORGE, compare, held, server  # noqa: F401
 from forge_test_helpers import git_out, run_raw
 
 HEAD = "<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><title>Shop</title><link rel=stylesheet href=styles.css>"
@@ -51,14 +50,16 @@ def says(data):
     return [(change["screens"], f"{change['element']}: {change['says']}") for change in data["changes"]]
 
 
-def test_a_branch_tells_what_it_did_to_each_screen_and_first_what_lies_outside_its_pages(shop, compare):
+def test_a_branch_tells_what_it_did_to_each_screen_and_first_what_lies_outside_its_pages(shop, compare, monkeypatch):
+    visits, visit = [], FORGE.compare_screen.visit
+    monkeypatch.setattr(FORGE.compare_screen, "visit", lambda browser, url, *args, **more: visits.append(url.rsplit("/", 1)[-1]) or visit(browser, url, *args, **more))
     write(shop, TALLER)
     commit(shop)
     write(shop, {"index.html": SHOP["index.html"].replace("<h1>Shop", "<h1>Our shop"), "notes.md": "Other words."})
     code, data = compare(shop, *WIDE)
     assert (code, data["changed"], data["same"], data["own"], data["through"]) == (0, ["index.html", "team.html"], ["terms.html"], ["index.html"], {"team.html": ["styles.css"]})
     assert says(data) == [(["index.html", "team.html"], "1 to 2 × button.button (such as “Buy”, “Invite” and “Ask”): height 40px → 48px, 8 px taller"), (["index.html"], "h1 “Our shop”: “Shop” → “Our shop”")]
-    assert [data["looked_at"][name]["opened_before"] for name in ("index.html", "terms.html")] == [True, False]
+    assert [data["looked_at"][name]["opened_before"] for name in ("index.html", "terms.html")] == [True, False] and visits.count("terms.html") == 1
     told = FORGE.compare_report.lines(data)
     assert told[0].startswith("2 of 3 screens changed, compared with ") and told[0].endswith(", where this branch left main.")
     assert told[1] == "Outside the pages that were edited: team.html changed too, through styles.css." and "No file that changed is loaded by terms.html." in told
@@ -74,7 +75,25 @@ def test_a_gate_fails_on_what_nobody_meant(shop, compare):
     assert compare(shop, "--meant", "nothing", "team.html", *WIDE)[0] == 1
     write(shop, {"styles.css": SHOP["styles.css"] + "/* Only a note. */"})
     code, data = compare(shop, "--meant", "nothing", *WIDE)
-    assert code == 0 and FORGE.compare_report.lines(data)[:3] == [f"Nothing changed on 3 screens, compared with {data['compared_with']}.", "", "Looked at index.html, team.html and terms.html at 800 px."]
+    assert code == 0 and FORGE.compare_report.lines(data)[:4] == [f"Nothing changed on 3 screens, compared with {data['compared_with']}.", "", "Meant to change: nothing.", "Looked at index.html, team.html and terms.html at 800 px."]
+
+
+def test_a_gate_takes_a_new_page_a_lost_one_and_a_name_that_fits_nothing_for_what_they_are(shop, compare):
+    write(shop, {"about/index.html": SHOP["terms.html"].replace("Terms", "About")})
+    commit(shop, "About")
+    write(shop, {"help.html": SHOP["terms.html"].replace("Terms", "Help"), "about/index.html": SHOP["terms.html"].replace("Terms", "About us")})
+    (shop / "team.html").unlink()
+    code, data = compare(shop, "--before", "HEAD", "--meant", "about", "--meant", ".buton", *WIDE)
+    first, second = FORGE.compare_report.lines(data)[:2]
+    assert code == 1 and first == f"help.html is new, which was not meant, and team.html is gone, compared with {data['compared_with']}."
+    assert second == "Meant, but no screen and no element here fits: .buton."
+    # `index` is the start page alone, and no page of a folder.
+    assert compare(shop, "--before", "HEAD", "--meant", "index", "--meant", "help", "--meant", "team", *WIDE)[1]["stray"] == ["about/index.html"]
+    code, data = compare(shop, "--before", "HEAD", "--meant", "about", "--meant", "help", *WIDE)
+    assert code == 1 and FORGE.compare_report.lines(data)[0].startswith("Only what was meant changed, but team.html is gone, ")
+    assert compare(shop, "--before", "HEAD", "--meant", "about", "--meant", "help", "--meant", "team", *WIDE)[0] == 0
+    code, data = compare(shop, "--meant", " ", *WIDE)
+    assert code == 2 and data["error"].startswith("--meant names nothing.")
 
 
 def test_what_is_wrong_now_fails_without_a_gate(shop, compare):
@@ -97,9 +116,13 @@ def test_only_the_dark_look_changed(shop, compare):
 
 
 def test_folders_and_addresses_give_the_answer_that_git_gives(tmp_path, compare):
-    old, new = write(tmp_path / "old", SHOP), write(tmp_path / "new", {**SHOP, **TALLER})
+    old, new = write(tmp_path / "old", SHOP), write(tmp_path / "new", {**SHOP, **TALLER, "index.html.bak": SHOP["index.html"]})
     code, folders = compare(tmp_path, "--before", "old", "--after", "new", *WIDE)
     assert code == 0 and folders["changed"] == ["index.html", "team.html"] and folders["through"] == {"index.html": ["styles.css"], "team.html": ["styles.css"]}
+    (new / "terms.html").unlink()
+    code, gone = compare(tmp_path, "--before", "old", "--after", "new", *WIDE)
+    assert (code, gone["lost"], gone["new"]) == (1, ["terms.html"], [])
+    write(new, {"terms.html": SHOP["terms.html"]})
     with FORGE.design._site(old) as before, FORGE.design._site(new) as now:
         # From the start page to what it links to, but not to the address that logs a visitor out.
         code, running = compare(tmp_path, "--before", before, "--after", now, *WIDE)
@@ -109,32 +132,71 @@ def test_folders_and_addresses_give_the_answer_that_git_gives(tmp_path, compare)
         assert (code, one["changed"]) == (0, ["/team.html"]) and one["looked_at"]["/team.html"]["opened_before"]
 
 
-SERVE = """import http.server, os, pathlib, sys
-here = pathlib.Path.cwd()
-(here / "built.txt").write_text("built")
-class Shop(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        page = {"/": "index.html", "/team": "team.html"}.get(self.path)
-        body = (here / (page or "none")).read_text().replace("{{owner}}", (here / ".env").read_text()) if page else ""
-        self.send_response(200 if page else 404); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(body.encode())
-    def log_message(self, *_): pass
-http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Shop).serve_forever()
-"""
+def test_a_page_that_neither_version_shows_never_passes_for_one_that_did_not_change(compare, tmp_path):
+    def answers(path):
+        return None if path == "/broken" else "<!doctype html><title>Shop</title><h1>Shop</h1><a href=/broken>Broken</a><a href=/old>Old</a>" if path == "/" else ""
+
+    with server(answers) as address:
+        both = ("--before", address, "--after", address, *WIDE)
+        code, data = compare(tmp_path, *both)
+        assert (code, data["same"], data["blocked"], data["absent"]) == (1, ["/"], {"/broken": "cannot be opened: the server answers 500"}, ["/broken", "/old"])
+        said = FORGE.compare_report.lines(data)
+        assert said[0].startswith("Nothing changed, but /broken could not be compared, ") and "Opens in neither version: /old." in said and "Looked at / at 800 px." in said
+        assert compare(tmp_path, "/", "/old", *both)[1]["blocked"] == {"/old": "cannot be opened: the server answers 404"}  # Somebody asked for it.
+        for page, wanted in (("/broken", 126), ("/old", 2)):
+            code, data = compare(tmp_path, page, *both)
+            assert code == wanted and data["error"].startswith(f"Nothing was compared: in both versions {page} cannot be opened: the server answers "), data
 
 
-def test_a_server_runs_in_a_copy_of_each_version_and_leaves_the_project_as_it_is(tmp_path, compare):
-    page = "<!doctype html><title>Shop</title><h1>Shop of {{owner}}</h1><a href=/team>Team</a>"
-    shop = write(tmp_path / "shop", {"serve.py": SERVE, "index.html": page, "team.html": "<!doctype html><title>Team</title><h1>Team</h1>", ".gitignore": ".env\n"})
+def test_a_folder_within_a_site_takes_its_styles_from_above(shop, compare):
+    write(shop, {"news/first.html": SHOP["team.html"].replace("styles.css", "../styles.css")})
+    commit(shop, "News")
+    write(shop, TALLER)
+    for args in ((), ("first.html",)):
+        code, data = compare(shop / "news", "--before", "HEAD", *args, *WIDE)
+        assert (code, data.get("changed"), data.get("through")) == (0, ["news/first.html"], {"news/first.html": ["styles.css"]}), data
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Git makes no links on Windows by default")
+def test_a_file_behind_a_link_out_of_the_site_counts_as_changed(tmp_path, compare):
+    shop = write(tmp_path / "shop", {"shared/styles.css": SHOP["styles.css"], "site/index.html": SHOP["index.html"].replace("styles.css", "assets/styles.css")})
+    (shop / "site/assets").symlink_to("../shared")
     git_out(shop, "init", "-q", "-b", "main")
     commit(shop)
-    write(shop, {".env": "Ada", "index.html": page.replace("<h1>", "<h1 style='color:#c00'>")})
-    code, data = compare(shop, "--serve", f'"{sys.executable}" serve.py {{port}}', *WIDE)
-    assert (code, data["changed"], data["same"], data["notes"]) == (0, ["/"], ["/team"], [])
-    assert says(data) == [(["/"], "h1 “Shop of Ada”: color #000000 → #cc0000")]
-    assert sorted(path.name for path in shop.iterdir()) == [".env", ".git", ".gitignore", "index.html", "serve.py", "team.html"] and (shop / ".env").read_text() == "Ada"
-    write(shop, {"serve.py": "print('No table of prices'); raise SystemExit(3)"})
-    code, data = compare(shop, "--serve", f'"{sys.executable}" serve.py {{port}}', *WIDE)
-    assert code == 2 and "ended with code 3 in a copy of this version" in data["error"] and "No table of prices" in data["error"]
+    write(shop, {"shared/styles.css": TALLER["styles.css"]})
+    code, data = compare(shop, "--root", "site", *WIDE)
+    assert (code, data["changed"], data["through"], data["notes"]) == (0, ["index.html"], {"index.html": ["assets/styles.css"]}, [])
+
+
+def test_a_large_project_and_a_clone_without_history(tmp_path, compare):
+    shop = branched(write(tmp_path / "shop", {f"articles/a-long-name-for-an-article-{number}.txt": "Words." for number in range(400)}))
+    write(shop, TALLER)
+    commit(shop, "Taller")
+    clone = tmp_path / "clone"
+    git_out(tmp_path, "clone", "-q", "--depth", "1", "--branch", "change", shop.as_uri(), str(clone))
+    git_out(clone, "checkout", "-q", "--detach")
+    git_out(clone, "branch", "-D", "change")
+    code, data = compare(clone, "team.html", *WIDE)
+    assert (code, data["changed"]) == (0, []) and data["notes"][0].startswith("No remote branch, main or master is known here")
+    code, data = compare(clone, "team.html", "--meant", "nothing", *WIDE)
+    assert code == 2 and data["error"].endswith("A checkout in CI needs the whole history, which actions/checkout gets with fetch-depth: 0.")
+    git_out(clone, "fetch", "-q", "--depth", "1", "origin", "main:refs/remotes/origin/main")
+    code, data = compare(clone, "team.html", "--meant", "nothing", *WIDE)
+    assert (code, data["changed"], data["stray"]) == (1, ["team.html"], ["team.html"])
+
+
+def test_the_report_takes_the_place_of_nothing_but_an_earlier_one(shop, compare):
+    write(shop, TALLER)
+    code, data = compare(shop, "--out", ".", *WIDE)
+    assert code == 2 and "holds something else, which the report could overwrite" in data["error"] and (shop / "index.html").read_text(encoding="utf-8") == SHOP["index.html"]
+    assert compare(shop, "team.html", "--out", "compared", *WIDE)[0] == 0
+    assert {path.name for path in (shop / "compared").iterdir()} == {".gitignore", "index.html", "pull-request.md", "team-before.png", "team-now.png"} and "compared" not in git_out(shop, "status", "--short")
+    # A second run finds no page in the first one's report, not even where Git has nothing to say, and leaves none of its pictures.
+    code, data = compare(shop, "--before", ".", "index.html", "terms.html", "--out", "compared", *WIDE)
+    assert (code, data["same"]) == (0, ["index.html", "terms.html"]) and {path.name for path in (shop / "compared").iterdir()} == {".gitignore", "index.html", "pull-request.md"}
+    assert list(compare(shop, "--before", ".", *WIDE)[1]["looked_at"]) == ["index.html", "team.html", "terms.html"]
+    write(shop, {"styles.css": SHOP["styles.css"]})
+    assert compare(shop, "--out", "compared", *WIDE)[1]["changed"] == [] and [path.name for path in (shop / "compared").iterdir()] == [".gitignore"]
 
 
 def test_a_plan_gives_the_screens_and_their_states(shop, compare):
@@ -184,7 +246,10 @@ def test_what_cannot_be_compared_is_said_before_a_page_is_opened(shop, compare, 
     assert code == 0 and FORGE.compare_report and data["changed"] == []
     write(shop, TALLER)
     (tmp_path / "bare").mkdir()
+    (shop / "css").mkdir()
     for folder, args, words in (
+            (shop, ("css",), "css is a folder. Name the pages in it"),
+            (shop, ("--before", "main", "--after", "change"), "change is no folder and no address. To look at another branch, check it out beside this one"),
             (shop, ("--meant", "a["), "--meant a[ is neither a screen here nor a CSS selector. The screens: index.html, team.html and terms.html."),
             (shop, ("--before", "nowhere"), "nowhere names no commit here."),
             (shop, ("--after", "."), "--after goes with a --before"),
@@ -193,7 +258,7 @@ def test_what_cannot_be_compared_is_said_before_a_page_is_opened(shop, compare, 
             (shop, ("--width", 10), "Widths run from 200 to 3840 pixels."),
             (shop, ("--before", str(shop), "--serve", "true"), "--serve starts both versions from Git."),
             (tmp_path, (), "is in no Git repository, so say with --before where the old version is"),
-            (tmp_path, ("--before", "shop", "--after", "bare"), "Found no page in ")):
+            (tmp_path, ("--before", "bare", "--after", "bare"), "Found no page in ")):
         code, data = compare(folder, *args)
         assert code == 2 and words in data["error"], (args, data)
 

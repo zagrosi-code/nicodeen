@@ -104,11 +104,12 @@ def compare(held, monkeypatch):
 
 @contextmanager
 def server(answers):
-    """A server that gives what `answers` returns for a path."""
+    """A server that gives what `answers` returns for a path: nothing for what it doesn't know, and None where it fails."""
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            body = answers(self.path).encode()
-            self.send_response(200)
+            words = answers(self.path)
+            body = (words or "").encode()
+            self.send_response(500 if words is None else 200 if words else 404)
             self.send_header("Content-Type", "text/html" if self.path == "/" else "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()

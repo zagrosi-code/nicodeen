@@ -1,11 +1,12 @@
 // Finds where two pictures of one stop differ. compare_pixels.py runs it and pins this file by its digest.
 // `places` are compared with each other: x and y in both, width and height, whether something about them is known to have changed, whether they lie at another part of a pixel,
-// and the boxes in which something else covers them. In the boxes of `expected` a difference goes without saying.
-// Gives how many pixels differ in all and in each place, neither counted further than `least`, and the spots that differ outside the boxes.
+// and the boxes in which something else covers them in either picture. In the boxes of `expected` a difference goes without saying.
+// Gives how many pixels differ in all and in each place, neither counted further than `least`, and the spots that differ outside the boxes. The count of a place is below zero
+// where what lies right around it differs as well: a drawing that moved over a photograph shows another part of it between its lines.
 async (a, b, places, expected, least) => {
   // Shades, of 255. A canvas drawn twice may be a few off here and there, and a layer that the browser stretches by a share of the step between two of its pixels, some up and some down.
   // What lies at another part of a pixel is smoothed anew: another colour everywhere, but none that isn't found right beside its place in the other picture.
-  const SHADES = 3, STRETCHED = 32, STEP = 0.35, SMOOTHED = 6;
+  const SHADES = 3, STRETCHED = 32, STEP = 0.35, SMOOTHED = 6, AROUND = 3;
   const read = async png => {
     const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))])), pen = new OffscreenCanvas(image.width, image.height).getContext("2d", { willReadFrequently: true });
     pen.drawImage(image, 0, 0);
@@ -48,13 +49,15 @@ async (a, b, places, expected, least) => {
     return parted ? beyond() > (known ? 1 : SMOOTHED) : known || by > Math.min(STRETCHED, STEP * Math.max(step(p, x, y), step(q, u, v))) || beyond() > SHADES;
   };
 
-  const counts = places.map(([...place]) => {
-    const [ax, ay, bx, by, w, h] = place.map(Math.round), [known, parted, covered = []] = place.slice(6), under = new Uint8Array(covered.length ? Math.max(0, w * h) : 0);
-    for (const [cx, cy, cw, ch] of covered) for (const [x0, y0] of [[ax, ay], [bx, by]]) {
-      const from = Math.max(0, Math.floor(cx - x0)), to = Math.min(w, Math.ceil(cx + cw - x0));
-      if (to > from) for (let y = Math.max(0, Math.floor(cy - y0)); y < Math.min(h, Math.ceil(cy + ch - y0)); y++) under.fill(1, y * w + from, y * w + to);
-    }
-    const p = within(one, ax, ay, w, h), q = within(two, bx, by, w, h), rim = parted && Math.min(w, h) > 12 ? 2 : 0;  // Its edge may hold a line of what lies beside it.
+  // How many pixels differ between two places of one size. `hole` is the width of the frame that alone is compared, for what lies around a place.
+  const differing = ([ax, ay, bx, by, w, h], known, parted, covered, hole = 0) => {
+    const under = new Uint8Array(covered.some(boxes => boxes.length) || hole ? Math.max(0, w * h) : 0), hide = (x0, y0, x1, y1) => {
+      const from = Math.max(0, Math.floor(x0)), to = Math.min(w, Math.ceil(x1));
+      if (to > from) for (let y = Math.max(0, Math.floor(y0)); y < Math.min(h, Math.ceil(y1)); y++) under.fill(1, y * w + from, y * w + to);
+    };
+    for (const [side, [x0, y0]] of [[ax, ay], [bx, by]].entries()) for (const [cx, cy, cw, ch] of covered[side] ?? []) hide(cx - x0, cy - y0, cx + cw - x0, cy + ch - y0);
+    if (hole) hide(hole, hole, w - hole, h - hole);
+    const p = within(one, ax, ay, w, h), q = within(two, bx, by, w, h), rim = !hole && parted && Math.min(w, h) > 12 ? 2 : 0;  // Its edge may hold a line of what lies beside it.
     let count = 0, sum = 0, whole = 0;
     for (let y = Math.max(rim, p.top - ay, q.top - by); y < h - rim && ay + y <= p.bottom && by + y <= q.bottom; y++)
       for (let x = Math.max(rim, p.left - ax, q.left - bx); x < w - rim && ax + x <= p.right && bx + x <= q.right; x++) {
@@ -64,6 +67,12 @@ async (a, b, places, expected, least) => {
         if (!parted && far(p, i, q, j) > SHADES) for (let c = 0; c < 3; c++) { sum += p.data[i + c] - q.data[j + c]; whole += Math.abs(p.data[i + c] - q.data[j + c]); }
       }
     return whole > 16 * SHADES * least && Math.abs(sum) > whole / 2 ? least : count;  // Thin lines in another ink are off by little, but all of them the same way.
+  };
+  const counts = places.map(([...place]) => {
+    const [ax, ay, bx, by, w, h] = place.map(Math.round), [known, parted, covered = []] = place.slice(6), count = differing([ax, ay, bx, by, w, h], known, parted, covered);
+    if (known || count < least) return count;
+    const wider = [...[ax, ay, bx, by].map(edge => edge - AROUND), w + 2 * AROUND, h + 2 * AROUND];
+    return differing(wider, known, parted, covered, AROUND) < least ? count : -count;
   });
 
   const W = Math.min(one.right, two.right) + 1, H = Math.min(one.bottom, two.bottom) + 1, told = new Uint8Array(W * H);
