@@ -107,19 +107,23 @@ def inputs(root, argv):
 
 
 def _passed_lately(store):
-    """When each check passed, by a hash of all it depends on, for an hour. A record that nobody can read vouches for none."""
+    """When each check passed and how many tests it skipped, by a hash of all it depends on, for an hour. A record that nobody can read vouches for none."""
     try:
         kept = json.loads(storage.read_no_follow(str(store), 1 << 20))
     except (OSError, ValueError, RecursionError):
         return {}
-    now = time.time()
-    return {key: at for key, at in kept.items() if type(at) in (float, int) and now - MAX_AGE < at <= now} if isinstance(kept, dict) else {}
+    now, rows = time.time(), kept.items() if isinstance(kept, dict) else ()
+    return {key: row for key, row in rows if isinstance(row, list) and len(row) == 2 and all(type(number) in (float, int) for number in row)
+            and now - MAX_AGE < row[0] <= now}
 
 
 def _ended(argv, ran, timeout, folder):
-    """How a command ended, and for one that is no pass, why and what it said last."""
-    why = run_counts.failure(ran, timeout, folder)
-    return {"argv": argv, "exit": ran["returncode"], "seconds": ran["seconds"]} | ({"why": why, "output": run_counts.last_words(ran)} if why else {})
+    """How a command ended: for a pass the number of tests it skipped, if any, and for the rest why it is none and what it said last."""
+    row = {"argv": argv, "exit": ran["returncode"], "seconds": ran["seconds"]}
+    if why := run_counts.failure(ran, timeout, folder):
+        return row | {"why": why, "output": run_counts.last_words(ran)}
+    tests = run_counts.counted(ran, folder)
+    return row | ({"skipped": tests["skipped"]} if tests and tests["skipped"] else {})
 
 
 def _lend_git(root, copy):
@@ -163,7 +167,8 @@ def _run_checks(root, snapshot, checks, environment, args):
 
     def check(argv):
         if keys.get(argv) in lately:
-            return {"argv": argv, "exit": 0, "reused": True}
+            _, skipped = lately[keys[argv]]
+            return {"argv": argv, "exit": 0, "reused": True} | ({"skipped": skipped} if skipped else {})
         return in_copy(root, snapshot, argv, args.timeout, stop) | {"reused": False}
 
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
@@ -172,7 +177,7 @@ def _run_checks(root, snapshot, checks, environment, args):
         except BaseException:
             stop.set()  # The pool waits for its threads, and only they can stop what they started.
             raise
-    fresh = {keys[row["argv"]]: time.time() for row in rows if row["argv"] in keys and not row["reused"] and "why" not in row}
+    fresh = {keys[row["argv"]]: [time.time(), row.get("skipped", 0)] for row in rows if row["argv"] in keys and not row["reused"] and "why" not in row}
     if fresh:
         try:
             with storage.file_lock(store):
@@ -249,10 +254,12 @@ def _report(root, args):
 def _text(report):
     if "integration" not in report:
         return [report["error"]]
-    lines = ["Every check passed." if report["success"] else "Not everything passed."]
+    skipped = sum(row.get("skipped", 0) for row in [*report["checks"], report["integration"]])
+    lines = [("Every check passed." if report["success"] else "Not everything passed.") + (f" {wording.plural(skipped, 'test')} skipped." if skipped else "")]
     for name, rows in (("Check", report["checks"]), ("Integration", [report["integration"]])):
         for row in rows:
             how = "passed in the last hour" if row.get("reused") else f"failed, {row['why']}" if "why" in row else f"passed in {row['seconds']:g} s"
+            how += f" with {wording.plural(row['skipped'], 'test')} skipped" if "skipped" in row else ""
             lines.append(f"{name} {how}: {wording.pretty_command(row['argv'])}")
             lines += [f"  {line}" for line in row.get("output", "").splitlines()]
     for row in report["workloads"]:

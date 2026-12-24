@@ -243,14 +243,18 @@ def problem(tests: dict[str, int] | None) -> str | None:
     return "the check ran no tests" + (f" and skipped {skipped}" if skipped else "")
 
 
+def counted(ran: dict, root: Path) -> dict[str, int] | None:
+    """What `read` finds in a finished run, or None where its output was cut, as the rest may name tests that ran."""
+    return None if ran.get("stdout_truncated") or ran.get("stderr_truncated") else read(ran["stdout"], ran["stderr"], root=root)
+
+
 def failure(ran: dict, timeout: float, root: Path) -> str | None:
     """Why a finished run is no pass, in words: how it ended, or that it says itself that no test ran."""
     if ran["timed_out"]:
         return f"stopped after {timeout:g} s, the limit that --timeout sets"
     if ran["returncode"]:
         return "the program is missing or cannot start" if ran["returncode"] == 127 else ran.get("termination_error") or f"exit code {ran['returncode']}"
-    cut = ran.get("stdout_truncated") or ran.get("stderr_truncated")
-    return None if cut else problem(read(ran["stdout"], ran["stderr"], root=root))  # What is cut off may name tests that ran.
+    return problem(counted(ran, root))
 
 
 def last_words(ran: dict) -> str:

@@ -78,6 +78,16 @@ def test_a_run_that_says_it_ran_no_tests_is_no_pass(shop, check):
             assert (row["exit"], row["why"], row.get("reused", False)) == (0, "the check ran no tests", False) and "9 filtered out" in row["output"]
 
 
+def test_the_tests_that_a_run_skipped_are_told_also_for_a_kept_pass(shop, check):
+    two, one = ([sys.executable, "-c", f"print('4 passed, {number} skipped in 0.01s')"] for number in (2, 1))
+    plan = {"checks": [two, ORDERS], "environment": "locked", "integration": one}
+    for reused in (False, True):
+        report = check(**plan)
+        assert [(row.get("skipped"), row["reused"]) for row in report["checks"]] == [(2, reused), (None, reused)] and report["integration"]["skipped"] == 1
+    page = run_raw("--pretty", "workflow", "checks", "--target-dir", str(shop), "--plan", str(shop.parent / f"{shop.name}.json")).stdout
+    assert "Every check passed. 3 tests skipped." in page and "Check passed in the last hour with 2 tests skipped" in page
+
+
 def test_a_folder_of_the_project_is_no_place_to_run_from(shop):
     path = shop.parent / f"{shop.name}.json"
     path.write_text(json.dumps({"integration": PASS}))
@@ -258,8 +268,8 @@ def test_only_a_readable_record_of_the_last_hour_vouches_for_a_check(shop, check
     assert "locked" not in record.read_text() and "orders" not in record.read_text()
     lately = load_zagrosi_module().workflow_checks._passed_lately
     assert lately(record) == kept
-    for at in (time.time() - 3700, time.time() + 3700, 10**400, True, "now"):
-        record.write_text(json.dumps(dict.fromkeys(kept, at)))
+    for row in (*([at, 0] for at in (time.time() - 3700, time.time() + 3700, 10**400, True, "now")), time.time(), [time.time()], [time.time(), "2"]):
+        record.write_text(json.dumps(dict.fromkeys(kept, row)))
         assert not lately(record)
     record.write_text("{")
     assert not reused() and reused()
