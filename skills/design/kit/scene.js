@@ -1,4 +1,4 @@
-// Scroll scenes, reveals and lit statements without a library. Scrolling stays the browser's own; nothing is written while the page stands still.
+// Scroll scenes, reveals and lit statements without a library. Scrolling stays the browser's own: only a window that changes makes the page scroll, back to where the reader was. Nothing is written while the page stands still.
 export const calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false; // A server that renders the page has no screen to ask.
 export const clamp = (value, low = 0, high = 1) => Math.min(high, Math.max(low, value));
 export const mix = (a, b, t) => a + (b - a) * t;
@@ -47,51 +47,178 @@ export const along = (p, stops) => {
   return mix(x, y, span(p, a, b));
 };
 
-const jobs = new Set();
-let place = '',
+const jobs = new Map(); // What runs in every frame, each with its scene if it has one.
+let seen = {}, // The page as the last frame left it. `slipped` tells how far the reader's place has slipped, and `from` where the page was before a scroll that is `fresh`.
   turn = 0;
+const page = () => document.scrollingElement ?? document.documentElement;
+/** How high the screen is. A phone lays its pages out for less while its toolbar is away, and a pinch makes `innerHeight` less. */
+const view = () => Math.max(page().clientHeight, innerHeight);
+/** How far a section scrolls while the box inside it holds still. */
+const way = (box, after) => Math.max(1, box.height - view() * (1 + after));
+/** Mark the place in an element that is at the top of the screen: a share of its `length`, past that a share of one screen, and then pixels. Returns a function that tells how far the mark has slipped, or nothing once the element is gone. */
+function mark(element, length) {
+  const box = element.getBoundingClientRect(),
+    read = clamp(-box.top / length(box)),
+    past = clamp((-box.top - length(box)) / view()),
+    spot = now => now.top + read * length(now) + past * view(),
+    was = spot(box);
+  return () => {
+    const now = element.getBoundingClientRect();
+    return now.height ? spot(now) - was : null;
+  };
+}
+const floats = one => !!one && (/fixed|sticky/.test(getComputedStyle(one).position) || floats(one.parentElement));
+/** Whether a box is read as a whole: a drawing, or one with text of its own. */
+const whole = one => !one.offsetHeight || [...one.childNodes].some(node => node.nodeType === 3 && node.data.trim());
+/** The words at the top of the screen, or the next ones where a gap is. What floats over the page will not do, nor will a box around the scene. */
+function topmost(there, section) {
+  let words,
+    next = there.find(one => !floats(one));
+  while (next) {
+    words = next;
+    next =
+      !whole(words) &&
+      [...words.children].find(one => {
+        const { top, bottom, height } = one.getBoundingClientRect();
+        return height && bottom > 1 && top < view() && !/absolute|fixed|sticky/.test(getComputedStyle(one).position);
+      });
+  }
+  return words?.contains(section) ? null : words;
+}
+/** Mark where the reader is: in the scene that began last while it holds its box still, and else in the words, if this window shows any. Above every scene, and at the very top, the page is left alone. */
+function bookmark(scenes) {
+  const [last] = scenes
+    .map(({ section, after }) => ({ section, after, box: section.getBoundingClientRect() }))
+    .filter(({ box }) => box.height && box.top < 1)
+    .sort((a, b) => b.box.top - a.box.top || a.box.height - b.box.height);
+  if (!last || scrollY <= 0) return null;
+  const { section, after, box } = last,
+    there = document.elementsFromPoint(page().clientWidth / 2, 1),
+    holds = one => section.contains(one) && one.clientHeight > view() / 2 && getComputedStyle(one).position === 'sticky',
+    held = box.bottom > after * view() && there.some(holds),
+    words = held ? null : topmost(there, section),
+    inWords = words && mark(words, now => now.height),
+    inScene = mark(section, now => way(now, after));
+  return () => inWords?.() ?? inScene();
+}
+const free = one => {
+  if (!one?.own) return;
+  Object.assign(one.section.style, one.own);
+  one.own = null;
+};
+/** How long a section is by its style, or NaN while it is not shown. */
+const long = section => parseFloat(getComputedStyle(section).height);
+/** Whether a section is as long as what is in it: then more padding makes it longer. */
+function grows(section) {
+  const { style } = section,
+    { cssText } = style;
+  style.boxSizing = 'border-box';
+  const before = section.offsetHeight;
+  style.paddingBottom = `${parseFloat(getComputedStyle(section).paddingBottom) + 2}px`;
+  const grown = section.offsetHeight > before;
+  style.cssText = cssText;
+  return grown;
+}
+/** Keep a section as long as it was, unless its content makes its length: that would spill over what follows, or leave a gap. */
+function fix(one) {
+  const { section, tall } = one,
+    { style } = section,
+    now = long(section);
+  if (now === tall || grows(section)) return;
+  one.own ??= { minHeight: style.minHeight, maxHeight: style.maxHeight };
+  style.minHeight = style.maxHeight = `${tall}px`;
+}
+/**
+ * A window that changes gives every section another length. One scroll, for all scenes together, takes the reader back to their place.
+ * On a touch screen a height that changes alone is a toolbar that makes way for the finger: there the sections keep their length, and nothing scrolls unless the browser moved the reader.
+ */
+function keep(now, changed, told) {
+  const scenes = [...jobs.values()].filter(one => one?.section?.getBoundingClientRect),
+    toolbar = changed('clientHeight') && !changed('clientWidth') && matchMedia('(pointer: coarse)').matches,
+    by = Math.abs(now.clientWidth - seen.clientWidth) + Math.abs(now.clientHeight - seen.clientHeight),
+    resized = toolbar || by > (told ? 0 : 40), // A scrollbar that comes or goes is not another window: a menu that gives scrolling back may have jumped as well.
+    cut = now.clientHeight < seen.clientHeight && seen.scrollY > now.scrollHeight - now.clientHeight; // For a moment the page ended above the reader, and the browser moved them.
+  let { slipped, from, fresh } = seen;
+  if (resized) scenes.forEach(toolbar ? fix : free);
+  if (resized && (!toolbar || cut)) {
+    const top = slipped?.();
+    if (top) {
+      [from, fresh] = [scrollY, 4];
+      scrollTo({ top: from + top, behavior: 'instant' }); // Safari may add a `scrollBy` to where the page was before the turn. The mark stays: the next size starts from it too.
+    }
+  } else if (resized || changed('scrollY') || changed('scrollHeight')) slipped = bookmark(scenes); // Not for `innerHeight` alone: in the frame that WebKit is early, the words cannot be found.
+  for (const one of scenes) one.tall = long(one.section);
+  seen = { ...look(), slipped, from, fresh };
+}
+const look = () => {
+  const { clientWidth, clientHeight, scrollHeight } = page();
+  return { scrollY, scrollHeight, clientWidth, clientHeight, innerWidth, innerHeight };
+};
 function frame() {
   if (!jobs.size) {
     turn = 0;
+    seen = {};
     return;
   }
   turn = requestAnimationFrame(frame);
-  const here = `${scrollY} ${innerWidth} ${innerHeight} ${document.documentElement.scrollHeight}`,
-    moved = here !== place;
-  place = here;
-  for (const job of jobs)
+  const now = look();
+  if (seen.fresh-- > 0 && now.scrollY === seen.from) now.scrollY = seen.scrollY; // In an app the page may stand for two frames more where it was before the scroll: that is not the reader.
+  const changed = key => now[key] !== seen[key],
+    moved = Object.keys(now).some(changed),
+    told = changed('innerWidth') || changed('innerHeight');
+  seen.late = changed('clientWidth') && !told && !seen.late;
+  if (seen.late) return; // In an app a turned phone may give the page its size a frame before the window: look at both in the next one.
+  if (moved) keep(now, changed, told);
+  for (const job of jobs.keys())
     try {
       job(moved);
     } catch (error) {
-      jobs.delete(job);
+      drop(job);
       console.error(error);
     } // One broken scene leaves the others running.
 }
-function every(job) {
-  jobs.add(job);
-  place = '';
+function every(job, one) {
+  jobs.set(job, one);
+  seen.scrollY = NaN; // Look anew.
   turn ||= requestAnimationFrame(frame);
-  return () => jobs.delete(job);
+  return () => drop(job);
+}
+function drop(job) {
+  free(jobs.get(job));
+  jobs.delete(job);
+  seen.scrollY = NaN;
 }
 
 /**
  * Call `draw(p)` with how far a tall section has been read, from 0 to 1, while the screen-high, sticky box inside it holds still. A wheel's jumps are smoothed out.
  * `after` keeps that many screens of the section for what slides over its end. Returns a function that stops it.
+ * When a phone is turned or a window changes, the reader keeps their place, and the scene is drawn again.
  */
 export function scene(section, draw, { after = 0, smooth = 0.16 } = {}) {
   let shown = null,
-    target = 0;
-  return every(moved => {
-    if (moved) {
-      const box = section.getBoundingClientRect();
-      if (box.bottom < -innerHeight || box.top > innerHeight * 2) return;
-      target = clamp(-box.top / Math.max(1, box.height - innerHeight * (1 + after)));
-    }
-    if (target === shown) return;
-    shown =
-      shown === null || calm || Math.abs(target - shown) > 0.25 || Math.abs(target - shown) < 0.00005 ? target : mix(shown, target, smooth);
-    draw(shown);
-  });
+    target = 0,
+    size = '',
+    drawn = '',
+    far = false;
+  return every(
+    moved => {
+      if (moved) {
+        const box = section.getBoundingClientRect();
+        size = `${box.width} ${box.height} ${innerWidth} ${innerHeight} ${page().clientHeight}`;
+        far = box.bottom < -innerHeight || box.top > innerHeight * 2;
+        if (far) return;
+        target = clamp(-box.top / way(box, after));
+      }
+      if (target === shown && (far || size === drawn)) return;
+      drawn = size;
+      shown =
+        shown === null || calm || Math.abs(target - shown) > 0.25 || Math.abs(target - shown) < 0.00005
+          ? target
+          : mix(shown, target, smooth);
+      draw(shown);
+    },
+    { section, after },
+  );
 }
 
 /** Call `run` once, shortly before an element comes into view: for pictures, canvases and anything else that costs something. */

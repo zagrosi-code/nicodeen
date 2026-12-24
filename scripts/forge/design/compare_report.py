@@ -8,7 +8,7 @@ from itertools import takewhile
 import re
 from typing import Any, NamedTuple
 
-from ..core import output
+from ..core import wording
 from . import compare_words as _words
 from .compare_screen import Screen, Told
 
@@ -156,7 +156,7 @@ def followed(looks: list[Look]) -> list[str]:
         went[name].append(group) if name in ("picture", "scroll") else groups.append(group)
     said = [f"{group.subject}: {', '.join(group.what)}{_on(group.screens, among)}" for group in groups]
     if len(said) > FOLLOWED:
-        said[FOLLOWED - 1:] = [f"{output.plural(len(said) - FOLLOWED + 1, 'more element')} took another size"]
+        said[FOLLOWED - 1:] = [f"{wording.plural(len(said) - FOLLOWED + 1, 'more element')} took another size"]
     for name, start in (("scroll", "What scrolling drives is at another point of its run"), ("picture", "Drawn differently with it")):
         if went[name]:
             said.append(f"{start}: {listed(dict.fromkeys(name for group in went[name] for name in group.names), 4)}{_on(dict.fromkeys(screen for group in went[name] for screen in group.screens), among)}")
@@ -262,7 +262,7 @@ def lines(data: dict[str, Any]) -> list[str]:
             left -= 1
             said.append(f"- {change['element']}: {change['says']}")
     if beyond := len(data["changes"]) - MOST + left:
-        said.append(f"- and {output.plural(beyond, 'more change')}")
+        said.append(f"- and {wording.plural(beyond, 'more change')}")
     if data["followed"]:
         said += ["", "As a result:", *(f"- {line}" for line in data["followed"])]
     return [*said, "", *rest(data), *(["", *data["files"]] if data.get("files") else [])]

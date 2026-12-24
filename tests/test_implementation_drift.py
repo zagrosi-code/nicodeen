@@ -463,7 +463,7 @@ def test_test_path_classifier_accepts_story_modules_and_rejects_story_prose() ->
     module = load_zagrosi_module()
 
     for suffix in ("js", "jsx", "mjs", "ts", "tsx"):
-        assert module.markdown.is_test_path(f"src/ui/foundation.stories.{suffix}") is True
+        assert module.recognize_tests.is_test_path(f"src/ui/foundation.stories.{suffix}") is True
     for path in (
         "tests/test_auth.py",
         "src/auth.test.ts",
@@ -474,7 +474,7 @@ def test_test_path_classifier_accepts_story_modules_and_rejects_story_prose() ->
         "src/TestOAuth.java",
         "conftest.py",
     ):
-        assert module.markdown.is_test_path(path) is True
+        assert module.recognize_tests.is_test_path(path) is True
     for path in (
         "docs/user-stories.md",
         "src/ui/user.stories.md",
@@ -487,4 +487,4 @@ def test_test_path_classifier_accepts_story_modules_and_rejects_story_prose() ->
         "src/testing.py",
         "src/unittest.py",
     ):
-        assert module.markdown.is_test_path(path) is False
+        assert module.recognize_tests.is_test_path(path) is False

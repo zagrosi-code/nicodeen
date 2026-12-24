@@ -9,39 +9,12 @@ from pathlib import Path
 import re
 import subprocess
 
-from ..checks.debt import ratchet as ratchet
-from ..core import markdown, output, storage
+from ..core import evidence_text, output, storage, wording
+from .review_cli import MANUAL, METHODS
 
 NOTES = Path("implementation/code_review/prevention.json")
-MANUAL = ("judgement", "deferred")
-METHODS = ("architecture", "types", "static", "regression", *MANUAL)
 DETAILS = ("cause", "area", "owner", "gap", "expect_failure")
 ERRORS = (ValueError, OSError, RuntimeError, subprocess.SubprocessError)
-
-
-def add_commands(sub, invoke_command) -> None:
-    command = sub.add_parser("prevention", help="Link corrections to checks and compare project diagnostics.")
-    actions = command.add_subparsers(dest="prevention_action", required=True)
-    status_parser = actions.add_parser("status", help="Show current and stale links and recurring causes.")
-    status_parser.set_defaults(func=invoke_command, handler=("review.prevention", "status"))
-    parser = actions.add_parser("record", help="Link a confirmed finding to a control or explain the remaining work.")
-    parser.set_defaults(func=invoke_command, handler=("review.prevention", "record"))
-    for action in (status_parser, parser):
-        action.add_argument("--planning-dir", required=True)
-        action.add_argument("--target-dir")
-    parser.add_argument("--report", required=True, help="Saved review passed to review-findings check.")
-    parser.add_argument("--finding", required=True, help="Confirmed finding ID in the review, e.g. F1.")
-    parser.add_argument("--method", required=True, choices=METHODS)
-    for field in ("cause", "area", "owner"):
-        parser.add_argument(f"--{field}", required=True)
-    parser.add_argument("--gap", required=True, help="Remaining risk, or reason and removal condition for a deferral.")
-    parser.add_argument("--expect-failure", required=True, help="Exact output line identifying the counterexample.")
-    parser.add_argument("--section", help="Section with the captured rerun, required for automated checks.")
-    parser.add_argument("--expect-pass", help="Exact line reporting the passing control on the rerun.")
-    parser = actions.add_parser("ratchet", help="Fail on new project diagnostics, even when others were fixed.")
-    parser.set_defaults(func=invoke_command, handler=("review.prevention", "ratchet"))
-    parser.add_argument("--baseline", required=True, help="Approved project diagnostics JSON.")
-    parser.add_argument("--current", required=True, help="Current diagnostics JSON from the same project check.")
 
 
 def _digest(value) -> str:
@@ -51,7 +24,7 @@ def _digest(value) -> str:
 def _text(value) -> bool:
     from ..core import redaction
 
-    return (markdown.substantive(value) and len(value) <= 500 and value.isprintable()
+    return (evidence_text.substantive(value) and len(value) <= 500 and value.isprintable()
             and value == value.strip() and redaction.redact(value) == value)
 
 
@@ -80,11 +53,11 @@ def _validate(note: dict) -> None:
 
 
 def _load(planning: Path) -> list[dict]:
-    from ..checks import verification
+    from ..core import managed_path
     from ..delivery.attestation import STATEMENT_LIMIT, load_statement
 
     path = planning / NOTES
-    if not verification._check_managed_path(planning, path, single_link=True):
+    if not managed_path.check_managed_path(planning, path, single_link=True):
         return []
     try:
         data = load_statement(storage.read_no_follow(str(path), STATEMENT_LIMIT))
@@ -114,14 +87,15 @@ def _lines(run: dict) -> list[str]:
 
 
 def _confirmation(planning: Path, target: Path, note: dict) -> tuple[dict, dict]:
-    from ..checks import mutable_inputs, verification
+    from ..checks import mutable_inputs
+    from ..core import managed_path
     from . import review_findings
     from ..delivery.attestation_records import EvidenceError, moment
 
     report = planning / note["report"]
     path = report.with_name(f"{report.stem}.findings.json")
     for file in (report, path):
-        if not verification._check_managed_path(planning, file, single_link=True):
+        if not managed_path.check_managed_path(planning, file, single_link=True):
             raise ValueError(f"Missing review report or findings record: {file.name}.")
     with review_findings._state_lock(planning, path):
         record, finding = review_findings._current(path, report, note["finding"])
@@ -147,11 +121,11 @@ def _confirmation(planning: Path, target: Path, note: dict) -> tuple[dict, dict]
 
 
 def _receipt(planning: Path, path: Path, *, archived: bool = False) -> tuple[dict, str]:
-    from ..checks import verification
+    from ..core import managed_path
     from ..delivery.attestation import STATEMENT_LIMIT, load_statement
     from ..delivery.attestation_records import EvidenceError
 
-    if not verification._check_managed_path(planning, path, single_link=True):
+    if not managed_path.check_managed_path(planning, path, single_link=True):
         raise EvidenceError("missing-control", "Capture the control with implement-verify --section first.")
     raw = storage.read_no_follow(str(path), STATEMENT_LIMIT)
     digest = hashlib.sha256(raw).hexdigest()
@@ -196,7 +170,7 @@ def _control(planning: Path, target: Path, note: dict, red: dict) -> dict:
         raise EvidenceError("stale-receipt", "The recorded section receipt path changed.")
     green, digest = _receipt(planning, path)
     if ("receipt_sha256" in note and green.get("source") == "captured"
-            and verification._argv(green.get("command")) and green["command"] != red["command"]):
+            and verification.is_argv(green.get("command")) and green["command"] != red["command"]):
         digest = note["receipt_sha256"]
         path, green = _archived_control(planning, path, digest)
     if green.get("source") != "captured" or green.get("error") or verification.result_error(green):
@@ -234,7 +208,7 @@ def record(args) -> int:
         note = {key: getattr(args, key) for key in (*DETAILS, "section", "expect_pass", "method", "finding")}
         note["report"] = report.relative_to(planning).as_posix()
         _validate(note)
-        with verification._verification_lock(planning):
+        with verification.verification_lock(planning):
             incidents = _load(planning)
             note.update(_evidence(planning, target, note))
             kept = [item for item in incidents if item["identity"] != note["identity"]]
@@ -276,7 +250,7 @@ def _summary(report: dict) -> list[str]:
              f"{item['cause']}. {item.get('reason', item['gap'])}" for item in report["incidents"]]
     lines += [f"Recurring in {item['area']} ({item['count']}): {item['cause']}. Owners: {', '.join(item['owners'])}"
               for item in report["recurring"]]
-    return output.printable_lines(lines) or ["No prevention notes."]
+    return wording.printable_lines(lines) or ["No prevention notes."]
 
 
 def status(args) -> int:
@@ -287,7 +261,7 @@ def status(args) -> int:
         planning = storage.resolve_path(args.planning_dir)
         exhibits.require_plan(planning)
         target = storage.looked_up(mutable_inputs.target_directory(planning, args.target_dir))
-        with verification._verification_lock(planning):
+        with verification.verification_lock(planning):
             notes = inspect(planning, target)
     except ERRORS as exc:
         return output.print_json({"success": False, **output.error_fields(exc)}, 1)

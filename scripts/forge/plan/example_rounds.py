@@ -16,7 +16,7 @@ import tempfile
 from typing import NamedTuple
 
 from ..checks import mutable_inputs
-from ..core import markdown, output, storage
+from ..core import markdown, markdown_layout, output, storage, wording
 from ..project import journeys
 from . import artifacts, planning_contract
 
@@ -312,7 +312,7 @@ def _select(pool: dict, start: int) -> list[dict]:
                          "some ambiguities with direct questions first.")
     while len(chosen) < MIN_EXAMPLES:
         if not free():
-            raise RoundError("too-few-examples", f"The candidates yield {output.plural(len(chosen), 'example')}; "
+            raise RoundError("too-few-examples", f"The candidates yield {wording.plural(len(chosen), 'example')}; "
                              f"a round needs {MIN_EXAMPLES}. Add candidates.")
         have = kinds()
         chosen.append(max(free(), key=lambda index: (len(entries[index].pairs), entries[index].kind not in have, -index)))
@@ -598,7 +598,7 @@ def _lines(paths: list[Path]) -> list[str]:
     """Visible, unfenced Markdown lines."""
     lines: list[str] = []
     for path in paths:
-        lines += markdown.split_markdown_fences_with_closure(markdown.visible_markdown(storage.read_text(path)))[1]
+        lines += markdown.split_markdown_fences_with_closure(markdown_layout.visible_markdown(storage.read_text(path)))[1]
     return lines
 
 

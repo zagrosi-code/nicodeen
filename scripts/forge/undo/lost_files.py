@@ -27,11 +27,13 @@ from urllib.parse import unquote, urlsplit
 
 from ..core import output as _output
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..install import hosts as _hosts
-from . import undo as _undo
+from . import undo_pick as _undo_pick
+from . import undo_plan as _undo_plan
+from . import undo_save as _undo_save
+from . import undo_store as _undo_store
 
-DAYS = 30  # How far back session records are read.
-VERSIONS = 20  # Copied for each file, the newest first; and past them the newest of each recent day and of each place.
 COMMITS, UNNAMED = 400, 40
 SIZE = 20 * 1024 * 1024
 LAST = datetime(9999, 1, 1, tzinfo=timezone.utc).timestamp()
@@ -63,7 +65,7 @@ class Search:
 
     def name(self, raw: str, base: str | os.PathLike[str] | None = None) -> str | None:
         """The path from the project's top, when it is one of those looked for."""
-        name = _undo.inside(self.root, raw, base or self.root)
+        name = _undo_pick.inside(self.root, raw, base or self.root)
         return name if name and self.wants(name) else None
 
     def wants(self, name: str) -> bool:
@@ -90,7 +92,7 @@ class Search:
         """The objects of each kind that nothing in the repository leads to."""
         found: dict[str, list[str]] = {}
         with self.reading("lost commits"):
-            for line in _undo._git(self.root, "fsck", "--no-progress", "--connectivity-only", "--no-reflogs").splitlines():
+            for line in _undo_store.run_git(self.root, "fsck", "--no-progress", "--connectivity-only", "--no-reflogs").splitlines():
                 if line.startswith(b"dangling "):
                     _, kind, name = line.decode("ascii").split()
                     found.setdefault(kind, []).append(name)
@@ -106,22 +108,9 @@ class Search:
 
 
 def _matches(name: str, want: str) -> bool:
-    name, want = _undo._fold(name), _undo._fold(want)
+    name, want = _undo_store.fold_name(name), _undo_store.fold_name(want)
     last = name.rpartition("/")[2]
     return want in (".", name, last) or name.startswith(f"{want}/") or fnmatchcase(name, want) or fnmatchcase(last, want)
-
-
-def add_command(actions, invoke_command) -> None:
-    command = actions.add_parser("find", help="Look for lost versions of a file in saved states, Git, session records and "
-                                              "editor history, and copy them into a new folder.")
-    command.add_argument("wanted", nargs="+", metavar="FILE",
-                         help="A path from the project folder or from the top of its Git work tree, a folder, a bare name or a glob.")
-    command.add_argument("--target-dir", default=".", help="The project folder, even one that is gone.")
-    command.add_argument("--out", help="A new or empty folder for the copies; a temporary one by default.")
-    command.add_argument("--days", type=int, default=DAYS, help="How many days of session records to read.")
-    command.add_argument("--limit", type=int, default=VERSIONS, help="How many versions of each file to copy, 0 for all. The newest of "
-                                                                     "each day and of each place come besides.")
-    command.set_defaults(func=invoke_command, handler=("undo.lost_files", "run"))
 
 
 # Where to look. Each place yields what it saw; one that cannot be read is reported, and the others still count.
@@ -129,23 +118,23 @@ def add_command(actions, invoke_command) -> None:
 def _states(search: Search) -> Iterator[Seen]:
     """Each content the saved states hold, as the newest and the oldest of the states that share it have it. Those of a
     worktree that is gone count too, as nobody can ask for them there."""
-    if not search.root.is_dir() or (store := _undo.find_store(search.root)) is None:
+    if not search.root.is_dir() or (store := _undo_store.find_store(search.root)) is None:
         return
     search.gits.append(store.git)
     for log in sorted(store.folder.glob("states-*.json"), key=lambda log: log != store.log):
         with search.reading(log):
-            saved, own = _undo._load(log), log == store.log
-            if not own and _undo.there(log, saved["root"]):
+            saved, own = _undo_save.load_states(log), log == store.log
+            if not own and _undo_store.still_there(log, saved["root"]):
                 continue
             tree, last, held = "", (0.0, ""), {}
             for state in reversed(saved["states"]):
                 with search.reading(f"saved state {state['id']}"):
                     # Each state from the one after it, as listing a whole project for each would take long.
-                    entries = ({name: change.then for name, change in _undo._changes(store, tree, state["tree"]).items()} if tree
-                               else _undo._entries(store, state["tree"]))
+                    entries = ({name: change.then for name, change in _undo_plan.tree_changes(store, tree, state["tree"]).items()} if tree
+                               else _undo_plan.tree_entries(store, state["tree"]))
                     this = _seconds(state["at"]), f"saved state {state['id']}{'' if own else ' of ' + saved['root']}"
                     for name, entry in entries.items():
-                        shown = name if own else _undo.inside(search.root, name, saved["root"]) or name
+                        shown = name if own else _undo_pick.inside(search.root, name, saved["root"]) or name
                         if search.wants(shown):
                             if shown in held:
                                 yield Seen(shown, *last, held.pop(shown))
@@ -159,9 +148,9 @@ def _states(search: Search) -> Iterator[Seen]:
 
 def _git(search: Search) -> Iterator[Seen]:
     """What any commit holds that the branches, reflogs, stashes or lost commits still lead to."""
-    if not search.root.is_dir() or _undo._asked(search.root, "rev-parse", "--git-dir") is None:
+    if not search.root.is_dir() or _undo_store.ask_git(search.root, "rev-parse", "--git-dir") is None:
         return
-    git = partial(_undo._git, search.root)
+    git = partial(_undo_store.run_git, search.root)
     search.gits.append(git)
     raw = git("log", "--reflog", "--all", "--stdin", *([f"--max-count={COMMITS + 1}"] if search.limit else []), "--diff-merges=first-parent",
               "--diff-filter=d", "--no-renames", "--raw", "--no-abbrev", "-z", "--relative", "--format=%x01%H %ct", "--",
@@ -342,7 +331,7 @@ def find(search: Search, out: Path) -> dict[str, Any]:
                 if len(content) > SIZE:
                     search.large += 1
                     continue
-                blob = content if isinstance(content, str) else _undo.blob_id(content, search.like)
+                blob = content if isinstance(content, str) else _undo_store.blob_id(content, search.like)
                 if isinstance(content, bytes):
                     held.setdefault(blob, content)
                 seen.setdefault(name, []).append((at if 0 <= at < LAST else 0.0, blob, source, place))
@@ -361,9 +350,9 @@ def find(search: Search, out: Path) -> dict[str, Any]:
     if "Git" in looked_in and search.root.is_dir() and (unnamed := _unnamed(search, out / "unnamed", known)):
         result["unnamed"] = unnamed
     if search.old:
-        search.notes.append(f"{_output.plural(search.old, 'older session record')} not read; --days N reads those of the last N days.")
+        search.notes.append(f"{_wording.plural(search.old, 'older session record')} not read; --days N reads those of the last N days.")
     if search.large:
-        search.notes.append(f"{_output.plural(search.large, 'version')} over {SIZE // 1024 // 1024} MB not copied.")
+        search.notes.append(f"{_wording.plural(search.large, 'version')} over {SIZE // 1024 // 1024} MB not copied.")
     if search.notes:
         result["notes"] = search.notes
     return result
@@ -400,8 +389,8 @@ def _copies(chosen: dict[str, tuple[list[Version], int]], search: Search, held: 
     numbers: Counter[str] = Counter()
     for name, (versions, _) in chosen.items():
         for version in versions:
-            numbers[_undo._fold(name)] += 1  # Many disks take names that differ in letter case for one.
-            path = out / name / (f"{numbers[_undo._fold(name)]:02d}-{datetime.fromtimestamp(version.at, timezone.utc):%Y%m%d-%H%M%S}"
+            numbers[_undo_store.fold_name(name)] += 1  # Many disks take names that differ in letter case for one.
+            path = out / name / (f"{numbers[_undo_store.fold_name(name)]:02d}-{datetime.fromtimestamp(version.at, timezone.utc):%Y%m%d-%H%M%S}"
                                  f"{PurePosixPath(name).suffix}")
             paths[name, version.blob] = path
             places.setdefault(version.blob, []).append(path)
@@ -427,7 +416,7 @@ def _present(search: Search, name: str) -> str | None:
     """Git's name for a file's present content."""
     path = search.root / name
     try:
-        return _undo.blob_id(path.read_bytes(), search.like) if path.is_file() and path.stat().st_size <= SIZE else None
+        return _undo_store.blob_id(path.read_bytes(), search.like) if path.is_file() and path.stat().st_size <= SIZE else None
     except OSError:
         return None
 
@@ -443,7 +432,7 @@ def _contents(search: Search, blobs: Iterable[str], held: dict[str, bytes]) -> I
         yield blob, held[blob]
     missing -= held.keys()
     for git in search.gits:
-        sizes = _undo._sizes(git, missing)
+        sizes = _undo_store.object_sizes(git, missing)
         waiting = [blob for blob, size in sizes.items() if size <= SIZE]
         search.large += len(sizes) - len(waiting)
         missing -= sizes.keys()
@@ -457,13 +446,13 @@ def _contents(search: Search, blobs: Iterable[str], held: dict[str, bytes]) -> I
                 else:
                     yield blob, data
     if missing:
-        search.notes.append(f"{_output.plural(len(missing), 'version')} not copied: Git lost the content.")
+        search.notes.append(f"{_wording.plural(len(missing), 'version')} not copied: Git lost the content.")
 
 
 def _read(git: Callable[..., bytes], blobs: list[str], sizes: dict[str, int]) -> Iterator[tuple[str, bytes | None]]:
     try:
         raw = git("cat-file", "--batch", data="".join(f"{blob}\n" for blob in blobs).encode("ascii"))
-    except _undo.UndoError:  # Git stops at the first it cannot read.
+    except _undo_store.UndoError:  # Git stops at the first it cannot read.
         for blob in blobs if len(blobs) > 1 else ():
             yield from _read(git, [blob], sizes)
         if len(blobs) == 1:
@@ -478,7 +467,7 @@ def _read(git: Callable[..., bytes], blobs: list[str], sizes: dict[str, int]) ->
 
 def _unnamed(search: Search, folder: Path, known: set[str]) -> dict[str, Any] | None:
     """Content staged once and never committed, which Git keeps without its name: the newest pieces of it that no file found holds."""
-    objects = _undo._asked(search.root, "rev-parse", "--git-path", "objects")
+    objects = _undo_store.ask_git(search.root, "rev-parse", "--git-path", "objects")
     if not objects:
         return None
     dated = []
@@ -506,7 +495,7 @@ def run(args: argparse.Namespace) -> int:
     root = store.root if store else asked
     wanted = []
     for raw in args.wanted:
-        places = [place for base in (asked, root) if (place := _undo.inside(root, raw, base))]
+        places = [place for base in (asked, root) if (place := _undo_pick.inside(root, raw, base))]
         if not places:
             return _failed("undo-path-outside", f"{raw} is not inside {root}.")
         wanted.extend([(places[0], places[-1])] if here else ((place, place) for place in places))
@@ -519,20 +508,20 @@ def run(args: argparse.Namespace) -> int:
         out = Path(tempfile.mkdtemp(prefix="nicodeen-found-"))
     if os.name == "posix":
         out.chmod(0o700)  # A copy may hold secrets, as a lost .env does.
-    hashing = store and _undo._asked(root, "rev-parse", "--show-object-format")
+    hashing = store and _undo_store.ask_git(root, "rev-parse", "--show-object-format")
     search = Search(root, wanted, time.time() - args.days * 86400, max(args.limit, 0), "0" * (64 if hashing == "sha256" else 40))
     if not here:
         search.notes.append(f"There is no folder {asked} now.")
     return _output.print_json({"success": True, "out": str(out), **find(search, out)}, text=_text)
 
 
-def _project(folder: Path) -> _undo.Store | None:
+def _project(folder: Path) -> _undo_store.Store | None:
     """The project a folder is, or was, part of: the nearest from there up that is in a Git work tree or has saved states."""
     for place in (folder, *folder.parents):
         try:
-            if place.is_dir() and ((store := _undo._located(place)).in_git or store.log.exists()):
+            if place.is_dir() and ((store := _undo_store.locate_store(place)).in_git or store.log.exists()):
                 return store
-        except _undo.UndoError:  # The home folder. The records of sessions started there may still tell.
+        except _undo_store.UndoError:  # The home folder. The records of sessions started there may still tell.
             return None
     return None
 
@@ -547,19 +536,19 @@ def _text(payload: dict[str, Any]) -> list[str]:
         lines.append(f"{file['path']} ({'present' if file['present'] else 'missing'})")
         for version in file["versions"]:
             since = f" (since {_local(version['since'])})" if "since" in version else ""
-            lines.append(f"  {_local(version['at'])}{since} · {version['source']} · {_output.plural(version['bytes'], 'byte')}"
+            lines.append(f"  {_local(version['at'])}{since} · {version['source']} · {_wording.plural(version['bytes'], 'byte')}"
                          f"{' · same as the present file' if version.get('same_as_present') else ''}")
             lines.append(f"    {version['copy']}")
         if more := file.get("left_out"):
-            lines.append(f"  {_output.plural(more, 'more version')} not copied; --limit 0 copies all.")
+            lines.append(f"  {_wording.plural(more, 'more version')} not copied; --limit 0 copies all.")
     if not payload["files"]:
         lines.append("No version was found.")
     if unnamed := payload.get("unnamed"):
-        lines.append(f"{_output.plural(unnamed['count'], 'nameless piece')} in {unnamed['folder']}: {unnamed['what']}.")
+        lines.append(f"{_wording.plural(unnamed['count'], 'nameless piece')} in {unnamed['folder']}: {unnamed['what']}.")
     lines.append(f"Looked in {', '.join(payload['looked_in'])}.")
     lines.extend(f"Not read: {place}: {why}" for place, why in payload.get("not_read", {}).items())
     lines.extend(f"Note: {note}" for note in payload.get("notes", []))
-    return _output.printable_lines(lines)
+    return _wording.printable_lines(lines)
 
 
 def _local(at: str) -> str:

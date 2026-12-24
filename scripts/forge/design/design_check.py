@@ -12,9 +12,8 @@ from typing import Any, NamedTuple
 
 from . import browser as _browser
 from . import design_look as _look
-from . import design_plan
+from . import design_plan, page_script
 from . import design_words as _said
-from . import page_script
 
 PROBE, PROBE_SHA256 = "design_probe.js", "54ff100f66b7b20753022fd4db29936c55cf3727590d40255f3fec66497da2d4"
 LOW = (_look.View(844, 390, True), _look.View(1280, 640, False))  # A phone on its side, or a laptop at 200%, and a small laptop: the bar meets the headline here, and a scene its own words.

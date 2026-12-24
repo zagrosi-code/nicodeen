@@ -16,16 +16,19 @@ import shlex
 import shutil
 from typing import Any
 
+from ..changes import changed_file as _changed_file
 from ..changes import integrity as _integrity
-from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
 from ..checks import run_counts as _run_counts
 from ..core import child_process as _child_process
-from ..core import markdown as _markdown
+from ..core import git_files as _git_files
 from ..core import output as _output
+from ..core import recognize_tests as _recognize_tests
 from ..core import redaction as _redaction
-from ..testing import mutation as _mutation
+from ..core import tool_files as _tool_files
+from ..core import wording as _wording
 from ..testing import mutation_stryker as _mutation_stryker
+from ..testing import project_copy as _project_copy
 from ..testing import sealed as _sealed
 from . import pr_ready as _pr_ready
 from . import pull_requests as _pull_requests
@@ -44,17 +47,6 @@ for finder in sys.meta_path:
     sys.path += map(os.path.dirname, getattr(sys.modules.get(getattr(finder, "__module__", "")), "MAPPING", {}).values())
 print(*sys.path, sep="\\n")"""
 PACKAGES = re.compile(_pull_requests.RISKS["dependencies"] + r"|(?:^|/)(?:package-lock\.json|[\w-]+\.lock|[\w-]+-lock\.yaml|go\.sum)$")
-
-
-def add_command(actions, invoke_command) -> None:
-    command = actions.add_parser("split", help="Check a branch that was split into steps: nothing is lost, and each step works alone.")
-    command.add_argument("--target-dir", default=".")
-    command.add_argument("--whole", required=True, help="The branch that was split.")
-    command.add_argument("--step", dest="steps", action="append", required=True, help="A step's branch. Repeat, in the order they land.")
-    command.add_argument("--base", help="The branch they go into. Defaults to the remote's default branch.")
-    command.add_argument("--timeout", type=float, default=900, help="Seconds the check may take on one step.")
-    command.add_argument("command_argv", nargs=argparse.REMAINDER, help="The check to run on each step, after --.")
-    command.set_defaults(func=invoke_command, handler=("pull_requests.pr_split", "run"))
 
 
 def _start(root: Path, into: str, tips: dict[str, str]) -> str:
@@ -139,7 +131,7 @@ def _leads(changes: list[list[dict[str, Any]]]) -> list[tuple[int, dict[str, Any
                 code.setdefault(_subject(row["path"]), {})[index] = row["path"]
         for row in rows:
             path, homes = row["path"], {}
-            if _markdown.is_test_path(path) and row["added"] and PurePosixPath(path).suffix.lower() in _leftovers.HASH | _leftovers.SLASH:
+            if _recognize_tests.is_test_path(path) and row["added"] and PurePosixPath(path).suffix.lower() in _changed_file.HASH | _changed_file.SLASH:
                 homes = {step: name for step, name in code.get(_subject(path), {}).items() if _belongs(path, name)}
             if index in homes:
                 continue
@@ -160,7 +152,7 @@ def _editable(target: Path, argv: list[str], scratch: Path) -> set[str]:
         said = _child_process.execute([python, "-c", IMPORTS], target, env={"PYTHONPATH": "", "PYTHONIOENCODING": "utf-8"})["stdout"]
         folders |= {Path(os.path.realpath(line)) for line in said.splitlines() if os.path.isabs(line)}
     inside = {folder.relative_to(target).as_posix() for folder in folders if folder.is_relative_to(target) and folder.is_dir()}
-    return {folder for folder in inside if not _sealed._cache(folder)} | {str(folder) for folder in folders if folder.is_relative_to(scratch)}
+    return {folder for folder in inside if not _tool_files.is_tool_file(folder)} | {str(folder) for folder in folders if folder.is_relative_to(scratch)}
 
 
 def _borrowed(target: Path, copy: Path, folders: set[str]) -> tuple[str, str] | None:
@@ -171,7 +163,7 @@ def _borrowed(target: Path, copy: Path, folders: set[str]) -> tuple[str, str] | 
         for name in (first, *(f"{first}.{word}" if verb == "from" else word for word in more)):
             imported |= {name[:end.start()] for end in re.finditer(r"\.|$", name)}
     for folder in sorted(folders):
-        for name in _mutation._names(target, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", folder):
+        for name in _git_files.git_names(target, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", folder):
             if not name.endswith(".py") or (copy / name).exists():
                 continue
             above = [part for part in (*reversed(PurePosixPath(name).parents), PurePosixPath(name)) if PurePosixPath(folder) in part.parents]
@@ -198,18 +190,18 @@ def _check(target: Path, checkout: Path, setup: dict[str, str], commit: str, nam
     _rehearsal._git(copy, setup, "checkout", "--detach", commit)
     packages = [{"package": str(path.parent.relative_to(copy))} for path in sorted(copy.rglob("package.json"))]
     _mutation_stryker.link_packages(target, copy, packages)
-    env, dropped, _ = _mutation._environment(copy, [], target)
+    env, dropped, _ = _project_copy.clean_environment(copy, [], target)
     env = {name: value for name, value in env.items() if name not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")}  # uv would install there.
     env["PYTHONPATH"] = os.pathsep.join([env["PYTHONPATH"], *(str(copy / folder) for folder in sorted(folders))])
-    ran = _child_process.execute(_mutation._command(argv, copy, target), copy, timeout=timeout, env=env, inherit_env=False,
+    ran = _child_process.execute(_project_copy.command_in_copy(argv, copy, target), copy, timeout=timeout, env=env, inherit_env=False,
                                  output_limit=_run_counts.LIMIT)
     cut = ran.get("stdout_truncated") or ran.get("stderr_truncated")
     tests = None if cut else _run_counts.read(ran["stdout"], ran["stderr"], root=copy)  # What is cut off may name tests that ran.
-    nothing = _run_counts.problem(tests) if _mutation._passed(ran) else None
-    changed = _rewritten_by_check(copy, setup, commit) if _mutation._passed(ran) and not nothing else []
+    nothing = _run_counts.problem(tests) if _project_copy.passed(ran) else None
+    changed = _rewritten_by_check(copy, setup, commit) if _project_copy.passed(ran) and not nothing else []
     if changed:
         nothing = f"the check changed {', '.join(changed[:3])} before it passed"
-    passed = _mutation._passed(ran) and not nothing
+    passed = _project_copy.passed(ran) and not nothing
     result = {"passed": passed, "exit_code": ran["returncode"], "timed_out": ran["timed_out"], "seconds": ran["seconds"], "tests": tests}
     if passed:
         return result | ({"borrowed": borrowed} if folders and (borrowed := _borrowed(target, copy, folders)) else {})
@@ -221,7 +213,7 @@ def _check(target: Path, checkout: Path, setup: dict[str, str], commit: str, nam
 def check(root: Path, whole: str, steps: list[str], base: str | None, argv: list[str], timeout: float) -> dict[str, Any]:
     if len({whole, *steps}) != len(steps) + 1:
         raise ValueError("Name the whole branch once and each step once, in the order they land.")
-    into = base or re.sub(r"^refs/(?:heads|remotes)/", "", _mutation._first_ref(root, _provenance.DEFAULT_REFS) or "")
+    into = base or re.sub(r"^refs/(?:heads|remotes)/", "", _git_files.first_ref(root, _git_files.DEFAULT_REFS) or "")
     if not into:
         raise ValueError("Say with --base which branch they go into.")
     tips = {name: _provenance.commit_id(root, f"refs/heads/{name}") or _provenance.commit_id(root, name) or "" for name in (into, whole, *steps)}
@@ -268,7 +260,7 @@ def check(root: Path, whole: str, steps: list[str], base: str | None, argv: list
         if ends != wanted:
             differs = _numbers(checkout, setup, ends, wanted)
             report["differs"] = [{"path": item["path"], "missing": item["added"], "extra": item["removed"]} for item in differs[:SHOWN]]
-            findings.append({"kind": "not-the-same", "text": f"The steps don't end in what {whole} holds: {_output.plural(len(differs), 'file')} differ"
+            findings.append({"kind": "not-the-same", "text": f"The steps don't end in what {whole} holds: {_wording.plural(len(differs), 'file')} differ"
                                                               f"{'s' if len(differs) == 1 else ''}."})
             return report | {"differing": len(differs),
                              "next_action": "Put what is missing into the step it belongs to, take out what is extra, then run this again."}
@@ -307,7 +299,7 @@ def _run_checks(root: Path, checkout: Path, setup: dict[str, str], report: dict[
     findings += [{"kind": "step-fails", "step": row["step"], "text": f"Step {row['step']}, {row['name']}, doesn't pass on its own."} for row in bad]
     first = bad[0]["step"]
     if bad[0]["check"]["timed_out"]:
-        return f"Step {first} needs more than {_output.plural(timeout, 'second')}: give it more with --timeout, or choose a faster check."
+        return f"Step {first} needs more than {_wording.plural(timeout, 'second')}: give it more with --timeout, or choose a faster check."
     if changed := bad[0]["check"].get("changed"):
         return (f"Step {first} passes only with what the check changed in {', '.join(changed[:3])}: put that into the step, or leave the changing "
                 "out of the check. Then run this again.")
@@ -324,16 +316,16 @@ def _text(report: dict[str, Any]) -> list[str]:
     if "steps" not in report:
         return [report["error"]]
     command = shlex.join(report.get("command", []))
-    lines = [f"{report['whole']['name']} ({report['whole']['commit'][:12]}) in {_output.plural(len(report['steps']), 'step')}, "
+    lines = [f"{report['whole']['name']} ({report['whole']['commit'][:12]}) in {_wording.plural(len(report['steps']), 'step')}, "
              f"from {report['base']['name']} at {report['base']['commit'][:12]}"]
     for row in report["steps"]:
         if "conflicts" in row:
             lines.append(f"{row['step']}. {row['name']} · conflicts in {', '.join(row['conflicts'][:5])}")
             continue
         ran = row.get("check")
-        said = [row["name"], _output.plural(row["commits"], "commit"), _output.plural(row["files"], "file"), _output.plural(row["lines"], "changed line")]
+        said = [row["name"], _wording.plural(row["commits"], "commit"), _wording.plural(row["files"], "file"), _wording.plural(row["lines"], "changed line")]
         if ran:
-            count = f", {_output.plural(_run_counts.executed(ran['tests']), 'test')}" if ran["tests"] else ""
+            count = f", {_wording.plural(_run_counts.executed(ran['tests']), 'test')}" if ran["tests"] else ""
             why = ran.get("problem") or ("time was up" if ran["timed_out"] else f"exit {ran['exit_code']}")
             said.append(f"passes{count}, {ran['seconds']:.1f} s" if ran["passed"] else f"FAILS ({why})")
         lines.append(f"{row['step']}. {' · '.join(said)}")
@@ -354,8 +346,8 @@ def _text(report: dict[str, Any]) -> list[str]:
 
 
 def _difference(item: dict[str, Any]) -> str:
-    said = [f"{_output.plural(item['missing'], 'line')} in no step"] * bool(item["missing"])
-    said += [f"{_output.plural(item['extra'], 'line')} that the branch doesn't have"] * bool(item["extra"])
+    said = [f"{_wording.plural(item['missing'], 'line')} in no step"] * bool(item["missing"])
+    said += [f"{_wording.plural(item['extra'], 'line')} that the branch doesn't have"] * bool(item["extra"])
     return ", ".join(said) or "its bytes or its mode differ"
 
 

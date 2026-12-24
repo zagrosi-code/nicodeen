@@ -1,18 +1,18 @@
-"""Command arguments for designing, looking at and checking an interface."""
+"""The options of `design`: pictures, typefaces, looks, films and checks of an interface."""
 from __future__ import annotations
 
 import argparse
 
+from .typefaces import FACES
 
-def add_design_commands(sub, invoke_command):
-    from .design_type import FACES
 
+def add_commands(sub: argparse._SubParsersAction) -> None:
     parser = sub.add_parser("design", help="Take a page's pictures, cast its type, film it and measure it in a real browser.")
     actions = parser.add_subparsers(dest="design_action", required=True)
 
     def command(name: str, summary: str, handler: str = "", module: str = "design.design") -> argparse.ArgumentParser:
         item = actions.add_parser(name, help=summary)
-        item.set_defaults(func=invoke_command, handler=(module, handler or name))
+        item.set_defaults(handler=(module, handler or name))
         item.add_argument("--browser", help="A Chromium-family browser; found on its own when left out.")
         return item
 

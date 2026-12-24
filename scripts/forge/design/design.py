@@ -12,7 +12,7 @@ import threading
 from typing import Any, BinaryIO, Iterator
 from urllib.parse import quote, urlsplit
 
-from ..core import output, storage
+from ..core import output, storage, wording
 from . import browser as _browser
 from . import design_plan
 
@@ -140,7 +140,7 @@ def _site(folder: Path) -> Iterator[str]:
             yield server.address
         finally:
             if server.changed:
-                print(f"Changed while this ran, so parts of the answer are about the page before and parts about it after: {output.printable_text(', '.join(sorted(server.changed)))}. Run it again.", file=sys.stderr, flush=True)
+                print(f"Changed while this ran, so parts of the answer are about the page before and parts about it after: {wording.printable_text(', '.join(sorted(server.changed)))}. Run it again.", file=sys.stderr, flush=True)
 
 
 def _answer(work, args) -> int:
@@ -156,7 +156,7 @@ def _answer(work, args) -> int:
 
 def _print(payload: dict, exit_code: int, lines) -> int:
     """The answer as JSON or as lines. Pages choose some of the words, so control characters show as text."""
-    return output.print_json(payload, exit_code, text=lambda data: output.printable_lines(lines(data)))
+    return output.print_json(payload, exit_code, text=lambda data: wording.printable_lines(lines(data)))
 
 
 def _stems(labels: list[str]) -> list[str]:
@@ -196,7 +196,7 @@ def _save(path: Path, data: bytes) -> None:
 def _step(label: str, pages: list) -> None:
     """With several pages a look takes minutes, so say how far it is; the answer itself goes to standard output."""
     if len(pages) > 1:
-        print(f"{output.printable_text(label)}: done", file=sys.stderr, flush=True)
+        print(f"{wording.printable_text(label)}: done", file=sys.stderr, flush=True)
 
 
 def _together(opened: list, browser: _browser.Browser) -> bytes:

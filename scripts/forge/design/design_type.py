@@ -8,15 +8,7 @@ import re
 from urllib.parse import quote_plus
 
 from . import browser as _browser
-
-# Families on Google Fonts that hold up at display sizes and in an interface, each with the weights a page needs.
-FACES = {
-    "sans": ("Geist", "Inter Tight", "Instrument Sans", "Hanken Grotesk", "Host Grotesk", "Schibsted Grotesk", "Mona Sans", "Funnel Display", "Figtree",
-             "Onest", "Manrope", "Bricolage Grotesque"),
-    "serif": ("Newsreader", "Source Serif 4", "Instrument Serif", "EB Garamond", "Fraunces", "Literata", "Playfair Display", "Libre Caslon Text"),
-    "condensed": ("Barlow Condensed", "Saira Condensed", "Sofia Sans Condensed", "Archivo Narrow", "Big Shoulders", "Oswald"),
-    "mono": ("Geist Mono", "JetBrains Mono", "IBM Plex Mono", "DM Mono", "Martian Mono", "Space Mono"),
-}
+from .typefaces import FACES
 SPECIMEN = """async (links, cells, look, across, high, size, share, exact) => {
   const at = px => `${exact ? px : px * 3 / across}px`, small = exact && size < 24, room = exact ? "100%" : at((innerWidth / 3 - 56) * share);  // Fewer columns, larger words.
   document.head.innerHTML = links + `<style>body{margin:0;background:#222;display:flex;flex-wrap:wrap;align-content:flex-start;gap:6px}section{width:calc((100% - ${6 * (across - 1)}px) / ${across});position:relative;min-height:${at(high)};padding:${at(34)} ${at(26)} ${at(28)};box-sizing:border-box;${look}}

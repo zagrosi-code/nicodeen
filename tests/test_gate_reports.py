@@ -221,7 +221,7 @@ def test_failure_summary_deduplicates_without_losing_findings_or_evidence(capsys
         assert saved["gates"][0]["payload"]["findings"] == findings
         if os.name == "posix":
             assert report.stat().st_mode & 0o777 == 0o600
-        pretty = forge.output.format_pretty(compact)
+        pretty = forge.readable.format_pretty(compact)
         assert "ownership-22" in pretty and str(report) in pretty
     finally:
         report.unlink(missing_ok=True)
@@ -259,7 +259,7 @@ def test_failure_summary_preserves_nested_plain_errors(error):
         "findings": [{"code": "review", "message": "Review the contract", "severity": "high"}],
         "nested": {**error, "path": "src/auth.py", "next_command": "check-auth --strict"},
     }}]}
-    result = forge.output.failure_summary(payload)
+    result = forge.diagnostics.failure_summary(payload)
     try:
         diagnostic = next(item for item in result["diagnostics"] if item["message"] == error.get("error", error.get("message", error.get("errors", [None])[0])))
         assert diagnostic["path"] == "src/auth.py"

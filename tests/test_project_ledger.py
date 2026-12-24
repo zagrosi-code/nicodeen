@@ -173,7 +173,7 @@ def test_status_reads_each_requirement_of_a_project(tmp_path):
     assert payload["ledger"]["findings"] == []
     assert payload["next_action"] == f"plan unit {BILLING}: /nicodeen:plan {BILLING}/spec.md"
     assert "next_command" not in payload
-    assert runtime.output.agent_view(payload) == payload
+    assert runtime.agent_view.agent_view(payload) == payload
 
 
 def test_ledger_lists_unowned_uncovered_and_untracked_requirements(tmp_path):
@@ -210,7 +210,7 @@ def test_edited_evidence_turns_its_requirement_stale(tmp_path):
     reverify = payload["ledger"]["units"][0]["commands"]["reverify"]
     assert reverify[2:] == ["project-reverify", "--planning-dir", str(project), "--unit", AUTH]
     assert payload["next_action"] == f"re-verify {AUTH}: files its evidence hashed changed (src/auth.py)"
-    assert payload["next_command"] == runtime.output.shell_command(reverify)
+    assert payload["next_command"] == runtime.wording.shell_command(reverify)
 
     (repo / "tests/test_auth.py").unlink()
     assert ledger(runtime, project)[1]["REQ-001"]["stale_files"] == ["src/auth.py", "tests/test_auth.py"]
@@ -271,7 +271,7 @@ def test_unobservable_evidence_reads_stale_with_its_error(tmp_path):
     assert "reverify" not in payload["ledger"]["units"][0]["commands"]  # No rerun can hash it.
     repair = f"repair what {AUTH}'s {SECTION} cannot read or write: "
     assert payload["next_action"].startswith(repair)
-    assert payload["next_command"] == runtime.output.shell_command(payload["ledger"]["units"][0]["commands"]["status"])
+    assert payload["next_command"] == runtime.wording.shell_command(payload["ledger"]["units"][0]["commands"]["status"])
     code, result = reverify(runtime, project)
     assert code == 1 and result["error"].startswith(f"Nothing can re-verify {AUTH}: {repair}")
     code, result = reverify(runtime, project, "--section", SECTION)
@@ -299,7 +299,7 @@ def test_pretty_ledger_prints_a_line_per_unit_and_requirement(tmp_path):
     lines = buffer.getvalue().splitlines()
     assert lines[:3] == [f"Project re-verification · {AUTH} · approval needed",
                          f"{SECTION} · stale: src/auth.py · in {repo}",
-                         f"  {runtime.output.pretty_command(list(CHECK))}"]
+                         f"  {runtime.wording.pretty_command(list(CHECK))}"]
     assert lines[3].startswith("Checks digest: ") and lines[-1].startswith("Next command: ")
     assert lines[4] == "Approval: Recorded checks never run unseen: check what these run, then run next_command."
 
@@ -434,8 +434,8 @@ def test_hand_given_integration_evidence_moves_no_baseline():
               "input_snapshot": {"target_dir": "/repo", "code": {"src/auth.py": "sha256:1"}},
               "completed_at": "2026-12-18T12:00:01+00:00"}
     for captured, expected in ((True, {("/repo", "src/auth.py")}), (False, set())):
-        integration = ledger_module._Integration(started, ("source", "contract"), captured)
-        assert set(ledger_module._baselines({SECTION: record}, [SECTION], integration)) == expected
+        integration = forge().unit_evidence._Integration(started, ("source", "contract"), captured)
+        assert set(forge().unit_evidence._baselines({SECTION: record}, [SECTION], integration)) == expected
 
 
 def test_a_unit_finishes_on_the_suite_run_its_last_capture_shared(tmp_path):
@@ -538,7 +538,7 @@ def test_unproven_sections_ask_for_the_users_ruling(tmp_path, outcome):
     later = rows["REQ-001"]["sections"][1]
     assert (later["status"], later["state"], rows["REQ-001"]["state"]) == (outcome, "blocked", "blocked")
     assert payload["next_action"] == f"ask the user to rule on {AUTH}'s blocked or disputed {SECOND}"
-    assert payload["next_command"] == runtime.output.shell_command(payload["ledger"]["units"][0]["commands"]["status"])
+    assert payload["next_command"] == runtime.wording.shell_command(payload["ledger"]["units"][0]["commands"]["status"])
 
 
 def test_a_ruling_outranks_a_record_that_lapsed(tmp_path):
@@ -761,10 +761,10 @@ def test_hooks_read_the_ledger_only_where_they_show_its_action(tmp_path):
     build_auth(runtime, repo, project)
     quiet = runtime.status.status_payload(str(project), check_fresh=False)
     assert quiet["mode"] == "project" and "ledger" not in quiet
-    assert runtime.hooks.scope_line(runtime.hooks.run_view(project, check_fresh=False)) is None
-    view = runtime.hooks.run_view(project)
+    assert runtime.resume_brief.scope_line(runtime.resume_brief.run_view(project, check_fresh=False)) is None
+    view = runtime.resume_brief.run_view(project)
     assert view["mode"] == "project" and view["section"] is None
-    assert f"- Next action: plan unit {BILLING}: /nicodeen:plan {BILLING}/spec.md" in runtime.hooks.brief_text(view)
+    assert f"- Next action: plan unit {BILLING}: /nicodeen:plan {BILLING}/spec.md" in runtime.resume_brief.brief_text(view)
 
 
 def test_manifest_lint_keeps_its_finding_order(tmp_path):
@@ -827,7 +827,7 @@ def test_reverify_lists_recorded_checks_then_reruns_them_on_approval(tmp_path, m
     assert (listed["section"], listed["target_dir"], listed["checks"]) == (SECTION, str(repo), [list(CHECK)])
     approval = runtime.command_args.command("project-reverify", "--planning-dir", str(project), "--unit", AUTH,
                                             "--timeout", "540", "--approve", listing["checks_sha256"])
-    assert listing["next_command"] == runtime.output.shell_command(approval)
+    assert listing["next_command"] == runtime.wording.shell_command(approval)
     assert listing["reasons"] == {SECTION: {"state": "stale", "stale_files": ["src/auth.py"]}}
     assert not (unit / "implementation/verification/ledger").exists()
 
@@ -863,7 +863,7 @@ def test_a_failing_rerun_reads_failing_until_a_rerun_passes(tmp_path, monkeypatc
               "it, then rerun project-reverify")
     assert code == 1 and result["sections"][0]["outcome"] == "failed" and result["next_action"] == failed
     assert result["error"] == f"Re-verification of {AUTH} did not pass: {SECTION} failed."
-    listing = runtime.output.shell_command(runtime.command_args.command("project-reverify", "--planning-dir",
+    listing = runtime.wording.shell_command(runtime.command_args.command("project-reverify", "--planning-dir",
                                                                         str(project), "--unit", AUTH))
     assert result["next_command"] == listing
     payload, rows = ledger(runtime, project)
@@ -918,7 +918,7 @@ def test_reverification_keeps_no_record_when_evidence_or_its_record_moves(tmp_pa
     assert not reruns(unit)
     monkeypatch.delenv("LEDGER_EDIT")
 
-    capture_check = runtime.verification._capture
+    capture_check = runtime.verification.run_check
 
     def review_during_the_run(*args, **kwargs):
         result = capture_check(*args, **kwargs)
@@ -927,13 +927,13 @@ def test_reverification_keeps_no_record_when_evidence_or_its_record_moves(tmp_pa
         (project / STATE).write_text(json.dumps(saved))
         return result
 
-    monkeypatch.setattr(runtime.verification, "_capture", review_during_the_run)
+    monkeypatch.setattr(runtime.verification, "run_check", review_during_the_run)
     code, result = approve(runtime, project)
     [section] = result["sections"]
     assert code == 1 and (section["outcome"], section["changed_files"], section["record_changed"]) == (
         "changed", [], True)
     assert not reruns(unit)
-    monkeypatch.setattr(runtime.verification, "_capture", capture_check)
+    monkeypatch.setattr(runtime.verification, "run_check", capture_check)
 
     listing = reverify(runtime, project)[1]
     saved = json.loads((project / STATE).read_text())
@@ -1051,7 +1051,7 @@ def test_sections_sharing_a_check_keep_no_record_when_either_moves(tmp_path, mon
     assert not reruns(unit)
     monkeypatch.delenv("LEDGER_EDIT")
 
-    capture_check = runtime.verification._capture
+    capture_check = runtime.verification.run_check
 
     def review_during_the_run(*args, **kwargs):  # Only the first section's record changes.
         result = capture_check(*args, **kwargs)
@@ -1060,7 +1060,7 @@ def test_sections_sharing_a_check_keep_no_record_when_either_moves(tmp_path, mon
         (project / STATE).write_text(json.dumps(saved))
         return result
 
-    monkeypatch.setattr(runtime.verification, "_capture", review_during_the_run)
+    monkeypatch.setattr(runtime.verification, "run_check", review_during_the_run)
     code, result = approve(runtime, project)
     first, second = result["sections"]
     assert code == 1 and (first["outcome"], first["record_changed"]) == ("changed", True)
@@ -1086,7 +1086,7 @@ def test_a_damaged_rerun_record_names_its_path_and_a_rerun_replaces_it(tmp_path,
 
 def test_pretty_output_escapes_text_that_would_not_print_as_itself():
     ledger_module = forge().ledger
-    lines = ledger_module.rerun_text({"unit": AUTH, "error": "moved \x1b[2J", "next_action": "rerun"})
+    lines = forge().ledger_text.rerun_text({"unit": AUTH, "error": "moved \x1b[2J", "next_action": "rerun"})
     assert "Error: moved \x1b[2J" not in lines and repr("Error: moved \x1b[2J") in lines
     assert "Next action: rerun" in lines  # Printable lines print as they are.
 
@@ -1104,7 +1104,7 @@ def test_pretty_reruns_show_each_outcome_with_its_output_and_record(tmp_path, mo
                                         "--approve", listing["checks_sha256"], "--pretty"]) == 1
     lines = buffer.getvalue().splitlines()
     assert lines[:5] == [f"Project re-verification · {AUTH}", f"{SECTION} · failed",
-                         f"  {runtime.output.pretty_command(list(CHECK))} · failed (exit 1)", "    check exited 1",
+                         f"  {runtime.wording.pretty_command(list(CHECK))} · failed (exit 1)", "    check exited 1",
                          f"  Record: {unit / 'implementation/verification/ledger' / f'{SECTION}.json'}"]
     assert "REQ-001 · failing" in lines and f"Error: Re-verification of {AUTH} did not pass: {SECTION} failed." in lines
 
@@ -1120,17 +1120,17 @@ def test_pretty_reruns_show_each_outcome_with_its_output_and_record(tmp_path, mo
     with redirect_stdout(buffer):
         runtime.entrypoint.main(["project-reverify", "--planning-dir", str(project), "--unit", AUTH, "--approve",
                                  approved, "--pretty"])
-    assert (f"  {runtime.output.pretty_command(list(CHECK))} · no verdict (exit 127: the command never started)"
+    assert (f"  {runtime.wording.pretty_command(list(CHECK))} · no verdict (exit 127: the command never started)"
             in buffer.getvalue().splitlines())
 
 
 def test_a_suite_run_tests_a_record_once_its_evidence_was_taken():
     ledger_module = forge().ledger
     started = datetime.fromisoformat("2026-12-18T12:00:05.500000+00:00")
-    integration = ledger_module._Integration(started, ("source", "contract"), True)
+    integration = forge().unit_evidence._Integration(started, ("source", "contract"), True)
 
     def tested(saved: str = "2026-12-18T12:00:09+00:00", **result) -> bool:
-        return ledger_module._integration_tested({"completed_at": saved, "verification_result": result}, integration)
+        return forge().unit_evidence._integration_tested({"completed_at": saved, "verification_result": result}, integration)
 
     assert tested(snapshot={"source_digest": "source", "contract_digest": "contract"})  # The run's very tree.
     assert tested(finished_at="2026-12-18T12:00:05.400000+00:00", completed_at="2026-12-18T12:00:05+00:00")
@@ -1139,11 +1139,11 @@ def test_a_suite_run_tests_a_record_once_its_evidence_was_taken():
     assert not tested(completed_at="2026-12-18T12:00:05+00:00")  # Its second may end after the run started.
     assert tested("2026-12-18T12:00:03+00:00") and not tested()  # Evidence given by hand: the record's own time.
     assert not tested("2026-12-18T12:00:03")  # A time without its zone orders nothing.
-    assert not ledger_module._integration_tested({"completed_at": "2026-12-18T12:00:03+00:00"}, None)
+    assert not forge().unit_evidence._integration_tested({"completed_at": "2026-12-18T12:00:03+00:00"}, None)
 
 
 def test_uncovered_requirements_are_named_one_unit_at_a_time():
-    action = forge().ledger._unit_action
+    action = forge().ledger_steps.unit_action
     units = [{"unit": name, "state": "done", "commands": {"status": ["status", name]}} for name in (AUTH, BILLING)]
     rows = [{"id": req_id, "unit": split, "state": "uncovered"}
             for req_id, split in (("REQ-001", AUTH), ("REQ-002", BILLING))]
@@ -1151,7 +1151,7 @@ def test_uncovered_requirements_are_named_one_unit_at_a_time():
 
 
 def test_a_check_that_failed_outranks_one_that_gave_no_verdict():
-    outcome = forge().ledger._outcome
+    outcome = forge().project_reverify._outcome
     failed, never_ran = {"outcome": "failed", "exit_code": 1}, {"outcome": "failed", "exit_code": 127}
     assert outcome([never_ran, failed]) == outcome([failed, never_ran]) == "failed"
     assert outcome([{"outcome": "timed_out", "exit_code": 124}, failed]) == "timed_out"
@@ -1325,8 +1325,8 @@ def test_a_command_leads_here_however_it_spells_the_first_checkout(tmp_path, mon
                     "sh -c '~/link/run $HOME/link/a --in=~/link/b'": f"sh -c '{here}/run {here}/a --in={here}/b'"}
     # No system looks the last two up.
     others = [f"{first}-old", f"x{first}", "bin/check", "s/link/bin/", "http://link/bin", "pass; " * 99, "/" + "x" * 999]
-    moved = runtime.mutable_inputs.Moved(first / "plan", first, here, here)
-    assert runtime.ledger._led([*spelled, *others], moved) == [*spelled.values(), *others]
+    moved = runtime.moved_commands.Moved(first / "plan", first, here, here)
+    assert runtime.moved_commands.led_paths([*spelled, *others], moved) == [*spelled.values(), *others]
 
 
 def test_a_moved_project_stays_verified(tmp_path, monkeypatch):
@@ -1748,7 +1748,7 @@ def test_the_nicodeen_route_and_the_project_skill_resume_from_the_ledger():
     rerun = ("`project-reverify` first lists a unit's recorded checks: approve only test commands the unit's plan or "
              "journeys name, asking the user about any other, by running its `next_command` with a host timeout above "
              "`--timeout` times its checks, or in the background. Debug a failing rerun in that unit's folder.")
-    assert forge().ledger.EVIDENCE_ORDER[:2] == ("failing", "stale")  # What both skills say comes first.
+    assert forge().ledger_steps.EVIDENCE_ORDER[:2] == ("failing", "stale")  # What both skills say comes first.
     for skill, folder in (("nicodeen", "project_dir"), ("project", "planning_dir")):
         text = " ".join((ROOT / "skills" / skill / "SKILL.md").read_text(encoding="utf-8").split())
         assert f'status --path "{{{folder}}}"' in text, skill

@@ -11,8 +11,8 @@ import stat
 import subprocess
 
 from ..changes import git_listing, provenance
-from ..checks import mutable_inputs, verification
-from ..core import output, policy, redaction, storage
+from ..checks import mutable_inputs
+from ..core import managed_path, output, policy, redaction, storage
 from ..delivery.attestation_records import EvidenceError
 from ..implement import actions, state_first
 from ..plan import planning_contract, sections
@@ -117,7 +117,7 @@ def _exhibits(saved, path: Path) -> list[dict]:
 def load(planning: Path) -> list[dict]:
     """Recorded exhibits, oldest first; ValueError when the record is malformed."""
     path = record_path(planning)
-    if not verification._check_managed_path(planning, path, single_link=True):
+    if not managed_path.check_managed_path(planning, path, single_link=True):
         return []
     return _exhibits(json.loads(path.read_bytes()), path)
 
@@ -232,7 +232,7 @@ def record(args) -> int:
                  "source_digest": digest, "scanned": kind in TEXT_KINDS, "evidence_dir": home_relative(evidence),
                  "recorded_at": storage.now_iso()}
         destination = record_path(planning)
-        verification._check_managed_path(planning, destination, single_link=True)
+        managed_path.check_managed_path(planning, destination, single_link=True)
 
         def add(saved: dict) -> None:
             nonlocal entry

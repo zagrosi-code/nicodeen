@@ -121,10 +121,10 @@ def helper_command(forge, tail: str, interpreter: str = "python3") -> str:
                                   "resume --planning-dir '/work/my plan'", "team status --target-dir /work",
                                   "status"])
 def test_permission_allows_exactly_the_read_only_helper_commands(forge, tail):
-    assert forge.hooks.allows(helper_command(forge, tail))
+    assert forge.helper_allowlist.allows(helper_command(forge, tail))
     unquoted = f"python3 {forge.package.CLI_PATH} {tail}"
     if " " not in str(forge.package.CLI_PATH):  # A backslash counts only inside quotes.
-        assert forge.hooks.allows(unquoted) is ("\\" not in str(forge.package.CLI_PATH))
+        assert forge.helper_allowlist.allows(unquoted) is ("\\" not in str(forge.package.CLI_PATH))
 
 
 def test_permission_allows_the_helper_of_another_version_beside_it(forge, tmp_path):
@@ -135,8 +135,8 @@ def test_permission_allows_the_helper_of_another_version_beside_it(forge, tmp_pa
                           (copies / "0.9.9/scripts/other.py", False), (copies / "new/scripts/zagrosi_skills.py", False),
                           (copies / "0.9.9/../../other/0.9.9/scripts/zagrosi_skills.py", False),
                           (copies.with_name("other") / "0.9.9/scripts/zagrosi_skills.py", False)):
-        assert forge.hooks.allows(f'python3 "{path}" status', helper) is allowed, path
-    assert not forge.hooks.allows(f'python3 "{copies / "0.9.9/scripts/zagrosi_skills.py"}" hooks uninstall', helper)
+        assert forge.helper_allowlist.allows(f'python3 "{path}" status', helper) is allowed, path
+    assert not forge.helper_allowlist.allows(f'python3 "{copies / "0.9.9/scripts/zagrosi_skills.py"}" hooks uninstall', helper)
 
 
 @pytest.mark.parametrize("command", [
@@ -169,40 +169,40 @@ def test_permission_allows_the_helper_of_another_version_beside_it(forge, tmp_pa
     '',
 ])
 def test_permission_refuses_everything_else(forge, command):
-    assert not forge.hooks.allows(command.format(helper=forge.package.CLI_PATH))
+    assert not forge.helper_allowlist.allows(command.format(helper=forge.package.CLI_PATH))
 
 
 def test_posix_accepts_only_python3_and_no_backslashes(forge, monkeypatch):
-    monkeypatch.setattr(forge.hooks.os, "name", "posix")
+    monkeypatch.setattr(os, "name", "posix")
     for command in ("python {helper} status", "py -3 {helper} status", "python3 {helper} status --path x\\ y"):
-        assert not forge.hooks.allows(command.format(helper=forge.package.CLI_PATH))
+        assert not forge.helper_allowlist.allows(command.format(helper=forge.package.CLI_PATH))
 
 
 def test_windows_takes_backslashes_only_inside_quotes(forge, monkeypatch):
     """Claude Code runs Bash through Git Bash on Windows, which drops an unquoted backslash, so the helper path
     `C:\\work\\x.py` would reach Python as the drive-relative `C:workx.py`."""
-    helper, words = "C:\\work\\scripts\\zagrosi_skills.py", forge.hooks.command_words
-    monkeypatch.setattr(forge.hooks.os, "name", "nt")
+    helper, words = "C:\\work\\scripts\\zagrosi_skills.py", forge.helper_allowlist.command_words
+    monkeypatch.setattr(os, "name", "nt")
     for quote in ('"', "'"):
         assert words(f"python3 {quote}{helper}{quote} status") == ["python3", helper, "status"]
     for command in (f"python3 {helper} status", f'python3 "{helper}" status --path C:\\work'):
         assert words(command) is None and words(command, quoted=True) is None, command
-    monkeypatch.setattr(forge.hooks.os, "name", "posix")
+    monkeypatch.setattr(os, "name", "posix")
     assert words(f'python3 "{helper}" status') is None
 
 
 def test_a_quoted_first_word_is_no_command_powershell_runs(forge):
     """PowerShell reads a quoted first word as a string, so `'python3' x` runs nothing there."""
-    assert not forge.hooks.allows(f"'python3' \"{forge.package.CLI_PATH}\" status")
-    assert not forge.hooks.allows(f"\"python3\" \"{forge.package.CLI_PATH}\" status")
+    assert not forge.helper_allowlist.allows(f"'python3' \"{forge.package.CLI_PATH}\" status")
+    assert not forge.helper_allowlist.allows(f"\"python3\" \"{forge.package.CLI_PATH}\" status")
 
 
 def test_windows_launchers_follow_the_documented_prefixes(forge, monkeypatch):
-    monkeypatch.setattr(forge.hooks.os, "name", "nt")
+    monkeypatch.setattr(os, "name", "nt")
     for interpreter in ("python3", "python", "py -3"):
-        assert forge.hooks.allows(helper_command(forge, "status --path x", interpreter))
-    assert not forge.hooks.allows(helper_command(forge, "status", "py"))
-    assert not forge.hooks.allows(helper_command(forge, 'status --path "C:\\work\\"'))
+        assert forge.helper_allowlist.allows(helper_command(forge, "status --path x", interpreter))
+    assert not forge.helper_allowlist.allows(helper_command(forge, "status", "py"))
+    assert not forge.helper_allowlist.allows(helper_command(forge, 'status --path "C:\\work\\"'))
 
 
 def test_permission_event_answers_allow_or_no_decision(forge, capsys, monkeypatch):
@@ -233,7 +233,7 @@ def test_context_hooks_answer_from_records(forge, project, capsys, monkeypatch):
     assert f"- Section: {SECTION} (stage green)" in brief
     assert f"- Next action: review {SECTION}" in brief
     assert "- Owned files: src/labels.py, tests/test_labels.py" in brief
-    assert "- Open rulings: none recorded" in brief and len(brief) <= forge.hooks.BRIEF_LIMIT
+    assert "- Open rulings: none recorded" in brief and len(brief) <= forge.hook_table.BRIEF_LIMIT
     code, out, _ = cli(forge, capsys, "resume", "--planning-dir", str(planning))
     assert code == 0 and json.loads(out)["brief"] == brief
     assert run_hook(forge, capsys, monkeypatch, "compact", {**compact, "source": "startup"}, planning)[:2] == (0, None)
@@ -335,12 +335,12 @@ def test_open_rulings_name_findings_pending_gates_and_debug_cases(forge):
                "debug": {"state": "awaiting_user", "next_action": "follow the user's ruling"},
                "unproven_sections": {"s2": {"outcome": "disputed", "reason": "REQ-002 contradicts REQ-001.",
                                             "evidence": {"requirement": "REQ-002"}}}}
-    assert forge.hooks._open_rulings(payload) == [
+    assert forge.resume_brief._open_rulings(payload) == [
         "whole-change Whole-change findings: F1 races.",
         "s1: completion pending verification; blocking gates: tests",
         "debug case awaiting_user: follow the user's ruling",
         "unproven s2 disputed: REQ-002 contradicts REQ-001. [REQ-002]"]
-    assert forge.hooks._open_rulings({"whole_change_review": {"state": "done", "notes": ["Whole-change findings: x"]}}) == []
+    assert forge.resume_brief._open_rulings({"whole_change_review": {"state": "done", "notes": ["Whole-change findings: x"]}}) == []
 
 
 def test_stop_gate_blocks_unrecorded_work_once_with_the_postflight_command(forge, project, capsys, monkeypatch):
@@ -358,7 +358,7 @@ def test_stop_gate_blocks_unrecorded_work_once_with_the_postflight_command(forge
     postflight = forge.actions.implementation_commands(planning)["commands"]["postflight"]
     assert code == 0 and answer["decision"] == "block"
     assert f"unrecorded sections: {SECTION}; stale receipts: integration" in answer["reason"]
-    assert answer["reason"].endswith(forge.output.shell_command(postflight))
+    assert answer["reason"].endswith(forge.wording.shell_command(postflight))
     assert run_hook(forge, capsys, monkeypatch, "stop", {**stop, "stop_hook_active": True}, planning)[:2] == (0, None)
 
 
@@ -915,7 +915,7 @@ def test_claude_install_merges_reinstalls_and_uninstalls_only_forge_entries(forg
     handler = written["hooks"]["SessionStart"][0]["hooks"][0]
     assert written["hooks"]["SessionStart"][0]["matcher"] == "compact"
     assert handler["command"] == forge.command_args.INTERPRETER
-    assert handler["args"] == ["-I", "-c", forge.hooks.LAUNCHER, str(forge.package.CLI_PATH), "hooks", "run",
+    assert handler["args"] == ["-I", "-c", forge.hook_launcher.LAUNCHER, str(forge.package.CLI_PATH), "hooks", "run",
                                "compact", "--planning-dir", str(planning)]
     code, again = install(forge, capsys, root, planning, "claude", "--stop-gate")
     assert again["replaced_entries"] == 0  # The three context hooks stay as they were; the Stop gate is new.
@@ -933,7 +933,7 @@ def test_install_and_uninstall_replace_entries_a_forge_era_install_wrote(forge, 
     settings.parent.mkdir()
     helper = "/home/u/.claude/plugins/cache/zagrosi/zagrosi-forge/0.7.34/scripts/zagrosi_skills.py"
     old = {"type": "command", "command": "python3",
-           "args": ["-I", "-c", forge.hooks.LAUNCHER, helper, "hooks", "run", "scope", "--planning-dir", str(planning)]}
+           "args": ["-I", "-c", forge.hook_launcher.LAUNCHER, helper, "hooks", "run", "scope", "--planning-dir", str(planning)]}
     settings.write_text(json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [old]}]}}), encoding="utf-8")
     code, payload = install(forge, capsys, root, planning, "claude")
     assert code == 0 and payload["replaced_entries"] == 1 and helper not in payload["content"], payload
@@ -990,13 +990,13 @@ def test_reinstall_puts_a_changed_entry_where_the_old_one_was(forge, project, ca
     settings.parent.mkdir()
     helper = "/home/u/.claude/plugins/cache/zagrosi/zagrosi-forge/0.7.34/scripts/zagrosi_skills.py"
     old = {"type": "command", "command": "python3",
-           "args": ["-I", "-c", forge.hooks.LAUNCHER, helper, "hooks", "run", "scope", "--planning-dir", str(planning)]}
+           "args": ["-I", "-c", forge.hook_launcher.LAUNCHER, helper, "hooks", "run", "scope", "--planning-dir", str(planning)]}
     mine = {"hooks": [{"type": "command", "command": "echo mine"}]}
     settings.write_text(json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [old]}, mine]}}), encoding="utf-8")
     code, payload = install(forge, capsys, root, planning, "claude")
     groups = json.loads(payload["content"])["hooks"]["UserPromptSubmit"]
     assert code == 0 and payload["replaced_entries"] == 1 and groups[1] == mine and len(groups) == 2, payload
-    assert forge.hooks._hook_name(groups[0]["hooks"][0]) == "scope" and helper not in json.dumps(groups[0])
+    assert forge.hook_settings.hook_name(groups[0]["hooks"][0]) == "scope" and helper not in json.dumps(groups[0])
 
 
 def test_pretty_install_shows_what_changes_and_what_to_do_next(forge, project, capsys):
@@ -1047,7 +1047,7 @@ def test_codex_install_writes_project_hooks_json_with_regex_matchers(forge, proj
     assert code == 0 and payload["written"] and "trust" in payload["next_steps"][0]
     assert hooks["PermissionRequest"][0]["matcher"] == "^Bash$" and hooks["SessionStart"][0]["matcher"] == "^compact$"
     command = hooks["UserPromptSubmit"][0]["hooks"][0]["command"]
-    argv = forge.hooks.hook_argv("scope", planning)
+    argv = forge.hook_entries.hook_argv("scope", planning)
     assert command == (subprocess.list2cmdline(argv) if os.name == "nt" else posix_command(argv))
     assert "Stop" not in hooks and not (root / ".claude").exists()
 
@@ -1171,7 +1171,8 @@ def test_context_hooks_and_briefs_outlive_an_update(project, capsys, tmp_path, h
     code, out, _ = cli(new, capsys, "hooks", "self-test", "--host", host, "--target-dir", str(root))
     report = json.loads(out)
     assert code == 0 and report["missing"] == [], report
-    assert {item["hook"] for item in report["hooks"]} == set(new.hooks.HOOKS) - {"guard", *new.hooks.UNDO, *new.hooks.CHECKS}
+    table = new.hook_table
+    assert {item["hook"] for item in report["hooks"]} == set(table.HOOKS) - {"guard", *table.UNDO, *table.CHECKS}
 
 
 @pytest.mark.parametrize("host", ["claude", "codex"])
@@ -1189,11 +1190,11 @@ def test_installed_entry_is_the_same_from_every_version(project, capsys, tmp_pat
 def test_entries_projects_keep_are_written_and_answered(forge, project, capsys, monkeypatch, tmp_path, host):
     root, planning = project
     copies = tmp_path / "plugins/cache/zagrosi/nicodeen"
-    monkeypatch.setattr(forge.hooks, "CLI_PATH", copies / "0.9.9/scripts/zagrosi_skills.py")
-    assert KEPT_ARGUMENTS.keys() == forge.hooks.HOOKS.keys()
+    monkeypatch.setattr(forge.hook_launcher, "CLI_PATH", copies / "0.9.9/scripts/zagrosi_skills.py")
+    assert KEPT_ARGUMENTS.keys() == forge.hook_table.HOOKS.keys()
     for hook, arguments in KEPT_ARGUMENTS.items():
         kept = ["hooks", "run", hook, *(word.format(plan=planning, host=host, root=root) for word in arguments)]
-        argv = forge.hooks.hook_argv(hook, root if hook in forge.hooks.PROJECT else planning, host)
+        argv = forge.hook_entries.hook_argv(hook, root if hook in forge.hook_table.PROJECT else planning, host)
         assert argv[1:] == ["-I", "-c", KEPT_LAUNCHER, str(copies / "*" / "scripts" / "zagrosi_skills.py"), *kept]
         code, out, err = cli(forge, capsys, *kept, stdin="{}", monkeypatch=monkeypatch)
         assert code == 0, (hook, out, err)  # Arguments it no longer takes would exit 2, a block.
@@ -1211,11 +1212,11 @@ def test_launcher_picks_the_newest_complete_copy(forge, tmp_path):
     for marked, version in ((None, "0.9.10"), ("0.9.10", "0.9.9"), ("0.9.9", "0.9.10")):
         if marked:
             (copies / marked / ".orphaned_at").write_text("1766100000000", encoding="utf-8")
-        result = subprocess.run([sys.executable, "-I", "-c", forge.hooks.LAUNCHER, entry, "hooks", "run", "scope"],
+        result = subprocess.run([sys.executable, "-I", "-c", forge.hook_launcher.LAUNCHER, entry, "hooks", "run", "scope"],
                                 capture_output=True, text=True, timeout=60)
         helper = entry.replace("*", version)
         assert (result.returncode, result.stdout) == (0, f"{helper}\n"), result.stderr
-        assert forge.hooks.running_helper(entry) == helper
+        assert forge.hook_launcher.running_helper(entry) == helper
 
 
 def test_launcher_runs_a_fixed_path_as_it_is(forge, tmp_path):
@@ -1223,7 +1224,7 @@ def test_launcher_runs_a_fixed_path_as_it_is(forge, tmp_path):
     helper = tmp_path / ("a[b] c" if os.name == "nt" else "a[b]* c") / "zagrosi_skills.py"
     helper.parent.mkdir()
     helper.write_text("import sys\nprint(sys.argv)\nsys.exit()\n", encoding="utf-8")
-    result = subprocess.run([sys.executable, "-I", "-c", forge.hooks.LAUNCHER, str(helper), "hooks", "run", "scope"],
+    result = subprocess.run([sys.executable, "-I", "-c", forge.hook_launcher.LAUNCHER, str(helper), "hooks", "run", "scope"],
                             capture_output=True, text=True, timeout=60)
     assert result.stdout == f"{[str(helper), 'hooks', 'run', 'scope']}\n", result.stderr
 
@@ -1231,10 +1232,10 @@ def test_launcher_runs_a_fixed_path_as_it_is(forge, tmp_path):
 def test_launcher_passes_every_host_shell(forge, tmp_path, monkeypatch):
     """Codex runs the command in the user's shell, or in cmd on Windows. None of them changes the launcher, and
     without a copy a context hook exits 1 with one line, since exit 2 would block a prompt or a stop."""
-    assert not set(forge.hooks.LAUNCHER) & set('"%!$`\\\n')
+    assert not set(forge.hook_launcher.LAUNCHER) & set('"%!$`\\\n')
     copies = tmp_path / "it's here/plugins/cache/zagrosi/nicodeen"
-    monkeypatch.setattr(forge.hooks, "CLI_PATH", copies / "0.9.9/scripts/zagrosi_skills.py")
-    command = forge.hooks._handler("codex", "scope", tmp_path / "a plan")["command"]
+    monkeypatch.setattr(forge.hook_launcher, "CLI_PATH", copies / "0.9.9/scripts/zagrosi_skills.py")
+    command = forge.hook_entries.render_handler("codex", "scope", tmp_path / "a plan")["command"]
     shells = ([f'cmd.exe /C "{command}"'] if os.name == "nt" else
               [[path, "-c", command] for name in ("sh", "bash", "dash", "zsh", "fish") if (path := shutil.which(name))])
     for shell in shells:
@@ -1251,7 +1252,7 @@ def test_self_test_names_the_copy_the_hooks_run(project, capsys, tmp_path):
     old, new = (cache_copy(tmp_path / "plugins", version) for version in ("0.9.9", "0.9.10"))
     forge = load_runtime(old)
     code, payload = install(forge, capsys, root, planning, "claude")
-    command = forge.output.shell_command([forge.command_args.INTERPRETER, str(new), "hooks", "self-test", "--host",
+    command = forge.wording.shell_command([forge.command_args.INTERPRETER, str(new), "hooks", "self-test", "--host",
                                           "claude", "--target-dir", str(root)])
     assert code == 0 and payload["next_steps"][-1].endswith(command), payload
     code, out, _ = cli(forge, capsys, "hooks", "self-test", "--host", "claude", "--target-dir", str(root))
@@ -1286,7 +1287,7 @@ def test_team_status_names_hooks_pinned_to_one_version(project, capsys, tmp_path
     assert "hooks_notice" not in json.loads(cli(forge, capsys, *status)[1])
     path.write_text("{", encoding="utf-8")  # Neither settings it cannot read nor a user without a home folder
     assert cli(forge, capsys, *status)[0] == 0  # fails a run's first command.
-    monkeypatch.setattr(forge.hooks, "_user_config_dirs", lambda host: Path("~nobody-here").expanduser())
+    monkeypatch.setattr(forge.hook_settings, "_user_config_dirs", lambda host: Path("~nobody-here").expanduser())
     assert cli(forge, capsys, *status)[0] == 0
 
 
@@ -1325,7 +1326,7 @@ def test_team_status_names_hooks_of_its_own_plugin_cache(project, capsys, tmp_pa
     code, installed = install(forge, capsys, root, planning, "codex", "--guardrails")
     old, new = (json.dumps(str(path))[1:-1] for path in (this.parents[2] / "*", tmp_path / named))
     Path(installed["path"]).write_text(installed["content"].replace(old, new), encoding="utf-8")
-    monkeypatch.setattr(forge.hooks, "run_view", None)
+    forge.patch(monkeypatch, "hooks", "run_view", None)
     notice = json.loads(cli(forge, capsys, "team", "status", "--target-dir", str(root))[1]).get("hooks_notice")
     assert (code, bool(notice)) == (0, told), notice
     if told:

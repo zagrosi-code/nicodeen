@@ -9,7 +9,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 
-from ..changes import leftovers, provenance
+from ..changes import change_range, provenance
 from ..core import storage
 from ..pull_requests import rehearsal
 from . import design as _design
@@ -110,7 +110,7 @@ def versions(root: Path, before: str | None, after: str | None, serve: str | Non
         repo = provenance.repo_root(root)
     except ValueError:
         raise ValueError(f"{root} is in no Git repository, so say with --before where the old version is: a folder or an address.") from None
-    start = leftovers.start_of(repo, before)
+    start = change_range.start_of(repo, before)
     inside = root.resolve().relative_to(repo).as_posix()
     named = f"{start.commit[:9]}, {f'where this branch left {start.ref}' if start.ref else 'the last commit'}"
     changed = {PurePosixPath(name).relative_to(inside).as_posix() for name in (
