@@ -119,18 +119,22 @@ def test_a_file_that_grew_is_no_other_one(two):
     assert broken(two) == [("size", "shop/desk.py")]
     # Nor is one that says something else now, whether the other one is still there or not.
     write(two, {"shop/desk.py": '"""Trips."""\n' + "TRIP = 1\n" * 9000})
-    assert broken(two) == [("size", "shop/desk.py")]
-    (two / "shop/new_desk.py").unlink()
-    assert broken(two) == [("size", "shop/desk.py")]
+    for _ in range(2):
+        [grown] = ask(two, "--check", code=1)["broken"]
+        assert grown["path"] == "shop/desk.py" and f"it was kept at {len(DESK):,} " in grown["text"]
+        (two / "shop/new_desk.py").unlink(missing_ok=True)
 
 
-def test_names_that_files_had_before_do_not_lead_astray(shop):
+@pytest.mark.parametrize("kept", ["committed", "not committed"])
+def test_names_that_files_had_before_do_not_lead_astray(shop, kept):
     commit(shop, {"shop/desk.py": DESK}, "Write a desk")
     git(shop, "mv", "shop/desk.py", "shop/old_desk.py")
     git(shop, "commit", "-qm", "Set the desk aside")
     commit(shop, {"shop/desk.py": MAIL}, "Write another")
     ask(shop, "--keep")
-    commit(shop, {}, "Keep it so")
+    if kept == "committed":
+        commit(shop, {}, "Keep it so")
+    assert ask(shop, "--check")["success"]
     git(shop, "mv", "shop/desk.py", "shop/till.py")
     git(shop, "commit", "-qm", "Call it a till")
     assert ask(shop, "--check")["success"]
@@ -153,13 +157,22 @@ def test_a_ceiling_goes_to_no_file_that_has_one_or_was_not_read(forge, shop, mon
 
 
 @pytest.mark.parametrize("told", [True, False])
-def test_another_file_does_not_take_over_a_ceiling(shop, told):
-    commit(shop, {"shop/orders.py": orders(5000)}, "Take orders")
+@pytest.mark.parametrize(("same", "found"), [(0, [("size", "travel/orders.py")]), (2499, [("size", "travel/orders.py")]), (2500, [])])
+def test_only_a_file_with_half_the_lines_takes_over_a_ceiling(shop, told, same, found):
+    commit(shop, {"shop/orders.py": orders(4999)}, "Take orders")
+    ask(shop, "--keep")
+    (shop / "shop/orders.py").unlink()
+    write(shop, {"travel/orders.py": '"""Trips."""\n' + "ORDER = 1\n" * same + "TRIP = 1\n" * (4999 - same)})
+    if told:
+        commit(shop, {}, "Sell trips instead")
+    assert [(item["kind"], item["path"]) for item in ask(shop, "--check", code=1 if found else 0)["broken"]] == found
+
+
+def test_a_file_that_no_commit_knows_leaves_its_ceiling_to_none(shop):
+    write(shop, {"shop/orders.py": orders(6000)})
     ask(shop, "--keep")
     (shop / "shop/orders.py").unlink()
     write(shop, {"travel/orders.py": '"""Trips."""\n' + "TRIP = 1\n" * 5000})
-    if told:
-        commit(shop, {}, "Sell trips instead")
     assert broken(shop) == [("size", "travel/orders.py")]
 
 

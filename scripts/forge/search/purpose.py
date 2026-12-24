@@ -15,6 +15,7 @@ from .test_finder import said as words
 
 TOP = 80  # Lines in which a file has said what it is for, or never will.
 SENTENCE = 160
+LONGEST = 2_000  # Characters of a comment that are read for its first sentence, with the marks around its words.
 DOCSTRING = re.compile(r'\s*[rRuU]?("""|\'\'\'|")(.*?)(?:\1|\Z)', re.DOTALL)
 # What stands before the code: other files that it needs, the package that it belongs to, and settings.
 BEFORE = re.compile(r"\s*(?:$|[)\]}*{]|<\?php|<script|@file:|#!?\[|(?:const|var|let) .*\brequire\(|(?:import|from|package|namespace|using|use|pub use|mod|pub mod|extern|require\w*|include\w*"
@@ -46,7 +47,7 @@ UNSPACED = re.compile(r"[\u0e00-\u0eff\u3040-\u30ff\u3400-\u9fff]{6}")  # A sent
 
 def _sentence(text: str, name: str) -> str:
     """The first sentence, or "" where it says no more than a heading would."""
-    text = MARKUP.sub("", LABEL.sub("", LINKED.sub(lambda found: found[found.lastgroup or 0], text))).strip()
+    text = MARKUP.sub("", LABEL.sub("", LINKED.sub(lambda found: found[found.lastgroup or 0], text[:LONGEST]))).strip()
     if called := re.match(rf"(?:[\w.-]+/)*{re.escape(name)}[ \t]*(?:[-:–—]+|\n|$)\s*", text, re.IGNORECASE):
         text = text[called.end():]
         if "\n" in called[0] and not ENDS.search(f"{text}\n"):  # The name of the project under that of the file, as Xcode writes them.

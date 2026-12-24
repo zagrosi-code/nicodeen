@@ -68,7 +68,7 @@ COMMON = JOINING | DOING
 # `fix(portal):` and `[portal]` name the place, which somebody who asks for a change does not know.
 FRONT = re.compile(r"\s*(?:\[[^\]]{1,40}\]\s*)*(?:[A-Za-z]+(?:\([^)]*\))?!?:\s+)?(?:\[[^\]]{1,40}\]\s*)*")
 # So do links, and the names of files with what follows them.
-PLACES = re.compile(r"https?://\S+|\b[\w.@-]*(?:/[\w.@-]+)*\.(?:[cm]?[jt]sx?|pyi?|go|rs|java|kts?|rb|php|cs|swift|vue|svelte|s?css|md|json|ya?ml|toml)\b")
+PLACES = re.compile(r"https?://\S+|(?<![\w.@/-])[.@/-]*\w[\w.@-]*(?:/+[\w.@-]+)*\.(?:[cm]?[jt]sx?|pyi?|go|rs|java|kts?|rb|php|cs|swift|vue|svelte|s?css|md|json|ya?ml|toml)\b")
 
 
 @functools.lru_cache(maxsize=None)

@@ -83,6 +83,35 @@ def test_files_that_moved_without_git_are_followed(shop):
     assert ask(shop)["measure"]["search"] == before
 
 
+def test_names_are_followed_from_a_commit_on_or_from_where_files_stood_together(forge, shop):
+    for name in ("shop/warehouse.py", "shop/cellar.py"):
+        git(shop, "mv", "shop/stock.py", name)
+        git(shop, "commit", "-qm", "Set the stock aside")
+        commit(shop, {"shop/stock.py": f"LYING_IN = '{name}'\nCOUNTED = True\n"}, "Begin the stock anew")
+    git(shop, "mv", "shop/warehouse.py", "shop/attic.py")
+    git(shop, "commit", "-qm", "Clear the warehouse")
+    commit(shop, {"shop/till.py": "OPEN = True\n"}, "Open the till")
+    for old, new in (("stock", "shelves"), ("mail", "post")):  # And before anything is committed.
+        git(shop, "mv", f"shop/{old}.py", f"shop/{new}.py")
+    history, moved = forge.past_changes.read(shop), {"shop/mail.py": "shop/post.py"}
+    last = [commit.sha for commit in history.commits]
+    assert history.renamed(()) == moved | {"shop/stock.py": "shop/shelves.py"}
+    assert history.renamed(last[:4]) == moved | {"shop/stock.py": "shop/cellar.py", "shop/warehouse.py": "shop/attic.py"}
+    assert history.renamed(last[:6]) == moved | {"shop/stock.py": "shop/attic.py", "shop/warehouse.py": "shop/attic.py"}
+    assert history.apart({"shop/stock.py", "shop/mail.py"}, {"shop/stock.py", "shop/mail.py"}) == set()
+    assert history.apart({"shop/stock.py", "shop/warehouse.py", "shop/never.py"}, {"shop/stock.py"}) == {*last[:2]}
+    assert history.apart({"shop/warehouse.py", "shop/cellar.py", "shop/till.py"}, {"shop/cellar.py", "shop/till.py"}) == set()  # Never all, and two of them now.
+
+
+@pytest.mark.parametrize("lost", ["HEAD~1^{tree}", "HEAD~1:shop/stock.py"])
+def test_a_history_with_a_hole_is_no_partial_clone(shop, lost):
+    sha = git(shop, "rev-parse", lost).strip()
+    hole = shop / ".git/objects" / sha[:2] / sha[2:]
+    hole.chmod(0o644)
+    hole.unlink()
+    assert "partial clone" not in ask(shop, code=1)["error"]
+
+
 def test_a_user_may_have_set_git_to_print_otherwise(shop):
     commit(shop, {"shop/größe.py": "def size(parcel):\n    return parcel.width\n"}, "Measure parcels")
     commit(shop, {"shop/größe.py": "def size(parcel):\n    return parcel.width * parcel.height\n"}, "Use the height of parcels as well")

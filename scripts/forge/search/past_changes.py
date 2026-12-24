@@ -84,13 +84,24 @@ class History:
     shallow: bool
     waiting: dict[str, str]  # What a file is called now that has another name in the last commit.
 
-    def renamed(self, since: Collection[str] | None = None) -> dict[str, str]:
-        """What the files are called now that had another name before these commits, or before all that were read."""
+    def renamed(self, since: Collection[str]) -> dict[str, str]:
+        """What the files are called now that had another name before these commits: the first of several that had it in turn."""
         names = dict(self.waiting)
-        for commit in self.commits:  # Several files may have had a name in turn: the one that had it first counts, and comes last.
-            if since is None or commit.sha in since:
+        for commit in self.commits:
+            if commit.sha in since:
                 names |= {file.old: file.now for file in commit.files if file.status == "R"}
         return names
+
+    def apart(self, names: Collection[str], there: Collection[str]) -> set[str]:
+        """The commits since the most of these files last stood side by side, of which those `there` do in the last commit."""
+        present, passed, most, since = {*there}, set(), len(there), set()
+        for commit in self.commits:
+            passed.add(commit.sha)
+            present -= {file.new for file in commit.files if file.status in "ACR"}
+            present |= {file.old for file in commit.files if file.status not in "AC"}.intersection(names)
+            if len(present) > most:
+                most, since = len(present), {*passed}
+        return since
 
 
 def _partial(root: Path) -> bool:

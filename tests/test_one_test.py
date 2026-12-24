@@ -281,6 +281,8 @@ COMMANDS = {
     "an expression that is wrong": ({"package.json": '{"scripts": {"test": "jest"}, "jest": {"testRegex": "(", "testPathIgnorePatterns": ["("]}}'}, DESK, "npx jest test/desk.test.js"),
     "a name that only settings make a test": (scripts(test="jest"), "test/desk_test.js", None),
     "a name that settings somewhere else may": (scripts(test="jest") | {"jest.config.js": "module.exports = require('../jest.base');\n"}, "test/desk_test.js", "npx jest test/desk_test.js"),
+    "a plain name in a folder of tests": (scripts(test="jest") | {"jest.config.js": "module.exports = require('../jest.base');\n"}, "src/__tests__/desk.js", "npx jest src/__tests__/desk.js"),
+    "a plain name that those settings may take": (scripts(test="jest") | {"jest.config.js": "module.exports = require('../jest.base');\n"}, "test/desk.js", None),
     "settings that a script names": (scripts(test="vitest run", test_e2e="vitest run --config vitest.config.e2e.ts") | {"vitest.config.ts": "export default { test: { include: ['src/**/*.test.js'] } };\n",
                                      "vitest.config.e2e.ts": "export default { test: { include: ['e2e/**/*.test.js'] } };\n"}, "e2e/desk.test.js", "npm run test:e2e -- e2e/desk.test.js"),
     "a list that leaves it out": (scripts(test="vitest run") | {"vitest.config.ts": "export default { test: {\n  // include: ['test/**/*.test.js'],\n  include: ['src/**/*.test.js'] } };\n"}, DESK, None),

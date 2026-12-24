@@ -28,9 +28,11 @@ PACKAGE = re.compile(r"^[ \t]*(?:import[ \t]+)?(?:[\w.]+[ \t]+)?\"([\w./~-]+)\"[
 # What a line of Python brings in: how many folders up, the module, and the names from it, or the modules themselves.
 MODULES = re.compile(r"\s*(?:from\s+(?P<up>\.*)(?P<module>[\w.]*)\s+import\b(?P<names>.*)|import\s+(?P<whole>.+))")
 # A path that a script brings something in by, and what a path leaves out.
-NEEDED = re.compile(r"""\b(?:from|import|require|mock|(?:import|require)Actual)\s*\(?\s*["'`]([^"'`\n]+)["'`]""")
+NEEDED = re.compile(r"""\b(?:from|import|require|mock|(?:import|require)Actual)\s*(?:\(\s*)?["'`]([^"'`\n]+)["'`]""")
 ENDING = re.compile(r"(?:/index)?(?:\.[cm]?[jt]sx?)?$")
-WHOLE = re.compile(r"""^[ \t]*(?:from[ \t]+[\w.]+[ \t]+import[ \t]*(?:\([^()]*\)|.*)|import\b[^;"'`]*["'`][^"'`\n]+["'`])""", re.MULTILINE)  # Either, with all names on its lines.
+# What brings in names, with all of those on its lines: in Python, and in a script.
+FROM = re.compile(r"^[ \t]*from[ \t]+[\w.]+[ \t]+import[ \t]*(?:\([^()]*\)|.*)", re.MULTILINE)
+TAKES = re.compile(r"""^[ \t]*import\b[^;"'`\n]*(?:\n(?!import\b)[^;"'`\n]*)*["'`][^"'`\n]+["'`]""", re.MULTILINE)
 OWN = re.compile(r"^[ \t]*\"name\"[ \t]*:[ \t]*\"([^\"]+)\"", re.MULTILINE)  # The name that a `package.json` gives its folder.
 # Names that many modules share, so that the folder has to tell which one is meant.
 SHARED = frozenset({"index", "__init__", "mod", "lib", "main"})
@@ -49,10 +51,10 @@ C = (".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx")
 IN_PYTHON = re.compile(r"\bdef test|\bclass (?:Test\w*|\w+Tests?)\(|\bunittest\b|\bdoctest\b")
 HOLDS = re.compile(IN_PYTHON.pattern + r"|\bextends Specification\b|: \w+Spec\(|\bfunc(?:tion)? [`\"']?(?:[Tt]est|Benchmark|Fuzz|Example)|\bQUnit\b|@test\b|@\w*Test\b|@Property\b"
                    r"|(?<![\w.])(?:it|test|describe|context|suite|scenario|specify|feature|property|should|Deno\.test|QUnit\.\w+)(?:\.\w+)*(?:\s*[(`]|\s+[\"'])"
-                   r"|(?<!function )(?<!func )(?<!def )\brun\w*Tests?(?:Suite)?\(|\b(?:[A-Z]+_)*TEST(?:_[A-Z]+)*\("
+                   r"|(?<!function )(?<!func )(?<!def )\brun\w*Tests?(?:Suite)?\(|\b(?=(?:[A-Z]+_)*TEST[_(])[A-Z]+(?:_[A-Z]+)*\("
                    r"|\[(?:\w*Fact|\w*Theory|\w*Test\w*)\b|#\[(?:[\w:]*\btest|rstest|cfg\(test|Test)|\bproptest!")
 # A type that a file defines, and one that others only take on, so that a test need not name it.
-TYPE = re.compile(r"\b(abstract[ \t]+(?:\w+[ \t]+)*?)?(class|struct|interface|enum|trait|module|protocol|object|record|actor|type)[ \t]+(?:class[ \t]+)?(?:\w+(?:::|\.))*([A-Z]\w*)")
+TYPE = re.compile(r"\b(abstract[ \t]+(?:\w+[ \t]+){0,5}?)?(class|struct|interface|enum|trait|module|protocol|object|record|actor|type)[ \t]+(?:class[ \t]+)?(?:\w+(?:::|\.))*([A-Z]\w*)")
 TAKEN_ON = ("interface", "trait", "module", "protocol")
 MANY = 12  # Tests from which a name they use says nothing about any of them.
 PARTICULAR = 20  # Names of a file that are looked for at first.
@@ -243,7 +245,7 @@ class Tests:
         if _leads(text, test, path) or _spells(text, path):
             return 2
         if path.endswith(STRICT):
-            return int(any(not {*NAME.findall(one)}.isdisjoint(names) and _brings(one, test, path, ()) for one in WHOLE.findall(text)))
+            return int(any(not {*NAME.findall(one)}.isdisjoint(names) and _brings(one, test, path, ()) for one in (FROM if test.endswith(".py") else TAKES).findall(text)))
         return 2 if not {*NAME.findall(text)}.isdisjoint(names) and _brings(text, test, path, ()) else 0
 
     def _lines(self, names: Collection[str]) -> dict[str, list[tuple[str, str]]]:

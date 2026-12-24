@@ -130,20 +130,20 @@ def _alike(one: Counter[str], other: Counter[str]) -> float:
     return (one & other).total() / max(one.total(), other.total(), 1)
 
 
-def _names(root: Path, done: Replay) -> dict[str, str]:
+def _names(root: Path, old: State, done: Replay) -> dict[str, str]:
     """What files are called today by the names they had when the ceilings were written, as far as Git knows."""
-    committed = _held(root, _provenance.commit_id(root, "HEAD"), {FILE}).get(FILE)
-    if committed == _own_code.text_of(_own_code.plain((root / FILE).read_bytes())):
+    last = _provenance.commit_id(root, "HEAD")
+    if _held(root, last, {FILE}).get(FILE) == _own_code.text_of(_own_code.plain((root / FILE).read_bytes())):
         kept = _when_kept(root)
         return done.history.renamed({kept, *(_provenance.git(root, "rev-list", f"{kept}..HEAD") or "").split()})
-    # They were written since, or never committed. Then a file that still has its name had it all the time.
-    return {name: path for name, path in done.history.renamed().items() if not done.sources.there(name)}
+    # They were written since, or never committed. All those files had their names then.
+    return {} if all(map(done.sources.there, old.sizes)) else done.history.renamed(done.history.apart(old.sizes, _held(root, last, old.sizes)))
 
 
 def _moved(root: Path, old: State, now: Mapping[str, int], done: Replay) -> dict[str, int]:
     """The ceilings by the names their files have today. One that was moved without Git's knowledge, that left a short file in its place, or whose
     name another one took, is known by what it says."""
-    names, code, held, gone, called = _names(root, done), done.sources.code, {}, {}, {}
+    names, code, held, gone, called = _names(root, old, done), done.sources.code, {}, {}, {}
     taken = {*names.values()}
     for path, size in old.sizes.items():
         new = names.get(path, "" if path in taken else path)
@@ -174,10 +174,10 @@ def _moved(root: Path, old: State, now: Mapping[str, int], done: Replay) -> dict
     return held
 
 
-def _fell_silent(root: Path, mute: Collection[str], done: Replay) -> list[str]:
+def _fell_silent(root: Path, old: State, mute: Collection[str], done: Replay) -> list[str]:
     """Those files that said something about themselves when the ceilings were written, or were not there, as far as Git knows. The one that changed
     last comes first."""
-    before = {path: name for name, path in _names(root, done).items()}
+    before = {path: name for name, path in _names(root, old, done).items()}
     was = _held(root, _when_kept(root), {before.get(path, path) for path in mute})
     found = [path for path in mute if (name := before.get(path, path)) not in was or not _mute(name, was[name])] or mute
     committed, changed = _held(root, _provenance.commit_id(root, "HEAD"), found), {}
@@ -228,7 +228,7 @@ def _compared(root: Path, old: State, done: Replay, last: Replay) -> _Compared:
         mute = silent.get(kind, ([], 0))[0]
         if len(mute) > most:
             broken += [{"kind": "silent", "path": path, "text": "begin it with one sentence that says what it is for, as the other files here do"}
-                       for path in _fell_silent(root, mute, done)[:len(mute) - most]]
+                       for path in _fell_silent(root, old, mute, done)[:len(mute) - most]]
     then, still = _then(old, done), done.score.within
     lost = [change.subject for change, found in zip(done.changes, done.found) if change.sha in old.found and not found.within]
     if _worse(then, still, len(lost)):

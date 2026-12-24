@@ -28,7 +28,7 @@ NESTED = .6  # The share of a file in one class from which that class is what ha
 NAME = re.compile(r"[A-Za-z_$][\w$]*")
 OPENS = re.compile(r"\s*(?:[\w@]+\s+)*(?!(?:if|for|while|switch|catch|return|await|new|super|function|import)\b)([A-Za-z_$#][\w$]*)\s*(?:<[^()]*>)?\($")  # Parameters on lines of their own.
 # What a class or an object holds in JavaScript: `private save = (…) => {`, `title: string;`, `run: async () => {`.
-MEMBER = re.compile(r"\s*(?:(?:private|public|protected|static|readonly|override|declare|accessor)\s+)*([A-Za-z_$#][\w$]*)\s*[?!]?\s*(?:=(?![=>])|:(?!:))")
+MEMBER = re.compile(r"\s*(?:(?:private|public|protected|static|readonly|override|declare|accessor)\s+)*([A-Za-z_$#][\w$]*)\s*(?:[?!]\s*)?(?:=(?![=>])|:(?!:))")
 SCRIPT = frozenset({".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte"})
 HOLDS = re.compile(r"(?:\w+\s+)*(?:impl(?:<[^{]*?>)?\s+(?:[\w:<>', ]+\s+for\s+)?|namespace\s+|extension\s+|record\s+|object\s+|actor\s+|mod\s+|macro_rules!\s*)([A-Za-z_][\w.]*)")
 # What holds definitions that could stand elsewhere: a class or the like, or an object. Those inside a function share what it holds.

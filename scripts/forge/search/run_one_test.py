@@ -25,17 +25,17 @@ FEATURE = re.compile(r"feature\s*=\s*\"([\w-]+)\"")
 RUST_SYSTEM = re.compile(r"(?:all|any|unix|windows|test|debug_assertions|panic|target_\w+)$")
 REFUSED = re.compile(r"(?:!|\bnot)\s*\((?:[^()]|\([^()]*\))*\)")
 # How a test in Python is written: for pytest alone, or for the class that the standard library or Django has for it.
-PYTEST = re.compile(r"^\s*(?:import|from)\s+pytest\b", re.MULTILINE)
+PYTEST = re.compile(r"^[ \t]*(?:import|from)\s+pytest\b", re.MULTILINE)
 FUNCTIONS = re.compile(r"^(?:(?:async\s+)?def\s+test|class\s+Test\w*\s*(?:\(\s*\))?:)", re.MULTILINE)
 UNITTEST = re.compile(r"\bunittest\.(?:\w*TestCase|main)\b|\bfrom unittest import .*TestCase\b|^class\s+\w+\([^)]*TestCase\b", re.MULTILINE)
-DJANGO = re.compile(r"^\s*(?:import|from)\s+(?:django|rest_framework)\b", re.MULTILINE)
+DJANGO = re.compile(r"^[ \t]*(?:import|from)\s+(?:django|rest_framework)\b", re.MULTILINE)
 # Where a Python project says what it is tested with, and the folder of that project.
 SETTINGS = re.compile(r"(?:(.*?)/)?(?:pyproject\.toml|setup\.(?:cfg|py)|tox\.ini|Pipfile|noxfile\.py|[\w.-]*requirements[\w.-]*\.(?:txt|in)|requirements/[\w.-]+\.(?:txt|in))$")
 # Where pytest looks for its settings in a folder, how they begin, and what has it count lines. A test that passes may then fail for too few.
 FOR_PYTEST = ("pytest.toml", "pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")
 BY_PYTEST = re.compile(r"^\[(?:tool[.:])?pytest\b", re.MULTILINE)
 COUNTS = re.compile(r"^[ \t]*addopts\s*=(?:(?!\n(?:\[|\w[\w-]*\s*=))[\s\S])*?--cov\b", re.MULTILINE)
-SUITE = re.compile(r"^[ \t]*(?:@\w+(?:\([^)\n]*\))?\s+|[a-z]+[ \t]+)*(?:class|struct|object|extension)[ \t]+([A-Za-z_]\w*)", re.MULTILINE)
+SUITE = re.compile(r"^[ \t]*(?:@\w+(?:\([^)\n]*\))?\s+|[a-z]+[ \t]+){0,30}(?:class|struct|object|extension)[ \t]+([A-Za-z_]\w*)", re.MULTILINE)
 PROFILE = re.compile(r"<profile>.*?</profile>", re.DOTALL)
 ACTIVE = re.compile(r"<activeByDefault>\s*true\b")
 ANDROID = re.compile(r"\bcom\.android\.|\bandroid\s*\{|\blibs\.plugins\.android\b")
@@ -111,7 +111,7 @@ class Runner:
         # What stands in a `conftest.py` further up counts only from there, and what the settings ask for is a library with the name of a folder.
         far = any(str(folder / "conftest.py") in self.names for folder in PurePosixPath(found).parents)
         asked = re.sub(r"\bname\s*=.*", "", settings)
-        return home if far or any(re.search(rf"(?m)(?:^\s*|[\"']){name.partition('.')[0]}(?![\w.-])", asked) for name in held) else found
+        return home if far or any(re.search(rf"(?m)(?:^[ \t]*|[\"']){name.partition('.')[0]}(?![\w.-])", asked) for name in held) else found
 
     def _python(self, test: str, file: PurePosixPath, text: str) -> str | None:
         project, sign = self._above(test, "manage.py", "pyproject.toml", "setup.py", "setup.cfg", "tox.ini", "uv.lock")
