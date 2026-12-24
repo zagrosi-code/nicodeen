@@ -27,7 +27,7 @@ own on your subscription or API key, so four of them reach a usage limit about f
 
 Two parts go on together when neither builds on the other and they write different files. nicodeen also looks
 at files that plans rarely name: a lock file behind `package.json`, the next number of a migration, the file
-that lists every route, an `index.ts` that exports everything, and whatever always changed together in your
+that lists every route, an `index.ts` that exports everything, and whatever always changed together in
 Git history:
 
 ```text
@@ -53,15 +53,15 @@ the plan. What it says counts for nothing by itself:
 | --- | --- |
 | I changed these files | Its diff, and which of those files belong to its part |
 | The tests pass | The runs nicodeen recorded: failing before the change, passing after the last edit |
-| It is done | Stand-ins for real work, weakened or deleted tests, open conflicts |
+| It is done | Stand-ins for real work, weakened tests, lost lines of others, open conflicts |
 
 What doesn't hold goes back to the agent. What holds is merged part by part, and its tests run again on the
-result, with those of the parts that came in meanwhile. If one fails, the merge is taken back.
+result, with those of parts that came in meanwhile. If one fails, the merge is taken back.
 
 ## What you decide
 
 You hear at once of a question, a file outside a part, a part that still fails after two more tries, or a
-usage limit. The other agents go on while you settle it, with the commands that come with it:
+usage limit. The others go on while you settle it, with the commands that come with it:
 
 ```text
 2 of 9 sections are in, 3 being built, 1 handed out, 3 not handed out
@@ -74,8 +74,9 @@ Yours to decide:
     To send it back: …
 ```
 
-Your agent answers what the plan and the code can answer, and asks you the rest. When two parts clash in a
-file, the later one gets both sides and settles it, and nicodeen names each line that got lost.
+Your agent answers what the plan and the code can answer, and asks you the rest. Lines that two parts added at
+one place both stay. Any other clash goes to the later agent with both sides, and nicodeen names each line that
+got lost.
 
 ## When something stops
 
@@ -110,12 +111,13 @@ python3 "$helper" parallel stop --planning-dir planning/shop --pretty
 | `--setup "make venv"` | Prepares each worktree with your command, not the usual install |
 | `-- --allowedTools "Bash(make *)"` | Hands what follows `--` to the one `--host` beside it, here a permission |
 
-A new worktree has no ignored files. List settings that the tests need, such as `.env.test`, in a
-`.worktreeinclude` file at the root of the project. `--setup` makes environments such as `.venv`.
+A new worktree has no ignored files. List settings that the tests need, such as `.env.test`, in
+`.worktreeinclude` at the project's root. `parallel clean` removes worktrees that are left, and
+`parallel stop --give-up` frees parts.
 
 ## What the agents may do alone
 
 They edit files in their own worktree, and run nicodeen and the checks of their part. Claude Code refuses them
-other commands, and Codex keeps them in its sandbox. They push nothing and start no agents of their own.
+other commands, and Codex keeps them in its sandbox. They push nothing and start no agents.
 
 Several people on one repository use a [team board](/team) instead.

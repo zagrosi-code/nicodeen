@@ -1,8 +1,8 @@
 # Build one plan with several agents at once
 
-For a request such as “build this plan with four agents at once”. You coordinate: nicodeen hands each ready section to
-an agent in its own worktree, holds its words against its files and recorded runs, and merges and records what holds on
-your branch. The [guide](https://zagrosi-code-nicodeen.docs7.io/parallel) is for the user.
+You coordinate: nicodeen hands each ready section to an agent in its own worktree, holds its words against its files and
+recorded runs, and merges and records what holds on your branch. The
+[guide](https://zagrosi-code-nicodeen.docs7.io/parallel) is for the user.
 
 `plugin_root` is the one the loaded nicodeen skill resolved.
 
@@ -10,7 +10,7 @@ your branch. The [guide](https://zagrosi-code-nicodeen.docs7.io/parallel) is for
 
 - The plan is admitted. For a project of several, `--project-dir` in place of `--planning-dir` takes its ready units together.
 - The user's changes are committed: workers start from `HEAD`. The plan itself need not be.
-- You are on the branch that the work should land on, not on `main`, and stay on it: each section becomes a merge commit there.
+- You are on the branch the work should land on, not on `main`, and stay on it: each section becomes a merge commit there.
 - See what can go on at once, and whether it pays:
 
 ```bash
@@ -18,7 +18,7 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" parallel plan --planning-dir "
 ```
 
 Where it does not pay, say so and build one section after another, unless the user insists. Each worker is a session
-of its own on the user's account. Take the number, hosts and models that the user named.
+on the user's account. Take the number, hosts and models the user named.
 
 ## Build
 
@@ -27,14 +27,14 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" parallel run --planning-dir "{
 ```
 
 Workers run on your own host. `--host claude --host codex` lets both take turns, and `--model codex=NAME` picks a
-model. Later calls remember all of it. It works until everything is in or something new has to be decided, which can
+model. Later calls remember it. It works until everything is in or something new has to be decided, which can
 take an hour:
 
 - In Claude Code, run it in the background and wait for the notice that it ended.
 - In Codex, ask for approval to run it outside the sandbox: it writes beside the project and in `.git`, and starts
   agents that need the network. Add `--wait 8`, and run it again until it is done.
 
-After a compaction or a restart, the same command goes on where it was, and `parallel status` shows the picture
+After a compaction or restart, the same command goes on where it was, and `parallel status` shows the picture
 at any time. Meanwhile edit, commit and record nothing in this checkout, and leave the workers' folders alone.
 
 ## Decide
@@ -44,16 +44,17 @@ at once, so that the other sections go on, and settle these meanwhile, in Codex 
 
 | It says | What to do |
 |---|---|
-| It changed a file that its section does not name | Read that change. Small and needed: accept it with the reason. A file that every section adds a line to: let them all write it. Else send it back, and say what to do instead |
-| It lost lines of others in a merge | Send it back, unless both cannot stay |
-| Git ignores a file that it needs | Put the same into your checkout, or take it out of `.gitignore` and send it back |
-| It asks something | Answer from the spec, the architecture and the code. Ask the user only where the answer changes what they get |
-| It tried again twice, and still something is open | Read its change and words. Say what to do, or give it to a new agent. A plan that is wrong is yours to [amend](verification.md); the worker then gets the new one |
+| It changed a file that its section does not name | Read it. Small and needed: accept it with the reason. A file that every section adds to: let them all write it. Else send it back, and say what to do instead |
+| It lost or took out lines of others, left a stand-in, weakened a check, or its test checks nothing | Send it back, unless its section asks for that |
+| It recorded no failing run, and says why | Accept documentation, settings or a pure move, nothing else |
+| Git ignores a file that it needs | Put the same into your checkout and accept it, or take it out of `.gitignore` and send it back |
+| It asks something | Answer from the spec, architecture and code. Ask the user only where the answer changes what they get |
+| It tried again twice, and still something is open | Read its change and words. Say what to do, or give it to a new agent. A wrong plan is yours to [amend](verification.md); the worker gets the new one |
 | It waits for a ruling | Ask the user. Reopen it with the command shown once the plan says what they ruled |
 | The depth of its plan asks for a review | Have a [fresh reviewer](../../nicodeen/references/providers.md) read the change. Send findings back, else bring it in with the review's status, artifact and model |
-| Its host is at a limit, or needs the user first | The user chooses: sign in, wait, or take another host. It gets nothing new meanwhile |
+| Its host is at a limit, or needs the user first | The user chooses: sign in, wait, or take another host |
 | No sign of life | Look into its folder: a long test run is no fault. Else end it, and send it back |
-| No agent can have it, or its agent could not start | Repair the cause: commit changes, name what installs or makes an environment with `--setup`, or list ignored settings that the checks need in `.worktreeinclude` |
+| No agent can have it, or its agent could not start | Repair the cause: commit changes, name what makes the environment with `--setup`, or list ignored settings that checks need in `.worktreeinclude` |
 | Its host did not allow it something | If the section needs it, allow it with the command shown. For every worker, add it to `parallel run --host claude` after `--`, as in `-- --allowedTools "Bash(npx prisma *)"` |
 
 Accept nothing only to get on. Never edit a worker's files, or merge or record its section by hand.
