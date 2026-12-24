@@ -15,13 +15,18 @@ from ..core import output as _output
 from ..core import storage as _storage
 from ..implement import state as _state
 from ..implement import state_first as _state_first
+from ..plan import ownership as _ownership
 from ..project import ledger as _ledger
 from ..project import projects as _projects
 from ..project import questions as _questions
 
 RULED = ("blocked", "disputed")
+TOLD = 12  # Of a failed check's lines, the last ones that tell whether it failed the same way before.
 SUITE = "integration"  # What the receipts call a unit's whole suite, which runs once every section is recorded.
 AGAIN = {"answer": "Try again with a fresh session.", "changes": "It starts from the last commit and knows what failed."}
+TELLS = re.compile(r"fail|error|assert|expected|not ok|[✖✗✘×●]", re.I)  # In what a check printed: a line that names a failure.
+# What differs there between two runs that fail alike: times, line numbers and addresses, and Node's two ways to name an error.
+VARIES = re.compile(r"(?<!\w)(?:0x[0-9a-f]+|[\d.,:]*\d)| \[Error\]")
 
 
 class Step(NamedTuple):
@@ -110,13 +115,18 @@ def proven(root: Path, project: Path, names: Collection[str]) -> set[str]:
     return {one for one in names if any(_within(one, name) for name in same)}
 
 
-def halfway(project: Path, unit: str, at: Standing) -> bool:
-    """Whether what a unit left in the checkout may be half of something: a section has begun and is not recorded, or none
-    is recorded at all. Else its changes belong to what is recorded, whether or not a record names each file."""
+def halfway(project: Path, unit: str, at: Standing, names: Collection[str]) -> bool:
+    """Whether what a unit left in the checkout may be half of something: none of its sections is recorded, one that is not has
+    begun, or one of these files is for such a section alone, as a test that cannot pass before the user has answered. Else
+    its changes belong to what is recorded, whether or not a record names each file."""
     if not at.recorded:
         return True
     begun = {event["section"] for event in _compatibility.progress_events(project / unit)}
-    return any(name in begun or receipts for name, receipts in _receipts(project / unit, at.left).items())
+    if any(name in begun or receipts for name, receipts in _receipts(project / unit, at.left).items()):
+        return True
+    built, planned = ([path for name in sections for path in _ownership.extract_section_owned_paths(
+        _storage.read_text(project / unit / "sections" / f"{name}.md"))] for sections in (at.recorded, at.left))
+    return any(any(_within(name, path) for path in planned) and not any(_within(name, path) for path in built) for name in names)
 
 
 def _within(name: str, folder: str) -> bool:
@@ -138,22 +148,24 @@ def _ended(receipt: dict[str, Any]) -> str:
 
 
 def failing(unit_dir: Path, sections: Collection[str]) -> dict[str, dict[str, str]]:
-    """The check that each of these sections last ended with, where it failed. `mark` is the same when it fails the same
-    way again: numbers, such as times and line numbers, do not count."""
+    """The check that each of these sections last ended with, where it failed. `said` is the line of it that says most to a
+    person: the last that names a failure, else the last one. `mark` is the same when it fails the same way again: as many
+    tests, by the same lines in whatever order."""
     found = {}
     for name, receipts in _receipts(unit_dir, sections).items():
-        if receipts and receipts[-1]["outcome"] != "passed":
-            said = (receipts[-1].get("stdout_tail") or "") + (receipts[-1].get("stderr_tail") or "")
-            found[name] = {"command": _command(receipts[-1]), "said": _last_words(said), "at": _ended(receipts[-1]),
-                           "mark": _mutable_inputs.digest([_command(receipts[-1]), re.sub(r"0x[0-9a-f]+|\d+", "0", said)])}
+        if receipts and (last := receipts[-1])["outcome"] != "passed":
+            lines = [line for stream in ("stdout", "stderr") for line in _whole_lines(last, stream)]
+            telling = [line for line in lines if TELLS.search(line)] or lines[-1:]
+            alike = [(last.get("tests") or {}).get("failed"), sorted({VARIES.sub("", line) for line in telling[-TOLD:]})]
+            found[name] = {"command": _command(last), "said": (telling or ["it printed nothing"])[-1][:300], "at": _ended(last),
+                           "mark": _mutable_inputs.digest([_command(last), *alike])}
     return found
 
 
-def _last_words(said: str) -> str:
-    """The line of a failed check that says most to a person: the last that names a failure, else the last one."""
-    lines = [line.strip() for line in said.splitlines() if line.strip()]
-    telling = [line for line in lines if re.search(r"fail|error|assert|expected", line, re.I)]
-    return (telling or lines or ["it printed nothing"])[-1][:300]
+def _whole_lines(receipt: Mapping[str, Any], stream: str) -> list[str]:
+    """What a check printed last, without the line that its receipt cut in two."""
+    lines = (receipt.get(f"{stream}_tail") or "").splitlines()[1 if receipt.get(f"{stream}_truncated") else 0:]
+    return [line.strip() for line in lines if line.strip()]
 
 
 def flipping(unit_dir: Path, sections: Collection[str], since: str) -> dict[str, str]:
@@ -215,6 +227,21 @@ def _ask(project: Path, name: str, kind: str, text: str, held: str, options: lis
 def park(project: Path, unit: str, why: str) -> str:
     """Hold back a unit that got nowhere until the user says how to go on. Returns the question's name."""
     return _ask(project, f"{unit.lower()}-stuck", "stuck", f"{unit} got stuck: {why} How should it go on?", unit, [AGAIN])
+
+
+def another_try(project: Path, rounds: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Take back the question about each unit that got stuck on a check, where sessions on other units got somewhere since:
+    it may pass now. One that a run got stuck on twice stays with the user. Returns the units."""
+    found = []
+    for name, question in _questions.load(project).items():
+        if question["kind"] == "stuck" and question["state"] == "open":
+            [unit] = question["blocks"]
+            helped = any(old["unit"] != unit and old.get("moved") and old["ended_at"] > question["asked_at"] for old in rounds)
+            if helped and sum(old["unit"] == unit and "parked" in old for old in rounds) < 2 and failing(
+                    project / unit, [*standing(project, unit).left, SUITE]):
+                (project / _questions.FOLDER / f"{name}.json").unlink()
+                found.append(unit)
+    return found
 
 
 def rulings(project: Path, unit: str, since: str | None = None) -> list[str]:

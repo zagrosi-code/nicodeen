@@ -146,10 +146,21 @@ class Runner:
             with _unattended.alone(self.root, self.folder):
                 self._take_answers()
             self._check_limits()
+            self._finish(self._start(self._next()))
+
+    def _next(self) -> Step:
+        """What comes next; ends the run when that is nothing."""
+        step = _units.choose(self.project)
+        if step.done == "waiting" and (again := _units.another_try(self.project, self.rounds)):
+            self._commit(f"docs: try {', '.join(again)} again after what other units changed")
             step = _units.choose(self.project)
-            if step.done:
-                raise End(step.done, step.action)
-            self._finish(self._start(step))
+        if step.done:
+            raise End(step.done, step.action)
+        return step
+
+    def _commit(self, message: str) -> None:
+        if refused := _tree.commit(self.root, message, self.project):
+            raise End("error", f"Git refused a commit: {refused}")
 
     # What stops a run.
 
@@ -207,8 +218,8 @@ class Runner:
                 refused.append({"name": question["name"], "text": told["text"], "at": _storage.now_iso(), "error": str(exc)})
             self.state["refused_answers"] = refused
             path.unlink()
-        if taken and (refused := _tree.commit(self.root, f"docs: take in the answer to {', '.join(taken)}", self.project)):
-            raise End("error", f"Git refused a commit: {refused}")
+        if taken:
+            self._commit(f"docs: take in the answer to {', '.join(taken)}")
 
     def _notes(self, step: Step) -> Iterator[str]:
         """What a fresh session has to know that neither the ledger nor the plan says."""
@@ -354,7 +365,8 @@ class Runner:
         done, stuck = entry["state"] == "done", entry.get("parked") or entry.get("ruled")
         whole = done or entry["how"] == "finished"
         if unit and not done and (stuck or step.done or step.unit not in (None, unit)) and (
-                stuck or not whole or _units.halfway(self.project, unit, _units.standing(self.project, unit))):
+                stuck or not whole or _units.halfway(self.project, unit, _units.standing(self.project, unit),
+                                                     _tree.dirty(self.root, self.project))):
             self._make_room(unit)
             whole, message = False, f"docs: ask how {unit} should go on" if entry.get("parked") else message
         elif not whole and not entry["recorded"]:
@@ -379,18 +391,17 @@ class Runner:
         """Return when the next session can start, or end the run."""
         with _unattended.alone(self.root, self.folder):  # They decide whether anything is left to do.
             self._take_answers()
-        how, host, step = entry["how"], _headless.HOSTS[self.asked["host"]], _units.choose(self.project)
+        how, host = entry["how"], _headless.HOSTS[self.asked["host"]]
         again = next((index for index, old in enumerate(reversed(self.rounds)) if old["how"] != how), len(self.rounds)) - 1
         later = time.time() + PATIENCE[min(again, len(PATIENCE) - 1)]
-        if how != "unguarded" and (step.done == "complete" or step.done and how not in ("stopped", "deadline")):
-            raise End(step.done, step.action)
-        if how in ("stopped", "deadline"):
-            raise End(how, "you stopped it" if how == "stopped" else "its time was up")
-        if how == "account":
-            raise End(how, f"{host} says: {entry['error']}")
         if how == "unguarded":
             raise End("error", "Claude Code did not call this run's guard, which holds its sessions to what you approved. The settings "
                                "of an organization can allow no hooks but its own")
+        if how in ("stopped", "deadline") and _units.choose(self.project).done != "complete":
+            raise End(how, "you stopped it" if how == "stopped" else "its time was up")
+        self._next()  # Nothing is worth waiting for once nothing is left to do.
+        if how == "account":
+            raise End(how, f"{host} says: {entry['error']}")
         if how in ("limit", "extra") or (ending.extra and not self._may_pay):
             known = bool(ending.resets_at and ending.resets_at > time.time())
             self._wait(ending.resets_at + 60 if ending.resets_at and known else later, f"your {host} plan's usage ran out", known)

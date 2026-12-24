@@ -300,7 +300,7 @@ def _about(here: _questions.Place, question: dict[str, Any], given: list[str]) -
 
 def answer(args: argparse.Namespace) -> dict[str, Any]:
     here = _question_cli.find(args.path, args.name)
-    with _unattended.alone(here.root, here.root / _questions.FOLDER) as place:
+    with _unattended.alone(here.root, here.folder.parent) as place:
         asked = _questions.load(here.root)
         if _decisions.DECISION_ID_RE.fullmatch(args.name.upper()):
             question = _decision(here, args.name.upper())

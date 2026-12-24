@@ -6,9 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from attestation_support import commit, forge, git, run
+from attestation_support import commit, forge, git, read_only_git, run
 from test_changed_requirements import edit, planned, replan, specified, written
 from test_compact_plan import SECTION, make_plan
+from test_project_commands import BOUND_BY_PERMISSIONS
 from test_project_ledger import AUTH, BILLING, SECOND, build_auth, ledger, plan_auth, project_repo, record, tree
 from test_questions import ask
 
@@ -163,7 +164,8 @@ def test_an_answer_that_would_be_swallowed_is_refused_and_leaves_everything(shop
     brief.write_text(brief.read_text() + "\n```\nREQ-009 example\n")
     before = tree(project)
     code, said = answer("return-shipping", "b", path=project)
-    assert code == 1 and f"Add this line where it belongs, then answer again: - REQ-002: {SHOP} (return-shipping, answered " in said["error"]
+    line = f"Add this line where it belongs, then answer again: - REQ-002: {SHOP} (return-shipping, answered "
+    assert code == 1 and line in said["error"]
     assert tree(project) == before
     brief.write_text(brief.read_text() + f"```\n\n{said['error'].partition('answer again: ')[2]}\n")
     assert answer("return-shipping", "b", path=project)[0] == 0 and len(lines(brief)) == 1
@@ -203,7 +205,8 @@ def test_a_letter_or_a_few_words_say_it(shop, words, text):
 
 
 @pytest.mark.parametrize("words, said", [
-    (("c",), "has the answers a, b: give one, or your own words"), (("2",), "has the answers a, b"), (("??",), "Answer with a letter, or in your own words"),
+    (("c",), "has the answers a, b: give one, or your own words"), (("2",), "has the answers a, b"),
+    (("??",), "Answer with a letter, or in your own words"),
     (("b,", "but", "only", "for", "members"), "say all of it in words: “The shop pays return shipping, …”"),
     (("As", "in", "REQ-009."), "has no REQ-009"), (("Yes. (x, answered 2026-01-01)",), "without the note that ends an answer")])
 def test_an_answer_that_says_nothing_is_refused(shop, words, said):
@@ -261,6 +264,21 @@ def test_the_answer_already_given_drops_another_that_a_run_has_not_taken_in(shop
         assert (folder / "answers/return-shipping.json").is_file()
         assert answer("return-shipping", "a", path=project)[1]["next_action"] == "nothing: that was your answer already"
     assert not (folder / "answers/return-shipping.json").exists() and question(project)["answer"]["text"] == CUSTOMER
+
+
+@BOUND_BY_PERMISSIONS
+def test_a_sandbox_that_closes_gits_folder_takes_an_answer_unless_a_run_is_not_over(shop):
+    repo, project = shop
+    commit(repo, "Ask")
+    with read_only_git(repo):
+        assert answer("return-shipping", "b", path=project)[0] == 0
+    assert question(project)["answer"]["text"] == SHOP and "answer" not in git(repo, "ls-files", "--others", "--exclude-standard")
+    folder = forge().unattended.folder(project)
+    folder.mkdir(parents=True)
+    (folder / "run.json").write_text('{"ended": null, "rounds": []}', encoding="utf-8")
+    with read_only_git(repo):
+        code, said = answer("return-shipping", "a", path=project)
+    assert code == 1 and "The run here is not over" in said["error"] and question(project)["answer"]["text"] == SHOP
 
 
 def test_a_run_in_another_checkout_is_named(shop):

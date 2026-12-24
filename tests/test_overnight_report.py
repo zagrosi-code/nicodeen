@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import pytest
 
-from attestation_support import commit, forge, run
+from attestation_support import commit, forge, read_only_git, run
 from test_answers import LOG, answer
 from test_overnight_run import AUTH, BILLING, REPORTS, Night, nothing
+from test_project_commands import BOUND_BY_PERMISSIONS
 from test_project_ledger import SECTION, build_auth, plan_auth, record
 from test_questions import ask
 
@@ -118,6 +119,21 @@ def test_a_run_shows_what_it_does_while_it_goes_on(night, capsys):
     assert "The first session is not counted yet." in page
     done = report(night)
     assert done["next_command"].startswith("git log --stat ") and text(night, capsys).startswith("Everything is built.")
+
+
+@BOUND_BY_PERMISSIONS
+def test_the_page_needs_nothing_written_into_gits_folder(night):
+    seen = []
+
+    def looks():
+        with read_only_git(night.root):
+            seen.append(report(night)["run"]["state"])
+        return {"how": "stopped"}
+
+    night.go(looks)
+    with read_only_git(night.root):
+        seen.append(report(night)["run"]["state"])
+    assert seen == ["going on", "over"]
 
 
 def test_a_run_that_was_cut_off_or_waits_says_so(night, capsys):

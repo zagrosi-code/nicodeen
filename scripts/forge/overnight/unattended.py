@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Iterable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import os
 from pathlib import Path
 import re
@@ -47,6 +47,8 @@ def running(target: Path) -> Path | None:
             return None
     except TimeoutError:
         return place
+    except PermissionError:  # A sandbox can keep Git's folder as it is, such as that of a Codex session that someone watches.
+        return place if _headless.held(place / "run.lock") else None
 
 
 def load(folder: Path) -> dict[str, Any] | None:
@@ -72,14 +74,25 @@ def at_work(target: Path) -> bool:
 
 
 @contextmanager
-def alone(target: Path, otherwise: Path) -> Iterator[Path]:
+def alone(target: Path, state: Path) -> Iterator[Path]:
     """One answer at a time, and none while a run takes some in: each would write the brief without the others. Gives the
-    folder of the runs here, or `otherwise` where there is no Git, and so no run."""
+    folder of the runs here; without Git, or where a sandbox closes its folder and no run is unfinished, one in `state`."""
     try:
-        place = folder(target)
+        place: Path | None = folder(target)
     except (OSError, ValueError):
-        place = otherwise
-    with _storage.file_lock(place / "answer"):
+        place = None
+    with ExitStack() as held:
+        if place:
+            try:
+                held.enter_context(_storage.file_lock(place / "answer"))
+            except PermissionError:
+                if running(target) or (last := load(place)) and not last["ended"]:
+                    raise PermissionError(f"The run here is not over, and takes answers in from {place}, where this sandbox lets "
+                                          "nobody write: run the same command outside of it.") from None
+                place = None
+        if not place:
+            place = Path(_storage.ignored_folder(str(state), ANSWERS))
+            held.enter_context(_storage.file_lock(place / "answer"))
         yield place
 
 

@@ -8,8 +8,8 @@ is up. What only the user can decide is saved as a question, and the rest goes o
 
 ## Start a run
 
-It is a run they ask for, so build nothing in this session: it would fill up, forget, and stop at the first limit. They
-may be on their way out, so show them the preview before you read any code.
+They ask for a run, so build nothing in this session: it would fill up, forget, and stop at the first limit. Show them
+the preview before you read any code: they may be leaving.
 
 1. A run needs Git, a clean checkout, no team board and a brief [split into units](../../project/SKILL.md). It commits on
    the branch checked out here, or on a new one where that is the project's main branch. A plan on its own is one
@@ -35,7 +35,7 @@ may be on their way out, so show them the preview before you read any code.
 built and how it is proven, what waits, what was decided for the user, the cost and the next step. Pass it on in that
 order; soften nothing.
 
-The user answers in a word. Save exactly what they said, a letter or their own words:
+Save exactly what the user answers, a letter or their own words:
 
 ```bash
 {helper} question answer return-shipping b --path "{project_dir}"
@@ -72,15 +72,16 @@ and commit without asking. Where another page tells you to ask the user or to st
   question; two lines of it that contradict each other are.
 - **Refused is refused.** Never look for a way around a command you may not run. Go on without it, or ask with the topic
   `data`, `publishing` or `money` when it would delete, publish or spend something.
-- **Stuck.** Never weaken, skip or delete a test to get on. After three failed fixes, or where a check asks for what cannot
-  be, end the section and go on with those that don't need it:
+- **Stuck.** Never weaken, skip or delete a test to get on. Add none that cannot pass before an answer comes: it would
+  fail every unit. After three failed fixes, or where a check asks for the impossible, end the section and go on with
+  those that don't need it:
 
   ```bash
   {helper} implement-progress --planning-dir "{unit_dir}" --section "{section}" --stage blocked --requirement REQ-003 --reason "{what fails, what you tried, what the user has to decide}"
   ```
 
-  Leave its files as they are, uncommitted: the run sets them aside. Once your prompt quotes the user's ruling, start it
-  again with `--stage started` and go by that.
+  Leave its files uncommitted: the run sets them aside. Once your prompt quotes the user's ruling, start it again with
+  `--stage started` and go by that.
 - **Commit** each proven section with the project's folder. Never push. Take back your own work with `git restore` or
   `git revert`. In Codex the run commits after you, so take an edit back by editing.
 - **End** in ten lines at most: what works and which check showed it, what waits, what was refused.

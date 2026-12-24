@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import sys
 
 import pytest
 
@@ -11,12 +12,13 @@ from test_overnight_run import AUTH, BILLING, REPORTS, Night, nothing
 from test_project_ledger import SECTION, capture, finish, plan_auth, record
 from test_questions import ask
 
+SECOND = "section-02-tokens"
 
-@pytest.fixture
-def night(tmp_path, monkeypatch):
-    """A night on whose first unit a plan is ready: one section whose check exits as a session says."""
+
+def planned(tmp_path, monkeypatch, *more: str) -> Night:
+    """A night on whose first unit a plan is ready: a section whose check exits as a session says, and those of `more`."""
     night = Night(tmp_path, monkeypatch)
-    night.unit = plan_auth(night.root, night.project)
+    night.unit = plan_auth(night.root, night.project, *more)
     code, said = run(night.runtime, "implement-setup", "--sections-dir", str(night.unit / "sections"), "--target-dir", str(night.root),
                      "--flight", "off")
     assert code == 0, said
@@ -24,11 +26,16 @@ def night(tmp_path, monkeypatch):
     return night
 
 
-def checks(night, *codes, **how):
-    """A session that runs the section's check, which ends with each of these exit codes."""
+@pytest.fixture
+def night(tmp_path, monkeypatch):
+    return planned(tmp_path, monkeypatch)
+
+
+def checks(night, *codes, section=("--section", SECTION), **how):
+    """A session that runs the check of the section, or of the whole unit, which ends with each of these exit codes."""
     def session():
         for code in codes:
-            capture(night.runtime, night.root, night.unit, code, "--section", SECTION)
+            capture(night.runtime, night.root, night.unit, code, *section)
         return how
     return session
 
@@ -45,17 +52,66 @@ def blocks(night, *before: str, section: str = SECTION):
 
 
 def test_the_same_failure_in_two_sessions_leaves_the_unit_to_the_user(night):
-    end, rounds = night.go(checks(night, 1, how="budget"), checks(night, 1, how="budget"), night.build(BILLING, REPORTS))
-    assert end.how == "waiting" and "parked" not in rounds[0]
-    asked = night.question(rounds[1]["parked"])["question"]
-    assert "failed the same way in two sessions in a row: check exited 1" in asked
+    def others():
+        asked = night.question(f"{AUTH}-stuck")["question"]
+        assert "failed the same way in two sessions in a row: check exited 1" in asked
+        return night.build(BILLING, REPORTS)()
+
+    end, rounds = night.go(checks(night, 1, how="budget"), checks(night, 1, how="budget"), others, checks(night, 1))
     assert "section-01-normalize last failed" in night.prompts[1] and "check exited 1" in night.prompts[1]
+    assert end.how == "waiting" and [entry["unit"] for entry in rounds if "parked" in entry] == [AUTH, AUTH]
+    assert f"docs: try {AUTH} again after what other units changed" in night.log()
+
+
+def test_a_unit_that_got_stuck_on_a_check_is_done_once_other_units_cured_it(night):
+    record(night.runtime, night.root, night.unit)
+    commit(night.root, "Record")
+    end, rounds = night.go(checks(night, 1, section=()), night.build(BILLING, REPORTS),
+                           lambda: finish(night.runtime, night.root, night.unit))
+    assert rounds[0]["parked"] and end.how == "complete" and [entry["unit"] for entry in rounds] == [AUTH, BILLING, AUTH]
+    assert "integration last failed" in night.prompts[2] and not list((night.project / ".zagrosi-project/questions").glob("*.json"))
+
+
+def test_a_unit_that_got_stuck_twice_or_on_no_check_stays_with_the_user(night):
+    units, others = night.runtime.overnight_units, {"unit": REPORTS, "moved": True, "ended_at": "9999"}
+    stuck = {"unit": AUTH, "parked": units.park(night.project, AUTH, "It has no idea.")}
+    assert units.another_try(night.project, [stuck, others]) == []
+    checks(night, 1)()
+    assert units.another_try(night.project, [stuck, stuck, others]) == []
+    assert units.another_try(night.project, [stuck, {**others, "moved": False}, {**others, "ended_at": "2020"}]) == []
+    assert units.another_try(night.project, [stuck, others]) == [AUTH]
 
 
 def test_a_check_that_fails_after_it_passed_on_the_same_files_leaves_the_unit_to_the_user(night):
-    _, rounds = night.go(checks(night, 1, 0, how="budget"), checks(night, 1), night.build(BILLING, REPORTS))
+    def others():
+        assert "passed and then failed on the very same files" in night.question(f"{AUTH}-stuck")["question"]
+        return night.build(BILLING, REPORTS)()
+
+    _, rounds = night.go(checks(night, 1, 0, how="budget"), checks(night, 1), others, nothing())
     assert not rounds[0]["flips"] and "parked" not in rounds[0]  # What it needed may have been installed in between.
-    assert rounds[1]["flips"] and "passed and then failed on the very same files" in night.question(rounds[1]["parked"])["question"]
+    assert rounds[1]["flips"] and rounds[1]["parked"]
+
+
+@pytest.mark.parametrize("later, same", [
+    ("not ok two share (14.2ms)\nok all\nnot ok share_3 (1,003.5ms)\nRangeError [Error]: 0x7f3a at bill.js:91:4\n2 failed in 9s", True),
+    ("not ok two share (14.2ms)\nok share_3 (3ms)\nRangeError: 0x1c at bill.js:14:18\n1 failed in 3s", False),
+    ("not ok two share (1ms)\nnot ok share_4 (2ms)\nRangeError: 0x1c at bill.js:14:18\n2 failed in 3s", False)])
+def test_a_failure_is_the_same_whatever_its_times_and_the_order_of_its_files(night, monkeypatch, later, same):
+    def fails(text):
+        monkeypatch.setenv("NICODEEN_TEST_SAID", text)
+        said = run(night.runtime, "implement-verify", "--planning-dir", str(night.unit), "--target-dir", str(night.root), "--section",
+                   SECTION, "--", sys.executable, "-c", "import os, sys; print(os.environ['NICODEEN_TEST_SAID']); sys.exit(1)")[1]
+        assert said["exit_code"] == 1, said
+        return night.runtime.overnight_units.failing(night.unit, [SECTION])[SECTION]["mark"]
+
+    first = "not ok share_3 (0.37ms)\nnot ok two share (1ms)\nRangeError: 0x1c at bill.js:14:18\n2 failed in 3s"
+    assert (fails(first) == fails(later)) is same
+
+
+def test_a_line_that_a_receipt_cut_in_two_says_nothing(night):
+    lines = night.runtime.overnight_units._whole_lines
+    receipt = {"stdout_tail": "rror: a (3ms)\n\n  Error: b\n", "stdout_truncated": True, "stderr_tail": "Error: c\n"}
+    assert (lines(receipt, "stdout"), lines(receipt, "stderr")) == (["Error: b"], ["Error: c"])
 
 
 def test_a_blocked_section_is_asked_about_and_a_ruling_that_did_not_help_again(night):
@@ -71,18 +127,30 @@ def test_a_blocked_section_is_asked_about_and_a_ruling_that_did_not_help_again(n
     assert end.how == "waiting" and night.question(name)["state"] == "open"
 
 
+def test_a_test_of_a_section_that_waits_does_not_fail_the_units_that_go_on(tmp_path, monkeypatch):
+    night = planned(tmp_path, monkeypatch, SECOND)
+    section = night.unit / "sections" / f"{SECOND}.md"
+    section.write_text(section.read_text(encoding="utf-8").replace("auth.py", "tokens.py"), encoding="utf-8")
+    commit(night.root, "The second section owns files of its own")
+
+    def proves_one_and_asks_about_the_other():
+        record(night.runtime, night.root, night.unit)
+        (night.root / "tests/test_tokens.py").write_text("def test_tokens():\n    assert False\n", encoding="utf-8")
+        assert ask(night.unit, "token-life", "security", "--blocks", SECOND, "--requirement", "REQ-001")[0] == 0
+
+    _, rounds = night.go(proves_one_and_asks_about_the_other, night.build(BILLING, REPORTS))
+    assert rounds[0]["recorded"] == [SECTION] and "parked" not in rounds[0]
+    assert [aside["files"] for aside in night.state()["aside"][AUTH]] == [["tests/test_tokens.py"]]
+    assert git(night.root, "ls-files", "src/auth.py", "tests").splitlines() == ["src/auth.py", "tests/test_auth.py"]
+
+
 def test_what_a_blocked_section_left_does_not_fail_the_units_that_go_on(tmp_path, monkeypatch):
-    night, second = Night(tmp_path, monkeypatch), "section-02-tokens"
-    night.unit = plan_auth(night.root, night.project, second)
-    code, said = run(night.runtime, "implement-setup", "--sections-dir", str(night.unit / "sections"), "--target-dir", str(night.root),
-                     "--flight", "off")
-    assert code == 0, said
-    commit(night.root, "Set up")
+    night = planned(tmp_path, monkeypatch, SECOND)
 
     def proves_one_and_blocks_the_other():
         record(night.runtime, night.root, night.unit)
         (night.root / "tests/test_tokens.py").write_text("def test_tokens():\n    assert False\n", encoding="utf-8")
-        blocks(night, section=second)()
+        blocks(night, section=SECOND)()
 
     def billing():
         assert (night.root / "src/auth.py").exists() and not (night.root / "tests/test_tokens.py").exists()
@@ -126,12 +194,12 @@ def test_a_unit_whose_suite_fails_names_the_check(night):
     record(night.runtime, night.root, night.unit)
     commit(night.root, "Record")
 
-    def suite():
-        capture(night.runtime, night.root, night.unit, 1)
+    def others():
+        asked = night.question(f"{AUTH}-stuck")["question"]
+        assert "a whole session brought it no further. `" in asked and "fails: check exited 1" in asked
+        return {"how": "stopped"}
 
-    _, rounds = night.go(suite, night.build(BILLING, REPORTS))
-    asked = night.question(rounds[0]["parked"])["question"]
-    assert "a whole session brought it no further. `" in asked and "fails: check exited 1" in asked
+    night.go(checks(night, 1, section=()), others)
 
 
 def test_a_ruling_that_no_session_got_to_yet_is_not_asked_for_again(night):

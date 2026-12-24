@@ -131,12 +131,17 @@ def start(folder: Path, host: str, argv: list[str], cwd: Path, prompt: str, env:
 def running(folder: Path) -> bool:
     """Whether a session still has its output open. Unlike a process number, that can never belong to another program,
     and it holds from before the session's first moment."""
+    return held(folder / OUT)
+
+
+def held(path: Path) -> bool:
+    """Whether a process has this file open and locked. To ask that writes nothing, so a sandbox allows it."""
     try:
         if os.name == "nt":
-            os.rename(folder / OUT, folder / OUT)  # Windows refuses to rename a file that a program has open.
+            os.rename(path, path)  # Windows refuses to rename a file that a program has open.
         else:
-            with (folder / OUT).open("rb") as out:
-                fcntl.flock(out, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            with path.open("rb") as file:
+                fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
     except FileNotFoundError:
         return False
     except (BlockingIOError, PermissionError):
