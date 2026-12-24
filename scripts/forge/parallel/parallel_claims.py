@@ -51,7 +51,10 @@ WORD = re.compile(r"\b(?!(?:true|false|none|null|nil|undefined|yes|no|on|off)\b|
 # Languages whose assertions `integrity` knows, and what else makes a test fail there.
 CODE = {".c", ".cc", ".cjs", ".cpp", ".cs", ".cts", ".dart", ".ex", ".exs", ".go", ".java", ".js", ".jsx", ".kt", ".mjs", ".mts", ".php", ".py", ".rb", ".rs",
         ".scala", ".swift", ".ts", ".tsx"}
-FAILS = re.compile(r"\b(?:approve|check|ensure|equal|expect|fail|match|must|panic|raise|reject|should|snapshot|throw|validate|verif|warn)\w*", re.IGNORECASE)
+FAILS = re.compile(r"(?i:\b(?:approve|check|ensure|equal|expect|fail|match|must|panic|raise|reject|should|snapshot|throw|validate|verif|warn)\w*)"
+                   r"|\bt\.(?:deep|false|is|like|not|ok|regex|same|strict|true|truthy|falsy)\w*\("  # Such as AVA's and tap's.
+                   r"|\b(?:[A-Z]+_|Q)(?:ASSERT|CHECK|COMPARE|VERIFY)\w*\(|\bck_assert")  # The macros of Unity, Boost, Qt and Check.
+SWIFT = re.compile(r"\s*#(?:expect|require)\(")  # They look like comments.
 
 
 class Finding(NamedTuple):
@@ -322,8 +325,9 @@ def _checks_nothing(path: Path) -> bool:
     """Whether a file has tests in it, and none that can fail."""
     if not path.is_file() or path.suffix not in CODE or path.stem == "conftest" or not _recognize_tests.is_test_path(path.name):
         return False
-    lines = [line for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if not _integrity.COMMENT.match(line)]
-    return any(map(_integrity.TEST.search, lines)) and not any(
+    text = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    lines = [line for line in text if not _integrity.COMMENT.match(line)]
+    return any(map(_integrity.TEST.search, lines)) and not any(map(SWIFT.match, text)) and not any(
         _integrity._context(line, match.start()) == "code" for line in lines for kind in (_integrity.ASSERTION, FAILS) for match in kind.finditer(line))
 
 

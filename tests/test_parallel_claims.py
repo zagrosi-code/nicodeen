@@ -241,6 +241,10 @@ def test_what_a_section_takes_out_of_a_file_of_many_is_named(runtime, hand_out):
     ("web/cart.test.ts", "it('should expect one', () => { cart.add(1); });\n", True),
     ("web/cart.test.ts", "it('adds', () => { expect(cart.add(1)).toBe(1); });\n", False),
     ("cart_test.go", "func TestAdd(t *testing.T) {\n\tif Add(1, 2) != 3 {\n\t\tt.Fatal(\"no\")\n\t}\n}\n", False),
+    ("cart.test.js", "test('adds', t => {\n\tt.is(add(1, 2), 3);\n});\n", False),
+    ("tests/test_cart.c", "void test_add(void) {\n\tTEST_ASSERT_EQUAL(3, add(1, 2));\n}\n", False),
+    ("Tests/CartTests.swift", "@Test func adds() {\n    #expect(add(1, 2) == 3)\n}\n", False),
+    ("Tests/CartTests.swift", "@Test func adds() {\n    _ = add(1, 2)\n}\n", True),
     ("tests/test_a.sh", "test_a() { ./shop; }\n", False),  # What fails there, nobody knows here.
 ))
 def test_a_test_that_cannot_fail(runtime, tmp_path, name, text, empty):
