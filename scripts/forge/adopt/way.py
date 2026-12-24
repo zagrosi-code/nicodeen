@@ -74,14 +74,13 @@ def shares(way: Way) -> bool:
 
 def called(code: _scanned_code.Code, start: int, end: int) -> str:
     """The name that this part of a call gives, up to its first blank: a text, the one that the file gives a constant, or `${…}` where the program
-    puts it together. "" for what is no name, such as `*`."""
-    part = re.compile(r"\s*(?:\w+\s*=(?!=)\s*)?").match(code.bare, start, end)
-    held = code.text[part.end():end].strip()
-    if re.match(r"(?:async|function|func|lambda)\b|\{", held) or "=>" in code.bare[part.end():end]:
+    puts it together. Of commander's `install|i` it is the first. "" for what is no name, such as `*` or `$0`."""
+    held = code.text[start:end].strip()
+    if re.match(r"(?:async|function|func|lambda)\b|\{", held) or "=>" in code.bare[start:end]:
         return ""  # What it does or takes, as in `editor.command(({ tr }) => …)`.
-    if re.fullmatch(r"[a-zA-Z]{0,2}([\"'`])_*\1", code.bare[part.end():end].strip()):
-        word = re.match(r"(?:\$?\{[^{}]*\}|[^\s{}])*", re.sub(r"^[a-zA-Z]{0,2}[\"'`]|[\"'`]$", "", held))[0]
-        return word if re.fullmatch(r"[\w:.-]+", word) or "{" in word else ""
+    if re.fullmatch(r"[a-zA-Z]{0,2}([\"'`])_*\1", code.bare[start:end].strip()):
+        word = re.match(r"\s*((?:\$?\{[^{}]*\}|[^\s{}|])*)", re.sub(r"^[a-zA-Z]{0,2}(\"{3}|'{3}|[\"'`])([\s\S]*)\1$", r"\2", held))[1]
+        return word if "{" in word or re.match(r"[^<\[$*-]*\w", word) else ""
     return by_constant(code, held).partition(" ")[0] if re.fullmatch(r"[\w$.:]+", held) else f"${{{' '.join(held.split())[:60]}}}" if held else ""
 
 
@@ -90,11 +89,20 @@ def by_constant(code: _scanned_code.Code, held: str) -> str:
     return code.constant(re.split(r"\.|::", held)[-1], f"${{{held}}}")
 
 
-def first_name(code: _scanned_code.Code, opening: int) -> str:
-    """The name that a call, a list or an object of yargs gives first."""
-    if not (spans := code.parts(opening)):
+def name_part(code: _scanned_code.Code, opening: int, skip: int = 0) -> tuple[int, int] | None:
+    """Where a call names what it makes: behind Python's `name=`, or else first, unless that is another such word."""
+    spans = code.parts(opening)[skip:]
+    words = [re.compile(r"(\w+)\s*=(?![=>])\s*").match(code.bare, *span) for span in spans]
+    if word := next((word for word in words if word and word[1] == "name"), None):
+        return word.end(), spans[words.index(word)][1]
+    return spans[0] if spans and not words[0] else None
+
+
+def first_name(code: _scanned_code.Code, opening: int, skip: int = 0) -> str:
+    """The name that a call, a list or an object of yargs gives."""
+    if not (place := name_part(code, opening, skip)):
         return ""
-    start, end = spans[0]
+    start, end = place
     if code.bare[start] == "{":
         start, end = code.entries(start).get("command", (start, start))
     return first_name(code, start) if code.bare[start:end][:1] == "[" else called(code, start, end)

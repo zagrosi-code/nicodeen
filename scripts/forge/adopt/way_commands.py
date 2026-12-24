@@ -9,7 +9,7 @@ import re
 from ..security import python_routes as _python_routes
 from ..security import scanned_code as _scanned_code
 from . import way_patterns as _patterns
-from .way import Project, Way, by_constant, kebab
+from .way import Project, Way, called, kebab, name_part
 from .way_groups import Clicked
 
 SCRIPT = re.compile(r"\bArgumentParser\(")
@@ -25,10 +25,7 @@ RUNS = re.compile(r"\bfn\s+(?:run|exec|execute|call|handle|process|invoke|start|
 ARM = re.compile(r"\b(?P<enum>\w+)::(?P<name>[A-Z]\w*)\b\s*(?:\{[^{}]*\}|\([^()]*\))?\s*(?:if\b[^=\n]*)?=>\s*(?P<does>\{?\s*(?:(?P<calls>(?:\w+::)+[a-z_]\w*|[a-z_]\w*)\s*(?:::<[^>]*>\s*)?\()?)")
 STEP = re.compile(r"[(\[{,\n}]")
 ALONE = re.compile(r"(?:^|/)(?:management/commands|src/bin)/|(?:^|/)cmd/[^/]+/main\.go$|\.rake$|(?:^|/)Rakefile$")  # Programs of their own, no part of another.
-NAMED = re.compile(r"\bname\s*=\s*[\"']([^\"']+)|^\s*\(\s*[\"']([\w:.-]+)")
-
-
-HELD_NAME = re.compile(r"\(\s*(?:(?P<first>[A-Za-z_][\w.]*)\s*[,)]|(?:[^()]|\([^()]*\))*?\bname\s*=\s*(?P<name>[A-Za-z_][\w.]*)\s*[,)])")
+GIVEN = re.compile(r"[a-zA-Z]{0,2}[\"']")
 
 
 def decorated(project: Project) -> Iterator[Way]:
@@ -48,10 +45,10 @@ def decorated(project: Project) -> Iterator[Way]:
             if not written or (kind, written.start(1)) in seen:
                 continue
             seen.add((kind, written.start(1)))
-            said = NAMED.search(code.text[mark.start("open"):after]) if mark["open"] else None
-            held = HELD_NAME.match(code.text, mark.start("open"), after) if mark["open"] and not said else None
-            own = next(filter(None, said.groups())) if said else kebab(written[1]) if kind == "command" else written[1]
-            own = by_constant(code, held["name"] or held["first"]) if held and (held["name"] or kind == "command") else own
+            place = name_part(code, mark.start("open")) if mark["open"] else None
+            if place and kind != "command" and not GIVEN.match(code.bare, place[0]) and "=" not in code.bare[mark.start("open"):place[0]]:
+                place = None  # What a job is given first may be when it runs.
+            own = place and called(code, *place) or (kebab(written[1]) if kind == "command" else written[1])
             group = mark["on"].rstrip(".").rpartition(".")[2]
             own = clicked.name(name, group, written[1], own) if kind == "command" else own
             yield Way(kind, f"{kind} {own}", name, code.line(mark.start("verb")), code.block(mark.start()))

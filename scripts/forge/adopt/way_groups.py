@@ -19,23 +19,20 @@ ARGUED = re.compile(r"\bdef\s+\w+\s*\((?P<takes>[^)]*)\)|(?<![\w.])(?:(?:self\.)
 SCRIPTED = re.compile(r"\b(?:commander|yargs|cac|sade|caporal|gluegun|vorpal)\b")
 PROGRAM = re.compile(rf"{SCRIPTED.pattern}|\bnew\s+(?:\w+\.)?Command\b|\bcreateCommand\(")
 CALLED_ON = re.compile(r"(?:program|prog|cli|yargs)$", re.IGNORECASE)
-COMMANDER = re.compile(r"\bcommander\b")
 COMMANDED = re.compile(r"\.\s*command\s*(?P<open>\()|\b(?:new\s+(?:\w+\.)?Command|createCommand)\s*(?P<new>\()|\.\s*addCommand\s*(?P<add>\()")
 HELD = re.compile(r"(?:(?:\b(?:const|let|var)\s+|(?<![\w$.]))(?P<name>[\w$]+)\s*(?::[^=\n]{1,80})?=|\bexport\s+default|\bmodule\.exports\s*=)\s*(?:await\s+)?$")
-WORD = re.compile(r"\(\s*\[?\s*[\"'`](?P<name>[\w:.-]+)")
 
 CLICK = re.compile(r"\b(?:click|typer|flask|asyncclick|cloup)\b", re.IGNORECASE)
 GROUPED = re.compile(r"^[ \t]*@(?P<on>(?:\w+\.)*)group\b(?P<open>\()?[^\n]*\n(?:[ \t]*(?:@[^\n]*|\)[^\n]*|[^\n@]*=[^\n]*,?)\n)*?\s*(?:async\s+)?def\s+(?P<own>\w+)", re.MULTILINE)
 APP = re.compile(r"^[ \t]*(?P<own>\w+)\s*(?::[^=\n]{1,80})?=\s*(?:\w+\.)*(?P<maker>Typer|AppGroup)(?P<open>\()", re.MULTILINE)
 ADDS = re.compile(r"(?<![\w.])(?P<on>(?:\w+\.)*\w+)\.(?:add_typer|add_command)(?P<open>\()")
-CALLED = re.compile(r"\bname\s*=\s*[\"']([^\"']+)[\"']")
 
 GO_COMMAND = re.compile(r"(?<![\w.])(?:(?P<held>\w+(?:\.\w+)*)\s*(?::?=|\*?(?:cobra|cli)\.Command\s*=)\s*)?(?:&?\b(?:cobra\.Command|cli\.(?:Command|App))|(?P<list>\[\]\*?cli\.Command))\s*(?P<open>\{)")
 GO_ADDS = re.compile(r"(?<![\w.])(?P<on>\w+(?:\.\w+)*)\.AddCommand(?P<open>\()")
 GO_FUNCTION = re.compile(r"^func\s+(?:\([^)\n]*\)\s*)?(?P<name>\w+)\s*\(", re.MULTILINE)
 GO_NAME = re.compile(r"\s*(?:(?P<package>\w+)\.)?(?P<name>\w+)")
 
-RAKE = re.compile(r"^(?P<indent>[ \t]*)(?P<what>namespace|(?:multi)?task)\b[ \t]*\(?[ \t]*(?::?[\"'](?P<text>[^\"'\n]+)[\"']|:(?P<sign>\w+)|(?P<pair>\w+):(?!:)|(?P<held>\w[\w.]*)(?=[ \t]*(?:do\b|=>|,|\)|\{|$)))", re.MULTILINE)
+RAKE = re.compile(r"(?:^|(?<=[{;]))[ \t]*(?P<what>namespace|(?:multi)?task)\b[ \t]*\(?[ \t]*(?::?[\"'](?P<text>[^\"'\n]+)[\"']|:(?P<sign>\w+)|(?P<pair>\w+):(?!:)|(?P<held>\w[\w.]*)(?=[ \t]*(?:do\b|=>|,|\)|\{|$)))", re.MULTILINE)
 
 
 def argued(project: Project) -> Iterator[Way]:
@@ -71,7 +68,7 @@ def scripted(project: Project) -> Iterator[Way]:
         if PurePosixPath(name).suffix.lower() not in _route_files.JS or not COMMANDED.search(text) or not (SCRIPTED.search(text) or SCRIPTED.search(project.packages)):
             continue
         code = project.sources.read(name)
-        nested = bool(COMMANDER.search(text) or COMMANDER.search(project.packages))  # With the others, a chain goes on beside the command.
+        nested = "commander" in (SCRIPTED.findall(text) or SCRIPTED.findall(project.packages))  # With the others, a chain goes on beside the command.
         opened: dict[int, int] = {}
         around: list[tuple[int, int]] = []
         for match in COMMANDED.finditer(code.bare):
@@ -129,21 +126,18 @@ class Clicked:
             code = project.sources.read(name)
             for match in GROUPED.finditer(code.bare):
                 on = match["on"].rstrip(".").rpartition(".")[2]
-                said = WORD.match(code.text, match.start("open")) or CALLED.search(code.text, match.start("open"), code.end(match.start("open"))) if match["open"] else None
-                own = self.names[name, match["own"]] = said[1] if said else kebab(match["own"])
+                own = self.names[name, match["own"]] = match["open"] and first_name(code, match.start("open")) or kebab(match["own"])
                 if on and not CLICK.fullmatch(on):
                     self.held[name, match["own"]] = (project.origin(name, on), own)
             for match in APP.finditer(code.bare):
-                said = CALLED.search(code.text, match.start("open"), code.end(match.start("open"))) or match["maker"] == "AppGroup" and WORD.match(code.text, match.start("open"))
-                self.names[name, match["own"]] = said[1] if said else ""
+                said = self.names[name, match["own"]] = first_name(code, match.start("open"))
                 if said and match["maker"] == "AppGroup":
-                    self.held[name, match["own"]] = (None, said[1])
+                    self.held[name, match["own"]] = (None, said)
             adds += [(name, code, match) for match in ADDS.finditer(code.bare)]
         for name, code, match in adds:
             if not (spans := code.parts(match.start("open"))) or not (child := self._key(name, code.text[slice(*spans[0])])):
                 continue
-            said = CALLED.search(code.text, spans[0][1], code.end(match.start("open"))) or len(spans) > 1 and WORD.match(f"({code.text[slice(*spans[1])]}")
-            own = said[1] if said else self.names.get(child, "" if ".add_typer(" in match[0] else kebab(child[1]))
+            own = first_name(code, match.start("open"), 1) or self.names.get(child, "" if ".add_typer(" in match[0] else kebab(child[1]))
             self.held.setdefault(child, (self._key(name, match["on"]), own))
 
     def _key(self, file: str, word: str) -> tuple[str, str] | None:
@@ -266,14 +260,17 @@ def raked(project: Project) -> Iterator[Way]:
     for name in project.names:
         if not name.endswith((".rake", "Rakefile")):
             continue
-        text, around, seen = project.text(name), [], set()
+        code, around, seen = _scanned_code.Code(project.sources.text(name), ".rb"), [], set()
+        text = code.text
         for match in RAKE.finditer(text):
-            indent, own = len(match["indent"].expandtabs()), match["text"] or match["sign"] or match["pair"] or f"${{{match['held']}}}"
-            while around and around[-1][0] >= indent:
+            line = re.compile(r"[ \t]*").match(text, text.rfind("\n", 0, match.start("what")) + 1)[0]
+            indent, own = len(line.expandtabs()), match["text"] or match["sign"] or match["pair"] or f"${{{match['held']}}}"
+            while around and (around[-1][1] < match.start("what") if around[-1][1] else around[-1][0] >= indent):
                 around.pop()
             if match["what"] == "namespace":
-                around.append((indent, own))
-            elif (called := ":".join([*(one for _, one in around), own])) not in seen:
+                brace = re.compile(r"[ \t)]*(\{)").match(code.bare, match.end())
+                around.append((indent, brace and code.end(brace.start(1)), own))  # `namespace(:db) { … }` ends with its bracket, any other with its indent.
+            elif (called := ":".join([*(one for *_, one in around), own])) not in seen:
                 seen.add(called)
-                after = re.compile(rf"^(?![ \t]{{{len(match['indent']) + 1}}}|[ \t]*$)", re.MULTILINE).search(text, text.find("\n", match.end()) + 1 or len(text))
-                yield Way("command", f"command {called}", name, text.count("\n", 0, match.start()) + 1, text[match.start():after.start() if after else len(text)])
+                after = re.compile(rf"^(?![ \t]{{{len(line) + 1}}}|[ \t]*$)", re.MULTILINE).search(text, text.find("\n", match.end()) + 1 or len(text))
+                yield Way("command", f"command {called}", name, code.line(match.start("what")), text[match.start("what"):after.start() if after else len(text)])

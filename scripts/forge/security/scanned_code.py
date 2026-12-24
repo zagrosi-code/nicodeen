@@ -20,7 +20,8 @@ INLINE = re.compile(r"=>|\bfunc(?:tion)?\b|\blambda\b|(?:^|\bmove\s*|\basync\s*)
 PREFIX = re.compile(r"\b(?:url_)?(?:prefix|path)\s*[:=]\s*[rf]?[\"'`](/[^\"'`]*)")
 CONSTANT = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?:?=\s*[\"'`]([^\"'`\n]*)[\"'`]")
 GIVES = re.compile(r"\b(?:(?:const|var)\s*|(?:def|fun|function)\b[^()\n]*)$")  # What stands before the bracket of Go's constants, or of parameters with defaults.
-IN_TAG = re.compile(r"(?:<[\w.]+|[\"'}])\s+$")  # What stands before `name="Home"` where that is an attribute.
+TAG = re.compile(r"<[\w.:-]+(?=\s)")
+ATTRIBUTE = re.compile(r"\s+(?:[\w.:@#$-]+(?:\s*=\s*(?:([\"'])[^\"']*\1|\{))?|\{)")
 PATH_NAME = re.compile(r"^(?:[A-Z][A-Z\d_]+(?:\.\w+)*|[\w$.]*(?:[pP]ath|[rR]oute|[uU]rl|[eE]ndpoint|[pP]refix)s?(?:\.\w+)*)$")
 ADDRESS = re.compile(r"(?:[A-Z]+ )?[/*]")  # Go's own server names the method in front of the path.
 PIECE = re.compile(r"\s*(?:(?P<text>[rRfFbB]{0,2}[\"'`])|(?P<name>[A-Za-z_$][\w$]*(?:\.\w+)*))")
@@ -90,6 +91,7 @@ class Code:
     @functools.cached_property
     def _constants(self) -> dict[str, str]:
         given: dict[str, set[str]] = {}
+        attributes = self._attributes() if self.suffix in _line_mutants.SCRIPTS | _line_mutants.MARKUP else set()
         around: list[tuple[int, int]] = []
         brackets = sorted(self.closing.items(), reverse=True)
         for match in CONSTANT.finditer(self.text):
@@ -97,12 +99,21 @@ class Code:
                 around.append(brackets.pop())
             while around and around[-1][1] < match.start():
                 around.pop()
-            before = self.bare[max(0, match.start() - UNCLOSED_CHARS):match.start()]
             opening, closing = around[-1] if around else (0, 0)
             called = self.bare[opening:opening + 1] == "(" and around and not GIVES.search(self.bare[max(0, opening - UNCLOSED_CHARS):opening]) and not self.bare.startswith("=>", closing + 2)
-            if not called and not (self.suffix in _line_mutants.SCRIPTS | _line_mutants.MARKUP and IN_TAG.search(before)):
+            if not called and match.start(2) not in attributes:
                 given.setdefault(match[1], set()).add(match[2])
         return {name: texts.pop() for name, texts in given.items() if len(texts) == 1}
+
+    def _attributes(self) -> set[int]:
+        """Where the texts begin that a tag gives its attributes, as in `<Route element={<A />} path="/a">`."""
+        texts = set()
+        for tag in TAG.finditer(self.bare):
+            at = tag.end()
+            while part := ATTRIBUTE.match(self.bare, at):
+                texts.add(part.end(1))
+                at = self.end(part.end() - 1) + 1 if part[0].endswith("{") else part.end()
+        return texts
 
     def constant(self, name: str, other: str) -> str:
         """The one text that this file gives a name, or `other`."""

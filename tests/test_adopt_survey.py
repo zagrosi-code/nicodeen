@@ -71,7 +71,7 @@ DECLARED = {
     "active job": ({"app/jobs/pay_job.rb": "class PayJob < ApplicationJob\nend"}, ["job PayJob"]),
     "laravel job": ({"app/Jobs/Pay.php": "<?php class Pay implements ShouldQueue {}"}, ["job Pay"]),
     "oban": ({"lib/mail.ex": "defmodule Shop.Mail do\n  use Oban.Worker, queue: :mail\nend"}, ["job Shop.Mail"]),
-    "bullmq": ({"package.json": '{"dependencies": {"bullmq": "6"}}', "w.ts": 'const NAME = "receipts";\nnew Worker(NAME, run);\nnew Worker("mail", run)'}, ["queue receipts", "queue mail"]),
+    "bullmq": ({"package.json": '{"dependencies": {"bullmq": "6"}}', "w.ts": 'import { Worker } from "bullmq";\nconst NAME = "receipts";\nnew Worker(NAME, run);\nnew Worker("mail", run)'}, ["queue receipts", "queue mail"]),
     "a browser's worker is none": ({"w.ts": 'new Worker("./worker.js", { type: "module" })'}, []),
     "kafka": ({"package.json": '{"dependencies": {"kafkajs": "3"}}', "c.ts": 'await consumer.subscribe({ topic: "orders", fromBeginning: true })'}, ["queue orders"]),
     "kafka listener": ({"C.java": 'class C { @KafkaListener(topics = "orders", groupId = "a") void on(String m) {} }'}, ["queue orders"]),
@@ -119,6 +119,8 @@ DECLARED = {
                         ["command shopctl", "command user", "command user list", "command version"]),
     "urfave, two deep": ({"go.mod": "module example.org/shop\nrequire github.com/urfave/cli/v2 v2.27.0", "main.go": 'package main\nfunc main() {\n\tapp := &cli.App{Name: "shop", Commands: []*cli.Command{\n\t\t{Name: "serve", Subcommands: []*cli.Command{{Name: "http", Action: serve}}},\n\t}}\n\tapp.Run(nil)\n}\nvar cookie = http.Cookie{Name: "id"}'},
                          ["command shop", "command serve", "command serve http"]),
+    "yargs, beside commander": ({"package.json": '{"dependencies": {"commander": "14", "yargs": "18"}}', "cli.js": "import yargs from 'yargs';\nyargs(argv).command('serve [port]', 'start', ask, serve).command('get <url>', 'get', ask, get).parse();"}, ["command serve", "command get"]),
+    "rake, with brackets": ({"Rakefile": "namespace(:a) { task(:inner) { run } }\ntask(:outer) { run }\nnamespace :b do\n  namespace(:c) { task :deep }\n  task :flat\nend"}, ["command a:inner", "command outer", "command b:c:deep", "command b:flat"]),
     "rake": ({"lib/tasks/users.rake": "namespace :users do\n  desc 'x'\n  task purge: :environment do\n  end\nend\ntask :clean do\nend"}, ["command users:purge", "command clean"]),
     # Names that the code holds or puts together.
     "commander, without texts": ({"package.json": '{"dependencies": {"commander": "14"}}', "cli.js": 'const WIPE = "wipe <db>";\nconst app = new Command();\napp.command(WIPE).action(wipe);\nfor (const one of ALL) app.command(one.name).action(one.run);\napp.command(`db-${kind} <db>`);\napp.command("*").action(help);'},
@@ -126,12 +128,19 @@ DECLARED = {
     "yargs, with an object": ({"package.json": '{"dependencies": {"yargs": "18"}}', "cli.js": 'yargs.command({ command: "serve [port]", handler: run }).command("$0", "Start", {}, run).command(require("./purge"));'}, ["command serve", 'command ${require("./purge")}']),
     "argparse, without texts": ({"cli.py": 'WIPE = "wipe"\nsub.add_parser(WIPE)\nfor name in ALL:\n    sub.add_parser(name, help="x")\nsub.add_parser(f"db-{kind}")'}, ["command wipe", "command ${name}", "command db-{kind}"]),
     "click, without texts": ({"cli.py": 'import click\nWIPE = "wipe"\n@click.command(WIPE)\ndef a(): ...\n@click.command(name=OTHER, help="x")\ndef b(): ...\n@click.command(cls=Big)\ndef shut_all(): ...'}, ["command wipe", "command ${OTHER}", "command shut-all"]),
+    "commander, with a short name or a slash": ({"package.json": '{"dependencies": {"commander": "14"}}', "cli.js": 'program.command("install|i").action(add);\nprogram.command("db/wipe").action(wipe);\nprogram.command("<file>").action(open);'}, ["command install", "command db/wipe"]),
+    "argparse, named by word": ({"cli.py": 'sub.add_parser(help="Lists orders", name="drop")\nsub.add_parser("a/b")\nsub.add_parser(\'\'\'deep\'\'\')\nsub.add_parser(help="Lists orders")\nsub.add_parser(*held)'}, ["command drop", "command a/b", "command deep", "command ${*held}"]),
+    "click, whose texts name names": ({"cli.py": 'import click\n@click.command(help="Set name=value, then go")\ndef three(): ...\n@click.group()\ndef cli(): ...\n@cli.group(help="name=\'x\' for all")\ndef users(): ...\n@users.command(short_help="name=\'y\'", name="add")\ndef b(): ...'}, ["command three", "command users add"]),
+    "a job whose first argument is no name": ({"jobs.py": 'from celery import shared_task\n@shared_task(help="name=\'x\'")\ndef a(self): ...\n@shared_task(LATER)\ndef b(self): ...'}, ["job a", "job b"]),
     "cobra, without texts": ({"go.mod": "module x\nrequire github.com/spf13/cobra v1.9.0", "cmd/a.go": 'package cmd\nconst purge = "purge [name]"\nvar a = &cobra.Command{Use: purge}\nfunc make(name string) *cobra.Command { return &cobra.Command{Use: name + " [id]"} }'}, ["command purge", 'command ${name + " [id]"}']),
     "rake, without texts": ({"lib/tasks/db.rake": 'namespace "db" do\n  task "wipe" => :environment do\n  end\n  ALL.each do |name|\n    task name => :environment do\n    end\n    task "#{name}:seed" do\n    end\n  end\nend\ntask = Task.new\ntask.save'},
                             ["command db:wipe", "command db:${name}", "command db:#{name}:seed"]),
     "a job and a schedule, without texts": ({"jobs.py": 'from celery import shared_task\n@shared_task(bind=True, name=NAME)\ndef a(self): ...', "jobs.js": 'const DAILY = "0 0 * * *";\ncron.schedule(DAILY, send);\ncron.schedule(every(5), send);'}, ["job ${NAME}", "schedule 0 0 * * *", "schedule ${every(5)}"]),
-    "queues and tables, without texts": ({"package.json": '{"dependencies": {"amqplib": "1", "knex": "3", "@nestjs/bullmq": "11"}}', "a.ts": 'channel.consume(queue.name, read);\n@Processor(QUEUES.MAIL)\nclass Mail {}\nknex.schema.createTable(name, (table) => {});'},
+    "queues and tables, without texts": ({"package.json": '{"dependencies": {"amqplib": "1", "knex": "3", "@nestjs/bullmq": "11"}}', "a.ts": 'import type { Channel } from "amqplib";\nchannel.consume(queue.name, read);\n@Processor(QUEUES.MAIL)\nclass Mail {}\nknex.schema.createTable(name, (table) => {});'},
                                          ["queue ${queue.name}", "queue ${QUEUES.MAIL}", "table ${name}"]),
+    "go's queues, and calls of the same names": ({"go.mod": "module x\nrequire (\n\tgithub.com/nats-io/nats.go v1.38.0\n\tgithub.com/rabbitmq/amqp091-go v1.10.0\n)", "bus.go": 'package x\nimport "github.com/nats-io/nats.go"\nconst Orders = "orders"\nfunc hear() {\n\tnc.Subscribe(Orders, handle)\n\tnc.QueueSubscribe("mails", "workers", handle)\n\tnc.Subscribe(cfg.Subject, handle)\n\tevents.Subscribe(ch)\n}',
+        "rabbit.go": 'package x\nfunc read() {\n\tchannel.Consume(\n\t\tq.Name, // queue (ours, not theirs)\n\t\tname(), // consumer\n\t\ttrue,\n\t\tfalse,\n\t\tfalse,\n\t\tfalse,\n\t\tnil,\n\t)\n\tchannel.ConsumeWithContext(ctx, "bills", "", true, false, false, false, nil)\n}', "cache.go": 'package x\nfunc hear() {\n\trdb.Subscribe(ctx, "cache")\n\tgroup.Consume(ctx, topics, handler)\n}'},
+        ["queue orders", "queue mails", "queue ${cfg.Subject}", "queue ${q.Name}", "queue bills"]),
     "an editor's and a menu's commands are none": ({"package.json": '{"dependencies": {"commander": "14", "@tiptap/core": "3"}}', "cli.ts": 'import { program } from "commander";\nprogram.command("sync");\nprogram.command(names.PULL);',
         "image.ts": "editor.chain().focus().command(({ tr }) => { tr.setMeta('a', 1); return true; }).run();", "Emoji.vue": "<script setup>\nprops.command(item)\n</script>", "task.ts": "editor.command(function (props) { return true; });"},
         ["command sync", "command ${names.PULL}"]),
@@ -170,8 +179,13 @@ DECLARED = {
     "a signature is no command": ({"a.php": "<?php $signature = hash_hmac('sha256', $body, $key);"}, []),
     "a name that calls and tags give is no constant": ({"cli.py": 'def add(sub, name):\n    sub.add_argument("--x", action="append")\n    for action in ALL:\n        sub.add_parser(action)\n    sub.add_parser(name)', "Tabs.tsx": 'const more = <Tabs.Screen\n  name="Home"\n/>;\nconst all = names.map((name) => <Tabs.Screen name={name} />);'},
                                                    ["command ${action}", "command ${name}", "screen Home", "screen ${name}"]),
+    "an attribute behind another that holds brackets": ({"Tabs.tsx": 'const more = <Tabs.Screen\n  options={{ title: "Home", icon: () => { return <Icon color="red" />; } }}\n  {...rest}\n  name="Home"\n/>;\nconst all = names.map((name) => <Tabs.Screen name={name} />);'}, ["screen Home", "screen ${name}"]),
+    "constants that no semicolon ends": ({"package.json": '{"dependencies": {"express": "5"}}', "app.js": "const app = express()\nlet base, admin\nbase = '/base'\nadmin = '/admin'\napp.get(base, show)\napp.delete(admin, drop)"}, ["GET /base", "DELETE /admin"]),
     "a name with two texts is none": ({"cli.py": 'def a():\n    own = "open"\n    sub.add_parser(own)\ndef b():\n    own = "shut"\n    sub.add_parser(own)'}, ["command ${own}", "command ${own} (2)"]),
     "an address that is not written yet": ({"app.ts": 'const app = Fastify();\napp.get("/in", show);\napp.register(orders, { prefix:'}, ["GET /in"]),
+    "two addresses of one function that are one": ({"items.py": 'from fastapi import APIRouter\nrouter = APIRouter(prefix="/items")\n@router.get("")\n@router.get("/")\ndef items(): ...', "app.py": "from flask import Flask\napp = Flask(__name__)\n@app.route('/f')\n@app.route('/f', methods=['POST'])\ndef f(): ...\n@app.route('/g')\n@app.route('/g')\ndef g(): ..."},
+        ["GET /items", "GET /f", "POST /f", "GET /g"]),
+    "files beside an API": ({"Cargo.toml": '[dependencies]\naxum = "0.9"', "src/web.rs": 'fn app() { Router::new().nest_service("/api", api()).nest_service("/files", ServeDir::new("files")) }'}, ["GET /files/*"]),
     # Two of one name in a file.
     "a route given twice": ({"app.js": 'const express = require("express");\nconst app = express();\napp.get("/carts", all);\napp.get("/carts", mine);'}, ["GET /carts", "GET /carts (2)"]),
     "two routers of tRPC": ({"api.ts": "export const carts = router({ list: publicProcedure.query(all) });\nexport const orders = router({ list: publicProcedure.query(all) });"}, ["procedure list", "procedure list (2)"]),
@@ -417,6 +431,7 @@ def test_what_only_shows_the_product_is_left_out_and_said(tmp_path):
 @pytest.mark.parametrize("name,text,said", [
     ("mobile/router.dart", "AutoRoute(page: Home.page, initial: true),", "Screens that a Flutter app names in code of its own"), ("views.py", "from flask_appbuilder import expose", "Flask-AppBuilder's routes"),
     ("bot.js", 'const { Client } = require("discord.js");', "Handlers of a bot"), ("bot.py", "from telegram.ext import Application", "Handlers of a bot"),
+    ("cache.go", 'package shop\nfunc hear() {\n\trdb.Subscribe(r.Context(), "cache")\n}', "Messages that another library hands over"), ("bus.go", "package shop\nfunc hear() {\n\tevents.Subscribe(ch)\n}", None),
     ("sweep.go", "package shop\nfunc sweep() {\n\ttick := time.NewTicker(5 * time.Minute)\n}", "Jobs that a timer repeats"),
     ("board.js", 'app.use("/admin/queues", requireAdmin, serverAdapter.getRouter());', "Addresses below which a library answers"), ("limits.js", 'app.use("/api", rateLimit({ max: 5 }));', None),
     ("icons.ts", 'export const icons = { discord, telegram };\nconst help = "ask us on discord";', None)])
@@ -424,6 +439,14 @@ def test_what_a_project_uses_is_told_and_not_what_it_mentions(tmp_path, name, te
     write(tmp_path, {name: text, "app.js": "app.get('/orders', list);"})
     gaps = adopt(tmp_path, "survey")[1]["gaps"]
     assert [gap.partition(" are not")[0] for gap in gaps] == ([said] if said else [])
+
+
+def test_a_call_that_may_be_another_librarys_is_no_queue_but_is_told(tmp_path):
+    write(tmp_path, {"package.json": '{"dependencies": {"bullmq": "6", "amqplib": "1", "rate-limiter-flexible": "5"}}', "limits.js": "limiter.consume(req.ip, 1);\n", "threads.js": 'new Worker(file, { eval: true });\nnew Worker("./cut.js");\n',
+                     "examples/a.js": "limiter.consume(req.ip, 1);\n", "app.js": "app.get('/orders', list);\n"})
+    _, ways, gaps = forge.adopt_ways.find(tmp_path)
+    assert [way.name for way in ways] == ["GET /orders"]
+    assert gaps == ["What may wait for messages in limits.js, threads.js is not in this list: those files don't name the library whose call that is."]
 
 
 def test_what_cannot_be_read_is_said(tmp_path):

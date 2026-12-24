@@ -218,6 +218,29 @@ def test_lines_that_stand_elsewhere_are_corrected_before_they_are_recorded_again
     assert (code, report["recorded"], found(root)) == (0, ["REQ-CART-01"], [])
 
 
+@pytest.mark.parametrize("setting", ["interHunkContext", "-diff"])
+def test_no_setting_of_git_changes_where_lines_are_said_to_stand(root, setting):
+    edit(root, SPEC, "`src/cart.ts#addItem`", "`src/cart.ts#L3-L7`")
+    assert adopt(root, "record", "--area", "01-cart", "--req", "REQ-CART-01")[0] == 0
+    if setting == "-diff":
+        write(root, {".gitattributes": "*.ts -diff\n"})
+    else:
+        git(root, "config", f"diff.{setting}", "10")
+    commit(root)
+    write(root, {"src/cart.ts": "const first = 1;\n" + CART.replace("  await db", "  audit(id);\n  await db", 1)})
+    assert found(root)[0].endswith(STILL.format(now="src/cart.ts#L4-L9"))
+
+
+def test_lines_that_are_gone_leave_nothing_to_others_at_their_numbers(root):
+    edit(root, SPEC, "`src/cart.ts#addItem`", "`src/cart.ts#L4-L5`")
+    assert adopt(root, "record", "--area", "01-cart", "--req", "REQ-CART-01")[0] == 0
+    commit(root)
+    edit(root, "src/cart.ts", "  const { id, count } = req.body;\n  if (count > 10) return res.status(400).end();\n", "")
+    assert found(root)[0].endswith("If it still is, cite by its name what does it now, as the lines of src/cart.ts#L4-L5 are gone.")
+    code, report = adopt(root, "record", "--area", "01-cart", "--req", "REQ-CART-01")
+    assert (code, report["recorded"], report["not_recorded"]) == (1, [], ["REQ-CART-01"])
+
+
 def test_a_way_in_that_the_survey_misses_names_its_file(root):
     write(root, {"templates/bash.txt": "z() {\n  cd \"$1\"\n}\n"})
     edit(root, SPEC, "- Ways in: `DELETE /cart`", "- Ways in: `DELETE /cart`, `z <words>` (`templates/bash.txt`)")
@@ -525,7 +548,8 @@ def test_two_folders_with_an_area_of_the_same_name_have_a_rule_each(root):
 
 @pytest.mark.parametrize("line,now", [
     ("**Boundary:** `/cart`, `src/cart.ts`", "**Boundary:** `/cart`, `/health`"), ("- **Boundary: `/cart`, `src/cart.ts`** (Kim's)", "- **Boundary: `/cart`, `/health`** (Kim's)"),
-    ("boundary: src/cart.ts", "Boundary: `/cart`, `/health`"), ("Boundary:", "Boundary: `/cart`, `/health`"), ("", "Boundary: `/cart`, `/health`")])
+    ("boundary: src/cart.ts", "Boundary: `/cart`, `/health`"), ("Boundary:", "Boundary: `/cart`, `/health`"), ("", "Boundary: `/cart`, `/health`"),
+    ("Boundary: `/cart`, `src/cart.ts` (without `/pay`, see `docs`) and more", "Boundary: `/cart`, `/health` (without /pay, see docs) and more"), ("Boundary: `/cart` <!-- was `src/**` -->", "Boundary: `/cart`, `/health` <!-- was src/** -->")])
 @pytest.mark.parametrize("end", ["\n", "\r\n"])
 def test_an_area_that_covers_more_says_so_however_its_boundary_is_written(root, line, now, end):
     before = (root / SPEC).read_text(encoding="utf-8")
@@ -564,6 +588,20 @@ def test_the_list_of_a_package_reads_the_same_from_the_top_of_its_repository(tmp
     kept = (package / "docs/product/01-cart/observed.json").read_text(encoding="utf-8")
     assert found(tmp_path) == found(package) == [] and adopt(tmp_path, "record", "--area", "01-cart")[0] == 0
     assert (package / "docs/product/01-cart/observed.json").read_text(encoding="utf-8") == kept and not (tmp_path / ".nicodeen").exists()
+
+
+def test_a_list_may_stand_above_the_code_of_its_package(tmp_path):
+    write(tmp_path, {f"packages/shop/{name}": text for name, text in SHOP.items()})
+    git(tmp_path, "init", "-q")
+    package, docs = tmp_path / "packages/shop", tmp_path / "docs/shop"
+    assert adopt(package, "area", "cart", "--covers", "/cart", "--covers", "src/cart.ts", "--planning-dir", str(docs))[0] == 0
+    write(docs, {"requirements.md": BRIEF})
+    edit(docs, "01-cart/spec.md", "\n## Left out\n", f"{ENTRIES}\n## Left out\n")
+    code, report = adopt(package, "record", "--area", "01-cart", "--planning-dir", str(docs))
+    assert (code, report["rule"]) == (0, ".nicodeen/rules/observed-docs-shop-01-cart.md")
+    assert "as `../../docs/shop/requirements.md` words it" in (package / report["rule"]).read_text(encoding="utf-8")
+    assert " 01-cart in ../../docs/shop |" in (docs / "project-manifest.md").read_text(encoding="utf-8")
+    assert found(package, "--planning-dir", str(docs)) == found(tmp_path) == []
 
 
 def test_code_that_git_keeps_counts_wherever_it_stands(root):

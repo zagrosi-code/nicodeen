@@ -38,6 +38,7 @@ GUARD = "OBSERVED-"
 BEGIN = "begin with adopt survey, then adopt area NAME --covers GLOB."
 OLDER = 30  # Commits of a file that are looked through for the code as it was recorded.
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
+GONE = "gone"  # What became of cited lines of which none is left.
 
 
 class Product(NamedTuple):
@@ -106,14 +107,16 @@ class History:
         return commit, {one: now for one in state.changed if commit and one in cited and (now := self._now(one, saved["code"][one], commit))}
 
     def _now(self, cited: str, saved: dict[str, Any], commit: str) -> str | None:
-        """The citation of the lines that these ones became since a commit, None where they have the same numbers."""
+        """The citation of the lines that these ones became since a commit, `GONE` where none is left, None where they have the same numbers."""
         file, name = _places.split(cited)
         if not (lines := _places.LINES.fullmatch(name)):
             return None
         named, was = (int(lines[1]), int(lines[2] or lines[1])), _places.compare(self._past[commit], cited, saved)
-        changes = _provenance.git(self.target, "diff", "--unified=0", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", commit, "--", file, check=False) or ""
+        changes = _provenance.git(self.target, "diff", "--unified=0", "--inter-hunk-context=0", "--text", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", commit, "--", file, check=False) or ""
         first, last = _shifted(changes, *((was.place.first, was.place.last) if was.state == "moved" and was.place else named))
-        return None if first > last or (first, last) == named else f"{file}#L{first}" + (f"-L{last}" if last > first else "")
+        if first > last:
+            return GONE
+        return None if (first, last) == named else f"{file}#L{first}" + (f"-L{last}" if last > first else "")
 
 
 def _shifted(changes: str, first: int, last: int) -> tuple[int, int]:
@@ -138,7 +141,7 @@ def strayed(history: History | None, state: State | None, moved: list[str], save
     """Which of the lines that an entry cites are not the ones it was recorded for, each with where those stand now."""
     if not history or not saved or not state or state.rerun or not state.changed:
         return moved
-    return [*moved, *(f"{one} is now {now}" for one, now in history.follow(state, saved, cited)[1].items())]
+    return [*moved, *(f"{one} is {now if now == GONE else f'now {now}'}" for one, now in history.follow(state, saved, cited)[1].items())]
 
 
 def sentences(planning_dir: Path) -> dict[str, str]:
@@ -305,9 +308,14 @@ def rule_id(kind: str, *names: str) -> str:
     return kind + (slug if len(slug) < 50 else f"{slug[:42].rstrip('-')}-{hashlib.sha256(slug.encode()).hexdigest()[:6]}")
 
 
+def shown(path: Path, target: Path) -> str:
+    """How a file or folder is named from the code's folder, above which it may stand."""
+    return PurePath(os.path.relpath(path, target)).as_posix()
+
+
 def guard_id(folder: Path, target: Path, name: str) -> str:
     """The ID of the rule that guards an area. Another folder than docs/product can hold an area of the same name."""
-    place = PurePath(os.path.relpath(folder, target)).as_posix()
+    place = shown(folder, target)
     return rule_id(GUARD, *(() if place == DEFAULT else (place,)), name)
 
 

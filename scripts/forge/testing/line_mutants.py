@@ -43,8 +43,8 @@ NUMBER = re.compile(r"(?<=[<>=+\-*/%] )\d{1,4}(?![\w.])|(?<=\[)\d{1,3}(?=\])")  
 
 # Where a file that mixes code with a page or a style holds its code.
 _SCRIPT = r"<script\b(?![^>]*\btype\s*=\s*[\"'](?!module|text/javascript))[^>]*>([\s\S]*?)</script>"
-PARTS = {**dict.fromkeys((".vue", ".svelte"), re.compile(_SCRIPT, re.IGNORECASE)), ".astro": re.compile(rf"\A\s*---[^\n]*\n([\s\S]*?)^---|{_SCRIPT}", re.IGNORECASE | re.MULTILINE),
-         ".php": re.compile(r"<\?(?:php\b|=)?([\s\S]*?)(?:\?>|\Z)")}
+PARTS = {**dict.fromkeys((".vue", ".svelte"), re.compile(_SCRIPT, re.IGNORECASE)), ".astro": re.compile(rf"\A\s*---[^\n]*\n([\s\S]*?)^---|{_SCRIPT}", re.IGNORECASE | re.MULTILINE)}
+PHP, _HELD = re.compile(r"<\?(?:php\b|=|(?!xml\b))", re.IGNORECASE), re.compile(r"[\"'`#/]|<<<")  # What opens it, and what begins a string or a comment there
 PAGES = frozenset({".js", ".jsx", ".tsx"})
 PAGE_TEXT = re.compile(r"(?<=[^=\-\s]>)[^<>{}=;()]+(?=<[/\w>]|\{)")  # Between two tags.
 HANDLER = re.compile(r"(?<![\w$.-])(on[A-Z]\w*)=\{")  # What an element does on a click.
@@ -83,25 +83,43 @@ def _covered(text: str, suffix: str, strings: bool) -> str:
         if match["comment"] is not None and (suffix != ".py" or found.lstrip()[:1] == "#" or depth <= 0 and not between.rstrip().endswith("\\")):
             return _blank(found)
         if match["tag"]:  # Code goes on behind the tag, in the same line.
-            begin, end = match.end("tag") - match.start(), found.index("\n")
+            begin, end = match.end("tag") - match.start() + bool(match["quote"]), found.index("\n")
             return found[:begin] + marks(suffix).sub(cover, found[begin:end]) + (found[end:] if strings else re.sub(r"[^\n]", "_", found[end:]))
         if strings:
             return found
         begin = (len(match["sign"] or "") or len(found) - len(found.lstrip().lstrip("rRuU"))) + 1  # A text in brackets is an argument, however it stands there.
-        end = found.rindex(found[begin - 1]) if match["sign"] else len(found) - 1
+        end = len(found.rstrip("#") if match["sign"] else found) - 1
+        if found[begin - 1] == "%":  # Of Ruby's %w[…] both brackets stay.
+            begin += 1 + found[begin].isalpha()
+        elif found[begin - 1] == "?":  # One letter
+            end += 1
         return found[:begin] + re.sub(r"[^\n]", "_", found[begin:end]) + found[end:]
 
     return marks(suffix).sub(cover, text)
 
 
+def _php(text: str) -> Iterator[tuple[int, int, int]]:
+    """The pieces of PHP in a page: where the tag of each stands, where its code begins and where that ends, which is not at a `?>` in a string."""
+    at = 0
+    while opened := PHP.search(text, at):
+        at, end = opened.end(), text.find("?>", opened.end())
+        while (begins := _HELD.search(text, at, max(end, 0))) and (held := marks(".php").search(text, begins.start())) and held.start() < end:
+            at = held.end()
+            if at > end:
+                end = text.find("?>", at)
+        at = end if end >= 0 else len(text)
+        yield opened.start(), opened.end(), at
+
+
 def code(text: str, suffix: str, strings: bool = False) -> str:
     """The text with comments blanked and, unless `strings` stay, the inside of strings covered, every character in its place."""
-    if suffix != ".php" or "<?" not in text and not _TEMPLATE.match(text):
+    held = list(_php(text)) if suffix == ".php" else []
+    if not held and (suffix != ".php" or not _TEMPLATE.match(text)):
         return _covered(text, suffix, strings)
     pieces, at = [], 0  # A page around pieces of code
-    for match in PARTS[".php"].finditer(text):
-        pieces += _covered(text[at:match.start()], ".html", strings), _covered(match[0], suffix, strings)
-        at = match.end()
+    for start, _, end in held:
+        pieces += _covered(text[at:start], ".html", strings), _covered(text[start:end], suffix, strings)
+        at = end
     return "".join([*pieces, _covered(text[at:], ".html", strings)])
 
 
@@ -129,6 +147,11 @@ def _hide(text: str, spans: Iterable[tuple[int, int]]) -> str:
     return "".join([*pieces, text[at:]])
 
 
+def _around(text: str, spans: list[tuple[int, int]]) -> str:
+    """The text with all but these parts of it blanked."""
+    return _hide(text, zip([0, *(end for _, end in spans)], [*(start for start, _ in spans), len(text)]))
+
+
 def _types(text: str) -> Iterator[tuple[int, int]]:
     at = 0
     while match := TYPE.search(text, at):
@@ -140,10 +163,9 @@ def running(text: str, suffix: str) -> str:
     """The covered text without what never runs: the markup around scripts, the words of a page and declarations of types."""
     if suffix in MARKUP:
         text = _hide(text, (match.span() for match in re.finditer(r"<!--[\s\S]*?-->", text)))
-    if (part := PARTS.get(suffix)) and (suffix in MARKUP or part.search(text)):  # A few lines of PHP may come without their opening tag.
-        spans = [match.span(match.lastindex or 0) for match in part.finditer(text)]
-        text = _hide(text, zip([0, *(end for _, end in spans)], [*(start for start, _ in spans), len(text)]))
-    text = code(text, suffix)
+    spans = [match.span(match.lastindex or 0) for match in PARTS[suffix].finditer(text)] if suffix in PARTS else []
+    held = [(start, end) for _, start, end in _php(text)] if suffix == ".php" else []  # A few lines of PHP may come without their opening tag.
+    text = _around(code(_around(text, spans) if suffix in PARTS else text, suffix), held or [(0, len(text))])
     if suffix in KEPT:
         text = _hide(text, (match.span() for match in KEPT[suffix].finditer(text)))
     if suffix in PAGES:

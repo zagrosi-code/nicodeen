@@ -124,7 +124,7 @@ def _follow(history: _adopted.History | None, state: State, saved: dict[str, Any
     commit, strayed = history.follow(state, saved, cited)
     if not commit:
         return " No commit here holds it as it was recorded.", ""
-    return f" See it with git diff {commit[:9]} -- {' '.join(state.files)}.", " and ".join(f"cite {now} instead of {one}" for one, now in strayed.items())
+    return f" See it with git diff {commit[:9]} -- {' '.join(state.files)}.", " and ".join(f"cite by its name what does it now, as the lines of {one} are gone" if now == _adopted.GONE else f"cite {now} instead of {one}" for one, now in strayed.items())
 
 
 def _hidden(target: Path, cited: set[str]) -> list[str]:
@@ -312,7 +312,7 @@ def _rule(product: Product, name: str, area: Area, saved: dict[str, Any]) -> Pat
         if len(told) + len(behavior.title) > RULE_CHARS:
             break
         told, left = f"{told}; {own} {behavior.title}" if told else f"{own} {behavior.title}", left - 1
-    source = (_projects.requirement_source(product.folder) or product.folder / "requirements.md").relative_to(product.target).as_posix()
+    source = _adopted.shown(_projects.requirement_source(product.folder) or product.folder / "requirements.md", product.target)
     return _adopted.write_rule(
         product.target, rule, paths, f"What {name} does today", "Written by `adopt record`; do not edit.",
         f"- **{rule}** MUST: Keep what these files do today, as `{source}` words it: {told}{f'; and {left} more' if left else ''}. "

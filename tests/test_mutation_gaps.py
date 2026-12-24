@@ -344,7 +344,8 @@ PAGE = """export const Page = ({ total }) => (
 
 @pytest.mark.parametrize("suffix,text,lines", [
     (".vue", VUE, [11]), (".svelte", SVELTE, [2, 3]), (".astro", ASTRO, [3]), (".ts", TYPES, [12]), (".tsx", PAGE, [1, 4]),
-    (".php", "<p>5 > 4 && save(1);</p>\n<?php\nsave($a);\n?>\n<p>true</p>\n", [3])])
+    (".php", "<p>5 > 4 && save(1);</p>\n<?php\nsave($a);\n?>\n<p>true</p>\n", [3]), (".php", "<?php\n$head = '<?xml version=\"1.0\"?' . \">\\n\";\nsave($head);\nsave('a');\n", [3, 4]),
+    (".php", "<?php @session_start();\n$head = '<?xml version=\"1.0\"?>';\nsave($head); // it's\nsave(1);\n?>\n<p>1 > 0</p>\n", [3, 4])])
 def test_only_code_that_runs_is_broken(forge, suffix, text, lines):
     """A page's text, a style and a type can't fail a test: a mistake there would be a gap that nobody can close."""
     assert list(forge.line_mutants.mistakes(text, suffix, set(range(1, 20)))) == lines

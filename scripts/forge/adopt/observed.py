@@ -218,8 +218,9 @@ def bounded(text: str, boundary: str) -> str:
     own = BOUNDARY.search(seen)
     if found := own or MARK.search(seen):
         at = seen.count("\n", 0, found.start())
-        line, named = re.subn(r"`.*`", lambda _: boundary, lines[at]) if own else ("", 0)
-        lines[at:at + bool(own)] = [line if named else f"Boundary: {boundary}" + "\r" * lines[at].endswith("\r")]
+        named = re.match(r"([^`]*)`[^`]*`(?:\s*,\s*`[^`]*`)*(.*)", lines[at], re.DOTALL) if own else None
+        said = named[2].replace("`", "") if named else "\r" * lines[at].endswith("\r")  # What someone wrote behind it stays, as words.
+        lines[at:at + bool(own)] = [f"{named[1] if named else 'Boundary: '}{boundary}{said}"]
     return "\n".join(lines)
 
 

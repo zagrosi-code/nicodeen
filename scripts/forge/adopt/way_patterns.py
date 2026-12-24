@@ -2,7 +2,8 @@
 
 A row names the kind, the files it can stand in, a package that has to be in the file or the project's manifests, and the
 text that declares it. The text's group `name` is what the project calls it; without one, the group `name` of the file is.
-`<a name>` stands for a name in quotes or, as the group `held`, for the constant or variable that holds it."""
+`<a name>` stands for a name in quotes or, as the group `held`, for the constant or variable that holds it. Where other
+libraries have a call of the same name, a last `True` says that the file itself has to name the package."""
 
 from __future__ import annotations
 
@@ -15,25 +16,27 @@ class Row(NamedTuple):
     files: re.Pattern[str]
     needs: re.Pattern[str]
     content: re.Pattern[str]
+    near: bool
 
 
 JS, PY, GO, RB, PHP, JVM, SQL = r"\.[cm]?[jt]sx?$", r"\.py$", r"\.go$", r"\.rb$", r"\.php$", r"\.(?:java|kt|kts|scala)$", r"\.sql$"
 _Q = r"[\"'`]"
 _NAME = r"(?P<name>[^\"'`\n]+)"
 _GIVEN = (rf"{_Q}(?P<name>[^\"'`\n]*){_Q}", r"(?P<held>[A-Za-z_$][\w$]*(?:(?:\.|::)[\w$]+)*(?:\([^()\n]*\))?)(?=\s*[,)\]};\n])")
+_BRACES = r"\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*+\})*+\})*+\}"  # What an attribute holds, with two levels of braces inside.
 _ARGS = r"\((?:[^()]|\([^()]*\))*\)"  # The arguments of a call, with one level of brackets inside.
 _BELOW = r"\s*(?:@[^\n]*\n\s*)*(?:(?:public|private|protected|static|final|suspend|async|fun|void)\s+)*(?:[\w<>\[\]?]+\s+)??(?P<name>\w+)\s*\("  # The method under an annotation.
 _PLACED = r"(?P<name>[\w.-]+)"
 
-ROWS = tuple(Row(kind, re.compile(files), re.compile(needs), re.compile(content.replace("<a name>", given), re.MULTILINE)) for kind, files, needs, content in (
-    ("screen", JS, r"", r"<\w+\.Screen\b[^>]*?\bname=(?:\{\s*)?<a name>"),
+ROWS = tuple(Row(kind, re.compile(files), re.compile(needs), re.compile(content.replace("<a name>", given), re.MULTILINE), bool(near)) for kind, files, needs, content, *near in (
+    ("screen", JS, r"", rf"<\w+\.Screen\b(?:[^>{{]|{_BRACES})*?\bname=(?:\{{\s*)?<a name>"),
     ("screen", r"\.dart$", r"", r"\bGoRoute\([^()]*?\bpath:\s*<a name>"),
 
     # Folders of files that anyone can fetch. The name is the address they hang under.
     ("route", JS, r"", r"\.use\(\s*(?:<a name>\s*,\s*)?(?:\w+\.static|serveStatic)\("),
     ("route", PY, r"", r"\.mount\(\s*<a name>\s*,\s*(?:app\s*=\s*)?StaticFiles\("),
     ("route", GO, r"", rf"\.Static(?:FS)?\(\s*{_Q}(?P<name>[^\"'`\n]*){_Q}\s*,"), ("route", GO, r"", rf"\.Static(?:FS)?\(\s*<a name>\s*,\s*{_Q}"),
-    ("route", r"\.rs$", r"", r"(?:\.nest_service\(\s*(?=[^\n]*,\s*ServeDir::)|\bFiles::new\(\s*)<a name>\s*,"),
+    ("route", r"\.rs$", r"", r"(?:\.nest_service\(\s*(?=[^()]*,\s*(?:\w+::)*ServeDir::)|\bFiles::new\(\s*)<a name>\s*,"),
 
     ("command", JS, r"\bcitty\b", r"\bdefineCommand\(\s*\{\s*meta\s*:\s*\{[^}]*?\bname\s*:\s*<a name>"),
     ("command", r"(?:^|/)src/commands/(?P<name>.+)\.[jt]s$", r"", r"\bextends\s+(?:\w*Command)\b"),
@@ -80,19 +83,19 @@ ROWS = tuple(Row(kind, re.compile(files), re.compile(needs), re.compile(content.
     ("job", r"\.cs$", r"", r"\bclass\s+(?P<name>\w+)[^{]*:\s*[^{]*\b(?:BackgroundService|IHostedService|IJob)\b"),
     ("job", r"\.ex$", r"", r"\bdefmodule\s+(?P<name>[\w.]+)\s+do(?:(?!\bdefmodule\b)[\s\S]){0,2000}?\buse\s+Oban\.Worker\b"),
 
-    ("queue", JS, r"\bbullmq\b", r"\bnew\s+Worker(?:<[^()]*>)?\(\s*<a name>\s*,"),
+    ("queue", JS, r"\bbullmq\b", r"\bnew\s+Worker(?:<[^()]*>)?\(\s*<a name>\s*,", True),
     ("queue", JS, r"[\"'](?:bull|bee-queue)[\"']", rf"\b(?P<name>\w*[qQ]ueue\w*)\.process\(\s*(?:{_Q}|async\b|\w|\()"),
     ("queue", JS, r"[\"'](?:bull|bee-queue)[\"']", r"\b(?P<name>(?!\w*[qQ]ueue)\w+)\s*(?::[^=\n]{1,80})?=\s*new\s+(?:Queue|Bull)\b(?=[\s\S]*?\b(?P=name)\.process\()"),
     ("queue", JS, r"\bpg-boss\b", r"\bboss\.work\(\s*<a name>"),
     ("queue", JS, r"@nestjs/", r"@(?:Processor|EventPattern|MessagePattern|RabbitSubscribe|SqsMessageHandler)\(\s*(?:\{[^}]*?\b(?:name|queue|cmd)\s*:\s*)?<a name>"),
     ("queue", JS, r"\bkafkajs\b", r"\.subscribe\(\s*\{[^{}]*?\btopics?\s*:\s*\[?\s*<a name>"),
-    ("queue", JS, r"\bamqplib\b", r"\.consume\(\s*<a name>"),
+    ("queue", JS, r"\bamqplib\b", r"\.consume\(\s*<a name>\s*,", True),
     ("queue", r"(?:^|/)wrangler\.toml$", r"", r"^\[\[queues\.consumers\]\][\s\S]{0,200}?^\s*queue\s*=\s*\"(?P<name>[^\"]+)\""),
     ("queue", PY, r"\bkafka\b", r"(?:\bKafkaConsumer\(|\.subscribe\(\s*\[)\s*<a name>"),
     ("queue", PY, r"\bpika\b", r"\bbasic_consume\([^)]*?\bqueue\s*=\s*<a name>"),
     ("queue", GO, r"\bkafka\b", r"\bReaderConfig\{[^{}]*?\bTopic:\s*<a name>"),
-    ("queue", GO, r"\bnats\b", r"\.(?:Queue)?Subscribe\(\s*<a name>"),
-    ("queue", GO, r"\bamqp", r"\.Consume\(\s*<a name>"),
+    ("queue", GO, r"\bnats-io/", r"\.(?:Queue|Chan|Pull)?Subscribe\(\s*(?!ctx\b)<a name>\s*,", True),
+    ("queue", GO, r"\bamqp", r"\.Consume(?:WithContext\(\s*[\w.()]+\s*,|\()\s*<a name>(?:\s*,(?:[^,()/]|/(?!/)|//[^\n]*+|\([^()]*\))*+){5}\s*,"),  # No other `Consume` takes that many.
     ("queue", r"(?:^|/)karafka\.rb$", r"", r"^\s*topic\s+[:\"'](?P<name>[\w.-]+)"),
     ("queue", JVM, r"", r"@(?:Kafka|Rabbit|Jms|Sqs)Listener\((?:[^()]*?\b(?:topics|queues|destination|value)\s*=\s*)?\{?\s*<a name>"),
     ("message", JS, r"\bsocket\.io\b", rf"\bsocket\.on\(\s*{_Q}(?!(?:dis)?connect|error){_NAME}"),
@@ -133,6 +136,7 @@ GAPS = tuple((what, re.compile(files), re.compile(content, re.MULTILINE), how) f
     ("Windows of a desktop program", r"\.(?:cs|vb|cpp|py|java)$", r"\bSystem\.Windows\b|\bWinForms\b|\bQMainWindow\b|\bimport tkinter\b|\bjavafx\b", "read each window and its buttons"),
     ("Addresses below which a library answers", r"\.[cm]?[jt]s$", r"\.\s*(?:use|route|register|mount)\(\s*[\"'`]/[^\"'`\n]*[\"'`]\s*,[^;\n]*\b(?:getRouter|registerPlugin|build(?:Authenticated)?Router|graphqlHTTP|expressMiddleware|createExpressMiddleware|createHandler|createProxyMiddleware|swaggerUi|trpcServer)\b",
      "read what it adds there"),
+    ("Messages that another library hands over", r"\.go$", r"\.(?:(?:P?Subscribe|Consume|ReceiveMessage)\(\s*(?:\w+\.)*(?:[cC]tx|[cC]ontext)\b|Consume\(\s*func\b)", "read what each Subscribe and Consume listens to"),
     ("Jobs that a timer repeats", r"\.go$", r"\btime\.(?:NewTicker|Tick)\(", "read what each one starts"),
     ("Commands and jobs of a shell script", r"\.(?:sh|bash|zsh|ps1)$", r"\bcase\s+[\"']?\$\{?1\b|\bgetopts\b|^param\(", "read what each argument does"),
     ("Addresses in front of pages that loadChildren brings in", r"\.ts$", r"\bloadChildren\s*:", "read each loadChildren"),

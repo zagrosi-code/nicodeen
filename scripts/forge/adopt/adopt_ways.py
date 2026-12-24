@@ -117,6 +117,7 @@ def _routes(project: Project) -> Iterator[Way]:
         project.gaps.append(f"The addresses in {_some(files)} may lack what stands in front of them: no call was found that hangs up their routers.")
     if files := [file for file in mounts.elsewhere(project.doors) if not ASIDE.search(file)]:
         project.gaps.append(f"Routes that are added to a group elsewhere are not in this list: read what is hung below it in {_some(files)}.")
+    shown: set[tuple[str, str, str]] = set()
     for door in project.doors:
         if APP_URLS.match(door.text):
             continue  # It only hangs another file's routes under an address.
@@ -135,17 +136,25 @@ def _routes(project: Project) -> Iterator[Way]:
             method = {"LOADER": "GET", "LOAD": "GET", "ACTION": "POST", "ACTIONS": "POST"}.get(door.method, door.method)
             behind, held, leads = _behind(project, door)
             for path in mounts.addresses(door):
+                same = door.file, f"{method} {path}", door.text
+                if door.text and same in shown:
+                    continue  # `@app.get("")` and `@app.get("/")` above one function.
+                shown.add(same)
                 yield Way(kind, f"{method} {path}", door.file, door.line, text if held in text else f"{text}\n{held}", behind, leads)
 
 
 def _declared(project: Project) -> Iterator[Way]:
     """What the rows of `way_patterns` find."""
+    unsure: list[str] = []
     for name in project.names:
         if name in project.sources.tests or _recognize_tests.is_test_path(name):
             continue
         rows = [(row, placed) for row in _patterns.ROWS if (placed := row.files.search(name))]
         raw = project.sources.text(name) if rows else ""
         rows = [(row, placed) for row, placed in rows if row.content.search(raw) and (row.needs.search(raw) or row.needs.search(project.packages))]
+        if any(row.near and not row.needs.search(raw) for row, _ in rows):
+            unsure.append(name)
+            rows = [(row, placed) for row, placed in rows if not row.near or row.needs.search(raw)]
         if not rows:
             continue
         text = project.text(name)
@@ -174,6 +183,8 @@ def _declared(project: Project) -> Iterator[Way]:
                     if opened := re.compile(r"[({]").search(code.bare, match.start(), match.end()):
                         around.append((code.end(opened.start()), own))
                 yield Way(row.kind, called, name, text.count("\n", 0, match.start()) + 1, code.block(match.start()) if code else match[0])
+    if unsure := [file for file in unsure if not ASIDE.search(file)]:
+        project.gaps.append(f"What may wait for messages in {_some(unsure)} is not in this list: those files don't name the library whose call that is.")
 
 
 def _fields(project: Project) -> Iterator[Way]:

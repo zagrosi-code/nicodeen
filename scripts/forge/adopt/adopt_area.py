@@ -191,7 +191,7 @@ def area(target: Path, given: str | None, names: list[str], covers: list[str], l
             if other := taken.get(token):
                 raise ValueError(f"{other} covers {token} already. Where two areas overlap, a way in belongs to the one with the longer glob, and to a name or address before a file: say more closely what this one has.")
             taken[token] = own
-    base = folder.relative_to(target).as_posix() if _storage.holds(target, folder) else str(folder)
+    base = _adopted.shown(folder, target)
     source, before = _begin(folder), dict(held)
     splits = []
     for own, tokens in asked.items():

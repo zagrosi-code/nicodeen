@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import subprocess
+import sys
 
 import pytest
 
@@ -323,14 +325,27 @@ def test_every_language_has_its_own_comments(tmp_path, file, text, noted, other)
     (".rs", 'a(r#"//"b"#); «// why»'), (".rs", "«/* a /* b */ c */» d();"), (".rs", 'a("b\n//c"); «// why»'), (".rs", "a::<'b>('\"'); «// '»"),
     (".cs", 'a($"{b["//"]}"); «// why»'), (".cs", 'a(@"b:\\"); «// why»'), (".cs", 'a($@"{b["//"]}\\"); «// why»'), (".cs", 'a("""{ "b": "//" }"""); «// why»'),
     (".kt", 'a("${b["//"]}") «// why»'), (".swift", 'a("\\(b["//"] ?? "")") «// why»'), (".swift", 'a(#"\\"//"#) «// why»'), (".dart", "a('${b['//']}'); «// why»"), (".java", 'a("""\n  "//"\n  """); «// why»'),
-    (".php", '<?php a("{$b["#"]}"); «# why»'), (".php", "<?php a('b\n# c'); «# why»"), (".php", '<?php a(<<<"X"\n# b\nX); «# why»'),
+    (".php", "<?php a('<?xml version=\"1.0\"?>'); «# why»"), (".php", "<?php @a(); «/* ?> */» b('it'); «# why» ?><p># it's</p>"), (".php", '<?php a("{$b["#"]}"); «# why»'), (".php", "<?php a('b\n# c'); «# why»"), (".php", '<?php a(<<<"X"\n# b\nX); «# why»'),
     (".rb", "a.split /#/ «# why»"), (".rb", 'a "#{b["c#d"]}" «# why»'), (".rb", 'a = %(<b href="#">) «# why»'), (".rb", "a = %r{\n  [#] \\}\n}x «# why»"), (".rb", "a = /\n  [#/]\n/x «# why»"), (".rb", "a = $' «# '»"), (".rb", "a == ?# «# why»"),
-    (".rb", "a <<-'end;', \"#\" «# why»\n  # b\n  end\nend;\n«# why»"), (".rb", "a %w[# b] «# why»"), (".ex", 'a("#{b("#")}") «# why»'), (".ex", 'a("b\n # c") «# why»'),
+    (".rb", "a <<-'end;', \"#\" «# why»\n  # b\n  end\nend;\n«# why»"), (".rb", "a %w[# b] «# why»"), (".ex", 'a("#{b("#")}") «# why»'), (".ex", 'a("b\n # c") «# why»'), (".ex", 'a = ?"\n«# why "b"»\nc'), (".ex", 'a =~ ~r/"/\n«# why»\nb "c"'), (".ex", 'a ~s(b "c)\n«# why»\nd "e"'),
+    (".rb", "a \"#{b.gsub(/\"/, '')}\"\n«# why»\nc \"d\""), (".rb", "a = %|(#b| «# why»"), (".rb", 'a = %![(]#! «# why»'), (".js", 'a(`${b.replace(/`/g, "")}`);\n«// why»\nc(`d`)'),
     (".py", 'a(f"{b["#"]}") «# why»'), (".py", 'a("b \\\n#c") «# why»'), (".py", 'a = 1\n«"why"»\nb = (\n"c"\n)'), (".py", 'a = \\\n"b"'),
-    (".sh", "a '\n# b\n' «# why»"), (".sh", 'a "$(b "# c")" «# why»'), (".sh", "a <<'X' «# why»\n# b\nX\n«# why»"), (".sh", 'a \\" «# why"»'), (".sh", "a $'\\' # b' «# why»"), (".sql", "select '--' «-- why»")])
+    (".sh", "a '\n# b\n' «# why»"), (".sh", "a;«# don't»\nb '# c'"), (".sh", 'a "$(b "# c")" «# why»'), (".sh", "a <<'X' «# why»\n# b\nX\n«# why»"), (".sh", 'a \\" «# why"»'), (".sh", "a $'\\' # b' «# why»"), (".sql", "select '--' «-- why»")])
 def test_a_comment_is_told_from_what_looks_like_one(suffix, text):
     left = re.sub("«([^»]*)»", lambda comment: re.sub(r"[^\n]", " ", comment[1]), text)
     assert forge.line_mutants.code(re.sub("[«»]", "", text), suffix, strings=True) == left
+
+
+@pytest.mark.parametrize("suffix, text, bare", [
+    (".rb", "a %w[b (], ?), %|(c|, %![{]!, %q{d}", "a %w[___], ?_, %|__|, %!___!, %q{_}"), (".ex", 'a ~w[b (], ?), ~r/"/i, ~s({)', "a ~w[___], ?_, ~r/_/i, ~s(_)")])
+def test_a_text_keeps_its_brackets_and_covers_those_in_it(suffix, text, bare):
+    assert forge.line_mutants.code(text, suffix) == bare
+
+
+def test_a_comment_that_nothing_closes_is_read_at_once():
+    """Where comments stand within each other, each one below it doubled the time."""
+    read = "import sys; sys.path.insert(0, sys.argv[1]); from forge.testing import line_mutants as read; [read.code('/* ' + '/* a */ ' * 60, one) for one in ('.rs', '.swift', '.kt', '.scala', '.dart')]"
+    subprocess.run([sys.executable, "-c", read, str(SCRIPT.parent)], check=True, timeout=60)
 
 
 def test_a_hash_stays_the_same_from_one_release_to_the_next(tmp_path):
