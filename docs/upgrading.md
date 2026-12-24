@@ -7,6 +7,14 @@ Forge-era `.forge/`, `FORGE_META` and `forge-progress.json` still load, and new 
 
 Once upgraded, Mac users can [enable automatic updates](automatic-updates.md).
 
+## Check saved instructions from before 0.11.0
+
+In Codex, change `$nicodeen:usertest` to `$nicodeen:user-testing`. In Claude Code, change
+`/nicodeen:usertest` to `/nicodeen:user-testing`. Run `doc-check` in each project and also
+give it the paths of your personal instruction files if you use them. Look for `retired-skill`.
+On Mac, run `auto-update install` from the upgraded plugin to [refresh the standalone updater](automatic-updates.md).
+The updated runner includes a reminder in its first verified check of 0.11.3 or later. It leaves your instructions alone.
+
 ## Let your agent do it
 
 Paste this into Claude Code or Codex:
