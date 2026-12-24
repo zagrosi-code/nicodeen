@@ -4,41 +4,34 @@ on:
   workflow_dispatch:
 
 jobs:
-  suite:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+  start:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      TIMES: "9"
     steps:
       - uses: actions/checkout@v7
         with:
           path: tools
       - uses: actions/checkout@v7
         with:
-          ref: zagrosi/suite-speed
-          fetch-depth: 0
-          path: app
+          ref: 505e1605e988ced2b63e7b893d187020c2b1d702
+          path: before
+      - uses: actions/checkout@v7
+        with:
+          ref: efaaa6ad97e5bd6082561aa764a823f46723a4a2
+          path: after
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24"
-      - name: Whole suite with the cost of each test, Python and Git
+      - name: Start profile
+        run: python tools/tools/start_profile.py before after
+      - name: Tests of the start and the hooks
+        working-directory: after
         run: |
-          npm ci --prefix app/tools
-          python -m pip install -q "pytest>=8" "pytest-xdist>=3.8"
-          site=$(python -c "import site; print(site.getsitepackages()[0])")
-          cp tools/speed/*.py "$site/"
-          echo "import speed_probe" > "$site/speed_probe.pth"
-          export SPEED_LOG="$RUNNER_TEMP/log"
-          mkdir -p "$SPEED_LOG"
-          export GIT_TRACE2_EVENT="$SPEED_LOG/git.jsonl" GIT_TRACE2_ENV_VARS=PYTEST_CURRENT_TEST
-          cd app
-          python -m pytest -q -p speed_plugin -p speed_sampler -n auto --dist loadgroup --durations=60 --durations-min=1 || true
-          cd "$SPEED_LOG"
-          grep -E '"event":"start"|"PYTEST_CURRENT_TEST"|"event":"exit"' git.jsonl | xz -T0 > git.jsonl.xz
-          rm git.jsonl
-          ls -la
-      - uses: actions/upload-artifact@v7
-        with:
-          name: log
-          path: ${{ runner.temp }}/log
+          python -m pip install -q pytest pytest-xdist
+          python -m pytest -q -n auto --dist loadgroup tests/test_runtime_performance.py tests/test_runtime_binding.py tests/test_runtime_loading.py tests/test_runtime_lifecycle.py tests/test_hook_calls.py tests/test_hooks.py tests/test_finish_check.py tests/test_guard_answers.py tests/test_guard_install.py tests/test_rule_briefs.py tests/test_undo.py --durations=15 --durations-min=1

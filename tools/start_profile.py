@@ -43,9 +43,12 @@ def hooks(folder):
         "guard, Edit": ("guard", {**edit, "hook_event_name": "PreToolUse"}),
         "brief, Read": ("brief", {**read, "hook_event_name": "PostToolUse"}),
         "undo, prompt": ("undo", {**base, "hook_event_name": "UserPromptSubmit", "prompt": "go on"}),
-        "undo-command, Bash": ("undo-command", {**bash, "hook_event_name": "PreToolUse"}),
+        "undo-command, ls -la": ("undo-command", {**bash, "hook_event_name": "PreToolUse"}),
+        "undo-command, rm -rf build": ("undo-command", {**bash, "tool_input": {"command": "rm -rf build"}, "hook_event_name": "PreToolUse"}),
         "check-start, prompt": ("check-start", {**base, "hook_event_name": "UserPromptSubmit", "prompt": "go on"}),
-        "check, stop": ("check", {**base, "hook_event_name": "Stop", "stop_hook_active": False}),
+        "check, stop, no check": ("check", {**base, "hook_event_name": "Stop", "stop_hook_active": False}),
+        "check, stop, as installed": ("check", {**base, "hook_event_name": "Stop", "stop_hook_active": False}, "--check", "exit 0"),
+        "scope, prompt, without a run": ("scope", {**base, "hook_event_name": "UserPromptSubmit", "prompt": "go on"}),
         "permission": ("permission", {**bash, "hook_event_name": "PermissionRequest"}),
     }
 
@@ -59,8 +62,8 @@ def whole(folder):
         script = root / "scripts/zagrosi_skills.py"
         yield "--help", [sys.executable, script, "--help"], b""
         yield "status", [sys.executable, script, "status", "--path", folder], b""
-        for name, (hook, event) in hooks(folder).items():
-            yield "hook " + name, [sys.executable, "-I", "-c", LAUNCH[root], script, "hooks", "run", hook, "--host", "claude", "--target-dir", folder], json.dumps(event).encode()
+        for name, (hook, event, *more) in hooks(folder).items():
+            yield "hook " + name, [sys.executable, "-I", "-c", LAUNCH[root], script, "hooks", "run", hook, "--host", "claude", "--target-dir", folder, *more], json.dumps(event).encode()
     for rows in zip(*(list(commands(root)) for root in ROOTS)):
         codes = [run(command, data, cwd=folder) for _, command, data in rows]
         note = "" if all(done.returncode in (0, 1) and b"failed" not in done.stderr for done in codes) else "  !! " + str([(done.returncode, done.stderr[-200:]) for done in codes])
@@ -166,6 +169,4 @@ LAUNCH = {root: launcher(root) for root in ROOTS}
 FOLDER = project()
 whole(FOLDER)
 for root in ROOTS: loader(root)
-pipes()
-for root in ROOTS: inside(root, FOLDER)
 shutil.rmtree(FOLDER, ignore_errors=True)
