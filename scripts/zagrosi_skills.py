@@ -706,6 +706,11 @@ def run_program() -> int:
         return main()
     except HostStop as stopped:
         return stopped.args[0]
+    except KeyboardInterrupt:
+        if sys.argv[1:3] == ["hooks", "run"]:  # Its launcher tells the host, and the guard blocks.
+            raise
+        print("Stopped.", file=sys.stderr)
+        return 130
 
 
 if __name__ == "__main__":
