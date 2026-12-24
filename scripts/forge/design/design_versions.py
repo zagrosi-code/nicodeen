@@ -15,6 +15,7 @@ from ..core import left_behind, storage
 from ..pull_requests import rehearsal
 from . import design as _design
 from . import version_servers
+from .site_pages import git_names
 
 INSTALLED = version_servers.INSTALLED
 UNBUILT = {".ts", ".tsx", ".jsx", ".vue", ".svelte", ".astro", ".scss", ".sass", ".less"}  # A browser takes none of these as they are.
@@ -136,11 +137,11 @@ def versions(root: Path, before: str | None, after: str | None, serve: str | Non
     named = ", ".join(filter(None, (start.commit[:9], known if known != start.commit[:len(known or "")] else "")))
     places = ["."] if serve or inside == "." else [inside, *_linked(repo, inside)]
     changed = {posixpath.relpath(name, inside) for name in (
-        *listed(repo, "diff", "--name-only", "--no-renames", "-z", start.commit, "--", *places), *listed(repo, "ls-files", "--others", "--exclude-standard", "-z", "--", *places))}
+        *git_names(repo, "diff", "--name-only", "--no-renames", "-z", start.commit, "--", *places), *git_names(repo, "ls-files", "--others", "--exclude-standard", "-z", "--", *places))}
     notes, guessed = [start.note] if start.note else [], start.note if head and start.note and not start.tip else ""
     with rehearsal.scratch(repo, dict(os.environ), within=version_servers.beside(repo) if serve else None) as (checkout, setup):
         rehearsal._git(checkout, setup, "read-tree", start.commit)
-        if there := [place for place in places if listed(checkout, "ls-files", "-z", "--", place)]:
+        if there := [place for place in places if git_names(checkout, "ls-files", "-z", "--", place)]:
             rehearsal._git(checkout, setup, "checkout", "--quiet", "--", *there)
         (checkout / inside).mkdir(parents=True, exist_ok=True)
         missing = _pictures(repo, checkout, places, inside, changed)
@@ -153,11 +154,6 @@ def versions(root: Path, before: str | None, after: str | None, serve: str | Non
                 yield Versions(*(Version(address=address) for address in addresses), named, notes=[*notes, *told], guessed=guessed, lacks=version_servers.lacks(without), site=_called(repo))
 
 
-def listed(root: Path, *args: str) -> list[str]:
-    """The names Git gives with -z."""
-    return [name for name in (provenance.git(root, *args) or "").split("\0") if name]
-
-
 def _called(repo: Path) -> str:
     """The project and its branch as people know them. The folder of a worktree often has a name of its own."""
     common = Path((provenance.git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir") or "").strip())
@@ -168,7 +164,7 @@ def _called(repo: Path) -> str:
 def _linked(repo: Path, inside: str) -> list[str]:
     """Where the links that Git keeps in a folder lead, if that is elsewhere in the project."""
     found = set()
-    for line in listed(repo, "ls-files", "--stage", "-z", "--", inside):
+    for line in git_names(repo, "ls-files", "--stage", "-z", "--", inside):
         mode, name = line.split(" ", 1)[0], line.split("\t", 1)[1]
         leads = Path(os.path.realpath(repo / name)) if mode == "120000" else repo / inside
         if leads.is_relative_to(repo) and not leads.is_relative_to(repo / inside):
@@ -179,7 +175,7 @@ def _linked(repo: Path, inside: str) -> list[str]:
 def _pictures(repo: Path, checkout: Path, places: list[str], inside: str, changed: set[str]) -> dict[str, str]:
     """Git LFS keeps large files elsewhere, and a checkout without its filter holds notes of where. Put the files there that this computer has, and name the others."""
     lost = {}
-    names = listed(checkout, "ls-files", "-z", "--", *(f":(top,attr:filter=lfs){'' if place == '.' else place}" for place in places))
+    names = git_names(checkout, "ls-files", "-z", "--", *(f":(top,attr:filter=lfs){'' if place == '.' else place}" for place in places))
     store = Path((provenance.git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir") or "").strip(), "lfs/objects") if names else repo
     for name in names:
         file, own = checkout / name, posixpath.relpath(name, inside)

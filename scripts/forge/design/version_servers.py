@@ -22,7 +22,7 @@ from ..changes import provenance
 from ..core import child_process, left_behind, redaction, storage, wording
 from ..pull_requests import rehearsal
 from . import browser as _browser
-from . import installed_browser
+from . import installed_browser, site_pages
 
 START_SECONDS = 180  # For a server that builds the site first.
 INSTALLED = {"node_modules", "vendor", "bower_components"}  # Folders of packages, which Git seldom keeps.
@@ -79,7 +79,7 @@ def lacks(without: list[str]) -> str:
 def _copied(repo: Path, now: Path, before: Path) -> tuple[list[str], list[str]]:
     """Copy the files as they are into `now`, and give both copies what a server needs and Git doesn't keep. Gives notes on that, and the folders left out."""
     def names(*options: str) -> list[str]:
-        return list(dict.fromkeys(name for name in (provenance.git(repo, "ls-files", *options, "--exclude-standard", "-z") or "").split("\0") if name))
+        return list(dict.fromkeys(site_pages.git_names(repo, "ls-files", *options, "--exclude-standard", "-z")))
 
     notes, without, budget = [], [], MOST_BYTES
     for name in names("--cached", "--others"):

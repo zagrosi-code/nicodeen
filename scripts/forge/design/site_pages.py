@@ -80,9 +80,14 @@ def reach(folder: Path, pages: Iterable[Path], within: Path) -> Path:
     return Path(os.path.commonpath([folder, *(within / _home(within, page) for page in pages)]))
 
 
-def kept(folder: Path) -> Iterator[str]:
+def git_names(folder: Path, *args: str) -> list[str]:
+    """The files that Git names when it is asked with -z."""
+    return [name for name in (provenance.git(folder, *args) or "").split("\0") if name]
+
+
+def kept(folder: Path) -> list[str]:
     """The files that Git keeps in a folder, or would."""
-    yield from filter(None, (provenance.git(folder, "ls-files", "--cached", "--others", "--exclude-standard", "-z") or "").split("\0"))
+    return git_names(folder, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
 
 
 def held(folder: Path) -> Iterator[str]:

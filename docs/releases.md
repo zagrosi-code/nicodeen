@@ -8,6 +8,16 @@
 - A clock, an animation, a random number or a late typeface is no change: both versions run on one clock of nicodeen's own, and get the same files from other sites. What still differs on each visit is named, and not compared.
 - `design check` asks again when a busy computer loses one of the pictures it judges, in place of giving up after a minute. It also no longer says that the focus is hidden inside a wrapper that has no box of its own (`display: contents`).
 
+## 0.11.6 — very large projects
+
+- The commands an agent runs at each step of a build, such as `next-section`, `implement-verify` and `status`, do about a quarter of the work they did. `implement-verify` takes 18 seconds of processor time instead of 61 on a project of 50,000 files, and 73 instead of 212 with 200,000. `review-diff` and `impact` do between a third and four fifths of theirs.
+- A prompt no longer waits while the scope hook reads the project, which took 8 seconds of processor time with 10,000 files and 27 with 50,000, close to the 30 seconds after which the host gives up on the hook. It now answers from the plan's records, in half a second.
+- The stop and compact hooks answer before the host gives up on them. In a project that takes longer to read, the stop gate now says so, where the stop went through unchecked, and the brief names `status` as the next action, where there was none.
+- Git has two minutes to list a project instead of ten seconds. On a cold disk or a busy computer a very large project took longer, and then no check could be recorded.
+- `review-diff` no longer refuses a project for its pictures and data: its limit of 128 MiB and 50,000 files counts code and what changed. Only a check after `--`, which runs in a copy, still needs the whole project within it.
+- An agent that comes back to a project reads its status in the short form: 2 KB instead of 41 for a project of 24 built units.
+- Commands that run at the same time no longer trip over each other. A record that one is just making or removing no longer fails the other with "Not a regular file" or "No such file or directory", and in a run without a section plan, a record that is just being replaced no longer counts as a change to the project.
+
 ## 0.11.5 — commands start in a fraction of the time
 
 - A command now loads only the code it runs. `commands` takes a fifth of the processor time it did, `undo list` a quarter, and `score`, `why` and `status` less than half, so an agent waits less at each step of its work.

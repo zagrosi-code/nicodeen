@@ -187,14 +187,20 @@ def verify_command(planning_dir: Path, target_dir: Path | str, section: str, *ta
                    "--section", section, *tail)
 
 
+def postflight_command(planning_dir: Path, target_dir: Path | str, profile: str | None = None) -> list[str]:
+    """The command that finishes a plan."""
+    return command("postflight", "--phase", "implement", "--planning-dir", str(planning_dir),
+                   "--sections-dir", str(planning_dir / "sections"), "--target-dir", str(target_dir),
+                   "--depth", artifacts.planning_depth(planning_dir), "--profile", implementation_profile(planning_dir, profile),
+                   "--strict")
+
+
 def implementation_commands(planning_dir: Path, section: str | None = None, *, target_dir: Path | None = None,
                             pending: bool = False, profile: str | None = None) -> dict:
     target = str(mutable_inputs.target_directory(planning_dir, target_dir))
     depth = artifacts.planning_depth(planning_dir)
     profile = implementation_profile(planning_dir, profile)
-    commands = {"postflight": command("postflight", "--phase", "implement", "--planning-dir", str(planning_dir),
-                                       "--sections-dir", str(planning_dir / "sections"), "--target-dir", target,
-                                       "--depth", depth, "--profile", profile, "--strict")}
+    commands = {"postflight": postflight_command(planning_dir, target, profile)}
     payload = {"commands": commands}
     if section:
         from ..checks.red_runs import WAIVER_HELP, current_red

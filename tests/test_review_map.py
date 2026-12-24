@@ -485,11 +485,16 @@ def test_mutation_results_that_match_no_changed_file_are_flagged(forge):
 
 def test_stale_spans_stop_at_the_end_of_the_file(forge):
     """A span claimed far past the end of the file must not cost memory per claimed line."""
-    far = {**mutant("M1", 1, "x = 0", "x = 2", "detected", path="src/app.py"), "end_line": 300_000}
+    near = mutant("M1", 1, "x = 0", "x = 2", "detected", path="src/app.py")
+
+    def mapped(mutation):
+        return build(forge, changes=[change("src/app.py", [1])], texts={"src/app.py": ["x = 1"]},
+                     coverage=covered("src/app.py"), mutations=results(mutation))
+
+    mapped(near)  # The first map also imports modules and fills caches, whatever the span.
     tracemalloc.start()
     try:
-        result = build(forge, changes=[change("src/app.py", [1])], texts={"src/app.py": ["x = 1"]},
-                       coverage=covered("src/app.py"), mutations=results(far))
+        result = mapped({**near, "end_line": 300_000})
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()

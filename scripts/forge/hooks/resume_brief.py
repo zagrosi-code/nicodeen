@@ -88,8 +88,7 @@ def _open_rulings(payload: dict[str, Any]) -> list[str]:
 
 def run_view(planning: Path, *, check_fresh: bool = True) -> dict[str, Any] | None:
     """Section, next action, owned files, open rulings and warnings as status reads them; None without a Forge run.
-    `check_fresh=False` skips hashing the source tree for a started section's next action in a section plan, which
-    may then read a stale green as fresh; Direct and state-first status still hash the tree for their own checks."""
+    `check_fresh=False` is for a caller that shows no next action, for which status reads the whole source tree."""
     from ..implement import status
 
     if not planning.is_dir() or status.detached(str(planning)):
@@ -119,18 +118,21 @@ def _listed(items: list[str], limit: int) -> str:
     return ", ".join(items[:limit]) + (f", +{len(items) - limit} more" if len(items) > limit else "")
 
 
+def status_command(planning: Path | str) -> str:
+    return _wording.shell_command(_command_args.command("status", "--path", str(planning)))
+
+
 def brief_text(view: dict[str, Any]) -> str:
     section = view["section"] or ("Direct change" if view["mode"] == "direct" else "none active")
     stage = f" (stage {view['stage']})" if view["stage"] else ""
     rulings = [ruling if len(ruling) <= 600 else ruling[:597] + "..." for ruling in view["open_rulings"][:5]]
-    status = _wording.shell_command(_command_args.command("status", "--path", view["planning_dir"]))
     lines = [f"{_policy.PRODUCT} records for {view['planning_dir']} ({view['mode']}):",
              f"- Section: {section}{stage}",
              f"- Next action: {view['next_action']}",
              *(f"- Warning: {warning}" for warning in view["warnings"]),
              f"- Owned files: {_listed(view['owned_files'], 40) or 'none recorded'}",
              f"- Open rulings: {'; '.join(rulings) or 'none recorded'}",
-             f"- Full state: {status}"]
+             f"- Full state: {status_command(view['planning_dir'])}"]
     text = "\n".join(lines)
     return text if len(text) <= BRIEF_LIMIT else text[:BRIEF_LIMIT - 3] + "..."
 
