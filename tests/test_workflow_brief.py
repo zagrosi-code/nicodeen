@@ -29,7 +29,7 @@ def shop(tmp_path):
     git_out(tmp_path, "init", "-q", "-b", "main")
     write(tmp_path, {
         "src/orders.py": "def load_order(): return 1\n",
-        "src/forms.py": "class Form: pass\n\ndef load_form(): return Form()\n",
+        "src/forms.py": "from pathlib import Path\n\nclass Form: pass\n\ndef load_form(): return Form(Path())\n",
         "tests/test_order.py": "from src.orders import load_order\nassert load_order()\n",
         "ui.py": "from src.orders import load_order\nprint(load_order())\n",
     })

@@ -36,13 +36,14 @@ UNLISTED = re.compile(r"^\s*(?:(?:export\s+(?:type\s+)?|from\s+[\w.]+\s+import\s
 UNREAD = (".vue", ".svelte", ".astro")  # They import JavaScript too.
 
 
-def _symbols(path: str, text: str) -> list[str]:
-    """What a module offers others, in its own order. Python that does not parse raises."""
+def _symbols(path: str, text: str, *, own: bool = False) -> list[str]:
+    """What a module offers others, in its own order: also what it took from another, or else only its `own`. Python that does not parse raises."""
     if not path.endswith(".py"):
         return list(dict.fromkeys([*review_diff.EXPORT.findall(text), *impact.exported_aliases(text)]))
+    defined = [name for name, node in review_diff._definitions(text).items() if not own or not isinstance(node, ast.ImportFrom)]
     assigned = [name.id for node in ast.parse(text).body if isinstance(node, (ast.Assign, ast.AnnAssign))
                 for target in getattr(node, "targets", None) or [node.target] for name in ast.walk(target) if isinstance(name, ast.Name)]
-    return [name for name in dict.fromkeys([*review_diff._definitions(text), *assigned]) if not name.startswith("_")]
+    return [name for name in dict.fromkeys([*defined, *assigned]) if not name.startswith("_")]
 
 
 def _namesakes(path: str, names: Iterable[str]) -> list[str]:
@@ -58,7 +59,7 @@ def _examples(index: impact.Index, accepted: dict[str, str], files: list[str]) -
         if path in files or markdown.is_test_path(path) or PurePosixPath(path).parent.as_posix() not in folders:
             continue
         try:
-            names = _symbols(path, text)
+            names = _symbols(path, text, own=True)
         except (SyntaxError, ValueError, RecursionError):
             continue
         if names:
