@@ -1,6 +1,6 @@
 # Releases
 
-## 0.11.1 — build one plan with several agents at once
+## 0.13.0 — build one plan with several agents at once
 
 Say “use nicodeen to build this plan with four agents at once”. Each agent gets a part of the plan and a Git worktree of its own, nicodeen holds what it says against what it did, and only what passes its checks on the merged result lands on your branch. [How it works](https://zagrosi-code-nicodeen.docs7.io/parallel).
 
