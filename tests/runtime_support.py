@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 import importlib
 import importlib.util
 from contextlib import contextmanager
@@ -9,7 +10,7 @@ from contextvars import ContextVar
 import sys
 import time
 from pathlib import Path
-from types import ModuleType
+from types import CodeType, ModuleType
 
 
 FORGE = Path(__file__).resolve().parents[1] / "scripts/forge"
@@ -38,6 +39,19 @@ def runtime_scope():
                 del sys.modules[name]
 
 
+_COMPILED: dict[tuple[bytes, str], CodeType] = {}
+
+
+def compile_once(source, filename, mode, **options):
+    """`compile` for this checkout's runtime, whose sources every load reads and verifies anew but no test changes."""
+    if not filename.startswith(str(FORGE)):  # A copy, which a test may change, and leaves behind.
+        return builtins.compile(source, filename, mode, **options)
+    key = source, filename
+    if key not in _COMPILED:
+        _COMPILED[key] = builtins.compile(source, filename, mode, **options)
+    return _COMPILED[key]
+
+
 def load_entrypoint(script: Path) -> ModuleType:
     name = f"forge_entrypoint_test_{time.time_ns()}"
     spec = importlib.util.spec_from_file_location(name, script)
@@ -46,6 +60,7 @@ def load_entrypoint(script: Path) -> ModuleType:
     sys.modules[name] = module
     if (entrypoints := _SCOPED_ENTRYPOINTS.get()) is not None:
         entrypoints.append(module)
+    module.compile = compile_once
     spec.loader.exec_module(module)
     return module
 

@@ -576,6 +576,7 @@
   "tests/fixtures/session_break_decisions.json",
   "tests/forge_test_helpers.py",
   "tests/guard_support.py",
+  "tests/program_support.py",
   "tests/runtime_support.py",
   "tests/sealed_briefs/test_rule_briefs_helper_sealed.py",
   "tests/sealed_briefs/test_rule_briefs_sealed.py",

@@ -97,15 +97,20 @@ def run_process(command: list[str], *, cwd: Path = ROOT, env: dict[str, str] | N
 
 
 def run_cmd(*args: str, cwd: Path | None = None, env: dict[str, str] | None = None,
-            timeout: float = CLI_TIMEOUT_SECONDS) -> dict:
+            timeout: float | None = None) -> dict:
     result = run_raw(*args, cwd=cwd, env=env, timeout=timeout)
     assert result.returncode == 0, result.stderr + result.stdout
     return json.loads(result.stdout)
 
 
 def run_raw(*args: str, cwd: Path | None = None, env: dict[str, str] | None = None,
-            timeout: float = CLI_TIMEOUT_SECONDS) -> subprocess.CompletedProcess[str]:
-    return run_process([sys.executable, str(SCRIPT), *args], cwd=cwd or ROOT, env=env, timeout=timeout)
+            timeout: float | None = None) -> subprocess.CompletedProcess[str]:
+    """A command of the helper. It runs in this process, unless the test needs one that can be stopped or stand beside another."""
+    from program_support import run_here, runs_here
+
+    if timeout is None and runs_here(env):
+        return run_here(SCRIPT, args, cwd or ROOT, env, CLI_TIMEOUT_SECONDS)
+    return run_process([sys.executable, str(SCRIPT), *args], cwd=cwd or ROOT, env=env, timeout=timeout or CLI_TIMEOUT_SECONDS)
 
 
 def run_script_raw(
@@ -118,7 +123,7 @@ def run_script_raw(
     return run_process([sys.executable, str(script), *args], cwd=cwd or script.parents[1], env=env, timeout=timeout)
 
 
-def run_text(*args: str, cwd: Path | None = None, timeout: float = CLI_TIMEOUT_SECONDS) -> str:
+def run_text(*args: str, cwd: Path | None = None, timeout: float | None = None) -> str:
     result = run_raw(*args, cwd=cwd, timeout=timeout)
     assert result.returncode == 0, result.stderr + result.stdout
     return result.stdout
