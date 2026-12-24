@@ -82,6 +82,7 @@ def test_listing_metadata_meets_directory_limits() -> None:
     for key in ("logo", "composerIcon"):
         view_box = re.search(r'viewBox="0 0 (\d+) (\d+)"', (ROOT / interface[key]).read_text(encoding="utf-8"))
         assert view_box and view_box[1] == view_box[2] and int(view_box[1]) >= 48, key
+    assert interface["websiteURL"] == codex["homepage"] == claude["homepage"] != codex["repository"]
     assert interface["privacyPolicyURL"] == codex["repository"] + "#privacy-and-data"
     assert "\n## Privacy and data\n" in (ROOT / "README.md").read_text(encoding="utf-8")
     assert interface["termsOfServiceURL"] == codex["repository"] + "/blob/main/LICENSE" and (ROOT / "LICENSE").is_file()
