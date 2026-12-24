@@ -21,7 +21,7 @@ Use nicodeen to build this plan with four agents at once.
 
 You need a finished [plan](/build#get-only-the-plan-first), or a [project](/large-projects) whose units have
 one. Commit your changes, and stay on the branch that the work should land on. Each agent is a session of its
-own on your subscription or API key, so four of them reach a usage limit about four times as soon.
+own on your subscription or API key, so four reach a usage limit about four times as soon.
 
 ## What runs at once
 
@@ -74,15 +74,15 @@ Yours to decide:
     To send it back: …
 ```
 
-Your agent answers what the plan and the code can answer, and asks you the rest. Entries that two parts added to
-one list both stay. Any other clash goes to the later agent with both sides, and nicodeen names each line that
-got lost.
+Your agent answers what the plan and the code can answer, and asks you the rest. Entries that two parts added
+to one list both stay. Any other clash goes to the later agent with both sides, and nicodeen names each line
+that got lost.
 
 ## When something stops
 
 Say “Use nicodeen to go on with the parallel build”. A closed terminal, a restart or a compacted conversation
 loses nothing. An agent that died goes on in its own conversation, or a new one takes over its files. A
-worktree goes once its work is in, and never with work that is nowhere else.
+worktree goes once its work is in, never with work that is nowhere else.
 
 ## Run the commands yourself
 
@@ -117,7 +117,7 @@ A new worktree has no ignored files. List settings that the tests need, such as 
 
 ## What the agents may do alone
 
-They edit files in their own worktree, and run nicodeen and the checks of their part. Claude Code refuses them
-other commands, and Codex keeps them in its sandbox. They push nothing and start no agents.
+They edit files in their own worktree, and run nicodeen and the checks of their part. Claude Code and Gemini CLI
+refuse them other commands, and Codex keeps them in its sandbox. They push nothing and start no agents.
 
 Several people on one repository use a [team board](/team) instead.
