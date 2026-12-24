@@ -60,6 +60,8 @@ ONCE = re.compile(rb"\b(?:by|using)\W+(?:[\w.-]+\W+){0,4}?(?:(?-i:AI|LLM)|claude
                   rb"|\b(?:and|then|now)\s(?:is\s)?(?:edited|kept|maintained|changed)\sby\shand\b", re.IGNORECASE)
 DATA = re.compile(rb"\bRun(?:Python|SQL)\(")  # Django writes the frame of such a migration, and people what it does.
 COMMENT = re.compile(rb" ?(?:#|//|/?\*|--|;|<!--|\"\"\")")  # Not further in, where it is about a field.
+BLOCK = re.compile(rb" ?(/\*|<!--|\"\"\")")
+CLOSED = {b"/*": b"*/", b"<!--": b"-->", b'"""': b'"""'}  # What ends a comment that goes on over lines, which need no sign of their own.
 MARKS = re.compile(rb"^(?:<!--|[^\w@<])*")
 OPENS = re.compile(rb"`|\"\"\"|'''")  # A text that goes on over lines: what stands there is no comment, but what a generator writes.
 # At the end of a line, these say that the sentence goes on, so that the next line does not begin one.
@@ -75,7 +77,7 @@ CODE = _finish_check.WRITTEN | {f".{ending}" for ending in """html htm erb haml 
 TRIES = re.compile(r"\.e2e\.\w+$|(?:^|/)(?:e2e|playwright|cypress|testdata|__(?:mocks|fixtures|snapshots)__)/")
 PACKED = 500  # Bytes a line holds on average in a file that was minified.
 ARGUMENTS = 20_000  # Characters of rules or names that one command takes: Windows allows 32,767, and Git finds a longer pattern too large.
-GREP = ("grep", "-zI", "--full-name", "--no-color", "--no-line-number", "--no-column")  # A user may have set any of this otherwise.
+GREP = ("grep", "-zI", "--full-name", "--no-color", "--no-line-number", "--no-column", "--no-recurse-submodules")  # A user may have set any of this otherwise.
 LONGEST = 16 << 20  # Bytes past which a file is not read. Code that people wrote comes to a few megabytes.
 LINK, BINARY = "a link or a submodule", "not text"  # What is no code of the project whatever its name, as `change_snapshot.look` says it.
 NO_TEXT = re.compile("[\udc80-\udcff]")  # The bytes that are no UTF-8, as Python hands them on.
@@ -183,7 +185,14 @@ def _signed(head: bytes, warned: bool) -> bool:
     """Whether a comment at the top of a file says that a tool wrote it, and `warned` that it has to tell people not to edit it as well."""
     lines = head.split(b"\n") if b"generated" in head.lower() else []
     top = takewhile(lambda line: COMMENT.match(line) or b"<<" not in line and len(OPENS.findall(line)) % 2 == 0, lines)
-    comments = [MARKS.sub(b"", line) if COMMENT.match(line) else None for line in top]
+    comments: list[bytes | None] = []
+    until = b""
+    for line in top:
+        comments.append(MARKS.sub(b"", line) if until or COMMENT.match(line) else None)
+        block = None if until else BLOCK.match(line)
+        until = CLOSED[block[1]] if block else until
+        if until and until in line[block.end() if block else 0:]:
+            until = b""
     begins = [b"\n".join(takewhile(bool, comments[at:at + 3])) for at, (above, line) in enumerate(zip([None, *comments], comments)) if line and not RUNS_ON.search(above or b"")]
     return any(GENERATED.match(said) and (WARNS.search(said) or not warned and not ONCE.search(said)) for said in begins)
 

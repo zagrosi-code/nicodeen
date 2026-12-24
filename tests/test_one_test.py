@@ -2,6 +2,7 @@
 
 import json
 from pathlib import PurePosixPath
+import time
 
 import pytest
 
@@ -21,7 +22,7 @@ A_TEST = {".py": "def test_it(): ...\n", ".ts": "it('works', () => {});\n", ".js
           ".java": "class NAME {\n    @Test void works() {}\n}\n", ".kt": "class NAME {\n    @Test fun works() {}\n}\n", ".rb": "it 'works' do\nend\n", ".php": "public function testIt() {}\n",
           ".cs": "public class NAME\n{\n    [Fact] public void Works() {}\n}\n", ".rs": "#[test]\nfn works() {}\n", ".swift": "final class NAME: XCTestCase {\n    func testIt() {}\n}\n",
           ".exs": 'test "works" do\nend\n'}
-MAVEN, VITEST, PHPUNIT = "<project/>\n", '{"devDependencies": {"vitest": "3"}}', '{"require-dev": {"phpunit/phpunit": "^12"}}'
+MAVEN, TILL, VITEST, PHPUNIT = "<project/>\n", "<project><modules><module>till</module></modules></project>\n", '{"devDependencies": {"vitest": "3"}}', '{"require-dev": {"phpunit/phpunit": "^12"}}'
 UNIT = "import unittest\n\n\nclass BillingTest(unittest.TestCase): ...\n"
 # The files of a small project, the test that covers its billing, and the command that runs just that one. A test without a text holds one.
 PROJECTS = {
@@ -114,9 +115,9 @@ PROJECTS = {
     "Go with a tag": ({"go.mod": "module shop\n", "till/billing.go": "", "till/billing_test.go": "//go:build integration && !windows && go1.22\n\npackage till\n\nfunc TestIt(t *testing.T) {}\n"},
                       "till/billing_test.go", "go test -tags integration ./till"),
     "Maven": ({"pom.xml": MAVEN, "mvnw": "", "src/main/java/shop/Billing.java": "", "src/test/java/shop/BillingTest.java": ""}, "src/test/java/shop/BillingTest.java", "./mvnw test -Dtest=BillingTest"),
-    "Maven in a folder": ({"backend/pom.xml": MAVEN, "backend/mvnw": "", "backend/till/pom.xml": MAVEN, "backend/till/src/main/java/Billing.java": "", "backend/till/src/test/java/BillingTest.java": ""},
+    "Maven in a folder": ({"backend/pom.xml": TILL, "backend/mvnw": "", "backend/till/pom.xml": MAVEN, "backend/till/src/main/java/Billing.java": "", "backend/till/src/test/java/BillingTest.java": ""},
                           "backend/till/src/test/java/BillingTest.java", "cd backend && ./mvnw -pl till test -Dtest=BillingTest"),
-    "Maven and a module beside it": ({"pom.xml": MAVEN, "core/pom.xml": MAVEN, "core/src/main/java/Money.java": "", "till/src/main/java/Billing.java": "", "till/src/test/java/BillingTest.java": "",
+    "Maven and a module beside it": ({"pom.xml": TILL, "core/pom.xml": MAVEN, "core/src/main/java/Money.java": "", "till/src/main/java/Billing.java": "", "till/src/test/java/BillingTest.java": "",
                                       "till/pom.xml": "<project><dependency><groupId>shop</groupId><artifactId>shop-core</artifactId></dependency></project>"},
                                      "till/src/test/java/BillingTest.java", "mvn -pl till -am test -Dtest=BillingTest -Dsurefire.failIfNoSpecifiedTests=false"),
     "Gradle": ({"gradlew": "", "core/build.gradle.kts": "", "core/src/main/kotlin/Billing.kt": "", "core/src/test/kotlin/BillingTests.kt": ""}, "core/src/test/kotlin/BillingTests.kt",
@@ -171,6 +172,7 @@ BY_NODE = "import { test } from 'node:test';\ntest('works', () => {});\n"
 SHARED_OUT = {"package.json": '{"scripts": {"test": "npm-run-all test:*", "test:unit": "vitest --run --pool=forks", "test:prompt": "mocha \\"src/prompt/**/test/**/*.test.{ts,tsx}\\"", "test:extension": "vscode-test"}}',
               "vite.config.ts": "export default defineConfig(({ mode }) => ({ test: { include: ['**/*.spec.ts', '**/*.spec.tsx'], exclude } }));\n", ".mocharc.js": "module.exports = { require: ['tsx'], ui: 'tdd' };\n"}
 IN_BACKEND, IMPORTS_SHOP = "backend/tests/test_desk.py", "from shop.desk import total\n\ndef test_total(): ...\n"
+HELPED, BY_UNITTEST = f"from helpers import make\n{IMPORTS_SHOP}", "import unittest\n\nclass DeskTest(unittest.TestCase): ...\n"
 # What a project says of its tests, one of them, and the command for it, or none where that may run others, none, or this one without what it needs.
 COMMANDS = {
     # What a test of Python imports is found from the folder that holds it.
@@ -183,6 +185,31 @@ COMMANDS = {
     "a package at the top": ({"shop/desk.py": "", "backend/shop/desk.py": "", IN_BACKEND: IMPORTS_SHOP}, IN_BACKEND, "python -m pytest backend/tests/test_desk.py"),
     "a package in src": ({"src/shop/desk.py": "", "backend/shop/desk.py": "", IN_BACKEND: IMPORTS_SHOP}, IN_BACKEND, "python -m pytest backend/tests/test_desk.py"),
     "fixtures at the top": ({"conftest.py": "", "backend/shop/desk.py": "", IN_BACKEND: IMPORTS_SHOP}, IN_BACKEND, "python -m pytest backend/tests/test_desk.py"),
+    "help that pytest finds by itself": ({"requirements.txt": "pytest\n", "shop/__init__.py": "", "tests/conftest.py": "", "tests/helpers.py": "", "tests/unit/test_desk.py": HELPED}, "tests/unit/test_desk.py",
+                                         "python -m pytest tests/unit/test_desk.py"),
+    "the same in a folder": ({"backend/requirements.txt": "pytest\n", "backend/shop/desk.py": "", "backend/tests/conftest.py": "", "backend/tests/helpers.py": "", "backend/tests/unit/test_desk.py": HELPED},
+                             "backend/tests/unit/test_desk.py", "cd backend && python -m pytest tests/unit/test_desk.py"),
+    "help above a package of tests": ({"desk/tests/__init__.py": "", "desk/helpers.py": "", "desk/tests/test_desk.py": "import helpers\n\ndef test_it(): ...\n"}, "desk/tests/test_desk.py",
+                                      "python -m pytest desk/tests/test_desk.py"),
+    "a package up to the top": ({"__init__.py": "", "tests/__init__.py": "", "tests/test_desk.py": IMPORTS_SHOP}, "tests/test_desk.py", "python -m pytest tests/test_desk.py"),
+    "fixtures over help": ({"backend/conftest.py": "", "backend/helpers.py": "", "backend/tests/unit/test_desk.py": HELPED}, "backend/tests/unit/test_desk.py", "python -m pytest backend/tests/unit/test_desk.py"),
+    "fixtures over help that pytest does not look for": ({"pyproject.toml": "[tool.pytest.ini_options]\naddopts = '--import-mode=importlib'\n", "backend/conftest.py": "", "backend/helpers.py": "",
+                                                          "backend/tests/unit/test_desk.py": HELPED}, "backend/tests/unit/test_desk.py", "cd backend && python -m pytest tests/unit/test_desk.py"),
+    "another package of its name at the top": ({"shop/till.py": "", "backend/shop/desk.py": "", IN_BACKEND: IMPORTS_SHOP}, IN_BACKEND, "cd backend && python -m pytest tests/test_desk.py"),
+    "another one, and a module by its name": ({"shop/till.py": "", "backend/shop/desk.py": "", IN_BACKEND: "from shop import desk\n\ndef test_it(): ...\n"}, IN_BACKEND, "cd backend && python -m pytest tests/test_desk.py"),
+    "a module that a build makes": ({"shop/till.py": "", "backend/shop/till.py": "", IN_BACKEND: IMPORTS_SHOP}, IN_BACKEND, "python -m pytest backend/tests/test_desk.py"),
+    "Django beside a project with pytest": ({"backend/manage.py": "", "ml/tests/conftest.py": "", "ml/pytest.ini": "", "backend/shop/tests.py": "from django.test import TestCase\n\nclass DeskTest(TestCase): ...\n"},
+                                            "backend/shop/tests.py", "cd backend && python manage.py test shop.tests"),
+    "Flask, whose program is called like Django's": ({"manage.py": "from flask_script import Manager\n", "tests/test_desk.py": BY_UNITTEST}, "tests/test_desk.py", "python -m unittest tests/test_desk.py"),
+    "a folder that Python has a package for": ({"test/test_desk.py": BY_UNITTEST}, "test/test_desk.py", "python -m unittest discover -s test -p test_desk.py"),
+    "a folder that is one of its own": ({"test/__init__.py": "", "test/test_desk.py": BY_UNITTEST}, "test/test_desk.py", "python -m unittest test/test_desk.py"),
+    # One test covers too few lines for a project that counts them.
+    "lines counted by a string": ({"pyproject.toml": "[tool.pytest.ini_options]\naddopts = '-q --cov=shop --cov-fail-under=90'\n"}, "tests/test_desk.py", "python -m pytest --no-cov tests/test_desk.py"),
+    "lines counted by a list": ({"pyproject.toml": "[tool.pytest.ini_options]\naddopts = [\n  '-q',\n  '--cov',\n]\n"}, "tests/test_desk.py", "python -m pytest --no-cov tests/test_desk.py"),
+    "lines counted by old settings": ({"setup.cfg": "[tool:pytest]\naddopts =\n    -q\n    --cov=shop\n"}, "tests/test_desk.py", "python -m pytest --no-cov tests/test_desk.py"),
+    "lines counted by settings of its own": ({"backend/pytest.ini": "[pytest]\naddopts = --cov\n"}, "backend/tests/test_desk.py", "python -m pytest --no-cov backend/tests/test_desk.py"),
+    "lines counted further up": ({"pyproject.toml": "[tool.pytest.ini_options]\naddopts = '--cov'\n", "backend/pytest.ini": ""}, "backend/tests/test_desk.py", "python -m pytest backend/tests/test_desk.py"),
+    "lines that another option speaks of": ({"pytest.ini": "[pytest]\naddopts = -q\nmarkers =\n    slow: not with --cov\n"}, "tests/test_desk.py", "python -m pytest tests/test_desk.py"),
     "a folder called like a library": ({"requirements.txt": "shop>=2\n", "backend/shop/desk.py": "", IN_BACKEND: IMPORTS_SHOP}, IN_BACKEND, "python -m pytest backend/tests/test_desk.py"),
     "a folder called like a standard module": ({"backend/email/desk.py": "", IN_BACKEND: "import email\n\ndef test_it(): ...\n"}, IN_BACKEND, "python -m pytest backend/tests/test_desk.py"),
     "two folders that hold a part each": ({"app/shop/desk.py": "", "app/web/till.py": "", "app/web/tests/test_desk.py": "import shop, till\nimport till\n\ndef test_it(): ...\n"}, "app/web/tests/test_desk.py",
@@ -262,6 +289,16 @@ COMMANDS = {
     "a folder that Jest passes over": ({"package.json": '{"scripts": {"test": "jest"}, "jest": {"testPathIgnorePatterns": ["/node_modules/", "<rootDir>/test/"]}}'}, DESK, None),
     "lists of files whose lines are counted": (scripts(test="vitest run") | {"vitest.config.ts": "export default { test: { coverage: { include: ['src/**'], exclude: ['**/*.test.js'], thresholds: { lines: 9 } } } };\n"}, DESK,
                                                "npx vitest run test/desk.test.js"),
+    "files that a plugin leaves out": (scripts(test="vitest run") | {"vitest.config.ts": "export default { plugins: [dts({ exclude: ['test/**/*.test.js'] })], test: { globals: true } };\n"}, DESK,
+                                       "npx vitest run test/desk.test.js"),
+    "files left out two braces deep": (scripts(test="vitest run") | {"vitest.config.ts": "export default { test: { coverage: { v8: { all: { exclude: ['test/**'] } } }, include: ['test/**'] } };\n"}, DESK,
+                                       "npx vitest run test/desk.test.js"),
+    "lines that Jest's settings count": ({"package.json": '{"scripts": {"test": "jest"}, "jest": {"collectCoverage": true, "coverageThreshold": {"global": {"lines": 90}}}}'}, DESK, "npx jest --no-coverage test/desk.test.js"),
+    "lines that Vitest's settings count": (scripts(test="TZ=UTC vitest run") | {"vitest.config.ts": "export default { test: { coverage: { thresholds: { lines: 9 }, enabled: true } } };\n"}, DESK,
+                                           "npm run test -- --no-coverage test/desk.test.js"),
+    "lines that they count when told to": (scripts(test="vitest run") | {"vitest.config.ts": "export default { test: { coverage: { enabled: false } } };\n"}, DESK, "npx vitest run test/desk.test.js"),
+    "a program that has Jest in it": ({"package.json": '{"scripts": {"test": "react-scripts test"}, "jest": {"collectCoverageFrom": ["src/**"]}}'}, DESK, None),
+    "one beside Jest itself": ({"package.json": '{"scripts": {"test": "react-scripts test"}, "jest": {}, "devDependencies": {"jest": "30"}}'}, DESK, "npx jest test/desk.test.js"),
     "files that AVA takes": ({"package.json": '{"scripts": {"test": "ava"}, "ava": {"files": ["test/**/*.test.js"]}}'}, DESK, "npx ava test/desk.test.js"),
     "files that AVA leaves out": ({"package.json": '{"scripts": {"test": "ava"}, "ava": {"files": ["src/**/*.test.js"]}}'}, DESK, None),
     "a file that sets up for Mocha": (scripts(test="mocha test/setup.js 'test/**/*.test.js'"), DESK, None),
@@ -282,6 +319,7 @@ COMMANDS = {
     "a program that looks for the files": (scripts(test="glob -c \"tsx --test\" './test/**/*.js'"), DESK, "npx tsx --test test/desk.test.js"),
     "Node after a build": (scripts(test="npm run build && node --test"), DESK, None),
     "Node after a build before": (scripts(pretest="npm run build", test="node --test"), DESK, None),
+    "Node after other tests": (scripts(test="vitest run src && node --test test/"), DESK, "node --test test/desk.test.js"),
     "Node after a check": (scripts(pretest="npm run typecheck", test="npm run lint && node --test"), DESK, "node --test test/desk.test.js"),
     "a loader after a compiler, which it does without": (scripts(test="tsc && tsx --test test/*.js"), DESK, "npx tsx --test test/desk.test.js"),
     "a script that takes the same word": (scripts(test="node tools/run.js --test"), DESK, None),
@@ -306,13 +344,26 @@ COMMANDS = {
     "a condition of the project's own": ({"Cargo.toml": "", "tests/desk.rs": "#![cfg(all(loom, feature = \"mail\"))]\n"}, "tests/desk.rs", None),
     "a manifest that can't be read": ({"Cargo.toml": "[package\n"}, "tests/desk.rs", None),
     "a module of a folder's tests": ({"Cargo.toml": ""}, "tests/till/desk.rs", None),
+    "a module of a folder that is a test": ({"Cargo.toml": "", "tests/till/main.rs": ""}, "tests/till/desk/mod.rs", "cargo test --test till desk::"),
+    "one that the manifest names": ({"Cargo.toml": '[package]\nautotests = false\n\n[[test]]\nname = "all"\npath = "tests/till/main.rs"\n\n[[test]]\nname = "mail"\n', "tests/till/main.rs": ""}, "tests/till/desk.rs",
+                                    "cargo test --test all desk::"),
+    "one that nothing names": ({"Cargo.toml": "[package]\nautotests = false\n", "tests/till/main.rs": ""}, "tests/till/desk.rs", None),
+    "a program at a path of its own": ({"Cargo.toml": '[[bin]]\nname = "desk"\npath = "src/server.rs"\nrequired-features = ["cli"]\n'}, "src/server.rs", "cargo test --features cli --bin desk"),
+    "a library at a path of its own": ({"Cargo.toml": '[lib]\npath = "src/desk.rs"\n'}, "src/desk.rs", "cargo test --lib"),
     "tags that Go must not have": ({"go.mod": "", "desk_test.go": "//go:build !(integration || e2e) && mail\n\npackage till\n"}, "desk_test.go", "go test -tags mail ."),
     "a file that Go passes over": ({"go.mod": "", "desk_test.go": "//go:build ignore\n\npackage till\n"}, "desk_test.go", None),
     "Go without a module": ({}, "desk_test.go", None),
-    "Maven by a version of its own": ({"pom.xml": MAVEN, "till/pom.xml": "<project><dependency><artifactId>money</artifactId><version>${project.version}</version></dependency></project>"},
+    "Maven by a version of its own": ({"pom.xml": TILL, "till/pom.xml": "<project><dependency><artifactId>money</artifactId><version>${project.version}</version></dependency></project>"},
                                       "till/src/test/java/DeskTest.java", "mvn -pl till -am test -Dtest=DeskTest -Dsurefire.failIfNoSpecifiedTests=false"),
-    "Maven and what comes from elsewhere": ({"pom.xml": MAVEN, "core/pom.xml": MAVEN, "junit/README.md": "", "till/pom.xml": "<project><parent><artifactId>core</artifactId></parent><dependency><artifactId>junit</artifactId></dependency></project>"},
+    "Maven and what comes from elsewhere": ({"pom.xml": TILL, "core/pom.xml": MAVEN, "junit/README.md": "", "till/pom.xml": "<project><parent><artifactId>core</artifactId></parent><dependency><artifactId>junit</artifactId></dependency></project>"},
                                             "till/src/test/java/DeskTest.java", "mvn -pl till test -Dtest=DeskTest"),
+    "Maven by way of a folder in between": ({"pom.xml": "<modules>\n  <module> desk/pom.xml </module>\n</modules>", "desk/pom.xml": TILL, "desk/till/pom.xml": MAVEN}, "desk/till/src/test/java/DeskTest.java",
+                                            "mvn -pl desk/till test -Dtest=DeskTest"),
+    "a module that no other builds": ({"pom.xml": "<!-- <module>till</module> --><profile><id>all</id><module>till</module></profile>", "mvnw": "", "till/pom.xml": MAVEN}, "till/src/test/java/DeskTest.java",
+                                      "cd till && ../mvnw test -Dtest=DeskTest"),
+    "a module that is built unless told otherwise": ({"pom.xml": "<profile><activation><activeByDefault>true</activeByDefault></activation><module>till</module></profile>", "till/pom.xml": MAVEN},
+                                                     "till/src/test/java/DeskTest.java", "mvn -pl till test -Dtest=DeskTest"),
+    "the first project of Gradle's": ({"gradlew": "", "build.gradle": "", "till/build.gradle": ""}, "src/test/java/DeskTest.java", "./gradlew :test --tests '*DeskTest'"),
     "a folder that no task of Gradle is called after": ({"gradlew": "", "build.gradle": ""}, "src/integration-test/java/DeskIT.java", None),
     "Swift that only Xcode builds": ({"Shop.xcodeproj/project.pbxproj": ""}, "Tests/DeskTests.swift", None),
     # What a test in Python is written for.
@@ -401,6 +452,14 @@ ABOUT = {
                                                       "src/Mail/PriceFilter.php", ["tests/Mail/PriceFilterTest.php", "tests/Integration/Mail/PriceFilterTest.php"]),
     "a name that goes on": ({"tests/Mail/PriceFilterRuleTest.php": A_TEST[".php"], "tests/Mail/MoneyTest.php": "public function testIt() { new PriceFilter(); }\n"}, "src/Mail/PriceFilter.php", ["tests/Mail/MoneyTest.php"]),
     "a namesake of another package": ({"src/Letters/Mail/PriceFilter.php": "", "tests/MoneyTest.php": "use Shop\\Letters\\Mail\\PriceFilter;\npublic function testIt() {}\n"}, "src/Till/Mail/PriceFilter.php", []),
+    "a file whose name has a sign in it": ({"test/checkout.test.ts": "import * as till from '@/ui/price-filter';\nit('works', () => till.start());\n", "test/mail.test.ts": A_TEST[".ts"]},
+                                           "src/ui/price-filter.ts", ["test/checkout.test.ts"]),
+    "that of the folder which a path from the root names": ({"src/index.ts": "", "docs/till/index.ts": "", "test/desk.test.ts": "import page from '@/ui/till';\nit('works', page);\n"}, "src/ui/till/index.ts", ["test/desk.test.ts"]),
+    "that of the nearest folder of its name": ({"docs/till/index.ts": "", "src/desk/desk.test.ts": "import page from '@/till';\nit('works', page);\n"}, "src/till/index.ts", ["src/desk/desk.test.ts"]),
+    "a package by the name that it gives itself": ({"lib/till/index.ts": "", "packages/till/package.json": '{\n  "name": "@shop/till"\n}\n', "lib/desk.test.ts": "import page from '@shop/till';\nit('works', page);\n"},
+                                                   "packages/till/index.ts", ["lib/desk.test.ts"]),
+    "one beside an index that says nothing of its folder": ({"src/till/price.test.ts": "import { PriceFilter } from './index';\nit('works', () => PriceFilter());\n", "src/till/mail.test.ts": A_TEST[".ts"]},
+                                                            "src/till/index.ts", ["src/till/price.test.ts"]),
     "an annotation": ({"src/test/java/shop/MoneyTest.java": "class MoneyTest {\n    @PriceFilter @Test void works() {}\n}\n"}, "src/main/java/shop/PriceFilter.java", ["src/test/java/shop/MoneyTest.java"]),
 }
 DEFINES = {".py": "class PriceFilter: ...\n\n\ndef price(): ...\n", ".ts": "export function PriceFilter() {}\n", ".php": "class PriceFilter {}\n", ".java": "public @interface PriceFilter {}\n"}
@@ -445,7 +504,14 @@ def test_of_several_tests_the_one_that_is_about_a_file(forge, tmp_path, name):
     {"till/billing.go": "package till\n\nfunc SendReminder() {}\nfunc OverdueTotal() {}\n",  # The same names in a package that knows nothing of this one.
      "mail/flows_test.go": "package mail\n\nfunc TestIt(t *testing.T) { SendReminder(OverdueTotal()) }\n"},
     {"shop/billing.py": "def price(): ...\ndef tariff(): ...\n", "tests/test_desk.py": "from shop import desk\n\n\ndef test_it(): desk.price(desk.tariff())\n"},  # Two words that any file might define.
-    {"shop/till/billing.py": "class TillDesk: ...\n", "tests/test_desk.py": "import billing\n\n\ndef test_it(): billing.TillDesk()\n"}])  # A module at the root that is called like this one.
+    {"shop/till/billing.py": "class TillDesk: ...\n", "tests/test_desk.py": "import billing\n\n\ndef test_it(): billing.TillDesk()\n"},  # A module at the root that is called like this one.
+    {"src/till/index.ts": "", "docs/till/index.ts": "", "test/desk.test.ts": "import page from '@/till';\nit('works', page);\n"},  # One of two folders that are as far away.
+    {"src/till/index.ts": "", "test/desk.test.ts": "import page from '@shop/desk/till';\nit('works', page);\n"},  # A folder of its name in another one.
+    {"src/react/index.ts": "", "src/desk/desk.test.ts": "import { render } from '@testing-library/react';\nit('works', render);\n"},  # A library.
+    {"lib/desk/billing.rb": "class Billing\n  def send_reminder; end\n  def overdue_total; end\nend\n",  # Help for tests among the code of a library.
+     "lib/desk/test_case.rb": "class TestCase\n  def test_it; Billing.new.send_reminder(overdue_total); end\nend\n"},
+    {"till/billing.go": "package till\n\nfunc SendReminder() {}\nfunc OverdueTotal() {}\n", "till/test_helpers.go": "package till\n\nfunc testDesk() { SendReminder(OverdueTotal()) }\n"},
+    {"src/billing.rs": "pub fn send_reminder() {}\npub struct OverdueTotal;\n", "tests/common/mod.rs": "#[test]\nfn works() { send_reminder(OverdueTotal); }\n"}])  # A module that tests share.
 def test_a_file_is_not_given_the_tests_of_another(forge, tmp_path, files):
     source = next(iter(project(tmp_path, files)))
     assert forge.test_finder.Tests(tmp_path, files).of({source: files[source]}) == {source: []}
@@ -453,9 +519,24 @@ def test_a_file_is_not_given_the_tests_of_another(forge, tmp_path, files):
 
 def test_a_user_may_have_set_git_to_print_otherwise(forge, tmp_path):
     files = project(tmp_path, {"shop/billing.py": "def send_reminder(): ...\n", "tests/test_flows.py": "from shop.billing import send_reminder\n\n\ndef test_it(): send_reminder()\n"})
-    for name, value in (("color.ui", "always"), ("color.grep", "always"), ("grep.lineNumber", "true"), ("grep.column", "true")):
+    for name, value in (("color.ui", "always"), ("color.grep", "always"), ("grep.lineNumber", "true"), ("grep.column", "true"), ("submodule.recurse", "true")):
         git(tmp_path, "config", name, value)
     assert forge.test_finder.Tests(tmp_path, files).of({"shop/billing.py": files["shop/billing.py"]}) == {"shop/billing.py": ["tests/test_flows.py"]}
+
+
+@pytest.mark.parametrize("text", ["KEY = 0x" + "a1" * 50_000, "KEY = '" + "a-" * 50_000 + "'", "KEY = '" + "shop." * 20_000 + "'", "import " + "shop." * 20_000])
+def test_a_long_line_in_a_test_takes_no_time(forge, tmp_path, text):
+    files = project(tmp_path, {"shop/billing.py": "def send_reminder(): ...\n", "tests/till/test_billing.py": f"# A shop and its billing.\n{text}\n\n\ndef test_it(): ...\n"})
+    begun = time.monotonic()
+    assert forge.test_finder.Tests(tmp_path, files).of({"shop/billing.py": files["shop/billing.py"]}) == {"shop/billing.py": ["tests/till/test_billing.py"]}
+    assert forge.run_one_test.Runner(tmp_path, files)("tests/till/test_billing.py") == "python -m pytest tests/till/test_billing.py"
+    assert time.monotonic() - begun < 5
+
+
+def test_a_file_that_an_index_passes_on_may_have_a_test(forge, tmp_path):
+    files = project(tmp_path, {"src/money-format.ts": "const x = 1;\n", "src/index.ts": "export * from './money-format';\n", "src/desk-lamp.ts": "const y = 1;\n", "src/mail.test.ts": A_TEST[".ts"]})
+    tests = forge.test_finder.Tests(tmp_path, files)
+    assert [tests.unsure(path, files[path]) for path in ("src/money-format.ts", "src/desk-lamp.ts")] == [True, False]
 
 
 def test_a_test_counts_before_git_knows_it(forge, tmp_path):

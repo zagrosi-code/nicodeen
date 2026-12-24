@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 import functools
 from itertools import islice
 from pathlib import Path, PurePosixPath
@@ -22,6 +22,7 @@ from .request_words import stem, stems
 MARK = re.compile(r"(?:^|[._-])(?:tests?|specs?|cy|e2e)(?=[._-]|$)|^(?:Test|Spec)(?=[A-Z0-9_])|(?:Tests?|Specs?|IT)$")
 HELP = re.compile(r"(?:^|[._-])tests?[._-](?:utils?|helpers?|setup|support)$")  # For the tests in scripts; in Python, `test_utils.py` tests `utils.py`.
 NAME = re.compile(r"[A-Za-z_$][\w$]*")
+APART = re.compile(r"(?<![\w$])[\w$]+(?:[.-]+[\w$]+)+")  # A name that only a file may have, such as `money-format`, with or without its ending.
 BRINGS = re.compile(r"\s*(?:import|from|use|using|require\w*|include\w*|export\b.*\bfrom|\}\s*from|(?:const|let|var)\b.*\brequire\(|(?:jest|vi)\.mock)\b")
 PACKAGE = re.compile(r"^[ \t]*(?:import[ \t]+)?(?:[\w.]+[ \t]+)?\"([\w./~-]+)\"[ \t]*(?://.*)?$", re.MULTILINE)  # What Go brings in, on a line of its own.
 # What a line of Python brings in: how many folders up, the module, and the names from it, or the modules themselves.
@@ -30,9 +31,11 @@ MODULES = re.compile(r"\s*(?:from\s+(?P<up>\.*)(?P<module>[\w.]*)\s+import\b(?P<
 NEEDED = re.compile(r"""\b(?:from|import|require|mock|(?:import|require)Actual)\s*\(?\s*["'`]([^"'`\n]+)["'`]""")
 ENDING = re.compile(r"(?:/index)?(?:\.[cm]?[jt]sx?)?$")
 WHOLE = re.compile(r"""^[ \t]*(?:from[ \t]+[\w.]+[ \t]+import[ \t]*(?:\([^()]*\)|.*)|import\b[^;"'`]*["'`][^"'`\n]+["'`])""", re.MULTILINE)  # Either, with all names on its lines.
+OWN = re.compile(r"^[ \t]*\"name\"[ \t]*:[ \t]*\"([^\"]+)\"", re.MULTILINE)  # The name that a `package.json` gives its folder.
 # Names that many modules share, so that the folder has to tell which one is meant.
 SHARED = frozenset({"index", "__init__", "mod", "lib", "main"})
 ROOTS = frozenset({"src", "lib", "app", "source", "Sources", "test", "tests", "Tests", "spec", "__tests__"})
+ALIAS = re.compile(rf"^(?:[@~#$]/|(?:{'|'.join(sorted(ROOTS))})/)+")  # What a path within a package may begin with, as in `@/billing`. Others name a library.
 KINDS = frozenset({"unit", "integration", "functional", "feature", "features", "e2e", "acceptance", "cases"})  # Folders by what kind of test they hold.
 SCRIPTS = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
 STRICT = (".py", *SCRIPTS)  # Where a test has to bring in what it is about.
@@ -116,6 +119,12 @@ def text_of(root: Path, name: str, closed: set[str] | None = None) -> str:
         return ""
 
 
+def _named_in(text: str) -> set[str]:
+    """The names in some code, and those of files."""
+    files = APART.findall(text)
+    return {*NAME.findall(text), *files, *(file.rpartition(".")[0] for file in files)}
+
+
 def telling(text: str) -> set[str]:
     """The names a file defines that are particular enough to recognize elsewhere."""
     return {name for line in text.split("\n") if (name := defined(line)[0]) and (_doc_check.TELLING.search(name) or name[0].isupper() and len(name) > 4)}
@@ -134,6 +143,7 @@ class Tests:
         self.tests = _tests(names)
         self.widely: set[str] = set()  # Files that so many tests use that none of them is about it.
         self.nearest: dict[tuple[object, str, str, bool], list[tuple[tuple[int, int], str]]] = {}
+        self.closest: dict[tuple[str, str], str] = {}
         for path in names:
             if path in self.tests:
                 self.named[key(path)].append(path)
@@ -164,7 +174,7 @@ class Tests:
         if self.gaps or path in self.widely or any({*said(path)} <= {*said(test)} for test in self.tests):
             return True
         file = PurePosixPath(path)
-        passed_on = any(file.stem in NAME.findall(text_of(self.root, str(file.with_name(index)))) for index in ("__init__.py", "index.ts", "index.js"))
+        passed_on = any(file.stem in _named_in(text_of(self.root, str(file.with_name(index)))) for index in ("__init__.py", "index.ts", "index.js"))
         return not telling(text) and (passed_on or file.suffix not in STRICT)
 
     def of(self, files: Mapping[str, str], most: int = 3) -> dict[str, list[str]]:
@@ -260,13 +270,14 @@ class Tests:
 
         found: dict[str, list[tuple[str, str]]] = defaultdict(list)
         for batch in batches:
+            wanted = {*batch}
             # One pattern for all is many times faster than one for each, where Git was built with it.
             raw = grep("-P", "-e", rf"\b(?:{'|'.join(map(re.escape, batch))})\b")
             if raw is None:
                 raw = grep("-wF", *(part for name in batch for part in ("-e", name)))
             for row in (raw or b"").decode("utf-8", "replace").split("\n"):
                 path, _, line = row.partition("\0")
-                for name in {*NAME.findall(line)}.intersection(batch) if path in self.tests else ():
+                for name in _named_in(line) & wanted if path in self.tests else ():
                     found[name].append((path, line))
         return found
 
@@ -284,15 +295,31 @@ class Tests:
             for test in tests:
                 used[test].append(own)
         score = {test: len(own) for test, own in used.items() if len(own) > 1 or alone and key(own[0]) == name}
-        near = [(test, line) for test, line in lines.get(stem, ()) if _akin(path, test)]
-        exact = {test for test, line in near if _leads(line, test, path)}
+        # A test beside `index.ts` brings it in without a word of its folder.
+        near = [each for word in (stem, *(names if shared else ())) for each in lines.get(word, ()) if _akin(path, each[0])]
+        package = OWN.search(text_of(self.root, posixpath.join(posixpath.dirname(path), "package.json"))) if shared and path.endswith(SCRIPTS) else None
+        exact = {test for test, line in near if _leads(line, test, path) or package and re.search(rf"[\"'`]{re.escape(package[1])}[\"'`]", line)}
         if len(exact) > MANY:
             self.widely.add(path)
         for test, line in near if len(exact) <= MANY else ():
-            if test in exact or BRINGS.match(line) and (shared or alone and _doc_check.TELLING.search(stem) or _spells(line, path)):
+            if test in exact or BRINGS.match(line) and (alone and _doc_check.TELLING.search(stem) or (self._meant(line, test, path) if shared else _spells(line, path))):
                 score[test] = score.get(test, 0) + 1
         # Where another file has the same name, a test of its package may well use the same names.
         return sorted((test for test in score if alone or test in exact or _package(test) == _package(path)), key=lambda test: (-score[test], -said[test], test))
+
+
+    def _meant(self, line: str, test: str, path: str) -> bool:
+        """Whether a line that brings in a folder means that of this file, such as `index.ts`: the one that it names after the folder above, or where
+        it names none, as in `@/billing`, the one with the most folders in common with the test."""
+        if _spells(line, posixpath.dirname(path)):
+            return True
+        name = key(path)
+        if path.endswith(SCRIPTS) and _called(path) not in {ALIAS.sub("", way).partition("/")[0] for way in NEEDED.findall(line) if ALIAS.match(way)}:
+            return False
+        if (name, test) not in self.closest:
+            common = sorted(((len(posixpath.commonprefix([PurePosixPath(other).parts, PurePosixPath(test).parts])), other) for other in self.sources[name]), reverse=True)
+            self.closest[name, test] = common[0][1] if len(common) == 1 or common[0][0] > common[1][0] else ""
+        return self.closest[name, test] == path
 
 
 def _called(path: str) -> str:
@@ -308,7 +335,7 @@ def _spells(text: str, path: str) -> bool:
     if folder not in text or stem not in text:
         return False
     folder, stem = re.escape(folder), re.escape(stem)
-    before = re.findall(rf"(?:(@?[\w-]+)[./\\]+)?\b{folder}\b(?:\W+import)?\W+{stem}\b", text)
+    before = re.findall(rf"(?:(?<![\w-])(@?[\w-]+)[./\\]+)?\b{folder}\b(?:\W+import)?\W+{stem}\b", text)
     if any(one[:1] in ("", "@") or above in ("", *ROOTS) or one.lower() == above.lower() for one in before):  # After another folder it is another file.
         return True
     return bool(folder and re.search(rf"\b{folder}[./]\$?\{{", text) and re.search(rf"[\"'`]{stem}[\"'`]", text))
@@ -324,19 +351,24 @@ def _spelled(source: str) -> frozenset[str]:
     return frozenset((*(f"./{one}" for one in whole), *(modules if file.suffix == ".py" else ())))
 
 
+def modules_of(text: str) -> Iterator[tuple[int, list[str]]]:
+    """What each import in some Python brings in: how many dots it begins with, and the modules. A name from a module may be one of its own."""
+    for found in filter(None, map(MODULES.match, text.split("\n"))):
+        if found["whole"] is not None:
+            yield 0, [name.split()[0] for name in found["whole"].split(",") if name.strip()]
+        else:
+            yield len(found["up"]), [found["module"], *(f"{found['module']}.{name}".lstrip(".") for name in NAME.findall(found["names"]))]
+
+
 def _leads(text: str, test: str, source: str) -> bool:
     """Whether an import in a test leads to exactly this file."""
     here, ways = posixpath.dirname(test), _spelled(source)
     if not source.endswith(".py"):
         return any(f"./{posixpath.normpath(posixpath.join(here, ENDING.sub('', path)))}" in ways for path in NEEDED.findall(text) if path.startswith("."))
-    for found in filter(None, map(MODULES.match, text.split("\n"))):
-        if found["whole"] is not None:
-            modules = [name.split()[0] for name in found["whole"].split(",") if name.strip()]
-        else:
-            modules = [found["module"], *(f"{found['module']}.{name}".lstrip(".") for name in NAME.findall(found["names"]))]
+    for up, modules in modules_of(text):
         paths = [name.replace(".", "/") for name in modules]
-        if found["up"]:
-            above = posixpath.join(here, *[".."] * (len(found["up"]) - 1))
+        if up:
+            above = posixpath.join(here, *[".."] * (up - 1))
             paths = [f"./{posixpath.normpath(posixpath.join(above, path))}" for path in paths]
         if not ways.isdisjoint(paths):
             return True
@@ -373,15 +405,19 @@ def _particular(path: str, text: str) -> list[str]:
     return sorted(telling(text) | own, key=lambda name: (key(name) != key(path), name[0] == "_", -len(name), name))
 
 
-def _tests(names: Iterable[str]) -> set[str]:
+def _tests(names: Collection[str]) -> set[str]:
     """The files that are named like tests a runner takes, not like data or help for them. A script without such a name counts as well below
     `__tests__`, and in another folder of tests where no script has one."""
     tests, plain, marked = set(), [], set()
+    # Cargo runs every file in the folder `tests`, and as one test those of a folder in it that holds a `main.rs`.
+    whole = {file.parent for file in map(PurePosixPath, (name for name in names if name.endswith("/main.rs"))) if file.parent.parent.name == "tests"}
     for file in map(PurePosixPath, filter(_recognize_tests.is_test_path, names)):
         folder = next((at for at, part in enumerate(file.parts[:-1]) if _recognize_tests.is_test_path(f"{part}/x")), None)
         above = None if folder is None else file.parts[:folder + 1]
-        # Cargo runs every file in its folder.
-        if MARK.search(file.stem) and not (file.suffix in SCRIPTS and HELP.search(file.stem)) or file.suffix == ".rs" and file.parent.name == "tests":
+        if (file.suffix == ".go" or file.suffix == ".rb" and not above) and not file.stem.endswith(("_test", "_spec")):
+            continue  # Go takes no other name, and Ruby one that begins with `test_` only in a folder of tests.
+        rust = file.suffix == ".rs" and (file.parent.name == "tests" or not whole.isdisjoint(file.parents))
+        if rust or MARK.search(file.stem) and not (file.suffix in SCRIPTS and HELP.search(file.stem)):
             if file.suffix not in (".html", ".css", ".scss", ".sql") and (file.suffix in JVM or not file.stem.startswith(("Test", "Spec")) or MARK.search(file.stem[4:])):
                 tests.add(str(file))
             if file.suffix in SCRIPTS:

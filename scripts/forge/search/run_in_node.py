@@ -42,7 +42,7 @@ LISTS = re.compile(r"""(?<![\w.])["']?(include|exclude|testMatch|testRegex|testP
 LEFT_OUT = frozenset({"exclude", "testPathIgnorePatterns"})
 KEYS = {"vitest": ("include", "exclude"), "jest": ("testMatch", "testRegex", "testPathIgnorePatterns"), "ava": ("files",)}
 ITEM = re.compile(r"""["'`]([^"'`\n]+)["'`]""")
-NO_TESTS = re.compile(r"""(?m)^\s*//.*|\bcoverage["']?\s*:\s*\{(?:[^{}]|\{[^{}]*\})*+\}""")  # Comments, and the files whose lines are counted.
+COMMENT, BRACE = re.compile(r"(?m)^[ \t]*//.*"), re.compile(r"[{}]")
 FOR_TESTS = re.compile(r"(?i)test|spec")
 PROJECTS = re.compile(r"\b(?:projects|\w*[wW]orkspace)\b")  # Each may have settings of its own.
 USUAL = {"vitest": ("**/*.{test,spec}.?(c|m)[jt]s?(x)",), "jest": ("**/__tests__/**/*.?([mc])[jt]s?(x)", "**/?(*.)+(spec|test).?([mc])[jt]s?(x)")}
@@ -182,29 +182,61 @@ def _by_runner(package: Package, runners: list[str], test: str, text: str, apart
         return f"{call.line} {quote(path)}" if not BY_ITSELF.search(call.line) or _all_there(package.names, test, text) else None
     if runner == "mocha" and not _mocha_takes(package, call, path, package.scripts.get(script, "")):
         return None
-    if not script and (test_by := package.scripts.get("test")) and "no test specified" not in test_by and runner not in package.manifest and not package.settings(runner):
+    if not script and (test_by := package.scripts.get("test")) and "no test specified" not in test_by and not package.settings(runner) and not (runner in package.manifest and package.asks(runner)):
         return None  # Something else starts the runner, and nothing tells with what.
+    counts = _counts(_settings(package, runner, call))
     if not call.needs:
-        return f"{package.front} {runner}{' run' if runner == 'vitest' else ' --runTestsByPath' if runner == 'jest' and special else ''} {quote(path)}"
+        given = [mode for mode, wanted in (("run", runner == "vitest"), ("--no-coverage", counts), ("--runTestsByPath", runner == "jest" and special)) if wanted]
+        return " ".join([package.front, runner, *given, quote(path)])
     if not call.alone or call.counts and runner not in ("jest", "vitest"):
         return None
-    given = [mode for mode, wanted in (("--run", runner == "vitest" and not re.search(r"\brun\b", package.scripts[script])), ("--no-coverage", call.counts),
+    given = [mode for mode, wanted in (("--run", runner == "vitest" and not re.search(r"\brun\b", package.scripts[script])), ("--no-coverage", counts or call.counts),
                                        ("--runTestsByPath", runner == "jest" and (call.direct or special))) if wanted]
     return " ".join([BY_SCRIPT[package.front].format(quote(script)), *given, quote(path)])
+
+
+def _settings(package: Package, runner: str, call: Call) -> list[str]:
+    """What each of the settings that a runner reads says, without its comments."""
+    named = next((need.partition("=")[2] or (*call.needs, "")[at + 1] for at, need in enumerate(call.needs) if re.match(r"(?:-c|--config)(?:=|$)", need)), None)
+    files = package.settings(runner) if named is None else [posixpath.normpath(posixpath.join(package.folder, named))]
+    own = [json.dumps(package.manifest[runner])] if named is None and runner in package.manifest else []
+    return [COMMENT.sub("", text) for text in (*own, *(text_of(package.root, name) for name in files))]
+
+
+def _parted(text: str, key: str) -> tuple[str, str]:
+    """What the settings by this name hold between their braces, and all the rest."""
+    inner, rest, at = [], [], 0
+    for found in re.finditer(rf"\b{key}[\"']?\s*:\s*\{{", text):
+        if found.start() >= at:
+            end, depth = len(text), 1
+            for brace in BRACE.finditer(text, found.end()):
+                depth += 1 if brace[0] == "{" else -1
+                if not depth:
+                    end = brace.start()
+                    break
+            inner.append(text[found.end():end])
+            rest.append(text[at:found.start()])
+            at = end + 1
+    return "\n".join(inner), "".join([*rest, text[at:]])
+
+
+def _counts(settings: list[str]) -> bool:
+    """Whether they have every run count lines. A test that passes may then fail for too few."""
+    return any(re.search(r"\bcollectCoverage[\"']?\s*:\s*true\b", text) or re.search(r"\benabled[\"']?\s*:\s*true\b", _parted(text, "coverage")[0]) for text in settings)
 
 
 def _meant(package: Package, runner: str, call: Call, path: str) -> bool:
     """Whether a runner takes a file for a test, by the patterns in the settings it reads, or else by its usual ones."""
     if any(re.match(r"--test(?:Match|Regex)", need) for need in call.needs):
         return True
-    named = next((need.partition("=")[2] or (*call.needs, "")[at + 1] for at, need in enumerate(call.needs) if re.match(r"(?:-c|--config)(?:=|$)", need)), None)
-    files = package.settings(runner) if named is None else [posixpath.normpath(posixpath.join(package.folder, named))]
-    own = json.dumps(package.manifest[runner]) if named is None and runner in package.manifest else ""
-    texts = [NO_TESTS.sub("", text) for text in (own, *(text_of(package.root, name) for name in files))]
+    settings = _settings(package, runner, call)
+    texts = [_parted(text, "coverage")[1] for text in settings]  # That one names the files whose lines are counted.
+    if runner == "vitest":  # What stands beside `test` is for Vite and its plugins.
+        texts = [_parted(text, "test")[0] or text for text in texts]
     lists = [(key, held) for text in texts for key, held in LISTS.findall(text) if key in KEYS.get(runner, ())]
     items = [(key, re.sub(r"\\(.)", r"\1", item).removeprefix("<rootDir>/")) for key, held in lists for item in ITEM.findall(held)]
     taken = [(key, item) for key, item in items if key not in LEFT_OUT and (key != "include" or FOR_TESTS.search(item) and "-d." not in item)]
-    file, one = PurePosixPath(path), not any(map(PROJECTS.search, texts))
+    file, one = PurePosixPath(path), not any(map(PROJECTS.search, settings))
     if one and any(_fits(key, item, str(place)) for key, item in items if key in LEFT_OUT for place in (file, *file.parents)):
         return False
     if any(_fits(key, item, path) for key, item in taken) or runner not in USUAL and not taken:
@@ -212,7 +244,7 @@ def _meant(package: Package, runner: str, call: Call, path: str) -> bool:
     if taken and one and not any(re.search(r"\w", ITEM.sub("", held)) for key, held in lists if key not in LEFT_OUT):  # A name there stands for others.
         return False
     # Settings may name more where nobody here reads it.
-    return bool(MARK.search(file.stem)) or "__tests__" in file.parts if files or own else any(_node_scripts.fits(item, path) for item in USUAL[runner])
+    return bool(MARK.search(file.stem)) or "__tests__" in file.parts if settings else any(_node_scripts.fits(item, path) for item in USUAL[runner])
 
 
 def _fits(key: str, item: str, path: str) -> bool:

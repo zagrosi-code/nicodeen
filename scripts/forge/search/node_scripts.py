@@ -21,8 +21,8 @@ LISTED = re.compile(r"--(?:selectProjects|ignoreProjects|projects|roots|\w+Patte
 LAUNCHERS = re.compile(r"(?:npx|bunx|yarn|pnpm|npm|exec|run|--)$")
 COUNTS = re.compile(r"(?:c8|nyc|--?coverage\S*)$")
 SHELLS = frozenset({"node", "tsx", "ts-node", "sh", "bash"})  # What starts a script of the project's own.
-# A step that comes before the tests and makes nothing that they need.
-CHECKS = re.compile(r"(?i)\b(?:\w*lint\w*|prettier|biome|format\w*|types?|typecheck|check\w*|tsc\b.*--?noEmit|rimraf|rm|del|clean\w*|echo)\b")
+# A step that comes before the tests and makes nothing that they need, such as other tests.
+CHECKS = re.compile(r"(?i)\b(?:\w*lint\w*|prettier|biome|format\w*|types?|typecheck|check\w*|tsc\b.*--?noEmit|rimraf|rm|del|clean\w*|echo|vitest|jest|mocha|ava|bun test)\b|\s--test\b")
 STEPS = re.compile(r"&&|\|\||[;|]")  # What parts the commands of a script.
 # The runners that come with Node and Bun: what starts them, and the word that tells it to run tests.
 BUILT_IN = {"node": (re.compile(r"(?:.*/)?(?:node|tsx)$"), "--test"), "bun": (re.compile("bun$"), "test")}
