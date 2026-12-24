@@ -164,9 +164,7 @@ def _review(args):
     root = repo_root(Path(args.target_dir))
     base, head = _snapshots(root, args)
     old, new = base.sources(), head.sources()
-    changed = sorted(path for path in base.files.keys() | head.files.keys()
-                     if base.files.get(path) != head.files.get(path)
-                     or (path in base.executable) != (path in head.executable))
+    changed = sorted(change_snapshot.changed(root, base, head))
     if not changed:
         if base.gaps or head.gaps:
             raise ValueError("Comparison incomplete. " + " ".join(dict.fromkeys(base.gaps + head.gaps)))
@@ -175,7 +173,7 @@ def _review(args):
     indexes = {}
     remaining = 64000
     for path in changed:
-        contents = (base.files.get(path, b""), head.files.get(path, b""))
+        contents = (base.content(path) or b"", head.content(path) or b"")
         if max(map(len, contents)) > 500000:
             gaps.append(f"Review oversized source {path} separately.")
             continue

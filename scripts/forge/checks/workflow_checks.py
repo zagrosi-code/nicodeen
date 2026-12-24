@@ -1,4 +1,4 @@
-"""Deduplicate trusted probes in isolated copies. Integration always runs against the target."""
+"""Run a trusted plan's checks side by side in copies, then its integration command on the project itself."""
 from argparse import Namespace
 from concurrent.futures import ThreadPoolExecutor
 from fnmatch import fnmatchcase
@@ -9,18 +9,20 @@ import os
 from pathlib import Path
 import platform
 import shutil
-import sys
-from tempfile import TemporaryDirectory
+import threading
 import time
 
 from ..changes import change_snapshot, provenance
-from ..core import child_process, storage
-from ..plan.workflow_cli import local_path
-from ..project import workflow_history
-from ..testing import mutation
+from ..core import child_process, markdown, output, redaction, storage
+from ..core.throwaway import ThrowawayFolder
+from ..testing import mutation, mutation_workspace
 from . import performance
 
-MAX_AGE = 3600
+MAX_AGE = 3600  # Seconds for which a pass counts again.
+TAIL = 1500  # Characters of a failed command's output.
+PLAN = {"base", "checks", "environment", "integration", "workloads"}
+WORKLOAD = {"argv", "budgets", "files"}
+BUDGETS = {*performance.COUNTERS, "slowdown_pct"}
 
 
 def command(value):
@@ -29,159 +31,204 @@ def command(value):
     return tuple(value)
 
 
+def _known(row, keys, what):
+    """The object, once each of its keys is one that is read. A misspelt key would leave a check out without a word."""
+    if not isinstance(row, dict):
+        raise ValueError(f"{what} is a JSON object.")
+    if unknown := sorted(row.keys() - keys):
+        raise ValueError(f"{what} has no {', '.join(map(repr, unknown))}. It takes {', '.join(sorted(keys))}.")
+    return row
+
+
 def _workload(row):
-    if not isinstance(row, dict) or not isinstance(row.get("budgets"), dict):
-        raise ValueError("Every workload needs budgets.")
-    patterns = command(row.get("files"))
-    limits = row["budgets"]
-    if not limits or set(limits) - {*performance.COUNTERS, "slowdown_pct"}:
-        raise ValueError("Supply known performance budgets.")
-    return patterns, command(row.get("argv")), limits
+    row = _known(row, WORKLOAD, "A workload")
+    limits = _known(row.get("budgets"), BUDGETS, "A workload's budgets")
+    if not limits or not all(map(performance._number, limits.values())):
+        raise ValueError("Every workload needs budgets that are finite and not negative.")
+    return command(row.get("files")), command(row.get("argv")), limits
 
 
-def command_identity(argv):
-    """Bind the tool and explicit external scripts, including same-size replacements."""
-    executable = shutil.which(argv[0])
-    if not executable or not os.path.isabs(executable):
+def _read(root, args):
+    path = storage.resolve_path(args.plan)
+    if storage.holds(root, path):
+        raise ValueError("Read a trusted check plan outside the project.")
+    if not 1 <= args.jobs <= 8 or not math.isfinite(args.timeout) or not 0 < args.timeout <= 86400:
+        raise ValueError("Supply 1 to 8 workers and a positive timeout up to one day.")
+    plan = _known(json.loads(storage.read_no_follow(str(path), 256 * 1024)), PLAN, "A check plan")
+    if not isinstance(plan.get("checks", []), list) or not isinstance(plan.get("workloads", []), list):
+        raise ValueError("Provide lists of checks and workloads.")
+    for key, meaning in (("base", "a revision"), ("environment", "what the checks need beside the project's files")):
+        if key in plan and (not isinstance(plan[key], str) or not plan[key].strip()):
+            raise ValueError(f"The plan's {key} names {meaning}, or stays out.")
+    if plan.get("workloads") and "base" not in plan:
+        raise ValueError("Name the revision that workloads compare with as base, such as main. Once a change is committed, HEAD holds it too.")
+    return plan
+
+
+def _own_tools(root, snapshot):
+    """Whether commands can reach programs or packages installed in the project, which no snapshot holds."""
+    packages = {Path(), *(folder for name in snapshot.files if name.rpartition("/")[2] == "package.json" for folder in Path(name).parents)}
+    return (any((root / folder / "node_modules").is_dir() for folder in packages)
+            or any(os.path.isabs(folder) and storage.holds(root, Path(folder)) for folder in os.get_exec_path()))
+
+
+def _inputs(root, argv):
+    """The tool and each other file that a command names in full, by content. None where the tool is not found or is the project's own."""
+    tool = shutil.which(argv[0])
+    named = [Path(part) for part in (tool, *argv[1:]) if part and os.path.isabs(part)]
+    if not tool or not os.path.isabs(tool) or not all(map(Path.is_file, named)):
         return None
-    paths = [Path(executable), *(Path(arg) for arg in argv[1:] if os.path.isabs(arg))]
+    if any(storage.holds(root, place) for place in (Path(tool).parent, Path(tool).resolve())):  # .venv/bin/python links to a shared one.
+        return None
     inputs = []
-    for path in paths:
-        if not path.is_file():
-            return None
+    for path in named:
         with path.open("rb") as stream:
             inputs.append([str(path.resolve()), file_digest(stream, "sha256").hexdigest()])
     return inputs
 
 
-def _key(root, digest, argv, environment, timeout):
-    inputs = command_identity(argv)
-    if not inputs or storage.holds(root, Path(inputs[0][0])):
-        return None
-    # Bind inherited probe inputs without retaining their values or including variables stripped by probe().
-    inherited = sorted((name, value) for name, value in os.environ.items()
-                       if not name.startswith("GIT_") and not mutation.SECRET_NAME.search(name)
-                       and not mutation.URL_CREDENTIALS.search(value))
-    identity = [str(root), digest, argv, environment, timeout, inputs,
-                platform.system(), platform.machine(), sys.version, inherited]
-    return sha256(json.dumps(identity).encode()).hexdigest()
+def _passed_lately(store):
+    """When each check passed, by a hash of all it depends on, for an hour. A record that nobody can read vouches for none."""
+    try:
+        kept = json.loads(storage.read_no_follow(str(store), 1 << 20))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    now = time.time()
+    return {key: at for key, at in kept.items() if type(at) in (float, int) and now - MAX_AGE < at <= now} if isinstance(kept, dict) else {}
 
 
-def _probe(root, snapshot, digest, argv, environment, timeout):
-    key = _key(root, digest, argv, environment, timeout) if environment else None
-    cache = workflow_history.directory(root) / "checks"
-    if cache.resolve() != cache:
-        raise ValueError("A check cache cannot be a link.")
-    receipt = cache / f"{key}.json"
-    if key and receipt.exists():
-        try:
-            recorded = json.loads(storage.read_no_follow(str(receipt), 1024))
-        except (OSError, ValueError):
-            if storage.linked(receipt):
-                raise ValueError("A check receipt cannot be a link.")
-            recorded = None
-        now = time.time()
-        if (isinstance(recorded, dict) and recorded.get("key") == key
-                and type(recorded.get("exit")) is int and recorded["exit"] == 0
-                and type(recorded.get("at")) in (float, int) and now - MAX_AGE < recorded["at"] <= now):
-            return {"reused": True, "exit": 0, "key": key}
-    with TemporaryDirectory(prefix="nicodeen-check-") as directory:
+def _ended(argv, ran, timeout):
+    """How a command ended, and for one that failed, why and what it said last."""
+    row = {"argv": argv, "exit": ran["returncode"], "seconds": ran["seconds"]}
+    if not ran["returncode"]:
+        return row
+    said = (ran["stdout"] + ran["stderr"]).strip()
+    why = (f"stopped after {timeout:g} s, the limit that --timeout sets" if ran["timed_out"] else "the program is missing or cannot start"
+           if ran["returncode"] == 127 else ran.get("termination_error") or f"exit code {ran['returncode']}")
+    return row | {"why": why, "output": redaction.redact(said[-TAIL:], cut=len(said) > TAIL)}
+
+
+def _check(root, snapshot, argv, timeout, stop):
+    with ThrowawayFolder(prefix="nicodeen-check-") as directory:
         copy = Path(directory) / "project"
         snapshot.materialize(copy)
-        result = change_snapshot.probe(copy, list(argv), timeout)
-    code = result["returncode"]
-    if key and code == 0:
-        storage.write_json(receipt, {"key": key, "exit": code, "at": time.time()})
-    return {"reused": False, "exit": code, "seconds": result["seconds"], "key": key}
+        mutation_workspace.link_packages(root, copy)
+        return _ended(argv, change_snapshot.probe(copy, mutation._command(list(argv), copy, root), timeout, cancel_event=stop), timeout)
 
 
-def _changed(root, base, snapshot):
-    """Ignore only Git-normalised CRLF. Raw bytes still identify the exact source for probe reuse."""
-    changed = {path for path in base.files.keys() | snapshot.files.keys()
-               if base.files.get(path) != snapshot.files.get(path)}
-    candidates = {path for path in changed if b"\r\n" in snapshot.files.get(path, b"")
-                  and snapshot.files[path].replace(b"\r\n", b"\n") == base.files.get(path)}
-    if candidates:
-        autocrlf = (provenance.git(root, "config", "--get", "core.autocrlf", check=False) or "").strip().lower()
-        for entry in provenance.git(root, "ls-files", "--eol", "-z").split("\0"):
-            info, _, path = entry.partition("\t")
-            if path not in candidates:
-                continue
-            attributes = info.partition("attr/")[2].strip()
-            text = attributes.startswith("text") or (not attributes and autocrlf in ("true", "input"))
-            if text and "i/lf" in info and "w/crlf" in info:
-                changed.discard(path)
-    executable = snapshot.executable
-    if (provenance.git(root, "config", "--bool", "--get", "core.filemode", check=False) or "").strip() == "false":
-        # On filesystems without an execute bit, only the Git index can record a mode change.
-        entries = provenance.git(root, "ls-files", "--stage", "-z").split("\0")
-        executable = {entry.partition("\t")[2] for entry in entries if entry.startswith("100755 ")}
-    return changed | (base.executable ^ executable)
+def _run_checks(root, snapshot, checks, environment, args):
+    """Each check's result, from this run or from the last hour, and a note when the passes could not be kept."""
+    keys = {}
+    if environment and not _own_tools(root, snapshot):
+        # Bind inherited inputs without retaining their values or including variables stripped by probe().
+        inherited = sorted((name, value) for name, value in os.environ.items() if not name.startswith("GIT_")
+                           and not mutation.SECRET_NAME.search(name) and not mutation.URL_CREDENTIALS.search(value))
+        shared = [str(root), snapshot.digest(), environment, args.timeout, platform.system(), platform.machine(), inherited]
+        keys = {argv: sha256(json.dumps([shared, argv, inputs]).encode()).hexdigest() for argv in checks if (inputs := _inputs(root, argv))}
+    common = Path(provenance.git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").rstrip("\n"))
+    store = common.resolve() / "nicodeen/checks.json"
+    lately, stop = _passed_lately(store) if keys else {}, threading.Event()
+
+    def check(argv):
+        if keys.get(argv) in lately:
+            return {"argv": argv, "exit": 0, "reused": True}
+        return _check(root, snapshot, argv, args.timeout, stop) | {"reused": False}
+
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        try:
+            rows = list(pool.map(check, checks))
+        except BaseException:
+            stop.set()  # The pool waits for its threads, and only they can stop what they started.
+            raise
+    fresh = {keys[row["argv"]]: time.time() for row in rows if row["argv"] in keys and not row["reused"] and not row["exit"]}
+    if fresh:
+        try:
+            with storage.file_lock(store):
+                storage.write_json(store, _passed_lately(store) | fresh)
+        except OSError as exc:
+            return rows, f"The passes could not be kept for the next run: {exc}"
+    return rows, None
 
 
-def _compare(root, snapshot, specs, base_ref, timeout):
-    if not specs:
-        return []
+def _measure(root, snapshot, specs, base_ref, timeout):
+    """Compare the workloads whose files differ from the base, and say of each other one why it did not run."""
     base = change_snapshot.read(root, base_ref)
     if base.gaps:
-        raise ValueError("Incomplete workload baseline.")
-    changed = _changed(root, base, snapshot)
-    comparisons = []
+        raise ValueError(f"The workloads have no complete base. {base.gaps[0]}")
+    changed, rows = change_snapshot.changed(root, base, snapshot), []
+    names = {*base.files, *snapshot.files}
     for patterns, argv, limits in specs:
-        if any(fnmatchcase(path, glob) for path in changed for glob in patterns):
-            budgets = {"max_" + key: limits.get(key) for key in (*performance.COUNTERS, "slowdown_pct")}
-            args = Namespace(target_dir=root, base=base.revision, head=None, timeout=timeout, runs=3, argv=["--", *argv], **budgets)
-            comparisons.append(performance.compare_snapshots(args, base, snapshot))
-    return comparisons
+        row = {"argv": argv, "files": patterns}
+        nothing = [glob for glob in patterns if not any(fnmatchcase(name, glob) for name in names)]
+        if nothing:
+            row |= {"status": "error", "why": f"no file of the project matches {', '.join(nothing)}"}
+        elif not any(fnmatchcase(name, glob) for name in changed for glob in patterns):
+            row |= {"status": "skipped", "why": f"none of its files differs from {base_ref}"}
+        else:
+            budgets = {"max_" + key: limits.get(key) for key in BUDGETS}
+            try:
+                row |= performance.compare_snapshots(Namespace(timeout=timeout, runs=3, argv=["--", *argv], **budgets), base, snapshot)
+            except (OSError, ValueError, RecursionError) as exc:
+                row |= {"status": "error", "why": str(exc)}
+        rows.append(row)
+    return rows
 
 
-def run(root, args):
-    path = local_path(args.plan)
-    if storage.holds(root, path.resolve()):
-        raise ValueError("Read a trusted check plan outside the project.")
-    plan = json.loads(storage.read_no_follow(str(path), 256 * 1024))
-    if not isinstance(plan, dict) or not 1 <= args.jobs <= 8 or not math.isfinite(args.timeout) or not 0 < args.timeout <= 86400:
-        raise ValueError("Supply a check plan, 1 to 8 workers and a positive timeout up to one day.")
-    if not isinstance(plan.get("checks", []), list) or not isinstance(plan.get("workloads", []), list):
-        raise ValueError("Provide lists of checks and workloads.")
+def _report(root, args):
+    plan = _read(root, args)
     integration = command(plan.get("integration"))
-    probes = [command(row) for row in plan.get("checks", [])]
-    distinct = list(dict.fromkeys(item for item in probes if item != integration))
-    specs = [_workload(item) for item in plan.get("workloads", [])]
-    if not isinstance(plan.get("base", "HEAD"), str):
-        raise ValueError("The workload base must name a revision.")
-    environment = plan.get("environment")
-    if environment is not None and (not isinstance(environment, str) or not environment.strip()):
-        raise ValueError("Use a nonempty environment identity or omit it to disable reuse.")
+    given = [command(row) for row in plan.get("checks", [])]
+    checks = list(dict.fromkeys(argv for argv in given if argv != integration))
+    specs = [_workload(row) for row in plan.get("workloads", [])]
 
-    checks, comparisons, errors = [], [], []
-    digest = None
+    rows, workloads, errors, notes = [], [], [], []
+    snapshot = None
     try:
         snapshot = change_snapshot.read(root)
         if snapshot.gaps:
-            raise ValueError(f"Incomplete snapshot. {snapshot.gaps[0]}")
-        digest = snapshot.digest()
-
-        def check(argv):
-            return _probe(root, snapshot, digest, argv, environment, args.timeout)
-
-        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            checks = list(pool.map(check, distinct))
-        comparisons = _compare(root, snapshot, specs, plan.get("base", "HEAD"), args.timeout)
+            raise ValueError(f"The checks need a complete copy of the project. {snapshot.gaps[0]}")
+        rows, note = _run_checks(root, snapshot, checks, plan.get("environment"), args)
+        notes += [note] if note else []
+        workloads = _measure(root, snapshot, specs, plan["base"], args.timeout) if specs else []
     except (OSError, ValueError, RecursionError) as exc:
         errors.append(str(exc))
 
     # A valid, trusted plan runs integration once even if the optional work could not finish.
-    final = child_process.execute(list(integration), root, timeout=args.timeout)
-    current = False
-    if digest:
+    ran = child_process.execute(mutation._program(list(integration), root, root), root, timeout=args.timeout)
+    final, current = _ended(integration, ran, args.timeout), False
+    if snapshot and not snapshot.gaps:
         try:
             after = change_snapshot.read(root)
-            current = not after.gaps and after.digest() == digest
+            if meanwhile := sorted(snapshot.differing(after)):
+                errors.append(f"These files changed while this ran, so the result is not about the project as it is now: {markdown.some(meanwhile)}.")
+            errors += after.gaps[:1]
+            current = not meanwhile and not after.gaps
         except (OSError, ValueError) as exc:
             errors.append(str(exc))
-    passed = (current and not errors and final["returncode"] == 0 and all(row["exit"] == 0 for row in checks)
-              and all(row["status"] == "passed" for row in comparisons))
-    return {"success": passed, "current": current, "checks": checks, "duplicates": len(probes) - len(distinct),
-            "workloads": comparisons, "integration": {"exit": final["returncode"], "seconds": final["seconds"]},
-            **({"error": " ".join(errors)} if errors else {})}
+    passed = (current and not errors and not final["exit"] and not any(row["exit"] for row in rows)
+              and all(row["status"] in ("passed", "skipped") for row in workloads))
+    return {"success": passed, "current": current, "checks": rows, "duplicates": len(given) - len(checks), "workloads": workloads,
+            "integration": final, **({"error": " ".join(errors)} if errors else {}), **({"notes": notes} if notes else {})}
+
+
+def _text(report):
+    if "integration" not in report:
+        return [report["error"]]
+    lines = ["Every check passed." if report["success"] else "Not everything passed."]
+    for name, rows in (("Check", report["checks"]), ("Integration", [report["integration"]])):
+        for row in rows:
+            how = "passed in the last hour" if row.get("reused") else f"failed, {row['why']}" if row["exit"] else f"passed in {row['seconds']:g} s"
+            lines.append(f"{name} {how}: {output.pretty_command(row['argv'])}")
+            lines += [f"  {line}" for line in row.get("output", "").splitlines()]
+    for row in report["workloads"]:
+        lines.append(f"Workload {row['status']}{', ' + row['why'] if 'why' in row else ''}: {output.pretty_command(row['argv'])}")
+        lines += [f"  {line}" for line in ([] if "why" in row else performance._text(row)[1:])]
+    return lines + ([report["error"]] if "error" in report else []) + report.get("notes", [])
+
+
+def run(args):
+    try:
+        report = _report(provenance.repo_root(Path(args.target_dir)), args)
+    except (OSError, ValueError, RecursionError) as exc:
+        report = {"success": False, "error": str(exc)}
+    return output.print_json(markdown.shown(report), 0 if report["success"] else 1, text=_text)

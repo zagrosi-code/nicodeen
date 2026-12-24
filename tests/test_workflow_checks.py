@@ -1,192 +1,273 @@
-"""Trusted plans may cache isolated probes, never the final integration suite."""
+"""A trusted plan's checks run in copies and count again for an hour; its integration command runs every time."""
 import json
 import os
+import signal
+import subprocess
 import sys
+import tempfile
+import time
+from pathlib import Path
 
-from forge_test_helpers import git_out
+import pytest
 
+from forge_test_helpers import SCRIPT, git_out, load_zagrosi_module, run_raw
+from test_verification_symlinks import symlink
 from test_workflow_brief import shop as shop, workflow
 
+PASS = [sys.executable, "-c", "pass"]
+ORDERS = [sys.executable, "-c", "import src.orders"]
 
-def test_exact_probe_reuse_and_forced_integration(shop):
-    plan = shop.parent / (shop.name + ".json")
-    flag = plan.with_suffix(".count")
-    check = [sys.executable, "-c", "import src.orders"]
-    other = [sys.executable, "-c", "import src.forms"]
-    suite = [sys.executable, "-c", f"open({str(flag)!r}, 'a').write('x')"]
-    config = dict(environment="locked-python", checks=[check, check, other], integration=suite)
-    plan.write_text(json.dumps(config))
-    def run():
-        return workflow(shop, "checks", "--plan", str(plan))
-    first = run()
-    assert len(first["checks"]) == 2 and first["duplicates"] == 1 and not any(r["reused"] for r in first["checks"])
-    assert all(r["reused"] for r in run()["checks"])
-    assert flag.read_text() == "xx"
+
+@pytest.fixture
+def check(shop):
+    """Write a check plan outside the project and run it."""
+    def run(*argv, status=0, **plan):
+        path = shop.parent / f"{shop.name}.json"
+        path.write_text(json.dumps({"integration": PASS} | plan))
+        return workflow(shop, "checks", "--plan", str(path), *argv, status=status)
+    return run
+
+
+def commit(root):
+    git_out(root, "add", "-A")
+    git_out(root, "-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false", "commit", "-qm", "change")
+
+
+def test_a_pass_counts_again_for_the_same_inputs_and_integration_always_runs(shop, check):
+    runs = shop.parent / f"{shop.name}.runs"
+    plan = {"checks": [ORDERS, ORDERS, [sys.executable, "-c", "import src.forms"]], "environment": "locked",
+            "integration": [sys.executable, "-c", f"open({str(runs)!r}, 'a').write('x')"]}
+
+    def reused(**changes):
+        return [row["reused"] for row in check(**plan | changes)["checks"]]
+
+    assert reused() == [False, False]  # The same command twice runs once.
+    assert reused() == [True, True]
     (shop / "ui.py").write_text("# edited\n")
-    assert not any(r["reused"] for r in run()["checks"])
-    plan.write_text(json.dumps(config | {"environment": "new-lock"}))
-    assert not any(r["reused"] for r in run()["checks"])
-    assert flag.read_text() == "xxxx"
+    assert reused() == [False, False]
+    assert reused(environment="new-lock") == [False, False]
+    del plan["environment"]
+    assert reused() == [False, False]
+    assert runs.read_text() == "xxxxx"
 
 
-def test_failing_probe_and_changed_outputs_cannot_turn_green(shop):
-    plan = shop.parent / (shop.name + ".json")
-    good = [sys.executable, "-c", "pass"]
-    bad = [sys.executable, "-c", "raise SystemExit(3)"]
-    for config in (dict(checks=[bad], integration=good), dict(checks=[good], integration=bad)):
-        plan.write_text(json.dumps(config))
-        report = workflow(shop, "checks", "--plan", str(plan), status=1)
-        assert report["success"] is False and report["integration"]["exit"] == (0 if config["checks"] == [bad] else 3)
+def test_a_failed_command_is_named_with_its_reason_and_last_words(shop, check):
+    said = "print('sizes differ'); print('API_' + 'KEY=' + 'x9' * 12); raise SystemExit(3)"
+    bad = [sys.executable, "-c", said]
+    report = check(checks=[ORDERS, bad, ["no-such-tool-z9"]], status=1)
+    passed, failed, missing = report["checks"]
+    assert (passed["argv"], failed["argv"]) == (ORDERS, bad) and "why" not in passed
+    assert failed["exit"] == 3 and "sizes differ" in failed["output"] and "x9x9" not in str(report)
+    assert "missing" in missing["why"] and report["integration"]["exit"] == 0
+    report = check(checks=[ORDERS], integration=bad, status=1)
+    assert report["integration"]["exit"] == 3 and "sizes differ" in report["integration"]["output"]
+    page = run_raw("--pretty", "workflow", "checks", "--target-dir", str(shop), "--plan", str(shop.parent / f"{shop.name}.json")).stdout
+    assert "Integration failed, exit code 3" in page and "sizes differ" in page
+    ended = load_zagrosi_module().workflow_checks._ended(
+        ("slow",), {"returncode": 124, "timed_out": True, "seconds": 5, "stdout": "", "stderr": ""}, 5)
+    assert "5 s" in ended["why"] and "--timeout" in ended["why"]
 
 
-def test_matching_workload_compares_memory_time_queries_and_network(shop):
-    plan = shop.parent / (shop.name + ".json")
-    command = [sys.executable, "-c", """import json
+def test_a_command_that_changes_the_project_cannot_turn_it_green(shop, check):
+    report = check(checks=[ORDERS], integration=[sys.executable, "-c", "open('ui.py', 'a').write('#')"], status=1)
+    assert report["integration"]["exit"] == 0 and not report["current"] and "ui.py" in report["error"]
+
+
+@pytest.mark.parametrize("on_path", [False, True])
+def test_a_tool_installed_in_the_project_never_vouches_for_a_later_run(shop, check, monkeypatch, on_path):
+    """`.venv/bin/python` links to a shared Python, whose content says nothing about the packages beside the link."""
+    tool, package = shop / ".venv/bin/python", shop / ".venv/package.py"
+    tool.parent.mkdir(parents=True)
+    symlink(tool, os.path.realpath(sys.executable), directory=False)
+    (shop / ".gitignore").write_text(".venv\n")
+    package.write_text("works = True\n")
+    if on_path:
+        monkeypatch.setenv("PATH", f"{tool.parent}{os.pathsep}{os.environ['PATH']}")
+    plan = {"checks": [["python" if on_path else str(tool), "-c", f"exec(open({str(package)!r}).read()); assert works"]], "environment": "locked"}
+    assert check(**plan)["success"]
+    package.write_text("works = False\n")
+    assert check(**plan, status=1)["checks"][0]["exit"] == 1
+
+
+def test_a_copy_has_the_packages_that_the_project_installed(shop, check):
+    package = shop / "web/node_modules/tiny/index.js"
+    package.parent.mkdir(parents=True)
+    package.write_text("ok")
+    (shop / "web/package.json").write_text("{}")
+    (shop / ".gitignore").write_text("node_modules\n")
+    plan = {"checks": [[sys.executable, "-c", "assert open('web/node_modules/tiny/index.js').read() == 'ok'"]], "environment": "locked"}
+    assert check(**plan)["success"]
+    package.write_text("broken")  # As an install does, without a change to any file that Git knows.
+    assert check(**plan, status=1)["checks"][0]["exit"] == 1
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX signals")
+def test_a_stop_ends_every_check_and_removes_the_copies(shop):
+    begun, temporary = shop.parent / f"{shop.name}-begun", shop.parent / f"{shop.name}-tmp"
+    begun.mkdir()
+    temporary.mkdir()
+    wait = "import os, pathlib, sys, time; pathlib.Path(sys.argv[1], str(os.getpid())).touch(); time.sleep(40)"
+    first, second, last = ([sys.executable, "-c", wait, str(begun), name] for name in ("first", "second", "last"))
+    plan = shop.parent / f"{shop.name}.json"
+    plan.write_text(json.dumps({"checks": [first, second], "integration": last}))
+    helper = subprocess.Popen([sys.executable, str(SCRIPT), "workflow", "checks", "--target-dir", str(shop), "--plan", str(plan)],
+                              env={**os.environ, "TMPDIR": str(temporary)}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 30
+        while len(list(begun.iterdir())) < 2:
+            assert helper.poll() is None and time.monotonic() < deadline
+            time.sleep(.05)
+        helper.send_signal(signal.SIGTERM)
+        assert helper.wait(timeout=20) == 143
+    finally:
+        if helper.poll() is None:
+            helper.kill()
+    checks = [int(path.name) for path in begun.iterdir()]
+    assert len(checks) == 2  # The integration command never began.
+    for process in checks:
+        with pytest.raises(ProcessLookupError):
+            os.kill(process, 0)
+    assert not list(temporary.iterdir())
+
+
+@pytest.mark.parametrize("plan,said", [
+    ({"check": [ORDERS]}, "'check'"),
+    ({"base": "main", "workloads": [{"files": ["*"], "argv": PASS, "budgets": {"query": 1}}]}, "'query'"),
+    ({"base": "main", "workloads": [{"files": ["*"], "argv": PASS, "budgets": {"queries": None}}]}, "budgets"),
+    ({"base": "main", "workloads": [{"file": ["*"], "argv": PASS, "budgets": {"queries": 1}}]}, "'file'"),
+    ({"workloads": [{"files": ["*"], "argv": PASS, "budgets": {"queries": 1}}]}, "base"),
+    ({"environment": " "}, "environment"),
+])
+def test_a_plan_that_would_leave_something_out_is_refused(check, plan, said):
+    report = check(**plan, status=1)
+    assert said in report["error"] and "integration" not in report
+
+
+def test_a_workload_that_did_not_run_says_why(shop, check):
+    workload = {"files": ["src/orders.py"], "argv": PASS, "budgets": {"queries": 1}}
+    row, = check(base="main", workloads=[workload])["workloads"]
+    assert row["status"] == "skipped" and "main" in row["why"]
+    (shop / "src/orders.py").write_text("# changed")
+    nothing, broken = check(base="main", workloads=[workload | {"files": ["src/*.py", "src/ordrs.py"]}, workload], status=1)["workloads"]
+    assert "src/ordrs.py" in nothing["why"] and "src/*" not in nothing["why"]
+    assert broken["status"] == "error" and broken["argv"] == PASS
+
+
+def test_a_workload_compares_memory_time_queries_and_network(shop, check):
+    measure = [sys.executable, "-c", """import json
 from pathlib import Path
 changed = Path("src/orders.py").read_text().startswith("#")
 print(json.dumps(dict(workload="orders", result=2, queries=1, network_calls=0, elapsed_ms=100, memory_bytes=200 if changed else 100)))"""]
-    workload = {"files": ["src/*.py"], "argv": command, "budgets": {"queries": 1, "network_calls": 0, "slowdown_pct": 5, "memory_bytes": 150}}
-    plan.write_text(json.dumps(dict(integration=[sys.executable, "-c", "pass"], base="HEAD", workloads=[workload])))
-    assert not workflow(shop, "checks", "--plan", str(plan))["workloads"]
+    limits = {"queries": 1, "network_calls": 0, "slowdown_pct": 5, "memory_bytes": 150}
     (shop / "src/orders.py").write_text("# changed")
-    report = workflow(shop, "checks", "--plan", str(plan), status=1)
-    comparison, = report["workloads"]
-    assert comparison["timing"]["status"] == "passed" and comparison["status"] == "regression"
-    assert comparison["counters"]["memory_bytes"]["before"] == 100
-    assert comparison["counters"]["memory_bytes"]["after"] == 200
+    row, = check(base="HEAD", workloads=[{"files": ["src/*.py"], "argv": measure, "budgets": limits}], status=1)["workloads"]
+    assert row["timing"]["status"] == "passed" and row["status"] == "regression"
+    assert (row["counters"]["memory_bytes"]["before"], row["counters"]["memory_bytes"]["after"]) == (100, 200)
+    row, = check(base="HEAD", workloads=[{"files": ["src/*.py"], "argv": measure, "budgets": limits | {"memory_bytes": 200}}])["workloads"]
+    assert row["status"] == "passed"
 
 
-def test_unavailable_probe_still_runs_the_integration_check(shop):
-    plan = shop.parent / "unavailable.json"
-    plan.write_text(json.dumps(dict(checks=[["no-such-probe-z9"]], integration=[sys.executable, "-c", "pass"])))
-    report = workflow(shop, "checks", "--plan", str(plan), status=1)
-    assert report["checks"][0]["exit"] != 0 and report["integration"]["exit"] == 0
-
-
-def test_probe_reuse_never_crosses_a_changed_environment(shop, monkeypatch):
-    plan = shop.parent / "environment.json"
-    plan.write_text(json.dumps(dict(environment="python3", checks=[[sys.executable, "-c",
-        "import os; assert os.environ.get('TRIAL_MODE') == 'one'"]], integration=[sys.executable, "-c", "pass"])))
+def test_reuse_never_crosses_a_changed_environment(check, monkeypatch):
+    plan = {"environment": "python3", "checks": [[sys.executable, "-c", "import os; assert os.environ.get('TRIAL_MODE') == 'one'"]]}
     monkeypatch.setenv("TRIAL_MODE", "one")
-    assert workflow(shop, "checks", "--plan", str(plan))["success"]
+    assert check(**plan)["success"]
     monkeypatch.setenv("TRIAL_MODE", "two")
-    report = workflow(shop, "checks", "--plan", str(plan), status=1)
-    assert not report["checks"][0]["reused"]
+    assert not check(**plan, status=1)["checks"][0]["reused"]
 
 
-def test_bad_receipt_is_replaced_and_a_new_timeout_forces_a_fresh_run(shop):
-    plan = shop.parent / "probe.json"
-    marker = shop.parent / "runs"
-    suite = [sys.executable, "-c", f"open({str(marker)!r}, 'a').write('x')"]
-    plan.write_text(json.dumps(dict(environment="known-tools", checks=[[sys.executable, "-c", "pass"]], integration=suite)))
-    def check(timeout):
-        return workflow(shop, "checks", "--plan", str(plan), "--timeout", str(timeout))["checks"][0]
-    first = check(60)
-    assert not first["reused"]
-    receipt = shop / ".git" / "nicodeen-workflow" / "checks" / (first["key"] + ".json")
-    receipt.write_text("{")
-    assert not check(60)["reused"]
-    assert check(60)["reused"]
-    assert not check(30)["reused"]
-    assert marker.read_text() == "xxxx"
+def test_only_a_readable_record_of_the_last_hour_vouches_for_a_check(shop, check):
+    def reused(*argv):
+        return check(*argv, checks=[ORDERS], environment="locked")["checks"][0]["reused"]
+
+    assert not reused() and reused() and not reused("--timeout", "30")
+    record = shop / ".git/nicodeen/checks.json"
+    kept = json.loads(record.read_text())
+    assert "locked" not in record.read_text() and "orders" not in record.read_text()
+    lately = load_zagrosi_module().workflow_checks._passed_lately
+    assert lately(record) == kept
+    for at in (time.time() - 3700, time.time() + 3700, 10**400, True, "now"):
+        record.write_text(json.dumps(dict.fromkeys(kept, at)))
+        assert not lately(record)
+    record.write_text("{")
+    assert not reused() and reused()
 
 
-def test_git_normalised_crlf_does_not_schedule_an_unchanged_workload(shop):
-    git_out(shop, "config", "core.autocrlf", "true")
-    target = shop / "src/orders.py"
-    target.write_bytes(b"def load_order(): return 2\r\n")
-    git_out(shop, "add", "src/orders.py")
-    git_out(shop, "-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false", "commit", "-qm", "LF")
-    assert not git_out(shop, "status", "--porcelain", "--", "src/orders.py")
-    plan = shop.parent / "crlf.json"
-    probe = [sys.executable, "-c", "import json; print(json.dumps(dict(workload='orders', result=1, queries=1)))"]
-    spec = dict(files=["src/orders.py"], argv=probe, budgets={"queries": 1})
-    plan.write_text(json.dumps(dict(workloads=[spec], integration=[sys.executable, "-c", "pass"])))
-    assert workflow(shop, "checks", "--plan", str(plan))["workloads"] == []
-    target.write_bytes(b"def load_order(): return 3\r\n")
-    assert len(workflow(shop, "checks", "--plan", str(plan))["workloads"]) == 1
+def test_a_pass_that_cannot_be_kept_fails_nothing(shop, check):
+    (shop / ".git/nicodeen").write_text("")
+    report = check(checks=[ORDERS], environment="locked")
+    assert report["success"] and "could not be kept" in report["notes"][0]
 
 
-def test_an_incomplete_copy_still_runs_integration_and_cannot_certify_probes(shop):
+def test_an_incomplete_copy_still_runs_integration_and_cannot_certify_checks(shop, check):
     # A Git submodule is incomplete in a source-only copy, even without local symlink support.
     (shop / "vendor").mkdir()
-    head = git_out(shop, "rev-parse", "HEAD")
-    git_out(shop, "update-index", "--add", "--cacheinfo", f"160000,{head},vendor")
-    plan = shop.parent / "links.json"
-    marker = shop.parent / "integrations"
-    suite = [sys.executable, "-c", f"open({str(marker)!r}, 'a').write('x')"]
-    plan.write_text(json.dumps(dict(checks=[[sys.executable, "-c", "pass"]], integration=suite)))
-    report = workflow(shop, "checks", "--plan", str(plan), status=1)
-    assert report["integration"]["exit"] == 0 and marker.read_text() == "x"
-    assert not report["current"] and not report["checks"] and report["error"]
+    git_out(shop, "update-index", "--add", "--cacheinfo", f"160000,{git_out(shop, 'rev-parse', 'HEAD')},vendor")
+    report = check(checks=[ORDERS], status=1)
+    assert report["integration"]["exit"] == 0 and not report["current"] and not report["checks"] and "vendor" in report["error"]
 
 
-def test_preserving_the_tool_timestamp_does_not_preserve_the_result(shop):
-    tool = shop.parent / "checker.py"
+def test_a_link_inside_the_project_comes_along_and_one_that_leads_out_is_named(shop, check):
+    snapshots = load_zagrosi_module().change_snapshot
+    (shop / "guide.md").write_text("rules")
+    symlink(shop / "also.md", "guide.md", directory=False)
+    symlink(shop / "src/again", "../also.md", directory=False)
+    symlink(shop / "shared", "./src")
+    assert check(checks=[[sys.executable, "-c", "import shared.orders; assert open('shared/again').read() == 'rules'"]])["success"]
+    commit(shop)
+    here, there = snapshots.read(shop), snapshots.read(shop, "HEAD")
+    assert here.digest() == there.digest() and not snapshots.changed(shop, there, here)
+    (shop / "also.md").unlink()
+    symlink(shop / "also.md", "ui.py", directory=False)
+    assert snapshots.changed(shop, there, snapshots.read(shop)) == {"also.md"}
+    (shop / ".gitignore").write_text("built\n")
+    (shop / "built").write_text("")
+    for name, leads in {"out": str(shop.parent), "up": "../x", "gone": "missing", "made": "built", "loop": "loop"}.items():
+        symlink(shop / name, leads, directory=False)
+        gap, = snapshots.read(shop).gaps
+        assert f"Skipped link {name}." in gap
+        (shop / name).unlink()
+
+
+def test_preserving_a_tools_timestamp_does_not_preserve_its_result(shop, check):
+    tool = shop.parent / f"{shop.name}-checker.py"
     tool.write_text("#!/bin/sh\nexit 0\n" if os.name == "posix" else "raise SystemExit(0)\n")
     tool.chmod(0o755)
-    check = [str(tool)] if os.name == "posix" else [sys.executable, str(tool)]
     previous = tool.stat()
-    plan = shop.parent / "executables.json"
-    plan.write_text(json.dumps(dict(environment="local", checks=[check], integration=[sys.executable, "-c", "pass"])))
-    assert workflow(shop, "checks", "--plan", str(plan))["success"]
+    plan = {"environment": "local", "checks": [[str(tool)] if os.name == "posix" else [sys.executable, str(tool)]]}
+    assert check(**plan)["success"]
     tool.write_text(tool.read_text().replace("0", "1"))
     os.utime(tool, ns=(previous.st_atime_ns, previous.st_mtime_ns))
-    result = workflow(shop, "checks", "--plan", str(plan), status=1)
-    assert not result["checks"][0]["reused"] and result["checks"][0]["exit"] == 1
+    row, = check(**plan, status=1)["checks"]
+    assert not row["reused"] and row["exit"] == 1
 
 
-def test_system_temporary_directory_accepts_external_inputs_only(shop):
-    import tempfile
-    from datetime import date
-    from pathlib import Path
-
-    directory = Path("/tmp") if sys.platform == "darwin" else shop.parent
-    with tempfile.NamedTemporaryFile(dir=directory, delete=False) as handle:
-        path = Path(handle.name)
-    try:
-        command = [sys.executable, "-c", "pass"]
-        path.write_text(json.dumps(dict(integration=command)))
-        assert workflow(shop, "checks", "--plan", str(path))["success"]
-        path.write_text(json.dumps(dict(as_of=date.today().isoformat(), packages={})))
-        assert workflow(shop, "dependencies", "--catalog", str(path))["success"]
-    finally:
-        path.unlink()
-    with tempfile.TemporaryDirectory(dir=directory) as folder:
-        assert workflow(shop, "trial", "freeze", "--candidate", "one", "--trial-dir", folder,
-                        "--command", json.dumps(command))["frozen"] == 1
+def test_a_plan_is_read_from_the_system_temporary_folder_but_never_from_the_project(shop):
+    with tempfile.TemporaryDirectory(dir="/tmp" if sys.platform == "darwin" else None) as folder:
+        plan = Path(folder) / "plan.json"
+        plan.write_text(json.dumps({"integration": PASS}))
+        assert workflow(shop, "checks", "--plan", str(plan))["success"]
     alternate = shop.with_name(shop.name.swapcase())
-    spelling = alternate if alternate.exists() and alternate.samefile(shop) else shop
-    local = spelling / "plan.json"
-    local.write_text(json.dumps(dict(integration=command)))
+    local = (alternate if alternate.exists() and alternate.samefile(shop) else shop) / "plan.json"
+    local.write_text(json.dumps({"integration": PASS}))
     assert "outside" in workflow(shop, "checks", "--plan", str(local), status=1)["error"]
 
 
-def test_invalid_receipt_values_never_prevent_integration_or_grant_reuse(shop):
-    plan = shop.parent / "values.json"
-    marker = shop.parent / "calls"
-    integration = [sys.executable, "-c", f"open({str(marker)!r}, 'a').write('x')"]
-    plan.write_text(json.dumps(dict(environment="py", checks=[[sys.executable, "-c", "pass"]], integration=integration)))
-    def run():
-        return workflow(shop, "checks", "--plan", str(plan))["checks"][0]
-    first = run()
-    receipt = shop / ".git" / "nicodeen-workflow" / "checks" / (first["key"] + ".json")
-    valid = json.loads(receipt.read_text())
-    for replacement in ({"at": 10**400}, {"exit": False}):
-        receipt.write_text(json.dumps(valid | replacement))
-        assert not run()["reused"]
-    assert marker.read_text() == "xxx"
+def test_line_endings_and_modes_that_git_keeps_out_of_a_commit_are_no_change(shop, check):
+    snapshots, target = load_zagrosi_module().change_snapshot, shop / "src/orders.py"
 
+    def changed():
+        return snapshots.changed(shop, snapshots.read(shop, "HEAD"), snapshots.read(shop))
 
-def test_index_modes_distinguish_real_changes_on_filesystems_without_execute_bits(shop):
-    from forge_test_helpers import load_zagrosi_module
-
-    runtime = load_zagrosi_module()
+    git_out(shop, "config", "core.autocrlf", "true")
+    target.write_bytes(b"def load_order(): return 2\r\n")
+    commit(shop)
+    assert not git_out(shop, "status", "--porcelain") and not changed()
+    assert "No changed files" in json.loads(run_raw("review-diff", "--target-dir", str(shop)).stdout)["error"]
+    target.write_bytes(b"def load_order(): return 3\r\n")
+    assert changed() == {"src/orders.py"}
+    commit(shop)
     git_out(shop, "config", "core.filemode", "false")
     git_out(shop, "update-index", "--chmod=+x", "src/orders.py")
+    assert changed() == {"src/orders.py"}  # Although the file on disk has no such bit.
     git_out(shop, "-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false", "commit", "-qm", "mode")
-    base = runtime.change_snapshot.read(shop, "HEAD")
-    current = runtime.change_snapshot.read(shop)
-    assert "src/orders.py" not in runtime.workflow_checks._changed(shop, base, current)
-    git_out(shop, "update-index", "--chmod=-x", "src/orders.py")
-    assert "src/orders.py" in runtime.workflow_checks._changed(shop, base, current)
+    assert not changed()
