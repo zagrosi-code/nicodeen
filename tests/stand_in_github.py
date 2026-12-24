@@ -1,0 +1,224 @@
+"""A stand-in for GitHub and `gh`: it answers the issue queries from what a test wrote down, and keeps what was sent."""
+
+from __future__ import annotations
+
+import json
+import re
+
+import pytest
+
+from forge_test_helpers import SCRIPT
+from runtime_support import load_runtime
+from test_undo import git, write
+
+ACCESS = {"ADMIN", "MAINTAIN", "WRITE"}
+
+
+class Repository:
+    def __init__(self, name, **facts):
+        self.name, self.issues, self.pulls, self.access, self.merged_by = name, {}, {}, {}, []
+        self.facts = {"nameWithOwner": name, "visibility": "PUBLIC", "isArchived": False, "hasIssuesEnabled": True, "viewerPermission": "ADMIN",
+                      "defaultBranchRef": {"name": "main", "target": {"oid": "0" * 40}}, "parent": None, "labels": ["bug", "export"], **facts}
+
+
+class GitHub:
+    """Repositories by name. `asked` holds each query's name and variables, and `sent` each write with its body."""
+
+    def __init__(self):
+        self.repositories, self.asked, self.sent, self.viewer, self.clock = {}, [], [], "me", 0
+        self.unknown = ()  # Fields this server is too old for.
+        self.fails = {}  # What a request by this name answers instead: an error.
+        self.drops = ()  # What it leaves out of a new issue without a word, as it does for an account that may not write.
+
+    def add(self, name, **facts):
+        self.repositories[name.lower()] = repository = Repository(name, **facts)
+        return repository
+
+    def tick(self):
+        self.clock += 1
+        return f"2026-12-{1 + self.clock // 24:02d}T{self.clock % 24:02d}:00:00Z"
+
+    def said(self, by, body, association="NONE", kind="User"):
+        return {"body": body, "createdAt": self.tick(), "lastEditedAt": None, "editor": None, "viewerDidAuthor": by == self.viewer,
+                "authorAssociation": association, "author": by and {"__typename": kind, "login": by}}
+
+    def issue(self, name, number, title, by="ada", body="", association="MEMBER", kind="User", **facts):
+        repository = self.repositories[name.lower()]
+        said = self.said(by, body, association, kind)
+        repository.issues[number] = {
+            "__typename": "Issue", "number": number, "databaseId": 9000 + number, "title": title, "url": f"https://github.com/{repository.name}/issues/{number}",
+            "state": "OPEN", "stateReason": None, "updatedAt": said["createdAt"], "closedAt": None, **said, "labels": [], "assignees": [], "milestone": None,
+            "reactions": {"totalCount": 0}, "pulls": [], "blockedBy": [], "subIssuesSummary": {"total": 0, "completed": 0}, "duplicateOf": None, "comments": [], **facts}
+        return repository.issues[number]
+
+    def comment(self, name, number, by, body, association="NONE", kind="User", **facts):
+        issue = self.repositories[name.lower()].issues[number]
+        said = self.said(by, body, association, kind)
+        issue["updatedAt"] = said["createdAt"]
+        issue["comments"].append({"url": f"{issue['url']}#issuecomment-{100 * number + len(issue['comments']) + 1}", **said, "isMinimized": False,
+                                  "minimizedReason": None, **facts})
+        return issue["comments"][-1]
+
+    def edit(self, issue, said, **changes):
+        """Change an issue, or a comment on it, as its page does: the issue's own time moves with it."""
+        issue["updatedAt"] = at = self.tick()
+        said.update(changes)
+        if "body" in changes:
+            said["lastEditedAt"], said["editor"] = at, changes.get("editor") or {"login": (said["author"] or {}).get("login")}
+
+    def pull(self, name, number, state="OPEN", draft=False, own=False):
+        """A pull request as the issues it closes show it."""
+        return {"state": state, "isDraft": draft, "url": f"https://github.com/{name}/pull/{number}", "viewerDidAuthor": own}
+
+    # What `gh` is asked.
+
+    def gh(self, host, *args, prompt=None):
+        if args[:2] == ("api", "graphql"):
+            fields = dict(word.split("=", 1) for word in args[2:] if not word.startswith("-"))
+            return self.query(fields.pop("query"), fields)
+        method = args[args.index("--method") + 1]
+        path = next(word for word in args if word.startswith("repos/"))
+        return self.write(method, path, json.loads(prompt) if prompt else None)
+
+    def query(self, query, fields):
+        name = re.match(r"query (\w+)", query)[1]
+        assert "mutation" not in query
+        self.asked.append((name, {key: value for key, value in fields.items() if key not in ("owner", "name")}
+                           | ({"numbers": [int(number) for number in re.findall(r"\bi(\d+): issue\(", query)]} if ": issue(" in query else {})))
+        if problem := self.fails.get(name):
+            raise ValueError(f"GitHub did not answer: {problem}")
+        for field in self.unknown:
+            if re.search(rf"\b{field}\b", query):
+                raise ValueError(f"GitHub did not answer: gh: Field '{field}' doesn't exist on type 'Issue'")
+        repository = self.repositories.get(f"{fields['owner']}/{fields['name']}".lower())
+        if repository is None:
+            raise ValueError(f"GitHub did not answer: gh: Could not resolve to a Repository with the name '{fields['owner']}/{fields['name']}'.")
+        return json.dumps({"data": {"repository": getattr(self, "_" + name.lower())(repository, query, fields)}})
+
+    def about(self, repository):
+        return repository.facts | {"labels": {"totalCount": len(repository.facts["labels"]), "nodes": [{"name": name} for name in repository.facts["labels"]]}}
+
+    def listed(self, issue, comments=100):
+        shown = issue["comments"][-comments:] if comments else []
+        return issue | {"labels": {"nodes": [{"name": name} for name in issue["labels"]]}, "assignees": {"nodes": [{"login": name, "isViewer": name == self.viewer} for name in issue["assignees"]]},
+                        "closedByPullRequestsReferences": {"nodes": issue["pulls"]}, "blockedBy": {"nodes": issue["blockedBy"]},
+                        "comments": {"totalCount": len(issue["comments"]), "pageInfo": {"hasPreviousPage": len(shown) < len(issue["comments"]), "startCursor": str(len(shown))},
+                                     "nodes": shown}}
+
+    def _place(self, repository, query, fields):
+        return self.about(repository)
+
+    def _thread(self, repository, query, fields):
+        number = int(fields["number"])
+        if pull := repository.pulls.get(number):
+            return self.about(repository) | {"issueOrPullRequest": pull}
+        if number not in repository.issues:
+            raise ValueError(f"GitHub did not answer: gh: Could not resolve to an issue or pull request with the number of {number}.")
+        issue = repository.issues[number]
+        found = self.listed(issue)
+        if "before" in fields:
+            older = issue["comments"][:-int(fields["before"])]
+            found["comments"] |= {"nodes": older[-100:], "pageInfo": {"hasPreviousPage": len(older) > 100, "startCursor": str(int(fields["before"]) + 100)}}
+        return self.about(repository) | {"issueOrPullRequest": found}
+
+    def _access(self, repository, query, fields):
+        if repository.facts["viewerPermission"] not in ACCESS:
+            raise ValueError("GitHub did not answer: gh: You do not have permission to view repository collaborators.")
+        return {alias: {"edges": [{"permission": access, "node": {"login": login}} for login, access in repository.access.items() if json.loads(name).lower() in login.lower()]}
+                for alias, name in re.findall(r'(\w+): collaborators\(query: ("[^"]*")', query)}
+
+    def _merges(self, repository, query, fields):
+        return {"pullRequests": {"nodes": [{"mergedBy": login and {"login": login}} for login in repository.merged_by]}}
+
+    def _numbers(self, repository, query, fields):
+        labels = json.loads(match[1]) if (match := re.search(r"labels: (\[.*?\])", query)) else []
+        rows = sorted((issue for issue in repository.issues.values() if issue["state"] == "OPEN" and set(labels) <= set(issue["labels"])),
+                      key=lambda issue: (issue["updatedAt"], issue["number"]), reverse=True)
+        start = int(fields.get("after", 0))
+        return {"issues": {"totalCount": len(rows), "pageInfo": {"hasNextPage": start + 100 < len(rows), "endCursor": str(start + 100)},
+                           "nodes": [self.listed(issue, 0) for issue in rows[start:start + 100]]}}
+
+    def _issues(self, repository, query, fields):
+        numbers = [int(number) for number in re.findall(r"\bi(\d+): issue\(", query)]
+        if gone := [number for number in numbers if number not in repository.issues]:
+            raise ValueError("GitHub did not answer: gh: " + " ".join(f"Could not resolve to an Issue with the number of {number}." for number in gone))
+        return {f"i{number}": self.listed(repository.issues[number], 5) for number in numbers}
+
+    _marks = _issues
+
+    def _drafts(self, repository, query, fields):
+        rows = sorted((issue for issue in repository.issues.values() if issue["state"] == "OPEN"), key=lambda issue: issue["createdAt"], reverse=True)
+        labels = {alias: {"name": name} if (name := json.loads(said)) in repository.facts["labels"] else None for alias, said in re.findall(r'(\w+): label\(name: ("[^"]*")', query)}
+        return {"issues": {"nodes": rows[:100]}, **labels}
+
+    def _closed(self, repository, query, fields):
+        return {"issues": {"nodes": [issue for issue in repository.issues.values() if issue["state"] == "CLOSED"]}}
+
+    # What is sent.
+
+    def write(self, method, path, body):
+        self.sent.append((method, path, body))
+        if problem := self.fails.get(path):
+            raise ValueError(f"GitHub did not answer: {problem}")
+        name, _, rest = path.removeprefix("repos/").partition("/issues")
+        repository = self.repositories[name.lower()]
+        number, _, what = rest.strip("/").partition("/")
+        if not number:
+            new = max([*repository.issues, *repository.pulls, 0]) + 1
+            kept = {key: value for key, value in body.items() if key not in self.drops}
+            return self.shown(self.issue(name, new, body["title"], self.viewer, body["body"], "OWNER", labels=kept.get("labels", []), assignees=kept.get("assignees", [])))
+        issue = repository.issues[int(number)]
+        if what == "comments":
+            return json.dumps({"html_url": self.comment(name, int(number), self.viewer, body["body"], "OWNER")["url"]})
+        if method == "PATCH":
+            issue.update(state="CLOSED", stateReason=body["state_reason"].upper())
+        elif what == "labels":
+            issue["labels"] += body["labels"]
+        elif what.startswith("labels/"):
+            issue["labels"].remove(what.removeprefix("labels/"))
+        elif what == "assignees":
+            issue["assignees"] += body["assignees"]
+        return self.shown(issue)
+
+    def shown(self, issue):
+        """An issue as the other interface, which takes what is sent, answers with it."""
+        return json.dumps({"html_url": issue["url"], "number": issue["number"], "state": issue["state"].lower(), "labels": [{"name": name} for name in issue["labels"]],
+                           "assignees": [{"login": name} for name in issue["assignees"]]})
+
+
+@pytest.fixture(scope="module")
+def forge():
+    """One runtime for a whole module: loading it takes longer than any of these tests, and each test undoes its own patches."""
+    return load_runtime(SCRIPT)
+
+
+@pytest.fixture
+def github(forge, monkeypatch):
+    github = GitHub()
+    github.add("acme/shop", access={})
+    monkeypatch.setattr(forge.pull_requests, "_gh", github.gh)
+    return github
+
+
+@pytest.fixture
+def repo(tmp_path):
+    """A checkout of acme/shop with one commit on main."""
+    root = (tmp_path / "shop").resolve()
+    write(root, {"src/orders.py": "def orders():\n    return []\n", "tests/test_orders.py": "def test_orders():\n    assert True\n", "README.md": "# Shop\n\nAn empty order is refused.\n"})
+    git(root, "init", "-q", "-b", "main")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "first")
+    git(root, "remote", "add", "origin", "https://github.com/acme/shop.git")
+    return root
+
+
+@pytest.fixture
+def issues(forge, repo, capsys):
+    """Run `issues ACTION` here: the report, or with `text=True` the text a person reads."""
+    def run(action, *args, code=0, text=False):
+        done = forge.entrypoint.main(["issues", action, *map(str, args), "--target-dir", str(repo), *(["--pretty"] if text else [])])
+        said = capsys.readouterr().out
+        assert done == code, said
+        return said if text else json.loads(said)
+
+    return run

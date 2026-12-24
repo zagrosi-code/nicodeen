@@ -23,6 +23,7 @@ REMOTE = re.compile(r"^(?:https?://(?:[^@/]+@)?|ssh://(?:[^@/]+@)?|[^@/]+@)(?P<h
 SAID = 2000  # Characters of one comment.
 TOLD = 60_000  # Characters of all comments and reviews that the text report prints.
 LOG = 3000  # Characters of a failing job's log.
+SIGNED_OUT = 4  # What `gh` exits with then.
 BAD = ("FAILURE", "ERROR")  # GitHub's word for checks of which one failed.
 CHECKS = """commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename
   ... on CheckRun { name status conclusion detailsUrl databaseId checkSuite { app { name } workflowRun { event workflow { id name } } } }
@@ -74,16 +75,22 @@ def add_commands(sub, invoke_command) -> None:
 
 # Talking to GitHub.
 
-def _gh(host: str, *args: str) -> str:
+class TooLong(ValueError):
+    """An answer longer than this command reads."""
+
+
+def _gh(host: str, *args: str, prompt: str | None = None) -> str:
     if (gh := shutil.which("gh")) is None:
         raise ValueError("This needs the GitHub CLI, signed in: https://cli.github.com")
-    result = _child_process.execute([gh, *args], Path(gh).parent, timeout=60, output_limit=8 * 1024 * 1024,
+    result = _child_process.execute([gh, *args], Path(gh).parent, prompt=prompt, timeout=60, output_limit=8 * 1024 * 1024,
                                     env={"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "GH_HOST": host})
     if result["returncode"]:
         reason = _markdown.brief(result.get("stderr") or "", 300)
+        if result["returncode"] == SIGNED_OUT or "(HTTP 401)" in reason:
+            raise ValueError(f"The GitHub CLI is not signed in to {host}. Ask the user to run: gh auth login --hostname {host}")
         raise ValueError(f"GitHub did not answer: {reason or 'check gh auth status, the network and rate limits'}")
     if result.get("stdout_truncated") and "graphql" in args:  # Of a log only the end is read, which is what remains.
-        raise ValueError("GitHub's answer is longer than this command reads.")
+        raise TooLong("GitHub's answer is longer than this command reads.")
     return result["stdout"]
 
 
@@ -109,7 +116,14 @@ def repositories(root: Path, name: str | None) -> list[tuple[str, str, str]]:
     found = {remote: place for (remote, way), place in _remotes(root).items() if way == "fetch"}
     if not found:
         raise ValueError("No remote here points at a GitHub repository; name it with --repo OWNER/NAME.")
-    return list(dict.fromkeys([*(found[remote] for remote in ("upstream", "origin") if remote in found), *found.values()]))
+    return list(dict.fromkeys([*_chosen(root, found), *(found[remote] for remote in ("upstream", "origin") if remote in found), *found.values()]))
+
+
+def _chosen(root: Path, found: dict[str, tuple[str, str, str]]) -> list[tuple[str, str, str]]:
+    """What the user chose with `gh repo set-default`: `base` for a remote's own repository, or the name of another."""
+    said = _provenance.git(root, "config", "--get-regexp", r"^remote\..*\.gh-resolved$", check=False) or ""
+    rows = [(found.get(key[len("remote."):-len(".gh-resolved")]), name) for key, _, name in (line.partition(" ") for line in said.splitlines())]
+    return [place if name == "base" else (place[0], *name.split("/")) for place, name in rows if place and (name == "base" or name.count("/") == 1)]
 
 
 def _place(url: str) -> tuple[str, str, str] | None:

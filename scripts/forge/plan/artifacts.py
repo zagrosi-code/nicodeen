@@ -15,6 +15,7 @@ from ..core import policy as _policy
 from ..core import quality as _quality
 from ..core import session as _session
 from ..core import storage as _storage
+from ..issues import issue_record as _issue_record
 from . import ownership as _ownership
 from . import planning_contract as _contract
 from . import sections as _sections
@@ -263,11 +264,12 @@ def planning_depth(planning_dir: Path, fallback: str = _policy.DEFAULT_DEPTH) ->
 # A project's session files: the authoritative one, then the legacy one.
 PROJECT_SESSION_FILES = (".zagrosi-project/session.json", ".deep-project/session.json")
 PROJECT_BRIEF_FILE = ".zagrosi-project/brief.json"  # The wording project postflight saves of the project's brief.
+PROJECT_RECORDS = (PROJECT_BRIEF_FILE, _issue_record.RECORD)  # That, and what the GitHub issues behind a brief said.
 
 
-def is_project_brief(name: str) -> bool:
-    """Whether a path is some project's saved brief, which no receipt counts as source."""
-    return f"/{name}".endswith(f"/{PROJECT_BRIEF_FILE}")
+def is_project_record(name: str) -> bool:
+    """Whether a path is some project's saved brief or issues, which no receipt counts as source."""
+    return f"/{name}".endswith(tuple(f"/{record}" for record in PROJECT_RECORDS))
 
 
 def _project_session(path: Path) -> dict[str, Any]:

@@ -240,6 +240,7 @@ def format_workflow_details(payload: dict[str, Any]) -> list[str]:
     lines = [f"Unproven: {unproven_summary(section, entry)}" for section, entry in (payload.get("unproven_sections") or {}).items()]
     lines.extend(f"Recorded elsewhere, to prove here: {section} ({home})"
                  for section, home in (payload.get("carried_sections") or {}).items())
+    lines.extend((payload.get("issues") or {}).get("says", []))
     if "recorded" in payload:
         lines.append(f"Recorded: {'yes' if payload['recorded'] else 'no'}")
     if payload.get("section"):

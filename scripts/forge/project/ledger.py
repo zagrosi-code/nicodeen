@@ -968,7 +968,7 @@ def settle(args) -> int:
 def text(payload: dict[str, Any]) -> list[str]:
     """`status --pretty` for a project: one line per unit and per requirement, then the next action."""
     ledger = payload["ledger"]
-    lines = [f"Project ledger · {payload['planning_dir']}"]
+    lines = [f"Project ledger · {payload['planning_dir']}", *(payload.get("issues") or {}).get("says", [])]
     for unit in ledger["units"]:
         after = f" · after {', '.join(unit['depends_on'])}" if unit["depends_on"] else ""
         state_text = f"{unit['state']} (final suite passed)" if unit.get("finished") else unit["state"]

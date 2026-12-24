@@ -966,9 +966,10 @@ def build_parser() -> argparse.ArgumentParser:
     from .testing import mutation_gaps, properties
     from .delivery import outcomes
     from .review import prevention
+    from .issues import issues
     from .pull_requests import pull_requests
     from .undo import undo
-    for module in (features, handover, mutation_gaps, outcomes, prevention, properties, pull_requests, undo):
+    for module in (features, handover, issues, mutation_gaps, outcomes, prevention, properties, pull_requests, undo):
         module.add_commands(sub, invoke_command)
     return parser
 

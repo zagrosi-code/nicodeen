@@ -14,6 +14,7 @@ from ..core import models as _models
 from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
+from ..issues import issue_record as _issue_record
 from ..plan import artifacts as _artifacts
 from ..plan import planning_contract as _planning_contract
 from ..plan import sections as _sections
@@ -64,7 +65,8 @@ def status(args: argparse.Namespace) -> int:
 
 def _with_debug(payload: dict[str, Any], planning_dir: Path, own_action: bool) -> dict[str, Any]:
     """Add the saved debug case; it leads where the payload has no next step of its own (no plan or project ledger),
-    while its cause is unknown, when fixes must stop, or once damaged, and then the payload's own command goes."""
+    while its cause is unknown, when fixes must stop, or once damaged, and then the payload's own command goes. Add what
+    is known of the GitHub issues behind the plan too: a change nobody has settled leads before all else."""
     try:
         debug = _debugging.view(planning_dir)
     except (OSError, ValueError) as exc:
@@ -77,6 +79,11 @@ def _with_debug(payload: dict[str, Any], planning_dir: Path, own_action: bool) -
         if not own_action or debug.get("probe_required") or debug["state"] in {"investigating", "escalate", "damaged"}:
             payload["next_action"] = debug["next_action"]
             payload.pop("next_command", None)
+    if issues := _issue_record.note(planning_dir):
+        payload["issues"] = issues
+        if issues["changed"]:
+            payload |= {"next_action": "tell the user what changed in the issues, before more is built",
+                        "next_command": issues["next_command"]}
     return payload
 
 
