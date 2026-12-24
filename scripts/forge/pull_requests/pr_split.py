@@ -25,10 +25,10 @@ from ..core import git_files as _git_files
 from ..core import output as _output
 from ..core import recognize_tests as _recognize_tests
 from ..core import redaction as _redaction
+from ..core import tool_files as _tool_files
 from ..core import wording as _wording
 from ..testing import mutation_stryker as _mutation_stryker
 from ..testing import project_copy as _project_copy
-from ..core import tool_files as _tool_files
 from ..testing import sealed as _sealed
 from . import pr_ready as _pr_ready
 from . import pull_requests as _pull_requests

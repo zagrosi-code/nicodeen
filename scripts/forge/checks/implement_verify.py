@@ -11,7 +11,7 @@ from pathlib import Path
 from ..core import command_args, output, storage, wording
 from ..core.managed_path import check_managed_path
 from ..implement import direct, state_first
-from . import mutable_inputs, run_counts, verification, verification_allowance
+from . import compatibility, mutable_inputs, run_counts, verification, verification_allowance
 
 
 def _replaced(planning: Path, path: Path) -> dict:
@@ -66,8 +66,6 @@ def implement_verify(args) -> int:
         if team is not None and not team["success"]:
             return output.print_json({**team, "team": team}, 1)
         if args.section:
-            from . import compatibility
-
             compatibility.require_activation(planning, args.section)
         commit = getattr(args, "before", None)
         if commit is not None:
@@ -79,8 +77,6 @@ def implement_verify(args) -> int:
                                          timeout=args.timeout, allowance_seconds=total)
             return output.print_json({**result, **({"team": team} if team is not None else {})}, 0 if result["success"] else 1)
         if getattr(args, "stage", None):
-            from . import compatibility
-
             result = compatibility.capture(planning, target, args.section, args.stage, command, args.timeout,
                                            allowance_seconds=total)
             return output.print_json({**result, **({"team": team} if team is not None else {})},

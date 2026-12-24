@@ -22,8 +22,8 @@ from ..project import rule_limits as _rule_limits
 from ..project import rule_matching as _rule_matching
 from ..project import rule_scope as _rule_scope
 from ..project import rule_sources as _rule_sources
-from . import hook_calls as _hook_calls
 from . import helper_allowlist as _helper_allowlist
+from . import hook_calls as _hook_calls
 from . import hook_table as _hook_table
 
 TOOLS = {"claude": ("Read", "Bash"), "codex": ("Bash", "apply_patch")}

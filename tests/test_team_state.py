@@ -486,7 +486,7 @@ def test_tombstones_are_strict(repositories, directory, value):
     first, _, _ = repositories
     forge = load_zagrosi_module()
     _discovery(first, directory, value)
-    with pytest.raises(forge.team_state.TeamError) as failed:
+    with pytest.raises(forge.models.TeamError) as failed:
         forge.team_config.LocalTeam(forge.team_git.Repository.discover(first)).marker()
     assert failed.value.code == "team-marker"
 
@@ -496,7 +496,7 @@ def test_tombstone_only_checkout_gets_its_current_marker(repositories):
     forge = load_zagrosi_module()
     local = forge.team_config.LocalTeam(forge.team_git.Repository.discover(first))
     _discovery(first, ".forge", {"version": 1, "board_id": BOARD, "ref": OLD_REF})
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         local.write_marker(BOARD)  # This board has not moved.
     _discovery(first, ".forge", {"version": 2, "board_id": BOARD, "moved_to": NEW_REF})
     local.write_marker(BOARD)

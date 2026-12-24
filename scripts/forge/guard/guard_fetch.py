@@ -14,9 +14,9 @@ from urllib.parse import unquote
 
 from .guard_config import CONFIG_LIMIT
 from .guard_context import Context, acts, quoted
+from .guard_text import WRITES, cli_words, harmless, outside_messages
 from .shell_state import Shell, Value
 from .shell_words import GuardError
-from .guard_text import WRITES, cli_words, harmless, outside_messages
 
 
 @dataclass

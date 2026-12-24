@@ -1325,7 +1325,7 @@ def test_a_command_leads_here_however_it_spells_the_first_checkout(tmp_path, mon
                     "sh -c '~/link/run $HOME/link/a --in=~/link/b'": f"sh -c '{here}/run {here}/a --in={here}/b'"}
     # No system looks the last two up.
     others = [f"{first}-old", f"x{first}", "bin/check", "s/link/bin/", "http://link/bin", "pass; " * 99, "/" + "x" * 999]
-    moved = runtime.mutable_inputs.Moved(first / "plan", first, here, here)
+    moved = runtime.moved_commands.Moved(first / "plan", first, here, here)
     assert runtime.moved_commands.led_paths([*spelled, *others], moved) == [*spelled.values(), *others]
 
 

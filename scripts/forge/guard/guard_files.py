@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from ..core import policy as _policy
 from .guard_config import runtime
-from .guard_context import Context, once, names_same_file
+from .guard_context import Context, names_same_file, once
 
 _PATHEXT = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"  # Windows' default.
 

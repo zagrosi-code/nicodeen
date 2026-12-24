@@ -735,8 +735,8 @@ def test_finish_checks_selected_rules_and_learn_scopes_lessons(tmp_path: Path) -
     # The verdicts file and the rulings log are the ones the check reads, beside the record it writes.
     verdicts, log = (f"{{planning_dir}}/{path.as_posix()}" for path in (forge.rule_verdicts.VERDICTS_PATH, forge.rule_verdicts.RULINGS_LOG))
     assert parsed[1].verdicts == verdicts and f"`{log}`" in review
-    assert forge.rule_verdicts.VERDICTS_PATH.parent == forge.rule_verdicts.RULINGS_LOG.parent == forge.rules.RECORD.parent
-    assert f"`{forge.rules.RECORD.name}` beside that file" in review
+    assert forge.rule_verdicts.VERDICTS_PATH.parent == forge.rule_verdicts.RULINGS_LOG.parent == forge.rule_verdicts.RECORD.parent
+    assert f"`{forge.rule_verdicts.RECORD.name}` beside that file" in review
     assert review.index("Give the reviewer") < review.index("`rules select ") < review.index("## Fix once")
     rulings = review.split("## Rulings", 1)[1].split("## Learn", 1)[0]
     # The check's warnings and disputed verdicts reach the rulings, which are saved once after it.
@@ -769,7 +769,7 @@ def test_finish_checks_selected_rules_and_learn_scopes_lessons(tmp_path: Path) -
     assert forge.lessons.check(tmp_path)["success"] is True
     rules, warnings = forge.rule_sources.load(tmp_path)
     assert warnings == [] and [(rule["id"], rule["level"]) for rule in rules] == [("retry-idempotent", "MUST")]
-    assert [[rule["id"] for rule in forge.rules.select(rules, [path], "", 8)[0]]
+    assert [[rule["id"] for rule in forge.rule_matching.select(rules, [path], "", 8)[0]]
             for path in ("jobs/retry.py", "jobs/legacy/retry.py")] == [["retry-idempotent"], []]
     for rule in ("never an ADR or a rule file in `.actual/rules/` or `.nicodeen/rules/`",
                  "Leave ADR and rule files untouched, those project wrote in `.nicodeen/rules/` included",

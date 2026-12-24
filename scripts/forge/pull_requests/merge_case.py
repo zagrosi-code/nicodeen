@@ -15,8 +15,8 @@ from typing import Any
 
 from ..changes import integrity as _integrity
 from ..changes import provenance as _provenance
-from ..team.team_git import _REPOSITORY_ENV
 from ..core import git_files as _git_files
+from ..team.team_git import _REPOSITORY_ENV
 
 MERGED = re.compile(r"Merge (?:[^']*'(?P<name>[^']+)'(?: of \S+)?(?: into '?(?P<into>[^\s']+))?|pull request \S+ from (?P<pull>\S+))")
 SUBJECT = ("log", "-1", "--no-show-signature", "--format=%s")

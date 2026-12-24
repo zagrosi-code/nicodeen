@@ -5,7 +5,8 @@ from __future__ import annotations
 import argparse
 
 from ..core import policy as _policy
-from ..core.shared_options import ALLOWANCE_HELP, add_depth, add_flight_args, add_profile, add_quality_args, command_help
+from ..core.shared_options import (ALLOWANCE_HELP, add_depth, add_flight_args, add_profile, add_quality_args,
+                                   command_help)
 
 SAVED_PROFILE = "Use the saved mutable profile when omitted; new and detached workflows default to solo."
 

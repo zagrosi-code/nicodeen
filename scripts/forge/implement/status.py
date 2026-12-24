@@ -21,7 +21,6 @@ from . import actions as _actions
 from . import debugging as _debugging
 from . import resume as _resume
 from . import state as _state
-from .usage import with_usage
 
 START = f"start {_policy.skill_ref('project')} or {_policy.skill_ref('plan')}"
 
@@ -120,6 +119,7 @@ def _status(args: argparse.Namespace) -> int:
         return detached_status(raw_path, candidate)
     payload = status_payload(args.path)
     from ..project import ledger, ledger_text
+    from .usage import with_usage
 
     return _output.print_json(with_usage(payload, Path(payload["planning_dir"])), 0 if payload["success"] else 1,
                               text=ledger_text.status_text if payload.get("mode") == ledger.MODE else None)

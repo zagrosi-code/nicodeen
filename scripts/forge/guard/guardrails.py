@@ -25,10 +25,10 @@ from .guard_config import RULES, Config, runtime
 from .guard_context import PLAINLY, Context, Finding, acts, sentence
 from .guard_delete import delete_rule
 from .guard_secrets import secret_rule
-from .shell_state import Shell
-from .shell_words import GuardError
 from .guard_tamper import tamper_rule
 from .guard_text import PLAIN_READERS, cli_words
+from .shell_state import Shell
+from .shell_words import GuardError
 
 ERROR_RULE = "guard-error"
 SELF_TEST_SESSION = _policy.SELF_TEST_SESSION

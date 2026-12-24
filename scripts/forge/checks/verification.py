@@ -134,7 +134,7 @@ def failure_error(result) -> str | None:
     if not is_argv(result.get("command")) or type(exit_code) is not int:
         return "A failing capture needs a command and an exit code; capture it again."
     if result["outcome"] == "timed_out":
-        # _capture stores 124 and the elapsed seconds for a run it stopped at its timeout.
+        # run_check stores 124 and the elapsed seconds for a run it stopped at its timeout.
         if exit_code != 124 or type(seconds) not in (int, float) or not (math.isfinite(seconds) and seconds > 0):
             return "A timed-out capture needs exit code 124 and its elapsed seconds; capture it again."
     elif reason := no_verdict(result):

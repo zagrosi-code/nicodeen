@@ -19,7 +19,7 @@ PLAIN_READERS = frozenset({"cat", "bat", "batcat", "less", "more", "head", "tail
                            "where", "which", "get-command", "gcm"})
 # Bash evaluates an array subscript, running any `$(…)` or backquote in it, where these take a name or number.
 _SUBSCRIPTED = frozenset({"[[", "[", "test", "printf", "read", "unset", "wait", "shift"})
-# Git commands that only read or stage: they change no file of the work tree. Not `difftool`, which runs a program.
+# Git commands that read, stage or commit: they change no file of the work tree. Not `difftool`, which runs a program.
 _HARMLESS_GIT = frozenset({"status", "diff", "log", "show", "blame", "add", "commit", "ls-files", "ls-tree",
                            "check-ignore", "grep", "rev-parse"})
 WRITES = re.compile(r"&?>>?[|&!]?|<>")  # Redirections that write a file: >, >>, >|, >!, >&, &>, &>> and <>.

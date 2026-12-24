@@ -21,7 +21,7 @@ OPTIONS = {"falsifier": "hypothesis", "rank": "hypothesis", "about": "evidence",
            "applies_when": "lesson"}
 ESCALATE_AFTER = 3
 RUN_KEYS = {"command", "exit_code", "outcome"}
-RUN_OUTCOMES = ("passed", "failed", "timed_out")  # What verification._capture reports.
+RUN_OUTCOMES = ("passed", "failed", "timed_out")  # What verification.run_check reports.
 UNRUNNABLE = {126, 127}  # The shell could not run the command, so its failure says nothing about the code.
 
 

@@ -9,9 +9,9 @@ from pathlib import Path
 from ..changes import change_snapshot, impact
 from ..changes.provenance import git, repo_root
 from ..core import output
+from ..core.models import TeamError
 from ..core.throwaway import ThrowawayFolder
 from ..team import team
-from ..core.models import TeamError
 
 EXPORT = re.compile(r"^\s*export\s+(?:default\s+)?(?:declare\s+)?(?:async\s+)?"
                     r"(?:class|interface|function|type|const|let|var|enum)\s+([\w$]+)", re.MULTILINE)

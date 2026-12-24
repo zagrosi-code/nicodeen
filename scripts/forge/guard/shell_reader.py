@@ -14,7 +14,7 @@ from itertools import dropwhile
 
 from .shell_effects import ShellEffects
 from .shell_parse import parse
-from .shell_scopes import Scope, Scopes, stands_alone, list_end, script_slice, unsure
+from .shell_scopes import Scope, Scopes, list_end, script_slice, stands_alone, unsure
 from .shell_state import Shell, State
 from .shell_words import NAME, NESTING_LIMIT, Command, Group, GuardError, Pipeline, Word, read_assignment
 

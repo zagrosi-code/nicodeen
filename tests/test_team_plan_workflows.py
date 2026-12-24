@@ -30,9 +30,9 @@ def prepared(tmp_path, monkeypatch):
         if path.resolve() != planning.resolve():
             return None
         if current['stale']:
-            raise forge.team_state.TeamError('team-plan-stale', 'The canonical plan changed; prepare it again.')
+            raise forge.models.TeamError('team-plan-stale', 'The canonical plan changed; prepare it again.')
         if selected_target is not None and selected_target.resolve() != target.resolve():
-            raise forge.team_state.TeamError('team-plan-target', 'The prepared target changed.')
+            raise forge.models.TeamError('team-plan-target', 'The prepared target changed.')
         return dict(current['descriptor'])
 
     api.validate = validate
@@ -263,7 +263,7 @@ def test_prepared_scope_reserves_only_code_and_validates_target(prepared):
     forge, planning, target, _ = prepared
     _, paths = reserved_scope(forge, planning, target, target, SECTION)
     assert paths == ['src/labels.py', 'tests/test_labels.py']
-    with pytest.raises(forge.team_state.TeamError, match='target'):
+    with pytest.raises(forge.models.TeamError, match='target'):
         reserved_scope(forge, planning, target / 'other', target, SECTION)
 
 

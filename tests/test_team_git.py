@@ -60,11 +60,11 @@ def test_cas_creation_and_stale_update_preserve_remote(repositories):
     created = first.write(board(), None, receipts.append)
     assert receipts[-1]["revision"] == created.revision
     assert second.read().revision == created.revision
-    with pytest.raises(forge.team_state.TeamError, match="changed") as failed:
+    with pytest.raises(forge.models.TeamError, match="changed") as failed:
         second.write(board(), None, receipts.append)
     assert failed.value.code == "team-contention"
     updated = first.write(board(), created.revision, receipts.append, message="Heartbeat")
-    with pytest.raises(forge.team_state.TeamError) as failed:
+    with pytest.raises(forge.models.TeamError) as failed:
         second.write(board(), created.revision, receipts.append, message="Stale heartbeat")
     assert failed.value.code == "team-contention"
     assert second.read().revision == updated.revision
@@ -100,15 +100,15 @@ def test_transport_distinguishes_missing_offline_and_replaced_board(repositories
     forge = load_zagrosi_module()
     transport = client(forge, alice)
     assert transport.read(allow_missing=True).board is None
-    with pytest.raises(forge.team_state.TeamError) as failed:
+    with pytest.raises(forge.models.TeamError) as failed:
         transport.read()
     assert failed.value.code == "team-board-missing"
     transport.write(board(), None, lambda attempt: None)
-    with pytest.raises(forge.team_state.TeamError) as failed:
+    with pytest.raises(forge.models.TeamError) as failed:
         transport.read(board_id="b" * 32)
     assert failed.value.code == "team-board-replaced"
     remote.rename(remote.with_name("offline.git"))
-    with pytest.raises(forge.team_state.TeamError) as failed:
+    with pytest.raises(forge.models.TeamError) as failed:
         transport.read(allow_missing=True)
     assert failed.value.code == "team-unavailable"
 
@@ -118,7 +118,7 @@ def test_pin_rejects_destination_change_and_split_pushurls(repositories):
     forge = load_zagrosi_module()
     pinned = client(forge, alice).pin()
     git(alice, "config", "remote.origin.pushurl", "https://secret:token@example.invalid/repo")
-    with pytest.raises(forge.team_state.TeamError) as failed:
+    with pytest.raises(forge.models.TeamError) as failed:
         forge.team_git.GitBoard(forge.team_git.Repository.discover(alice), pin=pinned).read()
     assert "secret" not in str(failed.value) and "token" not in str(failed.value)
     assert failed.value.code == "team-destination-changed"
@@ -206,7 +206,7 @@ def test_retry_reuses_unknown_operation_and_recovers_after_new_commits(repositor
         return execute(argv, *args, **kwargs)
     monkeypatch.setattr(forge.team_git, "execute", lost_request)
     attempts = []
-    with pytest.raises(forge.team_state.TeamError) as failed:
+    with pytest.raises(forge.models.TeamError) as failed:
         transport.write(board(), None, attempts.append)
     assert failed.value.code == "team-write-unknown"
     assert transport.reconcile(attempts[0]) is None
@@ -236,7 +236,7 @@ def test_pending_commit_survives_gc_and_retries_exact_revision(repositories, mon
         return execute(argv, *args, **kwargs)
     monkeypatch.setattr(forge.team_git, "execute", lost_request)
     attempts = []
-    with pytest.raises(forge.team_state.TeamError) as failed:
+    with pytest.raises(forge.models.TeamError) as failed:
         transport.write(board(), expected, attempts.append)
     assert failed.value.code == "team-write-unknown"
     assert transport.reconcile(attempts[0]) is None
@@ -279,7 +279,7 @@ def test_contended_pending_commit_survives_failed_receipt_clear(repositories, mo
         return execute(argv, *args, **kwargs)
     monkeypatch.setattr(forge.team_git, "execute", lost_request)
     attempts = []
-    with pytest.raises(forge.team_state.TeamError) as failed:
+    with pytest.raises(forge.models.TeamError) as failed:
         transport.write(board(), None, attempts.append)
     assert failed.value.code == "team-write-unknown"
     monkeypatch.setattr(forge.team_git, "execute", execute)
@@ -294,7 +294,7 @@ def test_contended_pending_commit_survives_failed_receipt_clear(repositories, mo
     context["checkout"]["pending"] = attempts[0]
     context["local"].save = lambda state: None
     git(alice, "gc", "--prune=now")
-    with pytest.raises(forge.team_state.TeamError) as failed:
+    with pytest.raises(forge.models.TeamError) as failed:
         forge.team.retry(context)
     assert failed.value.code == "team-contention"
     assert context["checkout"]["pending"] is None
@@ -336,11 +336,11 @@ def test_unknown_attempt_is_fenced_when_another_creator_wins(repositories, monke
         return execute(argv, *args, **kwargs)
     monkeypatch.setattr(forge.team_git, "execute", lost_request)
     attempts = []
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         transport.write(board(), None, attempts.append)
     monkeypatch.setattr(forge.team_git, "execute", execute)
     winner = client(forge, bob).write(board(), None, lambda attempt: None)
-    with pytest.raises(forge.team_state.TeamError) as failed:
+    with pytest.raises(forge.models.TeamError) as failed:
         transport.retry(attempts[0])
     assert failed.value.code == "team-contention"
     assert transport.read().revision == winner.revision
@@ -357,7 +357,7 @@ def test_connection_loss_without_timeout_retains_unknown_delivery(repositories, 
         return execute(argv, *args, **kwargs)
     monkeypatch.setattr(forge.team_git, "execute", disconnected)
     attempts = []
-    with pytest.raises(forge.team_state.TeamError) as failed:
+    with pytest.raises(forge.models.TeamError) as failed:
         transport.write(board(), None, attempts.append)
     assert failed.value.code == "team-write-unknown"
     assert attempts and transport.reconcile(attempts[0]) is None
@@ -372,7 +372,7 @@ def test_user_push_policy_refusal_is_reported_without_raw_error(repositories):
     hook.chmod(0o755)
     forge = load_zagrosi_module()
     transport = client(forge, alice)
-    with pytest.raises(forge.team_state.TeamError) as failed:
+    with pytest.raises(forge.models.TeamError) as failed:
         transport.write(board(), None, lambda attempt: None)
     assert failed.value.code == "team-unavailable"
     assert "secret-credential" not in str(failed.value)
@@ -497,7 +497,7 @@ def test_push_settings_preserve_per_key_failure_and_pending_receipt(repositories
 
     monkeypatch.setattr(forge.team_git, "execute", fail_one_key)
     attempts = []
-    with pytest.raises(forge.team_state.TeamError) as failed:
+    with pytest.raises(forge.models.TeamError) as failed:
         transport.write(board(), None, attempts.append)
     assert failed.value.code == "team-remote"
     assert "private-diagnostic" not in str(failed.value)
@@ -587,7 +587,7 @@ def test_push_settings_batch_failure_and_absence_do_not_publish(repositories, mo
 
     monkeypatch.setattr(forge.team_git, "execute", replace_batch)
     attempts = []
-    with pytest.raises(forge.team_state.TeamError) as failed:
+    with pytest.raises(forge.models.TeamError) as failed:
         transport.write(board(), None, attempts.append)
     assert failed.value.code == expected_code
     assert "private-diagnostic" not in str(failed.value)

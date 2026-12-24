@@ -120,7 +120,7 @@ def test_plan_scope_rejects_outside_target_and_unknown_section(forge, tmp_path):
     root = tmp_path / 'repo'
     root.mkdir()
     for target, section in [(tmp_path / 'outside', SECTION), (root, 'section-99-unknown')]:
-        with pytest.raises(forge.team_state.TeamError):
+        with pytest.raises(forge.models.TeamError):
             reserved_scope(forge, planning, target, root, section)
 
 

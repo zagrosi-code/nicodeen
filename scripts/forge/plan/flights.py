@@ -423,7 +423,6 @@ def postflight(args: argparse.Namespace) -> int:
             return _output.print_json({"success": False, "planning_dir": str(planning_dir), "error": str(exc)}, 1)
         if _finished(payload):
             from ..changes import provenance
-            from ..implement.usage import with_usage
 
             # Finish: map each section's surviving hunks while its commits and records are at hand.
             payload["provenance"] = provenance.finish(planning_dir, Path(payload["target_dir"]))

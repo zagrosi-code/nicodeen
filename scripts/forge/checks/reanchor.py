@@ -1,4 +1,5 @@
-"""Re-anchor a required section's compatibility pair after review changes its declaration, from original source only."""
+"""Anchor a required section's compatibility pair to its original source: when its build starts, when its plan goes on in
+another checkout, and again after review changes its declaration."""
 
 from __future__ import annotations
 

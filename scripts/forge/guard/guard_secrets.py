@@ -15,10 +15,10 @@ from .guard_files import host_dirs
 from .guard_git import GitCall
 from .guard_powershell import (GET_CONTENT, GET_CONTENT_VALUES, PWSH_COPIERS, PWSH_PATHS, SELECT_STRING,
                                SELECT_STRING_VALUES, WEB_CMDLETS, pwsh_arguments, pwsh_sources)
+from .guard_text import CLI_FLAGS, PLAIN_READERS, cli_words, outside_messages
 from .shell_globs import braces
 from .shell_options import FILE_OPTIONS, PATTERN_OPTIONS, PATTERN_READERS, option_pairs
 from .shell_state import Shell, Value, single
-from .guard_text import CLI_FLAGS, PLAIN_READERS, cli_words, outside_messages
 
 _SECRET_NAME = re.compile(r"\.env(?!(?:\..+)?\.(?:example|sample|template|dist)$).*|(?!(?:example|sample|template)\.).+\.env"
                           r"|id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?"

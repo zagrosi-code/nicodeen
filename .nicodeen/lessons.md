@@ -114,7 +114,7 @@ retire_when: leftover temp files stay out of git add -A without hiding user file
 Inspect `.<name>.<random>` beside the state file before committing. Outside implementation/ there is no ignore file. Broad patterns can hide user files.
 
 ## Plan lock changes need caller and workflow tests
-applies_when: changing plan lock files or adding callers of review_findings._state_lock or scheduling._save_amendment
+applies_when: changing plan lock files or adding callers of review_findings._state_lock or progress._save_amendment
 retire_when: tests discover every caller and share one definition of lock machinery
 Add a command reaching each new caller to plan_run_locks. The path passed by confirm or review-packet could otherwise change unnoticed. Refused commands may leave only locks and their ignore file. Check `test_team_workflows.files()` and run tests/test_team_workflows.py in the affected section.
 

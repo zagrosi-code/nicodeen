@@ -134,8 +134,6 @@ class Proof(NamedTuple):
 
 
 def led_command(argv: list[str], moved: moved_commands.Moved, record: dict[str, Any]) -> list[str]:
-    from ..checks import moved_commands
-
     return moved_commands.led(argv, moved, record["input_snapshot"]["target_dir"])
 
 

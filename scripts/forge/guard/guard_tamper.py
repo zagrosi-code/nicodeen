@@ -14,8 +14,8 @@ from .guard_files import (changes_copy, changes_guard, guard_files, host_setting
 from .guard_git import work_tree
 from .guard_git_options import REWRITERS
 from .guard_powershell import ITEM_CHANGERS, PWSH_COPIERS, WINDOWS_CHANGERS, changer_feed, piped_items
-from .shell_state import Shell, Value
 from .guard_text import WRITES, cli_words, harmless, outside_messages
+from .shell_state import Shell, Value
 
 _HOOKS_ACTION = r"\bhooks(?:\W+--(?:pretty|full-output))*\W+{}\b"
 # The hooks install options that take a value.

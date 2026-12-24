@@ -7,8 +7,8 @@ import time
 import uuid
 
 from ..core import policy, session as command_session, storage
-from ..install import hosts
 from ..core.models import TeamError
+from ..install import hosts
 from . import team_dependencies, team_inbox
 from .team_config import LocalTeam, marker_file
 from .team_git import GitBoard, Repository, Snapshot, _run, local_state

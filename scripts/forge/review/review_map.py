@@ -20,8 +20,8 @@ import unicodedata
 
 from ..checks import mutable_inputs, verification, verification_allowance
 from ..core import command_args, managed_path, output, storage, wording
-from ..core.recognize_tests import is_test_path
 from ..core.policy import ENV_PREFIXES, PLAN_OUTPUTS, STATE_DIRS
+from ..core.recognize_tests import is_test_path
 from ..plan import sections
 from ..testing import proof_inputs, wrong_versions
 from ..testing.mutants import BUILTIN, STATEMENT_OPERATORS
