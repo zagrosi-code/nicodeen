@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import re
+import sys
 import warnings
 from collections import deque
 from collections.abc import Iterator
@@ -12,8 +13,9 @@ from operator import itemgetter
 SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 UNPARSED = (SyntaxError, ValueError, RecursionError, MemoryError)  # What Python raises for a text that it cannot parse.
 IDENTIFIER = r"[\w$]++"
-COMMENT = r"//[^\n]*|/\*[\s\S]*?\*/"
+COMMENT = r"//[^\n]*|/\*(?:[\s\S]*?\*/|[\s\S]*)"  # One that never ends takes the rest.
 ASIDE = r"//[^\n]*|/\*[\s\S]{0,4096}?\*/"  # A comment within a declaration, where one that never ends must not cost much.
+_BLOCK = r"/\*(?:[\s\S]*?\*/|(?P<open>))|"  # One that never ends is none, such as src/*.ts in the text of a page.
 QUOTED = r""""(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`"""
 # A regular expression, whose quotes and slashes would open a text or a comment. After a value, a slash divides.
 PATTERN = "|".join(before + r"\s*/(?![/*])(?:[^/\\\[\n]|\\.|\[(?:[^\]\\\n]|\\.){0,400}+\])++/" for before in (r"[(,=:\[!&|?{;]>?", "return"))
@@ -22,7 +24,7 @@ _AHEAD = rf"\({_ASIDES}"
 # Comments and literals match before declarations, so that a quoted example creates no dependency. The grammar of a named list
 # leaves out arbitrary expressions on purpose.
 SCRIPT = re.compile(
-    rf"{COMMENT}|{QUOTED}|{PATTERN}|(?<![\w$])(?:"
+    rf"{_BLOCK}//[^\n]*|{QUOTED}|{PATTERN}|(?<![\w$])(?:"
     rf"""export\s+default\s+(?:(?:abstract\s+|async\s+)?(?:class|function|interface)\b\s*\*?\s*)?(?P<default>(?!from\s*['"]){IDENTIFIER})"""
     r"|(?P<action>import|export)(?:\s+(?:(?:type(?:of)?|defer)\s+(?!from\b))?|(?=[{*]))"
     rf"(?P<items>(?:{IDENTIFIER}\s*,\s*)?(?:\{{(?>[^{{}}/]+|{ASIDE}|/)*+\}}|\*(?:\s*as\s+{IDENTIFIER})?|{IDENTIFIER}))"
@@ -34,7 +36,7 @@ SCRIPT = re.compile(
     rf"""|(?P<load>(?:(?:jest|vi)\.)?(?:import(?:Actual|\.meta\.resolve)?|require(?:Actual|\.resolve)?)\s*{_AHEAD}(?:(?P<quote>['"`])(?P<dynamic>(?:(?!(?=(?P=quote)|\$\{{))[^\\\n])*+)"""
     r"""(?:(?P<whole>(?P=quote)(?!\s*\+))|(?:\$\{(?:(?!(?=(?P=quote)))[^\\]|\\[\s\S])*+)?(?P=quote))?)?)"""
     rf"""|(?P<folder>(?:import\.meta\.glob\w*\s*(?:<[^()]{{0,400}}>\s*)?|require\.context\s*){_AHEAD}"""
-    rf"""(?P<globs>\[(?>[^\]'"`]{{1,400}}|{QUOTED}){{0,400}}+\]|{QUOTED})?)"""
+    rf"""(?P<globs>\[(?>[^\]'"`(]{{1,400}}|{QUOTED}){{0,400}}+\]|{QUOTED})?)"""
     rf"""|new\s+URL\s*{_AHEAD}['"`](?P<url>[^'"`\n$]+)['"`]\s*,\s*import\.meta\.url"""
     r"""|import\s*['"](?P<bare>[^'"\n]+)['"]"""
     rf"|(?P<namespace>{IDENTIFIER})\s*[?!]?\.\s*(?P<member>{IDENTIFIER}))"
@@ -47,13 +49,22 @@ _START = rf"(?:{_LINE}|(?:[;}}]|\*/)[^\S\n]*)"  # Up to the first sign of a stat
 _EXPORT = re.compile(rf"{_START}export\s+(?:default\s+)?(?:declare\s+)?(?:abstract\s+|async\s+)?"
                      r"(?:(?:class|interface|type|(?P<several>const|let|var)(?:\s+enum)?|enum|namespace)\s+|function(?:\s*\*\s*|\s+))(?P<name>[\w$]+)", re.MULTILINE)
 # What stands between the names of `export const a = 1, b = 2`, and what ends it.
-_BETWEEN = re.compile(rf"{COMMENT}|{QUOTED}|{PATTERN}|[(\[{{]|(?P<close>[)\]}}])|(?P<next>{_LINE}export\b)"
+_BETWEEN = re.compile(rf"{ASIDE}|{QUOTED}|{PATTERN}|[(\[{{]|(?P<close>[)\]}}])|(?P<next>{_LINE}export\b)"
                       rf"|(?P<end>;|{_LINE}(?:import|const|let|var|function|class|interface|type|enum)\b)"
                       rf"|,\s*(?>(?:{ASIDE})\s*)*+(?P<name>{IDENTIFIER})(?=\s*(?:!?\s*:|=(?![=>])|[,;]|$))", re.MULTILINE)
 _WILD = re.compile(r"[*?{\[(!]")
 # Offers names that are not listed one by one.
 _UNLISTED = re.compile(rf"{_START}export\s*(?:(?:type\s+)?\*(?!\s*as\b)|(?:const|let|var)\s*[\[{{])", re.MULTILINE)
 _UNLISTED_PYTHON = re.compile(rf"{_LINE}from\s+[\w.]+\s+import\s+\*|^def\s+__getattr__\b|\bglobals\(\)|\bsys\.modules\[__name__\]", re.MULTILINE)
+
+
+def scan(text: str, start: int = 0, end: int = sys.maxsize) -> Iterator[re.Match[str]]:
+    """What SCRIPT finds in a text. After a comment that never ends no other one does, so none is looked for: each look would go up to the end."""
+    for found in SCRIPT.finditer(text, start, end):
+        if found["open"] is not None:
+            yield from re.compile(SCRIPT.pattern.removeprefix(_BLOCK)).finditer(text, found.end(), end)
+            return
+        yield found
 
 
 def items(spec: str) -> Iterator[tuple[str, str]]:
@@ -97,7 +108,7 @@ def _more(text: str, start: int) -> Iterator[str]:
 def inserted(text: str) -> Iterator[tuple[str, int]]:
     """Each member that the values in a template name, as `${money.shown(sum)}` does, with the line breaks before it."""
     for value in _VALUE.finditer(text):
-        for found in SCRIPT.finditer(text, value.start() + 2, value.end()):
+        for found in scan(text, value.start() + 2, value.end()):
             if found["namespace"]:
                 yield f"{found['namespace']}.{found['member']}", text.count("\n", 0, found.start())
 
@@ -107,7 +118,7 @@ def exported(source: str) -> list[str]:
     names = []
     for match in _EXPORT.finditer(source):
         names += [match["name"], *(_more(source, match.end()) if match["several"] else ())]
-    for match in SCRIPT.finditer(source):  # Through a local alias or a named re-export.
+    for match in scan(source):  # Through a local alias or a named re-export.
         if match["action"] == "export" and match["items"].startswith(("{", "*")) and match["items"] != "*":
             names += [alias for _, alias in items(match["items"])]
     return list(dict.fromkeys(names))

@@ -26,8 +26,8 @@ _OTHER = re.compile(r"\.(?:css|less|s[ac]ss|styl|avif|gif|ico|jpe?g|png|svg|webp
                     r"|astro|html?|svelte|vue)$")
 # A bundler takes Button.ios.tsx for one system where an import says Button.
 _SYSTEM = re.compile(r"\.(?:android|ios|macos|native|web|windows)(?=\.[cm]?[jt]sx?$)")
-# What a compiler's settings have beside JSON: comments, and a comma after the last item.
-_BESIDE_JSON = re.compile(rf'"(?:[^"\\\n]|\\.)*"|{COMMENT}|,(?=(?>\s+|{ASIDE})*+[}}\]])')
+# What a compiler's settings have beside JSON: comments, and a comma after the last item. A text that never ends takes the rest of its line.
+_BESIDE_JSON = re.compile(rf'"(?:[^"\\\n]|\\.)*"?|{COMMENT}|,(?=(?>\s+|{ASIDE})*+[}}\]])')
 
 
 def _package(module: str) -> str:

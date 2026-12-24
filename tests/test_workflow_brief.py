@@ -224,8 +224,8 @@ def test_a_file_that_nothing_leads_to_is_named_with_the_reason(shop):
     ({"edited.py": "", "bin/www": "#!/usr/bin/env -S bun run\n", "bin/serve": "#! /usr/bin/env -S uv run --script\n"}, "Their imports are not read, so search them: bin/serve."),
     ({"edited.py": "", "a.py": "import importlib\n\nfor name in NAMES: importlib.import_module(name)\n", "b.py": "import runpy\nrunpy.run_path(NAME)\n"},
      "These load a module by a name that is computed as they run: a.py:3, b.py:2."),
-    ({"edited.js": "", "a.js": "exports.load = (name) => require(name);\n", "b.ts": "const all = import.meta.glob(PLACES);\n", "c.js": "tool.require(name);\n"},
-     "These load a module by a name that is computed as they run: a.js:1, b.ts:1."),
+    ({"edited.js": "", "a.js": "exports.load = (name) => require(name);\n", "b.ts": "const all = import.meta.glob(PLACES);\nimport.meta.glob([place('./x')]);\n",
+       "c.js": "tool.require(name);\n"}, "These load a module by a name that is computed as they run: a.js:1, b.ts:1, b.ts:2."),
     ({"edited.ts": "", "a.ts": "import { load } from '$kit/orders';\nimport './gone';\nimport 'node:fs';\nimport '@/theme.css';\nimport './App.vue';\n"
        "const here = new URL('./', import.meta.url);\n"}, "These imports lead to no file that was found: ./gone (a.ts:2), $kit/orders (a.ts:1)."),
     ({"edited.py": "", "a.py": "import ("}, "a.py: invalid or unsupported Python. Inspect its imports manually."),

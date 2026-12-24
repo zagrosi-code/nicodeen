@@ -1,6 +1,7 @@
 """Static consumers stay distinct from runtime or compilation evidence."""
 import ast
 import json
+import re
 import shutil
 import subprocess
 
@@ -101,6 +102,32 @@ def test_a_name_is_read_wherever_a_statement_or_a_text_holds_it():
     index = module.impact.Index(files, [])
     used = {name: [(row["path"], row["line"]) for row in index.analyze("model.ts", name)["callers"]] for name in ("Orders", "plain", "load", "save")}
     assert used == {"Orders": [], "plain": [("page.ts", 4)], "load": [("page.ts", 3)], "save": [("form.ts", 1)]}
+
+
+def test_the_end_of_a_comment_that_never_ends_is_looked_for_once(monkeypatch):
+    """Each look goes up to the end of the file, and a damaged one can hold thousands. What comes after the damage counts."""
+    module, looks = load_zagrosi_module(), []
+    names, settings, endless = module.module_names, module.script_paths._BESIDE_JSON, r"/\*[\s\S]*?\*/"
+    assert [name for name, one in vars(names).items() if isinstance(one, re.Pattern) and endless in one.pattern] == []
+
+    class Looks:
+        pattern, real = names.SCRIPT.pattern, names.SCRIPT
+
+        def finditer(self, *place):
+            for found in self.real.finditer(*place):
+                if found["open"] is not None:
+                    looks.append(found.start())
+                yield found
+
+    monkeypatch.setattr(names, "SCRIPT", Looks())
+    for text in ("/* " * 99, "const text = `${" + "/* " * 99 + "}`;", "export const a = 1 " + "/* " * 99):
+        source = f"{text}\nimport {{ load }} from './a';\nexport const last = 1;\n"
+        rows = module.impact.Index({"a.ts": "export const load = 1;\n", "b.ts": source}, []).importers("a.ts", ["load"])
+        assert [(row["path"], row["line"], row["confidence"]) for row in rows] == [("b.ts", 2, "static")] and len(looks) == 1, text
+        assert names.exported(source)[-1] == "last"
+        looks.clear()
+    for text in ("{" + "/* " * 99, '{"' + '\\"' * 99):  # Whatever stays open in settings takes the rest.
+        assert [found.span() for found in settings.finditer(text)] == [(1, len(text))]
 
 
 def test_consumer_compilation_detects_removal_missed_by_library_check(tmp_path):

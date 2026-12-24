@@ -180,7 +180,7 @@ class Index:
                     self._any(path, line, posixpath.join(posixpath.dirname(path), text) if text else None)
                 self.beginnings.extend((Link(path, line, "*", "*", "dynamic", uncertain=True), place) for place in places or ())
 
-        for match in module_names.SCRIPT.finditer(source):
+        for match in module_names.scan(source):
             line += source.count("\n", previous, match.start())
             previous = match.start()
             if match["namespace"]:
