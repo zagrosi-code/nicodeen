@@ -19,11 +19,11 @@ jobs:
           path: tools
       - uses: actions/checkout@v7
         with:
-          ref: 505e160
+          ref: 505e1605e988ced2b63e7b893d187020c2b1d702
           path: before
       - uses: actions/checkout@v7
         with:
-          ref: zagrosi/fast-start
+          ref: a6f2ed5d568e6efd552ff52c627fc855c448822e
           path: after
       - uses: actions/setup-python@v7
         with:
