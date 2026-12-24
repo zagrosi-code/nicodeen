@@ -31,8 +31,8 @@ data stores and service boundaries. The split makes rules only from the brief.
 Keep auth free of billing/dashboard behavior.
 ```
 
-Then ask for the split with the prompt above. Answer its questions, and check and correct what it
-wrote beside the brief:
+Then ask for the split with the prompt above. Answer its questions, and correct what it wrote
+beside the brief:
 
 - **`project-manifest.md`:** the units, their order and their requirements.
 - **`project-architecture.md`:** each decision, its line in the brief and the rules that
@@ -47,14 +47,14 @@ rules and the planning folder.
 
 Repeat this prompt for each unit, and commit the unit with the planning folder before you start
 the next. A fresh session, clone or worktree is fine, even in the middle of a unit: commit what
-is built, install the project's dependencies there and use the same prompt. Before nicodeen calls the unit done, it runs the checks of the earlier
-sections there too, failing without their code and passing with it.
+is built, install the project's dependencies there and use the same prompt. Before nicodeen calls the
+unit done, it runs the checks of the earlier sections there too, failing without their code and passing with it.
 
 ```text
 Use nicodeen to plan and build the next unit of planning/shop, then stop.
 ```
 
-To read a unit's plan first, say “Use nicodeen to plan @planning/shop/01-authentication/spec.md, and stop
+[Several agents](/parallel) can build ready units at once. To read a unit's plan first, say “Use nicodeen to plan @planning/shop/01-authentication/spec.md, and stop
 after the plan.”
 
 ## Come back to the project

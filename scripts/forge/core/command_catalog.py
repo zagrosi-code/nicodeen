@@ -222,6 +222,11 @@ COMMAND_CATALOG = [
         "aliases": [], "examples": ["implementation-packet --planning-dir planning/01-auth --section section-01-auth"],
     },
     {
+        "name": "parallel", "phase": "implement",
+        "summary": "Build with agents",
+        "aliases": [], "examples": ["parallel plan --planning-dir planning/01-auth", "parallel run --planning-dir planning/01-auth --workers 4"],
+    },
+    {
         "name": "parallel-plan", "phase": "implement",
         "summary": "Find parallel work",
         "aliases": [], "examples": ["parallel-plan --planning-dir planning/01-auth"],

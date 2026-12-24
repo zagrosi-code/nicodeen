@@ -44,7 +44,7 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 | Bug, failing test or crash of unknown cause, or an unresolved `debug` case in `status` | [Debug](../debug/SKILL.md); it fixes through Plan and Implement, tied to a `REQ-*` |
 | Feature, bug with a known cause, or coherent change without an admitted plan | At `lean`, the [lean route](references/lean-route.md) first; [Plan](../plan/SKILL.md), then Implement |
 | Unfinished or unadmitted plan | [Plan](../plan/SKILL.md); finish its contract |
-| Admitted plan or interrupted implementation | [Implement](../implement/SKILL.md); resume |
+| Admitted plan or interrupted implementation, also with [several agents](../implement/references/parallel.md) | [Implement](../implement/SKILL.md) |
 | Small change the user routes to Direct, or a Direct `status.json` | [Direct](../implement/references/direct.md); convert in place when outgrown |
 | Design, redesign or critique a page, screen or design system | [Design](../design/SKILL.md); several screens go through Plan |
 | Simplify code or remove leftovers, with no new feature, bug fix or intended behavior change | [Cleanup](../cleanup/SKILL.md) |
@@ -78,8 +78,8 @@ such as a public contract, schema, migration, auth or payments; one owner), say 
 keep the default route unless the user opts in.
 
 A request to build covers planning and implementation; don't ask again at each phase. A
-plan, audit, or review-only request stops there. Ask only about decisions that
-change the result. The user's authorization governs commits and publishing.
+plan, audit, or review-only request stops there. Ask only what changes the
+result. The user's authorization governs commits and publishing.
 
 ## Quality and review
 

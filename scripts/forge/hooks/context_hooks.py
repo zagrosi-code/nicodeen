@@ -29,8 +29,10 @@ def answer(hook: str, event: dict[str, Any], planning: Path | None) -> dict[str,
         command = tool_input.get("command") if isinstance(tool_input, dict) else None
         allowed = event.get("tool_name") == "Bash" and isinstance(command, str) and allows(command)
         return {"hookSpecificOutput": {"hookEventName": name, "decision": {"behavior": "allow"}}} if allowed else None
-    if planning is None or (hook == "compact" and event.get("source") != "compact"):
-        return None
+    from ..parallel import parallel_marker
+
+    if planning is None or (hook == "compact" and event.get("source") != "compact") or parallel_marker.read(Path.cwd()):
+        return None  # A parallel worker has its own page: the run is its coordinator's.
     if hook == "stop":
         if event.get("stop_hook_active"):
             return None

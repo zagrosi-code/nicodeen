@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from adopt_support import BRIEF, ENTRIES, adopt, adopted_shop, commit, edit, helper, shop
+from adopt_support import BRIEF, ENTRIES, adopt, adopted_shop, commit, edit, forge, helper, shop
 from test_undo import write
 
 PRODUCT = "docs/product"
@@ -121,6 +121,20 @@ def test_changed_code_leads_to_reading_it_not_to_a_rerun(root):
     assert code == 1 and refused["error"].startswith("No rerun can settle it: read what changed behind 01-cart's REQ-CART-01")
     code, idle = ask("project-reverify", "--planning-dir", root / PRODUCT, "--unit", "01-cart")
     assert code == 0 and idle["next_action"].startswith("nothing to re-verify: no requirement of 01-cart waits for its tests alone; next, read what changed")
+
+
+def test_several_agents_can_build_on_an_area(root):
+    planned(root)
+    assert forge.parallel_choice.units(root / PRODUCT, root) == ([], {"02-gift": "has no plan yet"})
+    assert adopt(root, "area", "health", "--covers", "/health", "--later")[0] == 0
+    assert forge.parallel_choice.units(root / PRODUCT, root)[1]["03-health"] == "is code that is not taken over yet"
+
+
+def test_a_build_says_what_is_wrong_with_the_records_of_an_area(root):
+    planned(root)
+    (root / PRODUCT / "01-cart/observed.json").write_text("{", encoding="utf-8")
+    waits = forge.parallel_choice.units(root / PRODUCT, root)[1]
+    assert "observed.json" in waits["01-cart"] and waits["02-gift"] == "waits for 01-cart"
 
 
 def test_changed_code_that_no_test_covers_is_recorded_again(root):
