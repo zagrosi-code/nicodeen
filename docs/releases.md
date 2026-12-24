@@ -3,9 +3,9 @@
 ## 0.11.5 — commands start in a fraction of the time
 
 - A command now loads only the code it runs. `commands` takes a fifth of the processor time it did, `undo list` a quarter, and `score`, `why` and `status` less than half, so an agent waits less at each step of its work.
-- The guard, which your host runs before every tool call, starts with a tenth less work.
+- The guard, which your host runs before every tool call, does up to a quarter less work for its answer.
 - `--help` lists the commands by subject. Commands, options, answers, saved records and installed hooks stay as they are.
-- For contributors: the twelve largest files of the runtime, up to 2,000 lines each, are now modules that an agent can read whole, and each folder says which one to open first.
+- For contributors: the runtime's largest files, up to 4,300 lines, are now modules that an agent can read whole, and the first line of each says what it is for.
 
 ## 0.11.4 — readers keep their place when a phone turns
 
