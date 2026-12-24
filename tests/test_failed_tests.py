@@ -518,6 +518,11 @@ def test_counts_and_headings_are_no_tests(printed):
     assert forge.failed_tests.read(printed) == []
 
 
+def test_a_place_that_node_names_first_is_of_the_test_below_it():
+    printed = "✖ adds (1ms)\n✖ clears (1ms)\nℹ fail 2\n\n✖ failing tests:\n\ntest at a.test.js:2:1\n✖ adds (1ms)\n  Error: no\n\ntest at a.test.js:6:1\n✖ clears (1ms)\n  Error: no\n"
+    assert [(one.id, one.places) for one in forge.failed_tests.read(printed)] == [("adds", (("a.test.js", 2),)), ("clears", (("a.test.js", 6),))]
+
+
 def test_a_name_that_two_files_share_is_not_guessed(tmp_path):
     """Mocha doesn't say which file a test stands in; the place that failed does."""
     same = 'describe("cart", () => {\n  it("adds a product", () => {\n    check();\n  });\n});\n'

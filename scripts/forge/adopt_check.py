@@ -47,7 +47,6 @@ def _coverage(product: Product, ways: list[Way]) -> tuple[dict[str, list[str]], 
     lost: list[tuple[str, str, str]] = []
     for name, area in product.areas.items():
         for behavior in area.behaviors.values():
-            files = {_split(cited) for cited in behavior.code}
             for one in behavior.ways:
                 found = _named(area, one, ways)
                 listed.update(found)
@@ -58,8 +57,6 @@ def _coverage(product: Product, ways: list[Way]) -> tuple[dict[str, list[str]], 
                     lost.append((name, behavior.id, one))
                 elif len(found) > 1:
                     findings[name].append(f"{behavior.id} names {one}, which {len(found)} files have: {', '.join(way.name for way in found[:SHOWN])}.")
-                elif found[0].behind and not files.intersection((found[0].file, found[0].behind.partition(":")[0])):
-                    findings[name].append(f"{behavior.id} names {one}, which {found[0].behind} answers, but cites no code there.")
         for one in area.left_out:
             found = _named(area, one, ways)
             listed.update(found)
@@ -157,6 +154,12 @@ def _known(area: Area) -> list[str]:
         return []  # The area's own findings say why.
 
 
+def _listed(area: Area, ways: list[Way]) -> set[str]:
+    """What an area's list calls the ways in that are there."""
+    named = {one for behavior in area.behaviors.values() for one in behavior.ways} | area.left_out.keys()
+    return {one for one in named if _named(area, one, ways)}
+
+
 def check(target: Path, given: str | None = None, only: str | None = None) -> dict[str, Any]:
     """What the list says that the code does not, and the reverse."""
     if not given and only is None and not _adopted.folders(target):
@@ -225,9 +228,10 @@ def record(target: Path, given: str | None, name: str | None, again: list[str]) 
     """Bind the requirements of an area to the code they cite: new ones, and stale ones that are named."""
     product = _adopted.read(target, given)
     area = _adopted.area(product, name, again)
-    name, kept, bound = area.folder.name, _adopted.kept(target), []
+    name, kept, bound, listed = area.folder.name, _adopted.kept(target), [], _listed(area, _ways.find(target)[1])
     with _adopted.locked(target, name):
         saved, files = _observed.load(area.folder), _places.Files(target)
+        saved["ways"] = sorted(listed.union(saved["ways"]))
         for own, (state, _) in _observed.states(area, saved, files, product.said).items():
             behavior = area.behaviors[own]
             if state.state != "pending" and own not in again or _observed.wording(own, product.said.get(own), product.brief) or not behavior.code:
@@ -259,9 +263,15 @@ def text(payload: dict[str, Any]) -> list[str]:
         counts, met = Counter(row["state"] for row in area["requirements"].values()), area["mistakes"]
         lines.append(f"{area['area']}: {_output.plural(sum(counts.values()), 'requirement')}" + (": " + ", ".join(f"{counts[one]} {one}" for one in ORDER if counts[one]) if counts else "")
                      + (f". Their tests noticed {met['noticed']} of {_output.plural(met['tried'], 'mistake')} ({met['possible']} possible)" if met.get("tried") else ""))
+        alike: dict[tuple[str, ...], list[str]] = {}
         for own, row in area["requirements"].items():
             if row["state"] in ("partly-proven", "unproven"):
-                lines.append(f"  {own} {row['title']}: {row['state']}. {'; '.join(row['why'][:3])}" + (f"; and {len(row['why']) - 3} more" if len(row["why"]) > 3 else ""))
+                alike.setdefault((row["state"], *row["why"]), []).append(own)
+        for (state, *why), owns in alike.items():
+            if len(owns) > 1:
+                lines.append(f"  {len(owns)} {state}, each because {'; '.join(why)}: {', '.join(owns)}")
+            else:
+                lines.append(f"  {owns[0]} {area['requirements'][owns[0]]['title']}: {state}. {'; '.join(why[:3])}" + (f"; and {len(why) - 3} more" if len(why) > 3 else ""))
         lines += [f"  ! {finding}" for finding in area["findings"]]
         lines += [f"  · {note}" for note in area["notes"]]
     lines += [f"! {finding}" for finding in payload["findings"]]

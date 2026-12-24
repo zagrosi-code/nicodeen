@@ -81,13 +81,18 @@ def helper(*args: str) -> tuple[int, str]:
     return code, printed.getvalue()
 
 
+def _asked(root: Path, action: str, *args: str) -> list[str]:
+    budget = ["--budget", "900"] if action == "prove" and "--budget" not in args else []  # A busy computer must not cut a run off.
+    return ["adopt", action, "--target-dir", str(root), *budget, *args]
+
+
 def adopt(root: Path, *args: str) -> tuple[int, dict]:
-    code, printed = helper("adopt", args[0], "--target-dir", str(root), *args[1:])
+    code, printed = helper(*_asked(root, *args))
     return code, json.loads(printed)
 
 
-def shown(root: Path, *args: str) -> str:
-    return helper("adopt", args[0], "--target-dir", str(root), "--pretty", *args[1:])[1]
+def shown(root: Path, action: str, *args: str) -> str:
+    return helper(*_asked(root, action, "--pretty", *args))[1]
 
 
 def git(root: Path, *args: str) -> str:

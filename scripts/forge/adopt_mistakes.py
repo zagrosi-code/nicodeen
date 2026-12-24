@@ -4,6 +4,7 @@ A mistake counts only when a cited test fails for it: one that doesn't compile, 
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import Counter, deque
 from collections.abc import Iterator
 from itertools import chain, zip_longest
@@ -40,9 +41,8 @@ class Late(Exception):
 
 class Mistake(NamedTuple):
     """What to break on one line of the code that a requirement cites, and what else to try there."""
-    cited: str
-    at: int  # Lines after the first of the cited ones.
-    file: str
+    place: _places.Place
+    at: int  # How many lines of code stand before it there.
     edits: list[Edit]
     named: bool = False  # Whether the entry says to try it.
 
@@ -83,8 +83,8 @@ def shown(text: str, edit: Edit) -> tuple[str, str]:
     return was, now
 
 
-def _given(text: str, place: _places.Place, breaks: list[tuple[str, str]]) -> Iterator[tuple[str, Mistake]]:
-    """The breaks that an entry names and that stand in one of its places."""
+def _given(text: str, place: _places.Place, rows: list[int], breaks: list[tuple[str, str]]) -> Iterator[tuple[str, Mistake]]:
+    """The breaks that an entry names and that stand in one of its places, whose code is in these rows."""
     starts = [0, *(match.end() for match in re.finditer("\n", text)), len(text) + 1]
     begin, end = starts[place.first - 1], starts[min(place.last, len(starts) - 1)] - 1
     for old, new in breaks:
@@ -92,7 +92,7 @@ def _given(text: str, place: _places.Place, breaks: list[tuple[str, str]]) -> It
             continue
         if text.find(old, at + 1, end) >= 0:
             raise ValueError(f"`{old}` stands more than once in {place.cited}: quote more of the line in the break.")
-        yield old, Mistake(place.cited, text.count("\n", begin, at), place.file, [(at, at + len(old), new)], True)
+        yield old, Mistake(place, bisect_left(rows, text.count("\n", 0, at) + 1), [(at, at + len(old), new)], True)
 
 
 class Prover:
@@ -119,15 +119,15 @@ class Prover:
         why = {}
         for cited in behavior.code:
             place = _places.find(self.files, cited)
-            source = self.source(place.file)
-            given |= dict(_given(source.text, place, behavior.breaks))
+            source, held = self.source(place.file), _places.rows(self.files, place)
+            given |= dict(_given(source.text, place, held, behavior.breaks))
             try:
                 found, costly = _gaps._broken(place.file, source, set(range(place.first, place.last + 1)))
             except ValueError as error:
                 why[cited] = str(error)
                 continue
             rows = _gaps.ordered(sorted(found.items()), lambda row: row[0] in costly)
-            places.append([Mistake(cited, line - place.first, place.file, [edit for _, edit in made]) for line, made in rows])
+            places.append([Mistake(place, bisect_left(held, line), [edit for _, edit in made]) for line, made in rows])
         if lost := next((old for old, _ in behavior.breaks if old not in given), None):
             raise ValueError(f"The break `{lost}` stands nowhere in the code that {behavior.id} cites.")
         return [*given.values(), *filter(None, chain.from_iterable(zip_longest(*places)))], why
@@ -175,7 +175,7 @@ class Prover:
     def judge(self, behavior: Behavior, each: int = EACH) -> Verdict:
         """Whether the tests that a requirement cites fail when its code breaks, in as many ways as this."""
         mistakes, unbroken = self._mistakes(behavior)
-        possible = len({(one.file, edit) for one in mistakes for edit in one.edits})
+        possible = len({(one.place.file, edit) for one in mistakes for edit in one.edits})
         tried: set[tuple[str, Edit]] = set()
         reached: set[str] = set()  # The places that a mistake was tried in,
         refused: Counter[str] = Counter()  # and how many in each came to nothing.
@@ -183,34 +183,36 @@ class Prover:
         waiting = deque((one, 0) for one in mistakes)
         while waiting:
             one, index = waiting.popleft()
-            edit = one.edits[index]
-            if (one.file, edit) in tried:  # Another place that is cited holds this line as well.
-                reached.add(one.cited)
-            if len(tried) >= each and one.cited in reached or refused[one.cited] >= MANY or (one.file, edit) in tried:
+            edit, cited, file = one.edits[index], one.place.cited, one.place.file
+            if (file, edit) in tried:  # Another place that is cited holds this line as well.
+                reached.add(cited)
+            if len(tried) >= each and cited in reached or refused[cited] >= MANY or (file, edit) in tried:
                 continue
-            code, made = shown(self.source(one.file).text, edit)
+            code, made = shown(self.source(file).text, edit)
             accepted = (code, made) in behavior.gaps  # Whoever wrote the entry says that no test has to notice it.
-            met = Met("passed") if accepted else self._meets(one.file, edit)
+            met = Met("passed") if accepted else self._meets(file, edit)
             others = [(one, index + 1)] if index + 1 < len(one.edits) else []
             if met.result == "nothing":
-                refused[one.cited] += 1
+                refused[cited] += 1
                 if one.named:
                     why.append(f"The break {_observed.span(code)} -> {_observed.span(made) if made else 'nothing'} was not tried: {met.why}.")
                 waiting.extendleft(others)
                 continue
-            tried.add((one.file, edit))
-            reached.add(one.cited)
+            tried.add((file, edit))
+            reached.add(cited)
             named += one.named
-            row = {"cited": one.cited, "at": one.at, "code": code, "made": made}
-            if met.result == "failed" and any(self.finder.among(met.failed, cited) for cited in behavior.proof):
+            row = {"cited": cited, "sha": one.place.sha, "at": one.at, "code": code, "made": made}
+            if met.result == "failed" and any(self.finder.among(met.failed, test) for test in behavior.proof):
                 noticed.append(row)
                 waiting.extend(others)  # A subtler one on this line comes after every line had its first.
             else:
-                missed.append(row | ({"by": [_verification.redact(test.id)[:CODE] for test in met.failed[:4]]} if met.result == "failed" else {}))
+                by = dict.fromkeys(_verification.redact(test.id)[:CODE] for test in met.failed)  # A runner can name one more than once.
+                missed.append(row | ({"by": list(by)[:4]} if met.result == "failed" else {}))
                 tail = tail or met.tail
         left = [f"{cited} was not tried: {unbroken.get(cited, REFUSED)}. {ASK}." for cited in behavior.code if cited not in reached]
         why += left
         if not tried:
+            self._settled()  # What was stopped may only have been slow.
             return Verdict("untried", why)
         if behavior.proof and not noticed:
             files = list(dict.fromkeys(_places.split(test)[0] for test in behavior.proof))

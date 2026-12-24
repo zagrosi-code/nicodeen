@@ -39,6 +39,7 @@ TROUBLE = (OSError, ValueError, subprocess.SubprocessError, _integrity.Integrity
 TESTS = "{tests}"  # Stands in a command for the files of the tests that one requirement cites.
 UNFILED = {".rs": "cargo", ".java": "Maven or Gradle", ".kt": "Gradle", ".scala": "sbt", ".cs": "dotnet", ".swift": "swift"}  # Runners that take no file.
 NO_TEST = "no test is named."
+STOPPED = 124  # The exit code of a run that was stopped for its time.
 AS_THEY_ARE = {"tests-fail-already": "failing", "no-tests-ran": "not-run", "tests-unstable": "unstable"}  # What is wrong with tests before any code breaks.
 SLOW = ("The first run of the tests, which also builds whatever the copy lacks, took more than the {budget:g} seconds there were. Run it in the background with --budget {more:g}, "
         "or name only the tests of this area.")
@@ -72,7 +73,7 @@ def _filled(argv: list[str], files: tuple[str, ...]) -> list[str]:
 
 
 def _exits(argv: list[str], code: int) -> str:
-    return f"{shlex.join(argv)} exits {code} on the code as it is"
+    return f"{shlex.join(argv)} {'took too long' if code == STOPPED else f'exits {code}'} on the code as it is"
 
 
 def _due(area: Area, states: dict[str, tuple[_observed.State, list[str]]], product: Product, asked: list[str], only: list[str] | None) -> tuple[list[str], dict[str, str]]:

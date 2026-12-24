@@ -22,6 +22,11 @@ from . import storage as _storage
 
 RECORD = "observed.json"
 VERSION = 1  # Of the hashes and fields in `observed.json`.
+PLACES = {str: {"lines": [int], "size": int, "sha": str}}
+SHAPE = {"version": int, "target": str, "ways": [str], "requirements": {str: {"sentence": str, "code": PLACES}}}
+PARTS = {"failed": {"why": str, "met": {str: str}},  # What a requirement may have besides.
+         "proof": {"argv": [str], "tests": PLACES, "breaks": [[str]], "why": [str], "noticed": int, "tried": int, "possible": int,
+                   "unnoticed": [{"cited": str, "sha": str, "at": int, "code": str, "made": str}]}}
 WITHOUT_GIT = "without Git"
 RAN = ("verified", "partly-proven", "unproven")  # What a requirement comes to once its tests met broken code.
 # A brief may also say what was observed, so the line of an area holds the commit it was read at and nothing else.
@@ -211,12 +216,23 @@ def hashed(sentence: str) -> str:
     return hashlib.sha256(" ".join(sentence.split()).encode()).hexdigest()[:16]
 
 
+def _holds(value: Any, shape: Any) -> bool:
+    """Whether a value has this shape: a type, `[shape]` for a list, `{str: shape}` for any names, or the fields it has to have."""
+    if isinstance(shape, type):
+        return isinstance(value, shape)
+    if isinstance(shape, list):
+        return isinstance(value, list) and all(_holds(one, shape[0]) for one in value)
+    if str in shape:
+        return isinstance(value, dict) and all(_holds(one, shape[str]) for one in value.values())
+    return isinstance(value, dict) and all(name in value and _holds(value[name], one) for name, one in shape.items())
+
+
 def load(folder: Path) -> dict[str, Any]:
-    """What was saved of an area; a record that a later release wrote, or that is none, is refused."""
+    """What was saved of an area; a record that a later release wrote, or that a merge or an editor damaged, is refused."""
     if not (path := folder / RECORD).exists():
         return {"version": VERSION, "target": "", "ways": [], "requirements": {}}
     saved = _storage.load_json(path)
-    if not isinstance(saved, dict) or saved.get("version") != VERSION or not all(isinstance(saved.get(field), kind) for field, kind in (("target", str), ("ways", list), ("requirements", dict))):
+    if not _holds(saved, SHAPE) or saved["version"] != VERSION or not all(_holds(held[part], shape) for held in saved["requirements"].values() for part, shape in PARTS.items() if part in held):
         raise ValueError(f"{path} is no record this release of {_policy.PRODUCT} can read: restore it from Git, or delete it and record the area again.")
     return saved
 
@@ -296,16 +312,27 @@ def span(text: str) -> str:
 
 def told(files: _places.Files, behavior: Behavior, saved: dict[str, Any], mistakes: Iterable[dict[str, Any]]) -> list[str]:
     """Each of these mistakes: the line where it stands now, before and after it."""
-    first = {cited: _places.find(files, cited).first for cited in behavior.code} | {cited: held["lines"][0] for cited, held in saved.items() if cited not in behavior.code}
-    return [f"{_places.split(one['cited'])[0]}:{first[one['cited']] + one['at']} {span(one['code'])} -> {span(one['made']) if one['made'] else 'nothing'}" for one in mistakes]
+    now: dict[Any, _places.Place] = {}
+    for cited in behavior.code:
+        if place := _places.compare(files, cited, saved[cited]).place if cited in saved else _places.find(files, cited):
+            now |= {place.sha: place, (cited, place.sha): place}
+    lines = []
+    for one in mistakes:
+        where = one["cited"]
+        if place := now.get((where, one["sha"])) or now.get(one["sha"]):  # Its entry may cite the same code by another name now.
+            held = _places.rows(files, place)
+            where = f"{place.file}:{held[min(one['at'], len(held) - 1)]}"
+        lines.append(f"{where} {span(one['code'])} -> {span(one['made']) if one['made'] else 'nothing'}")
+    return lines
 
 
 def _who(by: list[str] | None) -> str:
     """Which tests failed for a mistake that a requirement's own ones did not notice."""
     if by is None:
-        return "no test fails"
+        return "no test that ran fails"
     if not by:
         return "a test fails that the output doesn't name"
+    by = [name for name in by if not any(other.startswith(f"{name}/") for other in by)]  # Go names the suite around it as well.
     several = len(by) > 1
     return f"only {', '.join(f'“{name}”' for name in by[:3])}{' and others' if by[3:] else ''} {'fail' if several else 'fails'}, and the proof does not cite {'them' if several else 'it'}"
 

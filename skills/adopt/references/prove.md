@@ -34,7 +34,7 @@ test file that is broken holds up only its own requirements.
 
 | Below it | So |
 |---|---|
-| ``cart.ts:9 `cart.set(id, count);` -> nothing: no test fails`` | If the sentence is about this line, write the test. If not, cite less. If the break does no harm, accept it |
+| ``cart.ts:9 `cart.set(id, count);` -> nothing: no test that ran fails`` | If the sentence is about this line, look in the other test files for one that notices it, and write one if there is none. If it is not, cite less. If the break does no harm, accept it |
 | `only “holds ten” fails, and the proof does not cite it` | Cite that test too, if it is about this behavior |
 | `a test fails that the output doesn't name` | Its report hides the names, or something fell over before any test ran. The output is below |
 | `was not tried: nothing in these lines can be broken` | Say what to break with a `Break`: SQL, templates, settings and one name in a list need one |
@@ -70,7 +70,7 @@ why:
 | State | Because | Next |
 |---|---|---|
 | `pending` | It has an entry but no record, or its entry cites other code now | `adopt record` |
-| `unproven` | It names no test, its tests have not met broken code yet, or they noticed no break | Name or write one, then `adopt prove` |
+| `unproven` | It names no test, its tests have not met broken code or a changed `Break` yet, or they noticed no break | Name or write one, then `adopt prove` |
 | `partly-proven` | Its tests notice some breaks and miss the listed ones, or a place was not tried | See above |
 | `verified` | Its tests failed for every break that was tried, but for the gaps you accepted | Nothing |
 | `failing` | Its tests fail on the code as it is | [Debug](../../debug/SKILL.md) |

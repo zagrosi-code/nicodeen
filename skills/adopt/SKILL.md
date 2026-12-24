@@ -56,8 +56,8 @@ lives; an existing nicodeen project folder takes both.
 
 ## 2. Write down what it does
 
-Follow each way in to its end: what it refuses, stores, sends and returns, and who may use it. Write a requirement for each
-thing that people would miss, about 5 to 15 an area, in [this format](references/area-format.md):
+Follow each way in from its middleware to its end: who may use it, what it refuses, stores, sends and returns. Write a
+requirement for each thing that people would miss, about 5 to 15 an area, in [this format](references/area-format.md):
 
 > - REQ-CART-01: A guest can hold ten of one product; asking for more answers `400` and leaves the cart as it was.
 
@@ -102,8 +102,8 @@ few that a newcomer has to know. `--confirm ID` makes a rule of each one they me
 
 ## 5. Report
 
-Lead with what can no longer break unnoticed, in the user's words. Then say how many behaviors are listed and how many
-proven, what you left out, which oddities wait and which area is next. Never call the list complete, or an unproven behavior
-safe. `docs/product` and `.nicodeen/rules` belong in Git.
+Lead with what can no longer break unnoticed, in the user's words. Then say how many behaviors are listed and proven, what
+you left out, which oddities wait and which area is next. Never call the list complete, or an unproven behavior safe.
+`docs/product` and `.nicodeen/rules` belong in Git.
 
 To change what an adopted area does, or once its code has moved on, follow [Keep it true](references/keep-it-true.md).

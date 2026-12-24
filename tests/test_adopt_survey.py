@@ -231,6 +231,13 @@ def test_ending_a_session_loses_no_data(tmp_path, code, why):
     assert [one["why"] for one in survey(tmp_path, "--all")[1]["list"]] == [why]
 
 
+@pytest.mark.parametrize("route,why", [
+    ('post("/users"', ["sign-in"]), ('patch("/api/users/:userId"', ["sign-in"]), ('put("/account"', ["sign-in"]), ('get("/users/:userId"', []), ('post("/users/:userId/photo"', []), ('post("/bankAccounts"', ["money"])])
+def test_who_may_sign_in_is_a_risk_too(tmp_path, route, why):
+    write(tmp_path, {"package.json": '{"dependencies": {"express": "4"}}', "app.js": f"const app = express();\napp.{route}, answer);\n", "app.test.js": f"it('answers', () => call.{route}));\n"})
+    assert [one["why"] for one in survey(tmp_path, "--all")[1]["list"]] == [why]
+
+
 def test_an_area_or_a_glob_lists_its_ways_in(tmp_path):
     write(tmp_path, SHOP)
     assert {one["name"] for one in survey(tmp_path, "--area", "sign-in")[1]["list"]} == {"POST /api/login", "POST /api/register"}

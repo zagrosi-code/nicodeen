@@ -16,6 +16,8 @@ wanted it:
 
 - Say who does what, what they get and what stays as it was. Give limits, sums, dates and roles as the code has them.
 - One behavior to a sentence. “And also” makes it two.
+- Something that runs earlier, such as middleware, may answer before the code you cite, and the test of one function doesn't
+  show that. Say who gets in, or what is let through, only once a request to the running product showed it.
 - Write for the person who owns the product: no class names, unless other code is the one that calls.
 - Leave out how it is done, unless someone relies on that.
 - IDs carry the area's name, as in `REQ-SIGN-IN-01`. Never give one to another behavior.
@@ -46,6 +48,10 @@ It stands under “What it does”:
 **Cite what decides the sentence, and no more.** `adopt prove` breaks the cited lines, so one that has nothing to do with
 the sentence counts against its proof. For a rule about a whole block, such as “nothing is kept if a step fails”, cite the
 line that makes it so and give the `Break`.
+
+**“Only”, “nothing else” and “nobody” speak of every way in**, those of other areas too. Cite the line that decides for all
+of them, such as the guard of a group of routes, and name a test that asks each: a route that someone moves past the guard
+changes no line you cite.
 
 Prefer names over line numbers: a name still fits after someone adds a line above it. Comments and layout don't count as a
 change.

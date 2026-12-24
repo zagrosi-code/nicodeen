@@ -36,6 +36,8 @@ CODE = {MONEY: re.compile(r"\b(?:stripe|paypal|braintree|adyen|razorpay|mollie|k
                          r"\b(?:unlink\w*|rmtree|rmSync|remove_file|remove_dir_all|RemoveAll|os\.Remove)\(", re.IGNORECASE),
         SIGNS: re.compile(r"\b(?:hash_?password|(?:check|set|verify|compare)_?password|bcrypt|argon2|sign_?in\w*|create_?session|jwt\.sign)\b", re.IGNORECASE)}
 WEIGHT = {MONEY: 4, LOSS: 3, SIGNS: 3}
+WRITES = re.compile(r"(?:POST|PUT|PATCH|DELETE|mutation|action) ")
+PEOPLE = frozenset("user account member".split())
 OFTEN = 5  # Commits in a year from which on a file can count as one that changes often.
 DEFINED = re.compile(r"(?!(?:async|function)\b)\b(\w{5,})\s*[(=:]")  # The name of a function, on the line that defines it.
 NAMED = re.compile(r"\bname\s*=\s*[\"']([\w-]+)[\"']\s*,?\s*\)\s*\Z")  # How Django's table calls a route.
@@ -63,6 +65,12 @@ def _segments(way: Way) -> list[str]:
 
 def _signs(name: str) -> bool:
     return bool(set(words(name)).intersection(_SIGNS.split()))
+
+
+def _lets_in(way: Way) -> bool:
+    """Whether it changes who may sign in: `POST /users`, `PATCH /users/:id`, `mutation deleteUser`; but not `POST /users/:id/photo`."""
+    last = (_segments(way) or [""])[-1] if "/" in way.own else way.own
+    return bool(WRITES.match(way.name)) and {word for word in words(last) if word not in PLAIN} in ({one} for one in PEOPLE)
 
 
 def _areas(ways: list[Way]) -> dict[Way, str]:
@@ -158,7 +166,7 @@ def rate(project: Project, ways: list[Way]) -> list[Rated]:
         own = {*words(way.label), *words(areas[way]), *(words(feature["name"]) if feature else ())}
         if "password" in own:
             own.discard("reset")  # That loses nothing.
-        why = [reason for reason in WEIGHT if own & WORDS[reason] or CODE[reason].search(way.text)]
+        why = [reason for reason in WEIGHT if own & WORDS[reason] or CODE[reason].search(way.text) or reason == SIGNS and _lets_in(way)]
         weight = sum(WEIGHT[reason] for reason in why)
         file = way.behind.partition(":")[0] or way.file
         if commits[file] >= often:

@@ -105,7 +105,7 @@ def test_a_test_that_notices_every_break_proves_it(root):
     report = prove(root)
     rows = report["requirements"]
     assert {own: (row["state"], row["tried"] - row["noticed"]) for own, row in rows.items()} == {"REQ-CART-01": ("verified", 0), "REQ-CART-02": ("partly-proven", 1)}
-    assert rows["REQ-CART-01"]["noticed"] >= 5 and rows["REQ-CART-02"]["why"] == ["cart.py:11 `subtotal = subtotal * 90 / 100` -> nothing: no test fails"]
+    assert rows["REQ-CART-01"]["noticed"] >= 5 and rows["REQ-CART-02"]["why"] == ["cart.py:11 `subtotal = subtotal * 90 / 100` -> nothing: no test that ran fails"]
     assert "cart.py:2 `if price < 0:` -> `if price <= 0:`" in rows["REQ-CART-01"]["noticed_lines"]
     assert states(root) == {"REQ-CART-01": "verified", "REQ-CART-02": "partly-proven", "REQ-CART-03": "pending"}
     assert {name: (root / name).read_bytes() for name in before} == before
@@ -133,6 +133,14 @@ def test_the_failing_test_has_to_be_the_cited_one(root):
     assert (row["state"], row["noticed"]) == ("unproven", 0) and all(why.endswith(": only “test_add (test_cart.CartTest.test_add)” fails, and the proof does not cite it") for why in row["why"])
     assert "only “test_add (test_cart.CartTest.test_add)” fails, and" in shown(root, "check", "--area", "01-cart")
     assert states(root)["REQ-CART-01"] == "unproven"
+
+
+def test_a_test_that_fails_twice_is_named_once(root):
+    """A command can run the tests more than once, such as with two versions of a language."""
+    write(root, {"twice.py": "import subprocess, sys\nsys.exit(max(subprocess.run([sys.executable, '-m', 'unittest']).returncode for _ in range(2)))\n"})
+    edit(root, SPEC, "`test_cart.py#CartTest.test_add`", "`test_cart.py#CartTest.test_total`")
+    row = prove(root, "--req", "REQ-CART-01", command=(sys.executable, "twice.py"))["requirements"]["REQ-CART-01"]
+    assert row["why"] and all(why.count("“test_add (test_cart.CartTest.test_add)”") == 1 for why in row["why"]), row["why"]
 
 
 def test_a_passing_test_of_that_name_proves_nothing(root):
@@ -213,7 +221,7 @@ def test_a_mistake_that_does_not_compile_proves_nothing(tmp_path):
 @pytest.mark.parametrize("given,state,why", [
     ("`CHECK (count < 100)` -> `CHECK (count < 900)`", "verified", []),
     ("`CHECK (count < 100)` -> nothing", "verified", []),
-    ("`-- a remark` -> nothing", "unproven", ["cart.sql:3 `count int CHECK (count < 100) -- a remark` -> `count int CHECK (count < 100)`: no test fails"]),
+    ("`-- a remark` -> nothing", "unproven", ["cart.sql:3 `count int CHECK (count < 100) -- a remark` -> `count int CHECK (count < 100)`: no test that ran fails"]),
     ("`price` -> `cost`", "unclear", ["The break `price` stands nowhere in the code that REQ-CART-01 cites."]),
     ("`count` -> `amount`", "unclear", ["`count` stands more than once in cart.sql#item: quote more of the line in the break."]),
     (None, "untried", ["cart.sql#item was not tried: nicodeen can't make mistakes in this kind of file. Say what to break there, as in - Break: `old text` -> `new text`."])])
@@ -253,7 +261,7 @@ def test_the_mistake_that_costs_most_is_tried_first(tmp_path):
     entries = "\n### REQ-NOTE-01 Read a note\n\n- Code: `notes.py#note`\n- Proof: `test_notes.py`\n"
     root = area(tmp_path, {"notes.py": NOTES, "test_notes.py": tests}, "- REQ-NOTE-01: Only the owner of a note can read it; anyone else gets a KeyError.\n", entries, "notes.py")
     row = prove(root, "--each", "1")["requirements"]["REQ-NOTE-01"]
-    assert (row["state"], row["why"]) == ("unproven", ["notes.py:6 `if found and found[\"owner\"] == user:` -> `if found:`: no test fails"])
+    assert (row["state"], row["why"]) == ("unproven", ["notes.py:6 `if found and found[\"owner\"] == user:` -> `if found:`: no test that ran fails"])
 
 
 def test_a_gap_that_does_no_harm_is_accepted_with_a_reason(root):
@@ -285,7 +293,7 @@ def test_every_place_is_tried_and_one_that_is_not_says_why(tmp_path):
     assert "partly-proven, its tests noticed 9 of 9 mistakes (27 possible, 1 place not tried)" in shown(root, "prove", "--req", "REQ-RATE-01", "--", *UNITTEST)
     edit(root, SPEC, "- Proof: `test_rates.py`", "- Proof: `test_rates.py`\n- Break: `pass` -> `MOST = 3`")
     row = prove(root, "--req", "REQ-RATE-01")["requirements"]["REQ-RATE-01"]
-    assert (row["tried"], row["named"], row["why"]) == (10, 1, ["rates.py:38 `pass` -> `MOST = 3`: no test fails"])
+    assert (row["tried"], row["named"], row["why"]) == (10, 1, ["rates.py:38 `pass` -> `MOST = 3`: no test that ran fails"])
 
 
 def test_more_mistakes_can_be_asked_for_and_are_tried_again(root):
@@ -406,6 +414,38 @@ def test_code_that_changed_while_its_tests_failed_is_read_again_first(root):
     assert states(root) == {"REQ-CART-01": "stale", "REQ-CART-02": "partly-proven", "REQ-CART-03": "pending"}
 
 
+def test_a_gap_is_shown_where_its_code_stands_now(root):
+    def line():
+        code, report = adopt(root, "check")
+        assert not [one for one in report["areas"][0]["findings"] if "REQ-CART-02" in one]
+        row = report["areas"][0]["requirements"]["REQ-CART-02"]
+        assert row["state"] == "partly-proven" and [one.partition(" ")[2] for one in row["why"]] == ["`subtotal = subtotal * 90 / 100` -> nothing: no test that ran fails"]
+        return row["why"][0].partition(" ")[0]
+
+    edit(root, SPEC, "`cart.py#total`", "`cart.py#L8-L12`")
+    prove(root)
+    assert line() == "cart.py:11"
+    edit(root, "cart.py", "    return len(items)\n", "    return len(items)\n" + "\n" * 5)  # The cited lines are blank now.
+    edit(root, "cart.py", "    if member:\n", "    # Members pay less.\n    if member:\n")
+    assert line() == "cart.py:17" and "REQ-CART-02: cart.py#L8-L12 is now cart.py#L13-L18; correct the spec." in adopt(root, "check")[1]["areas"][0]["notes"]
+    edit(root, SPEC, "`cart.py#L8-L12`", "`cart.py#L13-L18`")
+    assert line() == "cart.py:17"
+    adopt(root, "record", "--req", "REQ-CART-02")
+    assert line() == "cart.py:17"
+
+
+def test_a_computer_that_is_too_slow_is_no_reason_to_give_up(root, monkeypatch):
+    execute, runs = forge.mutation_gaps._child_process.execute, []
+
+    def ever_slower(*args, **options):
+        runs.append(1)
+        return execute(*args, **options) if len(runs) < 3 else {"returncode": 124, "timed_out": True, "seconds": 13, "stdout": "", "stderr": ""}
+
+    monkeypatch.setattr(forge.mutation_gaps._child_process, "execute", ever_slower)
+    report = prove(root, "--req", "REQ-CART-01")
+    assert report["error_code"] == "tests-unstable" and "Either this computer is busy" in report["error"] and proofs(root) == {}
+
+
 def test_a_test_that_fails_by_chance_proves_nothing(root):
     runs = (root.parent / f"{root.name}-runs").as_posix()
     write(root, {"test_cart.py": TESTS + f"\n    def test_chance(self):\n        with open('{runs}', 'a+') as file:\n            file.write('x')\n            self.assertLess(file.tell(), 4)\n"})
@@ -470,6 +510,15 @@ def test_a_run_that_is_cut_off_goes_on_from_there(root, monkeypatch):
     monkeypatch.setattr(forge.mutation_gaps._child_process, "execute", lambda *args, **options: {"returncode": -9, "timed_out": True, "seconds": 50, "stdout": "", "stderr": ""})
     report = prove(root, "--req", "REQ-CART-01", "--budget", "50")
     assert report["error"].endswith("took more than the 50 seconds there were. Run it in the background with --budget 1800, or name only the tests of this area.")
+
+
+def test_requirements_that_wait_for_the_same_share_a_line(root):
+    adopt(root, "record", "--area", "01-cart")
+    assert "\n  2 unproven, each because its tests have not met broken code yet: REQ-CART-01, REQ-CART-02\n  REQ-CART-03 Clear the cart: unproven. nobody wrote a test\n" in shown(root, "check")
+
+
+def test_the_suite_around_a_test_that_fails_is_not_named():
+    assert forge.observed._who(["TestApi", "TestApi/adds", "TestCart"]) == "only “TestApi/adds”, “TestCart” fail, and the proof does not cite them"
 
 
 def test_the_report_reads_well(root):

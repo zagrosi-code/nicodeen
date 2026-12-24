@@ -208,10 +208,12 @@ def test_new_and_vanished_ways_in_are_found(root):
     assert found(root) == []
 
 
-def test_a_way_in_has_to_lead_to_the_cited_code(root):
-    edit(root, SPEC, "- Ways in: `POST /cart`", "- Ways in: `POST /cart`, `GET /health`")
-    write(root, {"src/health.ts": "export function health(req, res) { res.end(); }\n", "src/app.ts": APP.replace("(req, res) => res.end()", "health").replace('from "./cart";', 'from "./cart";\nimport { health } from "./health";')})
-    assert found(root) == ["REQ-CART-01 names GET /health, which src/health.ts:1 answers, but cites no code there."]
+def test_a_way_in_that_was_recorded_later_is_known_to_vanish(root):
+    edit(root, SPEC, "## Left out\n", "## Left out\n\n- `GET /health`: only the load balancer asks\n")
+    (root / "docs/product/01-cart/observed.json").unlink()
+    assert adopt(root, "record", "--area", "01-cart")[0] == 0
+    edit(root, "src/app.ts", 'app.delete("/cart", emptyCart);\napp.get("/health", (req, res) => res.end());\n', "")
+    assert found(root) == ["Gone: REQ-CART-02 names DELETE /cart, which is not there now.", "Gone: Left out names GET /health, which is not there now."]
 
 
 @pytest.mark.parametrize("sentence,finding", [
@@ -275,9 +277,11 @@ def test_a_later_change_meets_the_area_as_a_rule(root):
     assert not list((root / ".nicodeen/rules").glob("observed-*"))
 
 
-def test_a_record_of_another_release_is_refused_not_overwritten(root):
+@pytest.mark.parametrize("old,new", [('"version": 1', '"version": 9'), ('"sha": "', '"hash": "'), ('"requirements": {', '"requirements": {"REQ-CART-09": [], '),
+                                     ('"sentence": "', '"proof": {"argv": ["npm", "test"]}, "sentence": "')])
+def test_a_record_of_another_release_is_refused_not_overwritten(root, old, new):
     path = root / "docs/product/01-cart/observed.json"
-    text = path.read_text(encoding="utf-8").replace('"version": 1', '"version": 9')
+    text = path.read_text(encoding="utf-8").replace(old, new, 1)
     path.write_text(text, encoding="utf-8")
     assert "is no record this release of nicodeen can read" in found(root)[0]
     code, report = adopt(root, "record", "--area", "01-cart")

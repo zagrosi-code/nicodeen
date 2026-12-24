@@ -109,7 +109,7 @@ def read(printed: str) -> list[Failed]:
             continue
         if above := ABOVE.fullmatch(line):
             under, at = above["file"] or above["alone"] or above["crate"] or above["class"], [(above["file"], int(above["line"]))] if above["line"] else []
-            if above["class"]:
+            if above["class"] or line.startswith("test at "):  # The place that Node names is of the next one, not of the last.
                 continue
         if line.startswith("# "):
             title = line[2:]

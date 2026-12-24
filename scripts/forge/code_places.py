@@ -6,6 +6,7 @@ do, `src/cart.ts#L10-L42`. Its hash leaves out comments and layout, so that only
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
+import contextlib
 import hashlib
 import os
 from pathlib import Path, PurePosixPath
@@ -266,6 +267,12 @@ def _place(code: _text.Code, cited: str, file: str, start: int, end: int) -> Pla
     return Place(cited, file, code.line(end - len(held.lstrip())), code.line(start + len(held.rstrip()) - 1), size, _hashed(plain(code, start, end, laid_out)))
 
 
+def rows(files: Files, place: Place) -> list[int]:
+    """Which lines of a place hold code. Comments between them come and go without a change to it."""
+    lines = files.read(place.file).bare.split("\n")
+    return [number for number in range(place.first, place.last + 1) if lines[number - 1].strip()]
+
+
 def find(files: Files, cited: str) -> Place:
     """The code that a citation names. Raises `Gone` where it is not there, ValueError where it is not clear."""
     file, name = split(cited)
@@ -307,8 +314,9 @@ def compare(files: Files, cited: str, saved: dict[str, Any]) -> Seen:
         if place.sha == saved["sha"]:
             return Seen("same", place=place)
         state, reason = "changed", ""
-    if LINES.fullmatch(name) and os.path.isfile(files.root / file) and (moved := _shifted(files.read(file), cited, file, saved)):
-        return Seen("moved", f"now {file}#L{moved.first}-L{moved.last}", moved)
+    with contextlib.suppress(ValueError):  # Without the file, nothing moved in it.
+        if LINES.fullmatch(name) and (moved := _shifted(files.read(file), cited, file, saved)):
+            return Seen("moved", f"now {file}#L{moved.first}-L{moved.last}", moved)
     return Seen(state, reason, place)
 
 
@@ -319,13 +327,10 @@ def elsewhere(files: Files, names: Iterable[str], cited: str, saved: dict[str, A
     for other in names:
         if other == file or not other.endswith(suffix):
             continue
-        if LINES.fullmatch(name):
-            if PurePosixPath(other).name == PurePosixPath(file).name and (moved := _shifted(files.read(other), cited, other, saved)):
-                return f"{other}#L{moved.first}-L{moved.last}"
-        elif name and re.search(rf"\b{re.escape(name.rpartition('.')[2])}(?![\w$])", (code := files.read(other)).text):
-            try:
-                if _place(code, cited, other, *_defined(code, other, name)).sha == saved["sha"]:
-                    return f"{other}#{name}"
-            except ValueError:
-                continue
+        with contextlib.suppress(ValueError):  # It can't be read, or does not define that name once.
+            if LINES.fullmatch(name):
+                if PurePosixPath(other).name == PurePosixPath(file).name and (moved := _shifted(files.read(other), cited, other, saved)):
+                    return f"{other}#L{moved.first}-L{moved.last}"
+            elif name and re.search(rf"\b{re.escape(name.rpartition('.')[2])}(?![\w$])", (code := files.read(other)).text) and _place(code, cited, other, *_defined(code, other, name)).sha == saved["sha"]:
+                return f"{other}#{name}"
     return None

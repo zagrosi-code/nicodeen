@@ -18,7 +18,7 @@ from . import storage as _storage
 
 # BEGIN TEST MANIFEST
 TEST_MANIFEST = {
-    "adopt_support.py": "89b75d39d145cea5d14b53190b1c4fc1562dd2e57bb877a32341ec33cb8f8e25",
+    "adopt_support.py": "19218b634d0cc3d6b1409b3c9504fbf4bae2db7f2bf23c9f33248188932c35c5",
     "attestation_support.py": "c5074c563f06e2dddf9ed5e1d35d8feec642497660ea0defc43000231cae2b0c",
     "conftest.py": "d1299a2c4d781ffd8aa1547c9d384e43eb7d24295539b2c23ee7a49a3740b710",
     "design_support.py": "1d2cdd289383fc89f07887d1bb8b2c4ba474c828d4786f0dac22811ed621dfcd",
@@ -31,10 +31,10 @@ TEST_MANIFEST = {
     "test_adapter_loading.py": "de795495d68b2303b6d91639163aae56ce5e689d7edcd3c28157151c4852d8dc",
     "test_additional_hosts.py": "61fec93432dab4f89b3019aaffc5953468e179735ce1ca006ea4754fa6f92851",
     "test_adopt_ledger.py": "5b5b63b5b2b4857fc9f5dc55496d0ba406edbcc6a3a0e8ff106ad5b8e2d4240e",
-    "test_adopt_proof.py": "566d7f5e2a425367f46610f194f1e16a93e061931e85dc42396de336e8f0bc97",
-    "test_adopt_records.py": "fa265cfb2e75ed37d0da0c981b494dc607531e51a08376569c269dce641e838c",
+    "test_adopt_proof.py": "47707e8e0cf11aecfe01aee80fc53357f08bb8078a5d56fb5cfd31731cf6857c",
+    "test_adopt_records.py": "b0146adb3129a38ab18ea9b33bd3c5c6b7920e6df0e1eaf2b0d6b561f8aac3b1",
     "test_adopt_structure.py": "87974c3ba252c48b0a6512084e9c0320b6b20192391655ff12d74adb89f287d2",
-    "test_adopt_survey.py": "19e937a4106256eab84b4b728fa430557eed8319b92c3ebb1cf1587156c39768",
+    "test_adopt_survey.py": "e538e2e4c6877786988f00490e4d844f22f53c6d8e33b5ea765db2bc6dc2c83e",
     "test_antigravity_host.py": "f65f1d5e0d195e4a08dfc5d5d8cdc1a5261730bd692bb0c4b543cbff19f2d1c5",
     "test_antigravity_reviewer.py": "b8f838a80ff5673decdf47da605a74d51d376fdab6b3c3162bc70771dd0bc9a9",
     "test_architecture_rules.py": "a51b63e21511d8934377285e7c679d794adddcb397e641a77bf558d6ce0734d1",
@@ -99,7 +99,7 @@ TEST_MANIFEST = {
     "test_example_rounds.py": "ef42555c66c44ed978f0d46216759fb2a22dedf6e9d2659eac88f0ae45fa8be1",
     "test_example_rulings.py": "e373ffa314bd824cf05dcf86ad3828349c042e1b6e5820c9fb63850915abd306",
     "test_external_plans.py": "72a4e60d99053bf2c65d04d9340c5e383899ea43174098fae670f20eca62af79",
-    "test_failed_tests.py": "4cad88adc46981fd448d613c13313020932afabe94a8fbd6b79b17f02e609675",
+    "test_failed_tests.py": "dde55c291336b3b4cbddd3a2669892aa5c34316d4ec24b6186f27dfb17773931",
     "test_features.py": "39a9dc9855a3f1cfcca40a86f2e4176af7e8f3ed8c404915821e7824451a435f",
     "test_finish_check.py": "37997e5525d35e4fa0635524fb2384c2ffa76b288e1ba5f15a9098c214fa772d",
     "test_gate_diagnostics.py": "1a7f1433af83060df821dbac8e8abd1bd8ee865f488ff3d9110ca021daff595e",
