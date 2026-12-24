@@ -81,6 +81,17 @@ def test_a_short_file_left_in_its_place_does_not_keep_the_ceiling(shop):
     assert broken(shop) == [("size", "shop/orders.py")]
 
 
+def test_a_ceiling_goes_to_no_file_that_has_one_or_was_not_read(forge, shop, monkeypatch):
+    commit(shop, {"shop/orders.py": orders(6000), "shop/calls.py": orders(5000)}, "Take orders")
+    ask(shop, "--keep")
+    (shop / "shop/orders.py").unlink()
+    write(shop, {"shop/calls.py": orders(5800)})
+    assert broken(shop) == [("size", "shop/calls.py")]
+    write(shop, {"shop/calls.py": orders(5000), "shop/trips.py": orders(20_000)})
+    monkeypatch.setattr(forge.change_snapshot, "MAX_BYTES", 100_000)
+    assert [item["path"] for item in forge.ceilings.check(shop, 300)["broken"]] == ["shop/trips.py"]
+
+
 @pytest.mark.parametrize("told", [True, False])
 def test_another_file_does_not_take_over_a_ceiling(shop, told):
     commit(shop, {"shop/orders.py": orders(5000)}, "Take orders")
@@ -105,6 +116,18 @@ def test_a_new_file_says_what_it_is_for_where_all_others_do(shop):
     assert broken(shop) == [("silent", "shop/another.py"), ("silent", "shop/mute.py")]
     ask(shop, "--keep")
     assert json.loads((shop / FILE).read_text())["silent"] == {".py": 1}
+    write(shop, {f"shop/{name}.py": f'"""What the shop needs to {name}."""\nneeded = 1\n' for name in ("version", "mute", "another")})
+    ask(shop, "--keep")
+    assert json.loads((shop / FILE).read_text())["silent"] == {".py": 0}
+
+
+@pytest.mark.parametrize(("sources", "old", "held"), [
+    ({"unread": {"shop/till.py": "Permission denied"}}, {}, {}), ({"unread": {"shop/till.py": "Permission denied"}}, {".py": 3}, {".py": 2}),
+    ({"unread": {"shop/till.py": "all past its first 16 MiB"}, "code": {"shop/till.py": ""}}, {}, {".py": 1}),  # Its start was read.
+    ({"unread": {"shop/till.py": "Permission denied"}, "hidden": {"shop/till.py"}}, {}, {".py": 1}), ({"unread": {"shop/till.py": "not text"}}, {".py": 3}, {".py": 1}),
+    ({"unread": {"dist/till.py": "Permission denied"}}, {}, {".py": 1}), ({"unread": {"shop/till.go": "Permission denied"}}, {}, {".py": 1})])
+def test_first_lines_are_held_where_all_were_read(forge, sources, old, held):
+    assert forge.ceilings._spoken(forge.own_code.Sources(**sources), {".py": (["shop/version.py"], 12)}, old) == held
 
 
 @pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs POSIX permissions that bind the caller")
@@ -197,7 +220,8 @@ def test_sizes_are_those_on_disk(shop):
     commit(shop, {"shop/orders.py": orders(5000)}, "Take orders")
     ask(shop, "--keep")
     (shop / "shop/colors.py").write_bytes('"""Farben für Stoffe."""\n'.encode("latin-1") + ("# " + "é" * 90 + "\n").encode("latin-1") * 400)
-    assert ask(shop, "--check")["success"]  # 37 KB, though it takes twice as many bytes in UTF-8.
+    write(shop, {"shop/trips.py": orders(3998) + "# one\n"})
+    assert ask(shop, "--check")["success"]  # 37 KB, though it takes twice as many bytes in UTF-8, and 40,000 bytes, which one read shows.
     write(shop, {"shop/orders.py": orders(1_700_000)})  # Too long to be read to its end.
     [grown] = ask(shop, "--check", code=1)["broken"]
     assert grown["path"] == "shop/orders.py" and grown["text"].startswith("17,000,014 bytes; it was kept at 50,014")
