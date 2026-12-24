@@ -18,6 +18,7 @@ from ..security import go_routes as _go_routes
 from ..security import project_code as _project_code
 from ..security import python_routes as _python_routes
 from ..security import route_files as _route_files
+from ..security import rust_routes as _rust_routes
 from ..security import scanned_code as _scanned_code
 from ..security import script_routes as _script_routes
 from ..security.caller_checks import Door
@@ -40,7 +41,7 @@ GO_CALL = re.compile(r"(?<![\w.])(?P<word>[A-Za-z_]\w*(?:\.\w+)*)\s*(?P<open>\()
 GO_GROUP = re.compile(r"(?P<on>\w+(?:\.\w+)*?)(?:\.(?:Group|PathPrefix|Party)\s*(?P<open>\()|\s*$)")
 GO_KEPT = re.compile(r"\b(?P<name>\w+)\s*:?=\s*func\(\s*\)\s*(?P<open>\{)")  # `addLines := func() {`
 GO_HANDED = re.compile(r"[(,]\s*\w+\.Group(?P<open>\()\s*\"[^\"\n]*\"\s*\)\s*[,)]")
-RUST_NAME = re.compile(r"(?:\w+::)*\w+(?![\w!:])")
+RUST_NAME = re.compile(r"(?:self\.)?(?:\w+::)*\w+(?![\w!:])")
 EXPRESS = re.compile(r"\b(?:express|koa|koa-router|@koa/router)\b")
 
 
@@ -392,6 +393,7 @@ class Mounts:
 
     def _rust(self, name: str, code: _scanned_code.Code) -> None:
         """`.nest("/users", users::router())` of Axum, `web::scope("/users").configure(users::routes)` of Actix and `.mount("/users", routes![users::list])` of Rocket."""
+        shown = {start for start, _ in _rust_routes.rust_scopes(code)}
         for match in RUST.finditer(code.bare):
             opening = match.start("scope") if match["scope"] else match.start("open")
             spans = code.parts(opening)
@@ -403,21 +405,18 @@ class Mounts:
             for start, end in spans[1:2] if match["how"] in ("nest", "mount") else spans[:1]:
                 listed = re.match(r"(?:\w+::)*routes!\s*(?P<open>[\[(])", code.bare[start:end])
                 for first, last in code.parts(start + listed.start("open")) if listed else [(start, end)]:
-                    self._hang_rust(name, code, opening, path, match["how"] == "nest", first, last)
+                    self._hang_rust(name, code, opening, path, shown if match["how"] == "nest" else None, first, last)
 
-    def _hang_rust(self, name: str, code: _scanned_code.Code, at: int, path: list[str], nest: bool, start: int, end: int) -> None:
+    def _hang_rust(self, name: str, code: _scanned_code.Code, at: int, path: list[str], shown: set[int] | None, start: int, end: int) -> None:
+        """Hang what this part of a file names. `shown` says where the parts begin in front of which the door finder has put such an address already."""
         word = RUST_NAME.match(code.bare, start, end)
         if not word:
             return
-        words = [part for part in word[0].split("::") if part not in ("crate", "self", "super")]
-        if len(words) == 1 and (given := re.search(rf"\blet\s+(?:mut\s+)?{words[0]}\b[^=;]*=\s*(?P<what>(?:\w+::)*\w+)", code.bare)):
-            words = [part for part in given["what"].split("::") if part not in ("crate", "self", "super")]
-            if not words or not self.sources._defined.get(words[-1]):  # `let users = Router::new()…`, `let users = self.users()`
-                self._hang(self._extent(name, given.start()), name, at, path, shown=nest)
-                return
-        if place := self.sources._place(words, name) if words and words[-1] != "new" else None:
-            self._hang(self._extent(*place), name, at, path, shown=nest and place[0] == name and len(words) == 1)
-        elif words and self.sources._defined.get(words[-1]) and words[-1] != "new":
-            self.lost.add(name)
-        elif nest:  # `.nest("/users", Router::new().route(…))`
+        given = re.search(rf"\blet\s+(?:mut\s+)?{word[0]}\b[^=;]*=\s*(?P<what>(?:self\.)?(?:\w+::)*\w+)", code.bare) if word[0].isidentifier() else None
+        words = (given["what"] if given else word[0]).replace("self.", "Self::").split("::")
+        if place := self.sources._place(words, name) if words[-1] != "new" else (name, given.start()) if given else None:
+            self._hang(self._extent(*place), name, at, path, shown=place[0] == name and place[1] in (shown or ()))
+        elif given:  # `let users = make!();`
+            self._hang(self._extent(name, given.start()), name, at, path, shown=given.start() in (shown or ()))
+        elif shown is not None:  # `.nest("/users", Router::new().route(…))`
             self._hang(Part(name, None, start, end), name, at, path, shown=True, inline=True)

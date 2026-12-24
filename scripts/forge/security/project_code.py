@@ -16,6 +16,7 @@ from ..core import recognize_tests as _recognize_tests
 from ..plan import evidence as _evidence
 from .addresses import addresses
 from .route_files import OWN_TEST, is_addressed, makes_routes
+from .rust_paths import CRATE, RustPaths
 from .scanned_code import INLINE, Answer, Code, first_mark, written
 
 READ = _integrity.CODE_SUFFIXES | {".vue", ".svelte", ".astro", ".html", ".rules", ".toml", ".yml", ".yaml"}
@@ -183,6 +184,11 @@ class Sources:
         path = self._imported(near).get(word, ("", ""))[0]
         return next((posixpath.normpath(f"{folder}/{path.removeprefix(module)}".replace("//", "/")) for module, folder in self._modules.items() if f"{path}/".startswith(f"{module}/")), None)
 
+    @functools.cached_property
+    def _rust(self) -> RustPaths:
+        crates = {own[1]: PurePosixPath(name).parent.as_posix().removeprefix(".") for name in self.names if PurePosixPath(name).name == "Cargo.toml" and (own := CRATE.search(self.text(name)))}
+        return RustPaths((name for name in self.code if name.endswith(".rs")), crates, self.read, lambda name: [place for place in self._defined.get(name, []) if place[0].endswith(".rs")])
+
     def _place(self, words: list[str], near: str) -> tuple[str, int] | None:
         """Where the function or class is written: where this file imports it from, in this file, beside it, in the file or folder its name
         begins with, or in the only file that has it. None where that leaves several."""
@@ -191,6 +197,9 @@ class Sources:
 
     def _places(self, words: list[str], near: str) -> Iterator[list[tuple[str, int]]]:
         """What `_place` chooses from, the surest first."""
+        if near.endswith(".rs"):
+            yield self._rust.places(words, near)
+            return
         folder, homes = PurePosixPath(near).parent, self._homes(words[-1])
         part = len(words) > 1  # `orders.list`: the import may name a file, or a folder that holds it.
         module, own = self._imported(near).get(words[0], ("", ""))

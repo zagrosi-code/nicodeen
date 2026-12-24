@@ -234,7 +234,12 @@ def test_a_function_from_another_file_is_read(scan, imported, file, text):
     ({"src/app.ts": 'import Fastify from "fastify";\nconst app = Fastify();\napp.register(async (api) => {\n  api.get("/me", { preHandler: [requireUser] }, show);\n  api.get("/ping", ping);\n}, { prefix: "/inner" });\n'}, "GET /me asks, GET /ping"),
     ({"api/main.py": 'from core.auth import gate as asks\nfrom core import deps\n\n\n@app.get("/a")\ndef a(user=Depends(asks)):\n    pass\n', "core/auth.py": "def gate(request):\n    return request.user\n", "core/deps.py": "def gate():\n    pass\n"}, "GET /a asks"),
     ({"app.py": '@app.route("/a")\n@gate\ndef a():\n    pass\n\n\n@app.route("/b")\n@timed\ndef b():\n    pass\n', "lib/marks.py": "def gate(view):\n    @wraps(view)\n    def inner(**named):\n        if g.user is None:\n            abort(401)\n        return view(**named)\n    return inner\n\n\n"
-      "def timed(view):\n    return view\n"}, "GET /a asks, GET /b")])
+      "def timed(view):\n    return view\n"}, "GET /a asks, GET /b"),
+    ({"src/main.rs": 'mod admin;\nmod orders;\n\nfn app() -> Router {\n    Router::new().route("/admin", get(admin::list)).route("/orders", get(orders::list)).route("/users", get(Users::list))\n}\n\nimpl Repo for Carts {\n    async fn list(user: Claims) {}\n}\n\nimpl Users {\n    async fn list() {}\n}\n',
+      "src/admin/mod.rs": "pub async fn list() {}\n", "src/orders.rs": "pub async fn list(user: Claims) {}\n"}, "GET /admin, GET /orders asks, GET /users"),
+    ({"src/main.rs": 'use shop::{all, lines::{self, one as first}};\n\nfn app() -> Router {\n    Router::new().route("/a", get(all)).route("/b", get(first)).route("/c", get(lines::drop)).route("/d", get(axum_extra::list))\n}\n\nfn list(user: Claims) {}\n',
+      "src/shop/mod.rs": "mod rows;\npub mod lines;\npub use rows::*;\n", "src/shop/rows.rs": "pub async fn all(user: Claims) {}\n\npub async fn one(user: Claims) {}\n",
+      "src/shop/lines.rs": "pub async fn one() {}\n\npub async fn drop(user: Claims) {}\n\npub async fn all() {}\n"}, "GET /a asks, GET /b, GET /c asks, GET /d")])
 def test_the_right_one_of_several_functions_of_a_name_is_read(scan, files, found):
     assert listed(scan(files)) == found
 

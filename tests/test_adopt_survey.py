@@ -325,6 +325,11 @@ HUNG = {
         {"Cargo.toml": '[dependencies]\nactix-web = "4"\n', "src/users.rs": '#[get("/{id}")]\nasync fn one() {}\npub fn routes(cfg: &mut web::ServiceConfig) {\n    cfg.service(one);\n}\n',
          "src/web.rs": 'mod users;\nfn app() {\n    App::new().service(web::scope("/users").configure(users::routes));\n}\n'},
         ["GET /users/{id}"]),
+    "axum, where several modules have a function of one name": (
+        {"src/main.rs": 'use crate::shop::{self, lines as rows};\nmod health;\nmod items;\nmod shop;\n\nfn app() -> Router {\n    let all = items::router();\n    let more = extra();\n    Router::new().nest("/health", health::router()).nest("/items", all).nest("/shop", shop::router()).nest("/rows", rows::router())\n'
+                        '        .nest("/admin", admin()).nest("/more", more)\n}\n\nfn admin() -> Router {\n    Router::new().route("/", get(list)).nest("/sub", Router::new().route("/e", get(list)))\n}\n\nfn extra() -> Router {\n    Router::new().route("/f", get(list))\n}\n',
+         "src/health/mod.rs": "mod routes;\npub use routes::router;\n", **{f"src/{file}.rs": f'pub fn router() -> Router {{\n    Router::new().route("/{own}", get(list))\n}}\n' for file, own in (("health/routes", "a"), ("items", "b"), ("shop/mod", "c"), ("shop/lines", "d"))}},
+        ["GET /health/a", "GET /items/b", "GET /shop/c", "GET /rows/d", "GET /admin", "GET /admin/sub/e", "GET /more/f"]),
 }
 
 
