@@ -342,8 +342,8 @@ def test_statement_mutants_fill_only_the_slots_left_across_tiers(forge, tmp_path
     def select(existing, statements):
         (tmp_path / "many.py").write_text("".join(f"assert {index}\n" for index in range(existing)) + "f()\n" * statements)
         changed = {"many.py": set(range(1, existing + statements + 1))}
-        first, second, _, _ = forge.mutation._candidates(tmp_path, changed)
-        return first, second, forge.mutation._selection(tmp_path, changed)
+        first, second, _, _ = forge.mutation_builtin._candidates(tmp_path, changed)
+        return first, second, forge.mutation_builtin.select_mutants(tmp_path, changed)
 
     first, second, selection = select(120, 30)
     assert [item["operator"] for _, item in first] == ["constant"] * 120 and len(second) == 30
@@ -355,15 +355,15 @@ def test_statement_mutants_fill_only_the_slots_left_across_tiers(forge, tmp_path
     (tmp_path / "many.py").write_text("assert 1\nassert 2\nassert 3\nassert 4\npass\n")
     changed = {"many.py": {1, 2, 3, 4, 5}}
     with monkeypatch.context() as patched:
-        patched.setattr(forge.mutation, "MAX_MUTANTS", 3)
-        selection = forge.mutation._selection(tmp_path, changed)  # The cap leaves line 4's mutant out.
+        patched.setattr(forge.mutation_builtin, "MAX_MUTANTS", 3)
+        selection = forge.mutation_builtin.select_mutants(tmp_path, changed)  # The cap leaves line 4's mutant out.
     assert [item["line"] for _, item in selection.chosen] == [1, 2, 3]
     assert selection.paths == [] and selection.lines == {"many.py": [[1, 3], [5, 5]]}
-    selection = forge.mutation._selection(tmp_path, changed)
+    selection = forge.mutation_builtin.select_mutants(tmp_path, changed)
     assert selection.paths == ["many.py"] and selection.lines == {"many.py": [[1, 5]]}
     (tmp_path / "a.py").write_text("x = 1\n")
     (tmp_path / "b.py").write_text("y = 2\n")
-    first, second, unmutated, parsed = forge.mutation._candidates(tmp_path, {"a.py": {1}, "b.py": {1}})
+    first, second, unmutated, parsed = forge.mutation_builtin._candidates(tmp_path, {"a.py": {1}, "b.py": {1}})
     assert [(name, item["operator"]) for name, item in first + second] == [
         ("a.py", "constant"), ("b.py", "constant"), ("a.py", "statement"), ("b.py", "statement")]
     assert unmutated == [] and parsed == [("a.py", 1), ("b.py", 1)]
@@ -491,7 +491,7 @@ def test_assertion_free_tests_fail_the_threshold(forge, capsys, project):
     assert inline["survivors"] == result["survivors"] and inline["threshold"] == 0.6, inline
     saved = receipt(project)
     kept = [item for item in saved["mutants"] if item["status"] != "survived"]
-    forged = {**saved, "mutants": kept, **forge.mutation._score(kept, saved["threshold"], saved["unmutated"])}
+    forged = {**saved, "mutants": kept, **forge.mutation_score.score_mutants(kept, saved["threshold"], saved["unmutated"])}
     assert forged["outcome"] == "unscored"
     assert mutation_gate_error(forge, capsys, project, forged) == "mutation-record-invalid"
 
@@ -686,7 +686,7 @@ def test_changed_lines_leave_out_generated_files_and_count_templates(forge, tmp_
     archive = forge.sealed.Archive(canary="", files={}, folders=[], run=[], threshold=0.6, base=base)
     assert forge.mutation.changed_lines(target / "plan", target, archive) == (
         {"src/hand.py": {1, 2}, "src/notes.py": {1, 2}, "src/view.vue": {1}}, ["src/api_pb2.py", "src/schema_pb2.py"])
-    assert forge.mutation._mark(target, ["src/view.vue", "src/hand.py"]) == ["src/hand.py"]
+    assert forge.mutation_reports._mark(target, ["src/view.vue", "src/hand.py"]) == ["src/hand.py"]
     assert (target / "src/view.vue").read_text() == "<template><p>{{ total }}</p></template>\n"
     assert (target / "src/hand.py").read_text().endswith("# nicodeen mutation control\n")
 
@@ -742,13 +742,13 @@ def test_only_what_git_does_not_hold_is_used_from_the_target(forge, tmp_path, mo
     address = f"sqlite:///{target}/src/shop.db"
     monkeypatch.setenv("SHOP_DATABASE", address)
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(target / "src"), str(target / "tools"), str(target / "build"), "lib", str(tmp_path)]))
-    env, _, _ = forge.mutation._environment(copy, [], target)
+    env, _, _ = forge.project_copy.clean_environment(copy, [], target)
     assert env["PYTHONPATH"].split(os.pathsep) == [
         str(copy), str(copy / "src"), str(copy / "src"), str(copy / "tools"), str(target / "build"), "lib", str(tmp_path)]
-    assert env["SHOP_DATABASE"] == address and forge.mutation._environment(copy, [])[0]["PYTHONPATH"].endswith(os.environ["PYTHONPATH"])
+    assert env["SHOP_DATABASE"] == address and forge.project_copy.clean_environment(copy, [])[0]["PYTHONPATH"].endswith(os.environ["PYTHONPATH"])
     local = [str(Path(".venv/bin/python")), "-V"]
-    assert forge.mutation._program(local, copy, target) == [str(target / ".venv/bin/python"), "-V"]
-    assert forge.mutation._program([str(Path("tools/check.py"))], copy, target) == [str(Path("tools/check.py"))]  # Another version brings it.
+    assert forge.project_copy.program_for_copy(local, copy, target) == [str(target / ".venv/bin/python"), "-V"]
+    assert forge.project_copy.program_for_copy([str(Path("tools/check.py"))], copy, target) == [str(Path("tools/check.py"))]  # Another version brings it.
 
 
 @pytest.mark.parametrize("spelled", ["resolved", "linked"])
@@ -767,7 +767,7 @@ def test_a_command_leads_into_the_copy_however_it_spells_the_project(forge, tmp_
     given = {str(named): new, inside: f"{new}/src/(shop)/cart.py", f"--root={named}/src/(shop)/": f"--root={new}/src/(shop)/", f"-I{named}": f"-I{new}",
              f"cd '{named}' && run x={named}/new.xml,{outside}": f"cd '{new}' && run x={new}/new.xml,{outside}", f"file://{'/' * (os.name == 'nt')}{named}/a": f"file://{'/' * (os.name == 'nt')}{new}/a",
              f"{named}/.venv/bin/python": f"{named}/.venv/bin/python", outside: outside, "https://example.com/src": "https://example.com/src", "src/cart.py": "src/cart.py"}
-    assert forge.mutation._command(["run", *given], copy, target)[1:] == list(given.values())
+    assert forge.project_copy.command_in_copy(["run", *given], copy, target)[1:] == list(given.values())
 
 
 def test_a_link_in_the_project_leads_where_the_copy_has_it(forge, tmp_path):
@@ -781,7 +781,7 @@ def test_a_link_in_the_project_leads_where_the_copy_has_it(forge, tmp_path):
             (folder / name).write_text("")
         (folder / "suite.py").symlink_to(leads)
     (target / "ignored.py").symlink_to("new.py")
-    assert forge.mutation._command(["run", f"{target}/suite.py", f"{target}/ignored.py"], copy, target)[1:] == [
+    assert forge.project_copy.command_in_copy(["run", f"{target}/suite.py", f"{target}/ignored.py"], copy, target)[1:] == [
         f"{copy.as_posix()}/suite.py", f"{copy.as_posix()}/new.py"]
 
 
@@ -914,23 +914,23 @@ def test_hand_written_mutants_never_lift_a_failing_or_untested_gate(forge, capsy
         return [{"status": status, **({"origin": origin} if origin else {})} for _ in range(count)]
 
     built_in, hand = rows("killed", 2) + rows("survived", 3), rows("killed", 5, "hand-written")
-    assert forge.mutation._score(built_in + hand, 0.6, []) == {
+    assert forge.mutation_score.score_mutants(built_in + hand, 0.6, []) == {
         "counts": {"killed": 7, "survived": 3}, "score": 0.7, "outcome": "failed"}
-    assert forge.mutation._score(hand, 0.6, ["src/app.js"])["outcome"] == "untested"
-    assert forge.mutation._score(hand, 0.6, [])["outcome"] == "passed"
-    assert forge.mutation._score(rows("killed", 1) + hand, 0.6, ["src/app.js"])["outcome"] == "passed"
-    assert forge.mutation._score(rows("survived", 1) + hand, 0.6, [])["outcome"] == "passed"  # Under five built-in.
+    assert forge.mutation_score.score_mutants(hand, 0.6, ["src/app.js"])["outcome"] == "untested"
+    assert forge.mutation_score.score_mutants(hand, 0.6, [])["outcome"] == "passed"
+    assert forge.mutation_score.score_mutants(rows("killed", 1) + hand, 0.6, ["src/app.js"])["outcome"] == "passed"
+    assert forge.mutation_score.score_mutants(rows("survived", 1) + hand, 0.6, [])["outcome"] == "passed"  # Under five built-in.
     surviving = rows("killed", 5) + rows("survived", 5, "hand-written")  # Built-in alone 1.0; surviving wrong versions
-    assert forge.mutation._score(surviving, 0.6, [])["outcome"] == "failed"  # still fail the whole score.
+    assert forge.mutation_score.score_mutants(surviving, 0.6, [])["outcome"] == "failed"  # still fail the whole score.
 
     def listed(status, count, origin=None):
         return [{"path": "src/app.py", "line": 1, "description": "edit", **row} for row in rows(status, count, origin)]
 
     edge = listed("killed", 1) + listed("survived", 4) + listed("killed", 5, "hand-written")  # Exactly 0.6 in all.
-    failed = {**forge.mutation._score(edge, 0.6, []), "threshold": 0.6, "mutants": edge, "unmutated": []}
+    failed = {**forge.mutation_score.score_mutants(edge, 0.6, []), "threshold": 0.6, "mutants": edge, "unmutated": []}
     assert failed["outcome"] == "failed" and "Built-in mutants alone score 0.2 over 5 mutants" in str(
-        forge.mutation._failure(failed))
-    untested = forge.mutation._failure({"outcome": "untested", "score": 1.0, "threshold": 0.6, "unmutated": ["src/app.js"],
+        forge.mutation_score.gate_failure(failed))
+    untested = forge.mutation_score.gate_failure({"outcome": "untested", "score": 1.0, "threshold": 0.6, "unmutated": ["src/app.js"],
                                         "mutants": hand})
     assert untested.code == "mutation-untested" and "wrong versions cannot stand in" in str(untested)
     build(forge, capsys, project, WEAK)  # Nine built-in survivors, then 14 wrong versions the suite kills.
@@ -951,7 +951,7 @@ def test_final_gate_rederives_hand_written_mutants(forge, capsys, project):
     assert final_gates(forge, capsys, project)["mutation-score"]["success"]
 
     def rescored(rows):
-        return {**saved, "mutants": rows, **forge.mutation._score(rows, saved["threshold"], saved["unmutated"])}
+        return {**saved, "mutants": rows, **forge.mutation_score.score_mutants(rows, saved["threshold"], saved["unmutated"])}
 
     moved = {**saved, "mutants": [{**row, "edited": [row["end_line"] + 1]} if row.get("origin") else row
                                   for row in saved["mutants"]]}
@@ -977,7 +977,7 @@ def test_final_gate_rederives_hand_written_mutants(forge, capsys, project):
     assert mutation_gate_error(forge, capsys, project, relabeled) == "mutation-record-invalid"
     kept = [row for row in saved["mutants"] if not row.get("origin")]
     tool = {**{key: value for key, value in saved.items() if key != "lines"}, "tool": "stryker", "paths": [], "mutants": kept,
-            **forge.mutation._score(kept, saved["threshold"], saved["unmutated"])}
+            **forge.mutation_score.score_mutants(kept, saved["threshold"], saved["unmutated"])}
     assert mutation_gate_error(forge, capsys, project, tool) == "mutation-record-invalid"
     (folder / "a-unstripped.diff").unlink()
     (folder / "b-left.diff").unlink()
@@ -1046,7 +1046,7 @@ WATCHED = (
 
 
 def test_killed_wrong_versions_never_displace_or_lift_built_in_mutants(forge, capsys, project, monkeypatch):
-    monkeypatch.setattr(forge.mutation, "MAX_MUTANTS", 13)  # The labels mutant leaves 12 slots for 24 hook calls.
+    monkeypatch.setattr(forge.mutation_builtin, "MAX_MUTANTS", 13)  # The labels mutant leaves 12 slots for 24 hook calls.
     build(forge, capsys, project, WATCHED, pricing=HOOKS)
     status, alone = gate(forge, capsys, project)
     assert status == 1 and alone["error_code"] == "mutation-score-low" and alone["score"] == 0.3846, alone

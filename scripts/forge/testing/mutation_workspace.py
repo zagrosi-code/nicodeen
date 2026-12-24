@@ -16,8 +16,8 @@ import unicodedata
 from ..core import policy as _policy
 from ..core import storage as _storage
 from ..plan import evidence as _evidence
-from . import mutation as _mutation
 from . import mutation_stryker as _mutation_stryker
+from . import project_copy as _project_copy
 from .sealed import SealError
 
 LIMITS = ("The copy leaves out .env files, virtual environments, caches and folders named build or dist, and packages in node_modules are linked. "
@@ -92,13 +92,13 @@ def copy_folder(target: Path, copy: Path) -> list[str]:
     names, size, notes = [], 0, []
     for folder, folders, files in _storage.walk(target):
         base = Path(folder).relative_to(target)
-        folders[:] = [name for name in folders if name not in _policy.STATE_DIRS and not _mutation._left_out(name, None) and not _evidence.evidence_path_ignored(base / name)]
+        folders[:] = [name for name in folders if name not in _policy.STATE_DIRS and not _project_copy.is_left_out(name, None) and not _evidence.evidence_path_ignored(base / name)]
         links = [name for name in folders if _storage.linked(Path(folder, name))]
         folders[:] = [name for name in folders if name not in links]
         for name in map(base.joinpath, [*links, *files]):
-            if _mutation._private(name.as_posix()):
+            if _project_copy.is_env_file(name.as_posix()):
                 notes.append(f"Left out of the copy: {name.as_posix()}")
-            elif not _mutation._left_out(name.as_posix(), None):
+            elif not _project_copy.is_left_out(name.as_posix(), None):
                 names.append(name)
                 size += os.lstat(target / name).st_size
         if len(names) > MOST_FILES or size > MOST_BYTES:

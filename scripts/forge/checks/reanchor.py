@@ -343,7 +343,7 @@ def _base_source(target: Path, base: str, captured_at: str, recorded: dict[str, 
     replacement object changes what the commit holds."""
     from ..delivery.attestation import _failed, _git, _run_git
     from ..delivery.attestation_records import EvidenceError
-    from ..testing.mutation import tree_modes
+    from ..core.git_files import tree_modes
 
     try:
         found = _run_git(target, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{base}^{{commit}}")

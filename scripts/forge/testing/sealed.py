@@ -27,6 +27,7 @@ from pathlib import Path, PurePosixPath
 
 from ..checks import mutable_inputs, verification
 from ..core import output, storage, wording
+from ..core.git_files import git_result, git_text
 from ..core.policy import CANARY_PREFIXES, PRODUCT, REQUIREMENT_MARKERS, REQ_ID_RE, SEALED_REFS
 from ..plan import artifacts, gates, sections
 
@@ -91,7 +92,7 @@ def default_policy(choice: str, depth: str, target: Path) -> str | None:
 
     team_git.look_up_repository(target)
     try:
-        return "required" if _git(target, "rev-parse", "--show-toplevel").returncode == 0 else None
+        return "required" if git_result(target, "rev-parse", "--show-toplevel").returncode == 0 else None
     except (OSError, subprocess.SubprocessError):  # No usable Git means no seal store.
         return None
 
@@ -117,17 +118,6 @@ def change_policy(path: Path, config: dict, choice: str, planning: Path) -> list
     config["sealed_tests"] = {**record, "policy": policy}
     storage.write_json(path, config)
     return []
-
-
-def _git(target: Path, *args: str, data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(["git", *args], cwd=target, input=data, capture_output=True, timeout=120, check=False)
-
-
-def _checked_git(target: Path, *args: str, data: bytes | None = None) -> str:
-    result = _git(target, *args, data=data)
-    if result.returncode != 0:
-        raise ValueError(f"git {args[0]} failed: {result.stderr.decode(errors='replace').strip()}")
-    return result.stdout.decode().strip()
 
 
 def _config_path(planning: Path) -> Path:
@@ -506,14 +496,14 @@ def _archive(target: Path, record: dict) -> Archive:
     ref = record.get("ref")
     if ref not in [prefix + commitment[:16] for prefix in SEALED_REFS]:
         raise mismatch
-    found = _git(target, "rev-parse", "--verify", "-q", ref)
+    found = git_result(target, "rev-parse", "--verify", "-q", ref)
     if found.returncode != 0:
         raise SealError("sealed-missing", "The sealed archive ref is missing from the target repository. A clone gets it "
                                           f"with git fetch origin {ref}:{ref}, once the checkout that sealed it pushed it.")
     if found.stdout.decode().strip() != record.get("object"):
         raise mismatch
     try:
-        manifest = json.loads(gzip.decompress(_git(target, "cat-file", "blob", record["object"]).stdout))
+        manifest = json.loads(gzip.decompress(git_result(target, "cat-file", "blob", record["object"]).stdout))
         if hashlib.sha256(_canonical(manifest)).hexdigest() != commitment:
             raise mismatch
         files = {}
@@ -600,20 +590,20 @@ def _purge_bytecode(target: Path, archive: Archive) -> None:
 
 def _history(target: Path, archive: Archive, allowed: set[str], quoting: list[str]) -> list[str]:
     """Commits since the base that add or drop the canary outside folders an earlier reveal wrote."""
-    if _git(target, "rev-parse", "--verify", "-q", "HEAD").returncode != 0:
+    if git_result(target, "rev-parse", "--verify", "-q", "HEAD").returncode != 0:
         return []
     base = archive.base
-    known = base is not None and _git(target, "cat-file", "-e", f"{base}^{{commit}}").returncode == 0
+    known = base is not None and git_result(target, "cat-file", "-e", f"{base}^{{commit}}").returncode == 0
     scope = [f"{base}..HEAD"] if known else ["HEAD"]  # An unknown base widens the scan to all of HEAD.
     paths = [":(top)", *(f":(exclude,literal){folder}" for folder in sorted(allowed)),
              *(f":(top,exclude,literal){path}" for path in quoting)]
-    return _checked_git(target, "log", "--format=%H", f"-S{archive.canary}", *scope, "--", *paths).split()
+    return git_text(target, "log", "--format=%H", f"-S{archive.canary}", *scope, "--", *paths).split()
 
 
 def _quoting(planning: Path, target: Path) -> tuple[set[Path], list[str]]:
     """Review and verification records, which quote revealed tests, as planning folders and Git paths from the top."""
     folders = {planning / name for name in QUOTING}
-    top = Path(_checked_git(target, "rev-parse", "--show-toplevel").strip()).resolve()
+    top = Path(git_text(target, "rev-parse", "--show-toplevel").strip()).resolve()
     paths = (folder.resolve() for folder in folders)
     return folders, sorted(path.relative_to(top).as_posix() for path in paths if path.is_relative_to(top))
 
@@ -676,7 +666,7 @@ def _context(args) -> tuple[Path, dict, Path]:
 
 
 def _check_staging(staging: Path, target: Path, planning: Path) -> None:
-    top = _git(target, "rev-parse", "--show-toplevel")
+    top = git_result(target, "rev-parse", "--show-toplevel")
     if top.returncode != 0:
         raise SealError("sealed-no-git", "Sealing stores the archive as a Git object; the target must be a Git repository.")
     if any(staging.is_relative_to(root) or root.is_relative_to(staging)
@@ -744,7 +734,7 @@ def seal(args) -> int:
                             "command inside its own run starts another each run, so have the author make the nested "
                             "run skip it, then seal again.")
         files = dict(sorted({**files, **_with_canary(dict.fromkeys(packages | found, b""), canary)}.items()))
-        head = _git(target, "rev-parse", "--verify", "-q", "HEAD")
+        head = git_result(target, "rev-parse", "--verify", "-q", "HEAD")
         base = previous["base_commit"] if previous.get("commitment") else head.stdout.decode().strip() or None
         manifest = {"version": 1, "canary": canary, "folders": folders, "run": argv,
                     "mutation_threshold": threshold, "base_commit": base, "files": [
@@ -752,9 +742,9 @@ def seal(args) -> int:
                         for name, data in files.items()]}
         raw = _canonical(manifest)
         commitment = hashlib.sha256(raw).hexdigest()
-        blob = _checked_git(target, "hash-object", "-w", "--stdin", data=gzip.compress(raw, mtime=0))
+        blob = git_text(target, "hash-object", "-w", "--stdin", data=gzip.compress(raw, mtime=0))
         ref = SEALED_REFS[0] + commitment[:16]
-        _checked_git(target, "update-ref", ref, blob)
+        git_text(target, "update-ref", ref, blob)
         record = {key: previous[key] for key in ("policy",) if key in previous}
         record.update(commitment=commitment, ref=ref, object=blob, counts=counts, files=len(files),
                       mutation_threshold=threshold, base_commit=base, author=args.author.strip(),

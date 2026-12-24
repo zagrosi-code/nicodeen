@@ -121,7 +121,7 @@ def harness(forge, capsys, project, monkeypatch):
     monkeypatch.setattr(forge.mutation_stryker, "_read", read)
     monkeypatch.setattr(forge.mutation_stryker, "link_packages", expose)
     settings = {"statuses": ["Survived"] * 5, "returncode": 0, "timed_out": False}
-    real = forge.mutation._run
+    real = forge.project_copy.run_tests
 
     def run(command, directory, env, timeout):
         if command[0] != "node":
@@ -140,7 +140,7 @@ def harness(forge, capsys, project, monkeypatch):
         (directory / config["jsonReporter"]["fileName"]).write_text(json.dumps(report))
         return {"returncode": settings["returncode"], "timed_out": settings["timed_out"], "stdout": "", "stderr": ""}
 
-    monkeypatch.setattr(forge.mutation, "_run", run)
+    monkeypatch.setattr(forge.mutation_reports, "run_tests", run)
     return settings
 
 

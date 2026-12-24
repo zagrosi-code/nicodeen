@@ -923,7 +923,7 @@ sys.exit(not os.path.isfile("{SOURCES[SECTION]}"))"""]
         patch.setenv("REPORT", str(report))
         result = follow(runtime, entry["commands"]["verify_before"])
         first = Path(result["receipt_path"]).read_bytes()
-        patch.setattr(runtime.mutation, "IGNORED_COPY_BYTES", 3)
+        patch.setattr(runtime.project_copy, "IGNORED_COPY_BYTES", 3)
         follow(runtime, entry["commands"]["verify_before"])
     assert tree() == before
     assert first in [path.read_bytes() for path in (here / RECORDS / "verification/history" / SECTION).iterdir()]
@@ -2044,7 +2044,7 @@ def test_what_a_copy_cannot_hold_stops_no_other_check(tmp_path, monkeypatch):
     (here / ".env").unlink()
     (here / "secret.key").touch(mode=0)
     (here / "data").mkdir(mode=0)
-    monkeypatch.setattr(runtime.mutation, "IGNORED_COPY_BYTES", 1 << 20)
+    monkeypatch.setattr(runtime.project_copy, "IGNORED_COPY_BYTES", 1 << 20)
     monkeypatch.setattr(tempfile, "tempdir", str(here / "scratch"))
     try:
         assert follow(runtime, before)["before"]["changed"] == [SOURCES[SECTION]], "local settings are not the section's"

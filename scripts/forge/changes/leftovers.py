@@ -23,10 +23,11 @@ import tomllib
 from typing import Any
 
 from ..checks import mutable_inputs as _mutable_inputs
+from ..core import git_files as _git_files
 from ..core import output as _output
 from ..core import recognize_tests as _recognize_tests
 from ..core import wording as _wording
-from ..testing import mutation as _mutation
+from ..testing import changed_sources as _changed_sources
 from . import change_snapshot as _change_snapshot
 from . import git_listing as _git_listing
 from . import integrity as _integrity
@@ -657,7 +658,7 @@ def _repeats(files: list[Changed], texts: dict[str, bytes], length: int) -> Iter
     for name, data in texts.items():
         suffix = PurePosixPath(name).suffix.lower()
         if (suffix not in _integrity.CODE_SUFFIXES or suffix == ".pyi" or GENERATED.search(name) or _recognize_tests.is_test_path(name)
-                or _mutable_inputs.in_tool_folder(name) or _mutation.GENERATED.search(data[:2000])):
+                or _mutable_inputs.in_tool_folder(name) or _changed_sources.GENERATED.search(data[:2000])):
             continue
         text = split_lines(data)
         text = text[:_shipped(text)] if suffix == ".rs" else text
@@ -809,10 +810,10 @@ def start_of(root: Path, name: str | None, head: str = "HEAD") -> Start:
 
     if name and _provenance.commit_id(root, name) is None:
         # A clone of one branch, as CI makes it, knows the others by their remote's name alone.
-        given, name = name, _mutation._first_ref(root, (f"refs/remotes/origin/{name}", f"refs/remotes/upstream/{name}"))
+        given, name = name, _git_files.first_ref(root, (f"refs/remotes/origin/{name}", f"refs/remotes/upstream/{name}"))
         if name is None:
             raise ValueError(f"{given} names no commit here.")
-    here, wanted = _provenance.commit_id(root, head), name or _mutation._first_ref(root, _provenance.DEFAULT_REFS)
+    here, wanted = _provenance.commit_id(root, head), name or _git_files.first_ref(root, _git_files.DEFAULT_REFS)
     if here is None:
         return Start(empty_tree(root), note="Nothing is committed here yet, so every file counts as new.")
     if wanted is None:
@@ -869,7 +870,7 @@ def _why_unread(change: _integrity.FileChange, project: _change_snapshot.Look) -
     if suffix not in HASH and suffix not in SLASH:
         return f"no rules for {suffix or 'its kind of'} files"
     built = suffix in SCRIPTS and len(data) > 5000 and len(data) > 300 * (data.count(b"\n") + 1)
-    if GENERATED.search(change.path) or _mutation.GENERATED.search(data[:2000]) or built:
+    if GENERATED.search(change.path) or _changed_sources.GENERATED.search(data[:2000]) or built:
         return "generated"
     return None if change.hunks or change.status != "M" else "no lines that Git shows"
 

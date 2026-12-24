@@ -14,9 +14,9 @@ import shutil
 import tempfile
 from typing import Any, NamedTuple
 
-from ..core import storage
+from ..core import git_files, storage
 from ..project import ledger
-from ..testing import mutation, mutation_stryker, sealed
+from ..testing import mutation_stryker, project_copy
 from . import (compatibility, differential, mutable_inputs, own_change, red_runs, run_counts, verification,
                verification_allowance)
 
@@ -54,9 +54,9 @@ class Copy(NamedTuple):
         return word if Path(word).is_absolute() and os.path.lexists(word) and not copied else there
 
     def _launch(self, command: list[str]) -> tuple[list[str], dict[str, str]]:
-        environment, *_ = mutation._environment(self.target, [name for name in os.environ if name not in mutation.GIT_LOCATION])
+        environment, *_ = project_copy.clean_environment(self.target, [name for name in os.environ if name not in project_copy.GIT_LOCATION])
         environment.pop("UV_PROJECT_ENVIRONMENT", None)  # uv would install the copy there. It makes one in the copy instead.
-        return (mutation._program([self._led(word) for word in command], self.target, self.here),
+        return (project_copy.program_for_copy([self._led(word) for word in command], self.target, self.here),
                 {name: os.pathsep.join(map(self._led, value.split(os.pathsep))) if str(self.root) in value else value
                  for name, value in environment.items()})
 
@@ -71,9 +71,9 @@ class Copy(NamedTuple):
         installed package, and the seconds that took."""
         if not (found := [name for name in names if (self.target / name).is_file()]):
             return {"unread": False, "seconds": 0}
-        result = mutation._altered(self.target, found, lambda name, raw: NOT_SOURCE, *self._launch(command), timeout)
+        result = project_copy.run_altered(self.target, found, lambda name, raw: NOT_SOURCE, *self._launch(command), timeout)
         tested = not run_counts.problem(run_counts.read(result["stdout"], result["stderr"], root=self.target))
-        return {"unread": tested and mutation._passed(result), "seconds": result["seconds"]}
+        return {"unread": tested and project_copy.passed(result), "seconds": result["seconds"]}
 
 
 def capture(planning: Path, target: Path, section: str, command: list[str], *, stage: str | None, commit: str | None,
@@ -95,7 +95,7 @@ def capture(planning: Path, target: Path, section: str, command: list[str], *, s
                          f"make its change. If the change is here already, {_otherwise(target)}")
     with tempfile.TemporaryDirectory(prefix="nicodeen-before-", ignore_cleanup_errors=True) as temporary:
         folder, number = Path(temporary).resolve(), count()
-        staged = mutation._git_output(target, "ls-files", "--stage", "-z").split(b"\0")
+        staged = git_files.git_output(target, "ls-files", "--stage", "-z").split(b"\0")
         submodules = {os.fsdecode(entry.partition(b"\t")[2]) for entry in staged if entry.startswith(b"160000 ")}
 
         def copy() -> Copy:
@@ -113,7 +113,7 @@ def capture(planning: Path, target: Path, section: str, command: list[str], *, s
                                          lambda name: goes_back(name) and name not in submodules)
             if tests:
                 names += differential._revert(target, planning, tests, made.target, notes,
-                                              lambda name: not goes_back(name) and not mutation._private(name) and name not in submodules)
+                                              lambda name: not goes_back(name) and not project_copy.is_env_file(name) and name not in submodules)
             if notes and not whole:
                 raise ValueError(f"A copy cannot hold the earlier source ({notes[0]}): {BY_HAND}.")
             if notes or not (names or stage):  # The original source of a pair may differ from this in its modes alone.
@@ -144,7 +144,7 @@ def _installed(folder: Path) -> str | None:
 
 def _placed(folder: Path) -> tuple[Path, Path]:
     """The checkout that holds a folder, and the folder, as Git spells both: some disks know them in any letter case."""
-    shown = sealed._git(folder, "rev-parse", "--show-toplevel", "--show-prefix")
+    shown = git_files.git_result(folder, "rev-parse", "--show-toplevel", "--show-prefix")
     if shown.returncode:
         raise ValueError(f"--before reads the source from Git, which refuses ({shown.stderr.decode(errors='replace').strip()}): "
                          f"{BY_HAND}.")
@@ -155,7 +155,7 @@ def _placed(folder: Path) -> tuple[Path, Path]:
 
 def _otherwise(target: Path) -> str:
     """What is left where no commit tried shows the source before a change."""
-    shallow = sealed._git(target, "rev-parse", "--is-shallow-repository").stdout.strip() == b"true"
+    shallow = git_files.git_result(target, "rev-parse", "--is-shallow-repository").stdout.strip() == b"true"
     return (f"{'run git fetch --unshallow, as this clone is shallow, or ' if shallow else ''}name the commit right before the change "
             f"with --before <commit>, or {BY_HAND}. If nothing shows it, finish the section where it was recorded, or ask the user.")
 
@@ -163,13 +163,13 @@ def _otherwise(target: Path) -> str:
 def _copy(root: Path, planning: Path, destination: Path) -> list[str]:
     """Copy a checkout for a check of its own code: beyond what a mutant gets, its local settings as they are and its
     ignored folders, such as installed or generated code, up to a budget. Return what was too large or closed to this user."""
-    left_out = [note.partition(": ")[2] for note in mutation._copy(root, planning, destination) if note.startswith(LEFT_OUT)]
-    prefix, budget = mutation._planning_prefix(planning, root), mutation.IGNORED_COPY_BYTES
-    ignored = mutation._names(root, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", ".")
-    for name in [*ignored, *mutation._names(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")]:
+    left_out = [note.partition(": ")[2] for note in project_copy.copy_project(root, planning, destination) if note.startswith(LEFT_OUT)]
+    prefix, budget = project_copy.planning_prefix(planning, root), project_copy.IGNORED_COPY_BYTES
+    ignored = git_files.git_names(root, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", ".")
+    for name in [*ignored, *git_files.git_names(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")]:
         source, copied, modules = root / name, destination / name, PurePosixPath(name).name == "node_modules"
         link = source.is_symlink() and not modules
-        if (not (modules or link or mutation._private(name) or name.endswith("/")) or mutation._left_out(name, prefix) and not modules
+        if (not (modules or link or project_copy.is_env_file(name) or name.endswith("/")) or project_copy.is_left_out(name, prefix) and not modules
                 or not os.path.lexists(source)):
             continue
         try:
@@ -272,7 +272,7 @@ def _check(change: own_change.Change, command: list[str], commits: list[str], ea
     if now.get("error"):  # It ran no test there.
         return refused(now["error"], now)
     if now["outcome"] != "passed":
-        left_out = (f", nor what is over {mutation.IGNORED_COPY_BYTES >> 20} MiB or cannot be read: "
+        left_out = (f", nor what is over {project_copy.IGNORED_COPY_BYTES >> 20} MiB or cannot be read: "
                     + ", ".join(present.left_out[:5]) if present.left_out else "")
         return refused("The check does not pass in a copy of this checkout as it is, so what it does without the change shows "
                        "nothing: install what it needs first. A copy holds no .git, cache or virtual environment"

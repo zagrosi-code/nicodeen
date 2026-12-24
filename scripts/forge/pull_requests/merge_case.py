@@ -16,7 +16,7 @@ from typing import Any
 from ..changes import integrity as _integrity
 from ..changes import provenance as _provenance
 from ..team.team_git import _REPOSITORY_ENV
-from ..testing import mutation as _mutation
+from ..core import git_files as _git_files
 
 MERGED = re.compile(r"Merge (?:[^']*'(?P<name>[^']+)'(?: of \S+)?(?: into '?(?P<into>[^\s']+))?|pull request \S+ from (?P<pull>\S+))")
 SUBJECT = ("log", "-1", "--no-show-signature", "--format=%s")
@@ -91,7 +91,7 @@ def _name(git: Git, commit: str, said: re.Match[str] | None) -> str:
     if said:
         return _short(said["name"] or said["pull"])
     refs = [ref for ref in git.ask("for-each-ref", f"--points-at={commit}", "--format=%(refname)", "refs/heads", "refs/remotes").split() if not ref.endswith("/HEAD")]
-    return next((ref.split("/", 2)[2] for ref in (*_provenance.DEFAULT_REFS, *refs) if ref in refs), commit[:12])
+    return next((ref.split("/", 2)[2] for ref in (*_git_files.DEFAULT_REFS, *refs) if ref in refs), commit[:12])
 
 
 def _joint(git: Git, one: str, other: str) -> str:
@@ -165,7 +165,7 @@ def find(git: Git, base: str | None = None, commit: str | None = None, before: s
         if clashing:
             raise ValueError("Files clash here, but no merge, rebase, cherry-pick or revert is under way, so the two sides are unknown. "
                              "`git stash pop` and `git checkout --merge` leave that behind: settle the files by hand.")
-    default = base or _mutation._first_ref(git.root, _provenance.DEFAULT_REFS)
+    default = base or _git_files.first_ref(git.root, _git_files.DEFAULT_REFS)
     tip = _commit(git, default) if default else head
     into = _short(base or git.ask("rev-parse", "--abbrev-ref", default or head) or here)
     if before:

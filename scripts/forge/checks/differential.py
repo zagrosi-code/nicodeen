@@ -24,17 +24,16 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 from ..changes import diffs
-from ..core import command_args, policy, redaction, storage, wording
+from ..core import command_args, git_files, policy, redaction, storage, wording
 from ..core.child_process import execute
 from ..plan import gates
-from ..testing import mutation, proof_inputs, sealed
+from ..testing import project_copy, proof_inputs, sealed
 from ..testing.sealed import SealError
 from . import mutable_inputs, probe_runner, verification
 
 KIND = "forge-differential-results"
 PROBES = "differential-probes.json"
 CLAIM = "Base and change gave the same normalized results for the exercised inputs listed here; nothing is claimed for other inputs."
-DEFAULT_REFS = (*mutation.UPSTREAM, "refs/heads/main", "refs/heads/master")
 PROBE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 CALLABLE = re.compile(r"[A-Za-z_][\w.]*:[A-Za-z_][\w.]*")
 PATTERNS = {
@@ -161,12 +160,12 @@ def _base(planning: Path, target: Path, name: str | None) -> tuple[str, str]:
 
     if name is not None:
         return name, proof_inputs.resolve_base(target, name)
-    if (name := mutation._first_ref(target, DEFAULT_REFS)) is None:
+    if (name := git_files.first_ref(target, git_files.DEFAULT_REFS)) is None:
         raise ValueError("No default branch found to compare with; name the commit before the cleanup with --base.")
     base = proof_inputs.resolve_base(target, name)
     started = load_implementation_config(planning).get("base_commit")
     if (isinstance(started, str) and started and started != base
-            and sealed._git(target, "merge-base", "--is-ancestor", started, base).returncode == 0):
+            and git_files.git_result(target, "merge-base", "--is-ancestor", started, base).returncode == 0):
         raise SealError("differential-base-needed", f"The default branch {name} already holds commits made since "
                         f"implement-setup started at {started}, so comparing with it would hide them; run again "
                         f"with --base {started}.")
@@ -176,11 +175,11 @@ def _base(planning: Path, target: Path, name: str | None) -> tuple[str, str]:
 def _revert(target: Path, planning: Path, base: str, copy: Path, notes: list[str],
             wanted: Callable[[str], bool] = lambda name: True) -> list[str]:
     """Return every wanted path the change touched to the base commit in the copy: base bytes back, added files gone."""
-    prefix = mutation._planning_prefix(planning, target)
-    names = {*mutation._names(target, "diff", "--name-only", "-z", "--no-renames", "--relative", base, "--", "."),
-             *mutation._names(target, "ls-files", "-z", "--others", "--exclude-standard", "--", ".")}
-    modes = mutation.tree_modes(mutation._git_output(target, "ls-tree", "-r", "-z", base, "--", "."))
-    reverted = sorted(name for name in names if not mutation._left_out(name, prefix) and not mutable_inputs.is_statement(name)
+    prefix = project_copy.planning_prefix(planning, target)
+    names = {*git_files.git_names(target, "diff", "--name-only", "-z", "--no-renames", "--relative", base, "--", "."),
+             *git_files.git_names(target, "ls-files", "-z", "--others", "--exclude-standard", "--", ".")}
+    modes = git_files.tree_modes(git_files.git_output(target, "ls-tree", "-r", "-z", base, "--", "."))
+    reverted = sorted(name for name in names if not project_copy.is_left_out(name, prefix) and not mutable_inputs.is_statement(name)
                       and wanted(name))
     # Every removal comes before any restore, so a case-only rename or a restored link never loses a restored file.
     for name in reverted:
@@ -204,14 +203,14 @@ def _revert(target: Path, planning: Path, base: str, copy: Path, notes: list[str
         verification._check_managed_path(copy, path.parent, directory=True)
         path.parent.mkdir(parents=True, exist_ok=True)
         if mode == "120000":
-            link = os.fsdecode(mutation._git_output(target, "cat-file", "blob", f"{base}:./{name}"))
+            link = os.fsdecode(git_files.git_output(target, "cat-file", "blob", f"{base}:./{name}"))
             try:
                 path.symlink_to(link, target_is_directory=(path.parent / link).is_dir())
             except OSError as exc:  # Such as links without Windows symlink rights.
                 notes.append(f"Left out of the base copy: {name}: {exc}")
             continue
         # Checkout filters apply, so line endings match the working copy's other files.
-        path.write_bytes(mutation._git_output(target, "cat-file", "--filters", f"{base}:./{name}"))
+        path.write_bytes(git_files.git_output(target, "cat-file", "--filters", f"{base}:./{name}"))
         if mode == "100755":
             path.chmod(0o755)
     return reverted
@@ -417,7 +416,7 @@ def run(args) -> int:
         target = mutable_inputs.target_directory(planning, args.target_dir)
         if not 0 < args.timeout <= 86400:
             raise ValueError("Use a timeout from 1 to 86400 seconds.")
-        mutation._check_keep(args.keep_env)
+        project_copy.check_kept_names(args.keep_env)
         declared, digest = load_probes(planning)
         base_ref, base = _base(planning, target, args.base)
         if hidden := diffs.hidden_paths(target):
@@ -432,19 +431,19 @@ def run(args) -> int:
         with tempfile.TemporaryDirectory(prefix="forge-differential-", ignore_cleanup_errors=True) as temporary:
             copies = {side: Path(temporary).resolve() / side / "target" for side in ("base", "head")}
             before = mutable_inputs.verification_snapshot(planning, target)
-            head_commit = sealed._checked_git(target, "rev-parse", "HEAD")
-            notes = mutation._copy(target, planning, copies["head"])
-            mutation._copy(target, planning, copies["base"])
+            head_commit = git_files.git_text(target, "rev-parse", "HEAD")
+            notes = project_copy.copy_project(target, planning, copies["head"])
+            project_copy.copy_project(target, planning, copies["base"])
             reverted = _revert(target, planning, base, copies["base"], notes)
             if not reverted:
                 raise SealError("differential-no-change", f"Nothing differs from the base {base_ref} ({base[:12]}), so "
                                 "the check would prove nothing; name the commit before the cleanup with --base.")
             sides, dropped, kept = {}, [], []
             for name, copy in copies.items():
-                env, dropped, kept = mutation._environment(copy, args.keep_env, target)
+                env, dropped, kept = project_copy.clean_environment(copy, args.keep_env, target)
                 env["PYTHONHASHSEED"] = "0"  # set and dict order of strings, the same on both sides
                 # A program the change adds runs from neither side's tree, so the base cannot borrow the change's.
-                sides[name] = Side(copy, env, lambda argv: mutation._program(argv, copies["head"], target),
+                sides[name] = Side(copy, env, lambda argv: project_copy.program_for_copy(argv, copies["head"], target),
                                    declared["python"] or [sys.executable])
             first = [sides["base"].run(probe, None, args.timeout) for probe in declared["probes"]]
 

@@ -382,7 +382,7 @@ def _implement_postflight_report(
             gates.append(_gates.direct_gate("test-integrity", scan["success"], scan))
         from ..implement import actions
         from ..checks import differential
-        from ..testing import mutation, sealed
+        from ..testing import mutation_gate, sealed
 
         # Every section is recorded here, so none is unproven: this gate and unproven-sections never meet.
         review = actions.whole_change_review(planning_dir)
@@ -399,7 +399,7 @@ def _implement_postflight_report(
             }))
 
         gates.extend(gate for gate in (sealed.gate(planning_dir, target_dir, final=True),
-                                       mutation.gate(planning_dir, target_dir),
+                                       mutation_gate.gate(planning_dir, target_dir),
                                        differential.gate(planning_dir, target_dir)) if gate)
         if (lessons_report := lessons.check(target_dir)) is not None:
             gates.append(_gates.direct_gate("lessons", lessons_report["success"], lessons_report))

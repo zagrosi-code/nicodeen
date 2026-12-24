@@ -27,10 +27,11 @@ from ..core import policy as _policy
 from ..core import redaction as _redaction
 from ..core import storage as _storage
 from ..core import wording as _wording
+from . import changed_sources as _changed_sources
 from . import line_mutants as _line_mutants
 from . import mutants as _mutants
-from . import mutation as _mutation
 from . import mutation_workspace as _mutation_workspace
+from . import project_copy as _project_copy
 from . import sealed as _sealed
 
 SHOWN = 40
@@ -186,10 +187,10 @@ class _Tests:
         allowed = min(self.limit, self.left() - after)
         if allowed <= 0:
             return None
-        self.last = result = _mutation._run(self.command, self.place.copy, self.env, allowed)
+        self.last = result = _project_copy.run_tests(self.command, self.place.copy, self.env, allowed)
         if result["timed_out"] and allowed < self.limit:
             return None
-        if passed := _mutation._passed(result):
+        if passed := _project_copy.passed(result):
             self.usual = max(self.usual, result["seconds"])
         return passed
 
@@ -256,10 +257,10 @@ def find(target: Path, argv: list[str], changed: dict[str, set[int]], *, budget:
     with (tempfile.TemporaryDirectory(prefix=f"{_policy.PRODUCT}-gaps-", ignore_cleanup_errors=True) as temporary,
           _mutation_workspace.cleared(Path(temporary).resolve()) as folder):
         copy = folder / "target"
-        notes = _mutation._copy(target, None, copy) if git else _mutation_workspace.copy_folder(target, copy)
+        notes = _project_copy.copy_project(target, None, copy) if git else _mutation_workspace.copy_folder(target, copy)
         _mutation_workspace.link_packages(target, copy)
-        env, dropped, _ = _mutation._environment(copy, keep, target)
-        command = _mutation._command(argv, copy, target)
+        env, dropped, _ = _project_copy.clean_environment(copy, keep, target)
+        command = _project_copy.command_in_copy(argv, copy, target)
         place = _mutation_workspace.Workspace(copy, target)
         took = time.monotonic() - started  # Clearing the copy away takes no longer.
         rows, sources, why, late = _mistakes(place, changed, (time.monotonic() + started + budget) / 2)
@@ -274,9 +275,9 @@ def find(target: Path, argv: list[str], changed: dict[str, set[int]], *, budget:
             if first["timed_out"]:
                 raise _sealed.SealError("tests-too-slow", f"One run of the tests took more than the {budget:g} seconds there were. Name the tests that "
                                         "belong to this code instead of all of them, or give more time with --budget.", **about, **_ended(first))
-            if not _mutation._passed(first):
+            if not _project_copy.passed(first):
                 raise _sealed.SealError("tests-fail-already", "The tests fail in the copy before anything is changed. "
-                                        f"{_mutation.COPY_LIMITS if git else _mutation_workspace.LIMITS}", **about, **_ended(first))
+                                        f"{_project_copy.COPY_LIMITS if git else _mutation_workspace.LIMITS}", **about, **_ended(first))
             about["tests"] = _run_counts.read(first["stdout"], first["stderr"], root=copy)
             if nothing := _run_counts.problem(about["tests"]):
                 raise _sealed.SealError("no-tests-ran", f"It passed, but {nothing}. Name a command that runs the tests.", **about, **_ended(first))
@@ -334,7 +335,7 @@ def run(args: argparse.Namespace) -> int:
             raise ValueError("Pass the test command after --, such as -- npm test.")
         if not 0 < args.budget <= 86400:
             raise ValueError("Give --budget from 1 to 86400 seconds.")
-        _mutation._check_keep(args.keep_env)
+        _project_copy.check_kept_names(args.keep_env)
         about: dict[str, Any] = {}
         git = True
         try:
@@ -347,7 +348,7 @@ def run(args: argparse.Namespace) -> int:
             changed = _asked(target, args.places)
         else:
             base = _leftovers.base_commit(target, args.base)
-            changed, generated = _mutation.changed_lines(None, target, _sealed.Archive("", {}, [], [], 0.0, base), exact=True)
+            changed, generated = _changed_sources.changed_lines(None, target, _sealed.Archive("", {}, [], [], 0.0, base), exact=True)
             about = {"base": base, **({"generated": generated} if generated else {})}
         if not changed:
             about |= {"success": True, "note": "No line of code changed outside the tests. Name a file with --file to try one anyway."}

@@ -21,12 +21,13 @@ from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
 from ..checks import run_counts as _run_counts
 from ..core import child_process as _child_process
+from ..core import git_files as _git_files
 from ..core import output as _output
 from ..core import recognize_tests as _recognize_tests
 from ..core import redaction as _redaction
 from ..core import wording as _wording
-from ..testing import mutation as _mutation
 from ..testing import mutation_stryker as _mutation_stryker
+from ..testing import project_copy as _project_copy
 from ..testing import sealed as _sealed
 from . import pr_ready as _pr_ready
 from . import pull_requests as _pull_requests
@@ -161,7 +162,7 @@ def _borrowed(target: Path, copy: Path, folders: set[str]) -> tuple[str, str] | 
         for name in (first, *(f"{first}.{word}" if verb == "from" else word for word in more)):
             imported |= {name[:end.start()] for end in re.finditer(r"\.|$", name)}
     for folder in sorted(folders):
-        for name in _mutation._names(target, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", folder):
+        for name in _git_files.git_names(target, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", folder):
             if not name.endswith(".py") or (copy / name).exists():
                 continue
             above = [part for part in (*reversed(PurePosixPath(name).parents), PurePosixPath(name)) if PurePosixPath(folder) in part.parents]
@@ -188,18 +189,18 @@ def _check(target: Path, checkout: Path, setup: dict[str, str], commit: str, nam
     _rehearsal._git(copy, setup, "checkout", "--detach", commit)
     packages = [{"package": str(path.parent.relative_to(copy))} for path in sorted(copy.rglob("package.json"))]
     _mutation_stryker.link_packages(target, copy, packages)
-    env, dropped, _ = _mutation._environment(copy, [], target)
+    env, dropped, _ = _project_copy.clean_environment(copy, [], target)
     env = {name: value for name, value in env.items() if name not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")}  # uv would install there.
     env["PYTHONPATH"] = os.pathsep.join([env["PYTHONPATH"], *(str(copy / folder) for folder in sorted(folders))])
-    ran = _child_process.execute(_mutation._command(argv, copy, target), copy, timeout=timeout, env=env, inherit_env=False,
+    ran = _child_process.execute(_project_copy.command_in_copy(argv, copy, target), copy, timeout=timeout, env=env, inherit_env=False,
                                  output_limit=_run_counts.LIMIT)
     cut = ran.get("stdout_truncated") or ran.get("stderr_truncated")
     tests = None if cut else _run_counts.read(ran["stdout"], ran["stderr"], root=copy)  # What is cut off may name tests that ran.
-    nothing = _run_counts.problem(tests) if _mutation._passed(ran) else None
-    changed = _rewritten_by_check(copy, setup, commit) if _mutation._passed(ran) and not nothing else []
+    nothing = _run_counts.problem(tests) if _project_copy.passed(ran) else None
+    changed = _rewritten_by_check(copy, setup, commit) if _project_copy.passed(ran) and not nothing else []
     if changed:
         nothing = f"the check changed {', '.join(changed[:3])} before it passed"
-    passed = _mutation._passed(ran) and not nothing
+    passed = _project_copy.passed(ran) and not nothing
     result = {"passed": passed, "exit_code": ran["returncode"], "timed_out": ran["timed_out"], "seconds": ran["seconds"], "tests": tests}
     if passed:
         return result | ({"borrowed": borrowed} if folders and (borrowed := _borrowed(target, copy, folders)) else {})
@@ -211,7 +212,7 @@ def _check(target: Path, checkout: Path, setup: dict[str, str], commit: str, nam
 def check(root: Path, whole: str, steps: list[str], base: str | None, argv: list[str], timeout: float) -> dict[str, Any]:
     if len({whole, *steps}) != len(steps) + 1:
         raise ValueError("Name the whole branch once and each step once, in the order they land.")
-    into = base or re.sub(r"^refs/(?:heads|remotes)/", "", _mutation._first_ref(root, _provenance.DEFAULT_REFS) or "")
+    into = base or re.sub(r"^refs/(?:heads|remotes)/", "", _git_files.first_ref(root, _git_files.DEFAULT_REFS) or "")
     if not into:
         raise ValueError("Say with --base which branch they go into.")
     tips = {name: _provenance.commit_id(root, f"refs/heads/{name}") or _provenance.commit_id(root, name) or "" for name in (into, whole, *steps)}

@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from ..checks import mutable_inputs as _mutable_inputs
+from ..core import git_files as _git_files
 from ..core import markdown as _markdown
 from ..core import markdown_layout as _markdown_layout
 from ..core import output as _output
@@ -45,8 +46,6 @@ NORMALIZATION = ("non-blank lines with whitespace runs collapsed; sha256, trunca
                  "and for up to 3 context lines per side")
 # A saved or explicit base meaning "before the first commit": every commit counts.
 ROOT_BASE = "root"
-DEFAULT_REFS = ("refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master",
-                "refs/heads/main", "refs/heads/master")
 # Blame of a line git did not annotate: never attributed.
 UNKNOWN = ""
 # An empty --ignore-revs-file clears configured ignore lists, so blame names the commit that wrote each
@@ -266,7 +265,7 @@ def _base(root: Path, planning_dir: Path, explicit: str | None, head: str | None
     if reachable and (common := git(root, "merge-base", "--octopus", *reachable, check=False)):
         common = common.strip()
         return commit_id(root, f"{common}^") if common in reachable else common
-    for reference in DEFAULT_REFS:
+    for reference in _git_files.DEFAULT_REFS:
         tip = commit_id(root, reference)
         merge_base = (git(root, "merge-base", head, tip, check=False) or "").strip() if tip else ""
         if merge_base and merge_base != head:
@@ -457,7 +456,7 @@ def record_map(planning_dir: Path, target_dir: Path, *, base: str | None = None)
     line = _commits(root, [head] if head else [], base_commit, "--first-parent")
     cut = max((index for index, commit in enumerate(line) if commit in by_commit), default=-1)
     own = set(line[:cut + 1]) | set(recorded)
-    tips = [tip for reference in DEFAULT_REFS if head and (tip := commit_id(root, reference))
+    tips = [tip for reference in _git_files.DEFAULT_REFS if head and (tip := commit_id(root, reference))
             and not is_ancestor(root, head, tip)]
     upstream = set(_commits(root, list(dict.fromkeys(tips)), base_commit)) - own
     ownable = since_base - upstream
