@@ -8,10 +8,10 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from ..changes import leftovers as _leftovers
-from ..core import markdown as _markdown
+from ..changes import change_range as _change_range
 from ..core import output as _output
 from ..core import storage as _storage
+from ..core import wording as _wording
 from . import package_changes as _changes
 from . import package_facts as _facts
 from . import package_projects as _projects
@@ -42,7 +42,7 @@ def question(text: str, project: _projects.Project, ecosystem: str | None) -> _r
         guesses = [written, asked, project.ecosystems, {"npm"} if npm and npm[2] is not None else set()]
         guess = next((found for found in guesses if len(found) == 1), None)
         if guess is None:
-            raise ValueError(f"{_markdown.brief(text, 80)} could be on npm or on PyPI: write npm:{_markdown.brief(text, 80)} or pypi:{_markdown.brief(text, 80)}.")
+            raise ValueError(f"{_wording.brief(text, 80)} could be on npm or on PyPI: write npm:{_wording.brief(text, 80)} or pypi:{_wording.brief(text, 80)}.")
         [known] = guess
     if known == "npm" and npm and _rows.valid("npm", npm[1]):
         wanted = (npm[2] or "").strip()
@@ -56,7 +56,7 @@ def question(text: str, project: _projects.Project, ecosystem: str | None) -> _r
         python = python or _python.requirement(text, "", "")
         if python and not python.local:
             return _rows.Question("pypi", python.name, python.range, "pypi")
-    raise ValueError(f"{_markdown.brief(text, 80)} names no package that {_verdicts.REGISTRIES[known]} could have.")
+    raise ValueError(f"{_wording.brief(text, 80)} names no package that {_verdicts.REGISTRIES[known]} could have.")
 
 
 def _here(asked: _rows.Question, project: _projects.Project) -> _rows.Question:
@@ -79,7 +79,7 @@ def check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     report: dict[str, Any] = {}
     gaps, questions = [], list(dict.fromkeys(_here(question(name, project, args.ecosystem), project) for name in args.names))
     if args.changed:
-        start = _leftovers.start_of(root, args.base)
+        start = _change_range.start_of(root, args.base)
         changed, gaps = _changes.compare(project, _projects.read(root, start.commit))
         questions += [row for row in changed if row[:2] not in {asked[:2] for asked in questions}]
         report["compared_with"] = (start.ref or start.commit[:12]) if start.commit else None
@@ -156,4 +156,4 @@ def run(args: argparse.Namespace) -> int:
         report = ACTIONS[args.packages_action](args, _storage.resolve_path(args.target_dir))
     except (OSError, ValueError) as exc:
         report = {"success": False, "error": str(exc)}
-    return _output.print_json(_markdown.shown(report), 0 if report["success"] else 1, text=lambda shown: _reports.text(args.packages_action, shown))
+    return _output.print_json(_wording.shown(report), 0 if report["success"] else 1, text=lambda shown: _reports.text(args.packages_action, shown))

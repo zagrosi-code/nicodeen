@@ -11,8 +11,7 @@ from functools import cache
 from pathlib import Path
 
 from ..changes import git_listing
-from ..checks import mutable_inputs
-from ..core import markdown, policy, storage
+from ..core import policy, recognize_tests, storage, tool_files
 from ..plan import ownership
 from . import sealed
 
@@ -133,7 +132,7 @@ def _typescript(target: Path, package: str) -> tuple[str | None, str | None, str
 
 
 def _sources(target: Path, closed: Callable[[OSError], None]):
-    ignored = mutable_inputs._IGNORED_SOURCE_DIRECTORIES | {
+    ignored = tool_files.TOOL_FOLDERS | {
         "dist", "build", "coverage", ".next", ".stryker-tmp", *policy.STATE_DIRS}
     # Archived test projects and neighbouring worktrees can dwarf the current project.
     plans = {"planning", ".planning", "docs/development", "docs/plans"}
@@ -183,7 +182,7 @@ def inspect_project(target: Path, files: list[str] | None = None, *,
                                   or not storage.resolve_path(target / path).is_relative_to(target)):
             raise ValueError("Use only target-relative source file paths within the project.")
         name = path.as_posix()
-        if markdown.is_test_path(name) or mutable_inputs.in_tool_folder(name):
+        if recognize_tests.is_test_path(name) or tool_files.in_tool_folder(name):
             continue
         suffix = path.suffix.lower()
         if suffix in TYPESCRIPT:
@@ -213,7 +212,7 @@ def preflight(target: Path, documents) -> dict:
     try:
         paths = {name for path in documents if path.is_file() and not path.is_symlink()
                  for name in ownership.extract_section_owned_paths(storage.read_text(path))
-                 if Path(name).suffix.lower() in TYPESCRIPT | {".py"} and not markdown.is_test_path(name)}
+                 if Path(name).suffix.lower() in TYPESCRIPT | {".py"} and not recognize_tests.is_test_path(name)}
         closed: list[str] = []
         result = inspect_project(target, sorted(paths) if paths else None,
                                  closed=lambda error: closed.append(f"Not inspected: {error}"))

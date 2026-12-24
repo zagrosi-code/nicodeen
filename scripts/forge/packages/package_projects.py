@@ -17,8 +17,8 @@ from pathlib import Path
 from typing import Any
 
 from ..changes import provenance as _provenance
-from ..core import output as _output
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..plan import evidence as _evidence
 from . import npm_manifests as _npm
 from . import package_locks as _locks
@@ -153,7 +153,7 @@ class _Reading:
         aside = [file for file in named if STAND_INS & {part.lower() for part in file.split("/")[:-1]}]
         if aside:
             folders = sorted({file.split("/")[0] for file in aside})
-            self.found.gaps.append(f"{_output.plural(len(aside), 'manifest')} in folders for tests, examples or templates not read: {', '.join(folders[:4])}")
+            self.found.gaps.append(f"{_wording.plural(len(aside), 'manifest')} in folders for tests, examples or templates not read: {', '.join(folders[:4])}")
         return [file for file in named if file not in aside]
 
     def npm(self, files: list[str]) -> None:

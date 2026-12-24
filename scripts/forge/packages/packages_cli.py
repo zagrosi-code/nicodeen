@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import argparse
 
-def add_commands(sub, invoke_command) -> None:
-    parser = sub.add_parser("packages", help="Check packages before they are added, and upgrade them step by step.")
+from ..core.shared_options import command_help
+
+
+def add_commands(sub: argparse._SubParsersAction) -> None:
+    parser = sub.add_parser("packages", help=command_help("packages"))
     actions = parser.add_subparsers(dest="packages_action", required=True)
     check = actions.add_parser("check", help="Say of each package: fine, look first, stop or not checked, and why.")
     check.add_argument("names", nargs="*", metavar="NAME", help="react, react@^19, requests==2.31, npm:chalk or pypi:rich")
@@ -12,7 +16,7 @@ def add_commands(sub, invoke_command) -> None:
     check.add_argument("--base", help="Commit or branch to compare with; the one this branch left by default.")
     outdated = actions.add_parser("outdated", help="List what to fix first, what can move together, and what needs a step of its own.")
     outdated.add_argument("names", nargs="*", metavar="NAME", help="Only these packages.")
-    outdated.add_argument("--catalog", metavar="FILE", help="Also write the versions of these packages, dated, for `workflow dependencies --catalog`.")
+    outdated.add_argument("--catalog", metavar="FILE", help="Also write the versions of these packages, with today's date, to this file.")
     upgrade = actions.add_parser("upgrade", help="Plan the steps from the version in use to a newer one, with what each needs and what the project uses.")
     upgrade.add_argument("name", metavar="NAME", help="next, npm:next or pypi:django")
     upgrade.add_argument("--to", metavar="VERSION", help="15.5.29, 15 or a range; the newest good version by default.")
@@ -26,4 +30,4 @@ def add_commands(sub, invoke_command) -> None:
         command.add_argument("--fresh", action="store_true", help="Ask again instead of using answers that are less than six hours old.")
     for command in (check, outdated, upgrade, step):
         command.add_argument("--target-dir", default=".")
-        command.set_defaults(func=invoke_command, handler=("packages.package_commands", "run"))
+        command.set_defaults(handler=("packages.package_commands", "run"))

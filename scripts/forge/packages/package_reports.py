@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from ..core import output as _output
+from ..core import wording as _wording
 from . import package_verdicts as _verdicts
 
 SHOWN = 60
@@ -85,8 +85,8 @@ def check(report: dict[str, Any]) -> list[str]:
         lines += [f'  its publisher says ({key}): "{text}"' for key, text in row.get("publisher_says", {}).items() if key in ("deprecated", "withdrawn", "status")]
         lines += [f"  {note}" for note in row.get("notes", [])]
     if more := report["not_shown"]:
-        lines.append(f"{_output.plural(more, 'package')} more, which came along: fine." if more <= report["counts"].get(_verdicts.FINE, 0) and len(report["packages"]) < SHOWN
-                     else f"{_output.plural(more, 'package')} more. In all: {', '.join(f'{count} {word}' for word, count in report['counts'].items())}.")
+        lines.append(f"{_wording.plural(more, 'package')} more, which came along: fine." if more <= report["counts"].get(_verdicts.FINE, 0) and len(report["packages"]) < SHOWN
+                     else f"{_wording.plural(more, 'package')} more. In all: {', '.join(f'{count} {word}' for word, count in report['counts'].items())}.")
     lines += [f"Not covered: {gap}" for gap in report["gaps"]]
     if report["asked"]:
         first, last = _when(report["asked"]["first"]), _when(report["asked"]["last"])
@@ -127,7 +127,7 @@ def _brought(along: dict[str, Any]) -> list[str]:
 def upgrade(report: dict[str, Any]) -> list[str]:
     if along := report.get("came_along"):
         return [*_faulty(f"{report['package']} came along", along["packages"]), *_brought(along), *(f"Not covered: {gap}." for gap in report["gaps"])]
-    lines = [f"{report['package']}: {report['now']} -> {report['target']}" + (f" in {_output.plural(len(report['steps']), 'step')}" if report["steps"] else "")]
+    lines = [f"{report['package']}: {report['now']} -> {report['target']}" + (f" in {_wording.plural(len(report['steps']), 'step')}" if report["steps"] else "")]
     lines += [f"  in use: {reason}" for reason in report["in_use"]]
     for number, step in enumerate(report["steps"], 1):
         mends = step.get("mends")
@@ -142,7 +142,7 @@ def upgrade(report: dict[str, Any]) -> list[str]:
         lines += _moves(step.get("do", []))
     uses = report.get("uses") or {}
     if uses:
-        lines.append(f"Used in {_output.plural(uses['files'], 'file')}" + (":" if uses.get("modules") else "."))
+        lines.append(f"Used in {_wording.plural(uses['files'], 'file')}" + (":" if uses.get("modules") else "."))
         for row in uses.get("modules", []):
             names = ", ".join(f"{name} ({count})" for name, count in list(row.get("names", {}).items())[:12])
             lines.append(f"  {row['module']}: {names or 'loaded'}; {', '.join(row['for_example'][:3])}")
@@ -160,10 +160,10 @@ def outdated(report: dict[str, Any]) -> list[str]:
         lines += [f"  {row['package']} {row['has']} -> {row['to']}" for row in together["packages"][:SHOWN]]
         lines += _moves(together["do"])
     lines += [f"One at a time ({len(report['one_at_a_time'])}):"] if report["one_at_a_time"] else []
-    lines += [f"  {row['package']} {row['has']} -> {row['newest']}, {_output.plural(row['lines'], 'line')} further" + (f", held by {', '.join(row['held_by'])}" if "held_by" in row else "")
+    lines += [f"  {row['package']} {row['has']} -> {row['newest']}, {_wording.plural(row['lines'], 'line')} further" + (f", held by {', '.join(row['held_by'])}" if "held_by" in row else "")
               for row in report["one_at_a_time"][:SHOWN]]
     lines += [f"Not checked: {row['package']}: {row['why']}" for row in report["not_checked"][:SHOWN]]
-    lines.append(f"{_output.plural(report['current'], 'package')} at the newest good version.")
+    lines.append(f"{_wording.plural(report['current'], 'package')} at the newest good version.")
     lines += [f"The catalogue of versions is in {report['catalog']}."] if report.get("catalog") else []
     return [*lines, *(f"Not covered: {gap}." for gap in report["gaps"]), *_told(report)]
 
@@ -174,7 +174,7 @@ def step(report: dict[str, Any]) -> list[str]:
     lines += ["No package has moved since the step began."] if report.get("moved") == [] else []
     lines += [f"Not locked: {line}" for line in report.get("disagree", [])] + [f"Not installed yet: {line}" for line in report.get("not_installed", [])]
     for row in report["checks"]:
-        counts = f", {_output.plural(row['tests']['passed'] + row['tests']['failed'], 'test')}" if row.get("tests") else ""
+        counts = f", {_wording.plural(row['tests']['passed'] + row['tests']['failed'], 'test')}" if row.get("tests") else ""
         lines.append(f"{row['result']}: {row['command']}" + (f": {row['why']}" if "why" in row else "") + f" ({row.get('seconds') or 0:g} s{counts})")
         lines += [f"  {line}" for line in row.get("said", "").splitlines() if line.strip()][-12:]
     lines += [f"Uncommitted before the step, so keep it out of its commit: {', '.join(report['uncommitted'])}"] if report.get("uncommitted") else []

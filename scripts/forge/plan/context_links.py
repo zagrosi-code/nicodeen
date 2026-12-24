@@ -10,7 +10,7 @@ import stat
 import re
 from urllib.parse import unquote, urlsplit
 
-from ..core import markdown as _markdown
+from ..core import markdown_layout as _markdown_layout
 from ..core import session as _session
 from ..core import storage as _storage
 
@@ -27,6 +27,7 @@ SHARED_DIRECTORY = ".forge-shared-documents"
 
 
 def shared_documents(meta: dict) -> list[str]:
+    from ..core import models
     from ..team import team_state
 
     if "shared_documents" not in meta:
@@ -40,7 +41,7 @@ def shared_documents(meta: dict) -> list[str]:
                     or any(part.casefold() in {".git", "implementation", "node_modules", SHARED_DIRECTORY}
                            for part in name.split("/"))):
                 raise ValueError("shared_documents requires explicit portable Markdown paths outside private directories.")
-    except team_state.TeamError as exc:
+    except models.TeamError as exc:
         raise ValueError("Invalid shared_documents path: " + str(exc)) from exc
     if len({team_state._portable(name) for name in names}) != len(names):
         raise ValueError("shared_documents repeats a portable path.")
@@ -74,7 +75,8 @@ class SharedDocuments:
 
 def _shared_paths(planning: Path, plan_metadata: dict | None) -> SharedDocuments | None:
     from . import artifacts
-    from ..team import team_git, team_plans, team_state
+    from ..core import models
+    from ..team import team_git, team_plans
 
     if plan_metadata is None:
         descriptor = artifacts.compact_plan_descriptor(planning)
@@ -86,14 +88,14 @@ def _shared_paths(planning: Path, plan_metadata: dict | None) -> SharedDocuments
     if marker.exists():
         try:
             prepared = team_plans.validate(planning)
-        except team_state.TeamError as exc:
+        except models.TeamError as exc:
             raise ValueError(str(exc)) from exc
         return SharedDocuments(names, prepared["path"], planning / SHARED_DIRECTORY)
     if any(part == ".git" for part in planning.parts):
         raise ValueError("A private prepared plan requires its bound marker for shared documents.")
     try:
         git_root = Path(team_git._path_output(planning, "rev-parse", "--show-toplevel")).resolve()
-    except team_state.TeamError as exc:
+    except models.TeamError as exc:
         raise ValueError("Shared documents require a plan inside a Git worktree.") from exc
     if any((git_root / name).is_relative_to(planning) for name in names):
         raise ValueError("shared_documents names documents outside the planning directory.")
@@ -136,19 +138,19 @@ def markdown_target(link: str) -> tuple[str, str] | None:
 
 def local_links(text: str, *, line_spans: list[tuple[int, int]] | None = None) -> list[str]:
     """Lex the full source; optional line selection cannot activate comments/code."""
-    text = _markdown.visible_markdown(text)
+    text = _markdown_layout.visible_markdown(text)
     links = []
     offset = skip = 0
     fence = None
     for number, line in enumerate(text.splitlines(keepends=True), 1):
         start, offset = offset, offset + len(line)
         if fence:
-            if _markdown.markdown_fence_closes(line, *fence):
+            if _markdown_layout.markdown_fence_closes(line, *fence):
                 fence = None
             continue
         if skip >= offset:
             continue
-        opening = _markdown.markdown_fence_opening(line) if skip <= start else None
+        opening = _markdown_layout.markdown_fence_opening(line) if skip <= start else None
         if opening:
             fence = opening[:2]
             continue
@@ -157,7 +159,7 @@ def local_links(text: str, *, line_spans: list[tuple[int, int]] | None = None) -
             if position < skip:
                 continue
             if token[0].startswith("`"):
-                if (close := _markdown.code_span_end(text, token[0], start + token.end(), offset)) is not None:
+                if (close := _markdown_layout.code_span_end(text, token[0], start + token.end(), offset)) is not None:
                     skip = close
             else:
                 link = LINK.match(text, position)
@@ -176,14 +178,14 @@ def heading_contract(text: str, anchor: str) -> tuple[int, int]:
     lines = text.splitlines()
     for index, line in enumerate(lines):
         if fence:
-            if _markdown.markdown_fence_closes(line, *fence):
+            if _markdown_layout.markdown_fence_closes(line, *fence):
                 fence = None
             continue
-        opening = _markdown.markdown_fence_opening(line)
+        opening = _markdown_layout.markdown_fence_opening(line)
         if opening:
             fence = opening[:2]
             continue
-        if heading := _markdown.atx_heading(line):
+        if heading := _markdown_layout.atx_heading(line):
             slug = re.sub(r"[^\w\s-]", "", heading[1].lower()).replace(" ", "-")
             count = counts.get(slug, 0)
             counts[slug] = count + 1
@@ -239,11 +241,12 @@ def linked_contracts(
                 if path.stat().st_size > MAX_SOURCE_BYTES:
                     raise ValueError(f"Linked contract exceeds the {MAX_SOURCE_BYTES}-byte limit: {path}")
                 if shared_file:
-                    from ..team import team_plans, team_state
+                    from ..core import models
+                    from ..team import team_plans
 
                     try:
                         texts[path] = team_plans._read(path, MAX_SOURCE_BYTES).decode("utf-8")
-                    except team_state.TeamError as exc:
+                    except models.TeamError as exc:
                         raise ValueError(str(exc)) from exc
                 else:
                     texts[path] = _storage.read_text(path)

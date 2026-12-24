@@ -13,12 +13,16 @@ from pathlib import Path, PurePosixPath
 import re
 from typing import Any
 
+from ..changes import change_range as _change_range
 from ..changes import change_snapshot as _change_snapshot
+from ..changes import changed_file as _changed_file
 from ..changes import integrity as _integrity
+from ..changes import leftover_files as _leftover_files
 from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
-from ..core import markdown as _markdown
 from ..core import output as _output
+from ..core import recognize_tests as _recognize_tests
+from ..core import wording as _wording
 from ..hooks import finish_check as _finish_check
 from ..review import doc_check as _doc_check
 from ..security import security_scan as _security_scan
@@ -110,18 +114,8 @@ NOTABLE = (("database migration", re.compile(r"(?:^|/)migrations?/|(?:^|/)schema
 def kind(path: str) -> str:
     """What a changed file is to the person who reads the change."""
     suffix = PurePosixPath(path).suffix.lower()
-    return ("generated" if _leftovers.GENERATED.search(path) else "tests" if _markdown.is_test_path(path)
-            else "code" if suffix in _leftovers.HASH or suffix in _leftovers.SLASH else "docs" if suffix in _finish_check.DOCS else "other")
-
-
-def add_command(actions, invoke_command) -> None:
-    command = actions.add_parser("ready", help="Check this branch and its pull request text before a reviewer sees them.")
-    command.add_argument("--target-dir", default=".")
-    command.add_argument("--base", help="The branch it goes into. Defaults to the remote's default branch.")
-    command.add_argument("--body-file", help="The pull request text, in Markdown.")
-    command.add_argument("--title", default="")
-    command.add_argument("--since", help="The commit reviewers saw: also check what changed after it.")
-    command.set_defaults(func=invoke_command, handler=("pull_requests.pr_ready", "run"))
+    return ("generated" if _changed_file.GENERATED.search(path) else "tests" if _recognize_tests.is_test_path(path)
+            else "code" if suffix in _changed_file.HASH or suffix in _changed_file.SLASH else "docs" if suffix in _finish_check.DOCS else "other")
 
 
 def _git(root: Path, *args: str) -> str:
@@ -173,7 +167,7 @@ def rules(root: Path, base: str) -> dict[str, Any]:
     for name in (name for name in names if RULE_FILE.match(name)):
         for number, text in _sentences(_git(root, "show", f"{base}:{name}")):
             if topic := _topic(text):
-                found.append({"path": name, "line": number, "about": topic, "text": _markdown.brief(text, 300)})
+                found.append({"path": name, "line": number, "about": topic, "text": _wording.brief(text, 300)})
     order = list(TOPICS)
     found.sort(key=lambda rule: order.index(rule["about"]))
     templates = [name for name in names if TEMPLATE.match(name)]
@@ -187,10 +181,10 @@ def _headings(text: str) -> list[str]:
 
 
 def _problem(kind: str, text: str, fix: str, where: str | None = None) -> dict[str, Any]:
-    return {"kind": kind, "text": _markdown.brief(text, 300), "fix": fix} | ({"where": where} if where else {})
+    return {"kind": kind, "text": _wording.brief(text, 300), "fix": fix} | ({"where": where} if where else {})
 
 
-def _text_problems(root: Path, body: str, title: str, files: list[_leftovers.Changed], present: _change_snapshot.Look, base: str,
+def _text_problems(root: Path, body: str, title: str, files: list[_changed_file.Changed], present: _change_snapshot.Look, base: str,
                    about: dict[str, Any], packages: list[str], proof: dict[str, Any] | None) -> list[dict[str, Any]]:
     """Where the text and the change disagree."""
     found = []
@@ -203,7 +197,7 @@ def _text_problems(root: Path, body: str, title: str, files: list[_leftovers.Cha
     ignored = _doc_check.ignored(root, sorted(name for name in paths.values() if PATH.match(name)))  # Built files, which Git leaves out.
     refs = set(_git(root, "for-each-ref", "--format=%(refname:lstrip=2)%0a%(refname:lstrip=3)").split())
     endings = _integrity.CODE_SUFFIXES | _doc_check.DATA | {PurePosixPath(name).suffix.lower() for name in present.names}
-    imported = {package for path, data in present.texts.items() for package in _leftovers.dependencies(path, data.decode("utf-8", "replace"))}
+    imported = {package for path, data in present.texts.items() for package in _leftover_files.dependencies(path, data.decode("utf-8", "replace"))}
     everything: str | None = None
     for quoted, name in paths.items():
         if quoted in refs or name.split("/", 1)[0] in imported or any(pattern.search(name) for pattern in (_doc_check.MADE_UP, _doc_check.HOST, _doc_check.NO_PATH)):
@@ -235,9 +229,9 @@ def _text_problems(root: Path, body: str, title: str, files: list[_leftovers.Cha
     for number, line in enumerate(_integrity._lines(body), 1):
         where = f"text line {number}"
         if CLAIM.search(line) and not (proof and TESTS_PASS.search(line)):
-            found.append(_problem("claim", f"\u201c{_markdown.brief(line, 200)}\u201d", "Name the command and its result, or drop the claim.", where))
+            found.append(_problem("claim", f"\u201c{_wording.brief(line, 200)}\u201d", "Name the command and its result, or drop the claim.", where))
         if VAGUE.search(line):
-            found.append(_problem("vague", f"\u201c{_markdown.brief(line, 200)}\u201d", "Say what changes for whom, or drop it.", where))
+            found.append(_problem("vague", f"\u201c{_wording.brief(line, 200)}\u201d", "Say what changes for whom, or drop it.", where))
         if SIGNATURE.search(line):
             found.append(_problem("signature", line, "Only the person may sign; keep it if the project's rules and the person want it.", where))
         if re.match(r"\s*[-*]\s+\[[xX]\]", line):
@@ -259,7 +253,7 @@ def _text_problems(root: Path, body: str, title: str, files: list[_leftovers.Cha
 
 
 def _weaker(root: Path, base: str, head: str) -> list[dict[str, Any]]:
-    return _integrity.weakened(_leftovers.diff(root, base, head))
+    return _integrity.weakened(_change_range.commit_diff(root, base, head))
 
 
 def _held(path: str, text: str) -> list[tuple[int, str, str]]:
@@ -269,7 +263,7 @@ def _held(path: str, text: str) -> list[tuple[int, str, str]]:
     return _security_scan.secrets_in(path, text, code=kind(path) in ("code", "tests"))
 
 
-def _secrets(root: Path, base: str, files: list[_leftovers.Changed], gaps: list[str]) -> list[dict[str, Any]]:
+def _secrets(root: Path, base: str, files: list[_changed_file.Changed], gaps: list[str]) -> list[dict[str, Any]]:
     """The files that would give a secret away. Every commit of the branch counts, as its history keeps what a later one took out."""
     try:
         log = _provenance.git(root, "-c", "core.quotePath=true", "-c", f"core.bigFileThreshold={_change_snapshot.MAX_TEXT}", "log", "--format=%x00%h", "--patch", "--unified=0",
@@ -306,22 +300,22 @@ def _uncommitted(root: Path, body_file: Path | None) -> list[str]:
     return found
 
 
-def _branch_problems(root: Path, base: str, tip: str, files: list[_leftovers.Changed], about: dict[str, Any], dirty: list[str],
+def _branch_problems(root: Path, base: str, tip: str, files: list[_changed_file.Changed], about: dict[str, Any], dirty: list[str],
                      gaps: list[str]) -> list[dict[str, Any]]:
     found = []
     merged = _integrity._git(root, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", tip, "HEAD")
     if merged.returncode == 1 and (names := [name for name in merged.stdout.decode("utf-8", "replace").split("\0")[1:] if name]):
-        found.append(_problem("conflict", f"It conflicts with the base in {_markdown.some(names)}.", "Merge the base in and settle it."))
+        found.append(_problem("conflict", f"It conflicts with the base in {_wording.some(names)}.", "Merge the base in and settle it."))
     elif merged.returncode > 1:
         gaps.append("Conflicts with the base: Git could not try the merge, which takes version 2.38 or later and a shared history.")
     if dirty:
-        found.append(_problem("uncommitted", f"{_output.plural(len(dirty), 'uncommitted file')}: {_markdown.some(dirty)}.", "Commit them, or leave them out on purpose."))
+        found.append(_problem("uncommitted", f"{_wording.plural(len(dirty), 'uncommitted file')}: {_wording.some(dirty)}.", "Commit them, or leave them out on purpose."))
     found += [_problem("weaker-tests", f"{flag['kind']}: {flag['text']}", "Undo it, or tell reviewers why.", f"{flag['path']}:{flag['line']}")
               for flag in _weaker(root, base, "HEAD")]
     paths = [file.path for file in files]
     tested = any(file.test or file.path.endswith(".feature") or any(number > file.shipped or INLINE_TEST.match(file.line(number)) for number in file.added)
                  for file in files)
-    if not tested and any(file.code and file.suffix not in _leftovers.STYLES and file.added and not file.unread for file in files):
+    if not tested and any(file.code and file.suffix not in _changed_file.STYLES and file.added and not file.unread for file in files):
         found.append(_problem("no-tests", "Code changes without a test.", "Add one that fails without the change, or say why none is needed."))
     if (rule := next((rule for rule in about["rules"] if rule["about"] == "changelog"), None)) and not any(
             re.search(_LOG, re.sub(r"[-_./]", " ", path)) or re.search(r"(?:^|/)\.?change(?:sets?|logs?)/|(?:^|/)news(?:fragments)?/", path, re.IGNORECASE) for path in paths):
@@ -332,7 +326,7 @@ def _branch_problems(root: Path, base: str, tip: str, files: list[_leftovers.Cha
         unsigned = [line.strip() for line in _git(root, "log", "-z", "--no-merges", "--no-show-signature", "--format=%h %(trailers:key=Signed-off-by,valueonly,separator=%x2C)",
                                                   f"{base}..HEAD").split("\0") if line.strip() and " " not in line.strip()]
         if unsigned:
-            found.append(_problem("no-sign-off", f"{_output.plural(len(unsigned), 'commit')} without a sign-off: {_markdown.some(unsigned)}",
+            found.append(_problem("no-sign-off", f"{_wording.plural(len(unsigned), 'commit')} without a sign-off: {_wording.some(unsigned)}",
                                   "The person signs off, never an agent.", f"{rule['path']}:{rule['line']}"))
     return found
 
@@ -362,8 +356,8 @@ def _since(root: Path, seen: str, base: str) -> list[dict[str, Any]]:
 def check(root: Path, base: str | None, body: str | None, title: str, since: str | None, body_file: Path | None = None) -> dict[str, Any]:
     if _provenance.commit_id(root, "HEAD") is None:
         raise ValueError("Nothing is committed here yet. Commit the change first.")
-    start = _leftovers.start_of(root, base)
-    files, present = _leftovers.changed_files(root, start.commit, "HEAD")
+    start = _change_range.start_of(root, base)
+    files, present = _change_range.changed_files(root, start.commit, "HEAD")
     if not files:
         raise ValueError(start.note if start.note and not start.ref else f"Nothing is committed here that {start.ref or 'the last commit'} does not have. "
                          "Commit the change first, or name the branch it goes into with --base.")
@@ -396,7 +390,7 @@ def _text(report: dict[str, Any]) -> list[str]:
     if not report["success"]:
         return [report["error"]]
     about = report["rules"]
-    lines = [f"{_output.plural(report['files'], 'file')} since {report['base'][:12]}" + (f" on {report['compared_with']}" if report["compared_with"] else "") + ": "
+    lines = [f"{_wording.plural(report['files'], 'file')} since {report['base'][:12]}" + (f" on {report['compared_with']}" if report["compared_with"] else "") + ": "
              + ", ".join(f"{count:,} line{'s' * (count != 1)} of {kind}" for kind, count in report["lines"].items()),
              f"Finish check: {' and '.join(report['checked']['commands'])} passed at {report['checked']['passed']} on these files."
              if report["checked"] else "No check is on record for these files."]
@@ -424,4 +418,4 @@ def run(args: argparse.Namespace) -> int:
         report = check(root, args.base, body_file.read_text(encoding="utf-8-sig") if body_file else None, args.title, args.since, body_file)
     except (OSError, ValueError, _integrity.IntegrityError) as exc:
         report = {"success": False, "error": str(exc)}
-    return _output.print_json(_markdown.shown(report), 0 if report["success"] else 1, text=_text)
+    return _output.print_json(_wording.shown(report), 0 if report["success"] else 1, text=_text)

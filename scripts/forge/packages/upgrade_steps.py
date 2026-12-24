@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
-from ..core import output as _output
+from ..core import wording as _wording
 from . import manager_commands as _managers
 from . import package_facts as _facts
 from . import package_flaws as _flaws
@@ -121,7 +121,7 @@ def steps(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, now:
     unasked = neighbours.unasked
     against = sorted((reason for reason in verdicts[0].reasons if reason.kind in _verdicts.URGENT), key=lambda reason: -_verdicts.ORDER.index(reason.word))
     return {"in_use": [reason.text for reason in against], "steps": rows,
-            "gaps": [f"not known whether {_output.plural(len(unasked), 'other package')} of this project would work with it: {', '.join(unasked[:6])}"] if unasked else []}
+            "gaps": [f"not known whether {_wording.plural(len(unasked), 'other package')} of this project would work with it: {', '.join(unasked[:6])}"] if unasked else []}
 
 
 def _target(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, to: str) -> str:

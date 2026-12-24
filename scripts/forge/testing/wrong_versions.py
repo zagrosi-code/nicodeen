@@ -12,7 +12,7 @@ from difflib import SequenceMatcher
 from pathlib import Path, PurePosixPath
 
 from ..changes.diffs import git_name
-from ..checks import verification
+from ..core import managed_path
 from .mutants import BREAK, compiles, split_lines
 from .sealed import SealError
 
@@ -37,7 +37,7 @@ def entries(planning: Path) -> list[Path]:
     place is refused: it could bring diffs from anywhere."""
     folder = planning / "implementation" / "verification" / FOLDER
     try:
-        present = verification._check_managed_path(planning, folder, directory=True)
+        present = managed_path.check_managed_path(planning, folder, directory=True)
     except ValueError:
         raise SealError("mutation-wrong-version-invalid", f"implementation/verification/{FOLDER} must be a folder, "
                         "not a link or a file, and so must the folders above it.", entry=FOLDER) from None

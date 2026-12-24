@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import Any
 
 from ..changes import impact as _impact
-from ..core import output as _output
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..plan import evidence as _evidence
 from ..testing import line_mutants as _line_mutants
 from . import installed_copies as _copies
@@ -176,7 +176,7 @@ def uses(root: Path, rows: Sequence[_rows.Wanted], commands: Iterable[str] = ())
         elif base == "pyproject.toml" and re.search(rf"(?m)^\[+tool\.[\"']?{re.escape(short)}\b", text):
             found.settings.append(f"{file} [tool.{short}]")
     if unread:
-        found.gaps.append(f"{_output.plural(unread, 'file')} could not be read")
+        found.gaps.append(f"{_wording.plural(unread, 'file')} could not be read")
     if not found.files and ecosystem == "pypi" and not copies:
         found.gaps.append(f"no import of {' or '.join(modules)} was found; the name to import may be another one than the package's")
     return found.report()

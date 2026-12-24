@@ -193,9 +193,9 @@ def test_going_back_never_drops_the_state_it_goes_to(forge, project, prompt, und
     for number in (1, 2, 3):
         prompt(f"turn {number}")
         write(project, {"src/a.txt": f"after {number}\n"})
-    age(forge.undo.find_store(project), 20)
+    age(forge.undo_store.find_store(project), 20)
     for name, value in limits.items():
-        monkeypatch.setattr(forge.undo, name, value)
+        forge.patch(monkeypatch, "undo", name, value)
     assert undo("show", "1")["changed"] == ["src/a.txt"]
     done = undo("restore", "1")
     assert (project / "src/a.txt").read_text() == "one\n"
@@ -217,7 +217,7 @@ def test_the_store_keeps_what_the_project_git_drops(repo, prompt, undo):
 
 def test_a_first_save_copies_what_git_holds_of_the_files_there(forge, repo, monkeypatch, tmp_path):
     """As one pack, since writing each anew takes several times as long; and no more, as a sparse checkout has few of them."""
-    monkeypatch.setattr(forge.undo, "FILE_LIMIT", 100)
+    forge.patch(monkeypatch, "undo", "FILE_LIMIT", 100)
     write(repo, {"away/x.txt": "away\n", "big.bin": "b" * 200})
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "more")
@@ -226,7 +226,7 @@ def test_a_first_save_copies_what_git_holds_of_the_files_there(forge, repo, monk
     write(repo, {"big.bin": "small now"})
     names, seen = ("src", "src/a.txt", "src/b.txt", "away", "away/x.txt", "big.bin"), set()
     for root, copied in ((repo, ["src", "src/a.txt", "src/b.txt"]), (tmp_path / "tree", ["away", "away/x.txt"])):
-        store = forge.undo.save(root, "saved")[2]
+        store = forge.undo_save.save(root, "saved")[2]
         [pack] = {*(store.folder / "objects/pack").glob("*.idx")} - seen
         seen.add(pack)
         packed = store.git("verify-pack", "-v", str(pack)).decode()
@@ -237,7 +237,7 @@ def test_an_undo_touches_nothing_when_saved_content_is_gone(forge, project, prom
     prompt()
     write(project, {"src/a.txt": "two\n", "src/b.txt": "two\n"})
     prompt("undo that")
-    lose(forge.undo.find_store(project), b"keep\n")
+    lose(forge.undo_store.find_store(project), b"keep\n")
     before = disk(project)
     refused = undo("restore", code=1)
     assert refused["error_code"] == "undo-content-missing" and "content of src/b.txt is gone" in refused["error"]
@@ -262,7 +262,7 @@ def test_an_undo_that_was_killed_goes_on_when_run_again(forge, project, prompt, 
     prompt("undo that")
     after = disk(project)
     with monkeypatch.context() as patch, pytest.raises(Killed):
-        patch.setattr(forge.undo, step, killed)
+        forge.patch(patch, "undo", step, killed)
         undo("restore")
     if again == "after a prompt":
         prompt("go on")
@@ -277,21 +277,21 @@ def test_an_undo_that_was_killed_goes_on_when_run_again(forge, project, prompt, 
 
 def test_an_undo_that_goes_on_leaves_alone_what_it_did_at_first(forge, project, prompt, undo, monkeypatch):
     """The ignore files may be back by then, and no longer tell what Git ignored, or that something was not saved."""
-    monkeypatch.setattr(forge.undo, "IGNORED_LIMIT", 100)
+    forge.patch(monkeypatch, "undo", "IGNORED_LIMIT", 100)
     write(project, {"data/old": "one\n"})
     prompt("work")
     new = {"new.key": "K=1\n", "data/x": "rows\n", "big.db": "b" * 200}
     write(project, {**new, ".gitignore": ".env\nbuild/\ndata/\n*.db\n*.key\n", "src/a.txt": "two\n", "src/b.txt": "two\n"})
     (project / "data/old").unlink()
     prompt("undo that")
-    bring = forge.undo._bring_back
+    bring = forge.undo_restore._bring_back
 
     def killed(store, plan):
-        assert not bring(store, forge.undo.Plan(plan.does, plan.now, {name: plan.then[name] for name in (".gitignore", "data/old")}))
+        assert not bring(store, forge.undo_plan.Plan(plan.does, plan.now, {name: plan.then[name] for name in (".gitignore", "data/old")}))
         raise Killed
 
     with monkeypatch.context() as patch, pytest.raises(Killed):
-        patch.setattr(forge.undo, "_bring_back", killed)
+        forge.patch(patch, "undo", "_bring_back", killed)
         undo("restore")
     write(project, {"src/b.txt": "typed since\n"})
     done = undo("restore")
@@ -307,10 +307,10 @@ def test_a_stopped_undo_is_told_by_its_path_however_that_is_spelled(forge, proje
     prompt("work")
     write(project, {"src/New.txt": "new\n"})
     prompt("undo that")
-    store = forge.undo.find_store(project)
+    store = forge.undo_store.find_store(project)
     typed = "SRC/new.txt" if store.folds else "src/New.txt"
     with monkeypatch.context() as patch, pytest.raises(Killed):
-        patch.setattr(forge.undo, "_bring_back", lambda *args: (_ for _ in ()).throw(Killed))
+        forge.patch(patch, "undo", "_bring_back", lambda *args: (_ for _ in ()).throw(Killed))
         undo("restore", "--path", typed)
     done = undo("restore", "--path", typed)  # The file is gone by now, so nothing tells how the disk spells it.
     assert done["state"]["label"] == "work" and done["saved_before"] == 2 and not (project / "src/New.txt").exists()
@@ -318,7 +318,7 @@ def test_a_stopped_undo_is_told_by_its_path_however_that_is_spelled(forge, proje
 
 def test_a_store_is_made_once_however_many_begin(forge, project, monkeypatch):
     """Worktrees share it, and some versions of Git fail where two make the same repository at once."""
-    real, made = forge.undo._git, []
+    real, made = forge.undo_store.run_git, []
 
     def slow(root, *args, **options):
         if args[0] == "init":
@@ -326,9 +326,9 @@ def test_a_store_is_made_once_however_many_begin(forge, project, monkeypatch):
             time.sleep(.2)
         return real(root, *args, **options)
 
-    monkeypatch.setattr(forge.undo, "_git", slow)
+    forge.patch(monkeypatch, "undo", "run_git", slow)
     with ThreadPoolExecutor(4) as pool:
-        assert len({store.folder for store in pool.map(forge.undo.open_store, [project] * 4)}) == len(made) == 1
+        assert len({store.folder for store in pool.map(forge.undo_store.open_store, [project] * 4)}) == len(made) == 1
 
 
 @CLOSABLE
@@ -360,13 +360,13 @@ def test_what_is_new_where_a_file_comes_back_is_never_replaced(forge, project, p
     (project / "src/a.txt").unlink()
     write(project, {"src/b.txt": "two\n"})
     prompt("undo that")
-    bring = forge.undo._bring_back
+    bring = forge.undo_restore._bring_back
 
     def late(*args):
         write(project, {"src/a.txt/typed": "just now\n"})
         return bring(*args)
 
-    monkeypatch.setattr(forge.undo, "_bring_back", late)
+    forge.patch(monkeypatch, "undo", "_bring_back", late)
     assert undo("restore", code=1)["error"].startswith("src/a.txt did not go back: ")
     assert (project / "src/a.txt/typed").read_text() == "just now\n" and (project / "src/b.txt").read_text() == "keep\n"
 
@@ -518,22 +518,22 @@ curl -o /dev/null -s -w '%{http_code}' x""".splitlines()
 
 
 def test_a_command_that_can_discard_work_is_told_from_an_ordinary_one(forge):
-    assert not [text for text in (*DISCARDING, "git \\\n  reset --hard") if not forge.undo.DISCARDS.search(text)]
-    assert not [text for text in ORDINARY if forge.undo.DISCARDS.search(text)]
+    assert not [text for text in (*DISCARDING, "git \\\n  reset --hard") if not forge.undo_hooks.DISCARDS.search(text)]
+    assert not [text for text in ORDINARY if forge.undo_hooks.DISCARDS.search(text)]
 
 
 def test_a_long_command_is_judged_at_once(forge, project, command, monkeypatch):
     """A pattern that backtracks would hold up the host; a command past the limit is a script, saved without a look."""
     began = time.perf_counter()
     for part in ("git ", "git ' \" ", "tar -c ", "sudo ", "; ", "open(", "\n", " ", "x", "/a", "git \\\n", "worktree remove \""):
-        text = part * (forge.undo.LONG // len(part))
-        assert not forge.undo.DISCARDS.search(text)
-        forge.undo.REMOVED_WORKTREE.findall(text)
+        text = part * (forge.undo_hooks.LONG // len(part))
+        assert not forge.undo_hooks.DISCARDS.search(text)
+        forge.undo_hooks.REMOVED_WORKTREE.findall(text)
     assert time.perf_counter() - began < 10
-    command("x" * forge.undo.LONG)
-    assert forge.undo.find_store(project) is None
-    command("x" * (forge.undo.LONG + 1))
-    assert forge.undo.find_store(project)
+    command("x" * forge.undo_hooks.LONG)
+    assert forge.undo_store.find_store(project) is None
+    command("x" * (forge.undo_hooks.LONG + 1))
+    assert forge.undo_store.find_store(project)
 
 
 def test_work_a_command_destroyed_inside_a_turn_comes_back(project, prompt, command, undo):
@@ -654,7 +654,7 @@ def test_an_ignored_file_goes_back_only_when_named(project, prompt, undo):
 
 
 def test_what_no_state_holds_is_never_touched(forge, project, prompt, undo, monkeypatch):
-    monkeypatch.setattr(forge.undo, "FILE_LIMIT", 100)
+    forge.patch(monkeypatch, "undo", "FILE_LIMIT", 100)
     write(project, {"video.bin": "v" * 200})
     prompt("rename things")
     assert undo("save")["left_out"] == {"over 0 MB": alone("video.bin"), "a folder Git ignores": alone("build/")}
@@ -699,7 +699,7 @@ def test_states_stay_in_use_when_the_project_becomes_a_repository(forge, project
     prompt("undo that")
     assert [state["label"] for state in undo("list")["states"]] == ["undo that", "make a page"]
     if folder == ".":
-        assert forge.undo.find_store(project / "src").log == forge.undo.find_store(project).log
+        assert forge.undo_store.find_store(project / "src").log == forge.undo_store.find_store(project).log
     assert undo("restore")["changed"] == ["src/a.txt"] and (project / "src/a.txt").read_text() == "one\n"
     assert not (project / folder / ".git/nicodeen").exists() and git(project, "status", "--short", ".") == " M src/a.txt\n"
 
@@ -800,7 +800,7 @@ def test_a_hook_saves_the_other_checkout_the_session_works_in(forge, monkeypatch
         git(root, "init", "-q")
     for cwd in (tree / "src", inner, other):
         hook(forge, monkeypatch, capsys, "undo", repo, {"prompt": "go", "cwd": str(cwd)})
-    assert [bool(store and store.log.exists()) for store in map(forge.undo.find_store, (repo, tree, inner, other))] == [
+    assert [bool(store and store.log.exists()) for store in map(forge.undo_store.find_store, (repo, tree, inner, other))] == [
         True, True, True, False]
 
 
@@ -1075,8 +1075,8 @@ def test_files_of_a_folder_closed_since_do_not_count_as_deleted(project, prompt,
 
 
 def test_what_an_undo_cannot_bring_back_is_named_for_each_reason(forge, project, prompt, undo, monkeypatch, tmp_path):
-    monkeypatch.setattr(forge.undo, "FILE_LIMIT", 200)
-    monkeypatch.setattr(forge.undo, "IGNORED_LIMIT", 100)
+    forge.patch(monkeypatch, "undo", "FILE_LIMIT", 200)
+    forge.patch(monkeypatch, "undo", "IGNORED_LIMIT", 100)
     write(project, {".gitignore": "data/\n*.sqlite\n.env\nbuild/\n", "data/x": "rows", "dev.sqlite": "s" * 150, "video.bin": "v" * 300,
                     "grows.bin": "g" * 300})
     (project / "lib").mkdir()
@@ -1103,7 +1103,7 @@ def test_what_an_undo_cannot_bring_back_is_named_for_each_reason(forge, project,
 
 
 def test_the_ignored_files_past_the_limit_are_named(forge, project, undo, monkeypatch):
-    monkeypatch.setattr(forge.undo, "IGNORED_FILES", 2)
+    forge.patch(monkeypatch, "undo", "IGNORED_FILES", 2)
     write(project, {".gitignore": "*.env\n.env\nbuild/\n", **{f"{number}.env": "x" * 50 * number for number in range(1, 9)}})
     assert undo("save")["left_out"]["ignored by Git, beyond the 2 smallest"] == {"files": 7, "first": ["2.env", "3.env", "4.env", "5.env", "6.env"]}
     assert undo("save")["left_out"].keys() == {"ignored by Git, beyond the 2 smallest", "a folder Git ignores"}
@@ -1157,13 +1157,13 @@ def test_commits_stay(repo, prompt, undo):
 def test_a_file_changing_meanwhile_stops_the_undo(forge, project, prompt, undo, monkeypatch):
     prompt()
     write(project, {"src/a.txt": "two\n", "src/b.txt": "two\n"})
-    plan = forge.undo._plan
+    plan = forge.undo_plan._plan
 
     def slow(*args):
         write(project, {"src/a.txt": "written while undo was reading\n"})
         return plan(*args)
 
-    monkeypatch.setattr(forge.undo, "_plan", slow)
+    forge.patch(monkeypatch, "undo", "_plan", slow)
     assert undo("restore", code=1)["error_code"] == "undo-files-moving"
     assert (project / "src/a.txt").read_text().startswith("written") and (project / "src/b.txt").read_text() == "two\n"
 
@@ -1180,7 +1180,7 @@ def test_what_a_killed_save_leaves_does_not_stop_the_next(forge, project, prompt
     """Holding the project's own lock says that no save of it still runs, so its other locks go at once; the one on the packed
     references is every worktree's, and goes when it is old. The finish check has an index and a lock of its own."""
     prompt()
-    store = forge.undo.find_store(project)
+    store = forge.undo_store.find_store(project)
     packed, other = store.folder / "packed-refs.lock", store.folder / f"scratch-{store.index.name}-check.x/index"
     left = [store.folder / name for name in (f"refs/undo/{store.key}/2.lock", f"refs/present/{store.index.name}.lock",
                                              f"scratch-{store.index.name}.x/index.lock")]
@@ -1188,7 +1188,7 @@ def test_what_a_killed_save_leaves_does_not_stop_the_next(forge, project, prompt
         path.parent.mkdir(exist_ok=True)
         path.touch()
     os.utime(packed, (time.time() - 600,) * 2)
-    monkeypatch.setattr(forge.undo, "KEEP", 1)
+    forge.patch(monkeypatch, "undo", "KEEP", 1)
     write(project, {"src/a.txt": "two\n"})
     assert prompt() == "" and [state["id"] for state in undo("list")["states"]] == [2]
     assert not any(path.exists() for path in (*left, packed)) and other.exists()
@@ -1227,7 +1227,7 @@ def test_a_worktree_that_is_long_gone_leaves_nothing_in_the_store(forge, repo, m
     keys = {}
     for name in ("there", "gone", "past"):
         worktree(repo, tmp_path / name)
-        store = forge.undo.save(tmp_path / name, "turn")[2]
+        store = forge.undo_save.save(tmp_path / name, "turn")[2]
         keys[store.key] = name
         store.git("update-ref", f"refs/present/{store.index.name}-check", store.word("rev-parse", f"{store.refs}/1:files"))
         (store.folder / f"check-{store.key}.json").touch()
@@ -1236,10 +1236,10 @@ def test_a_worktree_that_is_long_gone_leaves_nothing_in_the_store(forge, repo, m
         if name != "there":
             git(repo, "worktree", "remove", "--force", str(tmp_path / name))
     git(repo, "worktree", "add", "-q", str(tmp_path / "past"), "HEAD")  # Another one in its place keeps nothing of it.
-    monkeypatch.setattr(forge.undo, "KEEP", 1)
+    forge.patch(monkeypatch, "undo", "KEEP", 1)
     for text in ("two\n", "three\n"):
         write(repo, {"src/a.txt": text})
-        store = forge.undo.save(repo, "turn")[2]
+        store = forge.undo_save.save(repo, "turn")[2]
     left = "\n".join([*(path.name for path in store.folder.iterdir()), store.git("for-each-ref").decode()])
     assert [name for key, name in keys.items() if key in left] == ["there", "gone"]
 
@@ -1248,7 +1248,7 @@ def test_old_states_and_their_content_go(forge, repo, prompt, undo, monkeypatch)
     for number in range(5):
         write(repo, {"src/a.txt": f"{number}\n" * 50})
         prompt(f"turn {number}")
-    store = forge.undo.find_store(repo)
+    store = forge.undo_store.find_store(repo)
     saved = json.loads(store.log.read_text())
     past = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat(timespec="seconds")
     for state in saved["states"][:3]:
@@ -1258,15 +1258,15 @@ def test_old_states_and_their_content_go(forge, repo, prompt, undo, monkeypatch)
     prompt("turn 5")
     assert [state["label"] for state in undo("list")["states"]] == ["turn 5", "turn 4", "turn 3"]
     assert len(store.git("for-each-ref", "refs/undo").splitlines()) == 3
-    monkeypatch.setattr(forge.undo, "TIDY_EVERY", 1)
+    forge.patch(monkeypatch, "undo", "TIDY_EVERY", 1)
 
     def held(state):
         return not subprocess.run(["git", "--git-dir", store.folder, "cat-file", "-e", state["tree"]], capture_output=True, check=False).returncode
 
-    for limit, grace, left in ((-1, forge.undo.GRACE, True), (10**9, "now", False)):
+    for limit, grace, left in ((-1, forge.undo_save.GRACE, True), (10**9, "now", False)):
         # Full: the older half goes at once. Content that looks recent, as another worktree's save may have written it, goes the next day.
-        monkeypatch.setattr(forge.undo, "STORE_LIMIT", limit)
-        monkeypatch.setattr(forge.undo, "GRACE", grace)
+        forge.patch(monkeypatch, "undo", "STORE_LIMIT", limit)
+        forge.patch(monkeypatch, "undo", "GRACE", grace)
         write(repo, {"src/a.txt": f"limit {limit}\n"})
         prompt(f"limit {limit}")
         assert held(saved["states"][3]) == left
@@ -1285,15 +1285,15 @@ def test_content_nothing_names_stays_for_a_while(forge, tmp_path, monkeypatch, l
         if number == 2:
             age(store, hours / 24)
             for name, value in limits.items():
-                monkeypatch.setattr(forge.undo, name, value)
-        store = forge.undo.save(tmp_path, "saved")[2]
-    held = forge.undo._sizes(store.git, [store.word("hash-object", "--stdin", data=b"0\n")])
-    assert len(forge.undo._states(store)["states"]) < 3 and bool(held) == left
+                forge.patch(monkeypatch, "undo", name, value)
+        store = forge.undo_save.save(tmp_path, "saved")[2]
+    held = forge.undo_store.object_sizes(store.git, [store.word("hash-object", "--stdin", data=b"0\n")])
+    assert len(forge.undo_save.read_states(store)["states"]) < 3 and bool(held) == left
 
 
 def test_the_index_is_rebuilt_when_its_content_is_gone(forge, project, prompt, undo):
     prompt()
-    store = forge.undo.find_store(project)
+    store = forge.undo_store.find_store(project)
     write(project, {"src/a.txt": "two\n"})
     store.index.write_bytes(b"not an index")
     prompt("next")
@@ -1303,7 +1303,7 @@ def test_the_index_is_rebuilt_when_its_content_is_gone(forge, project, prompt, u
 
 def test_refusals(forge, project, undo, capsys, monkeypatch, tmp_path):
     assert undo("restore", code=1)["error_code"] == undo("list", code=1)["error_code"] == "undo-nothing-saved"
-    assert forge.undo.find_store(project) is None  # Looking makes nothing.
+    assert forge.undo_store.find_store(project) is None  # Looking makes nothing.
     undo("save")
     assert undo("show", "7", code=1)["error_code"] == "undo-unknown-state"
     monkeypatch.setenv("HOME", str(project))
@@ -1319,7 +1319,7 @@ def test_a_closed_store_says_to_ask_for_approval(forge, project, prompt, undo):
     if os.geteuid() == 0:
         pytest.skip("root opens every folder")
     prompt()
-    folder = forge.undo.find_store(project).folder
+    folder = forge.undo_store.find_store(project).folder
     write(project, {"src/a.txt": "two\n"})
     for path in (folder, folder / "objects"):
         path.chmod(0o500)
@@ -1334,7 +1334,7 @@ def test_a_closed_store_says_to_ask_for_approval(forge, project, prompt, undo):
 def test_a_garbled_event_still_saves(forge, monkeypatch, capsys, project):
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"{not json")))
     assert forge.entrypoint.main(["hooks", "run", "undo", "--host", "codex", "--target-dir", str(project)]) == 0
-    assert forge.undo.find_store(project)
+    assert forge.undo_store.find_store(project)
 
 
 def test_a_failing_hook_says_why_and_blocks_nothing(forge, monkeypatch, capsys, tmp_path):
@@ -1394,10 +1394,10 @@ def test_a_build_outside_a_repository_or_beside_a_closed_one_goes_on(forge, proj
     if (project / ".git").is_dir():
         def closed(*args):
             raise PermissionError(1, "Operation not permitted")
-        monkeypatch.setattr(forge.undo, "save", closed)
+        forge.patch(monkeypatch, "undo", "save", closed)
     code, payload = invoke(forge, capsys, "implement-setup", "--sections-dir", str(plan / "sections"), "--target-dir", str(project), "--flight", "off")
     assert code == 0, payload
-    assert forge.undo.find_store(project) is None
+    assert forge.undo_store.find_store(project) is None
 
 
 def test_the_list_reads_as_text(project, prompt, forge, capsys):
@@ -1407,7 +1407,7 @@ def test_the_list_reads_as_text(project, prompt, forge, capsys):
     forge.entrypoint.main(["--pretty", "undo", "list", "--target-dir", str(project)])
     first, second, changed, kept = capsys.readouterr().out.splitlines()
     assert first.endswith("before “undo that”") and second.endswith("before “make a two”") and changed.strip() == "then changed: src/a.txt"
-    assert kept == f"Kept in {forge.undo.find_store(project).folder}"
+    assert kept == f"Kept in {forge.undo_store.find_store(project).folder}"
 
 
 NAMES = ("a", "b", "d/x", "d/y", "d/e/z", "build/out", "notes.log", "k.env", "é.txt", "sp ace", "-dash", "d", "build", "*.star",
@@ -1475,21 +1475,21 @@ def opened(root):
 def simulate(forge, root, seed, rounds=6):
     """Random work, saves and undos, some of them killed halfway, with work since, or refused by a folder, then run again.
     After each, every file is as it was, or in a state the answer names; and it is as the state gone back to holds it, or named."""
-    undo, rng = forge.undo, random.Random(seed)
-    steps = {name: getattr(undo, name) for name in ("_take_away", "_bring_back")}
+    rng = random.Random(seed)
+    steps = {name: getattr(forge.undo_restore, name) for name in ("_take_away", "_bring_back")}
 
     def killed(step):
         def part(store, plan):
             some = {name for name in plan.does if rng.random() < .5}
-            step(store, undo.Plan(*({name: item for name, item in value.items() if name in some} if isinstance(value, dict) else value
-                                    for value in vars(plan).values())))
+            step(store, forge.undo_plan.Plan(*({name: item for name, item in value.items() if name in some} if isinstance(value, dict) else value
+                                               for value in vars(plan).values())))
             raise Killed
         return part
 
     def held(store, number):
-        [tree] = [state["tree"] for state in undo._states(store)["states"] if state["id"] == number]
-        entries = undo._entries(store, tree)
-        sizes = undo._sizes(store.git, {entry.blob for entry in entries.values()})
+        [tree] = [state["tree"] for state in forge.undo_save.read_states(store)["states"] if state["id"] == number]
+        entries = forge.undo_plan.tree_entries(store, tree)
+        sizes = forge.undo_store.object_sizes(store.git, {entry.blob for entry in entries.values()})
         contents = dict(forge.lost_files._read(store.git, list(sizes), sizes))
         return {store.same(name): contents[entry.blob] for name, entry in entries.items()}
 
@@ -1497,33 +1497,33 @@ def simulate(forge, root, seed, rounds=6):
         with opened(root):
             return {store.same(name): os.fsencode(body) if isinstance(body, str) else body for name, body in disk(root).items()}
 
-    undo.save(root, "turn")
+    forge.undo_save.save(root, "turn")
     for _ in range(rounds):
         for _ in range(rng.randint(1, 5)):
             work(rng, root)
-        store, draw, half, warnings = undo.find_store(root), rng.random(), None, []
+        store, draw, half, warnings = forge.undo_store.find_store(root), rng.random(), None, []
         if draw < .4:
-            undo.save(root, rng.choice(["turn", "command", "section", "saved"]), session=rng.choice("ab"))
+            forge.undo_save.save(root, rng.choice(["turn", "command", "section", "saved"]), session=rng.choice("ab"))
             continue
         if draw < .5:
             age(store, rng.choice([.5, 20]))
             if (root / ".git").is_dir():
                 git(root, "gc", "-q", "--prune=now")
             continue
-        number = rng.choice([None, rng.choice(undo._states(store)["states"])["id"]])
+        number = rng.choice([None, rng.choice(forge.undo_save.read_states(store)["states"])["id"]])
         paths = [rng.choice(NAMES)] if rng.random() < .2 else []
         before = files(store)
         try:
-            goal = undo.show(store, number, paths)["state"]["id"]
-        except undo.UndoError as exc:
+            goal = forge.undo_restore.show(store, number, paths)["state"]["id"]
+        except forge.undo_store.UndoError as exc:
             assert exc.code == "undo-nothing-to-undo", exc
             continue
         while rng.random() < .3:
             name = rng.choice(list(steps))
-            setattr(undo, name, killed(steps[name]))
-            with suppress(Killed, undo.UndoError):
-                undo.restore(store, number, paths)
-            setattr(undo, name, steps[name])
+            setattr(forge.undo_restore, name, killed(steps[name]))
+            with suppress(Killed, forge.undo_store.UndoError):
+                forge.undo_restore.restore(store, number, paths)
+            setattr(forge.undo_restore, name, steps[name])
             half = files(store)
         if half is not None and rng.random() < .5:
             work(rng, root)
@@ -1532,11 +1532,11 @@ def simulate(forge, root, seed, rounds=6):
                 before.pop(name, None)
                 before |= {name: later[name]} if name in later else {}
         try:
-            done = undo.restore(store, number, paths)
-        except undo.UndoError as exc:
+            done = forge.undo_restore.restore(store, number, paths)
+        except forge.undo_store.UndoError as exc:
             assert exc.code == "undo-incomplete", exc
             with opened(root):
-                done = undo.restore(store, exc.details["state"]["id"], paths)
+                done = forge.undo_restore.restore(store, exc.details["state"]["id"], paths)
             assert done["saved_before"] == exc.details["saved_before"]
             warnings = exc.details.get("warnings", [])
         assert done["state"]["id"] == goal
@@ -1546,8 +1546,8 @@ def simulate(forge, root, seed, rounds=6):
         for name, body in before.items():
             assert body == after.get(name) or any(body == some.get(name) for some in saved), f"{name} is lost"
         for name, body in then.items():
-            if not paths or store.same(paths[0]) in undo._lineage(name):
-                assert after.get(name) == body or not kept.isdisjoint(undo._lineage(name)), f"{name} did not come back"
+            if not paths or store.same(paths[0]) in forge.undo_scan.lineage(name):
+                assert after.get(name) == body or not kept.isdisjoint(forge.undo_scan.lineage(name)), f"{name} did not come back"
             else:
                 assert after.get(name) == before.get(name), f"{name} was not named"
 
@@ -1555,7 +1555,7 @@ def simulate(forge, root, seed, rounds=6):
 @pytest.mark.parametrize("seed", range(4))
 def test_random_work_is_never_lost(forge, project, monkeypatch, seed):
     for name, limit in (("FILE_LIMIT", 4000), ("IGNORED_LIMIT", 600), ("IGNORED_FILES", 3), ("FIRST", 1000)):
-        monkeypatch.setattr(forge.undo, name, limit)
+        forge.patch(monkeypatch, "undo", name, limit)
     if (project / ".git").is_dir():
         git(project, "config", "core.ignorecase", str(bool(seed % 2)).lower())
     simulate(forge, project, seed)

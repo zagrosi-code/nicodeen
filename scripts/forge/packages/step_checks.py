@@ -12,9 +12,9 @@ from ..changes import provenance as _provenance
 from ..checks import run_counts as _run_counts
 from ..checks import verification as _verification
 from ..core import child_process as _child_process
-from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..plan import evidence as _evidence
 from . import installed_copies as _copies
 from . import manager_commands as _managers
@@ -32,7 +32,7 @@ def _place(root: Path) -> Path:
 
 def _run(root: Path, command: str, timeout: float) -> dict[str, Any]:
     """One check, with its outcome, its count of tests and the end of what it printed."""
-    ran = _verification._capture(_child_process.shell(command), root, timeout)
+    ran = _verification.run_check(_child_process.shell(command), root, timeout)
     said = (ran["stdout_tail"].rstrip() + "\n" + ran["stderr_tail"].rstrip()).strip()
     return {"command": command, "outcome": ran["outcome"], "exit": ran["exit_code"], "seconds": ran.get("seconds"), "tests": ran.get("tests"), "said": ran.get("error") or said}
 
@@ -64,13 +64,13 @@ def _weigh(before: dict[str, Any], now: dict[str, Any]) -> tuple[str, str]:
             return "mended", "it failed before the step"
         ran = [_run_counts.executed(tests) if tests else None for tests in counts]
         if ran[0] is not None and ran[1] is not None and ran[1] < ran[0]:
-            return "fewer tests", f"it ran {_output.plural(ran[1], 'test')}, and {ran[0]} before the step"
+            return "fewer tests", f"it ran {_wording.plural(ran[1], 'test')}, and {ran[0]} before the step"
         return "passes", ""
     over = " (it did not finish in time)" if now["outcome"] == "timed_out" else ""
     if before["outcome"] == "passed":
         return "broken", f"it passed before the step and fails now{over}"
     if all(counts) and counts[1]["failed"] > counts[0]["failed"]:
-        return "worse", f"{_output.plural(counts[0]['failed'], 'test')} failed before the step, and {counts[1]['failed']} now"
+        return "worse", f"{_wording.plural(counts[0]['failed'], 'test')} failed before the step, and {counts[1]['failed']} now"
     return "failed before", "it failed before the step too, so it says nothing about the step"
 
 

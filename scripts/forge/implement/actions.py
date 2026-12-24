@@ -111,17 +111,17 @@ def _listed_changes(planning_dir: Path, events: list[dict]) -> list[dict]:
     row drops for each such event: the pair's copy, or else the one a later run saved again, which names its step or
     receipt. Other saved events never merge, so two changes saved in one second with one finding list alike."""
     from ..checks import compatibility
-    from . import scheduling
+    from ..checks import pair_chain
 
     listed, kept = list(events), []
     for section in sections.check_section_progress(planning_dir).get("sections", []):
         pair = compatibility.kept_pair(planning_dir, section)
-        copies = [] if pair is None else [*scheduling.lost_reanchors(section, events, pair),
-                                          *scheduling.lost_amendments(section, events, pair)]
+        copies = [] if pair is None else [*pair_chain.lost_reanchors(section, events, pair),
+                                          *pair_chain.lost_amendments(section, events, pair)]
         again = [event for event in events
-                 if scheduling.saved_again(event) and not scheduling.names_nothing(event, section)]
+                 if pair_chain.saved_again(event) and not pair_chain.names_nothing(event, section)]
         for event in events:
-            if not scheduling.names_nothing(event, section):
+            if not pair_chain.names_nothing(event, section):
                 continue
             for pool in (copies, again):
                 shown = next((index for index, copy in enumerate(pool)

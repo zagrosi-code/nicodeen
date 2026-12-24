@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 
 from ..core import child_process
-from ..testing import mutation
+from ..testing import project_copy
 from .diffs import _decoded
 from .git_listing import look_up_entry, named_from
 from .integrity import CODE_SUFFIXES
@@ -227,7 +227,7 @@ def read(root: Path, revision: str | None = None, *, sources_only=False) -> Snap
 
 
 def probe(folder, argv, timeout, *, prompt=None, output_limit=child_process.OUTPUT_LIMIT):
-    env, _, _ = mutation._environment(folder, [])
+    env, _, _ = project_copy.clean_environment(folder, [])
     env = {key: value for key, value in env.items() if not key.startswith("GIT_")}
     env["GIT_CEILING_DIRECTORIES"] = str(folder.parent)
     env["PYTHONPATH"] = os.pathsep.join(str(path) for path in (folder, folder / "src"))

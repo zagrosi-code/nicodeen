@@ -10,52 +10,14 @@ from statistics import median
 from ..core import output, storage
 
 
-def add_commands(sub, invoke_command):
-    group = sub.add_parser("outcomes", help="Evaluate skill trials, measure changes and prepare local handoffs.")
-    actions = group.add_subparsers(dest="action", required=True)
-    for action, help_text in (
-        ("design", "Schedule paired trials with an unrelated control."),
-        ("compare", "Compare trial observations against their original design."),
-        ("score", "Summarise reported change outcomes with denominators."),
-        ("preview", "Draft a feature handoff without posting it."),
-        ("intake", "Deduplicate local issue, alert and release events into bounded drafts."),
-        ("reproduce", "Run a trusted local driver on disposable copies of one reviewed event's build."),
-    ):
-        parser = actions.add_parser(action, help=help_text)
-        if action in {"design", "compare"}:
-            parser.add_argument("--spec", required=True, help="Trial design JSON file.")
-            if action == "compare":
-                parser.add_argument("--runs", required=True, help="Observed assignments as a JSON array.")
-        elif action == "score":
-            parser.add_argument("--changes", required=True, help="Change observations as a JSON array.")
-        else:
-            parser.add_argument("--target-dir", default=".")
-            if action in {"intake", "reproduce"}:
-                parser.add_argument("--events", required=True, help="Local JSON array with kind, key and revision.")
-            if action == "intake":
-                parser.add_argument("--handled", help="JSON array of previously handled fingerprints.")
-                parser.add_argument("--limit", type=int, default=3, help="Maximum number of drafts (1–25).")
-            elif action == "reproduce":
-                parser.add_argument("--fingerprint", required=True, help="One fingerprint returned by intake.")
-                parser.add_argument("--driver", required=True, help="Reviewed Python file for control and reported cases.")
-                parser.add_argument("--expect", required=True, help="Public failure label expected on stdout.")
-                parser.add_argument("--proposal", required=True, help="Public proposed change for a confirmed failure.")
-                parser.add_argument("--timeout", type=int, default=30, help="Seconds per case (1–60).")
-                parser.add_argument("--status", action="store_true", help="Recheck the receipt without running code.")
-            else:
-                parser.add_argument("--feature", required=True)
-                parser.add_argument("--request", required=True, help="Public issue or local request reference.")
-                parser.add_argument("--decision", required=True, help="Open question for reviewers.")
-        parser.set_defaults(func=invoke_command, handler=("delivery.outcomes", "run"))
-
-
 def _read(path: Path | str):
-    from ..team import team_git, team_state
+    from ..core import models
+    from ..team import team_git
 
     raw = storage.read_no_follow(str(Path(path).absolute()), 4 * 1024 * 1024)
     try:
         return team_git.decode_json(raw)
-    except team_state.TeamError as exc:
+    except models.TeamError as exc:
         raise ValueError("Supply unambiguous JSON with unique keys.") from exc
 
 

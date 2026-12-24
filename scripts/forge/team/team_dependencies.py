@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ..core import models as _models
 from . import team_state as _state
 
 
@@ -10,7 +11,7 @@ def _observe(path: str, root: Path):
     """Retain the literal even when its local alias cannot be inspected safely."""
     try:
         aliases = _state.normalize_paths([path], root)
-    except _state.TeamError:
+    except _models.TeamError:
         return [path], None, False
     return aliases, _state._inode(root, path), True
 

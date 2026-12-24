@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from ..core import output, policy, storage
+from ..core import output, policy, storage, wording
 from ..implement import state, state_first
 from ..install import capabilities
 from ..plan import sections
@@ -249,7 +249,7 @@ def _text(result: dict) -> list[str]:
                  for note in result["notes"])
     lines.extend(result["warnings"])
     lines.extend([f"Topics: {', '.join(result['topics'])}", result["follow_up"]])
-    return output.printable_lines(lines)
+    return wording.printable_lines(lines)
 
 
 def run(args) -> int:

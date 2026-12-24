@@ -9,16 +9,22 @@ import argparse
 import re
 
 from ..core import command_args as _command_args
+from ..core import evidence_text as _evidence_text
 from ..core import markdown as _markdown
+from ..core import markdown_layout as _markdown_layout
 from ..core import models as _models
 from ..core import output as _output
+from ..core import plan_blocks as _plan_blocks
 from ..core import policy as _policy
 from ..core import quality as _quality
+from ..core import recognize_tests as _recognize_tests
 from ..core import storage as _storage
+from ..core import wording as _wording
 from . import artifacts as _artifacts
 from . import context_links as _context_links
 from . import ownership as _ownership
 from . import planning_contract as _planning_contract
+
 
 def context_budget(args: argparse.Namespace) -> int:
     planning_dir = _storage.resolve_path(args.planning_dir)
@@ -47,7 +53,7 @@ def context_budget(args: argparse.Namespace) -> int:
             _quality.finding(
                 "medium",
                 "context-budget-exceeded",
-                f"Planning artifacts total {_output.plural(total_words, 'word')}, above budget {args.max_words}.",
+                f"Planning artifacts total {_wording.plural(total_words, 'word')}, above budget {args.max_words}.",
                 planning_dir,
                 "Prefer section-specific context, summaries, and trace exports before implementation.",
             )
@@ -125,14 +131,14 @@ def context_blocks(text: str) -> list[tuple[int, str, set[str]]]:
 
     for number, line in enumerate(text.splitlines(), 1):
         stripped = line.strip()
-        if not fence and _markdown.opens_meta_block(stripped):
+        if not fence and _plan_blocks.opens_meta_block(stripped):
             flush()
             metadata = True
         if metadata:
             if "-->" in line:
                 metadata = False
             continue
-        heading = _markdown.atx_heading(line) if not fence else None
+        heading = _markdown_layout.atx_heading(line) if not fence else None
         if not fence and re.match(r"^(?:[-+*]|\d+[.)])\s", line):
             flush()
         if heading:
@@ -145,9 +151,9 @@ def context_blocks(text: str) -> list[tuple[int, str, set[str]]]:
             flush()
             continue
         if fence:
-            if _markdown.markdown_fence_closes(line, *fence):
+            if _markdown_layout.markdown_fence_closes(line, *fence):
                 fence = None
-        elif opening := _markdown.markdown_fence_opening(line):
+        elif opening := _markdown_layout.markdown_fence_opening(line):
             fence = opening[:2]
         if not lines:
             start = number
@@ -166,7 +172,7 @@ def selected_context_blocks(text: str, reqs: set[str]) -> list[tuple[int, str]]:
         rows = block.splitlines()
         if not reqs:
             selected.append((line, block))
-        elif not _markdown.markdown_fence_opening(rows[0]) and any(
+        elif not _markdown_layout.markdown_fence_opening(rows[0]) and any(
             re.fullmatch(r"\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*", row) for row in rows[:2]
         ):
             row_scoped = any(
@@ -233,7 +239,7 @@ def build_context(planning_dir: Path, section: str | None, max_words: int, line_
         if contract:
             source_spans = [span for req, span in contract["source_spans"].items() if not section or req in reqs]
             source_lines = _storage.read_text(compact["source"]).splitlines()
-    names = ("spec", "plan") if _markdown.is_lean_depth(_artifacts.planning_depth(planning_dir)) else ("spec", "plan", "tdd", "decisions", "risks", "traceability")
+    names = ("spec", "plan") if _policy.is_lean_depth(_artifacts.planning_depth(planning_dir)) else ("spec", "plan", "tdd", "decisions", "risks", "traceability")
     sources = []
     seen_paths: set[Path] = set()
     for name in names:
@@ -245,7 +251,7 @@ def build_context(planning_dir: Path, section: str | None, max_words: int, line_
             text = _artifacts.planning_artifact_text(planning_dir, name, path)
             blocks = selected_context_blocks(text, reqs) if not section or reqs else []
             shared = bool(section and any(
-                not ids and any(line.strip() and not _markdown.atx_heading(line) for line in block.splitlines())
+                not ids and any(line.strip() and not _markdown_layout.atx_heading(line) for line in block.splitlines())
                 for _, block, ids in context_blocks(text)
             ))
             if blocks or shared:
@@ -292,7 +298,7 @@ def build_context(planning_dir: Path, section: str | None, max_words: int, line_
             if covered:
                 blocks = [(line, block) for line, block in blocks if not any(block.strip() in body for body in covered)]
                 shared = shared and any(
-                    not ids and block.strip() and not all(_markdown.atx_heading(line) for line in block.splitlines())
+                    not ids and block.strip() and not all(_markdown_layout.atx_heading(line) for line in block.splitlines())
                     and not any(block.strip() in body for body in covered)
                     for _, block, ids in context_blocks(_artifacts.planning_artifact_text(planning_dir, name, path))
                 )
@@ -329,7 +335,7 @@ def build_context(planning_dir: Path, section: str | None, max_words: int, line_
             used += cost
     content = "\n\n".join(parts) + "\n"
     result = {"success": True, "content": content, "word_count": _markdown.word_count(content), "max_words": max_words,
-              "requirements": sorted(reqs), "files": _ownership.extract_section_owned_paths(section_text), "tests": _markdown.section_owned_test_names(section_text)}
+              "requirements": sorted(reqs), "files": _ownership.extract_section_owned_paths(section_text), "tests": _recognize_tests.section_owned_test_names(section_text)}
     if omitted:
         result.update({"omitted_sources": omitted[:20], "omitted_source_count": len(omitted)})
     return result
@@ -393,13 +399,13 @@ def implementation_packet(args: argparse.Namespace) -> int:
             artifacts["spec"] = _artifacts.requirement_source_spec(planning_dir) or artifacts["plan"]
             texts = {name: _artifacts.planning_artifact_text(planning_dir, name, path) if (path := artifacts.get(name)) else ""
                      for name in ("spec", "plan", "tdd")}
-            ids = {name: context_requirement_ids(_markdown.visible_markdown(text)) for name, text in texts.items()}
+            ids = {name: context_requirement_ids(_markdown_layout.visible_markdown(text)) for name, text in texts.items()}
             if not detached and _artifacts.compact_plan_descriptor(planning_dir):
                 mapped_ids, errors = _planning_contract.requirements(planning_dir)
                 ids["spec"] = set(mapped_ids) if not errors else set()
-            if not _markdown.has_verification(texts["tdd"]):
+            if not _evidence_text.has_verification(texts["tdd"]):
                 ids["tdd"] = set()
-            section_tests = _markdown.has_verification(section_text)
+            section_tests = _evidence_text.has_verification(section_text)
             gaps = {req: [name for name in ("spec", "plan", "tdd") if req not in ids[name] and not (name == "tdd" and section_tests)]
                     for req in packet["requirements"]}
             gaps = {req: missing for req, missing in gaps.items() if missing}
@@ -498,7 +504,7 @@ def tdd_skeletons(args: argparse.Namespace) -> int:
             if not artifacts["tdd"] or not artifacts["tdd"].exists():
                 return _output.print_json({"success": False, "error": "codex-plan-tdd.md is missing"}, 1)
             text = _storage.read_text(artifacts["tdd"])
-            tests = _markdown.test_names(text)
+            tests = _recognize_tests.test_names(text)
             ext = {"pytest": "py", "vitest": "ts", "go": "go", "rust": "rs"}[args.framework]
             filename = f"test_skeleton.{ext}"
             if args.framework == "pytest":

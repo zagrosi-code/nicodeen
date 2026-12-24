@@ -58,7 +58,7 @@ def test_a_team_lock_waiter_waits_without_writing_into_the_held_lock(forge, repo
     local = forge.team_config.LocalTeam(forge.team_git.Repository.discover(alice))
     lock = local.directory / "lock"
     with held_while_empty(forge, lock):
-        with pytest.raises(forge.team_state.TeamError) as busy, local.locked(timeout=0.05):
+        with pytest.raises(forge.models.TeamError) as busy, local.locked(timeout=0.05):
             pass
         assert busy.value.code == "team-local-busy" and lock.stat().st_size == 0
     with local.locked():

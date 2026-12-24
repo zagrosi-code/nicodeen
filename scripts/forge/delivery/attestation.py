@@ -17,8 +17,8 @@ from ..changes import git_listing
 from ..checks import mutable_inputs
 from ..checks.red_runs import precedes
 from ..checks.verification import NO_VERDICT
-from ..core import output, policy, storage
-from ..core.policy import DEFERRED_REVIEW
+from ..core import output, readable_run, storage, tool_files
+from ..core.policy import DEFERRED_REVIEW, EVIDENCE_DIRS, PRODUCT
 from ..detached.handoff_wire import reject_json_constant
 from ..implement.actions import uncovered_deferrals
 from ..team.team_git import _REPOSITORY_ENV, _object
@@ -33,7 +33,7 @@ STATEMENT_LIMIT = 16 * 1024 * 1024
 # Forge nests about eight levels; the bound keeps every later walk of hostile input off the recursion limit.
 STATEMENT_DEPTH = 64
 # attest-build writes statements here; Forge-era ones under the other evidence folder still verify.
-EVIDENCE = policy.EVIDENCE_DIRS[0]
+EVIDENCE = EVIDENCE_DIRS[0]
 # actions/attest splits `subject-path` on commas and line breaks and expands globs, so names stay literal.
 STATEMENT_NAME = re.compile(r"[A-Za-z0-9._/-]+")
 NAME_RULE = "Signing needs statement names of letters, digits, '.', '_', '-' and '/'"
@@ -132,7 +132,7 @@ def _without_statements(target: Path, tree: str, prefix: str = "") -> str | None
         mode, kind, oid = header.split(b" ")
         path = prefix + os.fsdecode(name)
         if kind == b"tree" and any(f"{folder}/".startswith(f"{path}/") or path.startswith(f"{folder}/")
-                                   for folder in policy.EVIDENCE_DIRS):
+                                   for folder in EVIDENCE_DIRS):
             child = _without_statements(target, oid.decode(), f"{path}/")
             changed |= child != oid.decode()
             if child is None:
@@ -172,7 +172,7 @@ def dirty_paths(target: Path) -> list[str]:
                   "--ignore-submodules=none", "--", ".")
     entries = [(entry[:2], os.fsdecode(entry[3:])) for entry in status.split(b"\0") if entry]
     # A clean checkout lacks the bytecode a test run caches, which Python loads only for the source beside it.
-    paths = [path for state, path in entries if not (state == b"??" and mutable_inputs.cached_bytecode(path))]
+    paths = [path for state, path in entries if not (state == b"??" and tool_files.cached_bytecode(path))]
     # Skip-worktree (S) and assume-unchanged (lowercase) entries hide edits from status.
     paths += [os.fsdecode(entry[2:]) for entry in _git(target, "ls-files", "-v", "-z").split(b"\0")
               if entry[:1] == b"S" or entry[:1].islower()]
@@ -265,7 +265,7 @@ def build(args) -> int:
         status = state.implementation_recording_status(planning, target_dir=target)
         if unproven := status["unproven_sections"]:
             return _refuse("unproven-sections", "Blocked and disputed sections are unproven, never finished: "
-                                                + "; ".join(output.unproven_summary(section, entry) for section, entry in unproven.items())
+                                                + "; ".join(readable_run.unproven_summary(section, entry) for section, entry in unproven.items())
                                                 + f". Report them and ask the user to rule: {state.RULING}.",
                            unproven_sections=unproven)
         if not status["sections_recorded_complete"]:
@@ -580,8 +580,8 @@ def verify_statement(path: Path, target: Path, *, require_records: bool = False,
     errors += _digest_errors(predicate["records"], target)
     version = _forge_version()
     if (built := predicate["builder"]["version"]) != version:
-        strict.append(f"recollect-skipped: built by {policy.PRODUCT} {built}, running {version}; rebuild with "
-                      f"{policy.PRODUCT} {version} or verify with {policy.PRODUCT} {built}")
+        strict.append(f"recollect-skipped: built by {PRODUCT} {built}, running {version}; rebuild with "
+                      f"{PRODUCT} {version} or verify with {PRODUCT} {built}")
     elif not errors:
         # This release builds only the current predicate type, so a statement naming it as builder carries that type.
         errors += [] if statement["predicateType"] == PREDICATE_TYPE else ["recollect-mismatch: predicateType"]
@@ -600,7 +600,7 @@ def _changed_statements(target: Path, revision: str) -> list[Path]:
         raise EvidenceError("invalid-revision", f"No merge base with {revision}: {exc}; fetch the full history, such "
                                                 "as fetch-depth: 0 in actions/checkout") from exc
     names = _git(target, "diff-tree", "-r", "-z", "--name-only", "--no-renames", "--diff-filter=d", base, "HEAD",
-                 "--", *policy.EVIDENCE_DIRS).split(b"\0")
+                 "--", *EVIDENCE_DIRS).split(b"\0")
     paths = [os.fsdecode(name) for name in names if mutable_inputs.is_statement(os.fsdecode(name))]
     # CI passes these names on to signing steps, which would split or expand them.
     if unsafe := [path for path in paths if not STATEMENT_NAME.fullmatch(path)]:

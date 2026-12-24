@@ -54,7 +54,7 @@ def test_readable_coverage_keeps_each_requirement_with_its_missing_artifacts(for
     payload = {"success": False, "error": ERROR,
                "coverage_gaps": {"REQ-002": ["tdd"], "REQ-001": ["spec", "plan"]}}
     before = copy.deepcopy(payload)
-    pretty = forge.output.format_pretty(payload)
+    pretty = forge.readable.format_pretty(payload)
 
     assert pretty.count(ERROR) == 1
     for requirement, missing, other in (("REQ-001", ("spec", "plan"), ("tdd", "REQ-002")),
@@ -69,5 +69,5 @@ def test_readable_coverage_keeps_each_requirement_with_its_missing_artifacts(for
 def test_empty_coverage_map_preserves_failure_without_inventing_details(forge):
     # The producer also uses an empty map when the selected section has no IDs.
     payload = {"success": False, "error": ERROR, "coverage_gaps": {}}
-    assert forge.output.format_pretty(payload) == f"nicodeen\nStatus: FAIL\nError: {ERROR}"
+    assert forge.readable.format_pretty(payload) == f"nicodeen\nStatus: FAIL\nError: {ERROR}"
     assert payload == {"success": False, "error": ERROR, "coverage_gaps": {}}

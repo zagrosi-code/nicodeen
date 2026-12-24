@@ -1,7 +1,6 @@
 """Hand a group of a plan's sections to another checkout, which checks it on that exact commit: `section-group`."""
 from __future__ import annotations
 
-import argparse
 from datetime import datetime, timezone
 import re
 import os
@@ -9,29 +8,10 @@ from pathlib import Path
 import uuid
 
 
-def add_commands(sub, invoke_command):
-    command = sub.add_parser("section-group", help="Hand off and verify selected sections on an exact Git tree.")
-    actions = command.add_subparsers(dest='group_action', required=True)
-    for action in ('create', 'inspect', 'verify'):
-        parser = actions.add_parser(action)
-        parser.set_defaults(func=invoke_command, handler=('team.section_groups', 'run'))
-        parser.add_argument('--target-dir', default='.')
-        if action == 'create':
-            parser.add_argument('--planning-dir', required=True)
-            parser.add_argument('--pr', help='Pull request identifier for reporting.')
-            parser.add_argument('--sections', nargs='+', required=True)
-        else:
-            parser.add_argument('--handoff', required=True)
-        if action == 'verify':
-            parser.add_argument('--omit-output', action='store_true', help='Omit stdout and stderr from the receipt.')
-            parser.add_argument('--timeout', type=int, default=540)
-            parser.add_argument('argv', nargs=argparse.REMAINDER)
-
-
 def _fail(message):
-    from . import team_state
+    from ..core import models
 
-    raise team_state.TeamError('section-group-invalid', message)
+    raise models.TeamError('section-group-invalid', message)
 
 
 def _describe(repo, target, planning, selected, pull_request):
@@ -139,8 +119,9 @@ def _check_snapshot(root, expected):
 
 def verify(repo, identity, argv, timeout):
     from ..core import child_process
+    from ..core import models
     from ..core.throwaway import ThrowawayFolder
-    from . import team_git, team_state
+    from . import team_git
 
     if not argv or not 0 < timeout <= 86400:
         _fail('Supply a local check command after -- and a timeout between 1 and 86400 seconds.')
@@ -161,7 +142,7 @@ def verify(repo, identity, argv, timeout):
         finished_at = datetime.now(timezone.utc).isoformat()
         try:
             _check_snapshot(clone, identity['commit_sha'])
-        except team_state.TeamError as exc:
+        except models.TeamError as exc:
             observed['snapshot_error'] = str(exc)
         return {'run_id': uuid.uuid4().hex, 'command': argv, 'started_at': started_at,
                 'finished_at': finished_at, **observed}

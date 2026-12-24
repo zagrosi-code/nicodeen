@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from test_guardrails import hooks, project_command, settings_file
+from guard_support import hooks, project_command, settings_file
 
 ROOT = Path(__file__).resolve().parents[1]
 HANDOFF = "src/parcel/handoff.py"
@@ -195,10 +195,10 @@ def test_a_word_that_starts_quoted_ends_at_its_closing_quote(forge, capsys, monk
     """PowerShell reads `'a'/b` as two words, POSIX shells as one, so neither the permission hook nor a brief takes it."""
     for quoted in (False, True):
         for command in ("cat 'src/'a.py", 'cat "src/"a.py', "cat 'src/'\"a.py\""):
-            assert forge.hooks.command_words(command, quoted=quoted) is None, (command, quoted)
-    helper = forge.hooks.CLI_PATH
-    assert not forge.hooks.allows(f"python3 '{helper.parent}/x'/../{helper.name} status")
-    assert forge.hooks.allows(f"python3 '{helper}' status")
+            assert forge.helper_allowlist.command_words(command, quoted=quoted) is None, (command, quoted)
+    helper = forge.hook_launcher.CLI_PATH
+    assert not forge.helper_allowlist.allows(f"python3 '{helper.parent}/x'/../{helper.name} status")
+    assert forge.helper_allowlist.allows(f"python3 '{helper}' status")
     assert briefed(forge, capsys, monkeypatch, repo, shell(repo, "cat 'src/parcel/'handoff.py")) == []
 
 
@@ -206,7 +206,7 @@ def test_a_quoted_first_word_gets_no_brief(forge, capsys, monkeypatch, repo):
     """PowerShell reads a quoted first word as a string and stops at the next word, so nothing is read there."""
     for quoted in (False, True):
         for command in (f"'cat' {HANDOFF}", f'"cat" {HANDOFF}', f"  'cat' {HANDOFF}"):
-            assert forge.hooks.command_words(command, quoted=quoted) is None, (command, quoted)
+            assert forge.helper_allowlist.command_words(command, quoted=quoted) is None, (command, quoted)
     assert briefed(forge, capsys, monkeypatch, repo, shell(repo, f"'cat' {HANDOFF}"), host="codex") == []
 
 
@@ -282,9 +282,9 @@ def test_other_tools_and_events_brief_nothing(forge, capsys, monkeypatch, repo, 
 
 def test_permission_splitter_refuses_doubled_quotes(forge):
     helper = f'python3 "{forge.package.CLI_PATH}"'
-    assert forge.hooks.allows(f"{helper} status --path 'x y'")
+    assert forge.helper_allowlist.allows(f"{helper} status --path 'x y'")
     for tail in ("status --path 'x''y'", 'status --path "x""y"', "status --path ''"):
-        assert not forge.hooks.allows(f"{helper} {tail}"), tail
+        assert not forge.helper_allowlist.allows(f"{helper} {tail}"), tail
 
 
 # What a brief says.
@@ -366,7 +366,7 @@ def test_brief_cuts_long_rules_and_stays_within_four_thousand_characters(forge, 
 
 def test_a_file_that_does_not_fit_waits_for_a_later_read(forge, capsys, monkeypatch, repo):
     alone = context(run(forge, capsys, monkeypatch, repo, read(repo, HANDOFF, session="s0"))[1])
-    monkeypatch.setattr(forge.hooks, "BRIEF_LIMIT", len(alone) + 5)
+    monkeypatch.setattr(forge.hook_table, "BRIEF_LIMIT", len(alone) + 5)
     assert briefed(forge, capsys, monkeypatch, repo, shell(repo, f"cat {HANDOFF} src/parcel/route.py")) == [HANDOFF]
     _code, later, _ = run(forge, capsys, monkeypatch, repo, read(repo, "src/parcel/route.py"))
     assert context(later).splitlines()[1:] == [
@@ -376,7 +376,7 @@ def test_a_file_that_does_not_fit_waits_for_a_later_read(forge, capsys, monkeypa
 def test_a_rule_too_long_for_the_room_leaves_only_the_command(forge, capsys, monkeypatch, repo):
     lessons(repo, lesson("long-rule", "word " * 300))
     line = "- MUST long-rule (.nicodeen/lessons.md:1): " + "x" * 600
-    monkeypatch.setattr(forge.hooks, "BRIEF_LIMIT", len(INTRO) + len("\nsrc/parcel/route.py:\n") + len(line) - 5)
+    monkeypatch.setattr(forge.hook_table, "BRIEF_LIMIT", len(INTRO) + len("\nsrc/parcel/route.py:\n") + len(line) - 5)
     _code, answer, _ = run(forge, capsys, monkeypatch, repo, read(repo, "src/parcel/route.py"))
     lines = context(answer).splitlines()
     assert lines[1] == "src/parcel/route.py:" and lines[2].startswith("+1 more: ") and len(lines) == 3
@@ -388,11 +388,11 @@ def test_a_file_squeezed_out_by_another_waits_for_a_later_read(forge, capsys, mo
             lesson("second-rule", "word " * 300, paths="src/other.py"))
     alone = context(run(forge, capsys, monkeypatch, repo, read(repo, "src/parcel/route.py", session="s0"))[1])
     more = f"src/other.py:\n+1 more: {forge.rule_briefs._select_command(repo, 'src/other.py')}"
-    full = forge.hooks.BRIEF_LIMIT
-    monkeypatch.setattr(forge.hooks, "BRIEF_LIMIT", len(alone) + 1 + len(more) + 10)  # Room for `+1 more` only.
+    full = forge.hook_table.BRIEF_LIMIT
+    monkeypatch.setattr(forge.hook_table, "BRIEF_LIMIT", len(alone) + 1 + len(more) + 10)  # Room for `+1 more` only.
     payload = shell(repo, "cat src/parcel/route.py src/other.py")
     assert briefed(forge, capsys, monkeypatch, repo, payload) == ["src/parcel/route.py"]
-    monkeypatch.setattr(forge.hooks, "BRIEF_LIMIT", full)
+    monkeypatch.setattr(forge.hook_table, "BRIEF_LIMIT", full)
     _code, later, _ = run(forge, capsys, monkeypatch, repo, read(repo, "src/other.py"))
     lines = context(later).splitlines()
     assert lines[1] == "src/other.py:" and lines[2].startswith("- MUST second-rule (.nicodeen/lessons.md:")
@@ -865,7 +865,7 @@ RESET_MATCHERS = {"claude": "compact", "codex": "compact"}
 
 def entry(forge, hook: str, host: str, root: Path, limit: int = 48000) -> dict:
     """The group install writes for `hook`, in the host's command form."""
-    argv = [forge.command_args.INTERPRETER, "-I", "-c", forge.hooks.LAUNCHER, str(forge.package.CLI_PATH), "hooks",
+    argv = [forge.command_args.INTERPRETER, "-I", "-c", forge.hook_launcher.LAUNCHER, str(forge.package.CLI_PATH), "hooks",
             "run", hook, "--host", host, "--target-dir", str(root)]
     if hook == "brief":
         argv += ["--session-limit", str(limit)]
@@ -880,7 +880,7 @@ def document(root: Path, host: str) -> dict:
 
 @pytest.mark.parametrize("host", ["claude", "codex"])
 def test_install_and_uninstall_rule_briefs_beside_the_other_kinds(forge, capsys, repo, host):
-    from test_guardrails import make_run
+    from guard_support import make_run
 
     path = settings_file(repo, host)
     path.parent.mkdir(exist_ok=True)
@@ -930,7 +930,7 @@ def test_install_and_uninstall_rule_briefs_beside_the_other_kinds(forge, capsys,
 
 @pytest.mark.parametrize("host", ["claude", "codex"])
 def test_self_test_runs_both_brief_entries(forge, capsys, repo, host):
-    from test_guardrails import make_run
+    from guard_support import make_run
 
     lessons(repo, LESSON, lesson("hook-settings", "Review hook changes.", paths=".claude/**, .codex/**"))
     target = ("--host", host, "--target-dir", str(repo))
@@ -940,7 +940,7 @@ def test_self_test_runs_both_brief_entries(forge, capsys, repo, host):
     assert sorted((item["hook"], item["passed"], item["checks"]) for item in report["hooks"]) == [
         ("brief", True, 1), ("brief-reset", True, 1)]
     probe = {"session_id": forge.policy.SELF_TEST_SESSION, "cwd": str(repo), "hook_event_name": "PostToolUse",
-             **forge.hooks._brief_cases(host, repo, settings_file(repo, host))["brief"][0]}
+             **forge.hook_self_test._brief_cases(host, repo, settings_file(repo, host))["brief"][0]}
     answer = forge.rule_briefs.answer(probe, host=host, target=str(repo), session_limit=7000)
     assert "hook-settings" in context(answer) and not (repo / ".nicodeen/briefs").exists()
     assert hooks(forge, capsys, "install", *target, "--guardrails")[0] == 0
@@ -969,7 +969,7 @@ def test_self_test_runs_both_brief_entries(forge, capsys, repo, host):
 
 @pytest.mark.parametrize("host", ["claude", "codex"])
 def test_installed_brief_answers_and_exits_one_on_failure(forge, capsys, repo, host, tmp_path):
-    from test_guardrails import run_installed
+    from guard_support import run_installed
 
     assert hooks(forge, capsys, "install", "--host", host, "--target-dir", str(repo), "--rule-briefs")[0] == 0
     payload = read(repo, HANDOFF) if host == "claude" else shell(repo, f"cat {HANDOFF}")
@@ -1006,7 +1006,7 @@ def test_a_reinstall_keeps_the_installed_session_limit(forge, capsys, repo, host
     code, report = hooks(forge, capsys, "self-test", "--host", host, "--target-dir", str(repo))
     assert code == 0 and [item["passed"] for item in report["hooks"]] == [True, True], report
     probe = {"session_id": forge.policy.SELF_TEST_SESSION, "cwd": str(repo), "hook_event_name": "PostToolUse",
-             **forge.hooks._brief_cases(host, repo, settings_file(repo, host))["brief"][0]}
+             **forge.hook_self_test._brief_cases(host, repo, settings_file(repo, host))["brief"][0]}
     answer = forge.rule_briefs.answer(probe, host=host, target=str(repo), session_limit=100)
     assert answer["systemMessage"] == "nicodeen brief: session limit reached; briefs stop.", answer
     code, payload = hooks(forge, capsys, "install", "--host", host, "--target-dir", str(repo), "--guardrails")
