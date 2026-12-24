@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
-from threading import current_thread, main_thread
 from typing import Any
+import _thread
 import argparse
 import io
 import json
 import signal
 import subprocess
 import sys
+import threading
 
 from .. import CLI_PATH
 from ..core import child_process as _child_process
@@ -34,6 +37,9 @@ SUCCESS_GATE_PAYLOAD_KEYS = (
     "checks",
     "duration_seconds",
 )
+
+# These can wait for Git, and without a timer of the system nothing ends such a wait, so a worker runs them there.
+GATES_WITH_PROGRAMS = frozenset({"status", "codebase-evidence"})
 
 LOCAL_GATE_VALUE_OPTIONS = frozenset({
     "--planning-dir", "--plugin-root", "--path", "--phase", "--depth", "--profile",
@@ -88,14 +94,41 @@ def read_only_gate(name: str, command: list[str]) -> bool:
     return True
 
 
+def _deadline_available(name: str) -> bool:
+    """Whether this thread can run a gate and end it in time, without taking someone's timer or signal handler."""
+    if threading.current_thread() is not threading.main_thread():
+        return False
+    if hasattr(signal, "setitimer"):
+        return signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0)
+    return name not in GATES_WITH_PROGRAMS and signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
+
+
+@contextmanager
+def _deadline(seconds: int, expire: Callable[..., Any]) -> Iterator[None]:
+    """Call `expire` in this thread after so many seconds. Windows has no timer for that, so there another thread interrupts
+    this one, with a signal that Windows itself never sends."""
+    number = signal.SIGALRM if hasattr(signal, "setitimer") else signal.SIGTERM
+    waiting = None if number != signal.SIGTERM else threading.Timer(seconds, _thread.interrupt_main, (number,))
+    previous = signal.signal(number, expire)
+    try:
+        if waiting:
+            waiting.daemon = True
+            waiting.start()
+        else:
+            signal.setitimer(signal.ITIMER_REAL, seconds)
+        yield
+    finally:
+        if waiting:
+            waiting.cancel()
+        else:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(number, previous)
+
+
 def local_gate_available(name: str, command: list[str]) -> bool:
     context = _session._CLI_CONTEXT.get()
-    return bool(context and context["local_gates"] and read_only_gate(name, command) and (
-        context.get("gate_worker") or (
-            current_thread() is main_thread() and hasattr(signal, "setitimer")
-            and signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0)
-        )
-    ))
+    return bool(context and context["local_gates"] and read_only_gate(name, command)
+                and (context.get("gate_worker") or _deadline_available(name)))
 
 
 def run_local_gate(command: list[str], timeout_seconds: int | None) -> subprocess.CompletedProcess:
@@ -105,18 +138,15 @@ def run_local_gate(command: list[str], timeout_seconds: int | None) -> subproces
     capture = _session._GATE_STREAMS.set((stdout, stderr))
     payload: dict[str, Any] = {}
     quality_capture = _session._QUALITY_CAPTURE.set(payload)
-    previous_handler = signal.getsignal(signal.SIGALRM) if timeout_seconds is not None else None
 
     def expire(_signum: int, _frame: Any) -> None:
         raise subprocess.TimeoutExpired(command, timeout_seconds, stdout.getvalue(), stderr.getvalue())
 
     try:
-        if timeout_seconds is not None:
-            signal.signal(signal.SIGALRM, expire)
-            signal.setitimer(signal.ITIMER_REAL, timeout_seconds)
         try:
-            args = context["parser"].parse_args(command)
-            returncode = args.func(args)
+            with nullcontext() if timeout_seconds is None else _deadline(timeout_seconds, expire):
+                args = context["parse"](command)
+                returncode = args.func(args)
         except SystemExit as exc:
             returncode = exc.code if isinstance(exc.code, int) else 1
         except subprocess.TimeoutExpired:
@@ -130,9 +160,6 @@ def run_local_gate(command: list[str], timeout_seconds: int | None) -> subproces
         output = (json.dumps(payload) + output if output else payload) if payload else output
         return subprocess.CompletedProcess(command, returncode, output, stderr.getvalue())
     finally:
-        if timeout_seconds is not None:
-            signal.setitimer(signal.ITIMER_REAL, 0)
-            signal.signal(signal.SIGALRM, previous_handler)
         _session._GATE_STREAMS.reset(capture)
         _session._QUALITY_CAPTURE.reset(quality_capture)
 
@@ -216,7 +243,7 @@ def batch_score_inputs(jobs, context):
     # Invalid options must retain the normal per-gate diagnostic and exit behavior.
     capture = _session._GATE_STREAMS.set((io.StringIO(), io.StringIO()))
     try:
-        commands = [context["parser"].parse_args(command) for _name, command, _required in jobs]
+        commands = [context["parse"](command) for _name, command, _required in jobs]
     except SystemExit:
         return None
     finally:

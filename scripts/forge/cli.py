@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Iterator
 from importlib import import_module
 from typing import Any, NoReturn
 
@@ -105,6 +106,42 @@ class ZagrosiArgumentParser(argparse.ArgumentParser):
         super().error(message)
 
 
+class _WrongCall(Exception):
+    """A call that the parser of its one command cannot read."""
+
+
+class _CommandParser(ZagrosiArgumentParser):
+    """Reads the calls of one command, and leaves what to say about a wrong one to the parser that knows them all."""
+
+    def error(self, message: str) -> NoReturn:
+        raise _WrongCall(message)
+
+
+class _Unused:
+    """Stands in for the parser of a command that a call does not name: takes its options and keeps none."""
+
+    def __getattr__(self, _name: str) -> _Unused:
+        return self
+
+    def __call__(self, *_args: Any, **_kwargs: Any) -> _Unused:
+        return self
+
+    def __iter__(self) -> Iterator[_Unused]:
+        return iter(())
+
+
+class _OneCommand:
+    """Takes the commands of each folder, and gives options only to the one that a call names."""
+
+    def __init__(self, commands: argparse._SubParsersAction, name: str) -> None:
+        self.commands, self.name = commands, name
+
+    def add_parser(self, name: str, **settings: Any) -> argparse.ArgumentParser | _Unused:
+        if self.name != name and self.name not in settings.get("aliases", ()):
+            return _Unused()
+        return self.commands.add_parser(name, **settings)
+
+
 class VersionAction(argparse.Action):
     """`--version`: the release pyproject.toml holds, which both plugin manifests copy."""
 
@@ -129,12 +166,15 @@ class VersionAction(argparse.Action):
         parser.exit()
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = ZagrosiArgumentParser(description=f"Helpers for {_policy.PRODUCT} skills")
+def build_parser(command: str | None = None) -> argparse.ArgumentParser:
+    """The parser of every command, or of one."""
+    parser = (_CommandParser if command else ZagrosiArgumentParser)(description=f"Helpers for {_policy.PRODUCT} skills")
     parser.set_defaults(func=invoke_command)
     parser.add_argument("--pretty", action="store_true", help="Print a human-readable report instead of JSON.")
     parser.add_argument("--version", action=VersionAction, help=f"Print the {_policy.PRODUCT} version and exit.")
     sub = parser.add_subparsers(dest="command", required=True)
+    if command:
+        sub = _OneCommand(sub, command)
     for folder in FOLDERS:
         folder.add_commands(sub)
     p = sub.add_parser("commands", aliases=["help-commands"], help=command_help("commands"))
@@ -142,6 +182,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--verbose", action="store_true", help="Include aliases and examples.")
     p.set_defaults(handler=("cli", "command_catalog"))
     return parser
+
+
+def parse_arguments(argv: list[str]) -> argparse.Namespace:
+    """What a call asks for. The options of every command take longer to build than most commands take to answer, so only a
+    wrong call and one without a command need them all."""
+    if argv and not argv[0].startswith("-"):
+        try:
+            return build_parser(argv[0]).parse_args(argv)
+        except _WrongCall:
+            pass
+    return build_parser().parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -152,8 +203,7 @@ def main(argv: list[str] | None = None) -> int:
     pretty = "--pretty" in raw_args[:boundary]
     full_output = "--full-output" in raw_args[:boundary]
     raw_args = [item for item in raw_args[:boundary] if item not in {"--pretty", "--full-output"}] + raw_args[boundary:]
-    parser = build_parser()
-    args = parser.parse_args(raw_args)
+    args = parse_arguments(raw_args)
     local_gates = (
         args.command in _policy.LOCAL_GATE_COMMANDS
         or args.handler[1] in {"project_setup", "plan_setup"}
@@ -172,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
             # Activation follows the setup or record entry that sent this section's packet; next-section always sends it.
             agent_view = {"repeat_packet": subcommand == "implement-setup" and bool(getattr(args, "section", None))}
     token = _session._CLI_CONTEXT.set({
-        "parser": parser, "pretty": pretty,
+        "parse": parse_arguments, "pretty": pretty,
         "full_output": full_output, "agent_view": agent_view,
         "local_gates": local_gates, "texts": {} if read_cache else None,
         "owned_paths": {} if read_cache else None,
