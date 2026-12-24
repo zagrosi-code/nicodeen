@@ -94,10 +94,12 @@ def test_a_size_goes_along_with_a_file_that_git_shows_as_renamed(shop, told):
 
 def test_a_new_file_under_the_old_name_of_a_renamed_one_is_new(two):
     git(two, "mv", "shop/desk.py", "shop/till.py")
+    git(two, "mv", "shop/mail.py", "shop/post.py")  # For which no size is kept.
     commit(two, {}, "Call it a till")
-    write(two, {"shop/desk.py": DESK.replace("DESK", "BELL")})
-    [new] = ask(two, "--check", code=1)["broken"]
-    assert new["path"] == "shop/desk.py" and new["text"] == f"{len(DESK):,} bytes; one read shows 40,000, and the size under its name went with another file to shop/till.py"
+    write(two, {"shop/desk.py": DESK.replace("DESK", "BELL"), "shop/mail.py": orders(5000)})
+    assert [(item["path"], item["text"]) for item in ask(two, "--check", code=1)["broken"]] == [
+        ("shop/desk.py", f"{len(DESK):,} bytes; one read shows 40,000, and the size under its name went with another file to shop/till.py"),
+        ("shop/mail.py", "50,014 bytes; one read shows 40,000, and no size is kept for it")]
 
 
 def test_any_other_long_file_is_told_as_it_is(two):
@@ -117,6 +119,14 @@ def test_any_other_long_file_is_told_as_it_is(two):
     assert held["sizes"] == {"shop/new_desk.py": len(MAIL)}
     write(two, {FILE: json.dumps(held | {"sizes": held["sizes"] | {"shop/till.py": len(DESK)}})})
     assert ask(two, "--check")["success"]
+
+
+def test_a_file_that_was_not_read_is_not_called_short(forge):
+    sources = forge.own_code.Sources(code={"shop/mail.py": ""}, unread={"shop/desk.py": "Permission denied"}, outside={"shop/till.py"})
+    old = forge.ceilings.State(sizes={f"shop/{name}.py": 50_000 for name in ("desk", "gone", "mail", "till")})
+    ceilings, [new] = forge.ceilings._too_long(old, {"shop/bar.py": 45_000}, sources, {})
+    assert ceilings == {f"shop/{name}.py": 50_000 for name in ("desk", "mail", "till")}
+    assert new["text"] == "45,000 bytes; one read shows 40,000, and no size is kept for it. Kept for files that are gone or short now: shop/gone.py, shop/mail.py"
 
 
 def test_a_size_ends_with_its_file(two):
@@ -154,13 +164,15 @@ def test_a_project_without_commits_has_ceilings_too(tmp_path):
 
 
 def test_a_person_may_raise_the_ceiling_of_a_file_that_moved(two):
-    git(two, "mv", "shop/desk.py", "shop/till.py")
-    write(two, {"shop/till.py": DESK + "DESK = 1\n" * 1000})
-    assert broken(two) == [("size", "shop/till.py")]
+    git(two, "mv", "shop/desk.py", "shop/bar.py")
+    write(two, {"shop/bar.py": DESK + "DESK = 1\n" * 1000})
+    assert broken(two) == [("size", "shop/bar.py")]
     held = json.loads((two / FILE).read_text())
-    held["sizes"]["shop/till.py"] = len(DESK) + 9000  # Beside that of its old name.
+    held["sizes"]["shop/bar.py"] = len(DESK) + 9000  # Beside that of its old name.
     write(two, {FILE: json.dumps(held)})
     assert ask(two, "--check")["success"]
+    write(two, {"shop/post.py": orders(5000)})  # Another one doesn't take that back.
+    assert broken(two) == [("size", "shop/post.py")]
 
 
 def test_a_new_file_says_what_it_is_for_where_all_others_do(shop):
