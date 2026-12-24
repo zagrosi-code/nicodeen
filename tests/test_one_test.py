@@ -71,6 +71,11 @@ PROJECTS = {
                                               "test/billing.test.ts", "NODE_ENV=test node --import tsx --test test/billing.test.ts"),
     "Bun with what it imports first": ({"package.json": '{"scripts": {"test": "tsc && bun test --preload ./test/setup.ts src"}}', "src/billing.ts": "", "src/billing.test.ts": ""}, "src/billing.test.ts",
                                        "bun test --preload ./test/setup.ts src/billing.test.ts"),
+    "Bun by way of another script": ({"package.json": '{"scripts": {"test": "bun run test:unit", "test:unit": "bun test"}}', "lib/billing.js": "", "lib/billing.test.js": ""}, "lib/billing.test.js",
+                                     "bun test lib/billing.test.js"),
+    "Node's own where a script starts Bun's": ({"package.json": '{"scripts": {"test": "bun test"}}', "lib/billing.mjs": "", "test/billing.test.mjs": "import { test } from 'node:test';\ntest('works', () => {});\n"},
+                                               "test/billing.test.mjs", "node --test test/billing.test.mjs"),
+    "a program of its own that is told to test": ({"package.json": '{"scripts": {"test": "node scripts/run.js test"}}', "lib/billing.js": "", "test/billing.test.js": ""}, "test/billing.test.js", None),
     # Options that a test needs come with the script, unless that names the files itself or does more than this.
     "Jest with settings in its script": ({"package.json": '{"scripts": {"test": "jest --config test/jest.json --ci"}}', "lib/billing.js": "", "test/billing.test.js": ""}, "test/billing.test.js",
                                          "npm run test -- test/billing.test.js"),
