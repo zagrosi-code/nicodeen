@@ -53,10 +53,12 @@ def _release_check(args: argparse.Namespace, config_path: Path) -> int:
                       f"Run `{' '.join(SUITE_COMMAND)}` in a source checkout; release-check without --run-tests still "
                       "verifies this package."),
         }, 1)
-    modules = sorted(os.path.join(folder, name) for folder, _, names in _storage.walk(scripts)
+    modules = sorted(os.path.relpath(os.path.join(folder, name), plugin_root) for folder, _, names in _storage.walk(scripts)
                      for name in names if name.endswith(".py")) if scripts.is_dir() else []
+    # The list goes in through stdin: Windows ends a command line at 32,767 characters, fewer than all the names need.
+    given = {"compile-cli": "\n".join(modules or [os.path.join("scripts", "zagrosi_skills.py")])}
     checks: list[tuple[str, list[str]]] = [
-        ("compile-cli", [sys.executable, "-m", "py_compile", *modules]),
+        ("compile-cli", [sys.executable, "-X", "utf8", "-m", "py_compile", "-"]),
         ("release-version", [sys.executable, str(plugin_root / "tools/sync_release.py"), "--plugin-root", str(plugin_root), "--check"]),
         ("package-doctor", [sys.executable, str(plugin_root / "scripts/zagrosi_skills.py"), "doctor", "--plugin-root", str(plugin_root), "--strict"]),
         ("runtime-manifest", [sys.executable, str(plugin_root / "tools" / "update_runtime_manifest.py"), "--plugin-root", str(plugin_root), "--check"]),
@@ -95,7 +97,8 @@ def _release_check(args: argparse.Namespace, config_path: Path) -> int:
         name, command = check
         check_started = time.monotonic()
         try:
-            result = subprocess.run(command, cwd=plugin_root, capture_output=True, encoding="utf-8", errors="replace", timeout=300)
+            result = subprocess.run(command, cwd=plugin_root, input=given.get(name), capture_output=True, encoding="utf-8",
+                                    errors="replace", timeout=300)
             return {
                 "name": name,
                 "command": " ".join(command),

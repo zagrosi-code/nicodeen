@@ -189,7 +189,7 @@ TEST_MANIFEST = {
     "test_reanchor_hardening.py": "c92556debbbe2506bff3ba43e80d67147948385d7df4812a91918435d58bd873",
     "test_red_runs.py": "5af883b32effe8e76a5fe4cfbfc9a771e50cf23ff8cde0b5fbcd584360520c4b",
     "test_rehearsal.py": "96e47cd35ae1313b85f4add5ad7f35ab92eb0c752bc345ddd1e01e5a0f27fb96",
-    "test_release.py": "25410142c83f777e1821dd7e0b7f2c202699617793c94da860103cc7d8050a09",
+    "test_release.py": "7b97756586c3cf384eb7773dcc8ad0c00579e20a8dd858a8d1a1766332403bc2",
     "test_release_bump.py": "bf7b9818dbc65644d030ddcedb4f4845fd2733696d1d82b3af1a0ab12a252d9f",
     "test_release_example.py": "2e0b6c76b99e7e15e77ad7f967503c3a9c827c7f2bcb08f71a6d5c4455d964df",
     "test_release_handoff.py": "55e94f2fba503e0b19313f5b78b40457a17293c64d236390675c0b96b468bb4b",

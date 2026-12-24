@@ -1,5 +1,12 @@
 # Releases
 
+## 0.11.5 — commands start in a fraction of the time
+
+- A command now loads only the code it runs. `commands` takes a fifth of the processor time it did, `undo list` a quarter, and `score`, `why` and `status` less than half, so an agent waits less at each step of its work.
+- The guard, which your host runs before every tool call, starts with a tenth less work.
+- `--help` lists the commands by subject. Commands, options, answers, saved records and installed hooks stay as they are.
+- For contributors: the twelve largest files of the runtime, up to 2,000 lines each, are now modules that an agent can read whole, and each folder says which one to open first.
+
 ## 0.11.4 — readers keep their place when a phone turns
 
 - On a site made with the design kit, a turned phone or a resized window threw readers off their place: a third of the way into a scene became 72%, and in the words below it Safari showed another part of the text. `scene()` now takes them back, with one scroll for all scenes of a page: to the same moment of the scene, or to the same words after it. Then it draws the scene in its new size.
