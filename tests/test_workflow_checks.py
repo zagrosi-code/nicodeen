@@ -395,6 +395,14 @@ def test_a_project_of_another_user_whom_git_was_told_to_trust_can_be_checked(sho
     assert check(checks=[ORDERS])["success"]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="No name there can hold a line break")
+def test_a_project_with_a_line_break_in_its_path_can_be_checked(shop, tmp_path_factory):
+    place = tmp_path_factory.mktemp("two") / 'lines\n"here"'
+    shutil.copytree(shop, place)
+    (plan := place.with_name("plan.json")).write_text(json.dumps({"integration": PASS, "checks": [["git", "log", "--stat"]]}))
+    assert workflow(place, "checks", "--plan", str(plan))["success"]
+
+
 def test_a_check_that_needs_what_a_partial_clone_left_at_its_remote_is_no_pass(shop, home, tmp_path_factory):
     (shop / "src/orders.py").write_text("wrong = 1")
     commit(shop)

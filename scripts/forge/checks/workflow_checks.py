@@ -143,6 +143,9 @@ def _lend_git(root, copy):
     provenance.git(root, "-c", "clone.defaultRemoteName=origin", "-c", "clone.rejectShallow=false", "-c", "protocol.file.allow=always", "clone",
                    "--quiet", "--mirror", "--shared", "--template=", "--upload-pack=git -c 'safe.directory=*' upload-pack",
                    *(f"--config={setting}" for setting in settings), "--", str(root), str(own))
+    places = own / "objects/info/alternates"  # Of a shallow project, Git copies what it holds instead.
+    if places.exists() and "\n" in (place := os.fsdecode(places.read_bytes())[:-1]):  # Git ends a path there at a line break, but not in quotes.
+        places.write_bytes(os.fsencode(json.dumps(place, ensure_ascii=False) + "\n"))
     provenance.git(own, "config", "core.bare", "false")
     provenance.git(own, "config", "--remove-section", "remote.origin")
     if provenance.git(root, "symbolic-ref", "--quiet", "HEAD", check=False) is None:  # No branch is checked out, but a clone takes one that stands there.
