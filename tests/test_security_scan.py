@@ -143,6 +143,17 @@ def test_the_usual_ways_to_declare_a_route_are_read(scan, files, found):
     assert listed(scan(files)) == found
 
 
+@pytest.mark.parametrize("name,text,found", [
+    ("app/api/json/route.js", "export const POST = async (req) => /^[{[]/.test(await req.text()) ? ok() : bad();\nexport function count(text) {\n  return [...text].map((one) => { return one; });\n}\n", "POST /api/json"),
+    ("app/x/actions.js", "'use server'\nexport const check = async (s) => /^\\{/.test(s);\nexport const names = ['a'];\n", "action check"),
+    ("src/cats.controller.ts", '@Controller("cats")\nexport class Cats {\n  @Get("one")\n  one(@Param("id") id:     return this.cats.one(id);\n  }\n}\n', "GET /cats/one"),
+    ("src/app.js", 'const app = express();\napp.get("/a", (req, res) => {\n  res.end(")");\napp.get("/b", list);\n', "GET /a, GET /b"),
+    ("app.py", 'app = Flask(__name__)\n@app.get("/a")\ndef a():\n    return (1\n', "GET /a")])
+def test_a_bracket_that_nothing_closes_stops_nothing(scan, name, text, found):
+    """One in a regular expression, or in a file that someone is in the middle of writing."""
+    assert listed(scan({name: text})) == found
+
+
 def test_code_that_answers_nobody_is_no_door(scan):
     assert doors(scan({
         "src/client.ts": 'const users = await axios.get("/api/users", options);\nawait api.post("/api/users", body);\n// app.get("/old", old);\n',
@@ -195,6 +206,12 @@ def test_a_function_from_another_file_is_read(scan, imported, file, text):
       "orders/list.go": "package orders\nfunc List(c *gin.Context) {\n}\n"}, "GET /a asks, GET /b"),
     ({"main.go": 'func List() {\n\tr := gin.Default()\n\tpeople := users.Handler{DB: db}\n\tr.GET("/a", people.List)\n}\n', "users/list.go": "package users\nfunc (h *Handler) List(c *gin.Context) {\n\trequireUser(c)\n}\n",
       "database/list.go": "package database\nfunc (d *DB) List() {\n}\n"}, "GET /a asks"),
+    ({"main.go": 'func main() {\n\tr := gin.Default()\n\torders := handlers.NewOrders(db)\n\tusers := handlers.NewUsers(db)\n\tr.DELETE("/orders/:id", orders.Delete)\n\tr.DELETE("/users/:id", users.Delete)\n}\n',
+      "handlers/users.go": "package handlers\nfunc (h *Users) Delete(c *gin.Context) {\n\th.db.Delete(1)\n}\n", "handlers/orders.go": "package handlers\nfunc (h *Orders) Delete(c *gin.Context) {\n\trequireAdmin(c)\n}\n"},
+     "DELETE /orders/:id asks, DELETE /users/:id"),
+    ({"shop/admin.py": 'class OrderAdmin(admin.ModelAdmin):\n    def get_urls(self):\n        return [path("mine/", self.admin_site.admin_view(self.mine)), path("open/", self.mine)]\n\n    def mine(self, request):\n        return render(request)\n'},
+     "ALL /mine/ asks, ALL /open/"),
+    ({"src/app.ts": 'import Fastify from "fastify";\nconst app = Fastify();\napp.register(async (api) => {\n  api.get("/me", { preHandler: [requireUser] }, show);\n  api.get("/ping", ping);\n}, { prefix: "/inner" });\n'}, "GET /me asks, GET /ping"),
     ({"api/main.py": 'from core.auth import gate as asks\nfrom core import deps\n\n\n@app.get("/a")\ndef a(user=Depends(asks)):\n    pass\n', "core/auth.py": "def gate(request):\n    return request.user\n", "core/deps.py": "def gate():\n    pass\n"}, "GET /a asks"),
     ({"app.py": '@app.route("/a")\n@gate\ndef a():\n    pass\n\n\n@app.route("/b")\n@timed\ndef b():\n    pass\n', "lib/marks.py": "def gate(view):\n    @wraps(view)\n    def inner(**named):\n        if g.user is None:\n            abort(401)\n        return view(**named)\n    return inner\n\n\n"
       "def timed(view):\n    return view\n"}, "GET /a asks, GET /b")])

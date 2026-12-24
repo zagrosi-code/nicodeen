@@ -15,7 +15,7 @@ from ..changes import provenance as _provenance
 from ..core import recognize_tests as _recognize_tests
 from ..plan import evidence as _evidence
 from .route_files import OWN_TEST, is_addressed, makes_routes
-from .scanned_code import INLINE, Answer, Code, first_mark, written
+from .scanned_code import INLINE, Answer, Code, addresses, first_mark, written
 
 READ = _integrity.CODE_SUFFIXES | {".vue", ".svelte", ".astro", ".html", ".rules", ".toml", ".yml", ".yaml"}
 TESTS = re.compile(r"\b(?:describe|it|test|expect|suite|beforeEach|supertest|pytest|unittest)\b\s*[.(]|\bassert\b|\btesting\.T\b|\bdef test_")
@@ -33,6 +33,9 @@ IMPORTS = re.compile(r"\b(?:import|export|const|let|var)\b(?P<names>[^;\"'`=()]{
                      r"|^[ \t]*from\s+(?P<module>[\w.]+)\s+import\s+(?P<taken>\([^)]*|[^\n(]+)|^[ \t]*import\s+(?P<whole>[\w.]+)(?:[ \t]+as[ \t]+(?P<alias>\w+))?", re.MULTILINE)
 IMPORTED = re.compile(r"\b(?!(?:type|as)\b)(?P<name>[A-Za-z_$][\w$]*)(?:\s*(?::|\bas\b)\s*(?P<alias>[\w$]+))?")
 WORD = re.compile(r"(?<![\w$.\"'`:])[A-Za-z_$][\w$]*(?:(?:\.|::)[A-Za-z_$][\w$]*)*(?!\s*(?::(?!:)|=(?![=>]))|[\w$])")
+# React Router's `app/routes.ts` says by itself which file answers where: `route("orders", "./orders.tsx", [index("./all.tsx")])`.
+LISTS = re.compile(r"^(?P<app>(?:.*/)?app)/routes\.[jt]s$")
+LISTED = re.compile(r"(?<![\w$])(?<![\w$)\]]\.)(?P<how>route|index|layout|prefix)\s*(?P<open>\()")
 NO_NAME = frozenset("async await function func fn new null nil None undefined true false True False const let var return lambda self this".split())
 RECEIVERS = frozenset({"this", "self", "bind", "call", "as_view", "default"})  # Parts of a name that name no code of the project.
 
@@ -82,6 +85,25 @@ class Sources:
 
     def line(self, name: str, at: int) -> int:
         return self.read(name).line(at)
+
+    @functools.cached_property
+    def listed(self) -> dict[str, list[tuple[str, str]]]:
+        """The files that React Router's own list gives an address, each with what it is there, `route`, `index` or `layout`, and that address."""
+        found: dict[str, list[tuple[str, str]]] = {}
+        for name, text in self.code.items():
+            if not (lists := LISTS.search(name)) or "@react-router/dev/routes" not in text:
+                continue
+            code, above = self.read(name), []  # Where each call around this one ends, and the address of what stands in it.
+            for call in LISTED.finditer(code.bare):
+                while above and above[-1][0] < call.start():
+                    above.pop()
+                given = ["".join(addresses(code, *span, True)[:1]) for span in code.parts(call.start("open"))[:2] if code.bare[span[0]] in "\"'`"]
+                path = given.pop(0).strip("/") if given and call["how"] in ("route", "prefix") else ""
+                path = f"{above[-1][1] if above else ''}{path and f'/{path}'}"
+                above.append((code.end(call.start("open")), path))
+                if given:
+                    found.setdefault(posixpath.normpath(f"{lists['app']}/{given[0]}"), []).append((call["how"], path or "/"))
+        return found
 
     def _imported(self, near: str) -> dict[str, tuple[str, str]]:
         """The names that a file imports, each with where it comes from and what it is called there. A path from the project's top begins with a slash."""

@@ -19,6 +19,7 @@ PAGES = tuple((re.compile(files), re.compile(needs), dots) for files, needs, dot
     (r"(?:^|/)src/routes/(?:(?P<path>.*)/)?\+page\.(?:svelte|md)$", r"", False),
     (r"(?:^|/)src/pages/(?P<path>.+?)\.(?:astro|mdx?)$", r"\"astro\"", False),
     (r"(?:^|/)app/routes/(?P<path>.+)\.[jt]sx$", r"@remix-run/|@react-router/", True),
+    (r"(?:^|/)src/routes/(?P<path>.+)\.[jt]sx$", r"\"(?:@solidjs/|solid-)start\"", False),
     (r"(?:^|/)app/(?P<path>(?!_layout|\+)(?:[^/]+/)*(?!_layout|\+)[^/]+?)\.[jt]sx$", r"\"expo-router\"", False)))
 NEXT = re.compile(r"^(?P<app>(?:.*/)?app)/(?:.*/)?page\.[jt]sx?$")
 SHOWS = re.compile(r"\bexport\s+default\b|\bas\s+default\b|\bexport\s*\{\s*default\b|\bmodule\.exports\b")  # A file beside the pages that hands nothing out is none.
@@ -38,6 +39,7 @@ FILE_ROUTE = re.compile(r"\bcreate(?:Lazy)?FileRoute(?P<open>\()")
 
 def pages(project: Project) -> Iterator[Way]:
     yield from _placed(project)
+    yield from _listed(project)
     for name, text in project.sources.code.items():
         if PurePosixPath(name).suffix.lower() not in _route_files.JS:
             continue
@@ -58,10 +60,30 @@ def _placed(project: Project) -> Iterator[Way]:
             text = sources.code.get(name, "")
             if re.search(r"\.[jt]sx?$", name) and text and not SHOWS.search(text) or "expo" in needs.pattern and any(name.startswith(f"{app}/") for app in nexts):
                 continue
-            if dots and (FRAME.search(found["path"]) or any(f"{name[:found.end('path')].removesuffix('/route')}._index{end}" in sources.code for end in (".tsx", ".jsx", "/route.tsx", "/route.jsx"))):
-                continue  # `orders._index.tsx` is the page, and `orders.tsx` stands around it.
+            if dots and _beside(sources.code, name, found):
+                continue
             yield Way("page", f"page {_route_files.place_address(found['path'] or '', dots)}", name, 1, text[:_scanned_code.BODY_CHARS])
             break
+
+
+def _beside(code: dict[str, str], name: str, found: re.Match[str]) -> bool:
+    """Whether a file in `app/routes` is no page of its own: React Router's list says which are, it stands around other pages, as `orders.tsx` does
+    around `orders._index.tsx`, or it only helps the `route.tsx` of its folder."""
+    base = name[:found.end("path")]
+    folder = base.rpartition("/")[0]
+    lists = next((code[f"{base[:-len(found['path']) - 1]}{end}"] for end in (".ts", ".js") if f"{base[:-len(found['path']) - 1]}{end}" in code), "flatRoutes")
+    others = [f"{base.removesuffix('/route')}._index", f"{base.removesuffix('/route')}._index/route", *([f"{folder}/route"] if "/" in found["path"] and not base.endswith("/route") else [])]
+    return "flatRoutes" not in lists or bool(FRAME.search(found["path"])) or any(f"{other}{end}" in code for other in others for end in (".tsx", ".jsx"))
+
+
+def _listed(project: Project) -> Iterator[Way]:
+    """The pages in React Router's own list. An index page stands inside the one that has its address."""
+    code, listed = project.sources.code, project.sources.listed
+    indexed = {path for places in listed.values() for how, path in places if how == "index"}
+    for name, places in listed.items():
+        for how, path in places:
+            if name in code and SHOWS.search(code[name]) and (how == "index" or how == "route" and path not in indexed):
+                yield Way("page", f"page {path}", name, 1, code[name][:_scanned_code.BODY_CHARS])
 
 
 def _below(above: str, path: str) -> str:

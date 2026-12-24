@@ -128,7 +128,12 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
 
 
 def _by_place(sources: Sources, name: str, code: Code) -> Iterator[Door]:
-    """Files whose place is their address."""
+    """Files whose place is their address, or to which the project's own list gives one."""
+    if name in sources.listed:
+        for exported, at, answer in sources.exports(name):
+            if exported in ("loader", "action"):
+                yield from (Door(exported.upper(), path, name, sources.line(name, at), *answer[:3]) for _, path in sources.listed[name])
+        return
     for place, prefix, answers, needs in FILE_ROUTES:
         if not (found := place.search(name)) or not (shown := needs.search(code.text)):
             continue

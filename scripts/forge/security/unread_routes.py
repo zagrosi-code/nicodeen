@@ -33,7 +33,7 @@ UNREAD = tuple((what, re.compile(files), re.compile(content, re.MULTILINE), how)
     ("Lambda handlers", r"^(?!.*netlify/).*\.(?:[cm]?[jt]s|py)$", r"\bexports\.handler\s*=|\bexport\s+const\s+handler\b[^=\n]*=\s*(?:\w+\()?\s*(?:async\s*)?\(?\s*_?event\b|\bdef\s+\w*handler\(\s*_?event\b",
      "read serverless.yml, template.yaml or the code that deploys them for what calls each"),
     ("Azure's and Google's functions", _SCRIPT, r"\b(?:app|functions)\.http\(\s*[\"']", "read each http call"),
-    ("React Router's routes", r"(?:^|/)app/routes\.[jt]s$", r"\b(?:route|index|layout)\(", "run npx react-router routes"), ("Qwik's loaders and actions", _SCRIPT, r"\b(?:routeLoader|routeAction|globalAction|server)\$\(", "read each one"),
+    ("React Router's routes", r"(?:^|/)app/routes\.[jt]s$", r"\A(?![\s\S]*@react-router/dev/routes)[\s\S]*\b(?:route|index|layout)\(|\.\.\.\s*(?!\(?\s*(?:await\s+)?(?:prefix|flatRoutes)\b)", "run npx react-router routes"), ("Qwik's loaders and actions", _SCRIPT, r"\b(?:routeLoader|routeAction|globalAction|server)\$\(", "read each one"),
     ("Tornado routes", r"\.py$", r"\btornado\.web\b", "read the list its Application is given"), ("Streamlit, Gradio and Dash pages", r"\.py$", r"^[ \t]*(?:import|from)\s+(?:streamlit|gradio|dash)\b", "whoever reaches the page can use all of it"),
     ("GraphQL fields", r"(?:" + _MANIFEST + r")|\.py$", r"\"graphql\"\s*:|\"[\w@/-]*(?:apollo-server|apollo/server|graphql-yoga|type-graphql|lighthouse)[\w-]*\"|\bgraphql-ruby\b|\bgqlgen\b|\b(?:async-graphql|juniper)\b|^[ \t]*(?:import|from)\s+(?:strawberry|graphene|ariadne)\b|(?:^|[\"'])(?i:strawberry-graphql|graphene|ariadne)\b",
      "ask who may read or change each one in its resolver"),

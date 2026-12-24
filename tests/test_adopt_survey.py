@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from adopt_support import adopt, commit, forge, git, shown
@@ -75,7 +77,7 @@ DECLARED = {
     "kafka": ({"package.json": '{"dependencies": {"kafkajs": "3"}}', "c.ts": 'await consumer.subscribe({ topic: "orders", fromBeginning: true })'}, ["queue orders"]),
     "kafka listener": ({"C.java": 'class C { @KafkaListener(topics = "orders", groupId = "a") void on(String m) {} }'}, ["queue orders"]),
     "socket.io": ({"package.json": '{"dependencies": {"socket.io": "5"}}', "s.ts": 'socket.on("disconnect", x); socket.on("move", y)'}, ["message move"]),
-    "grpc": ({"api.proto": "service Orders {\n  rpc Create (Order) returns (Order);\n}"}, ["rpc Create"]),
+    "grpc": ({"a.proto": "service Orders {\n  rpc Get (Id) returns (Order);\n}\nservice Users {\n  rpc Get (Id) returns (User);\n}"}, ["rpc Orders.Get", "rpc Users.Get"]),
     "graphql": ({"schema.graphql": '"""Ask."""\ntype Query {\n  orders(first: Int, after: ID): [Order!]!\n  me: User\n}\nextend type Mutation {\n  pay(id: ID!): Order\n}\ntype Order {\n  id: ID!\n}'},
                 ["query orders", "query me", "mutation pay"]),
     "webhook": ({"app/api/webhooks/stripe/route.ts": "export async function POST() {}"}, ["POST /api/webhooks/stripe"]),
@@ -105,6 +107,54 @@ DECLARED = {
     "python library with a list": ({"pyproject.toml": '[project]\nname = "kit"', "kit/__init__.py": '__all__ = ["shut"]\nfrom .core import open_all, shut\n'}, ["export shut"]),
     "go library": ({"go.mod": "module x\n", "kit.go": "package kit\n\nfunc Open() {}\n\nfunc hidden() {}\n\ntype Door struct{}\n", "internal/a.go": "package internal\n\nfunc Not() {}\n"}, ["export Open", "export Door"]),
     "rust library": ({"Cargo.toml": '[package]\nname = "kit"', "src/lib.rs": "pub fn open() {}\nfn hidden() {}\npub struct Door;\n"}, ["export open", "export Door"]),
+    # Commands that stand under others.
+    "argparse, two deep": ({"cli.py": 'import argparse\nsub = argparse.ArgumentParser().add_subparsers()\nuser = sub.add_parser("user").add_subparsers()\nuser.add_parser("show")\norders = sub.add_parser("orders")\nmore = orders.add_subparsers()\nmore.add_parser("show")'},
+                           ["command user", "command user show", "command orders", "command orders show"]),
+    "argparse, where nothing says what is above": ({"cli.py": 'user.add_parser("show")\norder.add_parser("show")'}, ["command show", "command show (2)"]),
+    "commander, two deep": ({"package.json": '{"dependencies": {"commander": "14"}}', "cli.js": 'const user = program.command("user");\nuser.command("add <name>").action(add);\nconst order = program.command("order");\norder.command("add <sku>").action(put);\nprogram.command("db").command("reset").action(reset);'},
+                            ["command user", "command user add", "command order", "command order add", "command db", "command db reset"]),
+    "typer, two deep": ({"cli.py": 'import typer\napp = typer.Typer()\nusers = typer.Typer()\napp.add_typer(users, name="users")\n@users.command("create")\ndef users_create(name): ...\n@app.command()\ndef create(): ...'}, ["command users create", "command create"]),
+    "flask's groups of commands": ({"cli.py": 'from flask.cli import AppGroup\nuser_cli = AppGroup("user")\norder_cli = AppGroup("order")\n@user_cli.command("purge")\ndef a(): ...\n@order_cli.command("purge")\ndef b(): ...'}, ["command user purge", "command order purge"]),
+    "cobra, two deep": ({"go.mod": "module example.org/shopctl\nrequire github.com/spf13/cobra v1.9.0", "main.go": "package main\nfunc main() { cmd.Execute() }",
+                         "cmd/root.go": 'package cmd\nvar root = &cobra.Command{Use: "shopctl"}\nvar user = &cobra.Command{Use: "user"}\nfunc init() {\n\troot.AddCommand(user, version)\n\tuser.AddCommand(&cobra.Command{\n\t\tUse: "list [name]",\n\t})\n}\nvar version = &cobra.Command{Use: "version"}'},
+                        ["command shopctl", "command user", "command user list", "command version"]),
+    "urfave, two deep": ({"go.mod": "module example.org/shop\nrequire github.com/urfave/cli/v2 v2.27.0", "main.go": 'package main\nfunc main() {\n\tapp := &cli.App{Name: "shop", Commands: []*cli.Command{\n\t\t{Name: "serve", Subcommands: []*cli.Command{{Name: "http", Action: serve}}},\n\t}}\n\tapp.Run(nil)\n}\nvar cookie = http.Cookie{Name: "id"}'},
+                         ["command shop", "command serve", "command serve http"]),
+    "rake": ({"lib/tasks/users.rake": "namespace :users do\n  desc 'x'\n  task purge: :environment do\n  end\nend\ntask :clean do\nend"}, ["command users:purge", "command clean"]),
+    # Two of one name in a file.
+    "a schedule used twice": ({"jobs.js": "cron.schedule('0 0 * * *', send);\ncron.schedule('0 0 * * *', () => purge());"}, ["schedule 0 0 * * *", "schedule 0 0 * * * (2)"]),
+    # Pages.
+    "react router, nested elements": ({"src/App.tsx": '<Routes>\n  <Route path="/" element={<Layout />}>\n    <Route index element={<Home />} />\n    <Route path="orders">\n      <Route index element={<Orders />} />\n      <Route path="new" element={<NewOrder />} />\n    </Route>\n'
+                                                      '    <Route path="refunds"><Route path="new" element={<NewRefund />} /></Route>\n  </Route>\n  <Route path="*" element={<Lost />} />\n</Routes>'},
+                                      ["page /", "page /orders", "page /orders/new", "page /refunds/new", "page /*"]),
+    "react router, nested objects": ({"package.json": '{"dependencies": {"react-router": "7"}}', "src/router.tsx": 'createBrowserRouter([{ path: "/", element: <Root />, children: [\n  { index: true, element: <Home /> },\n  { path: "orders", loader: load, element: <Orders />, children: [{ path: "new", element: <NewOrder /> }] },\n'
+                                      '  { element: <About />, path: "about" },\n  { path: "reports", lazy: () => import("./reports") },\n] }])'},
+                                     ["page /", "page /orders", "page /orders/new", "page /about", "page /reports"]),
+    "vue router with more in each route": ({"package.json": '{"dependencies": {"vue-router": "5"}}', "src/router.js": "export const routes = [\n  { path: '/', component: Home },\n  { path: '/users', meta: { requiresAuth: true }, component: Users },\n];"}, ["page /", "page /users"]),
+    "tanstack's first page": ({"src/routes/index.tsx": 'export const Route = createFileRoute("/")({ component: Home })', "src/routes/_auth.orders.tsx": 'export const Route = createFileRoute("/_auth/orders")({ component: Orders })'}, ["page /", "page /orders"]),
+    "remix": ({"package.json": '{"dependencies": {"@remix-run/react": "2"}}', **{f"app/routes/{name}": "export default function Page() { return null }" for name in (
+        "_index.tsx", "_auth.tsx", "_auth.login.tsx", "orders.tsx", "orders._index.tsx", "orders.$id.tsx", "blog_.$slug.tsx", "about/route.tsx", "about/header.tsx")}},
+              ["page /", "page /login", "page /orders", "page /orders/$id", "page /blog/$slug", "page /about"]),
+    "several apps in one repository": ({"web/package.json": NEXT, "admin/package.json": '{"dependencies": {"vite": "6"}}', "phone/package.json": '{"dependencies": {"expo-router": "4"}}', "web/app/orders/page.tsx": "export default function Orders() { return null }",
+                                        "web/app/orders/order-table.tsx": "export function OrderTable() { return null }", "admin/src/pages/users/UserRow.tsx": "export default function UserRow() { return null }", "phone/app/index.tsx": "export default function Home() { return null }"},
+                                       ["page /orders", "page /"]),
+    "django's admin": ({"shop/urls.py": 'from django.contrib import admin\nurlpatterns = [path("admin/", admin.site.urls)]\n'}, ["GET /admin/"]),
+    # Tables.
+    "prisma under the names of its tables": ({"prisma/schema.prisma": 'model Category {\n  id Int @id\n  @@map("categories")\n}\n', "prisma/migrations/1/migration.sql": 'CREATE TABLE "categories" ("id" INTEGER NOT NULL);'}, ["table categories"]),
+    "sqlalchemy through a class of the project's own": ({"requirements.txt": "Flask-SQLAlchemy", "app/models.py": "class Order(db.Model):\n    __tablename__ = 'customer_orders'\n    id = db.Column(db.Integer)\nclass Post(Paged, db.Model):\n    id = db.Column(db.Integer)\n"}, ["table customer_orders", "table Post"]),
+    "names as each database quotes them": ({"db/schema.sql": 'CREATE TABLE `carts` (id int);\nCREATE TABLE [dbo].[Invoices] (id int);\nCREATE TABLE IF NOT EXISTS "public"."order_items" (id int);\nCREATE UNLOGGED TABLE billing.sessions (id int);\nCREATE TEMP TABLE scratch (id int);\n'},
+                                           ["table carts", "table Invoices", "table order_items", "table billing.sessions"]),
+    "a migration's way back": ({"db/1.sql": "-- +goose Up\nCREATE TABLE users (id int);\n-- +goose Down\nDROP TABLE users;\n", "mate/1.sql": "-- migrate:up\nCREATE TABLE posts (id int);\n-- migrate:down\nDROP TABLE posts;\n", "more/1_pay.up.sql": "CREATE TABLE payments (id int);", "more/1_pay.down.sql": "DROP TABLE payments;"},
+                               ["table users", "table posts", "table payments"]),
+    "migrations run in the order of their numbers": ({"db/V2__a.sql": "CREATE TABLE carts (id int);", "db/V10__b.sql": "DROP TABLE carts;\nALTER TABLE old RENAME TO renamed;", "db/V1__c.sql": "CREATE TABLE old (id int);\nINSERT INTO old VALUES ('create table fake (id int)');"}, ["table renamed"]),
+    "a drop says nothing about another database": ({"billing/1.sql": "CREATE TABLE events (id int);", "shop/1.sql": "CREATE TABLE events (id int);\nDROP TABLE events;"}, ["table events"]),
+    "react router's own list": ({"package.json": '{"dependencies": {"react-router": "7", "@react-router/dev": "7"}}',
+        "app/routes.ts": 'import { type RouteConfig, index, layout, prefix, route } from "@react-router/dev/routes";\nexport default [\n  index("routes/home.tsx"),\n  layout("./auth/frame.tsx", [route("login", "./auth/login.tsx")]),\n'
+                         '  route("orders", "./orders/frame.tsx", [index("./orders/all.tsx"), route(":id", "./orders/one.tsx")]),\n  ...prefix("api", [route("hooks/pay", "./pay.ts")]),\n] satisfies RouteConfig;\n',
+        **{f"app/{name}": "export default function Page() { return null }\n" for name in ("routes/home.tsx", "routes/unused.tsx", "auth/frame.tsx", "orders/frame.tsx", "orders/all.tsx", "orders/one.tsx")},
+        "app/auth/login.tsx": "export async function action({ request }) { return signIn(request) }\nexport default function Login() { return null }\n", "app/pay.ts": "export async function action({ request }) { return paid(request) }\n"},
+        ["page /", "page /login", "POST /login", "page /orders", "page /orders/:id", "POST /api/hooks/pay"]),
+    "solid start": ({"package.json": '{"dependencies": {"@solidjs/start": "1"}}', "src/routes/index.tsx": "export default function Home() {}", "src/routes/orders/[id].tsx": "export default function Order() {}"}, ["page /", "page /orders/[id]"]),
 }
 
 
@@ -132,6 +182,106 @@ def test_routes_say_the_address_that_other_files_hang_them_under(tmp_path):
         "os/apps.py": 'class Shop(AppConfig):\n    def ready(self):\n        self.basket_app = apps.get_app_config("basket")\n    def get_urls(self):\n        return [path("basket/", include(self.basket_app.urls[0]))]\n',
         "os/basket/apps.py": 'class Basket(AppConfig):\n    label = "basket"\n    def get_urls(self):\n        return [path("", self.view.as_view()), path("add/<int:pk>/", self.add.as_view())]\n'})
     assert set(names(tmp_path)) == {"GET /users", "GET /users/:id", "POST /api/orders/:id/pay", "GET /items/{id}", "ALL /shop/cart/", "ALL /faq/", "ALL /basket/", "ALL /basket/add/<int:pk>/"}
+
+
+EXPRESS = '{"private": true, "dependencies": {"express": "5"}}'
+
+# One file hangs up the routes of another: the files, and the addresses that a caller then uses.
+HUNG = {
+    "two routers of one file": (
+        {"package.json": EXPRESS, "routes.js": "const shop = express.Router(), admin = express.Router();\nshop.get('/products', list);\nadmin.delete('/users/:id', remove);\nmodule.exports = { shop, admin };\n",
+         "app.js": "const { shop, admin } = require('./routes');\nconst app = express();\napp.use('/shop', shop);\napp.use('/admin', requireAdmin, admin);\n"},
+        ["GET /shop/products", "DELETE /admin/users/:id"]),
+    "a router that the call requires itself, and a function that makes one": (
+        {"package.json": EXPRESS, "app.js": "const makeRefunds = require('./refunds');\napp.use('/carts', require('./carts'));\napp.use('/refunds', makeRefunds(db));\n",
+         "carts.js": "const router = require('express').Router();\nrouter.post('/checkout', pay);\nmodule.exports = router;\n",
+         "refunds.js": "module.exports = (db) => {\n  const router = express.Router();\n  router.delete('/:id', remove);\n  return router;\n};\n"},
+        ["POST /carts/checkout", "DELETE /refunds/:id"]),
+    "hono": (
+        {"package.json": '{"dependencies": {"hono": "4"}}', "books.ts": "const books = new Hono()\nbooks.get('/:id', one)\nexport default books\n", "authors.ts": "export const authors = new Hono()\n  .get('/', all)\n",
+         "index.ts": "import books from './books'\nimport { authors } from './authors'\nconst app = new Hono().basePath('/api')\napp.route('/books', books)\napp.route('/authors', authors)\n"},
+        ["GET /api/books/:id", "GET /api/authors"]),
+    "fastify": (
+        {"package.json": '{"dependencies": {"fastify": "5"}}', "orders.ts": "export const orders: FastifyPluginAsync = async (app) => {\n  app.delete('/:id', remove)\n}\n",
+         "server.ts": "import { orders } from './orders'\nconst fastify = Fastify()\nfastify.register(orders, { prefix: '/v1/orders' })\nfastify.register(async (api) => {\n  api.get('/ping', async () => 1)\n}, { prefix: '/inner' })\n"},
+        ["DELETE /v1/orders/:id", "GET /inner/ping"]),
+    "nest, under one address for all": (
+        {"package.json": '{"dependencies": {"@nestjs/core": "11"}}', "main.ts": "app.setGlobalPrefix('api');\n", "orders.ts": "@Controller('orders')\nexport class Orders {\n  @Get(':id')\n  one() {}\n}\n"},
+        ["GET /api/orders/:id"]),
+    "fastapi": (
+        {"settings.py": 'class Settings:\n    API: str = "/api/v1"\n', "users.py": 'public = APIRouter()\nadmin = APIRouter(prefix="/admin")\n@public.get("/profile/{name}")\ndef profile(name): ...\n@admin.delete("/users/{id}")\ndef remove(id): ...\n',
+         "api.py": "import users\napi = APIRouter()\napi.include_router(users.public)\napi.include_router(users.admin)\n", "main.py": "from api import api\nfrom settings import settings\napp = FastAPI()\napp.include_router(api, prefix=settings.API)\n"},
+        ["GET /api/v1/profile/{name}", "DELETE /api/v1/admin/users/{id}"]),
+    "flask, where a blueprint's routes stand in files of their own": (
+        {"shop/__init__.py": 'from flask import Blueprint\nbp = Blueprint("shop", __name__, url_prefix="/old")\nfrom shop import orders\n', "shop/orders.py": 'from shop import bp\n@bp.get("/orders/<int:id>")\ndef one(id): ...\n',
+         "blog.py": 'bp = Blueprint("blog", __name__, url_prefix="/blog")\n@bp.get("/new")\ndef new(): ...\n', "app.py": 'from shop import bp as shop_bp\nimport blog\napp = Flask(__name__)\napp.register_blueprint(shop_bp, url_prefix="/shop")\napp.register_blueprint(blog.bp)\n'},
+        ["GET /shop/orders/<int:id>", "GET /blog/new"]),
+    "django": (
+        {"urls.py": 'from django.contrib import admin\nrouter = DefaultRouter()\nrouter.register(r"orders", OrderViewSet)\nurlpatterns = [\n    path("admin/", admin.site.urls),\n    path("api/", include(router.urls)),\n'
+                    '    path("teams/", include([path("", teams), path("<int:pk>/", team)])),\n    path("users/", include([path("<int:pk>/", user)])),\n]\n'},
+        ["GET /admin/", "ALL /api/orders", "ALL /teams/", "ALL /teams/<int:pk>/", "ALL /users/<int:pk>/"]),
+    "go, where functions are given a group": (
+        {"go.mod": "module x\nrequire github.com/gin-gonic/gin v1.11.0\n", "main.go": 'package main\nfunc main() {\n\tr := gin.Default()\n\tv1 := r.Group("/api")\n\troutes.Users(v1)\n\troutes.Orders(v1.Group("/orders"), db)\n}\n',
+         "routes/routes.go": 'package routes\nfunc Users(rg *gin.RouterGroup) {\n\trg.GET("/users", list)\n}\nfunc Orders(g *gin.RouterGroup, db *DB) {\n\tg.POST("/:id/pay", pay)\n}\n'},
+        ["command x", "GET /api/users", "POST /api/orders/:id/pay"]),
+    "go, where a function makes a router": (
+        {"go.mod": "module x\nrequire github.com/go-chi/chi/v5 v5.2.0\n", "a/a.go": 'package a\nfunc Routes() http.Handler {\n\tr := chi.NewRouter()\n\tr.Mount("/debug", debug())\n\treturn r\n}\nfunc debug() http.Handler {\n\tr := chi.NewRouter()\n\tr.Get("/vars", vars)\n\treturn r\n}\n', "main.go": "package main\nfunc main() {}\n"},
+        ["command x", "GET /debug/vars"]),
+    "axum": (
+        {"Cargo.toml": '[dependencies]\naxum = "0.8"\n', "src/users.rs": 'pub fn router() -> Router {\n    Router::new().route("/{id}", get(one).delete(remove))\n}\n',
+         "src/web.rs": 'mod users;\nfn app() -> Router {\n    Router::new().nest("/users", users::router()).nest("/inner", Router::new().route("/ping", get(ping)))\n}\n'},
+        ["GET /users/{id}", "DELETE /users/{id}", "GET /inner/ping"]),
+    "actix": (
+        {"Cargo.toml": '[dependencies]\nactix-web = "4"\n', "src/users.rs": '#[get("/{id}")]\nasync fn one() {}\npub fn routes(cfg: &mut web::ServiceConfig) {\n    cfg.service(one);\n}\n',
+         "src/web.rs": 'mod users;\nfn app() {\n    App::new().service(web::scope("/users").configure(users::routes));\n}\n'},
+        ["GET /users/{id}"]),
+}
+
+
+@pytest.mark.parametrize("case", HUNG)
+def test_a_route_says_the_address_under_which_its_router_hangs(tmp_path, case):
+    files, expected = HUNG[case]
+    write(tmp_path, files)
+    _, ways, gaps = forge.adopt_ways.find(tmp_path)
+    assert sorted(way.name for way in ways) == sorted(expected) and not any("may lack" in gap or "group elsewhere" in gap for gap in gaps)
+
+
+def test_a_router_that_nothing_hangs_up_is_told(tmp_path):
+    write(tmp_path, {"package.json": EXPRESS, "a.js": "const router = express.Router();\nrouter.get('/list', list);\nmodule.exports = router;\n", "app.js": "for (const file of files) app.use(prefix(file), load(file));\n",
+                     "examples/b.js": "const router = express.Router();\nrouter.get('/demo', demo);\nmodule.exports = router;\n"})
+    _, ways, gaps = forge.adopt_ways.find(tmp_path)
+    assert [way.name for way in ways] == ["GET /list"]
+    assert "The addresses in a.js may lack what stands in front of them: no call was found that hangs up their routers." in gaps
+
+
+# What a route leads to: the place of the code that answers, where that is another file, and all that the route names.
+LEADS = {
+    "express": (
+        {"package.json": EXPRESS, "cart.ts": "export function addItem(req, res) {}\nexport function requireUser(req, res, next) {}\nexport function limit(n) {}\n",
+         "app.ts": 'import { addItem, requireUser, limit } from "./cart";\nconst app = express();\napp.post("/a", requireUser, limit(5), addItem);\napp.get("/b", [\n  requireUser,\n], addItem);\napp.get("/c", requireUser, async (req, res) => { res.json(1); });\n'
+                   'app.route("/d").get(requireUser, addItem);\napp.get("/e", addItem, (err, req, res, next) => { next(); });\n'},
+        {"POST /a": ("cart.ts:1", "requireUser, limit(5), addItem"), "GET /b": ("cart.ts:1", "[requireUser], addItem"), "GET /c": ("", "requireUser, …"), "GET /d": ("cart.ts:1", "requireUser, addItem"), "GET /e": ("cart.ts:1", "addItem")}),
+    "fastify": (
+        {"package.json": '{"dependencies": {"fastify": "5"}}', "cart.ts": "export async function addItem(req, res) {}\nexport function requireUser(req, res) {}\n",
+         "app.ts": 'import { addItem, requireUser } from "./cart";\nconst app = Fastify();\napp.post("/a", { preHandler: [requireUser] }, addItem);\napp.route({ method: "GET", url: "/b", preHandler: requireUser, handler: addItem });\n'},
+        {"POST /a": ("cart.ts:1", "{preHandler:[requireUser]}, addItem"), "GET /b": ("cart.ts:1", "requireUser, addItem")}),
+    "echo, which names what comes first last": (
+        {"go.mod": "module x\nrequire github.com/labstack/echo/v4 v4.13.0\n", "api/cart.go": "package api\nfunc AddItem(c echo.Context) error { return nil }\nfunc RequireUser(next echo.HandlerFunc) echo.HandlerFunc { return next }\n",
+         "web/web.go": 'package web\nimport "github.com/labstack/echo/v4"\nfunc run() {\n\te := echo.New()\n\te.POST("/a", api.AddItem, api.RequireUser)\n}\n'},
+        {"POST /a": ("api/cart.go:2", "api.RequireUser, api.AddItem")}),
+    "fastapi, where the function stands right below": (
+        {"models.py": "class Item(BaseModel):\n    title: str\n", "items.py": 'from models import Item\nrouter = FastAPI()\n@router.get("/a", response_model=Item)\ndef read(): ...\n'}, {"GET /a": ("", "")}),
+    "flask": ({"views.py": "def add():\n    return 1\n", "app.py": 'from views import add\napp = Flask(__name__)\napp.add_url_rule("/a", view_func=add, methods=["POST"])\n'}, {"POST /a": ("views.py:1", "view_func=add")}),
+    "next": ({"package.json": NEXT, "lib/cart.ts": "export async function add(req) {\n  return 1;\n}\nexport function withUser(f) { return f; }\n", "app/api/cart/route.ts": 'import { add, withUser } from "@/lib/cart";\nexport const POST = withUser(add);\n'}, {"POST /api/cart": ("lib/cart.ts:1", "")}),
+    "axum": ({"src/cart.rs": "pub async fn add_item() {}\n", "src/web.rs": 'mod cart;\nfn app() {\n    let app = Router::new().route("/a", post(cart::add_item));\n}\n'}, {"POST /a": ("src/cart.rs:1", "cart::add_item")}),
+}
+
+
+@pytest.mark.parametrize("case", LEADS)
+def test_a_route_leads_to_the_code_that_answers(tmp_path, case):
+    files, expected = LEADS[case]
+    write(tmp_path, files)
+    assert {way.name: (way.behind, way.leads) for way in forge.adopt_ways.find(tmp_path)[1] if way.kind == "route"} == expected
 
 
 def test_go_chains_and_methods_are_read_and_lead_to_their_code(tmp_path):
@@ -258,6 +408,20 @@ def test_what_a_glob_covers(tmp_path, glob, covered):
     assert {one["name"] for one in survey(tmp_path, "--covers", glob)[1].get("list", [])} == covered
 
 
+def test_a_command_covers_those_below_it(tmp_path):
+    write(tmp_path, {"cli.py": 'import argparse\nsub = argparse.ArgumentParser().add_subparsers()\ndb = sub.add_parser("db").add_subparsers()\ndb.add_parser("reset")\nsub.add_parser("dbt")'})
+    assert {one["name"] for one in survey(tmp_path, "--covers", "command db")[1]["list"]} == {"command db", "command db reset"}
+
+
+def test_long_lines_and_many_files_take_no_longer_than_their_size(tmp_path):
+    """A test that holds a picture as text, addresses in one line, and Django code that names no route."""
+    write(tmp_path, {"package.json": EXPRESS, "app.js": 'const app = express();\napp.get("/a", (req, res) => res.end());\n', "tests/a.test.js": f"const picture = '{'ab09' * 100_000}';\nconst all = '{'/a/b' * 50_000}';\nfetch('/a')\n",
+                     "shop/urls.py": "urlpatterns = []\n", "shop/data.py": f"NAMES = '{'a.b.' * 50_000}'\nMORE = '{'x' * 200_000}'\n"})
+    started = time.process_time()
+    _, found = survey(tmp_path, "--all")
+    assert [(one["name"], one["why"]) for one in found["list"]] == [("GET /a", [])] and time.process_time() - started < 15  # Under a second here.
+
+
 STAFF = {"urls.py": "\n".join(['urlpatterns = [', *(f'    path("{path}", view),' for path in (
     "accounts/login/", "accounts/register/", "accounts/orders/", "password-reset/", "dashboard/login/", "dashboard/orders/", "dashboard/orders/<int:pk>/", "api/current/user/password", *(f"dashboard/page{number}/" for number in range(30)))), "]"]),
          "models.py": "class Order(models.Model):\n    pass\nclass Benefit(models.Model):\n    pass\n"}
@@ -276,6 +440,8 @@ def test_sign_in_is_one_area_wherever_its_pages_stand(tmp_path):
     ({"src/cmd.rs": "#[derive(Subcommand)]\nenum Cmd {\n    Add,\n}\n#[cfg(test)]\nmod tests {\n    fn t() { cmd.args([\"add\", \"x\"]); }\n}\n"}, "command add", True),
     ({"cli.py": "import click\n@click.command()\ndef pack(): ...", "tests/test_cli.py": "runner.invoke(cli.pack, [])"}, "command pack", True),
     ({"cli.py": "import click\n@click.command()\ndef send_mail(): ...", "tests/test_cli.py": "send_mail()"}, "command send-mail", True),
+    *(({"cli.py": 'import argparse\nsub = argparse.ArgumentParser().add_subparsers()\nbring = sub.add_parser("import").add_subparsers()\nbring.add_parser("z")', "tests/test_cli.py": f"def test_it():\n    assert run({words})"}, "command import z", tested)
+      for words, tested in ((["add", "z"], False), (["import", "z"], True), (["import z --merge"], True))),
     ({"app.go": 'package a\nfunc run() { g.GET("/current/user", a.GetUser) }', "app_test.go": 'package a\nfunc Test() { get("current/user") }'}, "GET /current/user", True),
     ({"go.mod": "module x\n", "app.go": 'package a\nfunc run() { g.GET("/me", a.CurrentUser) }', "user.go": "package a\nfunc (a *API) CurrentUser() {}", "user_test.go": "package a\nfunc Test() { a.CurrentUser() }"}, "GET /me", True)])
 def test_whether_a_test_names_a_way_in(tmp_path, files, name, tested):
