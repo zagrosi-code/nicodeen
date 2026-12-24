@@ -9,9 +9,12 @@ import re
 import stat
 from collections.abc import Collection
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path, PureWindowsPath
+from typing import NamedTuple
 
 from ..core import child_process
+from ..core.git_files import blob_hash, blob_id
 from ..testing import project_copy
 from .diffs import _decoded
 from .git_listing import look_up_entry, named_from
@@ -24,6 +27,7 @@ MAX_TEXT = 1 << 20
 # Files that hold no text, by their names, so that a folder of pictures costs nothing to look past.
 BINARY = re.compile(r"\.(?:7z|a|avif?|bin|bmp|bz2|class|dat|db|dll|dylib|eot|exe|flac|gif|gz|heic|ico|jar|jpe?g|lib|m4[av]|mkv|mov|mp[34]|o|obj|ogg|"
                     r"onnx|otf|parquet|pdf|png|psd|pyc|safetensors|so|sqlite3?|tar|tgz|tiff?|ttf|war|wasm|wav|web[mp]|whl|woff2?|xz|zip|zst)$", re.IGNORECASE)
+CHANGING = "Unmerged or changing file. Resolve it and retry."
 SOURCE_SUFFIXES = {".py", ".ts", ".tsx", ".js", ".jsx", ".mts", ".cts"}
 
 
@@ -58,6 +62,7 @@ class Snapshot:
     files: dict[str, bytes] = field(default_factory=dict)
     executable: set[str] = field(default_factory=set)
     gaps: list[str] = field(default_factory=list)
+    names: dict[str, str] = field(default_factory=dict)  # Git's for what each file holds, those that `compare` left out too.
 
     def sources(self):
         result = {}
@@ -71,9 +76,12 @@ class Snapshot:
         return result
 
     def digest(self):
+        """A name for all the files as they are: by Git's names where `compare` left some out, else by what they hold."""
         digest = hashlib.sha256()
-        for name, data in sorted(self.files.items()):
-            digest.update(name.encode() + b"\0" + bytes([name in self.executable]) + hashlib.sha256(data).digest())
+        held = {name: bytes.fromhex(named) for name, named in self.names.items()} or {
+            name: hashlib.sha256(data).digest() for name, data in self.files.items()}
+        for name, hashed in sorted(held.items()):
+            digest.update(name.encode() + b"\0" + bytes([name in self.executable]) + hashed)
         return digest.hexdigest()
 
     def materialize(self, folder):
@@ -176,18 +184,25 @@ def look(root: Path, revision: str | None = None, *, first: Collection[str] = ()
     return result
 
 
-def read(root: Path, revision: str | None = None, *, sources_only=False) -> Snapshot:
+class _File(NamedTuple):
+    size: int
+    place: Path | bytes  # On disk, or the object that Git keeps it in.
+    code: bool
+
+
+def _listed(root: Path, revision: str | None, *, sources_only: bool = False) -> tuple[Snapshot, dict[str, _File]]:
+    """A side with no contents yet, which says what it leaves out, and its regular files by name."""
     name, rows, gaps = _rows(root, revision)
-    result = Snapshot(name, gaps=gaps)
-    blobs = {}
-    total = 0
+    side, files = Snapshot(name, gaps=gaps), {}
+    linked = cache(lambda folder: folder.resolve() != folder)  # Asked once for all the files in it.
     for row in rows:
         if revision is not None:
             meta, row = row.split(b"\t", 1)
             mode, kind, oid, length = meta.split()
         name = row.decode()
         path = _path(name)
-        if sources_only and not _relevant(path):
+        code = _relevant(path)
+        if sources_only and not code:
             continue
         if revision is None:
             file = root / path
@@ -198,32 +213,86 @@ def read(root: Path, revision: str | None = None, *, sources_only=False) -> Snap
             except PermissionError:
                 look_up_entry(file)  # Names the closed folder.
                 raise
-            if not stat.S_ISREG(info.st_mode) or file.resolve() != file:
-                result.gaps.append(f"Skipped link or special file {name}.")
+            if not stat.S_ISREG(info.st_mode) or linked(file.parent):
+                side.gaps.append(f"Skipped link or special file {name}.")
                 continue
-            size = info.st_size
-            executable = bool(info.st_mode & stat.S_IXUSR)
+            if name in files:
+                raise ValueError(CHANGING)
+            files[name] = _File(info.st_size, file, code)
+            executable = info.st_mode & stat.S_IXUSR
         else:
             if mode not in (b"100644", b"100755") or kind != b"blob":
-                result.gaps.append(f"Skipped link or submodule {name}.")
+                side.gaps.append(f"Skipped link or submodule {name}.")
                 continue
-            size = int(length)
+            files[name] = _File(int(length), oid, code)
             executable = mode == b"100755"
-        total += size
-        if total > MAX_BYTES or len(blobs) + len(result.files) >= MAX_FILES:
-            raise ValueError("Snapshot exceeds 128 MiB or 50,000 files. Narrow the repository before comparing.")
         if executable:
-            result.executable.add(name)
-        if revision is None:
-            with file.open("rb") as stream:
-                data = stream.read(size + 1)
-            if len(data) != size or name in result.files:
-                raise ValueError("Unmerged or changing file. Resolve it and retry.")
-            result.files[name] = data
-        else:
-            blobs[name] = (oid, size)
-    result.files.update(_blobs(root, blobs))
-    return result
+            side.executable.add(name)
+    return side, files
+
+
+def _contents(root: Path, files: dict[str, _File]) -> dict[str, bytes]:
+    """What each file holds, once it is sure that memory holds them all. One on disk may have changed since it was listed, as a
+    log does all the time: it counts as it is now, and is left out if it is gone."""
+    if len(files) > MAX_FILES or sum(file.size for file in files.values()) > MAX_BYTES:
+        raise ValueError("Snapshot exceeds 128 MiB or 50,000 files. Narrow the repository before comparing.")
+    held, stored = {}, {}
+    for name, (size, place, _) in files.items():
+        if isinstance(place, bytes):
+            stored[name] = (place, size)
+            continue
+        try:
+            with open(place, "rb") as stream:
+                size = os.fstat(stream.fileno()).st_size
+                held[name] = stream.read(size + 1)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        if len(held[name]) != size:
+            raise ValueError(CHANGING)
+    return held | _blobs(root, stored)
+
+
+def _named(file: _File, like: str) -> str | None:
+    """Git's name for what a file holds, None once it is gone. One on disk is read in parts, as it may be larger than memory."""
+    if isinstance(file.place, bytes):
+        return file.place.decode()
+    try:
+        with open(file.place, "rb") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            named = hashlib.file_digest(stream, lambda: blob_hash(size, like))
+            if stream.tell() != size:
+                raise ValueError(CHANGING)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return named.hexdigest()
+
+
+def read(root: Path, revision: str | None = None, *, sources_only=False) -> Snapshot:
+    side, files = _listed(root, revision, sources_only=sources_only)
+    side.files = _contents(root, files)
+    return side
+
+
+def compare(root: Path, base: str, head: str | None, *, whole: bool = False) -> tuple[Snapshot, Snapshot]:
+    """Both sides of a diff. Unless they are wanted `whole`, they keep only code and what changed, so that a project with
+    more pictures and data than memory holds can still be compared."""
+    (before, old), (after, new) = _listed(root, base), _listed(root, head)
+    like = before.revision
+    before.names = {name: _named(file, like) for name, file in old.items()}
+
+    def changed(name: str, file: _File) -> bool:
+        return (name not in old or old[name].size != file.size or (name in before.executable) != (name in after.executable)
+                or _named(file, like) != before.names[name])
+
+    kept = {name: file for name, file in new.items() if whole or file.code or changed(name, file)}
+    after.files = _contents(root, kept)
+    after.names = {name: before.names[name] for name in new.keys() - kept.keys()} | {
+        name: _named(kept[name], like) if head else blob_id(data, like) for name, data in after.files.items()}
+    wanted = {name: file for name, file in old.items() if name in kept or name not in new}
+    alike = {name for name in wanted if after.names.get(name) == before.names[name]}  # Memory holds these once.
+    others = _contents(root, {name: file for name, file in wanted.items() if name not in alike})
+    before.files = {name: after.files[name] if name in alike else others[name] for name in wanted}
+    return before, after
 
 
 def probe(folder, argv, timeout, *, prompt=None, output_limit=child_process.OUTPUT_LIMIT):

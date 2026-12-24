@@ -175,12 +175,10 @@ def before_change(planning_dir: Path, target_dir: Path, section: str, *, failing
     return runs[-1] if runs else None
 
 
-def green_pairing(planning_dir: Path, section: str, target_dir: Path | None = None,
-                  check_fresh: bool = True) -> str | None:
+def green_pairing(planning_dir: Path, section: str, target_dir: Path | None = None) -> str | None:
     """How recording would take the section's current receipt when it is a passing capture: "stale" when its inputs
     changed since it ran, "unchanged" when its check also failed on this same tree, which recording refuses whatever
-    the waiver, "paired" when it reruns a captured red on another tree; otherwise None. `check_fresh=False` skips
-    hashing the source tree, so a stale green reads as fresh."""
+    the waiver, "paired" when it reruns a captured red on another tree; otherwise None."""
     from .mutable_inputs import target_directory
     from .verification import receipt_error
 
@@ -194,7 +192,7 @@ def green_pairing(planning_dir: Path, section: str, target_dir: Path | None = No
         # Rerunning a green with no red run to pair records nothing, so the costly freshness check waits for a pair.
         if not pairing:
             return None
-        if check_fresh and receipt_error(green, planning_dir, target, section) is not None:
+        if receipt_error(green, planning_dir, target, section) is not None:
             return "stale"
     except (OSError, ValueError):  # Recording refuses it with its own reason.
         return None

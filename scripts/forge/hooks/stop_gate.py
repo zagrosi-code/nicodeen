@@ -106,7 +106,7 @@ def stop_check(planning: Path) -> tuple[str | None, str | None]:
              *([f"stale receipts: {', '.join(stale)}"] if stale else []),
              *(["no final integration receipt"] if missing else []),
              *([f"whole-change rulings must declare Reviewed: {', '.join(uncovered)}"] if uncovered else [])]
-    postflight = actions.implementation_commands(planning, target_dir=target)["commands"]["postflight"]
+    postflight = actions.postflight_command(planning, target)
     restore = "Restore each file it cannot read, record" if unread else "Record"
     return (f"{_policy.PRODUCT} run {planning} is not finished ({'; '.join(found)}). {restore} each finished section, "
             f"refresh stale receipts, then run postflight: {_wording.shell_command(postflight)}"), note

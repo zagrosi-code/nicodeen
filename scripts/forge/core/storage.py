@@ -438,14 +438,18 @@ def walk(top: Path, *, strict: bool = False,
     return os.walk(top, onerror=refuse)
 
 
-def has_record(path: Path) -> bool:
-    """Whether a record is saved at `path`. Anything but a regular file there is an error: a link may lead nowhere, and
-    opening a pipe can wait forever."""
-    if not os.path.lexists(looked_up(path)):
+def has_record(path: Path, *, folder: bool = False) -> bool:
+    """Whether a record is saved at `path`, a regular file or, with `folder`, a folder. Anything else there is an error: a
+    link may lead nowhere, and opening a pipe can wait forever. One look decides, as another command may make or remove
+    the record at any moment."""
+    try:
+        mode = path.stat().st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        if os.path.islink(looked_up(path)):
+            raise OSError(errno.EINVAL, "A broken link", str(path)) from None
         return False
-    if not path.is_file():
-        broken = os.path.islink(path) and not os.path.exists(path)
-        raise OSError(errno.EINVAL, "A broken link" if broken else "Not a regular file", str(path))
+    if not (stat.S_ISREG(mode) or folder and stat.S_ISDIR(mode)):
+        raise OSError(errno.EINVAL, "Not a regular file", str(path))
     return True
 
 
