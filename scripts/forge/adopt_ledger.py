@@ -14,7 +14,7 @@ from .command_args import command
 def _entry(own: str, state: _observed.State, held: dict[str, Any]) -> dict[str, Any]:
     """A requirement as the ledger lists a section. `rerun` says whether running its tests again can settle it."""
     proof = held.get("proof", {})
-    return {"section": own, "status": "recorded" if held else "pending", "recorded_at": proof.get("at"), "commit": held.get("commit"), "state": state.state, "why": state.why,
+    return {"section": own, "status": "pending" if state.state == "pending" else "recorded", "recorded_at": proof.get("at"), "commit": held.get("commit"), "state": state.state, "why": state.why,
             "rerun": state.rerun and bool(proof), **({"stale_files": list(state.changed)} if state.changed else {})}
 
 

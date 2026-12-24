@@ -84,7 +84,16 @@ def test_the_ledger_shows_an_adopted_area(root):
     assert (second["state"], second["sections"][0]["why"]) == ("unproven", ["no test calls it yet"])
     assert view["next_action"] == "project complete: every unit is done; 1 requirement of adopted areas is not fully proven: adopt check names what no test notices"
     lines = helper("status", "--path", str(root / PRODUCT), "--pretty")[1].splitlines()
-    assert lines[1:4] == ["Unit 01-cart · done (adopted) · REQ-CART-01, REQ-CART-02", "REQ-CART-01 · 01-cart · verified", "REQ-CART-02 · 01-cart · unproven · no test calls it yet"]
+    assert lines[1:4] == ["Unit 01-cart · listed, 1 of 2 verified (adopted) · REQ-CART-01, REQ-CART-02", "REQ-CART-01 · 01-cart · verified", "REQ-CART-02 · 01-cart · unproven · no test calls it yet"]
+
+
+def test_a_newly_named_test_waits_for_its_proof_and_nothing_seems_broken(root):
+    edit(root, SPEC, "- Proof: `tests/cart.test.ts#adds a product`,\n  `tests/cart.test.ts#refuses more than ten`", "- Proof: `check.py`")
+    prove(root, "--req", "REQ-CART-01")
+    edit(root, SPEC, "- Proof: `check.py`", "- Proof: `check.py`, `tests/cart.test.ts`")
+    view = ledger(root)
+    assert rows(view)["REQ-CART-01"] == "unproven" and view["next_action"].startswith("project complete: every unit is done; 2 requirements of adopted areas are not fully proven")
+    assert "cannot be read" not in json.dumps(view)
 
 
 def test_an_area_that_waits_comes_after_the_units_to_build(root):

@@ -45,7 +45,7 @@ def reach(token: str, way: Way) -> tuple[bool, int] | None:
     a space, for its address when it begins with a slash, and otherwise for its file or the one with its code, which says less."""
     token = token.strip().strip("`")
     if " " in token:
-        return (True, len(token)) if fnmatch.fnmatchcase(way.label, token) else None
+        return (True, len(token)) if token == way.label or fnmatch.fnmatchcase(way.label, token) else None  # `page /[slug]` is no glob.
     if token.startswith("/"):
         wanted, own = token.strip("/"), way.own.strip("/")
         covers = own == wanted.removesuffix("**").rstrip("/") or wanted and _rule_sources.glob_match(wanted, own)

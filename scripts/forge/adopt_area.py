@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections import Counter
 import difflib
+import glob
 from pathlib import Path
 import re
 from typing import Any
@@ -99,10 +100,13 @@ def _asked(names: list[str], covers: list[str]) -> dict[str, list[str]]:
     return asked
 
 
-def _covers(tokens: list[str], ways: list[Way], names: list[str]) -> list[str]:
-    """The parts of a boundary, each of which has to cover something."""
+def _covers(given: list[str], ways: list[Way], names: list[str]) -> list[str]:
+    """The parts of a boundary, each of which has to cover something. The full name of a way in, such as `page /*`, is for
+    that one alone, though it reads like a glob."""
+    named = {way.label for way in ways}
+    tokens = [(glob.escape(token) if "*" in token and token in named else token).replace("|", "?") for token in given]  # A | would end a cell of the manifest's table.
     for token in tokens:
-        if not token or re.search(r"[|`\n]", token):
+        if not token or re.search(r"[`\n]", token):
             raise ValueError(f"{token!r} can't stand in a table: write a * for what it holds.")
         if not any(owns(token, way) for way in ways) and not any(_rule_sources.glob_match(token.rstrip("/"), name) for name in names):
             near = difflib.get_close_matches(token, [*{way.own if token.startswith("/") else way.label for way in ways}, *({name.rpartition("/")[0] for name in names} if "/" in token.strip("/") else ())], 3, 0.6)
@@ -162,7 +166,10 @@ def area(target: Path, given: str | None, names: list[str], covers: list[str], l
             raise ValueError(f"{there[own]} is a unit that was planned here: give the area another name.")
         if not tokens and own not in there:
             raise ValueError("Say what belongs to it, as in --covers '/api/cart' --covers 'src/cart/**' --covers 'table Cart*'.")
-        for token in _covers(tokens or held[there[own]], ways, project.sources.names):
+        asked[own] = _covers(tokens, ways, project.sources.names)
+        if not tokens:
+            _covers(held[there[own]], ways, project.sources.names)
+        for token in asked[own] or held[there[own]]:
             if other := taken.get(token):
                 raise ValueError(f"{other} covers {token} already. Where two areas overlap, a way in belongs to the one with the longer glob, and to a name or address before a file: say more closely what this one has.")
             taken[token] = own

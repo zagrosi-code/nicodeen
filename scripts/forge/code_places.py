@@ -31,6 +31,8 @@ KINDS = (r"function\s*\*?|def|defp|defmacrop?|defmodule|fn|fun|func(?:\s*\([^)\n
 MADE = r"(?i:create\s+(?:or\s+replace\s+)?(?:unique\s+|temp(?:orary)?\s+|materialized\s+)*(?:table|view|function|procedure|trigger|policy|index|type)\s+(?:if\s+not\s+exists\s+)?)"
 SQL_END = re.compile(r"(?:[^;$]|\$(\w*)\$[\s\S]*?\$\1\$|\$)*;?")
 STOP = re.compile(r"[;\n()\[\]{}]")
+CALLING = "return|await|throw|new|else|case|yield|in|of|typeof|delete"  # What follows one of these is a call.
+BODY = re.compile(r"\s*(?![?&|,.+*/%]|-(?!>))[^;{}()=]*(?:\{|=>)")  # What follows the parameters of a method.
 HOLDER = re.compile(r"\b(?:class|struct|trait|interface|module|mod|namespace|object|enum|impl(?:\s*<[^{;]*?>)?(?:\s+[\w:]+(?:<[^{;]*?>)?\s+for)?)\s+(?:\w+::)*(\w+)|\bfunc\s*\([^()]*?(\w+)\s*\)")
 HEAD = r"(?:where|extends|implements|throws|with)\b"  # How a line begins that belongs to the head of a definition above it.
 CARRIED = re.compile(rf"{_line_mutants.GOES_ON.pattern}|\{{|else\b|{HEAD}")
@@ -103,7 +105,7 @@ def _patterns(name: str, suffix: str) -> Iterator[tuple[str, str]]:
     if suffix == ".sql":
         yield rf"\b{MADE}(?:\"?\w+\"?\.)?{own}", "sql"
     if suffix in BRACES:
-        yield rf"^[ \t]*(?:(?:\[[^\]\n]*\]|@[\w.]+\([^()\n]*\))[ \t]*)*(?:[\w@<>\[\],.?*&:]+[ \t]+)*(?:\w+::)?(?<![\w$.]){own}\s*(?:<[^<>()]*>)?\([^;{{}}]*\)[^;{{}}()=]*(?:\{{|=>)", "block"
+        yield rf"^[ \t]*(?:(?:\[[^\]\n]*\]|@[\w.]+\([^()\n]*\))[ \t]*)*(?:(?!(?:{CALLING})\b)[\w@<>\[\],.?*&:]+[ \t]+)*(?:\w+::)?(?<![\w$.]){own}\s*(?:<[^<>()]*>)?\(", "method"
     if suffix in SCRIPTS:
         yield rf"^[ \t]*[\"']?{own}[\"']?\s*:", "entry"
         yield rf"^[ \t]*(?:(?:static|public|private|protected|readonly|override)\s+)*{own}\s*=(?![=>])", "statement"
@@ -181,8 +183,8 @@ def _spans(code: _text.Code, suffix: str, name: str) -> list[tuple[int, int]]:
     for pattern, how in _patterns(own, suffix):
         for match in re.compile(pattern, re.MULTILINE).finditer(code.text):
             at = match.start("own")
-            if at in found or code.bare[match.start()] != code.text[match.start()]:
-                continue  # Named already, or written in a string.
+            if at in found or code.bare[match.start()] != code.text[match.start()] or how == "method" and not BODY.match(code.bare, code.end(match.end() - 1) + 1):
+                continue  # Named already, written in a string, or only called.
             before = code.text[code.text.rfind("\n", 0, at) + 1:at]
             if not holder or any(start < at < end for start, end in inside) or re.search(rf"\b{re.escape(holder.rpartition('.')[2])}\b", before):
                 found[at] = _span(code, match, suffix, how)

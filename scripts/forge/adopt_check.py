@@ -102,17 +102,19 @@ def _follow(state: State, saved: dict[str, Any] | None) -> str:
 
 def _area(product: Product, name: str, files: _places.Files, names: set[str], coverage: list[str]) -> dict[str, Any]:
     area = product.areas[name]
-    findings, notes, rows = [*area.findings], [], {}
+    findings, notes, rows, unbound = [*area.findings], [], {}, {}
     try:
         saved = _observed.load(area.folder)
     except ValueError as error:
         return {"area": name, "requirements": {}, "findings": [str(error)], "notes": []}
     for own, (state, moved) in _observed.states(area, saved, files, product.said).items():
         behavior, held = area.behaviors[own], saved["requirements"].get(own)
-        rows[own] = {"title": behavior.title, "state": state.state, "why": state.why}
+        rows[own] = {"title": behavior.title, "state": state.state, "why": state.why, "rerun": state.rerun}
         unclear = _unclear(files, own, [*(behavior.code if state.state == "pending" else ()), *behavior.proof])
-        findings += [*filter(None, [_observed.wording(own, product.said.get(own), product.brief)]), *unclear]
-        if state.state == "stale" and state.rerun and not unclear:
+        findings += (wrong := [*filter(None, [_observed.wording(own, product.said.get(own), product.brief)]), *unclear])
+        if state.state == "pending" and not wrong and behavior.code:
+            unbound.setdefault(state.why[0], []).append(own)
+        elif state.state == "stale" and state.rerun and not unclear:
             findings.append(f"{own} has to be proven again: {'; '.join(state.why)}. Run adopt prove.")
         elif state.state == "stale" and not state.rerun:
             lost = [there for cited in behavior.code if held and cited in held["code"] and _places.compare(files, cited, held["code"][cited]).state == "gone"
@@ -122,6 +124,11 @@ def _area(product: Product, name: str, files: _places.Files, names: set[str], co
             findings.append(f"{own} fails its own tests: {state.why[0]}")
         findings += [f"{own} cites {file}, which Git ignores or spells differently." for file in sorted(set(map(_split, [*behavior.code, *behavior.proof]))) if file not in names and (product.target / file).is_file()]
         notes += [f"{own}: {one}; correct the spec." for one in moved]
+        if behavior.gaps:
+            notes.append(f"{own} accepts {_output.plural(len(behavior.gaps), 'gap')} in its tests: {'; '.join(dict.fromkeys(behavior.gaps.values()))}")
+    findings += [f"{', '.join(owns)}: {why}. Run adopt record --area {name}." for why, owns in unbound.items()]
+    if not unbound and product.listed[name] != area.behaviors.keys():
+        findings.append(f"The row of {name} in {_adopted.MANIFEST} names other requirements than its spec: adopt record --area {name} puts that right.")
     for odd in area.odd:
         findings += _unclear(files, odd.id, odd.code)
         if odd.ruling == "open":
@@ -176,8 +183,12 @@ def _next(areas: list[dict[str, Any]], waiting: dict[str, int], nowhere: list[Wa
     if not clean:
         changed = " Record what changed again only once you have read it and its sentence still holds." if states["stale"] else ""
         return f"Put right what each line with ! names, in the area's spec.md or in {brief}.{changed}"
-    if states["unproven"] + states["partly-proven"]:
+    if untried := next((area["area"] for area in areas if any(row["rerun"] for row in area["requirements"].values())), None):
+        return f"Show that its tests notice a break: adopt prove --area {untried} -- TEST COMMAND."
+    if states["unproven"]:
         return "Write or name tests for what is unproven, the riskiest first, then run adopt prove."
+    if states["partly-proven"]:
+        return "Write a test for each line above that a sentence is about, then run adopt prove with --req and its ID."
     if waiting:
         return f"Take over the next area with adopt area {next(iter(waiting))}."
     return "Give the ways in that are in no area one with adopt area." if nowhere else "Every way in is listed and every listed behavior is proven."

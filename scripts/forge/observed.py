@@ -5,7 +5,7 @@ callers hand in, the spec its ways in, code and tests, and `observed.json` besid
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 import contextlib
 import hashlib
 import json
@@ -23,14 +23,15 @@ from . import storage as _storage
 RECORD = "observed.json"
 VERSION = 1  # Of the hashes and fields in `observed.json`.
 WITHOUT_GIT = "without Git"
+RAN = ("verified", "partly-proven", "unproven")  # What a requirement comes to once its tests met broken code.
 # A brief may also say what was observed, so the line of an area holds the commit it was read at and nothing else.
 MARK = re.compile(rf"^[ \t]*(?:[-*+][ \t]+)?[*_]*Observed[*_]*:[*_]*[ \t]*`?([0-9a-f]{{7,64}}|{WITHOUT_GIT})`?[ \t]*$", re.MULTILINE)
 BOUNDARY = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?[*_]*Boundary[*_]*:[*_]*[ \t]*(\S.*)$", re.MULTILINE | re.IGNORECASE)
-LABEL = re.compile(r"\s*(?:[-*+]\s+)?[*_]*(ways? in|code|proof|breaks?)[*_]*\s*:[*_]*\s*(.*)", re.IGNORECASE)
+LABEL = re.compile(r"\s*(?:[-*+]\s+)?[*_]*(ways? in|code|proof|breaks?|gaps?)[*_]*\s*:[*_]*\s*(.*)", re.IGNORECASE)
 SPAN = re.compile(r"(`+)(.+?)\1(?!`)")
 WAY = re.compile(rf"{SPAN.pattern}(?:\s*\(\s*`([^`]+)`\s*\))?")
+CHANGE = re.compile(rf"{SPAN.pattern}\s*(?:->|→|=>)\s*(?:nothing\b|(`+)(.+?)\3(?!`))[\s:,;(–—-]*(.*)")  # `old` -> `new`: why
 ODD = re.compile(r"\bODD-[A-Z0-9][A-Z0-9-]*\b")
-BREAK = re.compile(r"(?:->|→|=>)\s*(?:nothing\b)?")
 RULING = re.compile(r"(open|keep|fix|drop)\b\W*(.*)", re.IGNORECASE)
 ODD_COLUMNS = {"id": {"id"}, "what": {"what happens", "what", "behavior"}, "code": {"code"}, "ruling": {"ruling"}, "words": {"in the user s words", "the user s words", "user s words", "words"}}
 GUESS = re.compile(r"\b(?:probably|presumably|seems?|appears? to|might|maybe|perhaps|supposedly|apparently|unclear|not sure|I think|TODO|TBD)\b", re.IGNORECASE)
@@ -48,6 +49,7 @@ class Behavior(NamedTuple):
     proof: list[str]
     reason: str  # Why nothing proves it.
     breaks: list[tuple[str, str]]
+    gaps: dict[tuple[str, str], str]  # Lines before and after a mistake that no test has to notice, and why.
 
 
 class Odd(NamedTuple):
@@ -89,6 +91,11 @@ def _ways(text: str) -> dict[str, str]:
     return {match[2].strip(): match[3] or "" for match in WAY.finditer(text)} or dict.fromkeys(spans(text), "")
 
 
+def _held(text: str) -> str:
+    """The code in a span, without the spaces that keep a backtick apart from the ones around it."""
+    return text[1:-1] if text[:1] == text[-1:] == " " and text.strip() else text
+
+
 def is_observed(text: str) -> bool:
     """Whether a unit's spec describes what the product does already."""
     return bool(MARK.search(_markdown.visible_markdown(text)))
@@ -109,16 +116,20 @@ def _behavior(heading: str, lines: list[str], findings: list[str]) -> Behavior:
             label = None
     proof = " ".join(said.get("proof", []))
     nothing = re.fullmatch(r"none\b\W*(.*)", proof, re.IGNORECASE)
-    breaks = []
+    breaks, gaps = [], {}
     for line in said.get("break", []):
-        parts = [match[2] for match in SPAN.finditer(line)]
-        if BREAK.search(line) and len(parts) in (1, 2):
-            breaks.append((parts[0], parts[1] if len(parts) == 2 else ""))
+        if match := CHANGE.fullmatch(line.strip()):
+            breaks.append((_held(match[2]), _held(match[4] or "")))
         else:
             findings.append(f"{own}: write a break as `old text` -> `new text`, both in backticks.")
+    for line in said.get("gap", []):
+        if (match := CHANGE.fullmatch(line.strip())) and _markdown.substantive(match[5]):
+            gaps[" ".join(match[2].split()), " ".join((match[4] or "").split())] = match[5]
+        else:
+            findings.append(f"{own}: write a gap as adopt prove names it, and why it does no harm: `old line` -> `new line`: nobody can see the difference.")
     ways = {way: file for line in said.get("ways", []) if not re.match(r"none\b", line, re.IGNORECASE) for way, file in _ways(line).items()}
     behavior = Behavior(own, title, ways,
-                        [cited for line in said.get("code", []) for cited in spans(line)], [] if nothing else spans(proof), nothing[1].strip() if nothing else "", breaks)
+                        [cited for line in said.get("code", []) for cited in spans(line)], [] if nothing else spans(proof), nothing[1].strip() if nothing else "", breaks, gaps)
     if not title:
         findings.append(f"{own}: give it a title of a few words.")
     if not behavior.code:
@@ -170,12 +181,12 @@ def read(folder: Path) -> Area:
             behaviors[ids[0]] = _behavior(title, held, findings)
         elif re.match(r"left out\b", title, re.IGNORECASE):
             for line in filter(None, map(str.strip, held)):
-                last = max((match.end() for match in SPAN.finditer(line)), default=0)
-                named, _, reason = line[last:].partition(":") if last else ("", "", "")
-                if not reason.strip() or named.strip():
+                ends = SPAN.sub(lambda match: "_" * len(match[0]), line).find(":")  # The names stand before the first colon outside backticks.
+                named, reason = [match[2].strip() for match in SPAN.finditer(line[:max(ends, 0)])], line[ends + 1:].strip()
+                if not named or not reason:
                     findings.append(f"Under Left out, write each way in with its reason, as in - `GET /debug`: only answers in development. This does not: {line[:80]}")
                     continue
-                left_out.update({match[2].strip(): reason.strip() for match in SPAN.finditer(line[:last])})
+                left_out.update(dict.fromkeys(named, reason))
     odd = list(_odd(lines, findings))
     if not behaviors:
         findings.append("No requirement has an entry yet, such as ### REQ-CART-01 Put a product in the cart.")
@@ -239,44 +250,73 @@ def met(files: _places.Files, behavior: Behavior) -> dict[str, str]:
     return found
 
 
-def _changes(files: _places.Files, cited: list[str], saved: dict[str, Any], since: str) -> tuple[list[str], list[str], list[str]]:
-    """What changed in the code of these citations and in which files, and which of them only stand on other lines."""
-    now: dict[str, _places.Seen] = {}
-    known = {one["sha"] for one in saved.values()}
-    changed, moved, held_in = [], [], []
-    for one in cited:
-        if one in saved:
-            seen = now[one] = _places.compare(files, one, saved[one])
-            if seen.state == "moved":
-                moved.append(f"{one} is {seen.why}")
-            elif seen.state != "same":
-                changed.append(f"{seen.why.rstrip('.')}, but was recorded" if seen.why else f"{one} changed{since}")
-                held_in.append(_places.split(one)[0])
-        else:
+class _Seen(NamedTuple):
+    """What became of citations since they were saved."""
+    changed: list[str]  # Code that says something else now, in words,
+    dropped: list[str]  # and such code that is no longer cited.
+    files: list[str]  # Where these stand.
+    edited: bool  # Whether the entry cites other code than was saved, all of it as it was.
+    moved: list[str]  # Citations whose code only stands on other lines.
+
+
+def _compared(files: _places.Files, cited: list[str], saved: dict[str, Any], since: str) -> _Seen:
+    known, now = {held["sha"] for held in saved.values()}, set()
+    changed, held_in, moved, lost = [], [], [], {}
+    edited = False
+    for one in dict.fromkeys([*cited, *saved]):
+        if one not in saved:
             try:
-                place = _places.find(files, one)
-            except ValueError as error:
-                changed.append(str(error).rstrip("."))
-                held_in.append(re.split("[#:]", one)[0])
-                continue
-            now[one] = _places.Seen("same", place=place)
-            if place.sha not in known:
-                changed.append(f"{one} was not recorded")
-    kept = {seen.place.sha for seen in now.values() if seen.place}
-    changed += [f"{one} is no longer cited" for one, held in saved.items() if one not in cited and held["sha"] not in kept]
-    return changed, sorted(set(held_in)), moved
+                now.add(sha := _places.find(files, one).sha)
+            except ValueError:
+                sha = None  # The check says what is wrong with it.
+            edited |= sha not in known
+            continue
+        seen = _places.compare(files, one, saved[one])
+        if one not in cited:
+            lost[one] = seen.state in ("changed", "gone")
+            continue
+        if seen.place:
+            now.add(seen.place.sha)
+        if seen.state == "moved":
+            moved.append(f"{one} is {seen.why}")
+        elif seen.state != "same":
+            changed.append(f"{seen.why.rstrip('.')}, but was recorded" if seen.why else f"{one} changed{since}")
+            held_in.append(_places.split(one)[0])
+    lost = {one: differs for one, differs in lost.items() if saved[one]["sha"] not in now}  # The others stand under another citation.
+    dropped = [one for one, differs in lost.items() if differs]
+    return _Seen(changed, [f"{one} is no longer cited, and its code changed{since}" for one in dropped], sorted({*held_in, *(_places.split(one)[0] for one in dropped)}), edited or bool(lost), moved)
 
 
-def _missed(files: _places.Files, behavior: Behavior, saved: dict[str, Any], unnoticed: list[dict[str, Any]]) -> list[str]:
-    """What the tests that a requirement cites did not notice, each on the line where it stands now."""
+def span(text: str) -> str:
+    """This code between backticks, more of them than stand in it."""
+    fence = "`" * (max(map(len, re.findall("`+", text)), default=0) + 1)
+    space = " " if text[:1] == "`" or text[-1:] == "`" else ""
+    return f"{fence}{space}{text}{space}{fence}"
+
+
+def told(files: _places.Files, behavior: Behavior, saved: dict[str, Any], mistakes: Iterable[dict[str, Any]]) -> list[str]:
+    """Each of these mistakes: the line where it stands now, before and after it."""
     first = {cited: _places.find(files, cited).first for cited in behavior.code} | {cited: held["lines"][0] for cited, held in saved.items() if cited not in behavior.code}
-    lines = []
-    for one in unnoticed:
-        by = one.get("by", [])  # The tests that did, though it does not cite them.
-        who = "no test fails" if "by" not in one else "a test fails that the output doesn't name" if not by else \
-            f"only {', '.join(f'“{name}”' for name in by[:3])}{' and others' if by[3:] else ''} {'fail' if by[1:] else 'fails'}"
-        lines.append(f"{_places.split(one['cited'])[0]}:{first[one['cited']] + one['at']} `{one['code']}`: {who} when {one['what']}{', and the proof does not cite ' + ('them' if by[1:] else 'it') if by else ''}")
-    return lines
+    return [f"{_places.split(one['cited'])[0]}:{first[one['cited']] + one['at']} {span(one['code'])} -> {span(one['made']) if one['made'] else 'nothing'}" for one in mistakes]
+
+
+def _who(by: list[str] | None) -> str:
+    """Which tests failed for a mistake that a requirement's own ones did not notice."""
+    if by is None:
+        return "no test fails"
+    if not by:
+        return "a test fails that the output doesn't name"
+    several = len(by) > 1
+    return f"only {', '.join(f'“{name}”' for name in by[:3])}{' and others' if by[3:] else ''} {'fail' if several else 'fails'}, and the proof does not cite {'them' if several else 'it'}"
+
+
+def outcome(files: _places.Files, behavior: Behavior, saved: dict[str, Any], proof: dict[str, Any]) -> tuple[str, list[str]]:
+    """What a requirement's tests showed, and what stands between that and `verified`: no gap that its entry accepts."""
+    gaps = [one for one in proof["unnoticed"] if (one["code"], one["made"]) not in behavior.gaps]
+    why = [*proof["why"], *(f"{line}: {_who(one.get('by'))}" for line, one in zip(told(files, behavior, saved, gaps), gaps))]
+    if not proof["noticed"]:
+        return "unproven", why or ["its tests noticed no mistake, and accepted gaps prove nothing"]
+    return "partly-proven" if why else "verified", why
 
 
 def _since(saved: dict[str, Any]) -> str:
@@ -290,22 +330,24 @@ def state(files: _places.Files, behavior: Behavior, sentence: str | None, saved:
     if (failed := saved.get("failed")) and failed["met"] == met(files, behavior):
         return State("failing", [failed["why"]], rerun=True), []
     since = _since(saved)
-    changed, held_in, moved = _changes(files, behavior.code, saved["code"], since)
-    if hashed(sentence or "") != saved["sentence"]:
-        changed.insert(0, f"its sentence changed{since}")
-    if changed:
-        return State("stale", changed, held_in), moved
+    code = _compared(files, behavior.code, saved["code"], since)
+    reworded = [f"its sentence changed{since}"] if hashed(sentence or "") != saved["sentence"] else []
+    if changed := reworded + code.changed + code.dropped:
+        return State("stale", changed, code.files), code.moved
+    if code.edited:
+        return State("pending", ["its entry cites other code now"]), code.moved
     proof = saved.get("proof")
     if not behavior.proof:
-        return State("unproven", [behavior.reason]), moved
+        return State("unproven", [behavior.reason]), code.moved
     if not proof:
-        return State("unproven", ["its tests have not met broken code yet"], rerun=True), moved
-    changed, held_in, shifted = _changes(files, behavior.proof, proof["tests"], _since(proof))
-    if changed and not held_in:
-        return State("unproven", ["it names other tests now, which have not met broken code yet"], rerun=True), moved + shifted
-    if changed:
-        return State("stale", changed, held_in, True), moved + shifted
-    return State(proof["state"], [*proof["why"], *_missed(files, behavior, saved["code"], proof["unnoticed"])]), moved + shifted
+        return State("unproven", ["its tests have not met broken code yet"], rerun=True), code.moved
+    tests = _compared(files, behavior.proof, proof["tests"], _since(proof))
+    moved = code.moved + tests.moved
+    if tests.changed:
+        return State("stale", tests.changed, tests.files, True), moved
+    if tests.edited:
+        return State("unproven", ["it names other tests now, which have not met broken code yet"], rerun=True), moved
+    return State(*outcome(files, behavior, saved["code"], proof)), moved
 
 
 def states(area: Area, saved: dict[str, Any], files: _places.Files, said: dict[str, str]) -> dict[str, tuple[State, list[str]]]:

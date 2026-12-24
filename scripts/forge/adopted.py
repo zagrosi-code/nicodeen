@@ -37,6 +37,7 @@ class Product(NamedTuple):
     brief: str  # The name of the file with the sentences.
     said: dict[str, str]  # The sentence for each requirement.
     planned: set[str]  # Requirements that a planned unit owns.
+    listed: dict[str, set[str]]  # Those that the manifest's row of each area names.
 
     @property
     def boundaries(self) -> dict[str, list[str]]:
@@ -108,19 +109,17 @@ def find_folder(target: Path, given: str | None) -> Path:
 
 def read(target: Path, given: str | None) -> Product:
     folder = find_folder(target, given)
-    areas, waiting, planned = {}, {}, set()
+    areas, waiting, planned, listed = {}, {}, set(), {}
     for row in rows(folder):
-        name, spec = split_name(row), folder / split_name(row) / "spec.md"
+        name, spec, ids = split_name(row), folder / split_name(row) / "spec.md", set(_markdown.requirement_ids(row["requirements"]))
         if not name or not _projects.adopts(row):
-            planned.update(_markdown.requirement_ids(row["requirements"]))
+            planned |= ids
         elif _storage.has_record(spec) and _observed.is_observed(_storage.read_text(spec)):
-            areas[name] = area = _observed.read(spec.parent)
-            if set(_markdown.requirement_ids(row["requirements"])) != area.behaviors.keys():
-                area.findings.append(f"The row of {name} in {MANIFEST} names other requirements than its spec: adopt record --area {name} puts that right.")
+            areas[name], listed[name] = _observed.read(spec.parent), ids
         else:
             waiting[name] = _observed.spans(row["boundary"])
     source = _projects.requirement_source(folder)
-    return Product(folder, target, areas, waiting, source.name if source else "requirements.md", _projects.sentences(folder), planned)
+    return Product(folder, target, areas, waiting, source.name if source else "requirements.md", _projects.sentences(folder), planned, listed)
 
 
 def owner(way: Way, boundaries: dict[str, list[str]]) -> str | None:
@@ -131,12 +130,18 @@ def owner(way: Way, boundaries: dict[str, list[str]]) -> str | None:
 
 def area(product: Product, name: str | None, asked: list[str]) -> Area:
     """The area of this name or, without one, the one that has every requirement asked for."""
-    names = [name] if name else [own for own, area in product.areas.items() if asked and area.behaviors.keys() >= set(asked)]
-    if len(names) != 1 or names[0] not in product.areas:
-        raise ValueError(f"{name or ', '.join(asked) or 'Nothing'} is no adopted area. Name one with --area: {', '.join(product.areas) or 'there is none yet'}.")
-    if unknown := [own for own in asked if own not in product.areas[names[0]].behaviors]:
-        raise ValueError(f"{names[0]} has no entry for {', '.join(unknown)}.")
-    return product.areas[names[0]]
+    homes = {own: [split for split, area in product.areas.items() if own in area.behaviors] for own in asked}
+    if not name and asked:
+        if unknown := [own for own, held in homes.items() if not held]:
+            raise ValueError(f"No area has an entry for {', '.join(unknown)}.")
+        name = next((split for split in product.areas if all(split in held for held in homes.values())), None)
+        if not name:
+            raise ValueError(f"One run takes one area, and these stand in several: {', '.join(f'{own} in {held[0]}' for own, held in homes.items())}.")
+    if name not in product.areas:
+        raise ValueError(f"{f'{name} is no adopted area. Name' if name else 'Name'} one with --area: {', '.join(product.areas) or 'there is none yet'}.")
+    if unknown := [own for own, held in homes.items() if name not in held]:
+        raise ValueError(f"{name} has no entry for {', '.join(unknown)}.")
+    return product.areas[name]
 
 
 def locked(target: Path, name: str) -> AbstractContextManager[None]:

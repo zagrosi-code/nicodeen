@@ -190,6 +190,9 @@ create table "lines" (id int);
     ("a.ex", "defmodule Cart do\n  def add(nil), do: :error\n  def add(id) do\n    {:ok, id}\n  end\nend\n", "add", "  def add(nil), do: :error", "  end"),
     ("a.exs", 'defmodule CartTest do\n  test "adds a product" do\n    assert 1\n  end\nend\n', "adds a product", '  test "adds a product" do', "  end"),
     ("schema.prisma", "model Order {\n  id Int @id\n}\n", "Order", "model Order {", "}"),
+    ("a.ts", 'export const edit = (id, held) => {\n  save(id, held);\n};\nexport const pay = (from) => {\n  edit(get("id", from), { paid: true });\n  await edit(get("id", from), { paid: true });\n  return edit(from) ? { ok: true } : null;\n};\n',
+     "edit", "export const edit = (id, held) => {", "};"),
+    ("a.ts", "class Cart {\n  private async add({ id, count }: { id: string; count: number }): Promise<void> {\n    save(id, count);\n  }\n}\n", "Cart.add", "  private async add({ id, count }: { id: string; count: number }): Promise<void> {", "  }"),
     ("a.test.ts", 'describe("cart", () => {\n  it.each([1, 2])("adds %s", async (one) => {\n    expect(one);\n  });\n  test("adds a product", async () => {});\n});\n', "adds %s", '  it.each([1, 2])("adds %s", async (one) => {', "  });"),
 ])
 def test_a_name_finds_its_code(tmp_path, file, text, name, first, last):

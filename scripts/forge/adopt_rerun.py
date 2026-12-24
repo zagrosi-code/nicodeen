@@ -12,8 +12,6 @@ from . import mutable_inputs as _mutable_inputs
 from . import observed as _observed
 from . import sealed as _sealed
 
-RAN = ("verified", "partly-proven", "unproven")  # What a requirement comes to once its tests ran.
-
 
 def _runs(unit: _ledger.Unit, split: str, asked: list[str], saved: dict[str, Any]) -> list[dict[str, Any]]:
     """The recorded test command of each requirement that a rerun can settle, or of those asked for."""
@@ -46,8 +44,10 @@ def _again(project: Path, split: str, runs: list[dict[str, Any]], budget: float)
             continue
         rows, left = report["requirements"], report["left"]
         for own in names:
-            if rows.get(own, {}).get("state") in RAN:
+            if (state := rows.get(own, {}).get("state")) in _observed.RAN:
                 reported.append({"section": own, "outcome": "passed", "checks": []})
+            elif state == "failing":
+                reported.append({"section": own, "outcome": "failed", "checks": [], "error": rows[own]["why"][0]})
             elif own in left:  # The ledger says what to do about its changed code.
                 reported.append({"section": own, "outcome": "changed", "checks": [], "error": left[own]})
             else:

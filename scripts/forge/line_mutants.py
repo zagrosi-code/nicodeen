@@ -57,6 +57,10 @@ TYPED = frozenset({".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte", ".astro"})
 TYPE = re.compile(r"^[ \t]*(?:export\s+)?(?:declare\b|type\s+[\w$]+\s*(?=[<=])|interface\s+[\w$]+)", re.MULTILINE)
 TYPE_RUNS_ON = re.compile(r"(?:[=|&,?:]|\bextends)\s*$")
 TYPE_GOES_ON = re.compile(r"\s*(?:[|&?:={]|extends\b)")
+ARROWS = TYPED | {".js", ".jsx", ".mjs", ".cjs"}
+SIGNS = re.compile(r"[(\[{)\]}]|=>|(?<![=!<>])=(?![=>])")
+DECLARED = re.compile(r"\s*(?:export\s+)?(?:declare|let|const|var|private|protected|public|readonly|static|abstract)\b")  # Without a value, such a line gives a type.
+NO_VALUE = re.compile(r"\{|(?:null|undefined|void|never|any|unknown|string|number|boolean|[A-Z][\w.]*(?:<.*>)?(?:\[\])?)\s*(?:[,;)=]|$)")  # A block, nothing, or the name of a type.
 
 
 def _blank(text: str) -> str:
@@ -136,6 +140,46 @@ def _condition(row: str, suffix: str) -> tuple[int, int] | None:
     return (start, end) if start < end and not NAMES_IT.match(row, start) else None
 
 
+def _answer(row: str, before: str) -> int | None:
+    """Where the expression begins that an arrow function returns, when it begins on this line and outside brackets."""
+    at = 0
+    if not before.endswith("=>"):
+        depth, stored, arrows = 0, -1, []
+        for match in SIGNS.finditer(row):
+            if match[0] in "([{":
+                depth += 1
+            elif match[0] in ")]}":
+                depth = max(0, depth - 1)
+            elif not depth and match[0] == "=>":
+                arrows.append(match.end())
+            elif not depth and stored < 0:
+                stored = match.end()
+        later = [end for end in arrows if end > stored >= 0]
+        if not (found := later or ([] if DECLARED.match(row) else arrows)):
+            return None
+        at = found[0]
+    at += len(row[at:]) - len(row[at:].lstrip())
+    return at if row[at:] and not NO_VALUE.match(row, at) else None
+
+
+def _expression(rows: list[str], index: int, at: int) -> int:
+    """Where the expression that begins there ends, counted from the start of its line: before a bracket, comma or
+    semicolon that is not its own, or where nothing goes on."""
+    depth, above, end = 0, 0, at
+    for number in range(index, len(rows)):
+        row = rows[number]
+        for place in range(at if number == index else 0, len(row)):
+            if not depth and row[place] in ")]},;":
+                return end
+            depth += (row[place] in "([{") - (row[place] in ")]}")
+            if not row[place].isspace():
+                end = above + place + 1
+        if row.strip() and not depth and not RUNS_ON.search(row.rstrip()) and not GOES_ON.match(_near(rows, number, 1)):
+            break
+        above += len(row) + 1
+    return end
+
+
 def _near(rows: list[str], index: int, step: int) -> str:
     """The next line in one direction that holds code."""
     while 0 <= (index := index + step) < len(rows):
@@ -159,6 +203,8 @@ def _line(text: str, rows: list[str], index: int, start: int, suffix: str) -> It
     if whole and suffix in QUOTED and (found := RETURNED.match(body)):
         nothing = "nil" if suffix == ".rb" else "null"
         yield f"it returns {nothing}", first + found.start(1), first + found.end(1), nothing
+    if suffix in ARROWS and (at := _answer(row, before)) is not None:
+        yield "it returns null", at, _expression(rows, index, at), "null"
     for pattern in SWAPPED if not NO_SUM.match(body) else ():
         for found in pattern.finditer(row):
             yield f"“{found[0]}” is “{OPPOSITES[found[0]]}”", *found.span(), OPPOSITES[found[0]]

@@ -8,7 +8,7 @@ import shutil
 
 import pytest
 
-from adopt_support import APP, BRIEF, CART, ENTRIES, adopt, adopted_shop, edit, helper, shop, shown
+from adopt_support import APP, BRIEF, CART, ENTRIES, adopt, adopted_shop, edit, forge, helper, shop, shown
 from test_undo import write
 
 SPEC, PRODUCT = "docs/product/01-cart/spec.md", "docs/product/requirements.md"
@@ -72,6 +72,15 @@ def test_a_name_or_an_address_says_more_than_a_file(tmp_path):
     assert adopt(tmp_path, "check")[1]["waiting"] == {"01-returns": 1, "02-store": 1}
 
 
+@pytest.mark.parametrize("cover,kept", [("page /*", "page /[*]"), ("page /shop/[id]", "page /shop/[id]"), ("page /(login|signup)", "page /(login?signup)")])
+def test_the_full_name_of_a_way_in_is_for_that_one_alone(tmp_path, cover, kept):
+    """Names hold signs that mean something else in a glob, and one that would end a cell of the manifest's table."""
+    routes = "".join(f'<Route path="{path}" element={{<Page />}} />' for path in ("/*", "/shop/[id]", "/shop/ab", "/(login|signup)"))
+    write(tmp_path, {"package.json": '{"dependencies": {"react-router-dom": "6"}}', "src/app.jsx": f'import {{ Routes, Route }} from "react-router-dom";\nexport const App = () => <Routes>{routes}</Routes>;\n'})
+    code, noted = adopt(tmp_path, "area", "shop", "--covers", cover)
+    assert code == 0 and noted["areas"][0]["covers"] == [kept] and [one["name"] for one in noted["areas"][0]["list"]] == [cover]
+
+
 def test_nothing_taken_over_yet_is_no_failure(tmp_path):
     shop(tmp_path)
     assert adopt(tmp_path, "check") == (0, {"success": True, "status": "not-started", "next_action": "Nothing of this codebase is taken over yet: begin with adopt survey, then adopt area NAME --covers GLOB."})
@@ -87,7 +96,8 @@ def test_nothing_taken_over_yet_is_no_failure(tmp_path):
     (("cart=/cart", "basket=/cart"), "cart covers /cart already. Where two areas overlap, a way in belongs to the one with the longer glob, and to a name or address before a file: say more closely what this one has."),
     (("cart=/cart", "Cart=/health"), "cart is there twice."),
     (("cart", "health", "--covers", "/cart"), "--covers is for one area. Name several as in 'cart=/api/cart,src/cart/**' 'sign-in=/login'."),
-    (("cart", "--covers", "/(cart|x)"), "'/(cart|x)' can't stand in a table: write a * for what it holds."),
+    (("cart", "--covers", "/(basket|x)"), "/(basket?x) covers no way in and no file. adopt survey --all lists the names."),
+    (("cart", "--covers", "/`cart`"), "'/`cart' can't stand in a table: write a * for what it holds."),
     (("!", "--covers", "/cart"), "Give the area a name that a product person would use, such as sign-in.")])
 def test_an_area_that_would_cover_nothing_is_refused(tmp_path, args, error):
     shop(tmp_path)
@@ -131,12 +141,29 @@ def test_comments_layout_and_other_code_change_nothing(root):
 @pytest.mark.parametrize("change,finding", [
     (lambda root: edit(root, PRODUCT, "at most ten", "at most nine"), "its sentence changed since"),
     (lambda root: edit(root, "src/cart.ts", "function addItem", "function putItem"), "src/cart.ts defines no addItem, but was recorded"),
-    (lambda root: edit(root, SPEC, "`src/cart.ts#addItem`", "`src/cart.ts#addItem`, `src/app.ts#app`"), "src/app.ts#app was not recorded"),
-    (lambda root: edit(root, SPEC, "`src/cart.ts#emptyCart`", "`src/app.ts#L6`"), "src/app.ts#L6 was not recorded; src/cart.ts#emptyCart is no longer cited"),
+    (lambda root: (edit(root, SPEC, "`src/cart.ts#emptyCart`", "`src/app.ts#L6`"), edit(root, "src/cart.ts", "deleteAll", "delete")), "src/cart.ts#emptyCart is no longer cited, and its code changed since"),
     (lambda root: (root / "src/cart.ts").unlink(), "src/cart.ts is not there, but was recorded")])
 def test_whatever_a_requirement_rests_on_counts(root, change, finding):
     change(root)
     assert any("may no longer be true" in one and finding in one for one in found(root)), found(root)
+
+
+@pytest.mark.parametrize("old,new,own", [
+    ("`src/cart.ts#addItem`", "`src/cart.ts#addItem`, `src/app.ts#app`", "REQ-CART-01"),
+    ("`src/cart.ts#emptyCart`", "`src/app.ts#L6`", "REQ-CART-02")])
+def test_an_entry_that_cites_other_code_is_recorded_again_without_being_named(root, old, new, own):
+    """The code is as it was, so nobody has to look again whether the sentence holds."""
+    edit(root, SPEC, old, new)
+    assert found(root) == [f"{own}: its entry cites other code now. Run adopt record --area 01-cart."] and states(root)[own] == "pending"
+    code, report = adopt(root, "record", "--area", "01-cart")
+    assert (code, report["recorded"]) == (0, [own])
+
+
+def test_what_is_not_recorded_protects_nothing_and_says_so(root):
+    write(root, {PRODUCT: BRIEF + "- REQ-CART-03: Whoever asks for the health of the shop gets an empty answer.\n"})
+    edit(root, SPEC, "## Left out\n", "### REQ-CART-03 Answer that it runs\n\n- Ways in: `GET /health`\n- Code: `src/app.ts#app`\n- Proof: none: no test calls it\n\n## Left out\n")
+    assert found(root) == ["REQ-CART-03: not recorded yet. Run adopt record --area 01-cart."]
+    assert "Run adopt record --area 01-cart." in shown(root, "check")
 
 
 def test_code_that_moved_says_where_it_went(root):
@@ -157,6 +184,11 @@ def test_a_way_in_that_the_survey_misses_names_its_file(root):
     write(root, {"templates/bash.txt": "z() {\n  cd \"$1\"\n}\n"})
     edit(root, SPEC, "- Ways in: `DELETE /cart`", "- Ways in: `DELETE /cart`, `z <words>` (`templates/bash.txt`)")
     assert found(root) == []
+
+
+def test_a_reason_may_name_code(root):
+    edit(root, SPEC, "## Left out\n", "## Left out\n\n- `GET /health`, `/status*`: `src/app.ts` answers it with nothing: see `GET /cart`\n")
+    assert forge.observed.read(root / "docs/product/01-cart").left_out == dict.fromkeys(["GET /health", "/status*"], "`src/app.ts` answers it with nothing: see `GET /cart`")
 
 
 def test_record_says_what_it_could_not_record(root):

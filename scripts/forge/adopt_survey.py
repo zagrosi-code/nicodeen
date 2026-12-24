@@ -29,10 +29,11 @@ FEATURE = re.compile(r"(?:^|/)(?:apps|modules|features?|domains?|contexts|engine
 MONEY, LOSS, SIGNS = "money", "data loss", "sign-in"
 WORDS = {MONEY: frozenset(("pay payment checkout charge refund invoice billing bill subscription price pricing balance payout wallet transfer voucher coupon discount offer credit order cart basket purchase transaction "
                            "bank bankaccount banktransfer bankcard iban deposit withdrawal loan fee tax stock inventory").split()),
-         LOSS: frozenset("delete remove purge prune destroy wipe reset clear cleanup drop truncate erase anonymize merge import restore migrate overwrite".split()),
+         LOSS: frozenset("delete remove purge prune destroy wipe reset clear cleanup drop truncate erase anonymize merge import restore migrate overwrite seed".split()),
          SIGNS: frozenset([*_SIGNS.split(), *"role permission token credential invite impersonate".split()])}
 CODE = {MONEY: re.compile(r"\b(?:stripe|paypal|braintree|adyen|razorpay|mollie|klarna)\b|\b(?:payment_?intent|refund|capture|charge)\w*\(", re.IGNORECASE),
-        LOSS: re.compile(r"\.(?:delete\w*|destroy\w*|truncate)\(|\bDELETE\s+FROM\b|\b(?:unlink\w*|rmtree|rmSync|remove_file|remove_dir_all|RemoveAll|os\.Remove)\(", re.IGNORECASE),
+        LOSS: re.compile(r"(?<!session)(?<!session[!?])\.destroy\w*\(|(?<!cookies)(?<!cookies\(\))(?<!cache)(?<!headers)(?<!params)\.(?:delete(?!_?cookie)\w*|truncate)\(|\bDELETE\s+FROM\b|"
+                         r"\b(?:unlink\w*|rmtree|rmSync|remove_file|remove_dir_all|RemoveAll|os\.Remove)\(", re.IGNORECASE),
         SIGNS: re.compile(r"\b(?:hash_?password|(?:check|set|verify|compare)_?password|bcrypt|argon2|sign_?in\w*|create_?session|jwt\.sign)\b", re.IGNORECASE)}
 WEIGHT = {MONEY: 4, LOSS: 3, SIGNS: 3}
 OFTEN = 5  # Commits in a year from which on a file can count as one that changes often.

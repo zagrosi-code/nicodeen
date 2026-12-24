@@ -100,6 +100,13 @@ GONE, TURNED = "this line is gone", "the condition is turned around"
     (".rb", "return 0 if prices.empty?", (TURNED, "return 0 if !(prices.empty?)")),
     (".rb", "while left > 0 do", (TURNED, "while !(left > 0) do")),
     (".ts", "return total;", ("it returns null", "return null;")),
+    (".js", "export const all = () => db.get('items').value();", ("it returns null", "export const all = () => null;")),
+    (".js", "export default async (id) => load(id)", ("it returns null", "export default async (id) => null")),
+    (".js", "const add = (a) => (b) => a + b;", ("it returns null", "const add = (a) => null;")),
+    (".js", "  total: (items) => items.length,", ("it returns null", "total: (items) => null,")),
+    (".js", "module.exports = id => ({ id, name: 'a;b' });", ("it returns null", "module.exports = id => null;")),
+    (".ts", "const add: (a: Item) => string = (a) => save(a);", ("it returns null", "const add: (a: Item) => string = (a) => null;")),
+    (".ts", "}: Props): Total => count(items);", ("it returns null", "}: Props): Total => null;")),
     (".ts", "const same = a === b;", ("“===” is “!==”", "const same = a !== b;")),
     (".kt", "val old = age >= 18", ("“>=” is “>”", "val old = age > 18")),
     (".kt", "val old = age >= 18", ("“18” is “19”", "val old = age >= 19")),
@@ -115,9 +122,23 @@ def test_mistakes_in_other_languages(forge, suffix, line, mistake):
     (".ts", "console.log(total);", 1), (".go", 'fmt.Println("done")', 1), (".rs", 'println!("{}", total);', 1), (".rb", "puts total", 1),
     (".ts", "import * as path from 'node:path';", 1), (".rb", "class Cart < Base", 1), (".ts", "const label = 'a > b && c';", 1),
     (".ts", "const text = `\n  save(item);\n`;", 2), (".ts", "const link = /a > b && c/;", 1), (".ts", "function save(item) {", 1), (".ts", "x".join(["save(", ");"]) * 80, 1),
-    (".ts", "while (left(\n  a)) {", 1), (".ts", "const all = [\n  load(1 , 2)\n];", 2), (".ts", "items\n  .map(save);", 2), (".ts", "const add = (a) =>\n  save(a);", 2), (".go", "\treturn nil", 1), (".swift", "guard let first = items.first else {", 1)])
+    (".ts", "while (left(\n  a)) {", 1), (".ts", "const all = [\n  load(1 , 2)\n];", 2), (".ts", "items\n  .map(save);", 2), (".go", "\treturn nil", 1), (".swift", "guard let first = items.first else {", 1),
+    (".ts", "const add = (a) =>\n  save(a);", 1), (".ts", "let done: (item: Item) => void;", 1), (".ts", "  private done: (item: Item) => Promise<void>;", 1), (".ts", "function run(\n  done: (item: Item) => void,\n) {", 2),
+    (".ts", "const add = (a) => {", 1), (".js", "const none = () => null;", 1), (".php", "$all = ['a' => load($b)];", 1), (".rs", "Some(a) => load(b),", 1)])
 def test_lines_with_nothing_to_break(forge, suffix, text, line):
     assert tried(forge, suffix, text, line) == []
+
+
+@pytest.mark.parametrize("text,line,after", [
+    ("const add = (a) =>\n  save(a);\nrun();\n", 2, "const add = (a) =>\n  null;\nrun();\n"),
+    ("const unread = (id) =>\n  flow(\n    first, // (one\n    second,\n  )(all(id));\nrun();\n", 2, "const unread = (id) =>\n  null;\nrun();\n"),
+    ("const unread = (id) =>\n  db.get(id)\n\n    .filter(open)\n    .value()\n\nconst b = 1\n", 2, "const unread = (id) =>\n  null\n\nconst b = 1\n"),
+    ("const paid = (one) =>\n  one.paid &&\n  // and\n  one.sent;\n", 2, "const paid = (one) =>\n  null;\n"),
+    ("items.map((one) =>\n  one.id\n);\n", 2, "items.map((one) =>\n  null\n);\n"),
+    ("const add = (a) => pipe(\n  a,\n  b\n);\nrun();\n", 1, "const add = (a) => null;\nrun();\n")])
+def test_what_an_arrow_function_returns_can_span_lines(forge, text, line, after):
+    what, (start, end, new) = next(one for one in forge.line_mutants.mistakes(text, ".js", {line})[line] if one[0] == "it returns null")
+    assert text[:start] + new + text[end:] == after
 
 
 VUE = """<template>
@@ -174,7 +195,7 @@ PAGE = """export const Page = ({ total }) => (
 
 
 @pytest.mark.parametrize("suffix,text,lines", [
-    (".vue", VUE, [11]), (".svelte", SVELTE, [2, 3]), (".astro", ASTRO, [3]), (".ts", TYPES, [12]), (".tsx", PAGE, [4]),
+    (".vue", VUE, [11]), (".svelte", SVELTE, [2, 3]), (".astro", ASTRO, [3]), (".ts", TYPES, [12]), (".tsx", PAGE, [1, 4]),
     (".php", "<p>5 > 4 && save(1);</p>\n<?php\nsave($a);\n?>\n<p>true</p>\n", [3])])
 def test_only_code_that_runs_is_broken(forge, suffix, text, lines):
     """A page's text, a style and a type can't fail a test: a mistake there would be a gap that nobody can close."""

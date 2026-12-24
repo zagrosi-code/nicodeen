@@ -129,6 +129,7 @@
   "scripts/forge/adopt_check.py",
   "scripts/forge/adopt_ledger.py",
   "scripts/forge/adopt_lookup.py",
+  "scripts/forge/adopt_mistakes.py",
   "scripts/forge/adopt_proof.py",
   "scripts/forge/adopt_rerun.py",
   "scripts/forge/adopt_structure.py",

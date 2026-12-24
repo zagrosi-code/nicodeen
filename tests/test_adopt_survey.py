@@ -223,6 +223,14 @@ def test_a_way_in_says_why_a_break_would_hurt(tmp_path):
     assert listed["GET /api/help/[topic]"]["why"] == [] and listed["GET /api/help/[topic]"]["line"] == 1
 
 
+@pytest.mark.parametrize("code,why", [
+    ("req.session!.destroy(() => res.end())", []), ("req.session.destroy()", []), ("res.cookies.delete('id')", []), ("cache.delete(req.url)", []),
+    ("db.users.deleteMany({ id })", ["data loss"]), ("db.session.delete(user)", ["data loss"]), ("fs.rmSync(folder)", ["data loss"])])
+def test_ending_a_session_loses_no_data(tmp_path, code, why):
+    write(tmp_path, {"package.json": '{"dependencies": {"express": "4"}}', "app.js": f'const app = express();\napp.post("/end", (req, res) => {{\n  {code};\n}});\n', "app.test.js": 'test("ends", () => post("/end"));\n'})
+    assert [one["why"] for one in survey(tmp_path, "--all")[1]["list"]] == [why]
+
+
 def test_an_area_or_a_glob_lists_its_ways_in(tmp_path):
     write(tmp_path, SHOP)
     assert {one["name"] for one in survey(tmp_path, "--area", "sign-in")[1]["list"]} == {"POST /api/login", "POST /api/register"}
