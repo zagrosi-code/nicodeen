@@ -166,7 +166,7 @@ TEST_MANIFEST = {
     "test_parallel_merge.py": "a86a00ac4edaaaedcee9fd7b3cd6608e5a777e53291c524165b0ab0a15b35593",
     "test_parallel_ownership.py": "bf068ec0bca1449293e59c892e37da82549edb574fc5089c8369b1b18f9f330d",
     "test_parallel_prove.py": "0e05c8e5694e361c37f35262757efedc2e08faeef1f4ac13e4c82b346b7afdd3",
-    "test_parallel_run.py": "122715ef2c736f05d6ae65b75e581cbe50b68bd693e62451ca3d291805ab27d0",
+    "test_parallel_run.py": "3121ffe9d74ce3550a8aa4f8f3611fca24ab015808a8e3508afe2f89c22aa8ae",
     "test_parallel_workers.py": "9d592d7844412e3bec57aad26b94992011caf7d67ff506229855207a7ba9951f",
     "test_parsed_plan_reuse.py": "22e46722adf88a2f0aa9e282c2bd9ed74abe241259d205ff725443adaff7a535",
     "test_patch_scope.py": "2cc1c6a2873a249cb0cc312b88897dcb6758c159651fd6c7f051f70e4240190a",

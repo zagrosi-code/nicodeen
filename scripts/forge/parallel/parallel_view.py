@@ -30,6 +30,7 @@ HELD = "held back"  # Ready as well, but it would only clash with one that settl
 AT_WORK = {_worker.WORKS, _worker.QUIET}
 TAKEN = AT_WORK | {_worker.NONE}  # Also by an agent that somebody else starts, and that shows nothing of it yet.
 WAITING = {DECIDE, _worker.QUIET}  # For somebody to look at it.
+NEXT = {ENDED, BACK, AGAIN}  # The next turn of a build goes on with it.
 TRIES = 2  # How often a worker goes on by itself before somebody has to look.
 QUESTION, JUDGED, TIRED, REVIEW, LIMIT, STOPPED, TROUBLE, SILENT, OPEN = "question", "judged", "tries", "review", "limit", "stopped", "trouble", "silent", "open"
 START = "start"  # The trouble of an agent that did not start.
@@ -191,7 +192,7 @@ class Picture:
     def stages(self) -> dict[str, Stage]:
         """Where each section in hand stands. While one settles a clash, no other one with changes to the same file comes in: that would only clash again."""
         found = {worker.section: stage(self.run, worker) for worker in self.run.open_workers}
-        settling = {name: {*self.run.workers[name].clashes} for name, at in found.items() if at.now in TAKEN | {BACK, AGAIN, ENDED} or at.kind == OPEN}
+        settling = {name: {*self.run.workers[name].clashes} for name, at in found.items() if at.now in TAKEN | NEXT or at.kind == OPEN}
         for name in [name for name, at in found.items() if at.now == READY and any(settling.values()) and not self.run.workers[name].clashes]:
             mine = _rehearse.changed(self.run.workers[name], self.run.workers[name].seen)
             if other := next((other for other, files in settling.items() if files & mine), ""):

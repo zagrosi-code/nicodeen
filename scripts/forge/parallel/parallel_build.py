@@ -262,7 +262,7 @@ class Build(_view.Picture):
             end = "" if busy and time.monotonic() - self.since < AMENDING else "decide"
         elif self.news(stages):
             end = "decide"
-        elif not did and not busy:
+        elif not did and not any(found.now in _view.TAKEN | _view.NEXT for found in stages.values()):  # An agent can have ended since `step` looked at it.
             end = "decide" if self.work.tasks else "in"
         return did, end
 

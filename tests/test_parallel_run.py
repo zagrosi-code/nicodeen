@@ -348,6 +348,21 @@ def test_an_error_of_the_host_is_tried_again(runtime, hosts, tmp_path):
     assert len(hosts.log(ONE)) == 2 and "it ended without a report" in hosts.log(TWO)[1]["asked"]
 
 
+@pytest.mark.parametrize("plays", (["build"], ["broken", "build"]))
+def test_an_agent_that_ends_during_a_turn_is_looked_at_in_the_next_one(runtime, hosts, tmp_path, monkeypatch, plays):
+    """The turn still saw it at work, and nobody else is."""
+    repo = plan_repo(tmp_path, PAIR)
+    hosts.play(one=plays)
+    step, late = runtime.parallel_build.Build.step, []
+
+    def slow(self) -> bool:
+        if not (did := step(self)) and not late:
+            late.append(until(lambda: not any(runtime.parallel_worker.pulse(self.run, worker).at_work for worker in self.run.open_workers)))
+        return did
+    monkeypatch.setattr(runtime.parallel_build.Build, "step", slow)
+    assert build(runtime, repo, "--host", "claude", "--workers", "1")["state"] == "in" and late
+
+
 def test_a_command_can_answer_before_the_end(runtime, hosts, tmp_path):
     repo = plan_repo(tmp_path, PAIR)
     hosts.play(one=["wait"], two=["wait"])
