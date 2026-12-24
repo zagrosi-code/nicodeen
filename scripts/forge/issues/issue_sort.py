@@ -240,9 +240,9 @@ def _brief(report: dict[str, Any]) -> str:
         lines += ["", f"## Issue {row['issue']}: {row['goal']}"]
         lines += ["", f"After: {', '.join(f'issue {number}' for number in row['after'])}."] if row["after"] else []
         for item in row["done_when"]:
-            text, source = item["text"][0].upper() + item["text"][1:].rstrip("."), item["from"]
+            text, source = item["text"].rstrip("."), item["from"]
             shown = "" if source.startswith(row["url"]) else ", as the user confirmed" if source.startswith(USER) else f", shown by {source}"
-            lines += ["", f"### {item['id']}", "", f"{text}. Source: {source if source.startswith(row['url']) else row['url']}{shown}"]
+            lines += ["", f"### {item['id']}", "", f"Done when {text}. Source: {source if source.startswith(row['url']) else row['url']}{shown}"]
     return "\n".join(lines) + "\n"
 
 

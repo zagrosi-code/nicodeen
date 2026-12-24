@@ -213,7 +213,7 @@ def test_ready_issues_become_a_brief(forge, tracker, issues, sort, repo):
     assert report["ready"][0]["done_when"] == [{"id": "REQ-1-1", "text": "the file has one line for each order", "from": ADA}]
     assert {row["issue"]: row["why"] for row in report["dropped"]} == {4: "it is closed as completed", 5: "it changed since it was sorted", 6: "it waits for #3, which is open and not ready"}
     text = brief.read_text(encoding="utf-8")
-    assert "## Issue 1: Export orders as CSV" in text and "### REQ-2-1\n\nThe button says so. Source: https://github.com/acme/shop/issues/2, shown by README.md:3" in text
+    assert "## Issue 1: Export orders as CSV" in text and "### REQ-2-1\n\nDone when the button says so. Source: https://github.com/acme/shop/issues/2, shown by README.md:3" in text
     assert "Export button does nothing" not in text  # A stranger's title is no goal.
     assert "already exists" in issues("ready", "--brief", brief, code=1)["error"]
     # The brief names its sources the way `keep` checks them.
