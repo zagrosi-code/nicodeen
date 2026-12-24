@@ -55,7 +55,7 @@ def test_documented_helper_examples_match_the_public_command_parser():
                     continue
                 assert argv[0] == 'python3' and argv[1].endswith('/zagrosi_skills.py'), line
                 args = parser.parse_args([value for value in argv[2:] if value != '--pretty'])
-                assert args.handler == ('team.team_cli', 'run')
+                assert args.handler == ('team.team_commands', 'run')
                 assert args.target_dir, line
                 documented.add(args.team_action)
     assert documented == {'init', 'join', 'status', 'prepare', 'start', 'update', 'check', 'finish', 'recover', 'retry', 'leave',

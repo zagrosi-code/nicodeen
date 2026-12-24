@@ -12,8 +12,9 @@ import tempfile
 import uuid
 
 from ..core import policy, storage
+from ..core.models import TeamError
 from .team_git import decode_json
-from .team_state import MAX_SESSIONS, TeamError, validate_board
+from .team_state import MAX_SESSIONS, validate_board
 
 _LIMIT = 8 * 1024 * 1024
 _MAX_CHECKOUTS = 128

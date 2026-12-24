@@ -9,8 +9,27 @@ import os
 import shutil
 import tempfile
 
-from ..core import policy as _policy
 from ..core import storage as _storage
+
+PLUGIN_CACHE_IGNORE_DIRS = {
+    ".git",
+    ".hg",
+    ".svn",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".tox",
+    ".venv",
+    "__pycache__",
+    "planning",
+    "node_modules",
+    "dist",
+    "build",
+    ".release-check",
+    "reports",
+}
+
+PLUGIN_CACHE_IGNORE_FILES = {".DS_Store"}
 
 PACKAGE_MANIFEST = ".codex-plugin/package-files.json"
 
@@ -34,8 +53,8 @@ def package_paths(members: set[str]) -> set[str]:
 
 
 def should_skip_cache_path(path: Path) -> bool:
-    return (any(part in _policy.PLUGIN_CACHE_IGNORE_DIRS for part in path.parts)
-            or path.name in _policy.PLUGIN_CACHE_IGNORE_FILES or path.suffix in {".pyc", ".pyo"}
+    return (any(part in PLUGIN_CACHE_IGNORE_DIRS for part in path.parts)
+            or path.name in PLUGIN_CACHE_IGNORE_FILES or path.suffix in {".pyc", ".pyo"}
             or any(part == ".env" or part.startswith(".env.") for part in path.parts))
 
 

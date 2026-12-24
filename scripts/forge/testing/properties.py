@@ -1,27 +1,27 @@
 """Try generated sequences of actions on a project's own driver, or its model checker, in copies: `properties`."""
 from __future__ import annotations
 
-import argparse
 import json
 import re
 from pathlib import Path
 
 from ..checks import mutable_inputs
-from ..core import output, storage
+from ..core import output, storage, wording
 from ..core.throwaway import ThrowawayFolder
+from .testing_cli import ADAPTERS
 
 SUCCESS = ("passed", "model_checked")
 LIMIT = 1 << 20
-ADAPTERS = ('project', 'tlc', 'lean')
 MAX_DEPTH, MAX_HISTORIES = 16, 1024
 
 
 def _decode(raw):
-    from ..team import team_git, team_state
+    from ..core import models
+    from ..team import team_git
 
     try:
         return team_git.decode_json(raw)
-    except team_state.TeamError as exc:
+    except models.TeamError as exc:
         raise ValueError("Expected unambiguous JSON.") from exc
 
 
@@ -99,34 +99,6 @@ def _discrepancy(spec, history, observed):
         if want != got:
             return {"history": history[:index], "expected": expected[:index], "observed": observed[:index]}
     return None
-
-
-def add_commands(sub, invoke_command):
-    parser = sub.add_parser("properties", help="Explore a statechart, check a model or inspect local evidence.")
-    actions = parser.add_subparsers(dest="property_action", required=True)
-    for name, help_text in (
-        ("explore", "Exercise bounded histories through a trusted driver."),
-        ("formal", "Invoke a project's model checker against an explicit scope."),
-        ("replay", "Replay a saved counterexample through a trusted driver."),
-        ("status", "Check a local report for source drift without running the driver."),
-    ):
-        action = actions.add_parser(name, help=help_text)
-        action.set_defaults(func=invoke_command, handler=("testing.properties", "run"))
-        action.add_argument("--target-dir", default=".")
-        if name in ("explore", "formal"):
-            action.add_argument("--spec", required=True, help="Repo-relative statechart JSON.")
-        else:
-            action.add_argument("--report", required=True, help="JSON saved from a previous check.")
-        if name == "formal":
-            action.add_argument("--adapter", choices=ADAPTERS, default="project",
-                                help="Use a project JSON checker, TLC output or Lean's named axiom report.")
-        if name == "explore":
-            action.add_argument("--depth", type=int, default=3, help="Maximum actions per history (1–16).")
-            action.add_argument("--budget", type=int, default=100, help="Maximum histories (1–1024).")
-            action.add_argument("--seed", type=int, default=0, help="Unsigned 32-bit ordering seed.")
-        if name != "status":
-            action.add_argument("--timeout", type=float, default=60, help="Seconds per invocation (up to 3600).")
-            action.add_argument("argv", nargs=argparse.REMAINDER, help="Explicit trusted command after --.")
 
 
 def _snapshot(target):
@@ -333,7 +305,7 @@ def _summary(report):
     if status == "stale":
         return "Property report is stale. Recheck the current sources."
     if status == "error":
-        return output.printable_text(report["error"])
+        return wording.printable_text(report["error"])
     if report["mode"] == "formal":
         summary = f"Model only ({status}). Implementation correspondence needs independent verification."
     elif report["mode"] == "replay":

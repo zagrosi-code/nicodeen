@@ -263,14 +263,14 @@ def test_only_the_scope_hook_leaves_the_source_tree_unhashed(ws, capsys, monkeyp
     (implementation / "zagrosi_implement_config.json").write_text(json.dumps({"target_dir": str(ws[2])}))
     (implementation / "zagrosi_implement_state.json").write_text(json.dumps({"completed_sections": {}}))
     calls = hashes(ws, monkeypatch)
-    answer = ws[0].hooks.answer("scope", {"hook_event_name": "UserPromptSubmit"}, ws[1])
+    answer = ws[0].context_hooks.answer("scope", {"hook_event_name": "UserPromptSubmit"}, ws[1])
     assert answer["hookSpecificOutput"]["additionalContext"].startswith(f"nicodeen scope: {SECTION} owns"), answer
     assert calls == []
     assert ws[0].status.status_payload(str(ws[1]))["next_action"] == (
         f"review {SECTION}, then record it: its green reruns its captured red run")
     assert calls
     (ws[2] / "check.py").write_text((ws[2] / "check.py").read_text() + "# reviewed\n")
-    answer = ws[0].hooks.answer("compact", {"hook_event_name": "SessionStart", "source": "compact"}, ws[1])
+    answer = ws[0].context_hooks.answer("compact", {"hook_event_name": "SessionStart", "source": "compact"}, ws[1])
     assert f"- Next action: rerun {SECTION}'s passing check" in answer["hookSpecificOutput"]["additionalContext"], answer
 
 

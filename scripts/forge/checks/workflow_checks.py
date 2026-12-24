@@ -14,9 +14,9 @@ import threading
 import time
 
 from ..changes import change_snapshot, provenance
-from ..core import child_process, markdown, output, storage
+from ..core import child_process, output, storage, wording
 from ..core.throwaway import ThrowawayFolder
-from ..testing import mutation, mutation_workspace
+from ..testing import mutation_workspace, project_copy
 from . import performance, run_counts
 
 MAX_AGE = 3600  # Seconds for which a pass counts again.
@@ -115,7 +115,7 @@ def in_copy(root, snapshot, argv, timeout, stop=None):
         copy = Path(directory) / "project"
         snapshot.materialize(copy)
         mutation_workspace.link_packages(root, copy)
-        ran = change_snapshot.probe(copy, mutation._command(list(argv), copy, root), timeout, output_limit=run_counts.LIMIT, cancel_event=stop)
+        ran = change_snapshot.probe(copy, project_copy.command_in_copy(list(argv), copy, root), timeout, output_limit=run_counts.LIMIT, cancel_event=stop)
         return _ended(argv, ran, timeout, copy)
 
 
@@ -125,7 +125,7 @@ def _run_checks(root, snapshot, checks, environment, args):
     if environment and not _own_tools(root, snapshot):
         # Bind inherited inputs without retaining their values or including variables stripped by probe().
         inherited = sorted((name, value) for name, value in os.environ.items() if not name.startswith("GIT_")
-                           and not mutation.SECRET_NAME.search(name) and not mutation.URL_CREDENTIALS.search(value))
+                           and not project_copy.SECRET_NAME.search(name) and not project_copy.URL_CREDENTIALS.search(value))
         shared = [str(root), snapshot.digest(), environment, args.timeout, platform.system(), platform.machine(), inherited]
         keys = {argv: sha256(json.dumps([shared, argv, found]).encode()).hexdigest() for argv in checks if (found := inputs(root, argv))}
     common = Path(provenance.git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").rstrip("\n"))
@@ -199,13 +199,13 @@ def _report(root, args):
         errors.append(str(exc))
 
     # A valid, trusted plan runs integration once even if the optional work could not finish.
-    ran = child_process.execute(mutation._program(list(integration), root, root), root, timeout=args.timeout, output_limit=run_counts.LIMIT)
+    ran = child_process.execute(project_copy.program_for_copy(list(integration), root, root), root, timeout=args.timeout, output_limit=run_counts.LIMIT)
     final, current = _ended(integration, ran, args.timeout, root), False
     if snapshot and not snapshot.gaps:
         try:
             after = change_snapshot.read(root)
             if meanwhile := sorted(snapshot.differing(after)):
-                errors.append(f"These files changed while this ran, so the result is not about the project as it is now: {markdown.some(meanwhile)}.")
+                errors.append(f"These files changed while this ran, so the result is not about the project as it is now: {wording.some(meanwhile)}.")
             errors += after.gaps[:1]
             current = not meanwhile and not after.gaps
         except (OSError, ValueError) as exc:
@@ -223,10 +223,10 @@ def _text(report):
     for name, rows in (("Check", report["checks"]), ("Integration", [report["integration"]])):
         for row in rows:
             how = "passed in the last hour" if row.get("reused") else f"failed, {row['why']}" if "why" in row else f"passed in {row['seconds']:g} s"
-            lines.append(f"{name} {how}: {output.pretty_command(row['argv'])}")
+            lines.append(f"{name} {how}: {wording.pretty_command(row['argv'])}")
             lines += [f"  {line}" for line in row.get("output", "").splitlines()]
     for row in report["workloads"]:
-        lines.append(f"Workload {row['status']}{', ' + row['why'] if 'why' in row else ''}: {output.pretty_command(row['argv'])}")
+        lines.append(f"Workload {row['status']}{', ' + row['why'] if 'why' in row else ''}: {wording.pretty_command(row['argv'])}")
         lines += [f"  {line}" for line in (row.get("output", "").splitlines() if "why" in row else performance._text(row)[1:])]
     return lines + ([report["error"]] if "error" in report else []) + report.get("notes", [])
 
@@ -239,4 +239,4 @@ def run(args):
         report = _report(root, args)
     except (OSError, ValueError, RecursionError) as exc:
         report = {"success": False, "error": str(exc)}
-    return output.print_json(markdown.shown(report), 0 if report["success"] else 1, text=_text)
+    return output.print_json(wording.shown(report), 0 if report["success"] else 1, text=_text)

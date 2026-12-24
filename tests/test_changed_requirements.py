@@ -141,7 +141,7 @@ def test_a_changed_requirement_leads_until_its_unit_is_replanned(tmp_path):
     assert payload["next_action"] == step
     assert payload["next_command"].endswith(f"project-settle --planning-dir {project.as_posix()} --change {code} --respecified")
     assert f"{step}." in [item["message"] for item in postflight(runtime, repo, project)[1]["diagnostics"]]
-    lines = runtime.ledger.text({**payload, "planning_dir": "project"})
+    lines = runtime.ledger_text.status_text({**payload, "planning_dir": "project"})
     at = lines.index(f"REQ-001 · 01-auth · changed · requirements.md#L3 · {code}")
     assert lines[at + 1:at + 4] == ["  was: REQ-001: Sign users in.", f"  now: {PASSKEY}",
                                     "  affects: src/auth.py, tests/test_auth.py, unit 02-billing"]
@@ -153,7 +153,7 @@ def test_a_changed_requirement_leads_until_its_unit_is_replanned(tmp_path):
     assert len(json.loads(record(project).read_text())["settled"]) == 1
     payload, rows = ledger(runtime, project)
     assert rows["REQ-001"]["state"] == "changed" and rows["REQ-001"]["change"] == {**row["change"], "respecified": True}
-    assert f"REQ-001 · 01-auth · changed (respecified) · requirements.md#L3 · {code}" in runtime.ledger.text(
+    assert f"REQ-001 · 01-auth · changed (respecified) · requirements.md#L3 · {code}" in runtime.ledger_text.status_text(
         {**payload, "planning_dir": "project"})
 
     edit(project / "requirements.md", "Bill signed-in users.", "Bill signed-in users monthly.")

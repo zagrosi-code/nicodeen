@@ -15,7 +15,7 @@ from coding_trial_process import runtime
 
 change_snapshot, provenance = runtime("forge/changes/change_snapshot.py"), runtime("forge/changes/provenance.py")
 workflow_checks = runtime("forge/checks/workflow_checks.py")
-markdown, storage = runtime("forge/core/markdown.py"), runtime("forge/core/storage.py")
+recognize_tests, storage, wording = (runtime(f"forge/core/{name}.py") for name in ("recognize_tests", "storage", "wording"))
 FROZEN = {"digest", "root", "original", "inputs"}  # What the record holds of each candidate.
 NONTRIVIAL = 24  # Characters of a line whose repetition counts.
 
@@ -45,11 +45,11 @@ def _measure(before, after):
         if path in changed and any(b"\0" in (snapshot.content(path) or b"") for snapshot in (before, after)):
             raise ValueError(f"Inspect the binary change to {path} separately.")
         old, new = (_lines(snapshot, path, path in changed) for snapshot in (before, after))
-        if not markdown.is_test_path(path):
+        if not recognize_tests.is_test_path(path):
             for counts, lines in ((previous, old), (current, new)):
                 counts.update(line.strip() for line in lines if len(line.strip()) >= NONTRIVIAL)
         if path in changed:
-            if markdown.is_test_path(path) and path in before.files:
+            if recognize_tests.is_test_path(path) and path in before.files:
                 raise ValueError(f"Keep original tests intact. Add a new test file instead of changing {path}.")
             if [line.splitlines() for line in old] == [line.splitlines() for line in new] or (path in before.executable) != (path in after.executable):
                 raise ValueError(f"The blind patch cannot represent this change to {path}. Inspect it separately.")
@@ -219,7 +219,7 @@ def main(argv=None):
         report = {"success": True, **trial(provenance.repo_root(args.target_dir), args)}
     except (OSError, ValueError, RecursionError) as exc:
         report = {"success": False, "error": str(exc)}
-    print(json.dumps(markdown.shown(report), indent=2))
+    print(json.dumps(wording.shown(report), indent=2))
     return 0 if report["success"] else 1
 
 

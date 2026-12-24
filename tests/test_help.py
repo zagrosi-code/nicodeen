@@ -163,14 +163,14 @@ def test_untrusted_plan_links_are_never_read(tmp_path):
 
 
 def test_compact_and_readable_preflight_expose_missing_mutation_tools():
-    output = load_zagrosi_module().output
+    forge = load_zagrosi_module()
     row = {"package": "app", "language": "typescript", "status": "missing", "action": "Install Stryker"}
     plan = {"packages": [row], "ready": False}
     preflight = {"phase": "plan", "stage": "preflight", "gates": [], "success": True, "mutation_plan": plan}
     payload = {"success": True, "preflight": preflight}
-    assert output.agent_view(payload)["preflight"]["mutation_plan"] == plan
+    assert forge.agent_view.agent_view(payload)["preflight"]["mutation_plan"] == plan
     for data in (plan, preflight, payload):
-        assert "Install Stryker" in output.format_pretty(data)
+        assert "Install Stryker" in forge.readable.format_pretty(data)
 
 
 def test_state_first_respects_plan_order_even_when_status_keys_are_sorted(tmp_path):

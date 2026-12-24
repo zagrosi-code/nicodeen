@@ -19,11 +19,11 @@ from typing import Any
 
 from ..changes import provenance as _provenance
 from ..checks import mutable_inputs as _mutable_inputs
-from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import policy as _policy
 from ..core import redaction as _redaction
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..hooks import finish_check as _finish_check
 from ..review import doc_check as _doc_check
 from ..team import team_git as _team_git
@@ -41,19 +41,6 @@ HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*$")
 NEEDED = (("goal", r"goal|aim|what this is for", "Say what the work is for, in the user's words."),
           ("next", r"next\b", "Name the one step to take next, with its file and the command that shows it worked."))
 PAST = re.compile(r"(?:\bnot|n['\u2019]t) work|\b(?:dead end|tried|ruled out|failed|failures?\b|removed|gave up)", re.IGNORECASE)
-
-
-def add_commands(sub, invoke_command) -> None:
-    parser = sub.add_parser("handover", help="Leave a note for the next session, or show the last one with what changed since.")
-    actions = parser.add_subparsers(dest="handover_action", required=True)
-    save = actions.add_parser("save", help="Save the note of this branch, in a folder that Git ignores.")
-    save.add_argument("--target-dir", default=".")
-    save.add_argument("--note", required=True, help="The file that holds it, or - for standard input.")
-    show = actions.add_parser("show", help="Show the note of this branch, and what changed since.")
-    show.add_argument("--target-dir", default=".")
-    show.add_argument("--branch", help="Show the note of this branch instead.")
-    for action in (save, show):
-        action.set_defaults(func=invoke_command, handler=("project.handover", "run"))
 
 
 def _root(target: Path) -> tuple[Path, bool]:
@@ -207,7 +194,7 @@ def told(root: Path, files: Collection[str], most: int) -> tuple[list[dict[str, 
     rows = []
     for place, note, (text, saved) in found[:most]:
         row = {"path": note["path"], "branch": note["branch"], "saved": note["saved"], "names": sorted(set(named.findall(text))),
-               "goal": _markdown.brief(_under(text, NEEDED[0][1]), 200), "decided": _markdown.brief(_under(text, r"decid|decision"), 400)}
+               "goal": _wording.brief(_under(text, NEEDED[0][1]), 200), "decided": _wording.brief(_under(text, r"decid|decision"), 400)}
         rows.append(row | ({"checked": _checked(place, saved, _branch(place) == note["branch"])} if saved.get("checked") else {}))
     return rows, len(found)
 
@@ -244,7 +231,7 @@ def save(target: Path, note: str) -> dict[str, Any]:
     state = {"branch": branch, "commit": commit, "dirty": {name: _mark(root / name, len(dirty) > MANY) for name in dirty},
              "saved": now.isoformat(timespec="seconds"), "named": sorted({item["text"] for item in stale}), "checked": proof}
     line = f"Saved {now:%Y-%m-%d %H:%M}" + (f" at {_git(root, 'log', '-1', '--format=%h “%s”').strip()}" if commit else "")
-    line += f", with {_output.plural(len(dirty), 'file')} not committed" if dirty else ""
+    line += f", with {_wording.plural(len(dirty), 'file')} not committed" if dirty else ""
     line += f". {' and '.join(proof['commands'])} passed on these files." if proof else "."
     path = _place(root, branch, commit)
     _storage.ignored_folder(str(root / _policy.STATE_DIRS[0]), FOLDER)

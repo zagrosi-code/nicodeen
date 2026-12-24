@@ -66,7 +66,7 @@ def test_unborn_selected_checkout_cannot_borrow_trimmed_sibling_head(tmp_path):
     before = _snapshot(neighbor, selected)
     forge = load_zagrosi_module()
 
-    with pytest.raises(forge.team_state.TeamError) as failed:
+    with pytest.raises(forge.models.TeamError) as failed:
         forge.team_git.Repository.discover(selected)
 
     assert failed.value.code == "team-repository"
@@ -114,7 +114,7 @@ def test_whitespace_git_directory_rejects_missing_managed_marker(tmp_path):
     before = _snapshot(root, admin, ordinary)
     forge = load_zagrosi_module()
 
-    with pytest.raises(forge.team_state.TeamError, match="prepared plan marker is missing") as failed:
+    with pytest.raises(forge.models.TeamError, match="prepared plan marker is missing") as failed:
         forge.team_plans.validate(workspace, root)
 
     assert failed.value.code == "team-plan-invalid"

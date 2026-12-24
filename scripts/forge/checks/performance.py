@@ -10,7 +10,7 @@ from statistics import median
 from ..changes import change_snapshot, provenance
 from ..core import output
 from ..core.throwaway import ThrowawayFolder
-from ..testing import mutation, mutation_workspace
+from ..testing import mutation_workspace, project_copy
 from . import run_counts
 
 COUNTERS = ("queries", "network_calls", "memory_bytes")
@@ -34,7 +34,7 @@ def _fingerprint(value):
 
 
 def _sample(root, folder, args, budgets):
-    result = change_snapshot.probe(folder, mutation._command(args.argv[1:], folder, root), args.timeout)
+    result = change_snapshot.probe(folder, project_copy.command_in_copy(args.argv[1:], folder, root), args.timeout)
     if why := run_counts.failure(result, args.timeout, folder):
         raise WorkloadFailed(why, run_counts.last_words(result))
     if result.get("stdout_truncated"):

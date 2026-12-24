@@ -405,19 +405,19 @@ def test_pretty_reports_name_each_statement(runtime, copy, capsys):
     assert code == 0 and "Status: PASS" in text and "feature.intoto.json (records rechecked)" in text, text
     report = {"statement": "a.intoto.json", "errors": ["tree-mismatch: x"], "warnings": ["no-red-run: s"],
               "records_checked": False}
-    assert runtime.output.format_pretty({"success": False, "statements": [report]}).splitlines() == [
+    assert runtime.readable.format_pretty({"success": False, "statements": [report]}).splitlines() == [
         "nicodeen ATTESTATION", "Status: FAIL", "Statements: 1", "  [FAIL] a.intoto.json (records not rechecked)",
         "    error: tree-mismatch: x", "    warning: no-red-run: s"]
-    assert runtime.output.format_pretty({"success": True, "statements": []}).splitlines()[2] == "Statements: none"
+    assert runtime.readable.format_pretty({"success": True, "statements": []}).splitlines()[2] == "Statements: none"
     built = {"success": True, "statement_path": "s.intoto.json", "tree": "abc", "sections": ["one"],
              "warnings": ["private-path: /a"]}
-    assert runtime.output.format_pretty(built).splitlines() == [
+    assert runtime.readable.format_pretty(built).splitlines() == [
         "nicodeen ATTESTATION", "Status: PASS", "Statement: s.intoto.json", "Tree: abc", "Sections: one",
         "Warning: private-path: /a"]
     for details, line in (({"paths": ["hidden.py", "b.py"]}, "Paths: hidden.py, b.py"),
                           ({"remaining_sections": [SECTION], "pending_sections": []}, f"Remaining Sections: {SECTION}")):
         refusal = {"success": False, "error_code": "dirty-worktree", "error": "Commit them.", **details}
-        assert line in runtime.output.format_pretty(refusal).splitlines()
+        assert line in runtime.readable.format_pretty(refusal).splitlines()
 
 
 def test_verify_reports_an_empty_statement_path_per_statement(runtime, copy):

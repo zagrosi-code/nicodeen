@@ -244,7 +244,7 @@ def discovery_findings(text):
     runtime = load_zagrosi_module()
     findings = []
     runtime.quality.add_term_findings(
-        findings, text, {"test-discovery": runtime.policy.EVIDENCE_TERMS["test-discovery"]}, "plan.md", "medium",
+        findings, text, {"test-discovery": runtime.term_groups.EVIDENCE_TERMS["test-discovery"]}, "plan.md", "medium",
     )
     return findings
 

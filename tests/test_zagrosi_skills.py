@@ -665,8 +665,8 @@ def test_finish_learns_from_the_run() -> None:
                  "Receipts ignore the lessons file", "expand your reservation", "`lessons` gate",
                  "Retire each entry whose `retire_when` holds"):
         assert rule in learn, rule
-    lessons = load_zagrosi_module().lessons
-    assert f"{lessons.MAX_ENTRIES} entries and {lessons.MAX_BYTES:,} bytes" in learn
+    limits = load_zagrosi_module().rule_limits
+    assert f"{limits.LESSON_ENTRIES} entries and {limits.LESSON_BYTES:,} bytes" in learn
     research = " ".join((ROOT / "skills/plan/references/research.md").read_text(encoding="utf-8").split())
     # Finish edits the file, so plans quote it; anyone with write access can add an entry.
     for rule in ("`.nicodeen/lessons.md`", "Forge-era `.forge/lessons.md`", "`applies_when` matches", "`retire_when`", "never link the file",
@@ -702,10 +702,10 @@ def test_plan_review_checks_selected_rules() -> None:
     assert review.index(" rules check ") < review.index("Finish with `Verdict: pass.`")
     # Only a checked result passes, every input the check refuses is named, and only the user rules on a conflict.
     rules = forge.rules
-    for rule in (*(f"`{verdict}`" for verdict in rules.VERDICTS), f"`{rules.NO_RULES}`",
+    for rule in (*(f"`{verdict}`" for verdict in forge.rule_verdicts.VERDICTS), f"`{forge.rule_verdicts.NO_RULES}`",
                  "give it the same `--words` and `--limit` as `rules select`",
                  "outside the target or in `{planning_dir}/implementation/code_review/`",
-                 f"at least {rules.MIN_EVIDENCE} characters of one plan line that follows the rule",
+                 f"at least {forge.rule_verdicts.MIN_EVIDENCE} characters of one plan line that follows the rule",
                  "a line that only repeats or cites the rule does not count", "the bare `DEC-*` id",
                  "`REQ-*`, is `Decided by: user`, names the rule id and quotes",
                  "a standing delegation or another agent's message never rules",
@@ -733,10 +733,10 @@ def test_finish_checks_selected_rules_and_learn_scopes_lessons(tmp_path: Path) -
         assert args.handler == ("project.rules", f"{args.rules_action}_command"), args
         assert (args.planning_dir, args.target_dir, args.words) == ("{planning_dir}", "{target_dir}", "{key words}")
     # The verdicts file and the rulings log are the ones the check reads, beside the record it writes.
-    verdicts, log = (f"{{planning_dir}}/{path.as_posix()}" for path in (forge.rules.VERDICTS_PATH, forge.rules.RULINGS_LOG))
+    verdicts, log = (f"{{planning_dir}}/{path.as_posix()}" for path in (forge.rule_verdicts.VERDICTS_PATH, forge.rule_verdicts.RULINGS_LOG))
     assert parsed[1].verdicts == verdicts and f"`{log}`" in review
-    assert forge.rules.VERDICTS_PATH.parent == forge.rules.RULINGS_LOG.parent == forge.rules.RECORD.parent
-    assert f"`{forge.rules.RECORD.name}` beside that file" in review
+    assert forge.rule_verdicts.VERDICTS_PATH.parent == forge.rule_verdicts.RULINGS_LOG.parent == forge.rule_verdicts.RECORD.parent
+    assert f"`{forge.rule_verdicts.RECORD.name}` beside that file" in review
     assert review.index("Give the reviewer") < review.index("`rules select ") < review.index("## Fix once")
     rulings = review.split("## Rulings", 1)[1].split("## Learn", 1)[0]
     # The check's warnings and disputed verdicts reach the rulings, which are saved once after it.
@@ -755,7 +755,7 @@ def test_finish_checks_selected_rules_and_learn_scopes_lessons(tmp_path: Path) -
                  "quotes their words", "a standing delegation or another agent's message never rules",
                  "The final postflight's `rules` gate"):
         assert rule in review, rule
-    assert forge.rules.FALLBACK.startswith("The change cannot be read")
+    assert forge.rule_scope.FALLBACK.startswith("The change cannot be read")
     learn_text = text.split("## Learn", 1)[1].split("## Review map", 1)[0]
     learn = " ".join(learn_text.split())
     # The form shows the rule lines in the order the lessons gate reads them, above the advisory fields, and parses
@@ -769,7 +769,7 @@ def test_finish_checks_selected_rules_and_learn_scopes_lessons(tmp_path: Path) -
     assert forge.lessons.check(tmp_path)["success"] is True
     rules, warnings = forge.rule_sources.load(tmp_path)
     assert warnings == [] and [(rule["id"], rule["level"]) for rule in rules] == [("retry-idempotent", "MUST")]
-    assert [[rule["id"] for rule in forge.rules.select(rules, [path], "", 8)[0]]
+    assert [[rule["id"] for rule in forge.rule_matching.select(rules, [path], "", 8)[0]]
             for path in ("jobs/retry.py", "jobs/legacy/retry.py")] == [["retry-idempotent"], []]
     for rule in ("never an ADR or a rule file in `.actual/rules/` or `.nicodeen/rules/`",
                  "Leave ADR and rule files untouched, those project wrote in `.nicodeen/rules/` included",
@@ -821,13 +821,13 @@ def test_debug_and_implement_reach_the_learning_loop() -> None:
 
 def test_lessons_load_through_lessons_select() -> None:
     forge = load_zagrosi_module()
-    parser, budget = forge.cli.build_parser(), forge.lessons.BUDGET
+    parser, budget = forge.cli.build_parser(), forge.rule_limits.LESSON_BUDGET
     # Every documented command parses to the selection that keeps each load within its budget.
     prefix = 'python3 "{plugin_root}/scripts/zagrosi_skills.py" lessons select '
     lines = [line for path in (*ROOT.glob("skills/**/*.md"), *ROOT.glob("docs/*.md"))
              for line in path.read_text(encoding="utf-8").splitlines() if line.startswith(prefix)]
     parsed = [parser.parse_args(shlex.split(line)[2:]) for line in lines]
-    assert parsed and all(args.handler == ("project.rules", "lessons_command") for args in parsed), lines
+    assert parsed and all(args.handler == ("project.lesson_commands", "lessons_command") for args in parsed), lines
     for args in parsed:
         assert args.target_dir == "{target_dir}" and args.touched == ["{path}"] and args.words == ["{key words}"], args
     research = " ".join((ROOT / "skills/plan/references/research.md").read_text(encoding="utf-8").split())

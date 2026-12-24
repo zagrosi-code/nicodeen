@@ -8,7 +8,7 @@ import argparse
 import json
 import os
 
-from ..core import markdown as _markdown
+from ..core import command_args as _command_args
 from ..core import models as _models
 from ..core import output as _output
 from ..core import policy as _policy
@@ -26,6 +26,7 @@ from . import pinners as _pinners
 from . import secure_io as _secure_io
 from . import transaction_io as _transaction_io
 from . import transaction_state as _transaction_state
+
 
 def _record_predecessors(planning_dir, root_fd, config, args):
     """Admit a known section only after every predecessor has a closed receipt."""
@@ -109,7 +110,7 @@ def _record_pinner(planning_dir, context, args, progress, dependencies, complete
         )
     evidence_rows = _detached_state.detached_evidence_rows(root_fd, implementation_root, evidence_values)
     _detached_state.require_privileged_section_evidence(section, evidence_rows)
-    verification = _markdown.normalize_repeated(args.verification)
+    verification = _command_args.normalize_repeated(args.verification)
     if evidence_rows and not verification:
         raise _models.DetachedImplementationError(
             "missing-evidence-verification",
@@ -203,8 +204,8 @@ def _record_pinner(planning_dir, context, args, progress, dependencies, complete
     _detached_state.require_verified_privileged_evidence_bytes(section, last_evidence_rows, privileged_receipt_raw)
 
     completed_at = _storage.now_iso()
-    files_changed = _markdown.normalize_repeated(args.files_changed)
-    test_files = _markdown.normalize_repeated(args.test_files)
+    files_changed = _command_args.normalize_repeated(args.files_changed)
+    test_files = _command_args.normalize_repeated(args.test_files)
     commit_status = args.commit_status or ("recorded" if args.commit else "not_recorded")
     pinner = {
         "schema": _detached_contract.SECTION_PINNER_SCHEMA,

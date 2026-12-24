@@ -1102,11 +1102,11 @@ def test_pretty_postflight_names_the_map_only_when_finish_reports_one(forge):
     flight = {"stage": "postflight", "phase": "implement", "success": True, "gates": []}
     path, digest = "/plan/implementation/provenance.json", "ab" * 32
 
-    plain = forge.output.format_flight(flight)
-    recorded = forge.output.format_flight({**flight, "provenance": {"success": True, "path": path, "digest": digest}})
-    kept = forge.output.format_flight({**flight, "provenance": {"success": True, "path": path, "digest": digest,
+    plain = forge.readable_flight.format_flight(flight)
+    recorded = forge.readable_flight.format_flight({**flight, "provenance": {"success": True, "path": path, "digest": digest}})
+    kept = forge.readable_flight.format_flight({**flight, "provenance": {"success": True, "path": path, "digest": digest,
                                                                 "warning": "History changed."}})
-    failed = forge.output.format_flight({**flight, "provenance": {"success": False, "error": "Git is unavailable"}})
+    failed = forge.readable_flight.format_flight({**flight, "provenance": {"success": False, "error": "Git is unavailable"}})
 
     assert not any(line.startswith("Provenance:") for line in plain)
     assert recorded == [*plain, f"Provenance: {path} ({digest[:12]})"]

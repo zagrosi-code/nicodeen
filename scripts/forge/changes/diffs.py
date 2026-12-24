@@ -15,6 +15,7 @@ from ..core import markdown as _markdown
 from ..core import models as _models
 from ..core import output as _output
 from ..core import quality as _quality
+from ..core import recognize_tests as _recognize_tests
 from ..core import storage as _storage
 from ..core.throwaway import ThrowawayFolder
 from ..plan import ownership as _ownership
@@ -293,7 +294,7 @@ def implementation_drift(args: argparse.Namespace) -> int:
         section: {
             file
             for file in section_owned_files[section]
-            if latest_owner.get(file) == section and _markdown.is_test_path(file)
+            if latest_owner.get(file) == section and _recognize_tests.is_test_path(file)
         }
         for section in active_sections
     }

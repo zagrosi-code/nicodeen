@@ -7,9 +7,9 @@ from pathlib import Path, PurePosixPath
 import re
 from typing import Any
 
-from ..changes import change_snapshot, impact, integrity, leftovers, provenance
-from ..core import markdown, output, storage
-from ..project import features, handover, lessons, rules
+from ..changes import change_range, change_snapshot, impact, integrity, leftovers, provenance
+from ..core import models, output, recognize_tests, storage, wording
+from ..project import features, handover, lesson_commands, lessons, rule_scope
 from ..pull_requests import pr_split, pull_requests
 from ..review import review_diff
 from ..team import team, team_state
@@ -56,7 +56,7 @@ def _examples(index: impact.Index, accepted: dict[str, str], files: list[str]) -
     """The accepted modules beside the edited ones, those that most files here import first."""
     folders, found = {*files, *(PurePosixPath(path).parent.as_posix() for path in files)}, []  # A folder may be named itself.
     for path, text in accepted.items():
-        if path in files or markdown.is_test_path(path) or PurePosixPath(path).parent.as_posix() not in folders:
+        if path in files or recognize_tests.is_test_path(path) or PurePosixPath(path).parent.as_posix() not in folders:
             continue
         try:
             names = _symbols(path, text, own=True)
@@ -84,7 +84,7 @@ def _callers(index: impact.Index, sources: dict[str, str], files: list[str], gap
         loads = {link.path for link, _ in index.incoming.get(path, ()) if link.kind == "dynamic"
                  and (PurePosixPath(link.path).stem == "index" or "export" in sources[link.path].split("\n")[link.line - 1])}
         if loads:
-            gaps.append(f"{markdown.some(sorted(loads))} may hand on what it loads from {path}, so look who uses that.")
+            gaps.append(f"{wording.some(sorted(loads))} may hand on what it loads from {path}, so look who uses that.")
         for row in index.importers(path, offered):
             used.add(path)
             known = callers.setdefault(row["path"], row | {"uses": []})
@@ -99,7 +99,7 @@ def _why_unknown(root: Path, path: str, accepted: set[str], sources: dict[str, s
         return "Not in this project, so nothing was traced"
     if (root / path).is_dir():
         return "A folder, so name the files in it to have them traced"
-    if markdown.is_test_path(path) or path.endswith(PROSE) or BUILDS.search(path):
+    if recognize_tests.is_test_path(path) or path.endswith(PROSE) or BUILDS.search(path):
         return None
     if path in sources:
         return "Imported by nothing here, so search for what starts it or loads it by name"
@@ -109,22 +109,22 @@ def _why_unknown(root: Path, path: str, accepted: set[str], sources: dict[str, s
 
 def _rollout(files: list[str]) -> list[dict[str, Any]]:
     patterns = {kind: re.compile(pattern, re.IGNORECASE) for kind, pattern in pull_requests.RISKS.items()} | {"dependencies": BUILDS}
-    rows = [{"kind": kind, "files": [path for path in files if patterns[kind].search(path) and not markdown.is_test_path(path)], "note": note}
+    rows = [{"kind": kind, "files": [path for path in files if patterns[kind].search(path) and not recognize_tests.is_test_path(path)], "note": note}
             for kind, note in ROLLOUT.items()]
     return [row for row in rows if row["files"]]
 
 
 def _depth(files: list[str], callers: list[dict[str, Any]], rollout: list[dict[str, Any]], unknown: list[str]) -> tuple[str, str]:
     """The depth to suggest, and why. It is advice: lean unless what is edited, or how much imports it, says otherwise."""
-    if risky := [f"{markdown.some(row['files'], 3)} ({row['kind']})" for row in rollout if row["kind"] in DEEP]:
+    if risky := [f"{wording.some(row['files'], 3)} ({row['kind']})" for row in rollout if row["kind"] in DEEP]:
         return "deep", f"By their paths, these need care: {'; '.join(risky)}."
-    code = [path for path in files if PurePosixPath(path).suffix in integrity.CODE_SUFFIXES and not markdown.is_test_path(path)]
+    code = [path for path in files if PurePosixPath(path).suffix in integrity.CODE_SUFFIXES and not recognize_tests.is_test_path(path)]
     if len(code) > FILES:
         return "standard", f"{len(code)} code files change."
     if (using := sum(row["confidence"] == "static" for row in callers)) > CALLERS:
         return "standard", f"{using} code files import what changes."
     if unknown:
-        return "lean", f"Few files change, but who uses {markdown.some(unknown, 3)} is unknown."
+        return "lean", f"Few files change, but who uses {wording.some(unknown, 3)} is unknown."
     return "lean", f"Few files change{', few import them' if callers else ''} and no path speaks of money, sign-in or stored data."
 
 
@@ -136,7 +136,7 @@ def _board(root: Path, gaps: list[str]) -> list[dict[str, Any]]:
         gaps.append("Reservations are those that this computer last saw. Run team status for the current ones.")
         with team.workspace(root) as context:
             return team.roster(team._observe(context, offline=True))["sessions"]
-    except (OSError, team_state.TeamError) as exc:
+    except (OSError, models.TeamError) as exc:
         gaps.append(f"The team board cannot be read, so check the reservations before you edit: {exc}")
         return []
 
@@ -164,11 +164,11 @@ def _notes(root: Path, files: list[str], most: int | None, gaps: list[str]) -> t
 
 
 def _brief(root: Path, given: list[str], base: str | None, most: dict[str, int | None]) -> dict[str, Any]:
-    current = rules.scope(None, root, None, "", given)
+    current = rule_scope.scope(None, root, None, "", given)
     working, gaps = change_snapshot.read(root, only=change_snapshot.is_source), []
     names = {name.casefold(): name for name in working.names}
     files = current.touched = [path if path in working.names else _as_listed(root, path, names) for path in current.touched]
-    start = leftovers.start_of(root, base)
+    start = change_range.start_of(root, base)
     accepted = change_snapshot.read(root, start.commit, only=change_snapshot.is_source) if start.tip else change_snapshot.Snapshot("")
     trusted, sources = accepted.sources(), working.sources()
     # What is edited stays in, also a file that is deleted already or that Git ignores, so that whoever imports it is found.
@@ -179,12 +179,12 @@ def _brief(root: Path, given: list[str], base: str | None, most: dict[str, int |
     found, used = _callers(index, sources, files, gaps)
     unknown = {path: why for path in files if path not in used and (why := _why_unknown(root, path, accepted.names, sources))}
     like = {name for path in unknown if not os.path.lexists(root / path) for name in get_close_matches(path, working.names, 1, 0.8)}
-    gaps = [*(f"{why}: {markdown.some([path for path in unknown if unknown[path] == why])}." for why in dict.fromkeys(unknown.values())),
-            *([f"There is {markdown.some(sorted(like))}: check the spelling."] if like else []), *gaps]
+    gaps = [*(f"{why}: {wording.some([path for path in unknown if unknown[path] == why])}." for why in dict.fromkeys(unknown.values())),
+            *([f"There is {wording.some(sorted(like))}: check the spelling."] if like else []), *gaps]
     if start.note or not start.tip:
         gaps.append(start.note if start.tip else "No accepted branch is known here, so nothing is shown as an example. Name one with --base.")
     if any(path.endswith(impact.TS_SUFFIXES) for path in files) and (unread := sorted(name for name in working.names if name.endswith(UNREAD))):
-        gaps.append(f"Their imports are not read, so search them: {markdown.some(unread, 3)}.")
+        gaps.append(f"Their imports are not read, so search them: {wording.some(unread, 3)}.")
     if (provenance.git(root, "config", "--bool", "--get", "core.sparseCheckout", check=False) or "").strip() == "true":
         gaps.append("This is a sparse checkout, so nothing outside it was read.")
     sessions = _board(root, gaps)
@@ -193,11 +193,11 @@ def _brief(root: Path, given: list[str], base: str | None, most: dict[str, int |
         return [row["name"] for row in sessions if team_state.paths_cover(row["paths"], [path])]
 
     others = [row | ({"reserved_by": names} if (names := peers(path)) else {}) for path, row in sorted(found.items()) if path not in files]
-    callers = sorted((row for row in others if not markdown.is_test_path(row["path"])), key=lambda row: row["confidence"])
-    tests = {path: "edited" for path in files if markdown.is_test_path(path)}
+    callers = sorted((row for row in others if not recognize_tests.is_test_path(row["path"])), key=lambda row: row["confidence"])
+    tests = {path: "edited" for path in files if recognize_tests.is_test_path(path)}
     tests |= {row["path"]: why for sure, why in (("static", "imports it"), ("uncertain", "may import it")) for row in others
-              if row["confidence"] == sure and markdown.is_test_path(row["path"])}
-    named = sorted(filter(markdown.is_test_path, working.names))
+              if row["confidence"] == sure and recognize_tests.is_test_path(row["path"])}
+    named = sorted(filter(recognize_tests.is_test_path, working.names))
     tests |= {name: "has its name" for path in files for name in _namesakes(path, named) if name not in tests}
     measured = sorted(filter(WORKLOAD.search, working.names))
     rollout = _rollout(files)
@@ -209,7 +209,7 @@ def _brief(root: Path, given: list[str], base: str | None, most: dict[str, int |
              "workloads": list(dict.fromkeys([*(name for name in measured if name in found), *(name for path in files for name in _namesakes(path, measured))])),
              "features": _features(root, {*files, *found}, gaps),
              "lessons": [{"title": titles[row["source"], row["line"]], "source": f"{row['source']}:{row['line']}"}
-                         for row in rules.matching_lessons(learned, current)]}
+                         for row in lesson_commands.matching_lessons(learned, current)]}
     shown = {name: rows[:most[name]] for name, rows in parts.items()}
     more = {name: len(rows) - len(shown[name]) for name, rows in parts.items()} | {"notes": kept - len(notes)}
     gaps = list(dict.fromkeys([*gaps, *index.gaps, *accepted.gaps, *working.gaps, *ignored.gaps, *warnings]))
@@ -222,7 +222,7 @@ def _brief(root: Path, given: list[str], base: str | None, most: dict[str, int |
 
 def _note(row: dict[str, Any]) -> list[str]:
     return [f"{row['branch'] or 'no branch'}, saved {row['saved'][:16].replace('T', ' ')}: {row['path']}",
-            *([f"  names {markdown.some(row['names'])}"] if row["names"] else []), *([f"  for: {row['goal']}"] if row["goal"] else []),
+            *([f"  names {wording.some(row['names'])}"] if row["names"] else []), *([f"  for: {row['goal']}"] if row["goal"] else []),
             *([f"  decided: {row['decided']}"] if row["decided"] else []), *([f"  {handover.passed_then(row['checked'])}"] if "checked" in row else [])]
 
 
@@ -237,15 +237,15 @@ def _text(report: dict[str, Any]) -> list[str]:
             lines.extend(["", title, *(f"  {row}" for row in rows), *([f"  and {more} more, which --all names"] if more else [])])
 
     part("Reserved", "reserved", (f"{path} by {', '.join(names)}" for path, names in report["reserved"].items()))
-    part("Used by", "callers", (f"{row['path']}:{row['line']}" + (f" uses {markdown.some(row['uses'], 3)}" if row["uses"] else "")
+    part("Used by", "callers", (f"{row['path']}:{row['line']}" + (f" uses {wording.some(row['uses'], 3)}" if row["uses"] else "")
                                 + (" (uncertain)" if row["confidence"] != "static" else "")
                                 + (f", reserved by {', '.join(row['reserved_by'])}" if "reserved_by" in row else "") for row in report["callers"]))
     part("Tests", "tests", (f"{row['path']} ({row['why']})" for row in report["tests"]))
     part("Benchmarks", "workloads", report["workloads"])
     part("Features on the map", "features", report["features"])
-    part("Accepted examples beside it", "examples", (f"{row['path']}: {', '.join(row['symbols'])} (imported by {output.plural(row['imported_by'], 'file')})"
+    part("Accepted examples beside it", "examples", (f"{row['path']}: {', '.join(row['symbols'])} (imported by {wording.plural(row['imported_by'], 'file')})"
                                                      for row in report["examples"]))
-    part("For the rollout", "rollout", (f"{markdown.some(row['files'], 3)} ({row['kind']}): {row['note']}" for row in report["rollout"]))
+    part("For the rollout", "rollout", (f"{wording.some(row['files'], 3)} ({row['kind']}): {row['note']}" for row in report["rollout"]))
     part("Notes of earlier sessions", "notes", (line for row in report["notes"] for line in _note(row)))
     part("Lessons that match", "lessons", (f"{row['title']} ({row['source']})" for row in report["lessons"]))
     part("Not covered", "gaps", report["gaps"])
@@ -257,6 +257,6 @@ def run(args) -> int:
         root = provenance.repo_root(target := storage.resolve_path(args.target_dir))
         folder = root / provenance.git(target, "rev-parse", "--show-prefix").rstrip("\n")  # As Git writes it, where a disk takes Src for src.
         report = _brief(root, [str(folder / name) for name in args.files], args.base, dict.fromkeys(MOST) if args.all else MOST)
-    except (OSError, ValueError, RecursionError, rules.RuleError) as exc:
+    except (OSError, ValueError, RecursionError, rule_scope.RuleError) as exc:
         report = {"success": False, "error": str(exc)}
-    return output.print_json(markdown.shown(report), 0 if report["success"] else 1, text=_text)
+    return output.print_json(wording.shown(report), 0 if report["success"] else 1, text=_text)

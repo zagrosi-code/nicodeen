@@ -22,6 +22,7 @@ from . import planning_snapshot as _planning_snapshot
 from . import secure_io as _secure_io
 from . import transaction_io as _transaction_io
 
+
 def require_sha256_field(value: Any, label: str) -> str:
     if not isinstance(value, str) or re.fullmatch(r"sha256:[0-9a-f]{64}", value) is None:
         raise _models.DetachedImplementationError(
@@ -59,13 +60,13 @@ def section_record_transaction_states(
                 "invalid-section-record-transaction",
                 "Section-record transaction prior state record is invalid.",
             )
-        _handoff_wire.require_exact_fields(prior_record, _policy.PINNER_STATE_RECORD_FIELDS, "Transaction prior state record")
+        _handoff_wire.require_exact_fields(prior_record, _pinners.PINNER_STATE_RECORD_FIELDS, "Transaction prior state record")
     if not isinstance(state_record, dict):
         raise _models.DetachedImplementationError(
             "invalid-section-record-transaction",
             "Section-record transaction candidate state record is invalid.",
         )
-    _handoff_wire.require_exact_fields(state_record, _policy.PINNER_STATE_RECORD_FIELDS, "Transaction candidate state record")
+    _handoff_wire.require_exact_fields(state_record, _pinners.PINNER_STATE_RECORD_FIELDS, "Transaction candidate state record")
     base_state = json.loads(_handoff_wire.canonical_json_bytes(current_state).decode("utf-8"))
     candidate_state = json.loads(_handoff_wire.canonical_json_bytes(current_state).decode("utf-8"))
     base_completed = base_state["completed_sections"]
@@ -210,12 +211,12 @@ def pinner_state_record(pinner: dict[str, Any], pinner_raw: bytes) -> dict[str, 
         )
     record = {
         field: pinner.get(field)
-        for field in _policy.PINNER_STATE_RECORD_FIELDS
+        for field in _pinners.PINNER_STATE_RECORD_FIELDS
         if field not in {"pinner_path", "pinner_file_sha256"}
     }
     record["pinner_path"] = f"pinners/{section}-{pinner_file_sha256.removeprefix('sha256:')}.json"
     record["pinner_file_sha256"] = pinner_file_sha256
-    _handoff_wire.require_exact_fields(record, _policy.PINNER_STATE_RECORD_FIELDS, "Staged pinner state record")
+    _handoff_wire.require_exact_fields(record, _pinners.PINNER_STATE_RECORD_FIELDS, "Staged pinner state record")
     return record
 
 

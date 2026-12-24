@@ -29,14 +29,14 @@ def captured(workspace, monkeypatch, outcomes):
     def capture(command, target, timeout):
         calls.append(command)
         failed = bool(outcomes) and outcomes.pop(0) == "failed"
-        moment = datetime.now(timezone.utc).isoformat()  # As _capture times each run.
+        moment = datetime.now(timezone.utc).isoformat()  # As run_check times each run.
         return {"source": "captured", "command": command, "started_at": moment, "finished_at": moment,
                 "exit_code": 3 if failed else 0,
                 "outcome": "failed" if failed else "passed", "seconds": 0.25,
                 "stdout_tail": "counter-input rejected" if failed else "counter-input passed",
                 "stderr_tail": "", "stdout_truncated": False, "stderr_truncated": False}
 
-    monkeypatch.setattr(workspace[0].verification, "_capture", capture)
+    monkeypatch.setattr(workspace[0].verification, "run_check", capture)
     return calls
 
 
@@ -91,17 +91,17 @@ def test_history_paired_scopes_keep_divergent_and_malformed_bytes(workspace, cap
 
 def test_history_interrupted_pending_is_preserved_without_invented_outcome(workspace, captured, capsys, monkeypatch):
     forge, planning, _ = workspace
-    capture = forge.verification._capture
+    capture = forge.verification.run_check
 
     def interrupt(*args):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(forge.verification, "_capture", interrupt)
+    monkeypatch.setattr(forge.verification, "run_check", interrupt)
     with pytest.raises(KeyboardInterrupt):
         verify(workspace, capsys)
     path = forge.verification.receipt_path(planning)
     pending = path.read_bytes()
-    monkeypatch.setattr(forge.verification, "_capture", capture)
+    monkeypatch.setattr(forge.verification, "run_check", capture)
     assert verify(workspace, capsys)[0] == 0
     assert archive(path, pending).read_bytes() == pending
     saved = json.loads(pending)

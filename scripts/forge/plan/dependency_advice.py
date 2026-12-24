@@ -6,7 +6,7 @@ import re
 import tomllib
 
 from ..changes import change_snapshot, provenance
-from ..core import markdown, output, storage
+from ..core import output, storage, wording
 
 RELEASE = re.compile(r"\d+(?:\.\d+)*")
 REQUIREMENT = re.compile(r"^([\w.-]+)(?:\[[^]]+\])?\s*(.*)$")
@@ -95,7 +95,7 @@ def _declarations(path, data, gaps):
     elif REQUIREMENTS.search(path.as_posix()):
         lines = [re.split(r"(?:^|\s)#|\s--|\\$", line)[0].strip() for line in data.decode("utf-8-sig").splitlines()]
         if skipped := sum(bool(ELSEWHERE.match(line)) for line in lines):
-            gaps.append(f"{path} holds {output.plural(skipped, 'requirement')} given as a file, a folder or an address, not read.")
+            gaps.append(f"{path} holds {wording.plural(skipped, 'requirement')} given as a file, a folder or an address, not read.")
         for line in lines:
             if not line.startswith(("-", ".")) and "://" not in line and (match := REQUIREMENT.match(line)):
                 yield "pypi", _python_name(match[1]), match[2]
@@ -152,7 +152,7 @@ def _compare(root, raw):
         except UNREADABLE:
             gaps.append(f"{name} cannot be read as the file that its name says.")
     if unread := sorted(filter(OTHERS.search, snapshot.names)):
-        gaps.append(f"Not read: {markdown.some(unread)}.")
+        gaps.append(f"Not read: {wording.some(unread)}.")
     if found:
         gaps.append("Which Python or Node a version needs is not compared.")
     try:
@@ -183,4 +183,4 @@ def run(args):
         report = _compare(provenance.repo_root(Path(args.target_dir)), args.catalog)
     except (OSError, ValueError, RecursionError) as exc:
         report = {"success": False, "error": str(exc)}
-    return output.print_json(markdown.shown(report), 0 if report["success"] else 1, text=_text)
+    return output.print_json(wording.shown(report), 0 if report["success"] else 1, text=_text)

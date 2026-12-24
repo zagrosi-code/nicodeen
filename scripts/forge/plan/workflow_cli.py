@@ -1,14 +1,18 @@
-"""Define the `workflow` command: what to know before an edit, and checks that run side by side after it."""
+"""The options of `workflow`: look ahead before an edit, compare dependencies and run checks side by side after it."""
+
+from __future__ import annotations
+
+import argparse
 
 
-def add_commands(sub, invoke_command):
-    commands = sub.add_parser("workflow", help="Look ahead before an edit, compare dependencies and run checks side by side.")
-    actions = commands.add_subparsers(dest="action", required=True)
+def add_commands(sub: argparse._SubParsersAction) -> None:
+    parser = sub.add_parser("workflow", help="Look ahead before an edit, compare dependencies and run checks side by side.")
+    actions = parser.add_subparsers(dest="workflow_action", required=True)
 
-    def command(name, module, help_text):
-        item = actions.add_parser(name, help=help_text)
+    def command(name: str, module: str, text: str) -> argparse.ArgumentParser:
+        item = actions.add_parser(name, help=text)
         item.add_argument("--target-dir", default=".")
-        item.set_defaults(func=invoke_command, handler=(module, "run"))
+        item.set_defaults(handler=(module, "run"))
         return item
 
     brief = command("brief", "plan.workflow_brief", "Say who uses the files, which tests and examples exist, and what a rollout has to mind.")

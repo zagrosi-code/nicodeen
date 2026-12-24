@@ -154,7 +154,7 @@ def test_incomplete_or_failed_worker_cannot_report_success(forge, monkeypatch, r
 def plan_jobs(forge, plan, depth="standard", profile="solo"):
     config_path = plan / "zagrosi_plan_config.json"
     config_path.write_text(json.dumps({**json.loads(config_path.read_text()), "depth_mode": depth}))
-    return forge.flights._plan_gate_jobs(plan, Namespace(
+    return forge.admission.plan_gate_jobs(plan, Namespace(
         depth=depth, profile=profile, strict=True, flight_mode="strict", write_report=False))
 
 

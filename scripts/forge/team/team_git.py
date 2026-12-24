@@ -12,7 +12,8 @@ import uuid
 from ..core import policy as _policy
 from ..core import storage
 from ..core.child_process import execute
-from .team_state import STOP_VERSION, TeamError, stop_marker, validate_board
+from ..core.models import TeamError
+from .team_state import STOP_VERSION, stop_marker, validate_board
 
 # Checkout-private refs (fetch temporaries, pending writes) always take the current namespace.
 _PRIVATE_REFS = _policy.REF_NAMESPACES[0]

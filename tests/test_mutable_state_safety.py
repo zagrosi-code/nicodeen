@@ -232,6 +232,7 @@ LOCK_SITES = {
     ("exhibits.py", "record"): {"code_review/exhibits.json.lock"},
     **{("finish_check.py", name): set() for name in ("_note", "_present", "_put")},  # In undo's store, as below.
     ("installation.py", "install_codex"): set(),
+    ("implement_setup.py", "with_plan_locked"): {".mutable-state.lock"},
     ("integrity.py", "integrity_scan"): {"code_review/integrity.json.lock"},
     ("lessons.py", "add"): set(),  # In the folder of the briefs, which Git ignores.
     ("plugin_cache.py", "materialize_plugin_cache"): set(),
@@ -239,13 +240,13 @@ LOCK_SITES = {
     ("reanchor.py", "_restore"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
     ("review_findings.py", "_state_lock"): {".mutable-state.lock", "code_review/**/*.findings.json.lock"},
     ("rules.py", "check_command"): {"code_review/rules.json.lock"},
-    ("scheduling.py", "_save_amendment"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
-    ("scheduling.py", "implement_progress"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
-    **{("undo.py", name): set() for name in ("current", "open_store", "restore", "save", "show")},  # Its store, outside any plan.
-    ("usage.py", "_add"): set(),
-    ("verification.py", "_verification_lock"): {".mutable-state.lock"},
+    ("progress.py", "_save_amendment"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
+    ("progress.py", "implement_progress"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
+    ("session_links.py", "_add"): set(),
+    **{site: set() for site in (("undo_restore.py", "restore"), ("undo_restore.py", "show"), ("undo_save.py", "current"),
+                                ("undo_save.py", "save"), ("undo_store.py", "open_store"))},  # Its store, outside any plan.
+    ("verification.py", "verification_lock"): {".mutable-state.lock"},
     ("workflow_checks.py", "_run_checks"): set(),  # In Git's own folder, beside undo's store.
-    ("workflows.py", "_mutable_lifecycle"): {".mutable-state.lock"},
 }
 
 

@@ -7,8 +7,9 @@ from pathlib import PurePosixPath
 import re
 from typing import Any
 
-from ..core import markdown as _markdown
-from .security_doors import Code, Sources, hashed
+from ..core import recognize_tests as _recognize_tests
+from .project_code import Sources
+from .scanned_code import Code, hashed
 
 _ID = r"(?:\"[^\"\n]+\"|\w+)"
 NAME = rf"(?:(?P<schema>{_ID})\s*\.\s*)?(?P<name>{_ID})"
@@ -259,7 +260,7 @@ def tables(sources: Sources) -> tuple[list[Table], list[str]]:
     if not _supabase(sources):
         return [], []
     # What a test sets up or drops is no part of the schema. A migration may have the word in its name.
-    scripts = sorted(name for name in sources.names if name.endswith(".sql") and not _markdown.is_test_path(f"{PurePosixPath(name).parent}/x"))
+    scripts = sorted(name for name in sources.names if name.endswith(".sql") and not _recognize_tests.is_test_path(f"{PurePosixPath(name).parent}/x"))
     gaps = [] if scripts else ["The database's tables and policies are not in this project: ask Supabase's security advisor about them."]
     database = Database()
     for name in sources.names:
