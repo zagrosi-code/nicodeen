@@ -323,21 +323,27 @@ def test_markdown_json_and_snippet(forge):
     assert "61% proven" in snippet and "1 surviving mutant" in snippet and "`src/billing.py:12`" in snippet
 
 
-def test_readme_sample_is_a_saved_real_runs_output(forge):
-    """The README quotes a real standard-depth run on examples/first-task (nicodeen 0.8.3, 2026-12-03), never
-    invented output: its saved PR summary word for word, which its saved map still renders, the sealed test count
-    its saved sealed-run receipt shows, and the starter's own test count."""
+def test_readme_tells_a_saved_real_run(forge):
+    """The README tells, and docs7/verification.mdx quotes, a real standard-depth run on examples/first-task (nicodeen
+    0.8.3, 2026-12-03), never an invented one: its saved PR summary, which its saved map still renders, the sealed test
+    count its saved sealed-run receipt shows, the starter's own test count and the time its launcher measured."""
     saved = ROOT / "tests/fixtures/readme_first_task"
-    section = (ROOT / "README.md").read_text(encoding="utf-8").split("\n## What it catches\n", 1)[1].split("\n## ", 1)[0]
-    quoted = [line.removeprefix("> ") for line in section.splitlines() if line.startswith("> ")]
+    section = (ROOT / "README.md").read_text(encoding="utf-8").split("\n## How it works\n", 1)[1].split("\n## ", 1)[0]
+    told, words = " ".join(section.split()), {4: "Four", 10: "ten"}
     snippet = (saved / "review-map-pr.md").read_text(encoding="utf-8").splitlines()
     review_map = json.loads((saved / "review-map.json").read_text(encoding="utf-8"))
-    assert quoted == snippet == forge.review_map.pr_snippet(review_map).splitlines()
+    assert snippet == forge.review_map.pr_snippet(review_map).splitlines()
+    quoted = snippet[0].replace("**", "").removesuffix(" Coverage: captured.")
+    assert quoted in (ROOT / "docs7/verification.mdx").read_text(encoding="utf-8").splitlines()
+    assert quoted.endswith("0 weak · 0 unproven of 2 changed code lines · 0 surviving mutants.")
+    assert "a second changed line. Break either, and a test fails." in told
     sealed = json.loads((saved / "sealed.json").read_text(encoding="utf-8"))
     ran = re.search(r"^Ran (\d+) tests in ", sealed["stderr_tail"], re.M)
-    assert sealed["outcome"] == "passed" and ran and f" {ran.group(1)} sealed" in section
-    starter = (ROOT / "examples/first-task/tests/test_labels.py").read_text(encoding="utf-8")
-    assert f" {len(re.findall(r'^    def test_', starter, re.M))} starter " in section
+    assert sealed["outcome"] == "passed" and ran and f"It writes {ran.group(1)} more," in told
+    starter = len(re.findall(r"^    def test_", (ROOT / "examples/first-task/tests/test_labels.py").read_text(encoding="utf-8"), re.M))
+    assert f"{words[starter]} tests existed." in told and f"would pass all {starter + int(ran.group(1))}." in told
+    launched = json.loads((saved / "launcher-result.json").read_text(encoding="utf-8"))
+    assert launched["returncode"] == 0 and f"{words[round(launched['seconds'] / 60)]} minutes," in told
 
 
 def test_block_opening_lines_take_the_next_measured_line(forge):

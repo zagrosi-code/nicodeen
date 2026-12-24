@@ -2,7 +2,7 @@
 
 ## 0.11.8 — the README shows the machine at work
 
-- The README opens with a machine that takes in a sentence and gives out a tested change, and follows a small, real run through its six steps. The header moves, in light and in dark, and holds still for readers who ask their device for less motion.
+- The README opens with a machine that takes in a sentence and gives out a tested change, and follows a small, real run through its six steps. The header moves, fits light and dark pages, and holds still for readers who ask their device for less motion.
 
 ## 0.11.7 — a scene that is jumped past is drawn to its end
 

@@ -569,6 +569,7 @@
   "tests/design_support.py",
   "tests/detached_test_support.py",
   "tests/fault_injection_support.py",
+  "tests/fixtures/readme_first_task/launcher-result.json",
   "tests/fixtures/readme_first_task/review-map-pr.md",
   "tests/fixtures/readme_first_task/review-map.json",
   "tests/fixtures/readme_first_task/sealed.json",

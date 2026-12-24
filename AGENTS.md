@@ -1,6 +1,6 @@
 # Contributing to nicodeen
 
-How to change this repository. Codex reads this file; Claude Code does through
+How to change this repository. Codex reads this file directly, Claude Code through
 [`.claude/CLAUDE.md`](.claude/CLAUDE.md).
 
 ## Layout
@@ -20,8 +20,7 @@ How to change this repository. Codex reads this file; Claude Code does through
   `docs/development/`, for local plans and reports.
 - `examples/`: the [first task](examples/first-task/README.md), example briefs and
   the plans `eval-suite` scores in CI.
-- `assets/`: the icon and two README pictures. The rest, with the moving header, are
-  at `refs/readme/media`, which a clone leaves out.
+- `assets/`: the icon and two README pictures. The rest are at `refs/readme/media`.
 - `evals/`: `claude plugin eval` cases that check which skill a request starts.
 - `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/`, `gemini-extension.json`:
   host manifests and marketplaces.
@@ -49,7 +48,8 @@ its `__init__.py`:
 - `install`: hosts, updates, `doctor`; it schedules `stable_update`
 
 To find a command's code, search for `add_parser("undo"`: `handler` below it names the
-module and function. To find a module's tests, search `tests/` for `.undo`.
+module and function. An alias such as `install` stands beside the name. To find a
+module's tests, search `tests/` for `.undo`.
 
 ## Checks
 

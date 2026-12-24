@@ -16,7 +16,7 @@
   <img src="assets/readme-hero.webp" alt="Put a sentence in. Get a tested change out. The nicodeen machine turns a typed request into a stamped pack." width="100%">
 </picture></a></p>
 
-**Highly habit-forming.** Say “use nicodeen to …” and it writes the tests before the code, then has a second
+**Highly habit-forming.** Say “use nicodeen to build …” and it writes the tests before the code, then has a second
 agent try to break it. Free and open source, for Claude Code, Codex and
 [eight other coding CLIs](docs/provider-workflows.md).
 
@@ -78,8 +78,8 @@ can run daily. [Coming from Forge?](docs/upgrading.md)
 
 ## How it works
 
-Ten minutes, slot to tray: [a small, real run](examples/first-task/README.md), with sealed tests and a mutation
-check asked for.
+[A real run](tests/fixtures/readme_first_task) of the [first task](examples/first-task/README.md): ten minutes, at
+`standard` depth with sealed tests.
 
 <p><picture>
   <source media="(max-width:600px) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/247fdec0c14a/run-phone-dark.webp">
@@ -88,22 +88,21 @@ check asked for.
   <img src="assets/readme-run.webp" alt="The six steps: Brief, Plan, Tests, Build, Review, Proof." width="100%">
 </picture></p>
 
-It plans before it types: what must be true, which files it may touch, which test proves it. Four tests were
-there. It writes 21 more, and hides them from the builder. One line of code: all 25 pass. You'd ship it.
+It plans before it types: what must be true, which files it may touch, which test proves it. Four tests
+existed. It writes 21 more, and hides them from the builder. One line of code would pass all 25. You'd ship it.
 
-A second agent breaks it, with an object that only pretends to be text. That gets a test, then a fix.
-Break either changed line, and a test fails.
+A second agent breaks it, with an object that only pretends to be text. That gets a test, then a
+second changed line. Break either, and a test fails.
 
-[Evaluations](examples/evals/README.md#session-break-protocol) include runs where it lost. Skip it for one-line
-fixes.
+[Evaluations](examples/evals/README.md#session-break-protocol) include runs where it lost. Skip it for typos.
 
 ## Ask for more
 
 - [Sealed tests and a mutation gate](https://zagrosi-code-nicodeen.docs7.io/verification),
   [attestations](docs/attestations.md), or a [page for approvers](docs/review-packet.md).
-- `standard` or `deep` in place of `lean`; for small changes, [Direct](skills/implement/references/direct.md).
+- `standard` or `deep` depth (default: `lean`); for small changes, [Direct](skills/implement/references/direct.md).
 - “Independent Codex and Claude reviews, one writer” ([setup](https://zagrosi-code-nicodeen.docs7.io/models)).
-- Plans shared and work reserved across a team, with [one committed file](https://zagrosi-code-nicodeen.docs7.io/team).
+- Shared plans and reserved files for a team, with [one committed file](https://zagrosi-code-nicodeen.docs7.io/team).
 
 ## For agents
 
